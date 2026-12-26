@@ -51,7 +51,7 @@ pub fn rect(b: accesskit::Rect) -> egui::Rect {
 /// The AccessKit nodes `output` gave with labels, or a label's text, and their bounds.
 pub fn labelled(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
     let nodes = output.platform_output.accesskit_update.as_ref();
-    nodes.map_or(vec![], |update| {
+    let mut labelled = nodes.map_or(vec![], |update| {
         (update.nodes.iter())
             .filter_map(|(_, node)| {
                 let text = (node.role() == accesskit::Role::Label)
@@ -61,7 +61,16 @@ pub fn labelled(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
                 Some((label.to_owned(), rect(node.bounds()?)))
             })
             .collect()
-    })
+    });
+    labelled.sort_by(|a, b| placed(a.1, b.1).then_with(|| a.0.cmp(&b.0)));
+    labelled
+}
+
+/// Which of two comes first on the screen: egui gives the nodes in the order of a map, which isn't
+/// the same on every processor.
+fn placed(a: egui::Rect, b: egui::Rect) -> std::cmp::Ordering {
+    let by = |r: egui::Rect| [r.top(), r.left(), r.bottom(), r.right()];
+    by(a).partial_cmp(&by(b)).unwrap()
 }
 
 /// A node's role, words, what is said of it, whether it is off or has the focus, and where.
@@ -78,7 +87,7 @@ pub struct Node {
 
 pub fn nodes_of(output: &egui::FullOutput) -> Vec<Node> {
     let update = output.platform_output.accesskit_update.as_ref().unwrap();
-    (update.nodes.iter())
+    let mut nodes: Vec<Node> = (update.nodes.iter())
         .filter_map(|(id, n)| {
             Some(Node {
                 rect: rect(n.bounds()?),
@@ -90,7 +99,9 @@ pub fn nodes_of(output: &egui::FullOutput) -> Vec<Node> {
                 focused: *id == update.focus,
             })
         })
-        .collect()
+        .collect();
+    nodes.sort_by(|a, b| placed(a.rect, b.rect).then_with(|| a.label.cmp(&b.label)));
+    nodes
 }
 
 /// A click at `at`, a frame's events each: the move there, the press, the release.

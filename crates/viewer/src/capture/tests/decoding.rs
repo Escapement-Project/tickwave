@@ -19,7 +19,7 @@ fn an_alias_added_binds_the_decode_again() {
     let dir = tempfile::tempdir().unwrap();
     let recording = dir.path().join("decoding.bundle.tickwave");
     fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.state.window = Window::At(377_000_000..377_600_000);
     let t = Instant::now();
     loop {
@@ -79,7 +79,7 @@ fn a_resolved_alias_stays_resolved_through_a_reload() {
     let dir = tempfile::tempdir().unwrap();
     let recording = dir.path().join("decoding.bundle.tickwave");
     fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.state.window = Window::At(377_000_000..377_600_000);
     let resolved = |capture: &Capture| {
         let marks = capture.navigating.navigation.marks();
@@ -110,7 +110,7 @@ fn an_alias_whose_reference_changed_waits_and_keeps_no_old_place() {
     let dir = tempfile::tempdir().unwrap();
     let recording = dir.path().join("decoding.bundle.tickwave");
     fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.state.window = Window::At(377_000_000..377_600_000);
     let current = Some((Look::Current, 377_094_557));
     capture.until("first-read resolved", |c| {
@@ -163,9 +163,9 @@ fn a_decoder_added_in_the_dialog_goes_into_the_sidecar() {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording.clone(), None, egui::vec2(1400.0, 900.0));
+    let mut capture = Scene::open(recording.clone(), None, egui::vec2(1400.0, 900.0));
     assert!(capture.decoding.decode.is_none());
-    capture.press("Decoders");
+    capture.tabs.show(Tab::Decoders);
     capture.press("Add decoder…");
     capture.heard_until("the dialog", |said| said.iter().any(|l| l == "SWD"));
     capture.press("SWD");
@@ -218,7 +218,7 @@ fn a_decoder_the_viewer_lacks_is_named_and_a_change_keeps_its_table() {
                inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
     let head = format!("format = \"tickwave-annotations/1.1\"\nrecording_id = \"{CONTENT}\"\n");
     fs::write(sidecar::beside(&recording), format!("{head}{lacking}{swd}")).unwrap();
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1400.0, 900.0));
     capture.until("bound", |c| {
         c.decoding
             .decode
@@ -233,7 +233,7 @@ fn a_decoder_the_viewer_lacks_is_named_and_a_change_keeps_its_table() {
     let said = "Decoders: decode \"swo\" does not bind: swo: no decoder itm of major version 3; \
                 this tickwave has no decoder of that name";
     assert_eq!(capture.failure().as_deref(), Some(said));
-    capture.press("Decoders");
+    capture.tabs.show(Tab::Decoders);
     capture.press("Add decoder…");
     capture.heard_until("the dialog", |said| {
         said.iter().any(|l| l == "ADIv5 on SWD")
@@ -259,7 +259,7 @@ fn a_decoders_change_is_refused_where_it_would_drop_a_broken_table() {
          inputs = {{ SWCLK = \"NOPE\", SWDIO = \"SWDIO\" }}\n"
     );
     fs::write(sidecar::beside(&recording), &text).unwrap();
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1400.0, 900.0));
     capture.add_swd();
     let says = "The decoders' change can't go into the sidecar: decode \"broken\": input \"SWCLK\": \
                 no channel \"NOPE\"";
@@ -279,7 +279,7 @@ fn decoders_that_cant_be_written_say_why() {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     assert!(matches!(capture.annotating.editing, Editing::Idle));
     let ctx = capture.ctx.clone();
     capture.write_recipe(&ctx, Err("the recipe: a value TOML can't hold".into()));
@@ -309,7 +309,7 @@ fn discarding_a_decoder_change_puts_the_decoders_back() {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1400.0, 900.0));
     capture.add_swd();
     capture.until("the tables written", |c| c.unsaved());
     capture.edit();
@@ -342,7 +342,7 @@ fn a_decoder_change_during_another_goes_in_after_it() {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1400.0, 900.0));
     capture.edit();
     let held = annotation_edit::tests::hold(&capture.viewer);
     capture.state.selection = Some(377_000_000..377_100_000);
@@ -395,7 +395,7 @@ fn a_decoders_change_the_sidecar_cant_take_says_so() {
         ),
     )
     .unwrap();
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1400.0, 900.0));
     capture.until("bound", |c| {
         c.decoding
             .decode
@@ -404,7 +404,7 @@ fn a_decoders_change_the_sidecar_cant_take_says_so() {
     });
     // The decoders as the sidecar gives them aren't written back: nothing has read it.
     assert!(matches!(capture.annotating.editing, Editing::Idle));
-    capture.press("Decoders");
+    capture.tabs.show(Tab::Decoders);
     capture.press("Add decoder…");
     capture.heard_until("the dialog", |said| {
         said.iter().any(|l| l == "ADIv5 on SWD")
@@ -442,7 +442,7 @@ fn the_decodes_opener_reads_the_documents_text_as_it_opens() {
     let dir = tempfile::tempdir().unwrap();
     let recording = dir.path().join("decoding.bundle.tickwave");
     fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
-    let mut capture = Scene::desktop(recording.clone(), None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording.clone(), None, egui::vec2(1600.0, 900.0));
     capture.edit();
     capture.state.selection = Some(377_200_000..377_300_000);
     capture.press("New annotation");
@@ -476,18 +476,17 @@ fn add_decoder_with_no_decode_opens_the_dialog_in_one_press() {
             .map(|(_, r)| r.center())
             .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
     };
-    let nodes = capture.drawn(vec![]);
-    capture.click_drawn(at(&nodes, "Decoders"));
-    let nodes = capture.drawn(vec![]);
+    capture.tabs.show(Tab::Decoders);
+    let nodes = capture.whole(vec![]);
     assert!(
         nodes.iter().all(|(l, _)| l != "Enable decoding"),
         "{nodes:?}"
     );
-    capture.click_drawn(at(&nodes, "Add decoder…"));
+    capture.click(at(&nodes, "Add decoder…"));
     assert!(capture.decoding.decode.is_some(), "a decode of none");
     let t = Instant::now();
     loop {
-        let nodes = capture.drawn(vec![]);
+        let nodes = capture.whole(vec![]);
         // The dialog's heading over what can be added.
         if nodes.iter().any(|(l, _)| l == "Add decoder") {
             break;
@@ -499,16 +498,16 @@ fn add_decoder_with_no_decode_opens_the_dialog_in_one_press() {
         std::thread::sleep(Duration::from_millis(2));
     }
     // What is typed goes to the list, with no press on its field, and Cancel stays by the list.
-    capture.drawn(vec![]);
-    let nodes = capture.drawn(vec![]);
+    capture.whole(vec![]);
+    let nodes = capture.whole(vec![]);
     let last = at(&nodes, "Clock").y;
     let cancel = at(&nodes, "Cancel").y;
     assert!(
         cancel - last < 200.0,
         "Cancel at {cancel}, a choice at {last}"
     );
-    capture.drawn(vec![egui::Event::Text("uart".to_owned())]);
-    let nodes = capture.drawn(vec![]);
+    capture.whole(vec![egui::Event::Text("uart".to_owned())]);
+    let nodes = capture.whole(vec![]);
     assert!(nodes.iter().any(|(l, _)| l == "UART"), "{nodes:?}");
     assert!(nodes.iter().all(|(l, _)| l != "Clock"), "{nodes:?}");
 }
@@ -521,14 +520,14 @@ fn the_record_line_says_why_the_decode_runs_from_the_start() {
     let dir = tempfile::tempdir().unwrap();
     let recording = dir.path().join("capture.tickwave");
     fs::copy(fixture("identify-swd.tickwave"), &recording).unwrap();
-    let ctx = context(false);
+    let ctx = context();
     ctx.global_style_mut(|s| {
         s.interaction.tooltip_delay = 0.0;
         s.interaction.show_tooltips_only_when_still = false;
     });
     let size = egui::vec2(1400.0, 900.0);
     let mut bare = Scene::new(&ctx, recording.clone(), None, size);
-    let unrecorded = foot(&bare.drawn(vec![]));
+    let unrecorded = foot(&bare.whole(vec![]));
     fs::write(
         sidecar::beside(&recording),
         format!(
@@ -560,7 +559,7 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
     let said = "Decoded from the start, as the recording has no decode record";
     let deadline = Instant::now() + Duration::from_secs(60);
     let nodes = loop {
-        let nodes = capture.drawn(vec![]);
+        let nodes = capture.whole(vec![]);
         if nodes.iter().any(|(l, _)| l == said) {
             break nodes;
         }
@@ -570,16 +569,16 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
     let recorded = foot(&nodes);
     assert!(recorded > unrecorded, "{recorded} under {unrecorded}");
     let line = *at(&nodes, said);
-    capture.drawn(vec![egui::Event::PointerMoved(line.center())]);
-    let hovered = capture.drawn(vec![]);
+    capture.whole(vec![egui::Event::PointerMoved(line.center())]);
+    let hovered = capture.whole(vec![]);
     at(&hovered, "decode record: none; decoded");
     capture.decoding.decode.as_ref().unwrap().0.release();
-    let released = capture.drawn(vec![]);
+    let released = capture.whole(vec![]);
     assert!(!released.iter().any(|(l, _)| l == said));
     assert_eq!(foot(&released), recorded);
     // A decode with no analyses has no line, and the last decode's row goes with it.
     capture.decode_with(&ctx, Recipe::default());
-    assert_eq!(foot(&capture.drawn(vec![])), unrecorded);
+    assert_eq!(foot(&capture.whole(vec![])), unrecorded);
 }
 
 /// The record line's share decoded is set in the figures font, and the rest in words.
@@ -626,7 +625,7 @@ fn a_table_a_modules_decoder_reads_decodes_once_the_window_has_it() {
         1,
     );
     fs::write(&hand, text).unwrap();
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1400.0, 900.0));
     capture.until("the table left out", |c| {
         (c.failure()).is_some_and(|why| why.contains("no module loaded here has it"))
     });

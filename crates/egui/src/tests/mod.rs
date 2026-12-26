@@ -621,6 +621,8 @@ pub struct Host {
     pub lanes_fill: Option<f32>,
     /// What `Graph::least_height` said in the last frame.
     pub least: f32,
+    /// What `Graph::round_rows` said in it.
+    pub round: f32,
     /// When the graph shows its lane of notes, where the test sets it (`Graph::notes`).
     pub notes: Option<crate::Notes>,
     /// What the lane says where it takes nothing (`Graph::empty_notes`).
@@ -714,6 +716,7 @@ pub fn harness_sized(
         height: None,
         lanes_fill: None,
         least: 0.0,
+        round: 0.0,
         notes: None,
         empty_notes: None,
         note_rules: false,
@@ -819,6 +822,7 @@ pub fn harness_sized(
                 graph = graph.persistence(Some(table));
             }
             host.least = graph.least_height(ui.ctx());
+            host.round = graph.round_rows(ui.ctx());
             let whole = ui.clip_rect();
             if let Some(seen) = host.seen {
                 ui.set_clip_rect(Rect::from_x_y_ranges(whole.x_range(), seen));

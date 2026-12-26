@@ -8,6 +8,7 @@ mod grounds;
 mod navigating;
 mod opening;
 mod pairs;
+mod panel;
 mod persistence;
 mod picture;
 mod readout;
@@ -27,8 +28,8 @@ use super::*;
 use crate::files::Shown;
 use crate::lines::WAITING;
 use crate::menus::{Menus, On, Pressed};
+use crate::side::Size;
 use crate::testing::{self, HANGS, Node, click, fixture, generated, labelled, nodes_of};
-use crate::toolbar::at_the_end;
 
 const CONTENT: &str = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
 
@@ -55,6 +56,7 @@ fn opened_with(path: &Path) -> Vec<Option<String>> {
 struct Scene {
     capture: Capture,
     menus: Menus,
+    panel: Size,
     ctx: egui::Context,
     size: egui::Vec2,
 }
@@ -73,9 +75,19 @@ impl std::ops::DerefMut for Scene {
     }
 }
 
-/// The toolbar's row as the app draws it, but for what the app itself is under way with. Of what it
-/// is pressed for, only what saves the notes is done.
-fn row(menus: &mut Menus, capture: &mut Capture, ui: &mut egui::Ui, palette: &Palette) {
+/// The height of the row at the window's foot.
+const FOOT: f32 = 42.0;
+
+/// The window as the app draws it, but for what the app itself is under way with: the toolbar, the
+/// sidecar's problems, the capture with its panel, and the row at the foot. Of what is pressed,
+/// only what saves the notes is done.
+fn window(
+    menus: &mut Menus,
+    capture: &mut Capture,
+    panel: &mut Size,
+    ui: &mut egui::Ui,
+    palette: &Palette,
+) {
     let mut pressed = Pressed::default();
     ui.horizontal_wrapped(|ui| {
         let on = On {
@@ -90,21 +102,33 @@ fn row(menus: &mut Menus, capture: &mut Capture, ui: &mut egui::Ui, palette: &Pa
         menus.show(ui, on, &mut pressed);
         ui.separator();
         capture.controls(ui, palette);
-        let save = capture.notes_changed().then(|| capture.to_save().err());
-        pressed.save |= at_the_end(ui, save, |_| {});
+    });
+    capture.sidecar_problems(ui);
+    let body = capture.body(ui, palette, panel, FOOT, ("", false));
+    capture.home(ui.ctx());
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    let foot = egui::UiBuilder::new().max_rect(body.foot).layout(layout);
+    ui.scope_builder(foot, |ui| {
+        capture.times(ui, palette, body.plot.as_ref(), ui.available_width());
+        capture.clear_and_copy(ui);
+        if let Some(said) = capture.status_line() {
+            ui.label(said);
+        }
+        if capture.notes_changed() {
+            let on = capture.to_save().is_ok();
+            pressed.save |= ui.add_enabled(on, egui::Button::new("Save")).clicked();
+        }
     });
     if pressed.save || pressed.save_to.is_some() {
         capture.save_notes(ui.ctx(), None, pressed.save_to);
     }
 }
 
-/// A context with AccessKit on, in the desktop face the app wears where `desktop`.
-fn context(desktop: bool) -> egui::Context {
+/// A context with AccessKit on, in the face the app wears.
+fn context() -> egui::Context {
     let ctx = egui::Context::default();
-    if desktop {
-        escapement_tickwave_desktop::install(&ctx);
-        crate::look::install(&ctx);
-    }
+    escapement_tickwave_desktop::install(&ctx);
+    crate::look::install(&ctx);
     ctx.enable_accesskit();
     ctx
 }
@@ -122,19 +146,15 @@ impl Scene {
         Self {
             capture,
             menus: Menus::default(),
+            panel: Size::default(),
             ctx,
             size,
         }
     }
 
-    /// `recording` opened in a context of its own, in egui's face.
+    /// `recording` opened in a context of its own.
     fn open(recording: PathBuf, sidecar: Option<PathBuf>, size: egui::Vec2) -> Self {
-        Self::new(&context(false), recording, sidecar, size)
-    }
-
-    /// `recording` opened in a context of its own, in the desktop face.
-    fn desktop(recording: PathBuf, sidecar: Option<PathBuf>, size: egui::Vec2) -> Self {
-        Self::new(&context(true), recording, sidecar, size)
+        Self::new(&context(), recording, sidecar, size)
     }
 
     /// The energy fixture opened over 0.48 s to 1.92 s and drawn until its answer has landed.
@@ -144,17 +164,17 @@ impl Scene {
         let deadline = Instant::now() + Duration::from_secs(60);
         while scene.viewer.answer().is_none() || scene.viewer.busy() {
             assert!(Instant::now() < deadline, "no answer");
-            scene.drawn(vec![]);
+            scene.whole(vec![]);
             std::thread::sleep(Duration::from_millis(10));
         }
         scene
     }
 
-    /// Fixture `name` with the Measurements panel open, A and B placed at `cursors` and
+    /// Fixture `name` with the Measure tab open, A and B placed at `cursors` and
     /// `selected` selected.
     fn measured(name: &str, cursors: [i64; 2], selected: Range<i64>, size: egui::Vec2) -> Self {
         let mut scene = Self::open(fixture(name), None, size);
-        scene.measurements.open = true;
+        scene.tabs.show(Tab::Measure);
         for tick in cursors {
             scene.cursors.place_at(tick);
         }
@@ -162,35 +182,7 @@ impl Scene {
         scene
     }
 
-    /// A frame as the app draws one: the annotations' reading taken in, the toolbar, the
-    /// capture, then Home.
-    fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
-        let palette = Palette::from_visuals(&self.ctx.style_of(egui::Theme::Light).visuals);
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
-            events,
-            ..Default::default()
-        };
-        let (capture, menus) = (&mut self.capture, &mut self.menus);
-        capture.poll_navigation();
-        self.ctx.run_ui(input, |ui| {
-            row(menus, capture, ui, &palette);
-            capture.show(ui, &palette);
-            capture.home(ui.ctx());
-        })
-    }
-
-    /// A frame as `frame` draws one. Returns the AccessKit nodes it gave with labels, and
-    /// their bounds.
-    fn drawn(&mut self, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
-        let output = self.frame(events);
-        let labelled = labelled(&output);
-        output.drop_without_applying_deltas();
-        labelled
-    }
-
-    /// A frame as the app draws one: the toolbar, the sidecar's problems, the editor, the
-    /// Annotations panel, the capture.
+    /// A frame as the app draws one: the annotations' reading taken in, then the window.
     fn whole_output(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
         let palette = Palette::from_visuals(&self.ctx.style_of(egui::Theme::Light).visuals);
         self.whole_in(&palette, events)
@@ -204,21 +196,18 @@ impl Scene {
             ..Default::default()
         };
         let (capture, menus, ctx) = (&mut self.capture, &mut self.menus, &self.ctx);
+        let panel = &mut self.panel;
         capture.picture.before(&mut input);
         annotation_edit::tests::as_frame(|| {
             capture.poll_navigation();
             ctx.run_ui(input, |ui| {
-                row(menus, capture, ui, palette);
-                capture.sidecar_problems(ui);
-                capture.editor_panel(ui, palette);
-                capture.annotation_panel(ui, palette);
-                capture.details_panel(ui, palette, "");
-                capture.show(ui, palette);
+                window(menus, capture, panel, ui, palette);
             })
         })
     }
 
-    /// A frame as `whole_output` draws one. Returns the labelled nodes.
+    /// A frame as `whole_output` draws one. Returns the AccessKit nodes it gave with labels, and
+    /// their bounds.
     fn whole(&mut self, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
         let output = self.whole_output(events);
         let nodes = labelled(&output);
@@ -244,9 +233,8 @@ impl Scene {
         (nodes, texts)
     }
 
-    /// The desktop face's frame, as the app draws one: the annotations' reading taken in,
-    /// the toolbar, the capture, Home and the focus ring. Gives the labelled nodes, a
-    /// dropdown's value as a node of its own labelled "{label}: {value}", and the focused
+    /// The desktop face's frame, as the app draws one, with the focus ring. Gives the labelled
+    /// nodes, a dropdown's value as a node of its own labelled "{label}: {value}", and the focused
     /// node's label.
     fn ringed(&mut self, events: Vec<egui::Event>) -> Seen {
         let palette = Palette::from(&escapement_tickwave_desktop::DAY);
@@ -256,11 +244,10 @@ impl Scene {
             ..Default::default()
         };
         let (capture, menus) = (&mut self.capture, &mut self.menus);
+        let panel = &mut self.panel;
         capture.poll_navigation();
         let out = self.ctx.run_ui(input, |ui| {
-            row(menus, capture, ui, &palette);
-            capture.show(ui, &palette);
-            capture.home(ui.ctx());
+            window(menus, capture, panel, ui, &palette);
             escapement_tickwave_desktop::focus_ring(ui.ctx());
         });
         let mut nodes = labelled(&out);
@@ -316,11 +303,11 @@ impl Scene {
         let t = Instant::now();
         while !self.navigating.stepper.ready(&self.navigating.navigation) {
             assert!(t.elapsed() < HANGS, "the catalog read");
-            self.drawn(vec![]);
+            self.whole(vec![]);
             std::thread::sleep(Duration::from_millis(2));
         }
-        self.drawn(vec![]);
-        self.drawn(vec![])
+        self.whole(vec![]);
+        self.whole(vec![])
     }
 
     /// Ringed frames until the stepper has read the catalog as it stands.
@@ -351,31 +338,24 @@ impl Scene {
         }
     }
 
-    /// Clicks `at`, a frame as `frame` draws one for each of the click's events.
-    fn click_drawn(&mut self, at: egui::Pos2) {
-        for events in click(at) {
-            self.drawn(events);
-        }
-    }
-
     /// Right clicks `at`, and what is labelled in the frame after: its place, and whether it's off.
     fn right_click(&mut self, at: egui::Pos2) -> BTreeMap<String, (egui::Rect, bool)> {
         for events in testing::right_click(at) {
-            self.drawn(events);
+            self.whole(events);
         }
         self.labels()
     }
 
     /// Clicks an item that opens a menu of its own, and what is labelled once it has.
     fn open_item(&mut self, at: egui::Pos2) -> BTreeMap<String, (egui::Rect, bool)> {
-        self.click_drawn(at);
+        self.click(at);
         self.labels()
     }
 
     fn labels(&mut self) -> BTreeMap<String, (egui::Rect, bool)> {
         // The first frame measures a menu, the next places it.
-        self.drawn(vec![]);
-        let output = self.frame(vec![]);
+        self.whole(vec![]);
+        let output = self.whole_output(vec![]);
         let nodes = nodes_of(&output);
         output.drop_without_applying_deltas();
         (nodes.into_iter().map(|n| (n.label, (n.rect, n.off)))).collect()
@@ -388,7 +368,7 @@ impl Scene {
         let out = self.whole_output(vec![]);
         let mut nodes = nodes_of(&out);
         out.drop_without_applying_deltas();
-        nodes.retain(|n| n.label == label);
+        nodes.retain(|n| n.label == label && n.role != egui::accesskit::Role::Label);
         if nodes.len() > 1 {
             nodes.retain(|n| !n.off);
         }
@@ -400,27 +380,33 @@ impl Scene {
 
     /// Edit pressed, and frames until the editor has read the sidecar.
     fn edit(&mut self) {
-        self.press("Edit");
+        self.press_edit();
         self.until("the sidecar read", |s| {
             s.annotating.editing.document().is_some()
         });
         self.whole(vec![]);
     }
 
+    /// Presses Edit, in the Annotations tab.
+    fn press_edit(&mut self) {
+        self.tabs.show(Tab::Annotations);
+        self.press("Edit");
+    }
+
     fn view_item(&mut self, item: &str) {
         self.choose("View", item);
     }
 
-    /// `entry` of `menu` chosen, in frames as `frame` draws them.
+    /// `entry` of `menu` chosen: what opening the menu brings, and not what else has that name.
     fn choose(&mut self, menu: &str, entry: &str) {
-        for label in [menu, entry] {
-            let nodes = self.drawn(vec![]);
-            let (_, at) = (nodes.iter())
-                .find(|(l, _)| l.starts_with(label))
-                .unwrap_or_else(|| panic!("{label} in {nodes:?}"));
-            self.click_drawn(at.center());
-        }
-        self.drawn(vec![]);
+        let shut = self.whole(vec![]);
+        self.click(at(&shut, menu).center());
+        let open = self.whole(vec![]);
+        let (_, at) = (open.iter())
+            .find(|n| n.0.starts_with(entry) && !shut.contains(n))
+            .unwrap_or_else(|| panic!("{entry} in {open:?}"));
+        self.click(at.center());
+        self.whole(vec![]);
     }
 
     /// The editor list's row of `id`, brought into the window: the editor's body turned to
@@ -428,15 +414,15 @@ impl Scene {
     /// a row at a time until the row is. The nodes of the frame it shows in.
     fn show_row(&mut self, id: &str) -> (egui::Rect, Vec<(String, egui::Rect)>) {
         let size = self.size;
-        let body = egui::pos2(size.x - EDITOR_WIDTH / 2.0, 150.0);
+        let body = egui::pos2(size.x - 300.0, 150.0);
         self.turn(body, -10_000.0);
-        let list = egui::pos2(size.x - 200.0, size.y - 30.0);
+        let list = egui::pos2(size.x - 200.0, size.y - FOOT - 30.0);
         self.turn(list, 100_000.0);
         // What the list, at its top, left of the wheel turned the body.
         self.turn(body, -10_000.0);
         for _ in 0..200 {
             let nodes = self.whole(vec![]);
-            if let Some(r) = row_of(&nodes, id).filter(|r| r.bottom() <= size.y) {
+            if let Some(r) = row_of(&nodes, id).filter(|r| r.bottom() <= size.y - FOOT) {
                 return (r, nodes);
             }
             self.turn(list, -30.0);
@@ -459,11 +445,11 @@ impl Scene {
         }
     }
 
-    /// A frame as `frame` draws one with `events`, then 30 for what they start to ease: the
+    /// A frame with `events`, then 30 for what they start to ease: the
     /// nodes the last gave.
     fn eased(&mut self, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
-        self.drawn(events);
-        (0..30).map(|_| self.drawn(vec![])).last().unwrap()
+        self.whole(events);
+        (0..30).map(|_| self.whole(vec![])).last().unwrap()
     }
 
     /// Frames until the document has taken in what its worker did.
@@ -546,7 +532,7 @@ impl Scene {
     /// The decode of none, its dialog's SWD added and saved: a decoder change the sidecar
     /// takes.
     fn add_swd(&mut self) {
-        self.press("Decoders");
+        self.tabs.show(Tab::Decoders);
         self.press("Add decoder…");
         self.heard_until("the dialog", |said| said.iter().any(|l| l == "SWD"));
         self.press("SWD");
@@ -564,7 +550,7 @@ impl Scene {
     fn settled(&mut self) -> Vec<String> {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
-            self.drawn(vec![]);
+            self.whole(vec![]);
             let lines = copied(self);
             if !lines.iter().any(|l| l.contains(WAITING)) && !self.viewer.busy() {
                 return lines;
@@ -577,11 +563,11 @@ impl Scene {
     /// Clicks the middle of the plot, which places A and gives the plot the keys, and draws
     /// until every figure is read.
     fn click_plot(&mut self) {
-        let nodes = self.drawn(vec![]);
+        let nodes = self.whole(vec![]);
         let (_, plot) = (nodes.iter())
             .find(|(l, _)| l.starts_with("Plot."))
             .expect("the plot");
-        self.click_drawn(plot.center());
+        self.click(plot.center());
         assert!(self.cursors.ticks()[0].is_some(), "the click placed A");
         self.settled();
     }
@@ -709,10 +695,7 @@ fn pressed_with(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
 
 /// The text of what `frame` copies, one line each, as it stands after the last frame.
 fn copied(capture: &Capture) -> Vec<String> {
-    let answer = capture.viewer.answer();
-    let shown = capture.readout(answer.as_deref());
-    let text = capture.copied(&capture.measurements, &shown);
-    text.lines().map(str::to_owned).collect()
+    capture.copied().lines().map(str::to_owned).collect()
 }
 
 /// The lowest row's height handle: where the graph's foot is.

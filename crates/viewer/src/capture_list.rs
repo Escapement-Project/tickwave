@@ -1,10 +1,9 @@
-//! A capture converted as it opened, while it is shaped: the list under the view that describes
-//! it, as the Open page's form does, and the bar under the toolbar that says what the conversion
-//! found. The list and the view edit one shape: a channel's move and trim in its Time fields, its
-//! name as typed, whether it is taken, and its row's place. The list's fields are what Save
-//! converts the capture with. A merge being made has the same list, its rows under a head row a
-//! recording, which gives the recording's alignment in time and Remove; Save merges the
-//! recordings with its fields.
+//! A capture converted as it opened, while it is shaped: the list in the Channels tab that
+//! describes it, as the Open page's form does, and what the conversion found. The list and the view
+//! edit one shape: a channel's move and trim in its Time fields, its name as typed, whether it is
+//! taken, and its row's place. The list's fields are what Save converts the capture with. A merge
+//! being made has the same list, its rows under a head row a recording, which gives the recording's
+//! alignment in time and Remove; Save merges the recordings with its fields.
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -26,7 +25,7 @@ use escapement_tickwave_import::convert::{Found, Settings};
 use escapement_tickwave_import::derive::{self, Derive};
 use escapement_tickwave_import::merge;
 
-use crate::capture::Capture;
+use crate::capture::{Capture, Ticked};
 use crate::capture_words::{
     SELECT_FIRST, Trimmed, Unreadable, align_label, bad_time, beside_facts, capture_facts,
     channel_about, merging_facts, merging_heading, meta_of, not_merged, notes_in, recording_about,
@@ -45,38 +44,11 @@ use crate::save::{Carry, Chosen, MergePlan, Origin, Written};
 use crate::setup::{self, Setup};
 use crate::source::filename;
 
-/// The list's height until the reader drags it, and the least it takes.
-const LIST_HEIGHT: f32 = 268.0;
-const LIST_LEAST: f32 = 120.0;
-
-/// The list as last drawn. One for the window, as egui keeps the height the reader drags it to: a
-/// capture opened over another finds the list as that one left it.
-#[derive(Clone, Copy)]
-pub struct Drawn {
-    pub height: f32,
-    /// How much of its height it gives the Measurements panel.
-    lent: f32,
-}
-
-impl Drawn {
-    fn id() -> egui::Id {
-        egui::Id::unique("capture list drawn")
-    }
-
-    pub fn load(ctx: &egui::Context) -> Self {
-        let first = Self {
-            height: LIST_HEIGHT,
-            lent: 0.0,
-        };
-        ctx.data(|d| d.get_temp(Self::id())).unwrap_or(first)
-    }
-}
-/// The widths of a row's Name and Unit fields, and of a Time field.
-const NAME_WIDTH: f32 = 160.0;
-const UNIT_WIDTH: f32 = 64.0;
-const TIME_WIDTH: f32 = 120.0;
+/// The width of a row's tick, and of its Unit field.
+const TICK_WIDTH: f32 = 24.0;
+const UNIT_WIDTH: f32 = 56.0;
 /// Between the list's columns.
-const GAP: f32 = 16.0;
+const GAP: f32 = 8.0;
 /// The most a block aims for, in KiB, as the command line's `--block-kib` takes, and the zstd
 /// levels it takes.
 const MOST_BLOCK_KIB: u32 = 2048;
@@ -198,6 +170,10 @@ pub struct Listed {
     pub removed: Option<usize>,
     /// The form added a channel: the capture is to be converted again with these.
     pub add: Option<Adding>,
+    /// Each channel of no row whose tick changed, and whether it shows now.
+    pub shown: Vec<(usize, bool)>,
+    /// The channel whose menu was asked for, and where.
+    pub menu: Option<(usize, egui::Pos2)>,
 }
 
 /// What a capture is converted again with for its list to have a channel worked out from its own:
@@ -296,31 +272,13 @@ struct Saving {
     result: Pending<Result<Written, String>>,
 }
 
-/// What was pressed on the capture bar: Save asks where; Shape again puts the saved recording away
-/// for the capture. The bar acts on the rest itself.
+/// What was pressed of a capture's in the row at the foot: Save asks where; Cancel stops one; Shape
+/// again puts the saved recording away for the capture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pressed {
     Save,
     Cancel,
-    Trim,
     ShapeAgain,
-}
-
-/// What Save's place on the capture bar holds.
-enum Place<'a> {
-    /// Save, with the recording's name.
-    Save(&'a str),
-    Cancel,
-    ShapeAgain,
-}
-
-/// What the capture bar says after its controls.
-enum Line<'a> {
-    /// What the conversion found: its size and time, and how the analog channels are stored;
-    /// after a Save, what it says of the notes and decoders it carried.
-    Facts(&'a str, &'a str, Option<&'a str>),
-    /// How far a Save has got.
-    Saving(String),
 }
 
 /// A recording Save wrote from a capture or a merge, while what it came from waits to be shaped
@@ -1231,31 +1189,25 @@ impl Shaping {
         trimmed(&channels, self.timebase)
     }
 
-    /// The bar under the toolbar: Save, Cancel in its place while it runs; Trim to the selection,
-    /// which trims to the view's `selection`; then what the conversion found, the recording's size
-    /// and how long it took, or how much of it Save writes once a channel is trimmed, and how each
-    /// analog channel is stored, or while Save runs, how far it has got. What was pressed.
-    pub fn bar(&mut self, ui: &mut egui::Ui, selection: Option<Range<i64>>) -> Option<Pressed> {
-        let idle = self.saving.is_none();
-        let place = match idle {
-            true => Place::Save(&self.recording),
-            false => Place::Cancel,
-        };
-        let trimmed = self.trimmed();
-        let line = match &self.saving {
-            None => Line::Facts(trimmed.as_ref().unwrap_or(&self.took), &self.stored, None),
-            Some(saving) if saving.copying => {
-                Line::Saving(format!("Saving {}", filename(&saving.destination)))
-            }
-            Some(saving) => Line::Saving(saving.converting.0.line()),
-        };
-        let pressed = bar(ui, &self.recording, place, idle, line);
-        match pressed {
-            Some(Pressed::Cancel) => self.saving = None,
-            Some(Pressed::Trim) => self.trim_to(selection),
-            _ => {}
-        }
-        pressed
+    /// What the conversion found: the recording's size and how long it took, or how much of the
+    /// capture Save writes once a channel is trimmed, and how each analog channel is stored.
+    pub fn found(&self) -> Option<String> {
+        let took = self.trimmed().unwrap_or_else(|| self.took.clone());
+        said([&took, &self.stored, ""])
+    }
+
+    /// How far a Save has got.
+    pub fn saves(&self) -> Option<String> {
+        let saving = self.saving.as_ref()?;
+        Some(match saving.copying {
+            true => format!("Saving {}", filename(&saving.destination)),
+            false => saving.converting.0.line(),
+        })
+    }
+
+    /// Cancel: a Save under way stops.
+    pub fn cancel_save(&mut self) {
+        self.saving = None;
     }
 
     /// The capture as the list's heading names it.
@@ -1278,89 +1230,63 @@ impl Shaping {
         saving.result.stop();
     }
 
-    /// The list under the view: the capture's name, what it offers and what the reader left out,
-    /// Take none or Take all, a row a channel (Take, In the capture, Name, an analog channel's
-    /// Unit, and Time, which opens the channel's move and trim under it), the rate where the capture
-    /// records none, Title, and Encoding's level, block size and metadata. A merge's has its own
-    /// heading and facts, its rows under a head row a recording, which gives its name, Aligned by
-    /// and Remove, In its recording for In the capture, and the merge note after its rows. A
-    /// capture's has the form for a channel worked out from its own. It takes nothing while
-    /// `converting`, as the capture is converted again. It gives up `lend` of its height, as far as
-    /// the least it takes, and has it back once `lend` is less: the Measurements panel opens in
-    /// that room, and the view's rows stay where they are.
+    /// The list, in the Channels tab: under a head with the capture's name, Take none or Take all,
+    /// and Trim to the view's `selection`, what the capture offers and what the reader left out, a
+    /// row a channel, a merge's under a head row a recording, those of the `others`, the form for a
+    /// channel worked out from a capture's, the rate where the capture records none, Title, and
+    /// Encoding; and at its foot what the conversion found. It takes nothing while `converting`, as
+    /// the capture is converted again.
     pub fn list(
         &mut self,
         ui: &mut egui::Ui,
         palette: &Palette,
-        lend: f32,
+        (selection, others): (Option<Range<i64>>, Vec<Ticked>),
         converting: bool,
     ) -> Listed {
         let mut listed = Listed::default();
+        // While Save runs it converts what the list said when it was pressed.
         let idle = self.saving.is_none() && !converting;
-        let drawn = Drawn::load(ui.ctx());
-        let whole = drawn.height + drawn.lent;
-        let lent = lend.min(whole - LIST_LEAST).max(0.0);
-        let panel = egui::Panel::bottom("capture list")
-            .frame(look::paged(ui))
-            .resizable(true);
-        // The height given for the frame it changes in is the one egui keeps from then on.
-        let panel = if lent == drawn.lent {
-            panel
-                .default_size(LIST_HEIGHT)
-                .size_range(LIST_LEAST..=(ui.available_height() - 120.0).max(LIST_LEAST))
-        } else {
-            panel.exact_size(whole - lent)
-        };
-        let shown = panel.show(ui, |ui| {
-            let bands = look::Bands::new(ui);
-            egui::ScrollArea::vertical()
-                .id_salt("capture list")
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    // While Save runs it converts what the list said when it was pressed.
-                    ui.add_enabled_ui(idle, |ui| listed = self.draw(ui, palette, &bands));
-                });
+        let name = self.name.clone();
+        look::head(ui, &name, None, |ui| {
+            ui.add_enabled_ui(idle, |ui| {
+                if ui.button("Trim to the selection").clicked() {
+                    self.trim_to(selection);
+                }
+                listed.taken = self.take_all(ui);
+            });
         });
-        look::panel_grip(ui, palette, "capture list", shown.response.rect);
-        let height = shown.response.rect.height();
-        ui.data_mut(|d| d.insert_temp(Drawn::id(), Drawn { height, lent }));
+        if let Some(found) = self.found() {
+            let frame = egui::Frame::new().inner_margin(look::BAND_ROOM);
+            egui::Panel::bottom("what the conversion found")
+                .frame(frame)
+                .show(ui, |ui| {
+                    let found = ui.add(egui::Label::new(look::quiet(ui, found)).wrap());
+                    live(ui, found.id);
+                });
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("capture list")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_enabled_ui(idle, |ui| self.draw(ui, palette, others, &mut listed));
+            });
         listed
     }
 
-    fn draw(&mut self, ui: &mut egui::Ui, palette: &Palette, bands: &look::Bands) -> Listed {
-        ui.label(egui::RichText::new(&self.name).strong());
-        let facts = ui.add(egui::Label::new(&self.facts).wrap());
-        live(ui, facts.id);
-        if !self.beside_facts.is_empty() {
-            let text = egui::RichText::new(&self.beside_facts).weak();
-            let beside = ui.add(egui::Label::new(text).wrap());
-            live(ui, beside.id);
-        }
-        if !self.taken.is_empty() {
-            let taken = ui.add(egui::Label::new(&self.taken).wrap());
-            live(ui, taken.id);
-        }
-        let mut taken = self.take_all(ui);
-        let widths = self.widths(ui, palette);
-        // Every cell of a row as tall as a button, so each control sits on the row's middle and
-        // a field fills its cell.
-        let body = ui.text_style_height(&egui::TextStyle::Body);
-        let height = (ui.spacing().interact_size.y).max(
-            ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
-        );
-        let from = match self.of {
-            Of::Capture { .. } => "In the capture",
-            Of::Merge { .. } => "In its recording",
-        };
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP;
-            for (column, width) in ["Take", from, "Name", "Unit", "Time"]
-                .into_iter()
-                .zip(widths)
-            {
-                cell(ui, width, body, |ui| {
-                    ui.label(egui::RichText::new(column).weak());
-                });
+    fn draw(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        others: Vec<Ticked>,
+        listed: &mut Listed,
+    ) {
+        look::band(ui, |ui| {
+            let beside = look::quiet(ui, &self.beside_facts);
+            for text in [(&self.facts).into(), beside, (&self.taken).into()] {
+                if !text.is_empty() {
+                    let said = ui.add(egui::Label::new(text).wrap());
+                    live(ui, said.id);
+                }
             }
         });
         // What each channel worked out from others says it's from, by the names typed.
@@ -1372,54 +1298,33 @@ impl Shaping {
                 row.about = about;
             }
         }
+        let widths = self.widths(ui);
         // A capture's rows, under no head; a merge's, each recording's under its head, in the
         // list's order.
         let rows = &mut self.rows;
         let naming = self.naming.take().filter(|_| ui.is_enabled());
-        let (mut take_times, mut take_align, mut remove) = (None, None, None);
-        let (mut take_away, mut add) = (None, None);
-        bands.head_ends(ui);
-        match &mut self.of {
-            Of::Capture { .. } => {
-                for (r, row) in rows.iter_mut().enumerate() {
-                    match row_ui(ui, row, widths, height, palette, naming, &mut taken) {
+        let (mut take_times, mut take_align, mut take_away) = (None, None, None);
+        column_heads(ui, widths);
+        look::rows(ui, |ui| {
+            let mut every = |ui: &mut egui::Ui, of: Option<usize>, listed: &mut Listed| {
+                for (r, row) in rows.iter_mut().enumerate().filter(|(_, r)| r.input == of) {
+                    match row_ui(ui, row, widths, naming, listed) {
                         Some(InRow::Times) => take_times = Some(r),
                         Some(InRow::Remove) => take_away = Some(r),
                         None => {}
                     }
                 }
-                bands.foot_starts(ui);
+            };
+            let Of::Merge { heads } = &mut self.of else {
+                return every(ui, None, listed);
+            };
+            for (g, head) in heads.iter_mut().enumerate() {
+                let (aligned, removed) = head_ui(ui, head, palette);
+                take_align = take_align.or(aligned.then_some(g));
+                listed.removed = listed.removed.or(removed.then_some(g));
+                every(ui, Some(g), listed);
             }
-            Of::Merge { heads } => {
-                let body = egui::TextStyle::Body.resolve(ui.style());
-                let width = (heads.iter())
-                    .map(|h| text_width(ui, &h.name, &body))
-                    .fold(0.0, f32::max);
-                // As wide as the widest alignment under a second this merge's tick writes.
-                let tb = self.timebase;
-                let second = i64::try_from(tb.num() / tb.den()).unwrap_or(i64::MAX);
-                let longest = time_of(1 - second.max(2), tb);
-                let field = text_width(ui, &longest, &palette.figures)
-                    + 2.0 * ui.spacing().button_padding.x;
-                let field = field.max(TIME_WIDTH);
-                for (g, head) in heads.iter_mut().enumerate() {
-                    let (aligned, removed) = head_ui(ui, head, [width, field], height, palette);
-                    take_align = take_align.or(aligned.then_some(g));
-                    remove = remove.or(removed.then_some(g));
-                    for (r, row) in rows.iter_mut().enumerate() {
-                        if row.input == Some(g)
-                            && row_ui(ui, row, widths, height, palette, naming, &mut taken)
-                                .is_some()
-                        {
-                            take_times = Some(r);
-                        }
-                    }
-                }
-                bands.foot_starts(ui);
-                ui.add_space(8.0);
-                ui.add(egui::Label::new(egui::RichText::new(MERGE_NOTE).weak()).wrap());
-            }
-        }
+        });
         if let Some(r) = take_times {
             self.take_times(r);
         }
@@ -1427,42 +1332,53 @@ impl Shaping {
             self.take_align(g);
         }
         if let Some(r) = take_away {
-            taken.extend(self.take_away(r).map(|c| (c, false)));
+            (listed.taken).extend(self.take_away(r).map(|c| (c, false)));
         }
-        let choices = self.choices();
-        if !choices.is_empty() {
-            ui.add_space(8.0);
-            if let Some(asked) = self.deriving.show(ui, &choices, height) {
+        if !others.is_empty() {
+            look::heading(ui, "Derived in the recordings");
+            look::rows(ui, |ui| {
+                for mut other in others {
+                    let (changed, menu) = other.show(ui, palette);
+                    (listed.shown).extend(changed.then_some((other.channel, other.shown)));
+                    listed.menu = listed.menu.or(menu.map(|at| (other.channel, at)));
+                }
+            });
+        }
+        look::band(ui, |ui| {
+            if let Of::Merge { .. } = self.of {
+                ui.add(egui::Label::new(look::quiet(ui, MERGE_NOTE)).wrap());
+            }
+            let choices = self.choices();
+            if !choices.is_empty()
+                && let Some(asked) = self.deriving.show(ui, &choices, look::TALL)
+            {
                 match self.adding(asked) {
                     Ok(adding) => {
                         self.deriving = Default::default();
-                        add = Some(adding);
+                        listed.add = Some(adding);
                     }
                     Err(why) => self.deriving.problem = Some(why),
                 }
             }
-        }
+            self.rest(ui);
+        });
+    }
+
+    /// The list's fields that are of no one channel.
+    fn rest(&mut self, ui: &mut egui::Ui) {
         if self.rate_missing {
-            ui.add_space(8.0);
             ui.label("Sample rate");
-            let rate = ui.add(
-                egui::TextEdit::singleline(&mut self.rate)
-                    .hint_text("from the edges")
-                    .desired_width(NAME_WIDTH),
-            );
+            let rate = egui::TextEdit::singleline(&mut self.rate).hint_text("from the edges");
+            let rate = ui.add(rate.desired_width(160.0));
             named(ui, &rate, "Sample rate");
-            ui.label(
-                egui::RichText::new(
-                    "This export doesn't record its digital channels' sample rate. Leave it \
-                     empty to infer it from the edges, or give the rate the capture ran at, \
-                     such as 50M.",
-                )
-                .weak(),
-            );
+            let how = "This export doesn't record its digital channels' sample rate. Leave it \
+                       empty to infer it from the edges, or give the rate the capture ran at, \
+                       such as 50M.";
+            ui.add(egui::Label::new(look::quiet(ui, how)).wrap());
         }
-        ui.add_space(8.0);
         ui.label("Title");
-        let title = ui.add(egui::TextEdit::singleline(&mut self.title).desired_width(320.0));
+        let title = egui::TextEdit::singleline(&mut self.title).desired_width(f32::INFINITY);
+        let title = ui.add(title);
         named(ui, &title, "Title");
         egui::CollapsingHeader::new("Encoding")
             .id_salt("capture encoding")
@@ -1479,15 +1395,10 @@ impl Shaping {
                     egui::TextEdit::multiline(&mut self.meta)
                         .hint_text("firmware = verge")
                         .desired_rows(3)
-                        .desired_width(320.0),
+                        .desired_width(f32::INFINITY),
                 );
                 named(ui, &meta, "Metadata, one key = value a line");
             });
-        Listed {
-            taken,
-            removed: remove,
-            add,
-        }
     }
 
     /// Whether the list has a row for `channel`.
@@ -1549,35 +1460,19 @@ impl Shaping {
         Some(self.rows.remove(r).channel)
     }
 
-    /// The columns' widths: Take's, In the capture's or In its recording's widest, Name's and
-    /// Unit's fields', and Time's button as wide as its wider words.
-    fn widths(&self, ui: &egui::Ui, palette: &Palette) -> [f32; 5] {
-        let width = |job: egui::text::LayoutJob| ui.fonts_mut(|f| f.layout_job(job).size().x);
-        let body = egui::TextStyle::Body.resolve(ui.style());
+    /// The columns' widths: Take's, Name's, which has what the others leave, Unit's, Time's button
+    /// as wide as its widest words, and the menu's.
+    fn widths(&self, ui: &egui::Ui) -> [f32; 5] {
         let button = egui::TextStyle::Button.resolve(ui.style());
-        let color = ui.visuals().text_color();
-        // A row's own name in one line, any newline in it included.
-        let own = |r: &Row| {
-            width(egui::text::LayoutJob::simple_singleline(
-                r.own.clone(),
-                body.clone(),
-                color,
-            ))
-        };
-        let take = text_width(ui, "Take", &body).max(ui.spacing().icon_width);
-        let from = match self.of {
-            Of::Capture { .. } => "In the capture",
-            Of::Merge { .. } => "In its recording",
-        };
-        let capture = (self.rows.iter())
-            .map(|r| own(r) + 6.0 + width(figured(&r.about, ui, palette)))
-            .fold(text_width(ui, from, &body), f32::max);
         let mut words = vec!["Time ▸", "Time ▾"];
         if self.rows.iter().any(|r| r.derived.is_some()) {
             words.push("Remove");
         }
         let time = widest(ui, &words, &button) + 2.0 * ui.spacing().button_padding.x;
-        [take, capture, NAME_WIDTH, UNIT_WIDTH, time]
+        let others = TICK_WIDTH + UNIT_WIDTH + time + look::MORE + 4.0 * GAP;
+        let whole = ui.available_width() - 2.0 * f32::from(look::SIDES);
+        let name = (whole - others).max(0.0);
+        [TICK_WIDTH, name, UNIT_WIDTH, time, look::MORE]
     }
 
     /// Take none while every channel is taken, else Take all: one button whose words swap, as
@@ -1644,14 +1539,17 @@ impl Shaping {
 }
 
 impl Saved {
-    /// The bar under the toolbar once Save has written the recording, laid out as the shaped
-    /// capture's: Shape again in Save's place, Trim to the selection held there disabled, then what
-    /// the Save's conversion found. Whether Shape again was pressed.
-    pub fn bar(&self, ui: &mut egui::Ui) -> Option<Pressed> {
-        let recording = (self.again.stage.shaping()).map_or("", |s| s.recording.as_str());
-        let line = Line::Facts(&self.took, &self.stored, self.carried.as_deref());
-        bar(ui, recording, Place::ShapeAgain, false, line)
+    /// What the Save's conversion found, and what it carried.
+    pub fn found(&self) -> Option<String> {
+        let carried = self.carried.as_deref().unwrap_or_default();
+        said([&self.took, &self.stored, carried])
     }
+}
+
+/// The `parts` there are, as one line.
+fn said(parts: [&str; 3]) -> Option<String> {
+    let said: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+    (!said.is_empty()).then(|| said.join("  "))
 }
 
 /// What the capture's reader left out, each with why, in the form its words take it.
@@ -1665,63 +1563,6 @@ fn notes(described: &Described) -> Vec<String> {
     described.notes.iter().map(ToString::to_string).collect()
 }
 
-/// The capture bar under the toolbar, as wide a place for Save as its widest words, Save
-/// `recording`, Cancel and Shape again need, so each stands where the others did; and Trim to the
-/// selection where `trim`.
-fn bar(
-    ui: &mut egui::Ui,
-    recording: &str,
-    place: Place,
-    trim: bool,
-    line: Line,
-) -> Option<Pressed> {
-    let mut pressed = None;
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let save = format!("Save {recording}");
-    let width =
-        widest(ui, &[&save, "Cancel", "Shape again"], &font) + 2.0 * ui.spacing().button_padding.x;
-    egui::Panel::top("capture bar")
-        .resizable(false)
-        .frame(
-            egui::Frame::new()
-                .fill(ui.visuals().panel_fill)
-                .inner_margin(egui::Margin::symmetric(16, 6)),
-        )
-        .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = GAP;
-                let (words, says) = match place {
-                    Place::Save(name) => (format!("Save {name}"), Pressed::Save),
-                    Place::Cancel => ("Cancel".into(), Pressed::Cancel),
-                    Place::ShapeAgain => ("Shape again".into(), Pressed::ShapeAgain),
-                };
-                let button = egui::Button::new(words).min_size(egui::vec2(width, 0.0));
-                if ui.add(button).clicked() {
-                    pressed = Some(says);
-                }
-                let button = egui::Button::new("Trim to the selection");
-                if ui.add_enabled(trim, button).clicked() {
-                    pressed = Some(Pressed::Trim);
-                }
-                match line {
-                    Line::Facts(took, stored, carried) => {
-                        for said in [took, stored, carried.unwrap_or_default()] {
-                            if !said.is_empty() {
-                                let line = ui.label(said);
-                                live(ui, line.id);
-                            }
-                        }
-                    }
-                    Line::Saving(said) => {
-                        let line = ui.label(said);
-                        live(ui, line.id);
-                    }
-                }
-            });
-        });
-    pressed
-}
-
 /// What was done in a row of the list.
 enum InRow {
     /// A Time field was left with other text than the shape wrote, which the shape then takes.
@@ -1730,152 +1571,148 @@ enum InRow {
     Remove,
 }
 
-/// A channel's row, `widths` its columns' and `height` tall, and its Time fields under it while
-/// open: a change of Take goes in `taken`, and its Name takes the focus where it is `naming`. One worked out from others says its unit and has Remove
-/// for Time: it lies where they do.
+/// What stands over each column of `widths`.
+fn column_heads(ui: &mut egui::Ui, widths: [f32; 5]) {
+    let height = ui.text_style_height(&egui::TextStyle::Small).ceil() + 4.0;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        ui.add_space(f32::from(look::SIDES));
+        for (words, width) in ["", "Name", "Unit", "Time", ""].into_iter().zip(widths) {
+            cell(ui, width, height, |ui| {
+                ui.label(look::quiet(ui, words));
+            });
+        }
+    });
+}
+
+/// A channel's row, `widths` its columns', what it is in the capture under its Name, and its Time
+/// fields under that while open. Its Name takes the focus where it is `naming`. One worked out from
+/// others says its unit and has Remove for Time: it lies where they do.
 fn row_ui(
     ui: &mut egui::Ui,
     row: &mut Row,
     widths: [f32; 5],
-    height: f32,
-    palette: &Palette,
     naming: Option<usize>,
-    taken: &mut Vec<(usize, bool)>,
+    listed: &mut Listed,
 ) -> Option<InRow> {
-    let mut removed = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = GAP;
-        cell(ui, widths[0], height, |ui| {
-            let take = ui.checkbox(&mut row.take, "");
-            let label = format!("Take {}", row.source);
-            take.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::CheckBox, true, row.take, &label)
+    let [take, name, unit, time, _] = widths;
+    let tall = |width| egui::vec2(width, look::TALL);
+    let (mut removed, mut left) = (false, false);
+    look::entry(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            cell(ui, take, look::TALL, |ui| {
+                let take = ui.checkbox(&mut row.take, "");
+                let label = format!("Take {}", row.source);
+                take.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::CheckBox, true, row.take, &label)
+                });
+                if take.changed() {
+                    listed.taken.push((row.channel, row.take));
+                }
             });
-            if take.changed() {
-                taken.push((row.channel, row.take));
-            }
-        });
-        cell(ui, widths[1], height, |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            ui.label(&row.own);
-            ui.label(figured(&row.about, ui, palette));
-        });
-        cell(ui, widths[2], height, |ui| {
             let label = format!("Name for {}", row.source);
-            let name = field(ui, &mut row.name, egui::vec2(widths[2], height), &label);
+            let edit = field(ui, &mut row.name, tall(name), &label);
             if naming == Some(row.channel) {
-                take_whole(&name, &row.name);
-                name.scroll_to_me(None);
+                take_whole(&edit, &row.name);
+                edit.scroll_to_me(None);
             }
-        });
-        cell(ui, widths[3], height, |ui| {
+            cell(ui, unit, look::TALL, |ui| {
+                if row.derived.is_some() {
+                    ui.label(&row.unit);
+                } else if row.analog {
+                    let label = format!("Unit for {}", row.source);
+                    field(ui, &mut row.unit, tall(unit), &label);
+                }
+            });
             if row.derived.is_some() {
-                ui.label(&row.unit);
-            } else if row.analog {
-                let label = format!("Unit for {}", row.source);
-                field(ui, &mut row.unit, egui::vec2(widths[3], height), &label);
-            }
-        });
-        cell(ui, widths[4], height, |ui| {
-            let size = egui::vec2(widths[4], height);
-            if row.derived.is_some() {
-                let remove = ui.add(egui::Button::new("Remove").min_size(size));
+                let remove = ui.add(egui::Button::new("Remove").min_size(tall(time)));
                 named(ui, &remove, &format!("Remove {}", row.source));
                 removed = remove.clicked();
-                return;
-            }
-            let words = if row.times_open {
-                "Time ▾"
             } else {
-                "Time ▸"
-            };
-            let button = egui::Button::new(words).min_size(size);
-            let time = ui.add(button);
-            let label = format!("Time of {}", row.source);
-            let open = row.times_open;
-            ui.ctx().accesskit_node_builder(time.id, |node| {
-                node.set_label(label);
-                node.set_expanded(open);
-            });
-            if time.clicked() {
-                row.times_open = !row.times_open;
-            }
-        });
-    });
-    let mut left = false;
-    if row.times_open {
-        // In a line of its own under the row, so the columns keep their widths, as tall as a row
-        // so each label sits beside its field's middle.
-        let line = egui::vec2(ui.available_width(), height);
-        let layout = egui::Layout::left_to_right(egui::Align::Center);
-        ui.allocate_ui_with_layout(line, layout, |ui| {
-            ui.add_space(widths[0] + GAP);
-            for (k, (shown, before, after)) in TIMES.into_iter().enumerate() {
-                ui.label(shown);
-                let size = egui::vec2(TIME_WIDTH, height);
-                let edit = ui.add_sized(size, egui::TextEdit::singleline(&mut row.times[k]));
-                let (label, unreadable) = (
-                    format!("{before} {} {after}", row.source),
-                    row.unreadable[k],
-                );
-                ui.ctx().accesskit_node_builder(edit.id, |node| {
+                let words = match row.times_open {
+                    true => "Time ▾",
+                    false => "Time ▸",
+                };
+                let button = ui.add(egui::Button::new(words).min_size(tall(time)));
+                let label = format!("Time of {}", row.source);
+                let open = row.times_open;
+                ui.ctx().accesskit_node_builder(button.id, |node| {
                     node.set_label(label);
-                    if unreadable {
-                        node.set_invalid(egui::accesskit::Invalid::True);
-                    }
+                    node.set_expanded(open);
                 });
-                left |= edit.lost_focus() && row.times != row.written;
-                ui.add_space(GAP - ui.spacing().item_spacing.x);
+                if button.clicked() {
+                    row.times_open = !row.times_open;
+                }
+            }
+            if let Some(at) = look::more(ui, &row.source) {
+                listed.menu = Some((row.channel, at));
             }
         });
-    }
+        let under = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
+            ui.horizontal(|ui| {
+                ui.add_space(take + GAP);
+                ui.spacing_mut().item_spacing.x = GAP;
+                add(ui);
+            });
+        };
+        ui.spacing_mut().interact_size.y = 0.0;
+        under(ui, &mut |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(look::quiet(ui, &row.own).color(ui.visuals().text_color()));
+            ui.add(egui::Label::new(look::quiet(ui, &row.about)).truncate());
+        });
+        if row.times_open {
+            let width = ((ui.available_width() - take - 3.0 * GAP) / 3.0).floor();
+            under(ui, &mut |ui| {
+                for (k, (shown, before, after)) in TIMES.into_iter().enumerate() {
+                    ui.vertical(|ui| {
+                        ui.label(look::quiet(ui, shown));
+                        let label = format!("{before} {} {after}", row.source);
+                        let edit = field(ui, &mut row.times[k], tall(width), &label);
+                        say_unreadable(ui, &edit, row.unreadable[k]);
+                        left |= edit.lost_focus() && row.times != row.written;
+                    });
+                }
+            });
+        }
+    });
     match removed {
         true => Some(InRow::Remove),
         false => left.then_some(InRow::Times),
     }
 }
 
-/// A merge's recording's head row, its name in a column `widths[0]` wide so each head's controls
-/// stand under the others', then Aligned by, its field `widths[1]` wide and its figures tabular,
-/// and Remove. Whether the field was left with other text than the shape wrote, which the shape
-/// then takes, and whether Remove was pressed.
-fn head_ui(
-    ui: &mut egui::Ui,
-    head: &mut Head,
-    [width, field]: [f32; 2],
-    height: f32,
-    palette: &Palette,
-) -> (bool, bool) {
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = GAP;
-        cell(ui, width, height, |ui| {
-            ui.label(egui::RichText::new(&head.name).strong());
+fn say_unreadable(ui: &egui::Ui, edit: &egui::Response, unreadable: bool) {
+    if unreadable {
+        ui.ctx().accesskit_node_builder(edit.id, |node| {
+            node.set_invalid(egui::accesskit::Invalid::True);
         });
-        let aligned = ui
-            .scope(|ui| {
-                ui.label("Aligned by");
-                let size = egui::vec2(field, height);
-                let text =
-                    egui::TextEdit::singleline(&mut head.align).font(palette.figures.clone());
-                let edit = ui.add_sized(size, text);
-                let (label, unreadable) = (align_label(&head.name), head.unreadable);
-                ui.ctx().accesskit_node_builder(edit.id, |node| {
-                    node.set_label(label);
-                    if unreadable {
-                        node.set_invalid(egui::accesskit::Invalid::True);
-                    }
-                });
-                edit.lost_focus() && head.align != head.written
-            })
-            .inner;
-        let remove = ui.button("Remove");
-        let label = remove_label(&head.name);
-        ui.ctx()
-            .accesskit_node_builder(remove.id, |node| node.set_label(label));
-        (aligned, remove.clicked())
-    })
-    .inner
+    }
+}
+
+/// A merge's recording's head row: its name with Remove, and under them Aligned by, its figures
+/// tabular. Whether the field was left with other text than the shape wrote, which the shape then
+/// takes, and whether Remove was pressed.
+fn head_ui(ui: &mut egui::Ui, head: &mut Head, palette: &Palette) -> (bool, bool) {
+    let (mut aligned, mut removed) = (false, false);
+    look::entry(ui, |ui| {
+        look::titled(ui, palette, &head.name, "", |ui| {
+            let remove = ui.button("Remove");
+            named(ui, &remove, &remove_label(&head.name));
+            removed = remove.clicked();
+        });
+        ui.horizontal(|ui| {
+            ui.label(look::quiet(ui, "Aligned by"));
+            let text = egui::TextEdit::singleline(&mut head.align).font(palette.figures.clone());
+            let edit = ui.add_sized([ui.available_width(), look::TALL], text);
+            named(ui, &edit, &align_label(&head.name));
+            say_unreadable(ui, &edit, head.unreadable);
+            aligned = edit.lost_focus() && head.align != head.written;
+        });
+    });
+    (aligned, removed)
 }
 
 /// The widest of `texts` in `font`: the width a control takes so it keeps its place as its words
@@ -1912,71 +1749,4 @@ pub(crate) fn take_whole(edit: &egui::Response, text: &str) {
     state.cursor.set_char_range(Some(all));
     state.store(&edit.ctx, edit.id);
     edit.request_focus();
-}
-
-/// `text` quiet, its figures in the figures font, so a column of counts lines up. Each part sits
-/// on the line's middle: the figures font stands taller than the words', and at the line's foot
-/// its figures would sit below them.
-pub(crate) fn figured(text: &str, ui: &egui::Ui, palette: &Palette) -> egui::text::LayoutJob {
-    let body = egui::TextStyle::Body.resolve(ui.style());
-    let color = ui.visuals().weak_text_color();
-    let mut job = egui::text::LayoutJob::default();
-    let mut rest = text;
-    while !rest.is_empty() {
-        let figure = |c: char| c.is_ascii_digit() || c == ',';
-        let first_figure = rest.chars().next().is_some_and(|c| c.is_ascii_digit());
-        let end = match first_figure {
-            true => rest.find(|c: char| !figure(c)).unwrap_or(rest.len()),
-            false => rest
-                .find(|c: char| c.is_ascii_digit())
-                .unwrap_or(rest.len()),
-        };
-        let font = if first_figure {
-            palette.figures.clone()
-        } else {
-            body.clone()
-        };
-        let format = egui::TextFormat {
-            valign: egui::Align::Center,
-            ..egui::TextFormat::simple(font, color)
-        };
-        job.append(&rest[..end], 0.0, format);
-        rest = &rest[end..];
-    }
-    job
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A channel's place in the capture: its figures stand on the line its words stand on, in the
-    /// desktop face's fonts.
-    #[test]
-    fn the_figures_stand_on_the_words_line() {
-        let ctx = egui::Context::default();
-        escapement_tickwave_desktop::install(&ctx);
-        let palette = Palette::from(&escapement_tickwave_desktop::DAY);
-        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let job = figured("digital, 15,286 edges", ui, &palette);
-            let galley = ui.fonts_mut(|f| f.layout_job(job));
-            let glyphs = galley.rows[0]
-                .glyphs
-                .iter()
-                .filter(|g| g.chr.is_alphanumeric());
-            let (figures, words): (Vec<&egui::epaint::text::Glyph>, Vec<_>) =
-                glyphs.partition(|g| g.chr.is_ascii_digit());
-            assert_eq!((figures.len(), words.len()), (5, 12));
-            let line = words[0].pos.y;
-            for g in figures.iter().chain(&words) {
-                assert!(
-                    (g.pos.y - line).abs() <= 0.5,
-                    "{:?} at {} on {line}",
-                    g.chr,
-                    g.pos.y
-                );
-            }
-        });
-        out.drop_without_applying_deltas();
-    }
 }

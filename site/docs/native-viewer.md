@@ -95,8 +95,8 @@ takes](viewer.md#opening-a-recording), and converts a capture first. A few thing
 - **What you opened last** is under Open recent, and in the window while nothing's open. It has the last
   ten. An address with a `?` in it isn't kept, because that part can hold a password.
 - **A recording you've had open before opens as you left it:** the stretch, the channels you hid or
-  moved, the cursors, and your decoders. For the way it was saved, choose As it was saved in the File
-  menu. Choose it again, and you have yours back.
+  moved, the cursors, your decoders, and the tab. For the way it was saved, choose As it was saved in
+  the File menu. Choose it again, and you have yours back.
 - **Notes beside a recording open with it.** You only choose `capture.tickwave`, and the app finds
   `capture.annotations.toml` next to it. That's its sidecar, a text file of notes and decoders. Open
   annotations… takes another one.
@@ -131,21 +131,35 @@ options. The app has to be beside `tickwave`, or on your `PATH`.
 
 ## Where things are
 
+Five tabs down the right edge open a panel beside the plot:
+
+| Tab | What's in it |
+|---|---|
+| Channels | which rows show. For a capture, their names, units and times |
+| Decoders | the decoders and their settings, and what they read |
+| Annotations | your notes, and Edit |
+| Measure | the readings at the cursors and of what you've selected |
+| Recording | how long it is, what it was captured with, and where it came from |
+
+Press the open tab to close the panel, and drag the panel's edge to make it wider. In a small window it
+goes under the plot, or over it.
+
+If you know the Open page, this is where its controls are:
+
 | On the Open page | In the app |
 |---|---|
-| Panel | It's there as soon as you have a decoder. The arrow at its top right folds it away |
-| Add decoder…, in the ⋯ menu | Decoders |
+| Panel, and Add decoder… in the ⋯ menu | Decoders |
 | Fit the whole capture, and zooming, in the ⋯ menu | View |
 | Save a picture, in the ⋯ menu | File. The picture has the rows that the window shows, so make the window taller for more |
 | Export…, in the ⋯ menu | File |
 | Show 2 hidden channels, in the ⋯ menu | Channels |
-| the readout | A, B and Δt are always at the bottom. Measurements opens the rest |
-| Edit annotations | Edit |
-| Details | File, then Recording details |
+| the readout | A, B and Δt are always at the bottom. Measure has the rest |
+| Edit annotations | Annotations, then Edit |
+| Details | Recording |
 | Persistence view | Persistence, at the end of the toolbar. It's only there if the recording comes with one |
-| Trim every channel to the selection, beside Save | Trim to the selection, beside Save |
+| Trim every channel to the selection, beside Save | Channels, then Trim to the selection |
 | Use the setup of a recording…, beside Save | File |
-| Shape again, beside Save | the same button as Save, once you've saved |
+| Save, and Shape again beside it | the right end of the bottom row |
 | the day and night switch | View. It follows your desktop until you choose Day or Night |
 
 [The keys](viewer.md#keys) are the same, and Home also works if you haven't clicked in the plot. Press
@@ -160,7 +174,8 @@ F1, and the app lists every key it has. Alt+F, Alt+V and Alt+H open the menus.
 | what you've selected | Zoom to it, Note this…, Copy for a page, Open in the browser |
 | a channel | Hide, and for an analog one Fit its values. A capture you haven't saved yet has more, such as Rename… |
 
-In the two lists, the Menu key and Shift+F10 open it too.
+In the two lists, the Menu key and Shift+F10 open it too. For a channel, so does the ⋯ beside its name in
+Channels.
 
 - **Note this…** starts a note on that stretch. For something decoded, it also fills in the channels it
   was read from and what it says.
@@ -184,15 +199,16 @@ In the two lists, the Menu key and Shift+F10 open it too.
   turn it off.
 - **Search the notes.** Annotations opens a list of them all. Type part of a label or an id, or
   choose a kind, and click a note to go to it. If any couldn't be shown, the list says which and why.
-- **Copy the measurements.** Copy, at the bottom, gives you every line as text.
+- **Copy the measurements.** Copy, at the bottom, gives you the cursors' times as text, and what Measure
+  says while it's open.
 - **Measure between two recordings before you've merged them.** [Every pair like
   this](viewer.md#from-one-channels-edge-to-anothers) works while you're still lining them up.
 
 ## Saving your notes
 
-Edit opens the editor beside the plot, and it works [as on the
+Edit, in Annotations, opens the editor, and it works [as on the
 page](viewer.md#editing-annotations). Once you've changed something, there's a Save button at the right
-end of the toolbar, and Ctrl+S does the same. It writes to your disk. Where depends on where the notes
+end of the bottom row, and Ctrl+S does the same. It writes to your disk. Where depends on where the notes
 are, and the editor names the file at its top:
 
 | Your notes are | Save writes |
@@ -223,7 +239,7 @@ The File menu has two more ways:
 
 ## Naming and trimming a capture
 
-A capture opens with a list of its channels under the plot. You name, move and trim them [as on the
+A capture opens with a list of its channels beside the plot. You name, move and trim them [as on the
 page](converter.md#converting-in-a-browser). A right-click on a row takes you to its place in the
 list: Rename… to its name, and on an analog row, Add a sensor's reading from it… to [the form for a
 sensor](converter.md#a-current-a-power-or-a-difference).
@@ -246,12 +262,12 @@ page](converter.md#adding-another-capture), and Save asks where the merged recor
 
 ## When something won't open
 
-The reason is in red on the toolbar. If there's no room for it, point at it to read the rest. [When a
+The reason is in red at the bottom. If it doesn't fit there, a box shows all of it. [When a
 recording won't open or convert](viewer.md#when-a-recording-wont-open-or-convert) says what to do
 about each one. These are the app's own:
 
 - **"… is a tickwave recording cut off before its end, or still being written."** If whatever was
-  writing it has stopped, press Repair a copy… on the toolbar. That writes a new file, such as
+  writing it has stopped, press Repair a copy… beside it. That writes a new file, such as
   `capture-repaired.tickwave`, and opens it. Yours stays as it is. If the recording is at an address
   or in a zip, get it onto your disk first.
 - **"Data did not load: …"** The app couldn't read a part of the recording, for example because it

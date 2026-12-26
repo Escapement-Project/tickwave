@@ -1,6 +1,6 @@
 //! A merge being made, shaped from its list and its view: a head row a recording, with its
 //! channels' rows under it keyed by their names in the merge, and a head band a recording in the
-//! view; the merge's heading and facts, In its recording and the merge note; Aligned by and the
+//! view; the merge's heading and facts, and the merge note; Aligned by and the
 //! head's grip setting one alignment; a derived channel shown while its operands are taken;
 //! Remove merging what is left, or showing the one left alone; the list's fields kept across it.
 //! Save merges the recordings with their sidecars and the list's settings, as merged.json's
@@ -11,7 +11,7 @@ use escapement_tickwave_egui::{Progress, ShapeState};
 
 use super::adding::{merged, named, showing, ticking};
 use super::converting::{data, settled};
-use super::shaping::{decoded, focus, key, node, nodes, started};
+use super::shaping::{decoded, focus, focus_where, key, node, nodes, started};
 use super::*;
 use crate::capture_words::{setting_time, ticks_of, time_of};
 
@@ -84,10 +84,10 @@ pub(super) fn merging(ctx: &Context) -> (tempfile::TempDir, App) {
 }
 
 /// The merge's list: its heading and facts, each recording's head row over its channels' rows,
-/// their Aligned by fields and Removes standing under each other, In its recording, no row for
+/// their Aligned by fields and Removes standing under each other, a tick alone for
 /// the energy fixture's derived P, the page's merge note; the view's groups, a recording's
 /// channels, derived ones among them; and Save on. A recording whose channels' names clash is
-/// named apart in the merge, its rows by those names, In its recording by its own; and each
+/// named apart in the merge, its rows by those names, with its own under each; and each
 /// recording's rows stay under one head where the merged file lists a derived channel later.
 #[test]
 fn the_list_heads_each_recordings_rows() {
@@ -99,7 +99,6 @@ fn the_list_heads_each_recordings_rows() {
         "Merging 2 recordings",
         "On one time axis, each at its own tick: identify-swd.tickwave, 1 ns; energy.tickwave, \
          10 ns.",
-        "In its recording",
     ] {
         assert!(
             all.iter().any(|n| n.value == words || n.label == words),
@@ -182,9 +181,9 @@ fn the_list_heads_each_recordings_rows() {
         assert_eq!(last - first + 1, places.len(), "{name}'s rows together");
     }
     let row = node(&all, "Take copy/DIO0").rect;
-    let shown = (all.iter())
-        .find(|n| n.value == "DIO0" && (n.rect.center().y - row.center().y).abs() < 1.0);
-    assert!(shown.is_some(), "In its recording: its own name");
+    let under = row.bottom()..row.bottom() + 20.0;
+    let shown = (all.iter()).find(|n| n.value == "DIO0" && under.contains(&n.rect.center().y));
+    assert!(shown.is_some(), "its own name, under that");
 }
 
 /// Aligned by and the head's grip set one alignment: 1 ms typed is 12,000,000 ticks at the
@@ -357,6 +356,25 @@ fn a_derived_channel_shows_while_its_operands_are_taken() {
     assert!(shown(&app), "and comes back with it");
 }
 
+/// No row of the list is a derived channel's, which Save doesn't write: under the rows, a tick
+/// hides it and shows it again.
+#[test]
+fn a_merges_derived_channel_has_a_tick_of_its_own() {
+    let ctx = desktop_context();
+    let (_dir, mut app) = merging(&ctx);
+    let p = channel(&app, "P");
+    let shown = |app: &App| app.capture.as_ref().unwrap().trace_order().contains(&p);
+    assert!(shown(&app));
+    for on in [false, true] {
+        focus_where(&mut app, &ctx, "P's tick", |l| l == "P");
+        frame(&mut app, &ctx, vec![key(egui::Key::Space)], false, None)
+            .drop_without_applying_deltas();
+        quiet(&mut app, &ctx);
+        assert_eq!(shown(&app), on);
+        assert_eq!(taken(&app, "V"), Some(true), "its operands stay");
+    }
+}
+
 /// Remove merges what is left again, the list's fields kept by row and by recording, times as
 /// times: 1 ms aligned at the merge's 12 GHz stays 1 ms at the 84 GHz a 7 MHz recording added
 /// brings, and again once it is removed. With one left, a recording opens alone with the sidecar
@@ -461,10 +479,6 @@ fn remove_merges_whats_left_or_shows_the_one_left() {
     assert!(capture.stage.shaping().is_some_and(|s| s.first().is_some()));
     let all = nodes(&mut app, &ctx);
     assert_eq!(node(&all, &format!("Name for {first}")).value, "AGAIN");
-    assert!(
-        all.iter()
-            .any(|n| n.value == "In the capture" || n.label == "In the capture")
-    );
 }
 
 /// The channels of the recording shown, by name, in its order.
@@ -657,8 +671,8 @@ fn save_writes_the_merge_the_cli_writes() {
         "what the merge left out, each note a sentence: {report}"
     );
     let said = quiet(&mut app, &ctx);
-    assert!(said.iter().any(|(l, _)| *l == took), "{said:?}");
-    assert!(said.iter().any(|(l, _)| *l == report), "{said:?}");
+    assert!(said.iter().any(|(l, _)| l.contains(&took)), "{said:?}");
+    assert!(said.iter().any(|(l, _)| l.contains(&report)), "{said:?}");
 
     press(&mut app, &ctx, "Shape again");
     let capture = app.capture.as_ref().unwrap();

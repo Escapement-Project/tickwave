@@ -25,7 +25,7 @@ pub enum Part {
 }
 
 impl Part {
-    fn text(&self) -> &str {
+    pub fn text(&self) -> &str {
         match self {
             Part::Words(t) | Part::Figures(t) | Part::Held { text: t, .. } => t,
         }

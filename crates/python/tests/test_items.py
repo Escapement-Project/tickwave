@@ -153,6 +153,25 @@ def test_what_isnt_there_is_named(caplog):
         rec.items("byte", 9, 5, "uart:line=TX")
 
 
+def test_the_first_edge_of_an_item_is_found_from_its_start(tmp_path):
+    """As `Items.start` says to. The tick in `item` is that edge's where the recording has one
+    source, and the source's own tick where it was merged."""
+    moved = 5000
+    # UART first, so that SWD is the one that moves.
+    made.tickwave(
+        *("merge", path_of("uart"), path_of("swd-wait-runs"), "--align", f"2={moved}"),
+        *("-o", tmp_path / "m.tickwave"),
+    )
+    for path, by in ((path_of("swd-wait-runs"), 0), (tmp_path / "m.tickwave", moved)):
+        rec = tickwave.open(path)
+        items = rec.items("transfer", recipe="swd:SWCLK=SWCLK,SWDIO=SWDIO")
+        rises = rec.edges("SWCLK").rises
+        first = rises[np.searchsorted(rises, items.start)]
+        assert len(items) and (items.start < first).all()
+        named = np.array([int(i.rsplit("/", 1)[1]) for i in items.item])
+        np.testing.assert_array_equal(first, named + by)
+
+
 def test_an_empty_span_has_no_items():
     rec = tickwave.open(path_of("uart"))
     at = int(rec.items("byte", recipe="uart:line=TX").start[3]) + 1

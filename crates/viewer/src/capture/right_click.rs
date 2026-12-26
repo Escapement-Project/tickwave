@@ -21,6 +21,7 @@ use crate::keys::{self, APP};
 use crate::markup::Files;
 use crate::menus::entry;
 use crate::navigation;
+use crate::side::Tab;
 use crate::sidecar::Sidecar;
 use crate::source::{Source, filename};
 
@@ -95,6 +96,15 @@ impl RightClick {
             row: Vec::new(),
         });
     }
+
+    /// Asks for the menu of `channel`'s row.
+    pub(super) fn ask_row(&mut self, at: Pos2, channel: usize) {
+        self.asked = Some(Asked {
+            at,
+            on: None,
+            row: vec![channel],
+        });
+    }
 }
 
 impl Capture {
@@ -151,7 +161,7 @@ impl Capture {
             if let Some(focused) = focused {
                 ctx.memory_mut(|m| m.surrender_focus(focused));
             }
-            let keyed = !ctx.input(|i| i.pointer.secondary_clicked());
+            let keyed = !ctx.input(|i| i.pointer.any_click());
             let at = None;
             let browser = match of.on {
                 Some(On::Selection(_)) => self.to_browser(),
@@ -238,6 +248,7 @@ impl Capture {
         heading(ui, self.navigating.navigation.title(id).unwrap_or(id));
         if entry(ui, "Edit…", None, None, self.unnoted()) {
             self.annotating.editor_open = true;
+            self.tabs.show(Tab::Annotations);
             self.open_document(ui.ctx(), None);
             self.annotating.editing.pick_id(id);
         }
@@ -380,6 +391,7 @@ impl Capture {
         });
         if entry(ui, "Note this…", None, None, off) {
             self.annotating.editor_open = true;
+            self.tabs.show(Tab::Annotations);
             self.open_document(ui.ctx(), None);
             self.annotating.editing.note(note());
         }
@@ -404,10 +416,12 @@ impl Capture {
             let idle = !shaping.saving();
             if shaping.lists(channel) && menu_item(ui, idle, Button::new("Rename…")) {
                 shaping.rename(channel);
+                self.tabs.show(Tab::Channels);
             }
             let reading = Button::new("Add a sensor's reading from it…");
             if shaping.reads(channel) && menu_item(ui, idle, reading) {
                 shaping.add_reading(channel);
+                self.tabs.show(Tab::Channels);
             }
         }
         if analog(self.channels[channel].kind) {
@@ -420,8 +434,9 @@ impl Capture {
                 trace.y = Y::Fit;
             }
         }
-        if menu_item(ui, true, Button::new("Hide")) {
-            self.set_shown(channel, false);
+        let shows = self.shows(channel);
+        if menu_item(ui, true, Button::new(if shows { "Hide" } else { "Show" })) {
+            self.set_shown(channel, !shows);
         }
     }
 }

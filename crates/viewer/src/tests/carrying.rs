@@ -65,7 +65,7 @@ pub(super) fn saved(app: &mut App, ctx: &Context) {
 }
 
 pub(super) fn says(app: &mut App, ctx: &Context, said: &str) -> bool {
-    quiet(app, ctx).iter().any(|(l, _)| l == said)
+    quiet(app, ctx).iter().any(|(l, _)| l.contains(said))
 }
 
 /// The files of the sidecar in the recording shown, by name.
@@ -85,7 +85,7 @@ fn the_editor_on_a_shaped_capture_holds_its_notes() {
         &data().join("saleae/swd50-cut"),
         &dir.path().join("held.tickwave"),
     );
-    press(&mut app, &ctx, "Edit");
+    press_edit(&mut app, &ctx);
     run_until(&mut app, &ctx, SIZE, "the document", |app| {
         app.capture.as_ref().unwrap().document().is_some()
     });
@@ -132,7 +132,7 @@ fn a_new_annotation_covers_the_span_between_the_cursors() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("span.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
-    press(&mut app, &ctx, "Edit");
+    press_edit(&mut app, &ctx);
     run_until(&mut app, &ctx, SIZE, "the document", |app| {
         app.capture.as_ref().unwrap().document().is_some()
     });
@@ -512,7 +512,7 @@ fn save_writes_one_file_with_the_notes_in_it() {
     assert_eq!(super::saving::names(dir.path()), ["bundled.tickwave"]);
     let said = "The recording holds 1 note from the capture.";
     assert!(says(&mut app, &ctx, said), "{:?}", quiet(&mut app, &ctx));
-    assert_eq!(capture(&mut app).status_line(), None, "nothing new to save");
+    assert!(!capture(&mut app).notes_changed(), "nothing new to save");
     #[cfg(unix)]
     assert_eq!(
         file_mode(&to),
@@ -534,12 +534,12 @@ fn notes_saved_since_are_asked_about_as_the_capture_is_shaped_again() {
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
     edit(&mut app, &ctx, note(1, "second", (5000, 6000), &[]));
-    press(&mut app, &ctx, "Edit");
+    press_edit(&mut app, &ctx);
     press(&mut app, &ctx, "Save");
     until_drawn(&mut app, &ctx, "Saved x.tickwave");
     assert!(!capture(&mut app).unsaved());
     let held = |app: &mut App| {
-        press(app, &ctx, "Annotations");
+        open_tab(app, Tab::Annotations);
         ["first", "second"].map(|note| says(app, &ctx, note))
     };
     let mut other = super::adding::showing(&ctx, &to);
@@ -560,17 +560,15 @@ fn notes_saved_since_are_asked_about_as_the_capture_is_shaped_again() {
     assert_eq!(held(&mut other), [true, false]);
 }
 
-/// In a window narrow enough that the toolbar takes two rows, the line it says once a note is made
-/// on the recording Save wrote ("Changes not saved: …") comes on its last row and leaves it as tall as
-/// it was: Shape again stands where Save did. The editor is open on the capture, so the toolbar
-/// says nothing of it before.
+/// In a window narrow enough that the row at the foot is two, Shape again stays where it is as a
+/// note is made on the recording Save wrote, and Save and "Changes not saved: …" come beside it.
 #[test]
-fn shape_again_stands_where_save_did_in_a_narrow_window() {
+fn shape_again_keeps_its_place_as_save_comes_in_a_narrow_window() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("narrow.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
     edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
-    press(&mut app, &ctx, "Edit");
+    press_edit(&mut app, &ctx);
     let narrow = egui::vec2(640.0, 800.0);
     let at = |app: &mut App, label: &str| {
         let mut nodes = Vec::new();
@@ -580,18 +578,18 @@ fn shape_again_stands_where_save_did_in_a_narrow_window() {
         let found = nodes.iter().find(|(l, _)| l == label);
         found.unwrap_or_else(|| panic!("{label} in {nodes:?}")).1
     };
-    let save = at(&mut app, "Save swd50-cut.tickwave");
-    let last = at(&mut app, "›");
-    assert!(last.top() > 40.0, "on the toolbar's second row: {last:?}");
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
+    let again = at(&mut app, "Shape again");
+    assert!(at(&mut app, "Copy").bottom() > narrow.y - 40.0, "two rows");
     edit(&mut app, &ctx, note(1, "since", (5000, 6000), &[]));
     let said = at(
         &mut app,
         "Changes not saved: Save puts them in the recording",
     );
-    assert!(said.top() > 40.0, "said on the second row: {said:?}");
-    assert_eq!(at(&mut app, "Shape again"), save);
+    assert!(said.right() < again.left(), "{said:?}");
+    assert_eq!(at(&mut app, "Shape again"), again);
+    assert!(at(&mut app, "Save").left() > again.right());
 }
 
 /// Frames until a node labelled `label` is drawn, for at most 20 s.

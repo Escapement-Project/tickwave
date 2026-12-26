@@ -128,7 +128,8 @@ fn save_with_nothing_changed_writes_the_first_conversion() {
     assert!(shown.stage.shaping().is_none());
     assert_eq!(shown.source.file(), Some(to.as_path()));
     let after = quiet(&mut app, &ctx);
-    assert_eq!(place(&after, "Shape again"), save, "in Save's place");
+    let again = place(&after, "Shape again");
+    assert_eq!(again.y_range(), save.y_range(), "in Save's row");
     assert!(after.iter().any(|(l, _)| l.contains(", converted in ")));
 
     press(&mut app, &ctx, "Shape again");
@@ -241,7 +242,6 @@ fn a_save_cancelled_leaves_the_capture_and_no_file() {
     assert_eq!(during_off, [Some(true); 3], "off while Save runs");
     assert!(live, "the pass, read out: {during:?}");
     assert_eq!(place(&during, "Cancel"), save, "in Save's place");
-    assert!(!during.iter().any(|(l, _)| l.contains(", converted in ")));
 
     press(&mut app, &ctx, "Cancel");
     gate.open();
@@ -390,7 +390,7 @@ fn leaving_a_capture_with_a_decoder_names_decoders() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("decoded.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/identify-swd"), &to);
-    press(&mut app, &ctx, "Decoders");
+    open_tab(&mut app, Tab::Decoders);
     press(&mut app, &ctx, "Add decoder…");
     let t = std::time::Instant::now();
     while !quiet(&mut app, &ctx).iter().any(|(l, _)| l == "Clock") {

@@ -21,20 +21,16 @@ use escapement_tickwave_egui::{Palette, Step, Viewer};
 use crate::lines::{
     FEWER, Line, NONE, Part, WAITING, figures, gap_note, item, live, period_items, words,
 };
+use crate::look;
 use crate::pairs::{EveryPair, PairSteps, Reads, Went};
 
-/// The most of the capture's height the panel takes; past it, its lines scroll.
-pub const MOST: f32 = 0.45;
-
-/// What it may take of that height where the plot's rows, at their least, leave it less.
-pub const LEAST: f32 = 0.2;
+/// The room a figure's name has before it.
+pub(crate) const NAME: f32 = 58.0;
+/// Between a card's lines.
+const LINES: f32 = 5.0;
 
 #[derive(Default)]
 pub struct Measurements {
-    pub open: bool,
-    /// The panel's height once it has shown lines: as tall as it has been since, until the
-    /// recording closes, so nothing moves under the reader as lines come and go.
-    room: f32,
     cursor: Read<CursorAsk, CursorRead>,
     totals: Read<TotalsAsk, TotalsRead>,
     /// The cursor rows hold their last figures until the next are in.
@@ -43,10 +39,8 @@ pub struct Measurements {
     /// The digital channel whose periods the selection's lines give, where it is shown; else the
     /// first digital row shown.
     chosen: Option<usize>,
-    /// Every pair of edges like the cursors', above the other lines while it is open.
+    /// Every pair of edges like the cursors'.
     pub pairs: EveryPair,
-    /// The panel was closed when the pairs opened it, and closes with them.
-    pub for_pairs: bool,
 }
 
 /// A read of the recording off the frame: the ask it answers or is under way for, its job, and
@@ -214,33 +208,33 @@ impl Shown<'_> {
     }
 }
 
-/// An entry of the panel, from the top.
-enum Entry {
-    /// Words that say why there is nothing to read; not copied.
-    Note(String),
-    /// Cursor row `i`, as cells, copied as the web's line.
-    Cells(usize),
-    Line(Line),
-    /// The selection's periods: the channel menu, then the figures.
-    Periods {
-        chosen: usize,
-        line: Line,
-    },
+/// What was pressed in the tab.
+#[derive(Default)]
+pub struct Did {
+    /// Where a figure of the pairs' takes the cursors.
+    pub went: Option<Went>,
+    /// Every pair like this.
+    pub every: bool,
 }
 
+/// A figure and its name.
+type Named = (String, String);
+
 impl Measurements {
-    /// Reads what this frame's marks ask. What the plot is to say, where the pairs' button found the
-    /// cursors on no edge.
+    /// Reads what this frame's marks ask, where the tab is `open`, and the pairs, which the stepper
+    /// walks while it isn't. What the plot is to say, where the pairs' button found the cursors on
+    /// no edge.
     pub fn update(
         &mut self,
         ctx: &egui::Context,
         viewer: &Arc<Viewer>,
         shown: &Shown,
+        open: bool,
     ) -> Option<String> {
         let digital = shown.digital();
         let channels = shown.traces.iter().chain(shown.lanes).copied().collect();
         let [a, b] = shown.cursors;
-        let cursor = a.filter(|_| self.open).map(|a| CursorAsk {
+        let cursor = a.filter(|_| open).map(|a| CursorAsk {
             a,
             b,
             channels,
@@ -255,7 +249,7 @@ impl Measurements {
             && read.asked.as_ref().map(rows) == cursor.as_ref().map(rows);
         let name = "tickwave cursor measurements";
         (self.cursor).ask(ctx, viewer, (cursor, self.following), name, read_cursor);
-        let totals = (a.zip(b).filter(|_| self.open && !shown.moving)).map(|(a, b)| TotalsAsk {
+        let totals = (a.zip(b).filter(|_| open && !shown.moving)).map(|(a, b)| TotalsAsk {
             span: a.min(b)..a.max(b),
             channels: (shown.traces.iter().copied())
                 .filter(|&c| total_name(&shown.channels[c].unit).is_some())
@@ -267,7 +261,7 @@ impl Measurements {
             .ask(ctx, viewer, (totals, false), name, read_totals);
         let chosen = self.chosen(&digital);
         let selection = (shown.selection.clone())
-            .filter(|_| self.open)
+            .filter(|_| open)
             .map(|span| SelectionAsk {
                 span,
                 digital,
@@ -277,6 +271,14 @@ impl Measurements {
         self.selection
             .ask(ctx, viewer, (selection, false), name, read_selection);
         shown.pairs(|reads| self.pairs.update(ctx, viewer, reads))
+    }
+
+    /// Nothing is asked: `update` has nothing to read while the tab isn't open.
+    pub fn at_rest(&self) -> bool {
+        self.cursor.asked.is_none()
+            && self.totals.asked.is_none()
+            && self.selection.asked.is_none()
+            && self.pairs.at_rest()
     }
 
     /// The pairs' lines as plain text; none with no pairs asked for.
@@ -298,203 +300,280 @@ impl Measurements {
             .or_else(|| digital.first().copied())
     }
 
-    /// The panel's height: the room it has taken, at least a line, at most `most`.
-    pub fn height(&self, line: f32, most: f32) -> f32 {
-        (self.room.max(line) + self.pairs.room).min(most.max(line))
+    /// Why there is no reading at the cursors, where there is none.
+    fn unread(&self, shown: &Shown) -> Option<String> {
+        match (&self.cursor.problem, &self.cursor.asked) {
+            (Some(problem), _) => Some(problem.clone()),
+            (None, None) if shown.placed => Some("Reading cursor…".into()),
+            (None, None) if shown.selection.is_none() => {
+                Some("Place cursor A to measure channels.".into())
+            }
+            (None, Some(asked)) if asked.channels.is_empty() => {
+                Some("Choose a channel to display.".into())
+            }
+            _ => None,
+        }
     }
 
-    fn entries(&self, shown: &Shown) -> Vec<Entry> {
-        let mut out = vec![];
-        let digital = shown.digital();
-        match (&self.cursor.problem, &self.cursor.asked) {
-            (Some(problem), _) => out.push(Entry::Note(problem.clone())),
-            (None, None) if shown.placed => out.push(Entry::Note("Reading cursor…".into())),
-            (None, None) if shown.selection.is_none() => {
-                out.push(Entry::Note("Place cursor A to measure channels.".into()));
+    /// The cursors' readings as asked, where there are any.
+    fn at_cursors(&self) -> Option<&CursorAsk> {
+        (self.cursor.asked.as_ref()).filter(|_| self.cursor.problem.is_none())
+    }
+
+    /// The periods from A to B of the `i`th digital channel asked.
+    fn between(&self, shown: &Shown, i: usize, channel: usize) -> Vec<Part> {
+        let read = self.cursor.answer.as_ref().map(|r| &r.between[i]);
+        periods_parts(read, shown.timebase, shown.step(channel))
+    }
+
+    /// The selection's periods, of the channel chosen for them.
+    fn selected(&self, shown: &Shown, chosen: usize) -> Vec<Part> {
+        let read = self.selection.answer.as_ref();
+        let periods = read.and_then(|r| r.periods.as_ref());
+        periods_parts(periods, shown.timebase, shown.step(chosen))
+    }
+
+    /// How many edges the selection holds of the `i`th digital channel.
+    fn edges(&self, i: usize) -> Part {
+        let read = self.selection.answer.as_ref();
+        match read.and_then(|r| r.counts.get(i)) {
+            None => figures(WAITING),
+            Some(Ok((n, gaps))) => {
+                let s = if *n == 1 { "" } else { "s" };
+                let edges = format!("{} edge{s}", format_count(*n as i64));
+                let said: Vec<String> = [Some(edges), gap_note(*gaps)]
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                figures(said.join(", "))
             }
-            (None, None) => {}
-            (None, Some(asked)) if asked.channels.is_empty() => {
-                out.push(Entry::Note("Choose a channel to display.".into()));
-            }
-            (None, Some(asked)) => {
-                out.extend((0..asked.channels.len()).map(Entry::Cells));
-                for (i, &c) in asked.digital.iter().enumerate() {
-                    let read = self.cursor.answer.as_ref().map(|r| &r.between[i]);
-                    let name = format!("{} from A to B", shown.channels[c].name);
-                    let mut line = vec![words(name)];
-                    line.extend(periods_parts(read, shown.timebase, shown.step(c)));
-                    out.push(Entry::Line(Line(line)));
+            Some(Err(error)) => words(error.to_string()),
+        }
+    }
+
+    /// Where the selection lies, and its length.
+    fn spans(shown: &Shown, span: &Range<i64>) -> [String; 2] {
+        let at = |ticks| format_interval(ticks, shown.timebase, shown.free);
+        let between = format!("{} to {}", at(span.start), at(span.end));
+        [between, at(span.end - span.start)]
+    }
+
+    fn statistics(shown: &Shown, channel: usize) -> Line {
+        let read = (shown.statistics).map(|s| s.get(channel).and_then(Option::as_ref));
+        statistics_line(&shown.channels[channel], read, shown.timebase)
+    }
+
+    /// What the tab shows as plain text, a line each in the web's words: the pairs, the cursors'
+    /// readings, the periods between them, and the selection's.
+    pub fn text(&self, shown: &Shown) -> Vec<String> {
+        let mut out = shown.pairs(|reads| self.pairs.text(reads));
+        let mut say = |line: Line| out.push(line.text());
+        let name = |c: usize| shown.channels[c].name.clone();
+        if let Some(asked) = self.at_cursors() {
+            let rows = (self.cursor.answer.as_ref()).map_or(&[][..], |r| &r.rows[..]);
+            for (i, &c) in asked.channels.iter().enumerate() {
+                match rows.get(i) {
+                    None => say(Line(vec![words(name(c)), figures(WAITING)])),
+                    Some(row) => {
+                        let total = self.total(shown, asked, i);
+                        cursor_line(&shown.channels[c], row, asked.b.is_some(), total)
+                            .into_iter()
+                            .for_each(&mut say);
+                    }
                 }
+            }
+            for (i, &c) in asked.digital.iter().enumerate() {
+                let mut line = vec![words(format!("{} from A to B", name(c)))];
+                line.extend(self.between(shown, i, c));
+                say(Line(line));
             }
         }
         let Some(span) = &shown.selection else {
             return out;
         };
-        let at = |ticks| format_interval(ticks, shown.timebase, shown.free);
-        let between = format!("{} to {}", at(span.start), at(span.end));
+        let [between, long] = Self::spans(shown, span);
         let mut selection = Vec::from(item("Selection", between));
-        selection.extend(item("Δt", at(span.end - span.start)));
-        out.push(Entry::Line(Line(selection)));
-        if let Some(problem) = &self.selection.problem {
-            out.push(Entry::Note(problem.clone()));
-        }
-        let read = self.selection.answer.as_ref();
+        selection.extend(item("Δt", long));
+        say(Line(selection));
+        let digital = shown.digital();
         if let Some(chosen) = self.chosen(&digital) {
-            let mut counts = vec![];
-            for (i, &c) in digital.iter().enumerate() {
-                counts.push(words(shown.channels[c].name.clone()));
-                counts.push(match read.and_then(|r| r.counts.get(i)) {
-                    None => figures(WAITING),
-                    Some(Ok((n, gaps))) => {
-                        let s = if *n == 1 { "" } else { "s" };
-                        let edges = format!("{} edge{s}", format_count(*n as i64));
-                        let said: Vec<String> = [Some(edges), gap_note(*gaps)]
-                            .into_iter()
-                            .flatten()
-                            .collect();
-                        figures(said.join(", "))
-                    }
-                    Some(Err(error)) => words(error.to_string()),
-                });
-            }
-            out.push(Entry::Line(Line(counts)));
-            let periods = read.and_then(|r| r.periods.as_ref());
-            let parts = periods_parts(periods, shown.timebase, shown.step(chosen));
-            out.push(Entry::Periods {
-                chosen,
-                line: Line(parts),
-            });
+            let counts = digital.iter().enumerate();
+            say(Line(
+                counts
+                    .flat_map(|(i, &c)| [words(name(c)), self.edges(i)])
+                    .collect(),
+            ));
+            let mut line = vec![words(format!("Periods of {}", name(chosen)))];
+            line.extend(self.selected(shown, chosen));
+            say(Line(line));
         }
         for &c in &shown.traces {
-            let statistics = shown.statistics.map(|s| s.get(c).and_then(Option::as_ref));
-            let line = statistics_line(&shown.channels[c], statistics, shown.timebase);
-            out.push(Entry::Line(line));
+            say(Self::statistics(shown, c));
         }
         out
     }
 
-    /// Every line the panel shows, as plain text in the web's words: the cursor rows as the web's
-    /// lines, and the periods line with its channel's name for its menu. Notes aren't copied.
-    pub fn text(&self, shown: &Shown) -> Vec<String> {
-        let rows = (self.cursor.answer.as_ref()).map_or(&[][..], |r| &r.rows[..]);
-        let asked = self.cursor.asked.as_ref();
-        let pairs = shown.pairs(|reads| self.pairs.text(reads));
-        let rest = (self.entries(shown).into_iter()).filter_map(|entry| match entry {
-            Entry::Note(_) => None,
-            Entry::Cells(i) => {
-                let asked = asked?;
-                let channel = &shown.channels[asked.channels[i]];
-                let line = match rows.get(i) {
-                    None => Some(Line(vec![words(channel.name.clone()), figures(WAITING)])),
-                    Some(row) => {
-                        let total = self.total(shown, asked, i);
-                        cursor_line(channel, row, asked.b.is_some(), total)
-                    }
-                };
-                line.map(|l| l.text())
-            }
-            Entry::Line(line) => Some(line.text()),
-            Entry::Periods { chosen, line } => Some(format!(
-                "Periods of {} {}",
-                shown.channels[chosen].name,
-                line.text()
-            )),
-        });
-        pairs.into_iter().chain(rest).collect()
-    }
-
-    /// Draws the panel. Where a figure of the pairs' takes the cursors.
+    /// Draws the tab under its head: a card a channel with its readings at the cursors, one of the
+    /// selection, and one of the pairs, whose button is off where `can_pair` isn't.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         palette: &Palette,
         shown: &Shown,
-        most: f32,
-    ) -> Option<Went> {
-        let mut went = None;
-        let was = self.pairs.room;
-        let row_height = row_height(ui, palette);
-        let entries = self.entries(shown);
-        let digital = shown.digital();
-        let mut picked = None;
-        // The periods' menu is a button, taller than a line: its row is as tall from the start,
-        // so the words before it are centred on it.
-        let menu_height =
-            ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y;
-        let row = |ui: &mut egui::Ui, height: f32, add: &mut dyn FnMut(&mut egui::Ui)| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), height),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| add(ui),
-            );
-        };
-        let output = egui::ScrollArea::both()
+        can_pair: bool,
+    ) -> Did {
+        let mut did = Did::default();
+        egui::ScrollArea::vertical()
             .id_salt("cursor measurements")
-            .max_height(self.height(row_height, most))
-            .auto_shrink([false, true])
+            .auto_shrink([false, false])
             .show(ui, |ui| {
-                if self.pairs.open() {
-                    went = shown.pairs(|reads| self.pairs.show(ui, palette, reads));
+                // A card's lines are close: its figures are one thing's.
+                let card = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
+                    look::card(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = LINES;
+                        add(ui);
+                    });
+                };
+                if let Some(why) = self.unread(shown) {
+                    look::band(ui, |ui| said(ui, &why));
                 }
-                for entry in &entries {
-                    match entry {
-                        Entry::Note(words) => row(ui, row_height, &mut |ui| {
-                            let id = ui.label(words).id;
-                            live(ui, id);
-                        }),
-                        Entry::Cells(i) => {
-                            row(ui, row_height, &mut |ui| self.cells(ui, palette, shown, *i));
-                        }
-                        Entry::Line(line) => row(ui, row_height, &mut |ui| {
-                            line.show(ui, palette);
-                        }),
-                        Entry::Periods { chosen, line } => {
-                            row(ui, row_height.max(menu_height), &mut |ui| {
-                                ui.label("Periods of");
-                                let mut pick = *chosen;
-                                let menu = egui::ComboBox::from_id_salt("channel for periods")
-                                    .selected_text(&shown.channels[*chosen].name)
-                                    .show_ui(ui, |ui| {
-                                        for &d in &digital {
-                                            let name = &shown.channels[d].name;
-                                            ui.selectable_value(&mut pick, d, name);
-                                        }
-                                    })
-                                    .response;
-                                ui.ctx().accesskit_node_builder(menu.id, |node| {
-                                    node.set_label("Channel for periods");
-                                });
-                                if pick != *chosen {
-                                    picked = Some(pick);
-                                }
-                                line.show(ui, palette);
-                            })
-                        }
+                if let Some(asked) = self.at_cursors() {
+                    for i in 0..asked.channels.len() {
+                        card(ui, &mut |ui| {
+                            self.channel_card(ui, palette, shown, (asked, i))
+                        });
                     }
                 }
+                if let Some(span) = &shown.selection {
+                    card(ui, &mut |ui| self.selection_card(ui, palette, shown, span));
+                }
+                card(ui, &mut |ui| {
+                    did = self.pairs_card(ui, palette, shown, can_pair)
+                });
+                ui.add_space(12.0);
             });
-        if let Some(c) = picked {
-            self.chosen = Some(c);
-            ui.request_repaint();
-        }
-        let grown = (output.content_size.y - self.pairs.room).min(most.max(row_height));
-        if grown > self.room || self.pairs.room != was {
-            self.room = self.room.max(grown);
-            ui.request_repaint();
-        }
-        went
+        did
     }
 
-    /// The charge or the energy between the cursors of row `i`, and its name; None for a channel that
-    /// has neither, or with one cursor placed. "…" until read, and while a cursor is dragged.
+    fn channel_card(
+        &self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        shown: &Shown,
+        (asked, i): (&CursorAsk, usize),
+    ) {
+        let c = asked.channels[i];
+        let channel = &shown.channels[c];
+        let digital = channel.kind == ChannelKind::Digital;
+        let about = match (digital, channel.unit.is_empty()) {
+            (true, _) => "digital",
+            (false, true) => "analog, no unit",
+            (false, false) => "analog",
+        };
+        look::titled(ui, palette, &channel.name, about, |_| {});
+        let row = self.cursor.answer.as_ref().and_then(|r| r.rows.get(i));
+        match readings(row, digital) {
+            // A pulse's width has a row to itself: "at least" its figure is long.
+            Ok(mut named) if digital => {
+                let rest = named.split_off(1);
+                grid(ui, palette, &named);
+                grid(ui, palette, &rest);
+            }
+            Ok(mut named) => {
+                named.extend(
+                    (self.total(shown, asked, i)).map(|(name, total)| (name.into(), total)),
+                );
+                grid(ui, palette, &named);
+            }
+            Err(error) => said(ui, &error),
+        }
+        if digital {
+            // Its place is there with A alone, so that nothing moves as B comes and goes.
+            let at = asked.digital.iter().position(|&d| d == c);
+            let between = at.map(|i| self.between(shown, i, c));
+            ui.label(look::quiet(ui, "From A to B"));
+            periods(ui, palette, between.unwrap_or_else(|| vec![figures(NONE)]));
+        }
+    }
+
+    fn selection_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        shown: &Shown,
+        span: &Range<i64>,
+    ) {
+        let [between, long] = Self::spans(shown, span);
+        look::titled(ui, palette, "Selection", &between, |_| {});
+        let mut named = vec![("Δt".to_owned(), long)];
+        let digital = shown.digital();
+        let name = |c: usize| shown.channels[c].name.clone();
+        let counts = digital.iter().enumerate();
+        named.extend(counts.map(|(i, &c)| (name(c), self.edges(i).text().to_owned())));
+        grid(ui, palette, &named);
+        if let Some(problem) = &self.selection.problem {
+            said(ui, problem);
+        }
+        if let Some(chosen) = self.chosen(&digital) {
+            let mut pick = chosen;
+            ui.horizontal(|ui| {
+                ui.label(look::quiet(ui, "Periods of"));
+                let menu = egui::ComboBox::from_id_salt("channel for periods")
+                    .selected_text(&shown.channels[chosen].name)
+                    .show_ui(ui, |ui| {
+                        for &d in &digital {
+                            ui.selectable_value(&mut pick, d, &shown.channels[d].name);
+                        }
+                    });
+                crate::lines::named(ui, &menu.response, "Channel for periods");
+            });
+            periods(ui, palette, self.selected(shown, chosen));
+            if pick != chosen {
+                self.chosen = Some(pick);
+                ui.request_repaint();
+            }
+        }
+        for &c in &shown.traces {
+            let mut parts = Self::statistics(shown, c).0.into_iter();
+            let name = parts.next();
+            ui.label(look::quiet(ui, name.as_ref().map_or("", Part::text)));
+            grid(ui, palette, &by_name(parts).0);
+        }
+    }
+
+    fn pairs_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        shown: &Shown,
+        can_pair: bool,
+    ) -> Did {
+        let mut did = Did::default();
+        look::titled(ui, palette, "Edge to edge", "", |ui| {
+            let every = egui::Button::selectable(self.pairs.open(), "Every pair like this")
+                .frame_when_inactive(true);
+            did.every = (ui.add_enabled(can_pair, every))
+                .on_hover_text("Find every pair of edges like the two the cursors are on")
+                .on_disabled_hover_text("Place A and B on edges first")
+                .clicked();
+        });
+        if self.pairs.open() {
+            did.went = shown.pairs(|reads| self.pairs.show(ui, palette, reads));
+        }
+        did
+    }
+
+    /// The charge or the energy between the cursors of row `i`, and its name; None for a channel
+    /// that has neither. "–" with one cursor placed, "…" until read, and while a cursor is dragged.
     fn total(&self, shown: &Shown, asked: &CursorAsk, i: usize) -> Option<(&'static str, String)> {
         let c = asked.channels[i];
         let channel = &shown.channels[c];
-        let (name, unit) = total_name(&channel.unit).filter(|_| asked.b.is_some())?;
+        let (name, unit) = total_name(&channel.unit)?;
         let at = (self.totals.asked.as_ref())
             .and_then(|asked| asked.channels.iter().position(|&asked| asked == c));
         let read = at.and_then(|at| self.totals.answer.as_ref()?.get(at));
         let figure = match read {
+            _ if asked.b.is_none() => NONE.into(),
             None if self.totals.problem.is_some() => NONE.into(),
             None => WAITING.into(),
             Some(Err(error)) => error.to_string(),
@@ -508,36 +587,132 @@ impl Measurements {
         };
         Some((name, figure))
     }
+}
 
-    fn cells(&self, ui: &mut egui::Ui, palette: &Palette, shown: &Shown, i: usize) {
-        let Some(asked) = &self.cursor.asked else {
-            return;
+/// What a cursor row reads, named, or why it can't be read: "…" until it is. A digital channel's
+/// pulse at A has its place where there is none.
+fn readings(row: Option<&Row>, digital: bool) -> Result<Vec<Named>, String> {
+    let none = if row.is_some() { NONE } else { WAITING };
+    let figure = |v: Option<&String>| v.map_or_else(|| none.to_owned(), String::clone);
+    let named = |name: &str, v: String| (name.to_owned(), v);
+    if digital {
+        let pulse = match row {
+            Some(Ok(Reading::Digital(pulse))) => pulse.as_ref(),
+            Some(Err(error)) => return Err(error.to_string()),
+            _ => None,
         };
-        let channel = &shown.channels[asked.channels[i]];
-        cell(ui, channel.name.clone().into(), 124.0);
-        match self.cursor.answer.as_ref().and_then(|r| r.rows.get(i)) {
-            Some(Ok(Reading::Analog(values))) => {
-                for (name, value) in ["A", "B", "Δ"].iter().zip(values) {
-                    let text = format!("{name}  {}", value.as_deref().unwrap_or(NONE));
-                    cell(ui, RichText::new(text).font(palette.figures.clone()), 198.0);
-                }
-                if let Some((name, total)) = self.total(shown, asked, i) {
-                    let text = format!("{name}  {total}");
-                    cell(ui, RichText::new(text).font(palette.figures.clone()), 198.0);
-                }
-                if channel.unit.is_empty() {
-                    ui.label("No unit");
-                }
+        let of =
+            |v: fn(&PulseFigures) -> &Option<String>| figure(pulse.and_then(|p| v(p).as_ref()));
+        let level = pulse.map_or("A", |p| p.level.trim());
+        return Ok(vec![
+            named(level, figure(pulse.map(|p| &p.width))),
+            named("1/width", of(|p| &p.inverse_width)),
+            named("period", of(|p| &p.period)),
+            named("rate", of(|p| &p.frequency)),
+            named("duty", of(|p| &p.duty)),
+        ]);
+    }
+    let values = match row {
+        Some(Ok(Reading::Analog(values))) => values.each_ref().map(Option::as_ref),
+        Some(Err(error)) => return Err(error.to_string()),
+        _ => [None; 3],
+    };
+    Ok((["A", "B", "Δ"].iter().zip(values))
+        .map(|(name, v)| named(name, figure(v)))
+        .collect())
+}
+
+/// Each figure of `parts` with the words before it, and what else they say.
+fn by_name(parts: impl IntoIterator<Item = Part>) -> (Vec<Named>, Vec<Part>) {
+    let (mut named, mut rest, mut name) = (Vec::new(), Vec::new(), None);
+    for part in parts {
+        match (part, name.take()) {
+            (Part::Words(words), before) => {
+                rest.extend(before.map(Part::Words));
+                name = Some(words);
             }
-            Some(Ok(Reading::Digital(pulse))) => pulse_cells(ui, palette, pulse.as_ref()),
-            Some(Err(error)) => {
-                ui.add(egui::Label::new(error.to_string()).extend());
-            }
-            None => {
-                ui.label("Reading…");
-            }
+            (figure, Some(name)) => named.push((name, figure.text().to_owned())),
+            (figure, None) => rest.push(figure),
         }
     }
+    rest.extend(name.map(Part::Words));
+    (named, rest)
+}
+
+/// `parts`, a span's periods, in the room they take where it has any, so that nothing under them
+/// moves as they are read.
+fn periods(ui: &mut egui::Ui, palette: &Palette, parts: Vec<Part>) {
+    let (named, rest) = by_name(parts);
+    let gap = ui.spacing().item_spacing.y;
+    let room = 4.0 * (line_height(ui, palette) + gap) - gap;
+    ui.scope(|ui| {
+        ui.set_min_height(room);
+        grid(ui, palette, &named);
+        match &rest[..] {
+            [] => {}
+            // The figures are to come, or there are none.
+            [Part::Figures(figure)] => {
+                let figure = RichText::new(figure).font(palette.figures.clone());
+                let id = ui.label(figure).id;
+                live(ui, id);
+            }
+            rest => {
+                let words: Vec<&str> = rest.iter().map(Part::text).collect();
+                said(ui, &words.join(", "));
+            }
+        }
+    });
+}
+
+/// Figures two to a row, each after its name, the columns where they are whatever they hold. One
+/// alone in its row has the whole of it.
+fn grid(ui: &mut egui::Ui, palette: &Palette, named: &[Named]) {
+    let height = line_height(ui, palette);
+    ui.spacing_mut().interact_size.y = height;
+    let half = (ui.available_width() / 2.0).floor();
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    for pair in named.chunks(2) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let wide = match pair.len() {
+                1 => ui.available_width(),
+                _ => half,
+            };
+            for (name, value) in pair {
+                let cell = |ui: &mut egui::Ui, width: f32, text: RichText| {
+                    let size = egui::vec2(width, height);
+                    let cell = ui.allocate_ui_with_layout(size, layout, |ui| {
+                        ui.set_min_width(width);
+                        ui.add(egui::Label::new(text).truncate())
+                    });
+                    cell.inner
+                };
+                let words = look::quiet(ui, name);
+                cell(ui, NAME, words);
+                ui.add_space(6.0);
+                let text = RichText::new(value).font(palette.figures.clone());
+                let figure = cell(ui, wide - NAME - 14.0, text);
+                live(ui, figure.id);
+                // A label is read out by its value, not by a name given it.
+                let said = format!("{name} {value}");
+                (ui.ctx()).accesskit_node_builder(figure.id, |node| node.set_value(said));
+                ui.add_space(8.0);
+            }
+        });
+    }
+}
+
+/// `words` across a card, read out as they change.
+fn said(ui: &mut egui::Ui, words: &str) {
+    let id = ui.add(egui::Label::new(words).wrap()).id;
+    live(ui, id);
+}
+
+/// A line's height in a card.
+fn line_height(ui: &egui::Ui, palette: &Palette) -> f32 {
+    ui.text_style_height(&egui::TextStyle::Body)
+        .max(ui.fonts_mut(|fonts| fonts.row_height(&palette.figures)))
+        .ceil()
 }
 
 /// A line's height in the panel: its words', its figures' or a control's, the tallest.
@@ -715,42 +890,6 @@ fn read_row(recording: &Recording, ask: &CursorAsk, channel: usize, cancel: &Ato
     let delta =
         (a.zip(b)).and_then(|(a, b)| format_difference(a, b, step, &info.unit, significant));
     Ok(Reading::Analog([value(a), value(b), delta]))
-}
-
-fn cell(ui: &mut egui::Ui, text: RichText, width: f32) {
-    let full = text.text().to_owned();
-    ui.allocate_ui_with_layout(
-        egui::vec2(width, ui.text_style_height(&egui::TextStyle::Body)),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.set_min_width(width);
-            let label = ui.add(egui::Label::new(text).truncate());
-            live(ui, label.id);
-            label.on_hover_text(full)
-        },
-    );
-}
-
-fn pulse_cells(ui: &mut egui::Ui, palette: &Palette, pulse: Option<&PulseFigures>) {
-    let figures = |text| RichText::new(text).font(palette.figures.clone());
-    let width = pulse.map_or_else(
-        || format!("A  {NONE}"),
-        |p| format!("A  {:4} {}", p.level, p.width),
-    );
-    cell(ui, figures(width), 270.0);
-    if let Some(p) = pulse {
-        for (name, value, width) in [
-            ("1/width ", &p.inverse_width, 178.0),
-            ("period ", &p.period, 165.0),
-            ("", &p.frequency, 142.0),
-            ("duty ", &p.duty, 147.0),
-        ] {
-            let text = value
-                .as_ref()
-                .map_or_else(String::new, |value| format!("{name}{value}"));
-            cell(ui, figures(text), width);
-        }
-    }
 }
 
 #[cfg(test)]

@@ -107,6 +107,11 @@ A folder of a Logic 2 export can hold digital files that start at different time
 MSO's two ports do when they're exported one by one. They're lined up, the later one has nothing
 recorded until it starts, and a warning says so. They were refused.
 
+An export from a Logic 8 or a Logic Pro with only an edge or two could convert at far too low a sample
+rate, and its edges move by up to milliseconds. Each now keeps the time the export has. A recording this
+could have happened to has `"rate": "inferred"` in what `tickwave info --json` prints: convert its
+capture again, with `--rate` if you know the rate.
+
 `tickwave decode` no longer says that a `clock` decoder found nothing when it found its sessions.
 
 In the native viewer, a file that a sidecar includes and that can't be read costs its own notes alone. The
@@ -122,6 +127,8 @@ for RX. In the list of decoders to add, each preset says what it is: "a stack", 
 `tickwave decode --module FILE` runs decoders that somebody else built, from a WASM module. `-d` or a
 recipe names each as `<whose>/<decoder>`. A module's code reaches nothing but the edges and items
 it's given, and one that never comes back is stopped (DECODING.md, "Decoders from WASM modules").
+`render`, `chart`, `annotations check` and `merge --anchor` take the flag too, and `tickwave decoders
+--module FILE` lists what a module has.
 
 `escapement-tickwave-kit` is a shorter way to write a decoder: one function reads a frame and says
 what it means (DECODING.md, "A decoder as one function").
@@ -168,6 +175,17 @@ label. Where the rows don't all fit, the time axis stays in sight as they scroll
 For Rust hosts, the graph draws the grips, and `Graph::grips(false)` leaves them out. `Palette` has
 `grip` and `raised`, `Shown::ground` is where the capture is drawn, and the `grip` module draws one on an
 edge of your own.
+
+In the native viewer, five tabs down the right edge open one panel beside the plot: Channels, Decoders,
+Annotations, Measure and Recording. They have what was in the toolbar's menus and in panels under and
+beside the plot. Each channel has a ⋯ with the menu of its row, each decoder a card with its settings,
+and the readings at the cursors a card a channel. The panel's edge drags. Save, what's under way and
+what went wrong are in the row at the bottom, after the cursors' times.
+
+For Rust hosts, `Place::Host` leaves the decode's panel to a host, which draws it with `Decode::panel`.
+`Decode::analyses`, `Decode::settings`, `DecodeState::edit_decoder` and `DecodeState::take_picked` are
+for a list of decoders of its own, and `Graph::round_rows` says how much of a graph's height isn't its
+rows'.
 
 In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
 value wraps inside the panel.
@@ -231,12 +249,14 @@ Both viewers save a picture of the plot as it stands, cursors and selection incl
 
 On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
 
+On a dark page, what's behind the decoder dialog and the export form is dimmed, where it was brightened. The
+field over the list of decoders to add says what it finds.
+
 On paper, a view or an inset has the colours the browser prints the page in, and fits the paper's
 width. From a dark page the traces printed white on white, and the right of a wide plot was cut off.
 
-Where the plot is narrow, the native viewer puts the buttons below it on a line of
-their own, where the window's edge cut Measurements off. Measurements itself leaves every channel in
-sight, and scrolls what doesn't fit.
+Where the window is narrow, the native viewer puts the buttons at the bottom on a line of their own,
+where its edge cut the last one off.
 
 Once you trim a capture, the line beside Save says how much of it Save writes. Recording details say
 where in its capture a trimmed recording starts, as its own times start at 0.
@@ -435,7 +455,8 @@ writes. They were lost, and nothing said so.
 
 In the native viewer, a merge of an analog recording and a longer digital one ended where the analog
 samples did, and nothing after that could be reached. It goes on to the end now. The saved files were
-whole.
+whole. For Rust hosts, `Recording::extent` reaches there too, in a recording that was merged, moved or
+cut.
 
 In the native viewer and in `tickwave render`, a recording whose bundled annotations are empty keeps
 no empty strip over its rows, as on a page.
@@ -444,7 +465,7 @@ A decode goes on by itself after a read fails, in both viewers. It tries again e
 and says why until then. Before, one failed read stopped it until you changed something. In the
 native viewer, a slow server no longer holds up the window while it decodes.
 
-In the native viewer, a problem that doesn't fit the toolbar shows whole in a box under it, with
+In the native viewer, a problem that doesn't fit its row shows whole in a box over it, with
 Repair a copy… where that helps, until you press Dismiss. It was cut to "…", and the button could lie
 past the window's edge. The count of notes that have no room keeps all its digits.
 

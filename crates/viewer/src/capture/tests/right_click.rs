@@ -6,7 +6,7 @@ use crate::capture::right_click::On;
 
 /// identify-swd in a window 1600 points wide, inside the transfer of its first read, SWD decoded,
 /// with a note there on SWCLK alone.
-fn decoded() -> (tempfile::TempDir, Scene) {
+pub(super) fn decoded() -> (tempfile::TempDir, Scene) {
     let dir = tempfile::tempdir().unwrap();
     let sidecar = dir.path().join("swd.annotations.toml");
     let hand = format!(
@@ -18,7 +18,7 @@ fn decoded() -> (tempfile::TempDir, Scene) {
     );
     fs::write(&sidecar, hand).unwrap();
     let recording = fixture("identify-swd.tickwave");
-    let mut scene = Scene::desktop(recording, Some(sidecar), egui::vec2(1600.0, 900.0));
+    let mut scene = Scene::open(recording, Some(sidecar), egui::vec2(1600.0, 900.0));
     scene.state.window = Window::At(377_100_000..377_135_000);
     scene.catalogued();
     scene.quiet();
@@ -27,7 +27,7 @@ fn decoded() -> (tempfile::TempDir, Scene) {
 
 impl Scene {
     /// Whole frames until the view and the decode have answered.
-    fn quiet(&mut self) {
+    pub(super) fn quiet(&mut self) {
         for _ in 0..3 {
             self.until("the decode", |s| {
                 !s.viewer.busy() && !(s.decoding.decode.as_ref()).is_some_and(|(d, _)| d.busy())
@@ -74,19 +74,17 @@ impl Scene {
     }
 
     /// Where the plot's middle is across, and the track of `decoder` down.
-    fn on_track(&mut self, decoder: &str) -> egui::Pos2 {
+    pub(super) fn on_track(&mut self, decoder: &str) -> egui::Pos2 {
         let nodes = self.seen().0;
-        let named = |role, starts: &str| {
-            (nodes.iter())
-                .find(|n| n.role == role && n.label.starts_with(starts))
-                .unwrap_or_else(|| panic!("{starts}"))
-                .rect
-        };
         let plot = (nodes.iter())
             .find(|n| n.label.starts_with("Plot."))
             .unwrap();
-        let name = named(egui::accesskit::Role::Button, decoder);
-        egui::pos2(plot.rect.center().x, name.center().y)
+        let button = egui::accesskit::Role::Button;
+        let name = (nodes.iter())
+            .filter(|n| plot.rect.x_range().contains(n.rect.left()))
+            .find(|n| n.role == button && n.label == decoder)
+            .unwrap_or_else(|| panic!("{decoder}"));
+        egui::pos2(plot.rect.center().x, name.rect.center().y)
     }
 
     /// Where row `name`'s lane is down, and the middle of the plot across.
@@ -118,7 +116,7 @@ impl Scene {
     }
 
     /// The form's field `label`, as it stands.
-    fn typed(&mut self, label: &str) -> String {
+    pub(super) fn typed(&mut self, label: &str) -> String {
         says(field(&self.seen().0, label))
     }
 }
@@ -209,7 +207,7 @@ fn a_note_starts_from_a_decoded_item_or_the_selection() {
         assert!(text.contains(line), "{line} in {text}");
     }
     scene.state.selection = Some(377_120_000..377_130_000);
-    let on = scene.on_row("SWDIO") + egui::vec2(120.0, 0.0);
+    let on = scene.on_row("SWDIO") + egui::vec2(200.0, 0.0);
     let menu = scene.right_clicked(on);
     scene.chosen(&menu, "Note this…");
     let form = ["Start", "End", "Label", "ID"].map(|f| scene.typed(f));
@@ -307,7 +305,7 @@ fn the_nearest_of_note_selection_and_row_has_the_menu() {
 #[test]
 fn a_notes_menu_opens_from_the_list_by_a_click_or_a_key() {
     let (_dir, mut scene) = decoded();
-    scene.press("Annotations");
+    scene.tabs.show(Tab::Annotations);
     let shown = scene.state.window.clone();
     let row = |s: &mut Scene| {
         let nodes = s.seen().0;
@@ -458,7 +456,7 @@ fn a_page_is_given_no_sidecar_for_notes_in_the_recording() {
         return;
     }
     let bundle = fixture("overlaid.bundle.tickwave");
-    let mut scene = Scene::desktop(bundle, None, egui::vec2(1600.0, 900.0));
+    let mut scene = Scene::open(bundle, None, egui::vec2(1600.0, 900.0));
     scene.catalogued();
     let markup = "<tickwave-ref src=\"overlaid.bundle.tickwave\" annotation=\"load-on\">\
                   The load is on</tickwave-ref>";
@@ -614,7 +612,7 @@ fn the_browser_is_off_where_nothing_opens_there() {
 /// pan and zoom, stays where it is, and has the focus again once the menu is shut.
 #[test]
 fn the_arrows_go_into_the_menu_and_leave_the_plot() {
-    let mut scene = Scene::desktop(
+    let mut scene = Scene::open(
         fixture("identify-swd.tickwave"),
         None,
         egui::vec2(1600.0, 900.0),

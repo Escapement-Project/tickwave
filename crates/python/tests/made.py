@@ -87,6 +87,12 @@ def write_saleae(path, times, begin=0.0, end=None):
     path.write_bytes(head + np.asarray(times, "<f8").tobytes())
 
 
+def write_saleae_analog(path, volts, hertz):
+    """An analog channel of the same export, which does record its rate."""
+    head = struct.pack("<8siidQQQ", b"<SALEAE>", 0, 1, 0.0, hertz, 1, len(volts))
+    path.write_bytes(head + np.asarray(volts, "<f4").tobytes())
+
+
 class Levels:
     """A digital channel's levels as a list of `(tick, "0", "1" or "x")` says, the plain way: a
     list as long as the recording, so only for a short one."""

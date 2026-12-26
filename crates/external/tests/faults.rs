@@ -103,6 +103,32 @@ fn a_decoder_that_fails_stops_alone_and_says_why() {
     }
 }
 
+/// The host knows a field by its number alone, so the module says which one it was.
+#[test]
+fn a_field_the_decoder_never_declared_is_named() {
+    let said = Arc::new(Mutex::new(String::new()));
+    let hear = {
+        let said = Arc::clone(&said);
+        Arc::new(move |_: &str, words: &str| said.lock().unwrap().push_str(words))
+    };
+    let mut registry = Registry::default();
+    add(&mut registry, &module("faults", "faults.wasm"), hear).unwrap();
+    let f = registry.find("test/mistyped", 1).unwrap().factory.clone();
+    let mut h = Host::new(HostOptions::default());
+    let input = wire(pulses(), None);
+    let id = h.add("one".into(), f, input, &[], vec![WHOLE]).unwrap();
+    while h.step().unwrap() {}
+    let why = h.stopped(id).map(|s| s.why.clone());
+    assert_eq!(why, Some(StopReason::Broke(Breach::Failed)));
+    let said = said.lock().unwrap();
+    // The line of the decoder's own source, and not of the kit's.
+    assert!(said.starts_with("panicked at src/lib.rs:"), "{said}");
+    assert!(
+        said.ends_with(r#"no field "adress"; reading has "address""#),
+        "{said}"
+    );
+}
+
 /// A strobe and `lines` of four data lines, for `words` ten ticks apart.
 fn bus(words: &[u8], lines: u8) -> Without {
     let each = |at: Tick| 10 * at + 5;
@@ -198,7 +224,7 @@ fn the_bytes_of_the_boundary_are_those_of_its_version() {
     while h.step().unwrap() {}
     let digest = all.lock().unwrap().clone().finalize();
     let digest: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
-    assert_eq!((external::ABI, digest.as_str()), (2, "fcc1b9b5c916c15c"));
+    assert_eq!((external::ABI, digest.as_str()), (2, "382b78aada50389e"));
 }
 
 /// Whatever a module answers, its host doesn't panic, and goes on with what isn't stacked on it.

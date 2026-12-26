@@ -3,6 +3,7 @@
 //! graph, on tickwave's own SWD capture.
 
 mod find;
+mod hosted;
 mod reads;
 mod worker;
 

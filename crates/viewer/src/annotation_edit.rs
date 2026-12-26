@@ -12,7 +12,7 @@ use std::sync::Arc;
 use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
-use escapement_tickwave_desktop::{Pending, Role, Stopped, text};
+use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::panel::pick::{self, Choice, Pick};
 use escapement_tickwave_egui::view::readouts::{finest_step, format_interval};
@@ -38,9 +38,6 @@ use crate::look;
 use crate::navigation::Destination;
 use crate::sidecar::Sidecar;
 use crate::source::{Source, filename};
-
-/// The editor's width: the form's fields never change it, so the plot beside it doesn't move.
-pub const EDITOR_WIDTH: f32 = 400.0;
 
 /// What New annotation says where there is no span to take: the web's words.
 pub const NO_SPAN: &str =
@@ -433,10 +430,8 @@ impl Editing {
         }
     }
 
-    /// The editor's panel: its head and its save state, then the document's controls, form and
-    /// list.
+    /// The editor's save state, then the document's controls, form and list.
     pub fn show(&mut self, ui: &mut egui::Ui, plot: &Plot, palette: &Palette) {
-        ui.label(text(Role::Title, "Edit annotations"));
         match self {
             Self::Idle | Self::Loading { .. } => {
                 ui.label("Reading the sidecar…");
@@ -841,7 +836,7 @@ impl Document {
             .max_height(inside)
             .min_scrolled_height(inside)
             .auto_shrink([false, false]);
-        look::list(ui, |ui| {
+        look::rows(ui, |ui| {
             scroll.show_rows(ui, row, self.list.rows.len(), |ui, rows| {
                 for k in rows {
                     let r = &self.list.rows[k];

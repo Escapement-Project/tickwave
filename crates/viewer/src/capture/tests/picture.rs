@@ -97,7 +97,7 @@ fn a_picture_is_the_plot_alone_once_the_menu_has_closed() {
     for name in ["SWCLK", "SWDIO", "200 ms"] {
         assert_eq!(t.holds(name), Some(true), "{name} in {:?}", t.of);
     }
-    for around in ["File", "Clear", "Measurements"] {
+    for around in ["File", "Clear", "Measure"] {
         assert_eq!(t.holds(around), Some(false), "{around} in {:?}", t.of);
     }
     assert_eq!(t.holds("Save a picture…"), None, "the menu has closed");
@@ -131,7 +131,7 @@ fn a_picture_takes_the_decoded_tracks_and_leaves_the_panel() {
         return;
     }
     let size = egui::vec2(1600.0, 900.0);
-    let mut scene = Scene::desktop(fixture("decoding.bundle.tickwave"), None, size);
+    let mut scene = Scene::open(fixture("decoding.bundle.tickwave"), None, size);
     scene.state.window = Window::At(377_000_000..377_600_000);
     scene.until("the decode", |s| {
         s.decoding
@@ -150,7 +150,7 @@ fn a_picture_takes_the_decoded_tracks_and_leaves_the_panel() {
 #[test]
 fn a_picture_leaves_out_a_lane_that_holds_no_notes() {
     let (_dir, recording) = identify_copy(false);
-    let mut scene = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut scene = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     scene.edit();
     scene.until("the view's answer", |s| {
         s.viewer_answered() && !s.viewer_busy()

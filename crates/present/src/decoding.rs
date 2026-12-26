@@ -34,7 +34,7 @@ pub use walk::Walked;
 
 use crate::{Density, Labels, Reach, condition, time};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
-use escapement_tickwave_decode::record::Reading;
+use escapement_tickwave_decode::record::{HOST_VERSION, Reading};
 use escapement_tickwave_decode::{
     AnalysisId, Bound, Decimal, Definition, Derived, Host, HostOptions, Id, Item, Keeping, KindId,
     PortDecl, ReadError, RunId, Schema, Setting, SettingDecl, SettingId, SettingType, Span,
@@ -277,8 +277,8 @@ enum RecordUse {
 
 /// Why the decode record doesn't give an analysis whole.
 enum Short {
-    /// It was made for other settings, decoders or a host of another version.
-    Stale(String),
+    /// It was made with something else: what, as a clause, and what the reading says of it.
+    Stale(&'static str, String),
     /// A part of it doesn't read.
     Broken(String),
     /// It doesn't give this other analysis of the chain.
@@ -290,7 +290,7 @@ enum Short {
 /// Why the decode record doesn't give an analysis whole, as a clause.
 fn plainly(why: &Short) -> String {
     match why {
-        Short::Stale(_) => "the decode record was made for other settings".into(),
+        Short::Stale(made, _) => (*made).into(),
         Short::Broken(_) => "part of the decode record doesn't read".into(),
         Short::Apart(other) => format!("the decode record doesn't give {other}, of the same chain"),
         Short::Ran => "the decode record isn't taken once the pass has run".into(),
@@ -1108,6 +1108,37 @@ impl Running {
         })
     }
 
+    /// What the decode record was made with, as a clause, where it isn't taken for `lanes`, or their
+    /// `checkpoints` aren't. A module's decoder is in it by its build too, which tells more than its
+    /// versions: nothing holds a module to those.
+    fn made<'a>(
+        &self,
+        head: &rec::Head,
+        lanes: impl Iterator<Item = &'a Lane>,
+        checkpoints: bool,
+    ) -> &'static str {
+        let mut other_version = checkpoints && head.host_version != HOST_VERSION;
+        for l in lanes {
+            let (id, now) = (self.host.name(l.id), self.host.definition(l.id));
+            let same = |a: &&rec::Analysis| {
+                a.id == id
+                    && a.decoder.split('@').next() == Some(&*now.name)
+                    && a.major == now.version
+            };
+            let Some(then) = head.analyses.iter().find(same) else {
+                continue;
+            };
+            if then.decoder != now.recorded() {
+                return "the decode record was made with another build of a decoder";
+            }
+            other_version |= then.output != now.output || checkpoints && then.state != now.state;
+        }
+        match other_version {
+            true => "the decode record was made by another version of tickwave",
+            false => "the decode record was made for other settings",
+        }
+    }
+
     /// What lane `k` takes from the decode record, and why not all of it.
     fn record_use(&self, k: usize) -> RecordUse {
         let reading = match &self.record {
@@ -1119,10 +1150,11 @@ impl Running {
             return RecordUse::InUse;
         }
         let (l, root) = (&self.lanes[k], self.lanes[self.lanes[k].root].id);
-        let why = (reading
-            .analysis(l.id)
-            .err()
-            .map(|w| Short::Stale(w.to_string())))
+        let head = &reading.opened.head;
+        let why = (reading.analysis(l.id).err().map(|w| {
+            let reads = std::iter::successors(Some(l), |l| Some(&self.lanes[l.reads?]));
+            Short::Stale(self.made(head, reads, false), w.to_string())
+        }))
         .or_else(|| {
             (reading.density_read(l.id).err())
                 .map(|w| Short::Broken(format!("its density overview: {w}")))
@@ -1135,8 +1167,11 @@ impl Running {
                 .map(|w| Short::Broken(format!("a checkpoint of its chain: {w}")))
         })
         .or_else(|| {
-            (reading.checkpoints(root).err())
-                .map(|w| Short::Stale(format!("its chain's checkpoints: {w}")))
+            (reading.checkpoints(root).err()).map(|w| {
+                let chain = self.lanes.iter().filter(|o| o.root == l.root);
+                let made = self.made(head, chain, true);
+                Short::Stale(made, format!("its chain's checkpoints: {w}"))
+            })
         })
         .or_else(|| {
             let other = (self.lanes.iter()).find(|o| o.root == l.root && o.overview.is_none())?;
@@ -1157,7 +1192,7 @@ impl Running {
     /// `recorded_plainly` says it to the rest.
     pub fn recorded(&self, k: usize) -> String {
         let short = |why: &Short| match why {
-            Short::Stale(w) => format!("stale, {w}"),
+            Short::Stale(_, w) => format!("stale, {w}"),
             Short::Broken(w) => format!("broken, {w}"),
             Short::Apart(other) => format!("another analysis of its chain isn't taken: {other}"),
             Short::Ran => "its chain's pass had run".into(),
@@ -3190,6 +3225,111 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
             Arc::new(std::fs::read(path).unwrap());
         let cache = escapement_tickwave_view::Cache::new(1 << 20);
         Ok(Arc::new(Recording::open(bytes, cache)?))
+    }
+
+    /// SWD and ADIv5 bound over a recording whose decode record's head `change` has changed, and
+    /// what each says it takes from it.
+    fn said_of_a_record(change: impl Fn(&mut rec::Head), recipe: &str) -> Vec<(String, String)> {
+        use escapement_tickwave_decode::record;
+        use escapement_tickwave_format::auxiliary;
+        use escapement_tickwave_format::decode::{DecodeError, Footer};
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/decoders/swd-wait-runs.tickwave"
+        );
+        let mut file = std::fs::read(path).unwrap();
+        let open = |file: &[u8]| {
+            let cache = escapement_tickwave_view::Cache::new(1 << 20);
+            Arc::new(Recording::open(Arc::new(file.to_vec()), cache).unwrap())
+        };
+        let registry = escapement_tickwave_decoders::recipe::registry();
+        let made_for = Recipe::parse(&format!("{WIRE}{ADIV5}")).unwrap();
+        let mut o = record::Options::default();
+        o.spacing = 256;
+        let mut w = record::write_with(&open(&file), &made_for, &registry, o).unwrap();
+        change(&mut w.head);
+        let (payload, _) = rec::payload(&w.head, &w.density, &w.chains).unwrap();
+        let footer = Footer::parse(&file, file.len() as u64).unwrap();
+        let at = footer.trailer.footer_offset as usize;
+        let footer_record = &file[at..at + footer.trailer.footer_len as usize];
+        let fetch = |at: u64, len: u32| -> Result<Vec<u8>, DecodeError> {
+            Ok(file[at as usize..][..len as usize].to_vec())
+        };
+        let record = rec::record(&payload);
+        let placed =
+            auxiliary::place_decode_record(footer_record, &footer, Some(&record), fetch).unwrap();
+        file.truncate(placed.keep as usize);
+        file.extend_from_slice(&placed.tail);
+        let options = DecodeOptions::default();
+        let recipe = Recipe::parse(recipe).unwrap();
+        let recording = open(&file);
+        let open = move || Ok(Arc::clone(&recording));
+        let r = Running::bind(&open, &registry, &recipe, &options).unwrap();
+        (0..r.lanes.len())
+            .map(|k| (r.recorded_plainly(k), r.recorded(k)))
+            .collect()
+    }
+
+    const ADIV5: &str = r#"[[decode]]
+id = "adi"
+decoder = "adiv5"
+version = 1
+inputs = { transfers = { analysis = "wire" } }
+"#;
+
+    /// Settings are what a reader can change back; a decoder's build, and tickwave's version, are
+    /// not, and the words say which it is.
+    #[test]
+    fn a_record_not_taken_says_what_it_was_made_with() {
+        let both = &format!("{WIRE}{ADIV5}");
+        let said = |change: &dyn Fn(&mut rec::Head)| said_of_a_record(change, both);
+        let whole = "From the recording's decode record.";
+        assert!(said(&|_| ()).iter().all(|(plain, _)| plain == whole));
+
+        let build = "as the decode record was made with another build of a decoder.";
+        let version = "as the decode record was made by another version of tickwave.";
+        let settings = "as the decode record was made for other settings.";
+        // Of the decoder at the root, so that neither is taken.
+        let wire = said(&|h| h.analyses[0].decoder += "@0123456789abcdef");
+        for (plain, _) in &wire {
+            assert_eq!(*plain, format!("From the pass, {build}"));
+        }
+        assert!(wire[0].1.starts_with("decode record: not used, stale, "));
+        // Of the one that reads it: the other's own part is taken, and not the chain's checkpoints.
+        let stacked = said(&|h| h.analyses[1].decoder += "@0123456789abcdef");
+        assert_eq!(
+            stacked[0].0,
+            format!("Its counts from the decode record, its items from the pass, {build}")
+        );
+        assert_eq!(stacked[1].0, format!("From the pass, {build}"));
+
+        assert_eq!(
+            said(&|h| h.analyses[0].output += 1)[0].0,
+            format!("From the pass, {version}")
+        );
+        let other: [&dyn Fn(&mut rec::Head); 2] =
+            [&|h| h.host_version += 1, &|h| h.analyses[1].state += 1];
+        for change in other {
+            for (plain, _) in said(change) {
+                assert_eq!(
+                    plain,
+                    format!(
+                        "Its counts from the decode record, its items from the pass, {version}"
+                    )
+                );
+            }
+        }
+
+        let turned = format!("{}settings = {{ turnaround = 2 }}\n{ADIV5}", WIRE);
+        for (plain, _) in said_of_a_record(|_| (), &turned) {
+            assert_eq!(plain, format!("From the pass, {settings}"));
+        }
+        // An output that differs says nothing where another decoder altogether is named.
+        let other = said(&|h| {
+            h.analyses[0].decoder = "jtag".into();
+            h.analyses[0].output += 1;
+        });
+        assert_eq!(other[0].0, format!("From the pass, {settings}"));
     }
 
     /// A tally kept to a span counts the items that start in it alone, as many as one of the

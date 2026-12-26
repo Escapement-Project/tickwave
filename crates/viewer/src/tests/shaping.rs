@@ -55,16 +55,27 @@ pub(super) fn node<'a>(nodes: &'a [crate::testing::Node], label: &str) -> &'a cr
         .unwrap_or_else(|| panic!("{label}"))
 }
 
-/// Ticks each of `channels` in the Channels menu, on or off as it was, and closes the menu.
+/// Ticks each of `channels` in the Channels tab, on or off as it was, and closes it. One of a list
+/// that says what is taken shows and hides from its menu.
 pub(super) fn tick(app: &mut App, ctx: &Context, channels: &[&str]) {
-    press(app, ctx, "Channels");
+    open_tab(app, Tab::Channels);
     for name in channels {
         let tick = (nodes(app, ctx).into_iter())
-            .find(|n| n.role == egui::accesskit::Role::CheckBox && n.label == *name)
-            .unwrap_or_else(|| panic!("{name}"));
-        click(app, ctx, tick.rect.center());
+            .find(|n| n.role == egui::accesskit::Role::CheckBox && n.label == *name);
+        if let Some(tick) = tick {
+            click(app, ctx, tick.rect.center());
+            continue;
+        }
+        let capture = app.capture.as_ref().unwrap();
+        let typed = capture.stage.shaping().unwrap().names();
+        let own = |c: usize| (capture.viewer()).recording(|r| r.channels()[c].name.clone());
+        let named = typed.iter().find(|(_, typed)| typed == name);
+        let own = named.map_or_else(|| (*name).to_owned(), |(c, _)| own(*c));
+        press(app, ctx, &format!("More for {own}"));
+        let shows = nodes(app, ctx).iter().any(|n| n.label == "Hide");
+        press(app, ctx, if shows { "Hide" } else { "Show" });
     }
-    press(app, ctx, "Channels");
+    app.capture.as_mut().unwrap().press_tab(Tab::Channels);
 }
 
 /// The top of the node whose label starts `start`, where one shows.
@@ -118,7 +129,7 @@ pub(super) fn focus(app: &mut App, ctx: &Context, start: &str) {
 
 /// Tab until the focus is on a node whose label `is` the one wanted, `what`.
 pub(super) fn focus_where(app: &mut App, ctx: &Context, what: &str, is: impl Fn(&str) -> bool) {
-    for _ in 0..80 {
+    for _ in 0..160 {
         let out = frame(app, ctx, vec![key(egui::Key::Tab)], false, None);
         let update = out.platform_output.accesskit_update.as_ref().unwrap();
         let focused = (update.nodes.iter())
@@ -132,9 +143,9 @@ pub(super) fn focus_where(app: &mut App, ctx: &Context, what: &str, is: impl Fn(
     panic!("{what} never focused");
 }
 
-/// The toolbar's line says `said`, as a problem is said.
+/// The row at the foot, or the list, says `said`, among whatever else.
 fn says(app: &mut App, ctx: &Context, said: &str) -> bool {
-    quiet(app, ctx).iter().any(|(l, _)| l == said)
+    quiet(app, ctx).iter().any(|(l, _)| l.contains(said))
 }
 
 /// Time opens a channel's move and trim under its row and closes them again, in its place, and
@@ -315,34 +326,6 @@ fn a_name_typed_shows_in_the_view() {
     assert!(top(&quiet(&mut app, &ctx), "Move analog_0").is_some());
 }
 
-/// The Channels menu lists a capture's channels under the names typed for them, and stays open as
-/// they're ticked.
-#[test]
-fn the_channels_menu_lists_the_names_typed_and_stays_open() {
-    let (ctx, mut app) = shaped();
-    type_into(&mut app, &ctx, "Name for analog_0", "VTREF");
-    press(&mut app, &ctx, "Channels");
-    let boxes = |app: &mut App| -> Vec<String> {
-        (nodes(app, &ctx).into_iter())
-            .filter(|n| n.role == egui::accesskit::Role::CheckBox && !n.label.starts_with("Take "))
-            .map(|n| n.label)
-            .collect()
-    };
-    let listed = boxes(&mut app);
-    assert!(listed.contains(&"VTREF".into()), "{listed:?}");
-    assert!(!listed.contains(&"analog_0".into()), "{listed:?}");
-    for name in ["analog_1", "digital_4_0"] {
-        let tick = (nodes(&mut app, &ctx).into_iter())
-            .find(|n| n.role == egui::accesskit::Role::CheckBox && n.label == name)
-            .unwrap();
-        click(&mut app, &ctx, tick.rect.center());
-        assert_eq!(boxes(&mut app), listed, "open after {name}");
-    }
-    press(&mut app, &ctx, "Channels");
-    let seen = quiet(&mut app, &ctx);
-    assert_eq!(top(&seen, "Move digital_4_0"), None, "ticked off");
-}
-
 /// A right click on a row opens a menu of what the list does for its channel: Rename… puts the
 /// reader in its Name with the name there to type over, and the reading opens the form under the
 /// list with the channel chosen, its output to type. Hide takes the row away, and its Take stays.
@@ -399,28 +382,14 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
     assert_eq!(top(&seen, "Move digital_4_0,"), None);
     let taken = app.capture.as_ref().unwrap().stage.shaping().unwrap();
     assert_eq!(taken.taken(channel(&app, "digital_4_0")), Some(true));
-}
 
-/// Opening Measurements over a capture takes its room from the list under the view, and the rows
-/// stay where they were; closed, the list has it back.
-#[test]
-fn measurements_take_their_room_from_the_list() {
-    let (ctx, mut app) = shaped();
-    let places = |app: &mut App| -> Vec<f32> {
-        let seen = quiet(app, &ctx);
-        (["Move analog_0", "Move analog_1", "Move digital_4_0"].iter())
-            .map(|m| top(&seen, m).unwrap())
-            .collect()
-    };
-    let height = || crate::capture_list::Drawn::load(&ctx).height;
-    let before = places(&mut app);
-    let list = height();
-    press(&mut app, &ctx, "Measurements");
-    assert_eq!(places(&mut app), before, "open");
-    assert!(height() < list);
-    press(&mut app, &ctx, "Measurements");
-    assert_eq!(places(&mut app), before, "closed");
-    assert_eq!(height(), list);
+    // Its row in the list has the same menu, which now shows it.
+    press(&mut app, &ctx, "More for digital_4_0");
+    let offered = nodes(&mut app, &ctx);
+    assert!(offered.iter().all(|n| n.label != "Hide"), "{offered:?}");
+    press(&mut app, &ctx, "Show");
+    let seen = quiet(&mut app, &ctx);
+    assert!(top(&seen, "Move digital_4_0,").is_some(), "{seen:?}");
 }
 
 /// Before Save, Measurements calls a channel by the name typed for it, as its row does: its own may
@@ -436,11 +405,10 @@ fn measurements_take_the_names_the_rows_show() {
         .unwrap()
         .1;
     click(&mut app, &ctx, plot.center());
-    press(&mut app, &ctx, "Measurements");
+    open_tab(&mut app, Tab::Measure);
     run_until(&mut app, &ctx, SIZE, "the reading", |app| {
         app.capture.as_ref().unwrap().placed()[0].is_some()
     });
-    // The table's rows, above the list's, which say each channel's own name too.
     let mut table = nodes(&mut app, &ctx);
     table.retain(|n| ["analog_0", "analog_1", "VDD"].contains(&n.value.as_str()));
     table.sort_by(|m, n| m.rect.top().total_cmp(&n.rect.top()));
@@ -651,11 +619,13 @@ fn decoders_read_the_capture_moved_as_the_plot_does() {
     offset(&mut app, dio, 1000);
     started(&mut app, &ctx, n + 1);
     // The item selected, at its tick unmoved, is gone, and the panel says so.
+    open_tab(&mut app, Tab::Decoders);
     until(&mut app, &ctx, "the selection read again", |app| {
         let decoding = app.capture.as_ref().unwrap().decoding();
         decoding.is_some_and(|(_, state, _)| state.panel.selected.is_none())
     });
     assert!(quiet(&mut app, &ctx).iter().any(|(l, _)| l == GONE));
+    open_tab(&mut app, Tab::Channels);
     assert_eq!(
         decoded(&mut app, &ctx, "swd/transfer/377096057"),
         at(377_096_057)
@@ -839,11 +809,13 @@ fn a_held_key_starts_the_decode_again_once_at_its_release() {
 
 /// Frames until the item selected is gone, which the panel says.
 fn gone(app: &mut App, ctx: &Context) {
+    open_tab(app, Tab::Decoders);
     until(app, ctx, "the selection read again", |app| {
         let decoding = app.capture.as_ref().unwrap().decoding();
         decoding.is_some_and(|(_, state, _)| state.panel.selected.is_none())
     });
     assert!(quiet(app, ctx).iter().any(|(l, _)| l == GONE));
+    open_tab(app, Tab::Channels);
 }
 
 /// Decoders on a shaped capture read each channel over what its trim keeps, as

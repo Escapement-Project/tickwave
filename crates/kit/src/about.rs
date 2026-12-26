@@ -214,7 +214,8 @@ fn label(text: &'static str, fields: &[FieldDecl]) -> Label {
 }
 
 /// The ids of what a decoder declared. A name it didn't declare has one past those it did, which the
-/// host refuses.
+/// host refuses by its number. So a panic says the name first, in a module, where it stops nothing
+/// but the decoder, and in a debug build.
 pub(crate) struct Names {
     kinds: Vec<(Name, Vec<Name>)>,
     causes: Vec<&'static str>,
@@ -229,28 +230,63 @@ fn place(of: usize) -> u16 {
     u16::try_from(of).unwrap_or(NONE)
 }
 
+/// The place of `name` among `all`, the `what`s that `whose` has.
+#[inline]
+#[track_caller]
+fn find<'n>(
+    mut all: impl Iterator<Item = &'n str> + Clone,
+    name: &str,
+    what: &str,
+    whose: &str,
+) -> u16 {
+    match all.clone().position(|n| n == name) {
+        Some(k) => place(k),
+        None => undeclared(&mut all, name, what, whose),
+    }
+}
+
+#[cold]
+#[track_caller]
+fn undeclared(all: &mut dyn Iterator<Item = &str>, name: &str, what: &str, whose: &str) -> u16 {
+    if cfg!(any(
+        debug_assertions,
+        all(feature = "module", target_family = "wasm")
+    )) {
+        // `{:?}` of a text would make a module some 10 KB larger.
+        let all: Vec<_> = all.map(|n| format!("\"{n}\"")).collect();
+        panic!("no {what} \"{name}\"; {whose} has {}", all.join(", "));
+    }
+    NONE
+}
+
 impl Names {
     #[inline]
+    #[track_caller]
     pub fn kind(&self, name: &str) -> KindId {
-        let k = self.kinds.iter().position(|(n, _)| n == name);
-        KindId(k.map_or(NONE, place))
+        let kinds = self.kinds.iter().map(|(n, _)| &**n);
+        KindId(find(kinds, name, "kind", "the decoder"))
     }
 
     #[inline]
+    #[track_caller]
     pub fn field(&self, kind: KindId, name: &str) -> FieldId {
-        let fields = self.kinds.get(usize::from(kind.0)).map(|(_, f)| f);
-        let k = fields.and_then(|f| f.iter().position(|n| n == name));
-        FieldId(k.map_or(NONE, place))
+        // An item that isn't under way has no kind, and what's said of it goes nowhere.
+        let Some((kind, fields)) = self.kinds.get(usize::from(kind.0)) else {
+            return FieldId(NONE);
+        };
+        FieldId(find(fields.iter().map(|f| &**f), name, "field", kind))
     }
 
+    #[track_caller]
     pub fn cause(&self, why: &str) -> Cause {
-        let k = self.causes.iter().position(|c| *c == why);
-        Cause(k.map_or(NONE, place))
+        let causes = self.causes.iter().copied();
+        Cause(find(causes, why, "cause", "the decoder"))
     }
 
+    #[track_caller]
     pub fn reason(&self, why: &str) -> Reason {
-        let k = self.reasons.iter().position(|r| *r == why);
-        Reason(k.map_or(NONE, place))
+        let reasons = self.reasons.iter().copied();
+        Reason(find(reasons, why, "reason", "the decoder"))
     }
 }
 

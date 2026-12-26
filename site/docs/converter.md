@@ -131,8 +131,9 @@ sample rate 50000000 Hz, inferred from the edges
 ```
 
 If the capture has many edges, that's the rate you captured at. If it only has a few, it can come
-out too low, and the recording then tells time less finely than your capture did. Give it the rate
-yourself, and that can't happen:
+out too low. Every edge keeps its time, but the recording then says that it tells time less finely than
+your capture did. If there's no edge at all, there's nothing to work it out from, and it's refused.
+Give it the rate yourself, and neither can happen:
 
 ```sh
 tickwave convert saleae export/ --channel digital_0=CLK --rate 50M \
@@ -1183,8 +1184,10 @@ About its channels:
 - **"an offset of … is … ticks, more than 0.01 of a tick off the grid"** The capture doesn't tell
   time that finely. [Move the channel](#moving-a-channel) by a whole number of its steps.
 
-About the sample rate of a Logic 2 export:
+About a Logic 2 export:
 
+- **"… analog chunks"** The analog channel was captured in several pieces, with time missing between
+  them, and only one in a single piece converts. Leave it out: name the others with `--channel`.
 - **"… lies … samples off the sample grid"** It wasn't captured at the `--rate` you gave.
 - **"records a sample rate of … Hz, which does not divide the … Hz given"** The file says its own
   rate, so leave `--rate` out. If the export has channels that don't say theirs, give the rate those

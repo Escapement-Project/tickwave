@@ -1,9 +1,12 @@
 mod annotating;
+mod channels;
 mod cursor_time;
 mod decoding;
 mod folding;
 mod left;
 mod navigating;
+mod panel;
+mod readout;
 mod right_click;
 mod showing;
 mod stage;
@@ -14,22 +17,21 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui;
-use eframe::egui::containers::menu::{MenuButton, MenuConfig};
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
-use escapement_tickwave_egui::panel::{Export, Panel};
+use escapement_tickwave_egui::panel::Export;
 use escapement_tickwave_egui::view::format::annotations;
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
-use escapement_tickwave_egui::view::readouts::{format_interval, format_rate};
-use escapement_tickwave_egui::view::{Answer, ChannelInfo, ChannelKind, Error, Recording};
+use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Cursors, Graph, Notes, Palette, Place, ShapeChange, Shown, Strip, TraceState, UNDER, ViewState,
+    Cursors, Graph, Notes, Palette, Place, ShapeChange, Shown, Strip, TraceState, ViewState,
     Viewer, ViewerOptions, Window, Y,
 };
 
 use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
-use self::cursor_time::{Typed, Typing};
+pub use self::channels::Ticked;
+use self::cursor_time::Typing;
 use self::decoding::Decoding;
 use self::folding::Folding;
 use self::left::Stored;
@@ -37,9 +39,8 @@ use self::navigating::Navigating;
 use self::right_click::RightClick;
 pub use self::showing::Showing;
 pub use self::stage::Stage;
-use crate::annotation_edit::{self, Document, EDITOR_WIDTH, Editing, Elsewhere, Landed};
-use crate::asked::READ_BY;
-use crate::capture_list::{self, Adding, First, Listed, Pressed, Shaping, TableFields, TakenSetup};
+use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed};
+use crate::capture_list::{Adding, First, Shaping, TableFields, TakenSetup};
 use crate::carry::{self, Axis, Carried, Opens};
 use crate::convert::{Again, Progress};
 use crate::explain::Failure;
@@ -47,25 +48,22 @@ use crate::export_form;
 use crate::facts;
 use crate::keys;
 use crate::left::Left;
-use crate::lines::{Line, NONE, figures, live, words};
 use crate::look;
-use crate::measurements::{self, LEAST, MOST, Measurements};
+use crate::measurements::Measurements;
 use crate::merge::{Input, Merging, stem_of};
-use crate::navigation::{self, Destination, DestinationRequest, OpenAt};
+use crate::navigation::{self, Destination, OpenAt};
 use crate::pairs::Went;
 use crate::picture::Picture;
 use crate::row::drags;
 use crate::save::{Carry, Carrying, MergePlan, Written};
+use crate::side::{MARGIN, Tab, Tabs};
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
 use crate::stepper::Go;
 
-/// The readout's buttons, in order.
-const READOUT_BUTTONS: [&str; 4] = ["Clear", "Copy", "Measurements", "Every pair like this"];
-/// The least that holds a cursor's time in the readout, and the most it takes. Δt takes twice that,
-/// for its rate.
-const TIME_SLOT: std::ops::RangeInclusive<f32> = 136.0..=164.0;
 const STRIP_HEIGHT: f32 = 64.0;
+/// The least of the rows that a panel under the plot leaves in sight.
+const ROWS_LEAST: f32 = 160.0;
 /// The View menu's entries that each do what a key of the plot does.
 pub const VIEW: [(&str, egui::Key); 3] = [
     ("Fit the whole capture", egui::Key::Home),
@@ -102,9 +100,13 @@ pub struct Capture {
     /// The time being typed for a cursor, in the readout.
     typing: Option<Typing>,
     measurements: Measurements,
-    /// The height the view took last frame beside the Measurements panel, with the plot's rows at
-    /// their least.
-    plot_least: f32,
+    /// The panel's tabs, and the one that something on the plot brings up from the next frame.
+    tabs: Tabs,
+    brings: Option<Tab>,
+    /// The focus was in the panel as the last frame ended.
+    in_panel: bool,
+    /// The least height a panel under the plot leaves it, as last drawn.
+    keeps: f32,
     right_click: RightClick,
     timebase: Ratio,
     cursor_step: Ratio,
@@ -143,33 +145,14 @@ pub struct Capture {
     fitted: bool,
     /// The recording's details, a label and a value a row, worked out as it opened.
     details: Vec<(String, String)>,
-    /// File → Recording details: the details' panel is shown.
-    pub details_open: bool,
     /// What the graph drew last, for the timing log: the window, each trace's value range and
     /// where the plot lies.
     #[cfg(feature = "figures")]
     drawn: String,
-    /// With the Measurements panel open this frame, how many of its lines wait for a read and how
+    /// With the Measure tab open this frame, how many of its lines wait for a read and how
     /// many it shows, for the timing log.
     #[cfg(feature = "figures")]
     reads: Option<(usize, usize)>,
-}
-
-/// What a cursor's time takes beside the readout's buttons on one line of `ui`; None where the
-/// line is too short for both, and the buttons go under the times.
-fn readout_slot(ui: &egui::Ui) -> Option<f32> {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let (pad, gap) = (ui.spacing().button_padding.x, ui.spacing().item_spacing.x);
-    let ink = ui.visuals().text_color();
-    // Each rounded up, as egui places a button on whole pixels.
-    let width = |text: &str| {
-        let text = (ui.painter()).layout_no_wrap(text.to_owned(), font.clone(), ink);
-        (text.size().x + 2.0 * pad).ceil()
-    };
-    let buttons: f32 = READOUT_BUTTONS.into_iter().map(width).sum();
-    // A, B and Δt, which counts for two, and the gaps between the three and the four buttons.
-    let slot = ((ui.available_width() - buttons - 6.0 * gap) / 4.0).floor();
-    (slot >= *TIME_SLOT.start()).then_some(slot)
 }
 
 /// The hand-written file of the sidecar `r` has bundled, where it has one.
@@ -203,18 +186,6 @@ fn scroll_names(ui: &egui::Ui, shown: &Shown) {
     let dy = ui.input_mut(|input| std::mem::take(&mut input.smooth_scroll_delta.y));
     if dy != 0.0 {
         ui.scroll_with_delta_animation(egui::vec2(0.0, dy), egui::style::ScrollAnimation::none());
-    }
-}
-
-/// The details' rows whose values are figures alone, set in the figures font.
-const FIGURES: [&str; 4] = ["Length", "One tick", "Size", "Content id"];
-
-/// A details row's value, in the figures font where it is figures alone.
-fn detail(label: &str, value: &str, palette: &Palette) -> egui::RichText {
-    let text = egui::RichText::new(value);
-    match FIGURES.contains(&label) {
-        true => text.font(palette.figures.clone()),
-        false => text,
     }
 }
 
@@ -389,7 +360,10 @@ impl Capture {
             cursors: Cursors::default(),
             typing: None,
             measurements: Measurements::default(),
-            plot_least: 0.0,
+            tabs: Tabs::new(left::own_tab(&recipe)),
+            brings: None,
+            in_panel: false,
+            keeps: ROWS_LEAST,
             right_click: RightClick::default(),
             timebase,
             cursor_step,
@@ -413,7 +387,6 @@ impl Capture {
             last_trim: None,
             fitted: false,
             details,
-            details_open: false,
             #[cfg(feature = "figures")]
             drawn: String::new(),
             #[cfg(feature = "figures")]
@@ -436,7 +409,7 @@ impl Capture {
         // For the timing harness: the panel open from the first frame.
         #[cfg(feature = "figures")]
         if std::env::var_os("TICKWAVE_FIGURES_MEASUREMENTS").is_some() {
-            capture.measurements.open = true;
+            capture.tabs.show(Tab::Measure);
         }
         Ok(capture)
     }
@@ -476,24 +449,23 @@ impl Capture {
             .poll(&mut self.state, &mut self.decoding.decode, self.length);
     }
 
-    /// The editor beside the plot, and the document's changes as they land, which the viewer
-    /// already reads: the catalog the stepper and the Annotations panel read is read again, and a
-    /// decode binds again where the decoded items' aliases changed. The decoders as the reader
-    /// changed them go into the document, read first where it isn't. Called every frame, the
-    /// editor open or not.
-    pub fn editor_panel(&mut self, ui: &mut egui::Ui, palette: &Palette) {
-        self.take_recipe(ui.ctx());
+    /// The document's changes as they land, which the viewer already reads: the catalog the stepper
+    /// and the Annotations tab read is read again, and a decode binds again where the decoded
+    /// items' aliases changed. The decoders as the reader changed them go into the document, read
+    /// first where it isn't. Called every frame, whichever tab is open.
+    pub(super) fn follow_document(&mut self, ctx: &egui::Context) {
+        self.take_recipe(ctx);
         if let Some(shaping) = self.stage.shaping() {
             let moves = (shaping.shape.moves().into_iter())
                 .filter_map(|(c, d)| Some((self.channels.get(c)?.name.clone(), d)))
                 .collect();
             self.annotating.editing.shaped(moves);
         }
-        match self.annotating.editing.poll(ui.ctx()) {
+        match self.annotating.editing.poll(ctx) {
             Some(Landed::Shown { aliases }) => {
                 self.navigating
                     .navigation
-                    .reload(ui.ctx(), Arc::clone(&self.viewer));
+                    .reload(ctx, Arc::clone(&self.viewer));
                 self.folding.read_tables(&self.viewer, &self.channels);
                 *self.annotating.viewed() = self.annotating.read_sidecar();
                 if aliases {
@@ -503,11 +475,11 @@ impl Capture {
             Some(Landed::Discarded { aliases, tables }) => {
                 self.navigating
                     .navigation
-                    .reload(ui.ctx(), Arc::clone(&self.viewer));
+                    .reload(ctx, Arc::clone(&self.viewer));
                 self.folding.read_tables(&self.viewer, &self.channels);
                 *self.annotating.viewed() = self.annotating.read_sidecar();
                 self.decoding.take_back(
-                    ui.ctx(),
+                    ctx,
                     &self.source,
                     &self.annotating.viewed,
                     aliases,
@@ -533,18 +505,6 @@ impl Capture {
             self.navigating
                 .show(&mut self.state, &show.id, Some(show.at), self.length);
         }
-        if !self.annotating.editor_open {
-            return;
-        }
-        let plot = annotation_edit::Plot {
-            selection: self.state.selection.clone(),
-            cursors: self.cursors.resolved_ticks(),
-        };
-        egui::Panel::right("annotation editor")
-            .frame(look::panel(ui))
-            .resizable(false)
-            .exact_size(EDITOR_WIDTH)
-            .show(ui, |ui| self.annotating.editing.show(ui, &plot, palette));
     }
 
     /// Where the decoders differ from those last bound or written, their tables go into the
@@ -650,6 +610,12 @@ impl Capture {
     #[cfg(test)]
     pub fn extent(&self) -> Option<Range<i64>> {
         self.viewer.recording(|r| r.extent())
+    }
+
+    #[cfg(test)]
+    pub fn place_cursors(&mut self, [a, b]: [i64; 2]) {
+        self.cursors.place_a_at(a);
+        self.cursors.place_b_at(b);
     }
 
     /// Shows `window`, as a pan or a zoom does.
@@ -784,164 +750,53 @@ impl Capture {
         }
     }
 
-    /// The toolbar's status line where no problem shows: what the navigation is under way with,
-    /// else, with the editor closed (open, it says so itself), where a copy of the notes went, or
-    /// the save state while there are changes not saved or why the decoders' change didn't go into
-    /// the sidecar, else what reading the annotations left out.
+    /// The status at the foot where no problem shows: how far a Save has got, what the navigation
+    /// is under way with, else, with the editor closed (open, it says so itself), where a copy of
+    /// the notes went, or the save state while there are changes not saved or why the decoders'
+    /// change didn't go into the sidecar, else what reading the annotations left out, or what a
+    /// conversion found.
     pub fn status_line(&self) -> Option<String> {
+        let saving = || self.stage.shaping().and_then(Shaping::saves);
         let notes = self.unseen().and_then(|d| {
             let state = (d.changed() || d.unwritten().is_some()).then(|| d.state());
             d.notice().map(str::to_owned).or(state)
         });
-        (self.navigating.status())
+        (saving().or_else(|| self.navigating.status()))
             .or(notes)
             .or_else(|| self.navigating.left_out_line())
+            .or_else(|| self.found())
     }
 
-    /// The annotation document while the editor, which says how it stands, is closed.
+    /// What a conversion or a merge found.
+    fn found(&self) -> Option<String> {
+        match &self.stage {
+            Stage::Recording => None,
+            // The list says it itself.
+            Stage::Shaped(_) | Stage::Merge { .. } if self.tabs.open == Some(Tab::Channels) => None,
+            Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => shaping.found(),
+            Stage::Saved(saved) => saved.found(),
+        }
+    }
+
+    /// The annotation document while the editor, which says how it stands, isn't shown.
     fn unseen(&self) -> Option<&Document> {
-        (self.annotating.editing.document()).filter(|_| !self.annotating.editor_open)
+        let shown = self.annotating.editor_open && self.tabs.open == Some(Tab::Annotations);
+        (self.annotating.editing.document()).filter(|_| !shown)
     }
 
-    pub fn annotation_panel(&mut self, ui: &mut egui::Ui, palette: &Palette) {
-        if !self.navigating.navigation.open {
-            return;
-        }
-        let panel = egui::Panel::bottom("annotation navigation")
-            .frame(look::panel(ui))
-            .default_size(200.0)
-            .resizable(true)
-            .size_range(132.0..=(ui.available_height() - 120.0).max(132.0))
-            .show(ui, |ui| {
-                self.navigating.navigation.left_out_ui(ui);
-                // The list beside the annotation it shows, each keeping its width.
-                let spacing = ui.spacing().item_spacing.x;
-                let details = (ui.available_width() * 0.4).clamp(200.0, 520.0);
-                let list = (ui.available_width() - details - 2.0 * spacing).max(0.0);
-                let mut target = None;
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(list);
-                        target = self.navigating.navigation.panel(ui);
-                    });
-                    ui.separator();
-                    ui.vertical(|ui| {
-                        ui.set_width(details);
-                        self.annotating.details(
-                            ui,
-                            palette,
-                            self.navigating.navigation.selected(),
-                            &self.channels,
-                            &self.viewer,
-                        );
-                    });
-                });
-                match target {
-                    Some(DestinationRequest::Destination(to)) => {
-                        if let Some(id) = self.navigating.navigation.selected_id() {
-                            self.navigating
-                                .show(&mut self.state, &id, Some(to), self.length);
-                        }
-                    }
-                    Some(DestinationRequest::Id(id)) => {
-                        self.navigating.citation = None;
-                        self.navigating.problem = None;
-                        self.navigating.target = Some(id);
-                        self.poll_navigation();
-                    }
-                    Some(DestinationRequest::Menu { id, at }) => {
-                        self.right_click.ask(at, right_click::On::Note(id));
-                    }
-                    None => {}
-                }
-            });
-        let at = panel.response.rect;
-        look::panel_grip(ui, palette, "annotation navigation", at);
-    }
-
+    /// The bar's controls of the capture: what a drag does, the stepper, and the persistence views
+    /// where there are any.
     pub fn controls(&mut self, ui: &mut egui::Ui, palette: &Palette) {
-        let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
-        // The menu stays open as channels are ticked, and takes the window's height where it needs it.
-        let stays = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        let channels = MenuButton::from_button(look::opens("Channels")).config(stays);
-        channels.ui(ui, |ui| {
-            let mut names: Vec<String> = self.channels.iter().map(|c| c.name.clone()).collect();
-            for (c, name) in typed {
-                names[c] = name;
-            }
-            let below = ui.ctx().content_rect().bottom() - ui.cursor().top();
-            let most = (below - 24.0).max(280.0);
-            egui::ScrollArea::vertical()
-                .max_height(most)
-                // A menu offers its contents less than the window has.
-                .min_scrolled_height(most)
-                .show(ui, |ui| {
-                    let (trace_order, lane_order) = (self.ordered(analog), self.ordered(lane));
-                    if !trace_order.is_empty() {
-                        ui.label("Analog and derived traces");
-                        self.traces = trace_order
-                            .iter()
-                            .filter_map(|&index| {
-                                let shown = self.traces.iter().find(|row| row.channel == index);
-                                let mut visible = shown.is_some();
-                                ui.checkbox(&mut visible, &names[index]);
-                                visible.then(|| {
-                                    shown.copied().unwrap_or_else(|| TraceState::new(index))
-                                })
-                            })
-                            .collect();
-                    }
-                    let mut shown: Vec<bool> = (lane_order.iter())
-                        .map(|index| self.lanes.contains(index))
-                        .collect();
-                    let mut listed = !trace_order.is_empty();
-                    for (title, kind) in [
-                        ("Digital lanes", ChannelKind::Digital),
-                        ("Unavailable to this version", ChannelKind::Unavailable),
-                    ] {
-                        let mut kept = (lane_order.iter().zip(&mut shown))
-                            .filter(|(index, _)| self.channels[**index].kind == kind)
-                            .peekable();
-                        if kept.peek().is_none() {
-                            continue;
-                        }
-                        if listed {
-                            ui.separator();
-                        }
-                        listed = true;
-                        ui.label(title);
-                        for (&index, visible) in kept {
-                            ui.checkbox(visible, &names[index]);
-                        }
-                    }
-                    self.lanes = (lane_order.iter().zip(shown))
-                        .filter_map(|(&index, visible)| visible.then_some(index))
-                        .collect();
-                });
-        });
-        MenuButton::from_button(look::opens("Decoders")).ui(ui, |ui| {
-            self.decoding
-                .menu(ui, &self.source, &self.annotating.viewed);
-        });
-        let toggle = |on, words| egui::Button::selectable(on, words).frame_when_inactive(true);
-        let open = &mut self.navigating.navigation.open;
-        *open ^= ui.add(toggle(*open, "Annotations")).clicked();
-        let editable = self.stage.merging().is_none();
-        let edit = toggle(self.annotating.editor_open, "Edit");
-        if (ui.add_enabled(editable, edit))
-            .on_disabled_hover_text(MERGE_UNEDITED)
-            .clicked()
-        {
-            self.annotating.editor_open = !self.annotating.editor_open;
-            self.toggle_editor(ui.ctx());
-        }
         drags(ui, Ok(&mut self.state.select_mode));
+        ui.separator();
         let decoded = self.decoding.selected();
         let window = self.state.window.resolve(Some(&(0..self.length)), None);
         // Under a persistence view the stepper keeps its room and takes nothing: it steps the
         // timeline's window.
         let shown = self.folding.persistence.is_none();
-        let pairs = self.readout(None).steps(&self.measurements);
+        let pairs = (self.measurements.pairs.open())
+            .then(|| self.readout(None).steps(&self.measurements))
+            .flatten();
         let go = crate::row::group(ui, "stepper", |ui| {
             let builder = match shown {
                 true => egui::UiBuilder::new(),
@@ -1109,6 +964,7 @@ impl Capture {
         shaping.shape.set_groups(groups);
         shaping.shape.set_steps(self.steps.clone());
         self.stage = Stage::Merge { merging, shaping };
+        self.tabs.show(Tab::Channels);
         if let Some(fields) = fields {
             self.restore_fields(fields);
         }
@@ -1175,21 +1031,11 @@ impl Capture {
         // One worked out from others stands under the first of them, as in the list.
         self.order_first(shaping.order());
         self.stage = Stage::Shaped(shaping);
-    }
-
-    /// The bar under the toolbar while the capture is shaped, or once Save has written it: what
-    /// was pressed on it.
-    pub fn capture_bar(&mut self, ui: &mut egui::Ui) -> Option<Pressed> {
-        let selection = self.state.selection.clone();
-        match &mut self.stage {
-            Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => shaping.bar(ui, selection),
-            Stage::Saved(saved) => saved.bar(ui),
-            Stage::Recording => None,
-        }
+        self.tabs.show(Tab::Channels);
     }
 
     /// Whether the shaped capture or merge can be saved as the list stands; where it can't, the
-    /// toolbar's line says why.
+    /// row at the foot says why.
     pub fn save_check(&mut self) -> bool {
         let (checked, shaping) = match &mut self.stage {
             Stage::Merge { merging, shaping } => {
@@ -1417,28 +1263,6 @@ impl Capture {
         self.stage.shaping().is_some_and(Shaping::changed)
     }
 
-    /// The list under the view while the capture is shaped, which takes nothing while
-    /// `converting`. A channel taken shows in the view, one not taken doesn't. What was pressed.
-    pub fn capture_list(
-        &mut self,
-        ui: &mut egui::Ui,
-        palette: &Palette,
-        converting: bool,
-    ) -> Option<Listed> {
-        // The view's height, over the list as it stands.
-        let list = capture_list::Drawn::load(ui.ctx()).height;
-        let measured = self.measurements_space(ui, palette, ui.available_height() - list);
-        let shaping = self.stage.shaping_mut()?;
-        let listed = shaping.list(ui, palette, measured, converting);
-        for &(channel, taken) in &listed.taken {
-            self.set_shown(channel, taken);
-        }
-        if !listed.taken.is_empty() {
-            self.show_derived();
-        }
-        Some(listed)
-    }
-
     /// The capture to convert again with the channels `adding`.
     pub fn again(&self, adding: Adding) -> Option<Again> {
         let mut first = self.stage.shaping()?.first()?.clone();
@@ -1487,7 +1311,7 @@ impl Capture {
             self.set_shown(c, taken.contains(&(c, true)));
         }
         self.cursors = std::mem::take(&mut shown.cursors);
-        self.measurements.open = shown.measurements.open;
+        self.tabs = shown.tabs;
         self.annotating.editor_open = shown.annotating.editor_open;
         if self.annotating.editor_open || self.annotating.sidecar.is_some() {
             self.open_document(ctx, None);
@@ -1579,53 +1403,14 @@ impl Capture {
         }
     }
 
-    /// Takes the view settings `shown` was left with, as it gives this capture its place: View →
-    /// Recording details stays as the reader set it.
+    /// Has the panel as `shown` was left with it, as it gives this capture its place.
     pub fn carry_view(&mut self, shown: &Capture) {
-        self.details_open = shown.details_open;
+        self.tabs = shown.tabs;
     }
 
     /// The recording's title, or its file's name where it has none: the details' first row.
     pub fn title(&self) -> &str {
         (self.details.first()).map_or("", |(_, title)| title.as_str())
-    }
-
-    /// The recording's details under the plot while File → Recording details is on: a label and
-    /// a value a row, the figures in the figures font. The last says when a program `read` what the
-    /// viewer shows.
-    pub fn details_panel(&mut self, ui: &mut egui::Ui, palette: &Palette, read: &str) {
-        if !self.details_open {
-            return;
-        }
-        let panel = egui::Panel::bottom("recording details")
-            .frame(look::paged(ui))
-            .default_size(228.0)
-            .resizable(true)
-            .size_range(96.0..=(ui.available_height() - 120.0).max(96.0))
-            .show(ui, |ui| {
-                let bands = look::Bands::new(ui);
-                ui.label(egui::RichText::new("Recording details").strong());
-                bands.head_ends(ui);
-                egui::ScrollArea::vertical()
-                    .id_salt("recording details")
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        egui::Grid::new("recording details")
-                            .num_columns(2)
-                            .spacing([16.0, 4.0])
-                            .show(ui, |ui| {
-                                let rows =
-                                    self.details.iter().map(|(l, v)| (l.as_str(), v.as_str()));
-                                for (label, value) in rows.chain([(READ_BY, read)]) {
-                                    ui.label(egui::RichText::new(label).weak());
-                                    ui.add(egui::Label::new(detail(label, value, palette)).wrap());
-                                    ui.end_row();
-                                }
-                            });
-                    });
-            });
-        let at = panel.response.rect;
-        look::panel_grip(ui, palette, "recording details", at);
     }
 
     /// Whether every trace keeps its values fitted (View → Keep values fitted).
@@ -1733,23 +1518,6 @@ impl Capture {
         self.decoding.decode.as_mut()?.1.panel.take_export()
     }
 
-    /// The room the Measurements panel takes under the plot in a view `height` tall: none closed.
-    fn measurements_space(&self, ui: &egui::Ui, palette: &Palette, height: f32) -> f32 {
-        if !self.measurements.open {
-            return 0.0;
-        }
-        let line = measurements::row_height(ui, palette);
-        self.measurements
-            .height(line, self.measurements_most(height))
-            + ui.spacing().item_spacing.y
-    }
-
-    /// The most the panel takes of a view `height` tall: what the plot's rows leave at their least,
-    /// between two shares of it. It scrolls the rest.
-    fn measurements_most(&self, height: f32) -> f32 {
-        (height - self.plot_least).clamp(LEAST * height, MOST * height)
-    }
-
     /// Why there's nothing to take a picture of, where there isn't.
     pub fn unpictured(&self) -> Option<&'static str> {
         self.nothing_shown().then_some(NO_CHANNEL)
@@ -1791,38 +1559,25 @@ impl Capture {
         self.traces.is_empty() && self.lanes.is_empty() && self.folding.persistence.is_none()
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+    /// Draws the plot in `ui`, and gives the graph, where there is one. `tab` is the panel's, open
+    /// beside it or over it.
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        tab: Option<Tab>,
+    ) -> Option<egui::Response> {
         self.watch_busy(ui.ctx());
         if let Some(shaping) = self.stage.shaping() {
             self.decoding
                 .take_shape(ui.ctx(), shaping, self.channels.len());
         }
-        let readout_height = ui.spacing().interact_size.y.max(
-            ui.text_style_height(&egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding.y,
-        );
-        let most = self.measurements_most(ui.available_height());
-        let measurements_space = self.measurements_space(ui, palette, ui.available_height());
-        let gap = ui.spacing().item_spacing.y;
-        let lines = match readout_slot(ui) {
-            Some(_) => 1.0,
-            None => 2.0,
-        };
-        let readout_space = lines * (readout_height + gap) + measurements_space;
         // With no channel shown there is no graph to take it.
         let press = self.press.take();
         if self.nothing_shown() {
             self.cursors.poll();
-            ui.allocate_ui_with_layout(
-                egui::vec2(
-                    ui.available_width(),
-                    (ui.available_height() - readout_space).max(0.0),
-                ),
-                egui::Layout::centered_and_justified(egui::Direction::TopDown),
-                |ui| ui.label("Choose a channel to display."),
-            );
-            self.cursor_readout(ui, palette, readout_height, most, None);
-            self.right_click_menu(ui.ctx());
-            return;
+            ui.centered_and_justified(|ui| ui.label("Choose a channel to display."));
+            return None;
         }
         let hidden = match self.folding.persistence {
             Some(_) => 0,
@@ -1830,6 +1585,7 @@ impl Capture {
                 .filter(|&c| self.saves(c) && !self.shows(c))
                 .count(),
         };
+        let whole = ui.available_height();
         self.decoding.record_line(ui, palette, hidden);
         let has_trace = !self.traces.is_empty();
         let strip_space = if has_trace {
@@ -1837,9 +1593,9 @@ impl Capture {
         } else {
             0.0
         };
-        let height = (ui.available_height() - strip_space - readout_space).max(0.0);
+        let height = (ui.available_height() - strip_space).max(0.0);
+        let around = whole - ui.available_height() + strip_space + 2.0 * MARGIN;
         let ground = ui.painter().add(egui::Shape::Noop);
-        let mut panelled = false;
         // The graph takes the wheel over its plot for time; over the names column the wheel
         // scrolls the rows (`scroll_names`), and so does the scrollbar.
         let plot = egui::ScrollArea::both()
@@ -1853,21 +1609,12 @@ impl Capture {
                     .decode
                     .as_ref()
                     .map_or(0.0, |(d, _)| d.tracks_height());
-                let beside = Panel::width_beside(ui.available_width());
-                let place = if tracks > 0.0 {
-                    Place::Beside(beside)
-                } else {
-                    Place::Nowhere
+                let place = match tracks > 0.0 {
+                    true => Place::Host {
+                        drawn: tab == Some(Tab::Decoders),
+                    },
+                    false => Place::Nowhere,
                 };
-                let under = match &self.decoding.decode {
-                    Some((_, state))
-                        if tracks > 0.0 && !Panel::fits_beside(ui.available_width(), beside) =>
-                    {
-                        Panel::reserved_height(&state.panel, UNDER) + ui.spacing().item_spacing.y
-                    }
-                    _ => 0.0,
-                };
-                panelled = under > 0.0;
                 let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
                 let names: Vec<(usize, &str)> =
                     typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
@@ -1885,9 +1632,9 @@ impl Capture {
                 if let Some(shaping) = self.stage.shaping_mut() {
                     graph = graph.shaping(&mut shaping.shape).names(&names);
                 }
-                graph = graph.lanes_fill(height - tracks - under);
+                graph = graph.lanes_fill(height - tracks);
                 if has_trace {
-                    graph = graph.height(height - tracks - under);
+                    graph = graph.height(height - tracks);
                 }
                 // While editing, the lane stays, saying so where it holds nothing. Closed, it stays
                 // while the annotations hold any: `Notes::Annotated` alone keeps its first
@@ -1898,9 +1645,7 @@ impl Capture {
                 } else if self.navigating.navigation.annotated() {
                     graph = graph.notes(Notes::Always);
                 }
-                let rows = graph.least_height(ui.ctx());
-                self.plot_least =
-                    rows + tracks + under + strip_space + lines * (readout_height + gap) + gap;
+                self.keeps = around + graph.round_rows(ui.ctx()) + ROWS_LEAST;
                 let response = if let Some((decode, state)) = &mut self.decoding.decode {
                     ui.add(graph.decoded(decode, state).panel(place))
                 } else {
@@ -1918,6 +1663,7 @@ impl Capture {
                     if let Some(note) = &shown.clicked_note {
                         self.navigating
                             .show(&mut self.state, &note.id, None, self.length);
+                        self.bring(ui.ctx(), Tab::Annotations);
                         // While editing, the form takes it, asking first where it has changes.
                         if self.annotating.editor_open {
                             self.annotating.editing.pick_id(&note.id);
@@ -1940,6 +1686,10 @@ impl Capture {
                 }
                 response
             });
+        let picked = (self.decoding.decode.as_mut()).is_some_and(|(_, state)| state.take_picked());
+        if picked {
+            self.bring(ui.ctx(), Tab::Decoders);
+        }
         // Under a persistence view the strip keeps its room: it moves the timeline's window.
         match (has_trace, self.folding.persistence.is_some()) {
             (true, false) => {
@@ -1954,29 +1704,21 @@ impl Capture {
             }
             (false, _) => {}
         }
-        // The graph and the tracks under it, as far as the window shows them, without the panel.
+        // The graph and the tracks under it, as far as the window shows them.
         let tracks = match (&self.decoding.decode, &self.folding.persistence) {
             (Some((decode, _)), None) => decode.tracks_height(),
             _ => 0.0,
         };
-        let mut drawn = Graph::shown(&plot.inner)
-            .filter(|s| s.persistence.is_none())
-            .map_or(plot.inner.rect, |s| s.picture);
-        drawn.max.y += tracks;
-        if let Some(shown) = Graph::shown(&plot.inner) {
-            // Down to the panel's edge where that is under the tracks, else to the foot.
-            let foot = plot.inner_rect.bottom();
-            let foot = if panelled {
-                drawn.max.y.min(foot)
-            } else {
-                foot
-            };
-            let at = shown.ground.with_max_y(foot);
+        let shown = Graph::shown(&plot.inner);
+        if let Some(shown) = &shown {
+            let at = shown.ground.with_max_y(plot.inner_rect.bottom());
             ui.painter().set(ground, look::sheet(palette, at));
         }
+        let mut drawn =
+            (shown.filter(|s| s.persistence.is_none())).map_or(plot.inner.rect, |s| s.picture);
+        drawn.max.y += tracks;
         (self.picture).drawn(ui.ctx(), drawn.intersect(plot.inner_rect));
-        self.cursor_readout(ui, palette, readout_height, most, Some(&plot.inner));
-        self.right_click_menu(ui.ctx());
+        Some(plot.inner)
     }
 
     /// The recording's channels under the names their rows show: a name typed for one counts before
@@ -1990,323 +1732,6 @@ impl Capture {
             }
         }
         channels
-    }
-
-    /// What the measurements panel reads of the capture this frame.
-    fn readout<'a>(&'a self, answer: Option<&'a Answer>) -> measurements::Shown<'a> {
-        let selection = self.state.selection.clone();
-        let statistics = (answer.into_iter())
-            .flat_map(|a| &a.statistics)
-            .find(|s| Some(&s.interval) == selection.as_ref())
-            .map(|s| &s.channels[..]);
-        measurements::Shown {
-            channels: self.named(),
-            steps: &self.steps,
-            free: self.cursor_step,
-            timebase: self.timebase,
-            traces: self.traces.iter().map(|t| t.channel).collect(),
-            lanes: &self.lanes,
-            cursors: self.cursors.resolved_ticks(),
-            placed: self.cursors.ticks()[0].is_some(),
-            moving: self.cursors.moving(),
-            selection,
-            statistics,
-            shape: self.decoding.shape(),
-        }
-    }
-
-    /// Δt as the cursor line gives it: the time, and the rate a period that long makes.
-    fn delta(&self, ticks: i64) -> String {
-        let time = format_interval(ticks, self.timebase, self.cursor_step);
-        let rate = (ticks.checked_abs())
-            .and_then(|span| format_rate(1, span, self.timebase, 1, self.cursor_step));
-        match rate {
-            Some(rate) => format!("{time} ({rate})"),
-            None => time,
-        }
-    }
-
-    /// The cursor line in the web view's words: A, and B and Δt where B is placed.
-    fn cursor_line(&self) -> Option<Line> {
-        let [a, b] = self.cursors.ticks();
-        let at = |ticks| format_interval(ticks, self.timebase, self.cursor_step);
-        let a = a?;
-        let mut parts = vec![words("A"), figures(at(a))];
-        if let Some(b) = b {
-            parts.extend([words("B"), figures(at(b))]);
-            if let Some(dt) = b.checked_sub(a) {
-                parts.extend([words("Δt"), figures(self.delta(dt))]);
-            }
-        }
-        Some(Line(parts))
-    }
-
-    /// Every line the readout shows, one per line, in the web view's words: what Copy copies.
-    fn copied(&self, measurements: &Measurements, shown: &measurements::Shown) -> String {
-        let mut lines: Vec<String> = self.cursor_line().iter().map(Line::text).collect();
-        if measurements.open {
-            lines.extend(measurements.text(shown));
-        }
-        lines.join("\n")
-    }
-
-    /// Cursor A's slot of the readout, or `b`, B's, in `rect`: its time as a button, or the box it
-    /// opens, over a timeline whose graph gave `plot`.
-    fn time_slot(
-        &mut self,
-        ui: &mut egui::Ui,
-        palette: &Palette,
-        rect: egui::Rect,
-        (b, time): (bool, Option<&str>),
-        plot: &egui::Response,
-    ) {
-        let Some(typing) = self.typing.as_mut().filter(|t| t.b == b) else {
-            let button = cursor_time::button(ui, palette, rect, if b { "B" } else { "A" }, time);
-            let button = button.on_hover_text(match time {
-                Some(_) => "Type a time",
-                None => "Type a time, or click the plot to place A, then B",
-            });
-            self.live_slot(ui, button.id);
-            if button.clicked() {
-                self.typing = Some(Typing::new(b, time));
-                ui.ctx().request_repaint();
-            }
-            return;
-        };
-        let clock = (self.timebase, self.cursor_step, self.length);
-        let Some(ended) = typing.show(ui, palette, rect, clock) else {
-            return;
-        };
-        match &ended {
-            Typed::Wrong(why) => return Graph::say(plot, why),
-            &Typed::Taken(Some(tick)) => {
-                match b {
-                    true => self.cursors.place_b_at(tick),
-                    false => self.cursors.place_a_at(tick),
-                }
-                self.cursors.bring_into_view(tick);
-            }
-            Typed::Taken(None) | Typed::Escaped | Typed::Left => {}
-        }
-        if !matches!(ended, Typed::Left) {
-            plot.request_focus();
-        }
-        self.typing = None;
-        ui.ctx().request_repaint();
-    }
-
-    /// A slot of the readout, read out as it changes, but not at each move of a drag.
-    fn live_slot(&self, ui: &egui::Ui, id: egui::Id) {
-        live(ui, id);
-        if self.cursors.moving() {
-            ui.ctx().accesskit_node_builder(id, |node| node.set_busy());
-        }
-    }
-
-    /// The readout: the cursors' times, which the reader can type over where the graph drew the
-    /// timeline and gave `plot`, Clear, Copy and the Measurements panel.
-    fn cursor_readout(
-        &mut self,
-        ui: &mut egui::Ui,
-        palette: &Palette,
-        height: f32,
-        most: f32,
-        plot: Option<&egui::Response>,
-    ) {
-        let [a, b] = self.cursors.ticks();
-        let delta = a.zip(b).and_then(|(a, b)| b.checked_sub(a));
-        let open = self.measurements.open;
-        let panel = open.then(|| {
-            let line = measurements::row_height(ui, palette);
-            let height = self.measurements.height(line, most);
-            let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), height));
-            rect
-        });
-        let answer = self.viewer.answer();
-        let mut measurements = std::mem::take(&mut self.measurements);
-        // Under a persistence view, the view's own marks: its cursor line in the slots, the
-        // selection's line in the panel, both from the anchor (Q9).
-        let view = self.folding.view_marks(self.timebase, self.cursor_step);
-        // Whether there is a cursor line, and a selection's.
-        let (cursor, span) = match &view {
-            Some(v) => (v.cursor.is_some(), v.span.is_some()),
-            None => (a.is_some(), self.state.selection.is_some()),
-        };
-        // The trim just made, which Clear takes back before the marks.
-        let trim = self
-            .last_trim
-            .map(|c| format!("Clear the trim of {}", self.named()[c].name));
-        // Whether `copied` will hold a line: the cursor line needs A, and with A unplaced the
-        // panel's only line is the selection's.
-        let copyable = cursor || (open && span);
-        let slots = match &view {
-            Some(v) => ["A", "B", "B \u{2212} A"].map(|name| {
-                let figure = v.slots.iter().find(|(n, _)| *n == name);
-                (name, figure.map(|(_, value)| value.clone()))
-            }),
-            None => {
-                let at = |t| format_interval(t, self.timebase, self.cursor_step);
-                [
-                    ("A", a.map(at)),
-                    ("B", b.map(at)),
-                    ("Δt", delta.map(|t| self.delta(t))),
-                ]
-            }
-        };
-        let (mut copy, mut every) = (false, false);
-        // Every pair is of edges both cursors are at rest on, in the timeline.
-        let pairs = measurements.pairs.open() && open;
-        let placed = self.cursors.resolved_ticks();
-        let can_pair = view.is_none()
-            && (pairs || (placed[0].is_some() && placed[1].is_some() && !self.lanes.is_empty()));
-        // The timeline's plot, where there is one: under a persistence view no time is typed.
-        let plot = plot.filter(|_| view.is_none());
-        ui.horizontal_wrapped(|ui| {
-            let slot = readout_slot(ui);
-            // On a line of their own, the times take what there is.
-            let own = || (ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 4.0;
-            let width = slot.unwrap_or_else(own).clamp(0.0, *TIME_SLOT.end());
-            for ((name, time), width) in slots.into_iter().zip([width, width, 2.0 * width]) {
-                let b = name == "B";
-                if let Some(plot) = plot.filter(|_| name == "A" || (b && a.is_some())) {
-                    let (_, rect) = ui.allocate_space(egui::vec2(width, height));
-                    self.time_slot(ui, palette, rect, (b, time.as_deref()), plot);
-                    continue;
-                }
-                let time = time.unwrap_or_else(|| NONE.into());
-                let text =
-                    egui::RichText::new(format!("{name}  {time}")).font(palette.figures.clone());
-                let label = ui
-                    .allocate_ui_with_layout(
-                        egui::vec2(width, height),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            ui.set_min_width(width);
-                            ui.add(egui::Label::new(text).truncate())
-                        },
-                    )
-                    .inner;
-                self.live_slot(ui, label.id);
-                if view.is_none() && a.is_none() {
-                    label.on_hover_text("Click the plot to place A, then B");
-                }
-            }
-            if slot.is_none() {
-                ui.end_row();
-            }
-            let [clear, copy_lines, toggle, every_pair] = READOUT_BUTTONS;
-            let button = |text| egui::Button::new(text).min_size(egui::vec2(0.0, height));
-            if ui
-                .add_enabled(cursor || span || trim.is_some(), button(clear))
-                .on_hover_text(trim.as_deref().unwrap_or("Clear cursors and selection"))
-                .clicked()
-            {
-                match (&view, &trim) {
-                    // The view's own marks, which the graph clears as it takes the key (E4), or the
-                    // trim just made, which it takes back.
-                    (Some(_), _) | (_, Some(_)) => self.press = Some(egui::Key::Escape),
-                    (None, None) => {
-                        self.cursors.clear();
-                        self.state.selection = None;
-                    }
-                }
-                ui.request_repaint();
-            }
-            copy = ui
-                .add_enabled(copyable, button(copy_lines))
-                .on_hover_text("Copy the readout's lines")
-                .clicked();
-            if ui
-                .add(
-                    egui::Button::selectable(open, toggle)
-                        .frame_when_inactive(true)
-                        .min_size(egui::vec2(0.0, height)),
-                )
-                .clicked()
-            {
-                measurements.open = !open;
-                measurements.pairs.close();
-                measurements.for_pairs = false;
-            }
-            every = ui
-                .add_enabled(
-                    can_pair,
-                    egui::Button::selectable(pairs, every_pair)
-                        .frame_when_inactive(true)
-                        .min_size(egui::vec2(0.0, height)),
-                )
-                .on_hover_text("Find every pair of edges like the two the cursors are on")
-                .on_disabled_hover_text("Place A and B on edges first")
-                .clicked();
-        });
-        let shown = self.readout(answer.as_deref());
-        if every {
-            match (pairs, placed) {
-                (false, [Some(a), Some(b)]) => {
-                    let [on_a, on_b] = self.cursors.channels();
-                    let digital = shown.digital();
-                    measurements.pairs.ask([(a, on_a), (b, on_b)], digital);
-                }
-                _ => {
-                    measurements.pairs.close();
-                    measurements.open &= !std::mem::take(&mut measurements.for_pairs);
-                }
-            }
-        }
-        if view.is_none()
-            && let Some(why) = measurements.update(ui.ctx(), &self.viewer, &shown)
-            && let Some(plot) = plot
-        {
-            Graph::say(plot, &why);
-        }
-        if measurements.pairs.open() && !measurements.open {
-            (measurements.open, measurements.for_pairs) = (true, true);
-        }
-        if copy {
-            let text = match &view {
-                Some(v) => {
-                    let span = v.span.as_ref().filter(|_| measurements.open);
-                    let lines: Vec<String> = v.cursor.iter().chain(span).map(Line::text).collect();
-                    lines.join("\n")
-                }
-                None => self.copied(&measurements, &shown),
-            };
-            ui.ctx().copy_text(text);
-        }
-        let mut went = None;
-        if let Some(rect) = panel.filter(|_| measurements.open) {
-            let mut panel = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt("measurements")
-                    .max_rect(rect)
-                    .layout(egui::Layout::top_down(egui::Align::Min)),
-            );
-            panel.shrink_clip_rect(rect);
-            match &view {
-                // A fold's selection, not a recording's: no periods or edge counts.
-                Some(v) => {
-                    if let Some(span) = &v.span {
-                        span.show(&mut panel, palette);
-                    }
-                }
-                None => went = measurements.show(&mut panel, palette, &shown, most),
-            }
-        }
-        #[cfg(feature = "figures")]
-        let read = measurements.open.then(|| {
-            let lines = measurements.text(&shown);
-            let waiting = lines.iter().filter(|l| l.contains(crate::lines::WAITING));
-            (waiting.count(), lines.len())
-        });
-        drop(shown);
-        #[cfg(feature = "figures")]
-        {
-            self.reads = read;
-        }
-        self.measurements = measurements;
-        if let Some(went) = went {
-            self.go_to_pair(went);
-        }
     }
 }
 

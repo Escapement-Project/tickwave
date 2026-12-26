@@ -5,6 +5,7 @@ use escapement_tickwave_egui::view::persistence::readout_words;
 
 use super::*;
 use crate::capture::folding::{NO_TABLE, PERSISTENCE, PICKER_NAME};
+use crate::lines::{Line, figures, words};
 
 /// The overlaid fixture's sidecar with two persistence views, "en" (EN's edges, no label) and
 /// "rails" (labelled Rails), and `more` after them, written into `dir`.
@@ -174,13 +175,15 @@ fn the_readout_and_panel_say_the_views_marks_from_the_anchor() {
     scene.folding.show_table(Some("en".into()));
     let f = folded_whole(&mut scene);
     assert_eq!(f.cursors, [None, None]);
-    scene.measurements.open = true;
+    scene.tabs.show(Tab::Measure);
     let (nodes, _) = scene.seen();
     let plot = at_node(&nodes, "Clear");
-    // Two clicks on the plot: A, then B, a third and two thirds across.
+    // Two clicks on the plot: A, then B, a third and two thirds across what the panel leaves of the
+    // window.
+    let wide = 800.0;
     let y = plot.top() - 200.0;
     for x in [0.3, 0.6] {
-        scene.click(egui::pos2(1400.0 * x, y));
+        scene.click(egui::pos2(wide * x, y));
     }
     scene.whole(vec![]);
     let [a, b] = scene.folding.folded.as_ref().unwrap().cursors;
@@ -204,7 +207,7 @@ fn the_readout_and_panel_say_the_views_marks_from_the_anchor() {
     assert!(!scene.seen().0.iter().any(typed));
     // A selection by a Shift-drag across the plot: its line in the panel.
     scene.whole(vec![egui::Event::ModifiersChanged(egui::Modifiers::SHIFT)]);
-    let (from, to) = (egui::pos2(1400.0 * 0.4, y), egui::pos2(1400.0 * 0.5, y));
+    let (from, to) = (egui::pos2(wide * 0.4, y), egui::pos2(wide * 0.5, y));
     scene.whole(vec![egui::Event::PointerMoved(from)]);
     scene.whole(vec![egui::Event::PointerButton {
         pos: from,
@@ -351,7 +354,7 @@ fn an_edit_landing_reads_the_tables_again() {
     let dir = tempfile::tempdir().unwrap();
     let sidecar = tabled_sidecar(dir.path(), "");
     let size = egui::vec2(1400.0, 900.0);
-    let mut scene = Scene::desktop(fixture("overlaid.tickwave"), Some(sidecar), size);
+    let mut scene = Scene::open(fixture("overlaid.tickwave"), Some(sidecar), size);
     scene.edit();
     scene.folding.tables.clear();
     scene.state.selection = Some(10_000..12_000);

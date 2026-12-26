@@ -12,6 +12,7 @@ use escapement_tickwave_egui::{TraceState, Window, Y};
 use super::{Capture, Stage, UNSAVED, analog, bundled_hand, lane};
 use crate::carry;
 use crate::left::{Changed, Leaving, Left};
+use crate::side::Tab;
 
 const AS_SAVED: &str = "As it was saved";
 
@@ -104,6 +105,11 @@ fn merged(left: &Changed<Vec<Analysis>>, now: &[Analysis]) -> Vec<Analysis> {
     kept.chain(new).cloned().collect()
 }
 
+/// The tab a recording opens with, by the decoders `saved` with it.
+pub(super) fn own_tab(saved: &Recipe) -> Option<Tab> {
+    (!saved.analyses.is_empty()).then_some(Tab::Decoders)
+}
+
 impl Capture {
     /// The recording as it stands, to be kept; none for a capture or a merge, which has no content
     /// id until it's saved.
@@ -135,7 +141,7 @@ impl Capture {
         }
     }
 
-    /// What that entry does. The notes, the cursors and whether the panel is shut stay.
+    /// What that entry does. The notes, the cursors and the panel stay.
     pub fn go_back(&mut self, ctx: &egui::Context) {
         let changes = self.changes();
         let to = match changes == Left::default() {
@@ -153,6 +159,7 @@ impl Capture {
     fn changes(&self) -> Left {
         Left {
             cursors: [None; 2],
+            tab: None,
             panel_shut: false,
             ..self.stands()
         }
@@ -177,12 +184,12 @@ impl Capture {
         (&mut self.state.heights, &mut self.traces)
     }
 
-    /// The decoders' ids, and whether their panel is shut.
+    /// The decoders' ids, and the tab open.
     #[cfg(test)]
-    pub fn decoders(&self) -> (Vec<String>, bool) {
+    pub fn decoders(&self) -> (Vec<String>, Option<Tab>) {
         let tables = self.decoding.running().to_tables();
         let ids = tables.into_iter().map(|t| t.id).collect();
-        (ids, self.stands().panel_shut)
+        (ids, self.tab())
     }
 
     /// Nothing is kept of it until it's opened again.
@@ -202,6 +209,7 @@ impl Capture {
         };
         let now = Stored { shown, stretch };
         let (mine, saved) = (self.decoding.running(), self.decoding.saved_recipe());
+        let own = own_tab(&saved);
         Left {
             view: (now != self.stored).then(|| Changed {
                 saved: self.stored.view(&self.channels),
@@ -221,7 +229,8 @@ impl Capture {
                 saved: self.decoding.saved.to_vec(),
                 mine: mine.to_tables(),
             }),
-            panel_shut: self.decoding.panel_shut(),
+            tab: self.tabs.open.filter(|_| self.tabs.open != own),
+            panel_shut: self.tabs.open.is_none() && own.is_some() && !self.tabs.unasked,
         }
     }
 
@@ -229,7 +238,11 @@ impl Capture {
     pub fn open_as(&mut self, ctx: &egui::Context, left: Left) {
         self.stand(&left);
         self.decode_as(ctx, &left);
-        self.decoding.shut_panel(left.panel_shut);
+        match left.tab {
+            Some(tab) => self.tabs.show(tab),
+            None if left.panel_shut => self.tabs.close(),
+            None => {}
+        }
         let [a, b] = left.cursors;
         if let Some(a) = a {
             self.cursors.place_a_at(a);
@@ -295,13 +308,11 @@ impl Capture {
         let recipe = recipe.unwrap_or_else(|| saved.clone());
         if recipe != self.decoding.running() {
             let written = self.decoding.recipe.clone();
-            let shut = self.decoding.panel_shut();
             (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
             if let Some((decode, _)) = &self.decoding.decode {
                 decode.set_recorded(saved);
             }
             self.decoding.recipe = written;
-            self.decoding.shut_panel(shut);
         }
     }
 

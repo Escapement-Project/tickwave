@@ -226,7 +226,7 @@ fn every_capture_converts_as_it_opens_as_the_cli_converts_it() {
         );
         let stored = capture_words::stored(&first.codes);
         assert!(
-            stored.is_empty() || nodes.iter().any(|(l, _)| *l == stored),
+            stored.is_empty() || nodes.iter().any(|(l, _)| l.contains(&stored)),
             "{name}: the codes the CLI found, {stored:?}, in {nodes:?}"
         );
         assert!(
@@ -642,8 +642,7 @@ fn the_command_line_converts_a_capture() {
 /// a capture's list says that it left out the sidecar opened with it.
 #[test]
 fn what_a_capture_cant_take_is_said() {
-    let ctx = egui::Context::default();
-    ctx.enable_accesskit();
+    let ctx = desktop_context();
     let dir = tempfile::tempdir().unwrap();
     let sal = dir.path().join("session.sal");
     std::fs::write(&sal, "PK").unwrap();

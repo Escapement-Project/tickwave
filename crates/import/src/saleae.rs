@@ -49,6 +49,19 @@ const PHASE_DEN: i64 = 1000;
 /// The highest sample rate a version 0 export's rate is inferred as, in hertz.
 const MOST_INFERRED: u64 = 1_000_000_000;
 
+/// How far from a tick of a candidate rate an edge may sit, in seconds: `GRID_TOLERANCE` of the
+/// fastest candidate's tick. In ticks alone a slow rate's hundredth is long, and an edge or two
+/// fit a rate that would move them. Ticks of two rates that divide 1 GHz are the same or at least
+/// 1 ns apart, so an edge on the capture's tick is never this close to another.
+const INFERRED_TOLERANCE: f64 = GRID_TOLERANCE / MOST_INFERRED as f64;
+
+/// How far rounding alone can put an edge from its tick, in steps of an `f64` as large as the file's
+/// begin or end, whichever is further from zero. The end counts for an early edge too: Logic 2's
+/// times carry the rounding of the whole capture, not of their own size. With what `tick_of` rounds,
+/// its version 0 exports come to 1.7 steps, and to 2.7 in captures under a millisecond. From 4.5
+/// hours on, this is more than `INFERRED_TOLERANCE`.
+const ROUNDING_STEPS: f64 = 4.0;
+
 /// Edges from the start of each file that every candidate rate is tried on before it gets a pass
 /// over all of them.
 const PROBE: u64 = 256;
@@ -754,14 +767,25 @@ impl DigitalFile {
     }
 }
 
-/// Whether `times` all sit on `rate`'s grid from `begin`, as `DigitalFile::check` wants them:
-/// each on a tick of its own, from tick 1, in order.
-fn fits(times: impl Iterator<Item = f64>, begin: f64, rate: SampleRate) -> bool {
+/// How far from a tick `fits` lets an edge of a file from `begin` to `end` sit, in ticks: as far as
+/// `DigitalFile::check` does, and no further than `INFERRED_TOLERANCE` in time, or the rounding of
+/// the times themselves.
+fn inferred_tolerance(begin: f64, end: f64, rate: SampleRate) -> f64 {
+    let furthest = begin.abs().max(end.abs());
+    let rounding = ROUNDING_STEPS * (furthest.next_up() - furthest);
+    GRID_TOLERANCE.min(INFERRED_TOLERANCE.max(rounding) * rate.hz() as f64)
+}
+
+/// Whether `times`, of a file that ends at `end`, all sit on `rate`'s grid from `begin`, as
+/// `DigitalFile::check` wants them, each on a tick of its own, from tick 1, in order, and close
+/// enough in time that none moves.
+fn fits(times: impl Iterator<Item = f64>, begin: f64, end: f64, rate: SampleRate) -> bool {
+    let tolerance = inferred_tolerance(begin, end, rate);
     let mut previous = 0.0;
     for t in times {
         let exact = tick_of(t, begin, rate);
         let tick = exact.round();
-        if (exact - tick).abs() > GRID_TOLERANCE || tick < 1.0 || tick <= previous {
+        if (exact - tick).abs() > tolerance || tick < 1.0 || tick <= previous {
             return false;
         }
         previous = tick;
@@ -811,7 +835,8 @@ fn infer_rate(
         })
         .collect();
     for rate in candidates {
-        if !probes.iter().all(|p| fits(p.iter().copied(), begin, rate)) {
+        let mut probed = pool.iter().zip(&probes);
+        if !probed.all(|(d, p)| fits(p.iter().copied(), begin, d.chunks[0].end, rate)) {
             continue;
         }
         let mut read = 0;
@@ -828,7 +853,10 @@ fn infer_rate(
             }
             Some(t)
         };
-        let fit = (pool.iter()).all(|d| fits(d.times().map_while(&mut counted), begin, rate));
+        let fit = (pool.iter()).all(|d| {
+            let times = d.times().map_while(&mut counted);
+            fits(times, begin, d.chunks[0].end, rate)
+        });
         if halted {
             return Ok(ControlFlow::Break(()));
         }

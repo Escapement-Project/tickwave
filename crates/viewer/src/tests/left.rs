@@ -257,7 +257,7 @@ fn swd(dir: &Path) -> PathBuf {
 /// The decoder `named` added in the dialog as it offers it, and in the document.
 fn add_decoder(app: &mut App, ctx: &Context, named: &str) {
     let before = capture(app).decoders().0.len();
-    press(app, ctx, "Decoders");
+    open_tab(app, Tab::Decoders);
     press(app, ctx, "Add decoder…");
     let t = std::time::Instant::now();
     while !quiet(app, ctx).iter().any(|(l, _)| l == named) {
@@ -295,7 +295,7 @@ fn asks(app: &mut App, ctx: &Context) -> bool {
 }
 
 /// A decoder added and not saved is kept without asking, as the window closes and as another opens,
-/// with whether its panel is shut. The recording opens with it, not saved still, and Save puts it in
+/// with the tab that was open. The recording opens with it, not saved still, and Save puts it in
 /// the recording, which then opens so by itself.
 #[test]
 fn a_decoder_added_is_kept_without_asking() {
@@ -304,12 +304,15 @@ fn a_decoder_added_is_kept_without_asking() {
     let path = swd(dir.path());
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
     add_decoder(&mut app, &ctx, "SWD");
-    press(&mut app, &ctx, "⇥");
+    press(&mut app, &ctx, "Recording");
     assert!(!asks(&mut app, &ctx));
     drop(app);
 
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
-    assert_eq!(capture(&mut app).decoders(), (names(&["swd"]), true));
+    assert_eq!(
+        capture(&mut app).decoders(),
+        (names(&["swd"]), Some(Tab::Recording))
+    );
     unsaved(&mut app, &ctx);
     let changed = Some("Changes not saved: Save puts them in the recording");
     assert_eq!(capture(&mut app).save_state().as_deref(), changed);
@@ -375,11 +378,12 @@ fn a_decoder_kept_is_marked_against_the_recordings() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     };
-    shows(&mut app, "SWD");
-    press(&mut app, &ctx, "SWD");
+    shows(&mut app, "Settings of SWD");
+    press(&mut app, &ctx, "Settings of SWD");
     shows(&mut app, "recording's: 1");
     press(&mut app, &ctx, "Cancel");
-    from_menu(&mut app, &ctx, "Decoders", "Use the recording's settings");
+    press(&mut app, &ctx, "More for the decoders");
+    press(&mut app, &ctx, "Use the recording's settings");
     until(&mut app, &ctx, "the recording's", |app| {
         !app.capture.as_ref().unwrap().editing_changed()
     });
@@ -520,7 +524,7 @@ fn as_it_was_saved_goes_back_and_again() {
 
     add_decoder(&mut app, &ctx, "Clock");
     tick(&mut app, &ctx, &["SWCLK"]);
-    press(&mut app, &ctx, "⇥");
+    press(&mut app, &ctx, "Measure");
     let shown = capture(&mut app);
     shown.set_window(2_000..5_000);
     let row = shown.rows()[0];
@@ -530,7 +534,8 @@ fn as_it_was_saved_goes_back_and_again() {
     assert_eq!(view(&mut app), (names(&["SWDIO"]), Some(1_000..9_000)));
     let shown = capture(&mut app);
     assert!(shown.rows_mut().0.is_empty());
-    assert_eq!(shown.decoders(), (names(&[]), true));
+    // The panel is as the reader has it.
+    assert_eq!(shown.decoders(), (names(&[]), Some(Tab::Measure)));
     until(&mut app, &ctx, "the text as saved", |app| {
         !app.capture.as_ref().unwrap().editing_changed()
     });
@@ -539,7 +544,7 @@ fn as_it_was_saved_goes_back_and_again() {
     assert_eq!(view(&mut app), mine);
     let shown = capture(&mut app);
     assert_eq!(shown.rows_mut().0.get(&row), Some(&80.0));
-    assert_eq!(shown.decoders(), (names(&["clock"]), true));
+    assert_eq!(shown.decoders(), (names(&["clock"]), Some(Tab::Measure)));
     unsaved(&mut app, &ctx);
     add_a_note(&mut app, &ctx);
     until(&mut app, &ctx, "the note", |app| {

@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use numpy::ndarray::Array2;
 use numpy::{IntoPyArray, PyArray2, PyReadonlyArrayDyn};
-use pyo3::exceptions::PyTypeError;
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::IntoPyDict;
 
@@ -40,14 +40,16 @@ pub fn array_of<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         .call_method1("asarray", (value,))
 }
 
+/// Whether numpy takes every value that `array`'s type has as a `dtype` with nothing lost.
+fn casts(array: &Bound<'_, PyAny>, dtype: &str) -> PyResult<bool> {
+    let numpy = array.py().import("numpy")?;
+    (numpy.call_method1("can_cast", (array.getattr("dtype")?, dtype))?).extract()
+}
+
 /// Whether numpy takes every value of `array` as an int64 with nothing lost.
 pub fn is_whole(array: &Bound<'_, PyAny>) -> PyResult<bool> {
-    let numpy = array.py().import("numpy")?;
     // A list with nothing in it is an array of float64.
-    Ok(array.getattr("size")?.extract::<usize>()? == 0
-        || numpy
-            .call_method1("can_cast", (array.getattr("dtype")?, "int64"))?
-            .extract()?)
+    Ok(array.getattr("size")?.extract::<usize>()? == 0 || casts(array, "int64")?)
 }
 
 /// `array` as `dtype`, its values side by side in memory, copied where they aren't yet.
@@ -66,10 +68,19 @@ pub fn packed<'py, T: numpy::Element>(
 pub fn ticks_of<'py>(value: &Bound<'py, PyAny>) -> PyResult<PyReadonlyArrayDyn<'py, i64>> {
     let array = array_of(value)?;
     if !is_whole(&array)? {
-        let dtype = array.getattr("dtype")?;
-        return Err(PyTypeError::new_err(format!(
-            "ticks are whole numbers, of a type int64 holds: this is an array of {dtype}"
-        )));
+        if !casts(&array, "uint64")? {
+            let dtype = array.getattr("dtype")?;
+            return Err(PyTypeError::new_err(format!(
+                "ticks are whole numbers that fit an int64: this is an array of {dtype}"
+            )));
+        }
+        let last: u64 = array.call_method0("max")?.extract()?;
+        if i64::try_from(last).is_err() {
+            return Err(PyValueError::new_err(format!(
+                "tick {last} is past {}, the last an int64 holds",
+                i64::MAX
+            )));
+        }
     }
     packed(&array, "int64")
 }

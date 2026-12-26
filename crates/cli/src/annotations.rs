@@ -54,6 +54,7 @@ pub fn with_files(
 /// Checks a sidecar against its recording, the JSON written to `out`.
 #[expect(clippy::too_many_arguments, reason = "each is the check's own")]
 pub fn check_annotations(
+    registry: &escapement_tickwave_decode::recipe::Registry,
     recording: &Path,
     sidecar: &Path,
     json: bool,
@@ -82,7 +83,6 @@ pub fn check_annotations(
             }
         }
     }
-    let registry = escapement_tickwave_decoders::recipe::registry();
     if decode || !cite.is_empty() || !decoded.is_empty() {
         let asked = Asked {
             items: decode || !cite.is_empty() || !resolved.pending.is_empty(),
@@ -91,7 +91,7 @@ pub fn check_annotations(
             decoded: &decoded,
         };
         return check_decoded(
-            &registry, recording, sidecar, &head, &files, &resolved, json, full, &asked, out,
+            registry, recording, sidecar, &head, &files, &resolved, json, full, &asked, out,
         );
     }
     let mut problems = vec![];
@@ -99,7 +99,7 @@ pub fn check_annotations(
         None => vec![],
         Some(rec) => {
             let checked =
-                persistence::check(&registry, rec, persistence, &|_| false, &mut problems)?;
+                persistence::check(registry, rec, persistence, &|_| false, &mut problems)?;
             checked.into_iter().map(|(id, _)| id).collect()
         }
     };

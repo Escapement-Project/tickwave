@@ -19,8 +19,8 @@ fn the_stepper_starts_on_the_first_kind_and_steps_from_no_place() {
     let nodes = capture.catalogued();
     assert_eq!(capture.navigating.stepper.kind(), (Some("wait"), false));
     assert_eq!(count(&nodes), "\u{2013} of 16");
-    capture.click_drawn(at(&nodes, "\u{203a}").center());
-    let nodes = capture.drawn(vec![]);
+    capture.click(at(&nodes, "\u{203a}").center());
+    let nodes = capture.whole(vec![]);
     assert_eq!(count(&nodes), "1 of 16");
     assert!(capture.state.note.is_some(), "its note focused");
     let Window::At(window) = capture.state.window.clone() else {
@@ -43,12 +43,12 @@ fn a_notes_click_sets_the_steppers_kind_and_place() {
     );
     capture.state.window = Window::At(376_600_000..377_200_000);
     capture.catalogued();
-    let out = capture.frame(vec![]);
+    let out = capture.whole_output(vec![]);
     let note = text_at(&out, "Attaching");
     out.drop_without_applying_deltas();
     let note = note.expect("the attach note drawn");
-    capture.click_drawn(note);
-    let nodes = capture.drawn(vec![]);
+    capture.click(note);
+    let nodes = capture.whole(vec![]);
     assert_eq!(capture.navigating.stepper.kind(), (Some("attach"), false));
     assert_eq!(count(&nodes), "1 of 1");
 }
@@ -76,7 +76,7 @@ fn a_pick_in_the_panel_focuses_its_note() {
     let size = egui::vec2(1600.0, 900.0);
     let mut capture = Scene::open(fixture("identify-swd.tickwave"), None, size);
     capture.catalogued();
-    capture.navigating.navigation.open = true;
+    capture.tabs.show(Tab::Annotations);
     capture.whole(vec![]);
     let search = |capture: &mut Scene, id: &str| {
         let go = *at(&capture.whole(vec![]), "Go");
@@ -106,7 +106,7 @@ fn at_focuses_its_note_and_opens_in_a_given_window() {
     if !generated("identify-swd.swd.jsonl") {
         return;
     }
-    let open = || Capture::open(&context(false), fixture("identify-swd.tickwave"), None);
+    let open = || Capture::open(&context(), fixture("identify-swd.tickwave"), None);
     let attach = 376_719_436..377_140_560;
     let mut capture = open().unwrap();
     jump(&mut capture, "attach", None);
@@ -138,8 +138,8 @@ fn a_step_clears_a_stale_problem_line() {
     );
     let nodes = capture.catalogued();
     stale_problem(&mut capture);
-    capture.click_drawn(at(&nodes, "\u{203a}").center());
-    let nodes = capture.drawn(vec![]);
+    capture.click(at(&nodes, "\u{203a}").center());
+    let nodes = capture.whole(vec![]);
     assert_eq!(count(&nodes), "1 of 16", "stepped");
     assert_eq!(capture.navigating.problem, None);
     let selected = capture.navigating.navigation.selected_id();
@@ -165,7 +165,7 @@ fn a_window_with_no_target_holds_for_no_step() {
     });
     assert_eq!(capture.state.window, Window::At(376_000_000..378_000_000));
     let nodes = capture.catalogued();
-    capture.click_drawn(at(&nodes, "\u{203a}").center());
+    capture.click(at(&nodes, "\u{203a}").center());
     let first_wait = navigation::around(379_065_159..379_068_159, capture.length);
     assert_eq!(capture.state.window, Window::At(first_wait));
 }
@@ -177,7 +177,7 @@ fn a_citation_no_annotation_names_focuses_no_note() {
     if !generated("decoding.bundle.tickwave") {
         return;
     }
-    let open = Capture::open(&context(false), fixture("decoding.bundle.tickwave"), None);
+    let open = Capture::open(&context(), fixture("decoding.bundle.tickwave"), None);
     let mut capture = open.unwrap();
     jump(&mut capture, "wire/transfer/377095057", None);
     assert_eq!(capture.navigating.problem, None);
@@ -200,7 +200,7 @@ fn a_citation_no_annotation_names_focuses_no_note() {
 /// was shown last, and the line says nothing of the other.
 #[test]
 fn showing_drops_a_citation_still_looked_for() {
-    let open = Capture::open(&context(false), fixture("identify-swd.tickwave"), None);
+    let open = Capture::open(&context(), fixture("identify-swd.tickwave"), None);
     let mut capture = open.unwrap();
     let attach = 376_719_436..377_140_560;
     capture.navigating.citation = Some("wire/transfer/1".into());
@@ -236,11 +236,11 @@ fn a_notes_click_clears_a_stale_problem_line_and_keeps_the_graphs_window() {
     capture.state.window = Window::At(377_000_000..377_200_000);
     capture.catalogued();
     stale_problem(&mut capture);
-    let out = capture.frame(vec![]);
+    let out = capture.whole_output(vec![]);
     let note = text_at(&out, "Here");
     out.drop_without_applying_deltas();
-    capture.click_drawn(note.expect("the note drawn"));
-    capture.drawn(vec![]);
+    capture.click(note.expect("the note drawn"));
+    capture.whole(vec![]);
     assert_eq!(capture.navigating.problem, None);
     assert_eq!(capture.state.note.as_deref(), Some("here"));
     let selected = capture.navigating.navigation.selected_id();
@@ -259,7 +259,7 @@ fn the_stepper_holds_its_places() {
     if !generated("identify-swd.swd.jsonl") {
         return;
     }
-    let mut capture = Scene::desktop(
+    let mut capture = Scene::open(
         fixture("identify-swd.tickwave"),
         None,
         egui::vec2(1600.0, 900.0),
@@ -338,7 +338,7 @@ label = "Long"
         ),
     )
     .unwrap();
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.ringed_catalogued();
     let places = |nodes: &[(String, egui::Rect)]| -> Vec<(f32, f32)> {
         ["Step through", "\u{2039}", "\u{203a}"]
@@ -372,7 +372,7 @@ fn a_step_button_turned_off_hands_its_focus_to_the_dropdown() {
     if !generated("identify-swd.swd.jsonl") {
         return;
     }
-    let mut capture = Scene::desktop(
+    let mut capture = Scene::open(
         fixture("identify-swd.tickwave"),
         None,
         egui::vec2(1600.0, 900.0),
@@ -424,14 +424,22 @@ fn a_named_item_moves_the_steppers_place() {
             break kind;
         }
         assert!(t.elapsed() < Duration::from_secs(20), "first-read resolved");
-        capture.drawn(vec![]);
+        capture.whole(vec![]);
         std::thread::sleep(Duration::from_millis(2));
     };
-    let nodes = capture.drawn(vec![]);
-    capture.click_drawn(at(&nodes, "Step through").center());
-    let nodes = capture.drawn(vec![]);
-    capture.click_drawn(at(&nodes, &kind).center());
-    let nodes = capture.drawn(vec![]);
+    // The Decoders tab says the kind too.
+    capture.tabs.close();
+    let nodes = capture.whole(vec![]);
+    capture.click(at(&nodes, "Step through").center());
+    let nodes = capture.whole(vec![]);
+    // The list scrolls: its foot, where the kind is.
+    capture.whole(wheel(at(&nodes, "wait").center(), egui::vec2(0.0, -900.0)));
+    for _ in 0..20 {
+        capture.whole(vec![]);
+    }
+    let nodes = capture.whole(vec![]);
+    capture.click(at(&nodes, &kind).center());
+    let nodes = capture.whole(vec![]);
     assert_eq!(
         capture.navigating.stepper.kind(),
         (Some(kind.as_str()), false)
@@ -446,9 +454,9 @@ fn a_named_item_moves_the_steppers_place() {
             t.elapsed() < Duration::from_secs(20),
             "the transfer selected"
         );
-        capture.drawn(vec![]);
+        capture.whole(vec![]);
     }
-    let mut nodes = capture.drawn(vec![]);
+    let mut nodes = capture.whole(vec![]);
     while count(&nodes) != "1 of 1" {
         assert!(
             t.elapsed() < Duration::from_secs(20),
@@ -456,7 +464,7 @@ fn a_named_item_moves_the_steppers_place() {
             count(&nodes)
         );
         std::thread::sleep(Duration::from_millis(2));
-        nodes = capture.drawn(vec![]);
+        nodes = capture.whole(vec![]);
     }
     assert_eq!(
         capture.navigating.stepper.kind(),
@@ -493,21 +501,21 @@ fn a_decoded_items_kind_steps_through_the_decode() {
             t.elapsed() < Duration::from_secs(20),
             "the transfer selected"
         );
-        capture.drawn(vec![]);
+        capture.whole(vec![]);
         std::thread::sleep(Duration::from_millis(2));
     }
     while selected(&capture).is_none() {
         assert!(t.elapsed() < Duration::from_secs(20), "the transfer shown");
-        capture.drawn(vec![]);
+        capture.whole(vec![]);
         std::thread::sleep(Duration::from_millis(2));
     }
-    let nodes = capture.drawn(vec![]);
+    let nodes = capture.whole(vec![]);
     assert!(capture.navigating.stepper.kind().1, "on the item's kind");
     assert_eq!(count(&nodes), "\u{2013}");
-    capture.click_drawn(at(&nodes, "\u{203a}").center());
+    capture.click(at(&nodes, "\u{203a}").center());
     while selected(&capture).as_deref() == Some("wire/transfer/377095057") {
         assert!(t.elapsed() < Duration::from_secs(20), "the next transfer");
-        capture.drawn(vec![]);
+        capture.whole(vec![]);
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(

@@ -12,7 +12,7 @@ use escapement_tickwave_files::Staged;
 use escapement_tickwave_import::capture::{Capture, Described, NotCapture};
 use escapement_tickwave_import::convert::{Error, Pass, Progress, Settings, Step};
 use escapement_tickwave_import::input::Input;
-use escapement_tickwave_import::saleae;
+use escapement_tickwave_import::saleae::{self, SampleRate};
 use escapement_tickwave_view::Bytes;
 use escapement_tickwave_view::format::encode::EncodeError;
 use escapement_tickwave_view::format::header::{Header, MAGIC};
@@ -126,13 +126,18 @@ fn refused(e: Error, from: &Path, to: &Path) -> Failed {
     }
 }
 
-/// The channels to convert, each with the name it gets. The converter's own refusal of two under one
-/// name can't say which two they were.
+/// The channels to convert, each with the name it gets: one, as the command line wants it. The
+/// converter's own refusal of two under one name can't say which two they were.
 fn named(channels: Vec<(String, String)>) -> PyResult<Vec<(String, String)>> {
     if channels.is_empty() {
         return Err(PyValueError::new_err("channels names none to convert"));
     }
     for (k, (from, name)) in channels.iter().enumerate() {
+        if name.is_empty() {
+            return Err(PyValueError::new_err(format!(
+                "{from}'s name is empty: give it one"
+            )));
+        }
         if let Some((other, _)) = channels[..k].iter().find(|(_, n)| n == name) {
             return Err(PyValueError::new_err(format!(
                 "{other} and {from} would both be named {name:?}: name each its own way"
@@ -142,6 +147,12 @@ fn named(channels: Vec<(String, String)>) -> PyResult<Vec<(String, String)>> {
     Ok(channels)
 }
 
+/// What the caller of [`convert_one_capture`] knows of an export: its files are of one capture, so
+/// their digital channels ran at `rate`, where it's known.
+struct OneCapture {
+    rate: Option<SampleRate>,
+}
+
 /// Converts the capture at `from` to a new recording at `to`: its `channels` alone, renamed, where
 /// there are any. Gives the header it wrote, and what of the capture is left out or needs saying.
 /// The files of `one_capture` start apart without a word.
@@ -149,7 +160,7 @@ fn convert_to(
     from: &Path,
     to: &Path,
     channels: Option<Vec<(String, String)>>,
-    one_capture: bool,
+    one_capture: Option<OneCapture>,
 ) -> Result<(Header, Vec<String>), Failed> {
     let mut staged = Staged::creating(to).map_err(|e| Failed::File(to.to_owned(), e))?;
     let capture = capture(from)?;
@@ -157,8 +168,21 @@ fn convert_to(
     let channels = channels.unwrap_or_else(|| described.as_named());
     let stop = Stop(Arc::new(AtomicBool::new(false)));
     let settings = Settings::default();
-    let done = capture
-        .convert(&channels, None, &settings, &stop, staged.file())
+    let mut convert = |rate| capture.convert(&channels, rate, &settings, &stop, staged.file());
+    // An export that records its rate knows better.
+    let rate = one_capture
+        .as_ref()
+        .and_then(|c| c.rate)
+        .filter(|_| described.rate_missing);
+    let done = match convert(rate) {
+        // The edges don't fit it. The capture may be gone by now, so what they do fit will do. An
+        // export is checked before any of the recording is written.
+        Err(Error::Saleae(e)) if rate.is_some() && !matches!(e, saleae::Error::Io { .. }) => {
+            convert(None)
+        }
+        done => done,
+    };
+    let done = done
         .map_err(|e| match e {
             // An export's reader knows its files alone.
             Error::Saleae(saleae::Error::NoFile(file)) => Error::NoChannel {
@@ -172,8 +196,8 @@ fn convert_to(
     placed.map_err(|e| Failed::File(to.to_owned(), e))?;
     let skipped = described.skipped.iter().map(ToString::to_string);
     let notes = match one_capture {
-        true => Vec::new(),
-        false => capture.notes(&described, &channels),
+        Some(_) => Vec::new(),
+        None => capture.notes(&described, &channels),
     };
     let notes = notes.iter().map(ToString::to_string);
     Ok((done.header, skipped.chain(notes).collect()))
@@ -204,19 +228,23 @@ pub fn convert(
     path: PathBuf,
     channels: Option<&Bound<'_, PyMapping>>,
 ) -> PyResult<Recording> {
-    converted(py, source, path, channels, false)
+    converted(py, source, path, channels, None)
 }
 
 /// [`convert`], for an export whose files the caller knows are of one capture: they may start at
-/// different times.
+/// different times. `rate` is what the capture's digital channels were set to run at, in hertz. It
+/// counts where the export records none and the edges fit it. Anything but a whole number is as good
+/// as None: by now the capture is over, and an error would lose it.
 #[pyfunction]
 pub fn convert_one_capture(
     py: Python<'_>,
     source: PathBuf,
     path: PathBuf,
     channels: &Bound<'_, PyMapping>,
+    rate: &Bound<'_, PyAny>,
 ) -> PyResult<Recording> {
-    converted(py, source, path, Some(channels), true)
+    let rate = rate.extract().ok().and_then(SampleRate::new);
+    converted(py, source, path, Some(channels), Some(OneCapture { rate }))
 }
 
 fn converted(
@@ -224,7 +252,7 @@ fn converted(
     source: PathBuf,
     path: PathBuf,
     channels: Option<&Bound<'_, PyMapping>>,
-    one_capture: bool,
+    one_capture: Option<OneCapture>,
 ) -> PyResult<Recording> {
     let channels = match channels {
         Some(channels) => Some(named(channels.items()?.extract()?)?),

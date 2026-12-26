@@ -13,7 +13,7 @@ fn the_editors_list_holds_every_annotation_in_sidecar_order() {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     let rows = capture.annotating.editing.document().unwrap().rows();
     // 8 hand-written, and the generator file's 688 lines less its first.
@@ -87,7 +87,7 @@ fn the_arrows_move_a_hand_written_annotation() {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     let nodes = capture.seen().0;
     let arrow = |label: &str| (nodes.iter()).find(|n| n.label == label).map(|n| n.off);
@@ -174,7 +174,7 @@ fn picking_another_annotation_asks_first_where_the_form_has_changes() {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     let before = capture
         .annotating
@@ -233,7 +233,7 @@ fn an_aliass_span_and_channels_are_off_and_the_form_keeps_its_height() {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     let form = |capture: &mut Scene| {
         let nodes = capture.seen().0;
@@ -280,7 +280,7 @@ fn a_change_to_one_field_leaves_every_other_as_the_file_has_it() {
     fs::copy(fixture("unavailable.tickwave"), &recording).unwrap();
     fs::write(sidecar::beside(&recording), file("hand")).unwrap();
     fs::write(dir.path().join("every.gen.jsonl"), file("generated")).unwrap();
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
 
     // What the form shows of each note: its channels, its measure, and whether its text's hint is
@@ -396,7 +396,7 @@ fn drawn_in(texts: &[(String, egui::Rect)], starts: &str, rect: egui::Rect) -> b
 #[test]
 fn name_it_opens_an_alias_with_the_generated_ones_words_as_hints() {
     let (_dir, recording) = events_copy();
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     capture.press_row("events/ready");
     assert_eq!(capture.title(), "events/ready");
@@ -450,7 +450,7 @@ fn an_aliass_empty_fields_show_no_hints_and_are_no_changes() {
         + "\n[[annotation]]\nid = \"quiet\"\nref = \"events/ready\"\nlabel = \"\"\nkind = \"\"\n\
            text = \"\"\nmeasure = { what = \"ripple\", of = \"SWCLK\" }\n";
     fs::write(&path, &hand).unwrap();
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     capture.press_row("quiet");
     let (nodes, texts) = capture.seen();
@@ -490,7 +490,7 @@ fn the_channels_picker_says_every_channel_the_name_or_how_many() {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     capture.state.selection = Some(377_000_000..377_100_000);
     capture.press("New annotation");
@@ -521,7 +521,7 @@ fn the_kind_field_offers_the_sidecars_kinds_that_match() {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     capture.state.selection = Some(377_000_000..377_100_000);
     capture.press("New annotation");
@@ -567,7 +567,7 @@ fn a_notes_click_fills_the_form_and_a_rows_click_shows_it_in_the_plot() {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.state.window = Window::At(377_150_000..377_260_000);
     capture.edit();
     capture.catalogued();
@@ -595,35 +595,29 @@ fn a_notes_click_fills_the_form_and_a_rows_click_shows_it_in_the_plot() {
 const PLOT: &str = "Plot. ← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, . takes A to the \
     next edge and > B, Esc clears";
 
-/// Edit opens the editor beside the plot and, pressed again, closes it; the Annotations
-/// panel has no Edit annotations… of its own.
+/// Edit puts the form in the list's place and, pressed again, the list back.
 #[test]
-fn edit_opens_and_closes_the_editor_beside_the_plot() {
+fn edit_puts_the_form_in_the_lists_place_and_back() {
     if !generated("identify-swd.swd.jsonl") {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
-    capture.navigating.navigation.open = true;
-    let closed = heard(&capture.whole(vec![]));
-    assert!(
-        !closed.iter().any(|l| l == "Edit annotations"),
-        "{closed:?}"
-    );
-    assert!(
-        !closed.iter().any(|l| l == "Edit annotations…"),
-        "{closed:?}"
-    );
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
+    capture.catalogued();
+    capture.tabs.show(Tab::Annotations);
+    let shows = |capture: &mut Scene| {
+        let nodes = capture.whole(vec![]);
+        let plot = at(&nodes, PLOT).right();
+        ["Go", "New annotation"].map(|control| {
+            let control = nodes.iter().find(|(l, _)| l == control);
+            control.is_some_and(|(_, r)| r.left() > plot)
+        })
+    };
+    assert_eq!(shows(&mut capture), [true, false]);
     capture.edit();
-    let nodes = capture.whole(vec![]);
-    let title = at(&nodes, "Edit annotations");
-    assert!(
-        title.left() > at(&nodes, PLOT).right() - 1.0,
-        "beside the plot"
-    );
-    capture.press("Edit");
-    let shut = heard(&capture.whole(vec![]));
-    assert!(!shut.iter().any(|l| l == "Edit annotations"), "{shut:?}");
+    assert_eq!(shows(&mut capture), [false, true]);
+    capture.press_edit();
+    assert_eq!(shows(&mut capture), [true, false]);
 }
 
 /// An annotation added shows in the graph's answer, the lane's page holding it, with no save:
@@ -636,7 +630,7 @@ fn an_applied_change_shows_in_the_lane_without_a_save() {
     let (dir, recording) = identify_copy(true);
     let sidecar = dir.path().join("identify-swd.annotations.toml");
     let before = fs::read_to_string(&sidecar).unwrap();
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     // A window where the lane lays the new note out among the generated ones.
     capture.state.window = Window::At(376_990_000..377_110_000);
@@ -664,7 +658,7 @@ fn annotate_runs_off_the_frame() {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     // A window where the lane lays the new note out among the generated ones.
     capture.state.window = Window::At(376_990_000..377_110_000);
@@ -691,7 +685,7 @@ fn save_keeps_the_view_and_reopens_nothing() {
     }
     let (dir, recording) = identify_copy(true);
     let sidecar = dir.path().join("identify-swd.annotations.toml");
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     capture.state.selection = Some(377_000_000..377_100_000);
     capture.press("New annotation");
@@ -726,7 +720,7 @@ fn save_keeps_the_view_and_reopens_nothing() {
 #[test]
 fn a_copy_saved_with_the_notes_opens_as_the_view_stands() {
     let (dir, recording) = identify_copy(false);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     capture.lanes.remove(0);
     let window = Window::At(376_900_000..377_300_000);
@@ -749,7 +743,7 @@ fn new_annotation_takes_the_selection_else_cursor_a_else_says_so() {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     let times = |capture: &Capture| {
         let doc = capture.annotating.editing.document().unwrap();
@@ -791,7 +785,7 @@ fn new_annotation_takes_the_selection_else_cursor_a_else_says_so() {
 #[test]
 fn the_save_state_reads_changed_then_saved() {
     let (_dir, recording) = identify_copy(false);
-    let mut capture = Scene::desktop(recording.clone(), None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording.clone(), None, egui::vec2(1600.0, 900.0));
     capture.edit();
     let state = |capture: &mut Scene| {
         // Taken before the output drops: dropped as a failing assertion unwinds, an output
@@ -833,10 +827,10 @@ fn the_save_state_reads_changed_then_saved() {
     capture.press("Add");
     capture.landed();
     assert_eq!(state(&mut capture).as_deref(), changed);
-    capture.press("Edit");
+    capture.press_edit();
     assert_eq!(capture.save_state().as_deref(), changed);
     // The recording on its own has the notes saved, and not the one since.
-    let mut again = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut again = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     again.edit();
     assert_eq!(again.annotating.editing.document().unwrap().notes(), 1);
 }
@@ -846,7 +840,7 @@ fn the_save_state_reads_changed_then_saved() {
 #[test]
 fn the_lane_stays_while_editing_and_says_when_empty() {
     let (_dir, recording) = identify_copy(false);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     let words = |capture: &mut Scene| {
         let out = capture.whole_output(vec![]);
         let said = (out.shapes.iter())
@@ -870,7 +864,7 @@ fn the_lane_stays_while_editing_and_says_when_empty() {
 #[test]
 fn a_lane_given_its_first_note_in_the_editor_stays_once_it_closes() {
     let (_dir, recording) = identify_copy(false);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.state.window = Window::At(376_990_000..377_110_000);
     let bare = capture.first_row();
     capture.edit();
@@ -880,7 +874,7 @@ fn a_lane_given_its_first_note_in_the_editor_stays_once_it_closes() {
     capture.press("Add");
     capture.landed();
     capture.catalog_holds("idle-before-the-read");
-    capture.press("Edit");
+    capture.press_edit();
     let drawn = |capture: &mut Scene| {
         let out = capture.whole_output(vec![]);
         let note = text_at(&out, "Idle before the read");
@@ -907,7 +901,7 @@ fn a_lane_given_its_first_note_in_the_editor_stays_once_it_closes() {
 #[test]
 fn a_lane_never_given_a_note_goes_when_the_editor_closes() {
     let (_dir, recording) = identify_copy(false);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.catalogued();
     let bare = capture.first_row();
     capture.edit();
@@ -915,7 +909,7 @@ fn a_lane_never_given_a_note_goes_when_the_editor_closes() {
         capture.first_row().top() > bare.top(),
         "the lane while editing"
     );
-    capture.press("Edit");
+    capture.press_edit();
     for _ in 0..10 {
         assert_eq!(capture.first_row(), bare, "no lane");
     }
@@ -930,11 +924,11 @@ fn the_editors_body_scrolls_under_its_head() {
     }
     let (_dir, recording) = identify_copy(true);
     let size = egui::vec2(1600.0, 600.0);
-    let mut capture = Scene::desktop(recording, None, size);
+    let mut capture = Scene::open(recording, None, size);
     capture.edit();
     capture.press_row("attach");
     // The body back at its top, the list's row picked.
-    let top = egui::pos2(size.x - EDITOR_WIDTH / 2.0, 150.0);
+    let top = egui::pos2(size.x - 300.0, 150.0);
     for _ in 0..4 {
         capture.turn(top, 400.0);
     }
@@ -952,19 +946,20 @@ fn the_editors_body_scrolls_under_its_head() {
         .expect("Apply says why")
         .to_owned();
     let nodes = capture.whole(vec![]);
-    let head = *at(&nodes, "Edit annotations");
+    let head = *at(&nodes, "Edit");
+    let floor = size.y - FOOT;
     assert!(
-        at(&nodes, "Text").bottom() > size.y,
+        at(&nodes, "Text").bottom() > floor,
         "the form runs past the foot"
     );
-    let body = egui::pos2(size.x - EDITOR_WIDTH / 2.0, at(&nodes, "Label").center().y);
+    let body = egui::pos2(size.x - 300.0, at(&nodes, "Label").center().y);
     let inside = |nodes: &[(String, egui::Rect)], label: &str| {
-        (nodes.iter()).any(|(l, r)| l == label && r.bottom() <= size.y && r.top() > head.bottom())
+        (nodes.iter()).any(|(l, r)| l == label && r.bottom() <= floor && r.top() > head.bottom())
     };
     for _ in 0..20 {
         let nodes = capture.whole(vec![]);
         if inside(&nodes, "Text") && inside(&nodes, &problem) {
-            assert_eq!(*at(&nodes, "Edit annotations"), head, "the head stays");
+            assert_eq!(*at(&nodes, "Edit"), head, "the head stays");
             return;
         }
         capture.turn(body, -200.0);
@@ -983,7 +978,7 @@ fn the_toolbar_says_the_state_only_while_unsaved() {
     let dir = tempfile::tempdir().unwrap();
     let recording = dir.path().join("unavailable.tickwave");
     fs::copy(fixture("unavailable.tickwave"), &recording).unwrap();
-    let ctx = context(true);
+    let ctx = context();
     let id = Viewer::open(&ctx, &recording)
         .unwrap()
         .recording(|r| r.content_id())
@@ -1008,7 +1003,7 @@ fn the_toolbar_says_the_state_only_while_unsaved() {
     capture.landed();
     capture.catalog_holds("annotation");
     assert_eq!(capture.status_line(), left, "the editor says it");
-    capture.press("Edit");
+    capture.press_edit();
     assert_eq!(capture.status_line().as_deref(), Some("Changes not saved"));
     capture.navigating.target = Some("annotation".into());
     assert_eq!(
@@ -1016,10 +1011,10 @@ fn the_toolbar_says_the_state_only_while_unsaved() {
         Some("Reading annotations…")
     );
     capture.navigating.target = None;
-    capture.press("Edit");
+    capture.press_edit();
     capture.press("Save");
     capture.landed();
-    capture.press("Edit");
+    capture.press_edit();
     assert!(!capture.unsaved());
     assert_eq!(capture.status_line(), left, "saved: no state words");
 }
@@ -1032,7 +1027,7 @@ fn the_editors_controls_hold_their_place_as_the_state_line_fills() {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     let nodes = capture.whole(vec![]);
     assert_eq!(capture.save_state(), None, "says nothing");
@@ -1054,7 +1049,7 @@ fn the_plot_holds_its_place_as_the_form_changes() {
         return;
     }
     let (_dir, recording) = identify_copy(true);
-    let mut capture = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.edit();
     let plot = |capture: &mut Scene| *at(&capture.whole(vec![]), PLOT);
     let none = plot(&mut capture);

@@ -286,6 +286,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     // ---- What it means --------------------------------------------------------------------------
 
     /// An item of `kind` from `start`, which is no earlier than the frame.
+    #[track_caller]
     pub fn item(&mut self, kind: &str, start: Tick) -> Item {
         let kind = self.names.kind(kind);
         let k = match self.kinds.iter().position(Option::is_none) {
@@ -301,17 +302,20 @@ impl<'r, 'a> Reader<'r, 'a> {
         item
     }
 
+    #[track_caller]
     fn field(&self, item: Item, name: &str) -> FieldId {
         let kind = self.kinds.get(usize::from(item.0)).copied().flatten();
         self.names.field(kind.unwrap_or(KindId(u16::MAX)), name)
     }
 
+    #[track_caller]
     pub fn set(&mut self, item: Item, field: &str, value: impl Into<Value>) {
         let field = self.field(item, field);
         self.said.push(Say::Set(item, field, value.into(), None));
     }
 
     /// A field over a span of its own.
+    #[track_caller]
     pub fn part(&mut self, item: Item, field: &str, value: impl Into<Value>, over: Span) {
         let field = self.field(item, field);
         self.said
@@ -320,6 +324,7 @@ impl<'r, 'a> Reader<'r, 'a> {
 
     /// A field whose value nobody can know, for a reason [`About::reasons`](crate::About::reasons)
     /// has.
+    #[track_caller]
     pub fn unknown(&mut self, item: Item, field: &str, why: &str) {
         let why = self.names.reason(why);
         self.set(item, field, Value::Unknown(why));
@@ -327,6 +332,7 @@ impl<'r, 'a> Reader<'r, 'a> {
 
     /// What a word of the item is, should it be cut short from here on, by [`Self::short`] or by the
     /// input's end. The last such value stands.
+    #[track_caller]
     pub fn if_short(&mut self, item: Item, field: &str, n: u64) {
         let field = self.field(item, field);
         let said = self.said.iter_mut().rev().find_map(|s| match s {
@@ -345,6 +351,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 
     /// Ends the item short, for a cause [`About::causes`](crate::About::causes) has.
+    #[track_caller]
     pub fn short(&mut self, item: Item, end: Tick, why: &str) {
         let why = self.names.cause(why);
         self.end(item, end, Some(why));

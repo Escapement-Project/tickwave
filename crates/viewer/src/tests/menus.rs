@@ -17,22 +17,36 @@ pub(super) const WIDE: egui::Vec2 = egui::vec2(1280.0, 800.0);
 pub(super) const LEAST: egui::Vec2 = egui::vec2(480.0, 320.0);
 
 /// What a frame of `events` shows in a window `size` points, the app's logic run first.
-fn sent(app: &mut App, ctx: &Context, size: egui::Vec2, events: Vec<Event>) -> Vec<Node> {
+pub(super) fn sent(
+    app: &mut App,
+    ctx: &Context,
+    size: egui::Vec2,
+    events: Vec<Event>,
+) -> Vec<Node> {
+    let out = drawn(app, ctx, size, events);
+    let nodes = nodes_of(&out);
+    out.drop_without_applying_deltas();
+    nodes
+}
+
+pub(super) fn drawn(
+    app: &mut App,
+    ctx: &Context,
+    size: egui::Vec2,
+    events: Vec<Event>,
+) -> egui::FullOutput {
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
         events,
         ..Default::default()
     };
     let mut eframe = eframe::Frame::_new_kittest();
-    let out = annotation_edit::tests::as_frame(|| {
+    annotation_edit::tests::as_frame(|| {
         ctx.run_ui(input, |ui| {
             eframe::App::logic(app, ui.ctx(), &mut eframe);
             eframe::App::ui(app, ui, &mut eframe)
         })
-    });
-    let nodes = nodes_of(&out);
-    out.drop_without_applying_deltas();
-    nodes
+    })
 }
 
 /// What shows once `events` have been taken in, a frame each: a menu is measured before it shows.
@@ -137,7 +151,6 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Save a picture…",
         "Export…",
         "As it was saved",
-        "Recording details",
         "New window Ctrl+N",
         "Close the window Ctrl+W",
     ];
@@ -146,6 +159,11 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Zoom in ↑",
         "Zoom out ↓",
         "Keep values fitted",
+        "Channels",
+        "Decoders",
+        "Annotations",
+        "Measure",
+        "Recording",
         "Day or night as the desktop",
         "Day",
         "Night",
@@ -153,7 +171,7 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
     let help = ["Keys F1", "The documentation", "About tickwave"];
     // How many of File's and of View's are off. Open recent is, but for the capture, which was dropped.
     let of = [
-        (app(None), [12, 4], "nothing"),
+        (app(None), [11, 9], "nothing"),
         (recording, [6, 0], "a recording"),
         (shaped, [5, 0], "a capture"),
         (merge, [7, 0], "a merge"),
@@ -270,15 +288,7 @@ fn nothing_moves_as_save_comes_and_goes() {
     let long = "A line the toolbar cuts short, as there are more words in it than it has room for.";
     let sizes = (0..=20).map(|k| egui::vec2(480.0 + 40.0 * k as f32, 500.0));
     let sizes: Vec<_> = sizes.chain([LEAST]).collect();
-    let row = [
-        "File",
-        "View",
-        "Channels",
-        "Decoders",
-        "Annotations",
-        "Edit",
-        "Select",
-    ];
+    let row = ["File", "View", "Help", "Move", "Select"];
     let mut none = super::app(None);
     for &size in &sizes {
         let shown = [&mut app, &mut none].map(|app| after(app, &ctx, size, vec![]));
@@ -294,7 +304,7 @@ fn nothing_moves_as_save_comes_and_goes() {
             let mut nodes = after(app, &ctx, size, vec![]);
             let save = nodes.iter().position(|n| n.label == "Save");
             let save = save.map(|k| nodes.remove(k).rect.right());
-            assert_eq!(save, saves.then_some(size.x - 16.0), "Save's end, {size}");
+            assert_eq!(save, saves.then_some(size.x - 12.0), "Save's end, {size}");
             let mut said: Vec<_> = (nodes.into_iter())
                 .filter(|n| n.role != Role::TextRun)
                 .map(|n| (n.label + &n.value, n.rect))
@@ -380,7 +390,7 @@ fn the_save_key_saves_what_there_is_to_save() {
 #[test]
 fn the_toolbar_says_what_became_of_a_copy() {
     let (dir, ctx, mut app) = shown(true);
-    press(&mut app, &ctx, "Edit");
+    press_edit(&mut app, &ctx);
     let to = dir.path().join("copy.tickwave");
     let gone = dir.path().join("no such folder").join("copy.tickwave");
     for (to, says) in [(&to, "Saved "), (&gone, "")] {

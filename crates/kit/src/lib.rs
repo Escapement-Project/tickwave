@@ -55,8 +55,8 @@ pub use escapement_tickwave_decode::export_decoders;
 #[cfg(feature = "testing")]
 pub use escapement_tickwave_decode::testing;
 pub use escapement_tickwave_decode::{
-    Cut, Edge, Factory, LineSet, LinesDecl, Raw, Refusal, SettingDecl, Span, State, Stop, Tick,
-    Time,
+    Cut, Edge, Factory, LineSet, LinesDecl, Notation, Raw, Refusal, SettingDecl, Span, State, Stop,
+    Tick, Time,
 };
 pub use reader::{Item, Mark, Reader, Value, seen};
 

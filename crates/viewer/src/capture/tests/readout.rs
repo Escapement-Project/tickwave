@@ -1,27 +1,24 @@
-//! The cursor readout and the Measurements panel.
+//! The cursor readout and the Measure tab.
 
-use escapement_tickwave_egui::view::readouts::format_value;
+use escapement_tickwave_egui::view::readouts::{format_interval, format_value};
 
 use super::*;
+use crate::lines::NONE;
 
 /// The cursor readout's A, B and Δt are polite live regions, as the web view's readout is.
 #[test]
 fn the_cursor_readout_is_a_live_region() {
     let size = egui::vec2(1000.0, 700.0);
     let mut capture = Scene::energy(size);
-    let ctx = capture.ctx.clone();
-    let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
-    let input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-        ..Default::default()
-    };
-    let output = ctx.run_ui(input, |ui| capture.show(ui, &palette));
+    let output = capture.whole_output(vec![]);
     let update = output.platform_output.accesskit_update.as_ref().unwrap();
     let mut live: Vec<String> = (update.nodes.iter())
         .filter(|(_, n)| n.live() == Some(egui::accesskit::Live::Polite))
         .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
         .collect();
     output.drop_without_applying_deltas();
+    // The stepper's count is one too.
+    live.retain(|said| !said.contains(" of "));
     live.sort();
     assert_eq!(live, ["A", "B", "Δt"].map(|name| format!("{name}  {NONE}")));
 }
@@ -31,19 +28,19 @@ fn the_cursor_readout_is_a_live_region() {
 /// 650 µs. No label says "—".
 #[test]
 fn a_cell_with_no_value_reads_none() {
-    let ctx = context(false);
+    let ctx = context();
     let labels = |name: &str, a: i64| {
         let mut capture = Scene::new(&ctx, fixture(name), None, egui::vec2(1400.0, 900.0));
-        capture.measurements.open = true;
+        capture.tabs.show(Tab::Measure);
         capture.cursors.place_at(a);
         capture.settled();
-        let nodes = capture.drawn(vec![]);
+        let nodes = capture.whole(vec![]);
         nodes.into_iter().map(|(l, _)| l).collect::<Vec<_>>()
     };
     let energy = labels("energy.tickwave", 48_000);
-    assert!(energy.contains(&format!("Δ  {NONE}")), "{energy:?}");
+    assert!(energy.contains(&format!("Δ {NONE}")), "{energy:?}");
     let gap = labels("middle-gap.tickwave", 650_000);
-    assert!(gap.contains(&format!("A  {NONE}")), "{gap:?}");
+    assert!(gap.contains(&format!("A {NONE}")), "{gap:?}");
     for label in energy.iter().chain(&gap) {
         assert!(!label.contains('—'), "{label:?}");
     }
@@ -105,12 +102,13 @@ fn the_dt_reads_its_rate() {
         egui::vec2(1400.0, 900.0),
     );
     let dt = |capture: &mut Scene| {
-        let nodes = capture.drawn(vec![]);
+        let nodes = capture.whole(vec![]);
         let label = nodes.into_iter().map(|(l, _)| l);
         label.filter(|l| l.starts_with("Δt")).collect::<Vec<_>>()
     };
     capture.cursors.place_at(376_000_000);
     capture.cursors.place_at(390_000_000);
+    capture.tabs.open = None;
     assert_eq!(
         dt(&mut capture),
         ["Δt  14.000000\u{a0}ms (71.428571\u{a0}Hz)"]
@@ -163,7 +161,7 @@ fn worked(c: &ChannelInfo, codes: &[u128], scale: f64, integral: [&str; 2]) -> S
 #[test]
 fn the_readouts_lines_on_energy() {
     let mut capture = Scene::energy(egui::vec2(1400.0, 1200.0));
-    capture.measurements.open = true;
+    capture.tabs.show(Tab::Measure);
     // Samples 50 and 100.
     capture.cursors.place_at(48_000);
     capture.cursors.place_at(96_000);
@@ -232,9 +230,9 @@ fn the_readouts_lines_on_energy() {
     assert_eq!(capture.settled(), [want[0].as_str(), want[10].as_str()]);
 }
 
-/// A readout overtaken waits again, each figure a "…" in the figures font where it will go,
-/// in a panel that keeps the room the first one took: identify-swd's cursors and selection
-/// moved from every edge to the first read's.
+/// A readout overtaken waits again, each figure a "…" in the figures font where it will go, and
+/// nothing moves for it: identify-swd's cursors and selection moved from every edge to the first
+/// read's.
 #[test]
 fn each_figure_waits_in_the_figures_font_until_read() {
     let span = 376_000_000..390_000_000;
@@ -242,15 +240,26 @@ fn each_figure_waits_in_the_figures_font_until_read() {
         "identify-swd.tickwave",
         [span.start, span.end],
         span,
-        egui::vec2(1400.0, 900.0),
+        // The sidecar's problems take some of it where its other file isn't there.
+        egui::vec2(1400.0, 1200.0),
     );
     capture.settled();
-    let room = capture.measurements.height(0.0, f32::INFINITY);
+    let places = |scene: &mut Scene| {
+        let nodes = scene.whole(vec![]);
+        [
+            "SWDIO",
+            "Selection",
+            "Channel for periods",
+            "Every pair like this",
+        ]
+        .map(|name| nodes.iter().rfind(|(l, _)| l == name).unwrap().1)
+    };
+    let read = places(&mut capture);
     capture.cursors.clear();
     capture.cursors.place_at(377_090_000);
     capture.cursors.place_at(377_145_000);
     capture.state.selection = Some(377_090_000..377_145_000);
-    let output = capture.frame(vec![]);
+    let output = capture.whole_output(vec![]);
     let lines = copied(&capture);
     let palette = Palette::from_visuals(&capture.ctx.style_of(egui::Theme::Light).visuals);
     // Each "…" a figure waits as, and whether it is in the figures font.
@@ -280,125 +289,56 @@ fn each_figure_waits_in_the_figures_font_until_read() {
             "Periods of SWCLK …",
         ]
     );
-    // The two lanes' periods from A to B, their counts, and the selection's periods.
-    assert_eq!(waiting, [true; 5]);
-    assert_eq!(capture.measurements.height(0.0, f32::INFINITY), room);
+    // Each lane's pulse at A and its periods, the counts, and the selection's periods.
+    assert_eq!(waiting, [true; 15]);
+    assert_eq!(places(&mut capture), read);
 }
 
-/// The Measurements panel keeps the room its lines have taken as they go, so nothing above it
-/// moves: Clear leaves one line of energy's fifteen, and the graph's foot stays.
+/// A click on the plot places A, the next B, and the one after A alone again: none of it moves what
+/// the tab shows.
 #[test]
-fn the_panel_keeps_its_room_as_lines_go() {
+fn nothing_in_the_tab_moves_as_b_comes_and_goes() {
     let mut capture = Scene::energy(egui::vec2(1400.0, 1200.0));
-    let unmeasured = foot(&capture.drawn(vec![]));
-    capture.measurements.open = true;
+    capture.tabs.show(Tab::Measure);
     capture.cursors.place_at(48_000);
-    capture.cursors.place_at(96_000);
-    capture.state.selection = Some(0..96_000);
-    assert_eq!(capture.settled().len(), 16);
-    let nodes = capture.drawn(vec![]);
-    let measured = foot(&nodes);
-    assert!(
-        measured < unmeasured - 100.0,
-        "{measured} under {unmeasured}"
-    );
-    capture.click_drawn(at(&nodes, "Clear").center());
-    assert_eq!(capture.settled(), Vec::<String>::new());
-    let nodes = capture.drawn(vec![]);
-    at(&nodes, "Place cursor A to measure channels.");
-    assert_eq!(foot(&nodes), measured);
-}
-
-/// The panel leaves the plot the least height its rows take, so that none goes out of sight, up to
-/// `MOST` of the view.
-#[test]
-fn the_panel_leaves_the_plots_rows_in_sight() {
-    let room = |height: f32| {
-        let mut capture = Scene::energy(egui::vec2(1400.0, height));
-        capture.measurements.open = true;
-        capture.cursors.place_at(48_000);
-        capture.cursors.place_at(96_000);
-        capture.state.selection = Some(0..96_000);
-        assert_eq!(capture.settled().len(), 16);
-        capture.drawn(vec![]);
-        (
-            capture.measurements_most(height),
-            height - capture.plot_least,
-        )
+    let places = |scene: &mut Scene| {
+        scene.settled();
+        let names = ["V", "I", "P", "range", "DIO0", "charge", "duty"];
+        let nodes = scene.whole(vec![]);
+        names.map(|name| {
+            let of = nodes
+                .iter()
+                .filter(|(l, _)| l.split(' ').next() == Some(name));
+            of.map(|(_, r)| r.left_top()).collect::<Vec<_>>()
+        })
     };
-    let (most, left) = room(900.0);
-    assert!(left < MOST * 900.0, "{left}");
-    assert_eq!(most, left);
-    let (most, left) = room(2000.0);
-    assert!(left > most, "{left}");
-    assert_eq!(most, MOST * 2000.0);
+    let alone = places(&mut capture);
+    assert!(alone.iter().all(|of| !of.is_empty()), "{alone:?}");
+    capture.cursors.place_at(96_000);
+    assert_eq!(places(&mut capture), alone);
 }
 
-/// In the app's own type and spacing the plot's time axis shows whole over the panel, in a window of
-/// 1440 by 900 and in one too short for the plot's rows, which run on under it.
+/// The tab scrolls what doesn't fit it: no line is cut in half at its foot but by the scroll, and
+/// the last can be brought up whole.
 #[test]
-fn the_panel_cuts_nothing_off_the_plots_axis() {
-    for height in [900.0, 817.0, 560.0] {
-        let size = egui::vec2(1400.0, height);
-        let mut capture = Scene::desktop(fixture("energy.tickwave"), None, size);
-        capture.measurements.open = true;
-        capture.cursors.place_at(48_000);
-        capture.cursors.place_at(96_000);
-        capture.state.selection = Some(0..96_000);
-        for _ in 0..4 {
-            capture.settled();
-        }
-        let output = capture.frame(vec![]);
-        let mut labels = 0;
-        for s in &output.shapes {
-            if let egui::Shape::Text(t) = &s.shape
-                && t.galley.text().ends_with("\u{a0}ms")
-            {
-                let label = t.visual_bounding_rect();
-                let whole = s.clip_rect.contains_rect(label);
-                assert!(whole, "at {height} {label:?} is cut off");
-                labels += 1;
-            }
-        }
-        assert!(labels > 10, "at {height} {labels}");
-        output.drop_without_applying_deltas();
-    }
-}
-
-/// In a window too short for the plot's rows and the panel, its lines take `LEAST` of the room
-/// under the toolbar, and scroll past it: energy's fifteen lines.
-#[test]
-fn the_panel_takes_at_most_its_share_of_the_window() {
-    let size = egui::vec2(1400.0, 500.0);
-    let mut capture = Scene::energy(size);
-    capture.measurements.open = true;
+fn the_tab_scrolls_to_its_last_line() {
+    let mut capture = Scene::energy(egui::vec2(1400.0, 500.0));
+    capture.tabs.show(Tab::Measure);
     capture.cursors.place_at(48_000);
     capture.cursors.place_at(96_000);
-    capture.state.selection = Some(0..96_000);
-    assert_eq!(capture.settled().len(), 16);
-    capture.drawn(vec![]);
-    let ctx = capture.ctx.clone();
-    let palette = Palette::from_visuals(&ctx.style_of(egui::Theme::Light).visuals);
-    let mut line = 0.0;
-    ctx.run_ui(egui::RawInput::default(), |ui| {
-        line = measurements::row_height(ui, &palette);
-    })
-    .drop_without_applying_deltas();
-    let room = capture.measurements.height(0.0, f32::INFINITY);
-    assert!(15.0 * line > size.y * LEAST, "the lines fit: {line}");
-    assert!(room <= size.y * LEAST, "{room}");
-    assert!(room > size.y * LEAST - 2.0 * line, "{room}");
-    // In a shorter window it takes no more than its share of that: from its first line, V's
-    // cells, to the cursor row's Clear.
-    let size = egui::vec2(1400.0, 380.0);
-    capture.size = size;
-    let nodes = capture.drawn(vec![]);
-    let first = (nodes.iter())
-        .filter(|(l, _)| l == "V")
-        .map(|(_, r)| r.top())
-        .fold(f32::NEG_INFINITY, f32::max);
-    let panel = at(&nodes, "Clear").top() - first;
-    assert!(panel <= size.y * LEAST, "{panel}");
+    capture.settled();
+    let last = |scene: &mut Scene| {
+        let nodes = scene.whole(vec![]);
+        (nodes.iter().find(|(l, _)| l == "Every pair like this")).map(|(_, r)| *r)
+    };
+    let foot = 500.0 - FOOT;
+    assert!(
+        last(&mut capture).is_none_or(|r| r.top() > foot),
+        "in sight already"
+    );
+    capture.turn(egui::pos2(1200.0, 250.0), -10_000.0);
+    let last = last(&mut capture).expect("the last line");
+    assert!(last.bottom() < foot, "{last:?}");
 }
 
 /// The periods menu starts on the first lane, and choosing another gives its periods: SWDIO's
@@ -414,13 +354,13 @@ fn the_periods_menu_changes_the_periods_line() {
     );
     let last = |lines: Vec<String>| lines.last().unwrap().clone();
     assert_eq!(last(capture.settled()), format!("Periods of SWCLK {SWCLK}"));
-    let shut = capture.drawn(vec![]);
-    capture.click_drawn(at(&shut, "Channel for periods").center());
-    let open = capture.drawn(vec![]);
+    let shut = capture.whole(vec![]);
+    capture.click(at(&shut, "Channel for periods").center());
+    let open = capture.whole(vec![]);
     let (_, item) = (open.iter())
         .find(|node| node.0 == "SWDIO" && !shut.contains(node))
         .expect("SWDIO in the menu");
-    capture.click_drawn(item.center());
+    capture.click(item.center());
     assert_eq!(last(capture.settled()), format!("Periods of SWDIO {SWDIO}"));
     // With SWDIO hidden, the first lane's again.
     let swdio = capture.viewer.recording(|r| r.channel("SWDIO")).unwrap();
@@ -437,9 +377,9 @@ fn copy_off(output: &egui::FullOutput) -> bool {
     copy.is_disabled()
 }
 
-/// Copy is off with nothing to copy, copies the cursor line alone with the panel shut, and
-/// with it open, every line it shows, in the web view's words. A span alone has its line to
-/// copy with the panel open, and none with it shut. At each step Copy is off exactly where the
+/// Copy is off with nothing to copy, copies the cursor line alone with the tab shut, and with it
+/// open, every line it shows, in the web view's words. A span alone has its line to copy with the
+/// tab open, and none with it shut. At each step Copy is off exactly where the
 /// frame left nothing to copy.
 #[test]
 fn copy_copies_every_line_shown() {
@@ -449,7 +389,7 @@ fn copy_copies_every_line_shown() {
         egui::vec2(1400.0, 900.0),
     );
     let off = |capture: &mut Scene| {
-        let output = capture.frame(vec![]);
+        let output = capture.whole_output(vec![]);
         let off = copy_off(&output);
         output.drop_without_applying_deltas();
         let lines = copied(capture);
@@ -458,20 +398,20 @@ fn copy_copies_every_line_shown() {
     };
     assert!(off(&mut capture));
     let copy = |capture: &mut Scene| {
-        let nodes = capture.drawn(vec![]);
+        let nodes = capture.whole(vec![]);
         let mut texts = vec![];
         for events in click(at(&nodes, "Copy").center()) {
-            let output = capture.frame(events);
+            let output = capture.whole_output(events);
             texts.extend(copy_texts(&output));
             output.drop_without_applying_deltas();
         }
         texts
     };
     capture.cursors.place_at(376_000_000);
-    capture.drawn(vec![]);
+    capture.whole(vec![]);
     assert!(!off(&mut capture));
     assert_eq!(copy(&mut capture), ["A 376.000000\u{a0}ms"]);
-    capture.measurements.open = true;
+    capture.tabs.show(Tab::Measure);
     capture.cursors.place_at(390_000_000);
     capture.state.selection = Some(376_000_000..390_000_000);
     let lines = capture.settled();
@@ -480,18 +420,18 @@ fn copy_copies_every_line_shown() {
     assert_eq!(copy(&mut capture), [lines.join("\n")]);
     capture.cursors.clear();
     assert!(!off(&mut capture));
-    capture.measurements.open = false;
+    capture.tabs.open = None;
     assert!(off(&mut capture));
 }
 
-/// Copy is off in the frame Escape clears the cursors with the panel open, as that frame shows
+/// Copy is off in the frame Escape clears the cursors with the tab open, as that frame shows
 /// nothing to copy: the cells it showed for A the frame before don't count.
 #[test]
 fn copy_is_off_in_the_frame_escape_clears_the_cursors() {
     let mut capture = Scene::energy(egui::vec2(1400.0, 1200.0));
-    capture.measurements.open = true;
+    capture.tabs.show(Tab::Measure);
     capture.click_plot();
-    let output = capture.frame(vec![pressed(egui::Key::Escape)]);
+    let output = capture.whole_output(vec![pressed(egui::Key::Escape)]);
     let off = copy_off(&output);
     output.drop_without_applying_deltas();
     assert_eq!(capture.cursors.ticks(), [None, None], "Escape cleared them");
@@ -504,9 +444,9 @@ fn copy_is_off_in_the_frame_escape_clears_the_cursors() {
 #[test]
 fn copy_in_the_frame_a_key_places_b_copies_what_that_frame_shows() {
     let mut capture = Scene::energy(egui::vec2(1400.0, 1200.0));
-    capture.measurements.open = true;
+    capture.tabs.show(Tab::Measure);
     capture.click_plot();
-    let to = at(&capture.drawn(vec![]), "Copy").center();
+    let to = at(&capture.whole(vec![]), "Copy").center();
     let button = |pressed| egui::Event::PointerButton {
         pos: to,
         button: egui::PointerButton::Primary,
@@ -519,7 +459,7 @@ fn copy_in_the_frame_a_key_places_b_copies_what_that_frame_shows() {
         button(true),
         button(false),
     ];
-    let output = capture.frame(events);
+    let output = capture.whole_output(events);
     let texts = copy_texts(&output);
     output.drop_without_applying_deltas();
     assert!(capture.cursors.ticks()[1].is_some(), "Enter placed B");
@@ -527,14 +467,14 @@ fn copy_in_the_frame_a_key_places_b_copies_what_that_frame_shows() {
     assert_eq!(texts, [copied(&capture).join("\n")]);
 }
 
-/// The timing log's line gives the panel's reads once, after what the graph drew last, and
-/// none with the panel shut. Frames that draw no graph, every channel hidden, keep the graph's
+/// The timing log's line gives the tab's reads once, after what the graph drew last, and none
+/// with it shut. Frames that draw no graph, every channel hidden, keep the graph's
 /// part and give their own reads.
 #[cfg(feature = "figures")]
 #[test]
 fn the_figures_line_gives_the_panels_reads_once() {
     let mut capture = Scene::energy(egui::vec2(1400.0, 1200.0));
-    capture.measurements.open = true;
+    capture.tabs.show(Tab::Measure);
     capture.state.selection = Some(0..96_000);
     capture.settled();
     let shown = capture.figures_line();
@@ -543,48 +483,46 @@ fn the_figures_line_gives_the_panels_reads_once() {
     capture.traces.clear();
     capture.lanes.clear();
     for _ in 0..3 {
-        capture.drawn(vec![]);
+        capture.whole(vec![]);
     }
     let hidden = capture.figures_line();
     assert_eq!(
         hidden.split(" ; ").collect::<Vec<_>>(),
         [parts[0], parts[1], "0 1"]
     );
-    capture.measurements.open = false;
-    capture.drawn(vec![]);
+    capture.tabs.open = None;
+    capture.whole(vec![]);
     assert_eq!(capture.figures_line(), [parts[0], parts[1]].join(" ; "));
 }
 
-/// Every line of the readout is a polite live region, as the web view's readout is: each
-/// line's own label, and each of a cursor row's cells.
+/// Every figure of the Measure tab is a polite live region, under its name.
 #[test]
-fn each_readout_line_is_a_live_region() {
+fn each_figure_is_a_live_region() {
     let mut capture = Scene::energy(egui::vec2(1400.0, 1200.0));
-    capture.measurements.open = true;
+    capture.tabs.show(Tab::Measure);
     capture.cursors.place_at(48_000);
     capture.cursors.place_at(96_000);
     capture.state.selection = Some(0..96_000);
-    let lines = capture.settled();
-    let output = capture.frame(vec![]);
+    capture.settled();
+    let output = capture.whole_output(vec![]);
     let update = output.platform_output.accesskit_update.as_ref().unwrap();
     let live: Vec<String> = (update.nodes.iter())
         .filter(|(_, n)| n.live() == Some(egui::accesskit::Live::Polite))
         .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
         .collect();
     output.drop_without_applying_deltas();
-    let names: Vec<&str> = capture.channels.iter().map(|c| c.name.as_str()).collect();
-    for line in &lines[1..] {
-        let first = line.split(' ').next().unwrap();
-        let periods = line.strip_prefix("Periods of range ");
-        let cells = names.contains(&first) && line.split(' ').nth(1) != Some("from");
-        match periods {
-            Some(figures) => assert!(live.iter().any(|l| l == figures), "{line} in {live:?}"),
-            // A row's cells, its name the first, each live.
-            None if cells && !line.contains("samples") && !line.contains(" edges") => {
-                assert!(live.iter().any(|l| l == first), "{first} in {live:?}");
-            }
-            None => assert!(live.iter().any(|l| l == line), "{line} in {live:?}"),
-        }
+    for figure in [
+        "A 3.297\u{a0}V",
+        "Δ −6\u{a0}mV",
+        "charge 625.3\u{a0}nC",
+        "low at least 5.00000\u{a0}ms",
+        "1/width 960.000\u{a0}Hz",
+        "fewer than two rising edges",
+        "Δt 1.00000\u{a0}ms",
+        "DIO0 2 edges",
+        "samples 100",
+    ] {
+        assert!(live.iter().any(|l| l == figure), "{figure} in {live:?}");
     }
 }
 
@@ -641,7 +579,7 @@ fn a_gap_in_the_span_is_said() {
 #[test]
 fn an_integral_over_nothing_measured_reads_none() {
     let mut capture = Scene::energy(egui::vec2(1400.0, 1200.0));
-    capture.measurements.open = true;
+    capture.tabs.show(Tab::Measure);
     capture.cursors.clear();
     capture.state.selection = Some(1_800_000..1_900_000);
     let lines = capture.settled();
@@ -689,7 +627,7 @@ fn a_paged_gap_list_is_counted() {
 
 /// The node labelled `label` in a frame's, no-break spaces read as spaces.
 fn slot(scene: &mut Scene, label: &str) -> Option<Node> {
-    let output = scene.frame(vec![]);
+    let output = scene.whole_output(vec![]);
     let nodes = nodes_of(&output);
     output.drop_without_applying_deltas();
     nodes.into_iter().find(|n| n.label == label)
@@ -700,21 +638,21 @@ fn slot(scene: &mut Scene, label: &str) -> Option<Node> {
 fn open_box(scene: &mut Scene, label: &str, name: &str) -> Node {
     let button = slot(scene, label).expect("the time as a button");
     assert_eq!(button.role, egui::accesskit::Role::Button);
-    scene.click_drawn(button.rect.center());
-    scene.drawn(vec![]);
+    scene.click(button.rect.center());
+    scene.whole(vec![]);
     slot(scene, &format!("Time of cursor {name}")).expect("the box")
 }
 
 /// Types `text` in place of what the box with the focus holds, and Enter.
 fn enter(scene: &mut Scene, text: &str) {
-    scene.drawn(vec![pressed_with(egui::Key::A, egui::Modifiers::COMMAND)]);
-    scene.drawn(vec![egui::Event::Text(text.into())]);
-    scene.drawn(vec![pressed(egui::Key::Enter)]);
+    scene.whole(vec![pressed_with(egui::Key::A, egui::Modifiers::COMMAND)]);
+    scene.whole(vec![egui::Event::Text(text.into())]);
+    scene.whole(vec![pressed(egui::Key::Enter)]);
 }
 
 /// Whether a frame paints `text`, no-break spaces read as spaces.
 fn paints(scene: &mut Scene, text: &str) -> bool {
-    let output = scene.frame(vec![]);
+    let output = scene.whole_output(vec![]);
     let found = output.shapes.iter().any(|s| match &s.shape {
         egui::Shape::Text(t) => t.galley.text().replace('\u{a0}', " ") == text,
         _ => false,
@@ -733,7 +671,7 @@ fn two_cursors() -> Scene {
     let mut scene = Scene::energy(egui::vec2(1000.0, 700.0));
     scene.cursors.place_at(960_000);
     scene.cursors.place_at(1_440_000);
-    scene.drawn(vec![]);
+    scene.whole(vec![]);
     scene
 }
 
@@ -755,16 +693,16 @@ fn a_time_typed_over_a_cursors_moves_it_there_and_shows_it() {
     assert_eq!(scene.cursors.ticks(), [Some(1_152_000), Some(1_440_000)]);
     assert_eq!(scene.state.window, window, "in view already");
     // The plot has the focus: its keys work.
-    scene.drawn(vec![pressed(egui::Key::Home)]);
-    scene.drawn(vec![]);
+    scene.whole(vec![pressed(egui::Key::Home)]);
+    scene.whole(vec![]);
     assert_ne!(scene.state.window, window);
     scene.state.window = window;
     // B, a number alone in the unit shown, and out of the window, which goes along.
     // Its text is all chosen, so typing takes its place.
     open_box(&mut scene, B, "B");
-    scene.drawn(vec![egui::Event::Text("1".into())]);
-    scene.drawn(vec![pressed(egui::Key::Enter)]);
-    scene.drawn(vec![]);
+    scene.whole(vec![egui::Event::Text("1".into())]);
+    scene.whole(vec![pressed(egui::Key::Enter)]);
+    scene.whole(vec![]);
     assert_eq!(scene.cursors.ticks(), [Some(1_152_000), Some(96_000)]);
     let Window::At(w) = scene.state.window.clone() else {
         panic!("a window of its own");
@@ -780,7 +718,7 @@ fn text_that_is_no_time_or_outside_the_capture_leaves_the_box_open_and_marked() 
     enter(&mut scene, "soon");
     assert!(paints(&mut scene, "Write a time as \"12.4 ms\""));
     let invalid = |scene: &mut Scene| {
-        let output = scene.frame(vec![]);
+        let output = scene.whole_output(vec![]);
         let update = output.platform_output.accesskit_update.as_ref().unwrap();
         let box_ = (update.nodes.iter()).find(|(_, n)| n.label() == Some("Time of cursor A"));
         let invalid = box_.map(|(_, n)| n.invalid().is_some());
@@ -789,7 +727,7 @@ fn text_that_is_no_time_or_outside_the_capture_leaves_the_box_open_and_marked() 
     };
     assert_eq!(invalid(&mut scene), Some(true));
     assert_eq!(focused(&scene), id, "to type on");
-    scene.drawn(vec![egui::Event::Text("!".into())]);
+    scene.whole(vec![egui::Event::Text("!".into())]);
     assert_eq!(invalid(&mut scene), Some(false), "typed on");
     enter(&mut scene, "9 s");
     let end = format_interval(scene.length, scene.timebase, scene.cursor_step);
@@ -805,34 +743,34 @@ fn escape_or_the_focus_going_elsewhere_leaves_the_cursor() {
     let mut scene = two_cursors();
     let placed = scene.cursors.ticks();
     open_box(&mut scene, A, "A");
-    scene.drawn(vec![egui::Event::Text("12".into())]);
-    scene.drawn(vec![pressed(egui::Key::Escape)]);
-    scene.drawn(vec![]);
+    scene.whole(vec![egui::Event::Text("12".into())]);
+    scene.whole(vec![pressed(egui::Key::Escape)]);
+    scene.whole(vec![]);
     assert_eq!(scene.cursors.ticks(), placed);
     assert!(slot(&mut scene, A).is_some());
     // The focus is the plot's again: Escape there clears.
-    scene.drawn(vec![pressed(egui::Key::Escape)]);
-    scene.drawn(vec![]);
+    scene.whole(vec![pressed(egui::Key::Escape)]);
+    scene.whole(vec![]);
     assert_eq!(scene.cursors.ticks(), [None, None]);
 
     let mut scene = two_cursors();
     open_box(&mut scene, A, "A");
-    scene.drawn(vec![egui::Event::Text("12".into())]);
-    scene.drawn(vec![pressed(egui::Key::Tab)]);
-    scene.drawn(vec![]);
+    scene.whole(vec![egui::Event::Text("12".into())]);
+    scene.whole(vec![pressed(egui::Key::Tab)]);
+    scene.whole(vec![]);
     assert_eq!(scene.cursors.ticks(), placed);
     assert!(slot(&mut scene, A).is_some());
     // A click on the plot closes it too, and places a cursor of its own.
     open_box(&mut scene, A, "A");
-    scene.drawn(vec![egui::Event::Text("12".into())]);
-    let nodes = scene.drawn(vec![]);
+    scene.whole(vec![egui::Event::Text("12".into())]);
+    let nodes = scene.whole(vec![]);
     let plot = nodes
         .iter()
         .find(|(l, _)| l.starts_with("Plot."))
         .unwrap()
         .1;
-    scene.click_drawn(plot.center());
-    scene.drawn(vec![]);
+    scene.click(plot.center());
+    scene.whole(vec![]);
     let [a, b] = scene.cursors.ticks();
     assert!(a.is_some() && a != Some(1_152_000) && b.is_none(), "{a:?}");
 }
@@ -841,8 +779,8 @@ fn escape_or_the_focus_going_elsewhere_leaves_the_cursor() {
 fn enter_on_a_time_opens_its_box_and_enter_there_with_it_as_it_was_closes_it() {
     let mut scene = two_cursors();
     for _ in 0..60 {
-        scene.drawn(vec![pressed(egui::Key::Tab)]);
-        let output = scene.frame(vec![]);
+        scene.whole(vec![pressed(egui::Key::Tab)]);
+        let output = scene.whole_output(vec![]);
         let update = output.platform_output.accesskit_update.as_ref().unwrap();
         let on = (update.nodes.iter()).find(|(id, _)| *id == update.focus);
         let on_b = on
@@ -853,11 +791,11 @@ fn enter_on_a_time_opens_its_box_and_enter_there_with_it_as_it_was_closes_it() {
             break;
         }
     }
-    scene.drawn(vec![pressed(egui::Key::Enter)]);
-    scene.drawn(vec![]);
+    scene.whole(vec![pressed(egui::Key::Enter)]);
+    scene.whole(vec![]);
     assert!(slot(&mut scene, "Time of cursor B").is_some());
-    scene.drawn(vec![pressed(egui::Key::Enter)]);
-    scene.drawn(vec![]);
+    scene.whole(vec![pressed(egui::Key::Enter)]);
+    scene.whole(vec![]);
     assert!(slot(&mut scene, B).is_some());
     assert_eq!(scene.cursors.ticks(), [Some(960_000), Some(1_440_000)]);
 }
@@ -894,9 +832,9 @@ fn nothing_of_the_readout_moves_as_cursors_are_placed() {
             for tick in cursors {
                 scene.cursors.place_at(*tick);
             }
-            let nodes = scene.drawn(vec![]);
+            let nodes = scene.whole(vec![]);
             let left = |lead: &str| nodes.iter().find(|(l, _)| l.starts_with(lead)).unwrap();
-            let slots = ["A  ", "B  ", "\u{394}t  ", "Clear", "Copy", "Measurements"];
+            let slots = ["A  ", "B  ", "\u{394}t  ", "Clear", "Copy"];
             slots.map(|s| left(s).1.left())
         };
         let none = places(&[]);
@@ -905,23 +843,23 @@ fn nothing_of_the_readout_moves_as_cursors_are_placed() {
     }
 }
 
-/// The panel's cursor rows hold their last figures while a cursor is dragged and until those of
+/// The cards hold their last figures while a cursor is dragged and until those of
 /// where it ends are in, and the cursor line is busy until then.
 #[test]
-fn the_panels_figures_stay_until_the_next_are_in_while_a_cursor_is_dragged() {
+fn the_figures_stay_until_the_next_are_in_while_a_cursor_is_dragged() {
     let mut scene = Scene::open(fixture("energy.tickwave"), None, egui::vec2(1000.0, 700.0));
     scene.state.window = Window::At(480_000..1_920_000);
-    scene.measurements.open = true;
+    scene.tabs.show(Tab::Measure);
     scene.cursors.place_at(1_200_000);
     let before = scene.settled();
-    let nodes = scene.drawn(vec![]);
+    let nodes = scene.whole(vec![]);
     let plot = nodes
         .iter()
         .find(|(l, _)| l.starts_with("Plot."))
         .unwrap()
         .1;
     // The window's middle: A's line.
-    let shown = scene.frame(vec![]);
+    let shown = scene.whole_output(vec![]);
     let x = (shown.shapes.iter())
         .filter_map(|s| match &s.shape {
             egui::Shape::Text(t) if t.galley.text() == "A" => {
@@ -929,6 +867,7 @@ fn the_panels_figures_stay_until_the_next_are_in_while_a_cursor_is_dragged() {
             }
             _ => None,
         })
+        .filter(|x| plot.x_range().contains(*x))
         .fold(0.0, f32::max);
     shown.drop_without_applying_deltas();
     let from = egui::pos2(x, plot.center().y);
@@ -951,7 +890,7 @@ fn the_panels_figures_stay_until_the_next_are_in_while_a_cursor_is_dragged() {
     }
     release.insert(0, egui::Event::PointerMoved(to));
     let busy = |scene: &mut Scene| {
-        let output = scene.frame(vec![]);
+        let output = scene.whole_output(vec![]);
         let update = output.platform_output.accesskit_update.as_ref().unwrap();
         let a =
             (update.nodes.iter()).find(|(_, n)| n.label().is_some_and(|l| l.starts_with("A  ")));
@@ -965,7 +904,7 @@ fn the_panels_figures_stay_until_the_next_are_in_while_a_cursor_is_dragged() {
         .chain([release])
         .chain([(); 20].map(|()| vec![]))
     {
-        let nodes = scene.drawn(events);
+        let nodes = scene.whole(events);
         if scene.cursors.moving() {
             dragged |= busy(&mut scene);
         }

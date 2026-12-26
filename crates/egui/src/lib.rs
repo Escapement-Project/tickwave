@@ -38,8 +38,8 @@ mod tests;
 pub use cursors::Cursors;
 #[cfg(feature = "decode")]
 pub use decode::{
-    AHEAD_AT_MOST, Aliased, BindFailure, Decode, DecodeOptions, DecodeState, DecodedGraph,
-    ItemMenu, Look, Place, Progress, Reached, RecordLine, SelectedItem, Step, UNDER,
+    AHEAD_AT_MOST, Aliased, BindFailure, Bound, Decode, DecodeOptions, DecodeState, DecodedGraph,
+    ItemMenu, Look, Place, Progress, Reached, RecordLine, SelectedItem, Settings, Step, UNDER,
     WINDOW_ITEMS_AT_MOST,
 };
 pub use escapement_tickwave_view as view;

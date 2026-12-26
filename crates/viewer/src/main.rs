@@ -36,6 +36,7 @@ mod row;
 mod save;
 mod settings;
 mod setup;
+mod side;
 mod sidecar;
 mod source;
 mod spool;
@@ -57,7 +58,7 @@ use annotation_edit::{Elsewhere, NOTHING_TO_SAVE};
 use asked::Asking;
 use browser::Served;
 use capture::{Capture, Saves, Stage};
-use capture_list::Pressed as BarPressed;
+use capture_list::{Listed, Pressed as BarPressed};
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_decode::recipe::{Entry, Registry};
@@ -74,7 +75,7 @@ use help::{Help, Page};
 use http::Http;
 use keys::VIEWS;
 use left::Memory;
-use menus::{Menus, Pressed};
+use menus::{Menus, NOTHING_OPEN, Pressed};
 use navigation::{OpenAt, parse_window};
 use recent::{Chosen, Recent};
 use settings::Settings;
@@ -357,6 +358,8 @@ struct App {
     face: KeptFace,
     /// The viewer's own settings, kept beside the face.
     settings: Settings,
+    /// The size of the panel beside the capture.
+    size: side::Size,
     capture: Option<Capture>,
     opening: Option<Opening>,
     dialog: Option<Dialog>,
@@ -418,6 +421,7 @@ impl App {
         let mut app = Self {
             palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
             face: KeptFace::load(path),
+            size: side::Size::new(settings.panel_width as f32),
             settings,
             capture: None,
             opening: None,
@@ -1452,11 +1456,13 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} · {TITLE}")));
         opened.keep_fitted(self.settings.keep_values_fitted);
         if let Some(shown) = &self.capture {
-            opened.carry_view(shown);
-            // Another capture starts at the rows; the same with another sidecar keeps the table
-            // where it still has it.
+            // Another capture starts at the rows, with the tab it opens with; the same with another
+            // sidecar keeps the table where it still has it, and the tab open.
             if over {
                 opened.carry_table(shown);
+                if shown.tab().is_some() {
+                    opened.carry_view(shown);
+                }
             }
         }
         self.keep_left();
@@ -2022,11 +2028,12 @@ impl eframe::App for App {
             self.leaving = Some(Leave::Close);
         }
         let theme = usize::from(ctx.theme() == egui::Theme::Dark);
-        let pressed = self.toolbar(ui, keyed, now, theme);
-        let bar = self.capture.as_mut().and_then(|c| c.capture_bar(ui));
+        let mut pressed = self.toolbar(ui, keyed, theme);
         if let Some(capture) = &mut self.capture {
             capture.sidecar_problems(ui);
         }
+        let member = self.pick_list(ui, idle);
+        let (chosen, listed) = self.under_the_bar(ui, &mut pressed, now, theme);
         if pressed.stop {
             self.opening = None;
         }
@@ -2040,8 +2047,13 @@ impl eframe::App for App {
             self.save(&ctx, frame, pressed.save_to);
         }
         self.window_asked(&ctx, &pressed);
-        match bar {
+        match pressed.capture {
             Some(BarPressed::Save) if self.dialog.is_none() => self.save_capture(&ctx, frame),
+            Some(BarPressed::Cancel) => {
+                if let Some(shaping) = self.capture.as_mut().and_then(|c| c.stage.shaping_mut()) {
+                    shaping.cancel_save();
+                }
+            }
             Some(BarPressed::ShapeAgain) => {
                 match unsaved || (self.capture.as_ref()).is_some_and(Capture::sidecar_since) {
                     true => self.leaving = Some(Leave::Open(Next::ShapeAgain)),
@@ -2051,7 +2063,6 @@ impl eframe::App for App {
             _ => {}
         }
         let addressed = self.address_form(&ctx);
-        let member = self.pick_list(ui, idle);
         let next = self.next(dropped, member, &pressed, addressed);
         let addressing = matches!(next, Some(Next::Address { .. }));
         if (idle || addressing)
@@ -2076,43 +2087,12 @@ impl eframe::App for App {
         }
         self.ask_to_leave(&ctx, frame);
         self.export_form(&ctx, frame, theme);
-        let can_export = self.saving.is_none() && self.opening.is_none() && self.dialog.is_none();
-
-        let converting = self.opening.as_ref().is_some_and(|o| o.again.is_some());
-        let mut listed = None;
-        if let Some(capture) = &mut self.capture {
-            listed = capture.capture_list(ui, &self.palettes[theme], converting);
-            capture.editor_panel(ui, &self.palettes[theme]);
-            capture.annotation_panel(ui, &self.palettes[theme]);
-            capture.details_panel(ui, &self.palettes[theme], &self.asking.line());
-        }
-        let listed = listed.unwrap_or_default();
         if let Some(k) = listed.removed {
             self.remove(&ctx, k);
         }
         if let Some(adding) = listed.add {
             self.add_channel(&ctx, adding);
         }
-        let mut chosen = None;
-        let palette = &self.palettes[theme];
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(ui.visuals().panel_fill)
-                    .inner_margin(16),
-            )
-            .show(ui, |ui| {
-                if let Some(capture) = &mut self.capture {
-                    capture.enable_export(can_export);
-                    capture.take_registry(&self.registry);
-                    capture.show(ui, palette);
-                    capture.home(&ctx);
-                } else {
-                    if self.opening.is_none() {
-                        chosen = self.recent.empty(ui, self.error.as_deref(), idle);
-                    }
-                }
-            });
         if [&chosen, &pressed.recent].contains(&&Some(Chosen::Clear)) {
             self.forget();
         }
@@ -2150,6 +2130,53 @@ impl eframe::App for App {
                 drawn.as_deref().unwrap_or(""),
             );
         }
+    }
+}
+
+impl App {
+    /// The window under the toolbar: the capture with its panel and the strip of tabs, or where
+    /// none is open, the recordings opened last; and the row at the foot. What was chosen of those,
+    /// and pressed in a converted capture's list.
+    fn under_the_bar(
+        &mut self,
+        ui: &mut Ui,
+        pressed: &mut Pressed,
+        now: f64,
+        theme: usize,
+    ) -> (Option<Chosen>, Listed) {
+        let idle = self.busy().is_none();
+        let can_export = self.saving.is_none() && self.opening.is_none() && self.dialog.is_none();
+        let converting = self.opening.as_ref().is_some_and(|o| o.again.is_some());
+        let palette = self.palettes[theme].clone();
+        let frame = egui::Frame::new().fill(ui.visuals().panel_fill);
+        let shown = egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+            let all = ui.available_rect_before_wrap();
+            let foot = self.foot_height(ui);
+            let read = self.asking.line();
+            let Some(capture) = &mut self.capture else {
+                let (at, _) = self.size.room(ui.ctx(), all, foot, false, 0.0);
+                side::Tabs::default().strip(ui, &palette, at.strip, Some(NOTHING_OPEN));
+                let inside = egui::UiBuilder::new().max_rect(at.capture.shrink(16.0));
+                let chosen = ui.scope_builder(inside, |ui| {
+                    (self.opening.is_none())
+                        .then(|| self.recent.empty(ui, self.error.as_deref(), idle))
+                        .flatten()
+                });
+                self.foot(ui, &palette, (at.foot, None), pressed, now);
+                return (chosen.inner, Listed::default());
+            };
+            capture.enable_export(can_export);
+            capture.take_registry(&self.registry);
+            let body = capture.body(ui, &palette, &mut self.size, foot, (&read, converting));
+            capture.home(ui.ctx());
+            if body.resized {
+                self.settings.panel_width = self.size.width as u32;
+                self.keep_settings();
+            }
+            self.foot(ui, &palette, (body.foot, body.plot.as_ref()), pressed, now);
+            (None, body.listed)
+        });
+        shown.inner
     }
 }
 
@@ -2193,6 +2220,7 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::side::Tab;
     use crate::testing::{NOBODY, generated, labelled};
     use crate::toolbar::{STILL_LOADING, Said};
 
@@ -2251,6 +2279,7 @@ mod tests {
             palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
             face: KeptFace::load(None),
             settings: Settings::default(),
+            size: side::Size::default(),
             capture,
             opening: None,
             dialog: None,
@@ -2333,6 +2362,20 @@ mod tests {
         click(app, ctx, at);
     }
 
+    /// Opens `tab`, where it isn't open.
+    fn open_tab(app: &mut App, tab: Tab) {
+        let capture = app.capture.as_mut().unwrap();
+        if capture.tab() != Some(tab) {
+            capture.press_tab(tab);
+        }
+    }
+
+    /// Presses Edit, in the Annotations tab.
+    fn press_edit(app: &mut App, ctx: &Context) {
+        open_tab(app, Tab::Annotations);
+        press(app, ctx, "Edit");
+    }
+
     /// Chooses `entry` of `menu`, which its key follows where it has one.
     fn from_menu(app: &mut App, ctx: &Context, menu: &str, entry: &str) {
         press(app, ctx, menu);
@@ -2361,7 +2404,7 @@ mod tests {
         let recording = dir.path().join("identify-swd.tickwave");
         std::fs::copy(fixtures.join("identify-swd.tickwave"), &recording).unwrap();
         let ctx = Context::default();
-        desktop::install(&ctx);
+        dressed(&ctx);
         ctx.enable_accesskit();
         let capture = Capture::open(&ctx, recording, None).unwrap();
         let mut app = app(Some(capture));
@@ -2378,7 +2421,7 @@ mod tests {
     /// A note added in the editor where a click in the plot put cursor A: the annotations then
     /// have a change not saved.
     fn add_a_note(app: &mut App, ctx: &Context) {
-        press(app, ctx, "Edit");
+        press_edit(app, ctx);
         let t = std::time::Instant::now();
         while !quiet(app, ctx).iter().any(|(l, _)| l == "New annotation") {
             assert!(
@@ -2574,10 +2617,16 @@ mod tests {
         .drop_without_applying_deltas();
     }
 
-    /// A context with AccessKit on, in the desktop face.
+    /// Puts `ctx` in the face and the look the app wears.
+    fn dressed(ctx: &Context) {
+        desktop::install(ctx);
+        look::install(ctx);
+    }
+
+    /// A context with AccessKit on, in what the app wears.
     fn desktop_context() -> Context {
         let ctx = Context::default();
-        desktop::install(&ctx);
+        dressed(&ctx);
         ctx.enable_accesskit();
         ctx
     }
@@ -2922,11 +2971,11 @@ mod tests {
     }
 
     /// The toolbar's line, by the labels of the last frame drawn.
-    fn toolbar_says(app: &mut App, ctx: &Context, words: &str) -> bool {
+    fn foot_says(app: &mut App, ctx: &Context, words: &str) -> bool {
         quiet(app, ctx).iter().any(|(l, _)| l == words)
     }
 
-    /// A problem too long for the toolbar's row shows whole over the plot, which stays, until
+    /// A problem too long for the row at the foot shows whole over the plot, which stays, until
     /// Dismiss. What fits the row has no box.
     #[test]
     fn a_problem_cut_short_shows_whole_until_dismissed() {
@@ -2942,7 +2991,8 @@ mod tests {
         };
         let before = plot(&quiet(&mut app, &ctx));
         let long = "Could not open broken.tickwave: no trailer at the end: a tickwave recording cut \
-                    off or still being written, or not one at all";
+                    off or still being written, or not one at all, and what else there is to say \
+                    of it in the words of whatever read it";
         app.error = Some(long.into());
         // The box is measured in its first frame.
         quiet(&mut app, &ctx);
@@ -3136,7 +3186,7 @@ mod tests {
             form.sidecar = sidecar.into();
             press(&mut app, &ctx, "Open");
             assert!(app.opening.is_none(), "{recording}");
-            assert!(toolbar_says(&mut app, &ctx, NOT_AN_ADDRESS), "{recording}");
+            assert!(foot_says(&mut app, &ctx, NOT_AN_ADDRESS), "{recording}");
         }
         press(&mut app, &ctx, "Cancel");
         assert!(app.address.is_none());
@@ -3174,7 +3224,7 @@ mod tests {
                 app.opening.is_none()
             });
             assert_eq!(app.error.as_deref(), Some(says.as_str()), "{url}");
-            assert!(toolbar_says(&mut app, &ctx, &says), "{url}");
+            assert!(foot_says(&mut app, &ctx, &says), "{url}");
             assert_eq!(app.repairable, None, "{url}");
         }
     }
@@ -3607,9 +3657,9 @@ mod tests {
     fn the_toolbar_line_says_what_is_under_way_before_a_problem() {
         let ctx = desktop_context();
         let mut app = app(None);
-        assert!(app.toolbar_says(0.0).is_none());
+        assert!(app.foot_says(0.0).is_none());
         app.error = Some("broken".into());
-        assert!(matches!(app.toolbar_says(0.0), Some(Said::Problem(p)) if p == "broken"));
+        assert!(matches!(app.foot_says(0.0), Some(Said::Problem(p)) if p == "broken"));
         let server = crate::http::tests::serve(|_| crate::http::tests::Reply::Silent);
         app.open_address(
             &ctx,
@@ -3618,7 +3668,7 @@ mod tests {
             OpenAt::default(),
         );
         app.error = Some("broken".into());
-        let said = app.toolbar_says(0.0);
+        let said = app.foot_says(0.0);
         assert!(matches!(said, Some(Said::Live(l)) if l == "Opening slow.tickwave"));
         app.opening = None;
     }
@@ -3709,7 +3759,7 @@ mod tests {
     fn a_long_line_leaves_the_toolbar_and_the_plot_in_place() {
         let fixtures = crate::testing::fixtures();
         let ctx = Context::default();
-        desktop::install(&ctx);
+        dressed(&ctx);
         ctx.enable_accesskit();
         let shown = Capture::open(&ctx, fixtures.join("energy.tickwave"), None).unwrap();
         let mut app = app(Some(shown));
@@ -3758,11 +3808,11 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
         };
         let error = app.error.clone().expect("the open failed");
-        // The box under the row says it too, whole.
+        // The box under the toolbar says it too, whole.
         let said = after.iter().filter(|(l, _)| *l == error).map(|(_, r)| *r);
-        let line = said.min_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
-        let file = at(&after, "File");
-        assert_eq!(line.center().y, file.center().y, "on the controls' row");
+        let line = said.max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
+        let copy = at(&after, "Copy");
+        assert_eq!(line.center().y, copy.center().y, "in the row at the foot");
         assert!(line.right() <= size.x, "cut to the window: {line:?}");
         assert_eq!(at(&after, "Plot."), at(&before, "Plot."), "the plot stays");
     }
@@ -3812,7 +3862,7 @@ mod tests {
         let notes = dir.path().join("notes.tickwave");
         std::fs::write(&notes, "not a recording\n".repeat(4000)).unwrap();
         let ctx = Context::default();
-        desktop::install(&ctx);
+        dressed(&ctx);
         ctx.enable_accesskit();
         let shown = Capture::open(&ctx, fixtures.join("energy.tickwave"), None).unwrap();
         let mut app = app(Some(shown));
@@ -3894,7 +3944,7 @@ mod tests {
     #[test]
     fn stop_repair_stops_the_copy() {
         let ctx = Context::default();
-        desktop::install(&ctx);
+        dressed(&ctx);
         ctx.enable_accesskit();
         let mut app = app(None);
         let from = PathBuf::from("cut.tickwave");
@@ -3937,7 +3987,8 @@ mod tests {
             app.opening.is_none(),
             "a drop opens nothing while the copy is written"
         );
-        assert_eq!(stop.min, place.min, "in Repair a copy…'s place");
+        let end = |r: egui::Rect| (r.right(), r.y_range());
+        assert_eq!(end(stop), end(place), "at Repair a copy…'s end");
         assert!(
             running
                 .iter()
@@ -3986,7 +4037,7 @@ mod tests {
         let said = "notes.tickwave isn't a tickwave recording. The viewer reads .tickwave files, \
                     and converts a capture into one first.";
         let ctx = Context::default();
-        desktop::install(&ctx);
+        dressed(&ctx);
         ctx.enable_accesskit();
         let mut app = app(None);
         let hint = HINT;
@@ -4040,17 +4091,16 @@ mod tests {
         );
     }
 
-    /// File → Recording details stays as the reader set it when another recording opens: the
-    /// panel shows the new recording's details.
+    /// Another recording opens with its own tab, and not the one the reader had open here.
     #[test]
-    fn recording_details_stay_shown_across_an_open() {
+    fn a_tab_stays_with_its_recording() {
         let fixtures = crate::testing::fixtures();
         let ctx = Context::default();
-        desktop::install(&ctx);
+        dressed(&ctx);
         ctx.enable_accesskit();
         let shown = Capture::open(&ctx, fixtures.join("identify-swd.tickwave"), None).unwrap();
         let mut app = app(Some(shown));
-        from_menu(&mut app, &ctx, "File", "Recording details");
+        from_menu(&mut app, &ctx, "View", "Recording");
         let said = |app: &mut App, words: &str| quiet(app, &ctx).iter().any(|(l, _)| l == words);
         assert!(said(&mut app, "identify-swd.tickwave"), "the panel is on");
         app.open(
@@ -4071,11 +4121,8 @@ mod tests {
             .drop_without_applying_deltas();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
-        assert!(said(&mut app, "Recording details"), "still shown");
-        assert!(
-            said(&mut app, "A synthetic energy capture"),
-            "the new recording's"
-        );
+        assert!(!said(&mut app, "Length"), "none open");
+        assert!(said(&mut app, "Height of V"), "energy's");
     }
 
     /// The window takes the recording's title once it opens, its file's name where it states
@@ -4143,8 +4190,8 @@ mod tests {
                     labelled("›"),
                 ],
             ];
-            let controls = (groups.iter().flatten().copied())
-                .chain(["Channels", "Decoders", "Annotations", "Edit", "Select"].map(labelled));
+            let controls =
+                (groups.iter().flatten().copied()).chain(["Help", "Move", "Select"].map(labelled));
             let controls: Vec<egui::Rect> = controls.collect();
             for a in &controls {
                 let row = (controls.iter()).filter(|b| b.y_range().intersects(a.y_range()));
@@ -4188,6 +4235,7 @@ mod tests {
     mod converting;
     mod deriving;
     mod exporting;
+    mod foot;
     mod keys;
     mod left;
     mod menus;

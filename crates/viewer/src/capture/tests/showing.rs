@@ -41,7 +41,7 @@ fn uart() -> (tempfile::TempDir, Scene) {
          settings = {{ baud = 115200 }}\n"
     );
     fs::write(sidecar::beside(&recording), text).unwrap();
-    let scene = Scene::desktop(recording, None, egui::vec2(1600.0, 900.0));
+    let scene = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     (dir, scene)
 }
 
@@ -217,7 +217,7 @@ fn save(scene: &mut Scene) {
 #[test]
 fn a_decoder_added_is_unsaved_with_nothing_changed() {
     let (_dir, recording) = identify_copy(false);
-    let mut scene = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
+    let mut scene = Scene::open(recording, None, egui::vec2(1400.0, 900.0));
     assert_eq!(viewing(&scene).decoders, []);
     assert_eq!(viewing(&scene).recipe, None);
     scene.add_swd();
@@ -237,7 +237,7 @@ fn a_decoder_left_out_says_why() {
          inputs = {{ line = \"SWDIO\" }}\n"
     );
     fs::write(sidecar::beside(&recording), text).unwrap();
-    let mut scene = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
+    let mut scene = Scene::open(recording, None, egui::vec2(1400.0, 900.0));
     scene.until("bound", |s| {
         viewing(s).decoders.iter().any(|d| d.stopped.is_some())
     });
@@ -319,7 +319,7 @@ fn a_persistence_view_is_given_with_its_own_marks() {
 #[test]
 fn an_untouched_view_is_told_as_it_is_drawn() {
     let recording = crate::testing::fixtures().join("swd50-cut.tickwave");
-    let mut scene = Scene::desktop(recording, None, egui::vec2(1200.0, 700.0));
+    let mut scene = Scene::open(recording, None, egui::vec2(1200.0, 700.0));
     let told = |scene: &Scene| {
         let window = viewing(scene).window;
         window.start.tick..window.end.tick

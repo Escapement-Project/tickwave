@@ -497,7 +497,9 @@ enum Field {
 #[pyclass(frozen, module = "tickwave")]
 pub struct Items {
     kind: String,
-    /// The tick each starts at.
+    /// The tick each starts at. That can be before the item's first edge: an SWD transfer starts
+    /// half a clock before the first rise of its clock. Where `rises` are the clock's,
+    /// `rises[np.searchsorted(rises, items.start)]` is the first one in each item.
     #[pyo3(get)]
     start: Py<PyArray1<i64>>,
     /// The tick after each one's last. One that is a single moment ends where it starts.
@@ -551,7 +553,8 @@ impl Items {
 #[pymethods]
 impl Items {
     /// What a page or a note names each by, as `swd/transfer/5000`: the decoder's name in the
-    /// recipe, the kind, and a tick of the item's.
+    /// recipe, the kind, and a tick of the item's. In a merged recording that tick is the source
+    /// recording's, not this one's.
     #[getter]
     fn item(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         self.items.array(py, None)
