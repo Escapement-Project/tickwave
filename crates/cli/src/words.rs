@@ -12,6 +12,7 @@ use escapement_tickwave_view::readouts::{
     MINUS, NBSP, TIME_UNITS, Unit, finest_step, format_count, format_scaled, format_value,
     rational, round_at, tick_place,
 };
+use escapement_tickwave_view::time::{parse_time, to_ticks};
 use serde::Serialize;
 use tracing::{debug, info, warn};
 
@@ -110,14 +111,16 @@ impl Clock {
         }
     }
 
-    /// A place, to the digit of one tick of its source, `step` of the recording's. `--window` and `--at`
-    /// take it as it is.
+    /// A place, to the digit of one tick of its source, `step` of the recording's, or to the first one
+    /// after it that reads back as `tick`: `--window` and `--at` take it as it is.
     pub fn at(&self, tick: i64, step: Ratio) -> String {
-        trimmed(&self.write(
-            tick as f64,
-            tick_place(self.timebase, step),
-            Some(self.unit),
-        ))
+        let to = |place| trimmed(&self.write(tick as f64, place, Some(self.unit)));
+        let reads_back = |text: &String| {
+            parse_time(text).and_then(|t| to_ticks(&t, self.timebase)) == Some(tick)
+        };
+        let finest = tick_place(self.timebase, Ratio::ONE);
+        let places = (finest..=tick_place(self.timebase, step)).rev();
+        (places.map(to).find(reads_back)).unwrap_or_else(|| to(finest))
     }
 
     /// `at`, to as many digits as every other place, for a column.
@@ -477,8 +480,6 @@ impl Rewritten {
 
 #[cfg(test)]
 mod tests {
-    use escapement_tickwave_view::time::{parse_time, to_ticks};
-
     use super::*;
 
     #[test]
@@ -511,6 +512,29 @@ mod tests {
         Ratio::new(n, d).unwrap()
     }
 
+    /// A slower source's place too, whose own digit isn't always enough in a faster recording.
+    #[test]
+    fn a_slower_sources_place_reads_back_as_its_tick() {
+        for (timebase, step) in [
+            (hz(12_000_000_000, 1), hz(125, 1)),
+            (hz(3_000_000_000, 1), hz(125, 1)),
+            (hz(7_000_000_000, 1), hz(1_000_000, 1)),
+            (hz(1_000_000_000, 1), hz(1000, 1)),
+            (hz(1_000_000_000, 1), hz(1_000_050, 1_000_000)),
+        ] {
+            let clock = Clock::new(timebase, 90_000_000_000);
+            for k in (0..500).map(|k| k * 7919) {
+                let tick = (k as f64 * step.num() as f64 / step.den() as f64).round() as i64;
+                let at = clock.at(tick, step);
+                let read = to_ticks(&parse_time(&at).unwrap(), timebase);
+                assert_eq!(read, Some(tick), "{at} at {timebase:?}");
+            }
+        }
+        // Where the source's own digit is enough, there's no other.
+        let clock = Clock::new(hz(1_000_000_000, 1), 90_000_000);
+        assert_eq!(clock.at(12_345_000, hz(1000, 1)), "12.345 ms");
+    }
+
     /// Whatever the timebase, a place reads back as the tick it was written from.
     #[test]
     fn a_place_reads_back_as_its_tick() {
@@ -535,7 +559,8 @@ mod tests {
     fn a_time_has_the_digits_of_its_source_and_no_more() {
         let clock = Clock::new(hz(1_000_000_000, 1), 8_000_000_000);
         assert_eq!(clock.at(1_039_388_373, Ratio::ONE), "1039.388373 ms");
-        assert_eq!(clock.at(1_039_388_373, hz(10, 1)), "1039.38837 ms");
+        assert_eq!(clock.at(1_039_388_370, hz(10, 1)), "1039.38837 ms");
+        assert_eq!(clock.at(1_039_388_300, hz(10, 1)), "1039.3883 ms");
         assert_eq!(clock.at(30_000_000, Ratio::ONE), "30 ms");
         assert_eq!(clock.column(30_000_000), "30.000000 ms");
         assert_eq!(clock.long(8_586.3, Ratio::ONE), "8.586 us");
