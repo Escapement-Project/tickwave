@@ -24,6 +24,7 @@ flowchart BT
     present["present<br/>what is said of decoded items"] --> decode
     desktop["desktop<br/>the project's look for its apps"] --> files
     viewing["viewing<br/>what an open viewer shows"] --> view
+    look["look<br/>what a recording holds"] --> view
     egui["egui<br/>native renderer"] --> present
     egui --> desktop
     render["render<br/>SVG and PNG"] --> present
@@ -51,6 +52,9 @@ flowchart BT
 - **`import`** turns other tools' captures into recordings, and merges, moves and trims channels.
 - **`view`** answers what a window of a recording shows: columns, samples, statistics, markers,
   readouts, the time axis, and persistence views. It draws nothing.
+- **`look`** tells what a whole recording holds in a few statements, for a reader who hasn't seen it:
+  what each channel does, which follows which, and what is unlike the rest. A rule that can't tell
+  says nothing.
 - **`decode`** is the contract a protocol decoder keeps, and the host that runs decoders. `decoders`
   has the reference ones. [`DECODING.md`](DECODING.md) explains both.
 - **`present`** decides what a view says of decoded items: labels, the side panel's rows and text,

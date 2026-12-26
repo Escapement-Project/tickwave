@@ -1778,6 +1778,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "escapement-tickwave-look"
+version = "0.3.0"
+dependencies = [
+ "escapement-tickwave-format",
+ "escapement-tickwave-view",
+ "serde_json",
+]
+
+[[package]]
 name = "escapement-tickwave-present"
 version = "0.3.0"
 dependencies = [

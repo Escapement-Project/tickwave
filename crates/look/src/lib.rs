@@ -1,0 +1,185 @@
+//! What a capture holds, told in a few statements: what each channel does, which channel follows which,
+//! and what is unlike the rest.
+//!
+//! [`look`] reads a recording's stored channels twice each, an analog one three times, and keeps no list
+//! of edges, so its memory doesn't grow with the recording. [`beside`] then tells whose edges a set of
+//! places lies beside.
+//!
+//! A rule that can't tell says nothing: an `Option` is None, or a list leaves the case out. No length is
+//! measured across lost samples, nor before a channel's first edge or after its last.
+
+mod beside;
+mod extra;
+mod follows;
+mod lengths;
+mod levels;
+mod pieces;
+mod stretches;
+mod unit;
+
+pub use beside::{Beside, beside};
+pub use extra::ExtraEdge;
+pub use follows::{After, Follows};
+pub use lengths::{Class, Lengths};
+pub use levels::{Between, Burst, Bursts, Level, Levels, levels};
+pub use pieces::{Piece, pieces};
+pub use stretches::{Stretch, Stretches};
+pub use unit::Unit;
+
+use std::ops::Range;
+use std::sync::atomic::AtomicBool;
+
+use escapement_tickwave_view::{ChannelKind, Error, Recording};
+
+use extra::Extra;
+use follows::{Gather, Leader, Picked, Traits};
+use stretches::{Cutter, Pause};
+use unit::Odd;
+
+/// What a recording holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Look {
+    /// Each of the recording's channels, by its index.
+    pub channels: Vec<Channel>,
+    pub follows: Vec<Follows>,
+}
+
+/// What one channel does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Channel {
+    Digital(Digital),
+    /// An analog channel that keeps some levels.
+    Analog(Levels),
+    /// A channel there is nothing to say of: one worked out from others, one this version can't read, or
+    /// an analog one that keeps no level.
+    Untold,
+}
+
+/// What a digital channel does. Lengths are its pulses', in its source's ticks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Digital {
+    pub low: Vec<Class>,
+    pub high: Vec<Class>,
+    /// Low and high together.
+    pub all: Vec<Class>,
+    pub stretches: Option<Stretches>,
+    pub unit: Option<Unit>,
+    /// The first 256 of them.
+    pub extra_edges: Vec<ExtraEdge>,
+}
+
+/// What the second pass over a digital channel needs of the first.
+struct First {
+    channel: usize,
+    lengths: Digital,
+    pause: Option<Pause>,
+    unit: Option<f64>,
+}
+
+/// Looks at a recording over axis ticks `span`.
+pub fn look(rec: &Recording, span: &Range<i64>, cancel: &AtomicBool) -> Result<Look, Error> {
+    let kinds = || rec.channels().iter().map(|info| info.kind);
+    let digital = kinds().filter(|k| *k == ChannelKind::Digital).count();
+    let mut channels = vec![Channel::Untold; kinds().len()];
+    let mut traits = vec![Traits::default(); channels.len()];
+    let mut picked = Vec::new();
+    let mut firsts = Vec::new();
+    for (c, kind) in kinds().enumerate() {
+        match kind {
+            ChannelKind::Digital => {
+                let gather = Gather::new(c, digital);
+                firsts.push(first(
+                    rec,
+                    c,
+                    span,
+                    cancel,
+                    gather,
+                    &mut traits[c],
+                    &mut picked,
+                )?);
+            }
+            ChannelKind::Analog => {
+                if let Some(l) = levels(rec, c, span, cancel)? {
+                    channels[c] = Channel::Analog(l);
+                }
+            }
+            _ => {}
+        }
+    }
+    picked.sort_by_key(Picked::at);
+    let mut best = vec![None; channels.len()];
+    for first in firsts {
+        let c = first.channel;
+        let mut leader = Leader::new(c, &traits[c], &picked);
+        channels[c] = Channel::Digital(second(rec, first, span, cancel, &mut leader)?);
+        leader.finish(&traits, &mut best);
+    }
+    Ok(Look {
+        channels,
+        follows: follows::settle(best),
+    })
+}
+
+/// The first pass over a digital channel: its lengths, and what the rules make of those.
+fn first(
+    rec: &Recording,
+    channel: usize,
+    span: &Range<i64>,
+    cancel: &AtomicBool,
+    mut gather: Gather,
+    traits: &mut Traits,
+    picked: &mut Vec<Picked>,
+) -> Result<First, Error> {
+    let (mut low, mut high) = (Lengths::default(), Lengths::default());
+    pieces(rec, channel, span, cancel, |p| {
+        if p.is_pulse() {
+            let lengths = if p.level { &mut high } else { &mut low };
+            lengths.add(p.length(), p.from.axis);
+        }
+        gather.add(p);
+    })?;
+    let m = rec.mapping(channel)?.m();
+    let scale = m.num() as f64 / m.den() as f64;
+    *traits = gather.finish([&low, &high], scale, picked);
+    let lengths = Digital {
+        low: low.classes(),
+        high: high.classes(),
+        ..Digital::default()
+    };
+    low.merge(&high);
+    let all = low.classes();
+    Ok(First {
+        channel,
+        pause: stretches::pause_of(&all),
+        unit: unit::find(&low, &all),
+        lengths: Digital { all, ..lengths },
+    })
+}
+
+/// The second pass over a digital channel: what needs its lengths known.
+fn second(
+    rec: &Recording,
+    first: First,
+    span: &Range<i64>,
+    cancel: &AtomicBool,
+    leader: &mut Leader,
+) -> Result<Digital, Error> {
+    let mut digital = first.lengths;
+    let mut cutter = first.pause.map(Cutter::new);
+    let mut odd = first.unit.map(Odd::new);
+    let mut extra = Extra::default();
+    pieces(rec, first.channel, span, cancel, |p| {
+        if let Some(cutter) = &mut cutter {
+            cutter.add(p);
+        }
+        if let Some(odd) = &mut odd {
+            odd.add(p);
+        }
+        leader.add(p);
+        extra.add(p, [&digital.low, &digital.high]);
+    })?;
+    digital.stretches = cutter.and_then(Cutter::finish);
+    digital.unit = odd.and_then(Odd::finish);
+    digital.extra_edges = extra.finish();
+    Ok(digital)
+}

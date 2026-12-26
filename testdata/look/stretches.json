@@ -1,0 +1,54 @@
+{
+  "about": "A channel's bursts of edges and the pauses between them. Expected: the statement, each kind's classes as [count, median], or null for none.",
+  "tests": [
+    {
+      "name": "bursts of two kinds, by turns, each kind counted however far apart its bursts are",
+      "channels": {"A": {"from": 1000, "wave": [[3, [4, 100, 100], 100, 5000, [2, 100, 300], 100, 5000], [4, 100, 100], 100]}},
+      "expect": {"A": {
+        "count": 7, "pauses": [5000, 5000], "others": 0,
+        "kinds": [
+          {"count": 4, "first": [1000, 1900], "edges": 10, "length": 900, "whole": true, "classes": [[36, 100]]},
+          {"count": 3, "first": [6900, 7800], "edges": 6, "length": 900, "whole": true, "classes": [[6, 300], [9, 100]]}
+        ]
+      }}
+    },
+    {
+      "name": "a burst that lost samples cut, or the recording's start, is of no kind of whole ones",
+      "channels": {"A": {"from": 0, "wave": [[2, [9, 100, 100], 100, 5000], [3, 100, 100], {"lost": [50, 9000, 50], "then": "high"}, [5, 100, 100], 5000, [9, 100, 100], 100]}},
+      "expect": {"A": {
+        "count": 5, "pauses": [5000, 5000], "others": 0,
+        "kinds": [
+          {"count": 1, "first": [0, 1900], "edges": 20, "whole": false},
+          {"count": 2, "first": [6900, 8800], "edges": 20, "whole": true},
+          {"count": 1, "first": [13800, 14400], "edges": 7, "length": 600, "whole": false},
+          {"count": 1, "edges": 11, "length": 1000, "whole": false}
+        ]
+      }}
+    },
+    {
+      "name": "bursts of 40 kinds, by their edges or their length: 32 are told apart, and the rest counted, the edge after the last pause too",
+      "channels": {"A": {"from": 1000, "wave": [[2, 100], 100, 9000, [4, 100], 100, 9000, [6, 100], 100, 9000, [8, 100], 100, 9000, [10, 100], 100, 9000, [12, 100], 100, 9000, [14, 100], 100, 9000, [16, 100], 100, 9000, [18, 100], 100, 9000, [20, 100], 100, 9000, [22, 100], 100, 9000, [24, 100], 100, 9000, [26, 100], 100, 9000, [28, 100], 100, 9000, [30, 100], 100, 9000, [32, 100], 100, 9000, [34, 100], 100, 9000, [36, 100], 100, 9000, [38, 100], 100, 9000, [40, 100], 100, 9000, [2, 200], 200, 9000, [4, 200], 200, 9000, [6, 200], 200, 9000, [8, 200], 200, 9000, [10, 200], 200, 9000, [12, 200], 200, 9000, [14, 200], 200, 9000, [16, 200], 200, 9000, [18, 200], 200, 9000, [20, 200], 200, 9000, [22, 200], 200, 9000, [24, 200], 200, 9000, [26, 200], 200, 9000, [28, 200], 200, 9000, [30, 200], 200, 9000, [32, 200], 200, 9000, [34, 200], 200, 9000, [36, 200], 200, 9000, [38, 200], 200, 9000, [40, 200], 200, 9000]}},
+      "expect": {"A": {"count": 41, "others": 9}}
+    },
+    {
+      "name": "a clock that is high for a hundredth of its period: no pause",
+      "channels": {"A": {"from": 100, "wave": [[500, 10, 990]]}},
+      "expect": {"A": null}
+    },
+    {
+      "name": "pulses that come singly, now and then: no burst",
+      "channels": {"A": {"from": 100, "wave": [[50, 10, {"any": [900, 90000]}]]}},
+      "expect": {"A": null}
+    },
+    {
+      "name": "a clock that starts at a tenth of its speed: the long lengths are no pauses",
+      "channels": {"A": {"from": 100, "wave": [[20, 1000, 1000], [500, 100, 100]]}},
+      "expect": {"A": null}
+    },
+    {
+      "name": "lengths of every size: none stands out",
+      "channels": {"A": {"from": 100, "wave": [{"any": [100, 5000], "times": 500}]}},
+      "expect": {"A": null}
+    }
+  ]
+}
