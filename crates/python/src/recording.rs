@@ -4,7 +4,9 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use escapement_tickwave_look::Lengths;
 use escapement_tickwave_view::cursor::{AnalogCursor, DigitalCursor};
+use escapement_tickwave_view::pairs::{EdgeKind, PairEnd, PairReader};
 use escapement_tickwave_view::{ChannelInfo, ChannelKind, Error, Recording as View, time};
 use numpy::{IntoPyArray, PyArrayMethods, PyUntypedArrayMethods};
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
@@ -108,6 +110,12 @@ pub struct Periods {
     least: Option<Py<PyAny>>,
     /// The longest period in ticks, a pause among them.
     most: Option<Py<PyAny>>,
+    /// How long it's high in a period, in ticks: the median of its high pulses. None with no whole
+    /// pulse.
+    high: Option<Py<PyAny>>,
+    /// Whether no one figure stands for the periods, as where the clock changes speed: the middle nine
+    /// tenths of them lie over an eighth apart, and more than a tick of the instrument's.
+    mixed: bool,
 }
 
 #[pymethods]
@@ -399,27 +407,35 @@ impl Recording {
     ) -> PyResult<Periods> {
         let c = self.channel(channel, "digital")?;
         let span = self.span(start, stop)?;
-        let (stats, m) = self.held.read(py, |view| {
+        let (stats, m, high, mixed) = self.held.read(py, |view| {
             let through = span.start..span.end.saturating_add(1);
-            let read = view.periods(c, through, &NEVER)?;
-            Ok((read.stats, view.mapping(c)?.m()))
+            let read = view.periods(c, through.clone(), &NEVER)?;
+            let from_rise = |to| lengths(view, c, to, &through);
+            let mixed = from_rise(EdgeKind::Rise)?.mixed(1.0);
+            let high = from_rise(EdgeKind::Fall)?.figures();
+            Ok((read.stats, view.mapping(c)?.m(), high, mixed))
         })?;
+        // The core counts in the channel's source's ticks, each `m` of the recording's.
+        let ticks = |k: i64| exact(py, i128::from(k) * i128::from(m.num()), m.den().into());
+        let high = high.map(|h| ticks(h.median.round() as i64)).transpose()?;
         let Some(stats) = stats else {
             return Ok(Periods {
                 count: 0,
                 mean: None,
                 least: None,
                 most: None,
+                high,
+                mixed,
             });
         };
-        // The core counts in the channel's source's ticks, each `m` of the recording's.
-        let ticks = |k: i64| exact(py, i128::from(k) * i128::from(m.num()), m.den().into());
         let used = stats.used as f64 * m.den() as f64;
         Ok(Periods {
             count: stats.count,
             mean: Some(stats.source_span as f64 * m.num() as f64 / used),
             least: Some(ticks(stats.source_min)?),
             most: Some(ticks(stats.source_max)?),
+            high,
+            mixed,
         })
     }
 
@@ -465,4 +481,15 @@ impl Recording {
         };
         format!("<Recording {name}>")
     }
+}
+
+/// How long after each rise of channel `c` its next edge of kind `to` comes, in its source's ticks.
+fn lengths(view: &View, c: usize, to: EdgeKind, span: &Range<i64>) -> Result<Lengths, Error> {
+    let ends = [EdgeKind::Rise, to].map(|kind| PairEnd { channel: c, kind });
+    let mut lengths = Lengths::default();
+    let mut pairs = PairReader::new(view, ends, span.clone(), &NEVER)?;
+    pairs.read_each(view, i64::MAX, &NEVER, &mut |p| {
+        lengths.add(p.ticks, p.from)
+    })?;
+    Ok(lengths)
 }

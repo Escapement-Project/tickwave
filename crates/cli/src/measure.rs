@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 use anyhow::{Context, Result};
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_look::{self as rules, Back, Lengths, Unseen};
-use escapement_tickwave_view::pairs::{PairEnd, PairUnit};
+use escapement_tickwave_view::pairs::{Pair, PairEnd, PairReader, PairUnit};
 use escapement_tickwave_view::{ChannelKind, Error};
 use serde::Serialize;
 use tracing::info_span;
@@ -283,7 +283,10 @@ fn edges(
         channel,
         kind: which.into(),
     });
-    let found = rules::pairs(rec, kinds, span, cancel, |p| lengths.add(p.ticks, p.from))?;
+    let mut reader = PairReader::new(rec, kinds, span.clone(), cancel)?;
+    let each = &mut |p: Pair| lengths.add(p.ticks, p.from);
+    reader.read_each(rec, i64::MAX, cancel, each)?;
+    let found = reader.pairs();
     let periods = ends[0] == ends[1];
     let (m, step, apart) = match found.unit {
         PairUnit::Source(m) => (factor(m), m, 1.0),
@@ -301,7 +304,7 @@ fn edges(
     let left_out = match periods {
         // The first in the span has none before it, and any other without has lost samples there.
         true => {
-            let alone = found.edges[1] - found.pairs;
+            let alone = found.edges[1] - found.count;
             LeftOut {
                 no_partner: alone.min(1),
                 not_followed: None,
@@ -309,9 +312,9 @@ fn edges(
             }
         }
         false => LeftOut {
-            no_partner: found.alone[1],
-            not_followed: Some(found.alone[0]),
-            cut_off: found.unsure,
+            no_partner: found.alone[1].count,
+            not_followed: Some(found.alone[0].count),
+            cut_off: found.unsure.count,
         },
     };
     let mut channels = vec![told(1)?];

@@ -2019,6 +2019,7 @@ dependencies = [
  "escapement-tickwave-decoders",
  "escapement-tickwave-files",
  "escapement-tickwave-import",
+ "escapement-tickwave-look",
  "escapement-tickwave-present",
  "escapement-tickwave-view",
  "numpy",
