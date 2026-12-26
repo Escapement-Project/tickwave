@@ -334,6 +334,16 @@
         "rateMissing": false
       },
       "note": "3,007 samples, and markers at uneven times: a column of numbers at those can't be an analog channel, so it is left out by its name."
+    },
+    {
+      "name": "empty-cells.csv", "kind": "csv", "source": "import/empty-cells.csv",
+      "expect": {
+        "channels": [["clk", false, 2, null], ["en", false, 2, null], ["rst", false, 1, null], ["vdd", true, 3, "V"]],
+        "skipped": [],
+        "notes": ["channel en ends at 2.000 ms: nothing is known of it after that"],
+        "rateMissing": false
+      },
+      "note": "A table that goes on to 1 s. clk has its changes alone, so its level holds to the end. en has every cell up to 2 ms, and ends there. rst is unknown from its X, and an analog channel ends with its samples."
     }
   ]
 }

@@ -845,8 +845,9 @@ fn every_capture_lists_what_import_describes() {
             .collect();
         let notes: Vec<String> =
             (expect["notes"].as_array().into_iter().flatten().map(text)).collect();
+        let starts = ["Left out: ", "The files start", "Channel "];
         let beside = (nodes.iter().map(|(l, _)| l.as_str()))
-            .find(|l| l.starts_with("Left out: ") || l.starts_with("The files start"));
+            .find(|l| starts.iter().any(|s| l.starts_with(s)));
         assert_eq!(
             beside.unwrap_or_default(),
             crate::capture_words::beside_facts(&skipped, &notes),

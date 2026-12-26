@@ -149,7 +149,12 @@ impl Table {
             let name = format!("C{i}");
             let data = read.next_if(|c| c.name == name).map(|c| c.data);
             match (column, data) {
-                (Column::Digital, Some(ChannelData::Digital(d))) => digital(d, &cells, &text),
+                (Column::Digital, Some(ChannelData::Digital(d))) => {
+                    let last = cells[cells.len() - 1].0;
+                    let told = sheet.ended().any(|(ended, _)| ended == name);
+                    let ends = digital(d, &cells, last, &text);
+                    assert_eq!(told, ends, "{name} is told to end\n{text}");
+                }
                 (Column::Analog { .. }, Some(ChannelData::Analog(a))) => {
                     let per = i128::from(a.period.den());
                     let end = i128::from(a.first) * per
@@ -260,7 +265,18 @@ fn levels(cells: &[(i64, Cell)]) -> Vec<(i64, Option<bool>)> {
     levels
 }
 
-fn digital(d: Digital, cells: &[(i64, Cell)], text: &str) {
+/// Whether an empty cell lies between two that give a level, as in a column of changes alone.
+fn has_changes_alone(cells: &[(i64, Cell)]) -> bool {
+    let given = |c: &(i64, Cell)| c.1 != Cell::Empty;
+    match (cells.iter().position(given), cells.iter().rposition(given)) {
+        (Some(first), Some(last)) => !cells[first..=last].iter().all(given),
+        _ => false,
+    }
+}
+
+/// Checks a channel against its cells, in a table whose last row is at `last`, and answers whether
+/// it has a level that ends before that.
+fn digital(d: Digital, cells: &[(i64, Cell)], last: i64, text: &str) -> bool {
     // Every change there is, from an unknown level at the start.
     let mut wanted = Vec::new();
     let mut now = None;
@@ -271,8 +287,12 @@ fn digital(d: Digital, cells: &[(i64, Cell)], text: &str) {
             now = level;
         }
     }
+    let end = match has_changes_alone(cells) {
+        true => last,
+        false => given[given.len() - 1].0,
+    };
     if now.is_some() {
-        wanted.push((given[given.len() - 1].0 + 1, None));
+        wanted.push((end + 1, None));
     }
 
     let mut read: Vec<(i64, Option<bool>)> = Vec::new();
@@ -298,6 +318,7 @@ fn digital(d: Digital, cells: &[(i64, Cell)], text: &str) {
     until(d.end, &mut level, &mut read);
     read.push((d.end, None));
     assert_eq!(read, wanted, "{text}");
+    now.is_some() && end < last
 }
 
 fn analog(a: Analog, cells: &[(i64, Cell)], exact: bool, text: &str) {

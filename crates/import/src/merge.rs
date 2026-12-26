@@ -517,6 +517,9 @@ pub enum Note {
         later: String,
         by: String,
     },
+    /// A CSV file's digital channel ends at its last cell, `at` from the first row's time, and the
+    /// table goes on without it.
+    EndsEarly { channel: String, at: String },
 }
 
 impl Note {
@@ -648,6 +651,11 @@ impl std::fmt::Display for Note {
                 f,
                 "the files start at different times: {later} {by} after {first}. A Logic MSO's two \
                  ports do that, but files of two captures don't belong in one folder"
+            ),
+            // Not the name first: the viewers write a note's first letter as a capital.
+            Note::EndsEarly { channel, at } => write!(
+                f,
+                "channel {channel} ends at {at}: nothing is known of it after that"
             ),
         }
     }
