@@ -97,6 +97,7 @@ pub fn run(args: OpenArgs) -> Result<()> {
     let OpenArgs {
         recording,
         native,
+        new_window,
         sidecar,
         at,
         window,
@@ -111,7 +112,11 @@ pub fn run(args: OpenArgs) -> Result<()> {
     };
     if native {
         let sidecar = sidecar.as_deref().map(Path::as_os_str);
-        launch_native(&native_args(recording.as_os_str(), sidecar, &at))
+        let mut args = native_args(recording.as_os_str(), sidecar, &at);
+        if new_window {
+            args.insert(0, "--new-window".into());
+        }
+        launch_native(&args)
     } else if is_address(&recording) {
         bail!(
             "tickwave open serves recordings from this computer: open {} on the Open \
