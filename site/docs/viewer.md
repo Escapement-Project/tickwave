@@ -392,6 +392,14 @@ and the selection, on the page's own background. What the pointer adds is left o
 grips of a capture that isn't saved yet. For an SVG, or a
 picture at another width, use [`tickwave render`](render.md).
 
+### Taking it into another program
+
+Export… in the same menu writes the recording as a VCD file or a sigrok session. Choose the whole of
+it, what's on screen, or your selection. Hidden channels stay out. When it's done, the form lists what
+the file couldn't hold, which [Exporting a recording](converter.md#exporting-a-recording) explains.
+Save a capture as a recording first. On other people's pages, Export… is only there if the page also
+lets you download the recording.
+
 ## Annotations
 
 A recording can come with annotations from its sidecar: named spans and points, shown above the

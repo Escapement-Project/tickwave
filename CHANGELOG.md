@@ -25,6 +25,10 @@ the recording's times. For Rust hosts, `import::export_vcd` writes one.
 rate that has a sample at every edge, or the one you give with `--rate`, and says what fell between
 two samples. For Rust hosts, `import::export_sr` writes one.
 
+Both viewers export too: Export… in the web view's ⋯ menu and in the native viewer's View menu. Choose
+the format, and the whole recording, what's on screen or your selection. On a page, it's there where
+the view has `download`.
+
 In both viewers, what was left out of a capture shows above its list of channels, where it came
 after them, and a capture you add to a merge says what was left out of it too.
 

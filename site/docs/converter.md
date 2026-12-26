@@ -754,7 +754,7 @@ identify-swd.bundle.tickwave: its decode record is current for 2 analyses
 
 `tickwave export` writes a recording for another tool: as a VCD, or as a sigrok session file for PulseView and sigrok-cli. The name after `-o` says which, or `--format` does.
 
-`--channel` picks the channels, in the order you name them, and `--window` a part of the recording, such as `--window 376ms..390ms`. Give it a capture instead of a recording, and it's converted first.
+`--channel` picks the channels, in the order you name them, and `--window` a part of the recording, such as `--window 376ms..390ms`. Give it a capture instead of a recording, and it's converted first. Both viewers have the same in a menu, as [Export…](viewer.md#taking-it-into-another-program).
 
 Neither file holds the recording's annotations or decoded items, or a channel worked out from others, such as a power. A line names each channel left out.
 

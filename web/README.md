@@ -457,7 +457,7 @@ tell a match from a view whose footer never came.
 | `window` | what an open view shows first: two times (`"317.8 ms 318.0 ms"`), an annotation's id, or a decoded item's citation. A text that's none of these changes nothing, and the view's notice says so, as it says that a window starts past the recording's end. Without it, the stored view's span, or else the whole capture |
 | `open` | open the view |
 | `series` | a series name, such as `verge`: the traces take `--series-verge`. Lower-case letters, digits, `_` and `-`, starting with a letter. Without it, or where the page doesn't set that, the stored view's colour on the page's face, or else ink |
-| `download` | a Download control in the summary: a link to the recording, or, with `annotations`, a button that lists the recording and its sidecar's files to download (below) |
+| `download` | Export… in an open view's ⋯ menu, and a Download control in the summary: a link to the recording, or, with `annotations`, a button that lists the recording and its sidecar's files to download (below) |
 | `values` | `fit`: each analog row's scale fits the values in view, and follows them as the window moves or data arrives. The scales take no wheel, pinch, drag, double click or key, and aren't Tab stops; a drag on a trace moves along the capture only, and Fit the whole capture fits time only. Without it, or with any other value, the scales take the gestures below. Set or removed at any time; removed, each scale keeps the range it shows |
 | `wheel` | `zoom`: the plain wheel over the plot zooms at once, with no press first, for a page whose reader came for the view. Over an analog channel's value scale it zooms the values, and over the other names at the left it still scrolls the page. Without it, or with any other value, the plain wheel zooms once the reader has pressed in the plot (below) |
 | `shaping` | the reader can move, trim and reorder the channels, as on the Open page ([Shaping a recording](#shaping-a-recording)). Without it, there are no grips or bars, and no room kept for them |
@@ -482,6 +482,10 @@ back to the button, and the down and up arrows on the button open the list at it
 link. Each control is named for its recording to a screen reader, as Open is: "Download SWD reads",
 "Download SWD reads, or its annotations", and in the list "Download swd.jsonl, from the annotations
 of SWD reads".
+
+An open view's ⋯ menu then also has Export…, which writes the recording as a VCD or a sigrok session.
+It needs `tickwave-convert-worker.js` and `tickwave-convert.wasm` beside `tickwave.js`, and loads them
+once the reader presses Export. A recording that a page's own loader gives can't be exported.
 
 ![A closed view of identify-swd.tickwave with its sidecar named and download set: its title and facts, with Download ▾ and Open beside them, and the list Download ▾ opens under its button: identify-swd.tickwave, then the hand-written identify-swd.annotations.toml, then identify-swd.swd.jsonl, which it includes](../site/docs/img/elements/download-day.webp)
 
@@ -1409,7 +1413,7 @@ list is a `picker-button`, and its list a `picker`: `list-picker-button` and `li
 The List's Find box is `list-find`. A decoded track's controls over its name are a `track-name`,
 holding its `track-grip`, its `track-name-button` (the name, which opens its dialog) and its ⋯. The
 decoder dialog is `decoder-dialog`, its add list's field `decoder-dialog-find` and the list
-`decoder-dialog-options`. Inside `facts`, each fact is a `fact` and also `fact-length`,
+`decoder-dialog-options`. The export form is `export-dialog`. Inside `facts`, each fact is a `fact` and also `fact-length`,
 `fact-channels` or `fact-size`, with a `fact-separator` ("; ") between two. On the inset: `inset`,
 `label`, `text`, `frame`, `canvas`, `plot` (over the canvas, what the pointer and the keys reach),
 `opens-at` (its "Opens here"), `foot`, `measure`, `reading` (what the pointer or the keys lit),
