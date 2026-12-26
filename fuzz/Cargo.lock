@@ -419,6 +419,7 @@ dependencies = [
  "escapement-tickwave-decoders",
  "escapement-tickwave-format",
  "escapement-tickwave-import",
+ "escapement-tickwave-look",
  "escapement-tickwave-view",
  "fastrand",
  "libfuzzer-sys",
@@ -440,6 +441,13 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "escapement-tickwave-look"
+version = "0.3.0"
+dependencies = [
+ "escapement-tickwave-view",
 ]
 
 [[package]]

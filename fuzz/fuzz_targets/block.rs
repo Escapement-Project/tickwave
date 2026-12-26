@@ -1,6 +1,6 @@
 //! `decode_block` and `decode_overview` on every block and overview row the index of a footer that
-//! parses lists, its derived channels and strips, and the importer's `recording::read` with every
-//! item it gives.
+//! parses lists, its derived channels and strips, the importer's `recording::read` with every item
+//! it gives, and what `look` and `beside` tell of the recording.
 #![no_main]
 
 use std::sync::Arc;
@@ -65,6 +65,7 @@ fuzz_target!(|data: &[u8]| {
         }
     }
     let input: Arc<[u8]> = file.into();
+    escapement_tickwave_fuzz::look_at(input.clone());
     if let Ok((_, recording)) = escapement_tickwave_import::recording::read(Arc::new(input)) {
         escapement_tickwave_fuzz::drain(recording);
     }
