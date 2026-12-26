@@ -520,6 +520,17 @@ fn a_recording_may_end_in_the_middle_of_something() {
         std::fs::write(&path, vcd(&channels, end)).unwrap();
         assert_eq!(reads_as(&[&path]), [spec]);
     }
+    // It ends 2 us after a START, before that transfer has an address.
+    let messages = |n| {
+        let [scl, sda] = i2c(&vec![write; n]);
+        [("A", true, scl.edges), ("B", true, sda.edges)]
+    };
+    let (mut channels, next) = (messages(5), messages(6));
+    let start = next[1].2[channels[1].2.len()];
+    channels[1].2.push(start);
+    let path = at(&dir, "begun.vcd");
+    std::fs::write(&path, vcd(&channels, start + 2000)).unwrap();
+    assert_eq!(reads_as(&[&path]), ["i2c:scl=top.A,sda=top.B"]);
 }
 
 /// The fixtures of buses that `look` doesn't try, or that hold faults: none reads as another.
