@@ -459,10 +459,15 @@ impl<'a> Teller<'a> {
         }
     }
 
+    /// The channel that `c` follows.
+    pub fn leader(&self, c: usize) -> Option<usize> {
+        let mut follows = self.told.follows.iter();
+        follows.find(|f| f.channel == c).map(|f| f.leader)
+    }
+
     /// Whether one of two channels follows the other. Their edges then lie beside each other anyway.
     pub fn tied(&self, a: usize, b: usize) -> bool {
-        (self.told.follows.iter())
-            .any(|f| [(f.channel, f.leader), (f.leader, f.channel)].contains(&(a, b)))
+        self.leader(a) == Some(b) || self.leader(b) == Some(a)
     }
 
     /// Everything unlike the rest, with whose edges it lies beside.
@@ -518,8 +523,8 @@ impl<'a> Teller<'a> {
         let m = factor(self.step(c));
         let mut odd = Vec::new();
         // A follower's edges come when its leader's do, whatever unit they seem to have.
-        let follows = self.told.follows.iter().any(|f| f.channel == c);
-        if let Some(unit) = d.unit.as_ref().filter(|u| u.odd > 0 && !follows) {
+        let leads_itself = self.leader(c).is_none();
+        if let Some(unit) = d.unit.as_ref().filter(|u| u.odd > 0 && leads_itself) {
             let what = Odd::Pulses {
                 pulse_unit: Ticks(unit.ticks * m),
                 pulses: unit.odd,
@@ -567,7 +572,6 @@ impl<'a> Teller<'a> {
     /// beginning anew with its leader after a pause.
     pub fn steady_clocks(&self, within: &Range<i64>) -> Vec<Steady> {
         let count = self.told.channels.len();
-        let alone = |c: usize| !self.told.follows.iter().any(|f| f.channel == c);
         let clocks = (0..count).filter(|&c| {
             self.digital(c)
                 .is_some_and(|d| d.stretches.is_none() && steady(d))
@@ -576,7 +580,7 @@ impl<'a> Teller<'a> {
             .filter_map(|c| {
                 let edges = self.edges(c);
                 let others: Vec<usize> = (0..count)
-                    .filter(|&o| o != c && !self.tied(o, c) && alone(o))
+                    .filter(|&o| o != c && !self.tied(o, c) && self.leader(o).is_none())
                     .filter(|&o| (BUSY..=edges).contains(&self.edges(o)))
                     // Of two clocks as fast, one is enough.
                     .filter(|&o| self.edges(o) < edges || o > c)

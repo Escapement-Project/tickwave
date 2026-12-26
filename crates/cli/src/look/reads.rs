@@ -196,8 +196,7 @@ impl Tries<'_> {
         if clock == data {
             return false;
         }
-        let follows = &self.teller.told.follows;
-        let leader = |c| follows.iter().find(|f| f.channel == c).map(|f| f.leader);
+        let leader = |c| self.teller.leader(c);
         let (clocks, changes) = (self.teller.edges(clock), self.teller.edges(data));
         leader(clock) != Some(data)
             // Where the data follows another line, that is its clock, or the clock follows it too.
@@ -413,8 +412,8 @@ impl Tries<'_> {
     /// What `c` carries by itself. Its lengths have to be whole multiples of a bit, and a channel that
     /// follows another isn't tried: it has a clock.
     fn alone(&self, c: usize) -> Result<Option<Read>> {
-        let follows = self.teller.told.follows.iter().any(|f| f.channel == c);
-        let Some(unit) = self.digital(c).unit.as_ref().filter(|_| !follows) else {
+        let alone = self.teller.leader(c).is_none();
+        let Some(unit) = self.digital(c).unit.as_ref().filter(|_| alone) else {
             return Ok(None);
         };
         let bit = unit.ticks * factor(self.teller.step(c));
