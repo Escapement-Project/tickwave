@@ -4,6 +4,7 @@ pub mod convert;
 pub mod csv;
 pub mod derive;
 pub mod drift;
+pub mod export_vcd;
 pub mod input;
 mod levels;
 pub mod merge;

@@ -17,6 +17,10 @@ Both viewers open CSV files. Choose or drop one, and it converts first, as a VCD
 that can't be read says which row and column stopped it, and the list of channels names each column
 left out, with why.
 
+`tickwave export` writes a recording as a VCD, for a simulator or another tool that reads one. Wires
+are `x` and reals `nan` where samples were lost. `--channel` and `--window` pick a part, which keeps
+the recording's times. For Rust hosts, `import::export_vcd` writes one.
+
 In both viewers, what was left out of a capture shows above its list of channels, where it came
 after them, and a capture you add to a merge says what was left out of it too.
 
