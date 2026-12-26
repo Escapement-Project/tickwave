@@ -9,10 +9,11 @@ use super::against::{
     begins, common, digital, events, few,
 };
 use super::answer::{
-    Analog, AnalogBursts, Answer, Asked, BUSY, Channel, Class, Counts, Digital, Does, Follows,
-    Level, NotLooked, Odd, Reading, Span, Ticks, Unlike, factor,
+    Analog, AnalogBursts, Answer, Asked, BUSY, Channel, Counts, Digital, Does, Follows, Level,
+    NotLooked, Odd, Reading, Unlike,
 };
-use super::words::roundest;
+use crate::question::{Class, Span, Ticks, factor};
+use crate::words::roundest;
 
 /// By how much something seen `OFTEN` times in both has to change, of the larger.
 const DRIFT: f64 = 0.005;

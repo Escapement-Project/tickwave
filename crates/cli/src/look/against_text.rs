@@ -5,10 +5,10 @@ use escapement_tickwave_format::model::Ratio;
 use super::against::{
     Against, Axis, Compared, Earlier, Edges, Event, Held, Lengths, NotCompared, Pair, What,
 };
-use super::answer::{Edge, Port, Span, Ticks, Unknown, factor};
+use super::answer::{Edge, Port};
 use super::text::{FEW, ROWS, Side, TICK, counts};
-use super::words::{Clock, Values, acts, all_of, count, figures, many, percent, shown};
-use crate::words::quoted;
+use crate::question::{Span, Ticks, Unknown, factor};
+use crate::words::{Clock, Values, acts, all_of, count, figures, many, percent, quoted, shown};
 
 /// Writes `against` for a reader. `files` are the recordings as a command takes them.
 pub fn say(against: &Against, files: Pair<&str>, detail: bool) -> String {

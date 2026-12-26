@@ -17,8 +17,9 @@ use escapement_tickwave_look as rules;
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Seen};
 
-use super::answer::{BUSY, Counts, NotLooked, Port, Reading, Stretch, Teller, factor};
-use super::words::{figures, roundest};
+use super::answer::{BUSY, Counts, NotLooked, Port, Reading, Stretch, Teller};
+use crate::question::factor;
+use crate::words::{figures, roundest};
 
 /// How many channels are tried, the busiest.
 const TRIED: usize = 16;

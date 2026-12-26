@@ -3,9 +3,8 @@
 use escapement_tickwave_format::model::Ratio;
 
 use super::{Answer, Goes, Has, LeftOut, Row, Told};
-use crate::look::answer::{Class, Ticks};
-use crate::look::words::{Clock, Values, count, many, shown};
-use crate::question::{from_to, unrecorded};
+use crate::question::{Class, Ticks, from_to, unrecorded};
+use crate::words::{Clock, Values, count, many, shown};
 
 /// The most lengths listed.
 const LISTED: usize = 40;

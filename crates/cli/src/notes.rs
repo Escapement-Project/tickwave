@@ -20,15 +20,13 @@ use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::input::needs_recording;
-use crate::look::words::shown;
-use crate::look::{as_argument, json};
 use crate::recording::read_footer;
 use crate::sidecar::{
     Note, SidecarFiles, note_in, read_sidecar, reported, resolve_bundled, resolve_files,
     sidecar_beside,
 };
 use crate::window::Place;
-use crate::words::{annotations, quoted, there_are};
+use crate::words::{annotations, as_argument, json, quoted, shown, there_are};
 use crate::{AddArgs, ChangeArgs, Exit, NOT_THERE, NoteArgs, RemoveArgs, record};
 
 /// What an agent's notes go by, alone or with a name after a dash.

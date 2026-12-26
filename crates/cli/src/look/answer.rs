@@ -10,35 +10,15 @@ use std::sync::atomic::AtomicBool;
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_look::{self as rules, Beside};
-use escapement_tickwave_view::spans::ChannelPlace;
 use escapement_tickwave_view::{ChannelKind, Error, Recording};
-use serde::{Serialize, Serializer};
+use serde::Serialize;
 
-use super::words::{Values, roundest};
+use crate::question::{Class, Opened, Recorded, Span, Ticks, Unknown, class, factor, known, span};
+use crate::words::{Values, roundest};
 
 /// A channel has to have so many edges before its keeping step with another, or its reading as a
 /// protocol, would say anything.
 pub const BUSY: u64 = 20;
-
-/// A number of the recording's ticks, written as a whole number where it is one.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Ticks(pub f64);
-
-impl Serialize for Ticks {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        match self.0 {
-            t if t.fract() == 0.0 && t.abs() < 2f64.powi(53) => s.serialize_i64(t as i64),
-            t => s.serialize_f64(t),
-        }
-    }
-}
-
-/// From one tick to another.
-pub type Span = [i64; 2];
-
-fn span(r: &Range<i64>) -> Span {
-    [r.start, r.end]
-}
 
 #[derive(Debug, Serialize)]
 pub struct Answer {
@@ -53,14 +33,6 @@ pub struct Answer {
     pub unlike: Vec<Unlike>,
     pub reads_as: Vec<Reading>,
     pub not_looked_at: Vec<NotLooked>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct Recorded {
-    pub name: String,
-    pub content_id: Option<String>,
-    pub ticks_per_second: [u64; 2],
-    pub length: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -79,36 +51,6 @@ pub struct Channel {
     pub unknown: Unknown,
     #[serde(flatten)]
     pub does: Does,
-}
-
-/// Where a channel isn't known, in the span asked for: samples lost, and before it begins or after it ends.
-#[derive(Clone, Debug, Default, Serialize)]
-pub struct Unknown {
-    /// How many such stretches there are.
-    pub count: u64,
-    /// How long they are together.
-    pub ticks: i64,
-    /// How many samples the capture says were lost. It may not say.
-    pub samples: u64,
-    /// The first twelve.
-    pub first: Vec<Span>,
-}
-
-impl From<&rules::Unseen> for Unknown {
-    fn from(u: &rules::Unseen) -> Self {
-        Self {
-            count: u.count,
-            ticks: u.ticks,
-            samples: u.samples,
-            first: u.first.iter().map(span).collect(),
-        }
-    }
-}
-
-/// From where to where a channel was recorded, of `within`. None where that has none of it.
-pub fn known(place: &ChannelPlace, within: &Range<i64>) -> Option<Span> {
-    let known = [place.start().max(within.start), place.end().min(within.end)];
-    (known[0] < known[1]).then_some(known)
 }
 
 #[derive(Debug, Serialize)]
@@ -154,19 +96,6 @@ pub struct Lengths {
     pub all: Vec<Class>,
     pub high: Vec<Class>,
     pub low: Vec<Class>,
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct Class {
-    pub count: u64,
-    pub least: Ticks,
-    pub most: Ticks,
-    /// One of the lengths, within 1/64 where more than 65,536 differ.
-    pub median: Ticks,
-    /// How long they last together.
-    pub total: Ticks,
-    /// Where the first one begins.
-    pub first: i64,
 }
 
 /// What its pulses are whole multiples of.
@@ -415,10 +344,19 @@ pub enum NotLooked {
 pub struct Teller<'a> {
     pub rec: &'a Recording,
     pub header: &'a Header,
-    pub told: &'a rules::Look,
+    pub told: rules::Look,
 }
 
-impl Teller<'_> {
+impl<'a> Teller<'a> {
+    /// What the rules say of a recording over `span`.
+    pub fn of(of: &'a Opened, span: &Range<i64>, cancel: &AtomicBool) -> Result<Self, Error> {
+        Ok(Self {
+            rec: &of.rec,
+            header: &of.footer.header,
+            told: rules::look(&of.rec, span, cancel)?,
+        })
+    }
+
     pub fn name(&self, c: usize) -> String {
         self.rec.channels()[c].name.clone()
     }
@@ -641,22 +579,6 @@ fn steady(d: &rules::Digital) -> bool {
         10 * most >= 9 * count
     };
     d.edges.count >= BUSY && regular(&d.high) && regular(&d.low)
-}
-
-pub fn factor(step: Ratio) -> f64 {
-    step.num() as f64 / step.den() as f64
-}
-
-/// `c`, each of whose ticks is `m` of the recording's.
-pub fn class(c: &rules::Class, m: f64) -> Class {
-    Class {
-        count: c.count,
-        least: Ticks(c.least as f64 * m),
-        most: Ticks(c.most as f64 * m),
-        median: Ticks(c.median.round() * m),
-        total: Ticks(c.total as f64 * m),
-        first: c.first,
-    }
 }
 
 fn digital(d: &rules::Digital, step: Ratio) -> Digital {

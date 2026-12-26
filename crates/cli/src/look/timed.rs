@@ -1,6 +1,7 @@
 //! What `tickwave measure` would add to an [`Answer`]: nothing to most.
 
-use super::answer::{Answer, Channel, Class, Digital, Does, Odd};
+use super::answer::{Answer, Channel, Digital, Does, Odd};
+use crate::question::Class;
 
 /// One in this many of a clock's high pulses, and of its low ones, have a second length where it runs at
 /// another speed for a while. Pauses and stretched bits leave one of the two as it was.

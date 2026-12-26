@@ -6,10 +6,9 @@ use std::ops::Range;
 use escapement_tickwave_format::model::Ratio;
 use serde::Serialize;
 
-use super::answer::{
-    Asked, BUSY, Channel, Counts, Digital, Does, Edge, Port, Recorded, Span, Ticks, Unknown, Unlike,
-};
-use super::words::Values;
+use super::answer::{Asked, BUSY, Channel, Counts, Digital, Does, Edge, Port, Unlike};
+use crate::question::{Recorded, Span, Ticks, Unknown};
+use crate::words::Values;
 
 /// By how much something seen a few times has to change, of the larger.
 pub const APART: f64 = 0.1;

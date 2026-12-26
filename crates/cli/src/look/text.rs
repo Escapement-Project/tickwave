@@ -1,13 +1,12 @@
 //! An [`Answer`] in words, for a screen.
 
 use super::answer::{
-    Analog, AnalogBurst, Answer, Burst, Bursts, Channel, Class, Counts, Digital, Does, Follows,
-    Near, NotLooked, Odd, Reading, Span, Stretch, Unknown, Unlike,
+    Analog, AnalogBurst, Answer, Burst, Bursts, Channel, Counts, Digital, Does, Follows, Near,
+    NotLooked, Odd, Reading, Stretch, Unlike,
 };
 use super::timed;
-use super::words::{Clock, all_of, count, many, percent, roundest, shown};
-use crate::which::{Which, as_picked};
-use crate::words::quoted;
+use crate::question::{Class, Span, Unknown, Which, as_picked};
+use crate::words::{Clock, acts, all_of, count, many, percent, quoted, roundest, shown};
 use escapement_tickwave_format::model::Ratio;
 
 /// The most rows of a list.
@@ -31,7 +30,7 @@ pub fn say(answer: &Answer, file: &str, detail: bool) -> String {
         answer,
         file: quoted(file),
         // A name that acts on a terminal has no place in a line to copy.
-        pastes: file.chars().all(|c| !super::words::acts(c)),
+        pastes: file.chars().all(|c| !acts(c)),
         pictures: 0,
         out: String::new(),
     };
@@ -620,7 +619,7 @@ impl Text<'_> {
             self.line(&format!("    but not as {name} from {}", all_of(&spans, 4)));
         }
         for (k, spec) in std::iter::once(&r.recipe).chain(&r.or_recipes).enumerate() {
-            if self.pastes && !spec.chars().any(super::words::acts) {
+            if self.pastes && !spec.chars().any(acts) {
                 if k == 1 {
                     self.line("    and as well by");
                 }
@@ -728,7 +727,7 @@ impl Text<'_> {
 
     /// The command that draws `see`, of `channels` or of all, with the `lengths` of one's pulses.
     fn render(&mut self, see: Span, channels: &[&str], lengths: Option<&str>) {
-        let names = channels.iter().any(|c| c.chars().any(super::words::acts));
+        let names = channels.iter().any(|c| c.chars().any(acts));
         if !self.pastes || names {
             return;
         }
@@ -753,7 +752,7 @@ impl Text<'_> {
         let odd = answer.unlike.first();
         let look = match &answer.asked.channels[..] {
             [] => {
-                let named = |c: &&Channel| !c.name.chars().any(super::words::acts);
+                let named = |c: &&Channel| !c.name.chars().any(acts);
                 let first = odd.and_then(|u| answer.channels.iter().find(|c| c.name == u.channel));
                 let busiest = answer.channels.iter().max_by_key(|c| match &c.does {
                     Does::Digital(d) => d.edges,
@@ -795,7 +794,7 @@ impl Text<'_> {
     /// `what`, and the command that measures it: the periods of `channel`, or how long after `other`'s
     /// edges its own come.
     fn measure(&mut self, what: &str, channel: &str, other: Option<&str>) {
-        let acts = |name: &str| name.chars().any(super::words::acts);
+        let acts = |name: &str| name.chars().any(acts);
         if acts(channel) || other.is_some_and(acts) {
             return;
         }
@@ -883,7 +882,7 @@ impl Text<'_> {
 /// first place has one.
 fn odd_lengths(answer: &Answer) -> Option<&str> {
     let first = answer.unlike.first()?;
-    let names = !first.channel.chars().any(super::words::acts);
+    let names = !first.channel.chars().any(acts);
     (names && matches!(first.what, Odd::Pulses { .. })).then_some(&*first.channel)
 }
 

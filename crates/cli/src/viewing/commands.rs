@@ -9,9 +9,8 @@ use escapement_tickwave_view::{ChannelInfo, ChannelKind, Recording};
 use escapement_tickwave_viewing::{Span, Viewing};
 
 use super::plain;
-use crate::look::Opened;
+use crate::question::{Opened, Which, as_picked};
 use crate::recording::is_recording;
-use crate::which::{Which, as_picked};
 use crate::words::quoted;
 
 /// The most channels to list the edges of: a row says one edge, so more of them say little.
