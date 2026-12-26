@@ -107,6 +107,11 @@ A folder of a Logic 2 export can hold digital files that start at different time
 MSO's two ports do when they're exported one by one. They're lined up, the later one has nothing
 recorded until it starts, and a warning says so. They were refused.
 
+An export from a Logic 8 or a Logic Pro with only an edge or two could convert at far too low a sample
+rate, and its edges move by up to milliseconds. Each now keeps the time the export has. A recording this
+could have happened to has `"rate": "inferred"` in what `tickwave info --json` prints: convert its
+capture again, with `--rate` if you know the rate.
+
 `tickwave decode` no longer says that a `clock` decoder found nothing when it found its sessions.
 
 In the native viewer, a file that a sidecar includes and that can't be read costs its own notes alone. The
@@ -432,7 +437,8 @@ writes. They were lost, and nothing said so.
 
 In the native viewer, a merge of an analog recording and a longer digital one ended where the analog
 samples did, and nothing after that could be reached. It goes on to the end now. The saved files were
-whole.
+whole. For Rust hosts, `Recording::extent` reaches there too, in a recording that was merged, moved or
+cut.
 
 In the native viewer and in `tickwave render`, a recording whose bundled annotations are empty keeps
 no empty strip over its rows, as on a page.
