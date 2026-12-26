@@ -22,6 +22,7 @@ use escapement_tickwave_view::{
 
 use crate::cursors::{self, Cursors, Hold, Near, Span, Step, Stepped};
 use crate::draw::{self, Trace};
+use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
 use crate::notes;
@@ -199,6 +200,8 @@ pub struct Graph<'a> {
     values: bool,
     /// Each row has a handle on its lower edge that sets its height.
     handles: bool,
+    /// The grips are drawn.
+    grips: bool,
     /// A decoded item's span on the axis, which the window zooms to this frame.
     framing: Option<Range<i64>>,
     notes: Notes,
@@ -319,6 +322,7 @@ impl<'a> Graph<'a> {
             order: &[],
             values: true,
             handles: true,
+            grips: true,
             framing: None,
             notes: Notes::Annotated,
             empty_notes: None,
@@ -470,6 +474,12 @@ impl<'a> Graph<'a> {
         self.cursors.is_some()
     }
 
+    /// Whether the graph draws its grips, for a widget that wraps it.
+    #[cfg(feature = "decode")]
+    pub(crate) fn has_grips(&self) -> bool {
+        self.grips
+    }
+
     /// The fitted value range reaches zero.
     pub fn include_zero(mut self, include: bool) -> Self {
         self.include_zero = include;
@@ -574,6 +584,14 @@ impl<'a> Graph<'a> {
     /// each lane at the height it is drawn.
     pub fn row_handles(mut self, on: bool) -> Self {
         self.handles = on;
+        self
+    }
+
+    /// Whether what can be dragged in the names column is drawn there: each row's handle, a grip of
+    /// `shaping`, a decoder's place among its siblings. On by default; a host taking a picture of the
+    /// graph turns it off for that frame, and each still takes the pointer.
+    pub fn grips(mut self, on: bool) -> Self {
+        self.grips = on;
         self
     }
 
@@ -2177,7 +2195,7 @@ impl<'a> Graph<'a> {
             });
         }
         self.select(ui, frame, view, memory);
-        // Coming onto the time axis anywhere but on Live or a cursor's tag, the plot says how to
+        // Coming onto the time axis anywhere but on Live or a cursor's flag, the plot says how to
         // select, until a drag has.
         if !drag.dragged() {
             let on = ui.rect_contains_pointer(layout.axis);
@@ -2656,8 +2674,8 @@ impl<'a> Graph<'a> {
     /// double click does. In a graph of a fixed height a trace trades with the row below, and a
     /// last trace has no handle; then every trace keeps the height it is drawn at, so that they
     /// share the graph's height as drawn. A lane there takes its height from the traces. Each
-    /// handle's rect, and whether its line shows: while the pointer is on it, a drag holds it, or
-    /// the keys gave it the focus.
+    /// handle's rect, and whether it is lit: while the pointer is on it, a drag holds it, or the
+    /// keys gave it the focus.
     fn handles(
         &mut self,
         ui: &Ui,
@@ -3341,13 +3359,18 @@ impl Widget for Graph<'_> {
         let painter = ui
             .painter()
             .with_clip_rect(layout.rect.intersect(ui.clip_rect()));
-        for (rect, _) in handles.iter().filter(|(_, shown)| *shown) {
-            let y = rect.center().y;
-            let line = [pos2(rect.left() + 4.0, y), pos2(rect.right() - 4.0, y)];
-            painter.line_segment(line, Stroke::new(2.0, self.palette.ink));
+        let handles = handles.iter().filter(|(rect, _)| rect.is_positive());
+        for &(rect, lit) in handles.filter(|_| self.grips) {
+            let at = rect.center();
+            if lit {
+                let across = layout.rect.left()..=layout.plot.right();
+                painter.hline(across, at.y, Stroke::new(1.0, self.palette.ink));
+            }
+            let room = rect.width() - 4.0;
+            grip::bar(self.palette, &painter, grip::ROW, at, false, room, lit);
         }
         ui.set_clip_rect(rows);
-        Self::paint_controls(ui, &layout, &controls, self.palette);
+        self.paint_controls(ui, &layout, &controls);
         ui.set_clip_rect(whole);
         if let Some(rect) = live {
             self.paint_live(ui, id.with("live"), rect);

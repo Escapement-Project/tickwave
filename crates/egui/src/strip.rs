@@ -10,6 +10,7 @@ use egui::{
 
 use crate::draw;
 use crate::graph::View;
+use crate::grip;
 use crate::palette::Palette;
 use crate::state::{ViewState, Window};
 use crate::viewer::Viewer;
@@ -139,12 +140,21 @@ impl Widget for Strip<'_> {
         let axis = Rect::from_min_max(pos2(rect.left(), band.bottom()), rect.max);
         draw::strip_axis(ui, axis, &extent, self.viewer.facts().timebase, p);
         let painter = ui.painter().with_clip_rect(band);
-        for t in [window.start, window.end] {
+        for (t, (_, handle)) in [window.start, window.end].into_iter().zip(&ends) {
             let x = view.x(t as f64);
             painter.line_segment(
                 [pos2(x, band.top()), pos2(x, band.bottom())],
                 Stroke::new(2.0, p.ink),
             );
+            // Whole at the strip's own ends, and on the surface: a grip at rest is too near the
+            // window's wash.
+            let ground = vec2(grip::THICK, grip::END.0) + vec2(2.0, 2.0);
+            let half = ground.x / 2.0;
+            let x = x.clamp(band.left() + half, band.right() - half);
+            let at = pos2(x, band.center().y);
+            painter.rect_filled(Rect::from_center_size(at, ground), half, p.surface);
+            let lit = handle.hovered() || handle.dragged();
+            grip::bar(p, &painter, grip::END, at, true, band.height(), lit);
         }
         if self.state.window != before {
             response.mark_changed();

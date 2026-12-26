@@ -718,16 +718,17 @@ fn a_shaping_graph_keeps_room_for_its_grips_and_draws_them_hue_free() {
                 && (r.rect.left() - rect.left()).abs() < 0.01 && (r.rect.width() - GRIP).abs() < 0.01)
         })
     };
-    let dots = |h: &Harness<'_, Host>| {
+    let dots = |h: &Harness<'_, Host>, ink: egui::Color32| {
         (shapes(h).iter())
-            .filter(|s| matches!(&s.shape, Shape::Circle(c) if c.fill == p.ink_2 && (c.center.x - at.x).abs() < 0.01 && (c.center.y - at.y).abs() <= 6.01))
+            .filter(|s| matches!(&s.shape, Shape::Circle(c) if c.fill == ink && (c.center.x - at.x).abs() < 3.0 && (c.center.y - at.y).abs() <= 6.01))
             .count()
     };
-    assert_eq!(dots(&h), 3);
+    assert_eq!([dots(&h, p.grip), dots(&h, p.ink)], [6, 0], "at rest");
     assert!(!washed(&h));
     h.event(egui::Event::PointerMoved(at));
     h.run_steps(2);
     assert!(washed(&h), "washed under the pointer");
+    assert_eq!([dots(&h, p.grip), dots(&h, p.ink)], [0, 6]);
     let ringed = |h: &Harness<'_, Host>| {
         shapes(h).iter().any(|s| {
             matches!(&s.shape, Shape::Rect(r) if r.stroke.color == p.ink && r.stroke.width == 1.5

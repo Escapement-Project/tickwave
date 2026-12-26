@@ -16,14 +16,14 @@ use escapement_tickwave_view::shape::{held_keep, key_step, snap};
 use escapement_tickwave_view::{ChannelKind, Drawn};
 
 use super::{Graph, Head, Layout, Memory, ShapeChange, View, shown_name};
+use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
-use crate::palette::Palette;
 use crate::probe::Row;
 use crate::viewer::{Facts, Held};
 
 /// A grip's width, at the names column's left, as the web view's `GRIP_PX`.
-pub(super) const GRIP: f32 = 14.0;
+pub(super) const GRIP: f32 = grip::DOTS;
 /// How near another row's edge a grip, or its own row's edge a bar, lands on it, in points, as
 /// the web view's `SNAP_PX`.
 const SNAP: f64 = 6.0;
@@ -941,16 +941,15 @@ impl Graph<'_> {
     /// Draws the grips and bars over the graph drawn: a grip's dots, washed while the pointer is
     /// on it or drags it, and ringed in ink with the keys' focus; a bar's line, at full ink while
     /// the pointer is on it, drags it or the keys gave it the focus.
-    pub(super) fn paint_controls(ui: &Ui, layout: &Layout, controls: &Controls, p: &Palette) {
+    pub(super) fn paint_controls(&self, ui: &Ui, layout: &Layout, controls: &Controls) {
+        let p = self.palette;
         let clip = layout.rect.intersect(ui.clip_rect());
         let painter = ui.painter().with_clip_rect(clip);
-        for &(rect, hot, ring) in &controls.grips {
+        for &(rect, hot, ring) in controls.grips.iter().filter(|_| self.grips) {
             if hot {
                 painter.rect_filled(rect, 4.0, p.wash);
             }
-            for y in [-6.0, 0.0, 6.0] {
-                painter.circle_filled(rect.center() + vec2(0.0, y), 1.2, p.ink_2);
-            }
+            grip::dots(p, &painter, rect.center(), hot || ring);
             if ring {
                 painter.rect_stroke(rect, 4.0, Stroke::new(1.5, p.ink), StrokeKind::Outside);
             }

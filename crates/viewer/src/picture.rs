@@ -26,6 +26,12 @@ impl Picture {
         }
     }
 
+    /// Whether the frame being drawn is the one to take, which leaves out what only the pointer
+    /// needs.
+    pub fn next(&self) -> bool {
+        matches!(self, Picture::Next)
+    }
+
     /// Once the frame has drawn the plot at `rect`: asks the window for what it paints there.
     pub fn drawn(&mut self, ctx: &egui::Context, rect: egui::Rect) {
         match self {

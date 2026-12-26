@@ -4545,10 +4545,11 @@ fn the_add_list_shows_a_form_in_the_same_dialog() {
     assert_eq!(first.as_deref(), Some("Clock"));
 }
 
-/// A track's grip and ⋯ show after its name, the grip first, while the name has the focus: the
-/// name stays whole, and its first row's name, where they reach it, is covered whole.
+/// A track's grip is at its name's left, and its ⋯ after it while the name has the focus: the name
+/// stays whole, and its first row's name, where the ⋯ reaches it, is covered whole. The sessions,
+/// alone in reading SWD, have no grip.
 #[test]
-fn a_tracks_grip_and_more_come_after_its_name() {
+fn a_tracks_grip_comes_before_its_name_and_its_more_after() {
     use egui::accesskit::Role;
     use egui_kittest::kittest::by;
     let mut h = configuring(SESSIONS_CLOCK, 0..1_000_000);
@@ -4559,17 +4560,16 @@ fn a_tracks_grip_and_more_come_after_its_name() {
         h.get(by().label(label).role(Role::Button)).focus();
         h.run_steps(2);
         let name = h.get(by().label(label).role(Role::Button)).rect();
-        let grip = h.get_by_label(&format!("Move {label}")).rect();
+        let words = format!("Move {label}");
+        let grip = h.query_by_label(&words).map(|g| g.rect());
+        assert_eq!(grip.is_none(), label == "SWD sessions", "{label}");
         let more = h.get_by_label(&format!("More for {label}")).rect();
         assert!(
-            grip.left() >= name.right(),
+            grip.is_none_or(|g| g.right() <= name.left() && g.width() >= 14.0),
             "{label}: grip {grip:?}, name {name:?}"
         );
-        assert!(
-            more.left() >= grip.right(),
-            "{label}: ⋯ {more:?}, grip {grip:?}"
-        );
-        for r in [grip, more] {
+        assert!(more.left() >= name.right(), "{label}: ⋯ {more:?}");
+        for r in grip.into_iter().chain([more]) {
             assert!(
                 r.top() >= name.top() - 4.0 && r.bottom() <= name.bottom() + 4.0,
                 "{label}: {r:?} over the name's row"
@@ -4585,7 +4585,7 @@ fn a_tracks_grip_and_more_come_after_its_name() {
             reached += usize::from(covered);
         }
     }
-    assert!(reached > 0, "a row's name the grip and ⋯ reach");
+    assert!(reached > 0, "a row's name the ⋯ reaches");
     // With the focus gone, they hide, and so does what covered the name.
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
@@ -4601,10 +4601,10 @@ fn a_tracks_grip_and_more_come_after_its_name() {
 }
 
 /// The texts the last frame drew on the line of the name at `name` and right of it, each with
-/// whether a rect in the surface's colour painted after it covers it.
+/// whether a rect in the host's ground's colour painted after it covers it.
 fn row_names_after(h: &Harness<'_, Configuring>, name: egui::Rect) -> Vec<(egui::Rect, bool)> {
     let shapes = &h.output().shapes;
-    let surface = super::palette().surface;
+    let ground = h.ctx.global_style().visuals.panel_fill;
     (shapes.iter().enumerate())
         .filter_map(|(i, s)| match &s.shape {
             egui::Shape::Text(t) => Some((i, t.visual_bounding_rect())),
@@ -4613,14 +4613,14 @@ fn row_names_after(h: &Harness<'_, Configuring>, name: egui::Rect) -> Vec<(egui:
         .filter(|(_, r)| r.left() > name.right() && (r.center().y - name.center().y).abs() < 4.0)
         .map(|(i, r)| {
             let covered = shapes[i + 1..].iter().any(|s| {
-                matches!(&s.shape, egui::Shape::Rect(c) if c.fill == surface && c.rect.contains_rect(r))
+                matches!(&s.shape, egui::Shape::Rect(c) if c.fill == ground && c.rect.contains_rect(r))
             });
             (r, covered)
         })
         .collect()
 }
 
-/// A track's grip and ⋯ show over its name's row while the name has the focus, and not before.
+/// A track's ⋯ shows over its name's row while the name has the focus, and not before.
 /// Moved by its ⋯, its grip's keys or a drag among its siblings, a track takes its table along in
 /// the recipe, and nothing decodes again. The order alone offers "Use the recording's settings",
 /// which puts it back as moves, decoding nothing again either.
@@ -4663,9 +4663,8 @@ fn a_track_moves_among_its_siblings_and_the_recordings_settings_put_its_order_ba
     assert_eq!(order(&h.state().decode), ["SWD", "SWD sessions", "Clock"]);
     let before = runs(&h.state().decode);
     assert!(!offered(&mut h), "nothing differs yet");
-    // The clock's controls, none until its name has the focus.
+    // The clock's ⋯, not there until its name has the focus.
     assert!(h.query_by_label("More for Clock").is_none());
-    assert!(h.query_by_label("Move Clock").is_none());
     // Move up, from the clock's ⋯: before SWD and its sessions, which stay together.
     super::from_track_menu(&mut h, "Clock", "Move up");
     assert_eq!(ids(&h.state().decode), ["clock", "swd", "sessions"]);
@@ -4770,14 +4769,13 @@ fn opacity(h: &Harness<'_, Configuring>, label: &str) -> f32 {
     drawn_names(h, &[label])[0].2
 }
 
-/// Track `label`'s grip, shown by the focus on its name, pressed and moved, held, to `y` over six
-/// frames; where the pointer is.
+/// Track `label`'s grip, at its name's left, pressed and moved, held, to `y` over six frames; where
+/// the pointer is.
 fn hold_grip(h: &mut Harness<'_, Configuring>, label: &str, y: f32) -> egui::Pos2 {
     use egui::accesskit::Role;
     use egui_kittest::kittest::by;
-    h.get(by().label(label).role(Role::Button)).focus();
-    h.run_steps(2);
-    let from = h.get_by_label(&format!("Move {label}")).rect().center();
+    let name = h.get(by().label(label).role(Role::Button)).rect();
+    let from = name.left_center() - egui::vec2(13.0, 0.0);
     h.event(egui::Event::PointerMoved(from));
     h.step();
     h.event(egui::Event::PointerButton {
@@ -4842,32 +4840,44 @@ fn in_the_desktop_face_a_grips_tooltip_names_its_keys_by_arrows() {
     h.get_by_label("Move Clock: drag it up or down, or press ↑ or ↓");
 }
 
-/// A track alone among those reading what it reads, SWD among the wire analyses or its sessions
-/// among SWD's readers, has its grip disabled, saying why on hover, with no grab cursor; a drag of
-/// it moves and fades nothing.
-#[test]
-fn a_lone_tracks_grip_is_disabled_and_says_why_and_a_drag_of_it_moves_nothing() {
+/// The dots drawn left of track `label`'s name, in ink and in the grips' colour at rest.
+fn dots(h: &Harness<'_, Configuring>, label: &str) -> [usize; 2] {
     use egui::accesskit::Role;
-    use egui_kittest::kittest::{NodeT, by};
+    use egui_kittest::kittest::by;
+    let name = h.get(by().label(label).role(Role::Button)).rect();
+    let room = egui::Rect::from_min_max(name.min - egui::vec2(18.0, 0.0), name.left_bottom());
+    let p = super::palette();
+    [p.ink, p.grip].map(|ink| {
+        (h.output().shapes.iter())
+            .filter(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.fill == ink && room.contains(c.center)))
+            .count()
+    })
+}
+
+/// A track with siblings shows the six dots of its grip at rest, in ink under the pointer. One
+/// alone, SWD among the wire analyses or its sessions among SWD's readers, has none, and a drag
+/// where they would be moves and fades nothing.
+#[test]
+fn a_tracks_grip_shows_at_rest_only_where_it_has_siblings() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let mut h = configuring(SESSIONS_CLOCK, 0..1_000_000);
+    stepped(&mut h, "decoded", finished);
+    h.run_steps(2);
+    for (label, rest) in [("SWD", 6), ("SWD sessions", 0), ("Clock", 6)] {
+        assert_eq!(dots(&h, label), [0, rest], "{label}");
+    }
+    let clock = h.get_by_label("Move Clock").rect().center();
+    h.hover_at(clock);
+    h.run_steps(2);
+    assert_eq!([dots(&h, "SWD"), dots(&h, "Clock")], [[0, 6], [6, 0]]);
+
     let mut h = configuring(SESSIONS, 0..1_000_000);
     stepped(&mut h, "decoded", finished);
     h.run_steps(2);
-    for (label, reads) in [("SWD", "the channels"), ("SWD sessions", "SWD")] {
-        h.get(by().label(label).role(Role::Button)).focus();
-        h.run_steps(2);
-        let words = format!("Move {label}");
-        let grip = h.get_by_label(&words);
-        assert!(grip.accesskit_node().is_disabled(), "{label}'s grip");
-        h.hover_at(grip.rect().center());
-        h.run_steps(4);
-        h.get_by_label(&format!(
-            "Nothing to move {label} among: no other decoder reads {reads}"
-        ));
-        assert_ne!(
-            h.output().platform_output.cursor_icon,
-            egui::CursorIcon::Grab,
-            "{label}'s grip"
-        );
+    for label in ["SWD", "SWD sessions"] {
+        assert_eq!(dots(&h, label), [0, 0], "{label}");
+        assert!(h.query_by_label(&format!("Move {label}")).is_none());
     }
     let swd = h
         .get(by().label("SWD").role(Role::Button))
@@ -4876,6 +4886,10 @@ fn a_lone_tracks_grip_is_disabled_and_says_why_and_a_drag_of_it_moves_nothing() 
         .y;
     hold_grip(&mut h, "SWD sessions", swd);
     h.run_steps(2);
+    assert_ne!(
+        h.output().platform_output.cursor_icon,
+        egui::CursorIcon::Grabbing
+    );
     let drawn = drawn_names(&h, &["SWD", "SWD sessions"]);
     let order: Vec<_> = drawn.iter().map(|(l, ..)| l.as_str()).collect();
     assert_eq!(order, ["SWD", "SWD sessions"]);

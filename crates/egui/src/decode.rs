@@ -15,9 +15,10 @@ use crate::dialog::{Configured, Dialog, DialogState, Stack};
 use crate::graph::{
     self as graphs, CitedLook, CitedMarker, DecodedPaint, Driven, EASE, Graph, Shown, View,
 };
+use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
-use crate::palette::{Palette, mix};
+use crate::palette::Palette;
 use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Sought, Spans, Tab, menu_item};
 use crate::state::Window;
 use crate::track::{self, Track, Under, decoder_roles, driver_paints, track_height};
@@ -25,8 +26,8 @@ use crate::viewer::{Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_under};
 use egui::emath::TSTransform;
 use egui::layers::{GraphicLayers, ShapeIdx};
 use egui::{
-    Button, Color32, CursorIcon, EventFilter, Id, Key, Popup, Pos2, Rect, Response, Role, Sense,
-    Stroke, StrokeKind, Ui, Widget, WidgetInfo, pos2, vec2,
+    Button, CursorIcon, EventFilter, Id, Key, Popup, Pos2, Rect, Response, Role, Sense, Stroke,
+    StrokeKind, Ui, Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::{AnalysisId, Id as ItemId, Item, citation};
@@ -1519,7 +1520,7 @@ fn tracked(
         return response;
     }
     let (viewer, palette) = graph.borrows();
-    let (motion, cursors) = (graph.eases(), graph.has_cursors());
+    let (motion, cursors, grips) = (graph.eases(), graph.has_cursors(), graph.has_grips());
     let painting = painting(ui, palette, decode, state.shown.as_ref(), painted);
     let paints: Vec<DecodedPaint<'_>> = (painting.sets.iter())
         .map(|(paints, channels, roles, provisional)| DecodedPaint {
@@ -1592,6 +1593,7 @@ fn tracked(
             now,
             motion,
             named,
+            grips,
             reordered,
             slid,
             faded: &faded,
@@ -2011,6 +2013,7 @@ struct Rows<'f> {
     now: f64,
     motion: bool,
     named: bool,
+    grips: bool,
     reordered: bool,
     slid: Option<f32>,
     faded: &'f [String],
@@ -2039,6 +2042,7 @@ fn track_row(
         now,
         motion,
         named,
+        grips,
         reordered,
         slid,
         faded,
@@ -2136,7 +2140,7 @@ fn track_row(
         let among = Among {
             place: siblings.iter().position(|&j| j == k),
             count: siblings.len(),
-            reads: lane.reads.map_or("the channels", |j| &r.lanes[j].name),
+            dots: grips,
         };
         let rect = t.rect.translate(vec2(0.0, offset));
         let row_name = track::first_row_name(ui, palette, &lane.schema, rect, shown.plot.start);
@@ -2637,16 +2641,15 @@ enum Named {
     Remove,
 }
 
-/// A track's place among its siblings, where known, how many they are, and what they read: "the
-/// channels" for the wire analyses, else the name of the analysis they read.
-struct Among<'a> {
+/// A track's place among its siblings, where known, how many they are, and whether its grip's dots
+/// are drawn.
+struct Among {
     place: Option<usize>,
     count: usize,
-    reads: &'a str,
+    dots: bool,
 }
 
-/// A track's grip and ⋯ over its name's row, in points wide.
-const GRIP: f32 = 14.0;
+/// A track's ⋯ over its name's row, in points wide.
 const MORE: f32 = 24.0;
 
 /// The id of the controls over the name of the track of analysis `id`, under which its grip's and
@@ -2660,13 +2663,13 @@ fn grip_id(ui: &Ui, id: &str) -> Id {
 }
 
 /// Track `label`'s controls over its name, the track drawn at `rect`, its analysis's id `id`: the
-/// name, a button that opens its dialog; a grip after it, which a drag up or down moves among its
-/// siblings (`Tracks::order`), as do the up and down arrows while it has the focus; and a ⋯ after
-/// that with Move up and Move down, each disabled at its end of the siblings, and Remove. `among`
-/// gives its place among its siblings. Alone among them, its grip is disabled and says why. The
-/// grip and the ⋯ show over the name's row's label while the pointer is over the row, or a control
-/// of the three has the focus, so the name stays whole; that label, drawn at `row_name`, is covered
-/// whole where they reach it, rather than a piece of it left showing past the ⋯.
+/// name, a button that opens its dialog; where it has siblings, a grip at the name's left, which a
+/// drag up or down moves among them (`Tracks::order`), as do the up and down arrows while it has
+/// the focus, its dots drawn where `among` says so; and a ⋯ after the name with Move up and Move
+/// down, each disabled at its end of the siblings, and Remove. The ⋯ shows over the name's row's
+/// label while the pointer is over the row, or a control of the three has the focus, so the name
+/// stays whole; that label, drawn at `row_name`, is covered whole where the ⋯ reaches it, rather
+/// than a piece of it left showing past it.
 #[expect(
     clippy::too_many_arguments,
     reason = "a name's controls read all of it"
@@ -2678,11 +2681,11 @@ fn name_controls(
     label: &str,
     row_name: Option<Rect>,
     id: &str,
-    among: &Among<'_>,
+    among: &Among,
     state: &mut DecodeState,
 ) -> Option<Named> {
     let name = track::name_rect(ui, palette, rect, label);
-    let (grip_left, more_left) = (name.right() + 2.0, name.right() + 2.0 + GRIP + 2.0);
+    let more_left = name.right() + 2.0;
     let row = Rect::from_min_max(
         pos2(rect.left(), name.center().y - track::ROW / 2.0),
         pos2(more_left + MORE, name.center().y + track::ROW / 2.0),
@@ -2701,8 +2704,8 @@ fn name_controls(
     if n.hovered() {
         ui.painter().rect_filled(n.rect, 4.0, palette.wash);
     }
+    let ring = Stroke::new(1.5, palette.ink);
     if n.has_focus() {
-        let ring = Stroke::new(1.5, palette.ink);
         ui.painter()
             .rect_stroke(n.rect, 4.0, ring, StrokeKind::Outside);
     }
@@ -2710,106 +2713,81 @@ fn name_controls(
     if n.clicked() {
         state.dialog.edit(id, base);
     }
+    let inset = |r: Rect| r.shrink2(vec2(0.0, 2.0));
+    let (place, count) = (among.place, among.count);
+    if count > 1 {
+        let grip_rect = inset(Rect::from_min_max(
+            row.min,
+            pos2(n.rect.left(), row.bottom()),
+        ));
+        let g = ui.interact(grip_rect, grip_id, Sense::click_and_drag());
+        g.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Move {label}")));
+        if among.dots {
+            let at = pos2(rect.left() + grip::DOTS / 2.0, row.center().y);
+            let lit = g.hovered() || g.dragged() || g.has_focus();
+            grip::dots(palette, ui.painter(), at, lit);
+        }
+        if g.has_focus() {
+            ui.painter()
+                .rect_stroke(grip_rect, 4.0, ring, StrokeKind::Inside);
+            // The arrows move the track, not the focus.
+            let filter = EventFilter {
+                vertical_arrows: true,
+                ..EventFilter::default()
+            };
+            ui.memory_mut(|m| m.set_focus_lock_filter(grip_id, filter));
+            let [up, down] =
+                [Key::ArrowUp, Key::ArrowDown].map(|key| KEYS.take(ui.ctx(), keys::TRACK, key));
+            if let Some(k) = place {
+                if up && k > 0 {
+                    asked = Some(Named::Move(k - 1));
+                }
+                if down && k + 1 < count {
+                    asked = Some(Named::Move(k + 1));
+                }
+            }
+        }
+        if g.dragged() {
+            ctx.set_cursor_icon(CursorIcon::Grabbing);
+        } else if g.hovered() {
+            ctx.set_cursor_icon(CursorIcon::Grab);
+        }
+        g.on_hover_ui(|ui| {
+            // As `on_hover_text` lays a tooltip out, in the font its words take.
+            ui.set_max_width(ui.spacing().tooltip_width);
+            let font = egui::FontSelection::Default.resolve(ui.style());
+            let keys = match keyboard::draws_arrows(ui, &font) {
+                true => "\u{2191} or \u{2193}",
+                false => "the up or down arrow",
+            };
+            ui.label(format!("Move {label}: drag it up or down, or press {keys}"));
+        });
+    }
     if !shown {
-        return None;
+        return asked;
     }
     if let Some(r) = row_name.filter(|r| r.left() < more_left + MORE) {
+        // The names stand on the host's own ground.
+        let ground = ui.visuals().panel_fill;
         ui.painter()
-            .rect_filled(r.expand2(vec2(0.0, 1.0)), 0.0, palette.surface);
+            .rect_filled(r.expand2(vec2(0.0, 1.0)), 0.0, ground);
     }
-    let (place, count) = (among.place, among.count);
-    let alone = count < 2;
-    // On the surface, so the name under it doesn't show through; its sign drawn, not set in the
-    // host's font, which may lack the grip's dots.
-    let control = |r: Rect, grip: bool, ink: Color32| {
-        let p = ui.painter();
-        p.rect_filled(r, 4.0, palette.surface);
-        p.rect_stroke(r, 4.0, Stroke::new(1.0, palette.hair), StrokeKind::Inside);
-        let dots: &[(f32, f32)] = match grip {
-            true => &[
-                (-2.0, -4.0),
-                (2.0, -4.0),
-                (-2.0, 0.0),
-                (2.0, 0.0),
-                (-2.0, 4.0),
-                (2.0, 4.0),
-            ],
-            false => &[(-4.0, 0.0), (0.0, 0.0), (4.0, 0.0)],
-        };
-        for &(x, y) in dots {
-            p.circle_filled(r.center() + vec2(x, y), 1.0, ink);
-        }
-    };
-    let inset = |r: Rect| r.shrink2(vec2(0.0, 2.0));
-    let grip_rect = inset(Rect::from_min_max(
-        pos2(grip_left, row.top()),
-        pos2(grip_left + GRIP, row.bottom()),
-    ));
-    // Alone, it senses the pointer only, for its hover text: no focus, so no arrow keys, and no
-    // drag.
-    let sense = match alone {
-        true => Sense::hover(),
-        false => Sense::click_and_drag(),
-    };
-    let g = ui.interact(grip_rect, grip_id, sense);
-    g.widget_info(|| WidgetInfo::labeled(Role::Button, !alone, format!("Move {label}")));
-    // Dimmed as a menu's item that can't be chosen is, but opaque: it lies over the track's name.
-    let dots = match alone {
-        true => mix(palette.ink, palette.surface, 0.45),
-        false => palette.ink,
-    };
-    control(grip_rect, true, dots);
-    if g.has_focus() {
-        let ring = Stroke::new(1.5, palette.ink);
-        ui.painter()
-            .rect_stroke(grip_rect, 4.0, ring, StrokeKind::Outside);
-        // The arrows move the track, not the focus.
-        let filter = EventFilter {
-            vertical_arrows: true,
-            ..EventFilter::default()
-        };
-        ui.memory_mut(|m| m.set_focus_lock_filter(grip_id, filter));
-        let [up, down] =
-            [Key::ArrowUp, Key::ArrowDown].map(|key| KEYS.take(ui.ctx(), keys::TRACK, key));
-        if let Some(k) = place {
-            if up && k > 0 {
-                asked = Some(Named::Move(k - 1));
-            }
-            if down && k + 1 < count {
-                asked = Some(Named::Move(k + 1));
-            }
-        }
-    }
-    if g.dragged() {
-        ctx.set_cursor_icon(CursorIcon::Grabbing);
-    } else if g.hovered() && !alone {
-        ctx.set_cursor_icon(CursorIcon::Grab);
-    }
-    g.on_hover_ui(|ui| {
-        // As `on_hover_text` lays a tooltip out, in the font its words take.
-        ui.set_max_width(ui.spacing().tooltip_width);
-        let font = egui::FontSelection::Default.resolve(ui.style());
-        let said = match (alone, keyboard::draws_arrows(ui, &font)) {
-            (true, _) => format!(
-                "Nothing to move {label} among: no other decoder reads {}",
-                among.reads
-            ),
-            (false, true) => format!("Move {label}: drag it up or down, or press ↑ or ↓"),
-            (false, false) => {
-                format!("Move {label}: drag it up or down, or press the up or down arrow")
-            }
-        };
-        ui.label(said);
-    });
     let more_rect = inset(Rect::from_min_max(
         pos2(more_left, row.top()),
         row.right_bottom(),
     ));
     let m = ui.interact(more_rect, more_id, Sense::click());
     m.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("More for {label}")));
-    control(more_rect, false, palette.ink);
+    // Filled, so the label under it doesn't show through; its sign drawn, not set in the host's
+    // font.
+    let p = ui.painter();
+    p.rect_filled(more_rect, 4.0, palette.raised);
+    let edge = Stroke::new(1.0, palette.hair);
+    p.rect_stroke(more_rect, 4.0, edge, StrokeKind::Inside);
+    for x in [-4.0, 0.0, 4.0] {
+        p.circle_filled(more_rect.center() + vec2(x, 0.0), 1.0, palette.ink);
+    }
     if m.has_focus() {
-        let ring = Stroke::new(1.5, palette.ink);
         ui.painter()
             .rect_stroke(more_rect, 4.0, ring, StrokeKind::Outside);
     }
