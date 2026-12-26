@@ -94,7 +94,7 @@ pub struct Against {
     /// The channels both have, of the ones asked for: what was compared.
     pub in_both: Vec<String>,
     /// The edge both have that lines them up. None where no edge will do: no times are compared then,
-    /// nor how many edges and bursts there are.
+    /// nor how many bursts there are, nor how many edges a busy channel has.
     pub lined_up: Option<Event>,
     /// The stretch of each that was compared, in its own ticks.
     pub compared: Pair<Span>,

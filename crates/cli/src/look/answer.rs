@@ -222,7 +222,7 @@ pub struct Unlike {
 pub enum Odd {
     /// Pulses that are no whole multiple of the unit the rest are.
     Pulses {
-        pulse_unit: Ticks,
+        pulse_unit_ticks: Ticks,
         pulses: u64,
         places: u64,
         /// Where what doesn't belong begins, in the first 1,024 places.
@@ -232,7 +232,7 @@ pub enum Odd {
     ExtraEdge {
         /// 256 at most.
         count: u64,
-        first: Vec<Extra>,
+        edges: Vec<Extra>,
     },
     /// Bursts unlike the kind that nearly all are of.
     Bursts {
@@ -352,9 +352,13 @@ impl Odd {
     /// The first place it's at, and how many ticks around that show it.
     pub fn place(&self) -> Option<(Span, f64)> {
         Some(match self {
-            Self::Pulses { pulse_unit, at, .. } => ([*at.first()?; 2], 20.0 * pulse_unit.0),
-            Self::ExtraEdge { first, .. } => {
-                let first = first.first()?;
+            Self::Pulses {
+                pulse_unit_ticks: unit,
+                at,
+                ..
+            } => ([*at.first()?; 2], 20.0 * unit.0),
+            Self::ExtraEdge { edges, .. } => {
+                let first = edges.first()?;
                 ([first.at; 2], 20.0 * first.short.0)
             }
             Self::Bursts { at, .. } => (*at.first()?, 0.0),
@@ -529,7 +533,7 @@ impl<'a> Teller<'a> {
         let leads_itself = self.leader(c).is_none();
         if let Some(unit) = d.unit.as_ref().filter(|u| u.odd > 0 && leads_itself) {
             let what = Odd::Pulses {
-                pulse_unit: Ticks(unit.ticks * m),
+                pulse_unit_ticks: Ticks(unit.ticks * m),
                 pulses: unit.odd,
                 places: unit.places,
                 at: unit.at.iter().map(|p| p.at).collect(),
@@ -544,7 +548,7 @@ impl<'a> Teller<'a> {
             };
             let what = Odd::ExtraEdge {
                 count: d.extra_edges.len() as u64,
-                first: d.extra_edges.iter().map(extra).collect(),
+                edges: d.extra_edges.iter().map(extra).collect(),
             };
             let place = |e: &rules::ExtraEdge| Place {
                 at: e.at,
