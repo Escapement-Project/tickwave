@@ -3,7 +3,7 @@
 use escapement_tickwave_format::model::Ratio;
 
 use super::{Answer, Goes, Has, LeftOut, Row, Told};
-use crate::question::{Class, Ticks, from_to, unrecorded};
+use crate::question::{Class, Ticks, over, unrecorded};
 use crate::words::{Clock, Values, count, many, shown};
 
 /// The most lengths listed.
@@ -12,7 +12,7 @@ const LISTED: usize = 40;
 /// Writes `answer` for a reader.
 pub fn say(answer: &Answer) -> String {
     let text = Text {
-        clock: answer.question.clock(),
+        clock: answer.question.recording.clock(),
         answer,
     };
     let mut lines = vec![text.answer.question.heading(&text.clock), text.asked()];
@@ -108,12 +108,7 @@ impl Text<'_> {
                 format!("Periods of {name}, {edge} to {edge}")
             }
         };
-        let cut = match asked.window {
-            Some(_) => ", which is all the recording has of the window",
-            None => "",
-        };
-        let span = from_to(&self.clock, asked.span);
-        format!("# {what}, from {span}{cut}")
+        format!("# {what}, {}", over(&self.clock, asked.span, asked.window))
     }
 
     fn figures(&self) -> Vec<String> {

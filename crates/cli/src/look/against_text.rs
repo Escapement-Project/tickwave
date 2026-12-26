@@ -8,21 +8,17 @@ use super::against::{
 use super::answer::{Edge, Port};
 use super::text::{FEW, ROWS, Side, TICK, counts};
 use crate::question::{Span, Ticks, Unknown, factor};
-use crate::words::{Clock, Values, acts, all_of, count, figures, many, percent, quoted, shown};
+use crate::words::{Values, all_of, count, figures, many, pastes, percent, quoted, shown};
 
 /// Writes `against` for a reader. `files` are the recordings as a command takes them.
 pub fn say(against: &Against, files: Pair<&str>, detail: bool) -> String {
     let of = Pair::new(&against.recording, &against.against);
-    let timebase = of.map(|r| {
-        let [num, den] = r.ticks_per_second;
-        Ratio::new(num, den).unwrap_or(Ratio::ONE)
-    });
-    let length = of.map(|r| r.length);
     let text = Text {
         against,
-        axis: Axis::new(timebase, length).lined_up(against.lined_up.as_ref()),
-        side: timebase.zip(length).map(|(timebase, length)| Side {
-            clock: Clock::new(timebase, length),
+        axis: Axis::new(of.map(|r| r.timebase()), of.map(|r| r.length))
+            .lined_up(against.lined_up.as_ref()),
+        side: of.map(|r| Side {
+            clock: r.clock(),
             detail,
         }),
         name: of.map(|r| shown(&r.name)),
@@ -87,7 +83,7 @@ impl Text<'_> {
                 "{}, ticks of {}, {}",
                 side.at(r.length),
                 side.clock.tick(),
-                r.content_id.as_deref().unwrap_or("not finished")
+                r.id()
             )
         });
         let mut lines = vec![
@@ -547,8 +543,7 @@ impl Text<'_> {
     fn next(&self) -> Vec<String> {
         let mut lines = Vec::new();
         let files = [self.files.recording, self.files.against];
-        // A name that acts on a terminal has no place in a line to copy.
-        let pastes: Vec<&str> = files.into_iter().filter(|f| !f.chars().any(acts)).collect();
+        let pastes: Vec<&str> = files.into_iter().filter(|f| pastes(f)).collect();
         if pastes.is_empty() {
             return lines;
         }

@@ -5,8 +5,8 @@ use super::answer::{
     NotLooked, Odd, Reading, Stretch, Unlike, around,
 };
 use super::timed;
-use crate::question::{Class, Span, Unknown, Which, as_picked};
-use crate::words::{Clock, acts, all_of, count, many, percent, quoted, shown};
+use crate::question::{Class, Span, Unknown, Which, as_picked, from_to, look_at};
+use crate::words::{Clock, all_of, count, many, pastes, percent, quoted, shown};
 use escapement_tickwave_format::model::Ratio;
 
 /// The most rows of a list.
@@ -18,19 +18,14 @@ const PLACES: usize = 12;
 /// Writes `answer` for a reader. `file` is the recording as a command takes it, and `detail` has every
 /// burst and every length in place of the first few.
 pub fn say(answer: &Answer, file: &str, detail: bool) -> String {
-    let timebase = Ratio::new(
-        answer.recording.ticks_per_second[0],
-        answer.recording.ticks_per_second[1],
-    );
     let mut text = Text {
         side: Side {
-            clock: Clock::new(timebase.unwrap_or(Ratio::ONE), answer.recording.length),
+            clock: answer.recording.clock(),
             detail,
         },
         answer,
         file: quoted(file),
-        // A name that acts on a terminal has no place in a line to copy.
-        pastes: file.chars().all(|c| !acts(c)),
+        pastes: pastes(file),
         pictures: 0,
         out: String::new(),
     };
@@ -83,8 +78,8 @@ impl Side {
         self.clock.at(tick, TICK)
     }
 
-    pub fn start_to_end(&self, [from, to]: Span) -> String {
-        format!("{} to {}", self.at(from), self.at(to))
+    pub fn start_to_end(&self, span: Span) -> String {
+        from_to(&self.clock, span)
     }
 
     /// The first few places, and how many more there are.
@@ -214,7 +209,6 @@ impl Text<'_> {
     fn recording(&mut self) {
         let r = &self.answer.recording;
         let tick = self.side.clock.tick();
-        let id = r.content_id.as_deref().unwrap_or("not finished");
         let length = self.at(r.length);
         let channels = many(self.answer.channels.len() as u64, "channel");
         let channels = match self.answer.asked.channels.is_empty() {
@@ -222,8 +216,9 @@ impl Text<'_> {
             false => format!("{channels} asked for"),
         };
         self.line(&format!(
-            "{}: {length}, {channels}, ticks of {tick}, {id}",
-            shown(&r.name)
+            "{}: {length}, {channels}, ticks of {tick}, {}",
+            shown(&r.name),
+            r.id()
         ));
         let span = self.answer.asked.span;
         let window = match span == [0, r.length] {
@@ -619,7 +614,7 @@ impl Text<'_> {
             self.line(&format!("    but not as {name} from {}", all_of(&spans, 4)));
         }
         for (k, spec) in std::iter::once(&r.recipe).chain(&r.or_recipes).enumerate() {
-            if self.pastes && !spec.chars().any(acts) {
+            if self.pastes && pastes(spec) {
                 if k == 1 {
                     self.line("    and as well by");
                 }
@@ -727,8 +722,7 @@ impl Text<'_> {
 
     /// The command that draws `see`, of `channels` or of all, with the `lengths` of one's pulses.
     fn render(&mut self, see: Span, channels: &[&str], lengths: Option<&str>) {
-        let names = channels.iter().any(|c| c.chars().any(acts));
-        if !self.pastes || names {
+        if !self.pastes || !channels.iter().all(|c| pastes(c)) {
             return;
         }
         let only: String = (channels.iter())
@@ -752,18 +746,16 @@ impl Text<'_> {
         let odd = answer.unlike.first();
         let look = match &answer.asked.channels[..] {
             [] => {
-                let named = |c: &&Channel| !c.name.chars().any(acts);
                 let first = odd.and_then(|u| answer.channels.iter().find(|c| c.name == u.channel));
                 let busiest = answer.channels.iter().max_by_key(|c| match &c.does {
                     Does::Digital(d) => d.edges,
                     Does::Analog(a) => a.samples,
                     _ => 0,
                 });
-                first.or(busiest).filter(named).map(|c| {
-                    let dashes = if c.name.starts_with('-') { "-- " } else { "" };
-                    let command =
-                        format!("tickwave look {dashes}{} {}", self.file, quoted(&c.name));
-                    (command, "every burst and length of one channel")
+                let shown = first.or(busiest).filter(|c| pastes(&c.name));
+                shown.map(|c| {
+                    let what = "every burst and length of one channel";
+                    (look_at(&self.file, &c.name), what)
                 })
             }
             _ => Some((format!("tickwave look {}", self.file), "every channel")),
@@ -794,8 +786,7 @@ impl Text<'_> {
     /// `what`, and the command that measures it: the periods of `channel`, or how long after `other`'s
     /// edges its own come.
     fn measure(&mut self, what: &str, channel: &str, other: Option<&str>) {
-        let acts = |name: &str| name.chars().any(acts);
-        if acts(channel) || other.is_some_and(acts) {
+        if !pastes(channel) || other.is_some_and(|o| !pastes(o)) {
             return;
         }
         let which = match other {
@@ -849,8 +840,8 @@ impl Text<'_> {
 /// first place has one.
 fn odd_lengths(answer: &Answer) -> Option<&str> {
     let first = answer.unlike.first()?;
-    let names = !first.channel.chars().any(acts);
-    (names && matches!(first.what, Odd::Pulses { .. })).then_some(&*first.channel)
+    let told = matches!(first.what, Odd::Pulses { .. }) && pastes(&first.channel);
+    told.then_some(&*first.channel)
 }
 
 /// What a decoder read, and who answered, as a sentence has it.

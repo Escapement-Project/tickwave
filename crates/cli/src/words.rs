@@ -38,9 +38,14 @@ pub fn as_argument(path: &Path) -> String {
 
 /// Whether a terminal takes `c` for more than a character to show: a control character, or one that
 /// changes the order of what's beside it.
-pub fn acts(c: char) -> bool {
+fn acts(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Whether a line to copy can hold `text`: a name that `acts` on a terminal has no place in one.
+pub fn pastes(text: &str) -> bool {
+    !text.chars().any(acts)
 }
 
 /// `text` with every character that `acts` written as an escape.

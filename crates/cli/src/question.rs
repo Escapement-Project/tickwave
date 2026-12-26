@@ -20,7 +20,7 @@ use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::input::Data;
 use crate::window::NotedWindow;
-use crate::words::{Clock, acts, all_of, as_argument, count, quoted, shown, there_are};
+use crate::words::{Clock, all_of, as_argument, count, pastes, quoted, shown, there_are};
 use crate::{Exit, NOT_THERE, NOT_TOLD, REFUSED};
 
 pub const FORMAT: &str = "tickwave-answer/1";
@@ -230,12 +230,16 @@ pub fn without(rec: &Recording, c: usize, what: &str) -> String {
 /// The command that says what an analog channel does, where a terminal can show it.
 fn to_look(path: &Path, name: &str) -> String {
     let file = as_argument(path);
-    if file.chars().chain(name.chars()).any(acts) {
-        return String::new();
+    match pastes(&file) && pastes(name) {
+        true => format!(". To see its levels: {}", look_at(&quoted(&file), name)),
+        false => String::new(),
     }
+}
+
+/// The command that says all there is of a channel. `file` is as a shell takes it.
+pub fn look_at(file: &str, name: &str) -> String {
     let dashes = if name.starts_with('-') { "-- " } else { "" };
-    let (file, name) = (quoted(&file), quoted(name));
-    format!(". To see its levels: tickwave look {dashes}{file} {name}")
+    format!("tickwave look {dashes}{file} {}", quoted(name))
 }
 
 /// How many bytes hold `span` of `channels`, each counted once, for the bar.
@@ -271,18 +275,15 @@ impl<A> Question<A> {
         }
     }
 
-    pub fn clock(&self) -> Clock {
-        let [n, d] = self.recording.ticks_per_second;
-        let timebase = Ratio::new(n, d).unwrap_or(Ratio::ONE);
-        Clock::new(timebase, self.recording.length)
-    }
-
     /// The recording, as the text's first line has it.
     pub fn heading(&self, clock: &Clock) -> String {
         let r = &self.recording;
-        let id = r.content_id.as_deref().unwrap_or("not finished");
         let (length, tick) = (clock.at(r.length, Ratio::ONE), clock.tick());
-        format!("# {}: {length}, ticks of {tick}, {id}", shown(&r.name))
+        format!(
+            "# {}: {length}, ticks of {tick}, {}",
+            shown(&r.name),
+            r.id()
+        )
     }
 }
 
@@ -298,6 +299,22 @@ pub struct Recorded {
     pub content_id: Option<String>,
     pub ticks_per_second: [u64; 2],
     pub length: i64,
+}
+
+impl Recorded {
+    pub fn timebase(&self) -> Ratio {
+        let [num, den] = self.ticks_per_second;
+        Ratio::new(num, den).unwrap_or(Ratio::ONE)
+    }
+
+    pub fn clock(&self) -> Clock {
+        Clock::new(self.timebase(), self.length)
+    }
+
+    /// Its content id, as the text has it.
+    pub fn id(&self) -> &str {
+        self.content_id.as_deref().unwrap_or("not finished")
+    }
 }
 
 /// A number of the recording's ticks, written as a whole number where it is one.
@@ -329,6 +346,15 @@ pub fn span(r: &Range<i64>) -> Span {
 pub fn from_to(clock: &Clock, [from, to]: Span) -> String {
     let at = |tick| clock.at(tick, Ratio::ONE);
     format!("{} to {}", at(from), at(to))
+}
+
+/// Where the text says an answer is from. `window` is the one that was given, where it goes `past`.
+pub fn over(clock: &Clock, span: Span, window: Option<Span>) -> String {
+    let cut = match window {
+        Some(_) => ", which is all the recording has of the window",
+        None => "",
+    };
+    format!("from {}{cut}", from_to(clock, span))
 }
 
 /// The window that was given, where it goes past the recording: `within` is what that has of it.

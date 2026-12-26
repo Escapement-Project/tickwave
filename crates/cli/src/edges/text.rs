@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use escapement_tickwave_format::model::Ratio;
 
 use super::{Asked, Closing, Form, Question, Row};
-use crate::question::{NAMED, WRITING, Which, from_to, unrecorded};
+use crate::question::{NAMED, WRITING, Which, over, unrecorded};
 use crate::words::{Clock, all_of, count, many, shown};
 
 /// Room for a length of time: four figures, a point, and a unit.
@@ -23,7 +23,7 @@ pub struct Text<W> {
 
 impl<W: Write> Text<W> {
     pub fn new(out: W, question: &Question) -> Self {
-        let clock = question.clock();
+        let clock = question.recording.clock();
         let widest = |of: &dyn Fn(i64) -> String| {
             let wide = question.asked.span.map(|tick| of(tick).chars().count());
             wide[0].max(wide[1])
@@ -51,12 +51,8 @@ impl<W: Write> Form for Text<W> {
     fn question(&mut self, question: &Question) -> Result<()> {
         self.line(&question.heading(&self.clock))?;
         let asked = &question.asked;
-        let cut = match asked.window {
-            Some(_) => ", which is all the recording has of the window",
-            None => "",
-        };
-        let span = from_to(&self.clock, asked.span);
-        self.line(&format!("# {}, from {span}{cut}", what(asked)))?;
+        let over = over(&self.clock, asked.span, asked.window);
+        self.line(&format!("# {}, {over}", what(asked)))?;
         let [tick, time, channel] = self.widths;
         let mut head = format!(
             "{:<tick$}  {:<time$}  {:<channel$}  {:<4}  {:<LONG$}",
