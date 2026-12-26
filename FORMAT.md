@@ -455,7 +455,9 @@ and a difference's is `s`. A scaled `int` operand has the step `|s × factor|`, 
 so has a scaled `codes` operand, of its own `scale`. A product with a scaled operand has the step
 `|s_a × s_b × factor|` where neither has an `offset`, else none. A reading of such a
 channel keeps to one step and to `significant` where stated, whichever is coarser, as a reading of
-an `int` channel does. A reading of any other f64 result follows the rule for a float. A derived
+an `int` channel does. A product of two channels that states no `significant` takes that of the
+operand that states the fewer figures, and an operand that states none counts as four: one step of a
+product is finer than what either operand carries. A reading of any other f64 result follows the rule for a float. A derived
 entry can state `significant`, as an analog channel can.
 
 A later version can add operations, and an operation's further terms go in `params`, an object of

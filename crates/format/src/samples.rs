@@ -536,6 +536,18 @@ impl Product {
         }
     }
 
+    /// The most significant figures a reading of the result takes: `stated`, else for a product of
+    /// two channels as many as the operand with fewer, `a` and `b` being what each states. One that
+    /// states none counts as four, as a float's reading does. Its step alone would give a product
+    /// more digits than either operand carries.
+    pub fn figures(&self, stated: Option<u8>, a: Option<u8>, b: Option<u8>) -> Option<u8> {
+        let of_two = matches!(
+            self,
+            Self::Int { .. } | Self::F64 { .. } | Self::F64ByScaled { .. }
+        );
+        stated.or_else(|| of_two.then(|| a.unwrap_or(4).min(b.unwrap_or(4))))
+    }
+
     /// The product rule for operands coded `a` and `b`.
     pub fn of(a: AnalogCoding, b: AnalogCoding) -> Self {
         match (a, b) {
@@ -774,6 +786,29 @@ mod tests {
             put(&mut section, s, coding, None);
         }
         crate::writer::analog_raw(&section, coding)
+    }
+
+    #[test]
+    fn a_product_takes_as_many_figures_as_the_operand_with_fewer() {
+        let int = AnalogCoding::Int(IntCoding::new(16, true));
+        let product = Product::of(int, int);
+        let of = |stated, a, b| product.figures(stated, a, b);
+        assert_eq!(of(None, None, None), Some(4));
+        assert_eq!(of(None, Some(6), Some(5)), Some(5));
+        assert_eq!(
+            of(None, Some(6), None),
+            Some(4),
+            "one that states none is four"
+        );
+        assert_eq!(of(None, None, Some(2)), Some(2));
+        assert_eq!(
+            of(Some(7), Some(2), None),
+            Some(7),
+            "its own statement holds"
+        );
+        // One channel under another scale keeps to its step, as the channel does.
+        let scaled = Product::Scaled(IntCoding::new(16, true));
+        assert_eq!(scaled.figures(None, Some(3), Some(3)), None);
     }
 
     #[test]

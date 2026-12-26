@@ -499,7 +499,7 @@ export class Opened implements Tenant {
         unit: dc.unit ?? "",
         derived: { op: dc.op, operands: [...dc.operands] },
         resolution: rec.derivedStep(d) ?? null,
-        ...(dc.significant !== undefined ? { significant: dc.significant } : { significant: undefined }),
+        significant: rec.derivedFigures(d),
         statistics: rec.statisticsNames(o),
       });
     }

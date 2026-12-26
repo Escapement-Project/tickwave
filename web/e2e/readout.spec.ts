@@ -361,6 +361,7 @@ test("cursors give a value's difference to its readings' last digit, and the fir
   await cursorsAt(page, view, 48_000, 96_000);
   const line = (name: string) => view.locator(".readout .line", { hasText: new RegExp(`^${name} (A|low|high) `) });
   await expect.poll(() => words(line("I"))).toBe("I A 1.251 mA B 1.501 mA Δ 250 µA charge 625.3 nC");
+  await expect.poll(() => words(line("P"))).toBe("P A 4.124 mW B 4.939 mW Δ 815 µW energy 2.061 µJ");
   await expect(line("DIO0")).toHaveText(/^DIO0 low 1\.04167\sms 1\/width 960\.000\sHz period 2\.08333\sms 480\.000\sHz duty 50\.0000\s%$/);
 });
 

@@ -16,7 +16,9 @@ use escapement_tickwave_format::annotations::{
     self, Analysis, Annotation, Included, Overlay, Pending, Persistence, Role, View,
 };
 use escapement_tickwave_format::decode::{self, DecodeError, Footer};
-use escapement_tickwave_format::header::{MAGIC, MAJOR, PREAMBLE_LEN, TRAILER_LEN, Trailer};
+use escapement_tickwave_format::header::{
+    ChannelKind, MAGIC, MAJOR, PREAMBLE_LEN, TRAILER_LEN, Trailer,
+};
 use escapement_tickwave_view as view;
 #[cfg(feature = "annotations")]
 use serde::Serialize;
@@ -142,6 +144,19 @@ impl Recording {
     pub fn derived_step(&self, d: usize) -> Option<f64> {
         let (_, _, product) = self.footer.products.get(d).copied().flatten()?;
         product.step_size()
+    }
+
+    /// The most significant figures a reading of derived channel `d` takes (`Product::figures`);
+    /// undefined where nothing bounds them.
+    #[wasm_bindgen(js_name = derivedFigures)]
+    pub fn derived_figures(&self, d: usize) -> Option<u8> {
+        let (a, b, product) = self.footer.products.get(d).copied().flatten()?;
+        let header = &self.footer.header;
+        let of = |c: usize| match header.channels[c].data {
+            ChannelKind::Analog { significant, .. } => significant,
+            _ => None,
+        };
+        product.figures(header.derived[d].significant, of(a), of(b))
     }
 
     /// Resolves and checks a sidecar: the hand-written TOML file parsed and written out as JSON,
