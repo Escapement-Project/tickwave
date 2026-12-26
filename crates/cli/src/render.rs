@@ -26,7 +26,7 @@ use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::question::{digital, no_channel};
 use crate::sidecar::{self, Note, SidecarFiles};
-use crate::words::complain;
+use crate::words::{complain, number_of};
 use crate::{RenderArgs, record};
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
@@ -638,11 +638,11 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
         Some(o) => {
             crate::output::write_atomically(o, |f| Ok(f.write_all(&bytes)?))?;
             info!(
-                "{}: {} to {} ticks, {} channels, {} bytes",
+                "{}: {} to {} ticks, {}, {} bytes",
                 o.display(),
                 window.start,
                 window.end,
-                names.len(),
+                number_of(names.len() as u64, "channel", "channels"),
                 bytes.len()
             );
         }

@@ -284,12 +284,17 @@ pub fn blocks(h: &Header) -> u64 {
     h.channels.iter().map(|c| c.blocks).sum()
 }
 
-/// `n` annotations, as a line says them: "1 annotation", "2 annotations".
-pub fn annotations(n: u64) -> String {
+/// `n` of what one of is `one`, as a line says it: "1 channel", "2 channels".
+pub fn number_of(n: u64, one: &str, many: &str) -> String {
     match n {
-        1 => "1 annotation".into(),
-        n => format!("{n} annotations"),
+        1 => format!("1 {one}"),
+        n => format!("{n} {many}"),
     }
+}
+
+/// `n` annotations, as a line says them.
+pub fn annotations(n: u64) -> String {
+    number_of(n, "annotation", "annotations")
 }
 
 /// Writes a line to standard error, or nothing where nobody reads it any more: `eprintln!` panics then,
@@ -348,10 +353,8 @@ pub fn size(bytes: u64) -> String {
 
 /// How many channels a recording has, derived ones among them.
 pub fn channels_of(h: &Header) -> String {
-    match h.channels.len() + h.derived.len() {
-        1 => "1 channel".into(),
-        n => format!("{n} channels"),
-    }
+    let n = h.channels.len() + h.derived.len();
+    number_of(n as u64, "channel", "channels")
 }
 
 /// Says, with --verbose, what `tickwave info` would of the recording written at `path`, and the
@@ -359,9 +362,9 @@ pub fn channels_of(h: &Header) -> String {
 pub fn say_details(path: &Path, h: &Header, started: Instant) {
     debug!(
         target: TARGET,
-        "{}: {} blocks, {} in {:.1} s",
+        "{}: {}, {} in {:.1} s",
         path.display(),
-        blocks(h),
+        number_of(blocks(h), "block", "blocks"),
         h.content_id,
         started.elapsed().as_secs_f64()
     );
