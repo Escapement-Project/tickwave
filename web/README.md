@@ -609,7 +609,7 @@ viewer](../site/docs/viewer.md) says what a reader can do with it.
 | `window` | what an open view shows first: two times (`"317.8 ms 318.0 ms"`), a note's id, or a decoded item's citation. Without it, the span the sidecar gives, or else everything |
 | `channels` | the channels to show, in order: `"SWCLK SWDIO"`. If a name has a space in it, or starts with `[`, write a JSON list: `'["CLK", "I (verge)"]'`. Without it, those the sidecar gives, or else all of them |
 | `series` | a colour for the traces, by name: with `series="bus"` they take your page's `--series-bus`. A name has lower-case letters, digits, `_` and `-`, and starts with a letter |
-| `download` | adds a Download control beside Open |
+| `download` | adds a Download control beside Open, and Export… to the ⋯ menu |
 | `values` | `fit` keeps each analog row scaled to what's in view. The reader then can't scale it by hand |
 | `wheel` | `zoom` lets the wheel zoom at once. Without it, the wheel scrolls the page until the reader has clicked in the plot, so nobody gets stuck on a view while scrolling past. Set it on a page that people open for the view itself |
 | `persistence` | the id of one of the sidecar's persistence views, to show in place of the timeline |
@@ -644,6 +644,10 @@ recording it's worth having: [`tickwave decode
 With `download`, a reader can save the recording. If the view names a sidecar, the button opens a list
 of the recording and the sidecar's files. If the recording is on another site, the browser saves it
 under the name that server gives, or opens it in the tab.
+
+It also puts Export… in an open view's ⋯ menu, which writes the recording as a VCD file or a sigrok
+session. That needs `tickwave-convert-worker.js` and `tickwave-convert.wasm` beside `tickwave.js`.
+Your readers only load them if they press Export.
 
 #### Its size
 

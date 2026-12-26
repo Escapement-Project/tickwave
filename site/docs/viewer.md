@@ -156,6 +156,18 @@ To show somebody what you see, for example in a forum post, choose Save a pictur
 You get a PNG of the plot with your cursors, the notes and every track. For an SVG, or for a picture
 of another width, use [`tickwave render`](render.md).
 
+### Taking it into another program
+
+If you want the capture in another waveform viewer, a simulator or PulseView, choose Export… from the
+same menu. It writes a VCD file or a sigrok session, of the whole recording, of what's on screen, or
+of your selection. Channels you've hidden stay out, so hide what you don't need first.
+
+Neither format holds all that a recording does. When it's done, the form lists what was left out, and
+[Exporting a recording](converter.md#exporting-a-recording) says why.
+
+If the entry is grey, save your capture as a recording first. On somebody else's page it's only there
+if they let you download the recording.
+
 ## Reading a bus
 
 tickwave reads SWD, JTAG, cJTAG, UART, I2C, SMBus, SPI and CAN. [The decoders](decoders.md) says

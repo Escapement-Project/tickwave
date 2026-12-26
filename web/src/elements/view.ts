@@ -21,7 +21,7 @@ import { DRAG_PX, printCss, readingCss, SCALE_CSS, TickwaveElement, loadAnnotati
 import { browserKey } from "../keys.ts";
 import { GRIP_PX, SNAP_PX, ShapingEditor, type ChannelGroup, type ChannelShape } from "./shaping.ts";
 import { isMergePreview } from "../merge-preview.ts";
-import { isRegistered, registeredName, registeredSidecar } from "../wasm/client.ts";
+import { isRegistered, registeredName, registeredSidecar, WasmSource } from "../wasm/client.ts";
 import { sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
 import type { AliasState } from "../decode/protocol.ts";
@@ -31,12 +31,13 @@ import { DecodePanel, PANEL_CSS, type NoteShown } from "./panel.ts";
 import { DecoderDialog, DIALOG_CSS } from "./decoders.ts";
 import { Decoding, DECODING_CSS } from "./decoding.ts";
 import { deepActiveElement, download, scroller } from "./dom.ts";
+import { EXPORT_CSS, openExport } from "./export.ts";
 import { PointerLabel } from "./label.ts";
 import { PAIRS_CSS } from "./pair-readout.ts";
 import { Readout } from "./readout.ts";
 import { SHOWING, wholeMarks, wholeTicks, type Showing } from "./showing.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
-import { Menu, MENU_CSS } from "./menu.ts";
+import { Menu, MENU_CSS, type MenuItem } from "./menu.ts";
 import { roleLook, swatch, type Colour } from "../roles.ts";
 import type { Palette } from "../palette.ts";
 import { SUMMARY_CSS } from "./summary-style.ts";
@@ -154,7 +155,7 @@ ${DECODING_CSS}/* A recording's alignment beside the pointer while its grip is d
 .files .note { margin: 4px 8px; font-size: 12px; color: var(--ink-2, GrayText); }
 ${MENU_CSS}
 ${PANEL_CSS}
-${DIALOG_CSS}
+${DIALOG_CSS}${EXPORT_CSS}
 ${PERSISTENCE_CSS}`;
 
 const HTML = `
@@ -391,6 +392,8 @@ export class TickwaveView extends TickwaveElement {
   readonly #persistence: PersistenceView;
   /** The decoder dialog: adding a decoder, and an analysis's ports and settings. */
   readonly #dialog: DecoderDialog;
+  /** Closes the export form where it is open. */
+  #closeExport: () => void = () => {};
   #key!: HTMLElement;
   /** What the key shows: the roles it was built from, and the palette. */
   #keyShown: { roles: string; palette: Palette } | null = null;
@@ -681,6 +684,7 @@ export class TickwaveView extends TickwaveElement {
           { label: "Zoom out", keys: "ArrowDown", shows: "↓", run: () => this.#persistence.zoom(1.6) || this.#zoomBy(1.6, null) },
           ...(hidden > 0 ? [{ label: this.#hiddenShown ? `Hide ${hidden === 1 ? "it" : "them"} again` : show, run: () => this.#showHidden(!this.#hiddenShown) }] : []),
           { label: "Save a picture", disabled: !this.#loaded, title: "The plot as it stands, as a PNG", run: () => void this.#savePicture() },
+          ...(this.hasAttribute("download") ? [{ label: "Export…", title: "As a VCD or a sigrok session file", ...this.#exports(() => more.button) }] : []),
           { label: "Add decoder…", disabled: !this.#loaded || cannot !== null, why: cannot?.menu, run: () => void this.#decoding.addDecoder(() => more.button) },
           {
             label: a?.mine ? "Use my settings" : "Use the recording's settings",
@@ -729,6 +733,7 @@ export class TickwaveView extends TickwaveElement {
     removeEventListener("scroll", this.#label.onScroll, { capture: true });
     removeEventListener("scroll", this.#onScrolled, { capture: true });
     this.#files.close(false);
+    this.#closeExport();
   }
 
   protected override left(): void {
@@ -2138,6 +2143,45 @@ export class TickwaveView extends TickwaveElement {
     await this.#persistence.settled();
   }
 
+  /** The menu's entry for the export form: why it can't open, or what opens it, the focus going back
+   * to `back` once it closes. */
+  #exports(back: () => HTMLElement): Pick<MenuItem, "disabled" | "why" | "run"> {
+    const l = this.#loaded;
+    const none = (why?: string) => ({ disabled: true, why, run() {} });
+    if (!l || this.#plot.tracks.length === 0) return none();
+    if (this.shaping || isMergePreview(l.src)) return none("save it as a recording first");
+    const { source, info } = l;
+    // A page's own loader gives no file.
+    if (!(source instanceof WasmSource)) return none("this page gives no file of it");
+    const run = () => {
+      // A page can name one twice.
+      const channels = [...new Set(this.#plot.tracks.map((t) => t.channel.name))];
+      const { start, end } = this.#plot.target;
+      // A persistence view shows no one span of the recording.
+      const timeline = this.#persistence.id === null;
+      const s = timeline ? this.selection : null;
+      this.#closeExport = openExport(this.root, {
+        source,
+        name: this.#fileStem(l.src),
+        channels,
+        hidden: info.channels.filter((c) => !channels.includes(c.name)).length,
+        screen: timeline ? [Math.floor(start), Math.ceil(end)] : null,
+        selection: s && s.end > s.start ? [s.start, s.end] : null,
+      }, () => {
+        const b = back();
+        b.focus({ preventScroll: true });
+        b.scrollIntoView({ block: "nearest" });
+      });
+    };
+    return { disabled: false, run };
+  }
+
+  /** The name of the recording's file at `src`, without its extension. */
+  #fileStem(src: URL): string {
+    const file = src.protocol === "blob:" ? registeredName(src) : fileNameOf(src);
+    return (file || "recording").replace(/\.tickwave$/, "");
+  }
+
   /** Saves the plot as it stands, on the viewer's own background, as a PNG named after the
    * recording. */
   async #savePicture(): Promise<void> {
@@ -2147,8 +2191,7 @@ export class TickwaveView extends TickwaveElement {
     if (!folded) await this.#plot.whenSettled();
     const under = [this.#plot.palette!.page, getComputedStyle(this.#viewer).backgroundColor];
     const picture = (folded ? this.#persistence : this.#plot).picture(under);
-    const file = src.protocol === "blob:" ? registeredName(src) : fileNameOf(src);
-    const name = `${(file || "recording").replace(/\.tickwave$/, "")}.png`;
+    const name = `${this.#fileStem(src)}.png`;
     const png = await new Promise<Blob | null>((made) => picture.toBlob(made));
     if (!png) return this.fail(new Error(`the picture, ${picture.width} by ${picture.height} pixels, is larger than this browser saves`));
     download(this.root, name, png);

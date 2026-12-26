@@ -11,11 +11,11 @@ use std::ops::{ControlFlow, Range};
 
 use escapement_tickwave_format::model::{Ratio, Sample};
 
-use crate::export::{Asked, Blocks, Changes, Value};
+use crate::export::{Asked, Blocks, Changes, Value, thousandths};
 use crate::input::Input;
 use crate::vcd::UNITS;
 
-pub use crate::export::Error;
+pub use crate::export::{Error, Wrote};
 pub use crate::sigrok::Skipped;
 
 /// What `write` wrote, and what a VCD couldn't hold of it.
@@ -36,6 +36,38 @@ pub struct Written {
     /// Changes not written, as the same channel changes again at the same time. Both edges of a
     /// pulse without width are.
     pub hidden: u64,
+}
+
+impl From<Written> for Wrote {
+    fn from(written: Written) -> Self {
+        let (n, unit) = written.timescale;
+        let mut lost: Vec<String> = (written.renamed.iter())
+            .map(|(from, to)| format!("{from:?} is {to:?} in the VCD, whose names can't hold it"))
+            .collect();
+        if written.error > 0 {
+            lost.push(format!(
+                "times are rounded to {n} {unit}, by {} {unit} at most: no timescale of a VCD \
+                 holds the recording's ticks",
+                thousandths(written.error)
+            ));
+        }
+        if written.hidden > 0 {
+            lost.push(format!(
+                "{} in the VCD, as the channel changes again at the same time",
+                match written.hidden {
+                    1 => "1 change isn't".into(),
+                    n => format!("{n} changes aren't"),
+                }
+            ));
+        }
+        Self {
+            left_out: written.left_out,
+            lost,
+            channels: written.channels,
+            window: written.window,
+            times: format!("timescale {n} {unit}"),
+        }
+    }
 }
 
 /// Changes written between two calls of `progress`, at the most.

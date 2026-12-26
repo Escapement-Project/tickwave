@@ -765,7 +765,8 @@ identify-swd.sr: 2 channels, 0.523583100 s, 523583100 samples at 1 GHz, 568 kB
 ```
 
 A VCD is what simulators and most waveform viewers read. A session is for PulseView and sigrok-cli.
-Give `--channel` once for each channel you want, and `--window 376ms..390ms` for only a part.
+Give `--channel` once for each channel you want, and `--window 376ms..390ms` for only a part. Both
+viewers do the same from a menu, with [Export…](viewer.md#taking-it-into-another-program).
 
 Your notes stay behind, and so do decoded items, units, and any channel worked out from others.
 sigrok calls every analog channel volts, so if yours is a current, tell whoever gets the file.

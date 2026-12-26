@@ -130,6 +130,7 @@ options. The app has to be beside `tickwave`, or on your `PATH`.
 | Add decoder…, in the ⋯ menu | Decoders |
 | Fit the whole capture, and zooming, in the ⋯ menu | View |
 | Save a picture, in the ⋯ menu | View. The picture has the rows that the window shows, so make the window taller for more |
+| Export…, in the ⋯ menu | View |
 | Show 2 hidden channels, in the ⋯ menu | Channels |
 | the readout | A, B and Δt are always at the bottom. Measurements opens the rest |
 | Edit annotations | Edit |
