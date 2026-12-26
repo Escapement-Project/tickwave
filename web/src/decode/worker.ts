@@ -1093,6 +1093,9 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const [requests, bytes] = [o.store.counts.ahead.requests, o.store.counts.ahead.bytes];
       let t1 = t0;
       try {
+        // The windows asked while the last was answered come first, and the newest stops the rest.
+        await turn();
+        both.throwIfAborted();
         await forRecipe(o, both, async (wanted) => {
           for (let round = 0; round < ROUNDS; round++) {
             const plan = JSON.parse(o.session.plan(window)) as { ready: boolean; ranges: [number, number][] };

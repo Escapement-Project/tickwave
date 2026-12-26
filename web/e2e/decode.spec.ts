@@ -383,6 +383,18 @@ test("a newer window supersedes one still fetching, and an abort stops one", asy
   expect([after[0].deriving, after[0].provisional, after[0].items!.length > 0]).toEqual([false, false, true]);
 });
 
+test("of the windows asked while one is answered, only the newest is answered, though the decode holds what each draws", async ({ page }) => {
+  await open(page);
+  await bind(page, "a", LONG, WIRE);
+  await ask(page, "a", "window", MIDDLE);
+  const said = await page.evaluate((w) => {
+    const d = (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.get("a");
+    const asked = [1, 2, 3, 4].map((k) => d.window({ ...w, start: w.start + k * 100, end: w.end + k * 100 }));
+    return Promise.all(asked.map((a) => a.then((l) => l[0].items!.length > 0, (e: Error) => e.name)));
+  }, MIDDLE);
+  expect(said).toEqual(["AbortError", "AbortError", "AbortError", true]);
+});
+
 test("a server that ignores ranges sends the whole file once, and every read is served from it", async ({ page }) => {
   await open(page, `http://127.0.0.1:8125${PAGE}`);
   const { tag, src } = tagged(SWD);
@@ -468,9 +480,11 @@ test("a change made while reads fail is answered at once, and its window once th
       const w = window as unknown as { tickwaveDecode: Hold; said: string[] };
       const d = w.tickwaveDecode.get("a");
       w.said = [];
-      void d.window(window_).then((l) => w.said.push(`window of ${l.length}`));
-      void d.setRecipe(text).then((a) => w.said.push(`${a.analyses.length} analysis`));
-      void d.window(window_).then((l) => w.said.push(`window of ${l.length}, ${l[0].items!.length > 0}`));
+      void d.window(window_).then((l) => {
+        w.said.push(`window of ${l.length}`);
+        void d.setRecipe(text).then((a) => w.said.push(`${a.analyses.length} analysis`));
+        void d.window(window_).then((l) => w.said.push(`window of ${l.length}, ${l[0].items!.length > 0}`));
+      });
     },
     ['[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }', MIDDLE] as const,
   );
