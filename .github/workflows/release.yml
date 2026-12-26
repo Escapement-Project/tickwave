@@ -1,12 +1,13 @@
 # A release: a tag vX.Y.Z runs the test suites (ci.yml, viewing.yml), then builds the web files and
 # the site once, on Linux, and the converter with its viewer, which carries the site, for Linux x86_64
 # (static, on musl), macOS on Apple silicon and Windows x86_64, and the native viewer for the same
-# three (on glibc for Linux). It adds the web files and the site to gh-pages (pages.sh: the files in
-# vX.Y.Z/, which never change once published, and the site at the root for the highest version), then
-# makes the GitHub release with CHANGELOG.md's notes for it, the archives, tickwave-vX.Y.Z-<target>,
-# tickwave-viewer-vX.Y.Z-<target> and tickwave-web-vX.Y.Z.zip (web-zip.sh: the files a page needs,
-# for a site of one's own), and their SHA256SUMS. Run by hand, it builds all of it and publishes
-# nothing.
+# three (on glibc for Linux), as is the Python package. It adds the web files and the site to
+# gh-pages (pages.sh: the files in vX.Y.Z/, which never change once published, and the site at the
+# root for the highest version), then makes the GitHub release with CHANGELOG.md's notes for it, the
+# archives, tickwave-vX.Y.Z-<target>, tickwave-viewer-vX.Y.Z-<target> and tickwave-web-vX.Y.Z.zip
+# (web-zip.sh: the files a page needs, for a site of one's own), the Python wheels,
+# tickwave-X.Y.Z-cp311-abi3-<platform>.whl (wheel.sh), which go to no package index, and the
+# SHA256SUMS of them all. Run by hand, it builds all of it and publishes nothing.
 name: release
 
 on:
@@ -215,8 +216,56 @@ jobs:
           path: archives
           if-no-files-found: error
 
+  # The Python package: a wheel for each platform, for every Python from 3.11 on.
+  wheel:
+    needs: web
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wheel-${{ matrix.target }}
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+
+      - name: The wheel, whose version is the release's
+        shell: bash
+        run: |
+          .github/scripts/wheel.sh archives
+          ls archives/tickwave-${{ needs.web.outputs.version }}-*.whl
+
+      # ci.yml tests the package on Linux alone.
+      - if: runner.os != 'Linux'
+        shell: bash
+        working-directory: crates/python
+        env:
+          PYTHONUTF8: 1
+        run: |
+          uv sync --locked --only-group test --python 3.11
+          uv pip install ../../archives/*.whl
+          uv run --no-sync pytest tests
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-wheel-${{ matrix.target }}
+          path: archives
+          if-no-files-found: error
+
   release:
-    needs: [web, cli, viewer]
+    needs: [web, cli, viewer, wheel]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     steps:
