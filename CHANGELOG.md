@@ -158,6 +158,9 @@ note, and on a page a click also opens the panel on it. New annotation covers th
 cursors A and B where nothing is selected, and in the native viewer it writes times, not ticks. A
 page that shows notes itself can cancel `tickwave-annotation`, and the panel stays closed.
 
+The web viewer keeps up with your hand as you pan over decoded tracks, or over an analog trace with many
+samples to a pixel. On a slow computer it could be a second behind.
+
 The Open page asks before you leave a capture whose names, moves or other settings aren't saved. It
 used to ask only about notes.
 
