@@ -689,6 +689,43 @@ one of its own before them, not one of the relay's, so they're left out and coun
 
 Nothing is measured across lost samples. `--json` writes it all for a script, in the recording's ticks.
 
+## Letting an agent write notes
+
+An agent that has found something can put a note there, and you see it in the viewer. It needs a
+recording, not a capture, as a note goes in a [sidecar](../../ANNOTATIONS.md) beside it:
+
+```sh
+tickwave annotations add bench.tickwave --window 10.715161ms..10.715461ms \
+    --channel LOG --kind spike --label "300 ns low, 700 ns after RELAY switches"
+```
+
+```text
+added agent/spike/10715161  10715161..10715461  LOG
+# In bench.agent.jsonl, which is new. bench.annotations.toml is new too, and includes it.
+# The sidecar checks: 1 annotation, 0 hand-written and 1 generated.
+```
+
+Reload the page to see a note that was written while you had it open. In [the app](native-viewer.md),
+open the recording again.
+
+The agent's notes have a file of their own. In yours, `bench.annotations.toml`, only the line that
+includes it is added, and what you wrote stays as it was. Several agents can write at once. Give each
+a `--source`, such as `agent-uart`, to tell their notes apart.
+
+That one line does change your file. If you're adding notes in a viewer when an agent writes its first,
+Save tells you the file changed on disk, and doesn't write over it. Save your version as a file of its
+own then, and open the recording again. After that, an agent's notes don't get in the way of yours.
+
+| To | Run |
+|---|---|
+| say more in a note | `add` with `--text "…"`, or with a figure, as `--value low="300 ns"` |
+| mark one time, not a stretch | `add` with `--at 10.7ms` |
+| change a note | `tickwave annotations change bench.tickwave agent/spike/10715161 --label "…"` |
+| take one out | `tickwave annotations remove bench.tickwave agent/spike/10715161` |
+
+`change` and `remove` leave a note that you wrote alone, unless they're given `--hand-written`. A
+note that wouldn't check, such as one past the end of the recording, isn't written.
+
 ## Describing a recording
 
 `tickwave info` says what's in a recording, or in a capture:
@@ -940,6 +977,9 @@ identify-swd.bundle.tickwave: identify-swd.tickwave with 695 annotations
 The new file has the notes and the decoders in it, so you only have one to send, and it opens with
 them anywhere. That's also what Save on the Open page gives you. `-o` can be the recording itself.
 If the sidecar isn't the one beside it, name it with `--sidecar`.
+
+[An agent's notes](#letting-an-agent-write-notes) are left out, and a line says how many. To send them
+along, give `--agent-notes`.
 
 In a build, `--check` says whether a recording still has the sidecar in it as it is:
 

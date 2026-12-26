@@ -420,6 +420,9 @@ It can only look. From the first time a program asks, an eye stays beside Edit a
 close the page, and Details says when it was last read. A page on a website tells no program
 anything. [Reading what a viewer shows](converter.md#reading-what-a-viewer-shows) has the command.
 
+It can answer with [a note in the recording](converter.md#letting-an-agent-write-notes), at the place
+it's about. Reload the page to see it.
+
 ## Persistence views
 
 An oscilloscope's persistence display draws each sweep over the ones before it, so what happens
