@@ -695,7 +695,7 @@ impl Text<'_> {
                 self.line(&format!("  {line}"));
                 let draw = channels.iter().take(3).chain([clock]);
                 let draw: Vec<&str> = draw.map(String::as_str).collect();
-                self.render(*see, &draw);
+                self.render(*see, &draw, None);
                 return;
             }
             NotLooked::TooMany { channels } => format!(
@@ -713,14 +713,15 @@ impl Text<'_> {
         self.line(&format!("  {line}"));
     }
 
-    /// The command that draws `see`, of `channels` or of all.
-    fn render(&mut self, see: Span, channels: &[&str]) {
+    /// The command that draws `see`, of `channels` or of all, with the `lengths` of one's pulses.
+    fn render(&mut self, see: Span, channels: &[&str], lengths: Option<&str>) {
         let names = channels.iter().any(|c| c.chars().any(super::words::acts));
         if !self.pastes || names {
             return;
         }
         let only: String = (channels.iter())
             .map(|c| format!(" --channel={}", quoted(c)))
+            .chain(lengths.map(|c| format!(" --lengths={}", quoted(c))))
             .collect();
         let window = self.side.clock.window(see[0], see[1]);
         self.pictures += 1;
@@ -759,12 +760,15 @@ impl Text<'_> {
             self.line(&format!("  {what}:"));
             self.line(&format!("    {command}"));
         }
-        let (see, what) = match self.place() {
-            Some(place) => place,
-            None => return,
-        };
-        self.line(&format!("  a picture of {what}:"));
-        self.render(see, &[]);
+        if let Some(channel) = odd_lengths(answer) {
+            self.line(&format!(
+                "  a picture of how long the pulses of {channel} last:"
+            ));
+            self.render(answer.asked.span, &[], Some(channel));
+        } else if let Some((see, what)) = self.place() {
+            self.line(&format!("  a picture of {what}:"));
+            self.render(see, &[], None);
+        }
     }
 
     /// A window around the first odd place, or else the first burst or edge there is.
@@ -824,6 +828,15 @@ impl Text<'_> {
             roundest(to.saturating_add(by / 2).min(most), most),
         ]
     }
+}
+
+/// The channel whose pulses are the first odd thing, if a command can name it. Its picture is of the
+/// whole stretch: that has all the odd places, over the other channels' edges, where a picture of the
+/// first place has one.
+fn odd_lengths(answer: &Answer) -> Option<&str> {
+    let first = answer.unlike.first()?;
+    let names = !first.channel.chars().any(super::words::acts);
+    (names && matches!(first.what, Odd::Pulses { .. })).then_some(&*first.channel)
 }
 
 /// What a decoder read, as a sentence has it.
