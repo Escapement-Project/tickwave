@@ -17,6 +17,7 @@ mod input;
 mod interrupt;
 mod look;
 mod merge;
+mod notes;
 mod open;
 mod output;
 mod persistence;
@@ -53,7 +54,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 
-use window::{NotedWindow, Window};
+use window::{NotedWindow, Place, Window};
 
 /// The most `--block-kib` takes: the writer's largest block size target, in KiB.
 const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
@@ -198,6 +199,10 @@ enum Command {
             conflicts_with = "check"
         )]
         output: Option<PathBuf>,
+        /// Take in the notes of agents too, those that `tickwave annotations add` wrote. Without it
+        /// they're left out, and a line says how many.
+        #[arg(long)]
+        agent_notes: bool,
         /// Write nothing: compare the recording with the copy bundling it with the sidecar would
         /// write, leaving out both files' auxiliary records, such as a decode record. Exits with
         /// status 0 where they are alike, and 3 where they differ, saying where. Any other
@@ -780,6 +785,97 @@ enum AnnotationsCommand {
         #[arg(long, value_name = "ID")]
         persistence: Vec<String>,
     },
+    /// Write a note of what a program found, where a person sees it in either viewer.
+    ///
+    /// It's for a program, such as a coding agent. A person's notes are made in a viewer. The note
+    /// goes in `<name>.agent.jsonl` beside the recording, a file that `<name>.annotations.toml`
+    /// includes: what a person wrote there stays as it was. Where the recording has no sidecar
+    /// beside it, the one it bundles is put there, or else a new one. The note's id is its --kind
+    /// and the tick it starts at. The same note twice changes nothing. Nothing is written where the
+    /// sidecar wouldn't check.
+    Add(AddArgs),
+    /// Change a note that `add` wrote: what is given is set, and the rest of it stays.
+    ///
+    /// An empty one, as --text "", takes that out of the note. Its id stays too.
+    Change(ChangeArgs),
+    /// Remove a note that `add` wrote.
+    Remove(RemoveArgs),
+}
+
+#[derive(Args)]
+struct AddArgs {
+    /// The recording.
+    recording: PathBuf,
+    #[command(flatten)]
+    place: Place,
+    /// What it says: a short text, drawn at the note.
+    #[arg(long, value_name = "TEXT", value_parser = notes::label)]
+    label: String,
+    #[command(flatten)]
+    note: NoteArgs,
+    /// Whose note it is, for more than one agent on a recording: `agent`, or a name that starts
+    /// with `agent-`. Each has a file of its own.
+    #[arg(long, value_name = "NAME", default_value = notes::AGENT, value_parser = notes::agent_name)]
+    source: String,
+    /// The sidecar's hand-written TOML file, where it isn't `<name>.annotations.toml` beside the
+    /// recording.
+    #[arg(long, value_name = "FILE")]
+    sidecar: Option<PathBuf>,
+}
+
+/// What `add` and `change` both take of a note.
+#[derive(Args)]
+struct NoteArgs {
+    /// A channel it's about, by its whole name. Give it once for each. Without it, it's about them
+    /// all.
+    #[arg(long, value_name = "NAME")]
+    channel: Vec<String>,
+    /// What kind of thing it is, in a word, such as runt.
+    #[arg(long, value_name = "WORD", value_parser = notes::kind)]
+    kind: Option<String>,
+    /// More than the label has room for.
+    #[arg(long, value_name = "TEXT")]
+    text: Option<String>,
+    /// A figure of it by name, a decimal and its unit, such as low="6 ns". Give it once for each.
+    #[arg(long, value_name = "NAME=FIGURE", value_parser = notes::value)]
+    value: Vec<(String, String)>,
+}
+
+#[derive(Args)]
+struct ChangeArgs {
+    /// The recording.
+    recording: PathBuf,
+    /// The note's id, as `add` said it, such as agent/runt/8603640.
+    id: String,
+    #[command(flatten)]
+    place: Place,
+    /// What it says: a short text, drawn at the note.
+    #[arg(long, value_name = "TEXT", value_parser = notes::label)]
+    label: Option<String>,
+    #[command(flatten)]
+    note: NoteArgs,
+    /// Change a note that a person wrote, in their file.
+    #[arg(long)]
+    hand_written: bool,
+    /// The sidecar's hand-written TOML file, where it isn't `<name>.annotations.toml` beside the
+    /// recording.
+    #[arg(long, value_name = "FILE")]
+    sidecar: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct RemoveArgs {
+    /// The recording.
+    recording: PathBuf,
+    /// The note's id, as `add` said it, such as agent/runt/8603640.
+    id: String,
+    /// Remove a note that a person wrote, from their file.
+    #[arg(long)]
+    hand_written: bool,
+    /// The sidecar's hand-written TOML file, where it isn't `<name>.annotations.toml` beside the
+    /// recording.
+    #[arg(long, value_name = "FILE")]
+    sidecar: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -1238,11 +1334,12 @@ fn execute(command: Command, max: usize) -> Result<()> {
             recording,
             sidecar,
             output,
+            agent_notes,
             check,
             ..
         } => {
             let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
-            bundle::run(&recording, &sidecar, output.as_deref(), check)
+            bundle::run(&recording, &sidecar, output.as_deref(), agent_notes, check)
         }
         Command::Annotations {
             command:
@@ -1269,6 +1366,15 @@ fn execute(command: Command, max: usize) -> Result<()> {
                 &mut std::io::stdout(),
             )
         }
+        Command::Annotations {
+            command: AnnotationsCommand::Add(args),
+        } => notes::add(&args),
+        Command::Annotations {
+            command: AnnotationsCommand::Change(args),
+        } => notes::change(&args),
+        Command::Annotations {
+            command: AnnotationsCommand::Remove(args),
+        } => notes::remove(&args),
         Command::Decode(args) => decode::run(args),
         Command::Decoders { name } => decoders::list(
             &escapement_tickwave_decoders::recipe::registry(),
