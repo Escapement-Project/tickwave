@@ -136,6 +136,15 @@ pub fn picked(of: &Opened, text: &str, usual: Which) -> Result<(usize, Option<Wh
     Ok((digital(of, of.channel(name)?)?, Some(which)))
 }
 
+/// `name` as a command takes it for the channel of that name, whose `which` edges are the usual ones: a
+/// name that reads as some edges of another is followed by which.
+pub fn as_picked(name: &str, which: Which) -> String {
+    match name.rsplit_once(':').and_then(|(_, w)| Which::named(w)) {
+        Some(_) => format!("{name}:{}", which.word()),
+        None => name.into(),
+    }
+}
+
 /// Says why an argument can't be taken.
 pub fn refused(of: &Opened, why: &str) -> anyhow::Error {
     eprintln!("Error: {}: {why}", of.path.display());
