@@ -180,7 +180,7 @@
       "name": "session50-cut, a sensor's reading, its power and a difference", "kind": "saleae", "source": "saleae/session50-cut",
       "settings": {"channels": [["analog_0", "VDD"], ["analog_1", "VI"]], "derived": [{"name": "I", "rule": "sensor", "from": "VI", "output": "100 mV", "reading": "1 mA", "zero": "3 mV"}, {"name": "P", "rule": "power", "from": ["VDD", "I"]}, {"name": "D", "rule": "difference", "from": ["VDD", "VI"]}]},
       "args": ["--channel", "analog_0=VDD", "--channel", "analog_1=VI", "--sensor", "I=VI:100mV=1mA,0=3mV", "--power", "P=VDD,I", "--difference", "D=VDD,VI"],
-      "expect": {"contentId": "blake3:6d933b1845034e9e4702909973d2d0388a802eeef8aa2b39c90b919aa63a9d0c", "files": ["analog_0.bin", "analog_1.bin"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": [["VDD", 12], ["VI", 12]]},
+      "expect": {"contentId": "blake3:9d99d9681ec2f91bd9243a88e25aaf71355868a5cfcc0ece7f2422df21a798d9", "files": ["analog_0.bin", "analog_1.bin"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": [["VDD", 12], ["VI", 12]]},
       "note": "Channels worked out from the capture's own, a power from a reading that's added too."
     },
     {

@@ -1,0 +1,23 @@
+swd-wait-runs.tickwave: 1040.01 us, 2 channels, ticks of 1 ns, blake3:d9db9858fae3b51697f70a298944a9ee3173c17ff50f24e28f4fc92365985e22
+Times are from the capture's start.
+
+SWCLK: starts low, 2,078 edges from 0.51 us to 1039.01 us, high 50 % of the time
+  pulses: 500 ns × 2,077
+SWDIO: starts low, 520 edges from 8.01 us to 1029.01 us, high 53.6 % of the time
+  high pulses, multiples of 1 us: 1 us × 137, 2 us × 52, 5 us × 50, 3 us × 18 and 1 other length
+  low pulses, multiples of 1 us: 2 us × 117, 1 us × 116, 3 us × 17, 5 us × 6 and 1 other length
+
+Nothing here stands out from the rest. Something may still be wrong.
+
+Reads as
+  SWD, SWCLK as swclk and SWDIO as swdio, without a decoding error throughout: 55 transfers, 48 answered WAIT, 1 answered FAULT
+    tickwave decode ../../testdata/decoders/swd-wait-runs.tickwave -d swd:swclk=SWCLK,swdio=SWDIO --list
+
+What wasn't looked at
+  Protocols other than UART, SWD, I2C and CAN weren't tried. `tickwave decoders` lists what there is
+
+Next
+  every burst and length of one channel:
+    tickwave look ../../testdata/decoders/swd-wait-runs.tickwave SWCLK
+  a picture of the first edges:
+    tickwave render ../../testdata/decoders/swd-wait-runs.tickwave --window 0us..10us -o look-1.png

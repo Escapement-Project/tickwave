@@ -19,6 +19,7 @@ The script needs its `type="module"`: without it, nothing shows. Keep the folder
 | `tickwave.css` | always: it keeps the elements' room until they're defined |
 | `tickwave-worker.js`, `tickwave.wasm` | with its first recording |
 | `tickwave-decode-worker.js`, `tickwave-decode.wasm` | when it first decodes one |
+| `tickwave-convert-worker.js`, `tickwave-convert.wasm` | when a reader first exports one, which takes the view's `download` attribute |
 | `tickwave-chart.js` | for a `<tickwave-chart>`: give it a script tag of its own |
 | `tickwave-load.js` | instead of `tickwave.js` and `tickwave-chart.js`, to load each only once a reader comes near one of its elements |
 

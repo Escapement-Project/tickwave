@@ -1,4 +1,4 @@
-//! A chain's checkpoint as a decode record holds it (FORMAT.md, "Checkpoints"): each analysis's
+//! A chain's checkpoint as a decode record holds it (DECODE-RECORD.md, "Checkpoints"): each analysis's
 //! run, its store's open items and closed ones that end past the input taken, its recent ids and
 //! its decoder's state as bytes; and back, every item held to its analysis's schema as the host
 //! holds one a decoder gives it.

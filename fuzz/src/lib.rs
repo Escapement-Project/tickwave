@@ -678,6 +678,29 @@ pub fn drain(recording: escapement_tickwave_format::model::Recording) {
     }
 }
 
+/// What `look` tells of a recording, and whose edges lie beside each channel's first lengths and its
+/// odd pulses.
+pub fn look_at(file: std::sync::Arc<[u8]>) {
+    use escapement_tickwave_look::{Channel, beside, look};
+    use escapement_tickwave_view::{Cache, Recording};
+    let Ok(rec) = Recording::open(std::sync::Arc::new(file), Cache::new(1 << 20)) else {
+        return;
+    };
+    let (span, cancel) = (0..rec.length(), std::sync::atomic::AtomicBool::new(false));
+    let Ok(told) = look(&rec, &span, &cancel) else {
+        return;
+    };
+    let places = |c: &Channel| match c {
+        Channel::Digital(d) => {
+            let odd = d.unit.iter().flat_map(|u| u.at.iter().copied());
+            odd.chain(d.all.iter().map(|c| c.first)).collect()
+        }
+        _ => Vec::new(),
+    };
+    let sets: Vec<Vec<i64>> = told.channels.iter().take(16).map(places).collect();
+    let _ = beside(&rec, &sets, &span, &cancel);
+}
+
 /// A sigrok target's input as a session file's bytes: after a 0, the bytes as they are; after a
 /// 1, a zip of members, each `[name_len u8][name][flags u8][len u32][content]`, with CRCs the zip
 /// crate makes right. Flag 1 deflates the member. Flags 2 and 4 are followed by a u32 that the

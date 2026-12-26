@@ -6,6 +6,11 @@ This directory holds the canvas renderer, its interaction, and four custom eleme
 Behind it, the Rust core compiled to WASM reads `.tickwave` recordings in a worker, and a second
 loader reads the dev page's in-memory fixtures.
 
+If you want to put a recording in a page, read [The elements](#the-elements), or [the same thing on
+tickwave's site](https://escapement-project.github.io/tickwave/docs/elements.html). In its examples,
+`vX.Y.Z` stands for a [release](https://github.com/Escapement-Project/tickwave/releases), such as
+v0.3.0, and the site fills that in.
+
 ## Running it
 
 The web build copies the WASM decoder from `crates/wasm/pkg`, the converter from
@@ -57,8 +62,8 @@ marked. The site's pages:
 - `open.html`, the viewer: a recording by its address (`?src=`, `?annotations=`) or from files, or
   a capture from files, converted in a worker by `tickwave-convert.wasm`, saved and shown
 - `docs/index.html`, the docs, each with what it covers, and their search
-- `docs/getting-started.html`, rendered from `site/docs/getting-started.md`: from a recording in
-  the browser to a decoded item cited, then the command line
+- `docs/getting-started.html`, rendered from `site/docs/getting-started.md`: from a capture on the
+  reader's disk to a decoded item cited in a page, then the command line
 - `docs/viewer.html`, rendered from `site/docs/viewer.md`: reading a recording in a view
 - `docs/native-viewer.html`, rendered from `site/docs/native-viewer.md`: `tickwave-viewer`, the
   desktop app
@@ -66,8 +71,8 @@ marked. The site's pages:
 - `docs/charts.html`, `docs/format.html` and `docs/annotations.html`, rendered from `CHARTS.md`,
   `FORMAT.md` and `ANNOTATIONS.md`
 - `docs/converter.html`, rendered from `site/docs/converter.md`
-- `docs/worked-example.html`, rendered from `site/docs/worked-example.md`: a published capture's
-  citations, checked from the command line and in the viewer
+- `docs/worked-example.html`, rendered from `site/docs/worked-example.md`: a measurement from a
+  published recording, put in a page's text and checked
 - `docs/decoding.html` and `docs/egui.html`, rendered from `DECODING.md` and
   `crates/egui/README.md`, for program and decoder authors
 - `docs/architecture.html`, rendered from `ARCHITECTURE.md`: the crates, and how a recording
@@ -301,87 +306,769 @@ same captures converted to `.tickwave`, which `scripts/fixtures.ts` links into `
 
 ## The elements
 
-tickwave puts a capture into a web page with three custom elements. `<tickwave-view>` shows a whole
-recording, and `<tickwave-inset>` shows one annotated stretch of it, magnified. `<tickwave-ref>`
-turns a phrase in the text into a reference, so pointing at it opens an inset beside the text, or
-rings a chart's points. A fourth, `<tickwave-chart>`, in a module of its own, draws measurements
-against a setting. None of them answers a key held with Alt, Ctrl or Cmd, because those are the
-browser's, such as Alt with an arrow to go back or forward.
+You can put a capture in a page you're writing, and let your readers look into it for themselves.
+Point at a phrase, and the stretch it's about opens beside the text. The whole thing is a click away.
+It takes a few lines of HTML, and you don't have to write any JavaScript.
 
-Here is a page that uses all four, with its recording, the recording's sidecar of annotations and
-the chart's data beside it:
+A capture is the file your logic analyser saved. tickwave turns it into a recording, a `.tickwave`
+file, and that's what goes in the page. This one uses a recording from tickwave's site, so you can
+save it as `page.html`, open it, and it works:
 
 ```html
 <!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="light dark">
 <title>A debug probe's first read</title>
+<link rel="stylesheet"
+  href="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave.css">
 <script type="module"
-  src="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave-load.js"></script>
+  src="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave.js"></script>
+
+<p>The probe starts by asking the chip <tickwave-ref for="capture"
+  annotation="dpidr-read">who it is</tickwave-ref>.</p>
 
 <tickwave-view id="capture"
-  src="identify-swd.tickwave"
-  annotations="identify-swd.annotations.toml"></tickwave-view>
-
-<tickwave-inset
-  src="identify-swd.tickwave"
-  annotations="identify-swd.annotations.toml"
-  annotation="dpidr-read"></tickwave-inset>
-
-<p>The probe first <tickwave-ref for="capture"
-  annotation="dpidr-read">reads the debug port's ID</tickwave-ref>.</p>
-
-<tickwave-chart src="figure1.chart.json"></tickwave-chart>
+  src="https://escapement-project.github.io/tickwave/fixtures/identify-swd.tickwave"
+  annotations="https://escapement-project.github.io/tickwave/fixtures/identify-swd.annotations.toml">
+</tickwave-view>
 ```
 
-- `<tickwave-view>` shows the recording's title and facts, with an Open button. Open, it's the
-  viewer.
-- `<tickwave-inset>` draws the span of the annotation `dpidr-read`, with its label and a reading.
-- `<tickwave-ref>` cites the same annotation from the text. Point at the phrase, and an inset of it
-  opens beside the text. Click it, and the view `capture` opens there.
-- `<tickwave-chart>` draws the measurements in its data file.
+- **The link and the script** load tickwave. The files at that address never change, so your page
+  won't change under you either.
+- **`<tickwave-view>`** is the recording, closed until somebody presses Open. Its `annotations`
+  attribute names the sidecar, a text file with the notes and the decoders that go with a recording.
+  tickwave calls the notes annotations.
+- **`<tickwave-ref>`** ties a phrase to one of those notes. `for` is the view's `id`, and
+  `annotation` is the note's.
 
-The script loads each element's module as the reader nears one ([Loading](#loading)).
+### Show your own recording
+
+1. Open your capture on [the Open page](https://escapement-project.github.io/tickwave/open.html), add
+   a decoder and a note or two, and press Save. [Getting started](../site/docs/getting-started.md)
+   goes through it. You get one `.tickwave` file with the sidecar inside.
+2. Put that file beside your page, like a picture.
+3. In the page, change the view's `src` to the file's name and take out `annotations`.
+4. Change the reference's `annotation` to the id of your note. It can also be the citation of a
+   decoded transfer, such as `swd/transfer/377095057`, which the viewer's panel gives when you select
+   one.
+
+To see it before you publish, you need a web server, because a browser won't let a page opened from
+your disk read the files beside it. Python has one. Run `python3 -m http.server` in the page's
+folder, and open `http://localhost:8000/page.html`. To publish, any host that serves plain files will
+do, such as GitHub Pages.
+
+### Which element to use
+
+| Element | Use it for |
+|---|---|
+| [`<tickwave-ref>`](#tickwave-ref) | a phrase that says something about the recording. The stretch it's about opens beside the text, and nothing on the page moves |
+| [`<tickwave-inset>`](#tickwave-inset) | that same stretch as a figure of its own, always in sight |
+| [`<tickwave-view>`](#tickwave-view) | the whole recording, for a reader who wants to look around. Open, it's [the viewer](../site/docs/viewer.md) |
+| [`<tickwave-chart>`](#tickwave-chart) | measurements against a setting, such as throughput against the clock. A point can open the recording it was read from |
+
+### Phones, dark pages and your own colours
+
+Two tags in that page are easy to forget. Without `viewport`, a phone shows the page tiny. Without
+`color-scheme`, the page and the elements stay light on a phone that's set to dark.
+
+If your page has colours of its own, hand them to the elements as CSS variables:
+
+```html
+<style>
+  :root {
+    --ink: #24292f; --ink-2: #57606a;
+    --surface: #f6f8fa; --series-bus: #0a6c74;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ink: #e6edf3; --ink-2: #9aa4ae;
+      --surface: #161b22; --series-bus: #5cc8d0;
+    }
+  }
+</style>
+
+<tickwave-view src="capture.tickwave" series="bus"></tickwave-view>
+```
+
+`--ink` is for the text and the traces, `--ink-2` for quieter text, and `--surface` goes behind the
+view. `--series-bus` is a colour for the traces alone, which `series="bus"` picks, and `bus` can be
+any name you like. [Styling](#styling) has the full list.
+
+### When nothing shows
+
+Open the browser's console first (F12, then Console). tickwave and the browser both say there what
+went wrong, and an element usually says it too, in a line at its foot.
+
+If the phrase is plain text, and the view is an empty box or nothing at all, tickwave didn't load:
+
+- The script needs its `type="module"`. Without it, the console says "Cannot use 'import.meta'
+  outside a module".
+- The script's address may be wrong. The console then says it couldn't be loaded.
+- If you opened the page from your disk, with tickwave's files beside it, use [a web
+  server](#show-your-own-recording) instead.
+- Your server has to send `tickwave.js` as JavaScript. If it doesn't, the console names the type it
+  sent, such as `text/plain`.
+- If tickwave's files are on another site of yours, that one has to let your page load them (CORS).
+  Use the ones on tickwave's site, or [put them beside the page](#on-your-own-site).
+- Your host may have taken the script out of the page. See [Where scripts aren't
+  allowed](#where-scripts-arent-allowed).
+
+If the element has a message, it's one of these:
+
+- **"capture.tickwave: HTTP 404"** There's no file at that address. The message leaves out the
+  folder, so check that in `src` too. It starts from the folder your page is in.
+- **"capture.tickwave: no answer from the server"** You opened the page from your disk, and the
+  browser won't let it read the recording. Use [a web server](#show-your-own-recording).
+- **"capture.tickwave: no answer from example.org"** The recording is on another site, which can't be
+  reached or doesn't let other sites read its files (CORS). It has to send the header
+  `Access-Control-Allow-Origin`, as GitHub Pages does. If you can't change that, put the recording on
+  your own site.
+- **"… no trailer at the end: a tickwave recording cut off or still being written, or not one at
+  all"** Often it's a page that the server sends in place of a missing file. Open the recording's
+  address in the browser to see what comes back. If the file really was cut off, [`tickwave
+  repair`](../site/docs/converter.md#repairing-a-recording) finishes it.
+- **"… no loader reads it; tickwave.js reads .tickwave files"** `src` names the capture itself, such
+  as a `.sr`. Convert it on the Open page first.
+- **"no annotation the-frist-read"** The sidecar has no note with that id, so check the spelling. If
+  the sidecar is missing, the message gives its address with a 404. A closed view says nothing of
+  that until it's opened.
+- **"the TOML file names "old.tickwave", not "new.tickwave""** The sidecar's `recording`
+  line has another file's name. If you've renamed the recording, everything still works, and the new
+  name in that line stops the message. If the sidecar was made for another recording, its notes don't
+  fit this one.
+- **"tickwave's decoder failed to start"**, or a message about WebAssembly. Your site sends a
+  Content-Security-Policy, which has to [allow a few things](#with-a-content-security-policy). If the
+  view is a line of text with no box around it, that's the policy too.
+
+Two more give no message:
+
+- **Pointing at a phrase does nothing.** Its `for` has to be the `id` of a view on the same page. If
+  the phrase is in a shadow root, the view can be in it too, or anywhere around it.
+- **Everything after the view is gone.** Close it with `</tickwave-view>`. HTML doesn't take
+  `<tickwave-view … />` as closed, so the rest of the page ends up inside it. The same goes for the
+  other elements.
+
+### Where scripts aren't allowed
+
+A page has to be allowed two things: loading a script, and keeping the `<tickwave-…>` tags in its
+HTML. GitHub allows neither in a README or an issue. WordPress.com only keeps a script [on a paid plan
+with hosting features on](https://wordpress.com/support/wordpress-editor/blocks/custom-html-block/).
+If you're not sure about yours, publish the example at the top of this page and see if its phrase
+comes out as plain text.
+
+On such a page, use a picture that opens the recording when it's clicked. The [`tickwave`
+command](../site/docs/getting-started.md#install-tickwave) draws one:
+
+```sh
+tickwave render capture.tickwave --annotation the-first-read \
+    --width 720 -o first-read.svg
+```
+
+In Markdown, that goes in as:
+
+```markdown
+[![The probe's first read](first-read.svg)](https://escapement-project.github.io/tickwave/open.html?src=https://example.org/capture.tickwave&annotation=the-first-read)
+```
+
+And in HTML:
+
+```html
+<a href="https://escapement-project.github.io/tickwave/open.html?src=https://example.org/capture.tickwave&amp;annotation=the-first-read">
+  <img src="first-read.svg" width="720" alt="The probe's first read"></a>
+```
+
+`src` is the recording's full address, on a site that lets others read its files. For a file in a
+public GitHub repository, that's `https://raw.githubusercontent.com/OWNER/REPO/main/capture.tickwave`.
+`annotation` is the note to open at. If the recording's sidecar is a file of its own, add
+`&annotations=` and its address. The SVG follows the reader's day or night. If your host doesn't take
+one, name the file `.png`. [Rendering a figure](../site/docs/render.md) has the rest.
+
+### What your readers get
+
+- **Browsers.** The elements are tested in Firefox and in Chromium, which Chrome and Edge are built
+  on. Safari isn't tested.
+- **Phones.** A tap on a phrase opens its stretch, and two fingers zoom.
+- **Without scripts.** A phrase is still there to read. A view is an empty box, unless you [write its
+  title and facts into the page](#the-title-and-the-facts), and an inset is nothing at all. You can
+  put a link to the recording in a `<noscript>` beside it.
+- **On paper.** An inset and an open view print as they stand, scaled to the paper. A closed view
+  prints its title and facts.
+- **Later on.** A page keeps the version whose address it names, so it goes on working as you left it.
+  Before you move it to a newer one, read "What to change when you update" in the
+  [changelog](../CHANGELOG.md).
 
 ### Loading
 
-Each [release](https://github.com/Escapement-Project/tickwave/releases) puts the elements' files on
-tickwave's site, in a directory named after its version. Link its stylesheet and one module from
-there, and the three elements are defined:
+`tickwave.js` defines the view, the inset and the reference, and loads the rest from beside itself
+when a page first needs it. `tickwave.css` keeps the view's room until then. A closed view still grows
+by a line or two as its title and facts come in, unless [your page writes
+them](#the-title-and-the-facts).
+
+A recording is read a piece at a time: the end of the file first, which says what's in it, and then
+only the channels and the stretch a view shows. So a long recording costs a reader what they look at.
+That takes a server that answers byte ranges (HTTP `Range`). With one that doesn't, everything still
+works, but each reader downloads the whole file.
+
+#### On your own site
+
+Each release has the files in one zip, `tickwave-web-vX.Y.Z.zip`. Unpack it on your site and link two
+of them:
 
 ```html
-<link rel="stylesheet" href="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave.css">
-<script type="module" src="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave.js"></script>
+<link rel="stylesheet" href="tickwave-web-vX.Y.Z/tickwave.css">
+<script type="module" src="tickwave-web-vX.Y.Z/tickwave.js"></script>
 ```
 
-A published directory never changes, and its `SHA256SUMS` lists each file's SHA-256 digest. To serve
-the files from your own site instead, unpack the release's `tickwave-web-vX.Y.Z.zip` there and link
-the two from its folder. The snippets below leave the address out, as for files beside the page.
+Keep the folder whole, because `tickwave.js` finds the others beside itself:
 
-`tickwave.js` reads recordings through a decoder in a worker. The first time a page needs a
-recording, it loads `tickwave-worker.js` and `tickwave.wasm` from beside itself, so keep the three
-files together. They can be on another site, such as a release's directory on tickwave's site, as
-long as that site sends them with `Access-Control-Allow-Origin`, as GitHub Pages does. The worker
-then starts from a small script the page makes, which imports `tickwave-worker.js` from that site.
-That way, a page opened from disk can load them from a site, and its recordings too, by their full
-URLs.
+| File | When a page loads it |
+|---|---|
+| `tickwave.js`, `tickwave.css` | always |
+| `tickwave-worker.js`, `tickwave.wasm` | with its first recording |
+| `tickwave-decode-worker.js`, `tickwave-decode.wasm` | when it first decodes one, or shows a persistence view |
+| `tickwave-convert-worker.js`, `tickwave-convert.wasm` | when a reader first exports one, which takes the view's `download` |
+| `tickwave-chart.js` | for a chart, with a script tag of its own |
+| `tickwave-load.js` | in place of `tickwave.js` and `tickwave-chart.js` ([below](#only-when-a-reader-gets-there)) |
 
-Protocol decoding has a worker and a module of its own, `tickwave-decode-worker.js` and
-`tickwave-decode.wasm`, which sit beside `tickwave.js` too. A page only loads them when it first
-decodes a recording or shows a persistence view. It starts that worker the way it starts the
-decoder's, so they can be on another site as well. DECODING.md, "In the browser", says how it reads
-a recording.
+They can be on a different site from the page, as long as that one sends them with
+`Access-Control-Allow-Origin`. In each version's folder on tickwave's site, `SHA256SUMS` lists what
+the files should be.
 
-Or a page loads `tickwave-load.js`, from the same directory, and the elements load as they're
-needed:
+#### Only when a reader gets there
+
+On a long page, link `tickwave-load.js` instead, from the same folder:
 
 ```html
-<script type="module" src="tickwave-load.js"></script>
+<script type="module"
+  src="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave-load.js"></script>
 ```
 
-The loader defines nothing itself. It imports `tickwave.js` from beside itself once the first view,
-inset or reference comes within 600 px of the window, and `tickwave-chart.js` once the first chart
-does, and elements a page adds later load the same way. So a page names its version once, in the
-loader's address, and loads nothing until the reader nears an element. Until then, a reference
-reads as its text.
+It loads `tickwave.js` once a view, an inset or a reference comes within 600 px of the window, and
+`tickwave-chart.js` once a chart does. Until then a reference is its plain text. It works for elements
+a script adds later too. It has the rules of `tickwave.css` inside, but they only arrive once the page
+is parsed, so link the stylesheet as well if the page mustn't move at all.
+
+#### The title and the facts
+
+A view writes the recording's title and facts once it has read them. If you write them into the page
+yourself, they're there from the first frame, and for a reader without scripts:
+
+```html
+<tickwave-view src="reads.tickwave">
+  <span slot="title">SWD reads</span>
+  <span slot="facts">524 ms; 2 channels: SWCLK, SWDIO; 4.7 KiB</span>
+</tickwave-view>
+```
+
+The view compares them with the recording, and warns in the console if one doesn't match. Put nothing
+else inside a view, and leave its `display` alone in your CSS, as the stylesheet sets it.
+
+#### Recordings on another site
+
+A recording can be on another site than the page if that one sends `Access-Control-Allow-Origin`, as
+GitHub Pages does. One larger than 32 KiB then takes one more request to open.
+
+If you replace a recording while somebody has the page open, the view stops reading it and asks them
+to reload the page. It can tell from the file's size, its `ETag` or its `Last-Modified`. Across sites
+a browser only shows the page `Last-Modified`, unless that server also sends
+`Access-Control-Expose-Headers: Content-Range, ETag`. If it sends none of them, a view can end up
+drawing the new recording beside the old one, so publish a changed recording under a new name.
+
+#### With a Content-Security-Policy
+
+If your site sends one, the elements need their own styles allowed, and the recording's reader needs
+WebAssembly. With tickwave's files on your own site, that's these two:
+
+```text
+style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'
+```
+
+With the files on tickwave's site, it also has to allow that site, and a worker made from a `blob:`:
+
+```text
+script-src https://escapement-project.github.io 'wasm-unsafe-eval';
+style-src https://escapement-project.github.io 'unsafe-inline';
+connect-src 'self' https://escapement-project.github.io;
+worker-src blob:
+```
+
+A recording on a third site needs that one in `connect-src` too.
+
+### `<tickwave-view>`
+
+The whole recording. Closed, it has a title, a line of facts and an Open button. Open, it's the
+viewer that [the Open page](https://escapement-project.github.io/tickwave/open.html) has, and [The
+viewer](../site/docs/viewer.md) says what a reader can do with it.
+
+| Attribute | What it sets |
+|---|---|
+| `src` | the recording's address |
+| `annotations` | its sidecar's address. Leave it out if the recording has its sidecar inside |
+| `open` | the view starts open |
+| `window` | what an open view shows first: two times (`"317.8 ms 318.0 ms"`), a note's id, or a decoded item's citation. Without it, the span the sidecar gives, or else everything |
+| `channels` | the channels to show, in order: `"SWCLK SWDIO"`. If a name has a space in it, or starts with `[`, write a JSON list: `'["CLK", "I (verge)"]'`. Without it, those the sidecar gives, or else all of them |
+| `series` | a colour for the traces, by name: with `series="bus"` they take your page's `--series-bus`. A name has lower-case letters, digits, `_` and `-`, and starts with a letter |
+| `download` | adds a Download control beside Open, and Export… to the ⋯ menu |
+| `values` | `fit` keeps each analog row scaled to what's in view. The reader then can't scale it by hand |
+| `wheel` | `zoom` lets the wheel zoom at once. Without it, the wheel scrolls the page until the reader has clicked in the plot, so nobody gets stuck on a view while scrolling past. Set it on a page that people open for the view itself |
+| `persistence` | the id of one of the sidecar's persistence views, to show in place of the timeline |
+| `shaping` | the reader can move, trim and reorder the channels, as on the Open page |
+
+A time is a number with a unit (`s`, `ms`, `us`, `ns` or `ps`), or a whole number of ticks. A tick is
+the recording's own unit of time, such as 1 ns.
+
+If `window` or `channels` has something the recording hasn't got, a line under the view says so.
+
+`persistence` lays every occurrence of an event over the others, as [Persistence
+views](../site/docs/viewer.md#persistence-views) shows. You can set, change and remove it, `values`
+and `shaping` at any time.
+
+#### What the sidecar decides
+
+Most of how a view looks is in the sidecar, not in the page: the [decoders](../ANNOTATIONS.md#decoding)
+that run, the channels that [share a row](../ANNOTATIONS.md#overlays), the
+[channels and the stretch](../ANNOTATIONS.md#the-stored-view) it starts with, and the persistence
+views. So if somebody downloads the recording with its sidecar and opens it elsewhere, they see what
+your page showed. The page's own `channels`, `window` and `series` win over it.
+
+A view with decoders says over the plot when the recording has no decode record. That's a copy of
+what the decoders found, kept in the recording so that a view needn't decode it all again. For a long
+recording it's worth having: [`tickwave decode
+--record`](../site/docs/converter.md#writing-the-decode-into-the-recording) writes it.
+
+#### Download
+
+![A closed view of identify-swd.tickwave with its sidecar named and download set: its title and facts, with Download ▾ and Open beside them, and the list Download ▾ opens under its button: identify-swd.tickwave, then the hand-written identify-swd.annotations.toml, then identify-swd.swd.jsonl, which it includes](../site/docs/img/elements/download-day.webp)
+
+With `download`, a reader can save the recording. If the view names a sidecar, the button opens a list
+of the recording and the sidecar's files. If the recording is on another site, the browser saves it
+under the name that server gives, or opens it in the tab.
+
+It also puts Export… in an open view's ⋯ menu, which writes the recording as a VCD file or a sigrok
+session. That needs `tickwave-convert-worker.js` and `tickwave-convert.wasm` beside `tickwave.js`.
+Your readers only load them if they press Export.
+
+#### Its size
+
+A view is as wide as the text around it. Open, it's as tall as its rows need, and the reader can drag
+a row's edge to make it taller. A view with `open` grows to that height as it loads. If the page under
+it mustn't move, give it a `min-height` in your CSS. Don't give it a `height`: rows that need more are
+drawn over what follows.
+
+A view draws some 800 analog rows or 2,300 digital ones at most. With more than that it says how many
+it shows, and `channels` picks others.
+
+A view's toolbar sticks to the top of the window while its plot is on screen. If your page has a
+sticky header, set `--tickwave-toolbar-top` to that header's height.
+
+### `<tickwave-inset>`
+
+One stretch of a recording as a figure, with the note's label and text above it:
+
+![An inset of identify-swd.tickwave's annotation dpidr-read, with href set: its label "Reading the debug port's ID register" and its text above SWCLK and SWDIO and the notes inside its span, then under the trace the measure "SWCLK 999.93 kHz mean of 45 periods" with Open › at the line's end, and the key, probe drives and target drives](../site/docs/img/elements/inset-day.webp)
+
+```html
+<tickwave-inset src="identify-swd.tickwave"
+  annotations="identify-swd.annotations.toml" annotation="dpidr-read"
+  href="https://escapement-project.github.io/tickwave/open.html"></tickwave-inset>
+```
+
+| Attribute | What it sets |
+|---|---|
+| `src`, `annotations`, `channels`, `series` | as for `<tickwave-view>` |
+| `annotation` | the note to show, by its id, or a decoded item by its citation |
+| `for` | the `id` of a view on the page, which a click opens at this stretch |
+| `href` | a page that a click opens the recording on instead, such as tickwave's Open page |
+| `pad` | the room either side of the stretch: a share of it (`"10%"`, and `6%` without the attribute) or a time |
+| `scale` | a fixed time scale, such as `"50 ns/px"`, so that insets side by side can be compared |
+| `sweep` | `off` draws the inset at once. Without it, the trace sweeps in from the left as the inset appears, unless the reader prefers reduced motion |
+| `persistence` | one of the sidecar's persistence views, by its id, in place of the note |
+
+The line under the trace is the note's `measure`, if it has one: the clock's rate or period over the
+stretch, or the time between two edges ([Measures](../ANNOTATIONS.md#measures)). Point at one of the
+notes inside the inset, or at a pulse, and the line reads that instead. A reader can zoom in and move
+within the stretch, but not out of it.
+
+With `for` or `href`, a click opens the recording at the note under the pointer, or at the inset's
+own. `for` wins if it names a view on the page. With `href`, the inset adds `src`, `annotations`,
+`annotation` and, zoomed in, `window` to that page's address, so any page that reads them will do.
+
+An inset of a decoded item decodes the recording itself, with the sidecar's own settings, and shows
+the decoder's track under the channels.
+
+It gets its height once the recording's end and the sidecar are in, and keeps it from then on. If your
+page mustn't move even before that, give the inset a `min-height` in your CSS. It takes more room on a
+phone, where its text wraps.
+
+### `<tickwave-ref>`
+
+A phrase about the recording. Point at it, or Tab to it, and an inset opens beside the text. The
+pointer can go into the inset to read it, and Escape puts it away. If the page has a view of the
+recording, a click opens it there. On a touch screen, a tap opens the inset, and Open, inside it, the
+view.
+
+| Attribute | What it sets |
+|---|---|
+| `annotation` | the note it's about, by its id, or a decoded item by its citation |
+| `for` | the `id` of a view on the page. The reference takes its recording, sidecar, channels and series |
+| `src`, `annotations`, `series` | the recording, its sidecar and the series, if the page has no view of it |
+| `points` | with `for` naming a chart, the points it's about, as `series@x`: `"clang@50 stock@20"` |
+
+It fetches nothing until it's scrolled into view. To a screen reader, the note's label and text
+describe the phrase.
+
+A phrase about a decoded item always shows it with the recording's own settings. If a reader has
+changed the decoder in the view, the inset says how the item stands there, with a button to put the
+settings back:
+
+![A reference to swd/transfer/377095057 for an open view whose SWD reads two turnaround cycles, where the recording's table reads the default one: its popover's line "In the view: current: Read DP 0x00: OK, 0x6BA02477", the button "Use the recording's settings", and the inset of the transfer as the recording gives it](../site/docs/img/elements/differs-day.webp)
+
+A phrase can be about points of a chart too. Pointing at it then rings them in the chart and lists
+their figures ([References to points](../CHARTS.md#references-to-points)):
+
+```html
+Verge writes at <tickwave-ref for="figure-1"
+  points="clang@50 stock@20">3.4×</tickwave-ref> the rate of NXP's firmware.
+```
+
+### `<tickwave-chart>`
+
+Measurements against a setting, such as write speed against the clock. If each figure in your table
+was measured from a recording, its point in the chart can open that recording.
+
+This page works as it stands. Its speeds are made up, and the recording is tickwave's example. Save
+it as `page.html`:
+
+```html
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="light dark">
+<title>Write speed against the clock</title>
+<link rel="stylesheet"
+  href="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave.css">
+<script type="module"
+  src="https://escapement-project.github.io/tickwave/vX.Y.Z/tickwave-load.js"></script>
+
+<figure>
+  <tickwave-chart src="writes.chart.json" legend="above"></tickwave-chart>
+  <figcaption>How fast a probe writes, against its clock.</figcaption>
+</figure>
+
+<tickwave-view
+  src="https://escapement-project.github.io/tickwave/fixtures/identify-swd.tickwave"
+  annotations="https://escapement-project.github.io/tickwave/fixtures/identify-swd.annotations.toml">
+</tickwave-view>
+```
+
+The figures go in a file beside it, `writes.chart.json`:
+
+```json
+{
+  "format": "tickwave-chart/1",
+  "x": { "name": "SWD clock", "unit": "MHz", "values": ["1", "5", "10"] },
+  "y": { "name": "Writes", "unit": "KiB/s" },
+  "series": [
+    {
+      "id": "probe", "name": "My probe", "colour": "probe",
+      "points": [
+        {
+          "value": "81.0",
+          "evidence": {
+            "recording": "https://escapement-project.github.io/tickwave/fixtures/identify-swd.tickwave",
+            "annotations": "https://escapement-project.github.io/tickwave/fixtures/identify-swd.annotations.toml",
+            "annotation": "dpidr-read"
+          }
+        },
+        { "value": "395.3" },
+        { "value": "744.8" }
+      ]
+    }
+  ]
+}
+```
+
+Look at the page through [a web server](#show-your-own-recording). Point at the first point, and the
+stretch it stands for opens under the chart. Click it, and the view further down opens there. With a
+finger, a tap opens the stretch, and Open, inside it, the view.
+
+To put your own figures in:
+
+1. Write your settings in `values`, from the lowest to the highest. `points` has an entry for each,
+   in the same order. Put `null` where you have no figure.
+2. Keep the quotes around the numbers. The chart shows each with the digits you wrote, so `"81.0"`
+   keeps its last one.
+3. Give each point its `evidence`: the recording, its sidecar, and the id of the note to open at, or
+   the citation of a decoded item. Leave out `annotations` if the sidecar is inside the recording. A
+   file name on its own is looked for beside the chart's file.
+4. Put a view of each recording on the page. Without one the stretch still opens, but a click does
+   nothing more.
+
+`colour` picks one of your page's colours, so this line draws in `--series-probe` if you set that,
+and in the text's colour if you don't. For a second line, add another entry to `series`. The file
+can also say that a run failed, how far the runs were apart, or where a limit is, and it can put an
+axis on a log scale. [Charts](../CHARTS.md#the-data-tickwave-chart1) has all of it.
+
+If your figures are in your recordings' notes already, [`tickwave
+chart`](../CHARTS.md#charts-from-recordings) writes the file from them.
+
+`tickwave-load.js` brings in whatever the page needs. If your page has `tickwave.js` already, add
+`tickwave-chart.js` from the same folder, in a script tag of its own.
+
+| Attribute | What it sets |
+|---|---|
+| `src` | the file with the figures |
+| `legend` | `above` puts a key over the plot. Without it there's none |
+| `end-labels` | names each line at its right end |
+| `readout` | where the figures at the pointer show: `tooltip`, beside it, or `below`, in rows under the plot. It's `tooltip` unless you set it |
+| `height` | the plot's height in pixels, 330 unless you set it |
+| `show` | the lines to draw, by id, as in `"probe other"`. Without it, all that the file doesn't hide |
+| `selected` | a setting that's picked from the start, and stays so until the reader picks another |
+| `highlight` | points to put a ring round, as `line@setting`: `"probe@1 probe@10"` |
+| `table` | the `id` of [your table](#a-chart-beside-its-table) on the page |
+| `group` | charts with the same group pick the same setting together |
+| `sweep` | `off` draws the lines at once. Without it, they draw from left to right as the chart comes into sight |
+
+The chart is as wide as the text around it. It's SVG in the page itself, so it still shows in
+Firefox's reader view. A phrase in your text can [ring some of its points](#tickwave-ref).
+
+If it stays empty, it says why:
+
+- **"writes.chart.json: HTTP 404"** There's no file at that address.
+- **"Failed to fetch"** You opened the page from your disk. Use [a web
+  server](#show-your-own-recording).
+- **"series[0].points[1].value: 395.3 is not a decimal string"** A number has lost its quotes. It
+  counts from 0, so this is the second point of the first line.
+- **"series[0].points: not one a setting (3)"** There are three settings in `values`, and this line
+  hasn't got three points.
+
+#### A chart beside its table
+
+If the table is on the page as well, the two can follow each other. Name the table in the chart, and
+say in each cell's `data-ref` what it holds: a figure as `line@setting`, a line's name by its id,
+and a setting as `@setting`.
+
+```html
+<style>
+  #writes [data-picked] { background: #8883; }
+</style>
+
+<tickwave-chart src="writes.chart.json" table="writes"></tickwave-chart>
+
+<table id="writes">
+  <tr>
+    <th>SWD clock, MHz</th>
+    <td data-ref="@1">1</td> <td data-ref="@5">5</td> <td data-ref="@10">10</td>
+  </tr>
+  <tr>
+    <th data-ref="probe">My probe, KiB/s</th>
+    <td data-ref="probe@1">81.0</td> <td data-ref="probe@5">395.3</td>
+    <td data-ref="probe@10">744.8</td>
+  </tr>
+</table>
+```
+
+Point at a setting in the chart, and its cells get `data-picked`, for you to style. Point at a
+figure in the table, and the chart shows it. [The table](../CHARTS.md#the-table) has the other two
+marks. [Charts](../CHARTS.md) also has the chart's events and what it does from JavaScript.
+
+### Styling
+
+The elements draw in your page's own colours and fonts. They read these CSS variables, and use the
+browser's own colours for any that your page doesn't set:
+
+| Property | Draws |
+|---|---|
+| `--ink`, `--ink-2` | text, traces and cursors; quieter text |
+| `--page`, `--surface`, `--raised` | the backgrounds under the elements and their controls |
+| `--hair`, `--rule` | dividers; the outlines of controls |
+| `--wash` | what the pointer is on |
+| `--attention-ink` | a line that says something's wrong |
+| `--series-<name>` | the traces, with `series="<name>"`, and a trace in a shared row whose sidecar names that series |
+| `--font-text`, `--font-figures` | labels; the readouts' figures |
+| `--tickwave-line-weight` | how thick the traces are, in pixels, 1.5 unless you set it. The chart doesn't read it |
+| `--tickwave-toolbar-top` | where a view's toolbar sticks, from the top of the window: any CSS length, 0 unless you set it. `none` leaves the toolbar in its place |
+| `--tickwave-panel-lines` | the most lines a view's panel takes while it's under the rows, 24 unless you set it |
+| `--tickwave-panel-beside` | how wide a view has to be for its panel to open beside the rows, `1200px` unless you set it. `none` keeps it under them |
+
+If your page doesn't set a series' colour, the trace takes the one its recording has stored, and ink
+if it has none. The elements follow your page when it goes from light to dark, whether that's the
+system's setting or a class, a style or a `data-face` on `<html>`.
+
+These are for a sidecar that says who drives a line ([Roles](../ANNOTATIONS.md#roles)) or puts several
+channels in a row ([Overlays](../ANNOTATIONS.md#overlays)). The ones for a role win over the look
+the sidecar gives it:
+
+| Property | Draws |
+|---|---|
+| `--tickwave-role-<name>` | the colour of the lines that role `<name>` drives |
+| `--tickwave-role-<name>-weight` | how many pixels thicker its lines are, from 0 to 4 |
+| `--tickwave-role-<name>-dash` | its dash and gap lengths, in line widths: numbers in pairs, apart by spaces or commas. `none` draws it solid |
+| `--dash-overlay-2` to `--dash-overlay-4` | the dash of the second to the fourth trace in a row, in pixels at a 2 px line, for a trace whose sidecar gives none. Without them, `6 2 6 6`, `6 2 2 2 2 2` and `2 2 2 2 2 6` |
+
+#### The closed view
+
+These set the look of a view's title and facts, on the view or on anything around it. `tickwave.css`
+reads them too, so the view doesn't jump when it loads. A `::part()` rule can't do that.
+
+| Property | Sets | Without it |
+|---|---|---|
+| `--tickwave-summary-padding` | the summary's padding | `8px 10px 8px 14px` |
+| `--tickwave-summary-gap` | the gap between its rows, and between the text and the button | `2px 12px` |
+| `--tickwave-summary-border-width` | its border's widths | `1px` |
+| `--tickwave-summary-border-color` | its border's colour | `var(--hair)` |
+| `--tickwave-summary-background` | its background | `var(--surface)` |
+| `--tickwave-summary-radius` | its corners' radius | `10px` |
+| `--tickwave-title-size` | the title's font size | the view's |
+| `--tickwave-facts-size` | the facts' font size | `13px` |
+| `--tickwave-open-button-size` | the Open button's font size | `13px` |
+| `--tickwave-open-button-padding` | its padding | `3px 9px` |
+| `--tickwave-open-button-height` | its least height | `26px` |
+
+The title and the facts take the view's `font-size` and `line-height`. To change more than that, write
+[your own](#the-title-and-the-facts) and style those.
+
+#### Parts
+
+For anything else, each piece has a name that `::part()` takes, such as
+`tickwave-view::part(open-button)`. What an element has hidden stays hidden, whatever `display` you
+give it.
+
+- **A closed view**: `summary`, `title`, `facts` (each fact in it is a `fact`, and also `fact-length`, `fact-channels` or `fact-size`, with a `fact-separator` between two), `open-button`, `download-button`, `download-menu-button`, `download-menu`, `download-link` and `download-note`.
+- **An open view**: `viewer`, `toolbar`, `key`, `steps`, `record-line`, `plot`, `hint`, `reading` (the label at the pointer), `row-handle`, `readout`, `cursor-time`, `pairs-button`, `pairs` and `notice`.
+- **A view's panel**: `panel`, `panel-bar` (its tabs), `panel-body`, `list-find`, `list-picker-button` and `list-picker`.
+- **A view's decoders**: `track-name`, with its `track-grip`, `track-name-button` and `track-menu-button`; `decoder-dialog`, `decoder-dialog-find` and `decoder-dialog-options`.
+- **Buttons and menus**: every button is a `button`, every ⋯ a `menu-button` and its list a `menu`, and every button with a filtered list a `picker-button` and its list a `picker`. A ⋯ and its list also have a name for their place: `toolbar-menu-button` and `toolbar-menu`, then the same with `selected-`, `list-`, `text-` and `track-`.
+- **An inset**: `inset`, `label`, `text`, `frame`, `canvas`, `plot`, `opens-at` (its "Opens here"), `foot`, `measure`, `reading`, `open`, `key`, `notice` and `decoded-note`.
+- **A reference**: `popover`, and `differs`, the line on the view's settings.
+
+### From JavaScript
+
+You don't need any of this to show a recording. It's for a page that moves a view, or answers what a
+reader does in one.
+
+You can set a property at any time, even before `tickwave.js` has loaded. A method has to wait for it:
+
+```js
+await customElements.whenDefined("tickwave-view");
+document.getElementById("swd").setWindow("317.8 ms", "318.0 ms");
+```
+
+React, Vue and the like can write the attributes as they stand in the tables above. `shape`,
+`aligns`, `recipe` and `selectedItem` can be set in any order with another `src`, and are for that
+recording. Preact writes an empty text where you give null, and an empty `recipe` or
+`annotationsText` takes every decoder or note away. Leave those two out instead.
+
+LiveView, Turbo and htmx can update a page in place, and that closes a view the reader has opened, as
+the HTML from your server doesn't say it's open. To keep a view, a reference or a chart as it stands,
+give it an `id` and tell the tool to leave it alone:
+
+| Tool | On the element |
+|---|---|
+| LiveView | `phx-update="ignore"` |
+| Turbo, when the page refreshes itself | `data-turbo-permanent` |
+| htmx | `hx-preserve` |
+
+Times here are in ticks, the recording's own unit of time, counted from its start. A few other words
+in these tables:
+
+- the footer is the end of the file, which says what's in it;
+- the stored view is what the sidecar says a view starts with;
+- the pass is the decoders' run through the whole recording, and a view shows what it can before that
+  has finished;
+- an alias is a note that names a decoded item;
+- a fold is a persistence view laying one occurrence after another over the first.
+
+#### A view's methods and properties
+
+| Method or property | Does |
+|---|---|
+| `show(id, span?)` | opens the view at an annotation or a decoded item's citation, over `span` (`{start, end}` in ticks) if one is given. Resolves once it has drawn |
+| `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its panel, brings it into sight as far as the screen holds it, from its top, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
+| `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
+| `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
+| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, no alias's item is still being derived from the decode record, and each `<tickwave-ref>` on the view has been told where the item it cites stands. It waits for a `src`, `annotations` or `annotationsText` just set, and while a read that failed waits to go out again. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed. While the view is closed, or its recording can't be read, it doesn't resolve |
+| `tickAt(clientX)` | the tick under a point in the window, or null before the view has drawn |
+| `open` | whether the view is open; setting it opens or closes it |
+| `window` | where the view is going, `{start, end}` in ticks: the span shown, or while a zoom step eases, the span it eases to. Setting it, to such a span or to what the attribute takes, sets the attribute |
+| `cursors` | cursors A and B, `{a, b}` in ticks; null where one is not placed |
+| `selection` | the selected span, `{start, end}` in ticks, or null |
+| `shaping` | the attribute, as a boolean |
+| `values` | the attribute, or null; setting null removes it |
+| `persistence` | the attribute, or null; setting null removes it, and the timeline is back |
+| `persistences` | the persistence views the sidecar declares and keeps, in its order, each `{id, label}`: its label, or its traces' channels joined by " / ", each by the name it shows under (`names`). Empty until the sidecar is read |
+| `shape` | each channel's shape, by its name: `offset`, the ticks it is moved by, and `keep`, the part of its own data kept (`{from, to}` in its ticks before the move), or null for all of it. A group's alignment is not in the offset. Setting it moves and trims the channels it names, each move landing on whole ticks of the channel's source as a grip's does (`shaping`). Nothing changes the recording |
+| `groups` | channels that belong together, such as the recordings of a merge: `[{name, channels}]`, the channels by name. Each group's rows sit under a head row with its name. While the view shapes, a channel's grip moves its row only among its own group's rows |
+| `aligns` | each group's alignment, by its name: the ticks all its channels are moved by, later when positive, on top of each channel's own offset. Setting it moves the groups it names |
+| `names` | the name each channel shows under, by its recorded name: `{recorded: shown}`, as the Open page sets it while a reader types a new name. The names column, the summary's facts, the readout, the controls' accessible names and the decoder dialog's channel choices give it. Everything else keeps the recorded name: the recording, `shape`, `groups`, `channels`, the sidecar's annotations and the events, but for `tickwave-summary`, which gives the facts as shown, and `tickwave-persistences`, whose labels name channels as shown. A name left empty, or the recorded one, shows the recorded name. Setting `shape` leaves it |
+| `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads; with no `annotations`, the includes are the recording's bundled files. The view redraws the annotations and keeps its place, cursors and selection. Its `[[decode]]` tables bind the decode again where they differ from those it decodes; a page can write each `tickwave-recipe` back into the text as it fires, and a change's tables bind nothing, even where the text comes after the reader's next change. While it is set, the annotation lane shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
+| `summary` | the recording's own `title` and `facts`, the facts as one line, and `matches`: whether the text the page wrote matches them. Null until the view has read what they need. The title is whole here, where the view shows its first 1,000 characters |
+| `selectedItem` | the item selected on a track, `{citation, analysis, kind, start, end, label}`: its citation, its analysis's id, its kind, its start and end in ticks and its fullest label. The property is null when nothing is selected. An open item has an `end` key with value null. It stays null if a gap or the recording's end cuts the item short. Check for null before using `end` as a tick. JavaScript treats null as zero in arithmetic. Setting it to a citation, or to another view's `selectedItem`, selects that item and moves the plot to it, as a panel action does, first to a window narrow enough for the decode to hold it at the view's width where the view is zoomed out; until the decode has found it, it reads as it did. A citation the decode can't find there leaves it null, and the panel says why. Set before the decode binds, it applies once it has. Null clears the selection |
+| `recipe` | the view's `[[decode]]` tables as TOML, with the reader's changes, or null where the view decodes nothing. Setting it takes what the tables given say: each analysis's settings, analyses added, and analyses left out or given another decoder, version or inputs under the same id; the tracks are laid out for them, and the selection stays unless its analysis is left out. It is read again once the change has decoded its analysis over a window that holds it: where the change leaves no such item, it goes, and the panel says why. Every table is checked before any of it is taken, so tables with any the decoders refuse, such as a decoder this tickwave hasn't, a channel the recording hasn't, a setting out of its range, or an id a generator of the sidecar has as its name, leave the decode as it was: the view's notice says why, as a `tickwave-error`. Setting it fires no `tickwave-recipe`. Set before the decode binds, it applies once it has |
+| `decoders` | each analysis, `{id, decoder, settings, from, why}`: its id and decoder, its settings by name, and where its result comes from: `"record"` where the decode record gives it whole, else `"pass"`, with why not the record in `why`. Empty where the view decodes nothing |
+
+#### A view's events
+
+| Event | When, and its `detail` |
+|---|---|
+| `tickwave-open` | the view opens: `{src}` |
+| `tickwave-window` | the span shown changes: `{start, end}` |
+| `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel, in ticks that need not be whole, and `statistics` by analog channel: `samples`, `min`, `mean`, `max` and `integral`, in the channel's unit, the integral times seconds. The last four are null where the span holds too many samples to read, and the three before the integral where it holds none. It fires once they are all read |
+| `tickwave-cursor` | a cursor is placed, moved or cleared: `{a, b}` in ticks, and `{aTime, bTime}`, each a time at the recording's resolution as text; null where a cursor is not placed |
+| `tickwave-annotation` | an annotation's label is clicked: `{id}`. Cancel it where the page shows the note itself: the view's panel then stays closed, where it would open on a note that has a text |
+| `tickwave-persistence` | a persistence view's fold starts, with none folded, once the annotations and the decode it waits for are in; its first fold is complete; or the view goes back to the timeline: `{id, folded, total, complete}`, the table's id, or null on the timeline, and for each anchor, in the key's order, the occurrences folded and how many there are, null until that's known. A fold that a move or a resize starts fires no event |
+| `tickwave-persistences` | the view has read its sidecar, and again whenever its persistence views change: `{persistences}`, each `{id, label}` in the sidecar's order. The `persistences` property holds the same list as the event fires, so a page that listens late reads it there. The first read fires it even where the sidecar declares none, which tells "no tables" from "not read yet". A change is any change to the ids, the labels or their order, a channel's shown name in a label included. A read that fails, such as a sidecar part-way through an edit, empties the list where the view stops showing the tables, and fires it then |
+| `tickwave-item` | an item is selected, by a click, the panel or `selectedItem`, or the selection cleared: the `selectedItem`. The view fires the event once more with the same citation when it finds the selected item's end. A cut leaves the end null and fires no second event. A handler that acts only on a new selection can compare citations. Null where `selectedItem` was set to a citation the decode can't find, even where it was already null |
+| `tickwave-decode` | the view's decode binds, `decoders` changes, or every pass has finished: the `decoders` |
+| `tickwave-recipe` | the reader changes the view's decoders in the decoder dialog, moves or removes a track from its name's controls, or switches its settings from the toolbar's ⋯ or a reference's line (`<tickwave-ref>`, below): `{recipe}`, the view's `recipe` as it stands. Not where the change was refused |
+| `tickwave-shape` | the reader moves, trims or reorders a channel, or moves a group: `{shape, aligns, channels, change, channel}`: the whole `shape` and `aligns`, the rows' names in order, what changed (`"move"`, `"trim"`, `"order"` or `"align"`), and the channel's name, or `group` and its name for `"align"` |
+| `tickwave-ready` | the view has first drawn: `{height}` |
+| `tickwave-summary` | the view has the footer, and any stored view the facts wait on, and has compared the page's title and facts with it: the `summary`. Again if the page slots other text |
+| `tickwave-error` | something failed: `{message, error}`. The view also shows it, and logs it to the console |
+
+#### An inset's
+
+An inset has `settled()`, `persistence`, `persistences` and the events `tickwave-persistence`,
+`tickwave-persistences` and `tickwave-error`, which work as a view's do. Its `tickwave-ready` gives
+`{annotation, height}`, for a page that lays itself out around the inset's final height. `window` is
+the span shown, `{start, end}`, and `zoomed` the span the reader has zoomed to, or null while the whole
+of it shows. `sweeping` says whether the sweep is playing.
+
+#### What `tickwave.js` exports
+
+| Function | Does |
+|---|---|
+| `registerFile(file, sidecar)` | makes a local `File` a `src`. The sidecar's `.toml` and `.jsonl` files can come with it |
+| `registerLoader(loader)` | reads recordings at the URLs `loader.accepts`, asked before the loaders registered earlier |
+| `recordingInfo(src)` | what a recording holds, from its footer: title, length, channels, size, content id |
+| `previewMerge(inputs)` | several recordings on one time axis, as `tickwave merge` would put them: `inputs` is `[{src, stem}]`, each with its file's name without the extension. Resolves to `{src, merged}`: a `src` a view draws, and the preview, whose `mergedInfo` gives each channel's name (a later recording's clashing name takes its stem, as `stem/name`), `origin(channel)` the recording it comes from, and `ratios` the merged ticks in one of each recording's, as `{num, den}`. The preview ticks at the least common multiple of the recordings' rates, or at the fastest of them where the multiple has a term past 2^53, as `tickwave merge` does. Every recording starts at tick 0; a view moves them with `aligns` |
+| `resolveSidecar(src, text, annotations)` | the annotations of a sidecar whose hand-written file is `text`, checked against the recording as `tickwave annotations check` checks them. Its includes are read beside `annotations`, the sidecar's address; when that is null, from the files registered with the recording, else from the files the recording bundles. An include none of them holds is a problem. Rejects with every problem, one a line |
+| `readSidecar(src, text, annotations)` | as `resolveSidecar`, resolving to `{annotations, roles, view}`: the annotations, the roles the sidecar declares in their order, and its stored view, in ticks, or null |
+| `bundledSidecar(src)` | the hand-written file of the sidecar the recording bundles, `{name, text}`, or null where it bundles none: what a page that edits the recording's sidecar starts from. Handed back with no address, to `readSidecar` or `annotationsText`, its includes are read from the same bundle |
+| `configure({firstRead, maxDecodedBytes, cacheBytes})` | the size of the first read, from a recording's end, 32 KiB by default; the most the decoder takes from one block, overview block or strip, 64 MiB, past which it refuses the recording; and how much the page's recordings keep between them of what they decoded and read, 192 MiB |
+
+## Inside the elements
+
+[The elements](#the-elements) is for somebody writing a page, and
+[The viewer](../site/docs/viewer.md) for the reader of one. Neither has to know what's here: how the
+elements do it, for a change to the elements themselves. The site doesn't publish this part.
+
+### Starting up
+
+`tickwave.js` reads recordings through a decoder in a worker, and protocol decoding has a worker of
+its own. Each starts from beside `tickwave.js` when a page first needs it. If the files are on another
+site than the page, the worker starts from a small script the page makes, which imports the real one
+from there. That's why a page opened from disk can load them from a site, and why a
+Content-Security-Policy then has to allow `blob:` in `worker-src`. DECODING.md, "In the browser", says
+how the decoding worker reads a recording.
+
+A page's policy only covers a worker that starts from that small script. One on the files' own site
+runs under the policy sent with `tickwave-worker.js` or `tickwave-decode-worker.js`, if there is one,
+so `'wasm-unsafe-eval'` has to be in that. `'unsafe-inline'` in `style-src` is for the styles in the
+elements' shadow roots.
 
 The loader also puts `tickwave.css`'s rules (below) first in the page's head, so a closed view and
 a chart hold their room before they're defined. The rules have no specificity and come before the
@@ -389,46 +1076,65 @@ page's own, so any rule of the page's wins, even one with no specificity. They a
 loader runs, once the page is parsed, but a page that links `tickwave.css` in its head has them
 from its first frame.
 
-A page with a Content-Security-Policy has to allow `'unsafe-inline'` in `style-src`, for the styles
-in the elements' shadow roots. The decoder needs `'wasm-unsafe-eval'` in `script-src` of the policy
-its worker runs under, and so does protocol decoding. On the files' own site, that's the policy
-sent with `tickwave-worker.js` or `tickwave-decode-worker.js`, if there is one. When the files are
-on another site, it's the page's policy, which then also has to allow `blob:` in `worker-src`, and
-that site in `connect-src`.
-
-Recordings are fetched by byte range: the footer first, then only the channels and the span a view
-shows. A server that ignores ranges still works, as long as it sends the whole file. A recording on
-another site needs that site to send `Access-Control-Allow-Origin`, as GitHub Pages does. The
-decoder then asks for the whole file, and stops the read once the answer gives the file's size, so
-a recording larger than the first read, 32 KiB by default, takes one more request to open.
-
-When a recording is replaced on its server while a page shows it, the page stops reading it, and the
-element's notice says to reload the page. The page looks into it where an answer shows another size,
-`ETag` or `Last-Modified` than before. For a recording on another site, a browser shows the page
-only `Last-Modified`, unless that site also sends
-`Access-Control-Expose-Headers: Content-Range, ETag`. If it sends no date and exposes neither, a
-recording of any size can take another's place there without the page noticing, and the view can
-draw the new one's samples beside the old one's. A recording published again as it was stays
-readable, and so does one with copies on several servers, each with an `ETag` and a date of its own.
-
-A page that shows a closed view can write the view's title and facts into it. The view then lays
-out before `tickwave.js` has loaded, and keeps its height once it has:
-
-```html
-<link rel="stylesheet" href="tickwave.css">
-<tickwave-view src="reads.tickwave">
-  <span slot="title">SWD reads</span>
-  <span slot="facts">524 ms; 2 channels: SWCLK, SWDIO; 4.7 KiB</span>
-</tickwave-view>
-```
-
 `tickwave.css` lays out a view that isn't defined yet the way the view lays out its summary: from
 the two spans, with an empty cell where the button goes, and, on a view with `download`, where the
-download links go too. That's what the reader sees without scripts. Put nothing else inside the
-view. The sheet's rules carry no specificity, so any rule of the page's wins, and that's why the
-page should leave the view's `display` alone: the sheet sets its own.
+download links go too. Its rules carry no specificity either, so any rule of the page's wins, and
+that's why the page should leave the view's `display` alone.
 
-### `<tickwave-view>`
+A recording on another site is asked for whole, and the read stops once the answer gives the file's
+size. A recording larger than the first read, 32 KiB by default, then takes one more request to open.
+One published again as it was stays readable, and so does one with copies on several servers, each
+with an `ETag` and a date of its own.
+
+### What an attribute does with what it's given
+
+- `channels` left out, and with no stored view, shows every channel. The view goes as far as the
+  furthest of those it shows.
+- `window` that's none of the things it takes changes nothing, and the view's notice says so, as it
+  says that a window starts past the recording's end.
+- `values="fit"` has each analog row's scale follow the window as it moves and data as it arrives. The
+  scales take no wheel, pinch, drag, double click or key, and aren't Tab stops. A drag on a trace moves
+  along the capture only, and Fit the whole capture fits time only. Removed, each scale keeps the range
+  it shows.
+- `wheel="zoom"` zooms the values over an analog channel's scale, and over the other names at the left
+  it still scrolls the page. Any other value of `values` or `wheel` is as if it weren't there.
+- `persistence` removed gives the timeline back as it was.
+- `shaping` left out keeps no room for grips or bars.
+- `pad` that's neither a share nor a time leaves the default, and the inset's notice says so. With
+  `persistence` there's none.
+- `scale` with `persistence` gives the window the inset shows first: as much time as the plot's width
+  holds at that scale, centred on the anchor, or slid along to lie inside the table's `around` where
+  centring would cross it. Where `around` is shorter than that, the inset shows all of `around`, at the
+  scale it fits.
+
+The CSS variables are read as follows:
+
+- `--tickwave-line-weight` is a number with or without `px`, and 1.5 where it isn't a positive one. A
+  role's weight adds to it. Rules, axes, the selection and markers stay a pixel wide.
+- `--tickwave-role-<name>-dash` has to add up to at least 1.
+- The overlaid traces' dashes scale with the line's width.
+- `--tickwave-panel-lines` and `--tickwave-panel-beside` are read each time the view resizes, so a
+  media or container query that changes them takes effect then. The second is compared with the view's
+  own width, never the window's.
+- `--tickwave-toolbar-top: none` is there because `top` takes no `none`, and falls back to `auto`. Past
+  the plot's foot the toolbar goes with it, so it hides none of the rows. The stuck toolbar has the
+  viewer's background, which `::part(viewer)` sets, and a hairline in `--hair` under it, which takes no
+  height and shows only while rows pass under it.
+
+Each field of a role's look comes from the page's property where it sets one, then from the role's
+declaration. A colour neither gives comes from the role's place in the order of declarations: the
+first role in the trace's colour, the rest in ink. A dash neither gives is a solid line. A role's
+value that doesn't read, such as a weight of 5, is left to the declaration. A declared colour takes
+the face's: the day colour while the page is lighter than its ink, and the night colour while it's
+darker.
+
+The elements follow a change of face as it happens: a `data-face`, a class or a style on `<html>`
+that changes the tokens, or the system's preference. A change there that leaves the tokens alone,
+such as a header marking the page scrolled, redraws nothing. The elements take a new face in the
+frame after it changes. A view's and an inset's panels and text follow the page's CSS, and their
+canvas redraws in that frame, while a chart's colours follow the page's CSS without a redraw.
+
+### A closed view
 
 A whole recording. Closed, it shows the recording's title and, under it, the recording's length to
 three significant figures, its channels and its size, with an Open button beside them. A view of
@@ -440,7 +1146,7 @@ the annotations above the rows, and a readout under the rows. The button keeps t
 its recording to a screen reader.
 
 A page can write the title and the facts itself, as spans with `slot="title"` and `slot="facts"`
-(see Loading), and the view shows the page's text in place of its own. Once the footer is in, it
+(The title and the facts, above), and the view shows the page's text in place of its own. Once the footer is in, it
 compares the two, taking any run of spaces as one, and warns in the console of each that differs.
 Where the page names no channels and the recording has a sidecar, named or bundled, the facts count
 the channels its stored view names. So the view reads that first, and only then fills in its own
@@ -449,27 +1155,14 @@ channel. The view shows the first 1,000 characters of a longer title. `summary` 
 `summary` and the `tickwave-summary` event say that the view has compared, so a page's check can
 tell a match from a view whose footer never came.
 
-| Attribute | Means |
-|---|---|
-| `src` | the recording's URL |
-| `annotations` | its sidecar's TOML file. Without it, a recording with a bundled sidecar shows that |
-| `channels` | the channels to show, by name, in order: the names with spaces between them (`"SWCLK SWDIO"`), or a JSON list of them, which a name that holds a space needs (`'["CLK", "I (verge)"]'`). A name that starts with `[` goes in a list too. Without it, those the sidecar's stored view names (ANNOTATIONS.md, "The stored view"), or else all of them. The view then goes as far as the furthest of them ends |
-| `window` | what an open view shows first: two times (`"317.8 ms 318.0 ms"`), an annotation's id, or a decoded item's citation. A text that's none of these changes nothing, and the view's notice says so, as it says that a window starts past the recording's end. Without it, the stored view's span, or else the whole capture |
-| `open` | open the view |
-| `series` | a series name, such as `verge`: the traces take `--series-verge`. Lower-case letters, digits, `_` and `-`, starting with a letter. Without it, or where the page doesn't set that, the stored view's colour on the page's face, or else ink |
-| `download` | a Download control in the summary: a link to the recording, or, with `annotations`, a button that lists the recording and its sidecar's files to download (below) |
-| `values` | `fit`: each analog row's scale fits the values in view, and follows them as the window moves or data arrives. The scales take no wheel, pinch, drag, double click or key, and aren't Tab stops; a drag on a trace moves along the capture only, and Fit the whole capture fits time only. Without it, or with any other value, the scales take the gestures below. Set or removed at any time; removed, each scale keeps the range it shows |
-| `wheel` | `zoom`: the plain wheel over the plot zooms at once, with no press first, for a page whose reader came for the view. Over an analog channel's value scale it zooms the values, and over the other names at the left it still scrolls the page. Without it, or with any other value, the plain wheel zooms once the reader has pressed in the plot (below) |
-| `shaping` | the reader can move, trim and reorder the channels, as on the Open page ([Shaping a recording](#shaping-a-recording)). Without it, there are no grips or bars, and no room kept for them |
-| `persistence` | the id of one of the sidecar's persistence views, to show in place of the timeline (below). Set, changed or removed at any time; removed, the timeline is back as it was |
-
-Times in attributes are a decimal with a unit (`s`, `ms`, `us`, `ns`, `ps`), or a whole number of
-ticks.
+### How a view starts
 
 A sidecar's stored view applies once its sidecar is in: the view opens on the recording's footer,
 then shows the stored channels and span. A bundled recording opened with no `annotations`,
 `channels` or `window` reads its bundle first, and draws its first frame in the stored view, so a
 downloaded file looks the way its page showed it.
+
+### The Download list
 
 With `download`, a Download control sits beside Open, in its look. Where the view has no
 `annotations`, it's a link that saves the recording as served, so a bundled file carries its
@@ -483,8 +1176,6 @@ link. Each control is named for its recording to a screen reader, as Open is: "D
 "Download SWD reads, or its annotations", and in the list "Download swd.jsonl, from the annotations
 of SWD reads".
 
-![A closed view of identify-swd.tickwave with its sidecar named and download set: its title and facts, with Download ▾ and Open beside them, and the list Download ▾ opens under its button: identify-swd.tickwave, then the hand-written identify-swd.annotations.toml, then identify-swd.swd.jsonl, which it includes](../site/docs/img/elements/download-day.webp)
-
 Nothing is fetched until a link is clicked, with one exception: the list reads the hand-written
 file for the files it includes when it first opens, unless the view has read the sidecar already.
 If that file doesn't read, the list offers it alone and says why. A browser only takes a link's
@@ -492,6 +1183,8 @@ file name for a file on the page's own site, so one on another site downloads un
 server gives it, or opens in the tab. A local file the page registered downloads under its own
 name, and lists the sidecar files it was registered with, under theirs. A merge preview, which no
 file holds, has no links.
+
+### Moving and zooming
 
 The reader zooms with Ctrl or Cmd and the wheel, a trackpad pinch, or two fingers. Once they've
 pressed in the plot, the plain wheel zooms too, until the pointer leaves it. Before that it scrolls
@@ -515,6 +1208,11 @@ jump there. So does any reader while the view's last three draws each took longe
 60 Hz, and an ease under way then ends. A drag, a swipe and the wheel move the view at once, and so
 do Home, Fit and stepping to an annotation. A window the page sets ends an ease there, unless it's
 the window the ease is going to.
+
+None of the elements answers a key held with Alt, Ctrl or Cmd, because those are the browser's, such as
+Alt with an arrow to go back or forward.
+
+### An analog row's scale
 
 Over an analog row's scale, Ctrl or Cmd with the wheel, or two fingers, zoom its values about the
 pointer instead. A drag moves them, and a double click fits them to the values in view. A scale
@@ -544,6 +1242,8 @@ to steps no finer than that, so a channel that holds 100 mV all through at a 1 m
 than the channel's: two, one where only one such value falls inside, and none where none does. A
 float channel has no step, and its labels follow its range alone.
 
+### Channels in one row
+
 Where the recording's sidecar overlays channels (ANNOTATIONS.md, "Overlays"), the view draws each
 overlay in one row, at the place of the earliest of its channels the view shows, and
 `<tickwave-inset>` draws the same rows. `channels` chooses among them as among any channels: one
@@ -556,7 +1256,7 @@ before it. A trace takes the page's `--series-<name>` where the sidecar names it
 sidecar's `traces[].colour`, else one by its place in the list: the first the colour its channel
 would draw in a row of its own, and the rest `--ink-2`. Its dash is the sidecar's, else solid in
 the first place and `--dash-overlay-2` to `--dash-overlay-4` in the second to fourth (Styling,
-below). Traces on one scale share one set of labels. On scales of their own, each trace's labels
+above). Traces on one scale share one set of labels. On scales of their own, each trace's labels
 give its range's two ends, stacked beside its swatch, and the names column keeps room for the
 widest. The row is never shorter than its names column needs.
 
@@ -566,6 +1266,8 @@ as one, and scales of their own move together, each trace by the same share of i
 double click or Enter fits each trace, Home shows each one's whole range, and with `values="fit"`
 each trace follows its own values. A range or a height the reader sets stays when the page shows
 another set of the overlay's channels.
+
+### Reading at the pointer
 
 A mouse over a row reads it at the pointer. An analog channel gives the value of the sample there
 in a label, or the smallest and largest value where one pixel covers several samples. The point
@@ -601,6 +1303,8 @@ Give the view a height, or a box that gives it one, and the rows share what they
 digital row up to 84 px and an analog one up to 320. A row whose height the reader has set stays as
 it is, and as they set it, so do the rows over it. A click or a drag under the rows does what it
 does on them.
+
+### Cursors and spans
 
 A click places cursor A, and the next click cursor B. A tap does the same, and until B is placed,
 the readout's first line after a tap says the next tap places B. With the view focused, Enter
@@ -674,6 +1378,8 @@ line gives how many samples the span holds, and says how many to select at most,
 fetched for it. In a preview of a merge, each end of the span is taken to the tick of the channel's
 own recording.
 
+### Every pair like this
+
 With both cursors placed and at rest, the readout has a button, "Every pair like this"
 (`::part(pairs-button)`). It finds the digital edge each cursor is on, of the channel the cursor was
 put on or else of the first shown with an edge there, and reads every pair of such edges in the
@@ -688,6 +1394,8 @@ the first line says how much is read. A figure pressed takes the cursors and the
 and the toolbar's stepper then goes through that list, whose first 1,000 it holds. The page scrolls
 by a row the toolbar takes for it, so the figure stays under the pointer. While a capture is shaped,
 the pairs are those of the shaped channels. The preview of a merge says to save it first.
+
+### The stepper
 
 The stepper at the toolbar's end, a dropdown of kinds, ‹, a count and ›, steps through one kind of
 annotation, as "3 of 16". It starts with the kind of the annotation the view opened at, or else the
@@ -711,8 +1419,10 @@ kinds, so a decoded kind shows a dash for its count. Choosing an annotation kind
 annotations again. The dropdown is as wide as the widest kind it can show, so the stepper holds its
 width as the selection moves.
 
+### Decoded tracks
+
 Where the sidecar has `[[decode]]` tables (ANNOTATIONS.md, "Decoding"), the view decodes the
-recording in a worker of its own (Loading, above), and draws a track for each analysis under the
+recording in a worker of its own (Starting up, above), and draws a track for each analysis under the
 rows, in the tables' order. A track has the rows its decoder lays its items out in, with its name
 and its rows' names in the names column. Under an analysis that reads the wire, it also has a row
 of its items' parts, named "bits". Where the names column is narrower than the names, as it is on a
@@ -763,6 +1473,8 @@ those items as boxes. The wash follows the window as it moves under a still poin
 the track draws boxes. Where the panel then lies under the screen's foot, as it can on a phone, the
 page stays where it is, and the plot says the item's details are below. A double click on a box
 zooms the plot to its item, as Zoom to it does (below).
+
+### The panel
 
 The toolbar's Panel button opens the panel at any time, and puts it away again with the selection
 kept, and opening it brings it into sight. Over a recording with nothing decoded, Selected says to
@@ -855,6 +1567,8 @@ tab-separated, or downloads the same as `mem.txt`, named after the analysis's id
 several. What the tabs say
 of the items comes from the decode, as the native renderer's panel has it.
 
+### The decoder dialog
+
 The decoders are set in the decoder dialog, which opens over the page. The toolbar's ⋯ menu holds
 Add decoder…, after Fit and the zoom steps, and a decoded track's name opens its analysis's dialog.
 The dialog is at most the screen's width less 16 px either side. Its top stays where it is, so
@@ -925,6 +1639,8 @@ above it, the page scrolls by what grew. The view keeps out of the browser's scr
 would make up for the same move again. The changes stay in the view until the page reloads, and each
 one fires `tickwave-recipe`.
 
+### Selecting an item, and the keys
+
 A row, the stepper's ‹ and ›, a link or a reader selects its item. Where the window doesn't show the
 item whole, the plot moves to it: the window keeps its span with the item in its middle, or fits an
 item longer than it with a quarter of the item's length either side. A row of a find, or of a span
@@ -945,12 +1661,16 @@ after the plot's row handles. Enter opens its dialog, and Tab goes on to its gri
 the dialog, a menu or a track's controls act on reaches the page marked as handled
 (`defaultPrevented`), but none is stopped, so the page's own handlers still see it.
 
+### The line on the decode record
+
 Where the decode record doesn't give every analysis whole, a line between the toolbar and the plot
 says so from the first frame, with how far the passes have come, as "decode record: none; decoding,
 43 %", and then "decoded" once they've finished. Once shown, the line keeps its room while the view
 decodes that recording. A change of settings that has the record give every analysis again empties
 the line, and moves nothing. A reader's change gives the line its room at once, before the decode
 says what it holds.
+
+### Aliases and citations
 
 An alias of a decoded item (ANNOTATIONS.md, "Decoded items") joins the lane, the steps, `window` and
 `show()` once the decode has bound, at its place among the sidecar's annotations. Its note and its
@@ -967,6 +1687,8 @@ as `selectedItem` does, then selects it and frames it as it frames an alias. Whe
 no item at the citation, nothing is selected, and the panel says why. Where the sidecar has an
 annotation with that id, the id names the annotation.
 
+### Roles
+
 An annotation's `paint` draws its channels over its span in its role's look (ANNOTATIONS.md,
 "Roles"). Between the toolbar's buttons and the stepper, a key lists every role the sidecar
 declares, in its order, each with its label and a short line drawn as the role's lines are. It's
@@ -974,6 +1696,8 @@ the recording's key, not the window's, so it changes when the roles or the page'
 as the reader moves. Where the toolbar's line has room for every role, the key sits there. Where it
 hasn't, the key takes a line of its own under the buttons, and a second where that one can't hold
 them all, and it goes back beside the buttons as the room does.
+
+### Persistence views
 
 A sidecar's persistence views (ANNOTATIONS.md, "Persistence") each lay a window of the recording
 around every occurrence of an anchor over the others, and shade each pixel by the share of the
@@ -988,7 +1712,7 @@ table again from the new recording once its sidecar is in. No attribute declares
 The sidecar does, so a recording downloaded with its sidecar shows the same view wherever it's
 opened.
 
-The view folds the table's occurrences in the decode worker (Loading, above), in the order they come
+The view folds the table's occurrences in the decode worker (Starting up, above), in the order they come
 in the recording, and draws each image the worker sends, so the view grows denser while the key
 counts up. As decoding does, it needs the recording as a `.tickwave` file, by its address or from
 the reader's computer. Each digital trace takes a row of its own, and every other trace one row, at
@@ -1039,50 +1763,7 @@ A double click or Enter fits it to the values the fold has met in the window, an
 folds again. The plot's accessible name names the table and gives the key's words as a fold starts
 and again as it ends, not each count between, and the keys.
 
-| Method or property | Does |
-|---|---|
-| `show(id, span?)` | opens the view at an annotation or a decoded item's citation, over `span` (`{start, end}` in ticks) if one is given. Resolves once it has drawn |
-| `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its panel, brings it into sight as far as the screen holds it, from its top, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
-| `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
-| `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
-| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, no alias's item is still being derived from the decode record, and each `<tickwave-ref>` on the view has been told where the item it cites stands. It waits for a `src`, `annotations` or `annotationsText` just set, and while a read that failed waits to go out again. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed |
-| `tickAt(clientX)` | the tick under a point in the window, or null before the view has drawn |
-| `open` | whether the view is open; setting it opens or closes it |
-| `window` | where the view is going, `{start, end}` in ticks: the span shown, or while a zoom step eases, the span it eases to |
-| `cursors` | cursors A and B, `{a, b}` in ticks; null where one is not placed |
-| `selection` | the selected span, `{start, end}` in ticks, or null |
-| `shaping` | the attribute, as a boolean |
-| `values` | the attribute, or null; setting null removes it |
-| `persistence` | the attribute, or null; setting null removes it, and the timeline is back |
-| `persistences` | the persistence views the sidecar declares and keeps, in its order, each `{id, label}`: its label, or its traces' channels joined by " / ", each by the name it shows under (`names`). Empty until the sidecar is read |
-| `shape` | each channel's shape, by its name: `offset`, the ticks it is moved by, and `keep`, the part of its own data kept (`{from, to}` in its ticks before the move), or null for all of it. A group's alignment is not in the offset. Setting it moves and trims the channels it names, each move landing on whole ticks of the channel's source as a grip's does (`shaping`). Nothing changes the recording |
-| `groups` | channels that belong together, such as the recordings of a merge: `[{name, channels}]`, the channels by name. Each group's rows sit under a head row with its name. While the view shapes, a channel's grip moves its row only among its own group's rows |
-| `aligns` | each group's alignment, by its name: the ticks all its channels are moved by, later when positive, on top of each channel's own offset. Setting it moves the groups it names |
-| `names` | the name each channel shows under, by its recorded name: `{recorded: shown}`, as the Open page sets it while a reader types a new name. The names column, the summary's facts, the readout, the controls' accessible names and the decoder dialog's channel choices give it. Everything else keeps the recorded name: the recording, `shape`, `groups`, `channels`, the sidecar's annotations and the events, but for `tickwave-summary`, which gives the facts as shown, and `tickwave-persistences`, whose labels name channels as shown. A name left empty, or the recorded one, shows the recorded name. Setting `shape` leaves it |
-| `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads; with no `annotations`, the includes are the recording's bundled files. The view redraws the annotations and keeps its place, cursors and selection. Its `[[decode]]` tables bind the decode again where they differ from those it decodes; a page can write each `tickwave-recipe` back into the text as it fires, and a change's tables bind nothing, even where the text comes after the reader's next change. While it is set, the annotation lane shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
-| `summary` | the recording's own `title` and `facts`, the facts as one line, and `matches`: whether the text the page slotted matches them. Null until the footer is in, and any stored view the facts wait on (above) |
-| `selectedItem` | the item selected on a track, `{citation, analysis, kind, start, end, label}`: its citation, its analysis's id, its kind, its start and end in ticks and its fullest label. The property is null when nothing is selected. An open item has an `end` key with value null. It stays null if a gap or the recording's end cuts the item short. Check for null before using `end` as a tick. JavaScript treats null as zero in arithmetic. Setting it to a citation, or to another view's `selectedItem`, selects that item and moves the plot to it, as a panel action does, first to a window narrow enough for the decode to hold it at the view's width where the view is zoomed out; until the decode has found it, it reads as it did. A citation the decode can't find there leaves it null, and the panel says why. Set before the decode binds, it applies once it has. Null clears the selection |
-| `recipe` | the view's `[[decode]]` tables as TOML, with the reader's changes, or null where the view decodes nothing. Setting it takes what the tables given say: each analysis's settings, analyses added, and analyses left out or given another decoder, version or inputs under the same id; the tracks are laid out for them, and the selection stays unless its analysis is left out. It is read again once the change has decoded its analysis over a window that holds it: where the change leaves no such item, it goes, and the panel says why. Every table is checked before any of it is taken, so tables with any the decoders refuse, such as a decoder this tickwave hasn't, a channel the recording hasn't, a setting out of its range, or an id a generator of the sidecar has as its name, leave the decode as it was: the view's notice says why, as a `tickwave-error`. Setting it fires no `tickwave-recipe`. Set before the decode binds, it applies once it has |
-| `decoders` | each analysis, `{id, decoder, settings, from, why}`: its id and decoder, its settings by name, and where its result comes from: `"record"` where the decode record gives it whole, else `"pass"`, with why not the record in `why`. Empty where the view decodes nothing |
-
-| Event | When, and its `detail` |
-|---|---|
-| `tickwave-open` | the view opens: `{src}` |
-| `tickwave-window` | the span shown changes: `{start, end}` |
-| `tickwave-select` | a span is selected: its `start`, `end`, `duration`, `edges` by channel, and `periods` for the measured channel, in ticks that need not be whole, and `statistics` by analog channel: `samples`, `min`, `mean`, `max` and `integral`, in the channel's unit, the integral times seconds. The last four are null where the span holds too many samples to read, and the three before the integral where it holds none. It fires once they are all read |
-| `tickwave-cursor` | a cursor is placed, moved or cleared: `{a, b}` in ticks, and `{aTime, bTime}`, each a time at the recording's resolution as text; null where a cursor is not placed |
-| `tickwave-annotation` | an annotation's label is clicked: `{id}`. Cancel it where the page shows the note itself: the view's panel then stays closed, where it would open on a note that has a text |
-| `tickwave-persistence` | a persistence view's fold starts, with none folded, once the annotations and the decode it waits for are in; its first fold is complete; or the view goes back to the timeline: `{id, folded, total, complete}`, the table's id, or null on the timeline, and for each anchor, in the key's order, the occurrences folded and how many there are, null until that's known. A fold that a move or a resize starts fires no event |
-| `tickwave-persistences` | the view has read its sidecar, and again whenever its persistence views change: `{persistences}`, each `{id, label}` in the sidecar's order. The `persistences` property holds the same list as the event fires, so a page that listens late reads it there. The first read fires it even where the sidecar declares none, which tells "no tables" from "not read yet". A change is any change to the ids, the labels or their order, a channel's shown name in a label included. A read that fails, such as a sidecar part-way through an edit, empties the list where the view stops showing the tables, and fires it then |
-| `tickwave-item` | an item is selected, by a click, the panel or `selectedItem`, or the selection cleared: the `selectedItem`. The view fires the event once more with the same citation when it finds the selected item's end. A cut leaves the end null and fires no second event. A handler that acts only on a new selection can compare citations. Null where `selectedItem` was set to a citation the decode can't find, even where it was already null |
-| `tickwave-decode` | the view's decode binds, `decoders` changes, or every pass has finished: the `decoders` |
-| `tickwave-recipe` | the reader changes the view's decoders in the decoder dialog, moves or removes a track from its name's controls, or switches its settings from the toolbar's ⋯ or a reference's line (`<tickwave-ref>`, below): `{recipe}`, the view's `recipe` as it stands. Not where the change was refused |
-| `tickwave-shape` | the reader moves, trims or reorders a channel, or moves a group: `{shape, aligns, channels, change, channel}`: the whole `shape` and `aligns`, the rows' names in order, what changed (`"move"`, `"trim"`, `"order"` or `"align"`), and the channel's name, or `group` and its name for `"align"` |
-| `tickwave-ready` | the view has first drawn: `{height}` |
-| `tickwave-summary` | the view has the footer, and any stored view the facts wait on, and has compared the page's title and facts with it: the `summary`. Again if the page slots other text |
-| `tickwave-error` | something failed: `{message, error}`. The view also shows it, and logs it to the console |
-
-#### Shaping a recording
+### Shaping a recording
 
 With `shaping`, the view shapes the recording as the Open page's converter does. A grip at each
 row's name moves its channel in time (sideways) or among the rows (up or down), and bars at its
@@ -1106,37 +1787,18 @@ drag: the panel, the dialog and the decoders as set stay. An item's citation fol
 ticks, so an item selected on a moved channel goes, and the panel says why. A persistence view
 refuses while any channel is moved or trimmed (above).
 
-### `<tickwave-inset>`
+### An inset
 
 One annotation's span, magnified, with the annotation's label and text above it. The annotations
 inside the span show as notes, and an annotation's `paint` draws a line in its role's look where the
 role drives it. An inset sweeps in from the left when it appears, but shown again within 800 ms of
 hiding, it doesn't sweep again. A reader who prefers reduced motion sees it drawn at once.
 
-| Attribute | Means |
-|---|---|
-| `src`, `annotations`, `channels`, `series` | as for `<tickwave-view>` |
-| `annotation` | the annotation to show, by id, or a decoded item's citation. Set it to switch |
-| `persistence` | the id of one of the sidecar's persistence views, to show in place of the annotation (below). It wins over `annotation`. Set, changed or removed at any time |
-| `pad` | room either side of the span: a share of it (`"10%"`, `6%` by default) or a time. A text that's neither leaves the default, and the inset's notice says so. None with `persistence` |
-| `scale` | a fixed time scale, such as `"50 ns/px"`, so insets side by side compare. With `persistence`, the window the inset shows first: as much time as the plot's width holds at that scale, centred on the anchor, or slid along to lie inside the table's `around` where centring would cross it. Where `around` is shorter than that, the inset shows all of `around`, at the scale it fits |
-| `sweep` | `off` to draw at once. A persistence view never sweeps |
-| `for` | the id of a `<tickwave-view>` to open at a note |
-| `href` | a page to open the recording on at a note, such as tickwave's Open page |
-
-An annotation's `measure` puts a reading under the trace, taken from the channel's own edges:
-
-- `rate` or `period`: the running clock over the span. The note says how many periods it used, such
-  as "mean of 31 of 32 periods".
-- `duration`: the time from the channel's first edge in the span to its last.
-
 Where the line has no room for the note, the note is left off whole and the figure stays.
 
 A reading only shows the digits its ticks support. The key to the roles' lines sits on a line of
 its own, under the reading. It holds the roles painted within the annotation's span on the inset's
 channels, in the order the sidecar declares them, each with its label and a short line in its look.
-
-![An inset of identify-swd.tickwave's annotation dpidr-read, with href set: its label "Reading the debug port's ID register" and its text above SWCLK and SWDIO and the notes inside its span, then under the trace the measure "SWCLK 999.93 kHz mean of 45 periods" with Open › at the line's end, and the key, probe drives and target drives](../site/docs/img/elements/inset-day.webp)
 
 A reader can point at the inset. Pointing at a note lights its span, and the line under the trace
 gives the note's label, its length and who drives it, in place of the measure, so it names a note
@@ -1239,7 +1901,7 @@ the whole span shows, as it does again when the inset is shown after 800 ms hidd
 step eases, `window` gives the span drawn on the way and `zoomed` where it's going. Both are the
 annotation's while a persistence view shows.
 
-### `<tickwave-ref>`
+### A reference
 
 A phrase that cites an annotation. Pointing at it, or reaching it with Tab, opens an inset in a
 popover beside the text, so nothing on the page moves. The pointer can move into the popover to
@@ -1254,13 +1916,6 @@ else, and the next tap on the phrase closes it. The inset's Open opens the view.
 the phrase that turns into a scroll closes the popover. With the popover closed, as after Escape,
 the view opens at the annotation's own span. A screen reader can't reach into the drawn inset, so
 the annotation's label and text describe the reference itself.
-
-| Attribute | Means |
-|---|---|
-| `annotation` | the annotation it cites, by id, or a decoded item's citation |
-| `for` | the id of a `<tickwave-view>` to share a recording with. The reference takes its `src`, `annotations`, `channels` and `series`. Or the id of a `<tickwave-chart>` whose points it cites |
-| `src`, `annotations`, `series` | the recording, sidecar and series, for a reference without a view |
-| `points` | the chart's points it cites, as `series@x`, apart by spaces: `"clang@50 stock@20"` |
 
 A reference fetches nothing until it scrolls into view. Then it fetches the recording's footer and
 the sidecar, and the inset fetches the data when it opens.
@@ -1281,14 +1936,6 @@ match, or the view is closed, there's no line. A reference to a citation describ
 screen reader by the item's label, once its view's decode or its popover's inset has resolved it,
 and until then by the citation.
 
-![A reference to swd/transfer/377095057 for an open view whose SWD reads two turnaround cycles, where the recording's table reads the default one: its popover's line "In the view: current: Read DP 0x00: OK, 0x6BA02477", the button "Use the recording's settings", and the inset of the transfer as the recording gives it](../site/docs/img/elements/differs-day.webp)
-
-A reference whose `for` names a chart cites the chart's points instead:
-
-```html
-Verge writes at <tickwave-ref for="figure-1" points="clang@50 stock@20">3.4×</tickwave-ref> the rate of NXP's firmware.
-```
-
 While the pointer or the focus is on it, or a finger has tapped it, the chart rings the points, and
 its table rings their figures. Its popover lists the points as the chart's tooltip readout does. The
 arrow keys light a point, and Enter or a click opens the lit point's recording, as a click on the
@@ -1298,59 +1945,7 @@ anywhere but the chart, but not as a finger lifts. Once it's in view, the refere
 `tickwave-chart.js` from beside `tickwave.js` if the page hasn't, and the points' figures describe
 it to a screen reader. CHARTS.md, "References to points", says the rest.
 
-### `<tickwave-chart>`
-
-Measurements against a setting, such as throughput against the clock asked for: a line through each
-series' points. It's its own module, `tickwave-chart.js`, and loads nothing else:
-
-```html
-<script type="module" src="tickwave-chart.js"></script>
-
-<figure>
-  <tickwave-chart src="figure1.chart.json" legend="above" end-labels table="table-1"></tickwave-chart>
-  <figcaption>Figure 1. 4 KiB writes against the SWD clock asked for.</figcaption>
-</figure>
-```
-
-The chart draws SVG into its own children, not a shadow root, and writes its colours as attributes,
-so Firefox's reader view, and a page without its CSS, still show the figure. Its caption names it,
-and the table it names describes it. A reader picks a setting by pointing at it, tapping it or
-stepping to it with the arrow keys, and picks a series from the legend or a line's end label. A
-point can name a recording and one of its annotations. Pointing at the point opens an inset of that
-annotation, and a click opens the page's view of the recording there. On a touch screen, a tap shows
-the inset, and its popover's Open opens the view. The chart only loads `tickwave.js`, from beside
-itself, once an inset opens. It keeps the page's table that `table` names in step with the plot,
-both ways, and a `<tickwave-ref>` can ring its points.
-
-`CHARTS.md`, at the repository's root, specifies the data format, `tickwave-chart/1`, and every
-attribute, property and event. `tickwave.css` reserves a chart's room before the module defines it,
-from `--tickwave-chart-height` and `--tickwave-chart-readout-lines`, as it lays out a closed view.
-Besides the properties below, the chart reads the line patterns (`--dash-second-build`,
-`--dash-reference`, `--dash-capture-second`, `--dash-misread`), `--capture-width`,
-`--capture-opacity` and `--fault-ink`.
-
-### Styling
-
-The elements draw in the page's own colours and fonts. They read the page's CSS custom properties,
-and fall back to system colours on a page without them:
-
-| Property | Draws |
-|---|---|
-| `--ink`, `--ink-2` | text, traces, cursors; secondary text |
-| `--page`, `--surface`, `--raised` | the backgrounds under the elements and their controls |
-| `--hair`, `--rule` | dividers; control outlines |
-| `--wash` | what the pointer is on |
-| `--attention-ink` | a notice of a problem |
-| `--series-<name>` | the traces, with `series="<name>"`, and an overlaid trace whose sidecar names series `<name>`. Where the page doesn't set it, the recording's stored colour; an overlaid trace takes the sidecar's `traces[].colour`, else one by its place (above) |
-| `--dash-overlay-2`, `--dash-overlay-3`, `--dash-overlay-4` | the dash of an overlaid row's second, third and fourth trace where its sidecar gives none: dash and gap lengths in pixels at a 2 px line, scaled with the line's width. Where the page doesn't set them, `6 2 6 6`, `6 2 2 2 2 2` and `2 2 2 2 2 6` |
-| `--tickwave-role-<name>` | the lines paint role `<name>` draws, over the colour its declaration gives (ANNOTATIONS.md, "Roles") |
-| `--tickwave-role-<name>-weight` | CSS pixels the role's lines add to the line weight, from 0 to 4, with or without `px` |
-| `--tickwave-role-<name>-dash` | the role's dash and gap lengths, in line widths, as its declaration gives them: numbers apart by spaces or commas, in pairs, together at least 1. `none` draws a dashed role solid |
-| `--tickwave-line-weight` | the traces' lines in a view and an inset: an analog trace, and a digital row's levels and edges. A number of CSS pixels, with or without `px`; 1.5 where it is unset or not a positive number. A role's weight adds to it. Rules, axes, the selection and markers stay a pixel wide. The chart doesn't read it |
-| `--font-text`, `--font-figures` | labels; the readouts' figures |
-| `--tickwave-toolbar-top` | where a view's toolbar sticks, from the top of the window, while its plot is on screen, as under a page's own sticky header: any CSS length, 0 where it is unset. `none` keeps the toolbar in its place, as `top` takes no `none` and falls back to `auto`. Past the plot's foot the toolbar goes with it, so it hides none of the rows. The stuck toolbar has the viewer's background, which `::part(viewer)` sets, and a hairline in `--hair` under it, which takes no height and shows only while rows pass under it |
-| `--tickwave-panel-lines` | the most lines a view's panel takes under its tabs while it is under the rows, its content's own height under that: a whole number, 24 where it is unset or not one. Read again each time the view resizes, so a media or container query that changes it takes effect then |
-| `--tickwave-panel-beside` | the view's width from which its panel opens beside the rows rather than under them: any CSS length, `1200px` where it is unset. `none`, or a length past any view's width, keeps the panel under the rows. Compared with the view's own width, never the window's, and read again each time the view resizes |
+### Slow, failed and very large reads
 
 A digital row reads at most 2,097,152 edges for a view, and an analog row as many samples: the
 view's, and a view's width either side. Where the overview a digital row holds can't rule more out,
@@ -1382,63 +1977,7 @@ persistence view's fold need nothing of the reader. Other views of the recording
 nor do decoders that read other channels, once each channel's block index has come. Where the reads
 that open the decode fail, the rows draw without their tracks, which join them once those land.
 
-Each field of a role's look comes from the page's property where it sets one, then from the role's
-declaration. A colour neither gives comes from the role's place in the order of declarations: the
-first role in the trace's colour, the rest in ink. A dash neither gives is a solid line. A role's
-value that doesn't read, such as a weight of 5, is left to the declaration. A declared colour takes
-the face's: the day colour while the page is lighter than its ink, and the night colour while it's
-darker.
-
-The elements follow a change of face as it happens: a `data-face`, a class or a style on `<html>`
-that changes the tokens, or the system's preference. A change there that leaves the tokens alone,
-such as a header marking the page scrolled, redraws nothing. The elements take a new face in the
-frame after it changes. A view's and an inset's panels and text follow the page's CSS, and their
-canvas redraws in that frame, while a chart's colours follow the page's CSS without a redraw.
-
-Each element exposes its pieces to `::part()`. On the view: `summary`, `title`, `facts`,
-`open-button` (Open, or Close while the view is open), `download-button` (the Download link, or the
-Download button), `download-menu-button` (the Download button), `download-menu` (the list it opens),
-`download-link` (each link in the list), `download-note` (why the list holds the hand-written file
-alone), `viewer`, `toolbar`, `key`, `plot`, `hint`, `reading` (the label at the pointer),
-`row-handle`, `readout`, `pairs-button`, `pairs`, `steps`, `notice`, `record-line` (the line on the decode record), `panel`,
-`panel-bar` (its tabs), `panel-body` and `button` (each button, and the Download link). Each ⋯
-button is a `menu-button`, and its list a `menu`, each also named for its place:
-`toolbar-menu-button` and `toolbar-menu`, and likewise `selected-`, `list-`, `text-` and `track-` (a
-decoded track's ⋯); the Download button is a `menu-button` too. Each button that opens a filtered
-list is a `picker-button`, and its list a `picker`: `list-picker-button` and `list-picker` (Kinds).
-The List's Find box is `list-find`. A decoded track's controls over its name are a `track-name`,
-holding its `track-grip`, its `track-name-button` (the name, which opens its dialog) and its ⋯. The
-decoder dialog is `decoder-dialog`, its add list's field `decoder-dialog-find` and the list
-`decoder-dialog-options`. Inside `facts`, each fact is a `fact` and also `fact-length`,
-`fact-channels` or `fact-size`, with a `fact-separator` ("; ") between two. On the inset: `inset`,
-`label`, `text`, `frame`, `canvas`, `plot` (over the canvas, what the pointer and the keys reach),
-`opens-at` (its "Opens here"), `foot`, `measure`, `reading` (what the pointer or the keys lit),
-`open` (Open, at the foot's end), `key`, `notice` and `decoded-note` (over an alias's track, why its
-item doesn't show). On the reference: `popover` and `differs` (the line on the view's settings).
-
-A part an element hides stays hidden, whatever `display` a page's rule gives it. A page's slotted
-spans sit inside `title` and `facts`, and take the page's own rules.
-
-A page sets the view's summary through these properties, set on the view or above it. `tickwave.css`
-reads them too, which `::part()` can't reach, so a view styled this way keeps its height when it's
-defined:
-
-| Property | Sets | Without it |
-|---|---|---|
-| `--tickwave-summary-padding` | the summary's padding | `8px 10px 8px 14px` |
-| `--tickwave-summary-gap` | the gap between its rows, and between the text and the button | `2px 12px` |
-| `--tickwave-summary-border-width` | its border's widths | `1px` |
-| `--tickwave-summary-border-color` | its border's colour | `var(--hair)` |
-| `--tickwave-summary-background` | its background | `var(--surface)` |
-| `--tickwave-summary-radius` | its corners' radius | `10px` |
-| `--tickwave-title-size` | the title's font size | the view's |
-| `--tickwave-facts-size` | the facts' font size | `13px` |
-| `--tickwave-open-button-size` | the Open button's font size | `13px` |
-| `--tickwave-open-button-padding` | its padding | `3px 9px` |
-| `--tickwave-open-button-height` | its least height | `26px` |
-
-The title and the facts take the view's `font-size` and `line-height`. The title is weight 600, and
-breaks anywhere it must. To change that, or the facts' colour, a page styles its own spans.
+### Nothing moves under the reader
 
 Nothing moves under the reader. A readout's figures are tabular, and an inset's reading sets a
 pulse's level as wide as "high" either way, so what follows it holds still as the pointer crosses
@@ -1450,18 +1989,3 @@ final height once its footer and sidecar are in, so the data arriving moves noth
 control stays where the reader pressed it. One that opens or switches something undoes it when
 pressed again, so a view's Open button reads Close while the view is open, and it's as wide either
 way.
-
-### From the module
-
-`tickwave.js` also exports these functions:
-
-| Function | Does |
-|---|---|
-| `registerFile(file, sidecar)` | makes a local `File` a `src`. The sidecar's `.toml` and `.jsonl` files can come with it |
-| `registerLoader(loader)` | reads recordings at the URLs `loader.accepts`, asked before the loaders registered earlier |
-| `recordingInfo(src)` | what a recording holds, from its footer: title, length, channels, size, content id |
-| `previewMerge(inputs)` | several recordings on one time axis, as `tickwave merge` would put them: `inputs` is `[{src, stem}]`, each with its file's name without the extension. Resolves to `{src, merged}`: a `src` a view draws, and the preview, whose `mergedInfo` gives each channel's name (a later recording's clashing name takes its stem, as `stem/name`), `origin(channel)` the recording it comes from, and `ratios` the merged ticks in one of each recording's, as `{num, den}`. The preview ticks at the least common multiple of the recordings' rates, or at the fastest of them where the multiple has a term past 2^53, as `tickwave merge` does. Every recording starts at tick 0; a view moves them with `aligns` |
-| `resolveSidecar(src, text, annotations)` | the annotations of a sidecar whose hand-written file is `text`, checked against the recording as `tickwave annotations check` checks them. Its includes are read beside `annotations`, the sidecar's address; when that is null, from the files registered with the recording, else from the files the recording bundles. An include none of them holds is a problem. Rejects with every problem, one a line |
-| `readSidecar(src, text, annotations)` | as `resolveSidecar`, resolving to `{annotations, roles, view}`: the annotations, the roles the sidecar declares in their order, and its stored view, in ticks, or null |
-| `bundledSidecar(src)` | the hand-written file of the sidecar the recording bundles, `{name, text}`, or null where it bundles none: what a page that edits the recording's sidecar starts from. Handed back with no address, to `readSidecar` or `annotationsText`, its includes are read from the same bundle |
-| `configure({firstRead, maxDecodedBytes, cacheBytes})` | the size of the first read, from a recording's end, 32 KiB by default; the most the decoder takes from one block, overview block or strip, 64 MiB, past which it refuses the recording; and how much the page's recordings keep between them of what they decoded and read, 192 MiB |

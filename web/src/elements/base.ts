@@ -1,6 +1,7 @@
 import { indexAnnotations, NO_DECODE, NONE_DECLARED, placedAmong, readable, type Annotation, type Decode, type Declared, type Resolved, type Sidecar } from "../annotations.ts";
 import { parseSeries } from "../attributes.ts";
 import { onFaceChange, onFontsLoaded, onPixelRatioChange } from "../face.ts";
+import { takeEarly } from "../host.ts";
 import { resolvePalette, type Palette } from "../palette.ts";
 import type { Colour } from "../roles.ts";
 import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, keepOpen, LINGER_MS, sourceFor, type BundledRead } from "../registry.ts";
@@ -26,6 +27,15 @@ button:disabled { opacity: .45; cursor: default; background: transparent; }
 .figures { font-family: var(--font-figures, ui-monospace, monospace); font-stretch: var(--figures-stretch, normal);
   font-weight: var(--figures-weight, 500); font-variant-numeric: tabular-nums; font-size: 12px; }
 `;
+
+/** An element that draws, on paper: with its background, which a browser leaves out unless told, and
+ * the plot at `plot`, drawn `--drawn` wide for the screen, scaled down to the box at `box`. The
+ * tan(atan2()) divides one length by the other. */
+export const printCss = (box: string, plot: string) => `@media print {
+  :host { print-color-adjust: exact; -webkit-print-color-adjust: exact; background: var(--page, Canvas); }
+  ${box} { container-type: inline-size; }
+  ${plot} { zoom: min(1, tan(atan2(100cqw, var(--drawn, 100cqw)))); }
+}`;
 
 /** The pointer's reading over a plot, at `selector`: a box that follows the pointer, as a view's
  * timeline and a persistence view draw it. */
@@ -184,6 +194,7 @@ export abstract class TickwaveElement extends HTMLElement {
   }
 
   connectedCallback(): void {
+    takeEarly(this, (e) => this.fail(e));
     clearTimeout(this.#leaving);
     if (this.drawsWithPalette) {
       this.#unsubscribe.push(
@@ -242,8 +253,16 @@ export abstract class TickwaveElement extends HTMLElement {
 
   protected abstract update(): void;
 
-  /** The series name, from this element or the one it borrows a recording from. */
-  protected get series(): string | null {
+  /** Sets attribute `name`, or removes it for null, and for what a framework sets in null's place:
+   * undefined, or an empty text. */
+  protected reflect(name: string, value: string | null | undefined): void {
+    if (value === null || value === undefined || value === "") this.removeAttribute(name);
+    else this.setAttribute(name, value);
+  }
+
+  /** The series name, from this element or the one it borrows a recording from. Not `series`: a
+   * framework sets a property where the element has one of an attribute's name. */
+  protected get seriesNamed(): string | null {
     return parseSeries(this.getAttribute("series"));
   }
 
@@ -259,7 +278,7 @@ export abstract class TickwaveElement extends HTMLElement {
   protected refreshPalette(): void {
     if (!this.isConnected || !this.drawsWithPalette) return;
     this.#stored = this.storedColour;
-    this.palette = resolvePalette(this.#probe, this.series, this.#stored);
+    this.palette = resolvePalette(this.#probe, this.seriesNamed, this.#stored);
     this.paletteChanged();
   }
 

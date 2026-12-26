@@ -8,11 +8,13 @@
 use std::sync::Arc;
 
 use crate::decode::{
-    Block, BlockChannel, BlockRef, CANT_HOLD, DecodeError, LevelRef, MAX_DECODED, OverviewBlock,
-    Section, decode_overview_frame, decode_section, inflate_limited,
+    Block, BlockChannel, BlockRef, LevelRef, OverviewBlock, Section, decode_overview_frame,
+    decode_section,
 };
+use crate::error::{CANT_HOLD, DecodeError};
 use crate::header::{BlockRow, Declaration, DeclaredKind, LEVEL_BIT, OverviewRow};
 use crate::index::{PAGE, Page, TableIndex};
+use crate::inflate::{MAX_DECODED, inflate_limited};
 use crate::mapping::Mapping;
 use crate::model::{Break, Gap};
 use crate::overview::{self, BLOCK_BUCKETS, Column, HeldLevel, Level, Run, Settled};

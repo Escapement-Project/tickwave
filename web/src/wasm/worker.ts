@@ -104,6 +104,8 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
       return handJson(m.hand ?? "", m.where).include;
     case "tail":
       return (await recording(m.key)).tail();
+    case "read":
+      return (await recording(m.key)).read(m.from, m.to, signal);
     case "bundled":
       // Read the first time a view asks: a first draw reads nothing past the footer.
       return (await recording(m.key)).annotations(m.span, signal);

@@ -1,0 +1,35 @@
+# The sockets viewers answer on, which differ on each system. On a change to them alone: a macOS
+# runner can be hours away, and a job that gets none fails the whole run. A release runs it too
+# (release.yml), whatever changed.
+name: viewing
+
+on:
+  push:
+    branches: [main]
+    paths: [crates/viewing/**, .github/workflows/viewing.yml]
+  pull_request:
+    paths: [crates/viewing/**, .github/workflows/viewing.yml]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: viewing-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: cargo test -p escapement-tickwave-viewing
