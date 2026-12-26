@@ -64,8 +64,9 @@ rows follow it, analog and digital interleaved, and those it leaves out come aft
 give its whole order of channels, since a channel without a row is passed over, as the native
 viewer passes the stored view's.
 
-Each row has a handle on its lower edge in the names column. Drag it to set the row's height. With
-the handle focused, ↑ and ↓ move the edge 4 points, or 16 with Shift; Home and End give the row the
+Each row has a handle on its lower edge in the names column, drawn as a short bar. Drag it to set the
+row's height. While the pointer is on it, the bar is longer and in ink, and the edge shows across the
+row. With the handle focused, ↑ and ↓ move the edge 4 points, or 16 with Shift; Home and End give the row the
 least and greatest height it can take; and Enter or a double click gives it its default. AccessKit
 reads the handle's height with those bounds. A lane takes 24 to 400 points and is 24 until set; a
 trace takes at least 40. The heights live in `ViewState::heights`, by channel, and one for a channel
@@ -82,13 +83,22 @@ their heights again as the graph grows. A handle moved while they give way keeps
 height it is drawn. A graph with no trace and no height given is as tall as its rows, and a handle
 makes it taller or shorter. `Graph::row_handles(false)` turns the handles off.
 
+`Graph::grips(false)` leaves out what's drawn in the names column for the pointer to drag: the handles'
+bars, and the dots by a name whose row or track can move. They still take the pointer. The native
+viewer does that for the frame it takes a picture of. The `grip` module draws the same bar on a host's
+own edges, such as a panel's.
+
+A graph in a scrolling area that shows less than its height keeps its time axis at the foot of what
+shows, and the strip for the cursors' flags at the top. The rows scroll between them.
+
 `Graph::lanes_fill` gives the lanes a height to grow into. Those the reader hasn't sized share what
 the rows leave of it, as much each as an unset trace, up to 84 points. A handle moved then keeps the
 lanes over it at the height they are drawn.
 
 `Graph::least_height` gives the least the graph draws at: its rows, each lane at 24 points where
 the graph's height is fixed, the head bands of a shaped graph's groups ([Shaping](#shaping)), the
-time axis, the key, and the lane of notes where it shows.
+time axis, the key, the strip for the cursors' flags in a graph that has cursors, and the lane of
+notes where it shows.
 
 A channel this version can't read (FORMAT.md, "Unavailable channels") among the lanes keeps its
 row, with its name and "unavailable to this version", and draws nothing.
@@ -487,12 +497,13 @@ nor a trace's values says to Shift-drag. A press on the Live toggle stays the to
 it selects nothing, moves nothing and leaves the focus where it was, and the pointer coming onto the
 axis there says nothing.
 
-With `Graph::cursors`, a drag that starts on a cursor moves it instead: within 4 points of its line,
-over the rows or a decode's tracks, or of its tag, above the time axis. Where both are as near it
-takes B. A finger takes the tag alone, within 14 points, as it pans over the rows. The cursor keeps
-its distance from the pointer, stays inside the plot, and may cross the other. It snaps to an edge
-within 6 points, as a click does, of the digital row under the pointer, or, held by its tag with the
-pointer down there, of any digital row. Escape puts it back. Shift or `select_mode` selects over a
+With `Graph::cursors`, each cursor has a flag in a strip of its own over the rows, there whether or
+not one is placed. A drag that starts on a cursor moves it: within 4 points of its line, over the rows
+or a decode's tracks, or of its flag. Where both are as near it takes B. A finger takes the flag
+alone, within 14 points, as it pans over the rows. The cursor keeps its distance from the pointer,
+stays inside the plot, and may cross the other. It snaps to an edge within 6 points, as a click does,
+of the digital row under the pointer, or, held by its flag with the pointer up there, of any digital
+row. Escape puts it back. Shift or `select_mode` selects over a
 cursor as anywhere else. The response is `changed()` as the cursor goes. `Shown::cursor_span`, and
 so what the panel's List offers from A to B, stays as the drag found it until the search after the
 release is done, and `Cursors::moving` is true until then.
@@ -596,7 +607,7 @@ read the platform's setting. A step jumps too while the graph's own last three f
 longer than a frame at 60 Hz.
 
 The strip has a time axis along its foot. A click or a drag on it centres the window. A handle
-at each end of the window drags that end, at least one tick short of the other.
+at each end of the window, with a grip on it, drags that end, at least one tick short of the other.
 
 ## Shaping
 
@@ -696,6 +707,12 @@ core's own values draw ([Overlaid rows](#overlaid-rows)). `from_visuals` leaves 
 `rule` draws a persistence view's anchor rule ([Persistence views](#persistence-views)): the face's
 rule colour, the design system's `--rule`, or from `from_visuals` the text colour mixed into the
 panel's, further toward the text than `hair`.
+
+`grip` draws what the pointer drags, at rest. It has to stand out on whatever your window puts under the
+graph's names, so pick one with 3:1 against that and against `surface`. `raised` is the ground of the
+side panel's head. A window that puts the graph on another colour than `surface` can fill
+`Shown::ground` with that first, as the native viewer does: it's the notes, the rows and the time axis,
+without the names or the cursors' flags.
 
 ## The stored view
 
@@ -804,15 +821,14 @@ start and length, and a click selects it, outlined in ink. A double click zooms 
 does.
 
 Where the side panel is placed, a track's name is a button that opens its analysis's decoder dialog
-(below). While the pointer is over the name's row, or one of its controls has the focus, a grip and
-a ⋯ show after the name, so the name stays whole. Where they reach the row's label, they cover all
-of it. A drag of the
-grip up or down moves the track among its siblings, those reading the same analysis or the wire
-analyses among themselves, and so do the up and down arrows while the grip has the focus. While the
+(below). A track that has siblings, those reading the same analysis or the wire analyses among
+themselves, has a grip left of its name. A drag of the grip up or down moves the track among them, and
+so do the up and down arrows while the grip has the focus. While the
 grip is held, the track shows faded where it would land, and the tracks it passes move aside. Let
-go, it lands there; Escape first puts it back. A track with no sibling has its grip disabled and
-dimmed, and the grip's hover text says why. The ⋯ holds Move up and Move down, each disabled at its
-end of the siblings, and Remove, which removes the track with what reads it. A track moves with
+go, it lands there; Escape first puts it back. While the pointer is over the name's row, or one of its
+controls has the focus, a ⋯ shows after the name, so the name stays whole. Where it reaches the row's
+label, it covers all of it. The ⋯ holds Move up and Move down, each disabled at its end of the
+siblings, and Remove, which removes the track with what reads it. A track moves with
 everything stacked on it, its table moving in the recipe with theirs, and nothing decodes again.
 Whenever the tracks change order, each slides to its new place over 150 ms, quick at first, and a
 track fades as it is picked up and put down. With `Graph::motion(false)` they move and fade at once.
