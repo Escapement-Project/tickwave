@@ -1,3 +1,6 @@
+#[path = "../../../look/tests/drawn/mod.rs"]
+mod drawn;
+
 use std::fs;
 
 use escapement_tickwave_viewing::{Listener, Reply, Silent, Viewer};
@@ -333,12 +336,172 @@ fn the_commands_take_what_is_selected_else_the_window() {
     }
 }
 
+/// A view of `channels` of the recording at `path`, over ticks 100 to 900.
+fn view_of(path: &Path, channels: &[&str]) -> Viewing {
+    let id = read_footer(path).unwrap().2.header.content_id;
+    let mut v = shows();
+    v.recording.path = Some(path.display().to_string());
+    v.recording.id = Some(id.to_string());
+    v.window = over(100, 900);
+    v.recipe = None;
+    v.channels = vec![v.channels[0].clone(); channels.len()];
+    for (channel, name) in v.channels.iter_mut().zip(channels) {
+        channel.name = (*name).into();
+    }
+    v
+}
+
+#[test]
+fn the_commands_ask_more_of_the_channels_shown() {
+    let energy = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures/energy.tickwave");
+    let path = energy.canonicalize().unwrap();
+    let at = path.display();
+    let mut v = view_of(&path, &["DIO0", "V", "P"]);
+    assert_eq!(
+        commands(&v),
+        format!(
+            "
+  To ask more of ticks 100 to 900:
+    tickwave look --window 100..900 {at} DIO0 V P
+    tickwave edges --window 100..900 {at} DIO0
+    tickwave measure --window 100..900 {at} DIO0
+    tickwave render --window 100..900 --channel=DIO0 --channel=V --channel=P -o shown.svg {at}
+"
+        )
+    );
+    // What's selected goes before the window, and a point is a tick wide either side.
+    v.selection = Some(over(300, 300));
+    assert!(commands(&v).contains("ticks 299 to 301:\n    tickwave look --window 299..301 "));
+    // Every channel is what `look` has without a name.
+    let every = view_of(&path, &["P", "DIO0", "range", "under_range", "I", "V"]);
+    let said = commands(&every);
+    assert!(
+        said.contains(&format!("look --window 100..900 {at}\n")),
+        "{said}"
+    );
+    assert!(
+        said.contains(&format!(
+            "edges --window 100..900 {at} DIO0 range under_range\n"
+        )),
+        "{said}"
+    );
+    // Of analog channels alone there are no edges to list.
+    let analog = commands(&view_of(&path, &["V"]));
+    assert!(
+        !analog.contains("edges") && !analog.contains("measure"),
+        "{analog}"
+    );
+    assert_eq!(analog.lines().count(), 4, "{analog}");
+}
+
+#[test]
+fn no_command_asks_what_has_no_answer() {
+    let energy = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures/energy.tickwave");
+    let shown = view_of(&energy, &["DIO0", "V"]);
+    assert_ne!(commands(&shown), "");
+    // Another recording lies there by now.
+    let mut other = shown.clone();
+    other.recording.id = Some("blake3:other".into());
+    let mut past = shown.clone();
+    past.window = over(2_880_000, 2_890_000);
+    let mut before = shown.clone();
+    before.window = over(-900, 0);
+    let mut unknown = shown.clone();
+    unknown.channels.truncate(1);
+    unknown.channels[0].name = "gone".into();
+    // Its times are of each occurrence.
+    let mut eye = shown.clone();
+    eye.persistence = Some(Persistence {
+        id: "eye".into(),
+        label: None,
+        window: None,
+        selection: None,
+        cursors: Cursors::default(),
+    });
+    let mut unsaved = shown.clone();
+    unsaved.recording.saved = false;
+    for v in [other, past, before, unknown, eye, unsaved] {
+        assert_eq!(commands(&v), "");
+    }
+    // Two of these need something that this version doesn't know.
+    let unavailable = energy.with_file_name("unavailable.tickwave");
+    let said = commands(&view_of(&unavailable, &["V", "I", "E", "D"]));
+    assert!(said.contains(".tickwave I D\n"), "{said}");
+    // One moved or trimmed is elsewhere in the file than in the view.
+    let mut shaped = view_of(&energy, &["DIO0", "V", "I"]);
+    shaped.channels[0].moved = Some(t(5));
+    shaped.channels[2].kept = Some(over(0, 50));
+    let said = commands(&shaped);
+    assert!(!said.contains("DIO0") && !said.contains(" I"), "{said}");
+    assert!(said.contains(" V\n"), "{said}");
+}
+
+#[test]
+fn eight_channels_edges_are_enough() {
+    let names: Vec<String> = (1..=9).map(|k| format!("D{k}")).collect();
+    let wave = json!({"wave": [100, 100]});
+    let channels: serde_json::Map<_, _> = names.iter().map(|n| (n.clone(), wave.clone())).collect();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nine.tickwave");
+    fs::write(&path, drawn::recording(&json!({"channels": channels}))).unwrap();
+    let names: Vec<&str> = names.iter().map(|n| &**n).collect();
+    let said = commands(&view_of(&path, &names));
+    let edges = said.lines().find(|l| l.contains("tickwave edges")).unwrap();
+    assert!(edges.ends_with(" D1 D2 D3 D4 D5 D6 D7 D8"), "{edges}");
+}
+
+/// Each command, as a shell and then `tickwave` read it, names the channels it's of.
+#[cfg(unix)]
+#[test]
+fn the_commands_name_a_channel_however_its_called() {
+    use clap::Parser as _;
+
+    let wave = json!({"wave": [100, 100, 100, 100, 100]});
+    let names = ["-x", "two words", "A:rise", "it's", "é", "a\u{1b}[2J"];
+    let channels: serde_json::Map<_, _> = names
+        .iter()
+        .map(|n| (n.to_string(), wave.clone()))
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("two words.tickwave");
+    fs::write(&path, drawn::recording(&json!({"channels": channels}))).unwrap();
+    let said = commands(&view_of(&path, &names));
+    assert!(!said.contains('\u{1b}'), "{said:?}");
+    let mut read = Vec::new();
+    for line in said.lines().filter_map(|l| l.strip_prefix("    ")) {
+        let split = format!("for word in {line}; do printf '%s\\0' \"$word\"; done");
+        let split = std::process::Command::new("sh")
+            .args(["-c", &split])
+            .output()
+            .unwrap();
+        let split = String::from_utf8(split.stdout).unwrap();
+        let cli = crate::Cli::try_parse_from(split.trim_end_matches('\0').split('\0'));
+        let (recording, channels) = match cli.unwrap().command {
+            crate::Command::Look(a) => (a.recording, a.channels),
+            crate::Command::Edges(a) => (a.recording, a.channels),
+            crate::Command::Measure(a) => (a.recording, vec![a.channel]),
+            crate::Command::Render(a) => (a.recording, a.channels),
+            _ => panic!("{line}"),
+        };
+        assert_eq!(recording, path);
+        read.push(channels);
+    }
+    let shown: Vec<String> = names[..5].iter().map(|n| n.to_string()).collect();
+    let edges = ["-x", "two words", "A:rise:edge", "it's", "é"].map(String::from);
+    assert_eq!(
+        read,
+        [shown.clone(), edges.to_vec(), vec!["-x".into()], shown]
+    );
+    let first = commands(&view_of(&path, &["A:rise"]));
+    assert!(first.contains(" A:rise:rise\n"), "{first}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_path_is_quoted_as_the_shell_takes_it() {
     for path in ["/r/uart.tickwave", "/r/two words", "/r/it's $HOME; `x`"] {
         let echo = std::process::Command::new("sh")
-            .args(["-c", &format!("printf %s {}", quoted(path))])
+            .args(["-c", &format!("printf %s {}", crate::words::quoted(path))])
             .output()
             .unwrap();
         assert_eq!(String::from_utf8(echo.stdout).unwrap(), path);

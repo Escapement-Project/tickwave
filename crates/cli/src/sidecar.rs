@@ -118,7 +118,8 @@ pub fn note(
     Err(Exit(NOT_THERE).into())
 }
 
-fn note_in(sidecar: &Path, notes: &annotations::Checked, id: &str) -> Result<Note> {
+/// The note `id` of `notes`, the sidecar `sidecar` resolved.
+pub fn note_in(sidecar: &Path, notes: &annotations::Checked, id: &str) -> Result<Note> {
     if let Some(note) = Note::of(notes, id) {
         return Ok(note);
     }

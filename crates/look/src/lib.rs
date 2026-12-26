@@ -14,18 +14,22 @@ mod extra;
 mod follows;
 mod lengths;
 mod levels;
+mod pairs;
 mod pieces;
 mod stretches;
+mod swings;
 mod unit;
 
 pub use beside::{Beside, beside};
 pub use edges::{Edges, Unseen};
 pub use extra::ExtraEdge;
 pub use follows::{After, Follows};
-pub use lengths::{Class, Lengths};
+pub use lengths::{Class, Figures, Lengths};
 pub use levels::{Analog, Between, Burst, Bursts, Level, analog};
+pub use pairs::{Found, pairs};
 pub use pieces::{Piece, pieces};
 pub use stretches::{Stretch, Stretches};
+pub use swings::{Back, Swings, swings};
 pub use unit::Unit;
 
 use std::ops::Range;
