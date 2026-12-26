@@ -558,6 +558,7 @@ export class ShapingEditor {
         const x = this.#host.plot.xAt(ends[j]);
         h.hidden = x < l.plotLeft - 1 || x > l.plotRight + 1;
         h.style.left = `${x}px`;
+        h.style.setProperty("--room", `${l.width - x}px`);
         h.style.top = `${r.top}px`;
         h.style.height = `${r.height}px`;
         h.setAttribute("aria-valuetext", formatInterval(ends[j], own.timebase, readingStep(own, [i])));
