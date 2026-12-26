@@ -25,7 +25,7 @@ the recording's times. For Rust hosts, `import::export_vcd` writes one.
 rate that has a sample at every edge, or the one you give with `--rate`, and says what fell between
 two samples. For Rust hosts, `import::export_sr` writes one.
 
-Both viewers export too: Export… in the web view's ⋯ menu and in the native viewer's View menu. Choose
+Both viewers export too: Export… in the web view's ⋯ menu and in the native viewer's File menu. Choose
 the format, and the whole recording, what's on screen or your selection. On a page, it's there where
 the view has `download`.
 
@@ -139,7 +139,7 @@ used to ask only about notes.
 
 Save puts your notes in the recording, in both viewers, so the file you send has them. The page's
 button beside "Edit annotations" used to give the sidecar alone, and the native viewer wrote it
-beside the recording. The sidecar on its own is in the menu beside Save. In the native viewer, notes
+beside the recording. The sidecar on its own is in the menu beside Save, or in the native viewer's File menu. There, notes
 you opened from a sidecar's file still go back to that file.
 
 On the Open page, the wheel over the plot zooms without a click first, and over a channel's value
@@ -170,8 +170,14 @@ where it read 3.300610500 mW.
 A channel whose own unit has a prefix, such as mA, reads as 5 µA or 5 A where it read as 5 mmA or
 5 kmA.
 
+The native viewer has menus: File, View and Help. What opens, adds, saves and exports is in File, so the
+toolbar is left with what you read a capture with. Open recent has the last ten things you opened, and
+so does the window while nothing's open. New window opens another beside it. Save is a button while your
+notes have changes, and Ctrl+S saves at any time. F1 lists every key, and About has the version and the
+licences.
+
 Both viewers save a picture of the plot as it stands, cursors and selection included, as a PNG:
-"Save a picture" in the page's ⋯ menu, and in the native viewer's View menu.
+"Save a picture" in the page's ⋯ menu, and in the native viewer's File menu.
 
 On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
 
@@ -762,7 +768,7 @@ that table.
 
 A capture can take the setup of a recording you've saved: its channels' names, units and order, the
 ones it hides, and its decoders. On the Open page, choose Use the setup of a recording… from the menu
-beside Save. In the native viewer it's under the ▾ beside Open…. It goes by the instrument's own name
+beside Save. In the native viewer it's in the File menu. It goes by the instrument's own name
 for each channel.
 
 A drag that starts at the very end of a row no longer trims the channel, and a click there places a

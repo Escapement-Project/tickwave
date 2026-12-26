@@ -86,20 +86,22 @@ That's for your account only. The commands come from the packages `desktop-file-
 
 ## Opening something
 
-Press Open… (Ctrl+O, or Cmd+O on a Mac), or drop a file on the window. The ▾ beside it has Open a
-folder…, for a Logic 2 export. The app takes [what the Open page
+Choose Open… in the File menu (Ctrl+O, or Cmd+O on a Mac), or drop a file on the window. For a Logic 2
+export, choose Open a folder…. The app takes [what the Open page
 takes](viewer.md#opening-a-recording), and converts a capture first. A few things are different:
 
+- **What you opened last** is under Open recent, and in the window while nothing's open. It has the last
+  ten. An address with a `?` in it isn't kept, because that part can hold a password.
 - **Notes beside a recording open with it.** You only choose `capture.tickwave`, and the app finds
   `capture.annotations.toml` next to it. That's its sidecar, a text file of notes and decoders. Open
   annotations… takes another one.
 - **A file you drop opens in place of the one you have.** On the page, dropping it on the recording
-  adds it to that one. Here [Add…](#merging-recordings) does that.
-- **An address** goes in Open an address… (Ctrl+L), also in the ▾. It has to be a recording's. If
+  adds it to that one. Here [Add a recording…](#merging-recordings) does that.
+- **An address** goes in Open an address… (Ctrl+L). It has to be a recording's. If
   there's a sidecar, give its address too, because the app doesn't look for one. You only download
   the parts you look at, if the server can send parts of a file.
 
-To have two recordings side by side, start the app twice.
+For two recordings side by side, choose New window (Ctrl+N).
 
 ### From the command line
 
@@ -129,19 +131,20 @@ options. The app has to be beside `tickwave`, or on your `PATH`.
 | Panel | It's there as soon as you have a decoder. The arrow at its top right folds it away |
 | Add decoder…, in the ⋯ menu | Decoders |
 | Fit the whole capture, and zooming, in the ⋯ menu | View |
-| Save a picture, in the ⋯ menu | View. The picture has the rows that the window shows, so make the window taller for more |
-| Export…, in the ⋯ menu | View |
+| Save a picture, in the ⋯ menu | File. The picture has the rows that the window shows, so make the window taller for more |
+| Export…, in the ⋯ menu | File |
 | Show 2 hidden channels, in the ⋯ menu | Channels |
 | the readout | A, B and Δt are always at the bottom. Measurements opens the rest |
 | Edit annotations | Edit |
-| Details | View, then Recording details |
+| Details | File, then Recording details |
 | Persistence view | Persistence, at the end of the toolbar. It's only there if the recording comes with one |
 | Trim every channel to the selection, beside Save | Trim to the selection, beside Save |
-| Use the setup of a recording…, beside Save | the ▾ beside Open… |
+| Use the setup of a recording…, beside Save | File |
 | Shape again, beside Save | the same button as Save, once you've saved |
-| the day and night switch | Desktop, which follows your desktop until you choose Day or Night |
+| the day and night switch | View. It follows your desktop until you choose Day or Night |
 
-[The keys](viewer.md#keys) are the same. Home also works if you haven't clicked in the plot.
+[The keys](viewer.md#keys) are the same, and Home also works if you haven't clicked in the plot. Press
+F1, and the app lists every key it has. Alt+F, Alt+V and Alt+H open the menus.
 
 ## What the page doesn't have
 
@@ -163,7 +166,8 @@ options. The app has to be beside `tickwave`, or on your `PATH`.
 ## Saving your notes
 
 Edit opens the editor beside the plot, and it works [as on the
-page](viewer.md#editing-annotations). Save then writes to your disk. Where depends on where the notes
+page](viewer.md#editing-annotations). Once you've changed something, there's a Save button at the right
+end of the toolbar, and Ctrl+S does the same. It writes to your disk. Where depends on where the notes
 are, and the editor names the file at its top:
 
 | Your notes are | Save writes |
@@ -182,11 +186,11 @@ before you've saved, the app asks. Discard changes… takes you back to the last
 If another program changed the notes on your disk in the meantime, Save says they "changed on disk",
 and doesn't write over them. Save yours as a copy, as below, and open the file again.
 
-The ▾ beside Save has two more ways:
+The File menu has two more ways:
 
-- **Sidecar on its own…** puts the notes in a file of their own, for a page that keeps the two
+- **Save the sidecar on its own…** puts the notes in a file of their own, for a page that keeps the two
   apart. Save writes that file from then on.
-- **Copy of the recording with the notes…** leaves the file you opened as it is.
+- **Save a copy of the recording with the notes…** leaves the file you opened as it is.
 
 ## Naming and trimming a capture
 
@@ -202,14 +206,14 @@ first.
 
 ## Merging recordings
 
-Add… puts another recording, or another capture, on the same time axis. Its ▾ has Add an export's
-folder…, for a Logic 2 export. You line them up [as on the
+Add a recording…, in the File menu, puts another recording or another capture on the same time axis. For
+a Logic 2 export, choose Add an export's folder…. You line them up [as on the
 page](converter.md#adding-another-capture), and Save asks where the merged recording should go.
 [What comes along](converter.md#what-comes-along) says what happens to each one's notes.
 
 - **A decoder you add before you save** goes into the merged recording. On the page you'd save first.
 - **Edit is off** until you've saved.
-- **Add… is off** for a recording you opened by its address. Download it first.
+- **A recording you opened by its address** can't be added to. Download it first.
 
 ## When something won't open
 
@@ -246,6 +250,8 @@ an eye stays on the toolbar until you close the app.
 | Linux | `~/.config/tickwave` | `~/.cache/tickwave` |
 | macOS | `~/Library/Application Support/tickwave` | `~/Library/Caches/tickwave` |
 | Windows | `%APPDATA%\tickwave` | `%LOCALAPPDATA%\tickwave` |
+
+Your settings have the list of what you opened last. Clear the list, at its end, empties it.
 
 The temporary files are a capture's recording until you save it, what the app unzipped, and a
 recording from a server that only sends it whole, which can be up to 1 GiB. They go when you open
