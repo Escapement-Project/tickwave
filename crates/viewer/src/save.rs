@@ -71,9 +71,7 @@ impl Chosen {
     pub fn plain(described: &Described) -> Self {
         let defaults = Settings::default();
         Self {
-            channels: (described.channels.iter())
-                .map(|c| (c.name.clone(), c.name.clone()))
-                .collect(),
+            channels: described.as_named(),
             rate: None,
             title: None,
             meta: Vec::new(),

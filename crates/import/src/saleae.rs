@@ -30,7 +30,7 @@ use escapement_tickwave_format::model::{
 };
 use serde::Deserialize;
 
-use crate::input::{self, Input, Items};
+use crate::input::{self, Input, Items, Open};
 
 const MAGIC: &[u8; 8] = b"<SALEAE>";
 /// The longest header, read whole before the version is known.
@@ -870,6 +870,11 @@ pub type ExportFile = (PathBuf, Arc<dyn Input>);
 
 /// The `.bin` files in `dir`, each opened.
 pub fn export_files(dir: &Path) -> Result<Vec<ExportFile>, Error> {
+    export_files_by(dir, &input::map)
+}
+
+/// `export_files`, each opened by `open`.
+pub(crate) fn export_files_by(dir: &Path, open: &Open) -> Result<Vec<ExportFile>, Error> {
     let io = |source| Error::Io {
         path: dir.to_owned(),
         source,
@@ -878,7 +883,7 @@ pub fn export_files(dir: &Path) -> Result<Vec<ExportFile>, Error> {
     for entry in std::fs::read_dir(dir).map_err(io)? {
         let path = entry.map_err(io)?.path();
         if path.extension().is_some_and(|e| e == "bin") && path.is_file() {
-            match input::map(&path) {
+            match open(&path) {
                 Ok(input) => files.push((path, input)),
                 Err(source) => return Err(Error::Io { path, source }),
             }

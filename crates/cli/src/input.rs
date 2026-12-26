@@ -90,7 +90,7 @@ pub fn open(path: &Path) -> Result<(Data, u64, Footer)> {
     report_skipped(&described.skipped);
     let line = line(&capture, &described, path);
     let channels = match &capture {
-        Capture::Saleae(_) => each(&described),
+        Capture::Saleae(_) => described.as_named(),
         _ => Vec::new(),
     };
     let mut out = Cursor::new(Vec::new());
@@ -143,13 +143,6 @@ fn capture_at(path: &Path) -> Result<Capture> {
     Capture::at(path).with_context(|| reading(path))
 }
 
-/// Each channel offered, under its own name.
-fn each(described: &Described) -> Vec<(String, String)> {
-    (described.channels.iter())
-        .map(|c| (c.name.clone(), c.name.clone()))
-        .collect()
-}
-
 /// The recording `tickwave convert` is told to write the capture at `path` to: beside it, by its
 /// name.
 pub fn kept_as(path: &Path) -> PathBuf {
@@ -175,7 +168,7 @@ fn line(capture: &Capture, described: &Described, path: &Path) -> String {
     };
     let mut line = format!("tickwave convert {from} {}", word(path));
     if from == "saleae" {
-        for (stem, name) in each(described) {
+        for (stem, name) in described.as_named() {
             line += &format!(" --channel {}", quoted(&format!("{stem}={name}")));
         }
     }
