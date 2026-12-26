@@ -105,11 +105,16 @@ impl<'a> Opened<'a> {
 
     /// The error for a channel that isn't there, which says what is, with a `hint` after it.
     pub fn no_channel(&self, name: &str, hint: &str) -> anyhow::Error {
-        let has: Vec<&str> = self.rec.channels().iter().map(|c| &*c.name).collect();
-        let (file, has) = (self.path.display(), there_are(&has));
-        let why = format!("{file}: no channel {name:?}; the recording has {has}{hint}");
-        Exit::saying(NOT_THERE, why)
+        no_channel(self.path, &self.rec, name, hint)
     }
+}
+
+/// `Opened::no_channel` for the recording `rec` at `path`.
+pub fn no_channel(path: &Path, rec: &Recording, name: &str, hint: &str) -> anyhow::Error {
+    let has: Vec<&str> = rec.channels().iter().map(|c| &*c.name).collect();
+    let (file, has) = (path.display(), there_are(&has));
+    let why = format!("{file}: no channel {name:?}; the recording has {has}{hint}");
+    Exit::saying(NOT_THERE, why)
 }
 
 /// Which of a channel's edges a name picks: `SCL:rise` is its rises.

@@ -17,6 +17,10 @@ Both viewers open CSV files. Choose or drop one, and it converts first, as a VCD
 that can't be read says which row and column stopped it, and the list of channels names each column
 left out, with why.
 
+Every command exits with status 5 if the recording has no channel by a name you gave, so a script can
+tell a wrong name from a broken file. `render`, `decode`, `convert` and `merge` exited with 1. For
+Rust hosts, `no_channel` on the errors of `import::convert` and `import::merge` says the same.
+
 `tickwave export` writes a recording as a VCD, for a simulator or another tool that reads one. Wires
 are `x` and reals `nan` where samples were lost. `--channel` and `--window` pick a part, which keeps
 the recording's times. For Rust hosts, `import::export_vcd` writes one.

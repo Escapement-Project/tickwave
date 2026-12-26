@@ -87,6 +87,16 @@ pub enum Error {
         anchor: String,
         why: String,
     },
+    #[error(
+        "input {input} ({stem}): its anchor {anchor}: it has no channel {name:?}; it has {has:?}"
+    )]
+    AnchorNoChannel {
+        input: usize,
+        stem: String,
+        anchor: String,
+        name: String,
+        has: Vec<String>,
+    },
     /// The inputs' generators declare one paint role differently, or a declaration breaks a rule
     /// (ANNOTATIONS.md, "Roles"): every problem, joined.
     #[error("the inputs' paint roles: {0}")]
@@ -234,6 +244,16 @@ pub enum Error {
     /// The progress's stop flag was set (`Progress::stop`).
     #[error("the merge was stopped")]
     Stopped,
+}
+
+impl Error {
+    /// Whether a channel that was asked for isn't in an input, or in the merge.
+    pub fn no_channel(&self) -> bool {
+        matches!(
+            self,
+            Self::NoChannel { .. } | Self::AnchorNoChannel { .. } | Self::NoOutput { .. }
+        )
+    }
 }
 
 /// A recording to merge, as `recording::open` gives it, with what the model does not hold.
@@ -1211,10 +1231,13 @@ fn anchored(
                 "{channel:?} is a derived channel, and an edge is a digital channel's"
             )));
         }
-        return Err(refused(format!(
-            "it has no channel {channel:?}; it has {:?}",
-            r.channels.iter().map(|c| &c.name).collect::<Vec<_>>()
-        )));
+        return Err(Error::AnchorNoChannel {
+            input: number,
+            stem: input.stem.clone(),
+            anchor: anchor.to_string(),
+            name: channel.clone(),
+            has: r.channels.iter().map(|c| c.name.clone()).collect(),
+        });
     };
     let ch = &r.channels[c];
     if !matches!(ch.data, ChannelData::Digital(_)) {

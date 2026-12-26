@@ -24,7 +24,7 @@ use tracing::span::EnteredSpan;
 use tracing::{info, info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
-use crate::question::digital;
+use crate::question::{digital, no_channel};
 use crate::sidecar::{self, Note, SidecarFiles};
 use crate::{RenderArgs, record};
 
@@ -457,15 +457,7 @@ fn drawn(
             names.push(name.clone());
         }
     }
-    let named = |n: &String| {
-        rec.channel(n).with_context(|| {
-            let has: Vec<&str> = rec.channels().iter().map(|c| &*c.name).collect();
-            format!(
-                "{}: no channel {n:?}; the recording has {has:?}",
-                path.display()
-            )
-        })
-    };
+    let named = |n: &String| (rec.channel(n)).ok_or_else(|| no_channel(path, rec, n, ""));
     let channels = names.iter().map(named).collect::<Result<_>>()?;
     let lengths = (asked.lengths.iter())
         .map(|n| named(n).and_then(|c| digital(path, rec, c)))
