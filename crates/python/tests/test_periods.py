@@ -28,6 +28,45 @@ def test_periods_are_the_rises_apart(energy):
         assert isinstance(read.least, int)
 
 
+def test_a_period_has_a_high_time_and_one_speed_or_more():
+    """Held to `tickwave measure`, which has them by the same names or as a pulse's median."""
+    speeds = set()
+    for name, channel in (
+        ("smbus", "SCL"),
+        ("spi", "SCK"),
+        ("cjtag", "TCKC"),
+        ("i2c", "SCL"),
+        ("uart", "RX"),
+    ):
+        path = made.TESTDATA / f"decoders/{name}.tickwave"
+        rec = tickwave.open(path)
+        half = f"{rec.length // 3}..{rec.length // 2}"
+        for window in (f"0..{rec.length}", half):
+            start, stop = map(int, window.split(".."))
+
+            def measured(*what):
+                out = made.tickwave("measure", path, "--window", window, "--json", *what)
+                return json.loads(out.splitlines()[1])
+
+            high = measured(f"{channel}:fall", "--after", f"{channel}:rise")
+            read = rec.periods(channel, start, stop - 1)
+            assert read.high == high["median"]
+            assert read.mixed == measured(channel)["mixed"]
+            speeds.add(read.mixed)
+        pulses = [f - r for r, f in zip_pulses(rec.edges(channel))]
+        assert rec.periods(channel).high == sorted(pulses)[(len(pulses) - 1) // 2]
+    assert speeds == {False, True}
+
+
+def zip_pulses(edges):
+    """Each rise with the fall after it, but where a gap lies between."""
+    ticks, falls = edges.ticks.tolist(), set(edges.falls.tolist())
+    gaps = edges.unknown.tolist()
+    for a, b in zip(ticks, ticks[1:], strict=False):
+        if a not in falls and b in falls and not any(a < lost <= b for lost, _ in gaps):
+            yield a, b
+
+
 def test_no_period_runs_across_a_gap():
     rec = tickwave.open(made.TESTDATA / "decoders/i2c.tickwave")
     edges = rec.edges("SCL")
@@ -73,6 +112,9 @@ def test_an_edge_at_stop_ends_a_period():
     assert rec.periods("SCK", rises[0], rises[1]).count == 1
     assert rec.periods("SCK", rises[0], rises[1] - 1).count == 0
     assert rec.periods("SCK", rises[0] + 1, rises[2]).count == 1
+    fall = rec.edges("SCK").falls[0]
+    assert rec.periods("SCK", rises[0], fall).high == fall - rises[0]
+    assert rec.periods("SCK", rises[0], fall - 1).high is None
 
 
 def test_no_period_has_no_figures(energy):
@@ -80,6 +122,7 @@ def test_no_period_has_no_figures(energy):
     for span in ((5, 5), (rec.length + 1, rec.length + 10), (0, 1)):
         read = rec.periods("SCK", *span)
         assert (read.count, read.mean, read.least, read.most) == (0, None, None, None)
+        assert (read.high, read.mixed) == (None, False)
     with pytest.raises(ValueError, match="V is analog, and this reads digital channels"):
         energy.periods("V")
 
@@ -106,5 +149,6 @@ def test_a_period_of_a_slower_clock_is_exact(tmp_path):
     read = rec.periods("B")
     assert read.least == read.most == 3 * Fraction(10**9, 400_000_009)
     assert read.mean == pytest.approx(float(read.least))
+    assert read.high == Fraction(10**9, 400_000_009)
     # Each edge is at the tick at or before it, so the ticks alone say 7 or 8.
     assert set(np.diff(rec.edges("B").rises)) == {7, 8}
