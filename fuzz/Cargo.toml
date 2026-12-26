@@ -26,6 +26,7 @@ escapement-tickwave-decode = { version = "0.3.0", path = "../crates/decode", fea
 escapement-tickwave-decoders = { version = "0.3.0", path = "../crates/decoders", features = ["recipe"] }
 escapement-tickwave-format = { version = "0.3.0", path = "../crates/format", features = ["edit"] }
 escapement-tickwave-import = { version = "0.3.0", path = "../crates/import" }
+escapement-tickwave-look = { version = "0.3.0", path = "../crates/look" }
 escapement-tickwave-view = { version = "0.3.0", path = "../crates/view" }
 fastrand = "2"
 libfuzzer-sys = { version = "0.4.13", optional = true }

@@ -101,6 +101,7 @@ the screen, and where to start for a change.
 | `crates/decode` | the rules a protocol decoder keeps, and the host that runs one |
 | `crates/decoders` | the decoders themselves |
 | `crates/present` | what a view says about decoded items |
+| `crates/look` | what `tickwave look` can say of a capture nobody has described |
 | `crates/render` | `tickwave render`'s pictures |
 | `crates/egui` | the native renderer, for any egui program |
 | `crates/desktop` | the project's look for its desktop apps |

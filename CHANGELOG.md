@@ -58,6 +58,11 @@ the window, what you selected, the cursors, the channels, and the decoders with 
 run with, saved or not, as tables that `tickwave decode --recipe` takes. It only reads. Once a
 program has asked, an eye on the viewer's toolbar says so.
 
+`tickwave look` says what each channel of a capture does and what stands out, for a first look at one
+you don't know: its edges, the lengths of its pulses, its bursts or levels, which channel follows
+which, and what's unlike the rest, with the channels whose edges are beside it. Where a line reads as
+UART, SWD, I2C or CAN, it gives the command that decodes it. `--json` gives the same to a script.
+
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
 or have it measure the rate from the line. It marks the bytes that may not begin at a start bit,
