@@ -1034,6 +1034,9 @@ pub struct Shown {
     /// and the bars past its end, and without the cursors' strip where none is placed or a lane
     /// of notes that shows none in the window.
     pub picture: Rect,
+    /// What the capture is drawn on: the lane of notes, the rows and the time axis, right of the
+    /// names and under the cursors' strip, as far as the host shows them.
+    pub ground: Rect,
     /// The columns the lanes were drawn in, from the answer held; none before one has come. A
     /// track bins its density in them, so a bin lies under the column it counts.
     pub grid: Option<Grid>,
@@ -1098,6 +1101,7 @@ impl Shown {
             y: (0.0, 1.0),
             traces: Vec::new(),
             picture: Rect::NOTHING,
+            ground: Rect::NOTHING,
             grid: None,
             reading: None,
             cursor_span: None,
@@ -3462,6 +3466,10 @@ impl Widget for Graph<'_> {
                 |t| t.y,
             ),
             traces: traces.iter().map(|r| (r.channel, r.y)).collect(),
+            ground: Rect::from_x_y_ranges(
+                layout.plot.x_range(),
+                layout.strip.map_or(layout.rect.top(), |s| s.bottom())..=layout.axis.bottom(),
+            ),
             picture: {
                 let sides = self.shape.as_ref().map_or(0.0, |_| shaping::GRIP);
                 let bare = notes

@@ -1,15 +1,15 @@
 //! The viewer's own look, over the one `escapement-tickwave-desktop` installs: its buttons stand up
-//! off their ground, and what opens a list says so.
+//! off their ground, what opens a list says so, and what the pointer drags shows its grip.
 
 use eframe::egui::{
-    self, Atom, Button, Color32, Context, CornerRadius, Rect, Shadow, Shape, Stroke, StrokeKind,
-    Theme, Ui, epaint::RectShape, pos2, vec2,
+    self, Atom, Button, Color32, Context, CornerRadius, Margin, Painter, Rect, Shadow, Shape,
+    Stroke, StrokeKind, Theme, Ui, epaint::RectShape, layers::ShapeIdx, pos2, vec2,
 };
 use egui::class::{ClassName, HasClasses as _};
 use egui::theme::{DefaultStyle, StyleProvider};
 use egui::widget_style::{ButtonStyle, StyleArgs, WidgetState};
 use escapement_tickwave_desktop::{DAY, Face, NIGHT};
-use escapement_tickwave_egui::Palette;
+use escapement_tickwave_egui::{Palette, grip};
 
 /// A button that is its name alone until the pointer is on it or its menu is open: a menu's.
 const PLAIN: ClassName = ClassName::from_static("tickwave::plain");
@@ -154,6 +154,101 @@ pub(crate) fn between(ui: &Ui, palette: &Palette, first: Rect, last: Rect) -> Sh
         StrokeKind::Inside,
     )
     .into()
+}
+
+/// What the capture is drawn on at `at`: `surface`, with an edge where it meets what is round it.
+pub(crate) fn sheet(palette: &Palette, at: Rect) -> Shape {
+    let edge = Stroke::new(1.0, palette.hair);
+    let ends = [at.left(), at.right()].map(|x| Shape::vline(x, at.y_range(), edge));
+    let [top, foot] = [at.top(), at.bottom()].map(|y| Shape::hline(at.x_range(), y, edge));
+    let [left, right] = ends;
+    let ground = Shape::rect_filled(at, 0.0, palette.surface);
+    Shape::Vec(vec![ground, top, foot, left, right])
+}
+
+/// The room inside a panel's edges, its top's enough for `panel_grip`.
+fn room() -> Margin {
+    Margin {
+        left: 10,
+        right: 10,
+        top: 8,
+        bottom: 4,
+    }
+}
+
+/// The frame of a panel beside or under the capture: on `raised`, as its head and its foot are, its
+/// lists on the page (`list`).
+pub(crate) fn panel(ui: &Ui) -> egui::Frame {
+    paged(ui).fill(face(ui.style()).raised)
+}
+
+/// The frame of a panel on the page, its rows, with its head and its foot raised by `Bands`.
+pub(crate) fn paged(ui: &Ui) -> egui::Frame {
+    egui::Frame::new()
+        .inner_margin(room())
+        .fill(ui.visuals().panel_fill)
+}
+
+/// Lays out what `add` does as a list in a panel, on the page, with an edge round it.
+pub(crate) fn list<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let edge = ui.visuals().widgets.noninteractive.bg_stroke;
+    let frame = egui::Frame::new()
+        .fill(ui.visuals().panel_fill)
+        .stroke(edge);
+    frame.show(ui, add).inner
+}
+
+/// The head and the foot of a panel whose rows are among other things, on `raised` over the page:
+/// from side to side of the panel, and scrolling with what is on them. Made before anything is
+/// drawn in the panel, in its own Ui, whose frame is `paged`.
+pub(crate) struct Bands {
+    under: Painter,
+    head: ShapeIdx,
+    foot: ShapeIdx,
+}
+
+impl Bands {
+    pub(crate) fn new(ui: &Ui) -> Self {
+        let panel = ui.max_rect() + room();
+        let under = ui.painter().clone().with_clip_rect(panel);
+        Bands {
+            head: under.add(Shape::Noop),
+            foot: under.add(Shape::Noop),
+            under,
+        }
+    }
+
+    /// The head ends here, `ui`'s cursor, and the rows start.
+    pub(crate) fn head_ends(&self, ui: &Ui) {
+        self.band(ui, self.head, |panel, y| panel.with_max_y(y));
+    }
+
+    /// The rows end here, `ui`'s cursor, and the foot starts.
+    pub(crate) fn foot_starts(&self, ui: &Ui) {
+        self.band(ui, self.foot, |panel, y| panel.with_min_y(y));
+    }
+
+    fn band(&self, ui: &Ui, shape: ShapeIdx, of: impl FnOnce(Rect, f32) -> Rect) {
+        let panel = self.under.clip_rect();
+        let y = ui.cursor().top() - ui.spacing().item_spacing.y / 2.0;
+        // Scrolled out of the panel, a band has no height left.
+        let at = of(panel, y.clamp(panel.top() - 1.0, panel.bottom() + 1.0));
+        let edge = ui.visuals().widgets.noninteractive.bg_stroke;
+        let ground = Shape::rect_filled(at, 0.0, face(ui.style()).raised);
+        let shapes = vec![ground, Shape::hline(at.x_range(), y, edge)];
+        self.under.set(shape, Shape::Vec(shapes));
+    }
+}
+
+/// Draws the grip on the top edge of the panel under the capture named `name`, which `ui` showed at
+/// `rect`: where the pointer resizes it, in the panel, as what is over it is drawn after it.
+pub(crate) fn panel_grip(ui: &Ui, palette: &Palette, name: &str, rect: Rect) {
+    let panel = ui.scope_id().with_salt(egui::IdSalt::new(name));
+    let edge = ui.ctx().read_response(panel.with("__resize"));
+    let lit = edge.is_some_and(|edge| edge.hovered() || edge.dragged());
+    let at = pos2(rect.center().x, rect.top() + 1.0 + grip::THICK / 2.0);
+    let room = rect.width();
+    grip::bar(palette, ui.painter(), grip::EDGE, at, false, room, lit);
 }
 
 #[cfg(test)]

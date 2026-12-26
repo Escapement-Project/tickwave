@@ -541,6 +541,7 @@ impl Capture {
             cursors: self.cursors.resolved_ticks(),
         };
         egui::Panel::right("annotation editor")
+            .frame(look::panel(ui))
             .resizable(false)
             .exact_size(EDITOR_WIDTH)
             .show(ui, |ui| self.annotating.editing.show(ui, &plot, palette));
@@ -806,8 +807,9 @@ impl Capture {
         if !self.navigating.navigation.open {
             return;
         }
-        egui::Panel::bottom("annotation navigation")
-            .default_size(190.0)
+        let panel = egui::Panel::bottom("annotation navigation")
+            .frame(look::panel(ui))
+            .default_size(200.0)
             .resizable(true)
             .size_range(132.0..=(ui.available_height() - 120.0).max(132.0))
             .show(ui, |ui| {
@@ -853,6 +855,8 @@ impl Capture {
                     None => {}
                 }
             });
+        let at = panel.response.rect;
+        look::panel_grip(ui, palette, "annotation navigation", at);
     }
 
     pub fn controls(&mut self, ui: &mut egui::Ui, palette: &Palette) {
@@ -1593,12 +1597,15 @@ impl Capture {
         if !self.details_open {
             return;
         }
-        egui::Panel::bottom("recording details")
-            .default_size(220.0)
+        let panel = egui::Panel::bottom("recording details")
+            .frame(look::paged(ui))
+            .default_size(228.0)
             .resizable(true)
             .size_range(96.0..=(ui.available_height() - 120.0).max(96.0))
             .show(ui, |ui| {
+                let bands = look::Bands::new(ui);
                 ui.label(egui::RichText::new("Recording details").strong());
+                bands.head_ends(ui);
                 egui::ScrollArea::vertical()
                     .id_salt("recording details")
                     .auto_shrink([false, true])
@@ -1617,6 +1624,8 @@ impl Capture {
                             });
                     });
             });
+        let at = panel.response.rect;
+        look::panel_grip(ui, palette, "recording details", at);
     }
 
     /// Whether every trace keeps its values fitted (View → Keep values fitted).
@@ -1829,6 +1838,8 @@ impl Capture {
             0.0
         };
         let height = (ui.available_height() - strip_space - readout_space).max(0.0);
+        let ground = ui.painter().add(egui::Shape::Noop);
+        let mut panelled = false;
         // The graph takes the wheel over its plot for time; over the names column the wheel
         // scrolls the rows (`scroll_names`), and so does the scrollbar.
         let plot = egui::ScrollArea::both()
@@ -1856,6 +1867,7 @@ impl Capture {
                     }
                     _ => 0.0,
                 };
+                panelled = under > 0.0;
                 let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
                 let names: Vec<(usize, &str)> =
                     typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
@@ -1931,7 +1943,11 @@ impl Capture {
         // Under a persistence view the strip keeps its room: it moves the timeline's window.
         match (has_trace, self.folding.persistence.is_some()) {
             (true, false) => {
-                ui.add(Strip::new(&self.viewer, &mut self.state, palette).height(STRIP_HEIGHT));
+                let overview =
+                    ui.add(Strip::new(&self.viewer, &mut self.state, palette).height(STRIP_HEIGHT));
+                let edge = egui::Stroke::new(1.0, palette.hair);
+                ui.painter()
+                    .rect_stroke(overview.rect, 0.0, edge, egui::StrokeKind::Inside);
             }
             (true, true) => {
                 ui.allocate_space(egui::vec2(ui.available_width(), STRIP_HEIGHT));
@@ -1947,6 +1963,17 @@ impl Capture {
             .filter(|s| s.persistence.is_none())
             .map_or(plot.inner.rect, |s| s.picture);
         drawn.max.y += tracks;
+        if let Some(shown) = Graph::shown(&plot.inner) {
+            // Down to the panel's edge where that is under the tracks, else to the foot.
+            let foot = plot.inner_rect.bottom();
+            let foot = if panelled {
+                drawn.max.y.min(foot)
+            } else {
+                foot
+            };
+            let at = shown.ground.with_max_y(foot);
+            ui.painter().set(ground, look::sheet(palette, at));
+        }
         (self.picture).drawn(ui.ctx(), drawn.intersect(plot.inner_rect));
         self.cursor_readout(ui, palette, readout_height, most, Some(&plot.inner));
         self.right_click_menu(ui.ctx());

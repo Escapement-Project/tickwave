@@ -64,8 +64,8 @@ use std::ops::Range;
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
     Align, Align2, Button, CollapsingHeader, ComboBox, EventFilter, Grid, Key, Label, Layout,
-    Popup, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit,
-    Ui, UiBuilder, Widget, WidgetInfo, pos2, vec2,
+    Popup, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind,
+    TextEdit, Ui, UiBuilder, Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::{Id, Item, KindId, Schema, Span, Store, Tick};
 use escapement_tickwave_present::decoding::{
@@ -605,6 +605,22 @@ impl<'a> Panel<'a> {
     /// has it.
     pub fn reserved_height(state: &PanelState, height: f32) -> f32 {
         Self::reserved(state, height)
+    }
+
+    /// The panel's edge where it meets the capture, down to `foot` where it is beside it, and the
+    /// ground of its head, at `head`, while it is open.
+    fn grounds(&self, head: Rect, foot: f32) -> Shape {
+        let hair = Stroke::new(1.0, self.palette.hair);
+        let edge = match self.under {
+            Some(_) => Shape::hline(head.x_range(), head.top(), hair),
+            None => Shape::vline(head.left(), head.top()..=foot, hair),
+        };
+        let mut shapes = vec![edge];
+        if !self.state.collapsed {
+            shapes.push(Shape::rect_filled(head, 0.0, self.palette.raised));
+            shapes.push(Shape::hline(head.x_range(), head.bottom(), hair));
+        }
+        Shape::Vec(shapes)
     }
 
     /// The item a control in the panel whose response is `response` selected this frame, by the
@@ -1874,6 +1890,7 @@ impl Widget for Panel<'_> {
             ),
         };
         let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+        let ground = ui.painter().add(Shape::Noop);
         // The control at the top right, where it stays open or collapsed.
         let control = Rect::from_min_size(
             pos2(rect.right() - CONTROL, rect.top()),
@@ -1900,6 +1917,12 @@ impl Widget for Panel<'_> {
         }
         let mut lit = None;
         let mut go = None;
+        let from = match self.under {
+            Some(_) => rect.left(),
+            None => rect.left() - ui.spacing().item_spacing.x,
+        };
+        let head = Rect::from_min_max(pos2(from, rect.top()), control.right_bottom());
+        ui.painter().set(ground, self.grounds(head, rect.bottom()));
         if !self.state.collapsed {
             // The tabs, left of the control.
             let tabs = Rect::from_min_max(
