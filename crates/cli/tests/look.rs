@@ -1,14 +1,15 @@
 //! `tickwave look`: what it says of a capture, and what it stays silent on.
 
 mod common;
-#[path = "../../look/tests/drawn/mod.rs"]
-mod drawn;
+#[path = "common/look.rs"]
+mod shared;
 
 use std::path::Path;
 use std::process::Command;
 
 use common::{tickwave, uart, vcd};
 use serde_json::{Value, json};
+use shared::{Wire, answer, at, draw, drawn, dump, i2c, line, said};
 use tempfile::TempDir;
 
 const ENERGY: &str = "../../web/fixtures/energy.tickwave";
@@ -16,36 +17,6 @@ const SWD: &str = "../../testdata/decoders/swd-wait-runs.tickwave";
 const CAN: &str = "../../testdata/decoders/can.tickwave";
 const SMBUS: &str = "../../testdata/decoders/smbus.tickwave";
 const TEXT: &[u8] = b"boot: clocks up, 3 sensors found. Temperature 21.5, battery 3.92 V\r\n";
-
-/// What `look` writes with `args`, which it has to answer.
-fn said(args: &[&str]) -> String {
-    let (ok, out, err) = tickwave(&[&["look"], args].concat());
-    assert!(ok, "{args:?}: {err}");
-    out
-}
-
-fn answer(args: &[&str]) -> Value {
-    serde_json::from_str(&said(&[args, &["--json"]].concat())).unwrap()
-}
-
-fn at(dir: &TempDir, name: &str) -> String {
-    dir.path().join(name).to_str().unwrap().to_owned()
-}
-
-/// A recording of `channels`, as testdata/look/README.md describes them.
-fn draw(dir: &TempDir, channels: Value) -> String {
-    let path = at(dir, "drawn.tickwave");
-    std::fs::write(&path, drawn::recording(&json!({ "channels": channels }))).unwrap();
-    path
-}
-
-/// A capture of `channels` as a VCD file has them, each a level and its edges in ns.
-fn dump(dir: &TempDir, channels: &[(&str, bool, Vec<u64>)]) -> String {
-    let last = channels.iter().filter_map(|c| c.2.last()).max().unwrap();
-    let path = at(dir, "drawn.vcd");
-    std::fs::write(&path, vcd(channels, last + 1_000_000)).unwrap();
-    path
-}
 
 /// The decoders of the protocols `file` reads as, with the arguments `args`.
 fn reads_as(args: &[&str]) -> Vec<String> {
@@ -56,33 +27,6 @@ fn reads_as(args: &[&str]) -> Vec<String> {
         std::iter::once(&r["recipe"]).chain(others)
     });
     specs.map(|s| s.as_str().unwrap().to_owned()).collect()
-}
-
-/// The line that has `what`, or none.
-fn line<'a>(text: &'a str, what: &str) -> Option<&'a str> {
-    text.lines().find(|l| l.contains(what))
-}
-
-// ---- Wires ----
-
-/// A line's edges as its levels are set.
-struct Wire {
-    level: bool,
-    edges: Vec<u64>,
-}
-
-impl Wire {
-    fn new(level: bool) -> Self {
-        let edges = Vec::new();
-        Self { level, edges }
-    }
-
-    fn set(&mut self, at: u64, level: bool) {
-        if level != self.level {
-            self.edges.push(at);
-            self.level = level;
-        }
-    }
 }
 
 /// SWD's two lines at 1 MHz: from `t` on, a line reset, then each transfer, a read of the request, the
@@ -123,31 +67,6 @@ const READS: [(u8, Option<(u8, u32)>); 5] = [
     (0xBD, Some((1, 0x410C_C601))),
     (0xBD, Some((1, 0x0000_0007))),
 ];
-
-/// I2C's two lines at 100 kHz: each message's bytes, each with whether it's acknowledged.
-fn i2c(messages: &[&[(u8, bool)]]) -> [Wire; 2] {
-    let (mut scl, mut sda) = (Wire::new(true), Wire::new(true));
-    let mut t = 1_000_000;
-    for message in messages {
-        sda.set(t, false);
-        t += 5000;
-        scl.set(t, false);
-        for &(byte, acknowledged) in *message {
-            let bits = (0..8).rev().map(|b| byte >> b & 1 == 1);
-            for bit in bits.chain([!acknowledged]) {
-                sda.set(t + 1000, bit);
-                scl.set(t + 5000, true);
-                t += 10_000;
-                scl.set(t, false);
-            }
-        }
-        sda.set(t + 1000, false);
-        scl.set(t + 5000, true);
-        sda.set(t + 10_000, true);
-        t += 400_000;
-    }
-    [scl, sda]
-}
 
 fn pair(dir: &TempDir, names: [&str; 2], [a, b]: [Wire; 2], starts: [bool; 2]) -> String {
     dump(
@@ -520,6 +439,17 @@ fn a_recording_may_end_in_the_middle_of_something() {
         std::fs::write(&path, vcd(&channels, end)).unwrap();
         assert_eq!(reads_as(&[&path]), [spec]);
     }
+    // It ends 2 us after a START, before that transfer has an address.
+    let messages = |n| {
+        let [scl, sda] = i2c(&vec![write; n]);
+        [("A", true, scl.edges), ("B", true, sda.edges)]
+    };
+    let (mut channels, next) = (messages(5), messages(6));
+    let start = next[1].2[channels[1].2.len()];
+    channels[1].2.push(start);
+    let path = at(&dir, "begun.vcd");
+    std::fs::write(&path, vcd(&channels, start + 2000)).unwrap();
+    assert_eq!(reads_as(&[&path]), ["i2c:scl=top.A,sda=top.B"]);
 }
 
 /// The fixtures of buses that `look` doesn't try, or that hold faults: none reads as another.
@@ -806,36 +736,17 @@ fn every_command_it_gives_runs() {
         vec![fixture("testdata/decoders/jtag-dap.tickwave")],
         vec![fixture("testdata/import/demo-mixed.sr")],
     ];
-    let bin = Path::new(env!("CARGO_BIN_EXE_tickwave")).parent().unwrap();
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let shell = |command: &str| {
-        let mut sh = Command::new("sh");
-        sh.args(["-c", command])
-            .current_dir(&dir)
-            .env("PATH", &path);
-        sh.output().unwrap()
-    };
     let mut kinds = [0; 3];
     for args in runs {
-        let run = Command::new(bin.join("tickwave"))
+        let run = Command::new(env!("CARGO_BIN_EXE_tickwave"))
             .arg("look")
             .args(&args)
             .current_dir(&dir)
             .output();
         let text = String::from_utf8(run.unwrap().stdout).unwrap();
-        let commands: Vec<&str> = text
-            .lines()
-            .filter_map(|l| l.strip_prefix("    tickwave "))
-            .collect();
-        assert!(!commands.is_empty(), "{args:?}: {text}");
-        for command in commands {
-            let ran = shell(&format!("tickwave {command}"));
-            let err = String::from_utf8_lossy(&ran.stderr);
-            assert!(ran.status.success(), "{command}: {err}");
-            let kind = ["look ", "decode ", "render "]
-                .iter()
-                .position(|k| command.starts_with(k));
-            kinds[kind.unwrap()] += 1;
+        let ran = shared::run_commands(&dir, &text, ["look ", "decode ", "render "]);
+        for (all, n) in kinds.iter_mut().zip(ran) {
+            *all += n;
         }
     }
     assert!(kinds.iter().all(|&n| n >= 5), "{kinds:?}");
@@ -912,22 +823,7 @@ fn a_median_is_a_whole_number_of_ticks() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_long_capture_is_looked_at_in_128_mib() {
-    use std::os::unix::process::ExitStatusExt;
-
-    let mut command = Command::new(env!("CARGO_BIN_EXE_tickwave"));
-    let burst = "../../web/fixtures/burst.tickwave";
-    let command = command
-        .args(["look", burst])
-        .stdout(std::process::Stdio::null());
-    #[expect(clippy::zombie_processes, reason = "wait4 waits for it")]
-    let child = command.spawn().unwrap();
-    // SAFETY: an rusage is numbers alone, which may all be zero.
-    let (mut status, mut usage) = (0, unsafe { std::mem::zeroed::<libc::rusage>() });
-    // SAFETY: both pointers are to live values of the types wait4 writes.
-    let pid = unsafe { libc::wait4(child.id() as i32, &mut status, 0, &mut usage) };
-    assert_eq!(pid, child.id() as i32);
-    assert!(std::process::ExitStatus::from_raw(status).success());
-    let peak = usage.ru_maxrss / 1024;
+    let peak = shared::peak(&["../../web/fixtures/burst.tickwave"]);
     assert!(peak < 128, "{peak} MiB");
 }
 

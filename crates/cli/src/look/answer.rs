@@ -81,7 +81,7 @@ pub struct Channel {
 }
 
 /// Where a channel isn't known, in the span asked for: samples lost, and before it begins or after it ends.
-#[derive(Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct Unknown {
     /// How many such stretches there are.
     pub count: u64,
@@ -124,7 +124,7 @@ pub struct Digital {
     pub bursts: Option<Bursts>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct Edge {
     pub at: i64,
     pub rises: bool,
@@ -197,7 +197,7 @@ pub struct Analog {
     pub bursts: Option<AnalogBursts>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize)]
 pub struct Level {
     pub median: f64,
     pub least: f64,
@@ -261,7 +261,7 @@ pub struct After {
 }
 
 /// Something unlike the rest of its channel, and whose edges it lies beside.
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Unlike {
     pub channel: String,
     #[serde(flatten)]
@@ -271,7 +271,7 @@ pub struct Unlike {
     pub no_nearer: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(tag = "what", rename_all = "snake_case")]
 pub enum Odd {
     /// Pulses that are no whole multiple of the unit the rest are.
@@ -298,7 +298,7 @@ pub enum Odd {
     },
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Extra {
     pub at: i64,
     /// How long the shorter part is of the half-period it splits.
@@ -307,7 +307,7 @@ pub struct Extra {
     pub until: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Near {
     pub channel: String,
     /// So many `of` the places lie `within` so many ticks of an edge.

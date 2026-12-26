@@ -1,0 +1,26 @@
+good.vcd: 200 ms, ticks of 1 ns, blake3:aba7374e637e2cc3aa54bc839a35a46a3e086623780c1e6589c24a53170d40b6
+against bad.vcd: 200 ms, ticks of 1 ns, blake3:15458662498012d7e7e91fffc782641575e8ce34777684692c781057531db76d
+Both have top.VDD, top.PG, top.nRST, top.SCL, top.SDA, top.LOG and top.LED.
+
+Lined up where top.VDD rises, at 5 ms in good.vcd and 8.2 ms in bad.vcd: a time in bad.vcd is 3.2 ms later. It's the earliest edge in both of a channel that was still before it.
+Compared 0 ms to 196.8 ms of good.vcd with 3.2 ms to 200 ms of bad.vcd.
+
+What differs
+  top.nRST rises 2.112 ms after top.PG rises in good.vcd, and 121.2 us after it in bad.vcd
+  I2C, top.SCL as scl and top.SDA as sda: 40 transfers and 80 bytes in good.vcd; 3 transfers, none answered in bad.vcd
+  top.SCL: 40 bursts in good.vcd, 3 bursts in bad.vcd; bursts of 56 edges in good.vcd, bursts of 20 edges in bad.vcd
+  top.SCL: pulses of 5 us in good.vcd, 5.065 us in bad.vcd, 1.3 % longer
+
+The same to within 1.3 %: top.SCL first falls 5 us and 5.065 us after top.SDA first falls; top.SDA 1 us and 1.013 us after top.SCL falls; top.PG rises 1.885 ms and 1.901 ms after top.VDD rises; top.SDA first falls 798.9 us and 798.3 us after top.nRST rises; 2 more, as near or nearer
+
+What wasn't compared
+  Edges at other times, as other data would have them: top.SDA (708 and 24) and top.LOG (674 and 678)
+  Protocols other than UART, SWD, I2C and CAN
+
+Next
+  each by itself, with what wasn't looked at in it:
+    tickwave look DIR/good.vcd
+    tickwave look DIR/bad.vcd
+  a picture of the same stretch of both, where the first of these differs:
+    tickwave render DIR/good.vcd --window 6.7ms..9.2ms -o look-1.png
+    tickwave render DIR/bad.vcd --window 9.9ms..12.4ms -o look-2.png

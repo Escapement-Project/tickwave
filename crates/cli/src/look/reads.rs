@@ -626,15 +626,17 @@ fn swd(found: &[Found], _: &Line, changes: &Line) -> Says {
 }
 
 /// I2C, where every transfer holds an address and whole bytes, and the clock has nine pulses for each byte
-/// and nearly no others. A line that selects a chip makes a START and a STOP too, but with no clock pulse
-/// of the STOP's own, so the last byte is cut short.
+/// and nearly no others. One that the recording's end cut off may have no address yet. A line that selects
+/// a chip makes a START and a STOP too, but with no clock pulse of the STOP's own, so the last byte is cut
+/// short.
 fn i2c(found: &[Found], clocks: &Line, changes: &Line) -> Says {
     let transfers = of(found, i2c::TRANSFER);
     let addresses = of(found, i2c::ADDRESS);
     let bytes = of(found, i2c::BYTE);
     let mut shifted = addresses.iter().chain(&bytes);
     let due = 18.0 * shifted.clone().filter(|f| f.item.cut.is_none()).count() as f64;
-    let is = addresses.len() >= transfers.len()
+    let at_end = |t: &&&Found| t.item.cut == Some(CutBy::RecordingEnd);
+    let is = addresses.len() + transfers.iter().filter(at_end).count() >= transfers.len()
         && shifted.all(|f| f.whole())
         && (due * 0.95..=due * 1.2).contains(&(clocks.edges.len() as f64))
         && changes.mostly_in(&transfers, NEARLY_ALL);
