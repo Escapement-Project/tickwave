@@ -42,6 +42,8 @@ pub struct Error {
     /// The channel asked for.
     pub name: String,
     pub why: String,
+    /// A channel it's worked out from isn't there.
+    pub no_channel: bool,
 }
 
 /// A channel to work from: its name, and its unit, or None where it's digital.
@@ -60,6 +62,7 @@ pub fn resolve(channels: &[Offered<'_>], asked: &[Derive]) -> Result<Vec<Derived
         return Err(Error {
             name: two[0].to_owned(),
             why: "there are two channels by this name".into(),
+            no_channel: false,
         });
     }
     (asked.iter()).map(|d| d.over(channels, asked)).collect()
@@ -90,6 +93,7 @@ pub(crate) fn of_recording(recording: &Recording, asked: &[Derive]) -> Result<Ve
             return Err(Error {
                 name: d.name.clone(),
                 why: format!("{a} and {b} weren't sampled at the same times"),
+                no_channel: false,
             });
         }
     }
@@ -144,6 +148,7 @@ impl Derive {
         Error {
             name: self.name.clone(),
             why: why.into(),
+            no_channel: false,
         }
     }
 
@@ -215,7 +220,7 @@ impl Derive {
         channels: &[Offered<'a>],
         asked: &[Self],
     ) -> Result<&'a str, Error> {
-        Err(self.refused(match channels.iter().find(|(c, _)| *c == of) {
+        let why = match channels.iter().find(|(c, _)| *c == of) {
             Some((_, Some(unit))) => return Ok(unit),
             Some((_, None)) => format!("{of} is digital"),
             None if asked.iter().any(|d| d.name == of) => format!(
@@ -224,9 +229,15 @@ impl Derive {
             ),
             None => {
                 let has: Vec<&str> = channels.iter().map(|(c, _)| *c).collect();
-                format!("there's no channel {of:?} to work it out from; there are {has:?}")
+                let why =
+                    format!("there's no channel {of:?} to work it out from; there are {has:?}");
+                return Err(Error {
+                    no_channel: true,
+                    ..self.refused(why)
+                });
             }
-        }))
+        };
+        Err(self.refused(why))
     }
 
     /// The unit a sensor's reading is in, without its prefix, and what gives it from the sensor's

@@ -87,6 +87,16 @@ pub enum Error {
         anchor: String,
         why: String,
     },
+    #[error(
+        "input {input} ({stem}): its anchor {anchor}: it has no channel {name:?}; it has {has:?}"
+    )]
+    AnchorNoChannel {
+        input: usize,
+        stem: String,
+        anchor: String,
+        name: String,
+        has: Vec<String>,
+    },
     /// The inputs' generators declare one paint role differently, or a declaration breaks a rule
     /// (ANNOTATIONS.md, "Roles"): every problem, joined.
     #[error("the inputs' paint roles: {0}")]
@@ -234,6 +244,16 @@ pub enum Error {
     /// The progress's stop flag was set (`Progress::stop`).
     #[error("the merge was stopped")]
     Stopped,
+}
+
+impl Error {
+    /// Whether a channel that was asked for isn't in an input, or in the merge.
+    pub fn no_channel(&self) -> bool {
+        matches!(
+            self,
+            Self::NoChannel { .. } | Self::AnchorNoChannel { .. } | Self::NoOutput { .. }
+        )
+    }
 }
 
 /// A recording to merge, as `recording::open` gives it, with what the model does not hold.
@@ -427,7 +447,7 @@ impl Default for Settings {
     }
 }
 
-/// Something the merge did that its settings didn't say.
+/// Something the merge did that its settings didn't say, or that a capture's files do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
     /// A derived channel not carried: an operand is not taken, or its operands are moved or cut
@@ -510,6 +530,16 @@ pub enum Note {
     NoOverlays,
     /// More names shared than a sidecar holds overlays: the first `OVERLAYS_AT_MOST` overlaid.
     OverlaysLeftOut { shared: usize },
+    /// A Saleae export's digital files start at different times, `later` the latest and `by` how
+    /// long after `first`, the earliest. They may be of two captures.
+    StartsApart {
+        first: String,
+        later: String,
+        by: String,
+    },
+    /// A CSV file's digital channel ends at its last cell, `at` from the first row's time, and the
+    /// table goes on without it.
+    EndsEarly { channel: String, at: String },
 }
 
 impl Note {
@@ -636,6 +666,16 @@ impl std::fmt::Display for Note {
                 f,
                 "the inputs share {shared} names, and a sidecar holds {OVERLAYS_AT_MOST} overlays \
                  at most: the first {OVERLAYS_AT_MOST} are written"
+            ),
+            Note::StartsApart { first, later, by } => write!(
+                f,
+                "the files start at different times: {later} {by} after {first}. A Logic MSO's two \
+                 ports do that, but files of two captures don't belong in one folder"
+            ),
+            // Not the name first: the viewers write a note's first letter as a capital.
+            Note::EndsEarly { channel, at } => write!(
+                f,
+                "channel {channel} ends at {at}: nothing is known of it after that"
             ),
         }
     }
@@ -1199,10 +1239,13 @@ fn anchored(
                 "{channel:?} is a derived channel, and an edge is a digital channel's"
             )));
         }
-        return Err(refused(format!(
-            "it has no channel {channel:?}; it has {:?}",
-            r.channels.iter().map(|c| &c.name).collect::<Vec<_>>()
-        )));
+        return Err(Error::AnchorNoChannel {
+            input: number,
+            stem: input.stem.clone(),
+            anchor: anchor.to_string(),
+            name: channel.clone(),
+            has: r.channels.iter().map(|c| c.name.clone()).collect(),
+        });
     };
     let ch = &r.channels[c];
     if !matches!(ch.data, ChannelData::Digital(_)) {

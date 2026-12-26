@@ -16,16 +16,18 @@ mod lengths;
 mod levels;
 mod pieces;
 mod stretches;
+mod swings;
 mod unit;
 
-pub use beside::{Beside, beside};
+pub use beside::{Beside, Place, beside};
 pub use edges::{Edges, Unseen};
 pub use extra::ExtraEdge;
 pub use follows::{After, Follows};
-pub use lengths::{Class, Lengths};
-pub use levels::{Analog, Between, Burst, Bursts, Level, analog};
-pub use pieces::{Piece, pieces};
+pub use lengths::{Class, Figures, Lengths};
+pub use levels::{Analog, Between, Burst, Bursts, Level};
+pub use pieces::{Piece, pieces, pulses};
 pub use stretches::{Stretch, Stretches};
+pub use swings::{Back, Swings, swings};
 pub use unit::Unit;
 
 use std::ops::Range;
@@ -36,6 +38,7 @@ use escapement_tickwave_view::{ChannelKind, Error, Recording};
 use edges::Tally;
 use extra::Extra;
 use follows::{Gather, Leader, Picked, Traits};
+use levels::analog;
 use stretches::{Cutter, Pause};
 use unit::Odd;
 
@@ -143,7 +146,9 @@ fn first(
     })?;
     let m = rec.mapping(channel)?.m();
     let scale = m.num() as f64 / m.den() as f64;
-    *traits = gather.finish([&low, &high], scale, picked);
+    let mut both = low.clone();
+    both.merge(&high);
+    *traits = gather.finish([&low, &high], &both, scale, picked);
     let lengths = Digital {
         edges: tally.finish(),
         unseen: Unseen::of(&rec.known(channel)?, span),
@@ -151,12 +156,11 @@ fn first(
         high: high.classes(),
         ..Digital::default()
     };
-    low.merge(&high);
-    let all = low.classes();
+    let all = both.classes();
     Ok(First {
         channel,
         pause: stretches::pause_of(&all),
-        unit: unit::find(&low, &all),
+        unit: unit::find(&both, &all),
         lengths: Digital { all, ..lengths },
     })
 }

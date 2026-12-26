@@ -9,13 +9,19 @@ opened with.
 and many other tools export. A column of 0s, 1s and Xs is a digital channel, and one of other
 numbers at even times an analog channel, with its values as they're written. A table that can't be
 read is refused with the row and column that stopped it, and a column that can't be a channel, such
-as one with uneven times, is left out by its name. `tickwave verify --against` checks a recording
+as one with uneven times, is left out by its name. A column that leaves a cell empty where its level
+didn't change holds its last one to the end of the table. One that has every cell up to some row and
+none after it ends there, and a warning says when. `tickwave verify --against` checks a recording
 against the table. For Rust hosts, `import::csv` reads one, and `capture::Capture` has a variant for
 it.
 
 Both viewers open CSV files. Choose or drop one, and it converts first, as a VCD file does. A table
 that can't be read says which row and column stopped it, and the list of channels names each column
 left out, with why.
+
+Every command exits with status 5 if the recording has no channel by a name you gave, so a script can
+tell a wrong name from a broken file. `render`, `decode`, `convert` and `merge` exited with 1. For
+Rust hosts, `no_channel` on the errors of `import::convert` and `import::merge` says the same.
 
 `tickwave export` writes a recording as a VCD, for a simulator or another tool that reads one. Wires
 are `x` and reals `nan` where samples were lost. `--channel` and `--window` pick a part, which keeps
@@ -71,16 +77,34 @@ answers, how fast a clock runs, and what one channel does in only one of them.
 had been still before it. Lost samples are in the list too, and no time is given across them. It lists
 the first 40 rows and says how many there are, and `--json` has them all.
 
-`look`, `edges`, `render` and `export` take a place in a recording in more ways: `--at 8.6ms --around
--1us..1us` for what's either side of it, `--window 8ms..` with an end left out, and `@reset` for where
-a note is, from the sidecar beside the recording or the one inside it. `tickwave info` says where a
-channel's gaps are, and `--json` has the place of each.
+`tickwave measure` times a clock's periods, how long after one channel's edges another's come, and how
+long an analog channel takes from one value to another. It gives the shortest, the median, the longest
+and the mean, says so where no one of them stands for the rest, and lists each length with where it first
+comes. `tickwave viewing` ends with the commands that ask more of what you've selected.
+
+`tickwave render --lengths LOG` draws a row under a channel with a dot for each of its pulses: where it
+starts, and how long it lasts. In a long capture of a busy line, a single bad pulse shows below the
+rest. `tickwave look` suggests that picture where a channel's pulses stand out.
+
+`tickwave annotations add` lets a program, such as a coding agent, put a note in a recording's sidecar,
+where you see it in the viewer. `change` and `remove` do the same for a note it wrote. An agent's notes
+have a file of their own, and what you wrote stays as it was.
+`tickwave bundle` leaves an agent's notes out unless you give `--agent-notes`.
+
+`look`, `edges`, `measure`, `render` and `export` take a place in a recording in more ways: `--at 8.6ms
+--around -1us..1us` for what's either side of it, `--window 8ms..` with an end left out, and `@reset`
+for where a note is, from the sidecar beside the recording or the one inside it. `tickwave info` says
+where a channel's gaps are, and `--json` has the place of each.
 
 The `tickwave` Python package opens a recording as numpy arrays: a channel's edges or samples by its name,
 the items a decoder finds, and the notes, with what wasn't recorded said beside each. `convert` makes a
 recording of a capture, and `saleae.record` one of a capture that Saleae's automation API holds, with the
 channels' names. The release has a wheel for Linux, macOS on Apple silicon and Windows, for Python 3.11
 and later.
+
+A folder of a Logic 2 export can hold digital files that start at different times, as those of a Logic
+MSO's two ports do when they're exported one by one. They're lined up, the later one has nothing
+recorded until it starts, and a warning says so. They were refused.
 
 `tickwave decode` no longer says that a `clock` decoder found nothing when it found its sessions.
 
@@ -248,11 +272,13 @@ another's output reads the one before it. `tickwave decoders` lists them, and `t
 uart` says what one takes and gives a line to copy. For Rust hosts, `Recording::with_analyses` puts
 analyses in place of the bundled sidecar's.
 
-`tickwave decode --list` writes what a decoder reads: a line of text at a time for a UART, and for
-the others an item a line, with its start, its kind and its label. Several decoders share one list,
-in the order of time. For Rust hosts, `present::Lines` joins items' text into lines without a store.
-Lines that repeat, one or several together, are written once, with how often they came and when the
-last began: a debug probe that asks a chip that isn't there takes five lines, not thousands.
+`tickwave decode --list` writes what a decoder reads: a line of text at a time for a UART, a transfer
+at a time with its bytes for a bus such as I2C or SPI, and for the others an item a line, with its
+start, its kind and its label. Several decoders share one list, in the order of time. Lines that
+repeat, one or several together, are written once, with how often they came and when the last began:
+a debug probe that asks a chip that isn't there takes five lines, not thousands. `--kinds 'swd/*'`
+lists every kind of one decoder. For Rust hosts, `present::Lines` joins items' text into lines without
+a store.
 
 `tickwave decode` says which items it missed when a decoder finds none, such as "found no byte in the
 1,256 edges it read". It said that it found nothing, though it may have found transfers. On an I2C bus

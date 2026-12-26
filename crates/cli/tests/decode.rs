@@ -278,18 +278,55 @@ fn only_the_kinds_asked_for_and_the_analyses_they_read_are_run() {
         f.decode(&["--kinds", "dp-read,swd/transfer"]),
         ["swd/transfer: 6", "adi/dp-read: 4"]
     );
-    let (ok, _, err) = tickwave(&[
-        "decode",
-        f.rec.to_str().unwrap(),
-        "--recipe",
-        f.recipe.to_str().unwrap(),
-        "--kinds",
-        "adi/transfer",
-    ]);
-    assert!(
-        !ok && err.contains("--kinds adi/transfer: no analysis"),
-        "{err}"
+}
+
+/// `analysis/*` is every kind of that analysis, and `*` every kind there is, as no `--kinds` is.
+#[test]
+fn a_star_is_every_kind() {
+    let f = fixture();
+    let all = f.decode(&[]);
+    let adi: Vec<&String> = all.iter().filter(|l| l.starts_with("adi/")).collect();
+    assert!(!adi.is_empty() && adi.len() < all.len(), "{all:?}");
+    assert_eq!(
+        f.decode(&["--kinds", "adi/*"]).iter().collect::<Vec<_>>(),
+        adi
     );
+    assert_eq!(f.decode(&["--kinds", "*"]), all);
+    assert_eq!(f.decode(&["--kinds", "transfer,*"]), all);
+    let some = f.decode(&["--kinds", "transfer,adi/*"]);
+    assert_eq!(some[0], "swd/transfer: 6");
+    assert_eq!(some[1..].iter().collect::<Vec<_>>(), adi);
+}
+
+/// A kind that isn't there is refused, and the refusal names those that are, the nearest first: by
+/// its analysis too where one is given.
+#[test]
+fn a_kind_that_is_not_there_is_told_the_nearest() {
+    let f = fixture();
+    let [rec, recipe] = [&f.rec, &f.recipe].map(|p| p.to_str().unwrap());
+    for (kinds, first) in [
+        ("adi/transfer", "swd/transfer"),
+        ("tranfser", "swd/transfer"),
+        ("adi/dp-raed", "adi/dp-read"),
+        ("ady/*", "adi/"),
+        ("dp-read,wiat", "swd/wait"),
+        ("*/ack", "swd/ack"),
+        ("*,parrity", "swd/parity"),
+    ] {
+        let given = ["decode", rec, "--recipe", recipe, "--kinds", kinds];
+        let (ok, _, err) = tickwave(&given);
+        let kind = kinds.split(',').next_back().unwrap();
+        let why = format!(
+            "--kinds {kind}: no analysis of the recipe has that kind. Those there are, the nearest \
+             first: [\"{first}"
+        );
+        assert!(!ok && err.contains(&why), "{kinds}: {err}");
+        let all = f.decode(&[]);
+        let named = all.iter().map(|l| l.split(':').next().unwrap());
+        for kind in named {
+            assert!(err.contains(&format!("\"{kind}\"")), "{kind}: {err}");
+        }
+    }
 }
 
 /// A span's items are the whole pass's that meet it, though the decoders stop once nothing more

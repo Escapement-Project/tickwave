@@ -3,7 +3,7 @@
 
 use std::io::Write;
 
-use anyhow::{Error, Result};
+use anyhow::Result;
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::{Definition, InputDecl, LinesDecl};
 use escapement_tickwave_format::header::{ChannelKind, Header};
@@ -29,7 +29,7 @@ fn digital(header: &Header) -> (Vec<String>, Vec<u64>) {
 pub fn recipe(registry: &Registry, header: &Header, given: &[String]) -> Result<Recipe> {
     let (channels, edges) = digital(header);
     let edges = |c: &str| channels.iter().position(|n| n == c).map(|k| edges[k]);
-    let (recipe, chose) = given::recipe(registry, &channels, edges, given).map_err(Error::msg)?;
+    let (recipe, chose) = given::recipe(registry, &channels, edges, given)?;
     for line in chose {
         info!(target: TARGET, "{line}");
     }
@@ -56,7 +56,7 @@ fn counts(run: &LinesDecl, least: usize) -> String {
 /// what it takes.
 pub fn list(registry: &Registry, name: Option<&str>, out: &mut dyn Write) -> Result<()> {
     if let Some(name) = name {
-        let def = decoder(registry, name).map_err(Error::msg)?;
+        let def = decoder(registry, name).map_err(anyhow::Error::msg)?;
         return describe(registry, def, out);
     }
     let wide = (registry.decoders.iter()).map(|e| e.definition().name.len());

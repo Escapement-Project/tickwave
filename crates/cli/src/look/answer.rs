@@ -9,45 +9,21 @@ use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::model::Ratio;
-use escapement_tickwave_look::{self as rules, Beside};
-use escapement_tickwave_view::spans::ChannelPlace;
+use escapement_tickwave_look::{self as rules, Beside, Place};
 use escapement_tickwave_view::{ChannelKind, Error, Recording};
-use serde::{Serialize, Serializer};
+use serde::Serialize;
 
-use super::words::{Values, roundest};
+use crate::question::{Class, Opened, Question, Span, Ticks, Unknown, class, factor, known, span};
+use crate::words::{Values, roundest};
 
 /// A channel has to have so many edges before its keeping step with another, or its reading as a
 /// protocol, would say anything.
 pub const BUSY: u64 = 20;
 
-/// A number of the recording's ticks, written as a whole number where it is one.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Ticks(pub f64);
-
-impl Serialize for Ticks {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        match self.0 {
-            t if t.fract() == 0.0 && t.abs() < 2f64.powi(53) => s.serialize_i64(t as i64),
-            t => s.serialize_f64(t),
-        }
-    }
-}
-
-/// From one tick to another.
-pub type Span = [i64; 2];
-
-fn span(r: &Range<i64>) -> Span {
-    [r.start, r.end]
-}
-
 #[derive(Debug, Serialize)]
 pub struct Answer {
-    pub format: &'static str,
-    /// The version that wrote it. What `look` finds, and the names it has for that, may change with it.
-    pub tickwave: &'static str,
-    pub command: &'static str,
-    pub recording: Recorded,
-    pub asked: Asked,
+    #[serde(flatten)]
+    pub question: Question<Asked>,
     pub channels: Vec<Channel>,
     pub follows: Vec<Follows>,
     pub unlike: Vec<Unlike>,
@@ -56,18 +32,13 @@ pub struct Answer {
 }
 
 #[derive(Debug, Serialize)]
-pub struct Recorded {
-    pub name: String,
-    pub content_id: Option<String>,
-    pub ticks_per_second: [u64; 2],
-    pub length: i64,
-}
-
-#[derive(Debug, Serialize)]
 pub struct Asked {
     /// Empty for every channel.
     pub channels: Vec<String>,
     pub span: Span,
+    /// The window that was given, where it goes past the recording: `span` is what that has of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<Span>,
 }
 
 #[derive(Debug, Serialize)]
@@ -79,36 +50,6 @@ pub struct Channel {
     pub unknown: Unknown,
     #[serde(flatten)]
     pub does: Does,
-}
-
-/// Where a channel isn't known, in the span asked for: samples lost, and before it begins or after it ends.
-#[derive(Clone, Debug, Default, Serialize)]
-pub struct Unknown {
-    /// How many such stretches there are.
-    pub count: u64,
-    /// How long they are together.
-    pub ticks: i64,
-    /// How many samples the capture says were lost. It may not say.
-    pub samples: u64,
-    /// The first twelve.
-    pub first: Vec<Span>,
-}
-
-impl From<&rules::Unseen> for Unknown {
-    fn from(u: &rules::Unseen) -> Self {
-        Self {
-            count: u.count,
-            ticks: u.ticks,
-            samples: u.samples,
-            first: u.first.iter().map(span).collect(),
-        }
-    }
-}
-
-/// From where to where a channel was recorded, of `within`. None where that has none of it.
-pub fn known(place: &ChannelPlace, within: &Range<i64>) -> Option<Span> {
-    let known = [place.start().max(within.start), place.end().min(within.end)];
-    (known[0] < known[1]).then_some(known)
 }
 
 #[derive(Debug, Serialize)]
@@ -154,19 +95,6 @@ pub struct Lengths {
     pub all: Vec<Class>,
     pub high: Vec<Class>,
     pub low: Vec<Class>,
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct Class {
-    pub count: u64,
-    pub least: Ticks,
-    pub most: Ticks,
-    /// Within 1/64 where `least` and `most` differ.
-    pub median: Ticks,
-    /// How long they last together.
-    pub total: Ticks,
-    /// Where the first one begins.
-    pub first: i64,
 }
 
 /// What its pulses are whole multiples of.
@@ -297,7 +225,7 @@ pub enum Odd {
         pulse_unit: Ticks,
         pulses: u64,
         places: u64,
-        /// The first 1,024 places.
+        /// Where what doesn't belong begins, in the first 1,024 places.
         at: Vec<i64>,
     },
     /// An edge that was probably not on the wire, by a guess.
@@ -397,28 +325,71 @@ pub enum NotLooked {
         reason: Option<String>,
     },
     /// No rule looks at a channel that is worked out from others.
-    WorkedOut { channel: String },
-    /// Whether `channels` follow a clock that never pauses can't be told.
-    ClockNeverPauses {
-        clock: String,
-        channels: Vec<String>,
-        /// A place to see them at.
-        see: Span,
+    WorkedOut {
+        channel: String,
     },
+    ClockNeverPauses(Steady),
     /// The channels past the busiest ones, on which no protocol was tried.
-    TooMany { channels: Vec<String> },
+    TooMany {
+        channels: Vec<String>,
+    },
     /// The protocols tried. `tickwave decoders` has more.
-    OnlyProtocols { tried: Vec<&'static str> },
+    OnlyProtocols {
+        tried: Vec<&'static str>,
+    },
+}
+
+/// A clock that never pauses. Whether `channels` follow it can't be told.
+#[derive(Debug, Serialize)]
+pub struct Steady {
+    pub clock: String,
+    pub channels: Vec<String>,
+    /// A place to see them at.
+    pub see: Span,
+}
+
+impl Odd {
+    /// The first place it's at, and how many ticks around that show it.
+    pub fn place(&self) -> Option<(Span, f64)> {
+        Some(match self {
+            Self::Pulses { pulse_unit, at, .. } => ([*at.first()?; 2], 20.0 * pulse_unit.0),
+            Self::ExtraEdge { first, .. } => {
+                let first = first.first()?;
+                ([first.at; 2], 20.0 * first.short.0)
+            }
+            Self::Bursts { at, .. } => (*at.first()?, 0.0),
+        })
+    }
+}
+
+/// `span` with an eighth of it on each side, or about `by` ticks, to round times that lie in `within`.
+pub fn around([from, to]: Span, by: f64, [start, end]: Span) -> Span {
+    let by = ((to.saturating_sub(from) as f64 / 8.0).max(by) as i64).max(2);
+    let inside = |t: i64| t.clamp(start, end);
+    let [least, most] = [from.saturating_sub(by), to.saturating_add(by)].map(inside);
+    [
+        roundest(least, inside(from.saturating_sub(by / 2)).max(least)),
+        roundest(inside(to.saturating_add(by / 2)).min(most), most),
+    ]
 }
 
 /// Turns what the rules say of a recording into the answer's words, channel by channel.
 pub struct Teller<'a> {
     pub rec: &'a Recording,
     pub header: &'a Header,
-    pub told: &'a rules::Look,
+    pub told: rules::Look,
 }
 
-impl Teller<'_> {
+impl<'a> Teller<'a> {
+    /// What the rules say of a recording over `span`.
+    pub fn of(of: &'a Opened, span: &Range<i64>, cancel: &AtomicBool) -> Result<Self, Error> {
+        Ok(Self {
+            rec: &of.rec,
+            header: &of.footer.header,
+            told: rules::look(&of.rec, span, cancel)?,
+        })
+    }
+
     pub fn name(&self, c: usize) -> String {
         self.rec.channels()[c].name.clone()
     }
@@ -453,14 +424,7 @@ impl Teller<'_> {
         let known = unseen.and_then(|_| known(&self.rec.known(c).ok()?, within));
         let does = match &self.told.channels[c] {
             rules::Channel::Digital(d) => Does::Digital(digital(d, self.step(c))),
-            rules::Channel::Analog(a) => Does::Analog(analog(
-                a,
-                Values {
-                    unit: info.unit.clone(),
-                    step: info.resolution.map(|r| r.step()),
-                    significant: info.significant.map(u32::from),
-                },
-            )),
+            rules::Channel::Analog(a) => Does::Analog(analog(a, Values::of(info))),
             rules::Channel::Untold => match &info.kind {
                 ChannelKind::Derived { operands } => Does::Derived {
                     from: match operands {
@@ -498,15 +462,20 @@ impl Teller<'_> {
         }
     }
 
+    /// The channel that `c` follows.
+    pub fn leader(&self, c: usize) -> Option<usize> {
+        let mut follows = self.told.follows.iter();
+        follows.find(|f| f.channel == c).map(|f| f.leader)
+    }
+
     /// Whether one of two channels follows the other. Their edges then lie beside each other anyway.
     pub fn tied(&self, a: usize, b: usize) -> bool {
-        (self.told.follows.iter())
-            .any(|f| [(f.channel, f.leader), (f.leader, f.channel)].contains(&(a, b)))
+        self.leader(a) == Some(b) || self.leader(b) == Some(a)
     }
 
     /// Everything unlike the rest, with whose edges it lies beside.
     pub fn unlike(&self, span: &Range<i64>, cancel: &AtomicBool) -> Result<Vec<Unlike>, Error> {
-        let mut found: Vec<(usize, Odd, Vec<i64>)> = Vec::new();
+        let mut found: Vec<(usize, Odd, Vec<Place>)> = Vec::new();
         for (c, told) in self.told.channels.iter().enumerate() {
             let odd = match told {
                 rules::Channel::Digital(d) => self.odd_of(c, d),
@@ -518,7 +487,7 @@ impl Teller<'_> {
         if found.is_empty() {
             return Ok(Vec::new());
         }
-        let sets: Vec<Vec<i64>> = found.iter().map(|f| f.2.clone()).collect();
+        let sets: Vec<Vec<Place>> = found.iter().map(|f| f.2.clone()).collect();
         let beside = rules::beside(self.rec, &sets, span, cancel)?;
         let unlike = found.into_iter().zip(beside).map(|((c, what, _), beside)| {
             let (mut near, mut no_nearer) = (Vec::new(), Vec::new());
@@ -533,7 +502,6 @@ impl Teller<'_> {
                         of,
                         within,
                         median,
-                        ..
                     } => near.push(Near {
                         channel: self.name(other),
                         near: some,
@@ -554,17 +522,17 @@ impl Teller<'_> {
         Ok(unlike.collect())
     }
 
-    fn odd_of(&self, c: usize, d: &rules::Digital) -> Vec<(Odd, Vec<i64>)> {
+    fn odd_of(&self, c: usize, d: &rules::Digital) -> Vec<(Odd, Vec<Place>)> {
         let m = factor(self.step(c));
         let mut odd = Vec::new();
         // A follower's edges come when its leader's do, whatever unit they seem to have.
-        let follows = self.told.follows.iter().any(|f| f.channel == c);
-        if let Some(unit) = d.unit.as_ref().filter(|u| u.odd > 0 && !follows) {
+        let leads_itself = self.leader(c).is_none();
+        if let Some(unit) = d.unit.as_ref().filter(|u| u.odd > 0 && leads_itself) {
             let what = Odd::Pulses {
                 pulse_unit: Ticks(unit.ticks * m),
                 pulses: unit.odd,
                 places: unit.places,
-                at: unit.at.clone(),
+                at: unit.at.iter().map(|p| p.at).collect(),
             };
             odd.push((what, unit.at.clone()));
         }
@@ -578,7 +546,11 @@ impl Teller<'_> {
                 count: d.extra_edges.len() as u64,
                 first: d.extra_edges.iter().map(extra).collect(),
             };
-            odd.push((what, d.extra_edges.iter().map(|e| e.at).collect()));
+            let place = |e: &rules::ExtraEdge| Place {
+                at: e.at,
+                sure: true,
+            };
+            odd.push((what, d.extra_edges.iter().map(place).collect()));
         }
         if let Some(b) = &d.stretches {
             let kinds = b.kinds.iter().map(|k| (k.count, k.whole, &k.first));
@@ -605,9 +577,8 @@ impl Teller<'_> {
 
     /// The clocks that never pause, each with the busy channels that may follow it: a follower shows by
     /// beginning anew with its leader after a pause.
-    pub fn steady_clocks(&self, within: &Range<i64>) -> Vec<NotLooked> {
+    pub fn steady_clocks(&self, within: &Range<i64>) -> Vec<Steady> {
         let count = self.told.channels.len();
-        let alone = |c: usize| !self.told.follows.iter().any(|f| f.channel == c);
         let clocks = (0..count).filter(|&c| {
             self.digital(c)
                 .is_some_and(|d| d.stretches.is_none() && steady(d))
@@ -616,7 +587,7 @@ impl Teller<'_> {
             .filter_map(|c| {
                 let edges = self.edges(c);
                 let others: Vec<usize> = (0..count)
-                    .filter(|&o| o != c && !self.tied(o, c) && alone(o))
+                    .filter(|&o| o != c && !self.tied(o, c) && self.leader(o).is_none())
                     .filter(|&o| (BUSY..=edges).contains(&self.edges(o)))
                     // Of two clocks as fast, one is enough.
                     .filter(|&o| self.edges(o) < edges || o > c)
@@ -624,16 +595,10 @@ impl Teller<'_> {
                 let at = self.digital(*others.first()?)?.edges.first.first()?.0;
                 let d = self.digital(c)?;
                 let half = d.all.iter().max_by_key(|l| l.count)?.median * factor(self.step(c));
-                let by = (half * 20.0).max(2.0) as i64;
-                let least = at.saturating_sub(by).max(within.start);
-                let most = at.saturating_add(by).min(within.end);
-                Some(NotLooked::ClockNeverPauses {
+                Some(Steady {
                     clock: self.name(c),
                     channels: self.names(others),
-                    see: [
-                        roundest(least, at.saturating_sub(by / 2).max(least)),
-                        roundest(at.saturating_add(by / 2).min(most), most),
-                    ],
+                    see: around([at, at], 20.0 * half, span(within)),
                 })
             })
             .collect()
@@ -648,21 +613,6 @@ fn steady(d: &rules::Digital) -> bool {
         10 * most >= 9 * count
     };
     d.edges.count >= BUSY && regular(&d.high) && regular(&d.low)
-}
-
-pub fn factor(step: Ratio) -> f64 {
-    step.num() as f64 / step.den() as f64
-}
-
-fn class(c: &rules::Class, m: f64) -> Class {
-    Class {
-        count: c.count,
-        least: Ticks(c.least as f64 * m),
-        most: Ticks(c.most as f64 * m),
-        median: Ticks(c.median.round() * m),
-        total: Ticks(c.total as f64 * m),
-        first: c.first,
-    }
 }
 
 fn digital(d: &rules::Digital, step: Ratio) -> Digital {
@@ -750,11 +700,12 @@ fn analog(a: &rules::Analog, values: Values) -> Analog {
 }
 
 /// The bursts unlike the rest, where nine in ten of ten or more are of one kind. Each kind is its count,
-/// whether each was seen whole, and its first; `others` are of none.
+/// whether each was seen whole, and its first; `others` are of none. What makes one unlike the rest may be
+/// anywhere in it.
 fn odd_bursts<'a>(
     others: u64,
     kinds: impl Iterator<Item = (u64, bool, &'a Range<i64>)>,
-) -> Option<(Odd, Vec<i64>)> {
+) -> Option<(Odd, Vec<Place>)> {
     let whole: Vec<_> = kinds.filter(|k| k.1).collect();
     let of: u64 = whole.iter().map(|k| k.0).sum();
     let alike = whole.iter().map(|k| k.0).max()?;
@@ -763,12 +714,16 @@ fn odd_bursts<'a>(
         let at: Vec<Span> = (whole.iter().filter(|k| k.0 < alike))
             .map(|k| span(k.2))
             .collect();
-        let places = at.iter().map(|s| s[0]).collect();
+        let starts = at.iter().map(|s| Place {
+            at: s[0],
+            sure: false,
+        });
+        let places = starts.collect();
         (Odd::Bursts { of, alike, at }, places)
     })
 }
 
-fn odd_analog_bursts(a: &rules::Analog) -> Option<(Odd, Vec<i64>)> {
+fn odd_analog_bursts(a: &rules::Analog) -> Option<(Odd, Vec<Place>)> {
     let b = a.bursts.as_ref()?;
     let kinds = b.kinds.iter().map(|k| (k.count, k.whole, &k.first));
     odd_bursts(b.others, kinds)

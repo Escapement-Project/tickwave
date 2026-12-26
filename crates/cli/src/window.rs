@@ -55,6 +55,25 @@ pub struct NotedWindow {
     sidecar: Option<PathBuf>,
 }
 
+/// Where a note goes: a span, or one place.
+#[derive(Clone, Debug, clap::Args)]
+pub struct Place {
+    /// The part of the recording it's about, as START..END: both in ticks or both with a unit, such
+    /// as 8ms..27ms. An end left out is the recording's own. Or @ID: from where another note of the
+    /// sidecar starts to where it ends.
+    #[arg(
+        long,
+        value_name = "START..END|@ID",
+        value_parser = Span::read,
+        allow_hyphen_values = true,
+        conflicts_with = "at"
+    )]
+    window: Option<Span>,
+    /// The one time it's about, such as 8.6ms, or where another note, @ID, starts.
+    #[arg(long, value_name = "TIME|@ID", value_parser = At::read, allow_hyphen_values = true)]
+    at: Option<At>,
+}
+
 /// From one time to another. An end left out is the recording's own.
 type Ends = (Option<TimeSpec>, Option<TimeSpec>);
 
@@ -192,11 +211,7 @@ impl Window {
             start < end,
             "{option} {start}..{end}: it ends before it starts, in ticks"
         );
-        ensure!(
-            end > 0 && start < h.length.max(1),
-            "{option}: none of the recording is in it. It runs from 0 to {}",
-            seconds(h.length, h)
-        );
+        some_in(option, start..end, h.length, || seconds(h.length, h))?;
         Ok(Some(from.unwrap_or(0)..to.unwrap_or(h.length)))
     }
 
@@ -208,6 +223,26 @@ impl Window {
         let (from, to) = ticks(around, h, "--around")?;
         let moved = |by: i64| at.saturating_add(by);
         Ok(("--around", (from.map(moved), to.map(moved))))
+    }
+}
+
+impl Place {
+    pub fn is_given(&self) -> bool {
+        self.window.is_some() || self.at.is_some()
+    }
+
+    /// As `Window::of`, a time with no end.
+    pub fn of(&self, h: &Header, note: impl FnOnce(&str) -> Result<Note>) -> Result<Option<Note>> {
+        let window = Window {
+            window: self.window.clone(),
+            at: self.at.clone(),
+            around: None,
+        };
+        let span = window.of(h, note)?;
+        Ok(span.map(|span| Note {
+            start: span.start,
+            end: self.at.is_none().then_some(span.end),
+        }))
     }
 }
 
@@ -234,6 +269,21 @@ impl NotedWindow {
             sidecar::note(path, &mut file.try_clone()?, footer, given, id)
         })
     }
+}
+
+/// Refuses a `span` that has none of a recording `length` ticks long, which `is` says as a time.
+pub fn some_in(
+    option: &str,
+    span: Range<i64>,
+    length: i64,
+    is: impl FnOnce() -> String,
+) -> Result<()> {
+    ensure!(
+        span.end > 0 && span.start < length.max(1),
+        "{option}: none of the recording is in it. It runs from 0 to {}",
+        is()
+    );
+    Ok(())
 }
 
 /// `window`, or all there is, cut to a recording `length` ticks long.

@@ -1,8 +1,8 @@
 """A stand-in for `saleae.automation`: the parts of its classes that a script with a capture uses,
-under their names, as strict as theirs. A capture here holds export files, and its export copies
+under their names, as strict as theirs. A capture here holds export files, and its export writes
 them, one for each channel asked for, named as theirs."""
 
-import shutil
+import struct
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -62,6 +62,27 @@ class MsoDeviceConfiguration:
     instruments: list[InstrumentConfiguration] = field(default_factory=list)
 
 
+def start_of(file: bytes) -> float:
+    """When a version 1 export file starts: a digital one, or an analog one."""
+    start: float = struct.unpack_from("<d", file, 24 if file[12] else 36)[0]
+    return start
+
+
+def starting(file: bytes, start: float) -> bytes:
+    """A version 1 export file of one chunk, without what it holds before `start`."""
+    if start == start_of(file):
+        return file
+    if file[12]:
+        rate, _, count = struct.unpack_from("<dQQ", file, 40)
+        lost = min(count, round((start - start_of(file)) * rate))
+        new = struct.pack("<d", start_of(file) + lost / rate)
+        return file[:24] + new + file[32:56] + struct.pack("<Q", count - lost) + file[64 + 4 * lost :]
+    level, rate, _, end, count = struct.unpack_from("<Idddq", file, 24)
+    lost = sum(time <= start for (time,) in struct.iter_unpack("<d", file[60:]))
+    head = struct.pack("<Idddq", level ^ lost % 2, rate, start, end, count - lost)
+    return file[:24] + head + file[60 + 8 * lost :]
+
+
 class Capture:
     """`holds` has each channel's file by the name an export gives it, without the ending. `asked`
     lists the channels of each export, by those names."""
@@ -92,8 +113,11 @@ class Capture:
             raise InvalidRequestError("a channel isn't in the capture")
         if not Path(directory).is_absolute() or not Path(directory).is_dir():
             raise InvalidRequestError(f"{directory} isn't a folder")
-        for stem in stems or self.holds:
-            shutil.copy(self.holds[stem], Path(directory, f"{stem}.bin"))
+        files = {stem: self.holds[stem].read_bytes() for stem in stems or self.holds}
+        # Theirs starts all of one export at the latest start among them, and loses what's before it.
+        start = max(start_of(file) for file in files.values())
+        for stem, file in files.items():
+            Path(directory, f"{stem}.bin").write_bytes(starting(file, start))
 
     @staticmethod
     def _stem(channel: Any) -> str:

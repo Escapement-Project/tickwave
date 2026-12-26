@@ -152,6 +152,8 @@ pub struct Pairs {
     /// Whether that is the whole span.
     pub done: bool,
     pub count: u64,
+    /// How many edges there are of each kind.
+    pub edges: [u64; 2],
     /// The lower middle of an even count, so it is a pair's. None where there is no pair, or more
     /// than `DISTINCT_AT_MOST` distinct times between them.
     pub median: Option<i64>,
@@ -235,6 +237,8 @@ struct Walk {
     waiting: Option<Waiting>,
     /// Whether an edge may be missing since the last one given.
     doubt: bool,
+    /// How many edges there are of each kind.
+    edges: [u64; 2],
     count: u64,
     tally: Tally,
     shortest: Least,
@@ -249,6 +253,7 @@ impl Walk {
             kinds,
             waiting: None,
             doubt: true,
+            edges: [0; 2],
             count: 0,
             tally: Tally::new(DISTINCT_AT_MOST),
             shortest: Least::new(listed),
@@ -259,11 +264,20 @@ impl Walk {
     }
 
     /// An edge of the first kind, of the second or of both, at `axis`; `key` places it for the
-    /// time between two. `known` is whether both channels' levels are.
+    /// time between two. `known` is whether both channels' levels are. Gives `each` the pair it ends.
     #[inline]
-    fn edge(&mut self, first: bool, second: bool, axis: i64, key: i64, known: bool) {
+    fn edge(
+        &mut self,
+        first: bool,
+        second: bool,
+        axis: i64,
+        key: i64,
+        known: bool,
+        each: &mut impl FnMut(Pair),
+    ) {
         let mut paired = false;
         if second {
+            self.edges[1] += 1;
             match self.waiting.take() {
                 Some(w) => {
                     let ticks = key - w.key;
@@ -271,6 +285,8 @@ impl Walk {
                     self.tally.add(ticks);
                     self.shortest.add((ticks, w.axis, axis));
                     self.longest.add((-ticks, w.axis, axis));
+                    let (from, to) = (w.axis, axis);
+                    each(Pair { from, to, ticks });
                     paired = true;
                 }
                 None if first => {}
@@ -279,6 +295,7 @@ impl Walk {
             }
         }
         if first {
+            self.edges[0] += 1;
             if let Some(w) = self.waiting.take()
                 && !w.paired
             {
@@ -455,6 +472,17 @@ impl PairReader {
         until: i64,
         cancel: &AtomicBool,
     ) -> Result<bool, Error> {
+        self.read_each(rec, until, cancel, &mut |_| {})
+    }
+
+    /// `read`, which gives `each` every pair as it ends, in order.
+    pub fn read_each(
+        &mut self,
+        rec: &Recording,
+        until: i64,
+        cancel: &AtomicBool,
+        each: &mut impl FnMut(Pair),
+    ) -> Result<bool, Error> {
         let until = until.min(self.span.end);
         loop {
             for p in &mut self.ports {
@@ -472,9 +500,9 @@ impl PairReader {
             };
             match order {
                 None => break,
-                Some(Ordering::Less) => self.walk(0),
-                Some(Ordering::Greater) => self.walk(1),
-                Some(Ordering::Equal) => self.together(),
+                Some(Ordering::Less) => self.walk(0, each),
+                Some(Ordering::Greater) => self.walk(1, each),
+                Some(Ordering::Equal) => self.together(each),
             }
         }
         self.read = self.read.max(until);
@@ -502,7 +530,7 @@ impl PairReader {
 
     /// Port `p`'s next observation, walked alone.
     #[inline]
-    fn walk(&mut self, p: usize) {
+    fn walk(&mut self, p: usize, each: &mut impl FnMut(Pair)) {
         let seen = self.ports[p].seen[self.ports[p].taken];
         self.ports[p].taken += 1;
         let level = match seen {
@@ -527,11 +555,13 @@ impl PairReader {
         };
         let known = self.ports.iter().all(|p| p.known);
         let last = self.ports.len() - 1;
-        for (_, w) in &mut self.walks {
+        for (wider, w) in &mut self.walks {
             let first = p == 0 && w.kinds[0].takes(level);
             let second = p == last && w.kinds[1].takes(level);
-            if first || second {
-                w.edge(first, second, axis, key, known);
+            match (first || second, &wider) {
+                (false, _) => {}
+                (true, None) => w.edge(first, second, axis, key, known, each),
+                (true, Some(_)) => w.edge(first, second, axis, key, known, &mut |_| {}),
             }
         }
     }
@@ -539,12 +569,12 @@ impl PairReader {
     /// Both ports' next observations, at one time: what is known there before the edges, and the
     /// first end's edge before the second's.
     #[cold]
-    fn together(&mut self) {
+    fn together(&mut self, each: &mut impl FnMut(Pair)) {
         let edge = |p: &Port| matches!(p.next(), Some(Seen::Edge(_)));
         // The other's edge follows in its turn, no longer beside an observation at its time.
         match (edge(&self.ports[0]), edge(&self.ports[1])) {
-            (true, false) => self.walk(1),
-            _ => self.walk(0),
+            (true, false) => self.walk(1, each),
+            _ => self.walk(0, each),
         }
     }
 
@@ -581,6 +611,7 @@ impl PairReader {
             read: self.span.start..self.read,
             done,
             count,
+            edges: w.edges,
             median,
             shortest: w.shortest.sorted().into_iter().map(pair).collect(),
             longest: (w.longest.sorted().into_iter())

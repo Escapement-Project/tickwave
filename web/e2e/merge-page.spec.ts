@@ -228,6 +228,27 @@ test("a capture added says what its reader left out, by the capture's name, and 
   await expect(page.locator("#skipped")).toHaveText("Left out: A in scope.csv: its samples do not lie evenly in time, and an analog channel's have to.");
 });
 
+test("an export whose files start at different times says so, alone and added to another, and is the CLI's recording", async ({ page }) => {
+  const export_ = join(DATA, "saleae/two-starts");
+  const says = "the files start at different times: digital_4_0.bin 30.809 ms after digital_3_0.bin. A Logic MSO's two ports do that, but files of two captures don't belong in one folder.";
+  const skipped = page.locator("#skipped");
+  await page.goto("/dist/site/open.html");
+  await page.locator("#folder").setInputFiles(export_);
+  await expect(page.locator("#save")).toBeFocused({ timeout: 30_000 });
+  await expect(skipped).toHaveText(`T${says.slice(1)}`);
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), page.locator("#save").click()]);
+  const out = join(scratch("tickwave-starts-"), "cli.tickwave");
+  tickwave(["convert", "saleae", export_, "-o", out, "--channel", "digital_3_0=digital_3_0", "--channel", "digital_4_0=digital_4_0"]);
+  expect(readFileSync(await download.path()).equals(readFileSync(out)), "the saved recording is the CLI's").toBe(true);
+
+  await page.goto("/dist/site/open.html");
+  await page.locator("#files").setInputFiles(join(FIXTURES, "middle-gap.tickwave"));
+  await expect(page.locator("#adding")).toBeVisible();
+  await page.locator("#add-files").setInputFiles(["digital_3_0.bin", "digital_4_0.bin"].map((f) => join(export_, f)));
+  await expect(page.locator("#channels tr.input")).toHaveCount(2, { timeout: 30_000 });
+  await expect(skipped).toHaveText(new RegExp(`^In .+, ${says.replaceAll(".", "\\.")}$`));
+});
+
 /** The pointer's reading over `grip`'s row at merged tick `t`, its lines joined by newlines. */
 async function readingAt(page: Page, view: Locator, grip: Locator, t: number): Promise<string> {
   // In the window's middle: at its edge the row can lie under the header and the stuck toolbar.

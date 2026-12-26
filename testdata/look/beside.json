@@ -11,6 +11,35 @@
       "expect": {"K1": {"near": 7, "of": 7, "within": 60, "median": 30}, "PWM": "chance"}
     },
     {
+      "name": "the same places, but what is there may begin elsewhere: the relay is beside them, and the PWM isn't cleared",
+      "channels": {
+        "K1": {"from": 100000, "wave": [90000, 130000, 70000, 110000, 95000, 100000]},
+        "PWM": {"from": 0, "wave": [[1000, 347, 353]]}
+      },
+      "unsure": [100040, 190015, 320060, 390030, 500020, 595050, 695010],
+      "expect": {"K1": {"near": 7, "of": 7, "within": 60, "median": 30}, "PWM": null}
+    },
+    {
+      "name": "the same places, four of them sure: too few to clear the PWM",
+      "channels": {
+        "K1": {"from": 100000, "wave": [90000, 130000, 70000, 110000, 95000, 100000]},
+        "PWM": {"from": 0, "wave": [[1000, 347, 353]]}
+      },
+      "places": [100040, 190015, 320060, 390030],
+      "unsure": [500020, 595050, 695010],
+      "expect": {"K1": {"near": 7, "of": 7, "within": 60, "median": 30}, "PWM": null}
+    },
+    {
+      "name": "the same places, five of them sure: they clear the PWM",
+      "channels": {
+        "K1": {"from": 100000, "wave": [90000, 130000, 70000, 110000, 95000, 100000]},
+        "PWM": {"from": 0, "wave": [[1000, 347, 353]]}
+      },
+      "places": [100040, 190015, 320060, 390030, 500020],
+      "unsure": [595050, 695010],
+      "expect": {"K1": {"near": 7, "of": 7, "within": 60, "median": 30}, "PWM": "chance"}
+    },
+    {
       "name": "just before its edges",
       "channels": {"A": {"from": 100000, "wave": [90000, 130000, 70000, 110000]}},
       "places": [99990, 189993, 319988, 389991, 499990],

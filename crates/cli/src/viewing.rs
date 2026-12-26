@@ -3,6 +3,8 @@
 //! It only reads: it moves no view, changes no setting and writes no file. What it can't say has an
 //! exit status of its own, so that a program never takes one for another.
 
+mod commands;
+
 use std::fmt::Write as _;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -17,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::recording::read_footer;
 use crate::{Exit, ViewingArgs};
+use commands::commands;
 
 /// No viewer is open, or none on the recording named.
 const NONE_OPEN: u8 = 3;
@@ -474,61 +477,6 @@ fn persistence(p: &Persistence) -> Vec<(&'static str, String)> {
     said.push(("", format!("selection {selection}")));
     said.push(("", format!("cursors {}", cursors(&p.cursors))));
     said
-}
-
-/// The commands that decode what the view shows, with its settings as they are: the item or the
-/// span selected, else the window. Nothing for a view without decoders, or a recording no command
-/// can open.
-fn commands(v: &Viewing) -> String {
-    let Some(path) = v.recording.path.as_deref().filter(|_| v.recording.saved) else {
-        return String::new();
-    };
-    // A name that isn't text, or that a terminal would act on, has no command that names it.
-    if v.recipe.is_none() || plain(path) != path || path.contains('\u{fffd}') {
-        return String::new();
-    }
-    let item = (v.item.as_ref()).and_then(|i| Some((i.start.as_ref()?.tick, i.end.as_ref())));
-    let span = |s: &Span| (s.start.tick, Some(s.end.tick));
-    let (from, to) = match (&v.selection, item) {
-        // Its times are no recording's.
-        _ if v.persistence.is_some() => (None, None),
-        (Some(selection), _) => some_from(span(selection)),
-        (None, Some((start, end))) => some_from((start, end.map(|end| end.tick))),
-        (None, None) => some_from(span(&v.window)),
-    };
-    let quoted = quoted(path);
-    let mut decode = String::from("tickwave decode --json --recipe shown.toml");
-    if let Some(from) = from {
-        let _ = write!(decode, " --from={from}");
-    }
-    if let Some(to) = to {
-        let _ = write!(decode, " --to={to}");
-    }
-    format!(
-        "\n  To decode what it shows:\n    tickwave viewing --recipe {quoted} > shown.toml\n    \
-         {decode} {quoted}\n"
-    )
-}
-
-/// `--from` and `--to` for the items on `start` to `end`: a command takes those that end after
-/// one and start before the other, so a point's reach a tick either side of it.
-fn some_from((start, end): (i64, Option<i64>)) -> (Option<i64>, Option<i64>) {
-    match end {
-        Some(end) if end == start => (Some(start.saturating_sub(1)), end.checked_add(1)),
-        end => (Some(start), end),
-    }
-}
-
-/// `path` as a shell takes it whole.
-fn quoted(path: &str) -> String {
-    let bare = |c: char| c.is_ascii_alphanumeric() || "/._-+:@%".contains(c);
-    if !path.is_empty() && !path.starts_with('-') && path.chars().all(bare) {
-        path.into()
-    } else if cfg!(windows) {
-        format!("\"{path}\"")
-    } else {
-        format!("'{}'", path.replace('\'', "'\\''"))
-    }
 }
 
 #[cfg(test)]

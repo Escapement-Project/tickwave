@@ -5,14 +5,14 @@
 //! than that, and by more than a clock's rate moves from one run to the next.
 
 use super::against::{
-    APART, Axis, Compared, Earlier, Edges, Event, Held, Kept, Lengths, NotCompared, Pair, What,
-    begins, common, digital, events, few,
+    APART, AnalogBurstsDiffer, Axis, BurstsDiffer, Compared, Earlier, Edges, Event, Held, Kept,
+    Lengths, NotCompared, Pair, What, begins, common, digital, events, few,
 };
 use super::answer::{
-    Analog, AnalogBursts, Answer, Asked, BUSY, Channel, Class, Counts, Digital, Does, Follows,
-    Level, NotLooked, Odd, Reading, Span, Ticks, Unlike, factor,
+    Analog, AnalogBursts, Answer, Asked, BUSY, Channel, Counts, Digital, Does, Follows, Level,
+    NotLooked, Odd, Reading, Unlike, around,
 };
-use super::words::roundest;
+use crate::question::{Class, Span, Ticks, factor};
 
 /// By how much something seen `OFTEN` times in both has to change, of the larger.
 const DRIFT: f64 = 0.005;
@@ -77,7 +77,7 @@ impl What {
             What::Edges { .. } => 1,
             What::Reading { .. } => 2,
             What::Length { .. } => 3,
-            What::Bursts { .. } | What::AnalogBursts { .. } => 4,
+            What::Bursts(_) | What::AnalogBursts(_) => 4,
             What::Level { .. } => 5,
             What::Lag { .. } => 6,
             What::PicksUp { .. } => 7,
@@ -123,17 +123,9 @@ impl Sides<'_> {
             .all(|a| a.channels.iter().any(|c| c.name == name))
     }
 
-    /// A stretch of both around `span` of the one asked about, with an eighth of that on each side, or
-    /// `by` ticks.
-    fn see(&self, [from, to]: Span, by: f64) -> Option<Pair<Span>> {
-        let [start, end] = self.stretch.recording;
-        let by = ((to.saturating_sub(from) as f64 / 8.0).max(by) as i64).max(2);
-        let inside = |t: i64| t.clamp(start, end);
-        let [least, most] = [from.saturating_sub(by), to.saturating_add(by)].map(inside);
-        let here = [
-            roundest(least, inside(from.saturating_sub(by / 2)).max(least)),
-            roundest(inside(to.saturating_add(by / 2)).min(most), most),
-        ];
+    /// A stretch of both `around` a span of the one asked about.
+    fn see(&self, span: Span, by: f64) -> Option<Pair<Span>> {
+        let here = around(span, by, self.stretch.recording);
         let [start, end] = self.stretch.against;
         let there = [self.axis.there(here[0])?, self.axis.there(here[1])?];
         let there = there.map(|t| t.clamp(start, end));
@@ -434,13 +426,13 @@ impl Sides<'_> {
         let far = |most: f64, least: f64| most < least && Pair::new(most, least).by() > APART;
         let further = far(most.recording, least.against) || far(most.against, least.recording);
         if counts || edges.is_some() || further {
-            let what = What::Bursts {
+            let what = What::Bursts(BurstsDiffer {
                 channel: name.to_owned(),
                 count: counts.then_some(count),
                 edges: edges.map(|k| k.map(|k| k.edges)),
                 apart: further.then(|| b.map(|b| b.pauses)),
                 source_tick: d.map(|d| d.source_tick),
-            };
+            });
             found.differs(what, self.first(d));
         }
         counts || edges.is_some()
@@ -532,13 +524,13 @@ impl Sides<'_> {
                 Some(span) => self.see(span, 0.0),
                 None => (b.against.and_then(first)).and_then(|span| self.see_there(span, 0.0)),
             };
-            let what = What::AnalogBursts {
+            let what = What::AnalogBursts(AnalogBurstsDiffer {
                 channel: name.to_owned(),
                 over,
                 count: counts.then_some(count),
                 mean,
                 values: a.map(|a| a.values.clone()),
-            };
+            });
             found.differs(what, see);
         }
         true
@@ -648,24 +640,16 @@ impl Sides<'_> {
             let kind = |u: &Unlike| std::mem::discriminant(&u.what);
             a.channel == b.channel && kind(a) == kind(b)
         };
-        let place = |u: &Unlike| match &u.what {
-            Odd::Pulses { pulse_unit, at, .. } => Some(([*at.first()?; 2], 20.0 * pulse_unit.0)),
-            Odd::ExtraEdge { first, .. } => {
-                let first = first.first()?;
-                Some(([first.at; 2], 20.0 * first.short.0))
-            }
-            Odd::Bursts { at, .. } => Some((*at.first()?, 0.0)),
-        };
         let Pair { recording, against } = self.answer.map(|a| &a.unlike);
         let alone = |u: &&Unlike, other: &[Unlike]| tells(u) && !other.iter().any(|o| same(u, o));
         for u in recording.iter().filter(|u| alone(u, against)) {
             let unlike = Pair::new(Some(u.clone()), None);
-            let see = place(u).and_then(|(span, by)| self.see(span, by));
+            let see = u.what.place().and_then(|(span, by)| self.see(span, by));
             found.differs(What::Unlike { unlike }, see);
         }
         for u in against.iter().filter(|u| alone(u, recording)) {
             let unlike = Pair::new(None, Some(u.clone()));
-            let see = place(u).and_then(|(span, by)| self.see_there(span, by));
+            let see = (u.what.place()).and_then(|(span, by)| self.see_there(span, by));
             found.differs(What::Unlike { unlike }, see);
         }
     }

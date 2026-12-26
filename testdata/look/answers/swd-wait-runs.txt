@@ -10,7 +10,7 @@ SWDIO: starts low, 520 edges from 8.01 us to 1029.01 us, high 53.6 % of the time
 Nothing here stands out from the rest. Something may still be wrong.
 
 Reads as
-  SWD, SWCLK as swclk and SWDIO as swdio, without a decoding error throughout: 55 transfers, 48 answered WAIT, 1 answered FAULT
+  SWD, SWCLK as swclk and SWDIO as swdio: 55 transfers throughout, 48 answered WAIT, 1 answered FAULT, none with a decoding error
     tickwave decode ../../testdata/decoders/swd-wait-runs.tickwave -d swd:swclk=SWCLK,swdio=SWDIO --list
 
 What wasn't looked at

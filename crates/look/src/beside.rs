@@ -16,11 +16,12 @@ const UNSURPRISING: f64 = 3.0;
 /// How many places it takes to say that they are no nearer than chance would have them.
 const FEWEST: usize = 5;
 
-/// A place in the recording's ticks, one of the set `set`.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Place {
+/// Where something lies, in the recording's ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
     pub at: i64,
-    pub set: usize,
+    /// Whether it surely begins there. Where it may not, what set it off may lie elsewhere.
+    pub sure: bool,
 }
 
 /// The chance that a place put anywhere in two pieces of these lengths lies in some `ticks` of each.
@@ -75,17 +76,15 @@ pub(crate) fn surprise(seen: f64, expected: f64) -> f64 {
 /// How a set of places lies to a channel's edges.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Beside {
-    /// `near` of the `of` places lie within `within` ticks of an edge, where chance would put about
-    /// `chance`. `median` is how far after the edge they lie, negative before it. In the recording's
-    /// ticks.
+    /// `near` of the `of` places lie within `within` ticks of an edge, far more than chance would put
+    /// there. `median` is how far after the edge they lie, negative before it. In the recording's ticks.
     Edges {
         near: u64,
         of: u64,
         within: i64,
         median: i64,
-        chance: f64,
     },
-    /// They lie no nearer to its edges than chance would put them.
+    /// They lie no nearer to its edges than chance would put them, nor do the sure ones among them.
     Chance,
 }
 
@@ -94,27 +93,28 @@ pub enum Beside {
 /// them, and beside those of a channel it follows.
 pub fn beside(
     rec: &Recording,
-    sets: &[Vec<i64>],
+    sets: &[Vec<Place>],
     span: &Range<i64>,
     cancel: &AtomicBool,
 ) -> Result<Vec<Vec<(usize, Beside)>>, Error> {
-    let mut places: Vec<Place> = Vec::new();
-    for (set, ticks) in sets.iter().enumerate() {
-        places.extend(ticks.iter().map(|&at| Place { at, set }));
+    let mut places: Vec<(usize, Place)> = Vec::new();
+    for (set, of) in sets.iter().enumerate() {
+        places.extend(of.iter().map(|&place| (set, place)));
     }
-    places.sort_by_key(|p| p.at);
+    places.sort_by_key(|(_, p)| p.at);
     let mut told = vec![Vec::new(); sets.len()];
     for (c, info) in rec.channels().iter().enumerate() {
         if info.kind != ChannelKind::Digital {
             continue;
         }
         let mut found: Vec<Vec<Found>> = vec![Vec::new(); sets.len()];
-        let mut walk = Walk::new(&places, |p: &Place| p.at);
+        let mut walk = Walk::new(&places, |(_, p): &(usize, Place)| p.at);
         pieces(rec, c, span, cancel, |p| {
-            walk.add(p, |place, lengths| {
-                found[place.set].push(Found {
+            walk.add(p, |&(set, place), lengths| {
+                found[set].push(Found {
                     after: after(p, place.at),
                     lengths,
+                    sure: place.sure,
                 });
             });
         })?;
@@ -141,6 +141,7 @@ fn after(piece: &Piece, at: i64) -> Option<i64> {
 struct Found {
     after: Option<i64>,
     lengths: [i64; 2],
+    sure: bool,
 }
 
 impl Found {
@@ -149,9 +150,18 @@ impl Found {
     }
 }
 
+/// How all the places lie. A channel is cleared only where the sure ones by themselves clear it too.
+fn judge(found: Vec<Found>) -> Option<Beside> {
+    let sure = found.iter().copied().filter(|f| f.sure).collect();
+    match lie(found) {
+        Some(Beside::Chance) if lie(sure) != Some(Beside::Chance) => None,
+        told => told,
+    }
+}
+
 /// How surprising it is that the nearest quarter of the places lie as near as they do, the nearest
 /// three eighths, and so on to all of them.
-fn judge(mut found: Vec<Found>) -> Option<Beside> {
+fn lie(mut found: Vec<Found>) -> Option<Beside> {
     let of = found.len();
     found.sort_by_key(Found::distance);
     let look = |eighths: usize| {
@@ -175,7 +185,6 @@ fn judge(mut found: Vec<Found>) -> Option<Beside> {
             of: of as u64,
             within,
             median: after[after.len() / 2],
-            chance: expected,
         });
     }
     let surest = best(&few).map_or(sure, |f| f.0.max(sure));

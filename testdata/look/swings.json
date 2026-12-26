@@ -1,0 +1,99 @@
+{
+  "about": "An analog channel's rises and falls from one of `between`'s two values to the other. Expected: `rises` and `falls` as [how many, the shortest, the longest, where the first begins], those that turned back as [how many, the shortest, the longest, the farthest value, where], how many were under way at an end, `open`, and how many have lost samples in them, `across`.",
+  "tests": [
+    {
+      "name": "edges three samples long: from the last sample at one value to the first at the other",
+      "between": [0.5, 2.8],
+      "channels": {"V": {"samples": [
+        {"value": 0, "times": 10}, {"value": 1, "times": 1}, {"value": 2, "times": 1},
+        {"value": 3.3, "times": 10}, {"value": 2, "times": 1}, {"value": 1, "times": 1}, {"value": 0, "times": 10}
+      ]}},
+      "expect": {"rises": [1, 3, 3, 9], "falls": [1, 3, 3, 21], "low_and_back": null, "high_and_back": null,
+        "open": 0, "across": 0, "samples": 34, "range": [0, 3.3]}
+    },
+    {
+      "name": "an edge between two samples takes one",
+      "between": [0.5, 2.8],
+      "channels": {"V": {"samples": [{"value": 0, "times": 5}, {"value": 3.3, "times": 5}, {"value": 0, "times": 5}, {"value": 3.3, "times": 5}]}},
+      "expect": {"rises": [2, 1, 1, 4], "falls": [1, 1, 1, 9], "open": 0, "across": 0}
+    },
+    {
+      "name": "one that turns back is no rise, and says how far it got",
+      "between": [0.5, 2.8],
+      "channels": {"V": {"samples": [
+        {"value": 0, "times": 5}, {"value": 1.2, "times": 1}, {"value": 2.4, "times": 1}, {"value": 1, "times": 1},
+        {"value": 0, "times": 5}, {"value": 2, "times": 2}, {"value": 0, "times": 5}
+      ]}},
+      "expect": {"rises": null, "falls": null, "low_and_back": [2, 3, 4, 2.4, 6], "high_and_back": null, "open": 0, "across": 0}
+    },
+    {
+      "name": "and so for a fall",
+      "between": [0.5, 2.8],
+      "channels": {"V": {"samples": [{"value": 3.3, "times": 5}, {"value": 2, "times": 1}, {"value": 0.7, "times": 1}, {"value": 3.3, "times": 5}, {"value": 1, "times": 1}, {"value": 3.3, "times": 5}]}},
+      "expect": {"rises": null, "falls": null, "low_and_back": null, "high_and_back": [2, 2, 3, 0.7, 6], "open": 0, "across": 0}
+    },
+    {
+      "name": "a dip that doesn't come back to the low value is on the way still",
+      "between": [0.5, 2.8],
+      "channels": {"V": {"samples": [{"value": 0, "times": 5}, {"value": 1.5, "times": 1}, {"value": 0.8, "times": 1}, {"value": 3.3, "times": 5}]}},
+      "expect": {"rises": [1, 3, 3, 4], "low_and_back": null, "open": 0, "across": 0}
+    },
+    {
+      "name": "at a value is there: also where the sample holds it to seven figures",
+      "between": [0.3, 2.8],
+      "channels": {"V": {"samples": [{"value": 0.30000001192092896, "times": 5}, {"value": 2.799999952316284, "times": 5}, {"value": 0.3, "times": 5}, {"value": 2.8, "times": 5}]}},
+      "expect": {"rises": [2, 1, 1, 4], "falls": [1, 1, 1, 9], "open": 0, "across": 0}
+    },
+    {
+      "name": "where it got to is a tick of the recording's, and how long it took is its source's ticks",
+      "between": [0.5, 2.8],
+      "channels": {"V": {"ticks": 2, "samples": [{"value": 0, "times": 100}, {"value": 1, "times": 9}, {"value": 0, "times": 5}]}, "Z": {"wave": []}},
+      "expect": {"low_and_back": [1, 10, 10, 1, 50], "rises": null, "open": 0, "across": 0}
+    },
+    {
+      "name": "a hair short of it isn't",
+      "between": [0.3, 2.8],
+      "channels": {"V": {"samples": [{"value": 0.3, "times": 5}, {"value": 2.79999, "times": 5}, {"value": 0.30001, "times": 5}, {"value": 0.3, "times": 5}]}},
+      "expect": {"rises": null, "falls": null, "low_and_back": [1, 11, 11, 2.79999, 5], "open": 0, "across": 0}
+    },
+    {
+      "name": "under way at both ends",
+      "between": [0.5, 2.8],
+      "channels": {"V": {"samples": [{"value": 1.5, "times": 3}, {"value": 3.3, "times": 5}, {"value": 1.5, "times": 3}]}},
+      "expect": {"rises": null, "falls": null, "low_and_back": null, "high_and_back": null, "open": 2, "across": 0}
+    },
+    {
+      "name": "between the two throughout",
+      "between": [0.5, 2.8],
+      "channels": {"V": {"samples": [{"value": 1.5, "times": 30}]}},
+      "expect": {"rises": null, "falls": null, "open": 1, "across": 0}
+    },
+    {
+      "name": "no length goes over lost samples",
+      "between": [0.5, 2.8],
+      "channels": {"V": {"samples": [
+        {"value": 0, "times": 5}, {"value": 1, "times": 1}, {"missing": 7}, {"value": 2, "times": 1}, {"value": 3.3, "times": 5},
+        {"missing": 9}, {"value": 0, "times": 5}, {"value": 3.3, "times": 5}
+      ]}},
+      "expect": {"rises": [1, 1, 1, 32], "falls": null, "open": 0, "across": 2}
+    },
+    {
+      "name": "nor over a pause, and one at rest hides nothing that can be told",
+      "between": [0.5, 2.8],
+      "channels": {"V": {"samples": [{"value": 0, "times": 5}, {"paused": 50}, {"value": 0, "times": 5}, {"value": 1, "times": 1}, {"paused": 50}, {"value": 0, "times": 5}]}},
+      "expect": {"rises": null, "low_and_back": null, "open": 0, "across": 1}
+    },
+    {
+      "name": "lost on the way, and not there at the end",
+      "between": [0.5, 2.8],
+      "channels": {"V": {"samples": [{"value": 0, "times": 5}, {"value": 1, "times": 1}, {"missing": 7}, {"value": 2, "times": 4}]}},
+      "expect": {"rises": null, "open": 0, "across": 1}
+    },
+    {
+      "name": "below zero",
+      "between": [-5, -1.5],
+      "channels": {"V": {"samples": [{"value": -6, "times": 5}, {"value": -3, "times": 2}, {"value": -1, "times": 5}, {"value": -4.5, "times": 1}, {"value": -1, "times": 5}]}},
+      "expect": {"rises": [1, 3, 3, 4], "high_and_back": [1, 2, 2, -4.5, 12], "open": 0, "across": 0, "range": [-6, -1]}
+    }
+  ]
+}

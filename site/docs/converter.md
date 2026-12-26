@@ -109,6 +109,17 @@ The analog and the digital channels can have different sample rates, as long as 
 multiple of the others. If it isn't, the converter says which two files don't fit. Convert those
 apart, and [merge the two recordings](#merging-recordings).
 
+A Logic MSO's two digital ports don't start at quite the same time. Export a channel of each into one
+folder, one after the other, and each file keeps its own start. The converter lines them up by those,
+and the later channel has nothing recorded until it begins. It tells you when it does that:
+
+```text
+Warning: the files start at different times: digital_4_0.bin 30.809 ms after digital_3_0.bin. A Logic MSO's two ports do that, but files of two captures don't belong in one folder
+```
+
+If they are of two captures, convert them apart. An export of both channels in one go starts at the
+later one, and leaves out what the earlier port recorded before that.
+
 ### The sample rate
 
 An export from a Logic 8, a Logic Pro 8 or a Logic Pro 16 is in version 0 of the format, and that
@@ -167,7 +178,9 @@ Time [s],CH1 [V],EN
   header, as in `Time [s]`, `Time (ms)` or `time_ns`. `Time` alone is in seconds. A date or a time
   of day won't do.
 - **A column of 0s and 1s** is a digital channel. It can have a row for each sample, or only for
-  each change. An `X` is unknown, and an empty cell keeps the level from before.
+  each change. An `X` is unknown, and an empty cell keeps the level from before. After a column's
+  last filled cell, that's only so if it has empty cells between the filled ones too. Otherwise the
+  channel ends there, and nothing is known after it.
 - **A column of other numbers** is an analog channel. It needs a row for every sample, evenly spaced
   in time. Two columns can have different rates, with empty cells where one has no sample. If a
   header gives a unit, as in `EN [V]`, its column is analog even if it only has 0s and 1s.
@@ -175,6 +188,16 @@ Time [s],CH1 [V],EN
 
 Commas, semicolons or tabs can go between the cells, and with the last two a decimal comma is fine.
 It doesn't matter if there are other lines above the header, or a line of units under it.
+
+If a digital channel ends before the table does, a line says so:
+
+```text
+Warning: channel EN ends at 2.000 ms: nothing is known of it after that
+```
+
+The time counts from the table's first row, as it does in the recording. The line is right if the
+instrument stopped recording the channel there. If its level held, write that level in the last row
+too.
 
 The recording tells time as finely as the file does. In the example the times have three decimals,
 so that's 1 ms. So export them with as many decimals as you're offered. And if tickwave reads your
@@ -447,10 +470,17 @@ uart.tickwave, in tickwave open (process 11021)
   To decode what it shows:
     tickwave viewing --recipe /home/sam/captures/uart.tickwave > shown.toml
     tickwave decode --json --recipe shown.toml --from=623272 --to=1208736 /home/sam/captures/uart.tickwave
+
+  To ask more of ticks 623272 to 1208736:
+    tickwave look --window 623272..1208736 /home/sam/captures/uart.tickwave
+    tickwave edges --window 623272..1208736 /home/sam/captures/uart.tickwave TX RX
+    tickwave measure --window 623272..1208736 /home/sam/captures/uart.tickwave TX
+    tickwave render --window 623272..1208736 --channel=TX --channel=RX -o shown.svg /home/sam/captures/uart.tickwave
 ```
 
 So you can say "decode what I selected", and it uses the baud rate you've just tried, even if you
-haven't saved it. The command asks [the app](native-viewer.md) and the pages of [`tickwave
+haven't saved it. The last four look closer at the channels you have on screen: what they do there,
+[their edges](#listing-edges), [the first one's periods](#measuring-times), and a drawing. The command asks [the app](native-viewer.md) and the pages of [`tickwave
 open`](#opening-a-recording). It can only look, and a page on a website tells it nothing.
 
 If you have more than one viewer open, name the recording: `tickwave viewing uart.tickwave`.
@@ -514,7 +544,7 @@ Unlike the rest
     The edges of FAN come no nearer than chance would have them
 
 Reads as
-  UART, LOG, without a decoding error from 0 ms to 80 ms: 612 bytes, at 115,200 baud by its pulses
+  UART, LOG: 612 bytes from 0 ms to 80 ms, the stretch that was tried, none with a decoding error, at 115,200 baud by its pulses
     tickwave decode bench.vcd -d uart:line=LOG,baud=115200 --list
 
 What wasn't looked at
@@ -523,11 +553,14 @@ What wasn't looked at
 Next
   every burst and length of one channel:
     tickwave look bench.vcd LOG
-  a picture of the first odd place:
-    tickwave render bench.vcd --window 10.6ms..10.81ms -o look-1.png
+  a picture of how long the pulses of LOG last:
+    tickwave render bench.vcd --window 0ms..142.894399ms --lengths=LOG -o look-1.png
+  how long after an edge of RELAY the next of LOG comes:
+    tickwave measure bench.vcd LOG --after=RELAY:edge
 ```
 
-This capture was made for the example. A relay's edges put short spikes on a serial line.
+This capture was made for the example. A relay's edges put short spikes on a serial line. If you'd like
+to try the commands on it, it's `testdata/look/relay.tickwave` in tickwave's repository.
 
 - **Each channel** comes first. `8.681 us × 3,888` is 3,888 pulses of that length. An analog channel
   has the levels it keeps to and its bursts.
@@ -540,6 +573,9 @@ This capture was made for the example. A relay's edges put short spikes on a ser
 - **What wasn't looked at** has what it left out, such as the times for which nothing was recorded.
 
 What it can't tell, it leaves out. If nothing stands out, there can still be a fault.
+
+[The picture it suggests](render.md#how-long-the-pulses-last) shows those eight places at a glance,
+and [the measurement](#measuring-times) says that each comes 700 ns after the relay switches.
 
 Name channels after the file to see only those, with every length and burst. `--window 8ms..27ms`
 looks at a part. The times it prints go into `--window` as they are, for `look` and for `render`.
@@ -631,7 +667,7 @@ known again. No time is given across that.
 | `--limit all` | lists every row. Without it you get the first 40, and how many there are |
 | `--json` | writes one object a line for a script, every row of them. The last holds `closing`, and an answer without it was cut off |
 
-These say which part of the recording you mean, and `look`, `render` and `export` take them too:
+These say which part of the recording you mean. `look`, `measure`, `render` and `export` take them too:
 
 | Option | Which part |
 |---|---|
@@ -641,6 +677,83 @@ These say which part of the recording you mean, and `look`, `render` and `export
 | `--at @reset --around -1us..1us` | either side of where a note starts |
 
 Times without a unit are ticks, the recording's own unit of time.
+
+## Measuring times
+
+`tickwave measure` says how long a clock's periods are, how long after one channel's edges another's
+come, or how long an analog channel takes to rise and fall. In the same capture, this is how long
+after the relay switched something happened on the serial line:
+
+```sh
+tickwave measure bench.vcd LOG --after RELAY:edge
+```
+
+```text
+# bench.vcd: 142.894399 ms, ticks of 1 ns, blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6
+# How long after an edge of RELAY each edge of LOG comes, from 0 ms to 142.894399 ms
+# count  least   nine tenths  median  most    mean
+      8  700 ns  700 ns       700 ns  700 ns  700 ns
+# Left out: 6,567 edges of LOG with no edge of RELAY since the one before, 1 edge cut off by a gap or an end
+# LOG: 6,576 edges, no gap recorded
+# RELAY: 8 edges, no gap recorded
+```
+
+The relay switched eight times, and a spike came 700 ns later every time. The line's other edges have
+one of its own before them, not one of the relay's, so they're left out and counted.
+
+| You ask for | You get |
+|---|---|
+| `CLK` | the clock's periods, from each rise to the next. `CLK:fall` goes from fall to fall |
+| `CLK:fall --after CLK:rise` | how long each high pulse is |
+| `DATA --after CLK:rise` | how long after a rise of the clock the data changes |
+| `VDD --between 0.5V..2.8V` | how long an analog channel takes from one value to the other, both ways. One that turns back on the way is counted apart, with how far it got |
+
+- **`nine tenths`** is from where to where nine tenths of them lie, without the shortest and the
+  longest few.
+- **`mean`** has everything in it, so on a clock that stops now and then, the pauses are in there too.
+- **No one figure stands for these** means they're spread too far for that, as on a clock that changes
+  speed. Go by the list then.
+- **The list** comes where they aren't all alike. It has each length, how many there are, and where
+  the first one starts, which goes into `--window` or `--at` as it is.
+
+Nothing is measured across lost samples. `--json` writes it all for a script, in the recording's ticks.
+
+## Letting an agent write notes
+
+An agent that has found something can put a note there, and you see it in the viewer. It needs a
+recording, not a capture, as a note goes in a [sidecar](../../ANNOTATIONS.md) beside it:
+
+```sh
+tickwave annotations add bench.tickwave --window 10.715161ms..10.715461ms \
+    --channel LOG --kind spike --label "300 ns low, 700 ns after RELAY switches"
+```
+
+```text
+added agent/spike/10715161  10715161..10715461  LOG
+# In bench.agent.jsonl, which is new. bench.annotations.toml is new too, and includes it.
+# The sidecar checks: 1 annotation, 0 hand-written and 1 generated.
+```
+
+Reload the page to see a note that was written while you had it open. In [the app](native-viewer.md),
+open the recording again.
+
+The agent's notes have a file of their own. In yours, `bench.annotations.toml`, only the line that
+includes it is added, and what you wrote stays as it was. Several agents can write at once. Give each
+a `--source`, such as `agent-uart`, to tell their notes apart.
+
+That one line does change your file. If you're adding notes in a viewer when an agent writes its first,
+Save tells you the file changed on disk, and doesn't write over it. Save your version as a file of its
+own then, and open the recording again. After that, an agent's notes don't get in the way of yours.
+
+| To | Run |
+|---|---|
+| say more in a note | `add` with `--text "…"`, or with a figure, as `--value low="300 ns"` |
+| mark one time, not a stretch | `add` with `--at 10.7ms` |
+| change a note | `tickwave annotations change bench.tickwave agent/spike/10715161 --label "…"` |
+| take one out | `tickwave annotations remove bench.tickwave agent/spike/10715161` |
+
+`change` and `remove` leave a note that you wrote alone, unless they're given `--hand-written`. A
+note that wouldn't check, such as one past the end of the recording, isn't written.
 
 ## Describing a recording
 
@@ -723,9 +836,9 @@ What you get depends on what you ask for:
 | Option | What it prints |
 |---|---|
 | none | how many of each kind of item it found |
-| `--list` | a line for each item, with its time, its kind and its label. A UART gives its text |
+| `--list` | a line for each item, with its time, its kind and its label. A UART gives its text, and a bus its transfers with their bytes |
 | `--json` | [a line of JSON](../../DECODING.md#from-the-command-line) for each item, with its fields and its citation |
-| `--kinds dp-read,dp-write` | only those kinds, by the names the counts have |
+| `--kinds dp-read,dp-write` | only those kinds, by the names the counts have. `'mem-ap/*'` is every kind of one decoder |
 | `--from 377ms --to 378ms` | only what's in that stretch |
 
 `--list` writes what repeats once. Here a probe asks a chip that doesn't answer, a thousand times:
@@ -894,6 +1007,9 @@ The new file has the notes and the decoders in it, so you only have one to send,
 them anywhere. That's also what Save on the Open page gives you. `-o` can be the recording itself.
 If the sidecar isn't the one beside it, name it with `--sidecar`.
 
+[An agent's notes](#letting-an-agent-write-notes) are left out, and a line says how many. To send them
+along, give `--agent-notes`.
+
 In a build, `--check` says whether a recording still has the sidecar in it as it is:
 
 ```sh
@@ -1028,9 +1144,9 @@ few commands have more:
 | 3 | `bundle --check` | the recording has another sidecar in it. Bundle it again |
 | 3 | `chart --check` | a [chart's file](../../CHARTS.md#charts-from-recordings) is out of date or missing. Run `tickwave chart` again |
 | 4 | the same commands as in the first row, and `chart` | the decode record is damaged or wrong. That's a fault in tickwave, so please [report it](https://github.com/Escapement-Project/tickwave/issues) with the recording |
-| 5 | [`look`](#looking-at-a-capture-you-dont-know) and [`edges`](#listing-edges) | the recording has no channel by a name you gave. The message lists the ones it has |
-| 5 | a command given `@ID` | no note has that id. The message lists those that come closest |
-| 6 | `edges` | a channel you named has no edges, as an analog one |
+| 5 | any command that takes a channel's name | the recording has no channel by a name you gave. The message lists the ones it has |
+| 5 | a command given a note's id | no note has that id. The message lists those that come closest |
+| 6 | [`edges`](#listing-edges), [`measure`](#measuring-times) and `render --lengths` | a channel you named has no edges, as an analog one, or no values for `--between`. One whose level never changes is no problem: the answer is empty, and the status is 0 |
 | 6 | a command given `@ID` | the id is a decoded item's, and it takes a decode to find where that is. Give its times instead |
 
 If only the decode record is out of date, the page still works, and its readers wait while it

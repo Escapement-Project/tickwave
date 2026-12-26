@@ -11,6 +11,7 @@ use escapement_tickwave_format::model::RateOrigin;
 use escapement_tickwave_import::capture::Capture;
 use escapement_tickwave_import::convert::{self, Settings};
 use escapement_tickwave_import::input::{Input, map};
+use escapement_tickwave_import::merge::Note;
 use escapement_tickwave_import::saleae::{self, SampleRate};
 use escapement_tickwave_import::sigrok::Skipped;
 use tracing::{debug, info, warn};
@@ -36,6 +37,7 @@ pub fn run(from: Source) -> Result<()> {
             check(&output, files.iter().map(|(path, _)| path.as_path()))?;
             let capture = Capture::Saleae(files);
             convert(&capture, &channels, rate, &output, &common)?;
+            report_notes(&capture.notes(&capture.describe()?, &channels));
             and_open.serve(viewer, &output)
         }
         Source::Sigrok {
@@ -79,8 +81,10 @@ pub fn run(from: Source) -> Result<()> {
             check(&output, [file.as_path()])?;
             let (name, input) = capture_file(&file)?;
             let capture = Capture::Csv { name, input };
-            report_skipped(&capture.describe().map_err(about(&file))?.skipped);
+            let described = capture.describe().map_err(about(&file))?;
+            report_skipped(&described.skipped);
             convert(&capture, &channels, None, &output, &common)?;
+            report_notes(&capture.notes(&described, &channels));
             and_open.serve(viewer, &output)
         }
     }
@@ -89,6 +93,16 @@ pub fn run(from: Source) -> Result<()> {
 pub fn report_skipped(skipped: &[Skipped]) {
     for s in skipped {
         warn!(target: TARGET, "{s}");
+    }
+}
+
+pub fn report_notes(notes: &[Note]) {
+    for note in notes {
+        if note.warns() {
+            warn!(target: TARGET, "{note}");
+        } else {
+            info!(target: TARGET, "{note}");
+        }
     }
 }
 

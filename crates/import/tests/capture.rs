@@ -53,6 +53,8 @@ struct Described {
 struct Offers {
     channels: Vec<(String, bool, Option<u64>, Option<String>)>,
     skipped: Vec<(String, String)>,
+    #[serde(default)]
+    notes: Vec<String>,
     rate_missing: bool,
 }
 
@@ -181,6 +183,7 @@ fn every_capture_fixture_offers_what_described_json_says() {
                 .map(|c| (c.name, c.analog, c.count, c.unit))
                 .collect(),
             skipped: d.skipped.into_iter().map(|s| (s.name, s.reason)).collect(),
+            notes: d.notes.iter().map(ToString::to_string).collect(),
             rate_missing: d.rate_missing,
         };
         if offers != case.expect {
@@ -294,4 +297,99 @@ fn every_case_read_converts_to_the_content_id_converted_json_pins() {
         }
     }
     report(wrong, cases.len());
+}
+
+/// A note speaks of the channels a conversion takes, a Saleae export's digital ones alone, and says
+/// how far apart two starts are in the unit that reads best.
+#[test]
+fn starts_are_told_apart_of_the_channels_taken() {
+    let source = |name: &str, begin: f64, analog: bool| -> (PathBuf, Arc<dyn Input>) {
+        let mut b = b"<SALEAE>".to_vec();
+        b.extend(1i32.to_le_bytes());
+        b.extend(i32::from(analog).to_le_bytes());
+        b.extend(1i64.to_le_bytes());
+        match analog {
+            // Its begin, trigger, rate, downsample and count.
+            true => b.extend(
+                [begin.to_bits(), 0, 1e9f64.to_bits(), 1, 0]
+                    .map(u64::to_le_bytes)
+                    .concat(),
+            ),
+            // Its level, rate, begin, end and count.
+            false => {
+                b.extend(0u32.to_le_bytes());
+                b.extend([1e9f64, begin, begin + 1.0].map(f64::to_le_bytes).concat());
+                b.extend(0u64.to_le_bytes());
+            }
+        }
+        (name.into(), Arc::new(b))
+    };
+    let told = |digital: &[(&str, f64)], taken: &[&str]| -> Vec<String> {
+        let files = digital
+            .iter()
+            .map(|&(name, begin)| source(name, begin, false));
+        let analog = source("analog_0.bin", 9.0, true);
+        let capture = Capture::Saleae(files.chain([analog]).collect());
+        let taken: Vec<_> = taken
+            .iter()
+            .map(|s| (s.to_string(), s.to_string()))
+            .collect();
+        capture
+            .notes(&capture.describe().unwrap(), &taken)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+    // Named in no order: of several at one time, the first by name.
+    let ports = [
+        ("digital_4_10.bin", 0.5),
+        ("digital_4_2.bin", 0.5),
+        ("digital_3_1.bin", 0.0),
+        ("digital_0.bin", 0.25),
+        ("digital_3_0.bin", 0.0),
+    ];
+    let all = told(&ports, &[]);
+    assert_eq!(all.len(), 1, "{all:?}");
+    let says = "digital_4_2.bin 500.000 ms after digital_3_0.bin.";
+    assert!(all[0].contains(says), "{all:?}");
+    let two = told(&ports, &["digital_3_1", "digital_0"]);
+    assert!(
+        two[0].contains("digital_0.bin 250.000 ms after digital_3_1.bin."),
+        "{two:?}"
+    );
+    assert!(told(&ports, &["digital_4_2", "digital_4_10", "analog_0"]).is_empty());
+    for (later, by) in [(2.5, "2.500 s"), (3.25e-5, "32.500 µs"), (1e-9, "1.000 ns")] {
+        let said = told(&[("digital_0.bin", 0.0), ("digital_1.bin", later)], &[]);
+        assert!(
+            said[0].contains(&format!("digital_1.bin {by} after digital_0.bin.")),
+            "{said:?}"
+        );
+    }
+}
+
+/// The channels of a CSV file that end before its table does are told of where a conversion takes
+/// them, by the names of their columns.
+#[test]
+fn a_channel_that_ends_is_told_of_where_it_is_taken() {
+    let table = "Time [us],A,B,C\n-1,0,1,0\n0,1,,0\n1.5,,,1\n2,,,0\n";
+    let capture = Capture::Csv {
+        name: "a.csv".to_owned(),
+        input: Arc::new(table.as_bytes().to_vec()),
+    };
+    let described = capture.describe().unwrap();
+    let a = "channel A ends at 1.000 µs: nothing is known of it after that";
+    let b = "channel B ends at 0 s: nothing is known of it after that";
+    for (taken, said) in [
+        (&[][..], &[a, b][..]),
+        (&[("B", "A"), ("C", "C")], &[b]),
+        (&[("C", "B")], &[]),
+    ] {
+        let taken: Vec<_> = (taken.iter())
+            .map(|&(from, to)| (from.to_owned(), to.to_owned()))
+            .collect();
+        let notes = capture.notes(&described, &taken);
+        assert!(notes.iter().all(|n| n.warns()));
+        let notes: Vec<String> = notes.iter().map(ToString::to_string).collect();
+        assert_eq!(notes, said, "{taken:?}");
+    }
 }

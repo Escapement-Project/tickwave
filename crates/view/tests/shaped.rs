@@ -733,7 +733,8 @@ fn a_live_recording_refuses_a_trim() {
 
 /// The public reads the tests above and in pairs.rs hold to a trim, and those `refused` asks.
 const FOLLOW: &str = "bounds seek seek_timeline next next_in whole_line timeline_map mapping length \
-                      edge_total visit_frames block_ranges trim shaped moved pairs new read stretches";
+                      edge_total visit_frames block_ranges trim shaped moved pairs new read read_each \
+                      stretches";
 const REFUSE: &str = "known listed overview query sketch render_columns gaps lost lost_before lost_after edges \
                       edge_count periods edges_and_source source_edges source_edges_along source_gap_ends pulse_at find_edge complete_pulse runs index_at \
                       each_sample samples value_at statistics channel_statistics statistics_cost extent of_plain";

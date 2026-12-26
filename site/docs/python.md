@@ -92,6 +92,9 @@ with manager.load_capture("/home/you/boot.sal") as capture:
     rec = tickwave.saleae.record(capture, channels, "boot.tickwave")
 ```
 
+An MSO's two digital ports start a little apart. Each channel has all that its port recorded, and
+[`unknown`](#where-nothing-was-recorded) covers the time before the later one began.
+
 While it works, the raw export lies in a folder beside the recording, so the disk needs room for that.
 Saleae's server has to run on the same machine.
 
@@ -116,7 +119,7 @@ rec.edges("SWCLK", "377 ms", "378 ms")
 | `dio.level_before(ticks)`, where `dio` is some `rec.edges` | the level just before each of those ticks, or -1 where it isn't known. `level_at` is the level from the tick on |
 | `rec.edges("VBUS", low=0.8, high=2.0)` | the edges of an analog channel, which rises where it reaches `high` and falls where it reaches `low` |
 | `rec.samples("I")` | `values`, in the channel's unit. If they're evenly spaced, `first` and `step` say where they are, and `ticks` has each one's place either way |
-| `rec.periods("SWCLK")` | how many periods there are, and the `mean`, `least` and `most` |
+| `rec.periods("SWCLK")` | how many periods there are, the `mean`, `least` and `most`, and how long the clock is `high` in one. `mixed` is true where no one figure stands for them, as where the clock changes speed |
 | `rec.items("swd/transfer", recipe="swd")` | [what a decoder read](#decoded-items) |
 | `rec.annotations` | the notes, by place or by id: each has its `id`, `label`, `start`, `end` and `channels` |
 
