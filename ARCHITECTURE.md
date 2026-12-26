@@ -36,6 +36,7 @@ flowchart BT
     cli --> render
     cli --> decoders
     cli --> viewing
+    cli --> look
     wasm["wasm"] --> view
     convertwasm["convert-wasm"] --> import
     convertwasm --> present
