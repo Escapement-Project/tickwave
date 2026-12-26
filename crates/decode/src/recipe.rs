@@ -187,7 +187,7 @@ pub enum Input {
 pub enum RecipeError {
     #[error("{0}")]
     Table(String),
-    #[error("{analysis}: no decoder {decoder} of major version {version}; {}", majors(.has))]
+    #[error("{analysis}: no decoder {decoder} of major version {version}; {}", majors(.decoder, .has))]
     UnknownDecoder {
         analysis: String,
         decoder: String,
@@ -225,9 +225,11 @@ pub enum RecipeError {
     },
 }
 
-/// What a registry has of a decoder's name, as `UnknownDecoder` says it.
-fn majors(has: &[u32]) -> String {
+/// What a registry has of a decoder's name, as `UnknownDecoder` says it. One whose name says whose
+/// it is comes from a module.
+fn majors(decoder: &str, has: &[u32]) -> String {
     match has {
+        [] if decoder.contains('/') => "no module loaded here has it".into(),
         [] => "this tickwave has no decoder of that name".into(),
         [one] => format!("this tickwave has major {one}"),
         [rest @ .., last] => {

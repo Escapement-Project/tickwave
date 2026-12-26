@@ -1,7 +1,9 @@
 """`convert` against `tickwave convert`, which writes the same bytes."""
 
+import re
 import subprocess
 import sys
+import warnings
 
 import made
 import numpy as np
@@ -116,6 +118,21 @@ def test_a_rate_the_export_doesnt_record_is_inferred_and_said(tmp_path, caplog):
     made.write_saleae(tmp_path / "old/digital_0.bin", times[:0])
     with pytest.raises(ValueError, match="tickwave convert saleae --rate"):
         tickwave.convert(tmp_path / "old", tmp_path / "b.tickwave")
+
+
+def test_files_that_start_apart_convert_with_a_warning(tmp_path):
+    """A folder can hold files of two captures. One of its channels alone starts at one time."""
+    ports = made.TESTDATA / "saleae/two-starts"
+    both = {"digital_3_0": "SWCLK", "digital_4_0": "SWO"}
+    with pytest.warns(UserWarning) as warned:
+        rec = tickwave.convert(ports, tmp_path / "both.tickwave", both)
+    says = "digital_4_0.bin 30.809 ms after digital_3_0.bin.*two captures"
+    assert len(warned) == 1 and re.search(says, str(warned[0].message))
+    assert warned[0].filename == __file__
+    assert rec.edges("SWO").unknown.tolist() == [[0, 30_809_160]]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tickwave.convert(ports, tmp_path / "one.tickwave", {"digital_4_0": "SWO"})
 
 
 def test_a_capture_cut_short_while_it_converts_is_an_error(tmp_path):

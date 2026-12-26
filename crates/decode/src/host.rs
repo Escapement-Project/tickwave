@@ -18,11 +18,15 @@ use std::sync::Arc;
 mod carried;
 #[cfg(feature = "record")]
 mod data;
+#[cfg(feature = "external")]
+mod flat;
 mod lines;
 mod steady;
 mod window;
 
 use carried::Hand;
+#[cfg(feature = "external")]
+pub(crate) use carried::Made;
 #[cfg(feature = "record")]
 pub(crate) use data::item_data;
 
@@ -118,6 +122,7 @@ impl Binding {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "external", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum Mode {
     /// Each item a part at a time, as each frame upstream adds to it.

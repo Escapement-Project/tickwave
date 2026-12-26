@@ -427,7 +427,7 @@ impl Default for Settings {
     }
 }
 
-/// Something the merge did that its settings didn't say.
+/// Something the merge did that its settings didn't say, or that a capture's files do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
     /// A derived channel not carried: an operand is not taken, or its operands are moved or cut
@@ -510,6 +510,13 @@ pub enum Note {
     NoOverlays,
     /// More names shared than a sidecar holds overlays: the first `OVERLAYS_AT_MOST` overlaid.
     OverlaysLeftOut { shared: usize },
+    /// A Saleae export's digital files start at different times, `later` the latest and `by` how
+    /// long after `first`, the earliest. They may be of two captures.
+    StartsApart {
+        first: String,
+        later: String,
+        by: String,
+    },
 }
 
 impl Note {
@@ -636,6 +643,11 @@ impl std::fmt::Display for Note {
                 f,
                 "the inputs share {shared} names, and a sidecar holds {OVERLAYS_AT_MOST} overlays \
                  at most: the first {OVERLAYS_AT_MOST} are written"
+            ),
+            Note::StartsApart { first, later, by } => write!(
+                f,
+                "the files start at different times: {later} {by} after {first}. A Logic MSO's two \
+                 ports do that, but files of two captures don't belong in one folder"
             ),
         }
     }

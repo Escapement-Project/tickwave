@@ -28,7 +28,7 @@ mod _tickwave {
     #[pymodule_export]
     use crate::annotations::{Annotation, Annotations};
     #[pymodule_export]
-    use crate::convert::{convert, ready};
+    use crate::convert::{convert, convert_one_capture, ready};
     #[pymodule_export]
     use crate::edges::Edges;
     #[pymodule_export]
@@ -45,6 +45,7 @@ mod _tickwave {
     /// the other.
     #[pymodule_init]
     fn init(module: &Bound<'_, PyModule>) -> PyResult<()> {
+        crate::error::plain(module.py())?;
         module.py().import("numpy")?;
         PyArray1::<i64>::zeros(module.py(), 0, false).readonly();
         Ok(())

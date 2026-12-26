@@ -109,6 +109,17 @@ The analog and the digital channels can have different sample rates, as long as 
 multiple of the others. If it isn't, the converter says which two files don't fit. Convert those
 apart, and [merge the two recordings](#merging-recordings).
 
+A Logic MSO's two digital ports don't start at quite the same time. Export a channel of each into one
+folder, one after the other, and each file keeps its own start. The converter lines them up by those,
+and the later channel has nothing recorded until it begins. It tells you when it does that:
+
+```text
+Warning: the files start at different times: digital_4_0.bin 30.809 ms after digital_3_0.bin. A Logic MSO's two ports do that, but files of two captures don't belong in one folder
+```
+
+If they are of two captures, convert them apart. An export of both channels in one go starts at the
+later one, and leaves out what the earlier port recorded before that.
+
 ### The sample rate
 
 An export from a Logic 8, a Logic Pro 8 or a Logic Pro 16 is in version 0 of the format, and that
