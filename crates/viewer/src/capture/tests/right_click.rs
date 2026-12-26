@@ -261,6 +261,7 @@ fn the_nearest_of_note_selection_and_row_has_the_menu() {
             "Selection, 25.000 µs",
             "Zoom to it",
             "Note this…",
+            "Copy for a page",
             "Open in the browser",
             "SWDIO",
             "Hide"
@@ -397,6 +398,18 @@ fn a_page_is_given_what_is_saved() {
         "<tickwave-ref {files} annotation=\"ack\">The &lt;ack&gt; &amp; what follows</tickwave-ref>"
     );
     assert_eq!(scene.chosen(&menu, page), [note]);
+    // A stretch, with the rows shown.
+    let lanes = std::mem::replace(&mut scene.lanes, vec![1]);
+    scene.quiet();
+    let on = scene.on_row("SWDIO");
+    scene.state.selection = Some(377_105_000..377_130_000);
+    let menu = scene.right_clicked(on);
+    let view = format!(
+        "<tickwave-view {files} window=\"377105000 377130000\" channels=\"SWDIO\"></tickwave-view>"
+    );
+    assert_eq!(scene.chosen(&menu, page), [view]);
+    (scene.lanes, scene.state.selection) = (lanes, None);
+    scene.quiet();
 
     let menu = item(&mut scene);
     scene.chosen(&menu, "Note this…");

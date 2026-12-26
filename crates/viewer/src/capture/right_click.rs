@@ -254,15 +254,19 @@ impl Capture {
     /// couldn't.
     fn page_entry(&self, ui: &mut Ui, cited: &str, words: &str, unsaved: Option<&str>) {
         let off = self.stage.shaping().map(|_| UNSAVED).or(unsaved);
-        if !entry(ui, "Copy for a page", None, None, off) {
-            return;
+        if entry(ui, "Copy for a page", None, None, off) {
+            let markup = self.files().reference(cited, words);
+            ui.ctx().copy_text(markup);
         }
+    }
+
+    /// The files a page has beside it.
+    fn files(&self) -> Files {
         let sidecar = self.annotating.own_sidecar();
-        let files = Files {
+        Files {
             recording: self.source.name(),
             sidecar: sidecar.map(|(s, _)| filename(&s.path)),
-        };
-        ui.ctx().copy_text(files.reference(cited, words));
+        }
     }
 
     /// What the window shows, as a page can show it. It has the notes and the decoders as saved, so
@@ -343,6 +347,14 @@ impl Capture {
             channels: Vec::new(),
             label: String::new(),
         });
+        let off = self.stage.shaping().map(|_| UNSAVED);
+        let without = self.editing_changed().then_some(WITHOUT_UNSAVED);
+        if entry(ui, "Copy for a page", None, without, off) {
+            let rows = self.order.iter().filter(|&&c| self.shows(c));
+            let names: Vec<_> = rows.map(|&c| self.channels[c].name.as_str()).collect();
+            let markup = self.files().view(span.clone(), &names);
+            ui.ctx().copy_text(markup);
+        }
         let without = browser.as_ref().ok().and_then(|to| to.without);
         let off = browser.as_ref().err().copied();
         if entry(ui, "Open in the browser", None, without, off)

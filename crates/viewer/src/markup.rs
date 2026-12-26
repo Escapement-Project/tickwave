@@ -1,5 +1,7 @@
-//! The markup that shows a recording's annotation in a page of the reader's, as "The elements" in
-//! web/README.md writes it. Held to testdata/view/markup.json, whose rows a browser test draws.
+//! The markup that shows a recording in a page of the reader's, at an annotation or over a stretch, as
+//! "The elements" in web/README.md writes it. Held to testdata/view/markup.json, whose rows a browser test draws.
+
+use std::ops::Range;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
@@ -21,16 +23,38 @@ pub struct Files {
 impl Files {
     /// The phrase `words`, which shows the annotation of id `cited` or the decoded item it cites.
     pub fn reference(&self, cited: &str, words: &str) -> String {
+        format!(
+            "<tickwave-ref {} annotation=\"{}\">{}</tickwave-ref>",
+            self.attributes(),
+            escaped(cited),
+            escaped(words)
+        )
+    }
+
+    /// The recording, which opens over `window` with the rows of `channels`.
+    pub fn view(&self, window: Range<i64>, channels: &[&str]) -> String {
+        // As `channelsText` in web/src/attributes.ts writes them.
+        let listed =
+            |n: &&str| n.is_empty() || n.starts_with('[') || n.contains(char::is_whitespace);
+        let channels = match channels.iter().any(listed) {
+            true => serde_json::json!(channels).to_string(),
+            false => channels.join(" "),
+        };
+        format!(
+            "<tickwave-view {} window=\"{} {}\" channels=\"{}\"></tickwave-view>",
+            self.attributes(),
+            window.start,
+            window.end,
+            escaped(&channels)
+        )
+    }
+
+    fn attributes(&self) -> String {
         let address = |name: &str| utf8_percent_encode(name, NAME).to_string();
         let sidecar = (self.sidecar.as_deref())
             .map(|name| format!(" annotations=\"{}\"", address(name)))
             .unwrap_or_default();
-        format!(
-            "<tickwave-ref src=\"{}\"{sidecar} annotation=\"{}\">{}</tickwave-ref>",
-            address(&self.recording),
-            escaped(cited),
-            escaped(words)
-        )
+        format!("src=\"{}\"{sidecar}", address(&self.recording))
     }
 }
 
@@ -59,17 +83,29 @@ mod tests {
         let mut checked = 0;
         for group in table["tests"].as_array().unwrap() {
             for (i, row) in group["rows"].as_array().unwrap().iter().enumerate() {
-                assert_eq!(row["fn"], "reference", "[{i}]");
-                let arg = |name: &str| row["args"][name].as_str().map(str::to_owned);
+                let args = &row["args"];
+                let arg = |name: &str| args[name].as_str().map(str::to_owned);
                 let files = Files {
                     recording: arg("recording").unwrap(),
                     sidecar: arg("sidecar"),
                 };
-                let markup = files.reference(&arg("cited").unwrap(), &arg("words").unwrap());
+                let markup = match row["fn"].as_str() {
+                    Some("reference") => {
+                        files.reference(&arg("cited").unwrap(), &arg("words").unwrap())
+                    }
+                    Some("view") => {
+                        let end = |k: usize| args["window"][k].as_i64().unwrap();
+                        let channels = args["channels"].as_array().unwrap();
+                        let channels: Vec<_> =
+                            channels.iter().map(|c| c.as_str().unwrap()).collect();
+                        files.view(end(0)..end(1), &channels)
+                    }
+                    other => panic!("{other:?}"),
+                };
                 assert_eq!(markup, row["expect"], "[{i}]");
                 checked += 1;
             }
         }
-        assert!(checked >= 4, "{checked} rows");
+        assert!(checked >= 7, "{checked} rows");
     }
 }

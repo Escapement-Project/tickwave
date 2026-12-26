@@ -1,14 +1,20 @@
 // The markup the native viewer's Copy for a page gives, each row of testdata/view/markup.json, which
 // the viewer writes the same, pasted into a page with the recording and its sidecar beside it: the
-// phrase reads as written, and pointing at it opens an inset that draws the note or the item it cites.
+// phrase reads as written, and pointing at it opens an inset that draws the note or the item it cites;
+// or the view opens over the stretch, with the rows named.
 
 import { readFileSync } from "node:fs";
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
+import type { TickwaveView } from "../src/elements/view.ts";
+import { parseChannels } from "../src/attributes.ts";
 
-interface Row {
-  args: { recording: string; sidecar?: string; cited: string; words: string };
-  expect: string;
+interface Files {
+  recording: string;
+  sidecar?: string;
 }
+type Row =
+  | { fn: "reference"; args: Files & { cited: string; words: string }; expect: string }
+  | { fn: "view"; args: Files & { window: [number, number]; channels: string[] }; expect: string };
 const table: { tests: { rows: Row[] }[] } = JSON.parse(readFileSync(new URL("../../testdata/view/markup.json", import.meta.url), "utf8"));
 const rows = table.tests.flatMap((t) => t.rows);
 
@@ -24,32 +30,58 @@ end = 377140560
 label = "The first read"
 `;
 
-for (const { args, expect: markup } of rows)
-  test(`the markup for ${args.cited} of ${args.recording} shows it in a page`, async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    const made = args.sidecar?.includes(" ") ?? false;
-    const beside = (name: string) => `/pasted/${encodeURIComponent(name)}`;
-    await page.route("**/pasted/**", async (route) => {
-      const { pathname, origin } = new URL(route.request().url());
-      if (pathname === "/pasted/page.html")
-        return route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8"><script type="module" src="/dist/tickwave.js"></script><p>Then ${markup}.</p>` });
-      const name = decodeURIComponent(pathname.slice("/pasted/".length));
-      if (name === args.sidecar && made) return route.fulfill({ contentType: "text/plain", body: notes(args.cited) });
-      return route.continue({ url: `${origin}/fixtures/${made && name === args.recording ? STAND : name}` });
-    });
-    const asked: string[] = [];
-    page.on("request", (r) => asked.push(new URL(r.url()).pathname));
-    await page.goto("/pasted/page.html");
-    const ref = page.locator("tickwave-ref");
-    await expect(page.locator("p")).toHaveText(`Then ${args.words}.`);
-    await expect(ref).toHaveText(args.words);
-    await ref.hover();
-    const inset = ref.locator("tickwave-inset");
-    await expect(inset).toBeVisible();
-    await inset.evaluate((i) => (i as unknown as { settled(): Promise<void> }).settled());
-    await expect(inset.locator("canvas")).toBeVisible();
-    // What an inset says where it can't show what it was given.
-    await expect(inset.locator(".notice")).toHaveText("");
-    await expect(inset.locator("figcaption")).not.toBeEmpty();
-    if (args.sidecar) expect(asked).toContain(beside(args.sidecar));
+/** A page of `body` with the files of `row` beside it. Every path it asks for, as it asks. */
+async function pasted(page: Page, body: string, { recording, sidecar }: Files, cited = ""): Promise<string[]> {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const made = sidecar?.includes(" ") ?? false;
+  await page.route("**/pasted/**", async (route) => {
+    const { pathname, origin } = new URL(route.request().url());
+    if (pathname === "/pasted/page.html")
+      return route.fulfill({ contentType: "text/html", body: `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/dist/tickwave.css"><script type="module" src="/dist/tickwave.js"></script>${body}` });
+    const name = decodeURIComponent(pathname.slice("/pasted/".length));
+    if (name === sidecar && made) return route.fulfill({ contentType: "text/plain", body: notes(cited) });
+    return route.continue({ url: `${origin}/fixtures/${made && name === recording ? STAND : name}` });
   });
+  const asked: string[] = [];
+  page.on("request", (r) => asked.push(new URL(r.url()).pathname));
+  await page.goto("/pasted/page.html");
+  return asked;
+}
+const beside = (name: string) => `/pasted/${encodeURIComponent(name)}`;
+
+for (const row of rows) {
+  const { args, expect: markup } = row;
+  if (row.fn === "reference") {
+    const { cited, words } = row.args;
+    test(`the markup for ${cited} of ${args.recording} shows it in a page`, async ({ page }) => {
+      const asked = await pasted(page, `<p>Then ${markup}.</p>`, args, cited);
+      const ref = page.locator("tickwave-ref");
+      await expect(page.locator("p")).toHaveText(`Then ${words}.`);
+      await expect(ref).toHaveText(words);
+      await ref.hover();
+      const inset = ref.locator("tickwave-inset");
+      await expect(inset).toBeVisible();
+      await inset.evaluate((i) => (i as unknown as { settled(): Promise<void> }).settled());
+      await expect(inset.locator("canvas")).toBeVisible();
+      // What an inset says where it can't show what it was given.
+      await expect(inset.locator(".notice")).toHaveText("");
+      await expect(inset.locator("figcaption")).not.toBeEmpty();
+      if (args.sidecar) expect(asked).toContain(beside(args.sidecar));
+    });
+  } else {
+    const { window: [start, end], channels } = row.args;
+    test(`the markup for ${channels.join(", ")} of ${args.recording} opens there in a page`, async ({ page }) => {
+      const asked = await pasted(page, markup, args);
+      const view = page.locator("tickwave-view");
+      expect(parseChannels(await view.getAttribute("channels"))).toEqual(channels);
+      await view.getByRole("button", { name: "Open" }).click();
+      await expect(view.locator("canvas").first()).toBeVisible();
+      await expect.poll(() => view.evaluate((v) => (v as TickwaveView).window)).toEqual({ start, end });
+      // The rows it has, by their names; the rest it says it lacks.
+      const unknown = channels.filter((c) => /\W/.test(c));
+      for (const name of channels) await expect(view.getByRole("separator", { name: `Height of ${name}`, exact: true })).toHaveCount(unknown.includes(name) ? 0 : 1);
+      await expect(view.locator(".notice").first()).toHaveText(unknown.length > 0 ? /verge/ : "");
+      if (args.sidecar) expect(asked).toContain(beside(args.sidecar));
+    });
+  }
+}

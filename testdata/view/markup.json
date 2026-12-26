@@ -1,5 +1,5 @@
 {
-  "about": "What Copy for a page puts on the clipboard, by the recording's file name, its sidecar's where that is a file of its own, what the annotation or the decoded item is cited by, and the phrase. The native viewer writes each row's markup, and web/e2e/markup.spec.ts puts it in a page and opens its inset. README.md here gives a row's layout.",
+  "about": "What Copy for a page puts on the clipboard, by the recording's file name, its sidecar's where that is a file of its own, and what is shown: a note or a decoded item, by what it is cited by and the phrase; or a stretch, in ticks, with the rows shown. The native viewer writes each row's markup, and web/e2e/markup.spec.ts puts it in a page and opens it. README.md here gives a row's layout.",
   "tests": [
     {
       "name": "a reference with the recording and its sidecar beside the page",
@@ -41,6 +41,37 @@
           },
           "expect": "<tickwave-ref src=\"Read%20%232%3A%20100%25%3F.tickwave\" annotations=\"R%26D%20%22notes%22.annotations.toml\" annotation=\"a&quot;b&lt;c&gt;&amp;amp;\">&lt;b&gt;R&amp;D&lt;/b&gt; &amp;lt; &quot;1&quot;</tickwave-ref>",
           "note": "names with characters an address and HTML each read otherwise"
+        }
+      ]
+    },
+    {
+      "name": "a view of the recording over a stretch",
+      "rows": [
+        {
+          "fn": "view",
+          "args": {
+            "recording": "identify-swd.tickwave",
+            "sidecar": "roles.annotations.toml",
+            "window": [377105000, 377130000],
+            "channels": ["SWDIO", "SWCLK"]
+          },
+          "expect": "<tickwave-view src=\"identify-swd.tickwave\" annotations=\"roles.annotations.toml\" window=\"377105000 377130000\" channels=\"SWDIO SWCLK\"></tickwave-view>"
+        },
+        {
+          "fn": "view",
+          "args": { "recording": "overlaid.bundle.tickwave", "window": [1000, 9000], "channels": ["I"] },
+          "expect": "<tickwave-view src=\"overlaid.bundle.tickwave\" window=\"1000 9000\" channels=\"I\"></tickwave-view>",
+          "note": "one row of several"
+        },
+        {
+          "fn": "view",
+          "args": {
+            "recording": "identify-swd.tickwave",
+            "window": [377105000, 377130000],
+            "channels": ["SWCLK", "I (\"verge\")", "R&D"]
+          },
+          "expect": "<tickwave-view src=\"identify-swd.tickwave\" window=\"377105000 377130000\" channels=\"[&quot;SWCLK&quot;,&quot;I (\\&quot;verge\\&quot;)&quot;,&quot;R&amp;D&quot;]\"></tickwave-view>",
+          "note": "a name with a space in it: a JSON list, escaped. This recording has only the first"
         }
       ]
     }
