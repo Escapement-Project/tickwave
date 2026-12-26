@@ -332,6 +332,10 @@ to 22.
 In the native viewer, the decoders you add to a merge before you save it go into the recording Save
 writes. They were lost, and nothing said so.
 
+In the native viewer, a merge of an analog recording and a longer digital one ended where the analog
+samples did, and nothing after that could be reached. It goes on to the end now. The saved files were
+whole.
+
 In the native viewer and in `tickwave render`, a recording whose bundled annotations are empty keeps
 no empty strip over its rows, as on a page.
 

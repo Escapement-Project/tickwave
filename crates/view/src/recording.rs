@@ -2601,9 +2601,10 @@ impl Recording {
     /// From the first sample to the end of the last sample's time, over every analog channel,
     /// widened by the samples lost before the first and after the last, and by the markers. A
     /// finished file's markers' span comes from its parts table and its bundle, no part read,
-    /// until every marker is read. A recording with no analog sample takes its digital channels'
-    /// known span instead. A channel read trimmed is left out, and its queries say why. None before
-    /// any data and any marker.
+    /// until every marker is read. The digital channels' known spans count where no analog channel
+    /// has a sample, and in a finished recording merged, moved or cut, whose channels each end on
+    /// their own. A channel read trimmed is left out, and its queries say why. None before any data
+    /// and any marker.
     pub fn extent(&self) -> Option<Range<i64>> {
         let mut extent = self.data_extent();
         if let Some(span) = self.markers_span() {
@@ -2613,8 +2614,7 @@ impl Recording {
     }
 
     /// `extent`, the markers aside. An analog channel whose list is in pages reads the pages its
-    /// last run needs; a digital one, read only where no analog channel has a sample, the pages
-    /// its start needs.
+    /// last run needs; a digital one, where `extent` counts it, the pages its start needs.
     pub(crate) fn data_extent(&self) -> Option<Range<i64>> {
         let reading = Reading::new(&NEVER);
         let place = |c: usize| {
@@ -2644,8 +2644,6 @@ impl Recording {
     ) -> Option<Range<i64>> {
         let mut extent: Option<Range<i64>> = None;
         let stored = self.places.len() - self.products.len();
-        // The analog channels' places, and the digital ones' only where no analog channel has a
-        // sample.
         let analog = |c: &usize| matches!(self.places[*c], Place::Analog { .. });
         // Each channel's place with its move.
         let moved = |c: usize| Some((self.shift(c), place(c)?));
@@ -2662,7 +2660,10 @@ impl Recording {
                 widen(&mut extent, by(runs.start()..*end, *d));
             }
         }
-        if extent.is_none() {
+        // Unmerged and uncut, a digital channel is known for as long as its recorder ran, sampling
+        // or paused, and a view that follows one stays at the last sample.
+        let own_ends = self.finished().is_some() && self.shaping.iter().any(|s| s.kept.is_some());
+        if extent.is_none() || own_ends {
             for (d, place) in (0..stored).filter(|c| !analog(c)).filter_map(moved) {
                 if let Place::Digital { start, end, .. } = &*place {
                     widen(&mut extent, by(*start..*end, d));
