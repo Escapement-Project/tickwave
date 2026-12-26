@@ -92,6 +92,8 @@ def test_a_sidecar_beside_the_recording_comes_first(bundled):
     rec, _ = bundled
     beside(rec)
     assert [a.id for a in tickwave.open(rec.path).annotations] == ["beside"]
+    # A recording keeps the annotations it was opened with, asked for only now.
+    assert [a.id for a in rec.annotations] == ["reset", "late"]
     # From bytes there's no telling what lies beside them.
     assert [a.id for a in tickwave.open(rec.path.read_bytes()).annotations] == ["reset", "late"]
 
