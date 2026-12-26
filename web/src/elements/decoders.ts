@@ -396,7 +396,8 @@ export class DecoderDialog {
     field.dataset.key = "find";
     field.spellcheck = false;
     field.setAttribute("role", "combobox");
-    field.setAttribute("aria-label", "Find a decoder or a preset");
+    field.placeholder = "Find a decoder or a preset";
+    field.setAttribute("aria-label", field.placeholder);
     field.setAttribute("aria-autocomplete", "list");
     field.setAttribute("aria-controls", "decoder-dialog-options");
     field.setAttribute("part", "decoder-dialog-find");

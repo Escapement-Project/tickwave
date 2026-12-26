@@ -231,7 +231,8 @@ Both viewers save a picture of the plot as it stands, cursors and selection incl
 
 On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
 
-On a dark page, what's behind the decoder dialog and the export form is dimmed, where it was brightened.
+On a dark page, what's behind the decoder dialog and the export form is dimmed, where it was brightened. The
+field over the list of decoders to add says what it finds.
 
 On paper, a view or an inset has the colours the browser prints the page in, and fits the paper's
 width. From a dark page the traces printed white on white, and the right of a wide plot was cut off.
