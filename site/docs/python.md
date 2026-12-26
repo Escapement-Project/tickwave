@@ -113,7 +113,7 @@ rec.edges("SWCLK", "377 ms", "378 ms")
 |---|---|
 | `rec.channels` | each channel's `name`, `kind`, `unit` and `known`, the span it was recorded over |
 | `rec.edges("SWCLK")` | `ticks`, or only the `rises` or `falls`. `first` is the level at the start |
-| `rec.edges("SWDIO").level_before(ticks)` | the level just before each of those ticks, or -1 where it isn't known. `level_at` is the level from the tick on |
+| `dio.level_before(ticks)`, where `dio` is some `rec.edges` | the level just before each of those ticks, or -1 where it isn't known. `level_at` is the level from the tick on |
 | `rec.edges("VBUS", low=0.8, high=2.0)` | the edges of an analog channel, which rises where it reaches `high` and falls where it reaches `low` |
 | `rec.samples("I")` | `values`, in the channel's unit. If they're evenly spaced, `first` and `step` say where they are, and `ticks` has each one's place either way |
 | `rec.periods("SWCLK")` | how many periods there are, and the `mean`, `least` and `most` |
@@ -128,12 +128,17 @@ the recording.
 
 ## Where nothing was recorded
 
-An instrument can lose samples, and one channel can start later or end sooner than another. Edges and
-samples each have `unknown`, the spans of that kind in what you asked for:
+An instrument can lose samples, and one channel can start later or end sooner than another. `unknown`
+has the spans where that's so, in what you asked for:
 
 ```python
-current = rec.samples("I")
-current.unknown         # array([[ 960000, 1008000], [1776000, 2000000], ...])
+print(rec.samples("I").unknown)
+```
+
+```text
+[[ 960000 1008000]
+ [1776000 2000000]
+ [2768000 2880000]]
 ```
 
 Nothing is made up to fill them. `level_at` and `level_before` give -1 there. Samples that were lost
