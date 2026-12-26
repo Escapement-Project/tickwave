@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 mod decoder;
 mod feed;
+#[cfg(feature = "external")]
+pub(crate) mod flat;
 mod out;
 pub mod run;
 mod state;
@@ -81,6 +83,14 @@ pub enum Breach {
     /// The decoder says so itself: it can't read this input as it's bound.
     #[error("{0}")]
     Unreadable(Arc<str>),
+    /// One loaded at run time: its code did what no code may, such as a panic, or couldn't be
+    /// started. What it gave in the call that ended so is lost.
+    #[error("its module failed")]
+    Failed,
+    #[error("its module ran for longer than a call may")]
+    TooLong,
+    #[error("its module's answer doesn't read as one")]
+    Garbled,
 }
 
 /// Why a decoder's `bind` gave none, so that it stops where its input begins, and what is stacked on

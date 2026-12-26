@@ -55,7 +55,17 @@ pub struct Factory {
 }
 
 /// Makes a run from the recording's start, or from the middle of it.
-type Make = dyn Fn(&Bound, Option<Tick>) -> Hand + Send + Sync;
+type Make = dyn Fn(&Bound, Option<Tick>) -> Made + Send + Sync;
+
+/// A decoder's run by itself, or with its state read and its input under way.
+pub(crate) enum Made {
+    Wire(Box<dyn WireRun>),
+    Items(Box<dyn ItemRun>),
+    /// None: its `bind` refused.
+    Refused(Refusal),
+    #[expect(private_interfaces, reason = "only this module makes one")]
+    Hand(Hand),
+}
 
 type MakeWire = fn(&Bound, Option<Tick>) -> Result<Box<dyn WireRun>, Refusal>;
 
@@ -75,8 +85,8 @@ impl Factory {
     pub fn items<D: StackedDecoder>() -> Self {
         Self::new(D::definition(), |bound, from| {
             match OnItems::<D>::new(bound, from) {
-                Ok(run) => Hand::Items(Box::new(run)),
-                Err(why) => Hand::Items(Box::new(Unfit(why))),
+                Ok(run) => Made::Items(Box::new(run)),
+                Err(why) => Made::Refused(why),
             }
         })
     }
@@ -88,13 +98,13 @@ impl Factory {
         pick: impl Fn(InputId) -> Factory + Send + Sync + 'static,
     ) -> Self {
         Self::new(definition, move |bound, from| {
-            pick(bound.input()).run(bound, from)
+            pick(bound.input()).make(bound, from)
         })
     }
 
-    fn new(
+    pub(crate) fn new(
         definition: impl Into<Arc<Definition>>,
-        make: impl Fn(&Bound, Option<Tick>) -> Hand + Send + Sync + 'static,
+        make: impl Fn(&Bound, Option<Tick>) -> Made + Send + Sync + 'static,
     ) -> Self {
         let mut definition = definition.into();
         if definition.wants_pulse_at_least() {
@@ -108,14 +118,7 @@ impl Factory {
 
     fn on_wire(definition: Definition, run: MakeWire) -> Self {
         Self::new(definition, move |bound, from| {
-            let run = run(bound, from).unwrap_or_else(|why| Box::new(Unfit(why)));
-            let least = bound.pulse_at_least();
-            Hand::Wire(Box::new(Lines::new(
-                run,
-                &bound.ports,
-                least,
-                from.unwrap_or(0),
-            )))
+            run(bound, from).map_or_else(Made::Refused, Made::Wire)
         })
     }
 
@@ -134,12 +137,33 @@ impl Factory {
     pub fn from_state(self, state: Vec<u8>) -> Self {
         Self::new(self.definition.clone(), move |bound, from| {
             let restored = self.restore(bound, &state);
-            restored.unwrap_or_else(|_| self.run(bound, from))
+            Made::Hand(restored.unwrap_or_else(|_| self.run(bound, from)))
         })
     }
 
-    pub(super) fn run(&self, bound: &Bound, from: Option<Tick>) -> Hand {
+    pub(crate) fn make(&self, bound: &Bound, from: Option<Tick>) -> Made {
         (self.make)(bound, from)
+    }
+
+    pub(super) fn run(&self, bound: &Bound, from: Option<Tick>) -> Hand {
+        let on_lines = |run| {
+            let least = bound.pulse_at_least();
+            Hand::Wire(Box::new(Lines::new(
+                run,
+                &bound.ports,
+                least,
+                from.unwrap_or(0),
+            )))
+        };
+        match self.make(bound, from) {
+            Made::Wire(run) => on_lines(run),
+            Made::Refused(why) if self.definition.wire_input() == Some(bound.input()) => {
+                on_lines(Box::new(Unfit(why)))
+            }
+            Made::Refused(why) => Hand::Items(Box::new(Unfit(why))),
+            Made::Items(run) => Hand::Items(run),
+            Made::Hand(hand) => hand,
+        }
     }
 
     /// The run whose state `state` spells, or why it's none.

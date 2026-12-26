@@ -814,6 +814,53 @@ problem exits with 1. These take no `--kinds`, `--from`, `--to` or `--json`. `an
 `--record` writes no record where a decoder stops, and exits with 1, because the record would hold
 only what came before. So `--check` alone finds no record there, and exits with 3.
 
+`--module FILE` lets the tables name the decoders of a WASM module too ("Decoders from WASM
+modules"). Give it again for another. A record they made needs the same modules to be checked.
+
+## Decoders from WASM modules
+
+A program can load decoders it wasn't built with, from a WASM module (`crates/external`). They're
+written against the same traits as those built in, and checked as they are, in a pass, in a window
+and in a decode record. `tickwave decode` takes a module with `--module`. In both viewers, Load a
+module… in the list of decoders to add takes one, and a page can call `loadDecoders`. A viewer keeps
+the decoders for every recording it shows until it closes, and saves none of them. A module built
+again and loaded again takes the place of the one before.
+
+A module is a crate of its own, a `cdylib` that depends on `escapement-tickwave-kit` with its `module`
+feature ("A decoder as one function"), or on `escapement-tickwave-decode` with its `guest` feature
+alone. It names the decoders it holds:
+
+```rust
+export_decoders!(factory::<OneWire>());
+```
+
+```sh
+cargo build --release --target wasm32-unknown-unknown
+tickwave decode capture.tickwave --recipe one-wire.toml --module one_wire.wasm
+```
+
+`crates/external/decoders/one-wire` and `i2c` are two whole ones: copy one to begin your own. A
+module's decoder is named `<whose>/<decoder>`, as `example/one-wire` is, so it's never taken for one
+built in, and a recipe names it so. It may stack on any decoder whose name it gives. The reference
+decoders read only each other.
+
+**What a module can do.** It's given the edges or items a run would be, in batches of up to a few
+hundred edges, and answers with items. It imports nothing, so its code reaches no file, no clock, no
+network and no memory but its own, which is 64 MiB at most. Each run has an instance of its own.
+Before a runtime compiles a module, it's rewritten to count what each call spends, and a call that
+spends too much traps, mostly within a second. The count is the module's own code's, so a decoder that
+never comes back stops at the same place in a browser and natively. One that stops, for this or for
+a panic, stops as any that breaks a rule does. What it said last goes to the console, or to stderr.
+The items of the call it failed in are lost with it.
+
+**What names it in a record.** Nothing holds somebody else's decoder to its versions, as the gate
+holds the reference decoders to theirs. So a decode record names the build too: `example/one-wire@`
+and 16 digits of the module's BLAKE3 digest. A record that another build made is stale.
+
+**What a runtime sees.** `escapement_tickwave_decode::external` documents the exports, the calls and
+their version, which goes apart from the contract's. A module built for another version of either is
+refused. Natively the runtime is Wasmtime. In a page it's the browser's.
+
 ## Writing a decoder
 
 A decoder is a type that implements one of three traits of `escapement_tickwave_decode`:
@@ -872,6 +919,31 @@ A decoder that views read well also does this:
   once.
 - It has a state version, so that a decode record can hold its checkpoints. It raises its output and
   state versions when either changes.
+
+### A decoder as one function
+
+`crates/kit` is a shorter way to write a decoder that reads the wire. Its `Protocol` has one function
+for a frame, which waits for the lines and says what they mean as it goes:
+
+```rust
+fn frame(&self, _: &mut (), wire: &mut Reader<'_, '_>) -> Result<(), Stop> {
+    let start = wire.rise(0)?.at;
+    let pulse = wire.item("pulse", start);
+    let end = wire.fall(0)?.at;
+    wire.set(pulse, "ticks", (end - start) as u64);
+    wire.close(pulse, end);
+    Ok(())
+}
+```
+
+It's a layer on `WireDecoder` and changes none of the rules here. The kit holds what a frame said and
+changed until the frame is whole, so `read` and `take` are one. Kinds, fields and settings go by
+name, so there are no ids to keep in step. An item that the input's end cuts is closed there, with
+what `if_short` said of it. A bus of several widths is `About::port_run`. The kit has no sequences,
+links, parents or stacked decoders. For those, write the trait, as the reference decoders do. A
+module can hold decoders of both kinds.
+
+### A decoder of tickwave's own
 
 A decoder added to `crates/decoders` also goes in these places:
 

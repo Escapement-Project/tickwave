@@ -5,6 +5,8 @@
 //! persistence view's fold runs beside the sessions (`persist`).
 
 pub mod bytes;
+#[cfg(target_arch = "wasm32")]
+mod external;
 pub mod persist;
 pub mod session;
 #[cfg(target_arch = "wasm32")]

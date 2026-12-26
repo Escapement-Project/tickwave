@@ -44,6 +44,13 @@
       "note": "The digital file records no rate and has no edges to infer one from, so the analog file's rate is the recording's, as a file records it."
     },
     {
+      "name": "two-starts, the later port first", "kind": "saleae", "source": "saleae/two-starts",
+      "settings": {"channels": [["digital_4_0", "SWO"], ["digital_3_0", "SWCLK"]]},
+      "args": ["--channel", "digital_4_0=SWO", "--channel", "digital_3_0=SWCLK"],
+      "expect": {"contentId": "blake3:fba6466e6348188d0019b60e31cb80694a439b98c654c2a41335a804e851ee61", "files": ["digital_4_0.bin", "digital_3_0.bin"], "title": null, "meta": {}, "converter": "zstd 19, blocks of 1024 KiB", "rate": null, "codes": []},
+      "note": "Two ports exported apart, each from its own start: tick 0 is the earlier one's, and the later one is unknown to its start."
+    },
+    {
       "name": "demo-analog.sr", "kind": "sigrok", "source": "import/demo-analog.sr",
       "settings": {},
       "args": [],

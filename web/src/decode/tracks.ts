@@ -8,7 +8,7 @@ import { isAbort, named } from "../source.ts";
 import type { Answered, DecodedPaint, KeptAnswers, TrackAnswer, TrackSpec } from "../render/decoded.ts";
 import { sourceFor } from "../registry.ts";
 import { isRegistered, registeredFile, WasmSource, type FileTail } from "../wasm/client.ts";
-import { Decoding, type BindOptions } from "./client.ts";
+import { Decoding, type BindOptions, loadedModules, takeModules } from "./client.ts";
 import {
   withChanged,
   type Aliases,
@@ -123,12 +123,15 @@ export class ViewDecode {
   readonly #failing = new Set<string>();
   /** Lets the bind go, where the view closes first. */
   readonly #stop = new AbortController();
+  /** No longer takes the decoders of the modules the page loads. */
+  #leaveModules = (): void => {};
   /** Who waits for a window answered as `decodedAt` says. */
   readonly #decoded = new Set<{ readonly at: (asked: Asked, lanes: readonly LaneAnswer[]) => boolean; readonly resolve: () => void }>();
   readonly ready: Promise<Bound | null>;
 
   constructor(target: DecodeTarget, tables: readonly Analysis[], aliases: readonly Waiting[], hooks: DecodeHooks, options: BindOptions = {}) {
     this.#hooks = hooks;
+    const modules = loadedModules();
     this.ready = withTail(target).then((t) => Decoding.bind(t, tables, aliases, (p) => this.#push(p), { ...options, signal: this.#stop.signal })).then(
       (d) => {
         this.#binding = false;
@@ -144,6 +147,7 @@ export class ViewDecode {
         this.#line = d.bound.line;
         this.#answers = d.bound.analyses.analyses.map(() => null);
         for (const p of this.#early.splice(0)) this.#push(p);
+        this.#leaveModules = takeModules(modules, () => this.#changed(d.takeDecoders()));
         return d.bound;
       },
       (e) => {
@@ -596,6 +600,7 @@ export class ViewDecode {
   }
 
   close(): void {
+    this.#leaveModules();
     this.#recovered();
     this.#closed = true;
     this.#stop.abort();

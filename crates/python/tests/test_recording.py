@@ -5,6 +5,7 @@ import struct
 import sys
 import threading
 import time
+import traceback
 from fractions import Fraction
 from math import floor
 
@@ -147,9 +148,12 @@ def test_a_name_that_is_not_there(energy):
     for read in (energy.edges, energy.samples, energy.periods, energy.source_start):
         with pytest.raises(
             tickwave.NotFound, match='no channel "SWCLK"; the recording has .*"V", "I", "range"'
-        ):
+        ) as e:
             read("SWCLK")
     assert issubclass(tickwave.NotFound, KeyError)
+    # A `KeyError` prints the `repr` of its text.
+    printed = traceback.format_exception_only(e.value)[-1]
+    assert 'NotFound: no channel "SWCLK"; the recording has' in printed
 
 
 def test_a_channel_a_later_version_wrote(example):

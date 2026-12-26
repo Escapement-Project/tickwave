@@ -550,6 +550,11 @@ struct DecodeArgs {
     /// read from beside it, and it is checked against the recording first.
     #[arg(long)]
     sidecar: Option<PathBuf>,
+    /// A WASM module of decoders that `-d` or the tables may name beside those built in, each as
+    /// `<whose>/<decoder>`. Give it again for more modules. Its code reaches nothing but the lines
+    /// and items it decodes.
+    #[arg(long = "module", value_name = "FILE")]
+    modules: Vec<PathBuf>,
     /// Only these kinds of item, separated by commas, each `<kind>` of any analysis,
     /// `<analysis>/<kind>`, or `<analysis>/*` for every kind of one. Analyses that none of them
     /// needs are not run.

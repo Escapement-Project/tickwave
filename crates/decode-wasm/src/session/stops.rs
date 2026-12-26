@@ -91,8 +91,11 @@ fn session() -> Session {
         "[[decode]]\nid = \"b\"\ndecoder = \"beats\"\nversion = 1\ninputs = { line = \"line\" }\n",
     );
     let held = Held::new(bytes.len() as u64, Box::new(Whole(bytes)), 64 << 20);
-    let (held, with) = (Arc::new(held), BindWith::default());
-    Session::bind_through(registry, held, &tables.unwrap(), vec![], with).unwrap()
+    let with = BindWith {
+        registry,
+        ..BindWith::default()
+    };
+    Session::bind_with(Arc::new(held), &tables.unwrap(), vec![], with).unwrap()
 }
 
 /// Steps `s` as the worker does, until nothing is left to do.

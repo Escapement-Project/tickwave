@@ -10,6 +10,7 @@ import { tickwaveLoader } from "./wasm/client.ts";
 export { registerLoader, type BundledRead, type Loader } from "./registry.ts";
 export { bundledSidecar, readSidecar, recordingInfo, resolveSidecar } from "./recording-info.ts";
 export type { Colour, Role } from "./roles.ts";
+export { loadDecoders } from "./decode/client.ts";
 export { configure, registerFile } from "./wasm/client.ts";
 export { previewMerge } from "./merge-preview.ts";
 export type { MergedSource } from "./merged-source.ts";

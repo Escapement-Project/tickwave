@@ -18,6 +18,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+escapement-tickwave-external = { version = "0.3.0", path = "../external", default-features = false }
 js-sys = "0.3.107"
 wasm-bindgen = "0.2.130"
 

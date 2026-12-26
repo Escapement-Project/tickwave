@@ -8,8 +8,6 @@
 //! `TICKWAVE_EXPECTED=overwrite` allows. `TICKWAVE_FIXTURES=write` writes the synthetic fixtures in
 //! `testdata/decoders/` again.
 
-#![cfg(feature = "recipe")]
-
 #[path = "../examples/canon/mod.rs"]
 mod canon;
 mod common;
@@ -21,7 +19,7 @@ use common::uart_wire::{Format, N81, Sender, from_tick};
 use common::{
     T, Wires, ap_read, ap_write, bits, cjtag_wire, dp_read, jtag_wire, tickwave_file, wires,
 };
-use escapement_tickwave_decode::recipe::Recipe;
+use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::record::{self, Options};
 use escapement_tickwave_decode::{HostOptions, Span, Tick};
 use escapement_tickwave_decoders::recipe::registry;
@@ -32,6 +30,13 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// The decoders these tests hold to what is expected. `crates/external` runs them too, with each in
+/// a WASM module.
+#[allow(dead_code, reason = "there, its own stands for this one")]
+pub fn decoders() -> Registry {
+    registry()
+}
 
 /// A fixture and the analyses run over it.
 struct Case {
@@ -276,7 +281,7 @@ fn root() -> PathBuf {
 }
 
 fn expected_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/expected")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../decoders/tests/expected")
 }
 
 /// The first 4 bytes of `bytes`' SHA-256, as 8 hex digits.
@@ -363,7 +368,7 @@ impl Stamp {
 
 /// Every case decoded: each analysis's section, by its decoder's stamps.
 fn decoded() -> BTreeMap<Stamp, Vec<Section>> {
-    let reg = registry();
+    let reg = crate::decoders();
     let all = [Span {
         start: Tick::MIN,
         end: Tick::MAX,
@@ -610,7 +615,7 @@ fn each_decoders_output_is_its_expected_output_at_its_versions() {
     let decoded = decoded();
     let names = files();
     let mut problems = vec![];
-    for entry in &registry().decoders {
+    for entry in &crate::decoders().decoders {
         let d = entry.definition();
         if !decoded.keys().any(|s| s.decoder == d.name.as_ref()) {
             problems.push(format!(

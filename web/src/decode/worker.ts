@@ -8,8 +8,9 @@
 // persistence view's fold runs beside them over the same bytes, in slices of its own, fed by its
 // view's decode session where it needs decoded items.
 
-import init, { DecodeFile, DecodeSession, PersistSession, rank } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
+import init, { DecodeFile, Decoders, DecodeSession, PersistSession, rank } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
 import { aborted, named, RETRY_MS } from "../source.ts";
+import "./external.ts";
 import { FileBytes, followed, HttpBytes, openFresh, pastEnd, type Bytes, type Fetch } from "../wasm/bytes.ts";
 import type { FileTail } from "../wasm/client.ts";
 import { FIRST_READ } from "../wasm/protocol.ts";
@@ -66,6 +67,10 @@ interface Counts {
   ahead: { requests: number; bytes: number };
   sync: { requests: number; bytes: number };
 }
+
+/** The decoders that tables may name: those built in, and those of the modules the page loaded. */
+let decoders: Decoders | null = null;
+const loadedDecoders = () => (decoders ??= new Decoders());
 
 /** Each open store, by its number, for the module's synchronous reads. */
 const reading = new Map<number, Store>();
@@ -634,7 +639,8 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
   const late: Lost[] = [];
   const o = await over(r, m, signal, async (store, shared) => {
     late.length = 0;
-    const make = () => DecodeSession.bind(store.file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? []));
+    const make = () =>
+      DecodeSession.bind(store.file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? []), loadedDecoders());
     const session = await called(r, store, make, signal);
     try {
       // The aliases' derives start at the first step: their plan comes first, a round for each
@@ -1185,6 +1191,10 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const o = await opened(m.key);
       return JSON.parse(o.session.found(Uint16Array.from(m.hidden), m.conditions, m.rows[0], m.rows[1], JSON.stringify(m.item))) as FoundPage | null;
     }
+    case "module": {
+      await load();
+      return JSON.parse(loadedDecoders().load(m.bytes)) as string[];
+    }
     case "rank": {
       await load();
       return JSON.parse(rank(m.typed, JSON.stringify(m.choices))) as Ranked;
@@ -1216,6 +1226,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     case "setRecipe":
     case "useRecording":
     case "useRecordingAll":
+    case "takeDecoders":
     case "change":
     case "shape": {
       const o = await opened(m.key);
@@ -1226,6 +1237,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         if (m.op === "setRecipe") o.session.setRecipe(m.text);
         else if (m.op === "useRecording") o.session.useRecording(m.alias, m.on);
         else if (m.op === "useRecordingAll") o.session.useRecordingAll(m.on);
+        else if (m.op === "takeDecoders") o.session.setDecoders(loadedDecoders());
         else if (m.op === "shape") o.session.setShape(JSON.stringify(m.shape));
         else if (!o.session.change(JSON.stringify(m.change))) return null;
         taken = true;
