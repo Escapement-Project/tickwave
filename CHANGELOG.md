@@ -71,10 +71,15 @@ answers, how fast a clock runs, and what one channel does in only one of them.
 had been still before it. Lost samples are in the list too, and no time is given across them. It lists
 the first 40 rows and says how many there are, and `--json` has them all.
 
-`look`, `edges`, `render` and `export` take a place in a recording in more ways: `--at 8.6ms --around
--1us..1us` for what's either side of it, `--window 8ms..` with an end left out, and `@reset` for where
-a note is, from the sidecar beside the recording or the one inside it. `tickwave info` says where a
-channel's gaps are, and `--json` has the place of each.
+`tickwave measure` times a clock's periods, how long after one channel's edges another's come, and how
+long an analog channel takes from one value to another. It gives the shortest, the median, the longest
+and the mean, says so where no one of them stands for the rest, and lists each length with where it first
+comes. `tickwave viewing` ends with the commands that ask more of what you've selected.
+
+`look`, `edges`, `measure`, `render` and `export` take a place in a recording in more ways: `--at 8.6ms
+--around -1us..1us` for what's either side of it, `--window 8ms..` with an end left out, and `@reset`
+for where a note is, from the sidecar beside the recording or the one inside it. `tickwave info` says
+where a channel's gaps are, and `--json` has the place of each.
 
 The `tickwave` Python package opens a recording as numpy arrays: a channel's edges or samples by its name,
 the items a decoder finds, and the notes, with what wasn't recorded said beside each. `convert` makes a
