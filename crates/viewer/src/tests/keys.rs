@@ -192,14 +192,17 @@ impl Scene {
             let words = n.label().or(n.placeholder()).or(shown);
             words.map(str::to_owned)
         };
-        let found = (update.nodes.iter()).find(|(_, n)| {
-            words(n).is_some_and(|l| l.starts_with(start)) && role.is_none_or(|r| n.role() == r)
-        });
-        let Some((id, node)) = found else {
+        let found: Vec<_> = (update.nodes.iter())
+            .filter(|(_, n)| {
+                words(n).is_some_and(|l| l.starts_with(start)) && role.is_none_or(|r| n.role() == r)
+            })
+            .collect();
+        // Of two, the nodes' order picks one, which isn't the same on every machine.
+        let [(id, node)] = found[..] else {
             let labels: Vec<_> = (update.nodes.iter())
                 .filter_map(|(_, n)| Some(format!("{:?} {}", n.role(), words(n)?)))
                 .collect();
-            panic!("no {start} in {labels:?}");
+            panic!("{} called {start} in {labels:?}", found.len());
         };
         (*id, crate::testing::rect(node.bounds().unwrap()))
     }
@@ -322,7 +325,7 @@ fn scene(place: Place, press: Press) -> Scene {
             scene
         }
         places::SCALE => {
-            let mut scene = Scene::recording("energy.tickwave", None).at(any("Scale of "));
+            let mut scene = Scene::recording("energy.tickwave", None).at(any("Scale of V"));
             if press == Press::Key(Key::Enter) {
                 scene.press_key(Key::Plus);
             }
@@ -359,7 +362,7 @@ fn scene(place: Place, press: Press) -> Scene {
         }
         places::TABS => Scene::panel("List").at(a(Role::Tab, "List")),
         places::LIST => {
-            let mut scene = Scene::panel("List").at(any("Items"));
+            let mut scene = Scene::panel("List").at(a(Role::ListBox, "Items"));
             scene.press_key(Key::PageDown);
             scene
         }

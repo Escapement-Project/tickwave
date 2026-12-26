@@ -191,6 +191,23 @@ fn a_window_few_enough_items_to_draw_apart_is_derived_and_a_crowded_one_is_not()
     );
 }
 
+/// Once it isn't busy, the worker has taken in the window last shown, and derived its items.
+#[test]
+fn a_decode_is_busy_until_it_has_the_window_shown() {
+    let d = decoding(&egui::Context::default(), SWD);
+    for k in 0..200 {
+        let window = 376_700_000 + k * 1000..380_000_000;
+        d.show(window.clone(), 800.0, 1e9);
+        until("the window's decode", || !d.busy());
+        assert_eq!(d.shown(), Some(window.clone()));
+        let g = d.lock();
+        let Phase::Running(r) = &g.phase else {
+            panic!("running");
+        };
+        assert!(!r.deriving(0, &window));
+    }
+}
+
 /// Where no chain meets the window, the panel reads what the tracks draw: nothing, not the forward
 /// pass's store, which holds the items open at its frontier for a while.
 #[test]
