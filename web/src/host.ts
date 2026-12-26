@@ -30,6 +30,23 @@ function accessorOf(el: HTMLElement, name: string): PropertyDescriptor | null {
   return null;
 }
 
+/** Whether a page patched in place took the focus from `el` with the tabindex its HTML doesn't have,
+ * and nothing has it since. Chromium takes it at once, and Firefox leaves it. */
+export function lostFocus(el: HTMLElement): boolean {
+  const active = el.ownerDocument.activeElement;
+  return active === null || active === el.ownerDocument.body;
+}
+
+const waiting = new Set<() => void>();
+/** Calls `f` each time a view comes onto the page, until what this returns is called. */
+export function onView(f: () => void): () => void {
+  waiting.add(f);
+  return () => waiting.delete(f);
+}
+export function viewCame(): void {
+  for (const f of waiting) f();
+}
+
 /** The tree `el` stands in, then each around it, out to the page's. */
 function treesOf(el: Element): (Document | ShadowRoot)[] {
   const trees: (Document | ShadowRoot)[] = [];

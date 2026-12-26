@@ -291,8 +291,10 @@ page with an inset came out blank. A script can set a view's properties before `
 loaded, and they hold. It can give a view another recording with its `shape`, `recipe` or
 `selectedItem`, in any order.
 
-On a page that LiveView, Turbo or htmx updates in place, the Tab key still reaches every reference and
-chart after an update, and a screen reader still says what they are.
+On a page that LiveView, Turbo or htmx updates in place, the Tab key still reaches every reference
+and chart after an update, and a screen reader still says what they are. A chart or phrase that had
+the focus keeps it, and a chart keeps its caption as its name. A phrase whose view comes later is
+described once it does.
 
 A view stays where the page or the reader has put it. It went back to the sidecar's span as a slow
 sidecar arrived, and to the whole recording when the page showed other channels. A view that shows

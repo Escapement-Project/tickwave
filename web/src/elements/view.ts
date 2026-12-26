@@ -5,6 +5,7 @@
 import { around, citesItem, indexAnnotations, noteText, ofKind, stepCount, stepFrom, stepKinds, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
 import { parseChannels, parseWindow, unreadWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { reducedMotion } from "../face.ts";
+import { viewCame } from "../host.ts";
 import { fileNameOf } from "../names.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
 import { formatInterval, formatMarksSaid } from "../readouts.ts";
@@ -722,6 +723,7 @@ export class TickwaveView extends TickwaveElement {
     this.#keyRoom.observe(this.#key);
     this.#seen.observe(this);
     registryEvents.addEventListener("tickwave-head", this.#onHead);
+    viewCame();
     this.#label.forget();
     addEventListener("scroll", this.#label.onScroll, { capture: true, passive: true });
     addEventListener("scroll", this.#onScrolled, { capture: true, passive: true });
