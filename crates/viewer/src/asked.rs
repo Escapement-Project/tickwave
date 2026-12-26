@@ -101,6 +101,11 @@ impl Asking {
         }
     }
 
+    /// When the reader last did something in the window.
+    pub fn used(&self) -> Option<SystemTime> {
+        self.used
+    }
+
     /// The details' line on it.
     pub fn line(&self) -> String {
         match (&self.last, &*lock(&self.listening)) {

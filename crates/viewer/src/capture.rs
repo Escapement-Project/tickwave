@@ -3,6 +3,7 @@ mod channels;
 mod cursor_time;
 mod decoding;
 mod folding;
+mod handed;
 mod left;
 mod navigating;
 mod panel;
@@ -15,6 +16,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use eframe::egui;
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
@@ -92,6 +94,8 @@ pub enum Saves {
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
     pub source: Source,
+    /// The recording and its sidecar are shown as their files had them then.
+    read_at: SystemTime,
     /// Whether it is a recording, a capture being shaped, a merge being made, or what Save wrote.
     pub stage: Stage,
     viewer: Arc<Viewer>,
@@ -215,6 +219,7 @@ impl Capture {
         source: Source,
         hand: Option<Hand>,
     ) -> Result<Self, Failure> {
+        let read_at = SystemTime::now();
         let name = source.name();
         let other = |why: &dyn std::fmt::Display| Failure::Other {
             message: format!("Could not open {name}: {why}"),
@@ -353,6 +358,7 @@ impl Capture {
         });
         let mut capture = Self {
             source,
+            read_at,
             stage: Stage::Recording,
             busy_since: None,
             viewer: Arc::new(viewer),
@@ -497,6 +503,7 @@ impl Capture {
                 self.before = None;
                 self.annotating.sidecar = Some(sidecar);
                 self.annotating.placed = placed;
+                self.read_at = SystemTime::now();
                 *self.annotating.viewed() = self.annotating.read_sidecar();
             }
             None => {}

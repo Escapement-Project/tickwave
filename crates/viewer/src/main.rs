@@ -17,6 +17,7 @@ mod facts;
 mod figures;
 mod files;
 mod folders;
+mod handed;
 mod help;
 mod http;
 mod keys;
@@ -71,6 +72,7 @@ use escapement_tickwave_import::repair;
 use escapement_tickwave_viewing::Places;
 use explain::Failure;
 use files::{Added, Set, Shown, Taken};
+use handed::Handed;
 use help::{Help, Page};
 use http::Http;
 use keys::VIEWS;
@@ -390,6 +392,8 @@ struct App {
     left: Memory,
     /// What a program asking what the viewer shows is told, and the reader of it.
     asking: Asking,
+    /// The programs that have a recording for this window to open.
+    handed: Handed,
     /// The files this window has open in the browser, which stop being served as it closes.
     served: Vec<Served>,
     #[cfg(feature = "figures")]
@@ -443,12 +447,15 @@ impl App {
             recent,
             left,
             asking: Asking::default(),
+            handed: Handed::default(),
             served: Vec::new(),
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
         };
         // Without it the viewer is whole but for `tickwave viewing`, which then finds none.
         let _ = app.asking.start(ctx, Places::of_user());
+        // And without it, a recording opened from outside gets a window of its own.
+        let _ = app.handed.start(ctx, Places::of_user());
         let target = args.target();
         if let Some(capture) = args.capture {
             app.open_given(ctx, capture, args.sidecar, target);
@@ -1927,9 +1934,10 @@ impl eframe::App for App {
         }
     }
 
-    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         self.asking.hear(ctx);
         self.asking.answer(self.capture.as_ref());
+        self.take_handed(ctx, frame);
         self.face.wear(ctx);
         self.poll_export();
         self.poll_dialog(ctx);
@@ -2300,6 +2308,7 @@ mod tests {
             recent: Recent::default(),
             left: Memory::default(),
             asking: Asking::default(),
+            handed: Handed::default(),
             served: Vec::new(),
             #[cfg(feature = "figures")]
             figures: None,
@@ -4236,6 +4245,7 @@ mod tests {
     mod deriving;
     mod exporting;
     mod foot;
+    mod handed;
     mod keys;
     mod left;
     mod menus;
