@@ -14,7 +14,7 @@ use escapement_tickwave_format::model::{Break, Gap};
 use escapement_tickwave_format::samples::coding_name;
 use escapement_tickwave_import::drift;
 
-use crate::words::{describe_drift, origins, seconds, source_seconds};
+use crate::words::{describe_drift, number_of, origins, seconds, source_seconds};
 
 /// Describes the recording at `file` on standard output.
 pub fn run(file: &Path, json: bool, drift: bool) -> Result<()> {
@@ -247,11 +247,11 @@ fn write_info(
     }
     writeln!(
         out,
-        "{} at {}/{} ticks a second, {} channels, {}",
+        "{} at {}/{} ticks a second, {}, {}",
         seconds(h.length, h),
         h.timebase.num(),
         h.timebase.den(),
-        h.channels.len(),
+        number_of(h.channels.len() as u64, "channel", "channels"),
         h.content_id
     )?;
     for (i, s) in h.sources.iter().enumerate() {
@@ -333,8 +333,9 @@ fn write_info(
                 };
                 writeln!(
                     out,
-                    "  {:<12} digital, {edges} edges, starts {starts}, known to {known}{} ({}{from}){}",
+                    "  {:<12} digital, {}, starts {starts}, known to {known}{} ({}{from}){}",
                     c.name,
+                    number_of(*edges, "edge", "edges"),
                     unknown_for(h, i, gaps),
                     c.source_name,
                     unavailable(i)
@@ -365,8 +366,9 @@ fn write_info(
                 });
                 writeln!(
                     out,
-                    "  {:<12} analog, {count} samples{unit}{losses}{phase}, {} ({}{from}){}",
+                    "  {:<12} analog, {}{unit}{losses}{phase}, {} ({}{from}){}",
                     c.name,
+                    number_of(*count, "sample", "samples"),
                     describe_coding(*coding),
                     c.source_name,
                     unavailable(i)
@@ -401,9 +403,10 @@ fn write_info(
     }
     writeln!(
         out,
-        "{:.3} MB: footer {} bytes, {blocks} blocks of {}-{} bytes, median {median}",
+        "{:.3} MB: footer {} bytes, {} of {}-{} bytes, median {median}",
         len as f64 / 1e6,
         head.trailer.footer_len,
+        number_of(blocks, "block", "blocks"),
         min.unwrap_or(0),
         max.unwrap_or(0),
     )?;
@@ -423,19 +426,28 @@ fn write_info(
         let (rows, bytes) = sizes.overview[o];
         writeln!(
             out,
-            "  {name:<12} overview levels {} in {rows} blocks, {bytes} bytes, strip at 2^{strip}",
+            "  {name:<12} overview levels {} in {}, {bytes} bytes, strip at 2^{strip}",
             shifts.join(", "),
+            number_of(rows, "block", "blocks"),
         )?;
     }
     for (k, v) in &h.meta {
         writeln!(out, "  {k} = {v}")?;
     }
     if let Some(parts) = h.annotation_parts {
-        writeln!(out, "  {parts} annotation parts")?;
+        writeln!(
+            out,
+            "  {}",
+            number_of(parts, "annotation part", "annotation parts")
+        )?;
     }
     for (name, text) in bundled.iter().flatten() {
         let lines = text.lines().filter(|l| !l.trim().is_empty()).count();
-        writeln!(out, "  bundled {name}, {lines} lines")?;
+        writeln!(
+            out,
+            "  bundled {name}, {}",
+            number_of(lines as u64, "line", "lines")
+        )?;
     }
     match (&drifts, candidates) {
         (Some(drifts), _) => {
@@ -1124,7 +1136,7 @@ mod tests {
             line("P").contains("; channel P is unavailable to this reader"),
             "{out}"
         );
-        assert!(out.contains("\n  1 annotation parts\n"), "{out}");
+        assert!(out.contains("\n  1 annotation part\n"), "{out}");
         assert!(out.contains("bundled rec.verge.jsonl, 2 lines"), "{out}");
         let mut out = Vec::new();
         let head = Footer::parse_file(&input.bytes).unwrap();

@@ -16,7 +16,7 @@ use tracing_indicatif::span_ext::IndicatifSpanExt;
 use crate::convert::report_skipped;
 use crate::question::{ALL_IT_HAS, past};
 use crate::window::within;
-use crate::words::{seconds, size};
+use crate::words::{number_of, seconds, size};
 use crate::{ExportArgs, TARGET};
 
 /// What an export writes.
@@ -85,10 +85,7 @@ pub fn run(mut asked: ExportArgs) -> Result<()> {
             target: TARGET,
             "{}: {}, {}, {}, {}",
             o.display(),
-            match wrote.channels {
-                1 => "1 channel".into(),
-                n => format!("{n} channels"),
-            },
+            number_of(wrote.channels as u64, "channel", "channels"),
             seconds(wrote.window.end - wrote.window.start, h),
             wrote.times,
             size(std::fs::metadata(o)?.len())
