@@ -85,7 +85,7 @@ const TITLE: &str = "tickwave";
 /// The most the empty window's words and errors take across.
 const EMPTY_WIDTH: f32 = 560.0;
 /// What the empty window says opens: the Open page's words.
-const HINT: &str = "Choose File, then Open…, or drop files here: a .tickwave recording, with its sidecar's \
+const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
                     .toml and .jsonl files if it has them. Or convert a capture: a Saleae \
                     export's folder, a sigrok .sr file, or a .vcd or .csv file. A folder or a \
                     .zip of any of these opens too.";
@@ -2005,8 +2005,10 @@ impl eframe::App for App {
         if [&chosen, &pressed.recent].contains(&&Some(Chosen::Clear)) {
             self.kept(Recent::clear);
         }
-        if let Some(Chosen::Place(place)) = chosen {
-            self.open_recent(&ctx, place);
+        match chosen {
+            Some(Chosen::Place(place)) => self.open_recent(&ctx, place),
+            Some(Chosen::Pick) => self.pick(&ctx, frame),
+            _ => {}
         }
         self.help.show(&ctx);
         desktop::focus_ring(&ctx);

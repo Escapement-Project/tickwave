@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::files::{self, CaptureFiles, Kind, Shown, Taken};
 use crate::source::{At, Item, filename};
-use crate::{EMPTY_WIDTH, HINT, http, is_address, own_files, settings_problem};
+use crate::{EMPTY_WIDTH, HINT, http, is_address, keys, own_files, settings_problem};
 
 const MOST: usize = 10;
 
@@ -33,9 +33,11 @@ pub struct Recent {
     unkept: bool,
 }
 
-/// What was chosen of the list.
+/// What was chosen of the list, or in the window with nothing open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Chosen {
+    /// Open…, beside the list.
+    Pick,
     Place(String),
     Clear,
 }
@@ -151,18 +153,20 @@ impl Recent {
         chosen
     }
 
-    /// The window with nothing open: what opens, the list, and `error` in full. What was chosen of
-    /// the list, which takes no press unless `idle`.
+    /// The window with nothing open: what opens, Open…, the list, and `error` in full. What was
+    /// chosen, which nothing is unless `idle`.
     pub fn empty(&self, ui: &mut Ui, error: Option<&str>, idle: bool) -> Option<Chosen> {
         const AROUND: Vec2 = vec2(8.0, 5.0);
         const APART: f32 = 2.0;
+        const BEFORE: f32 = 12.0;
         // The words stand where a full list leaves them: they hold still as it gets shorter.
         let row = ui.text_style_height(&TextStyle::Body) + 2.0 * AROUND.y + APART;
         let list = match self.began {
             true => (MOST + 2) as f32 * row,
             false => 0.0,
         };
-        let above = (ui.available_height() - 50.0 - list).max(0.0) / 2.0;
+        let open = row + BEFORE;
+        let above = (ui.available_height() - 50.0 - open - list).max(0.0) / 2.0;
         let width = EMPTY_WIDTH.min(ui.available_width());
         let mut chosen = None;
         let shown = |ui: &mut Ui| {
@@ -172,6 +176,11 @@ impl Recent {
             ui.allocate_ui_with_layout(vec2(width, 0.0), middle, |ui| {
                 ui.add(Label::new(HINT).wrap())
             });
+            ui.add_space(BEFORE);
+            let pick = ui.add_enabled(idle, Button::new("Open…"));
+            if pick.on_hover_text(keys::OPEN.text(ui.ctx())).clicked() {
+                chosen = Some(Chosen::Pick);
+            }
             if !self.is_empty() {
                 ui.add_space(16.0);
                 let rows = Layout::top_down_justified(Align::Min);
@@ -182,7 +191,7 @@ impl Recent {
                         ui.add_space(AROUND.x);
                         ui.label(text(Role::Label, "Open recent"));
                     });
-                    chosen = self.entries(ui, |ui, words, place| {
+                    let entry = self.entries(ui, |ui, words, place| {
                         let button = Button::new(words).frame_when_inactive(false).truncate();
                         let button = ui.add_enabled(idle, button);
                         let button = match place {
@@ -191,6 +200,7 @@ impl Recent {
                         };
                         button.clicked()
                     });
+                    chosen = chosen.take().or(entry);
                 });
             }
             // The toolbar's line is the one read out.

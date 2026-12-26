@@ -279,3 +279,19 @@ fn a_recent_one_replaces_a_pick_list() {
     open(&mut app, &ctx, "one of the list");
     assert!(app.set.is_none());
 }
+
+/// Open… on the empty window asks for files, as the File menu's does, and not while it has asked.
+#[test]
+fn the_empty_window_has_a_button_that_opens() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    for places in [vec![], vec![text(&fixture("identify-swd.tickwave"))]] {
+        let mut app = listing(dir.path(), &places);
+        let nodes = after(&mut app, &ctx, WIDE, vec![vec![]]);
+        let button = find(&nodes, "Open…");
+        assert!(!button.off);
+        let pressed = after(&mut app, &ctx, WIDE, click(button.rect.center()));
+        assert!(matches!(app.dialog, Some(Dialog::Open(_))));
+        assert!(find(&pressed, "Open…").off);
+    }
+}
