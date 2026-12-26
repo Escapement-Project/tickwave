@@ -8,7 +8,7 @@ import { fileNameOf } from "../web/src/names.ts";
 import { channelStart, readingStep } from "../web/src/source.ts";
 import { toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
-import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, passCount, passLabel, recordingAbout, removeLabel, settingTime, skippedIn, stored, takenProblem, ticksOf, timeOf, took, trimmed, unread, unreadToAdd } from "./capture.ts";
+import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, besideFacts, captureFacts, captureName, channelAbout, failed, inputName, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, notesIn, passCount, passLabel, recordingAbout, removeLabel, settingTime, skippedIn, stored, takenProblem, ticksOf, timeOf, took, trimmed, unread, unreadToAdd } from "./capture.ts";
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
 import { NOTHING_HERE, RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles } from "./files.ts";
@@ -655,6 +655,11 @@ function openPage(): void {
     });
   }
 
+  function sayBeside(skipped: (readonly [string, string])[], notes: string[]): void {
+    skippedBox.textContent = besideFacts(skipped, notes);
+    skippedBox.hidden = skippedBox.textContent === "";
+  }
+
   /** The capture's channels in the table. False when it has none to take. */
   function show(described: Described): boolean {
     channels = described.channels;
@@ -671,8 +676,7 @@ function openPage(): void {
       return false;
     }
     rows.replaceChildren(...channels.flatMap((c) => withTimes(channelRow(c.name, c.name, c.analog, c.unit, channelAbout(c.analog, c.count)))));
-    skippedBox.textContent = leftOut(skipped);
-    skippedBox.hidden = skipped.length === 0;
+    sayBeside(skipped, described.notes);
     rateRow.hidden = !described.rateMissing;
     rateField.value = "";
     settled = JSON.stringify(settings());
@@ -1582,8 +1586,7 @@ function openPage(): void {
     byId("source").textContent = mergingHeading(inputs.length);
     byId("source-facts").textContent = mergingFacts(inputs.map((i) => ({ name: i.name, timebase: i.info.timebase, step: readingStep(i.info) })));
     const skipped = inputs.flatMap((i) => skippedIn(i.from?.described.skipped.map((s) => [s.name, s.reason] as const) ?? [], i.name));
-    skippedBox.textContent = leftOut(skipped);
-    skippedBox.hidden = skipped.length === 0;
+    sayBeside(skipped, inputs.flatMap((i) => notesIn(i.from?.described.notes ?? [], i.name)));
     rows.replaceChildren(
       ...inputs.flatMap((recording, k) => {
         const head = document.createElement("tr");

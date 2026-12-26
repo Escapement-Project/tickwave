@@ -10,7 +10,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import NotFound, Recording, _ready, convert
+from . import NotFound, Recording, _convert_one_capture, _ready
 
 __all__ = ["record"]
 
@@ -62,7 +62,7 @@ def record(
         (by, channel, name, repr(channel) if by == "mso" else f"{by} channel {channel}")
         for by, channel, name in _wanted(channels)
     ]
-    # What `convert` would refuse, before an export that can take long.
+    # What the conversion would refuse, before an export that can take long.
     _ready(path, [(what, what if name is None else name) for _, _, name, what in wanted])
     names = {}
     with tempfile.TemporaryDirectory(
@@ -71,7 +71,7 @@ def record(
         for by, channel, name, what in wanted:
             stem = _export(capture, folder, by, channel, what)
             names[stem] = stem if name is None else name
-        return convert(folder, path, names)
+        return _convert_one_capture(folder, path, names)
 
 
 def _wanted(channels: Any) -> Iterator[tuple[str, Any, str | None]]:

@@ -114,14 +114,36 @@ fn a_bus_nobody_answers_on_was_read_as_it_should_be() {
     let dir = tempfile::tempdir().unwrap();
     let capture = dir.path().join("polls.vcd");
     fs::write(&capture, polls(&[0x51 << 1; 9])).unwrap();
-    let decode = |channels: &str| {
-        let (ok, out, err) = tickwave(&["decode", capture.to_str().unwrap(), "-d", channels]);
+    let decode = |channels: &str, args: &[&str]| {
+        let given = ["decode", capture.to_str().unwrap(), "-d", channels];
+        let (ok, out, err) = tickwave(&[&given[..], args].concat());
         assert!(ok, "{err}");
         (out, err)
     };
-    let (out, err) = decode("i2c:scl=top.SCL,sda=top.SDA");
+    let (out, _) = decode("i2c:scl=top.SCL,sda=top.SDA", &[]);
     assert!(out.contains("i2c/no-answer: 9\n"), "{out}");
-    assert!(!err.contains("Warning: "), "{err}");
-    let (_, err) = decode("i2c:scl=top.SDA,sda=top.SCL");
-    assert!(err.contains("i2c: found no byte in the "), "{err}");
+    // Whatever is asked for of it, though that has neither the addresses nor the missing answers.
+    for args in [
+        &[][..],
+        &["--kinds", "transfer"],
+        &["--kinds", "transfer,no-answer"],
+        &["--kinds", "byte", "--list"],
+        &["--from", "1.5ms", "--to", "1.6ms"],
+    ] {
+        let (_, err) = decode("i2c:scl=top.SCL,sda=top.SDA", args);
+        assert!(!err.contains("Warning: "), "{args:?}: {err}");
+        let (_, err) = decode("i2c:scl=top.SDA,sda=top.SCL", args);
+        assert!(
+            err.contains("i2c: found no byte in the "),
+            "{args:?}: {err}"
+        );
+    }
+}
+
+/// A clock whose data line never moves carries no address, so that nobody answered says nothing.
+#[test]
+fn a_bus_without_an_address_names_its_channels() {
+    let (_, said) = decode(&["-d", "i2c:scl=top.CLK,sda=top.QUIET"]);
+    let nothing = "i2c: found no byte in the 2,000 edges it read of top.CLK and top.QUIET. ";
+    assert!(said.starts_with(nothing), "{said}");
 }

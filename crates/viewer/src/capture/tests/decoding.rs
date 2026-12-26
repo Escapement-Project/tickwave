@@ -1,6 +1,8 @@
 //! The decode: bound again as the sidecar changes, its decoders in the sidecar, and its record
 //! line.
 
+use escapement_tickwave_decode::Factory;
+use escapement_tickwave_decode::recipe::Entry;
 use escapement_tickwave_egui::{Look, Progress};
 
 use super::*;
@@ -603,4 +605,42 @@ fn the_record_lines_share_is_in_figures() {
             (", as the recording has no decode record".into(), false),
         ]
     );
+}
+
+/// A sidecar's table whose decoder a module gives is left out, and the toolbar says why, until the
+/// decoders the window has loaded are given to the capture: it decodes then, with nothing changed in
+/// the document.
+#[test]
+fn a_table_a_modules_decoder_reads_decodes_once_the_window_has_it() {
+    if !generated("identify-swd.swd.jsonl") {
+        return;
+    }
+    let (_dir, recording) = identify_copy(true);
+    let hand = recording.with_extension("annotations.toml");
+    let table = "\n[[decode]]\nid = \"theirs\"\ndecoder = \"test/swd\"\nversion = 1\n\
+                 inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
+    let text = fs::read_to_string(&hand).unwrap() + table;
+    let text = text.replacen(
+        "\"tickwave-annotations/1\"",
+        "\"tickwave-annotations/1.1\"",
+        1,
+    );
+    fs::write(&hand, text).unwrap();
+    let mut capture = Scene::desktop(recording, None, egui::vec2(1400.0, 900.0));
+    capture.until("the table left out", |c| {
+        (c.failure()).is_some_and(|why| why.contains("no module loaded here has it"))
+    });
+    let swd = escapement_tickwave_decoders::swd::factory();
+    let mut d = (**swd.definition()).clone();
+    d.name = "test/swd".into();
+    let mut with = escapement_tickwave_decoders::recipe::registry();
+    let theirs = Factory::by_input(d, move |_| swd.clone());
+    with.decoders.push(Entry::new("test/swd", theirs));
+    capture.take_registry(&Arc::new(with));
+    capture.until("decoding", |c| {
+        let decode = c.decoding.decode.as_ref().unwrap();
+        matches!(decode.0.progress(), Progress::Running(lanes) if lanes.len() == 1)
+    });
+    assert_eq!(capture.failure(), None);
+    assert_eq!(capture.save_state(), None, "nothing written");
 }

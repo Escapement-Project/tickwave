@@ -11,8 +11,8 @@ use crate::decode::{Asked, Decode, DecodeOptions, DecodeState, Phase, Place, Pro
 use crate::{Graph, ViewState, Viewer, Window};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use escapement_tickwave_decode::recipe::{self, Recipe};
-use escapement_tickwave_decode::{Host, HostOptions, Span, Tick};
+use escapement_tickwave_decode::recipe::{self, Entry, Recipe};
+use escapement_tickwave_decode::{Factory, Host, HostOptions, Span, Tick};
 use escapement_tickwave_decode::{Setting, SettingId};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_view::{Cache, Recording};
@@ -291,6 +291,47 @@ fn a_table_that_doesnt_bind_is_left_out_and_named() {
     assert!(why.contains("no decoder none"), "{why}");
     let kept = d.recipe().analyses.len();
     assert_eq!(kept, alone.recipe().analyses.len() + 1);
+}
+
+/// tickwave's own SWD under the name `test/swd`, as a module gives a decoder.
+fn from_a_module() -> Entry {
+    let swd = escapement_tickwave_decoders::swd::factory();
+    let mut d = (**swd.definition()).clone();
+    d.name = "test/swd".into();
+    Entry::new("test/swd", Factory::by_input(d, move |_| swd.clone()))
+}
+
+/// A table left out for want of its decoder binds once a module gives it, and what reads it, the
+/// analyses that ran staying in the recipe; the same decoders again bind nothing.
+#[test]
+fn a_table_left_out_binds_once_a_module_gives_its_decoder() {
+    let ctx = egui::Context::default();
+    let theirs = SWD.replace("decoder = \"swd\"", "decoder = \"test/swd\"");
+    let theirs = theirs.replace("adiv5", "adiv5-of-none");
+    let ours = "\n[[decode]]\nid = \"ours\"\ndecoder = \"swd\"\nversion = 1\n\
+                inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
+    let d = decoding(&ctx, &format!("{theirs}{ours}"));
+    let running = |n: usize| {
+        until(
+            "running",
+            || matches!(d.progress(), Progress::Running(lanes) if lanes.len() == n),
+        );
+    };
+    running(1);
+    let why = d.left_out().unwrap();
+    assert!(why.contains("no module loaded here has it"), "{why}");
+    let recipe = d.recipe();
+    let mut state = DecodeState::default();
+    let mut with = registry();
+    with.decoders.push(from_a_module());
+    d.set_registry(&mut state, with.clone());
+    running(2);
+    assert_eq!(d.recipe(), recipe);
+    let why = d.left_out().unwrap();
+    assert!(!why.contains("test/swd"), "{why}");
+    d.set_registry(&mut state, with);
+    let on = matches!(d.progress(), Progress::Running(_));
+    assert!(on, "the same decoders bind nothing again");
 }
 
 #[test]
@@ -4192,6 +4233,66 @@ fn add_decoder_opens_the_dialog_once_bound_and_gives_the_focus_back() {
         h.get_by_label_contains("Plot.").is_focused(),
         "the focus back"
     );
+}
+
+/// Where the host loads modules, the list has "Load a module…", which only tells the host. A
+/// module's decoders then lead the list, which says what came of it, and one that gives none is said
+/// why with nothing in the dialog moved. A decoder of a module's takes an id of its name's
+/// last part, as a citation's parts end at a slash.
+#[test]
+fn a_module_loaded_leads_the_add_list() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT, by};
+    let mut h = configuring("", 0..1_000_000);
+    stepped(&mut h, "bound", |d| {
+        matches!(d.progress(), Progress::Running(_))
+    });
+    h.run_steps(2);
+    super::from_host(&mut h, "Add decoder…");
+    assert!(h.query_by_label("Load a module…").is_none(), "not offered");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(super::DIALOG_STEPS);
+    h.state_mut().decoded.enable_modules(true);
+    super::from_host(&mut h, "Add decoder…");
+    let cancel = h.get_by_label("Cancel").rect();
+    h.get_by_label("Load a module…").click();
+    h.run_steps(2);
+    assert!(h.state_mut().decoded.take_module_asked());
+    assert!(!h.state_mut().decoded.take_module_asked(), "asked once");
+
+    let tip = "A WASM module of decoders, for this window until it closes";
+    h.get_by_label("Load a module…").hover();
+    // Past the pointer's rest and the delay before a tip.
+    h.run_steps(60);
+    assert!(h.query_by_label(tip).is_some());
+    let refused = Err("it imports env.now".to_owned());
+    h.state_mut().decoded.module_loaded("clock.wasm", refused);
+    h.run_steps(2);
+    assert!(h.query_by_label(tip).is_none(), "over what came of it");
+    h.get_by_label("Couldn't load clock.wasm: it imports env.now");
+    assert_eq!(h.get_by_label("Cancel").rect(), cancel, "nothing moved");
+
+    let mut with = registry();
+    with.decoders.push(from_a_module());
+    let Configuring {
+        decode, decoded, ..
+    } = h.state_mut();
+    decode.set_registry(decoded, with);
+    decoded.module_loaded("swd.wasm", Ok(vec!["test/swd".into()]));
+    h.run_steps(2);
+    h.get_by_label("Loaded test/swd from swd.wasm");
+    let first = (h.get_all_by_role(Role::Button))
+        .filter_map(|n| n.accesskit_node().label())
+        .find(|l| l.contains("SWD") || l.contains("swd"));
+    assert_eq!(first.as_deref(), Some("test/swd"), "it leads the list");
+    assert!(h.get(by().role(Role::TextInput)).is_focused());
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    h.get_by_label("Add test/swd");
+    h.get_by_label("Save").click();
+    stepped(&mut h, "added", |d| d.recipe().analyses.len() == 1);
+    let added = &h.state().decode.recipe().analyses[0];
+    assert_eq!((&*added.id, &*added.decoder), ("swd", "test/swd"));
 }
 
 /// "Add decoder…" opens the decoder dialog on what can be added, its field focused, filtered as

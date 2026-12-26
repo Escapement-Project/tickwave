@@ -6,10 +6,11 @@
 //! last to finish wins. A file this user may not write is refused, and so is anything that isn't a
 //! file, such as a pipe or `/dev/stdout`.
 
-use std::fs::{self, File, Metadata};
+use std::fs::{self, File, Metadata, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use tempfile::NamedTempFile;
 
@@ -239,13 +240,18 @@ impl Staged {
     /// Puts the contents at the destination. On an error the destination is as it was. On Windows,
     /// some filesystems can't replace a file that a program has open, and that is an error too.
     pub fn place(self) -> io::Result<()> {
-        self.place_if(|| Ok(true)).map(drop)
+        self.put(None::<fn() -> io::Result<bool>>).map(drop)
     }
 
     /// `place`, for contents made from what is there: only if `still` says it's still there. It is
     /// asked once the contents are out on the disk, which can take a while, just before they take
-    /// the destination's place. Whether they did.
+    /// the destination's place, and no other `place_if` in that folder comes between the two. Whether
+    /// they did.
     pub fn place_if(self, still: impl FnOnce() -> io::Result<bool>) -> io::Result<bool> {
+        self.put(Some(still))
+    }
+
+    fn put(self, still: Option<impl FnOnce() -> io::Result<bool>>) -> io::Result<bool> {
         let Self {
             file,
             listed: _listed,
@@ -258,8 +264,12 @@ impl Staged {
         }
         file.as_file().sync_all()?;
         let (file, mut path) = file.into_parts();
-        if !still()? {
-            return Ok(false);
+        let _turn;
+        if let Some(still) = still {
+            _turn = turn(folder_of(&to), TURN_WITHIN)?;
+            if !still()? {
+                return Ok(false);
+            }
         }
         if new {
             path.persist_noclobber(&to).map_err(|e| e.error)?;
@@ -278,6 +288,42 @@ impl Staged {
     }
 }
 
+/// New contents for a file, made from what was there: they take its place only if that still is.
+/// Several can be written out before the first takes its place, so a folder that takes no new file
+/// refuses them all.
+#[derive(Debug)]
+pub struct Update(Staged);
+
+impl Update {
+    /// `contents` for `path`, where there `was` a file, or for a new one.
+    pub fn new(path: &Path, was: bool, contents: &[u8]) -> io::Result<Self> {
+        // A link to a file that isn't there is something there to a new file.
+        let mut staged = match was || path.is_symlink() {
+            true => Staged::replacing(path)?,
+            false => Staged::beside(path.to_owned(), None, true)?,
+        };
+        staged.file().write_all(contents)?;
+        Ok(Self(staged))
+    }
+
+    /// As [`Staged::place_if`]. A file that has come where there was none is a no too.
+    pub fn place_if(self, still: impl FnOnce() -> io::Result<bool>) -> io::Result<bool> {
+        match self.0.place_if(still) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            placed => placed,
+        }
+    }
+}
+
+/// What the file at `path` holds, or None where there is none.
+pub fn held(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 impl Write for Staged {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.file().write(bytes)
@@ -286,6 +332,62 @@ impl Write for Staged {
     fn flush(&mut self) -> io::Result<()> {
         self.file().flush()
     }
+}
+
+/// How long a `place_if` waits for others in its folder, each of which takes a moment.
+const TURN_WITHIN: Duration = Duration::from_secs(10);
+
+/// The lock on `folder` that a `place_if` holds as it looks and replaces: the system frees it where the
+/// program is killed. None where the system has no locks there, as on some network drives. Then two
+/// programs that replace a file at the same moment can both find it as it was, and the last one wins.
+fn turn(folder: &Path, within: Duration) -> io::Result<Option<File>> {
+    let until = Instant::now() + within;
+    loop {
+        match try_lock(folder) {
+            Ok(lock) => return Ok(Some(lock)),
+            Err(TryLockError::Error(_)) => return Ok(None),
+            Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(TryLockError::WouldBlock) => {
+                let why = format!(
+                    "another program has had the folder {} locked for {} s. Try again once it's done",
+                    folder.display(),
+                    within.as_secs()
+                );
+                return Err(io::Error::new(io::ErrorKind::TimedOut, why));
+            }
+        }
+    }
+}
+
+/// The folder itself is locked, so that no file is left in it.
+#[cfg(not(windows))]
+fn try_lock(folder: &Path) -> Result<File, TryLockError> {
+    let folder = File::open(folder).map_err(TryLockError::Error)?;
+    folder.try_lock()?;
+    Ok(folder)
+}
+
+/// A folder can't be locked here. A file in it that nobody else may open stands for the lock, and the
+/// system removes it as this one is closed.
+#[cfg(windows)]
+fn try_lock(folder: &Path) -> Result<File, TryLockError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let opened = File::options()
+        .write(true)
+        .create(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+        .open(folder.join("tickwave.lock"));
+    opened.map_err(|e| match e.raw_os_error() {
+        // Denied while another's is on its way out: this folder has just taken a new file.
+        Some(ERROR_SHARING_VIOLATION | ERROR_ACCESS_DENIED) => TryLockError::WouldBlock,
+        _ => TryLockError::Error(e),
+    })
 }
 
 /// Whether this user may not write to the file at `path`. Replacing it needs only its folder's

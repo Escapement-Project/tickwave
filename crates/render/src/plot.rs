@@ -127,17 +127,28 @@ impl View<'_> {
     }
 }
 
-/// The name of a row `height` tall, as plot.ts's `#drawRow` writes it: left of the plot, in the
-/// row's middle, fitted to the room there.
+/// The name of a row, as plot.ts's `#drawRow` writes it: left of the plot, in the row's middle,
+/// fitted to the room there.
 pub(crate) fn name(
     text: &Text,
     l: &Layout,
+    row: (f64, f64),
+    name: &str,
+    s: f64,
+    out: &mut Vec<Item>,
+) {
+    name_in(text, l.left - 10.0, row, name, s, out);
+}
+
+/// `name`, fitted to `room` CSS px, of a row `height` tall.
+pub(crate) fn name_in(
+    text: &Text,
+    room: f64,
     (top, height): (f64, f64),
     name: &str,
     s: f64,
     out: &mut Vec<Item>,
 ) {
-    let room = l.left - 10.0;
     let measure = |t: &str| f64::from(text.width(Face::Text500, LABEL_PX as f32, t));
     let Some(shown) = fit_name(name, room as f32, |t| measure(t) as f32) else {
         return;

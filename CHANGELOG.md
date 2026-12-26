@@ -76,6 +76,15 @@ long an analog channel takes from one value to another. It gives the shortest, t
 and the mean, says so where no one of them stands for the rest, and lists each length with where it first
 comes. `tickwave viewing` ends with the commands that ask more of what you've selected.
 
+`tickwave render --lengths LOG` draws a row under a channel with a dot for each of its pulses: where it
+starts, and how long it lasts. In a long capture of a busy line, a single bad pulse shows below the
+rest. `tickwave look` suggests that picture where a channel's pulses stand out.
+
+`tickwave annotations add` lets a program, such as a coding agent, put a note in a recording's sidecar,
+where you see it in the viewer. `change` and `remove` do the same for a note it wrote. An agent's notes
+have a file of their own, and what you wrote stays as it was.
+`tickwave bundle` leaves an agent's notes out unless you give `--agent-notes`.
+
 `look`, `edges`, `measure`, `render` and `export` take a place in a recording in more ways: `--at 8.6ms
 --around -1us..1us` for what's either side of it, `--window 8ms..` with an end left out, and `@reset`
 for where a note is, from the sidecar beside the recording or the one inside it. `tickwave info` says
@@ -86,6 +95,10 @@ the items a decoder finds, and the notes, with what wasn't recorded said beside 
 recording of a capture, and `saleae.record` one of a capture that Saleae's automation API holds, with the
 channels' names. The release has a wheel for Linux, macOS on Apple silicon and Windows, for Python 3.11
 and later.
+
+A folder of a Logic 2 export can hold digital files that start at different times, as those of a Logic
+MSO's two ports do when they're exported one by one. They're lined up, the later one has nothing
+recorded until it starts, and a warning says so. They were refused.
 
 `tickwave decode` no longer says that a `clock` decoder found nothing when it found its sessions.
 
@@ -98,6 +111,19 @@ or have it measure the rate from the line. It marks the bytes that may not begin
 such as the first ones of a capture that starts inside a byte. The panel's Text tab shows the bytes
 as text, with a tab character as `\t`. The preset "UART, both directions" adds one for TX and one
 for RX. In the list of decoders to add, each preset says what it is: "a stack", or "2 decoders".
+
+`tickwave decode --module FILE` runs decoders that somebody else built, from a WASM module. `-d` or a
+recipe names each as `<whose>/<decoder>`. A module's code reaches nothing but the edges and items
+it's given, and one that never comes back is stopped (DECODING.md, "Decoders from WASM modules").
+
+`escapement-tickwave-kit` is a shorter way to write a decoder: one function reads a frame and says
+what it means (DECODING.md, "A decoder as one function").
+
+Both viewers load decoders from a WASM module too. Press Load a module… under Add decoder…'s list and
+choose the file. The decoders lead the list, and stay for every recording you open until you close
+the viewer. A recording that names a decoder you don't have decodes the rest, and that one too once
+you load its module. For page authors, `loadDecoders` loads a module. For Rust hosts,
+`DecodeState::enable_modules` shows the button and `Decode::set_registry` takes the decoders.
 
 In both viewers, cursors move. Drag one by its line or its flag, and it snaps to edges as it goes.
 With the plot focused, full stop and comma take cursor A to the next edge and the one before, and
@@ -212,17 +238,22 @@ the recording. The commands that work on recordings alone, such as `verify`, `me
 what a capture is and give that line too, where they called it a recording cut off. For Rust hosts,
 `Capture::at` in the import crate tells what a file or folder holds.
 
+A sigrok session that gives two sizes for one of its files is refused when it's opened. It ended the
+command, or every recording on the page, with a crash.
+
 `tickwave decode` and `render` take a decoder on the command line, with no recipe file:
 `tickwave decode x.sr -d uart:line=D5,baud=115200`. Give `-d` once for each decoder; one that reads
 another's output reads the one before it. `tickwave decoders` lists them, and `tickwave decoders
 uart` says what one takes and gives a line to copy. For Rust hosts, `Recording::with_analyses` puts
 analyses in place of the bundled sidecar's.
 
-`tickwave decode --list` writes what a decoder reads: a line of text at a time for a UART, and for
-the others an item a line, with its start, its kind and its label. Several decoders share one list,
-in the order of time. For Rust hosts, `present::Lines` joins items' text into lines without a store.
-Lines that repeat, one or several together, are written once, with how often they came and when the
-last began: a debug probe that asks a chip that isn't there takes five lines, not thousands.
+`tickwave decode --list` writes what a decoder reads: a line of text at a time for a UART, a transfer
+at a time with its bytes for a bus such as I2C or SPI, and for the others an item a line, with its
+start, its kind and its label. Several decoders share one list, in the order of time. Lines that
+repeat, one or several together, are written once, with how often they came and when the last began:
+a debug probe that asks a chip that isn't there takes five lines, not thousands. `--kinds 'swd/*'`
+lists every kind of one decoder. For Rust hosts, `present::Lines` joins items' text into lines without
+a store.
 
 `tickwave decode` says which items it missed when a decoder finds none, such as "found no byte in the
 1,256 edges it read". It said that it found nothing, though it may have found transfers. On an I2C bus

@@ -43,6 +43,8 @@ two values, `between`.
 `expect` names only what it checks. A number matches to a millionth, or `by` so much of `near` in
 `{"near": n, "by": m}`. Expected values are worked out from the wave.
 
+`relay.tickwave` is the docs' example: a serial line that a relay's edges put spikes on.
+
 `answers/` holds what `tickwave look` writes of four captures, and of two held against each other, word for
 word. `TICKWAVE_EXPECTED=overwrite cargo test -p escapement-tickwave-cli --test look --test against` writes
 them again.

@@ -26,6 +26,8 @@
 //! never a panic: one loaded at run time is untrusted input, as a file is to a reader.
 
 mod contract;
+#[cfg(feature = "external")]
+pub mod external;
 mod host;
 mod output;
 #[cfg(feature = "recipe")]

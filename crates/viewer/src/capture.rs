@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 use eframe::egui::containers::menu::{MenuButton, MenuConfig};
-use escapement_tickwave_decode::recipe::Recipe;
+use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_egui::panel::{Export, Panel, menu_item};
 use escapement_tickwave_egui::view::format::annotations;
 use escapement_tickwave_egui::view::format::mapping::Mapping;
@@ -1639,6 +1639,23 @@ impl Capture {
     pub fn enable_export(&mut self, enabled: bool) {
         if let Some((_, state)) = &mut self.decoding.decode {
             state.panel.enable_export(enabled);
+        }
+    }
+
+    /// The decoders its tables may name are `registry`'s.
+    pub fn take_registry(&mut self, registry: &Arc<Registry>) {
+        self.decoding.take_registry(registry);
+    }
+
+    /// Whether the reader asked to load a module of decoders since the last call.
+    pub fn take_module_asked(&mut self) -> bool {
+        (self.decoding.decode.as_mut()).is_some_and(|(_, state)| state.take_module_asked())
+    }
+
+    /// Says in the decoder dialog what came of the module named `file`.
+    pub fn module_loaded(&mut self, file: &str, gave: Result<Vec<String>, String>) {
+        if let Some((_, state)) = &mut self.decoding.decode {
+            state.module_loaded(file, gave);
         }
     }
 

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use escapement_tickwave_view::Error;
 use pyo3::exceptions::{
-    PyFileExistsError, PyFileNotFoundError, PyKeyError, PyMemoryError, PyOSError,
+    PyException, PyFileExistsError, PyFileNotFoundError, PyKeyError, PyMemoryError, PyOSError,
     PyPermissionError, PyRuntimeError, PyValueError,
 };
 use pyo3::prelude::*;
@@ -19,6 +19,12 @@ pyo3::create_exception!(
     "The recording has no channel or annotation by that name, or its decoders no such kind of item. \
      Its text names those there are."
 );
+
+/// Has `NotFound` print its text as other exceptions do: a `KeyError` prints it in quotes.
+pub fn plain(py: Python<'_>) -> PyResult<()> {
+    let str = py.get_type::<PyException>().getattr("__str__")?;
+    py.get_type::<NotFound>().setattr("__str__", str)
+}
 
 /// Why a call failed, before it has the interpreter's lock to say so.
 #[derive(Debug)]

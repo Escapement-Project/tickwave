@@ -19,15 +19,16 @@ use tracing::info_span;
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::MeasureArgs;
-use crate::look::answer::{Class, Span, Ticks, Unknown, class, factor, known};
-use crate::look::words::{Values, shown};
-use crate::look::{Opened, json};
-use crate::question::{Last, WRITING, Which, bytes, not_told, past, picked, refused, without};
+use crate::question::{
+    self, Class, Last, Opened, Span, Ticks, Unknown, WRITING, Which, bytes, class, factor, known,
+    not_told, past, picked, refused, without,
+};
 use crate::window::within;
+use crate::words::{Values, json, shown};
 
 pub use between::{Between, parse as parse_between};
 
-type Question = crate::question::Question<Asked>;
+type Question = question::Question<Asked>;
 
 #[derive(Serialize)]
 struct Asked {
@@ -234,7 +235,7 @@ impl What {
             edge,
             after,
             between,
-            span: [span.start, span.end],
+            span: question::span(span),
             window,
         }
     }
@@ -263,9 +264,9 @@ fn analog(of: &Opened, c: usize) -> Result<usize> {
             "channel {:?} is digital: it has edges, and no values for --between",
             info.name
         ),
-        _ => without(of, c, "samples of its own"),
+        _ => without(&of.rec, c, "samples of its own"),
     };
-    Err(not_told(of, &why))
+    Err(not_told(of.path, &why))
 }
 
 /// From each edge of the first of `ends` to the next of the second.

@@ -22,7 +22,7 @@ Which follows which
 Nothing here stands out from the rest. Something may still be wrong.
 
 Reads as
-  I2C, SCL as scl and SDA as sda, without a decoding error from 0 ms to 74.95 ms: 64 transfers and 151 bytes, 2 not answered
+  I2C, SCL as scl and SDA as sda: 64 transfers and 151 bytes from 0 ms to 74.95 ms, the stretch that was tried, 2 not answered, none with a decoding error
     tickwave decode ../../testdata/decoders/smbus.tickwave -d i2c:scl=SCL,sda=SDA --list
 
 What wasn't looked at

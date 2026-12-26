@@ -86,18 +86,29 @@ impl Sidecar {
         files
     }
 
-    pub fn replace(&self, hand: &str) -> Result<(), String> {
+    /// Writes `hand` over the hand-written file this was read from, if that is still as it was read
+    /// and `check` takes the sidecar that comes of it. Its includes are those on disk by then: a
+    /// program may have written to them since.
+    pub fn replace(
+        &self,
+        hand: &str,
+        check: impl Fn(&Self) -> Result<(), String>,
+    ) -> Result<(), String> {
         let write = || -> io::Result<()> {
             let mut out = Staged::replacing(&self.path)?;
             out.write_all(hand.as_bytes())?;
             let placed = out.place_if(|| {
-                let (current, _) = Self::load(self.path.clone()).map_err(io::Error::other)?;
-                Ok(current.hand == self.hand && current.files == self.files)
+                if fs::read(&self.path)? != self.hand.as_bytes() {
+                    return Ok(false);
+                }
+                let new = Self::including(self.path.clone(), hand.to_owned());
+                check(&new).map_err(io::Error::other).map(|()| true)
             })?;
             match placed {
                 true => Ok(()),
                 false => Err(io::Error::other(
-                    "the sidecar or its includes changed on disk; reopen it before saving",
+                    "it changed on disk since it was opened. Save yours as a sidecar on its own, then \
+                     reopen the recording",
                 )),
             }
         };
@@ -191,15 +202,29 @@ mod tests {
         let baseline = Sidecar::load(path.clone()).unwrap().0;
         let updated = format!("{text}# Edited\n");
 
+        // An include is a program's to write to: what's saved is checked with it as it is now.
         fs::write(&include, "changed\n").unwrap();
-        assert!(baseline.replace(&updated).unwrap_err().contains("changed"));
+        let check = |new: &Sidecar| {
+            assert_eq!((&new.hand, &*new.files[0].1), (&updated, "changed\n"));
+            Err("no such note".to_owned())
+        };
+        let why = baseline.replace(&updated, check).unwrap_err();
+        assert!(why.contains("no such note"), "{why}");
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        let any = |_: &Sidecar| Ok(());
+        baseline.replace(&updated, any).unwrap();
+        assert_eq!(fs::read_to_string(&include).unwrap(), "changed\n");
         fs::write(&include, "original\n").unwrap();
 
         fs::write(&path, format!("{text}# Concurrent\n")).unwrap();
-        assert!(baseline.replace(&updated).unwrap_err().contains("changed"));
+        assert!(
+            baseline
+                .replace(&updated, any)
+                .unwrap_err()
+                .contains("changed")
+        );
         fs::write(&path, text).unwrap();
-        baseline.replace(&updated).unwrap();
+        baseline.replace(&updated, any).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), updated);
         assert!(baseline.copy_to(&path, text, false).is_err());
 
@@ -258,7 +283,7 @@ mod tests {
         fs::set_permissions(&real, fs::Permissions::from_mode(0o640)).unwrap();
         std::os::unix::fs::symlink("real.toml", &link).unwrap();
         let sidecar = Sidecar::load(link.clone()).unwrap().0;
-        sidecar.replace("# New\n").unwrap();
+        sidecar.replace("# New\n", |_| Ok(())).unwrap();
         assert!(link.is_symlink());
         assert_eq!(fs::read_to_string(&real).unwrap(), "# New\n");
         let mode = fs::metadata(&real).unwrap().permissions().mode() & 0o7777;

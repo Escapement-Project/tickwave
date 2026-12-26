@@ -11,6 +11,8 @@ use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 use serde_json::Value;
 
 mod common;
+#[path = "../../external/tests/common/build.rs"]
+mod modules;
 
 use common::tickwave;
 
@@ -276,18 +278,55 @@ fn only_the_kinds_asked_for_and_the_analyses_they_read_are_run() {
         f.decode(&["--kinds", "dp-read,swd/transfer"]),
         ["swd/transfer: 6", "adi/dp-read: 4"]
     );
-    let (ok, _, err) = tickwave(&[
-        "decode",
-        f.rec.to_str().unwrap(),
-        "--recipe",
-        f.recipe.to_str().unwrap(),
-        "--kinds",
-        "adi/transfer",
-    ]);
-    assert!(
-        !ok && err.contains("--kinds adi/transfer: no analysis"),
-        "{err}"
+}
+
+/// `analysis/*` is every kind of that analysis, and `*` every kind there is, as no `--kinds` is.
+#[test]
+fn a_star_is_every_kind() {
+    let f = fixture();
+    let all = f.decode(&[]);
+    let adi: Vec<&String> = all.iter().filter(|l| l.starts_with("adi/")).collect();
+    assert!(!adi.is_empty() && adi.len() < all.len(), "{all:?}");
+    assert_eq!(
+        f.decode(&["--kinds", "adi/*"]).iter().collect::<Vec<_>>(),
+        adi
     );
+    assert_eq!(f.decode(&["--kinds", "*"]), all);
+    assert_eq!(f.decode(&["--kinds", "transfer,*"]), all);
+    let some = f.decode(&["--kinds", "transfer,adi/*"]);
+    assert_eq!(some[0], "swd/transfer: 6");
+    assert_eq!(some[1..].iter().collect::<Vec<_>>(), adi);
+}
+
+/// A kind that isn't there is refused, and the refusal names those that are, the nearest first: by
+/// its analysis too where one is given.
+#[test]
+fn a_kind_that_is_not_there_is_told_the_nearest() {
+    let f = fixture();
+    let [rec, recipe] = [&f.rec, &f.recipe].map(|p| p.to_str().unwrap());
+    for (kinds, first) in [
+        ("adi/transfer", "swd/transfer"),
+        ("tranfser", "swd/transfer"),
+        ("adi/dp-raed", "adi/dp-read"),
+        ("ady/*", "adi/"),
+        ("dp-read,wiat", "swd/wait"),
+        ("*/ack", "swd/ack"),
+        ("*,parrity", "swd/parity"),
+    ] {
+        let given = ["decode", rec, "--recipe", recipe, "--kinds", kinds];
+        let (ok, _, err) = tickwave(&given);
+        let kind = kinds.split(',').next_back().unwrap();
+        let why = format!(
+            "--kinds {kind}: no analysis of the recipe has that kind. Those there are, the nearest \
+             first: [\"{first}"
+        );
+        assert!(!ok && err.contains(&why), "{kinds}: {err}");
+        let all = f.decode(&[]);
+        let named = all.iter().map(|l| l.split(':').next().unwrap());
+        for kind in named {
+            assert!(err.contains(&format!("\"{kind}\"")), "{kind}: {err}");
+        }
+    }
 }
 
 /// A span's items are the whole pass's that meet it, though the decoders stop once nothing more
@@ -332,4 +371,60 @@ fn a_span_gives_the_items_of_the_whole_pass_that_meet_it() {
         f.decode(&["--json", "--from", "150000", "--to", "310000"]),
         "a time with a unit"
     );
+}
+
+/// With no id of its own, one takes its name without whose it is: an id holds no slash.
+#[test]
+fn a_decoder_from_a_module_is_named_with_d() {
+    let f = fixture();
+    let module = f.rec.with_file_name("reference.wasm");
+    std::fs::write(&module, modules::module("reference", "reference.wasm")).unwrap();
+    let given = |swd: &str, adiv5: &str| {
+        let mut args = vec!["decode", f.rec.to_str().unwrap(), "--json"];
+        args.extend(["--module", module.to_str().unwrap(), "-d", swd, "-d", adiv5]);
+        let (ok, out, err) = tickwave(&args);
+        assert!(ok, "{err}");
+        out
+    };
+    let built_in = given("swd", "adiv5");
+    assert!(built_in.contains("adiv5/"), "{built_in}");
+    assert_eq!(given("ref/swd", "ref/adiv5"), built_in);
+    assert_eq!(given("swd=ref/swd", "adiv5=ref/adiv5"), built_in);
+}
+
+/// Tickwave's own SWD and ADIv5 decoders, loaded from a WASM module, give what those built in do,
+/// and a record they write is theirs alone: neither another build's nor the built-in decoders'.
+#[test]
+fn a_decoder_from_a_module_decodes_and_records_as_one_built_in_does() {
+    let f = fixture();
+    let built_in = f.decode(&["--json"]);
+    let recipe = RECIPE.replace("decoder = \"", "decoder = \"ref/");
+    std::fs::write(&f.recipe, recipe).unwrap();
+    let mut bytes = modules::module("reference", "reference.wasm");
+    let of = |name: &str, bytes: &[u8]| {
+        let path = f.rec.with_file_name(name);
+        std::fs::write(&path, bytes).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let module = of("ours.wasm", &bytes);
+    assert_eq!(f.decode(&["--json", "--module", &module]), built_in);
+    f.decode(&["--record", "--module", &module]);
+    f.decode(&["--check", "--full", "--module", &module]);
+
+    let check = |args: &[&str]| {
+        let mut all = vec!["decode", f.rec.to_str().unwrap(), "--check", "--recipe"];
+        all.push(f.recipe.to_str().unwrap());
+        all.extend(args);
+        let (ok, _, err) = tickwave(&all);
+        assert!(!ok, "{err}");
+        err
+    };
+    // An empty custom section, which changes nothing it does.
+    bytes.extend([0, 2, 1, b'x']);
+    let rebuilt = check(&["--module", &of("rebuilt.wasm", &bytes)]);
+    assert!(rebuilt.contains("stale"), "{rebuilt}");
+    let without = check(&[]);
+    assert!(without.contains("ref/swd"), "{without}");
+    let none = check(&["--module", &of("none.wasm", b"text")]);
+    assert!(none.contains("no decoders to load"), "{none}");
 }

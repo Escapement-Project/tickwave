@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow = "1.0.104"
-escapement-tickwave-format = { version = "0.3.0", path = "../format" }
+escapement-tickwave-format = { version = "0.3.0", path = "../format", features = ["edit"] }
 escapement-tickwave-files = { version = "0.3.0", path = "../files" }
 escapement-tickwave-import = { version = "0.3.0", path = "../import" }
 clap = { version = "4.6.7", features = ["derive", "wrap_help"] }
@@ -31,6 +31,7 @@ blake3 = "1.8.7"
 http-body-util = "0.1.5"
 escapement-tickwave-decode = { version = "0.3.0", path = "../decode", features = ["record"] }
 escapement-tickwave-decoders = { version = "0.3.0", path = "../decoders", features = ["recipe"] }
+escapement-tickwave-external = { version = "0.3.0", path = "../external" }
 escapement-tickwave-look = { version = "0.3.0", path = "../look" }
 escapement-tickwave-view = { version = "0.3.0", path = "../view" }
 escapement-tickwave-viewing = { version = "0.3.0", path = "../viewing" }
