@@ -21,6 +21,7 @@ use escapement_tickwave_egui::view::time::{TimeSpec, typed_time};
 use escapement_tickwave_egui::view::{Error, Recording};
 use escapement_tickwave_egui::{Palette, Step, Viewer};
 
+use crate::keys;
 use crate::lines::{NONE, WAITING, live};
 use crate::measurements::Read;
 
@@ -607,7 +608,7 @@ impl EveryPair {
             return;
         }
         let was = self.limit.as_ref().map_or("", |(_, text)| text);
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
+        if keys::APP.pressed(ui.ctx(), keys::TIME, Key::Escape) {
             (self.typed, self.wrong) = (was.to_owned(), false);
             return;
         }
@@ -642,7 +643,7 @@ impl EveryPair {
         if matches!(self.walk, Some((Walk::Under | Walk::Over, _))) {
             self.walk = None;
         }
-        if ui.input(|i| i.key_pressed(Key::Enter)) {
+        if keys::APP.pressed(ui.ctx(), keys::TIME, Key::Enter) {
             field.request_focus();
         }
     }

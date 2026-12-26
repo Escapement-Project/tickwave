@@ -16,6 +16,7 @@ use crate::graph::{
     self as graphs, CitedLook, CitedMarker, DecodedPaint, Driven, EASE, Graph, Shown, View,
 };
 use crate::keyboard;
+use crate::keys::{self, KEYS};
 use crate::palette::{Palette, mix};
 use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Sought, Spans, Tab, menu_item};
 use crate::state::Window;
@@ -24,8 +25,8 @@ use crate::viewer::{Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_under};
 use egui::emath::TSTransform;
 use egui::layers::{GraphicLayers, ShapeIdx};
 use egui::{
-    Button, Color32, CursorIcon, EventFilter, Id, Key, Modifiers, Popup, Rect, Response, Role,
-    Sense, Stroke, StrokeKind, Ui, Widget, WidgetInfo, pos2, vec2,
+    Button, Color32, CursorIcon, EventFilter, Id, Key, Popup, Rect, Response, Role, Sense, Stroke,
+    StrokeKind, Ui, Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_decode::{AnalysisId, Id as ItemId, Item, citation};
@@ -531,6 +532,23 @@ impl Decode {
             .sum()
     }
 
+    /// The window the view shows waits to be decoded, or is being: what is drawn, and what the
+    /// panel lists, may be of the one before. False where the analyses were refused.
+    pub fn busy(&self) -> bool {
+        // Held over both: the worker takes one into the other under it.
+        let g = self.lock();
+        let asked = self.shared.asked();
+        match &g.phase {
+            Phase::Binding => true,
+            Phase::Refused(_) | Phase::Released => false,
+            Phase::Running(r) => {
+                asked.is_some() && *asked != g.shown
+                    || (g.shown.as_ref())
+                        .is_some_and(|a| (0..r.lanes.len()).any(|k| r.deriving(k, &a.window)))
+            }
+        }
+    }
+
     /// Hands the worker the window the view shows, on the axis, over a plot `width` points wide,
     /// the axis's ticks `per_second` a second.
     pub(crate) fn show(&self, window: Range<i64>, width: f32, per_second: f64) {
@@ -931,10 +949,9 @@ impl Tracks {
         let name = |k: usize| r.host.name(r.lanes[k].id);
         let lane = |id: &str| (0..r.lanes.len()).find(|&k| name(k) == id);
         let ctx = ui.ctx();
-        let (pointer, released, escape) = ui.input(|i| {
-            let p = i.pointer.interact_pos();
-            (p, i.pointer.any_released(), i.key_pressed(Key::Escape))
-        });
+        let (pointer, released) =
+            ui.input(|i| (i.pointer.interact_pos(), i.pointer.any_released()));
+        let escape = KEYS.pressed(ctx, keys::DRAG, Key::Escape);
         if self.drag.is_none()
             && named
             && let Some(held) = ctx.dragged_id()
@@ -2701,12 +2718,8 @@ fn name_controls(
             ..EventFilter::default()
         };
         ui.memory_mut(|m| m.set_focus_lock_filter(grip_id, filter));
-        let (up, down) = ui.input_mut(|i| {
-            (
-                i.consume_key(Modifiers::NONE, Key::ArrowUp),
-                i.consume_key(Modifiers::NONE, Key::ArrowDown),
-            )
-        });
+        let [up, down] =
+            [Key::ArrowUp, Key::ArrowDown].map(|key| KEYS.take(ui.ctx(), keys::TRACK, key));
         if let Some(k) = place {
             if up && k > 0 {
                 asked = Some(Named::Move(k - 1));

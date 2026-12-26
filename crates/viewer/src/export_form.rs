@@ -1,4 +1,4 @@
-//! View → Export…'s form, which writes what the view shows as a VCD or a sigrok session file: the
+//! File → Export…'s form, which writes what the view shows as a VCD or a sigrok session file: the
 //! web view's form, in its words (web/src/elements/export.ts).
 
 use std::io::{self, BufWriter, Write};
@@ -17,6 +17,7 @@ use escapement_tickwave_import::export_vcd::{self, Error, Wrote};
 use escapement_tickwave_import::input::Input;
 use escapement_tickwave_import::{export_sr, saleae::SampleRate};
 
+use crate::keys::{self, VIEWS};
 use crate::lines::{live, named, text_width};
 use crate::source::{Source, filename};
 
@@ -189,7 +190,7 @@ impl Form {
         // A dropdown open as the frame began takes Escape itself.
         let escaped = shown.is_top_modal
             && !shown.any_popup_open
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            && VIEWS.take(ctx, keys::FORM, egui::Key::Escape);
         match shown.inner {
             Pressed::Cancel if self.writing.is_none() => self.close(ctx),
             Pressed::Cancel => {
@@ -307,7 +308,8 @@ impl Form {
                     .desired_width(width);
                 let rate = ui.add_enabled(choosing && sr, rate);
                 named(ui, &rate, "Sample rate");
-                entered = rate.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                entered =
+                    rate.lost_focus() && VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Enter);
                 ui.end_row();
             });
         entered

@@ -5,6 +5,7 @@
 use eframe::egui;
 use escapement_tickwave_import::derive::{Derive, Rule};
 
+use crate::keys::{self, VIEWS};
 use crate::lines::{named, text_width};
 
 /// A channel to work from.
@@ -114,8 +115,8 @@ impl Form {
                 let edit = ui.add_sized([width, height], edit);
                 named(ui, &edit, label);
                 if edit.lost_focus() {
-                    add |= ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    shut |= ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    add |= VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Enter);
+                    shut |= VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Escape);
                 }
                 edit
             };

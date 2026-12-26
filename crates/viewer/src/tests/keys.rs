@@ -1,0 +1,610 @@
+//! The tables of keys hold every key there is: each does something where its table says it works,
+//! and a key no table gives a place does nothing there.
+//!
+//! What a key did is told by what the reader then sees and hears: every node AccessKit is given,
+//! every text painted and where, the focus, the window, the cursors, a file dialog, and what the
+//! app asked of its window.
+
+use egui::accesskit::{self, Role};
+use egui::{Event, Key, Modifiers};
+use escapement_tickwave_decode::recipe::Recipe;
+use escapement_tickwave_egui::Progress;
+use escapement_tickwave_egui::keys::{self as places, KEYS, Keys, Place, Press};
+
+use std::sync::Mutex;
+
+use super::adding::showing;
+use super::converting::settled;
+use super::merging::merging;
+use super::*;
+use crate::keys::{ANYWHERE, APP, HELP, SEARCH, TIME};
+
+/// The app with one place's keys to try, the focus there.
+struct Scene {
+    _dir: Option<tempfile::TempDir>,
+    ctx: Context,
+    app: App,
+    /// What the last frame left of the events it was sent.
+    left: Arc<Mutex<Vec<Event>>>,
+}
+
+/// A control by its role, where others' names start as its does, and the start of its name.
+struct Control(Option<Role>, &'static str);
+
+impl Scene {
+    fn new(ctx: Context, app: App, dir: Option<tempfile::TempDir>) -> Self {
+        let left = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&left);
+        // Within the frame: one drawn over again is given its events the first time only.
+        let read = move |ui: &mut Ui| kept.lock().unwrap().extend(ui.input(|i| i.events.clone()));
+        ctx.on_end_pass("what is left", Arc::new(read));
+        let mut scene = Self {
+            _dir: dir,
+            ctx,
+            app,
+            left,
+        };
+        scene.still();
+        scene
+    }
+
+    /// `fixture` as it opens, a stretch in its middle shown.
+    fn recording(fixture: &str, sidecar: Option<PathBuf>) -> Self {
+        let ctx = desktop_context();
+        let path = crate::testing::fixture(fixture);
+        let mut app = app(Some(Capture::open(&ctx, path, sidecar).unwrap()));
+        settled(&mut app, &ctx, fixture);
+        let mut scene = Self::new(ctx, app, None);
+        scene.middle();
+        scene
+    }
+
+    fn capture(&mut self) -> &mut Capture {
+        self.app.capture.as_mut().unwrap()
+    }
+
+    fn middle(&mut self) {
+        let all = self.capture().extent().unwrap();
+        let part = (all.end - all.start) / 5;
+        self.capture()
+            .set_window(all.start + 2 * part..all.start + 3 * part);
+        self.still();
+    }
+
+    /// Two recordings merged, a channel of the first kept in part.
+    fn merging() -> Self {
+        let ctx = desktop_context();
+        let (dir, app) = merging(&ctx);
+        let mut scene = Self::new(ctx, app, Some(dir));
+        let shaping = scene.capture().stage.shaping_mut().unwrap();
+        shaping.shape.set_keep(1, Some(377_050_000..500_000_000));
+        scene.still();
+        scene
+    }
+
+    /// A persistence view, zoomed in on, with the focus.
+    fn folded() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let sidecar = dir.path().join("folded.annotations.toml");
+        let text = "format = \"tickwave-annotations/1.3\"\n\
+                    recording_id = \"blake3:9e71183051c6054d8da817e686ce27f3ec68d9ec9e24efcfbe9535ef8fc72493\"\n\n\
+                    [[persistence]]\nid = \"rails\"\nanchor = \"EN:edge\"\n\
+                    around = \"-2ms..4ms\"\ntraces = [{ channel = \"V5\" }]\n";
+        std::fs::write(&sidecar, text).unwrap();
+        let (ctx, mut app) = (desktop_context(), app(None));
+        let at = OpenAt {
+            persistence: Some("rails".into()),
+            ..OpenAt::default()
+        };
+        app.open_given(
+            &ctx,
+            crate::testing::fixture("overlaid.tickwave"),
+            Some(sidecar),
+            at,
+        );
+        run_until(&mut app, &ctx, SIZE, "the view", |app| {
+            app.capture.is_some()
+        });
+        let mut scene = Self::new(ctx, app, Some(dir)).at(Control(None, "Persistence view of"));
+        scene.press_key(Key::Plus);
+        scene
+    }
+
+    /// Two decoders: SWD, and a UART over its data line, whose items read as text.
+    fn decoding() -> Self {
+        let ctx = desktop_context();
+        let mut app = showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
+        let tables = "[[decode]]\nid = \"swd\"\nlabel = \"first\"\ndecoder = \"swd\"\nversion = 1\n\
+                      inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n\
+                      [[decode]]\nid = \"uart\"\nlabel = \"second\"\ndecoder = \"uart\"\nversion = 1\n\
+                      inputs = { line = \"SWDIO\" }\nsettings = { baud = 4000000 }\n";
+        let recipe = Recipe::parse(tables).unwrap();
+        app.capture.as_mut().unwrap().decode_with(&ctx, recipe);
+        until(&mut app, &ctx, "the decode", |app| {
+            let (decode, ..) = app.capture.as_ref().unwrap().decoding().unwrap();
+            match decode.progress() {
+                Progress::Running(reached) => reached.iter().all(|r| r.finished.is_some()),
+                _ => false,
+            }
+        });
+        app.capture
+            .as_mut()
+            .unwrap()
+            .set_window(376_700_000..380_000_000);
+        Self::new(ctx, app, None)
+    }
+
+    /// `decoding` with the panel at `tab`.
+    fn panel(tab: &'static str) -> Self {
+        let mut scene = Self::decoding();
+        scene.click(Control(Some(Role::Tab), tab));
+        scene
+    }
+
+    /// What the reader sees and hears after a frame of `events`.
+    fn frame(&mut self, events: Vec<Event>) -> String {
+        self.left.lock().unwrap().clear();
+        let out = frame(&mut self.app, &self.ctx, events, false, None);
+        let update = out.platform_output.accesskit_update.as_ref().unwrap();
+        let mut seen: Vec<String> = (update.nodes.iter())
+            .map(|(id, node)| format!("{id:?} {node:?}"))
+            .collect();
+        // In no order.
+        seen.sort_unstable();
+        seen.push(format!("focus {:?}", update.focus));
+        for shape in &out.shapes {
+            painted(&shape.shape, &mut seen);
+        }
+        let asked = out.viewport_output.values().flat_map(|v| &v.commands);
+        seen.extend(asked.map(|c| format!("asked {c:?}")));
+        if let Some(capture) = &self.app.capture {
+            seen.push(format!("{:?} {:?}", capture.window(), capture.placed()));
+        }
+        seen.push(format!("dialog {}", self.app.dialog.is_some()));
+        seen.push(format!("zoom {}", self.ctx.zoom_factor()));
+        seen.push(format!("windows {}", crate::testing::WINDOWS.get()));
+        out.drop_without_applying_deltas();
+        seen.join("\n")
+    }
+
+    /// Frames until what shows stands still, which it returns.
+    fn still(&mut self) -> String {
+        let started = std::time::Instant::now();
+        let (mut was, mut same) = (String::new(), 0);
+        while same < 8 {
+            assert!(started.elapsed() < crate::testing::HANGS, "never still");
+            let now = self.frame(vec![]);
+            let busy = (self.app.capture.as_ref()).is_some_and(|c| c.viewer_busy());
+            same = if now == was && !busy { same + 1 } else { 0 };
+            was = now;
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        was
+    }
+
+    /// The control's node, and where it is.
+    fn find(&mut self, Control(role, start): Control) -> (accesskit::NodeId, egui::Rect) {
+        let out = frame(&mut self.app, &self.ctx, vec![], false, None);
+        let update = out.platform_output.accesskit_update.clone().unwrap();
+        out.drop_without_applying_deltas();
+        let words = |n: &accesskit::Node| {
+            let shown = (n.role() == Role::Label).then(|| n.value()).flatten();
+            let words = n.label().or(n.placeholder()).or(shown);
+            words.map(str::to_owned)
+        };
+        let found: Vec<_> = (update.nodes.iter())
+            .filter(|(_, n)| {
+                words(n).is_some_and(|l| l.starts_with(start)) && role.is_none_or(|r| n.role() == r)
+            })
+            .collect();
+        // Of two, the nodes' order picks one, which isn't the same on every machine.
+        let [(id, node)] = found[..] else {
+            let labels: Vec<_> = (update.nodes.iter())
+                .filter_map(|(_, n)| Some(format!("{:?} {}", n.role(), words(n)?)))
+                .collect();
+            panic!("{} called {start} in {labels:?}", found.len());
+        };
+        (*id, crate::testing::rect(node.bounds().unwrap()))
+    }
+
+    /// With the focus on `control`, as a screen reader puts it there.
+    fn at(mut self, control: Control) -> Self {
+        let start = control.1;
+        let (id, _) = self.find(control);
+        self.send(Event::AccessKitActionRequest(accesskit::ActionRequest {
+            action: accesskit::Action::Focus,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: id,
+            data: None,
+        }));
+        // Past what a view says of its keys as the focus comes, for a few seconds.
+        let later = self.ctx.input(|i| i.time) + 60.0;
+        frame_at(&mut self.app, &self.ctx, later);
+        self.still();
+        let focused = self.ctx.memory(egui::Memory::focused);
+        assert_eq!(focused.map(|f| f.accesskit_id()), Some(id), "{start}");
+        self
+    }
+
+    /// The pointer pressed at `from` and moved `by`, still held.
+    fn drag(&mut self, from: egui::Pos2, by: egui::Vec2) {
+        let mut click = crate::testing::click(from);
+        click.pop();
+        click.push(vec![Event::PointerMoved(from + by)]);
+        for events in click {
+            self.frame(events);
+        }
+        self.still();
+    }
+
+    fn press_key(&mut self, key: Key) {
+        self.send(held(key, Modifiers::NONE));
+        self.still();
+    }
+
+    fn click(&mut self, control: Control) {
+        let at = self.find(control).1.center();
+        click(&mut self.app, &self.ctx, at);
+        self.still();
+    }
+
+    fn send(&mut self, event: Event) {
+        self.frame(vec![event]);
+    }
+}
+
+/// Every text and box in `shape`, and where: what the arrows are at in a list is a box behind it.
+fn painted(shape: &egui::Shape, seen: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(t) => seen.push(format!("{:?} at {:?}", t.galley.text(), t.pos)),
+        egui::Shape::Rect(r) => seen.push(format!("{:?} at {:?}", r.fill, r.rect)),
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| painted(s, seen)),
+        _ => {}
+    }
+}
+
+/// `press` as egui is given it.
+fn event(press: Press) -> Event {
+    let ctrl = Modifiers {
+        ctrl: true,
+        command: true,
+        ..Modifiers::NONE
+    };
+    let (key, modifiers) = match press {
+        Press::Key(key) => (key, Modifiers::NONE),
+        Press::Shift(key) => (key, Modifiers::SHIFT),
+        Press::Alt(key) => (key, Modifiers::ALT),
+        Press::Command(key) => (key, ctrl),
+        Press::Typed(c) => return Event::Text(c.into()),
+    };
+    held(key, modifiers)
+}
+
+fn held(key: Key, modifiers: Modifiers) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+/// `place` with the focus in it, where `press` has something to do.
+fn scene(place: Place, press: Press) -> Scene {
+    let swd = || Scene::recording("identify-swd.tickwave", None);
+    let a = |role, name| Control(Some(role), name);
+    let any = |name| Control(None, name);
+    match place {
+        ANYWHERE if press == crate::keys::SAVE => {
+            let (dir, ctx, app) = shown(true);
+            Scene::new(ctx, app, Some(dir))
+        }
+        ANYWHERE => {
+            let mut scene = swd();
+            if press == Press::Command(Key::Num0) {
+                scene.send(event(Press::Command(Key::Plus)));
+            }
+            match press {
+                Press::Key(Key::Enter | Key::Space) => scene.at(a(Role::Button, "Channels")),
+                _ => scene,
+            }
+        }
+        places::PLOT => {
+            let mut scene = swd().at(any("Plot."));
+            if press == Press::Key(Key::Escape) {
+                scene.press_key(Key::Enter);
+            }
+            scene
+        }
+        places::EDGE => {
+            let mut scene = swd().at(any("Height of SWDIO"));
+            if press == Press::Key(Key::Enter) {
+                scene.press_key(Key::ArrowDown);
+            }
+            scene
+        }
+        places::SCALE => {
+            let mut scene = Scene::recording("energy.tickwave", None).at(any("Scale of V"));
+            if press == Press::Key(Key::Enter) {
+                scene.press_key(Key::Plus);
+            }
+            scene
+        }
+        // The last row, and the last track: one up, each has somewhere to go down to.
+        places::GRIP => {
+            let mut scene = Scene::merging().at(any("Move SWDIO,"));
+            if press == Press::Key(Key::ArrowDown) {
+                scene.press_key(Key::ArrowUp);
+            }
+            scene
+        }
+        places::HEAD => Scene::merging().at(any("Move energy.tickwave,")),
+        places::BAR if press == Press::Key(Key::End) => {
+            Scene::merging().at(any("End of what is kept of SWDIO"))
+        }
+        places::BAR => Scene::merging().at(any("Start of what is kept of SWDIO")),
+        places::DRAG => {
+            let mut scene = Scene::merging();
+            let grip = scene.find(any("Move SWDIO,")).1;
+            scene.drag(grip.center(), egui::vec2(60.0, 0.0));
+            scene
+        }
+        places::NAME => Scene::decoding().at(a(Role::Button, "first")),
+        // A track's grip comes with the focus on its name.
+        places::TRACK => {
+            let named = Scene::decoding().at(a(Role::Button, "second"));
+            let mut scene = named.at(any("Move second"));
+            if press == Press::Key(Key::ArrowDown) {
+                scene.press_key(Key::ArrowUp);
+            }
+            scene
+        }
+        places::TABS => Scene::panel("List").at(a(Role::Tab, "List")),
+        places::LIST => {
+            let mut scene = Scene::panel("List").at(a(Role::ListBox, "Items"));
+            scene.press_key(Key::PageDown);
+            scene
+        }
+        places::TEXT => {
+            let mut scene = Scene::panel("Text");
+            let all = scene.capture().extent().unwrap();
+            scene.capture().set_window(all);
+            scene.still();
+            let mut scene = scene.at(any("Lines"));
+            scene.press_key(Key::PageDown);
+            scene
+        }
+        places::FIND => Scene::panel("List").at(any("Find")),
+        places::PANEL => Scene::panel("List").at(a(Role::Tab, "List")),
+        places::MENU => {
+            let mut scene = swd().at(a(Role::Button, "View"));
+            scene.press_key(Key::Enter);
+            scene.press_key(Key::ArrowDown);
+            scene
+        }
+        places::CHOICES => {
+            let mut scene = swd();
+            scene.click(a(Role::Button, "Edit"));
+            scene
+                .capture()
+                .set_selection(Some(377_050_000..377_060_000));
+            scene.click(a(Role::Button, "New annotation"));
+            let label = scene.find(a(Role::Label, "Kind")).1;
+            let field = egui::pos2(label.right() + 120.0, label.center().y);
+            click(&mut scene.app, &scene.ctx, field);
+            scene
+        }
+        places::FORM => {
+            let mut scene = swd();
+            scene.send(event(crate::keys::ADDRESS));
+            scene.send(Event::Text("nowhere".into()));
+            scene
+        }
+        TIME => {
+            let mut scene = swd().at(any("Plot."));
+            scene.press_key(Key::Enter);
+            scene.click(a(Role::Button, "A  "));
+            scene
+        }
+        // Its page, not at its start nor its end.
+        HELP => {
+            let mut scene = swd();
+            scene.send(event(crate::keys::EVERY));
+            scene.still();
+            scene.press_key(Key::PageDown);
+            scene
+        }
+        SEARCH => {
+            let mut scene = swd();
+            scene.click(a(Role::Button, "Annotations"));
+            scene.at(any("Search or enter an ID"))
+        }
+        place => panic!("no scene for {place:?}: a key is given there, so it needs one"),
+    }
+}
+
+fn every() -> impl Iterator<Item = &'static Keys> {
+    APP.0.iter().chain(KEYS.0)
+}
+
+/// What `test` says is wrong of each of `all`, several at a time.
+fn wrong<T: Sync>(all: &[T], test: impl Fn(&T) -> Option<String> + Sync) -> Vec<String> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let wrong = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                while let Some(one) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let said = test(one);
+                    wrong.lock().unwrap().extend(said);
+                }
+            });
+        }
+    });
+    wrong.into_inner().unwrap()
+}
+
+/// What is wrong where `press` does nothing in `scene`.
+fn idle(scene: &mut Scene, keys: &Keys, press: Press) -> Option<String> {
+    let before = scene.still();
+    // What closes the window says so in the press's frame alone.
+    let closes = scene.frame(vec![event(press)]).contains("asked Close");
+    (!closes && scene.still() == before).then(|| {
+        format!(
+            "{press:?} at {:?} did nothing, which the table says does this: {}",
+            keys.place.0, keys.does
+        )
+    })
+}
+
+#[test]
+fn every_key_in_the_tables_does_something_where_it_says() {
+    let all: Vec<_> = (every())
+        .flat_map(|k| k.presses.iter().map(move |&press| (k, press)))
+        .collect();
+    let idle = wrong(&all, |&(keys, press)| {
+        idle(&mut scene(keys.place, press), keys, press)
+    });
+    assert!(idle.is_empty(), "{idle:#?}");
+}
+
+/// But for the edges', which a persistence view has none of.
+#[test]
+fn a_persistence_view_takes_the_plots_keys() {
+    let all: Vec<_> = (KEYS.of(places::PLOT))
+        .flat_map(|k| k.presses.iter().map(move |&press| (k, press)))
+        .filter(|(_, press)| !matches!(press, Press::Typed(_)))
+        .collect();
+    let mut idle = wrong(&all, |&(keys, press)| {
+        let mut scene = Scene::folded();
+        if press == Press::Key(Key::Escape) {
+            scene.press_key(Key::Enter);
+        }
+        idle(&mut scene, keys, press)
+    });
+    idle.extend(taken(places::PLOT, Scene::folded));
+    assert!(idle.is_empty(), "{idle:#?}");
+}
+
+/// Whether a table gives `place` the key, by its own line or by one for wherever the focus is.
+fn given(place: Place, key: Key, held: Modifiers) -> bool {
+    let (ctrl, alt, shift) = (held.command, held.alt, held.shift);
+    // egui's own two, which it takes whatever else is held.
+    let zooms = [Key::Plus, Key::Equals, Key::Minus, Key::Num0, Key::Q];
+    if ctrl && zooms.contains(&key) {
+        return true;
+    }
+    // Where the focus is in one place inside another, both places' keys work.
+    let also: &[Place] = match place {
+        places::TABS | places::LIST | places::TEXT | places::FIND => &[places::PANEL],
+        places::PANEL => &[places::TABS],
+        places::DRAG => &[places::GRIP],
+        _ => &[],
+    };
+    every()
+        .filter(|k| k.place == place || k.place == ANYWHERE || also.contains(&k.place))
+        .flat_map(|k| k.presses)
+        .any(|&press| match press {
+            Press::Key(k) => k == key && !ctrl && !alt,
+            Press::Shift(k) => k == key && !ctrl && !alt && shift,
+            Press::Alt(k) => k == key && alt && !ctrl && !shift,
+            Press::Command(k) => k == key && ctrl && !alt && !shift,
+            Press::Typed(_) => false,
+        })
+}
+
+/// Every key and character no table gives `place`.
+fn lacking(place: Place) -> Vec<Event> {
+    let command = Modifiers {
+        ctrl: true,
+        command: true,
+        ..Modifiers::NONE
+    };
+    let holds = [Modifiers::NONE, command, Modifiers::ALT];
+    let keys = (Key::ALL.iter().copied())
+        .flat_map(|key| holds.map(|h| [(key, h), (key, h | Modifiers::SHIFT)]))
+        .flatten()
+        .filter(|&(key, h)| !given(place, key, h))
+        .map(|(key, h)| held(key, h));
+    let typed = ('!'..='~')
+        .filter(|&c| !(KEYS.of(place)).any(|k| k.presses.contains(&Press::Typed(c))))
+        .map(|c| Event::Text(c.into()));
+    keys.chain(typed).collect()
+}
+
+/// Whether egui acts on it at any control that has the focus, whatever else is held: Enter and
+/// Space press the control, an arrow goes to the next one that way, and Escape lets go of it.
+fn eguis(event: &Event) -> bool {
+    let keys = [
+        Key::Enter,
+        Key::Space,
+        Key::Escape,
+        Key::ArrowUp,
+        Key::ArrowDown,
+        Key::ArrowLeft,
+        Key::ArrowRight,
+    ];
+    matches!(event, Event::Key { key, .. } if keys.contains(key))
+}
+
+/// What is wrong where `scene` takes a key no table gives `place`, or acts on one.
+fn taken(place: Place, scene: impl Fn() -> Scene) -> Option<String> {
+    let mut sent = lacking(place);
+    // egui's form closes at Escape, whatever is held with it.
+    sent.retain(|e| {
+        place != places::FORM || !matches!(e, Event::Key { key, .. } if *key == Key::Escape)
+    });
+    let mut at = scene();
+    at.frame(sent.clone());
+    let mut left = at.left.lock().unwrap().clone();
+    for event in &mut left {
+        // egui's say, of a key pressed twice in a frame.
+        if let Event::Key { repeat, .. } = event {
+            *repeat = false;
+        }
+    }
+    let gone: Vec<_> = sent.iter().filter(|e| !left.contains(e)).collect();
+    if !gone.is_empty() {
+        return Some(format!("{:?} takes {gone:?}", place.0));
+    }
+    // A field takes what is typed in it.
+    if [places::FIND, places::CHOICES, places::FORM, TIME, SEARCH].contains(&place) {
+        return None;
+    }
+    // Any key shows where the focus is, after the pointer.
+    let shown = || {
+        let mut at = scene();
+        at.press_key(Key::F35);
+        at
+    };
+    let quiet: Vec<_> = sent.into_iter().filter(|e| !eguis(e)).collect();
+    let mut at = shown();
+    let before = at.still();
+    at.frame(quiet.clone());
+    if at.still() == before {
+        return None;
+    }
+    let mut at = shown();
+    let mut before = at.still();
+    let acts = quiet.into_iter().find(|e| {
+        at.frame(vec![e.clone()]);
+        let now = at.still();
+        std::mem::replace(&mut before, now.clone()) != now
+    });
+    Some(format!("{:?} acts on {acts:?}", place.0))
+}
+
+#[test]
+fn no_key_the_tables_lack_is_taken() {
+    let mut all: Vec<Place> = Vec::new();
+    for keys in every() {
+        if !all.contains(&keys.place) {
+            all.push(keys.place);
+        }
+    }
+    let taken = wrong(&all, |&place| {
+        taken(place, || scene(place, Press::Key(Key::F35)))
+    });
+    assert!(taken.is_empty(), "{taken:#?}");
+}

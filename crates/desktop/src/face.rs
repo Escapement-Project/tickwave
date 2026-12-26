@@ -18,7 +18,7 @@ pub enum FaceChoice {
 impl FaceChoice {
     /// Each choice and its words, in the order a control shows them.
     pub const ALL: [(FaceChoice, &'static str); 3] = [
-        (FaceChoice::Desktop, "Desktop"),
+        (FaceChoice::Desktop, "Day or night as the desktop"),
         (FaceChoice::Day, "Day"),
         (FaceChoice::Night, "Night"),
     ];

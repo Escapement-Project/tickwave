@@ -14,13 +14,13 @@ use escapement_tickwave_view::readouts::format_marks_said;
 use escapement_tickwave_view::scale::{ScaleLimits, ValueRange, fit_range};
 
 use super::super::{
-    AXIS_SELECTS, Graph, HINT_SHOWN, Hint, KEYS_SHOWN, MAX_POINTS_PER_TICK, PLOT_KEYS, SCALE_KEYS,
-    SCALE_STEP, SCALE_ZOOM, STEP_ZOOM, View, inside, panned, selected_by_drag, selected_by_drag_id,
-    stepped, take_keys,
+    AXIS_SELECTS, Graph, HINT_SHOWN, Hint, KEYS_SHOWN, MAX_POINTS_PER_TICK, SCALE_STEP, SCALE_ZOOM,
+    STEP_ZOOM, View, inside, panned, selected_by_drag, selected_by_drag_id, stepped,
 };
 use super::{INSET, KEY_SWATCH, Laid, Table, shown_marks, shown_ranges};
 use crate::draw::{self, Pen};
 use crate::keyboard;
+use crate::keys::{self, KEYS};
 use crate::probe;
 use crate::viewer::Folding;
 
@@ -276,7 +276,7 @@ impl Graph<'_> {
 
         // The plot's keys, with its focus or pressed by the host.
         let mut keys = match response.has_focus() {
-            true => take_keys(ui, &PLOT_KEYS),
+            true => KEYS.taken(ui.ctx(), keys::PLOT),
             false => Vec::new(),
         };
         keys.extend(self.press.take().map(|key| (key, false)));
@@ -314,7 +314,7 @@ impl Graph<'_> {
         // Escape on the plot, as it lets the focus go.
         if self.cursors.is_some()
             && response.lost_focus()
-            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+            && KEYS.take(ui.ctx(), keys::PLOT, Key::Escape)
         {
             s.clear();
         }
@@ -392,7 +392,7 @@ impl Graph<'_> {
             s.settles = Some(time);
         }
         if scale.has_focus() {
-            for (key, shift) in take_keys(ui, &SCALE_KEYS) {
+            for (key, shift) in KEYS.taken(ui.ctx(), keys::SCALE) {
                 let step = SCALE_STEP[usize::from(shift)];
                 let to = match key {
                     // Up moves the trace up: the values shown move down.

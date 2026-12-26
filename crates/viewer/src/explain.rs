@@ -59,6 +59,11 @@ impl Failure {
         }
     }
 
+    /// Whether the server has nothing at the address any more.
+    pub fn gone(&self) -> bool {
+        matches!(self, Self::Http { status: Some(s), .. } if s == "404" || s == "410")
+    }
+
     /// In plain words.
     pub fn words(&self) -> String {
         match self {

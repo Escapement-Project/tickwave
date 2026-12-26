@@ -1,4 +1,4 @@
-//! View → Export…: its form writes the channels shown and the time chosen as the import crate
+//! File → Export…: its form writes the channels shown and the time chosen as the import crate
 //! writes them, says what the file lacks, and leaves nothing behind where it is stopped or fails.
 //! The tests write where `testing::set_save_to` says, under the name the form offers.
 
@@ -57,7 +57,7 @@ fn says(nodes: &[Node], words: &str) -> bool {
 }
 
 fn open_form(app: &mut App, ctx: &Context) {
-    press(app, ctx, "View");
+    press(app, ctx, "File");
     press(app, ctx, "Export…");
     quiet(app, ctx);
     assert!(app.exporting(), "the form");
@@ -220,7 +220,7 @@ fn what_no_file_holds_yet_is_saved_first() {
     let other = desktop_context();
     let (_dir, merge) = merging(&other);
     for (ctx, mut app) in [(ctx, shaped), (other, merge)] {
-        press(&mut app, &ctx, "View");
+        press(&mut app, &ctx, "File");
         let (nodes, _) = drawn(&mut app, &ctx);
         let entry = node(&nodes, "Export…");
         assert!(entry.off);
@@ -267,7 +267,7 @@ fn a_stopped_export_leaves_no_file() {
     left(dir.path(), &["energy.tickwave"]);
     until(&mut app, &ctx, "the form closed", |app| !app.exporting());
     quiet(&mut app, &ctx);
-    assert_eq!(drawn(&mut app, &ctx).1, "View");
+    assert_eq!(drawn(&mut app, &ctx).1, "File");
 }
 
 /// The window closing part way through waits for the export to take its partial file away.

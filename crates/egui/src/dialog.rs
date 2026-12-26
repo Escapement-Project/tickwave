@@ -15,8 +15,8 @@
 use std::collections::BTreeMap;
 
 use egui::{
-    Align, Align2, Button, ComboBox, Frame, Grid, Id, Key, Layout, Modal, Modifiers, Response,
-    RichText, ScrollArea, TextEdit, Ui, vec2,
+    Align, Align2, Button, ComboBox, Frame, Grid, Id, Key, Layout, Modal, Response, RichText,
+    ScrollArea, TextEdit, Ui, vec2,
 };
 use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Registry};
 use escapement_tickwave_decode::{
@@ -28,6 +28,7 @@ use escapement_tickwave_present::decoding::{
 };
 
 use crate::decode::shown_as;
+use crate::keys::{self, KEYS};
 use crate::palette::Palette;
 use crate::panel::pick::{self, Choice, Pick};
 
@@ -390,9 +391,8 @@ impl<'a> Dialog<'a> {
         // A pass that only measured it drew nothing to take the focus: the next one gives it.
         self.state.opening |= was_opening && shown.inner.1;
         // A dropdown open as the frame began takes Escape itself; else Escape cancels.
-        let escaped = shown.is_top_modal
-            && !shown.any_popup_open
-            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        let escaped =
+            shown.is_top_modal && !shown.any_popup_open && KEYS.take(ctx, keys::FORM, Key::Escape);
         match shown.inner.0 {
             Act::Cancel => self.state.close(),
             Act::Keep if escaped => self.state.close(),
@@ -896,7 +896,7 @@ impl<'a> Dialog<'a> {
         };
         let mut entered = false;
         let enter =
-            |r: &egui::Response| r.lost_focus() && r.ctx.input(|i| i.key_pressed(egui::Key::Enter));
+            |r: &egui::Response| r.lost_focus() && KEYS.pressed(&r.ctx, keys::FORM, Key::Enter);
         let named = settings::named(decl).to_owned();
         let marked = refused
             .as_ref()

@@ -145,18 +145,18 @@ fn a_setup_not_taken_says_why_and_changes_nothing() {
     assert_eq!(view(&mut app), before);
 }
 
-/// Open's ▾ offers a recording's setup while a capture is shaped, not over a recording.
+/// File offers a recording's setup while a capture is shaped, not over a recording.
 #[test]
-fn the_open_menu_offers_a_setup_while_a_capture_is_shaped() {
+fn the_file_menu_offers_a_setup_while_a_capture_is_shaped() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("out.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
     let offered = |app: &mut App| {
-        press(app, &ctx, "▾");
+        press(app, &ctx, "File");
         let entry = (super::shaping::nodes(app, &ctx).into_iter())
             .find(|n| n.label == "Use the setup of a recording…")
             .expect("the entry");
-        press(app, &ctx, "▾");
+        press(app, &ctx, "File");
         !entry.off
     };
     assert!(offered(&mut app));

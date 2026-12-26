@@ -23,6 +23,7 @@ use escapement_tickwave_view::{
 use crate::cursors::{Cursors, Hold, Near, Span, Step, Stepped};
 use crate::draw::{self, Trace};
 use crate::keyboard;
+use crate::keys::{self, KEYS};
 use crate::notes;
 use crate::palette::Palette;
 use crate::probe::{self, Probed, REST, Reading, Row};
@@ -59,14 +60,6 @@ const AXIS_SELECTS: &str = "Drag along the time axis, or Shift-drag on the plot,
 const SHIFT_SELECTS: &str = "Shift-drag to select a span";
 /// What the plot says of a step where no digital channel shows, as the web view does.
 const NO_DIGITAL: &str = "No digital channel to step along";
-/// The characters that step a cursor from edge to edge, as typed, whichever keys they are on: each
-/// with whether it is B's, and whether it goes on or back.
-const STEP_KEYS: [(&str, bool, bool); 4] = [
-    (".", false, true),
-    (",", false, false),
-    (">", true, true),
-    ("<", true, false),
-];
 /// The closest zoom: this many points a tick.
 const MAX_POINTS_PER_TICK: f64 = 40.0;
 const MAX_TICKS: f64 = (1u64 << 62) as f64;
@@ -1407,28 +1400,6 @@ fn stepped(w: &Range<i64>, key: Key, shift: bool, held: Option<&Range<i64>>) -> 
     inside(start..start.saturating_add(span), held)
 }
 
-/// The keys a row's height handle takes with the focus.
-const HANDLE_KEYS: [Key; 5] = [
-    Key::ArrowUp,
-    Key::ArrowDown,
-    Key::Home,
-    Key::End,
-    Key::Enter,
-];
-
-/// The keys the plot takes with the focus, as `scale_keys` takes a scale's.
-const PLOT_KEYS: [Key; 9] = [
-    Key::ArrowLeft,
-    Key::ArrowRight,
-    Key::ArrowUp,
-    Key::ArrowDown,
-    Key::Plus,
-    Key::Equals,
-    Key::Minus,
-    Key::Home,
-    Key::Enter,
-];
-
 /// The instrument's step of channel `channel`, where it has one.
 fn resolution(facts: &Facts, channel: usize) -> Option<f64> {
     (facts.channels.get(channel))
@@ -1522,51 +1493,6 @@ fn raw_whole(held: &Held, channel: usize, include_zero: bool) -> Option<ValueRan
         },
         false => ValueRange { lo, hi },
     })
-}
-
-/// The keys a focused scale takes.
-const SCALE_KEYS: [Key; 7] = [
-    Key::ArrowUp,
-    Key::ArrowDown,
-    Key::Plus,
-    Key::Equals,
-    Key::Minus,
-    Key::Enter,
-    Key::Home,
-];
-
-/// The presses of `keys` this frame, in order, a key held down included as it repeats, each with
-/// whether Shift was held: taken from the input, so nothing after the graph reads them. A key held
-/// with Alt, Ctrl or Cmd is left to the host. An arrow taken stays the focused widget's: egui moves
-/// the focus on an arrow no lock filter claimed as the frame began, and a filter set now counts
-/// from the next frame.
-fn take_keys(ui: &Ui, keys: &[Key]) -> Vec<(Key, bool)> {
-    let taken = ui.input_mut(|i| {
-        let mut taken = Vec::new();
-        i.events.retain(|e| match e {
-            egui::Event::Key {
-                key,
-                pressed: true,
-                modifiers: m,
-                ..
-            } if keys.contains(key) && !(m.alt || m.ctrl || m.command || m.mac_cmd) => {
-                taken.push((*key, m.shift));
-                false
-            }
-            _ => true,
-        });
-        taken
-    });
-    let arrows = [
-        Key::ArrowUp,
-        Key::ArrowDown,
-        Key::ArrowLeft,
-        Key::ArrowRight,
-    ];
-    if taken.iter().any(|(k, _)| arrows.contains(k)) {
-        ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
-    }
-    taken
 }
 
 impl<'a> Graph<'a> {
@@ -2421,7 +2347,7 @@ impl<'a> Graph<'a> {
     /// The value scales' gestures. On a trace row's scale, the wheel turned up or down, as time's
     /// is held by `wheel_after_press`, Ctrl or Cmd with the wheel, or a pinch, zooms its values
     /// about the pointer, a drag moves them, and a double click fits them; while it has the focus,
-    /// its keys (`SCALE_KEYS`). A drag on the plot that starts on a row whose values are zoomed in
+    /// its keys (`keys::SCALE`). A drag on the plot that starts on a row whose values are zoomed in
     /// from the channel's whole range moves them too. An overlaid row's traces each take the
     /// gesture (`overlay::zoom_each`, `move_each`), under a shared scale as one.
     fn scale_gestures(
@@ -2481,7 +2407,7 @@ impl<'a> Graph<'a> {
                 }
             }
             if scale.has_focus() {
-                for (key, shift) in take_keys(ui, &SCALE_KEYS) {
+                for (key, shift) in KEYS.taken(ui.ctx(), keys::SCALE) {
                     let s = scales_of(self, row);
                     let (now, limits) = (nows(&s), limits(&s));
                     let step = SCALE_STEP[usize::from(shift)];
@@ -2553,8 +2479,8 @@ impl<'a> Graph<'a> {
         let (plot, live) = (layout.plot, facts.live);
         let mut keys = Vec::new();
         if response.has_focus() {
-            keys = take_keys(ui, &PLOT_KEYS);
-            self.take_steps(ui, None);
+            keys = KEYS.taken(ui.ctx(), keys::PLOT);
+            self.take_steps(ui, keys::PLOT, None);
         }
         keys.extend(self.press.take().map(|key| (key, false)));
         if !(keys.is_empty() && self.steps.is_empty())
@@ -2587,24 +2513,20 @@ impl<'a> Graph<'a> {
         enter
     }
 
-    /// Takes the characters typed this frame that step a cursor (`STEP_KEYS`), for a graph with
-    /// cursors: along `row`, the channel of the row whose handle has the focus, where it has.
-    fn take_steps(&mut self, ui: &Ui, row: Option<usize>) {
+    /// Takes the characters typed this frame that step a cursor from edge to edge, as `place` has
+    /// them, for a graph with cursors: along `row`, the channel of the row whose handle has the
+    /// focus, where it has.
+    fn take_steps(&mut self, ui: &Ui, place: keys::Place, row: Option<usize>) {
         if self.cursors.is_none() {
             return;
         }
-        ui.input_mut(|i| {
-            i.events.retain(|e| {
-                let egui::Event::Text(typed) = e else {
-                    return true;
-                };
-                let Some(&(_, b, forward)) = STEP_KEYS.iter().find(|k| k.0 == typed) else {
-                    return true;
-                };
-                self.steps.push(Step { b, forward, row });
-                false
+        for typed in KEYS.typed(ui.ctx(), place) {
+            self.steps.push(Step {
+                b: matches!(typed, '>' | '<'),
+                forward: matches!(typed, '.' | '>'),
+                row,
             });
-        });
+        }
     }
 
     /// The whole recording, followed, and each trace's channel's whole range where the answer held
@@ -2756,7 +2678,7 @@ impl<'a> Graph<'a> {
                 to = Some((i, None));
             }
             if h.has_focus() {
-                for (key, shift) in take_keys(ui, &HANDLE_KEYS) {
+                for (key, shift) in KEYS.taken(ui.ctx(), keys::EDGE) {
                     let step = rows::ROW_STEP[usize::from(shift)];
                     to = match key {
                         Key::ArrowUp => Some((i, Some(now[i] - step))),
@@ -2771,7 +2693,7 @@ impl<'a> Graph<'a> {
                     Row::Lane(k) => Some(self.lanes[k]),
                     Row::Trace(_) => None,
                 };
-                self.take_steps(ui, row);
+                self.take_steps(ui, keys::EDGE, row);
             }
             shown.push((
                 rect,
@@ -3652,7 +3574,10 @@ impl Graph<'_> {
         cursors.poll();
         // A drag has given the plot the focus.
         let escaped = response.lost_focus()
-            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            && match cursors.dragged() {
+                true => KEYS.take(ui.ctx(), keys::DRAG, Key::Escape),
+                false => KEYS.take(ui.ctx(), keys::PLOT, Key::Escape),
+            };
         if escaped && cursors.dragged() {
             cursors.put_back();
             response.request_focus();

@@ -134,8 +134,7 @@ fn being_asked_changes_nothing() {
 fn the_reader_is_told_that_a_program_read_it() {
     let (_copies, ctx, mut app) = shown(false);
     let (_dir, places) = listening(&ctx, &mut app);
-    press(&mut app, &ctx, "View");
-    press(&mut app, &ctx, "Recording details");
+    from_menu(&mut app, &ctx, "File", "Recording details");
     let before = quiet(&mut app, &ctx);
     let has = |nodes: &[(String, egui::Rect)], start: &str| {
         nodes.iter().any(|(l, _)| l.starts_with(start))
@@ -149,7 +148,7 @@ fn the_reader_is_told_that_a_program_read_it() {
     let place = |nodes: &[(String, egui::Rect)], label: &str| {
         (nodes.iter().find(|(l, _)| l == label)).map(|(_, rect)| *rect)
     };
-    for label in ["Open…", "Channels", "Annotations", "Edit", "View"] {
+    for label in ["File", "View", "Channels", "Annotations", "Edit"] {
         assert!(place(&before, label).is_some(), "{label}");
         assert_eq!(place(&before, label), place(&after, label), "{label}");
     }

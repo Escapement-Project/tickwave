@@ -503,8 +503,10 @@ fn a_shaped_capture_takes_no_sidecar() {
     let shaping = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
     shaping.shape.set_offset(clk, 1000);
     assert!(app.capture.as_ref().unwrap().unsaved(), "a change to lose");
-    let nodes = nodes(&mut app, &ctx);
-    assert!(node(&nodes, "Open annotations…").off, "off while shaped");
+    press(&mut app, &ctx, "File");
+    let entries = nodes(&mut app, &ctx);
+    assert!(node(&entries, "Open annotations…").off, "off while shaped");
+    press(&mut app, &ctx, "File");
     let dir = tempfile::tempdir().unwrap();
     let notes = dir.path().join("notes.annotations.toml");
     std::fs::write(&notes, "format = \"tickwave-annotations/1\"\n").unwrap();

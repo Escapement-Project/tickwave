@@ -16,14 +16,19 @@ mod facts;
 mod figures;
 mod files;
 mod folders;
+mod help;
 mod http;
+mod keys;
 mod lines;
 mod measurements;
+mod menus;
 mod merge;
 mod merge_settings;
 mod navigation;
 mod pairs;
 mod picture;
+mod recent;
+mod row;
 mod save;
 mod settings;
 mod setup;
@@ -34,6 +39,7 @@ mod stepper;
 mod steps;
 #[cfg(test)]
 mod testing;
+mod toolbar;
 
 use std::borrow::Cow;
 use std::io;
@@ -43,39 +49,41 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::SystemTime;
 
+use annotation_edit::{Elsewhere, NOTHING_TO_SAVE};
 use asked::Asking;
-use capture::{Capture, MERGE_UNEDITED, Stage};
+use capture::{Capture, Saves, Stage};
 use capture_list::Pressed as BarPressed;
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_decode::recipe::{Entry, Registry};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
-use escapement_tickwave_desktop::{
-    self as desktop, FaceChoice, KeptFace, Pending, Role, Stopped, picker,
-};
+use escapement_tickwave_desktop::{self as desktop, KeptFace, Pending, Role, Stopped};
 use escapement_tickwave_egui::Palette;
-use escapement_tickwave_egui::panel::menu_item;
-use escapement_tickwave_egui::view::readouts::format_bytes;
 use escapement_tickwave_egui::view::time::TimeSpec;
 use escapement_tickwave_import::repair;
 use escapement_tickwave_viewing::Places;
 use explain::Failure;
-use files::{Added, CAPTURE_SIDECAR, Set, Shown, Taken};
+use files::{Added, Set, Shown, Taken};
+use help::{Help, Page};
 use http::Http;
+use keys::VIEWS;
+use menus::{Menus, Pressed};
 use navigation::{OpenAt, parse_window};
+use recent::{Chosen, Recent};
 use settings::Settings;
 use source::{At, Hand, Item, Source, filename};
 use std::ops::Range;
+
+#[cfg(not(test))]
+use escapement_tickwave_desktop::picker;
+#[cfg(test)]
+use testing::{new_window, picker};
 
 const APP_ID: &str = "io.github.escapement_project.Tickwave";
 const TITLE: &str = "tickwave";
 /// The most the empty window's words and errors take across.
 const EMPTY_WIDTH: f32 = 560.0;
-/// What Use the setup of a recording… does, and when it does nothing.
-const SETUP: &str =
-    "Take the channels' names and order, and the decoders, of a recording you saved";
-const NO_SETUP: &str = "A capture you've just opened takes one, before you save it";
 /// What the empty window says opens: the Open page's words.
 const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
                     .toml and .jsonl files if it has them. Or convert a capture: a Saleae \
@@ -88,18 +96,9 @@ const PICK_HEIGHT: f32 = 160.0;
 const PICKED: [&str; 10] = [
     "tickwave", "toml", "jsonl", "zip", "sr", "vcd", "csv", "bin", "sal", "dsl",
 ];
-/// What Add… does, on hover and for a screen reader: the page's words for its control.
-const ADD: &str = "Add a capture or recording to merge with this one";
-const MORE_TO_ADD: &str = "More ways to add";
-const OPEN: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
-/// Open an address…: the desktop's open-location key.
-const ADDRESS: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::L);
 /// Seconds of input time an open, or the plot's data, may take before the toolbar says it is
 /// still loading: the web's `STALL_MS`.
 const STALL: f64 = 5.0;
-const STILL_LOADING: &str = "Still loading after 5 s.";
 
 #[derive(Parser)]
 #[command(
@@ -155,6 +154,8 @@ struct Opening {
     /// The shown capture converted again to add a channel, with the notes and decoders on it as
     /// that began.
     again: Option<Option<String>>,
+    /// What the list of recent ones has it by, where it has it.
+    place: Option<String>,
     result: Pending<Result<Capture, Failure>>,
 }
 
@@ -281,6 +282,8 @@ enum Next {
     Dropped(Vec<PathBuf>, Option<String>),
     /// The pick list's recording at this place.
     Member(usize),
+    /// One of the recent ones.
+    Recent(String),
     /// The capture the recording shown was saved from, back in its place (Shape again).
     ShapeAgain,
     /// Repair a copy… of the file the last open found cut off, which then opens.
@@ -295,8 +298,6 @@ enum Next {
         sidecar: Option<String>,
     },
 }
-
-const REPAIR: &str = "Repair a copy…";
 
 /// The asks' words: the web's before another recording opens (site/site.ts `leaveEdits`), and the
 /// same for the window's close.
@@ -369,6 +370,9 @@ struct App {
     leaving: Option<Leave>,
     /// The reader chose to close without saving: the next close goes through.
     closing: bool,
+    menus: Menus,
+    help: Help,
+    recent: Recent,
     /// What a program asking what the viewer shows is told, and the reader of it.
     asking: Asking,
     #[cfg(feature = "figures")]
@@ -394,6 +398,7 @@ impl App {
             ),
             None => (Settings::default(), None),
         };
+        let recent = Recent::load(path.clone());
         let mut app = Self {
             palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
             face: KeptFace::load(path),
@@ -413,6 +418,9 @@ impl App {
             address: None,
             leaving: None,
             closing: false,
+            menus: Menus::default(),
+            help: Help::default(),
+            recent,
             asking: Asking::default(),
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
@@ -480,10 +488,12 @@ impl App {
                 let source = Source::File(capture);
                 let name = source.name();
                 let file = source.file().map(Path::to_path_buf);
+                let place = file.as_deref().and_then(recent::file);
                 self.begin(ctx, name, file, false, true, move |ctx, _, _| {
                     let hand = sidecar_at(&sidecar, &options);
                     open_at(ctx, source, Some(hand), target)
                 });
+                self.opens(place);
             }
             (false, _) => self.open(ctx, capture, annotations, target),
         }
@@ -507,9 +517,11 @@ impl App {
         let replace = self.capture.is_some() && hand.is_some();
         let name = source.name();
         let file = source.file().map(Path::to_path_buf);
+        let place = source.read_from().and_then(recent::file);
         self.begin(ctx, name, file, replace, false, move |ctx, _, _| {
             open_at(ctx, source, hand, target)
         });
+        self.opens(place);
     }
 
     /// Opens the recording at the address `url` on a worker, with the sidecar `sidecar` gives,
@@ -524,6 +536,7 @@ impl App {
         let replace = self.capture.is_some() && sidecar.is_some();
         let options = self.reading();
         let name = http::name_of_address(&url);
+        let place = recent::address(&url);
         self.begin(
             ctx,
             name,
@@ -542,6 +555,40 @@ impl App {
                 open_at(ctx, Source::Url(Arc::new(http)), hand, target)
             },
         );
+        self.opens(place);
+    }
+
+    /// The open under way is of what the list of recent ones has by `place`, once it is shown.
+    fn opens(&mut self, place: Option<String>) {
+        if let Some(opening) = &mut self.opening {
+            opening.place = place;
+        }
+    }
+
+    /// Opens one of the recent ones again.
+    fn open_recent(&mut self, ctx: &Context, place: String) {
+        if !is_address(&place) && matches!(Path::new(&place).try_exists(), Ok(false)) {
+            return self.gone(&place, format!("There's nothing at {place} any more."));
+        }
+        self.set = None;
+        self.open_given(ctx, place.into(), None, OpenAt::default());
+    }
+
+    /// Says `why` nothing is at `place`, which leaves the list where it was on it.
+    fn gone(&mut self, place: &str, why: String) {
+        let off = match self.recent.has(place) {
+            true => " It's off the list now.",
+            false => "",
+        };
+        self.kept(|recent| recent.remove(place));
+        self.error = Some(why + off);
+    }
+
+    /// Changes the list of recent ones, and says where it can't be kept.
+    fn kept(&mut self, change: impl FnOnce(&mut Recent) -> Option<String>) {
+        if let Some(problem) = change(&mut self.recent) {
+            self.error = Some(problem);
+        }
     }
 
     /// Runs `job` on a worker as the open under way, in place of any other: the one it replaces
@@ -578,33 +625,11 @@ impl App {
                     received,
                     converting: None,
                     again: None,
+                    place: None,
                     result,
                 });
             }
             Err(error) => self.error = Some(format!("Could not open {name}: {error}")),
-        }
-    }
-
-    /// Day, night, or the desktop's: one dropdown, kept across launches.
-    fn face_choice(&mut self, ui: &mut Ui) {
-        let mut chosen = self.face.choice();
-        let words = |choice| {
-            FaceChoice::ALL
-                .iter()
-                .find(|(c, _)| *c == choice)
-                .map_or("", |(_, words)| *words)
-        };
-        egui::ComboBox::from_id_salt("face")
-            .selected_text(words(chosen))
-            .show_ui(ui, |ui| {
-                for (choice, words) in FaceChoice::ALL {
-                    ui.selectable_value(&mut chosen, choice, words);
-                }
-            })
-            .response
-            .on_hover_text("Day or night: as the desktop is set, or always one of them");
-        if chosen != self.face.choice() {
-            self.face.choose(chosen);
         }
     }
 
@@ -782,11 +807,13 @@ impl App {
     fn convert(&mut self, ctx: &Context, chosen: files::CaptureFiles, items: Vec<Item>) {
         let first = chosen.files.first().map_or("", |&i| items[i].name.as_str());
         let name = capture_words::capture_name(chosen.kind, &chosen.stem, first);
+        let place = recent::capture(&chosen, &items);
         let progress = convert::Progress::new(ctx);
         let (spools, worker) = (self.spools.clone(), Arc::clone(&progress));
         self.begin(ctx, name, None, false, false, move |ctx, cancelled, _| {
             convert::open(ctx, &chosen, &items, &spools, &worker, cancelled)
         });
+        self.opens(place);
         if let Some(opening) = &mut self.opening {
             opening.converting = Some(convert::Converting(progress));
         }
@@ -1191,6 +1218,28 @@ impl App {
         self.ask(picked.map(Dialog::ExportAs));
     }
 
+    /// Saves the notes, or the capture shaped, whichever Save writes now, or the notes where `to`
+    /// says. A Save that can't, though there is something to save, says why.
+    fn save(&mut self, ctx: &Context, frame: &eframe::Frame, to: Option<Elsewhere>) {
+        let asked = self.asked();
+        let Some(capture) = &mut self.capture else {
+            return;
+        };
+        let saves = match to {
+            Some(_) => capture.uncopied().map_or(Ok(Saves::Notes), Err),
+            None => capture.to_save(),
+        };
+        match asked.map_or(saves, Err) {
+            Ok(Saves::Capture) => self.save_capture(ctx, frame),
+            Ok(Saves::Notes) => {
+                capture.save_notes(ctx, Some(frame), to);
+                self.error = None;
+            }
+            Err(NOTHING_TO_SAVE) => {}
+            Err(why) => self.error = Some(why.into()),
+        }
+    }
+
     /// Save on the capture bar: where the list can be saved, asks where, offering where the last
     /// Save wrote, `<stem>.tickwave` beside the capture or a merge's name beside its first
     /// recording; where it can't, the toolbar says why.
@@ -1251,6 +1300,9 @@ impl App {
             stored: written.stored,
             carried: written.carried,
         });
+        if let Some(place) = saved.source.file().and_then(recent::file) {
+            self.kept(|recent| recent.add(&place));
+        }
         self.capture = Some(saved);
     }
 
@@ -1267,6 +1319,22 @@ impl App {
             again.carry_view(shown);
         }
         self.capture = Some(again);
+    }
+
+    /// Why nothing more can be asked of the reader, where a dialog waits for its answer.
+    fn asked(&self) -> Option<&'static str> {
+        let asks = self.dialog.is_some()
+            || self.exporting()
+            || self.address.is_some()
+            || self.leaving.is_some();
+        asks.then_some("Answer the dialog that's open first")
+    }
+
+    /// Why no other file can open, where none can; one that is opening is replaced.
+    fn busy(&self) -> Option<&'static str> {
+        (self.asked())
+            .or((self.repairing.is_some()).then_some("A copy is still being repaired"))
+            .or((self.unzipping.is_some()).then_some("A zip is still being unzipped"))
     }
 
     /// Export…'s form is open.
@@ -1374,6 +1442,7 @@ impl App {
         match next {
             Next::Dropped(paths, folder) => self.take(ctx, paths, folder),
             Next::Member(place) => self.open_member(ctx, place),
+            Next::Recent(place) => self.open_recent(ctx, place),
             Next::Pick => self.pick(ctx, frame),
             Next::Folder => self.pick_folder(ctx, frame),
             Next::Annotations => self.pick_annotations(ctx, frame),
@@ -1409,7 +1478,8 @@ impl App {
                         .desired_width(f32::INFINITY),
                 );
                 let edit = edit.labelled_by(said.id);
-                let entered = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let entered =
+                    edit.lost_focus() && VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Enter);
                 (edit, entered)
             };
             let (first_field, first) = field(
@@ -1524,126 +1594,6 @@ impl App {
         }
     }
 
-    /// The toolbar: the ways to open, the capture's controls, the face, and what is under way at
-    /// input time `now`. What was pressed.
-    fn toolbar(&mut self, ui: &mut Ui, idle: bool, now: f64, theme: usize) -> Pressed {
-        let mut pressed = Pressed::default();
-        let ctx = ui.ctx().clone();
-        let mut cut = false;
-        let bar = egui::Panel::top("capture controls")
-            .frame(
-                egui::Frame::new()
-                    .fill(ui.visuals().panel_fill)
-                    .inner_margin(egui::Margin::symmetric(16, 8)),
-            )
-            .show(ui, |ui| {
-                self.asking.mark(ui, 16.0);
-                ui.horizontal_wrapped(|ui| {
-                    group(ui, "open", |ui| {
-                        pressed.pick = ui
-                            .add_enabled(idle, egui::Button::new("Open…"))
-                            .on_hover_text(ctx.format_shortcut(&OPEN))
-                            .clicked();
-                        // The web's split control, "Choose files ▾": the other ways to open.
-                        ui.add_enabled_ui(idle, |ui| {
-                            ui.menu_button("▾", |ui| {
-                                pressed.folder =
-                                    menu_item(ui, true, egui::Button::new("Open a folder…"));
-                                let key = ctx.format_shortcut(&ADDRESS);
-                                let address =
-                                    egui::Button::new("Open an address…").shortcut_text(key);
-                                pressed.address = menu_item(ui, true, address);
-                                ui.separator();
-                                let shaped = matches!(self.shown(), Shown::Capture);
-                                let setup = |ui: &mut egui::Ui| {
-                                    ui.button("Use the setup of a recording…")
-                                        .on_hover_text(SETUP)
-                                        .on_disabled_hover_text(NO_SETUP)
-                                };
-                                pressed.setup = menu_item(ui, shaped, setup);
-                            })
-                            .response
-                            .on_hover_text("More ways to open");
-                        });
-                    });
-                    let shown = self.shown();
-                    let annotations = ui.add_enabled(
-                        matches!(shown, Shown::Recording) && idle,
-                        egui::Button::new("Open annotations…"),
-                    );
-                    pressed.annotations = match shown {
-                        Shown::Capture => annotations.on_disabled_hover_text(CAPTURE_SIDECAR),
-                        Shown::Merge => annotations.on_disabled_hover_text(MERGE_UNEDITED),
-                        _ => annotations,
-                    }
-                    .clicked();
-                    (pressed.add, pressed.add_folder) = self.add_buttons(ui, idle);
-                    ui.separator();
-                    if let Some(capture) = &mut self.capture {
-                        capture.controls(ui, &self.palettes[theme]);
-                        if capture.fitted() != self.settings.keep_values_fitted {
-                            self.settings.keep_values_fitted = capture.fitted();
-                            self.keep_settings();
-                        }
-                    } else {
-                        ui.add_enabled_ui(false, |ui| {
-                            let _ = ui.button("Channels");
-                            let _ = ui.button("Decoders");
-                            let _ = ui.button("Annotations");
-                            let _ = ui.button("Select");
-                            let _ = ui.button("View");
-                        });
-                    }
-                    ui.separator();
-                    self.face_choice(ui);
-                    // Last, after the face chooser: as it comes and goes with the sidecar's
-                    // tables, no control moves.
-                    if let Some(capture) = &mut self.capture {
-                        capture.picker(ui);
-                    }
-                    rest_of_row(ui, |ui| {
-                        let said = self.toolbar_says(now);
-                        cut = matches!(&said, Some(Said::Problem(text)) if self.cuts(ui, text));
-                        if !cut {
-                            (pressed.repair, pressed.stop) = self.toolbar_buttons(ui, idle);
-                        }
-                        if let Some(said) = said {
-                            said.draw(ui);
-                        }
-                    });
-                });
-            });
-        if cut && self.whole_problem(&ctx, bar.response.rect, idle, &mut pressed) {
-            self.error = None;
-        }
-        pressed
-    }
-
-    /// Add…, the page's "Add a capture or recording", and its ▾, which holds Add an export's
-    /// folder…: on while what is shown can take another to merge with and nothing is opening,
-    /// and off, in its place, otherwise. Whether each was pressed.
-    fn add_buttons(&self, ui: &mut Ui, idle: bool) -> (bool, bool) {
-        let takes = (self.capture.as_ref()).is_some_and(Capture::takes_another);
-        let on = idle && takes && self.opening.is_none();
-        let mut pressed = (false, false);
-        group(ui, "add", |ui| {
-            ui.add_enabled_ui(on, |ui| {
-                let add = ui.button("Add…");
-                ui.ctx()
-                    .accesskit_node_builder(add.id, |node| node.set_label(ADD));
-                pressed.0 = add.on_hover_text(ADD).clicked();
-                let more = ui.menu_button("▾", |ui| {
-                    pressed.1 = menu_item(ui, true, egui::Button::new("Add an export's folder…"));
-                });
-                // Its own name, where Open's ▾ is ▾ alone.
-                ui.ctx()
-                    .accesskit_node_builder(more.response.id, |node| node.set_label(MORE_TO_ADD));
-                more.response.on_hover_text(MORE_TO_ADD);
-            });
-        });
-        pressed
-    }
-
     /// What the reader asked to open this frame, the first of: the files `dropped`, the pick
     /// list's `member`, then what was `pressed`: Open… or its key, ▾'s folder, Open
     /// annotations…, Add… or its ▾'s folder, Repair a copy…; else the address form's
@@ -1667,6 +1617,9 @@ impl App {
         if let Some(place) = member {
             return Some(Next::Member(place));
         }
+        if let Some(Chosen::Place(place)) = &pressed.recent {
+            return Some(Next::Recent(place.clone()));
+        }
         if pressed.pick {
             return Some(Next::Pick);
         }
@@ -1689,120 +1642,21 @@ impl App {
         addressed
     }
 
-    /// Whether the room left on the toolbar's row cuts `problem` short, or the button to its left.
-    fn cuts(&self, ui: &Ui, problem: &str) -> bool {
-        let font = egui::TextStyle::Body.resolve(ui.style());
-        let wide = |words: &str| {
-            let laid =
-                ui.painter()
-                    .layout_no_wrap(words.to_owned(), font.clone(), egui::Color32::BLACK);
-            laid.size().x
-        };
-        let room = &ui.spacing().button_padding.x;
-        let button = (self.repairable.as_ref()).map_or(0.0, |_| wide(REPAIR) + 2.0 * room);
-        self.error.is_some() && wide(problem) + button + 8.0 > ui.available_width()
-    }
-
-    /// The problem the toolbar's row cuts short, whole, in a box under `bar` over what is there, so
-    /// nothing moves for it, with the row's buttons. Whether Dismiss was pressed.
-    fn whole_problem(
-        &self,
-        ctx: &Context,
-        bar: egui::Rect,
-        idle: bool,
-        pressed: &mut Pressed,
-    ) -> bool {
-        let Some(problem) = &self.error else {
-            return false;
-        };
-        let area = egui::Area::new(egui::Id::unique("the whole problem"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(bar.left_bottom() + egui::vec2(16.0, 4.0));
-        let shown = area.show(ctx, |ui| {
-            let frame = egui::Frame::popup(ui.style()).inner_margin(10.0);
-            let shown = frame.show(ui, |ui| {
-                ui.set_max_width(bar.width() - 60.0);
-                ui.label(egui::RichText::new(problem).color(ui.visuals().error_fg_color));
-                let row = ui.horizontal(|ui| {
-                    (pressed.repair, pressed.stop) = self.toolbar_buttons(ui, idle);
-                    ui.button("Dismiss").clicked()
-                });
-                row.inner
-            });
-            shown.inner
-        });
-        shown.inner
-    }
-
-    /// The toolbar's buttons for what is under way, in one place on its row: Stop repair while a
-    /// copy is written, else Repair a copy… after an open finds a local file cut off; and Stop
-    /// while an address opens, Cancel while a capture converts. Whether Repair a copy… and Stop or
-    /// Cancel were pressed.
-    fn toolbar_buttons(&self, ui: &mut Ui, idle: bool) -> (bool, bool) {
-        let mut repair = false;
-        if let Some(repairing) = &self.repairing {
-            if ui.button("Stop repair").clicked() {
-                repairing.result.cancel();
-            }
-        } else if self.repairable.is_some() {
-            repair = ui
-                .add_enabled(idle, egui::Button::new(REPAIR))
-                .on_hover_text("Writes a repaired copy where you choose, then opens it")
-                .clicked();
+    /// Opens another window, closes this one, or opens or shuts Help's, as `pressed` has it.
+    fn window_asked(&mut self, ctx: &Context, pressed: &Pressed) {
+        if pressed.new_window
+            && let Err(why) = new_window()
+        {
+            self.error = Some(format!("Could not open a new window: {why}"));
         }
-        let stops = (self.opening.as_ref()).filter(|o| o.address || o.converting.is_some());
-        let words = match stops {
-            Some(o) if o.converting.is_some() => "Cancel",
-            _ => "Stop",
-        };
-        let stop = self.repairing.is_none()
-            && self.unzipping.is_none()
-            && stops.is_some()
-            && ui.button(words).clicked();
-        (repair, stop)
-    }
-
-    /// What the toolbar's line says at input time `now`, the first of: a repair's progress, an
-    /// unzip, an open (what has come of a file sent whole, or that it is still loading after
-    /// `STALL`), a problem, the plot's data still loading, the capture's status.
-    fn toolbar_says(&self, now: f64) -> Option<Said> {
-        if let Some(repairing) = &self.repairing {
-            let read = repairing.read.load(Ordering::Relaxed);
-            let share = (read * 100).checked_div(repairing.size).unwrap_or(0);
-            let name = filename(&repairing.from);
-            return Some(Said::Plain(format!("Repairing {name}: {share} %")));
+        if pressed.close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        if let Some(unzipping) = &self.unzipping {
-            return Some(Said::Plain(format!("Unzipping {}…", unzipping.names)));
+        if let Some(page) = pressed.help
+            && ctx.memory(|m| m.top_modal_layer().is_none())
+        {
+            self.help.toggle(ctx, page);
         }
-        if let Some(converting) = self.opening.as_ref().and_then(|o| o.converting.as_ref()) {
-            return Some(Said::Live(converting.0.line()));
-        }
-        if let Some(opening) = &self.opening {
-            let got = opening.received.got.load(Ordering::Relaxed);
-            let of = opening.received.of.load(Ordering::Relaxed);
-            let name = &opening.name;
-            return Some(Said::Live(match (got, of) {
-                (0, _) if now - opening.began >= STALL => STILL_LOADING.into(),
-                (0, _) => format!("Opening {name}"),
-                (got, u64::MAX) => format!("Opening {name}: {}", format_bytes(got)),
-                (got, of) => format!(
-                    "Opening {name}: {} of {}",
-                    format_bytes(got),
-                    format_bytes(of)
-                ),
-            }));
-        }
-        let failure = || self.capture.as_ref().and_then(Capture::failure);
-        if let Some(problem) = self.error.clone().or_else(failure) {
-            return Some(Said::Problem(problem));
-        }
-        if self.capture.as_ref().is_some_and(|c| c.stalled(now)) {
-            return Some(Said::Live(STILL_LOADING.into()));
-        }
-        (self.capture.as_ref())
-            .and_then(Capture::status_line)
-            .map(Said::Plain)
     }
 
     /// Opens the repaired copy once it is written; where the repair failed, says why.
@@ -1831,54 +1685,6 @@ impl App {
             Ok(Ok(())) => {}
             Ok(Err(problem)) => self.error = Some(problem),
             Err(Stopped) => self.error = Some("The export writer stopped.".into()),
-        }
-    }
-}
-
-/// What the toolbar was pressed for this frame.
-#[derive(Default)]
-struct Pressed {
-    /// Open…, or its key.
-    pick: bool,
-    folder: bool,
-    /// Open an address…, or its key.
-    address: bool,
-    annotations: bool,
-    /// Use the setup of a recording….
-    setup: bool,
-    /// Add…, and its ▾'s Add an export's folder….
-    add: bool,
-    add_folder: bool,
-    repair: bool,
-    /// Stop, while an address opens, or Cancel, while a capture converts.
-    stop: bool,
-}
-
-/// What the toolbar's line says, and how.
-enum Said {
-    Plain(String),
-    /// Read out as it changes.
-    Live(String),
-    /// A problem: in the error's colour, read out, and in full on hover.
-    Problem(String),
-}
-
-impl Said {
-    fn draw(self, ui: &mut Ui) {
-        match self {
-            Said::Plain(text) => {
-                line(ui, text);
-            }
-            Said::Live(text) => {
-                let said = line(ui, text);
-                lines::live(ui, said.id);
-            }
-            Said::Problem(text) => {
-                let colored = egui::RichText::new(&text).color(ui.visuals().error_fg_color);
-                let said = line(ui, colored);
-                lines::live(ui, said.id);
-                said.on_hover_text(text);
-            }
         }
     }
 }
@@ -1964,56 +1770,6 @@ fn dropped_set(dropped: Vec<PathBuf>) -> io::Result<(Vec<PathBuf>, Option<String
 /// the shown capture keeps its annotations and lists them (`Capture::refuse_sidecar`).
 fn takes_place(shown: Option<&mut Capture>, opened: &mut Capture, over: bool) -> bool {
     !(over && shown.is_some_and(|shown| shown.refuse_sidecar(opened)))
-}
-
-/// What `add` lays out, in the room left on the toolbar's row, left to right: a line and what
-/// comes and goes with it never start a row of their own, so the toolbar keeps its height. A line
-/// in it is cut to what is left (`line`).
-fn rest_of_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    // As tall as the row's controls so far, so what comes in it lines up with them: the row the
-    // cursor is on, not every row the toolbar has wrapped to, which the toolbar would grow by.
-    let row = Some(ui.cursor().height()).filter(|h| h.is_finite());
-    let room = egui::vec2(
-        ui.available_size_before_wrap().x.max(0.0),
-        row.unwrap_or(0.0).max(ui.spacing().interact_size.y),
-    );
-    let layout = egui::Layout::left_to_right(egui::Align::Center);
-    ui.allocate_ui_with_layout(room, layout, add).inner
-}
-
-/// What `add` lays out, as one group of a wrapping row: its controls stay on one row, lined up
-/// with the row's controls so far. Where the room left on the row is less than the group took as
-/// last laid out, the group starts the next row; where that changes how it lies, the frame is laid
-/// out again before it shows.
-fn group<R>(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let id = ui.make_persistent_id(("toolbar group", name));
-    let last = ui.ctx().data(|d| d.get_temp::<f32>(id));
-    let first = ui.cursor().min.x <= ui.max_rect().min.x;
-    let room = ui.available_size_before_wrap().x;
-    let wraps = |width: f32| !first && width > room;
-    let wrapped = last.is_some_and(wraps);
-    if wrapped {
-        ui.end_row();
-    }
-    // As tall as the row so far, as `rest_of_row` is; a row it starts takes its height from it.
-    let row = Some(ui.cursor().height()).filter(|h| h.is_finite() && *h > 0.0);
-    let height = row.unwrap_or(ui.spacing().interact_size.y);
-    let size = egui::vec2(ui.available_size_before_wrap().x, height);
-    let layout = egui::Layout::left_to_right(egui::Align::Center);
-    let laid = ui.allocate_ui_with_layout(size, layout, add);
-    let took = laid.response.rect.width();
-    if last != Some(took) {
-        ui.ctx().data_mut(|d| d.insert_temp(id, took));
-        if wraps(took) != wrapped {
-            ui.ctx().request_discard("a toolbar group's place changed");
-        }
-    }
-    laid.inner
-}
-
-/// `text` cut to the room left, the whole of it on hover.
-fn line(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
-    ui.add(egui::Label::new(text).truncate())
 }
 
 /// The viewer's settings, in the user's config directory: `~/.config/tickwave` on Linux.
@@ -2105,6 +1861,9 @@ impl eframe::App for App {
                 if !takes_place(self.capture.as_mut(), &mut opened, over) {
                     return;
                 }
+                if let Some(place) = &opening.place {
+                    self.kept(|recent| recent.add(place));
+                }
                 match Unsaved::of(self.capture.as_ref()).more_than(opening.unsaved) {
                     true => {
                         let opened = Box::new(opened);
@@ -2117,7 +1876,10 @@ impl eframe::App for App {
                 if matches!(failure, Failure::Unfinished { .. }) {
                     self.repairable = opening.file;
                 }
-                self.error = Some(failure.words());
+                match &opening.place {
+                    Some(place) if failure.gone() => self.gone(place, failure.words()),
+                    _ => self.error = Some(failure.words()),
+                }
             }
         }
     }
@@ -2133,16 +1895,18 @@ impl eframe::App for App {
                 .map(|file| file.path().to_owned())
                 .collect()
         });
-        // No other file can open while a dialog is open or an ask waits; one opening is replaced.
-        let idle = self.dialog.is_none()
-            && !self.exporting()
-            && self.address.is_none()
-            && self.leaving.is_none()
-            && self.repairing.is_none()
-            && self.unzipping.is_none();
+        let idle = self.busy().is_none();
         let unsaved = self.capture.as_ref().is_some_and(Capture::unsaved);
-        let shortcut = ui.input_mut(|input| input.consume_shortcut(&OPEN));
-        let address_key = ui.input_mut(|input| input.consume_shortcut(&ADDRESS));
+        let key = |press| keys::APP.take_once(ui.ctx(), keys::ANYWHERE, press);
+        let keyed = Pressed {
+            pick: key(keys::OPEN),
+            address: key(keys::ADDRESS),
+            save: key(keys::SAVE),
+            new_window: key(keys::NEW),
+            close: key(keys::CLOSE),
+            help: key(keys::EVERY).then_some(Page::Keys),
+            ..Pressed::default()
+        };
         let now = ui.input(|i| i.time);
         let ctx = ui.ctx().clone();
         // The window's close asks first where it would lose the annotations' changes.
@@ -2151,10 +1915,8 @@ impl eframe::App for App {
             self.leaving = Some(Leave::Close);
         }
         let theme = usize::from(ctx.theme() == egui::Theme::Dark);
-        let mut pressed = self.toolbar(ui, idle, now, theme);
+        let pressed = self.toolbar(ui, keyed, now, theme);
         let bar = self.capture.as_mut().and_then(|c| c.capture_bar(ui));
-        pressed.pick |= shortcut;
-        pressed.address |= address_key;
         if let Some(capture) = &mut self.capture {
             capture.sidecar_problems(ui);
         }
@@ -2167,6 +1929,10 @@ impl eframe::App for App {
         if pressed.setup && idle {
             self.pick_setup(&ctx, frame);
         }
+        if pressed.save || pressed.save_to.is_some() {
+            self.save(&ctx, frame, pressed.save_to);
+        }
+        self.window_asked(&ctx, &pressed);
         match bar {
             Some(BarPressed::Save) if self.dialog.is_none() => self.save_capture(&ctx, frame),
             Some(BarPressed::ShapeAgain) => {
@@ -2209,7 +1975,7 @@ impl eframe::App for App {
         let mut listed = None;
         if let Some(capture) = &mut self.capture {
             listed = capture.capture_list(ui, &self.palettes[theme], converting);
-            capture.editor_panel(ui, Some(frame), &self.palettes[theme]);
+            capture.editor_panel(ui, &self.palettes[theme]);
             capture.annotation_panel(ui, &self.palettes[theme]);
             capture.details_panel(ui, &self.palettes[theme], &self.asking.line());
         }
@@ -2220,6 +1986,7 @@ impl eframe::App for App {
         if let Some(adding) = listed.add {
             self.add_channel(&ctx, adding);
         }
+        let mut chosen = None;
         let palette = &self.palettes[theme];
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(palette.surface).inner_margin(16))
@@ -2230,31 +1997,20 @@ impl eframe::App for App {
                     capture.show(ui, palette);
                     capture.home(&ctx);
                 } else {
-                    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                        ui.add_space((ui.available_height() - 50.0).max(0.0) / 2.0);
-                        if self.opening.is_none() {
-                            ui.label(desktop::text(Role::Title, "Open a capture"));
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(EMPTY_WIDTH, 0.0),
-                                egui::Layout::top_down(egui::Align::Center),
-                                |ui| ui.add(egui::Label::new(HINT).wrap()),
-                            );
-                            // In full, under what the window says, which keeps its place; the
-                            // toolbar's line is the one read out.
-                            if let Some(error) = &self.error {
-                                ui.add_space(12.0);
-                                let text =
-                                    egui::RichText::new(error).color(ui.visuals().error_fg_color);
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(EMPTY_WIDTH, 0.0),
-                                    egui::Layout::top_down(egui::Align::Center),
-                                    |ui| ui.add(egui::Label::new(text).wrap()),
-                                );
-                            }
-                        }
-                    });
+                    if self.opening.is_none() {
+                        chosen = self.recent.empty(ui, self.error.as_deref(), idle);
+                    }
                 }
             });
+        if [&chosen, &pressed.recent].contains(&&Some(Chosen::Clear)) {
+            self.kept(Recent::clear);
+        }
+        match chosen {
+            Some(Chosen::Place(place)) => self.open_recent(&ctx, place),
+            Some(Chosen::Pick) => self.pick(&ctx, frame),
+            _ => {}
+        }
+        self.help.show(&ctx);
         desktop::focus_ring(&ctx);
         if self.saving.is_none()
             && self.dialog.is_none()
@@ -2278,6 +2034,17 @@ impl eframe::App for App {
             );
         }
     }
+}
+
+/// The program started again, with nothing open.
+#[cfg(not(test))]
+fn new_window() -> io::Result<()> {
+    let mut window = std::process::Command::new(std::env::current_exe()?).spawn()?;
+    // Waited for, as Unix keeps a process that ended until its parent asks.
+    std::thread::Builder::new()
+        .name("tickwave window".into())
+        .spawn(move || window.wait())?;
+    Ok(())
 }
 
 /// tickwave's app icon, the design tokens' 128 px rendering.
@@ -2310,6 +2077,7 @@ fn main() -> eframe::Result {
 mod tests {
     use super::*;
     use crate::testing::{NOBODY, generated, labelled};
+    use crate::toolbar::{STILL_LOADING, Said};
 
     /// A capture read with a sidecar Open annotations chose over the shown one takes its place
     /// where the sidecar opened, and not where none of it is the recording's; a capture opened
@@ -2381,6 +2149,9 @@ mod tests {
             address: None,
             leaving: None,
             closing: false,
+            menus: Menus::default(),
+            help: Help::default(),
+            recent: Recent::default(),
             asking: Asking::default(),
             #[cfg(feature = "figures")]
             figures: None,
@@ -2441,6 +2212,16 @@ mod tests {
             .1
             .center();
         click(app, ctx, at);
+    }
+
+    /// Chooses `entry` of `menu`, which its key follows where it has one.
+    fn from_menu(app: &mut App, ctx: &Context, menu: &str, entry: &str) {
+        press(app, ctx, menu);
+        let nodes = quiet(app, ctx);
+        let (_, at) = (nodes.iter())
+            .find(|(l, _)| l == entry || l.starts_with(&format!("{entry} ")))
+            .unwrap_or_else(|| panic!("{entry} in {nodes:?}"));
+        click(app, ctx, at.center());
     }
 
     /// Frames until `done`, each with a moment for the workers.
@@ -2571,7 +2352,7 @@ mod tests {
         assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
         press(&mut app, &ctx, "Keep editing");
         assert!(app.leaving.is_none() && app.opening.is_none());
-        press(&mut app, &ctx, "Open annotations…");
+        from_menu(&mut app, &ctx, "File", "Open annotations…");
         assert!(matches!(app.leaving, Some(Leave::Open(Next::Annotations))));
         assert!(app.dialog.is_none(), "no file dialog");
         press(&mut app, &ctx, "Keep editing");
@@ -2647,7 +2428,7 @@ mod tests {
         let (_dir, ctx, mut app) = shown(false);
         dropped(&mut app, &ctx);
         add_a_note(&mut app, &ctx);
-        press(&mut app, &ctx, "Open annotations…");
+        from_menu(&mut app, &ctx, "File", "Open annotations…");
         for _ in 0..100 {
             std::thread::sleep(std::time::Duration::from_millis(2));
             eframe::App::logic(&mut app, &ctx, &mut eframe::Frame::_new_kittest());
@@ -3201,7 +2982,7 @@ mod tests {
         assert!(!is_address("http:/"));
     }
 
-    /// Ctrl+L (Cmd+L on macOS), and ▾ → Open an address…, show the form; an Open with something
+    /// Ctrl+L (Cmd+L on macOS), and File → Open an address…, show the form; an Open with something
     /// that isn't an address says so and keeps the form; Cancel puts it away.
     #[test]
     fn open_an_address_shows_its_form_and_says_what_isnt_an_address() {
@@ -3240,9 +3021,7 @@ mod tests {
         }
         press(&mut app, &ctx, "Cancel");
         assert!(app.address.is_none());
-        press(&mut app, &ctx, "▾");
-        let item = format!("Open an address… {}", ctx.format_shortcut(&ADDRESS));
-        press(&mut app, &ctx, &item);
+        from_menu(&mut app, &ctx, "File", "Open an address…");
         assert!(app.address.is_some());
     }
 
@@ -3347,13 +3126,15 @@ mod tests {
                 .any(|(l, _)| l.starts_with("Opening swd-long.tickwave: ") && l.contains(" of ")),
             "{nodes:?}"
         );
-        // Open… and ▾ stay ready while it opens.
+        // What opens another stays ready while it opens.
+        press(&mut app, &ctx, "File");
         let out = frame(&mut app, &ctx, vec![], false, None);
         let ready = crate::testing::nodes_of(&out);
         out.drop_without_applying_deltas();
-        for label in ["Open…", "▾"] {
-            let node = ready.iter().find(|n| n.label == label).unwrap();
-            assert!(!node.off, "{label}");
+        press(&mut app, &ctx, "File");
+        for entry in ["Open…", "Open a folder…", "Open an address…"] {
+            let node = ready.iter().find(|n| n.label.starts_with(entry)).unwrap();
+            assert!(!node.off, "{entry}");
         }
         let dir = copies(&[("identify-swd.tickwave", "identify-swd.tickwave")]);
         app.open(
@@ -3861,8 +3642,8 @@ mod tests {
         // The box under the row says it too, whole.
         let said = after.iter().filter(|(l, _)| *l == error).map(|(_, r)| *r);
         let line = said.min_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
-        let open = at(&after, "Open…");
-        assert_eq!(line.center().y, open.center().y, "on the controls' row");
+        let file = at(&after, "File");
+        assert_eq!(line.center().y, file.center().y, "on the controls' row");
         assert!(line.right() <= size.x, "cut to the window: {line:?}");
         assert_eq!(at(&after, "Plot."), at(&before, "Plot."), "the plot stays");
     }
@@ -4140,7 +3921,7 @@ mod tests {
         );
     }
 
-    /// View → Recording details stays as the reader set it when another recording opens: the
+    /// File → Recording details stays as the reader set it when another recording opens: the
     /// panel shows the new recording's details.
     #[test]
     fn recording_details_stay_shown_across_an_open() {
@@ -4150,8 +3931,7 @@ mod tests {
         ctx.enable_accesskit();
         let shown = Capture::open(&ctx, fixtures.join("identify-swd.tickwave"), None).unwrap();
         let mut app = app(Some(shown));
-        press(&mut app, &ctx, "View");
-        press(&mut app, &ctx, "Recording details");
+        from_menu(&mut app, &ctx, "File", "Recording details");
         let said = |app: &mut App, words: &str| quiet(app, &ctx).iter().any(|(l, _)| l == words);
         assert!(said(&mut app, "identify-swd.tickwave"), "the panel is on");
         app.open(
@@ -4215,8 +3995,8 @@ mod tests {
     }
 
     /// The toolbar's groups each keep to one row as it wraps, at 1280 points wide, where the
-    /// stepper reached the row's end, and narrower: Open… and its ▾, Add… and its ▾, and the
-    /// stepper's kind, ‹, place and ›. The controls on a row line up.
+    /// stepper reached the row's end, and narrower: the menus, and the stepper's kind, ‹, place
+    /// and ›. The controls on a row line up.
     #[test]
     fn the_toolbars_groups_keep_together_as_it_wraps() {
         let (_dir, ctx, mut app) = shown(false);
@@ -4235,11 +4015,8 @@ mod tests {
                     .1
             };
             let labelled = |label: &str| at(nodes.iter().find(|(l, _)| l == label), label);
-            let open_more = (nodes.iter().filter(|(l, _)| l == "▾"))
-                .min_by(|a, b| a.1.left().total_cmp(&b.1.left()));
             let groups = [
-                vec![labelled("Open…"), at(open_more, "Open's ▾")],
-                vec![labelled(ADD), labelled(MORE_TO_ADD)],
+                vec![labelled("File"), labelled("View")],
                 vec![
                     labelled("Step through"),
                     labelled("‹"),
@@ -4247,16 +4024,8 @@ mod tests {
                     labelled("›"),
                 ],
             ];
-            let controls = (groups.iter().flatten().copied()).chain(
-                [
-                    "Open annotations…",
-                    "Channels",
-                    "Decoders",
-                    "Select",
-                    "View",
-                ]
-                .map(labelled),
-            );
+            let controls = (groups.iter().flatten().copied())
+                .chain(["Channels", "Decoders", "Annotations", "Edit", "Select"].map(labelled));
             let controls: Vec<egui::Rect> = controls.collect();
             for a in &controls {
                 let row = (controls.iter()).filter(|b| b.y_range().intersects(a.y_range()));
@@ -4299,7 +4068,10 @@ mod tests {
     mod converting;
     mod deriving;
     mod exporting;
+    mod keys;
+    mod menus;
     mod merging;
+    mod recent;
     mod saving;
     mod setup;
     mod shaping;

@@ -10,6 +10,7 @@ use escapement_tickwave_egui::view::readouts::format_count;
 use escapement_tickwave_egui::view::time::{TimeSpec, parse_span, to_ticks};
 use escapement_tickwave_egui::{Aliased, Decode, Look, Viewer};
 
+use crate::keys;
 use crate::steps::Mark;
 
 #[derive(Default)]
@@ -600,7 +601,8 @@ impl Navigation {
                     .hint_text("Search or enter an ID"),
             );
             filter |= search.changed();
-            go = (search.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)))
+            go = (search.lost_focus()
+                && keys::APP.pressed(ui.ctx(), keys::SEARCH, egui::Key::Enter))
                 || ui
                     .add_enabled(!self.text.trim().is_empty(), egui::Button::new("Go"))
                     .clicked();

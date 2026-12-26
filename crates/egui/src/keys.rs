@@ -1,0 +1,368 @@
+//! The keys the views act on, in one table: where each works, and what it does in a reader's words.
+//! A view takes from the input only what the table gives its place, so a list of keys drawn from
+//! the table leaves none out. A host has a table of its own for the keys it adds.
+
+use egui::{Context, Event, Key, KeyboardShortcut, Modifiers};
+
+/// Where a key works, as a list of keys names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place(pub &'static str);
+
+pub const PLOT: Place = Place("The plot");
+/// Where a row's height is dragged.
+pub const EDGE: Place = Place("A row's lower edge");
+pub const SCALE: Place = Place("An analog scale");
+/// The grip of a channel being shaped or merged.
+pub const GRIP: Place = Place("A channel's grip");
+/// Where a channel being shaped or merged is trimmed.
+pub const BAR: Place = Place("The bar at an end of a channel's data");
+/// The grip of a group of channels that move together.
+pub const HEAD: Place = Place("A recording's grip, in a merge");
+/// While a grip, a bar, a cursor or a track is dragged.
+pub const DRAG: Place = Place("While you drag");
+pub const NAME: Place = Place("A decoder's name");
+pub const TRACK: Place = Place("A track's grip");
+pub const TABS: Place = Place("The panel's tabs");
+pub const LIST: Place = Place("The List");
+pub const TEXT: Place = Place("The Text");
+pub const FIND: Place = Place("The Find box");
+/// The decoder panel, whatever in it has the focus.
+pub const PANEL: Place = Place("The panel");
+pub const MENU: Place = Place("A menu");
+/// What a field offers under it as the reader types.
+pub const CHOICES: Place = Place("A list to choose from");
+pub const FORM: Place = Place("A form");
+
+/// How a key is pressed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    /// The key, held with Shift or not.
+    Key(Key),
+    Shift(Key),
+    Alt(Key),
+    /// With Ctrl, or Cmd on a Mac.
+    Command(Key),
+    /// A character, whichever key types it.
+    Typed(char),
+}
+
+impl From<Key> for Press {
+    fn from(key: Key) -> Self {
+        Press::Key(key)
+    }
+}
+
+impl Press {
+    /// Whether it is `key` pressed with `held`.
+    fn is(self, key: Key, held: Modifiers) -> bool {
+        let plain = !(held.alt || held.ctrl || held.command || held.mac_cmd);
+        match self {
+            Press::Key(k) => k == key && plain,
+            Press::Shift(k) => k == key && plain && held.shift,
+            Press::Alt(k) => k == key && held.matches_exact(Modifiers::ALT),
+            Press::Command(k) => k == key && held.matches_exact(Modifiers::COMMAND),
+            Press::Typed(_) => false,
+        }
+    }
+
+    /// As a list of keys or a menu writes it: "Ctrl+O", "←".
+    pub fn text(self, ctx: &Context) -> String {
+        let name = |key: Key| match key {
+            Key::ArrowLeft => "←",
+            Key::ArrowRight => "→",
+            Key::ArrowUp => "↑",
+            Key::ArrowDown => "↓",
+            Key::PageUp => "Page Up",
+            Key::PageDown => "Page Down",
+            key => key.symbol_or_name(),
+        };
+        let held = |by, key| ctx.format_shortcut(&KeyboardShortcut::new(by, key));
+        match self {
+            Press::Key(key) => name(key).into(),
+            Press::Shift(key) => format!("Shift+{}", name(key)),
+            Press::Alt(key) => held(Modifiers::ALT, key),
+            Press::Command(key) => held(Modifiers::COMMAND, key),
+            Press::Typed(c) => c.into(),
+        }
+    }
+}
+
+/// A line of the table: the keys that do one thing in one place.
+#[derive(Clone, Copy, Debug)]
+pub struct Keys {
+    pub place: Place,
+    pub presses: &'static [Press],
+    /// What they do, each key's in order where they differ.
+    pub does: &'static str,
+}
+
+impl Keys {
+    /// The keys as a list of keys writes them: "← →", "Home, End". `=` goes unsaid: it is `+`
+    /// without Shift, where a keyboard has the two on one key.
+    pub fn text(&self, ctx: &Context) -> String {
+        let said: Vec<String> = (self.presses.iter())
+            .filter(|p| !matches!(p, Press::Key(Key::Equals) | Press::Command(Key::Equals)))
+            .map(|p| p.text(ctx))
+            .collect();
+        let signs = said.iter().all(|s| s.chars().count() == 1);
+        said.join(if signs { " " } else { ", " })
+    }
+}
+
+/// A key taken from the input.
+struct Taken {
+    key: Key,
+    shift: bool,
+    /// It was held down since before.
+    repeat: bool,
+}
+
+/// Keys and what they do. What a view asks of it gives only what it holds for the place asked.
+pub struct Table(pub &'static [Keys]);
+
+impl Table {
+    /// The lines for `place`.
+    pub fn of(&self, place: Place) -> impl Iterator<Item = &'static Keys> + use<> {
+        self.0.iter().filter(move |k| k.place == place)
+    }
+
+    fn gives(&self, place: Place, key: Key, held: Modifiers) -> bool {
+        self.of(place)
+            .any(|k| k.presses.iter().any(|p| p.is(key, held)))
+    }
+
+    /// The presses of `place`'s keys this frame, in order, a key held down included as it repeats,
+    /// each with whether Shift was held: taken from the input, so nothing after reads them. An
+    /// arrow taken stays the focused widget's: egui moves the focus on an arrow no lock filter
+    /// claimed as the frame began, and a filter set now counts from the next frame.
+    pub fn taken(&self, ctx: &Context, place: Place) -> Vec<(Key, bool)> {
+        (self.taken_where(ctx, place, |_, _| true).into_iter())
+            .map(|t| (t.key, t.shift))
+            .collect()
+    }
+
+    /// Whether `press`, one of `place`'s, came this frame: taken from the input.
+    pub fn take(&self, ctx: &Context, place: Place, press: impl Into<Press>) -> bool {
+        let press = press.into();
+        !(self.taken_where(ctx, place, |key, held| press.is(key, held))).is_empty()
+    }
+
+    /// `take`, for what a key held down is to do once: its repeats are taken, and don't count.
+    pub fn take_once(&self, ctx: &Context, place: Place, press: impl Into<Press>) -> bool {
+        let press = press.into();
+        (self
+            .taken_where(ctx, place, |key, held| press.is(key, held))
+            .iter())
+        .any(|t| !t.repeat)
+    }
+
+    fn taken_where(
+        &self,
+        ctx: &Context,
+        place: Place,
+        wanted: impl Fn(Key, Modifiers) -> bool,
+    ) -> Vec<Taken> {
+        let taken = ctx.input_mut(|i| {
+            let mut taken = Vec::new();
+            // With Alt a letter comes as text as well, right after it, which a field would type.
+            let mut typed = false;
+            i.events.retain(|e| {
+                let beside = std::mem::take(&mut typed);
+                match *e {
+                    Event::Key {
+                        key,
+                        pressed: true,
+                        modifiers: held,
+                        repeat,
+                        ..
+                    } if wanted(key, held) && self.gives(place, key, held) => {
+                        typed = held.alt;
+                        taken.push(Taken {
+                            key,
+                            shift: held.shift,
+                            repeat,
+                        });
+                        false
+                    }
+                    Event::Text(_) => !beside,
+                    _ => true,
+                }
+            });
+            taken
+        });
+        let arrows = [
+            Key::ArrowUp,
+            Key::ArrowDown,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+        ];
+        if taken.iter().any(|t| arrows.contains(&t.key)) {
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        }
+        taken
+    }
+
+    /// Whether `press`, one of `place`'s, came this frame: left in the input, for the field that
+    /// has the focus.
+    pub fn pressed(&self, ctx: &Context, place: Place, press: impl Into<Press>) -> bool {
+        let press = press.into();
+        ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(*e, Event::Key { key, pressed: true, modifiers: held, .. }
+                    if press.is(key, held) && self.gives(place, key, held))
+            })
+        })
+    }
+
+    /// `place`'s characters typed this frame, in order: taken from the input.
+    pub fn typed(&self, ctx: &Context, place: Place) -> Vec<char> {
+        let mut typed = Vec::new();
+        ctx.input_mut(|i| {
+            i.events.retain(|e| {
+                let Event::Text(text) = e else { return true };
+                let mut text = text.chars();
+                let (Some(c), None) = (text.next(), text.next()) else {
+                    return true;
+                };
+                let ours = (self.of(place)).any(|k| k.presses.contains(&Press::Typed(c)));
+                if ours {
+                    typed.push(c);
+                }
+                !ours
+            });
+        });
+        typed
+    }
+}
+
+const LEFT_RIGHT: &[Press] = &[Press::Key(Key::ArrowLeft), Press::Key(Key::ArrowRight)];
+const UP_DOWN: &[Press] = &[Press::Key(Key::ArrowUp), Press::Key(Key::ArrowDown)];
+const PAGES: &[Press] = &[Press::Key(Key::PageUp), Press::Key(Key::PageDown)];
+const ENDS: &[Press] = &[Press::Key(Key::Home), Press::Key(Key::End)];
+const ENTER: &[Press] = &[Press::Key(Key::Enter)];
+const ESCAPE: &[Press] = &[Press::Key(Key::Escape)];
+
+const fn keys(place: Place, presses: &'static [Press], does: &'static str) -> Keys {
+    Keys {
+        place,
+        presses,
+        does,
+    }
+}
+
+/// The views' keys, by place. A persistence view takes the plot's too, but for the edges.
+pub static KEYS: Table = Table(&[
+    keys(
+        PLOT,
+        LEFT_RIGHT,
+        "move by an eighth of what's shown, or by half with Shift",
+    ),
+    keys(
+        PLOT,
+        &[
+            Press::Key(Key::ArrowUp),
+            Press::Key(Key::Plus),
+            Press::Key(Key::Equals),
+        ],
+        "zoom in",
+    ),
+    keys(
+        PLOT,
+        &[Press::Key(Key::ArrowDown), Press::Key(Key::Minus)],
+        "zoom out",
+    ),
+    keys(
+        PLOT,
+        &[Press::Key(Key::Home)],
+        "show the whole capture, and all of every scale",
+    ),
+    keys(
+        PLOT,
+        ENTER,
+        "place cursors A and B in the middle. If there's a decoder, select the item at cursor A",
+    ),
+    keys(
+        PLOT,
+        &[Press::Shift(Key::Enter)],
+        "place cursor B in the middle, or A if there's none",
+    ),
+    keys(
+        PLOT,
+        &[Press::Typed('.'), Press::Typed(',')],
+        "take cursor A to the next edge, or the one before",
+    ),
+    keys(
+        PLOT,
+        &[Press::Typed('>'), Press::Typed('<')],
+        "take cursor B to the next edge, or the one before",
+    ),
+    keys(PLOT, ESCAPE, "clear the cursors and the selection"),
+    keys(
+        EDGE,
+        UP_DOWN,
+        "make the row shorter or taller, faster with Shift",
+    ),
+    keys(EDGE, ENDS, "the least height, the greatest"),
+    keys(EDGE, ENTER, "the usual height"),
+    keys(
+        EDGE,
+        &[
+            Press::Typed('.'),
+            Press::Typed(','),
+            Press::Typed('>'),
+            Press::Typed('<'),
+        ],
+        "take a cursor along that row's edges",
+    ),
+    keys(SCALE, UP_DOWN, "move the values, faster with Shift"),
+    keys(
+        SCALE,
+        &[
+            Press::Key(Key::Plus),
+            Press::Key(Key::Equals),
+            Press::Key(Key::Minus),
+        ],
+        "zoom them in, out",
+    ),
+    keys(SCALE, ENTER, "fit what's in view"),
+    keys(SCALE, &[Press::Key(Key::Home)], "show the whole range"),
+    keys(
+        GRIP,
+        LEFT_RIGHT,
+        "move the channel in time, faster with Shift",
+    ),
+    keys(GRIP, UP_DOWN, "put it on the row above, the row below"),
+    keys(BAR, LEFT_RIGHT, "trim there, faster with Shift"),
+    keys(
+        BAR,
+        ENDS,
+        "put back the start at the start's bar, the end at the end's",
+    ),
+    keys(
+        HEAD,
+        LEFT_RIGHT,
+        "move the recording in time, faster with Shift",
+    ),
+    keys(DRAG, ESCAPE, "put back what you're dragging"),
+    keys(NAME, ENTER, "open its settings"),
+    keys(TRACK, UP_DOWN, "move the track"),
+    keys(TABS, LEFT_RIGHT, "go to the tab before, the next"),
+    keys(TABS, ENDS, "go to the first tab, the last"),
+    keys(LIST, UP_DOWN, "go through the lines"),
+    keys(LIST, PAGES, "go through them a page at a time"),
+    keys(LIST, ENDS, "go to the first line, the last"),
+    keys(LIST, ENTER, "select the item"),
+    keys(TEXT, UP_DOWN, "scroll by a line"),
+    keys(TEXT, PAGES, "scroll by a page"),
+    keys(TEXT, ENDS, "scroll to the start, the end"),
+    keys(FIND, ESCAPE, "empty it, then go back to the plot"),
+    keys(PANEL, ESCAPE, "go back to the plot"),
+    keys(MENU, UP_DOWN, "go through it"),
+    keys(MENU, ENTER, "choose"),
+    keys(MENU, ESCAPE, "close it"),
+    keys(CHOICES, UP_DOWN, "go through it"),
+    keys(CHOICES, ENTER, "choose"),
+    keys(CHOICES, ESCAPE, "close it"),
+    keys(FORM, ENTER, "in a field, do what the form's button does"),
+    keys(FORM, ESCAPE, "cancel"),
+]);

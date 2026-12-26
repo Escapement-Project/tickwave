@@ -64,8 +64,8 @@ use std::ops::Range;
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
     Align, Align2, Button, CollapsingHeader, ComboBox, EventFilter, Grid, Key, Label, Layout,
-    Modifiers, Popup, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind,
-    TextEdit, Ui, UiBuilder, Widget, WidgetInfo, pos2, vec2,
+    Popup, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui,
+    UiBuilder, Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::{Id, Item, KindId, Schema, Span, Store, Tick};
 use escapement_tickwave_present::decoding::{
@@ -81,6 +81,7 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
 
 use crate::decode::Step;
+use crate::keys::{self, KEYS};
 use crate::palette::Palette;
 
 pub mod pick;
@@ -150,16 +151,7 @@ fn rows_shown(view: f32, gap: f32) -> usize {
 fn list_key(ui: &Ui, at: Option<usize>, total: usize, shown: usize) -> Option<Listed> {
     let last = total.checked_sub(1)?;
     let page = shown.saturating_sub(1).max(1);
-    let keys = [
-        Key::ArrowDown,
-        Key::ArrowUp,
-        Key::PageDown,
-        Key::PageUp,
-        Key::Home,
-        Key::End,
-        Key::Enter,
-    ];
-    let key = ui.input_mut(|i| (keys.into_iter()).find(|&k| i.consume_key(Modifiers::NONE, k)))?;
+    let (key, _) = KEYS.taken(ui.ctx(), keys::LIST).first().copied()?;
     let to = match key {
         Key::ArrowDown => at.map_or(0, |k| k + 1),
         Key::ArrowUp => at.map_or(0, |k| k.saturating_sub(1)),
@@ -669,16 +661,12 @@ impl<'a> Panel<'a> {
                 ..EventFilter::default()
             };
             ui.memory_mut(|m| m.set_focus_lock_filter(shown[at].id, filter));
-            let keys = [
-                (Key::ArrowRight, (at + 1) % n),
-                (Key::ArrowLeft, (at + n - 1) % n),
-                (Key::Home, 0),
-                (Key::End, n - 1),
-            ];
-            let keyed = ui.input_mut(|i| {
-                (keys.into_iter())
-                    .find(|&(key, _)| i.consume_key(Modifiers::NONE, key))
-                    .map(|(_, k)| k)
+            let key = KEYS.taken(ui.ctx(), keys::TABS).first().copied();
+            let keyed = key.map(|(key, _)| match key {
+                Key::ArrowRight => (at + 1) % n,
+                Key::ArrowLeft => (at + n - 1) % n,
+                Key::Home => 0,
+                _ => n - 1,
             });
             if let Some(k) = keyed {
                 shown[k].request_focus();
@@ -1017,7 +1005,7 @@ impl<'a> Panel<'a> {
         let id = ui.make_persistent_id("panel find");
         if self.state.find_focused
             && !self.state.find.is_empty()
-            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+            && KEYS.take(ui.ctx(), keys::FIND, Key::Escape)
         {
             self.state.find.clear();
             ui.memory_mut(|m| m.request_focus(id));
@@ -1443,18 +1431,14 @@ impl<'a> Panel<'a> {
                 ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
                 let gap = ui.spacing().item_spacing.y;
                 let page = (view - ROW).max(ROW + gap);
-                let keys = [
-                    (Key::ArrowDown, ROW + gap),
-                    (Key::ArrowUp, -(ROW + gap)),
-                    (Key::PageDown, page),
-                    (Key::PageUp, -page),
-                    (Key::Home, f32::NEG_INFINITY),
-                    (Key::End, f32::INFINITY),
-                ];
-                let by = ui.input_mut(|i| {
-                    (keys.into_iter())
-                        .find(|&(k, _)| i.consume_key(Modifiers::NONE, k))
-                        .map(|(_, by)| by)
+                let key = KEYS.taken(ui.ctx(), keys::TEXT).first().copied();
+                let by = key.map(|(key, _)| match key {
+                    Key::ArrowDown => ROW + gap,
+                    Key::ArrowUp => -(ROW + gap),
+                    Key::PageDown => page,
+                    Key::PageUp => -page,
+                    Key::Home => f32::NEG_INFINITY,
+                    _ => f32::INFINITY,
                 });
                 if let Some(by) = by {
                     let most = (rows.len() as f32 * (ROW + gap) - gap - view).max(0.0);
@@ -1912,7 +1896,7 @@ impl Widget for Panel<'_> {
         if let Some(back) = back
             && !popup
             && self.state.focus_in
-            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+            && KEYS.take(ui.ctx(), keys::PANEL, Key::Escape)
         {
             ui.memory_mut(|m| m.request_focus(back));
         }

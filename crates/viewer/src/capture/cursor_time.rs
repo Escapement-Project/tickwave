@@ -9,6 +9,7 @@ use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::view::time::{to_ticks, typed_time};
 
 use crate::capture_list::take_whole;
+use crate::keys;
 use crate::lines::NONE;
 
 /// What the plot says of text that isn't a time, as the web view does.
@@ -103,11 +104,10 @@ impl Typing {
             let ink = Stroke::new(1.0, palette.ink);
             ui.painter().add(egui::Shape::line(wave.collect(), ink));
         }
-        let key = |key| ui.input(|i| i.key_pressed(key));
         if std::mem::take(&mut self.fresh) || field.has_focus() {
             return None;
         }
-        if key(Key::Enter) {
+        if keys::APP.pressed(ui.ctx(), keys::TIME, Key::Enter) {
             if self.text == self.shown {
                 return Some(Typed::Taken(None));
             }
@@ -120,12 +120,10 @@ impl Typing {
                 }
             });
         }
-        Some(
-            match ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
-                true => Typed::Escaped,
-                false => Typed::Left,
-            },
-        )
+        Some(match keys::APP.take(ui.ctx(), keys::TIME, Key::Escape) {
+            true => Typed::Escaped,
+            false => Typed::Left,
+        })
     }
 }
 

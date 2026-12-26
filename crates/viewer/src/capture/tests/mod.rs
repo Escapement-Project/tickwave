@@ -18,11 +18,15 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use escapement_tickwave_desktop::KeptFace;
 use escapement_tickwave_import::sidecar;
 
 use super::*;
+use crate::files::Shown;
 use crate::lines::WAITING;
+use crate::menus::{Menus, On, Pressed};
 use crate::testing::{self, HANGS, Node, click, fixture, generated, labelled, nodes_of};
+use crate::toolbar::at_the_end;
 
 const CONTENT: &str = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
 
@@ -48,6 +52,7 @@ fn opened_with(path: &Path) -> Vec<Option<String>> {
 /// reads as the capture.
 struct Scene {
     capture: Capture,
+    menus: Menus,
     ctx: egui::Context,
     size: egui::Vec2,
 }
@@ -63,6 +68,31 @@ impl std::ops::Deref for Scene {
 impl std::ops::DerefMut for Scene {
     fn deref_mut(&mut self) -> &mut Capture {
         &mut self.capture
+    }
+}
+
+/// The toolbar's row as the app draws it, but for what the app itself is under way with. Of what it
+/// is pressed for, only what saves the notes is done.
+fn row(menus: &mut Menus, capture: &mut Capture, ui: &mut egui::Ui, palette: &Palette) {
+    let mut pressed = Pressed::default();
+    ui.horizontal_wrapped(|ui| {
+        let on = On {
+            capture: Some(&mut *capture),
+            shown: Shown::Recording,
+            face: &mut KeptFace::load(None),
+            recent: &mut crate::recent::Recent::default(),
+            asked: None,
+            busy: None,
+            opening: false,
+        };
+        menus.show(ui, on, &mut pressed);
+        ui.separator();
+        capture.controls(ui, palette);
+        let save = capture.notes_changed().then(|| capture.to_save().err());
+        pressed.save |= at_the_end(ui, save, |_| {});
+    });
+    if pressed.save || pressed.save_to.is_some() {
+        capture.save_notes(ui.ctx(), None, pressed.save_to);
     }
 }
 
@@ -86,7 +116,12 @@ impl Scene {
     ) -> Self {
         let capture = Capture::open(ctx, recording, sidecar).unwrap();
         let ctx = ctx.clone();
-        Self { capture, ctx, size }
+        Self {
+            capture,
+            menus: Menus::default(),
+            ctx,
+            size,
+        }
     }
 
     /// `recording` opened in a context of its own, in egui's face.
@@ -133,13 +168,10 @@ impl Scene {
             events,
             ..Default::default()
         };
-        let capture = &mut self.capture;
+        let (capture, menus) = (&mut self.capture, &mut self.menus);
         capture.poll_navigation();
         self.ctx.run_ui(input, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                capture.controls(ui, &palette);
-                capture.picker(ui);
-            });
+            row(menus, capture, ui, &palette);
             capture.show(ui, &palette);
             capture.home(ui.ctx());
         })
@@ -163,17 +195,14 @@ impl Scene {
             events,
             ..Default::default()
         };
-        let (capture, ctx) = (&mut self.capture, &self.ctx);
+        let (capture, menus, ctx) = (&mut self.capture, &mut self.menus, &self.ctx);
         capture.picture.before(&mut input);
         annotation_edit::tests::as_frame(|| {
             capture.poll_navigation();
             ctx.run_ui(input, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    capture.controls(ui, &palette);
-                    capture.picker(ui);
-                });
+                row(menus, capture, ui, &palette);
                 capture.sidecar_problems(ui);
-                capture.editor_panel(ui, None, &palette);
+                capture.editor_panel(ui, &palette);
                 capture.annotation_panel(ui, &palette);
                 capture.details_panel(ui, &palette, "");
                 capture.show(ui, &palette);
@@ -218,13 +247,10 @@ impl Scene {
             events,
             ..Default::default()
         };
-        let capture = &mut self.capture;
+        let (capture, menus) = (&mut self.capture, &mut self.menus);
         capture.poll_navigation();
         let out = self.ctx.run_ui(input, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                capture.controls(ui, &palette);
-                capture.picker(ui);
-            });
+            row(menus, capture, ui, &palette);
             capture.show(ui, &palette);
             capture.home(ui.ctx());
             escapement_tickwave_desktop::focus_ring(ui.ctx());
@@ -348,7 +374,7 @@ impl Scene {
     }
 
     /// Clicks the node labelled `label`, a frame for each of the click's events. Of several, the
-    /// one that is on: a dialog's Save is labelled as the editor's under it, which is off, and the
+    /// one that is on: a dialog's Save is labelled as the toolbar's behind it, which is off, and the
     /// nodes come in no order.
     fn press(&mut self, label: &str) {
         let out = self.whole_output(vec![]);
@@ -373,9 +399,13 @@ impl Scene {
         self.whole(vec![]);
     }
 
-    /// The View menu's `item` taken, in frames as `frame` draws them.
     fn view_item(&mut self, item: &str) {
-        for label in ["View", item] {
+        self.choose("View", item);
+    }
+
+    /// `entry` of `menu` chosen, in frames as `frame` draws them.
+    fn choose(&mut self, menu: &str, entry: &str) {
+        for label in [menu, entry] {
             let nodes = self.drawn(vec![]);
             let (_, at) = (nodes.iter())
                 .find(|(l, _)| l.starts_with(label))
@@ -391,11 +421,11 @@ impl Scene {
     fn show_row(&mut self, id: &str) -> (egui::Rect, Vec<(String, egui::Rect)>) {
         let size = self.size;
         let body = egui::pos2(size.x - EDITOR_WIDTH / 2.0, 150.0);
-        for _ in 0..4 {
-            self.turn(body, -400.0);
-        }
+        self.turn(body, -10_000.0);
         let list = egui::pos2(size.x - 200.0, size.y - 30.0);
         self.turn(list, 100_000.0);
+        // What the list, at its top, left of the wheel turned the body.
+        self.turn(body, -10_000.0);
         for _ in 0..200 {
             let nodes = self.whole(vec![]);
             if let Some(r) = row_of(&nodes, id).filter(|r| r.bottom() <= size.y) {

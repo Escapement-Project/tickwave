@@ -1,0 +1,297 @@
+//! The recordings, captures and addresses opened last: what enters the list, and what opens again from
+//! the File menu and from the empty window.
+
+use egui::{Key, Modifiers};
+
+use super::adding::showing;
+use super::converting::{data, settled};
+use super::menus::{LEAST, WIDE, after, alt, find, focused, labels, tapped};
+use super::saving::saved;
+use super::*;
+use crate::http::tests::{Reply, head, ranged, serve};
+use crate::testing::{click, fixture};
+
+/// An app with nothing open and `places` in its list, the first the last opened, kept in `dir`.
+fn listing(dir: &Path, places: &[String]) -> App {
+    let file = Some(dir.join("tickwave-viewer.json"));
+    let mut list = Recent::load(file.clone());
+    for place in places.iter().rev() {
+        assert_eq!(list.add(place), None);
+    }
+    let mut app = app(None);
+    app.recent = Recent::load(file);
+    app
+}
+
+fn text(path: &Path) -> String {
+    path.to_str().unwrap().to_owned()
+}
+
+/// The list as another window would read it.
+fn kept(dir: &Path) -> Vec<String> {
+    let file = std::fs::read(dir.join("tickwave-viewer.json")).unwrap();
+    let file: serde_json::Value = serde_json::from_slice(&file).unwrap();
+    serde_json::from_value(file["recent"].clone()).unwrap()
+}
+
+fn open(app: &mut App, ctx: &Context, what: &str) {
+    run_until(app, ctx, WIDE, what, |app| {
+        app.opening.is_none() && app.unzipping.is_none()
+    });
+}
+
+/// Each thing that opens enters the list once it has, a folder and a zip as one, and opens again
+/// from it as it did.
+#[test]
+fn what_opens_enters_the_list_and_opens_again() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let export = data().join("saleae/identify-swd");
+    let given = [
+        fixture("identify-swd.tickwave"),
+        data().join("import/demo-logic.vcd"),
+        export.clone(),
+        fixture("zip").join("saleae.zip"),
+    ];
+    for path in &given {
+        let mut first = listing(dir.path(), &[]);
+        dropping(&mut first, &ctx, std::slice::from_ref(path));
+        open(&mut first, &ctx, "the drop");
+        assert_eq!(kept(dir.path()), [text(path)]);
+        let opened = |app: &App| {
+            let capture = app.capture.as_ref().unwrap();
+            let id = capture.viewer().recording(|r| r.content_id());
+            (capture.source.name(), id.map(|id| id.to_string()))
+        };
+        let mut again = listing(dir.path(), &[]);
+        again.open_recent(&ctx, text(path));
+        open(&mut again, &ctx, "the same again");
+        assert_eq!(opened(&again), opened(&first));
+        again.recent.clear();
+    }
+
+    // Some of a folder's files: the folder would open as more.
+    let mut some = listing(dir.path(), &[]);
+    let part = tempfile::tempdir().unwrap();
+    for name in ["digital_0.bin", "digital_1.bin", "digital_2.bin"] {
+        std::fs::copy(export.join("digital_3_0.bin"), part.path().join(name)).unwrap();
+    }
+    let two = ["digital_0.bin", "digital_1.bin"].map(|n| part.path().join(n));
+    dropping(&mut some, &ctx, &two);
+    open(&mut some, &ctx, "two of three");
+    assert!(some.capture.is_some(), "{:?}", some.error);
+    assert_eq!(kept(dir.path()), [""; 0]);
+
+    // What doesn't open doesn't.
+    let not = part.path().join("not.tickwave");
+    std::fs::write(&not, "not a recording\n".repeat(4000)).unwrap();
+    dropping(&mut some, &ctx, &[not]);
+    open(&mut some, &ctx, "one that isn't a recording");
+    assert_eq!(kept(dir.path()), [""; 0]);
+}
+
+/// A capture saved enters as the recording it is now.
+#[test]
+fn a_capture_saved_enters_the_list() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = listing(dir.path(), &[]);
+    let to = dir.path().join("mine.tickwave");
+    crate::testing::set_save_to(&ctx, to.clone());
+    let from = data().join("import/demo-logic.vcd");
+    dropping(&mut app, &ctx, std::slice::from_ref(&from));
+    settled(&mut app, &ctx, "the conversion");
+    press(&mut app, &ctx, "Save demo-logic.tickwave");
+    saved(&mut app, &ctx);
+    assert_eq!(kept(dir.path()), [text(&to), text(&from)]);
+}
+
+/// An address enters without a query, which may hold a secret, and leaves where its server has
+/// nothing there any more; one whose server gives no answer stays.
+#[test]
+fn an_address_leaves_the_list_once_it_is_gone() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let file = std::fs::read(fixture("identify-swd.tickwave")).unwrap();
+    let there = Arc::new(AtomicBool::new(true));
+    let still = Arc::clone(&there);
+    let server = serve(move |asked| match still.load(Ordering::Relaxed) {
+        true => ranged(&file, asked, "\"v1\""),
+        false => Reply::Answer {
+            head: head("404 Not Found", &[("Content-Length", "0".into())]),
+            body: Vec::new(),
+        },
+    });
+    let mut app = listing(dir.path(), &[]);
+    let url = server.url("/f/r.tickwave");
+    for secret in ["?token=abc", ""] {
+        app.open_address(&ctx, format!("{url}{secret}"), None, OpenAt::default());
+        open(&mut app, &ctx, "the address");
+        assert!(app.capture.is_some(), "{:?}", app.error);
+    }
+    assert_eq!(kept(dir.path()), std::slice::from_ref(&url));
+
+    there.store(false, Ordering::Relaxed);
+    app.open_recent(&ctx, url.clone());
+    open(&mut app, &ctx, "the address gone");
+    let said = format!("There's no file at {url}: the server answered 404. It's off the list now.");
+    assert_eq!(app.error, Some(said));
+    assert_eq!(kept(dir.path()), [""; 0]);
+
+    let none = "http://127.0.0.1:1/r.tickwave".to_owned();
+    app.recent.add(&none);
+    app.open_recent(&ctx, none.clone());
+    open(&mut app, &ctx, "no server");
+    assert!(app.error.is_some());
+    assert_eq!(kept(dir.path()), [none]);
+}
+
+/// Open recent in the File menu opens beside it, by the pointer and the keys, with what another
+/// window opened meanwhile; ← comes back out, and Clear the list empties it.
+#[test]
+fn the_file_menu_opens_a_recent_one() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let (swd, energy) = (fixture("identify-swd.tickwave"), fixture("energy.tickwave"));
+    let mut app = listing(dir.path(), &[text(&swd)]);
+    after(&mut app, &ctx, WIDE, vec![]);
+    Recent::load(Some(dir.path().join("tickwave-viewer.json"))).add(&text(&energy));
+    let keys = |app: &mut App, keys: &[Key]| {
+        let events = keys.iter().map(|&k| tapped(k, Modifiers::NONE)).collect();
+        after(app, &ctx, WIDE, events)
+    };
+    after(&mut app, &ctx, WIDE, vec![alt(Key::F)]);
+    let nodes = keys(&mut app, &[Key::ArrowDown, Key::ArrowDown]);
+    assert_eq!(focused(&nodes), "Open recent");
+    let nodes = keys(&mut app, &[Key::ArrowRight]);
+    assert_eq!(focused(&nodes), "energy.tickwave");
+    assert_eq!(find(&nodes, "energy.tickwave").says, text(&energy));
+    let nodes = keys(&mut app, &[Key::ArrowLeft]);
+    assert_eq!(focused(&nodes), "Open recent");
+    assert!(labels(&nodes).contains(&"Open… Ctrl+O"), "File stays open");
+    keys(&mut app, &[Key::ArrowRight]);
+    keys(&mut app, &[Key::ArrowDown, Key::Enter]);
+    open(&mut app, &ctx, "the second");
+    let name = |app: &App| app.capture.as_ref().unwrap().source.name();
+    assert_eq!(name(&app), "identify-swd.tickwave");
+    assert_eq!(kept(dir.path()), [text(&swd), text(&energy)]);
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    assert!(!labels(&nodes).contains(&"Open recent"), "the menus shut");
+
+    let on = |app: &mut App, words: &str| {
+        let nodes = after(app, &ctx, WIDE, vec![]);
+        let at = find(&nodes, words).rect.center();
+        after(app, &ctx, WIDE, click(at))
+    };
+    on(&mut app, "File");
+    on(&mut app, "Open recent");
+    on(&mut app, "energy.tickwave");
+    open(&mut app, &ctx, "the other");
+    assert_eq!(name(&app), "energy.tickwave");
+    on(&mut app, "File");
+    on(&mut app, "Open recent");
+    let nodes = on(&mut app, "Clear the list");
+    assert!(!labels(&nodes).contains(&"Open recent"), "the menus shut");
+    assert_eq!(kept(dir.path()), [""; 0]);
+    assert_eq!(name(&app), "energy.tickwave", "what's shown stays");
+    let nodes = on(&mut app, "File");
+    assert_eq!(
+        find(&nodes, "Open recent").says,
+        "Nothing has been opened yet"
+    );
+}
+
+/// With the notes changed, one of the list asks before it opens over them.
+#[test]
+fn a_recent_one_asks_where_changes_arent_saved() {
+    let (_dir, ctx, mut app) = shown(true);
+    app.recent.add(&text(&fixture("energy.tickwave")));
+    let nodes = after(&mut app, &ctx, WIDE, vec![alt(Key::F)]);
+    let at = find(&nodes, "Open recent").rect.center();
+    let nodes = after(&mut app, &ctx, WIDE, click(at));
+    let at = find(&nodes, "energy.tickwave").rect.center();
+    let nodes = after(&mut app, &ctx, WIDE, click(at));
+    assert!(
+        nodes
+            .iter()
+            .any(|n| n.value == LOSE_ON_OPEN || n.label == LOSE_ON_OPEN)
+    );
+    assert!(app.opening.is_none());
+}
+
+/// The empty window has the list under what it says, whole in the least window. One that's gone
+/// says so and leaves it, and nothing over it moves; another opens.
+#[test]
+fn the_empty_window_opens_a_recent_one() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let gone = dir.path().join("gone.tickwave");
+    let last = fixture("energy.tickwave");
+    let mut app = listing(
+        dir.path(),
+        &[
+            text(&fixture("identify-swd.tickwave")),
+            text(&gone),
+            text(&last),
+        ],
+    );
+    let least = after(&mut app, &ctx, LEAST, vec![]);
+    for node in &least {
+        assert!(node.rect.right() <= LEAST.x, "{node:?}");
+    }
+    let before = after(&mut app, &ctx, WIDE, vec![]);
+    let at = find(&before, "gone.tickwave").rect;
+    let nodes = after(&mut app, &ctx, WIDE, click(at.center()));
+    let said = format!(
+        "There's nothing at {} any more. It's off the list now.",
+        text(&gone)
+    );
+    assert_eq!(app.error, Some(said));
+    assert!(!labels(&nodes).contains(&"gone.tickwave"));
+    assert_eq!(kept(dir.path()).len(), 2);
+    let place = |nodes: &[crate::testing::Node], words: &str| find(nodes, words).rect;
+    let first = "identify-swd.tickwave";
+    assert_eq!(place(&nodes, first), place(&before, first));
+    assert_eq!(place(&nodes, "energy.tickwave"), at, "in its place");
+    let hint = |nodes: &[crate::testing::Node]| {
+        nodes
+            .iter()
+            .find(|n| n.value == HINT || n.label == HINT)
+            .unwrap()
+            .rect
+    };
+    assert_eq!(hint(&nodes), hint(&before));
+    after(&mut app, &ctx, WIDE, click(at.center()));
+    open(&mut app, &ctx, "the last");
+    let name = app.capture.as_ref().unwrap().source.name();
+    assert_eq!(name, "energy.tickwave");
+}
+
+/// The recording shown opens again from the list, as any other does.
+#[test]
+fn a_recent_one_replaces_a_pick_list() {
+    let ctx = desktop_context();
+    let mut app = showing(&ctx, &fixture("identify-swd.tickwave"));
+    let two = ["identify-swd.tickwave", "energy.tickwave"].map(fixture);
+    dropping(&mut app, &ctx, &two);
+    assert!(app.set.is_some());
+    app.open_recent(&ctx, text(&two[1]));
+    open(&mut app, &ctx, "one of the list");
+    assert!(app.set.is_none());
+}
+
+/// Open… on the empty window asks for files, as the File menu's does, and not while it has asked.
+#[test]
+fn the_empty_window_has_a_button_that_opens() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    for places in [vec![], vec![text(&fixture("identify-swd.tickwave"))]] {
+        let mut app = listing(dir.path(), &places);
+        let nodes = after(&mut app, &ctx, WIDE, vec![vec![]]);
+        let button = find(&nodes, "Open…");
+        assert!(!button.off);
+        let pressed = after(&mut app, &ctx, WIDE, click(button.rect.center()));
+        assert!(matches!(app.dialog, Some(Dialog::Open(_))));
+        assert!(find(&pressed, "Open…").off);
+    }
+}

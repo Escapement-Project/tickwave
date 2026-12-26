@@ -333,13 +333,7 @@ fn cancel_leaves_what_was_shown_and_no_spool() {
             .1
     };
     at(&during, said);
-    for control in [
-        "Open…",
-        "Open annotations…",
-        "Channels",
-        "Decoders",
-        "Annotations",
-    ] {
+    for control in ["File", "View", "Channels", "Decoders", "Annotations"] {
         assert_eq!(
             at(&during, control),
             at(&before, control),
@@ -978,10 +972,10 @@ fn a_sidecar_dropped_over_a_table_keeps_it_where_it_still_has_it() {
     }
 }
 
-/// The picker is the toolbar's last control: as it appears with a sidecar's tables and goes with
-/// them, the face chooser before it stays where it was.
+/// The picker is the toolbar's last control but Save: as it appears with a sidecar's tables and goes
+/// with them, the stepper before it stays where it was.
 #[test]
-fn the_picker_comes_and_goes_after_the_face_chooser_moving_nothing() {
+fn the_picker_comes_and_goes_after_the_stepper_moving_nothing() {
     let ctx = desktop_context();
     let dir = tempfile::tempdir().unwrap();
     let recording = crate::testing::fixture("overlaid.tickwave");
@@ -1002,18 +996,17 @@ fn the_picker_comes_and_goes_after_the_face_chooser_moving_nothing() {
         sidecar("bare.annotations.toml", ""),
         sidecar("tabled.annotations.toml", tables),
     );
-    let face = |nodes: &[(String, egui::Rect)]| {
-        (nodes.iter())
-            .find(|(l, _)| l.starts_with("Day or night"))
+    let last = |nodes: &[(String, egui::Rect)]| {
+        (nodes.iter().find(|(l, _)| l == "›"))
             .map(|(_, r)| *r)
-            .expect("the face chooser")
+            .expect("the stepper")
     };
     let picker =
         |nodes: &[(String, egui::Rect)]| nodes.iter().any(|(l, _)| l == "Persistence view");
     let shown = Capture::open(&ctx, recording.clone(), Some(bare.clone())).unwrap();
     let mut app = app(Some(shown));
     let nodes = run_until(&mut app, &ctx, SIZE, "drawn", |_| true);
-    let at = face(&nodes);
+    let at = last(&nodes);
     assert!(!picker(&nodes), "no picker without tables");
     for (dropped, shows) in [(tabled, true), (bare, false)] {
         dropping(&mut app, &ctx, &[dropped]);
@@ -1022,6 +1015,6 @@ fn the_picker_comes_and_goes_after_the_face_chooser_moving_nothing() {
         });
         let nodes = run_until(&mut app, &ctx, SIZE, "drawn", |_| true);
         assert_eq!(picker(&nodes), shows);
-        assert_eq!(face(&nodes), at, "the face chooser stays");
+        assert_eq!(last(&nodes), at, "the stepper stays");
     }
 }
