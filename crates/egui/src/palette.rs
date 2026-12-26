@@ -50,10 +50,15 @@ pub struct Palette {
     pub attention_ink: Color32,
     /// The selection.
     pub wash: Color32,
+    /// What lies over the window behind a dialog, darker than either face: ink would brighten the
+    /// dark one.
+    pub backdrop: Color32,
     /// The axes' figures.
     pub figures: FontId,
     /// Lane names, the notes' labels and the graph's hints.
     pub labels: FontId,
+    /// A dialog's title.
+    pub title: FontId,
     /// The opacity of a column that touches a loss, and of a flagged sample.
     pub pale: f32,
     /// The opacity of a column's band between its least and greatest value.
@@ -73,10 +78,11 @@ impl Palette {
     /// and lane names in the weak text colour, rules mixed from the text colour into the panel's,
     /// at 22 %, the anchor rule at 45 % and a grip at 75 %, a panel's head at 6 %, the selection and
     /// lost time washed with the text colour, the attention colour from the theme's warning colour;
-    /// figures and labels in the host's monospace font at 11 points; the web's opacities and its
-    /// line weight, 1.5 points, and a decoded part's fill at 0.18, which the web does not draw. The
-    /// trace takes the recording's stored colour where it has one, on the theme's face, and the host
-    /// sets no role's look, series colour or line pattern.
+    /// a dialog over black at 30 %, 50 % on a dark theme; figures and labels in the host's
+    /// monospace font at 11 points and a dialog's title in its proportional one at 18; the web's
+    /// opacities and its line weight, 1.5 points, and a decoded part's fill at 0.18, which the web
+    /// does not draw. The trace takes the recording's stored colour where it has one, on the
+    /// theme's face, and the host sets no role's look, series colour or line pattern.
     pub fn from_visuals(v: &Visuals) -> Self {
         let ink = v.text_color();
         Self {
@@ -95,8 +101,10 @@ impl Palette {
             attention_fill: ink,
             attention_ink: v.warn_fg_color,
             wash: ink.gamma_multiply(0.12),
+            backdrop: Color32::from_black_alpha(if v.dark_mode { 128 } else { 77 }),
             figures: FontId::monospace(11.0),
             labels: FontId::monospace(11.0),
+            title: FontId::proportional(18.0),
             pale: 0.35,
             fill: 1.0,
             shade: 0.12,
@@ -197,6 +205,7 @@ impl From<&escapement_tickwave_desktop::Face> for Palette {
             .collect();
         p.figures = Role::Figures.font();
         p.labels = Role::Code.font();
+        p.title = Role::Title.font();
         p
     }
 }
@@ -309,6 +318,22 @@ mod tests {
             let p = Palette::from_visuals(&v);
             for on in [p.surface, p.raised] {
                 assert!(contrast(p.grip, on) >= 3.0, "{:?} on {on:?}", p.grip);
+            }
+        }
+    }
+
+    /// What is behind a dialog goes darker, at night too, where the ink would light it.
+    #[test]
+    fn a_dialog_darkens_what_is_behind_it() {
+        let stock = [egui::Visuals::light(), egui::Visuals::dark()];
+        let stock = stock.map(|v| (Palette::from_visuals(&v), v.panel_fill));
+        let faces = [&DAY, &NIGHT].map(|face| (Palette::from(face), face.page));
+        for (p, page) in stock.into_iter().chain(faces) {
+            let behind = page.blend(p.backdrop);
+            for (now, was) in behind.to_array().into_iter().zip(page.to_array()).take(3) {
+                let left = f32::from(now) / f32::from(was);
+                let meant = if p.dark { 0.5 } else { 0.7 };
+                assert!((left - meant).abs() < 0.06, "{page:?} to {behind:?}");
             }
         }
     }

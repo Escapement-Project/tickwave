@@ -3565,6 +3565,51 @@ fn a_save_with_nothing_changed_makes_no_change() {
     assert!(offers(&mut h, "Use my settings"), "the reader's still kept");
 }
 
+/// A form's names are in one column and its fields in another, each name level with its field, and
+/// its buttons end where the fields do, Save last.
+#[test]
+fn a_forms_fields_and_buttons_are_lined_up() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let mut h = configuring(SWD, 0..50_000);
+    // A host's buttons may be taller than its fields.
+    (h.ctx).all_styles_mut(|s| s.spacing.button_padding = egui::vec2(11.0, 7.0));
+    stepped(&mut h, "decoded", finished);
+    super::open_form(&mut h, "SWD");
+    let place = |role, name: &str| h.get(by().label(name).role(role)).rect();
+    let names = ["SWCLK", "Turnaround cycles", "Ignore pulses under"];
+    let fields = [
+        place(Role::ComboBox, names[0]),
+        place(Role::TextInput, names[1]),
+        place(Role::TextInput, names[2]),
+    ];
+    // The name's own words, not its field, which is named by them.
+    let words = names.map(|name| {
+        let mut all: Vec<_> = (h.query_all(by().value(name).role(Role::Label)))
+            .map(|n| n.rect())
+            .collect();
+        all.sort_by(|a, b| b.left().total_cmp(&a.left()));
+        all[0]
+    });
+    for k in 0..3 {
+        assert_eq!(words[k].left(), words[0].left(), "{}", names[k]);
+        assert_eq!(fields[k].left(), fields[0].left(), "{}", names[k]);
+        assert_eq!(fields[k].height(), fields[0].height(), "{}", names[k]);
+        let off = words[k].center().y - fields[k].center().y;
+        assert!(off.abs() <= 1.0, "{} is {off} off its field", names[k]);
+    }
+    let [reset, cancel, save] = ["Reset", "Cancel", "Save"].map(|words| place(Role::Button, words));
+    assert!(reset.right() < cancel.left() && cancel.right() < save.left());
+    // The dialog is in the window's middle, with the same room at either side.
+    let middle = h.ctx.content_rect().center().x;
+    let end = 2.0 * middle - words[0].left();
+    // Each button's width is rounded up in laying them out.
+    assert!(
+        (0.0..=3.0).contains(&(end - save.right())),
+        "{save:?}, the end {end}"
+    );
+}
+
 /// The dialog says why of a change it sent while open alone: SWD added twice is refused, saying so
 /// in its form; closed, and opened again on the add list or SWD's form, it says nothing of it.
 #[test]

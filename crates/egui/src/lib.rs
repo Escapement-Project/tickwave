@@ -20,6 +20,7 @@ mod graph;
 pub mod grip;
 mod keyboard;
 pub mod keys;
+pub mod modal;
 mod notes;
 mod palette;
 #[cfg(feature = "decode")]

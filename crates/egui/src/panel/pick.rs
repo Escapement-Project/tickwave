@@ -194,9 +194,12 @@ pub(crate) fn filtered(
         taken = shown.get(t.lit).map(|(c, _)| *c);
         field.request_focus();
     }
+    // In line with what the field holds.
+    let room = egui::Margin::symmetric(ui.spacing().button_padding.x as i8, 2);
     egui::ScrollArea::vertical()
         .max_height(280.0)
         .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             if shown.is_empty() {
                 ui.label(RichText::new("Nothing matches").color(palette.ink_2));
             }
@@ -212,6 +215,7 @@ pub(crate) fn filtered(
                 let r = egui::Frame::new()
                     .fill(fill)
                     .corner_radius(4.0)
+                    .inner_margin(room)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         match choice.ticked {
