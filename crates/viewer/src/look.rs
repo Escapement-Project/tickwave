@@ -288,6 +288,39 @@ pub(crate) fn ends<R>(
     laid.inner
 }
 
+/// `at` as the part of a panel under its list: what `foot` lays out from the left in a row at its
+/// foot, where that stays, and over it what `add` does, which scrolls under the id `name`. The room
+/// it was to `keep` clear between them, `keep` points tall.
+pub(crate) fn footed(
+    ui: &mut Ui,
+    (at, keep): (Rect, f32),
+    name: &str,
+    foot: impl FnOnce(&mut Ui),
+    add: impl FnOnce(&mut Ui),
+) -> Rect {
+    let row = at.with_min_y(at.bottom() - 2.0 * f32::from(BAND) - TALL);
+    let kept = at.with_min_y(row.top() - keep).with_max_y(row.top());
+    let over = at.with_max_y(kept.top());
+    let build = egui::UiBuilder::new().id_salt(name).max_rect(over);
+    let ui_over = &mut ui.new_child(build);
+    ui_over.shrink_clip_rect(over);
+    ui_over.spacing_mut().item_spacing.y = 0.0;
+    egui::ScrollArea::vertical()
+        .id_salt(name)
+        .auto_shrink([false, false])
+        .show(ui_over, add);
+    let edge = ui.visuals().widgets.noninteractive.bg_stroke;
+    ui.painter().hline(row.x_range(), row.top() + 0.5, edge);
+    let build = egui::UiBuilder::new()
+        .id_salt((name, "foot"))
+        .max_rect(row.shrink2(vec2(f32::from(SIDES), f32::from(BAND))))
+        .layout(egui::Layout::left_to_right(egui::Align::Center));
+    let row = &mut ui.new_child(build);
+    row.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
+    foot(row);
+    kept.shrink2(vec2(f32::from(SIDES), 0.0))
+}
+
 /// What `add` lays out from the left end of a row, in `width` of it and as tall as a button: what
 /// follows it in the row stands in the same place whatever it holds.
 pub(crate) fn cell<R>(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui) -> R) -> R {

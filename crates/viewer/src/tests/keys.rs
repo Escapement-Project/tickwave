@@ -387,11 +387,10 @@ fn scene(place: Place, press: Press) -> Scene {
         places::CHOICES => {
             let mut scene = swd();
             scene.click(a(Role::Tab, "Annotations"));
-            scene.click(a(Role::Button, "Edit"));
             scene
                 .capture()
                 .set_selection(Some(377_050_000..377_060_000));
-            scene.click(a(Role::Button, "New annotation"));
+            scene.click(a(Role::Button, "New…"));
             let label = scene.find(a(Role::Label, "Kind")).1;
             let field = egui::pos2(label.right() + 120.0, label.center().y);
             click(&mut scene.app, &scene.ctx, field);
@@ -438,7 +437,12 @@ fn scene(place: Place, press: Press) -> Scene {
             let sidecar = crate::testing::fixture("persistence.annotations.toml");
             let mut scene = Scene::recording("identify-swd.tickwave", Some(sidecar));
             scene.click(a(Role::Tab, "Annotations"));
-            scene.at(a(Role::Button, "Hand-written"))
+            // The second of the file's two, or the first, which can go down.
+            let down = press == crate::keys::DOWN;
+            scene.at(a(
+                Role::Button,
+                if down { "The read" } else { "Hand-written" },
+            ))
         }
         place => panic!("no scene for {place:?}: a key is given there, so it needs one"),
     }

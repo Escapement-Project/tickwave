@@ -111,10 +111,14 @@ fn window(
     ui.scope_builder(foot, |ui| {
         capture.times(ui, palette, body.plot.as_ref(), ui.available_width());
         capture.clear_and_copy(ui);
-        if let Some(said) = capture.status_line() {
+        if let Some(said) = capture.failure().or(capture.status_line()) {
             ui.label(said);
         }
         if capture.notes_changed() {
+            let discard = egui::Button::new("Discard changes…");
+            if ui.add_enabled(capture.discards(), discard).clicked() {
+                capture.ask_discard();
+            }
             let on = capture.to_save().is_ok();
             pressed.save |= ui.add_enabled(on, egui::Button::new("Save")).clicked();
         }
@@ -365,6 +369,8 @@ impl Scene {
     /// one that is on: a dialog's Save is labelled as the toolbar's behind it, which is off, and the
     /// nodes come in no order.
     fn press(&mut self, label: &str) {
+        // A dialog's first frame measures it and shows none of it.
+        self.whole(vec![]);
         let out = self.whole_output(vec![]);
         let mut nodes = nodes_of(&out);
         out.drop_without_applying_deltas();
@@ -378,19 +384,15 @@ impl Scene {
         self.click(node.rect.center());
     }
 
-    /// Edit pressed, and frames until the editor has read the sidecar.
-    fn edit(&mut self) {
-        self.press_edit();
+    /// The Annotations tab shown, with room for the whole form under the list, and frames until its
+    /// document has read the sidecar and the list the recording's annotations.
+    fn annotations(&mut self) {
+        self.tabs.show(Tab::Annotations);
+        self.panel.split.height = 560.0;
         self.until("the sidecar read", |s| {
             s.annotating.editing.document().is_some()
         });
-        self.whole(vec![]);
-    }
-
-    /// Presses Edit, in the Annotations tab.
-    fn press_edit(&mut self) {
-        self.tabs.show(Tab::Annotations);
-        self.press("Edit");
+        self.catalogued();
     }
 
     fn view_item(&mut self, item: &str) {
@@ -409,32 +411,38 @@ impl Scene {
         self.whole(vec![]);
     }
 
-    /// The editor list's row of `id`, brought into the window: the editor's body turned to
-    /// its foot first, so the whole list is in the window, then the list to its top and down
-    /// a row at a time until the row is. The nodes of the frame it shows in.
-    fn show_row(&mut self, id: &str) -> (egui::Rect, Vec<(String, egui::Rect)>) {
-        let size = self.size;
-        let body = egui::pos2(size.x - 300.0, 150.0);
-        self.turn(body, -10_000.0);
-        let list = egui::pos2(size.x - 200.0, size.y - FOOT - 30.0);
-        self.turn(list, 100_000.0);
-        // What the list, at its top, left of the wheel turned the body.
-        self.turn(body, -10_000.0);
-        for _ in 0..200 {
-            let nodes = self.whole(vec![]);
-            if let Some(r) = row_of(&nodes, id).filter(|r| r.bottom() <= size.y - FOOT) {
-                return (r, nodes);
+    /// The list's row of annotation `id`, turned into sight where it isn't.
+    fn show_row(&mut self, id: &str) -> Node {
+        let tick = (self.timebase, self.cursor_step);
+        let search = *at(&self.whole(vec![]), "Go");
+        let list = egui::pos2(search.left() - 100.0, search.bottom() + 60.0);
+        for _ in 0..20 {
+            let row = self.navigating.navigation.row(id, tick);
+            let (top, turned, says) = row.unwrap_or_else(|| panic!("{id} in the list"));
+            let nodes = self.seen().0;
+            let is = |n: &Node| n.label == says[0] && n.says.replace('\u{a0}', " ") == says[1];
+            let whole = |n: &Node| (turned..=turned + 100.0).contains(&top) || !is(n);
+            if let Some(row) = nodes.into_iter().find(|n| is(n) && whole(n)) {
+                return row;
             }
-            self.turn(list, -30.0);
+            self.turn(list, turned - (top - 20.0).max(0.0));
         }
-        let nodes = self.whole(vec![]);
-        panic!("{id}'s row never in the window: {nodes:?}");
+        panic!("{id}'s row never in sight");
     }
 
-    /// Clicks the editor list's row of `id`, brought into the window first.
+    /// Clicks the list's row of annotation `id`.
     fn press_row(&mut self, id: &str) {
-        let (r, _) = self.show_row(id);
-        self.click(r.center());
+        let row = self.show_row(id);
+        self.click(row.rect.center());
+    }
+
+    /// Annotation `id` in the form: its row clicked, and Edit pressed where the form isn't open.
+    fn edit(&mut self, id: &str) {
+        self.press_row(id);
+        if !self.annotating.editor_open {
+            self.press("Edit");
+        }
+        self.whole(vec![]);
     }
 
     /// The wheel turned `by` points over `at`, and the frames that ease it.
@@ -454,9 +462,12 @@ impl Scene {
 
     /// Frames until the document has taken in what its worker did.
     fn landed(&mut self) {
-        self.heard_until("the change landed", |said| {
-            !said.iter().any(|l| l == "Working…")
+        self.whole(vec![]);
+        self.until("the change landed", |s| {
+            let document = s.annotating.editing.document();
+            document.is_none_or(annotation_edit::Document::idle)
         });
+        self.whole(vec![]);
     }
 
     /// Frames until the lane's page holds `id`, or no longer does.
@@ -484,28 +495,16 @@ impl Scene {
         });
     }
 
-    /// The form's title: the strong label over its Add or Apply.
+    /// The form's title, over its first field.
     fn title(&mut self) -> String {
+        use egui::accesskit::Role;
         let nodes = self.seen().0;
-        let button = (nodes.iter())
-            .filter(|n| n.role == egui::accesskit::Role::Button)
-            .find(|n| n.label == "Add" || n.label == "Apply")
-            .expect("Add or Apply")
-            .rect;
-        (nodes.iter())
-            .filter(|n| n.role == egui::accesskit::Role::Label)
-            .filter(|n| {
-                n.rect.bottom() <= button.top() + 1.0 && n.rect.left() >= button.left() - 1.0
-            })
-            .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
-            .map(|n| {
-                if n.label.is_empty() {
-                    n.value.clone()
-                } else {
-                    n.label.clone()
-                }
-            })
-            .expect("the form's title")
+        let mut labels: Vec<&Node> = nodes.iter().filter(|n| n.role == Role::Label).collect();
+        labels.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        let first = (labels.iter().rposition(|n| n.value == "Label")).expect("the form's fields");
+        let left = labels[first].rect.left();
+        let title = (labels[..first].iter()).rfind(|n| (n.rect.left() - left).abs() < 1.0);
+        title.expect("the form's title").value.clone()
     }
 
     /// Clicks the button `label` names in the ask about the form's changes, not the form's
@@ -640,14 +639,6 @@ fn identify_copy(sidecar: bool) -> (tempfile::TempDir, PathBuf) {
         }
     }
     (dir, recording)
-}
-
-/// The editor list's row of annotation `id`: its words start with the id.
-fn row_of(nodes: &[(String, egui::Rect)], id: &str) -> Option<egui::Rect> {
-    let (dot, comma) = (format!("{id} · "), format!("{id}, "));
-    (nodes.iter())
-        .find(|(l, _)| l == id || l.starts_with(&dot) || l.starts_with(&comma))
-        .map(|(_, r)| *r)
 }
 
 /// The ids of the notes the graph's answer holds in its window: the lane's page.

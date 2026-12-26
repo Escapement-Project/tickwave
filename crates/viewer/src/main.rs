@@ -2039,6 +2039,11 @@ impl eframe::App for App {
         if pressed.setup && idle {
             self.pick_setup(&ctx, frame);
         }
+        if pressed.discard
+            && let Some(capture) = &mut self.capture
+        {
+            capture.ask_discard();
+        }
         if pressed.save || pressed.save_to.is_some() {
             self.save(&ctx, frame, pressed.save_to);
         }
@@ -2369,10 +2374,23 @@ mod tests {
         }
     }
 
-    /// Presses Edit, in the Annotations tab.
-    fn press_edit(app: &mut App, ctx: &Context) {
+    /// The Annotations tab opened, and frames until its document has read the sidecar and the list
+    /// the recording's annotations.
+    fn annotations(app: &mut App, ctx: &Context) {
         open_tab(app, Tab::Annotations);
-        press(app, ctx, "Edit");
+        until(app, ctx, "the document", |app| {
+            app.capture.as_ref().unwrap().document().is_some()
+        });
+        until_said(app, ctx, |says| says != "Reading annotations…");
+    }
+
+    /// Frames until all of what one says is as `right` has it.
+    fn until_said(app: &mut App, ctx: &Context, right: impl Fn(&str) -> bool) {
+        let t = std::time::Instant::now();
+        while !quiet(app, ctx).iter().all(|(l, _)| right(l)) {
+            assert!(t.elapsed() < crate::testing::HANGS, "still said");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
     }
 
     /// Chooses `entry` of `menu`, which its key follows where it has one.
@@ -2417,18 +2435,10 @@ mod tests {
         (dir, ctx, app)
     }
 
-    /// A note added in the editor where a click in the plot put cursor A: the annotations then
+    /// A note added in the form where a click in the plot put cursor A: the annotations then
     /// have a change not saved.
     fn add_a_note(app: &mut App, ctx: &Context) {
-        press_edit(app, ctx);
-        let t = std::time::Instant::now();
-        while !quiet(app, ctx).iter().any(|(l, _)| l == "New annotation") {
-            assert!(
-                t.elapsed() < std::time::Duration::from_secs(20),
-                "the editor"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        annotations(app, ctx);
         let plot = (quiet(app, ctx).into_iter())
             .find(|(l, _)| l.starts_with("Plot."))
             .unwrap()
@@ -2440,13 +2450,7 @@ mod tests {
                 .as_ref()
                 .is_some_and(|c| c.placed()[0].is_some())
         });
-        let nodes = quiet(app, ctx);
-        let button = (nodes.iter())
-            .filter(|(l, _)| l == "New annotation")
-            .map(|(_, r)| *r)
-            .min_by(|a, b| a.top().total_cmp(&b.top()))
-            .unwrap();
-        click(app, ctx, button.center());
+        press(app, ctx, "New…");
         press(app, ctx, "Add");
         until(app, ctx, "the change", |app| {
             app.capture.as_ref().is_some_and(|c| c.editing_changed())

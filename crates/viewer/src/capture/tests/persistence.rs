@@ -355,10 +355,10 @@ fn an_edit_landing_reads_the_tables_again() {
     let sidecar = tabled_sidecar(dir.path(), "");
     let size = egui::vec2(1400.0, 900.0);
     let mut scene = Scene::open(fixture("overlaid.tickwave"), Some(sidecar), size);
-    scene.edit();
+    scene.annotations();
     scene.folding.tables.clear();
     scene.state.selection = Some(10_000..12_000);
-    scene.press("New annotation");
+    scene.press("New…");
     scene.press("Add");
     scene.landed();
     assert_eq!(

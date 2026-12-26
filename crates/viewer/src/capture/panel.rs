@@ -7,14 +7,13 @@ use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::split::Split;
 
+use super::Capture;
 use super::right_click::On;
-use super::{Capture, MERGE_UNEDITED};
-use crate::annotation_edit::{self, Document};
+use crate::annotation_edit::Document;
 use crate::asked::READ_BY;
 use crate::capture_list::Listed;
 use crate::keys::{self, APP};
 use crate::look;
-use crate::navigation::DestinationRequest;
 use crate::side::{MARGIN, Room, Seat, Size, Tab};
 
 /// A decoder's row, and how many of them show at most: past that they scroll. A low panel shows
@@ -22,10 +21,6 @@ use crate::side::{MARGIN, Room, Seat, Size, Tab};
 const ROW: f32 = 34.0;
 const ROWS: usize = 4;
 const SHARE: f32 = 0.35;
-/// The share of the panel's height the annotation chosen has under the list, and its least and its
-/// most.
-const CHOSEN: f32 = 0.3;
-const CHOSEN_HEIGHT: std::ops::RangeInclusive<f32> = 84.0..=200.0;
 /// The details' rows whose values are figures alone, set in the figures font.
 const FIGURES: [&str; 4] = ["Length", "One tick", "Size", "Content id"];
 
@@ -114,11 +109,15 @@ impl Capture {
             match tab {
                 Tab::Channels => listed = self.channels_tab(panel, palette, converting),
                 Tab::Decoders => self.decoders_tab(panel, palette, &mut size.split),
-                Tab::Annotations => self.annotations_tab(panel, palette),
+                Tab::Annotations => self.annotations_tab(panel, palette, &mut size.split),
                 Tab::Measure => self.measure_tab(panel, palette),
                 Tab::Recording => self.recording_tab(panel, palette, read),
             }
         }
+        if tab != Some(Tab::Annotations) {
+            self.annotating.together = None;
+        }
+        self.annotating.editing.ask(&ctx, palette);
         self.leave_panel(ui, plot.as_ref(), within, over(&at), popup);
         self.right_click_menu(&ctx);
         Body {
@@ -269,78 +268,6 @@ impl Capture {
 
     fn start_decoding(&mut self, ctx: &egui::Context, recipe: Recipe) {
         (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
-    }
-
-    /// The annotations: the list with its search and its kinds over the one chosen, or with Edit
-    /// on, the form in their place.
-    fn annotations_tab(&mut self, ui: &mut Ui, palette: &Palette) {
-        let editable = self.stage.merging().is_none();
-        let mut pressed = false;
-        look::head(ui, "Annotations", None, |ui| {
-            let edit = egui::Button::selectable(self.annotating.editor_open, "Edit")
-                .frame_when_inactive(true);
-            pressed = (ui.add_enabled(editable, edit))
-                .on_disabled_hover_text(MERGE_UNEDITED)
-                .clicked();
-        });
-        if pressed {
-            self.annotating.editor_open ^= true;
-            self.toggle_editor(ui.ctx());
-        }
-        if self.annotating.editor_open {
-            let plot = annotation_edit::Plot {
-                selection: self.state.selection.clone(),
-                cursors: self.cursors.resolved_ticks(),
-            };
-            look::band(ui, |ui| self.annotating.editing.show(ui, &plot, palette));
-            return;
-        }
-        self.navigating.navigation.left_out_ui(ui);
-        // As tall whichever is chosen, so the list stays as it is while the reader goes through it.
-        let whole = ui.available_height();
-        let chosen = (whole * CHOSEN)
-            .clamp(*CHOSEN_HEIGHT.start(), *CHOSEN_HEIGHT.end())
-            .round();
-        let list = egui::vec2(ui.available_width(), (whole - chosen).max(0.0));
-        let layout = egui::Layout::top_down(egui::Align::Min);
-        let target = ui
-            .allocate_ui_with_layout(list, layout, |ui| {
-                let target = self.navigating.navigation.panel(ui);
-                ui.set_min_height(list.y);
-                target
-            })
-            .inner;
-        egui::ScrollArea::vertical()
-            .id_salt("the annotation chosen")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                look::band(ui, |ui| {
-                    self.annotating.details(
-                        ui,
-                        palette,
-                        self.navigating.navigation.selected(),
-                        &self.channels,
-                        &self.viewer,
-                    );
-                });
-            });
-        match target {
-            Some(DestinationRequest::Destination(to)) => {
-                if let Some(id) = self.navigating.navigation.selected_id() {
-                    (self.navigating).show(&mut self.state, &id, Some(to), self.length);
-                }
-            }
-            Some(DestinationRequest::Id(id)) => {
-                self.navigating.citation = None;
-                self.navigating.problem = None;
-                self.navigating.target = Some(id);
-                self.poll_navigation();
-            }
-            Some(DestinationRequest::Menu { id, at }) => {
-                self.right_click.ask(at, On::Note(id));
-            }
-            None => {}
-        }
     }
 
     /// The recording's details, a label and a value a row, the last saying when a program `read`

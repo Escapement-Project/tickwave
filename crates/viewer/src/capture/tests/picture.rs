@@ -151,7 +151,9 @@ fn a_picture_takes_the_decoded_tracks_and_leaves_the_panel() {
 fn a_picture_leaves_out_a_lane_that_holds_no_notes() {
     let (_dir, recording) = identify_copy(false);
     let mut scene = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    scene.edit();
+    scene.annotations();
+    scene.state.selection = Some(377_000_000..377_100_000);
+    scene.press("New…");
     scene.until("the view's answer", |s| {
         s.viewer_answered() && !s.viewer_busy()
     });

@@ -5,6 +5,7 @@ mod decoding;
 mod folding;
 mod left;
 mod navigating;
+mod notes_tab;
 mod panel;
 mod readout;
 mod right_click;
@@ -456,12 +457,15 @@ impl Capture {
     pub(super) fn follow_document(&mut self, ctx: &egui::Context) {
         self.take_recipe(ctx);
         if let Some(shaping) = self.stage.shaping() {
-            let moves = (shaping.shape.moves().into_iter())
+            let moves: Vec<_> = (shaping.shape.moves().into_iter())
                 .filter_map(|(c, d)| Some((self.channels.get(c)?.name.clone(), d)))
                 .collect();
+            self.navigating.navigation.shaped(&moves);
             self.annotating.editing.shaped(moves);
         }
-        match self.annotating.editing.poll(ctx) {
+        let landed = self.annotating.editing.poll(ctx);
+        let changed = landed.is_some();
+        match landed {
             Some(Landed::Shown { aliases }) => {
                 self.navigating
                     .navigation
@@ -501,10 +505,28 @@ impl Capture {
             }
             None => {}
         }
-        if let Some(show) = self.annotating.editing.take_show() {
-            self.navigating
-                .show(&mut self.state, &show.id, Some(show.at), self.length);
+        let navigation = &mut self.navigating.navigation;
+        if let Some(document) = self.annotating.editing.document() {
+            // One deleted goes from the panel at once, not once the catalog is read again.
+            let gone = |id: String| !document.has(&id);
+            if changed && navigation.selected_id().is_some_and(gone) {
+                navigation.unselect();
+            }
         }
+        if let Some(id) = self.annotating.editing.take_left()
+            && navigation.selected_id().as_ref() != Some(&id)
+        {
+            navigation.select_id(&id);
+        }
+        if let Some(id) = self.annotating.editing.take_show() {
+            let to = self.navigating.navigation.destination(&id);
+            self.navigating.show(&mut self.state, &id, to, self.length);
+        }
+        let plot = self.plot();
+        if let Some(document) = self.annotating.editing.document_mut() {
+            document.spanned(&plot);
+        }
+        self.shut_form();
     }
 
     /// Where the decoders differ from those last bound or written, their tables go into the
@@ -545,13 +567,6 @@ impl Capture {
                     held: self.stage.shaping().is_some(),
                 },
             );
-        }
-    }
-
-    /// Opens or closes the editor; opening it the first time reads the sidecar on a worker.
-    fn toggle_editor(&mut self, ctx: &egui::Context) {
-        if self.annotating.editor_open {
-            self.open_document(ctx, self.navigating.navigation.selected_id());
         }
     }
 
@@ -751,14 +766,14 @@ impl Capture {
     }
 
     /// The status at the foot where no problem shows: how far a Save has got, what the navigation
-    /// is under way with, else, with the editor closed (open, it says so itself), where a copy of
-    /// the notes went, or the save state while there are changes not saved or why the decoders'
-    /// change didn't go into the sidecar, else what reading the annotations left out, or what a
-    /// conversion found.
+    /// is under way with, else where a copy of the notes went, or their save state while there are
+    /// changes not saved, why the decoders' change didn't go into the sidecar, or while the form is
+    /// open, that they are; else what reading the annotations left out, or what a conversion found.
     pub fn status_line(&self) -> Option<String> {
         let saving = || self.stage.shaping().and_then(Shaping::saves);
-        let notes = self.unseen().and_then(|d| {
-            let state = (d.changed() || d.unwritten().is_some()).then(|| d.state());
+        let notes = self.annotating.editing.document().and_then(|d| {
+            let says = d.changed() || d.unwritten().is_some() || self.annotating.editor_open;
+            let state = Some(d.state()).filter(|state| says && !state.is_empty());
             d.notice().map(str::to_owned).or(state)
         });
         (saving().or_else(|| self.navigating.status()))
@@ -778,7 +793,12 @@ impl Capture {
         }
     }
 
-    /// The annotation document while the editor, which says how it stands, isn't shown.
+    /// Whether the form of a note is open.
+    pub fn editing(&self) -> bool {
+        self.annotating.editor_open
+    }
+
+    /// The annotation document while its form, which says what went wrong, isn't shown.
     fn unseen(&self) -> Option<&Document> {
         let shown = self.annotating.editor_open && self.tabs.open == Some(Tab::Annotations);
         (self.annotating.editing.document()).filter(|_| !shown)
@@ -875,6 +895,23 @@ impl Capture {
     /// its own Save writes.
     pub fn notes_changed(&self) -> bool {
         (self.annotating.editing.document()).is_some_and(|d| d.changed() && !d.held())
+    }
+
+    /// Whether the notes' changes can be put back now.
+    pub fn discards(&self) -> bool {
+        self.notes_changed()
+            && self
+                .annotating
+                .editing
+                .document()
+                .is_some_and(Document::idle)
+    }
+
+    /// Asks whether to put the notes and the decoders back as they were last saved.
+    pub fn ask_discard(&mut self) {
+        if let Some(document) = self.annotating.editing.document_mut() {
+            document.ask_discard();
+        }
     }
 
     /// What Save writes now, or why it writes nothing.
@@ -1636,10 +1673,10 @@ impl Capture {
                 if has_trace {
                     graph = graph.height(height - tracks);
                 }
-                // While editing, the lane stays, saying so where it holds nothing. Closed, it stays
-                // while the annotations hold any: `Notes::Annotated` alone keeps its first
-                // layout's decision, so a capture opened with none would lose the lane as the
-                // editor that gave it its first note closes.
+                // While the form is open, the lane stays, saying so where it holds nothing. Closed,
+                // it stays while the annotations hold any: `Notes::Annotated` alone keeps its first
+                // layout's decision, so a capture opened with none would lose the lane as the form
+                // that gave it its first note closes.
                 if self.annotating.editor_open {
                     graph = graph.notes(Notes::Always).empty_notes(EMPTY_LANE);
                 } else if self.navigating.navigation.annotated() {
@@ -1666,7 +1703,7 @@ impl Capture {
                         self.bring(ui.ctx(), Tab::Annotations);
                         // While editing, the form takes it, asking first where it has changes.
                         if self.annotating.editor_open {
-                            self.annotating.editing.pick_id(&note.id);
+                            self.annotating.editing.pick_id(&note.id, false);
                         }
                     }
                     #[cfg(feature = "figures")]

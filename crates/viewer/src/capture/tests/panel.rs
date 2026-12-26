@@ -124,7 +124,7 @@ fn the_strip_is_one_tab_stop_which_the_arrows_go_through() {
 fn escape_in_the_panel_goes_back_to_the_plot() {
     let first = [
         (Tab::Channels, "More for SWCLK"),
-        (Tab::Annotations, "Edit"),
+        (Tab::Annotations, "New…"),
         (Tab::Measure, "Channel for periods"),
     ];
     for size in [WIDE, SMALL] {
@@ -391,12 +391,12 @@ fn a_click_on_the_plot_brings_up_the_tab_of_what_is_there() {
     scene.whole(vec![]);
     assert_eq!(click(&mut scene, item), Some(Tab::Decoders));
     assert_eq!(click(&mut scene, note), Some(Tab::Annotations));
-    scene.edit();
+    scene.annotations();
     assert_eq!(click(&mut scene, item), Some(Tab::Decoders), "no changes");
     scene.tabs.show(Tab::Annotations);
     scene.whole(vec![]);
     scene.state.selection = Some(377_110_000..377_112_000);
-    scene.press("New annotation");
+    scene.press("New…");
     scene.retype("Label", "typed");
     assert_eq!(scene.typed("Label"), "typed");
     assert_eq!(click(&mut scene, item), Some(Tab::Annotations));
@@ -485,7 +485,7 @@ fn what_is_pressed_is_28_high() {
                 "More for the List",
             ],
         ),
-        (Tab::Annotations, &["Edit", "Go"]),
+        (Tab::Annotations, &["New…", "Go"]),
     ] {
         scene.tabs.show(tab);
         scene.whole(vec![]);
