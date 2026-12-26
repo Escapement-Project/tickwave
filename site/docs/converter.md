@@ -260,6 +260,56 @@ A channel's move is in its own instrument's ticks, since that's where its edges 
 
 [`tickwave verify`](#checking-a-recording-against-its-capture) checks a merged recording against the recordings it merged. It goes by what the merged recording states, not by the options it was given.
 
+## Looking at a capture you don't know
+
+`tickwave look` says what each channel does and what stands out. Start there when somebody sends you a capture, or when an agent has to find its way in one:
+
+```sh
+tickwave look bench.vcd
+```
+
+```text
+bench.vcd: 142.894399 ms, 3 channels, ticks of 1 ns, blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6
+Times are from the capture's start.
+
+LOG: starts high, 6,576 edges from 1 ms to 141.894399 ms, high 64.6 % of the time
+  pulses, nearly all multiples of 8.681 us: 8.681 us × 3,888, 17.36 us × 1,696, 26.04 us × 608, 34.72 us × 156 and 6 other lengths
+  16 bursts 3.106 ms apart, all alike: 410 edges in 5.894 ms, the first from 1 ms
+RELAY: starts low, rises at 10.714461 ms, falls at 28.714461 ms, rises at 46.714461 ms, falls at 64.714461 ms, rises at 83.05302 ms, falls at 101.05302 ms, rises at 119.05302 ms, falls at 137.05302 ms
+FAN: starts low, 3,458 edges from 0.003 ms to 141.867909 ms, high 49.7 % of the time
+  pulses: 41.04 us × 3,457
+
+Unlike the rest
+  LOG: 24 pulses that last no whole number of 8.681 us, in 8 places: 10.715161 ms, 28.715161 ms, 46.715161 ms, 64.715161 ms, 83.05372 ms, 101.05372 ms, 119.05372 ms, 137.05372 ms
+    All 8 lie within 700 ns of an edge of RELAY, 700 ns after it at the median. RELAY has 8 edges
+    The edges of FAN come no nearer than chance would have them
+
+Reads as
+  UART, LOG, without a decoding error from 0 ms to 80 ms: 612 bytes, at 115,200 baud by its pulses
+    tickwave decode bench.vcd -d uart:line=LOG,baud=115200 --list
+
+What wasn't looked at
+  Protocols other than UART, SWD, I2C and CAN weren't tried. `tickwave decoders` lists what there is
+
+Next
+  every burst and length of one channel:
+    tickwave look bench.vcd LOG
+  a picture of the first odd place:
+    tickwave render bench.vcd --window 10.6ms..10.81ms -o look-1.png
+```
+
+This capture was made for the example. A relay's edges put short spikes on a serial line.
+
+- **Each channel** comes first. `8.681 us × 3,888` is 3,888 pulses of that length. An analog channel has the levels it keeps to and its bursts.
+- **Which follows which** names a channel whose edges come right after another's, as data does after its clock. Nothing does here.
+- **Unlike the rest** has the pulses and bursts that don't fit in with the others, and the channels whose edges are beside them.
+- **Reads as** has each protocol that a decoder read without an error, and the command that lists what it says. It tries a few stretches of a busy channel, so the rest of it can still hold errors.
+- **What wasn't looked at** has what it left out, such as the times for which nothing was recorded.
+
+What it can't tell, it leaves out. If nothing stands out, there can still be a fault.
+
+Name channels after the file to see only those, with every length and burst. `--window 8ms..27ms` looks at a part. The times it prints go into `--window` as they are, for `look` and for `render`. `--json` prints one object for a script, with its times in the recording's ticks. The object's last key is `closing`, so a script can tell if the answer was cut off.
+
 ## Describing a recording
 
 ```sh
@@ -279,7 +329,7 @@ identify-swd
 
 Times are in seconds to one tick, here a nanosecond, and never have more digits than the recording carries. Where the recording holds only part of a capture, a line below the source says which: `holds 0.250000000 s to 0.400000000 s of the original`. Each channel has an overview of its own, which a view draws from when it's zoomed out: levels of buckets of 2^n ticks, from finer ones in the file to the strip in the footer. Where a channel has gaps, its line says how many and for how long its level is unknown, such as `known to 0.010000 s but for 2 gaps, 0.009800 s in all`. An analog channel's line counts its breaks and the samples lost before the first sample, at the breaks and after the last. `--json` prints the header, each channel's gaps or losses and the block statistics as JSON, for a script. `info` reads the recording's footer, at its end, and its index a page at a time, so it holds little however large the recording.
 
-`info`, `decode` and `render` also take a capture as it is: a sigrok session, a VCD file, a CSV table or the folder of a Saleae export. They convert it in memory as `convert` would with no options, write nothing, and give the `convert` line that keeps the recording:
+`info`, `look`, `decode` and `render` also take a capture as it is: a sigrok session, a VCD file, a CSV table or the folder of a Saleae export. They convert it in memory as `convert` would with no options, write nothing, and give the `convert` line that keeps the recording:
 
 ```sh
 tickwave info capture.sr
@@ -854,6 +904,8 @@ A command that fails says why on its last line, after `Error:`, and exits with a
 | 4 | the decode record is broken, or gives other items than a pass from the start does | a fault in tickwave: [report it](https://github.com/Escapement-Project/tickwave/issues), with the recording and its sidecar |
 
 A page's build can accept status 3 and still stop on the rest.
+
+`look` exits with 5 where the recording has no channel by a name you gave, and lists those it has.
 
 `viewing` has statuses of its own ([Reading what a viewer shows](#reading-what-a-viewer-shows)).
 

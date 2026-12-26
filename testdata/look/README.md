@@ -35,3 +35,6 @@ order of their names, so a channel's name has to sort after its leader's. A chan
 
 `expect` names only what it checks. A number matches to a millionth, or `by` so much of `near` in
 `{"near": n, "by": m}`. Expected values are worked out from the wave.
+
+`answers/` holds what `tickwave look` writes of four captures, word for word.
+`TICKWAVE_EXPECTED=overwrite cargo test -p escapement-tickwave-cli --test look` writes them again.
