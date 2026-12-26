@@ -1,11 +1,13 @@
 //! `decode_block` and `decode_overview` on every block and overview row the index of a footer that
 //! parses lists, its derived channels and strips, and the importer's `recording::read` with every
-//! item it gives.
+//! item it gives, and the VCD it writes of the recording and of its middle half.
 #![no_main]
 
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use escapement_tickwave_format::decode::{self, BlockRef, Footer, derived_values, from_memory};
+use escapement_tickwave_import::export_vcd;
 use libfuzzer_sys::fuzz_target;
 
 /// The frame at `offset`, sliced without a check: the index holds every frame before the page
@@ -16,7 +18,10 @@ fn frame(file: &[u8], offset: u64, length: u32) -> &[u8] {
 
 fuzz_target!(|data: &[u8]| {
     let file = escapement_tickwave_fuzz::file(data);
+    let mut middle = None;
     if let Ok(mut footer) = Footer::parse_file(&file) {
+        let length = footer.header.length;
+        middle = Some(length / 4..length / 4 * 3);
         // The gaps and breaks `decode_block` checks a block against.
         let _ = footer.load_lists(from_memory(&file));
         let refs: Vec<Vec<BlockRef>> = (0..footer.header.channels.len())
@@ -65,6 +70,10 @@ fuzz_target!(|data: &[u8]| {
         }
     }
     let input: Arc<[u8]> = file.into();
+    for window in [None, middle] {
+        let mut go_on = |_, _| ControlFlow::Continue(());
+        let _ = export_vcd::write(&input, &[], window, std::io::sink(), &mut go_on);
+    }
     if let Ok((_, recording)) = escapement_tickwave_import::recording::read(Arc::new(input)) {
         escapement_tickwave_fuzz::drain(recording);
     }

@@ -1536,13 +1536,20 @@ fn text_decoded(
     ty: escapement_tickwave_decode::FieldType,
     values: Vec<Value>,
 ) -> Decoded {
-    use escapement_tickwave_decode::{FieldId, KindDecl, KindId, field};
-    let schema = Schema::new(vec![
-        KindDecl::new("byte")
-            .with_fields(vec![field("data", ty)])
-            .with_text(FieldId(0)),
-    ])
-    .with_reasons(["a framing error"]);
+    use escapement_tickwave_decode::{FieldId, KindDecl, field};
+    let byte = KindDecl::new("byte").with_fields(vec![field("data", ty)]);
+    decoded_of(name, byte.with_text(FieldId(0)), values)
+}
+
+/// An analysis named `name` of items of the one kind `kind`, each with one of `values` in its
+/// first field, a thousand ticks apart.
+fn decoded_of(
+    name: &'static str,
+    kind: escapement_tickwave_decode::KindDecl,
+    values: Vec<Value>,
+) -> Decoded {
+    use escapement_tickwave_decode::{FieldId, KindId};
+    let schema = Schema::new(vec![kind]).with_reasons(["a framing error"]);
     let mut store = Store::with_keep(all());
     let given = store.fill(&schema, None, |out| {
         for (start, value) in (1000..).step_by(1000).zip(&values) {
@@ -1999,6 +2006,33 @@ fn an_export_is_named_after_its_analysis() {
             saved.push(export.filename);
         }
         assert_eq!(saved, names, "{id:?}");
+    }
+}
+
+/// A selected item's long value takes further lines within the panel, words apart or one unbroken
+/// run, so nothing beside it is pushed out of sight.
+#[test]
+fn a_long_value_in_selected_wraps_inside_the_panel() {
+    use egui_kittest::kittest::Queryable;
+    use escapement_tickwave_decode::{FieldType, KindDecl, field};
+    let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+    let text = field("data", FieldType::Text { max: 256 });
+    let write = KindDecl::new("write").with_fields(vec![text]);
+    for value in ["0x5a ".repeat(50).trim_end().to_owned(), "5a".repeat(120)] {
+        let decoded = vec![decoded_of(
+            "bus",
+            write.clone(),
+            vec![Value::Text(value.clone())],
+        )];
+        let items: Vec<_> = decoded[0].store.items().values().cloned().collect();
+        let h = panel(&decoded, 0, &items[0], map, &fixture());
+        let next = h.get_by_label("next write \u{25b8}").rect();
+        let shown = h.get_by_label(&value).rect();
+        assert!(
+            shown.right() <= next.right() + 0.5,
+            "{shown:?} past {next:?}"
+        );
+        assert!(shown.height() > 2.0 * next.height(), "{shown:?} on lines");
     }
 }
 

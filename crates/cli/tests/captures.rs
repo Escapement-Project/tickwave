@@ -1,4 +1,4 @@
-//! `tickwave info`, `decode` and `render` on a capture: what they give of the recording
+//! `tickwave info`, `decode`, `render` and `export` on a capture: what they give of the recording
 //! `tickwave convert` makes of it, with nothing written beside it.
 
 use std::fs;
@@ -76,11 +76,12 @@ fn a_capture_reads_as_the_recording_its_convert_line_makes() {
         fs::write(&recipe, CLOCK.replace("CHANNEL", channel)).unwrap();
         let recipe = recipe.to_str().unwrap();
         let before = names(dir.path());
-        let reads: [&[&str]; 4] = [
+        let reads: [&[&str]; 5] = [
             &["info", "--json"],
             &["info"],
             &["decode", "--json", "--recipe", recipe],
             &["render", "--channel", channel],
+            &["export"],
         ];
         let of = |file: &str| reads.map(|args| succeeds(&[args, &[file]].concat()));
         let converted = of(&capture);

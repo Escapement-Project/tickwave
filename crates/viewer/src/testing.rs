@@ -4,6 +4,9 @@ use eframe::egui;
 use egui::accesskit;
 use std::path::PathBuf;
 
+/// How long a test waits before it calls a wait a hang. A runner can stand still for half a minute.
+pub const HANGS: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// web/fixtures.
 pub fn fixtures() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"))

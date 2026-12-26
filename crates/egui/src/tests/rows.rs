@@ -25,7 +25,7 @@ fn drawing() -> (Harness<'static, Host>, Arc<Gate>) {
 /// The four lanes alone, no height given.
 fn lanes_alone() -> (Harness<'static, Host>, Arc<Gate>) {
     let (mut h, gate) = drawing();
-    (h.state_mut().trace, h.state_mut().flag) = (None, None);
+    (h.state_mut().trace, h.state_mut().flags) = (None, vec![]);
     h.run_steps(2);
     (h, gate)
 }
@@ -605,7 +605,7 @@ fn an_unavailable_channels_row_keeps_its_place_and_says_so() {
     let at = |n: &str| names.iter().position(|c| c == n).unwrap();
     let host = h.state_mut();
     host.viewer = Some(opened);
-    (host.trace, host.flag) = (Some(at("I")), None);
+    (host.trace, host.flags) = (Some(at("I")), vec![]);
     host.lanes = vec![at("V"), at("D"), at("E")];
     wait(&mut h);
     h.run_steps(2);

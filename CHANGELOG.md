@@ -17,6 +17,10 @@ Both viewers open CSV files. Choose or drop one, and it converts first, as a VCD
 that can't be read says which row and column stopped it, and the list of channels names each column
 left out, with why.
 
+`tickwave export` writes a recording as a VCD, for a simulator or another tool that reads one. Wires
+are `x` and reals `nan` where samples were lost. `--channel` and `--window` pick a part, which keeps
+the recording's times. For Rust hosts, `import::export_vcd` writes one.
+
 In both viewers, what was left out of a capture shows above its list of channels, where it came
 after them, and a capture you add to a merge says what was left out of it too.
 
@@ -68,6 +72,9 @@ energy. For Rust hosts, the view crate's `total_name` says which units have such
 In the native viewer, a right click on a row opens a menu for its channel: Rename…, Add a sensor's
 reading from it…, Fit its values and Hide. For Rust hosts, `Shown::menu_row` says which row was
 clicked.
+
+In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
+value wraps inside the panel.
 
 A note's text shows to whoever opens the recording. In both viewers it's there when you point at the
 note, and on a page a click also opens the panel on it. New annotation covers the span between
@@ -135,6 +142,10 @@ The native viewer read every analog sample of a recording converted from Logic 2
 as it opened, which over http fetched the whole file. It reads what it draws. For Rust hosts,
 `Graph::window_statistics(false)` does the same for a host whose panel doesn't show the window's
 statistics.
+
+For Rust hosts, each trace of a `Graph` can have a flag of its own: `Graph::flags` takes a `Flag` a
+trace, with the digital channel that marks its samples and the word the pointer gives over them. It
+takes the place of `Graph::flag` and `Graph::flag_word`, which marked every trace alike.
 
 In both viewers, the List finds decoded items. Type what they say in its Find box, and it shows each
 place that says so in the whole capture, or in the span it lists, while the decoder reads on.
@@ -253,11 +264,27 @@ bundled sidecar that no `ref` names too. The view is no longer called a problem.
 On a phone, a note's name in the Open page's list of notes keeps room for its words, and its times go
 under it. The names ran one letter to a line.
 
+Pages built with React, Vue or Solid can write every attribute the documentation lists. In React, a
+page with an inset came out blank. A script can set a view's properties before `tickwave.js` has
+loaded, and they hold.
+
+A view stays where the page or the reader has put it. It went back to the sidecar's span as a slow
+sidecar arrived, and to the whole recording when the page showed other channels. A view that shows
+another recording and comes back opens at the sidecar's span again.
+
+A reference, an inset and a chart work in a shadow root. A chart on a page that the server rendered
+draws again if the page's framework takes the drawing out, and an inset's `settled()` waits for the
+recording just set. A persistence view that had waited for its decoder no longer keeps an empty line
+in the toolbar.
+
 A page with a view on it starts a little sooner. A chart whose file can't be read names the file, as a
 view does, and on a page that sets no `--font-text` its axes take the page's font.
 
 On the command line, `-d cjtag -d jtag` decodes JTAG over cJTAG. It was refused, as JTAG was given a
 clock channel of its own.
+
+`tickwave render` draws a recording with the sidecar beside it, as `tickwave open` shows it, and says
+so. It left the sidecar out unless you gave `--sidecar`.
 
 `tickwave merge` and both viewers say how many decoders, overlays and persistence views of each
 recording a merge leaves out.

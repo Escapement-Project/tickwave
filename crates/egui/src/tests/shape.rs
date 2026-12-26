@@ -679,7 +679,7 @@ fn a_reopened_recording_without_a_moved_channel_goes_in_unmoved_and_its_moves_ar
     });
     let opened = Viewer::with_opener(&h.ctx, Box::new(open), 0).unwrap();
     let host = h.state_mut();
-    (host.flag, host.lanes) = (None, Vec::new());
+    (host.flags, host.lanes) = (vec![], Vec::new());
     host.viewer = Some(opened);
     host.shape = Some(ShapeState::default());
     wait(&mut h);

@@ -1,6 +1,7 @@
 import { indexAnnotations, NO_DECODE, NONE_DECLARED, placedAmong, readable, type Annotation, type Decode, type Declared, type Resolved, type Sidecar } from "../annotations.ts";
 import { parseSeries } from "../attributes.ts";
 import { onFaceChange, onFontsLoaded, onPixelRatioChange } from "../face.ts";
+import { takeEarly } from "../host.ts";
 import { resolvePalette, type Palette } from "../palette.ts";
 import type { Colour } from "../roles.ts";
 import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, keepOpen, LINGER_MS, sourceFor, type BundledRead } from "../registry.ts";
@@ -184,6 +185,7 @@ export abstract class TickwaveElement extends HTMLElement {
   }
 
   connectedCallback(): void {
+    takeEarly(this, (e) => this.fail(e));
     clearTimeout(this.#leaving);
     if (this.drawsWithPalette) {
       this.#unsubscribe.push(
@@ -242,8 +244,16 @@ export abstract class TickwaveElement extends HTMLElement {
 
   protected abstract update(): void;
 
-  /** The series name, from this element or the one it borrows a recording from. */
-  protected get series(): string | null {
+  /** Sets attribute `name`, or removes it for null, and for undefined, which a framework sets for a
+   * property its page no longer gives. */
+  protected reflect(name: string, value: string | null | undefined): void {
+    if (value === null || value === undefined) this.removeAttribute(name);
+    else this.setAttribute(name, value);
+  }
+
+  /** The series name, from this element or the one it borrows a recording from. Not `series`: a
+   * framework sets a property where the element has one of an attribute's name. */
+  protected get seriesNamed(): string | null {
     return parseSeries(this.getAttribute("series"));
   }
 
@@ -259,7 +269,7 @@ export abstract class TickwaveElement extends HTMLElement {
   protected refreshPalette(): void {
     if (!this.isConnected || !this.drawsWithPalette) return;
     this.#stored = this.storedColour;
-    this.palette = resolvePalette(this.#probe, this.series, this.#stored);
+    this.palette = resolvePalette(this.#probe, this.seriesNamed, this.#stored);
     this.paletteChanged();
   }
 
