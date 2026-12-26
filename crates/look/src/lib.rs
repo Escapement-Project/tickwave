@@ -27,7 +27,7 @@ pub use follows::{After, Follows};
 pub use lengths::{Class, Figures, Lengths};
 pub use levels::{Analog, Between, Burst, Bursts, Level, analog};
 pub use pairs::{Found, pairs};
-pub use pieces::{Piece, pieces};
+pub use pieces::{Piece, pieces, pulses};
 pub use stretches::{Stretch, Stretches};
 pub use swings::{Back, Swings, swings};
 pub use unit::Unit;

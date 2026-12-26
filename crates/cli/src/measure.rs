@@ -263,9 +263,9 @@ fn analog(of: &Opened, c: usize) -> Result<usize> {
             "channel {:?} is digital: it has edges, and no values for --between",
             info.name
         ),
-        _ => without(of, c, "samples of its own"),
+        _ => without(&of.rec, c, "samples of its own"),
     };
-    Err(not_told(of, &why))
+    Err(not_told(of.path, &why))
 }
 
 /// From each edge of the first of `ends` to the next of the second.

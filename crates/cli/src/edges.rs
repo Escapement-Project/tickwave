@@ -160,7 +160,7 @@ pub fn run(asked: &EdgesArgs) -> Result<()> {
     let span = within(window.clone(), of.rec.length());
     let wants = wants(&of, asked)?;
     let level_of = (asked.level_of.iter())
-        .map(|name| of.channel(name).and_then(|c| digital(&of, c)))
+        .map(|name| of.channel(name).and_then(|c| digital(of.path, &of.rec, c)))
         .collect::<Result<Vec<_>>>()?;
     let name = |c: usize| of.rec.channels()[c].name.clone();
     let asked_for = Asked {

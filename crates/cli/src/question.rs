@@ -2,6 +2,7 @@
 //! line of an answer, and the words for where a channel wasn't recorded.
 
 use std::ops::Range;
+use std::path::Path;
 
 use anyhow::Result;
 use escapement_tickwave_format::model::Ratio;
@@ -120,7 +121,7 @@ pub fn picked(of: &Opened, text: &str, usual: Which) -> Result<(usize, Option<Wh
     let picks =
         (text.rsplit_once(':')).and_then(|(name, which)| Some((name, Which::named(which)?)));
     let Some((name, which)) = picks else {
-        return Ok((digital(of, of.channel(text)?)?, None));
+        return Ok((digital(of.path, &of.rec, of.channel(text)?)?, None));
     };
     if of.rec.channel(text).is_some() {
         let word = usual.word();
@@ -133,7 +134,7 @@ pub fn picked(of: &Opened, text: &str, usual: Which) -> Result<(usize, Option<Wh
             ),
         ));
     }
-    Ok((digital(of, of.channel(name)?)?, Some(which)))
+    Ok((digital(of.path, &of.rec, of.channel(name)?)?, Some(which)))
 }
 
 /// `name` as a command takes it for the channel of that name, whose `which` edges are the usual ones: a
@@ -151,35 +152,35 @@ pub fn refused(of: &Opened, why: &str) -> anyhow::Error {
     Exit(REFUSED).into()
 }
 
-/// Says why the recording can't tell what was asked.
-pub fn not_told(of: &Opened, why: &str) -> anyhow::Error {
-    eprintln!("Error: {}: {why}", of.path.display());
+/// Says why the recording at `path` can't tell what was asked.
+pub fn not_told(path: &Path, why: &str) -> anyhow::Error {
+    eprintln!("Error: {}: {why}", path.display());
     Exit(NOT_TOLD).into()
 }
 
-/// Channel `c`, where it has edges.
-pub fn digital(of: &Opened, c: usize) -> Result<usize> {
-    let info = &of.rec.channels()[c];
+/// Channel `c` of `rec`, which is at `path`, where it has edges.
+pub fn digital(path: &Path, rec: &Recording, c: usize) -> Result<usize> {
+    let info = &rec.channels()[c];
     let name = &info.name;
     let why = match info.kind {
         ChannelKind::Digital if info.unavailable.is_none() => return Ok(c),
         ChannelKind::Analog if info.unavailable.is_none() => format!(
             "channel {name:?} is analog: it has samples, and no edges. `tickwave measure` times it from \
              one value to another, with --between{}",
-            to_look(of, name)
+            to_look(path, name)
         ),
-        _ => without(of, c, "edges"),
+        _ => without(rec, c, "edges"),
     };
-    Err(not_told(of, &why))
+    Err(not_told(path, &why))
 }
 
 /// Why channel `c`, which is worked out from others or can't be read, has none of `what`.
-pub fn without(of: &Opened, c: usize, what: &str) -> String {
-    let info = &of.rec.channels()[c];
+pub fn without(rec: &Recording, c: usize, what: &str) -> String {
+    let info = &rec.channels()[c];
     match (&info.kind, &info.unavailable) {
         (_, Some(why)) => shown(why),
         (ChannelKind::Derived { operands: (a, b) }, _) => {
-            let name = |c: usize| shown(&of.rec.channels()[c].name);
+            let name = |c: usize| shown(&rec.channels()[c].name);
             let mut from = vec![name(*a), name(*b)];
             from.dedup();
             let from = all_of(&from, 2);
@@ -193,8 +194,8 @@ pub fn without(of: &Opened, c: usize, what: &str) -> String {
 }
 
 /// The command that says what an analog channel does, where a terminal can show it.
-fn to_look(of: &Opened, name: &str) -> String {
-    let file = as_argument(of.path);
+fn to_look(path: &Path, name: &str) -> String {
+    let file = as_argument(path);
     if file.chars().chain(name.chars()).any(acts) {
         return String::new();
     }

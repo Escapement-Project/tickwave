@@ -76,6 +76,10 @@ long an analog channel takes from one value to another. It gives the shortest, t
 and the mean, says so where no one of them stands for the rest, and lists each length with where it first
 comes. `tickwave viewing` ends with the commands that ask more of what you've selected.
 
+`tickwave render --lengths LOG` draws a row under a channel with a dot for each of its pulses: where it
+starts, and how long it lasts. In a long capture of a busy line, a single bad pulse shows below the
+rest. `tickwave look` suggests that picture where a channel's pulses stand out.
+
 `tickwave annotations add` lets a program, such as a coding agent, put a note in a recording's sidecar,
 where you see it in the viewer. `change` and `remove` do the same for a note it wrote. An agent's notes
 have a file of their own, and what you wrote stays as it was.

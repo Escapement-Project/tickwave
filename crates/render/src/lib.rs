@@ -31,6 +31,7 @@ use escapement_tickwave_view::{
 
 mod analog;
 mod decoded;
+mod lengths;
 mod notes;
 mod overlaid;
 mod persist;
@@ -144,6 +145,7 @@ pub struct Ask {
     decoders: Option<Registry>,
     of: Option<notes::Of>,
     fold: Option<Persistence>,
+    lengths: Vec<usize>,
 }
 
 impl Ask {
@@ -164,6 +166,7 @@ impl Ask {
             decoders: None,
             of: None,
             fold: None,
+            lengths: vec![],
         }
     }
 
@@ -255,6 +258,13 @@ impl Ask {
         self
     }
 
+    /// The channels, of those shown, whose pulse lengths take a row under their own: digital ones.
+    #[must_use]
+    pub fn lengths(mut self, channels: Vec<usize>) -> Self {
+        self.lengths = channels;
+        self
+    }
+
     /// The annotation the figure is of, `id` from `start` to `end`, or a point: the notes drawn are
     /// its own and those of the annotations wholly inside it, in place of all a view would show.
     #[must_use]
@@ -278,6 +288,12 @@ enum Planned {
         range: Option<analog::Values>,
     },
     Overlay(Overlaid),
+    /// The lengths of the pulses of the channel whose row it lies under; no scale where the window has
+    /// none.
+    Lengths {
+        channel: usize,
+        scale: Option<lengths::Scale>,
+    },
 }
 
 impl Planned {
@@ -287,6 +303,8 @@ impl Planned {
         match self {
             Planned::Channel { channel, .. } => name(*channel).into_iter().collect(),
             Planned::Overlay(o) => o.traces.iter().filter_map(|t| name(t.channel)).collect(),
+            // A note about its channel lies over the channel's own row.
+            Planned::Lengths { .. } => vec![],
         }
     }
 }
@@ -406,6 +424,7 @@ fn plan(
     rec: &Recording,
     ask: &Ask,
     infos: &[ChannelInfo],
+    window: &Range<i64>,
     cancel: &AtomicBool,
 ) -> Result<(Vec<Planned>, Vec<scene::OverlaidColour>), Error> {
     // A sidecar that doesn't read overlays nothing, as it stores no view below.
@@ -461,6 +480,10 @@ fn plan(
                     })
                     .flatten();
                 planned.push(Planned::Channel { channel: *c, range });
+                if ask.lengths.contains(c) {
+                    let scale = lengths::scale(rec, *c, window, cancel)?;
+                    planned.push(Planned::Lengths { channel: *c, scale });
+                }
                 continue;
             }
             RowOf::Overlay { overlay, traces } => (&overlays[*overlay], traces),
@@ -540,6 +563,7 @@ fn gutter(
                 let keys = keys(o, &wholes, infos);
                 overlaid::gutter(text, &o.label, &keys, o.shared, &marks_width)
             }
+            Planned::Lengths { scale, .. } => lengths::gutter(text, scale.as_ref()),
         };
         gutter = gutter.max(width);
     }
@@ -643,7 +667,8 @@ impl Rows<'_> {
     }
 
     /// Channel `c`'s row at `rect`, over `range` where it is analog: its name, then a lane, an
-    /// analog trace with its marks, or what a channel this version can't read says.
+    /// analog trace with its marks, or what a channel this version can't read says. Gives where a lane's
+    /// level wasn't known.
     fn channel(
         &self,
         reader: &Reader,
@@ -651,7 +676,7 @@ impl Rows<'_> {
         range: Option<&analog::Values>,
         rect: (f64, f64),
         items: &mut Vec<Item>,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<Range<i64>>, Error> {
         let (text, v, s) = (self.text, self.v, self.s);
         let l = v.layout;
         let ch = info(self.infos, c)?;
@@ -674,10 +699,11 @@ impl Rows<'_> {
                 plot::lane(
                     v, rect.0, &cols, self.per, tb, &known, extent, &gaps, s, items,
                 );
+                return Ok(gaps);
             }
             ChannelKind::Analog | ChannelKind::Derived { .. } => {
                 let Some(whole) = range else {
-                    return Ok(());
+                    return Ok(vec![]);
                 };
                 let a = reader.analog(c, self.infos)?;
                 let r = match self.fit {
@@ -704,6 +730,27 @@ impl Rows<'_> {
                 analog::washes(v, rect, &a.lost, s, items);
             }
         }
+        Ok(vec![])
+    }
+
+    /// The lengths of channel `c`'s pulses, at `rect` over `scale`, and its `gaps` washed as in its own
+    /// row.
+    fn lengths(
+        &self,
+        reader: &Reader,
+        c: usize,
+        scale: Option<&lengths::Scale>,
+        gaps: &[Range<i64>],
+        rect: (f64, f64),
+        items: &mut Vec<Item>,
+    ) -> Result<(), Error> {
+        let (v, s) = (self.v, self.s);
+        lengths::names(self.text, v.layout, rect, scale, s, items);
+        if let Some(scale) = scale {
+            let grid = lengths::Grid::read(reader.rec, c, v, scale, reader.cancel)?;
+            grid.draw(v.layout, rect.0, s, items);
+        }
+        analog::washes(v, rect, gaps, s, items);
         Ok(())
     }
 }
@@ -754,7 +801,7 @@ pub fn render_with(
     let window = ask.window.start..ask.window.end.max(ask.window.start + 1);
     let text = Text::default();
     let infos = rec.channels();
-    let (planned, colours) = plan(rec, ask, infos, cancel)?;
+    let (planned, colours) = plan(rec, ask, infos, &window, cancel)?;
     if let Some(d) = &mut decode {
         d.run(cancel)?;
     }
@@ -796,6 +843,7 @@ pub fn render_with(
                     let least = overlaid::least(o.traces.len(), o.shared);
                     (analog::ABOVE, analog::ROW.max(least))
                 }
+                Planned::Lengths { .. } => (0.0, lengths::ROW),
             };
             match k {
                 0 => (0.0, height),
@@ -830,11 +878,16 @@ pub fn render_with(
         s,
         fit,
     };
+    // Where the last digital channel drawn wasn't known.
+    let mut gaps = vec![];
     for (row, &rect) in planned.iter().zip(&l.rows) {
         match row {
             Planned::Overlay(o) => rows.overlay(&reader, o, rect, &mut items)?,
             Planned::Channel { channel, range } => {
-                rows.channel(&reader, *channel, range.as_ref(), rect, &mut items)?;
+                gaps = rows.channel(&reader, *channel, range.as_ref(), rect, &mut items)?;
+            }
+            Planned::Lengths { channel, scale } => {
+                rows.lengths(&reader, *channel, scale.as_ref(), &gaps, rect, &mut items)?;
             }
         }
     }

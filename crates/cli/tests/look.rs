@@ -515,6 +515,10 @@ fn it_says_which_burst_is_unlike_the_rest() {
     let text = said(&[&draw(&dir, json!({"CLK": bursts(200)}))]);
     let odd = "CLK: 41 of 42 bursts are alike. The other: 2206 us to 2306.25 us";
     assert!(line(&text, odd).is_some(), "{text}");
+    assert!(
+        line(&text, "a picture of the first odd place").is_some(),
+        "{text}"
+    );
     let alike = draw(&dir, json!({"CLK": bursts(40)}));
     // The window begins inside the first burst, which may be as long as the rest.
     for args in [vec![&*alike], vec![&*alike, "--window", "11us..9ms"]] {
@@ -689,6 +693,14 @@ fn a_name_does_nothing_to_a_terminal() {
     });
     let text = said(&[&draw(&dir, clocks)]);
     assert!(line(&text, "can't be told").is_some(), "{text}");
+    assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
+    // Its odd pulses are shown without naming it.
+    let odd = json!({name: drawing("high", &times(&relay(&dir), "top.LOG"))});
+    let text = said(&[&draw(&dir, odd)]);
+    assert!(
+        line(&text, "a picture of the first odd place").is_some(),
+        "{text}"
+    );
     assert!(!text.contains(['\u{1b}', '\u{202e}']), "{text:?}");
     let file = draw(
         &dir,
