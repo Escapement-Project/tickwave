@@ -9,7 +9,7 @@
 // (decode/protocol.ts): this module fits text and paints.
 
 import type { Palette } from "../palette.ts";
-import type { Columns, ItemKey, LaneAnswer } from "../decode/protocol.ts";
+import { byKey, type Columns, type ItemAnswer, type ItemKey, type LaneAnswer } from "../decode/protocol.ts";
 import type { Ratio } from "../source.ts";
 import { fitName, leastRoom } from "./fit.ts";
 import { band, rate } from "./shade.ts";
@@ -207,10 +207,19 @@ export function trackGutter(spec: TrackSpec, measure: (text: string) => number):
  * where none does. */
 const bitsRow = (spec: TrackSpec, lane: number): number => spec.bits.findIndex(([, of]) => of.includes(lane));
 
-/** An item's key as a string, to hold items in a set by: two keys are the same item where their
- * strings are equal. */
-export const keyId = (k: ItemKey): string => `${k.anchor} ${k.kind} ${k.disc}`;
-export const sameKey = (a: ItemKey, b: ItemKey) => keyId(a) === keyId(b);
+export const sameKey = (a: ItemKey, b: ItemKey) => byKey(a, b) === 0;
+
+/** Whether `lane`'s answer holds the item of key `key`. */
+function holds(lane: LaneAnswer | undefined, key: ItemKey): boolean {
+  const items = lane?.items ?? [];
+  let [from, to] = [0, items.length];
+  while (from < to) {
+    const mid = (from + to) >> 1;
+    if (byKey(items[mid].key, key) < 0) from = mid + 1;
+    else to = mid;
+  }
+  return from < items.length && sameKey(items[from].key, key);
+}
 
 /** How near a column a pointer finds it, in CSS pixels: a crowded track's columns are a few wide. */
 const COLUMN_PX = 3;
@@ -277,45 +286,42 @@ export function drawTracks(d: DrawTracks): Box[] {
   return boxes;
 }
 
-/** The parts of the plot, in x, outside every window of `windows`. */
-function outsideX(d: DrawTracks, windows: readonly Answered[]): [number, number][] {
-  const cuts = windows.map((w) => [d.xAt(w.start), d.xAt(w.end)] as const).sort((p, q) => p[0] - q[0]);
-  const out: [number, number][] = [];
-  let x = d.plotLeft;
-  for (const [a, b] of cuts) {
-    if (a > x) out.push([x, Math.min(a, d.plotRight)]);
-    x = Math.max(x, b);
+/** The stretches of the view outside every window of `windows`. */
+function outsideOf(view: Answered, windows: readonly Answered[]): Answered[] {
+  const out: Answered[] = [];
+  let at = view.start;
+  for (const w of [...windows].sort((p, q) => p.start - q.start)) {
+    out.push({ start: at, end: Math.min(w.start, view.end) });
+    at = Math.max(at, w.end);
   }
-  if (x < d.plotRight) out.push([x, d.plotRight]);
-  return out.filter(([a, b]) => b > a);
+  out.push({ start: at, end: view.end });
+  return out.filter((s) => s.end > s.start);
 }
 
 /** What `kept`'s answers for analysis `k` drew, oldest first, each outside the windows of the
  * answers newer than it: their counts, their items but those a newer answer holds, which it draws
  * itself, and their lost input. Their boxes are found by the pointer where they show. */
 function keptTrack(d: DrawTracks, k: number, row: TrackRow, kept: KeptAnswers, answer: TrackAnswer | null, boxes: Box[]): void {
-  const held = new Set((answer?.lane.items ?? []).map((i) => keyId(i.key)));
-  const newer: Answered[] = [kept.under];
-  const layers: { old: TrackAnswer; newer: Answered[]; held: Set<string> }[] = [];
-  for (const layer of kept.layers) {
-    const old = layer.answers[k];
-    if (old) layers.push({ old, newer: [...newer], held: new Set(held) });
-    newer.push(layer.window);
-    for (const i of old?.lane.items ?? []) held.add(keyId(i.key));
-  }
   const { ctx } = d;
   const alpha = ctx.globalAlpha;
-  for (const { old, newer, held } of layers.reverse()) {
-    const lane = { ...old.lane, items: old.lane.items?.filter((i) => !held.has(keyId(i.key))) };
-    for (const [x0, x1] of outsideX(d, newer)) {
-      const there = { ...d, plotLeft: x0, plotRight: x1 };
+  const layers = [{ window: kept.under, answer }, ...kept.layers.map((l) => ({ window: l.window, answer: l.answers[k] }))];
+  for (let n = layers.length - 1; n > 0; n--) {
+    const old = layers[n].answer;
+    if (!old) continue;
+    const lane = old.lane;
+    const newer = layers.slice(0, n);
+    const drawn = (item: ItemAnswer) => newer.some((l) => holds(l.answer?.lane, item.key));
+    for (const view of outsideOf(d.view, newer.map((l) => l.window))) {
+      const x0 = Math.max(d.plotLeft, d.xAt(view.start));
+      const x1 = Math.min(d.plotRight, d.xAt(view.end));
+      const there = { ...d, view, plotLeft: x0, plotRight: x1 };
       ctx.save();
       ctx.beginPath();
       ctx.rect(x0, row.top, x1 - x0, row.height);
       ctx.clip();
       if (lane.provisional) ctx.globalAlpha = alpha * PALE;
-      if (lane.density) density(there, row, { ...old, lane });
-      if (lane.items) items(there, k, row, lane, boxes);
+      if (lane.density) density(there, row, old);
+      if (lane.items) items(there, k, row, lane, boxes, drawn);
       ctx.globalAlpha = alpha;
       ctx.fillStyle = d.palette.wash;
       for (const [from, to] of lane.lost) {
@@ -513,12 +519,11 @@ function density(d: DrawTracks, row: TrackRow, answer: TrackAnswer): void {
 /** Shapes of one look, drawn together: a frame's hundreds of boxes and parts take a few strokes
  * and one state change a fill colour, not one each. */
 class Batch {
-  readonly #looks = new Map<string, { rects: number[]; style: string; width: number; dash: boolean; fill: boolean; alpha: number }>();
+  readonly #looks: { rects: number[]; style: string; width: number; dash: boolean; fill: boolean; alpha: number }[] = [];
 
   #rects(fill: boolean, style: string, width: number, dash: boolean, alpha: number): number[] {
-    const key = `${fill}\n${style}\n${width}\n${dash}\n${alpha}`;
-    let look = this.#looks.get(key);
-    if (!look) this.#looks.set(key, (look = { rects: [], style, width, dash, fill, alpha }));
+    let look = this.#looks.find((l) => l.style === style && l.fill === fill && l.width === width && l.dash === dash && l.alpha === alpha);
+    if (!look) this.#looks.push((look = { rects: [], style, width, dash, fill, alpha }));
     return look.rects;
   }
 
@@ -537,7 +542,7 @@ class Batch {
   draw(ctx: CanvasRenderingContext2D): void {
     const alpha = ctx.globalAlpha;
     for (const fill of [true, false]) {
-      for (const look of this.#looks.values()) {
+      for (const look of this.#looks) {
         if (look.fill !== fill) continue;
         const r = look.rects;
         ctx.globalAlpha = alpha * look.alpha;
@@ -564,15 +569,19 @@ type Text = readonly [font: string, colour: string, align: CanvasTextAlign, text
 
 /** The items the window meets, as the worker laid them on lanes: boxes with the fullest label
  * that fits, a condition outlined in the attention ink, the selected one in ink; and in their bits
- * rows their spanned fields, filled in their drivers' colours, with their values or bits. */
-function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Box[]): void {
+ * rows their spanned fields, filled in their drivers' colours, with their values or bits. Those
+ * for which `drawn` a newer answer draws. */
+function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Box[], drawn?: (item: ItemAnswer) => boolean): void {
   const { ctx, palette: p, plotLeft, plotRight } = d;
   const labelFont = d.font(d.labelPx);
   const figuresFont = d.font(d.labelPx - 1, 400, p.fontFigures);
   const dashed = a.provisional;
   const batch = new Batch();
   const texts: Text[] = [];
+  const [from, to] = [Math.floor(d.view.start), Math.ceil(d.view.end)];
   for (const item of a.items ?? []) {
+    // The answer can be for another window than the view's, which has moved on from it.
+    if (item.end < from || item.start >= to || drawn?.(item)) continue;
     const x0 = Math.max(plotLeft, d.xAt(item.start));
     const x1 = Math.max(x0 + 1, Math.min(plotRight, d.xAt(item.end)));
     if (item.lane === null) {
