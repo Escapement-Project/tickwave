@@ -297,6 +297,18 @@ fn a_note_that_does_not_check_is_not_written() {
     let (status, why) = add(&["--label", "x", "--window", "8us..9s"]);
     assert_eq!(status, 1);
     assert!(why.contains("fall outside the capture"), "{why}");
+    let (status, why) = add(&[
+        "--label", "x", "--at", "1", "--value", "a=1", "--value", "a=2",
+    ]);
+    assert_eq!(status, 2);
+    assert!(why.contains("--value a is given twice"), "{why}");
+    let twice = ["--value", "a=1", "--value", "a="];
+    let change = [
+        &["annotations", "change", "rec.tickwave", "dip"][..],
+        &twice,
+    ]
+    .concat();
+    assert_eq!(refused(dir, &change).0, 2);
     let (status, why) = add(&["--label", "x", "--at", "1", "--channel", "CTS"]);
     assert_eq!(status, 5);
     assert!(

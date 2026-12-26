@@ -491,6 +491,19 @@ fn channels(named: &[String], h: &Header) -> Result<Option<Vec<String>>> {
     Ok(Some(has.into_iter().filter(of).map(Into::into).collect()))
 }
 
+/// Refuses two figures by one name: only one can be kept.
+fn once(values: &[(String, String)]) -> Result<()> {
+    let twice =
+        |(k, (name, _)): &(usize, &(String, String))| values[..*k].iter().any(|v| v.0 == *name);
+    match values.iter().enumerate().find(twice) {
+        Some((_, (name, _))) => {
+            let why = format!("--value {} is given twice", shown(name));
+            Err(Exit::saying(REFUSED, why))
+        }
+        None => Ok(()),
+    }
+}
+
 /// Puts `edits` and `values` in `note`. A figure given as "" goes.
 fn put(note: &mut Map<String, Value>, edits: Edits, values: &[(String, String)]) {
     for (key, value) in edits {
@@ -522,6 +535,7 @@ pub fn add(asked: &AddArgs) -> Result<()> {
             "a note says where: give --window START..END, or --at TIME for one place",
         ));
     }
+    once(&asked.note.value)?;
     update(&asked.recording, asked.sidecar.as_deref(), |sidecar| {
         let at = sidecar.place(&asked.place)?;
         let start = at.map_or(0, |at| at.start);
@@ -584,6 +598,7 @@ pub fn change(asked: &ChangeArgs) -> Result<()> {
             "nothing to change: give what's to be different, such as --label",
         ));
     }
+    once(value)?;
     update(&asked.recording, asked.sidecar.as_deref(), |sidecar| {
         let at = sidecar.place(&asked.place)?;
         let edits = edits(at, asked.label.as_deref(), &asked.note, sidecar.header)?;
