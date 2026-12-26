@@ -713,10 +713,10 @@ impl Capture {
         &self.viewer
     }
 
-    /// Whether the plot's data is on its way.
+    /// Whether the plot's data is on its way, or its decoded items are.
     #[cfg(test)]
     pub fn viewer_busy(&self) -> bool {
-        self.viewer.busy()
+        self.viewer.busy() || (self.decoding.decode.as_ref()).is_some_and(|(d, _)| d.busy())
     }
 
     /// Whether the plot holds an answer to a query, the first frame's data.

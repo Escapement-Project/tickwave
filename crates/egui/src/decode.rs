@@ -532,6 +532,23 @@ impl Decode {
             .sum()
     }
 
+    /// The window the view shows waits to be decoded, or is being: what is drawn, and what the
+    /// panel lists, may be of the one before. False where the analyses were refused.
+    pub fn busy(&self) -> bool {
+        // Held over both: the worker takes one into the other under it.
+        let g = self.lock();
+        let asked = self.shared.asked();
+        match &g.phase {
+            Phase::Binding => true,
+            Phase::Refused(_) | Phase::Released => false,
+            Phase::Running(r) => {
+                asked.is_some() && *asked != g.shown
+                    || (g.shown.as_ref())
+                        .is_some_and(|a| (0..r.lanes.len()).any(|k| r.deriving(k, &a.window)))
+            }
+        }
+    }
+
     /// Hands the worker the window the view shows, on the axis, over a plot `width` points wide,
     /// the axis's ticks `per_second` a second.
     pub(crate) fn show(&self, window: Range<i64>, width: f32, per_second: f64) {
