@@ -29,6 +29,6 @@ pub use face::{FaceChoice, KeptFace, desktop_face, follow_desktop_face, set_desk
 pub use motion::{follow_desktop_motion, motion, set_motion};
 pub use pending::{Pending, Stopped};
 pub use rfd;
-pub use settings::{change, keep, kept};
+pub use settings::{change, change_spare, keep, kept};
 pub use style::{FONT_LICENCES, RADIUS, Role, face, focus_ring, install, space, text};
 pub use tokens::{DAY, FOCUS_WIDTH, Face, NIGHT, WASH};

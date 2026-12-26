@@ -200,6 +200,10 @@ so does the window while nothing's open. New window opens another beside it. Sav
 notes have changes, and Ctrl+S saves at any time. F1 lists every key, and About has the version and the
 licences.
 
+The native viewer opens a recording as you left it: the stretch, the channels, the cursors, and the
+decoders you added, saved or not. As it was saved, in the File menu, goes back to how its author left
+it. It no longer asks about a decoder when you close the window, only about notes.
+
 Both viewers save a picture of the plot as it stands, cursors and selection included, as a PNG:
 "Save a picture" in the page's ⋯ menu, and in the native viewer's File menu.
 

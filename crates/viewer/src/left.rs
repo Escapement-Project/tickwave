@@ -1,0 +1,462 @@
+//! Where the reader left off in the last recordings, which each opens again as: the file it is kept
+//! in, and what this window writes to it. A recording is known by its content id alone, so a copy or
+//! a renamed one is the same, and the file holds no name of a file and no address.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
+
+use eframe::egui::Context;
+use escapement_tickwave_desktop as desktop;
+use escapement_tickwave_format::annotations::{Analysis, View};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The recordings kept, the last opened first.
+const MOST: usize = 100;
+/// Seconds from one write to the next while a recording is open.
+const EVERY: f64 = 10.0;
+/// Of the file's format: one that a later version wrote is neither read nor written.
+const VERSION: u64 = 1;
+
+/// What the reader changed of the sidecar's, and what that said then: a sidecar that says otherwise
+/// since wins.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Changed<T> {
+    pub saved: T,
+    pub mine: T,
+}
+
+/// How a recording was left, in what differs from how it was saved; the default where nothing does.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Left {
+    /// The channels shown, in their order, and the stretch, where either differs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Changed<View>>,
+    /// The rows' heights in points, by channel.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub heights: BTreeMap<String, f32>,
+    /// The value scales set, by channel: the lowest value and the highest.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub scales: BTreeMap<String, (f64, f64)>,
+    /// Cursors A and B, in ticks.
+    pub cursors: [Option<i64>; 2],
+    /// The decoders, as their `[[decode]]` tables.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decoders: Option<Changed<Vec<Analysis>>>,
+    /// The panel of what they decode is shut.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub panel_shut: bool,
+}
+
+/// A recording as it stands, to be kept.
+#[derive(Clone, Debug)]
+pub struct Leaving {
+    pub id: String,
+    pub now: Left,
+    /// As the file had it when this window last read or wrote it.
+    pub had: Left,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    id: String,
+    #[serde(flatten)]
+    left: Left,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct File {
+    version: u64,
+    /// An `Entry` each. One that doesn't read is passed over, and stays.
+    recordings: Value,
+}
+
+impl Default for File {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            recordings: Value::Null,
+        }
+    }
+}
+
+impl File {
+    fn recordings(&mut self) -> io::Result<&mut Vec<Value>> {
+        if self.version > VERSION {
+            return Err(io::Error::other("a later version of the viewer wrote it"));
+        }
+        if !self.recordings.is_array() {
+            self.recordings = Value::Array(Vec::new());
+        }
+        (self.recordings.as_array_mut()).ok_or_else(|| io::Error::other("it holds no list"))
+    }
+}
+
+fn place(recordings: &[Value], id: &str) -> Option<usize> {
+    recordings.iter().position(|r| r["id"] == id)
+}
+
+fn read(recording: &Value) -> Option<Left> {
+    Some(
+        serde_json::from_value::<Entry>(recording.clone())
+            .ok()?
+            .left,
+    )
+}
+
+/// How recording `id` was left, by the file at `path`, which has it as the last opened from now on.
+pub fn open(path: &Path, id: &str) -> Option<Left> {
+    let mut file: File = desktop::kept(path).ok()?;
+    let recordings = file.recordings().ok()?;
+    let at = place(recordings, id)?;
+    let left = read(&recordings[at])?;
+    if at > 0 {
+        // Where it can't be written, it's only dropped sooner.
+        let _ = desktop::change_spare(path, |file: &mut File| {
+            let recordings = file.recordings()?;
+            let at = place(recordings, id).unwrap_or(0);
+            if let Some(first) = recordings.get_mut(..=at) {
+                first.rotate_right(1);
+            }
+            Ok(at > 0)
+        });
+    }
+    Some(left)
+}
+
+/// Writes how a recording stands to the file at `path`, and gives what this window has seen there.
+/// Its decoders are in the file wherever this succeeds.
+fn keep(path: &Path, leaving: &Leaving) -> io::Result<Left> {
+    let Leaving { id, now, had } = leaving;
+    if now == had && now.decoders.is_none() {
+        // What another window has written since stays.
+        return Ok(now.clone());
+    }
+    desktop::change_spare(path, |file: &mut File| {
+        let recordings = file.recordings()?;
+        let at = place(recordings, id);
+        let there = at.and_then(|at| read(&recordings[at])).unwrap_or_default();
+        let left = Left {
+            decoders: decoders(&there.decoders, now, had)?,
+            ..if now == had { there } else { now.clone() }
+        };
+        let entry = Entry {
+            id: id.clone(),
+            left: left.clone(),
+        };
+        let entry = serde_json::to_value(entry)?;
+        match at {
+            Some(at) if left == Left::default() => {
+                recordings.remove(at);
+            }
+            None if left == Left::default() => return Ok(false),
+            Some(at) if recordings[at] == entry => return Ok(false),
+            Some(at) => recordings[at] = entry,
+            None => recordings.insert(0, entry),
+        }
+        recordings.truncate(MOST);
+        Ok(true)
+    })?;
+    Ok(now.clone())
+}
+
+/// The decoders the file has from now on, where it has those of `there`. Those another window has
+/// changed since stay where this one changed none; where both did it's refused, for the reader to be
+/// asked rather than lose either.
+fn decoders(
+    there: &Option<Changed<Vec<Analysis>>>,
+    now: &Left,
+    had: &Left,
+) -> io::Result<Option<Changed<Vec<Analysis>>>> {
+    match &now.decoders {
+        mine if there.is_none() || [&had.decoders, mine].contains(&there) => Ok(mine.clone()),
+        None => Ok(there.clone()),
+        Some(_) => Err(io::Error::other("another window has other decoders on it")),
+    }
+}
+
+/// The file, and what this window writes to it.
+#[derive(Default)]
+pub struct Memory {
+    /// Without one, nothing is kept.
+    file: Option<PathBuf>,
+    /// When to look next whether there is something to write, in input time.
+    due: f64,
+    /// A write under way, of the recording with this id.
+    writing: Option<(String, JoinHandle<Option<Left>>)>,
+}
+
+impl Memory {
+    pub fn new(file: Option<PathBuf>) -> Self {
+        Self {
+            file,
+            ..Self::default()
+        }
+    }
+
+    pub fn file(&self) -> Option<&Path> {
+        self.file.as_deref()
+    }
+
+    /// Waits for a write under way, so that no older state lands on a newer one: the recording's id,
+    /// and what the file has of it now.
+    pub fn wait(&mut self) -> Option<(String, Left)> {
+        let (id, writing) = self.writing.take()?;
+        Some((id, writing.join().ok()??))
+    }
+
+    /// Writes how a recording stands, and gives what the file has of it now; none where it couldn't
+    /// be written. `wait` goes first.
+    pub fn keep(&self, leaving: &Leaving) -> Option<Left> {
+        keep(self.file.as_deref()?, leaving).ok()
+    }
+
+    /// Writes how the recording open stands, on a worker, where it's time to: at most once in
+    /// `EVERY`, for a crash to lose little. Called each frame. `leaving` gives how it stands.
+    pub fn keep_up(&mut self, ctx: &Context, leaving: impl FnOnce() -> Option<Leaving>) {
+        let Some(file) = self.file.clone() else {
+            return;
+        };
+        let now = ctx.input(|i| i.time);
+        if now < self.due {
+            ctx.request_repaint_after_secs((self.due - now) as f32);
+            return;
+        }
+        self.due = now + EVERY;
+        let Some(leaving) = leaving().filter(|l| l.now != l.had && self.writing.is_none()) else {
+            return;
+        };
+        let id = leaving.id.clone();
+        let writing = std::thread::Builder::new()
+            .name("tickwave left off".into())
+            .spawn(move || keep(&file, &leaving).ok());
+        self.writing = writing.ok().map(|writing| (id, writing));
+    }
+
+    /// What a write under way left in the file, once it has ended.
+    pub fn written(&mut self) -> Option<(String, Left)> {
+        let ended = (self.writing.as_ref()).is_some_and(|(_, writing)| writing.is_finished());
+        ended.then(|| self.wait()).flatten()
+    }
+
+    /// Forgets every recording. What is wrong, where it can't.
+    pub fn clear(&self) -> Option<String> {
+        let path = self.file.as_deref().filter(|path| path.exists())?;
+        let cleared = desktop::change_spare(path, |file: &mut File| {
+            let recordings = file.recordings()?;
+            let any = !recordings.is_empty();
+            recordings.clear();
+            Ok(any)
+        });
+        let why = cleared.err()?;
+        Some(format!(
+            "Could not forget where you left off, in {}: {why}",
+            path.display()
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use escapement_tickwave_format::annotations::Input;
+
+    use super::*;
+
+    fn at(start: i64) -> Left {
+        Left {
+            view: Some(Changed {
+                saved: View::default(),
+                mine: View::default().with_start(Some(start)).with_end(Some(900)),
+            }),
+            ..Left::default()
+        }
+    }
+
+    /// A decoder reading SWCLK, with a setting.
+    fn table(id: &str, share: f64) -> Analysis {
+        Analysis {
+            id: id.into(),
+            decoder: "swd".into(),
+            version: 1,
+            label: None,
+            inputs: [("SWCLK".to_owned(), Input::Channel("SWCLK".into()))].into(),
+            settings: serde_json::from_value(serde_json::json!({ "share": share })).unwrap(),
+        }
+    }
+
+    /// As left with the decoder `id` added, or with none.
+    fn with(id: Option<&str>) -> Left {
+        Left {
+            decoders: id.map(|id| Changed {
+                saved: vec![],
+                mine: vec![table(id, 0.5)],
+            }),
+            ..at(1)
+        }
+    }
+
+    fn leaving(id: &str, now: Left, had: Left) -> Leaving {
+        Leaving {
+            id: id.into(),
+            now,
+            had,
+        }
+    }
+
+    fn ids(path: &Path) -> Vec<String> {
+        let mut file: File = desktop::kept(path).unwrap();
+        let recordings = file.recordings().unwrap().iter();
+        recordings
+            .map(|r| r["id"].as_str().unwrap().into())
+            .collect()
+    }
+
+    /// Whatever a recording was left as reads back as it was, a figure's last digit too, and leaves
+    /// the file once nothing differs from how it was saved.
+    #[test]
+    fn what_was_left_reads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("made").join("left.json");
+        let left = Left {
+            view: Some(Changed {
+                saved: View::default().with_end(Some(12)),
+                mine: (View::default())
+                    .with_channels(Some(vec!["B".into(), "A/ä \"1\"".into()]))
+                    .with_start(Some(-7))
+                    .with_end(Some((1 << 53) + 1)),
+            }),
+            heights: [("A".to_owned(), 56.7)].into(),
+            scales: [("A".to_owned(), (0.1 + 0.2, 1.0 / 3.0 * 1e-12))].into(),
+            cursors: [None, Some(41)],
+            decoders: Some(Changed {
+                saved: vec![table("swd", 1.0 / 3.0)],
+                mine: vec![],
+            }),
+            panel_shut: true,
+        };
+        assert_eq!(open(&path, "a"), None);
+        let had = keep(&path, &leaving("a", left.clone(), Left::default())).unwrap();
+        assert_eq!(had, left);
+        assert_eq!(open(&path, "a"), Some(left.clone()));
+        assert_eq!(open(&path, "b"), None);
+        keep(&path, &leaving("a", Left::default(), left)).unwrap();
+        assert_eq!(ids(&path), [""; 0]);
+    }
+
+    /// Decoders that another window left stay where this one has none of its own, go in where the file
+    /// has lost this one's, and are never written over by this one's: that is refused.
+    #[test]
+    fn neither_window_loses_the_others_decoders() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("left.json");
+        let there = || open(&path, "a").and_then(|l| Some(l.decoders?.mine[0].id.clone()));
+        let write = |now: Option<&str>, had: Option<&str>| {
+            keep(&path, &leaving("a", with(now), with(had))).is_ok()
+        };
+        assert!(write(Some("ours"), None));
+        assert_eq!(there().as_deref(), Some("ours"));
+        let moved = leaving("a", at(2), Left::default());
+        keep(&path, &moved).unwrap();
+        assert_eq!(there().as_deref(), Some("ours"), "with its own view kept");
+        assert!(!write(Some("theirs"), None), "refused");
+        assert_eq!(there().as_deref(), Some("ours"));
+        assert!(write(Some("changed"), Some("ours")));
+        assert_eq!(there().as_deref(), Some("changed"));
+        assert!(write(None, Some("changed")), "saved since");
+        assert_eq!(there(), None);
+        assert!(write(Some("ours"), Some("ours")), "cleared by another");
+        assert_eq!(there().as_deref(), Some("ours"));
+    }
+
+    /// The hundred opened last: opening one again keeps it from being the next that is dropped, and
+    /// writing one doesn't. Two windows keep each other's.
+    #[test]
+    fn a_hundred_are_kept_the_last_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("left.json");
+        for k in 0..MOST {
+            keep(&path, &leaving(&k.to_string(), at(1), Left::default())).unwrap();
+        }
+        assert_eq!(open(&path, "0"), Some(at(1)));
+        keep(&path, &leaving("1", at(2), at(1))).unwrap();
+        keep(&path, &leaving("new", at(3), Left::default())).unwrap();
+        let ids = ids(&path);
+        assert_eq!(ids.len(), MOST);
+        assert_eq!(ids[..2], ["new", "0"]);
+        assert_eq!(
+            ids.last().unwrap(),
+            "2",
+            "1 went, though it was written since"
+        );
+    }
+
+    /// A file that doesn't read is begun again, one entry that doesn't costs that recording alone,
+    /// and a file of a later version stays as it is, cleared or not.
+    #[test]
+    fn a_file_that_does_not_read_costs_the_memory_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("left.json");
+        std::fs::write(&path, "{\"version\": 1, \"recor").unwrap();
+        assert_eq!(open(&path, "a"), None);
+        keep(&path, &leaving("a", at(1), Left::default())).unwrap();
+        assert_eq!(open(&path, "a"), Some(at(1)));
+
+        let odd = r#"{"version": 1, "recordings": [{"id": "odd", "cursors": 4}, {"id": "a"}, 7]}"#;
+        std::fs::write(&path, odd).unwrap();
+        assert_eq!(open(&path, "odd"), None);
+        assert_eq!(open(&path, "a"), Some(Left::default()));
+
+        let memory = Memory::new(Some(path.clone()));
+        let later = r#"{"version": 2, "recordings": {"a": "otherwise"}}"#;
+        std::fs::write(&path, later).unwrap();
+        assert_eq!(open(&path, "a"), None);
+        assert_eq!(memory.keep(&leaving("a", at(1), Left::default())), None);
+        let said = memory.clear().unwrap();
+        assert!(
+            said.ends_with("a later version of the viewer wrote it"),
+            "{said}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), later);
+    }
+
+    /// A write while a recording is open waits ten seconds from the one before, and says when to look
+    /// again; nothing is written where nothing changed.
+    #[test]
+    fn a_recording_open_is_written_every_ten_seconds_at_most() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("left.json");
+        let mut memory = Memory::new(Some(path.clone()));
+        let ctx = Context::default();
+        let mut had = Left::default();
+        let mut frame = |time: f64, now: Left| {
+            let input = eframe::egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| {
+                memory.keep_up(ui.ctx(), || Some(leaving("a", now.clone(), had.clone())));
+            });
+            let root = &out.viewport_output[&eframe::egui::ViewportId::ROOT];
+            let again = root.repaint_delay.as_secs_f64();
+            out.drop_without_applying_deltas();
+            if let Some((_, left)) = memory.wait() {
+                had = left;
+            }
+            (open(&path, "a"), again)
+        };
+        // egui asks for a frame more after its first ones.
+        for _ in 0..3 {
+            assert_eq!(frame(1.0, Left::default()).0, None);
+        }
+        let (kept, again) = frame(4.0, at(1));
+        assert_eq!(kept, None, "looked 3 s before");
+        assert!((again - 7.0).abs() < 0.1, "{again}");
+        assert_eq!(frame(11.0, at(1)).0, Some(at(1)));
+        assert_eq!(frame(20.9, at(2)).0, Some(at(1)));
+        assert_eq!(frame(21.0, at(2)).0, Some(at(2)));
+    }
+}

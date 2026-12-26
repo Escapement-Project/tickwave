@@ -27,6 +27,8 @@ const ADD: &str = "Add a capture or recording to merge with this one";
 const SETUP: &str =
     "Take the channels' names and order, and the decoders, of a recording you saved";
 const NO_SETUP: &str = "A capture you've just opened takes one, before you save it";
+/// What As it was saved puts back, and As I had it.
+const BACK: &str = "The stretch, the channels and the decoders. The notes stay";
 /// Why an entry is off with nothing open, and while something opens.
 pub const NOTHING_OPEN: &str = "Open a capture or a recording first";
 const OPENING: &str = "Something is still opening";
@@ -285,6 +287,15 @@ fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Pressed) -> Opti
         capture.exporting = Some(capture.export_form(button));
     }
     ui.separator();
+    let back = on.capture.as_ref().map(|c| c.back_entry());
+    let (words, off) = back.unwrap_or(("As it was saved", nothing));
+    if entry(ui, words, None, Some(BACK), off)
+        && let Some(capture) = &mut on.capture
+    {
+        capture.go_back(ui.ctx());
+    }
+    // The next one stands in for its tick, and would read as a part of this one.
+    ui.separator();
     let mut none = false;
     let details = (on.capture.as_mut()).map_or(&mut none, |c| &mut c.details_open);
     told(
@@ -314,8 +325,9 @@ fn recent(ui: &mut Ui, list: &Recent, busy: Option<&str>, pressed: &mut Pressed)
             .max_height(most)
             .min_scrolled_height(most)
             .show(ui, |ui| {
-                pressed.recent =
-                    list.entries(ui, |ui, words, place| entry(ui, words, None, place, None));
+                pressed.recent = list.entries(ui, |ui, words, says| {
+                    entry(ui, words, None, Some(says), None)
+                });
             });
     });
     if button.gained_focus() {

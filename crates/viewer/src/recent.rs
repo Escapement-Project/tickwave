@@ -12,6 +12,8 @@ use crate::source::{At, Item, filename};
 use crate::{EMPTY_WIDTH, HINT, http, is_address, keys, own_files, settings_problem};
 
 const MOST: usize = 10;
+/// What Clear the list does beside.
+const CLEARS: &str = "Also forgets where you left off in each recording";
 
 /// The settings file's key.
 #[derive(Default, Serialize, Deserialize)]
@@ -133,21 +135,21 @@ impl Recent {
         words.collect()
     }
 
-    /// An entry for each and one that clears the list, each drawn by `entry` from its words and the
-    /// whole place. What was chosen.
+    /// An entry for each and one that clears the list, each drawn by `entry` from its words and what
+    /// they don't say: the whole place. What was chosen.
     pub fn entries(
         &self,
         ui: &mut Ui,
-        mut entry: impl FnMut(&mut Ui, &str, Option<&str>) -> bool,
+        mut entry: impl FnMut(&mut Ui, &str, &str) -> bool,
     ) -> Option<Chosen> {
         let mut chosen = None;
         for (words, place) in self.words().iter().zip(&self.places) {
-            if entry(ui, words, Some(place)) {
+            if entry(ui, words, place) {
                 chosen = Some(Chosen::Place(place.clone()));
             }
         }
         ui.separator();
-        if entry(ui, "Clear the list", None) {
+        if entry(ui, "Clear the list", CLEARS) {
             chosen = Some(Chosen::Clear);
         }
         chosen
@@ -191,14 +193,10 @@ impl Recent {
                         ui.add_space(AROUND.x);
                         ui.label(text(Role::Label, "Open recent"));
                     });
-                    let entry = self.entries(ui, |ui, words, place| {
+                    let entry = self.entries(ui, |ui, words, says| {
                         let button = Button::new(words).frame_when_inactive(false).truncate();
                         let button = ui.add_enabled(idle, button);
-                        let button = match place {
-                            Some(place) => button.on_hover_text(place),
-                            None => button,
-                        };
-                        button.clicked()
+                        button.on_hover_text(says).clicked()
                     });
                     chosen = chosen.take().or(entry);
                 });

@@ -38,8 +38,8 @@ pub(super) struct Decoding {
     /// The decoders as last bound or written into the document: a change the reader makes in
     /// the decoder dialog differs from it, and goes into the document's `[[decode]]` tables.
     pub(super) recipe: Recipe,
-    /// The sidecar's `[[decode]]` tables as the capture opened with it, until the editor reads it.
-    pub(super) opened: Arc<Vec<Analysis>>,
+    /// The sidecar's `[[decode]]` tables as last saved, or as the capture opened with it.
+    pub(super) saved: Arc<Vec<Analysis>>,
     /// The decoders they may name.
     registry: Arc<Registry>,
     /// The shape the decode's opener reads the recording with each time it opens it, by channel
@@ -52,13 +52,33 @@ pub(super) struct Decoding {
 }
 
 impl Decoding {
-    /// No decode yet, `opened` the sidecar's tables and `problem` why others weren't read.
-    pub(super) fn new(opened: Vec<Analysis>, problem: Option<String>) -> Self {
+    /// No decode yet, `saved` the sidecar's tables and `problem` why others weren't read.
+    pub(super) fn new(saved: Vec<Analysis>, problem: Option<String>) -> Self {
         Self {
             problem,
-            opened: Arc::new(opened),
+            saved: Arc::new(saved),
             registry: Arc::new(registry()),
             ..Self::default()
+        }
+    }
+
+    /// The decoders as they are, none where nothing decodes.
+    pub(super) fn running(&self) -> Recipe {
+        (self.decode.as_ref()).map_or_else(Recipe::default, |(decode, _)| decode.recipe())
+    }
+
+    /// The sidecar's, none where they can't be read.
+    pub(super) fn saved_recipe(&self) -> Recipe {
+        Recipe::from_tables(&self.saved).unwrap_or_default()
+    }
+
+    pub(super) fn panel_shut(&self) -> bool {
+        (self.decode.as_ref()).is_some_and(|(_, state)| state.panel.collapsed)
+    }
+
+    pub(super) fn shut_panel(&mut self, shut: bool) {
+        if let Some((_, state)) = &mut self.decode {
+            state.panel.collapsed = shut;
         }
     }
 

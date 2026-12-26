@@ -25,7 +25,7 @@ pub fn kept<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
 /// leads to takes the keys, and the link stays.
 pub fn keep<T: Serialize>(path: &Path, keys: &T) -> io::Result<()> {
     let _alone = alone(path);
-    set(path, keys)
+    set(path, keys, false)
 }
 
 /// `kept`, changed by `change`, then `keep`, with no other program's change between them.
@@ -36,8 +36,29 @@ where
     let _alone = alone(path);
     let mut keys = kept(path)?;
     change(&mut keys);
-    set(path, &keys)?;
+    set(path, &keys, false)?;
     Ok(keys)
+}
+
+/// `change`, for a file the program can do without: one that isn't a JSON object is begun again, so
+/// `T` has to read any that is. `change` says whether there is anything to write, or why it leaves
+/// the file as it is.
+pub fn change_spare<T>(
+    path: &Path,
+    change: impl FnOnce(&mut T) -> io::Result<bool>,
+) -> io::Result<()>
+where
+    T: Serialize + DeserializeOwned + Default,
+{
+    let _alone = alone(path);
+    let mut keys = match kept(path) {
+        Err(error) if error.get_ref().is_some_and(|e| e.is::<serde_json::Error>()) => T::default(),
+        kept => kept?,
+    };
+    if change(&mut keys)? {
+        set(path, &keys, true)?;
+    }
+    Ok(())
 }
 
 /// Held from reading the file at `path` to writing it, so that two programs at once don't undo each
@@ -50,10 +71,12 @@ fn alone(path: &Path) -> Option<File> {
     Some(file)
 }
 
-fn set<T: Serialize>(path: &Path, keys: &T) -> io::Result<()> {
+/// Begins a file that isn't a JSON object again where `spare`.
+fn set<T: Serialize>(path: &Path, keys: &T, spare: bool) -> io::Result<()> {
     let mut settings = match std::fs::read(path) {
         Ok(bytes) => match serde_json::from_slice(&bytes) {
             Ok(serde_json::Value::Object(settings)) => settings,
+            _ if spare => serde_json::Map::new(),
             _ => {
                 return Err(io::Error::other(
                     "it holds something other than a JSON object, which is left as it is",

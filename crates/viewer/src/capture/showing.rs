@@ -97,11 +97,11 @@ impl Capture {
                 }),
             cursors: self.cursors.resolved_ticks(),
             channels: self.shown_channels(),
-            recipe: decode.map_or_else(Recipe::default, |(decode, _)| decode.recipe()),
+            recipe: self.decoding.running(),
             stopped: stopped.into_iter().collect(),
             saved: match document {
                 _ if shaping.is_some() => Saved::Nothing,
-                None => Saved::Opened(Arc::clone(&self.decoding.opened)),
+                None => Saved::Opened(Arc::clone(&self.decoding.saved)),
                 Some(document) => {
                     let (sidecar, header) = document.saved();
                     Saved::Sidecar(sidecar, header)

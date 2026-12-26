@@ -19,6 +19,7 @@ mod folders;
 mod help;
 mod http;
 mod keys;
+mod left;
 mod lines;
 mod measurements;
 mod menus;
@@ -68,6 +69,7 @@ use files::{Added, Set, Shown, Taken};
 use help::{Help, Page};
 use http::Http;
 use keys::VIEWS;
+use left::Memory;
 use menus::{Menus, Pressed};
 use navigation::{OpenAt, parse_window};
 use recent::{Chosen, Recent};
@@ -169,10 +171,14 @@ struct Unsaved {
 }
 
 impl Unsaved {
-    fn of(shown: Option<&Capture>) -> Self {
-        shown.map_or_else(Self::default, |c| Self {
-            annotations: c.editing_changed(),
-            any: c.unsaved(),
+    /// Where the decoders are `kept`, they aren't lost.
+    fn of(shown: Option<&Capture>, kept: bool) -> Self {
+        shown.map_or_else(Self::default, |c| {
+            let annotations = c.editing_lost(kept);
+            Self {
+                annotations,
+                any: annotations || c.capture_changed(),
+            }
         })
     }
 
@@ -373,6 +379,8 @@ struct App {
     menus: Menus,
     help: Help,
     recent: Recent,
+    /// Where the reader left off in the recordings opened last.
+    left: Memory,
     /// What a program asking what the viewer shows is told, and the reader of it.
     asking: Asking,
     #[cfg(feature = "figures")]
@@ -399,6 +407,7 @@ impl App {
             None => (Settings::default(), None),
         };
         let recent = Recent::load(path.clone());
+        let left = Memory::new(path.as_ref().map(|p| p.with_file_name(LEFT_OFF)));
         let mut app = Self {
             palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
             face: KeptFace::load(path),
@@ -421,6 +430,7 @@ impl App {
             menus: Menus::default(),
             help: Help::default(),
             recent,
+            left,
             asking: Asking::default(),
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
@@ -489,9 +499,10 @@ impl App {
                 let name = source.name();
                 let file = source.file().map(Path::to_path_buf);
                 let place = file.as_deref().and_then(recent::file);
+                let left = self.left.file().map(Path::to_path_buf);
                 self.begin(ctx, name, file, false, true, move |ctx, _, _| {
                     let hand = sidecar_at(&sidecar, &options);
-                    open_at(ctx, source, Some(hand), target)
+                    open_at(ctx, source, Some(hand), left, target)
                 });
                 self.opens(place);
             }
@@ -518,8 +529,9 @@ impl App {
         let name = source.name();
         let file = source.file().map(Path::to_path_buf);
         let place = source.read_from().and_then(recent::file);
+        let left = self.left.file().map(Path::to_path_buf);
         self.begin(ctx, name, file, replace, false, move |ctx, _, _| {
-            open_at(ctx, source, hand, target)
+            open_at(ctx, source, hand, left, target)
         });
         self.opens(place);
     }
@@ -537,6 +549,7 @@ impl App {
         let options = self.reading();
         let name = http::name_of_address(&url);
         let place = recent::address(&url);
+        let left = self.left.file().map(Path::to_path_buf);
         self.begin(
             ctx,
             name,
@@ -552,7 +565,7 @@ impl App {
                 let http = Http::open(&url, options.clone(), stop, &mut heard)
                     .map_err(|e| Failure::of_http(&e))?;
                 let hand = sidecar.map(|sidecar| sidecar_at(&sidecar, &options));
-                open_at(ctx, Source::Url(Arc::new(http)), hand, target)
+                open_at(ctx, Source::Url(Arc::new(http)), hand, left, target)
             },
         );
         self.opens(place);
@@ -602,6 +615,8 @@ impl App {
         address: bool,
         job: impl FnOnce(&Context, &AtomicBool, &Received) -> Result<Capture, Failure> + Send + 'static,
     ) {
+        // The recording open may be the one that opens.
+        let kept = self.keep_left();
         self.opening = None;
         self.error = None;
         self.repairable = None;
@@ -620,7 +635,7 @@ impl App {
                     file,
                     address,
                     replace_annotations,
-                    unsaved: Unsaved::of(self.capture.as_ref()),
+                    unsaved: Unsaved::of(self.capture.as_ref(), kept),
                     began: ctx.input(|i| i.time),
                     received,
                     converting: None,
@@ -1312,6 +1327,7 @@ impl App {
         let Some(saved) = self.capture.as_mut().and_then(|c| c.stage.take_saved()) else {
             return;
         };
+        self.keep_left();
         let mut again = *saved.again;
         let title = again.title();
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} · {TITLE}")));
@@ -1433,7 +1449,59 @@ impl App {
                 opened.carry_table(shown);
             }
         }
+        self.keep_left();
         self.capture = Some(opened);
+    }
+
+    /// Keeps where the reader left off in the recording open, for it to open so again. Whether the
+    /// file has it, the decoders with it.
+    fn keep_left(&mut self) -> bool {
+        let written = self.left.wait();
+        let Some(capture) = &mut self.capture else {
+            return false;
+        };
+        if let Some((id, left)) = written {
+            capture.kept_as(&id, left);
+        }
+        let Some(open) = capture.leaving() else {
+            return false;
+        };
+        let Some(left) = self.left.keep(&open) else {
+            return false;
+        };
+        capture.kept_as(&open.id, left);
+        true
+    }
+
+    /// Whether the window's close, or another opened in its place, would lose changes: not the
+    /// decoders', which the recording opens with again once they're kept.
+    fn loses(&mut self) -> bool {
+        let kept = self.keep_left();
+        Unsaved::of(self.capture.as_ref(), kept).any
+    }
+
+    /// Keeps it while it's open too, on a worker.
+    fn keep_up(&mut self, ctx: &Context) {
+        let Some(capture) = &mut self.capture else {
+            return;
+        };
+        if let Some((id, left)) = self.left.written() {
+            capture.kept_as(&id, left);
+        }
+        self.left.keep_up(ctx, || capture.leaving());
+    }
+
+    /// Clears the list of recent ones, and where the reader left off in each recording: the one open
+    /// is kept again once it's opened again.
+    fn forget(&mut self) {
+        self.kept(Recent::clear);
+        self.left.wait();
+        if let Some(problem) = self.left.clear() {
+            self.error = Some(problem);
+        }
+        if let Some(capture) = &mut self.capture {
+            capture.forget();
+        }
     }
 
     /// Opens what the reader asked for: a dropped capture, or a file dialog for one or for
@@ -1723,14 +1791,20 @@ fn sidecar_at(given: &str, options: &http::Options) -> Hand {
     }
 }
 
-/// The recording `source` holds, with the sidecar `hand`, opened at `target`.
+/// The recording `source` holds, with the sidecar `hand`, opened as the file `left` has it, where it
+/// does, and at `target`.
 fn open_at(
     ctx: &Context,
     source: Source,
     hand: Option<Hand>,
+    left: Option<PathBuf>,
     target: OpenAt,
 ) -> Result<Capture, Failure> {
     Capture::open_source(ctx, source, hand).map(|mut capture| {
+        let left = left.zip(capture.leaving());
+        if let Some(left) = left.and_then(|(file, open)| left::open(&file, &open.id)) {
+            capture.open_as(ctx, left);
+        }
         capture.open_at(target);
         capture
     })
@@ -1772,6 +1846,9 @@ fn takes_place(shown: Option<&mut Capture>, opened: &mut Capture, over: bool) ->
     !(over && shown.is_some_and(|shown| shown.refuse_sidecar(opened)))
 }
 
+/// Beside the settings, which are read at each start and held short.
+const LEFT_OFF: &str = "tickwave-viewer-left-off.json";
+
 /// The viewer's settings, in the user's config directory: `~/.config/tickwave` on Linux.
 fn settings_path() -> Option<PathBuf> {
     folders::config().map(|dir| dir.join("tickwave").join("tickwave-viewer.json"))
@@ -1786,9 +1863,10 @@ fn settings_problem(what: &str, path: &Path, error: &io::Error) -> String {
 }
 
 impl Drop for App {
-    /// A Save or an export under way when the window closes is cancelled, and its partial file goes
-    /// before the process does, as the capture's spool file does.
+    /// Where the reader left off is kept. A Save or an export under way when the window closes is
+    /// cancelled, and its partial file goes before the process does, as the capture's spool file does.
     fn drop(&mut self) {
+        self.keep_left();
         if let Some(capture) = &mut self.capture {
             capture.stop_save();
             if let Some(form) = &mut capture.exporting {
@@ -1828,6 +1906,7 @@ impl eframe::App for App {
         self.poll_repair(ctx);
         self.poll_unzip(ctx);
         self.poll_save(ctx);
+        self.keep_up(ctx);
         if let Some(capture) = &mut self.capture {
             capture.poll_setup(ctx);
         }
@@ -1864,7 +1943,8 @@ impl eframe::App for App {
                 if let Some(place) = &opening.place {
                     self.kept(|recent| recent.add(place));
                 }
-                match Unsaved::of(self.capture.as_ref()).more_than(opening.unsaved) {
+                let kept = self.keep_left();
+                match Unsaved::of(self.capture.as_ref(), kept).more_than(opening.unsaved) {
                     true => {
                         let opened = Box::new(opened);
                         self.leaving = Some(Leave::Place { opened, over });
@@ -1910,7 +1990,8 @@ impl eframe::App for App {
         let now = ui.input(|i| i.time);
         let ctx = ui.ctx().clone();
         // The window's close asks first where it would lose the annotations' changes.
-        if ctx.input(|i| i.viewport().close_requested()) && unsaved && !self.closing {
+        let closing = ctx.input(|i| i.viewport().close_requested()) && !self.closing;
+        if closing && unsaved && self.loses() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.leaving = Some(Leave::Close);
         }
@@ -1959,7 +2040,7 @@ impl eframe::App for App {
             };
             let loses = match next {
                 Next::Add { .. } => (self.capture.as_ref()).is_some_and(Capture::editing_changed),
-                _ => unsaved,
+                _ => unsaved && refused.is_none() && self.loses(),
             };
             match (refused, loses) {
                 (Some(say), _) => self.error = Some(say.into()),
@@ -2003,7 +2084,7 @@ impl eframe::App for App {
                 }
             });
         if [&chosen, &pressed.recent].contains(&&Some(Chosen::Clear)) {
-            self.kept(Recent::clear);
+            self.forget();
         }
         match chosen {
             Some(Chosen::Place(place)) => self.open_recent(&ctx, place),
@@ -2152,6 +2233,7 @@ mod tests {
             menus: Menus::default(),
             help: Help::default(),
             recent: Recent::default(),
+            left: Memory::default(),
             asking: Asking::default(),
             #[cfg(feature = "figures")]
             figures: None,
@@ -4069,6 +4151,7 @@ mod tests {
     mod deriving;
     mod exporting;
     mod keys;
+    mod left;
     mod menus;
     mod merging;
     mod recent;

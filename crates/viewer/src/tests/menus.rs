@@ -136,6 +136,7 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Save a copy of the recording with the notes…",
         "Save a picture…",
         "Export…",
+        "As it was saved",
         "Recording details",
         "New window Ctrl+N",
         "Close the window Ctrl+W",
@@ -152,10 +153,10 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
     let help = ["Keys F1", "The documentation", "About tickwave"];
     // How many of File's and of View's are off. Open recent is, but for the capture, which was dropped.
     let of = [
-        (app(None), [11, 4], "nothing"),
-        (recording, [5, 0], "a recording"),
-        (shaped, [4, 0], "a capture"),
-        (merge, [6, 0], "a merge"),
+        (app(None), [12, 4], "nothing"),
+        (recording, [6, 0], "a recording"),
+        (shaped, [5, 0], "a capture"),
+        (merge, [7, 0], "a merge"),
     ];
     for (mut app, off, what) in of {
         let menus = [
