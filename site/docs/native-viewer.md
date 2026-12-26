@@ -59,8 +59,8 @@ Control is on, that can block the app altogether. Use the Open page then.
 
 ### Double-clicking a recording on Linux
 
-The Linux archive also has a launcher. It puts tickwave in your desktop's menu, and opens a
-`.tickwave` file in it when you double-click one. In the folder you unpacked:
+The Linux archive also has a launcher. It puts tickwave in your desktop's menu, opens a `.tickwave`
+file in it when you double-click one, and gives those files its icon. In the folder you unpacked:
 
 ```sh
 app=io.github.escapement_project.Tickwave
@@ -72,6 +72,8 @@ install -Dm644 linux/$app.desktop -t "$share/applications"
 install -Dm644 linux/tickwave.xml -t "$share/mime/packages"
 install -Dm644 icons/tickwave-128.png \
     "$share/icons/hicolor/128x128/apps/$app.png"
+install -Dm644 icons/tickwave-128.png \
+    "$share/icons/hicolor/128x128/mimetypes/application-x-tickwave.png"
 desktop-file-edit --set-exec="\"$bin\" -- %f" \
     --set-key=TryExec --set-value="$bin" \
     "$share/applications/$app.desktop"
