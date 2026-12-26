@@ -213,7 +213,7 @@ fn a_finds_rows_are_the_last_texts_and_the_lists_filters_narrow_them() {
     assert!(0 < others && others < reads);
     assert!(reads > 60, "{reads} rows, more than the List shows");
     assert!(line(&h, &format!("{reads} found in the whole capture")));
-    h.get_by_label_contains("Kinds: all ").click();
+    h.get_by_label("All 12 kinds").click();
     h.run_steps(2);
     h.get(by().label("transfer").role(Role::CheckBox)).click();
     h.run_steps(2);
@@ -230,14 +230,14 @@ fn a_find_looks_in_the_span_the_list_lists() {
     let some = &all[10..20];
     h.state_mut().state.selection = Some(some[0].0.start..some[9].0.end.unwrap());
     h.run_steps(2);
-    items_over(&mut h, "the selection");
+    items_over(&mut h, "In the selection");
     typed(&mut h, "dp");
     found(&mut h);
     let shown: Vec<String> = rows(&h).into_iter().map(|(r, _)| r).collect();
     let want: Vec<String> = some.iter().map(|(_, r)| r.clone()).collect();
     assert_eq!(shown, want);
     h.get_by_label("10 found in the span");
-    items_over(&mut h, "the window");
+    items_over(&mut h, "In the window");
     h.run_steps(2);
     found(&mut h);
     h.get_by_label_contains(" found in the whole capture");

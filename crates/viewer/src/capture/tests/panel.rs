@@ -480,7 +480,7 @@ fn what_is_pressed_is_28_high() {
                 "Settings of SWD",
                 "Items",
                 "Items over",
-                "Kinds",
+                "All 12 kinds",
                 "Find",
                 "More for the List",
             ],

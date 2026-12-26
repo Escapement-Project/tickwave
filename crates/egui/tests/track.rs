@@ -1429,7 +1429,8 @@ fn the_list_shows_an_analysis_as_rows_filters_them_and_selects_one() {
     let mut h = panel(&decoded, 1, write, map, &fixture());
     h.state_mut().text = false;
     h.run();
-    h.get_by_label_contains("Kinds: all ");
+    let all = format!("All {} kinds", decoded[1].schema.kinds.len());
+    h.get_by_label(&all);
     // Each row says its kind while more than one is shown.
     h.get_by_label_contains(&format!("{}dp-write  ", time(write)));
     kinds(&mut h, &["context", "dp-read", "ap-write", "ap-read"]);
@@ -2649,10 +2650,10 @@ fn choose(h: &mut Harness<'_, PanelState>, name: &str, option: &str) {
 /// Each of `kinds` ticked or unticked in the List's Kinds list, which is put away after.
 fn kinds(h: &mut Harness<'_, PanelState>, kinds: &[&str]) {
     use egui_kittest::kittest::Queryable;
-    // "Kinds: …", or "Marked: …" while the marked items alone show.
-    match h.query_by_label_contains("Kinds: ") {
+    // "Marked, …" while the marked items alone show.
+    match h.query_by_label_contains(" kinds") {
         Some(b) => b.click(),
-        None => h.get_by_label_contains("Marked: ").click(),
+        None => h.get_by_label_contains("Marked, ").click(),
     }
     h.run();
     for kind in kinds {

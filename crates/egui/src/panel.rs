@@ -68,8 +68,8 @@ use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
     Align, Align2, Button, CollapsingHeader, Color32, ComboBox, CornerRadius, EventFilter,
     FontFamily, Frame, Grid, Key, Label, Layout, Margin, Painter, Popup, Pos2, Rect, Response,
-    RichText, Role, ScrollArea, Sense, Shape, Stroke, TextEdit, TextWrapMode, Ui, UiBuilder,
-    Widget, WidgetInfo, WidgetText, pos2, vec2,
+    RichText, Role, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui, UiBuilder, Widget, WidgetInfo,
+    WidgetText, pos2, vec2,
 };
 use escapement_tickwave_decode::{Id, Item, KindId, Schema, Span, Store, Tick};
 use escapement_tickwave_present::decoding::{
@@ -306,7 +306,7 @@ enum Over {
 #[derive(Clone, Debug)]
 pub(crate) struct Spanned {
     over: Over,
-    /// What the dropdown names it by while its item is no longer selected: "the session".
+    /// What the dropdown names it by while its item is no longer selected: "In the session".
     words: String,
     /// On the axis.
     axis: Range<i64>,
@@ -1389,13 +1389,14 @@ impl<'a> Panel<'a> {
     fn span_dropdown(&mut self, ui: &mut Ui, a: usize, spans: &mut Spans<'_>) {
         let now = self.state.span.as_ref();
         let over = now.map_or(Over::Window, |s| s.over);
-        let item = (spans.item.as_ref()).map(|(kind, span)| (format!("the {kind}"), span.clone()));
-        let mut options = vec![(Over::Window, "the window".to_owned())];
+        let item =
+            (spans.item.as_ref()).map(|(kind, span)| (format!("In the {kind}"), span.clone()));
+        let mut options = vec![(Over::Window, "In the window".to_owned())];
         if spans.selection.is_some() || over == Over::Selection {
-            options.push((Over::Selection, "the selection".to_owned()));
+            options.push((Over::Selection, "In the selection".to_owned()));
         }
         if spans.cursors.is_some() || over == Over::Cursors {
-            options.push((Over::Cursors, "A to B".to_owned()));
+            options.push((Over::Cursors, "From A to B".to_owned()));
         }
         match (&item, now) {
             (Some((words, _)), _) => options.push((Over::Item, words.clone())),
@@ -1443,24 +1444,17 @@ impl<'a> Panel<'a> {
         let shown = (0..all)
             .filter(|&k| !self.state.hidden.contains(&(a, KindId(k as u16))))
             .count();
-        let lead = if self.state.conditions {
-            "Marked"
-        } else {
-            "Kinds"
-        };
-        let says = match shown == all && !self.state.conditions {
-            true => format!("Kinds: all {all}"),
-            false => format!("{lead}: {shown} of {all}"),
+        let says = match self.state.conditions {
+            true => format!("Marked, {shown} of {all}"),
+            false if shown == all => format!("All {all} kinds"),
+            false => format!("{shown} of {all} kinds"),
         };
         // As wide as the widest it can say, so what follows it holds its place.
-        let widest = signed(ui, format!("Marked: {all} of {all} ▾"));
-        let widest = widest.into_galley(
-            ui,
-            Some(TextWrapMode::Extend),
-            f32::INFINITY,
-            words_font(ui),
-        );
-        let width = widest.size().x + 2.0 * ui.spacing().button_padding.x;
+        let widest = [
+            format!("Marked, {all} of {all}"),
+            format!("{all} of {all} kinds"),
+        ];
+        let width = pick::width(ui, &widest);
         let names: Vec<String> = std::iter::once("marked only".to_owned())
             .chain(schema.kinds.iter().map(|k| k.name.to_string()))
             .collect();

@@ -2385,7 +2385,7 @@ fn a_list_row_asks_for_its_items_menu_where_the_window_stands() {
     let ends = |k: usize| (transfers[k].1.start, transfers[k].1.end);
     h.state_mut().state.selection = Some(ends(0).0 - 10..ends(3).1 + 10);
     h.run_steps(3);
-    items_over(&mut h, "the selection");
+    items_over(&mut h, "In the selection");
     stepped(&mut h, "listed", |d| listed(d, 0).is_some());
     h.run_steps(3);
     let store = listed(&h.state().decode, 0).unwrap();
@@ -3908,6 +3908,8 @@ fn escape_closes_a_forms_open_dropdown_before_the_dialog() {
 /// items alone, saying what it shows.
 #[test]
 fn an_item_its_track_marks_says_why_and_the_lists_toggle_says_what_it_shows() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
     use escapement_tickwave_decode::{Id, KindId};
     let mut h = configuring(SWD, 378_800_000..379_100_000);
     stepped(&mut h, "decoded", finished);
@@ -3924,12 +3926,13 @@ fn an_item_its_track_marks_says_why_and_the_lists_toggle_says_what_it_shows() {
     );
     h.state_mut().decoded.panel.text = false;
     h.run_steps(3);
-    h.get_by_label_contains("Kinds: all ").click();
+    h.get(by().role(Role::Button).label_contains(" kinds"))
+        .click();
     h.run_steps(2);
     h.get_by_label_contains("marked only").click();
     h.run_steps(2);
     // The button says the List shows the marked items alone.
-    h.get_by_label_contains("Marked: ");
+    h.get_by_label_contains("Marked, ");
 }
 
 /// The dialog's pass line is present's, as a view's is: a pass that has finished says how many
@@ -4040,12 +4043,12 @@ fn items_over_options(h: &mut Harness<'_, Configuring>) -> Vec<String> {
     h.get(by().label("Items over").role(Role::ComboBox)).click();
     h.run_steps(2);
     let words = [
-        "the window",
-        "the selection",
-        "A to B",
-        "the session",
-        "the group",
-        "the transfer",
+        "In the window",
+        "In the selection",
+        "From A to B",
+        "In the session",
+        "In the group",
+        "In the transfer",
     ];
     let shown = (words.iter())
         .filter(|w| (h.query_all_by_label(w)).any(|n| n.accesskit_node().role() == Role::Button))
@@ -4093,16 +4096,16 @@ fn the_list_lists_the_selection_decoded_for_it_alone() {
     h.run_steps(3);
     h.get_by_label("Zoom in to list items.");
     // Nothing to list besides the window yet.
-    assert_eq!(items_over_options(&mut h), ["the window"]);
+    assert_eq!(items_over_options(&mut h), ["In the window"]);
     let selection = first - 1_000..first + 200_000;
     h.state_mut().state.selection = Some(selection.clone());
     h.state_mut().cursors = Some((first + 300_000, first + 100_000));
     h.run_steps(2);
     assert_eq!(
         items_over_options(&mut h),
-        ["the window", "the selection", "A to B"]
+        ["In the window", "In the selection", "From A to B"]
     );
-    items_over(&mut h, "the selection");
+    items_over(&mut h, "In the selection");
     // Until listed, the line says how far its decode has come: in the frame it is chosen, before
     // the decode has it, from none.
     h.get_by_label_contains(" for the List: 0 %");
@@ -4138,7 +4141,7 @@ fn the_list_lists_the_selection_decoded_for_it_alone() {
     h.run_steps(2);
     h.get_by_label(&first_row);
     // The window again: the span let go.
-    items_over(&mut h, "the window");
+    items_over(&mut h, "In the window");
     h.run_steps(2);
     let state = |d: &Decode| match &d.lock().phase {
         Phase::Running(r) => r.listed(),
@@ -4149,7 +4152,7 @@ fn the_list_lists_the_selection_decoded_for_it_alone() {
     // A selection before the first item: a span with none.
     h.state_mut().state.selection = Some(0..first / 2);
     h.run_steps(2);
-    items_over(&mut h, "the selection");
+    items_over(&mut h, "In the selection");
     stepped(&mut h, "listed", |d| listed(d, 0).is_some());
     h.run_steps(3);
     assert_eq!(listed(&h.state().decode, 0).unwrap(), []);
@@ -4176,7 +4179,7 @@ fn a_span_with_too_many_items_is_not_decoded_and_the_list_says_so() {
     h.state_mut().decoded.panel.listed = Some(0);
     h.state_mut().state.selection = Some(0..length);
     h.run_steps(3);
-    items_over(&mut h, "the selection");
+    items_over(&mut h, "In the selection");
     h.run_steps(3);
     // Every item of SWD and ADIv5, the parts of others too.
     let all = kept();
@@ -4249,12 +4252,12 @@ fn the_list_lists_a_selected_sessions_span_for_the_analysis_it_lists() {
     h.state_mut().decoded.panel.selected = Some((0, transfer));
     h.state_mut().decoded.panel.text = false;
     h.run_steps(3);
-    assert_eq!(items_over_options(&mut h), ["the window"]);
+    assert_eq!(items_over_options(&mut h), ["In the window"]);
     h.state_mut().decoded.panel.selected = Some((1, session.2));
     h.state_mut().decoded.panel.text = false;
     h.run_steps(3);
-    assert!(items_over_options(&mut h).contains(&"the session".to_owned()));
-    items_over(&mut h, "the session");
+    assert!(items_over_options(&mut h).contains(&"In the session".to_owned()));
+    items_over(&mut h, "In the session");
     stepped(&mut h, "listed", |d| listed(d, 1).is_some());
     h.run_steps(3);
     let ours = listed(&h.state().decode, 1).unwrap();
@@ -6317,8 +6320,8 @@ inputs = { line = "TX" }
 "#;
 
 /// Over a window whose items the track counts, the Text reads the window decoded for it, and goes
-/// on with the last window's lines until a new one's are read. A character's item shows in
-/// shown under it, though the window doesn't hold it, and the items lets the window's decode go.
+/// on with the last window's lines until a new one's are read. A character's item shows
+/// under it, though the window doesn't hold it, and going to the items lets the window's decode go.
 #[test]
 fn the_text_reads_a_window_whose_items_the_track_only_counts() {
     use crate::decode::SpanFor;
@@ -6397,7 +6400,7 @@ fn the_lists_span_comes_back_after_the_text() {
     h.state_mut().decoded.panel.text = false;
     h.state_mut().state.selection = Some(0..1_000_000);
     h.run_steps(3);
-    items_over(&mut h, "the selection");
+    items_over(&mut h, "In the selection");
     let tab = |d: &Decode| match &d.lock().phase {
         Phase::Running(r) => r.list_tab(),
         _ => None,

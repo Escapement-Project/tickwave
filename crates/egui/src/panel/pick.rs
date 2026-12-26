@@ -6,14 +6,14 @@
 
 use egui::text::LayoutJob;
 use egui::{
-    Atom, Button, Id, Key, Popup, PopupCloseBehavior, Response, RichText, Role, TextEdit,
-    TextFormat, Ui, WidgetInfo,
+    Align2, Atom, AtomExt as _, Button, Id, Key, Popup, PopupCloseBehavior, Rect, Response,
+    RichText, Role, Shape, TextEdit, TextFormat, Ui, Vec2, WidgetInfo, vec2,
 };
 use escapement_tickwave_present::rank;
 
 use crate::keys::{self, KEYS};
+use crate::modal::button_width;
 use crate::palette::Palette;
-use crate::panel::signed;
 
 /// A choice in a filtered list: its words, whether it is ticked in a list of several choices at
 /// once, and words beside it.
@@ -115,12 +115,32 @@ impl<'a> Pick<'a> {
     }
 }
 
+/// The arrow at the right end of a dropdown's button, as egui draws its own.
+fn arrow(ui: &Ui) -> Atom<'static> {
+    Atom::paint(Vec2::splat(ui.spacing().icon_width), |ui, args| {
+        let size = args.rect.size() * vec2(0.7, 0.45);
+        let at = Rect::from_center_size(args.rect.center(), size);
+        let ink = ui.visuals().text_color();
+        ui.painter().add(Shape::rotated_triangle(at, 0.0, ink));
+    })
+    .atom_grow(true)
+    .atom_align(Align2::RIGHT_CENTER)
+}
+
+/// How wide a dropdown's button is that has room for the widest of `words`.
+pub fn width(ui: &Ui, words: &[String]) -> f32 {
+    let widest = (words.iter())
+        .map(|words| button_width(ui, words))
+        .fold(0.0, f32::max);
+    widest + ui.spacing().icon_spacing + ui.spacing().icon_width
+}
+
 /// The button `p.text` names, a dropdown's, and under it while it is open, the field and the
 /// choices that match what is typed there, best first. The place among the choices of the one taken
 /// this frame.
 pub fn pick(ui: &mut Ui, palette: &Palette, p: &Pick<'_>) -> (Response, Option<usize>) {
     let (id, width, multi) = (p.id, p.width, p.multi);
-    let words = (p.text.clone(), Atom::grow(), signed(ui, "▾"));
+    let words = (p.text.clone(), arrow(ui));
     let button = ui.add(Button::new(words).min_size(egui::vec2(width, 0.0)));
     button.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), p.text.text()));
     let opening = button.clicked() && !Popup::is_id_open(ui.ctx(), id.with("popup"));
