@@ -68,8 +68,8 @@ impl Extra {
         } else {
             self.turn(p);
         }
-        self.last.rotate_left(1);
-        self.last[4] = length;
+        let [_, a, b, c, d] = self.last;
+        self.last = [a, b, c, d, length];
     }
 
     /// Whether `p` and the half-period before it are one, split. The two of each level before them say

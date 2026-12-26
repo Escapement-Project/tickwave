@@ -229,8 +229,8 @@ impl<'a> Leader<'a> {
         // A pause: longer by a quarter than a period, which is half of the last four pieces.
         let two = p.from.source.saturating_sub(self.begins[0]);
         self.rhythm += u64::from(p.length().saturating_mul(8) > two.saturating_mul(5));
-        self.begins.rotate_left(1);
-        self.begins[3] = p.from.source;
+        let [_, a, b, c] = self.begins;
+        self.begins = [a, b, c, p.from.source];
     }
 
     /// Puts this leader in `best`, each channel's so far, where the channel follows it, and sooner than
