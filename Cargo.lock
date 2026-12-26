@@ -2087,6 +2087,7 @@ dependencies = [
  "escapement-tickwave-present",
  "escapement-tickwave-viewing",
  "etcetera",
+ "form_urlencoded",
  "percent-encoding",
  "png",
  "rustix 1.1.6",

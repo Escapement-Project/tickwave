@@ -602,6 +602,11 @@ impl Capture {
         }
     }
 
+    /// The sidecar it opened with was read at `address`, where it was read at one.
+    pub fn sidecar_from(&mut self, address: Option<String>) {
+        self.annotating.address = address.map(|url| (url, self.annotating.sidecar.clone()));
+    }
+
     /// The document has changes not saved, or the shaped capture isn't saved as it stands.
     pub fn unsaved(&self) -> bool {
         self.editing_changed() || self.capture_changed()
@@ -648,6 +653,12 @@ impl Capture {
     #[cfg(test)]
     pub fn set_window(&mut self, window: Range<i64>) {
         self.state.window = Window::At(window);
+    }
+
+    /// Selects `span`, as a drag over the plot does.
+    #[cfg(test)]
+    pub fn select(&mut self, span: Range<i64>) {
+        self.state.selection = Some(span);
     }
 
     /// The window, where it isn't the whole recording.

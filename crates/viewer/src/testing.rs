@@ -162,6 +162,9 @@ pub mod picker {
 thread_local! {
     /// How many windows a test's app has opened.
     pub static WINDOWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The `tickwave` command a test's app finds: none, until the test puts a stand-in there.
+    pub static COMMAND: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// In place of the program started again.

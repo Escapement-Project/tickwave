@@ -1,0 +1,36 @@
+{
+  "about": "The Open page's address with a recording in it, after the page's own: the recording's address, its sidecar's, the annotation or the decoded item it opens at, and the stretch. site/link.ts and the native viewer's Open in the browser read the same rows. README.md here gives a row's layout.",
+  "tests": [
+    {
+      "name": "a link to a recording on the Open page",
+      "rows": [
+        {
+          "fn": "link",
+          "args": { "src": "https://example.org/r.tickwave", "window": [0, 1000] },
+          "expect": "?src=https%3A%2F%2Fexample.org%2Fr.tickwave&window=0+1000",
+          "note": "what there is none of is left out"
+        },
+        {
+          "fn": "link",
+          "args": {
+            "src": "https://example.org/r.tickwave",
+            "annotations": "https://example.org/r.annotations.toml",
+            "annotation": "swd/transfer/377095057",
+            "window": [377094557, 377140560]
+          },
+          "expect": "?src=https%3A%2F%2Fexample.org%2Fr.tickwave&annotations=https%3A%2F%2Fexample.org%2Fr.annotations.toml&annotation=swd%2Ftransfer%2F377095057&window=377094557+377140560"
+        },
+        {
+          "fn": "link",
+          "args": {
+            "src": "https://example.org/a%20b+c.tickwave?of=1&key=x#y",
+            "annotation": "n°1+(a)*~",
+            "window": [-5, 5]
+          },
+          "expect": "?src=https%3A%2F%2Fexample.org%2Fa%2520b%2Bc.tickwave%3Fof%3D1%26key%3Dx%23y&annotation=n%C2%B01%2B%28a%29*%7E&window=-5+5",
+          "note": "an address with a query, a fragment and escapes of its own reads back whole"
+        }
+      ]
+    }
+  ]
+}

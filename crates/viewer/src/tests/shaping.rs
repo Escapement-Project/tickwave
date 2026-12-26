@@ -528,7 +528,7 @@ const GONE: &str = "The change leaves no such item here.";
 
 /// identify-swd's Saleae export dropped and converted, SWD decoding it: SWCLK is digital_3_0 and
 /// SWDIO digital_3_1 in the capture, which keeps the export's names.
-fn decoding_swd(ctx: &Context) -> App {
+pub(super) fn decoding_swd(ctx: &Context) -> App {
     let mut app = app(None);
     dropping(&mut app, ctx, &[data().join("saleae/identify-swd")]);
     settled(&mut app, ctx, "identify-swd");

@@ -557,9 +557,13 @@ impl Document {
         (Arc::clone(&self.baseline), Arc::clone(&self.header))
     }
 
-    /// The sidecar as last saved, where it is a file of its own rather than in the recording.
-    pub fn own_sidecar(&self) -> Option<&Sidecar> {
-        matches!(self.home, Home::File { .. }).then_some(&*self.baseline)
+    /// The sidecar as last saved, where it is a file of its own rather than in the recording, and
+    /// whether that is on disk at its path.
+    pub fn own_sidecar(&self) -> Option<(&Sidecar, bool)> {
+        match self.home {
+            Home::File { placed } => Some((&*self.baseline, placed)),
+            Home::Recording { .. } => None,
+        }
     }
 
     /// Annotation `id` is one the sidecar as last saved doesn't hold.

@@ -1,6 +1,7 @@
 //! The menu of what is right-clicked, or has the focus as a menu's key is pressed.
 
 use super::*;
+use crate::browser::Way;
 use crate::capture::right_click::On;
 
 /// identify-swd in a window 1600 points wide, inside the transfer of its first read, SWD decoded,
@@ -260,6 +261,7 @@ fn the_nearest_of_note_selection_and_row_has_the_menu() {
             "Selection, 25.000 µs",
             "Zoom to it",
             "Note this…",
+            "Open in the browser",
             "SWDIO",
             "Hide"
         ]
@@ -452,6 +454,147 @@ fn a_page_is_given_no_sidecar_for_notes_in_the_recording() {
         assert_eq!(scene.chosen(&menu, "Copy for a page"), [markup]);
         scene.edit();
     }
+}
+
+/// Open in the browser has `tickwave open` serve the file with the sidecar on disk, at the window
+/// shown and the item selected. A page has the sidecar as saved: where that isn't what the plot
+/// shows, the entry says so, and an item its decoders wouldn't give is left out.
+#[test]
+fn the_browser_is_given_the_file_and_what_is_shown() {
+    let (dir, mut scene) = decoded();
+    let command = dir.path().join("tickwave");
+    testing::COMMAND.set(Some(command.clone()));
+    let open = "Open in the browser";
+    let lane = scene.on_row("SWDIO");
+    let track = scene.on_track("SWD");
+    let hint = "The page won't have the changes you haven't saved to a file";
+    // What it starts, and whether it says the page is without the changes.
+    let started = |s: &mut Scene| {
+        s.state.selection = Some(377_105_000..377_130_000);
+        let menu = s.right_clicked(lane);
+        let (_, rect, off) = *menu.iter().find(|(l, ..)| l == open).unwrap();
+        assert!(!off);
+        s.whole(vec![egui::Event::PointerMoved(rect.center())]);
+        let mut hinted = false;
+        for _ in 0..90 {
+            hinted |= heard(&s.whole(vec![])).iter().any(|l| l == hint);
+        }
+        s.chosen(&menu, open);
+        let serve = s.take_serve().expect("asked for");
+        assert_eq!(serve.command, command);
+        assert!(s.take_serve().is_none(), "once");
+        let args = serve.args.iter().map(|a| a.to_str().unwrap().to_owned());
+        (args.collect::<Vec<_>>(), hinted)
+    };
+    let sidecar = format!(
+        "--sidecar={}",
+        dir.path().join("swd.annotations.toml").display()
+    );
+    let recording = fixture("identify-swd.tickwave");
+    let recording = recording.to_str().unwrap();
+    let window = "--window=377100000..377135000";
+    let args = |given: &[&str]| -> Vec<String> {
+        let ends = [&["open"], given, &[window, "--", recording]].concat();
+        ends.into_iter().map(str::to_owned).collect()
+    };
+    assert_eq!(started(&mut scene), (args(&[&sidecar]), false));
+    // A click selects the item.
+    scene.click(track);
+    let item = "--at=wire/transfer/377095057";
+    assert_eq!(started(&mut scene), (args(&[&sidecar, item]), false));
+
+    let menu = scene.right_clicked(track);
+    scene.chosen(&menu, "Note this…");
+    scene.until("the sidecar read", |s| {
+        s.annotating.editing.document().is_some()
+    });
+    scene.press("Add");
+    scene.landed();
+    scene.annotating.editor_open = false;
+    scene.quiet();
+    assert_eq!(
+        started(&mut scene),
+        (args(&[&sidecar, item]), true),
+        "a note"
+    );
+    scene.annotating.editor_open = true;
+    scene.press("Save");
+    scene.until("the save", |s| !s.unsaved());
+    scene.annotating.editor_open = false;
+    scene.quiet();
+    assert_eq!(
+        started(&mut scene),
+        (args(&[&sidecar, item]), false),
+        "saved"
+    );
+
+    scene.press("SWD");
+    scene.heard_until("the dialog", |said| {
+        said.iter().any(|l| l == "Turnaround cycles")
+    });
+    scene.retype("Turnaround cycles", "2");
+    scene.press("Save");
+    scene.until("the change", |s| {
+        s.decoding.running() != s.decoding.saved_recipe()
+    });
+    scene.quiet();
+    scene.click(track);
+    assert!((scene.decoding.decode.as_ref()).is_some_and(|(d, state)| d.cited(state).is_some()));
+    assert_eq!(started(&mut scene), (args(&[&sidecar]), true), "a decoder");
+}
+
+/// A sidecar that isn't on this disk, as one out of a zip, is none of `tickwave open`'s.
+#[test]
+fn the_browser_is_given_no_sidecar_that_is_not_on_disk() {
+    let (_dir, mut scene) = decoded();
+    testing::COMMAND.set(Some("tickwave".into()));
+    scene.annotating.placed = false;
+    let track = scene.on_track("SWD");
+    scene.click(track);
+    let to = scene.to_browser().unwrap();
+    let Way::Command(serve) = to.way else {
+        panic!("a file");
+    };
+    let words = |arg: &std::ffi::OsString| arg.to_str().unwrap().to_owned();
+    let options: Vec<_> = serve
+        .args
+        .iter()
+        .map(words)
+        .filter(|a| a.starts_with("--"))
+        .collect();
+    assert_eq!(options, ["--window=377100000..377135000", "--"]);
+    assert!(to.without.is_some());
+}
+
+/// Without the command, and for a recording in a zip, the browser is off, and the entry says why.
+#[test]
+fn the_browser_is_off_where_nothing_opens_there() {
+    let (dir, mut scene) = decoded();
+    let on = scene.on_row("SWDIO");
+    let off = |s: &mut Scene, why: &str| {
+        s.state.selection = Some(377_105_000..377_130_000);
+        let menu = s.right_clicked(on);
+        let (_, rect, off) = *(menu.iter())
+            .find(|(l, ..)| l == "Open in the browser")
+            .unwrap();
+        assert!(off, "{why}");
+        s.whole(vec![egui::Event::PointerMoved(rect.center())]);
+        s.heard_until(why, |said| said.iter().any(|l| l == why));
+        s.whole(vec![pressed(egui::Key::Escape)]);
+    };
+    off(
+        &mut scene,
+        "A file opens in the browser by the tickwave command, which isn't beside this app or on \
+         your PATH",
+    );
+    testing::COMMAND.set(Some("tickwave".into()));
+    let zip = testing::fixtures().join("zip/stored.zip");
+    let items = crate::source::unzip(&zip, dir.path()).unwrap();
+    scene.source = (items.iter().find_map(crate::source::Item::source)).unwrap();
+    off(
+        &mut scene,
+        "Take the recording out of its zip first, to open it in the browser",
+    );
 }
 
 /// The arrows go into a menu a right click opened, whatever had the focus: the plot, which they

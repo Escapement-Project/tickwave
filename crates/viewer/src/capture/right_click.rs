@@ -3,21 +3,26 @@
 //! and a way out of it.
 
 use std::ops::Range;
+use std::sync::Arc;
 
-use eframe::egui::{self, Align, Button, Id, Layout, Popup, PopupKind, Pos2, SetOpenCommand, Ui};
+use eframe::egui::{
+    self, Align, Button, Id, Layout, OpenUrl, Popup, PopupKind, Pos2, SetOpenCommand, Ui,
+};
 use escapement_tickwave_decode::recipe::{Analysis, Input, Recipe};
 use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::view::format::annotations::Citation;
 use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::{Graph, SelectedItem, Shown, Window, Y};
 
-use super::{Capture, MERGE_UNEDITED, UNSAVED, analog};
+use super::{Capture, MERGE_UNEDITED, UNSAVED, analog, bundled_hand};
 use crate::annotation_edit::NewNote;
+use crate::browser::{self, At, Serve, Way};
 use crate::keys::{self, APP};
 use crate::markup::Files;
 use crate::menus::entry;
 use crate::navigation;
-use crate::source::filename;
+use crate::sidecar::Sidecar;
+use crate::source::{Source, filename};
 
 /// The most of a name that heads a menu, in characters: the rest is in its hover text.
 const HEADING: usize = 48;
@@ -26,6 +31,15 @@ const HEADING: usize = 48;
 const NOTE_FIRST: &str = "Save the notes first, or the page won't have this one";
 const DECODERS_FIRST: &str = "Save the decoders first, or the page won't have this item";
 
+/// Why nothing opens in the browser.
+const IN_ZIP: &str = "Take the recording out of its zip first, to open it in the browser";
+const NO_COMMAND: &str = "A file opens in the browser by the tickwave command, which isn't beside \
+                          this app or on your PATH";
+/// What the page is without, which has the notes and the decoders as they are saved, or as they are
+/// at their address.
+const WITHOUT_UNSAVED: &str = "The page won't have the changes you haven't saved to a file";
+const WITHOUT_CHANGES: &str = "The page won't have your changes to the notes and the decoders";
+
 /// What a menu is of, besides the row under it.
 #[derive(Clone, Debug)]
 pub(super) enum On {
@@ -33,6 +47,13 @@ pub(super) enum On {
     /// By its id.
     Note(String),
     Selection(Range<i64>),
+}
+
+/// How what is shown opens in the browser, and what the page is without there.
+#[derive(Clone, Debug)]
+pub(super) struct ToBrowser {
+    pub(super) way: Way,
+    pub(super) without: Option<&'static str>,
 }
 
 /// A menu asked for: where, and on what. `row` is the row's under it: its channel, an overlaid
@@ -49,10 +70,14 @@ pub(super) struct RightClick {
     /// This frame, from wherever in the window: it opens once all that can ask is drawn.
     asked: Option<Asked>,
     open: Option<Open>,
+    /// What Open in the browser starts, for the app to take.
+    serve: Option<Serve>,
 }
 
 struct Open {
     of: Asked,
+    /// A selection's way to the browser, or why it has none, looked up as the menu opens.
+    browser: Result<ToBrowser, &'static str>,
     /// What had the focus, which gets it back.
     back: Option<Id>,
     /// What in the menu had it last.
@@ -128,8 +153,13 @@ impl Capture {
             }
             let keyed = !ctx.input(|i| i.pointer.secondary_clicked());
             let at = None;
+            let browser = match of.on {
+                Some(On::Selection(_)) => self.to_browser(),
+                _ => Err(""),
+            };
             self.right_click.open = Some(Open {
                 of,
+                browser,
                 back,
                 at,
                 keyed,
@@ -147,7 +177,7 @@ impl Capture {
         }
         // The key that opened it shuts it, whatever it is on.
         let shut = !opening && !APP.taken(ctx, keys::ANNOTATIONS).is_empty();
-        let of = open.of.clone();
+        let (of, browser) = (open.of.clone(), open.browser.clone());
         let layer = egui::LayerId::background();
         let popup = Popup::new(Id::unique("right click"), ctx.clone(), of.at, layer)
             .kind(PopupKind::Menu)
@@ -158,7 +188,7 @@ impl Capture {
             match &of.on {
                 Some(On::Item(item)) => self.item_items(ui, item),
                 Some(On::Note(id)) => self.note_items(ui, id),
-                Some(On::Selection(span)) => self.selection_items(ui, span),
+                Some(On::Selection(span)) => self.selection_items(ui, span, browser),
                 None => {}
             }
             if of.on.is_some() && !of.row.is_empty() {
@@ -227,18 +257,82 @@ impl Capture {
         if !entry(ui, "Copy for a page", None, None, off) {
             return;
         }
-        let sidecar = match self.annotating.editing.document() {
-            Some(document) => document.own_sidecar(),
-            None => self.annotating.sidecar.as_deref(),
-        };
+        let sidecar = self.annotating.own_sidecar();
         let files = Files {
             recording: self.source.name(),
-            sidecar: sidecar.map(|s| filename(&s.path)),
+            sidecar: sidecar.map(|(s, _)| filename(&s.path)),
         };
         ui.ctx().copy_text(files.reference(cited, words));
     }
 
-    fn selection_items(&mut self, ui: &mut Ui, span: &Range<i64>) {
+    /// What the window shows, as a page can show it. It has the notes and the decoders as saved, so
+    /// the selected item is left out where they'd give another.
+    pub(super) fn to_browser(&self) -> Result<ToBrowser, &'static str> {
+        let own = self.annotating.own_sidecar();
+        // Whether the page reads what is saved here.
+        let same = match &self.source {
+            Source::File(_) => own.is_none_or(|(_, placed)| placed),
+            _ => {
+                let bundled = || self.viewer.recording(bundled_hand);
+                let there = self
+                    .annotating
+                    .address
+                    .as_ref()
+                    .and_then(|(_, s)| s.as_ref());
+                let hand = |s: Option<&Arc<Sidecar>>| s.map(|s| s.hand.clone()).or_else(bundled);
+                hand(there) == hand(self.annotating.sidecar.as_ref())
+            }
+        };
+        let (running, saved) = (self.decoding.running(), self.decoding.saved_recipe());
+        let cited = (self.decoding.decode.as_ref()).and_then(|(decode, state)| decode.cited(state));
+        let at = At {
+            window: self.state.window.resolve(Some(&(0..self.length)), None),
+            cited: cited.filter(|cited| {
+                let of = Citation::parse(cited).map_or("", |c| c.analysis);
+                same && reached(&running, of) == reached(&saved, of)
+            }),
+        };
+        let changed = !same || self.editing_changed();
+        let (way, without) = match &self.source {
+            Source::Url(http) => {
+                let sidecar = self
+                    .annotating
+                    .address
+                    .as_ref()
+                    .map(|(url, _)| url.as_str());
+                (
+                    Way::Link(browser::link(http.url(), sidecar, &at)),
+                    WITHOUT_CHANGES,
+                )
+            }
+            Source::File(path) => {
+                let sidecar = own.filter(|(_, placed)| *placed).map(|(s, _)| &*s.path);
+                let command = browser::command().ok_or(NO_COMMAND)?;
+                (
+                    Way::Command(Serve::new(command, path, sidecar, &at)),
+                    WITHOUT_UNSAVED,
+                )
+            }
+            Source::Zipped(_) => return Err(IN_ZIP),
+            Source::Converted(_) => return Err(UNSAVED),
+        };
+        Ok(ToBrowser {
+            way,
+            without: changed.then_some(without),
+        })
+    }
+
+    /// What Open in the browser asked to start since the last call.
+    pub fn take_serve(&mut self) -> Option<Serve> {
+        self.right_click.serve.take()
+    }
+
+    fn selection_items(
+        &mut self,
+        ui: &mut Ui,
+        span: &Range<i64>,
+        browser: Result<ToBrowser, &'static str>,
+    ) {
         let length = format_interval(span.end - span.start, self.timebase, self.cursor_step);
         heading(ui, &format!("Selection, {length}"));
         if entry(ui, "Zoom to it", None, None, None) {
@@ -249,6 +343,16 @@ impl Capture {
             channels: Vec::new(),
             label: String::new(),
         });
+        let without = browser.as_ref().ok().and_then(|to| to.without);
+        let off = browser.as_ref().err().copied();
+        if entry(ui, "Open in the browser", None, without, off)
+            && let Ok(ToBrowser { way, .. }) = browser
+        {
+            match way {
+                Way::Link(url) => ui.ctx().open_url(OpenUrl::new_tab(url)),
+                Way::Command(serve) => self.right_click.serve = Some(serve),
+            }
+        }
     }
 
     /// Why no note can be written, where none can.
