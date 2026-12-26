@@ -145,8 +145,9 @@ fn lock(folder: &Path) -> io::Result<Option<Flock<File>>> {
     }
 }
 
-/// Removes the sockets for `way` in `folder` of viewers that died: nobody listens on one, and its process is
-/// gone. Either alone isn't enough, as a viewer in a container has a process this one can't see.
+/// Removes the sockets for `way` in `folder` of viewers that died: nobody listens on one, and its
+/// process is gone. Either alone isn't enough, as a viewer in a container has a process this one
+/// can't see.
 fn sweep(folder: &Path, way: Way) -> io::Result<()> {
     for found in sockets(folder, way)? {
         let gone = (found.pid)

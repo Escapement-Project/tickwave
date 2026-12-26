@@ -14,8 +14,8 @@ use crate::wire;
 /// The most askers answered at once. One more waits its turn.
 pub const ASKERS: usize = 4;
 
-/// A viewer listening for a question, or for a recording to open ([`open::listen`](crate::open::listen)). Dropped,
-/// it stops, and its socket goes.
+/// A viewer listening for a question, or for a recording to open
+/// ([`open::listen`](crate::open::listen)). Dropped, it stops, and its socket goes.
 pub struct Listener {
     door: Arc<Door>,
     stop: Arc<AtomicBool>,

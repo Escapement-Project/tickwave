@@ -1,6 +1,6 @@
 //! The ends on Windows: a named pipe for each viewer and each thing it hears there, which only its
-//! user can open. Its name gives the user and a number, the first no other viewer has. The system takes it away with the process,
-//! so no dead one stays.
+//! user can open. Its name gives the user and a number, the first no other viewer has. The system
+//! takes it away with the process, so no dead one stays.
 
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
