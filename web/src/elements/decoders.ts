@@ -39,8 +39,8 @@ export const DIALOG_CSS = `
   margin: max(16px, 8vh) auto auto; padding: 12px 16px;
   border: 1px solid var(--hair, GrayText); border-radius: 8px; background: var(--raised, var(--page, Canvas));
   color: var(--ink, CanvasText); font: 13px/18px var(--font-text, system-ui, sans-serif); }
-/* A plain colour first: custom properties reach the backdrop only in recent engines. */
-.decoder-dialog::backdrop { background: rgba(0, 0, 0, 0.3); background: color-mix(in srgb, var(--ink, CanvasText) 30%, transparent); }
+/* Not ink, which would brighten a dark page. */
+.decoder-dialog::backdrop { background: rgba(0, 0, 0, 0.3); }
 .decoder-dialog .title { font-weight: 600; margin-bottom: 4px; }
 .decoder-dialog .quiet { color: var(--ink-2, GrayText); }
 .decoder-dialog .line { overflow-wrap: anywhere; }
@@ -396,7 +396,8 @@ export class DecoderDialog {
     field.dataset.key = "find";
     field.spellcheck = false;
     field.setAttribute("role", "combobox");
-    field.setAttribute("aria-label", "Find a decoder or a preset");
+    field.placeholder = "Find a decoder or a preset";
+    field.setAttribute("aria-label", field.placeholder);
     field.setAttribute("aria-autocomplete", "list");
     field.setAttribute("aria-controls", "decoder-dialog-options");
     field.setAttribute("part", "decoder-dialog-find");
