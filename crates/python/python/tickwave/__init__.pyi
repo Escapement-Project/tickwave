@@ -33,6 +33,7 @@ def convert(
     path: str | PathLike[str],
     channels: Mapping[str, str] | None = None,
 ) -> Recording: ...
+def _ready(path: str | PathLike[str], channels: Sequence[tuple[str, str]]) -> None: ...
 
 @final
 class Recording:

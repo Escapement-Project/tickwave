@@ -13,6 +13,7 @@ from ._tickwave import (
     convert,
     open,
 )
+from ._tickwave import ready as _ready  # For `saleae`.
 
 __all__ = [
     "Annotation",

@@ -21,7 +21,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyMapping;
 
-use crate::error::{Failed, no_memory, tell, warn};
+use crate::error::{Failed, no_memory, raise, tell, warn};
 use crate::held::{look, look_now, released};
 use crate::recording::Recording;
 
@@ -170,6 +170,15 @@ fn convert_to(
     placed.map_err(|e| Failed::File(to.to_owned(), e))?;
     let skipped = described.skipped.iter().map(ToString::to_string);
     Ok((done.header, skipped.collect()))
+}
+
+/// Fails where [`convert`] would for a file at `path`, or for the names of `channels`: for a caller
+/// with long work to do before it.
+#[pyfunction]
+pub fn ready(path: PathBuf, channels: Vec<(String, String)>) -> PyResult<()> {
+    named(channels)?;
+    let staged = Staged::creating(&path);
+    (staged.map(drop)).map_err(|e| raise(Failed::File(path, e), None))
 }
 
 /// Converts a capture file, or the folder of a Saleae export, to a new recording at `path`, and

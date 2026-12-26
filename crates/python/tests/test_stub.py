@@ -42,7 +42,9 @@ def test_the_script_runs():
 def test_everything_says_what_it_is_for():
     """The stub has no words, so `help` and an editor get them from the module."""
     import tickwave
+    import tickwave.saleae
 
+    assert tickwave.saleae.record.__doc__
     # What their names say already.
     plain = {"Recording.title", "Channel.name"}
     for name in tickwave.__all__:
