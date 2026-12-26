@@ -13,6 +13,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 escapement-tickwave-decode = { path = "../../../decode", default-features = false, features = ["guest"] }
+escapement-tickwave-kit = { path = "../../../kit", features = ["module"] }
 serde = { version = "1.0.229", features = ["derive"] }
 
 [profile.release]

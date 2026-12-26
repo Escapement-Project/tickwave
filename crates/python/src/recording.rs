@@ -266,9 +266,9 @@ impl Recording {
         PyTuple::new(py, all.collect::<Vec<_>>())
     }
 
-    /// Its annotations, read the first time they're asked for. One that breaks a rule is left out,
-    /// and a warning says which. So is one that names a decoded item, which has no place until the
-    /// item is decoded.
+    /// Its annotations, as they were when the recording was opened: open it again to see a sidecar
+    /// written since. One that breaks a rule is left out, and a warning says which. So is one that
+    /// names a decoded item, which has no place until the item is decoded.
     #[getter]
     fn annotations(&self, py: Python<'_>) -> PyResult<Py<Annotations>> {
         let read = self.annotations.get_or_try_init(py, || {

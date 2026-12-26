@@ -44,8 +44,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
+use decoders::Modules;
 use escapement_tickwave_decode::recipe::RecipeError;
-use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::writer::{Compression, MAX_TARGET, WriteOptions};
 use escapement_tickwave_import as import;
 use escapement_tickwave_import::convert::{Keep, KeepAll};
@@ -260,6 +260,8 @@ enum Command {
     Decoders {
         /// The decoder to say more of, by its name or the start of it.
         name: Option<String>,
+        #[command(flatten)]
+        modules: Modules,
     },
     /// Draw a window of a recording as an SVG or a PNG.
     ///
@@ -305,6 +307,8 @@ enum Command {
         /// list each one stale or missing. Exits with status 3 where any is.
         #[arg(long)]
         check: bool,
+        #[command(flatten)]
+        modules: Modules,
     },
     /// Finish a recording cut off before its end.
     ///
@@ -495,6 +499,8 @@ struct MergeArgs {
     /// an input takes an anchor or --align, not both.
     #[arg(long = "anchor", value_name = "[N=]ANCHOR", value_parser = anchor)]
     anchors: Vec<(Option<usize>, String, Given)>,
+    #[command(flatten)]
+    modules: Modules,
     /// Move an output channel, as `<name>=<time>`, in its source's own ticks: a whole number
     /// of them, or a decimal with a unit, within 0.01 of one. Positive is later.
     #[arg(long = "offset", value_name = "NAME=TIME", value_parser = offset)]
@@ -559,11 +565,8 @@ struct DecodeArgs {
     /// read from beside it, and it is checked against the recording first.
     #[arg(long)]
     sidecar: Option<PathBuf>,
-    /// A WASM module of decoders that `-d` or the tables may name beside those built in, each as
-    /// `<whose>/<decoder>`. Give it again for more modules. Its code reaches nothing but the lines
-    /// and items it decodes.
-    #[arg(long = "module", value_name = "FILE")]
-    modules: Vec<PathBuf>,
+    #[command(flatten)]
+    modules: Modules,
     /// Only these kinds of item, separated by commas, each `<kind>` of any analysis,
     /// `<analysis>/<kind>`, or `<analysis>/*` for every kind of one. Analyses that none of them
     /// needs are not run.
@@ -627,6 +630,8 @@ struct RenderArgs {
         conflicts_with = "sidecar"
     )]
     decoders: Vec<String>,
+    #[command(flatten)]
+    modules: Modules,
     #[command(flatten)]
     window: Window,
     /// Draw the window an inset shows an annotation over: its span with 6 % of the span either
@@ -863,6 +868,8 @@ enum AnnotationsCommand {
         /// counts none. With --json, prints an object of the annotations and the tables checked.
         #[arg(long, value_name = "ID")]
         persistence: Vec<String>,
+        #[command(flatten)]
+        modules: Modules,
     },
     /// Write a note of what a program found, where a person sees it in either viewer.
     ///
@@ -1450,12 +1457,16 @@ fn execute(command: Command, max: usize) -> Result<()> {
         }
         Command::Annotations { command } => annotate(command),
         Command::Decode(args) => decode::run(args),
-        Command::Decoders { name } => {
-            decoders::list(&registry(), name.as_deref(), &mut std::io::stdout().lock())
+        Command::Decoders { name, modules } => {
+            decoders::list(&modules, name.as_deref(), &mut std::io::stdout().lock())
         }
-        Command::Render(args) => render::run(&registry(), args),
+        Command::Render(args) => render::run(&args.modules.registry()?, args),
         Command::Export(args) => export::run(args),
-        Command::Chart { recipe, check } => chart::run(&registry(), &recipe, check),
+        Command::Chart {
+            recipe,
+            check,
+            modules,
+        } => chart::run(&modules.registry()?, &recipe, check),
         Command::Repair {
             file,
             output,
@@ -1490,10 +1501,12 @@ fn annotate(command: AnnotationsCommand) -> Result<()> {
             cite,
             full,
             persistence,
+            modules,
             ..
         } => {
             let sidecar = sidecar::given_or_beside(&recording, sidecar)?;
             annotations::check_annotations(
+                &modules.registry()?,
                 &recording,
                 &sidecar,
                 json,

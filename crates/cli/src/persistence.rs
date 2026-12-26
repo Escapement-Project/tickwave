@@ -133,6 +133,7 @@ mod tests {
         let ids: Vec<String> = ids.iter().map(|&i| i.to_owned()).collect();
         let mut out = vec![];
         let ended = crate::annotations::check_annotations(
+            &registry(),
             rec,
             sidecar,
             true,
@@ -236,6 +237,7 @@ traces = [{ channel = "SWCLK" }{trace}]
         let mut out = vec![];
         let ids = ["clk".to_owned()];
         crate::annotations::check_annotations(
+            &registry(),
             &rec,
             &sidecar,
             true,

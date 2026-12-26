@@ -166,9 +166,30 @@ def test_levels_answer_in_the_shape_they_were_asked_in(short):
     assert read.level_at(np.array([50, 0, 7, 9], np.uint8)[::2]).tolist() == [0, 1]
     assert read.level_at([]).shape == (0,)
     assert read.level_at(np.array([7])).dtype == np.int8
-    for wrong in (1.5, [0.5], np.array([7.0]), "7", np.array([7], np.uint64)):
+    for wrong in (1.5, [0.5], np.array([7.0]), "7", 2**70):
         with pytest.raises(TypeError):
             read.level_at(wrong)
+
+
+@pytest.mark.parametrize("width", [8, 16, 32, 64])
+def test_levels_take_ticks_of_every_width(short, width):
+    read = short[0].edges("D")
+    for kind in (f"int{width}", f"uint{width}"):
+        ticks = np.array([[7, 50], [99, 0]], kind)
+        assert read.level_at(ticks).tolist() == [[1, 0], [1, 0]]
+        assert read.level_before(ticks).tolist() == [[0, 1], [1, -1]]
+        assert read.level_at(ticks.dtype.type(7)) == 1
+
+
+def test_a_tick_past_an_int64_is_an_error_that_says_so(short):
+    """Taken for an int64 it would be one before the recording, with no level."""
+    read = short[0].edges("D")
+    last = 2**63 - 1
+    assert read.level_at(np.array([7, last], np.uint64)).tolist() == [1, -1]
+    for ask in (read.level_at, read.level_before):
+        for ticks in (last + 1, np.uint64(last + 1), np.array([7, last + 1], np.uint64)):
+            with pytest.raises(ValueError, match=f"tick {last + 1} is past {last}, the last"):
+                ask(ticks)
 
 
 def test_arrays_are_the_scripts_own(short):

@@ -399,15 +399,15 @@ impl Scene {
         self.choose("View", item);
     }
 
-    /// `entry` of `menu` chosen.
+    /// `entry` of `menu` chosen: what opening the menu brings, and not what else has that name.
     fn choose(&mut self, menu: &str, entry: &str) {
-        for label in [menu, entry] {
-            let nodes = self.whole(vec![]);
-            let (_, at) = (nodes.iter())
-                .find(|(l, _)| l.starts_with(label))
-                .unwrap_or_else(|| panic!("{label} in {nodes:?}"));
-            self.click(at.center());
-        }
+        let shut = self.whole(vec![]);
+        self.click(at(&shut, menu).center());
+        let open = self.whole(vec![]);
+        let (_, at) = (open.iter())
+            .find(|n| n.0.starts_with(entry) && !shut.contains(n))
+            .unwrap_or_else(|| panic!("{entry} in {open:?}"));
+        self.click(at.center());
         self.whole(vec![]);
     }
 

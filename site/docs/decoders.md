@@ -502,8 +502,9 @@ A module is somebody else's program, so it only gets the signals or items it rea
 files or use the network, and if it never comes back, tickwave stops it and the other decoders go
 on.
 
-On the command line, `tickwave decode --module one_wire.wasm` takes one. [Decoders from WASM
-modules](../../DECODING.md#decoders-from-wasm-modules) says how to write your own.
+On the command line, `tickwave decode --module one_wire.wasm` takes one. So do `render`, `chart`,
+`annotations check` and `merge`. `tickwave decoders --module one_wire.wasm` lists the decoders in it.
+[Decoders from WASM modules](../../DECODING.md#decoders-from-wasm-modules) says how to write your own.
 
 ## Where next
 

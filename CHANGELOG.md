@@ -107,6 +107,11 @@ A folder of a Logic 2 export can hold digital files that start at different time
 MSO's two ports do when they're exported one by one. They're lined up, the later one has nothing
 recorded until it starts, and a warning says so. They were refused.
 
+An export from a Logic 8 or a Logic Pro with only an edge or two could convert at far too low a sample
+rate, and its edges move by up to milliseconds. Each now keeps the time the export has. A recording this
+could have happened to has `"rate": "inferred"` in what `tickwave info --json` prints: convert its
+capture again, with `--rate` if you know the rate.
+
 `tickwave decode` no longer says that a `clock` decoder found nothing when it found its sessions.
 
 In the native viewer, a file that a sidecar includes and that can't be read costs its own notes alone. The
@@ -122,6 +127,8 @@ for RX. In the list of decoders to add, each preset says what it is: "a stack", 
 `tickwave decode --module FILE` runs decoders that somebody else built, from a WASM module. `-d` or a
 recipe names each as `<whose>/<decoder>`. A module's code reaches nothing but the edges and items
 it's given, and one that never comes back is stopped (DECODING.md, "Decoders from WASM modules").
+`render`, `chart`, `annotations check` and `merge --anchor` take the flag too, and `tickwave decoders
+--module FILE` lists what a module has.
 
 `escapement-tickwave-kit` is a shorter way to write a decoder: one function reads a frame and says
 what it means (DECODING.md, "A decoder as one function").
@@ -241,6 +248,9 @@ Both viewers save a picture of the plot as it stands, cursors and selection incl
 "Save a picture" in the page's ⋯ menu, and in the native viewer's File menu.
 
 On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
+
+On a dark page, what's behind the decoder dialog and the export form is dimmed, where it was brightened. The
+field over the list of decoders to add says what it finds.
 
 On paper, a view or an inset has the colours the browser prints the page in, and fits the paper's
 width. From a dark page the traces printed white on white, and the right of a wide plot was cut off.
@@ -445,7 +455,8 @@ writes. They were lost, and nothing said so.
 
 In the native viewer, a merge of an analog recording and a longer digital one ended where the analog
 samples did, and nothing after that could be reached. It goes on to the end now. The saved files were
-whole.
+whole. For Rust hosts, `Recording::extent` reaches there too, in a recording that was merged, moved or
+cut.
 
 In the native viewer and in `tickwave render`, a recording whose bundled annotations are empty keeps
 no empty strip over its rows, as on a page.

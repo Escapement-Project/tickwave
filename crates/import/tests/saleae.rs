@@ -741,6 +741,72 @@ fn v0_infers_the_lowest_rate_its_edges_fit() {
     }
 }
 
+/// The edges of a version 0 export of one channel, in seconds, as the recording holds them.
+fn seconds(rec: escapement_tickwave_format::model::Recording) -> Vec<f64> {
+    let rate = rec.timebase.num() as f64;
+    let ChannelData::Digital(d) = rec.channels.into_iter().next().unwrap().data else {
+        panic!("not digital")
+    };
+    d.edges.map(|k| k as f64 / rate).collect()
+}
+
+/// A few edges fit rates far below the capture's in ticks, whose hundredth is then long.
+#[test]
+fn v0_of_one_or_two_edges_infers_a_rate_that_holds_them() {
+    let dir = fresh("v0_few");
+    let names = named(&[("digital_0", "A")]);
+    let mut random = fastrand::Rng::with_seed(1214);
+    for hz in [500_000_000u64, 100_000_000, 10_000_000] {
+        for tenths in [1, 100, 10_000] {
+            let ticks = hz / 10 * tenths;
+            for n in [1, 2] {
+                for _ in 0..100 {
+                    let mut at: Vec<u64> = (0..n).map(|_| random.u64(1..ticks)).collect();
+                    at.sort_unstable();
+                    at.dedup();
+                    let times: Vec<f64> = at.iter().map(|&k| k as f64 / hz as f64).collect();
+                    let end = ticks as f64 / hz as f64;
+                    write_v0_digital(&dir.join("digital_0.bin"), 0, end, &times);
+                    let rec = saleae::read(&dir, &names, None).unwrap();
+                    let inferred = rec.timebase;
+                    let back: Vec<u64> = (seconds(rec).iter())
+                        .map(|t| (t * hz as f64).round() as u64)
+                        .collect();
+                    assert_eq!(back, at, "at {hz} Hz over {end} s, inferred {inferred:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Two days in, one step of an f64 is longer than the 10 ps an edge may otherwise lie off its tick.
+#[test]
+fn v0_infers_past_where_an_f64_holds_10_ps() {
+    let dir = fresh("v0_late");
+    let names = named(&[("digital_0", "A")]);
+    let begin = 172_800.0;
+    // Each a few steps of an f64 off its tick, either way.
+    let step = f64::next_up(begin) - begin;
+    assert!(step > 1e-11);
+    let ticks = [3u64, 7, 10, 25, 1001];
+    let times: Vec<f64> = (ticks.iter().zip([-1.0, 1.0, 0.0, 1.0, -1.0]))
+        .map(|(&k, off)| begin + k as f64 / 5e7 + off * step)
+        .collect();
+    let path = dir.join("digital_0.bin");
+    write_v0_digital(&path, 0, begin + 1e-3, &times);
+    let mut b = fs::read(&path).unwrap();
+    b[20..28].copy_from_slice(&begin.to_le_bytes());
+    fs::write(&path, b).unwrap();
+    let rec = saleae::read(&dir, &names, None).unwrap();
+    assert_eq!(rec.timebase, Ratio::integer(50_000_000).unwrap());
+
+    // An edge early in a capture of two days is off by a step of the end's size too.
+    let early = [50.0 / 5e7 + step, 1001.0 / 5e7 - step];
+    write_v0_digital(&path, 0, begin, &early);
+    let rec = saleae::read(&dir, &names, None).unwrap();
+    assert_eq!(rec.timebase, Ratio::integer(50_000_000).unwrap());
+}
+
 #[test]
 fn v0_refuses_to_infer_from_edges_no_divisor_of_1_ghz_fits() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("v0_no_grid");

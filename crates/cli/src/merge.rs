@@ -13,6 +13,7 @@ use escapement_tickwave_import::merge;
 use tracing::info;
 
 use crate::convert::report_notes;
+use crate::decoders::Modules;
 use crate::input::{READS_RECORDINGS, needs_recording};
 use crate::output::write_atomically;
 use crate::progress::Bars;
@@ -33,6 +34,7 @@ pub fn run(args: MergeArgs) -> Result<()> {
         aligns,
         stretches,
         anchors,
+        modules,
         offsets,
         keeps,
         units,
@@ -88,7 +90,7 @@ pub fn run(args: MergeArgs) -> Result<()> {
             bail!("input {n} is given a stretch twice");
         }
     }
-    anchor_inputs(&inputs, anchors, &mut settings)?;
+    anchor_inputs(&inputs, anchors, &modules, &mut settings)?;
     merge_files(&inputs, &output, &settings)?;
     and_open.serve(viewer, &output)
 }
@@ -118,6 +120,7 @@ fn merge_input(path: &Path) -> Result<merge::Input> {
 fn anchor_inputs(
     inputs: &[PathBuf],
     given: Vec<(Option<usize>, String, Given)>,
+    modules: &Modules,
     settings: &mut merge::Settings,
 ) -> Result<()> {
     let mut every = None;
@@ -136,24 +139,20 @@ fn anchor_inputs(
             }
         }
     }
-    let mut registry = None;
+    let registry = modules.registry()?;
     for (j, (path, mine)) in inputs.iter().zip(own).enumerate() {
         let Some((text, given)) = mine.or_else(|| every.clone()) else {
             continue;
         };
         let anchor = match given {
             Given::Edge(anchor) => anchor,
-            Given::Annotation(id) => {
-                let registry =
-                    registry.get_or_insert_with(escapement_tickwave_decoders::recipe::registry);
-                annotation_anchor(registry, path, &id).map_err(|e| {
-                    anyhow::anyhow!(
-                        "input {} ({}): its anchor {text}: {e:#}",
-                        j + 1,
-                        stem_of(path)
-                    )
-                })?
-            }
+            Given::Annotation(id) => annotation_anchor(&registry, path, &id).map_err(|e| {
+                anyhow::anyhow!(
+                    "input {} ({}): its anchor {text}: {e:#}",
+                    j + 1,
+                    stem_of(path)
+                )
+            })?,
         };
         settings.inputs[j].anchor = Some(anchor);
     }

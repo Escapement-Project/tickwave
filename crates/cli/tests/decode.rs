@@ -428,3 +428,72 @@ fn a_decoder_from_a_module_decodes_and_records_as_one_built_in_does() {
     let none = check(&["--module", &of("none.wasm", b"text")]);
     assert!(none.contains("no decoders to load"), "{none}");
 }
+
+/// A sidecar that names a module's decoders is checked, drawn and merged by as one that names those
+/// built in.
+#[test]
+fn whatever_runs_decoders_takes_a_module() {
+    let f = fixture();
+    let path = |name: &str| f.rec.with_file_name(name).to_str().unwrap().to_owned();
+    let (rec, module) = (path("swd.tickwave"), path("reference.wasm"));
+    std::fs::write(&module, modules::module("reference", "reference.wasm")).unwrap();
+    let (ok, info, err) = tickwave(&["info", &rec, "--json"]);
+    assert!(ok, "{err}");
+    let info: Value = serde_json::from_str(&info).unwrap();
+    let id = &info["header"]["content_id"];
+    let sidecar = |whose: &str| {
+        let tables = RECIPE.replace("decoder = \"", &format!("decoder = \"{whose}"));
+        let text = format!(
+            "format = \"tickwave-annotations/1.1\"\nrecording_id = {id}\n{tables}\n\
+             [[annotation]]\nid = \"first\"\nref = \"swd/transfer/{FIRST}\"\n"
+        );
+        std::fs::write(path("swd.annotations.toml"), text).unwrap();
+    };
+    let merged = path("merged.tickwave");
+    // Its status is 3 with either: the recording holds no decode record.
+    let check = ["annotations", "check", &rec, "--decode", "--json"];
+    let render = ["render", &rec, "--annotation", "first"];
+    let merge = ["merge", &rec, &rec, "--anchor", "@first", "-o", &merged];
+    for args in [&check[..], &render, &merge] {
+        let run = |whose: &str, module: &[&str]| {
+            sidecar(whose);
+            let ran = tickwave(&[args, module].concat());
+            (ran, std::fs::read(&merged).ok())
+        };
+        let ((ok, out, err), file) = run("", &[]);
+        assert!(ok || args == check, "{args:?}: {err}");
+        assert!(out.contains("Read DP 0x00") || file.is_some(), "{out}");
+        let ((ours, theirs, why), again) = run("ref/", &["--module", &module]);
+        assert_eq!((ours, again), (ok, file), "{args:?}: {why}");
+        // A figure names the decoder, and holds the font's glyphs for that.
+        if args == render {
+            assert!(theirs.contains("Read DP 0x00"), "{theirs}");
+            let record = format!("{rec} --record --module {module} --sidecar");
+            assert!(why.contains(&record), "{why}");
+        } else {
+            assert_eq!(theirs, out, "{args:?}");
+        }
+        let ((ok, _, err), _) = run("ref/", &[]);
+        assert!(!ok && err.contains("no decoder ref/swd"), "{args:?}: {err}");
+    }
+}
+
+/// With the flag that a decode of its line needs too.
+#[test]
+fn a_modules_decoders_are_listed_and_described() {
+    let dir = tempfile::tempdir().unwrap();
+    let module = dir.path().join("reference.wasm");
+    std::fs::write(&module, modules::module("reference", "reference.wasm")).unwrap();
+    let module = module.to_str().unwrap();
+    let said = |args: &[&str]| {
+        let (ok, out, err) = tickwave(&[&["decoders", "--module", module], args].concat());
+        assert!(ok, "{err}");
+        out
+    };
+    let all = said(&[]);
+    assert!(all.lines().any(|l| l.starts_with("swd ")), "{all}");
+    assert!(all.lines().any(|l| l.starts_with("ref/swd ")), "{all}");
+    let one = said(&["ref/swd"]);
+    let line = format!("capture.sr --module {module} -d ref/swd:SWCLK=D0,SWDIO=D1");
+    assert!(one.contains(&line), "{one}");
+}

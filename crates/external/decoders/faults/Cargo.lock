@@ -14,10 +14,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "escapement-tickwave-kit"
+version = "0.3.0"
+dependencies = [
+ "escapement-tickwave-decode",
+ "serde",
+]
+
+[[package]]
 name = "faults"
 version = "0.1.0"
 dependencies = [
  "escapement-tickwave-decode",
+ "escapement-tickwave-kit",
  "serde",
 ]
 
