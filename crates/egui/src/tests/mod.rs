@@ -1261,14 +1261,11 @@ pub fn add_from_list<S>(h: &mut Harness<'_, S>, words: &str) {
     h.run_steps(2);
 }
 
-/// A ⋯ menu's item `item` taken: the `nth` ⋯ on screen opened first.
+/// The item `item` taken from the ⋯ menu of the item selected in the panel.
 #[cfg(feature = "decode")]
-pub fn from_menu<S>(h: &mut Harness<'_, S>, nth: usize, item: &str) {
+pub fn from_menu<S>(h: &mut Harness<'_, S>, item: &str) {
     use egui_kittest::kittest::Queryable;
-    h.get_all_by_label("⋯")
-        .nth(nth)
-        .expect("the menu's ⋯")
-        .click();
+    h.get_by_label("More for the selected item").click();
     h.run_steps(2);
     h.get_by_label(item).click();
     // One frame, whose output holds what the item copied.

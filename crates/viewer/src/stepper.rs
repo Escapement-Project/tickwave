@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 use escapement_tickwave_desktop::Pending;
+use escapement_tickwave_egui::panel::end;
 use escapement_tickwave_egui::view::readouts::format_count;
 use escapement_tickwave_egui::{Palette, SelectedItem, Step};
 
@@ -421,7 +422,7 @@ impl Stepper {
                 ],
             };
             let step = |ui: &egui::Ui, words| {
-                egui::Button::new(words).corner_radius(look::end(ui, words == "‹"))
+                egui::Button::new(words).corner_radius(end(ui, words == "‹"))
             };
             let ground = ui.painter().add(egui::Shape::Noop);
             let button = step(ui, "‹");

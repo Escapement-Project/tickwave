@@ -424,7 +424,7 @@ impl App {
         let mut app = Self {
             palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
             face: KeptFace::load(path),
-            size: side::Size::new(settings.panel_width as f32),
+            size: side::Size::new(settings.panel_width as f32, settings.panel_split as f32),
             settings,
             capture: None,
             opening: None,
@@ -2165,8 +2165,11 @@ impl App {
             capture.take_registry(&self.registry);
             let body = capture.body(ui, &palette, &mut self.size, foot, (&read, converting));
             capture.home(ui.ctx());
-            if body.resized {
+            let split = self.size.split.height as u32;
+            let set = split != self.settings.panel_split && !ui.input(|i| i.pointer.any_down());
+            if body.resized || set {
                 self.settings.panel_width = self.size.width as u32;
+                self.settings.panel_split = split;
                 self.keep_settings();
             }
             self.foot(ui, &palette, (body.foot, body.plot.as_ref()), pressed, now);

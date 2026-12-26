@@ -154,7 +154,6 @@ fn a_decoded_items_menu_copies_its_value_and_citation() {
     let citation = "wire/transfer/377095057";
     assert_eq!(scene.chosen(&menu, "Copy its citation"), [citation]);
     let shown = scene.state.window.clone();
-    scene.press("List");
     let nodes = scene.seen().0;
     let listed =
         |n: &&Node| n.role == egui::accesskit::Role::ListBoxOption && n.label.ends_with(value);

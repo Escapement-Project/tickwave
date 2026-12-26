@@ -105,7 +105,7 @@ fn the_sheet_stands_off_the_panel_and_the_foot() {
     let day = day(&mut scene, vec![]);
     for (on, ground) in [
         ("Add decoder…", DAY.raised),
-        ("Selected", DAY.raised),
+        ("Text", DAY.raised),
         ("SWD", DAY.page),
         ("Recording", DAY.page),
         ("Clear", DAY.page),
@@ -117,7 +117,7 @@ fn the_sheet_stands_off_the_panel_and_the_foot() {
         .max_by(|a, b| a.1.area().total_cmp(&b.1.area()))
         .expect("the sheet")
         .1;
-    let head = day.beside("Selected");
+    let head = day.beside("Text");
     let raised = (day.boxes.iter())
         .find(|(fill, at)| *fill == DAY.raised && at.contains(head))
         .expect("the panel")

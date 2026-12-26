@@ -134,12 +134,11 @@ impl Scene {
         Self::new(ctx, app, None)
     }
 
-    /// `decoding` with the panel at `tab`.
-    fn panel(tab: &'static str) -> Self {
+    /// `decoding` with its tab open.
+    fn panel() -> Self {
         let mut scene = Self::decoding();
         open_tab(&mut scene.app, Tab::Decoders);
         scene.still();
-        scene.click(Control(Some(Role::Tab), tab));
         scene
     }
 
@@ -362,14 +361,14 @@ fn scene(place: Place, press: Press) -> Scene {
             }
             scene
         }
-        places::TABS => Scene::panel("List").at(a(Role::Tab, "List")),
         places::LIST => {
-            let mut scene = Scene::panel("List").at(a(Role::ListBox, "Items"));
+            let mut scene = Scene::panel().at(a(Role::ListBox, "Items"));
             scene.press_key(Key::PageDown);
             scene
         }
         places::TEXT => {
-            let mut scene = Scene::panel("Text");
+            let mut scene = Scene::panel();
+            scene.click(a(Role::Button, "Text"));
             let all = scene.capture().extent().unwrap();
             scene.capture().set_window(all);
             scene.still();
@@ -377,8 +376,8 @@ fn scene(place: Place, press: Press) -> Scene {
             scene.press_key(Key::ArrowDown);
             scene
         }
-        places::FIND => Scene::panel("List").at(any("Find")),
-        places::PANEL => Scene::panel("List").at(a(Role::Tab, "List")),
+        places::FIND => Scene::panel().at(any("Find")),
+        places::PANEL => Scene::panel().at(a(Role::Button, "Items")),
         places::MENU => {
             let mut scene = swd().at(a(Role::Button, "View"));
             scene.press_key(Key::Enter);
@@ -518,8 +517,7 @@ fn given(place: Place, key: Key, held: Modifiers) -> bool {
     }
     // Where the focus is in one place inside another, both places' keys work.
     let also: &[Place] = match place {
-        places::TABS | places::LIST | places::TEXT | places::FIND => &[places::PANEL],
-        places::PANEL => &[places::TABS],
+        places::LIST | places::TEXT | places::FIND => &[places::PANEL],
         SEARCH | ANNOTATIONS => &[TAB],
         places::DRAG => &[places::GRIP],
         _ => &[],

@@ -473,7 +473,18 @@ fn what_is_pressed_is_28_high() {
     let (_dir, mut scene) = super::right_click::decoded();
     for (tab, controls) in [
         (Tab::Channels, &["More for SWCLK"][..]),
-        (Tab::Decoders, &["Add decoder…", "Settings of SWD"]),
+        (
+            Tab::Decoders,
+            &[
+                "Add decoder…",
+                "Settings of SWD",
+                "Items",
+                "Items over",
+                "Kinds",
+                "Find",
+                "More for the List",
+            ],
+        ),
         (Tab::Annotations, &["Edit", "Go"]),
     ] {
         scene.tabs.show(tab);
@@ -481,7 +492,9 @@ fn what_is_pressed_is_28_high() {
         let nodes = scene.seen().0;
         let bar = ["File", "Move", "Select", "Step through", "›"];
         for control in bar.iter().chain(controls) {
-            let found = nodes.iter().find(|n| n.label == *control);
+            let found = (nodes.iter())
+                .filter(|n| n.role != egui::accesskit::Role::Label)
+                .find(|n| n.label.split(':').next() == Some(*control));
             let at = found.unwrap_or_else(|| panic!("{control}")).rect;
             assert!((at.height() - 28.0).abs() < 0.6, "{control} {at:?}");
         }

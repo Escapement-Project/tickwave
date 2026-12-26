@@ -700,8 +700,12 @@ fn copied(capture: &Capture) -> Vec<String> {
 
 /// The lowest row's height handle: where the graph's foot is.
 fn foot(nodes: &[(String, egui::Rect)]) -> f32 {
+    let panels = [
+        "Height of the item selected",
+        "Height of the annotation chosen",
+    ];
     (nodes.iter())
-        .filter(|(l, _)| l.starts_with("Height of"))
+        .filter(|(l, _)| l.starts_with("Height of") && !panels.contains(&l.as_str()))
         .map(|(_, r)| r.center().y)
         .fold(f32::NEG_INFINITY, f32::max)
 }

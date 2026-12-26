@@ -121,7 +121,10 @@ fn the_panels_width_is_kept_with_the_settings() {
     frame(&mut app, &ctx, vec![step], false, None).drop_without_applying_deltas();
     assert_eq!(app.settings.panel_width, was + 96);
     let mut next = showing(&ctx, &energy);
-    next.size = side::Size::new(app.settings.panel_width as f32);
+    next.size = side::Size::new(
+        app.settings.panel_width as f32,
+        app.settings.panel_split as f32,
+    );
     open_tab(&mut next, Tab::Recording);
     let plot = |app: &mut App| {
         let nodes = quiet(app, &ctx);

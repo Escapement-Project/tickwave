@@ -6,13 +6,14 @@
 
 use egui::text::LayoutJob;
 use egui::{
-    Button, Id, Key, Popup, PopupCloseBehavior, Response, RichText, Role, TextEdit, TextFormat, Ui,
-    WidgetInfo,
+    Atom, Button, Id, Key, Popup, PopupCloseBehavior, Response, RichText, Role, TextEdit,
+    TextFormat, Ui, WidgetInfo,
 };
 use escapement_tickwave_present::rank;
 
 use crate::keys::{self, KEYS};
 use crate::palette::Palette;
+use crate::panel::signed;
 
 /// A choice in a filtered list: its words, whether it is ticked in a list of several choices at
 /// once, and words beside it.
@@ -114,11 +115,14 @@ impl<'a> Pick<'a> {
     }
 }
 
-/// The button `p.text` names, and under it while it is open, the field and the choices that match
-/// what is typed there, best first. The place among the choices of the one taken this frame.
+/// The button `p.text` names, a dropdown's, and under it while it is open, the field and the
+/// choices that match what is typed there, best first. The place among the choices of the one taken
+/// this frame.
 pub fn pick(ui: &mut Ui, palette: &Palette, p: &Pick<'_>) -> (Response, Option<usize>) {
     let (id, width, multi) = (p.id, p.width, p.multi);
-    let button = ui.add(Button::new(p.text.clone()).min_size(egui::vec2(width, 0.0)));
+    let words = (p.text.clone(), Atom::grow(), signed(ui, "▾"));
+    let button = ui.add(Button::new(words).min_size(egui::vec2(width, 0.0)));
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), p.text.text()));
     let opening = button.clicked() && !Popup::is_id_open(ui.ctx(), id.with("popup"));
     let mut taken = None;
     Popup::from_toggle_button_response(&button)

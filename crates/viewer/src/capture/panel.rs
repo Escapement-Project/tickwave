@@ -5,6 +5,7 @@ use eframe::egui::{self, Id, Key, Popup, Rect, Response, Ui, UiBuilder};
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::panel::menu_item;
+use escapement_tickwave_egui::split::Split;
 
 use super::right_click::On;
 use super::{Capture, MERGE_UNEDITED};
@@ -16,10 +17,13 @@ use crate::look;
 use crate::navigation::DestinationRequest;
 use crate::side::{MARGIN, Room, Seat, Size, Tab};
 
-/// The most of the panel's height the cards of the decoders take, over the decoder panel; past it,
-/// they scroll.
-const CARDS: f32 = 0.35;
-/// The share of it the annotation chosen has under the list, and its least and its most.
+/// A decoder's row, and how many of them show at most: past that they scroll. A low panel shows
+/// fewer, as many as this share of it holds.
+const ROW: f32 = 34.0;
+const ROWS: usize = 4;
+const SHARE: f32 = 0.35;
+/// The share of the panel's height the annotation chosen has under the list, and its least and its
+/// most.
 const CHOSEN: f32 = 0.3;
 const CHOSEN_HEIGHT: std::ops::RangeInclusive<f32> = 84.0..=200.0;
 /// The details' rows whose values are figures alone, set in the figures font.
@@ -109,7 +113,7 @@ impl Capture {
             panel.spacing_mut().item_spacing.y = 0.0;
             match tab {
                 Tab::Channels => listed = self.channels_tab(panel, palette, converting),
-                Tab::Decoders => self.decoders_tab(panel, palette),
+                Tab::Decoders => self.decoders_tab(panel, palette, &mut size.split),
                 Tab::Annotations => self.annotations_tab(panel, palette),
                 Tab::Measure => self.measure_tab(panel, palette),
                 Tab::Recording => self.recording_tab(panel, palette, read),
@@ -168,9 +172,9 @@ impl Capture {
         self.in_panel = focus.is_some_and(|focus| holds(ui.ctx(), panel, focus));
     }
 
-    /// The decoders: Add decoder…, a card an analysis with its Settings…, and under them what the
-    /// analyses found.
-    fn decoders_tab(&mut self, ui: &mut Ui, palette: &Palette) {
+    /// The decoders: Add decoder…, a row an analysis with its Settings…, and under them what the
+    /// analyses found: the items, and the one selected under those, `split` between them.
+    fn decoders_tab(&mut self, ui: &mut Ui, palette: &Palette, split: &mut Split) {
         let failed = (self.decoding.decode.as_ref()).is_some_and(|(d, _)| d.failure().is_some());
         let settings = (self.decoding.decode.as_ref()).and_then(|(d, _)| d.settings());
         let (mut start, mut switch) = (false, false);
@@ -211,35 +215,42 @@ impl Capture {
             }
             return;
         }
-        let most = (ui.available_height() * CARDS).round();
-        egui::ScrollArea::vertical()
-            .id_salt("the decoders")
-            .max_height(most)
-            .min_scrolled_height(most)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                for bound in &analyses {
-                    let on = match &bound.on {
-                        Some(on) => format!("on {on}"),
-                        None => bound.channels.join(", "),
-                    };
-                    look::card(ui, |ui| {
-                        look::titled(ui, palette, &bound.name, &on, |ui| {
+        let fit = (ui.available_height() * SHARE / ROW) as usize;
+        let shown = analyses.len().min(ROWS).min(fit.max(1)) as f32;
+        let most = shown * ROW + (shown - 1.0);
+        look::boxed_rows(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("the decoders")
+                .max_height(most)
+                .min_scrolled_height(most)
+                .show(ui, |ui| {
+                    for (k, bound) in analyses.iter().enumerate() {
+                        if k > 0 {
+                            look::rule(ui);
+                        }
+                        let on = match &bound.on {
+                            Some(on) => format!("on {on}"),
+                            None => bound.channels.join(", "),
+                        };
+                        let name = &bound.name;
+                        let edit = look::titled_row(ui, palette, ROW, (name, &on), |ui| {
                             let button = ui.button("Settings…");
-                            let name = format!("Settings of {}", bound.name);
-                            crate::lines::named(ui, &button, &name);
-                            if button.clicked() {
-                                state.edit_decoder(&bound.id, &button);
-                            }
+                            crate::lines::named(ui, &button, &format!("Settings of {name}"));
+                            button
                         });
-                    });
-                }
-                ui.add_space(10.0);
-            });
+                        if edit.clicked() {
+                            state.edit_decoder(&bound.id, &edit);
+                        }
+                    }
+                });
+        });
         look::rule(ui);
         // The parts of the decoder panel stand as far apart as in any other window.
         ui.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
+        ui.spacing_mut().interact_size.y = look::TALL;
+        state.panel.split = *split;
         decode.panel(ui, state, palette);
+        *split = state.panel.split;
         if let Some(menu) = state.take_menu() {
             self.right_click.ask(menu.at, On::Item(menu.item));
         }

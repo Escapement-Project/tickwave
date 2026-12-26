@@ -143,7 +143,7 @@ fn a_picture_takes_the_decoded_tracks_and_leaves_the_panel() {
     for track in ["SWD", "transfers", "errors"] {
         assert_eq!(t.holds(track), Some(true), "{track} in {:?}", t.of);
     }
-    assert_eq!(t.holds("List"), Some(false), "the panel in {:?}", t.of);
+    assert_eq!(t.holds("Items"), Some(false), "the panel in {:?}", t.of);
 }
 
 /// While editing, a recording without notes has a lane that says so: its picture leaves it out.

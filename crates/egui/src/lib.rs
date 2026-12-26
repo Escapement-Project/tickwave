@@ -27,6 +27,7 @@ mod palette;
 pub mod panel;
 mod probe;
 mod rows;
+pub mod split;
 mod state;
 mod strip;
 #[cfg(feature = "decode")]

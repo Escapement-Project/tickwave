@@ -22,7 +22,6 @@ pub const HEAD: Place = Place("A recording's grip, in a merge");
 pub const DRAG: Place = Place("While you drag");
 pub const NAME: Place = Place("A decoder's name");
 pub const TRACK: Place = Place("A track's grip");
-pub const TABS: Place = Place("The panel's tabs");
 pub const LIST: Place = Place("The List");
 pub const TEXT: Place = Place("The Text");
 pub const FIND: Place = Place("The Find box");
@@ -348,8 +347,6 @@ pub static KEYS: Table = Table(&[
     keys(DRAG, ESCAPE, "put back what you're dragging"),
     keys(NAME, ENTER, "open its settings"),
     keys(TRACK, UP_DOWN, "move the track"),
-    keys(TABS, LEFT_RIGHT, "go to the tab before, the next"),
-    keys(TABS, ENDS, "go to the first tab, the last"),
     keys(LIST, UP_DOWN, "go through the lines"),
     keys(LIST, PAGES, "go through them a page at a time"),
     keys(LIST, ENDS, "go to the first line, the last"),

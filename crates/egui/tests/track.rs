@@ -1067,6 +1067,17 @@ fn placed<'a>(
     h
 }
 
+/// The nodes whose label holds `words` in the part of the item selected, under the panel's edge.
+fn of_item<'h>(h: &'h Harness<'_, PanelState>, words: &'h str) -> Vec<egui_kittest::Node<'h>> {
+    use egui_kittest::kittest::{NodeT as _, Queryable};
+    let edge = h.get_by_role(egui::accesskit::Role::Splitter).rect();
+    h.query_all_by_label_contains(words)
+        .filter(|n| n.rect().top() >= edge.bottom())
+        // The list lays out a row past its end.
+        .filter(|n| n.accesskit_node().role() != egui::accesskit::Role::ListBoxOption)
+        .collect()
+}
+
 #[test]
 fn the_panel_shows_a_selected_transfer_in_full_and_an_access_with_its_links() {
     use egui_kittest::kittest::Queryable;
@@ -1084,7 +1095,7 @@ fn the_panel_shows_a_selected_transfer_in_full_and_an_access_with_its_links() {
     let fullest = format!("{dir} {port} {a}: {ack}, {data}");
     h.get_by_label(&fullest);
     h.get_by_label(&format!("SWD/transfer/{}", transfer.id.anchor));
-    h.get_by_label_contains(" for ");
+    assert_eq!(of_item(&h, "\u{a0}ms for ").len(), 1);
     h.get_by_label("complete");
     h.get_by_label("port");
     h.get_by_label("dir");
@@ -1094,7 +1105,7 @@ fn the_panel_shows_a_selected_transfer_in_full_and_an_access_with_its_links() {
     assert!(h.query_by_label_contains("driven by").is_none());
     h.get_by_label_contains("data  0x").click();
     h.run();
-    assert_eq!(h.query_all_by_label_contains(" for ").count(), 2);
+    assert_eq!(of_item(&h, "\u{a0}ms for ").len(), 2);
     h.get_by_label("driven by target");
     // Each bit at its time from the part's start, which the line above gives in full.
     assert_eq!(h.query_all_by_label_contains("+").count(), 32);
@@ -1133,7 +1144,6 @@ fn the_panel_shows_a_selected_transfer_in_full_and_an_access_with_its_links() {
 /// with every value known.
 #[test]
 fn an_access_says_whether_it_reads_or_writes() {
-    use egui_kittest::kittest::Queryable;
     let (decoded, map, _) = decode_with(&fixture(), true);
     let cases = [
         (1, adiv5::DP_READ, "DP read "),
@@ -1152,7 +1162,8 @@ fn an_access_says_whether_it_reads_or_writes() {
         };
         seen += 1;
         // Only its heading holds the words: a link reads "ADIv5/ap-read/..." and a reader "read as".
-        panel(&decoded, k, item, map, &fixture()).get_by_label_contains(head);
+        let h = panel(&decoded, k, item, map, &fixture());
+        assert_eq!(of_item(&h, head).len(), 1, "{head}");
     }
     assert!(
         seen >= 4,
@@ -1160,7 +1171,7 @@ fn an_access_says_whether_it_reads_or_writes() {
     );
 }
 
-/// The Selected tab's ⋯ menu copies the item's citation, and what it shows as text, to the
+/// The selected item's ⋯ menu copies its citation, and what it shows as text, to the
 /// clipboard.
 #[test]
 fn the_selected_items_citation_and_text_copy() {
@@ -1173,7 +1184,7 @@ fn the_selected_items_citation_and_text_copy() {
     let cite =
         escapement_tickwave_decode::citation(decoded[1].name, &decoded[1].schema, &access.id);
     let take = |h: &mut Harness<'_, PanelState>, item: &str| {
-        h.get_by_label("⋯").click();
+        h.get_by_label("More for the selected item").click();
         h.run();
         h.get_by_label(item).click();
         h.step();
@@ -1211,9 +1222,12 @@ fn an_open_item_closing_moves_nothing_in_the_panel() {
     let places = |item, status: &str| {
         let h = panel(&decoded, 0, item, map, &fixture());
         let mut at = vec![h.get_by_label(status).rect().min];
-        at.extend(
-            [&start[..], &cite, "port", "data  0x"].map(|l| h.get_by_label_contains(l).rect().min),
-        );
+        for words in [&start[..], &cite, "port", "data  0x"] {
+            let [node] = &of_item(&h, words)[..] else {
+                panic!("one {words}");
+            };
+            at.push(node.rect().min);
+        }
         at
     };
     assert_eq!(places(&still_open, "open"), places(closed, "complete"));
@@ -1329,6 +1343,9 @@ fn read_as_lists_what_reads_it_and_a_link_selects_what_it_names() {
         .unwrap();
     let reader = reads(transfer)[0];
     let mut h = panel(&decoded, 0, transfer, map, &fixture());
+    // Room for the whole of it.
+    h.state_mut().split.height = 500.0;
+    h.run();
     // Among the links, by its title, which names how it reads it: a click selects it.
     assert_eq!(h.query_all_by_label_contains("read as ").count(), 1);
     h.get_by_label_contains("read as ").click();
@@ -1344,7 +1361,6 @@ fn read_as_lists_what_reads_it_and_a_link_selects_what_it_names() {
 #[test]
 fn the_list_shows_an_analysis_as_rows_filters_them_and_selects_one() {
     use egui_kittest::kittest::Queryable;
-    use escapement_tickwave_egui::panel::Tab;
     let (decoded, map, _) = decode(&fixture());
     let timebase = open(&fixture()).timebase();
     let time = |i: &escapement_tickwave_decode::Item| {
@@ -1355,9 +1371,6 @@ fn the_list_shows_an_analysis_as_rows_filters_them_and_selects_one() {
     };
     let t = transfers(&decoded);
     let mut h = panel(&decoded, 0, t[0], map, &fixture());
-    h.get_by_label("List").click();
-    h.run();
-    assert_eq!(h.state().tab, Tab::List);
     h.get_by_label_contains(&time(t[1]));
     // SWD has kinds besides its transfers, so each row says its kind.
     assert!(
@@ -1411,13 +1424,10 @@ fn the_list_shows_an_analysis_as_rows_filters_them_and_selects_one() {
     assert!(h.query_by_label_contains(&time(plain)).is_none());
     let marked = marked.expect("an ADIv5 item holding a condition");
     h.get_by_label_contains(&time(marked));
-    h.get_by_label("Selected").click();
-    h.run();
-    assert_eq!(h.state().tab, Tab::Selected);
 
     // With nothing chosen, the list is the selected item's analysis, with its kinds to filter.
     let mut h = panel(&decoded, 1, write, map, &fixture());
-    h.state_mut().tab = Tab::List;
+    h.state_mut().text = false;
     h.run();
     h.get_by_label_contains("Kinds: all ");
     // Each row says its kind while more than one is shown.
@@ -1447,9 +1457,7 @@ fn the_lists_copy_writes_the_rows_shown_tab_separated() {
     };
     let t = transfers(&decoded);
     let mut h = panel(&decoded, 0, t[0], map, &fixture());
-    h.get_by_label("List").click();
-    h.run();
-    h.get_by_label("⋯").click();
+    h.get_by_label("More for the List").click();
     h.run();
     h.get_by_label("Copy the rows").click();
     h.step();
@@ -1483,7 +1491,7 @@ fn the_lists_copy_writes_the_rows_shown_tab_separated() {
     // ADIv5's rows without its DP writes, only those holding a condition: each marked.
     choose(&mut h, "Analysis", decoded[1].name);
     kinds(&mut h, &["dp-write", "marked only"]);
-    h.get_by_label("⋯").click();
+    h.get_by_label("More for the List").click();
     h.run();
     h.get_by_label("Copy the rows").click();
     h.step();
@@ -1497,7 +1505,7 @@ fn the_lists_copy_writes_the_rows_shown_tab_separated() {
 
     // One kind shown: no kind column.
     kinds(&mut h, &["context", "dp-read", "ap-write"]);
-    h.get_by_label("⋯").click();
+    h.get_by_label("More for the List").click();
     h.run();
     h.get_by_label("Copy the rows").click();
     h.step();
@@ -1572,9 +1580,8 @@ fn decoded_of(
 }
 
 #[test]
-fn the_text_tab_joins_an_analysis_bytes_into_lines_each_character_from_its_item() {
+fn the_text_joins_an_analysis_bytes_into_lines_each_character_from_its_item() {
     use egui_kittest::kittest::{NodeT as _, Queryable};
-    use escapement_tickwave_egui::panel::Tab;
     let text: Vec<Option<u8>> = (b"hi\r\nok\n".iter().map(|&b| Some(b)))
         .chain([None, Some(b'z'), Some(0x15)])
         .collect();
@@ -1584,10 +1591,10 @@ fn the_text_tab_joins_an_analysis_bytes_into_lines_each_character_from_its_item(
     let mut h = panel(&decoded, 0, &items[0], map, &fixture());
     h.get_by_label("Text").click();
     h.run();
-    assert_eq!(h.state().tab, Tab::Text);
+    assert!(h.state().text);
     h.get_by_label_contains("  hi\\n");
     // As copied, a line holding a byte its decoder couldn't know ends in a mark.
-    h.get_by_label("⋯").click();
+    h.get_by_label("More for the Text").click();
     h.run();
     h.get_by_label("Copy the text").click();
     h.step();
@@ -1649,7 +1656,7 @@ fn the_text_tab_joins_an_analysis_bytes_into_lines_each_character_from_its_item(
     let ty = escapement_tickwave_decode::FieldType::Bits { max: 16 };
     let decoded = vec![bytes_decoded(&text), text_decoded("frames", ty, values)];
     let mut h = panel(&decoded, 0, &items[0], map, &fixture());
-    h.state_mut().tab = Tab::Text;
+    h.state_mut().text = true;
     h.run();
     h.get_by_label_contains("  hi\\n");
     choose(&mut h, "Analysis", "frames");
@@ -1676,7 +1683,7 @@ fn the_text_tab_joins_an_analysis_bytes_into_lines_each_character_from_its_item(
     let (swd, map, _) = decode(&fixture());
     let t = transfers(&swd);
     let mut h = panel(&swd, 0, t[0], map, &fixture());
-    h.state_mut().tab = Tab::Text;
+    h.state_mut().text = true;
     h.run();
     h.get_by_label("No analysis here reads as text.");
 }
@@ -1688,7 +1695,6 @@ fn the_text_tab_joins_an_analysis_bytes_into_lines_each_character_from_its_item(
 fn two_kinds_of_text_read_apart() {
     use egui_kittest::kittest::Queryable;
     use escapement_tickwave_decode::{FieldId, FieldType, Id, KindDecl, KindId, Val, field};
-    use escapement_tickwave_egui::panel::Tab;
     let kind = |name: &'static str| {
         KindDecl::new(name)
             .with_fields(vec![field("data", FieldType::Word { bits: 8 })])
@@ -1724,7 +1730,7 @@ fn two_kinds_of_text_read_apart() {
     let first = decoded[0].store.items().values().next().unwrap();
     let mut h = panel(&decoded, 0, first, map, &fixture());
     h.state_mut().selected = None;
-    h.state_mut().tab = Tab::Text;
+    h.state_mut().text = true;
     h.run();
     h.get_by_label_contains("  ok");
     assert!(h.query_by_label_contains("  hi").is_none());
@@ -1764,60 +1770,187 @@ fn tab_stops<S>(h: &mut Harness<'_, S>) -> Vec<(egui::accesskit::Role, String)> 
     panic!("Tab never came back to {first:?}: {stops:?}");
 }
 
-/// The tab row is one Tab stop, the tab shown, as the web view's is: ← → choose the tab before or
-/// after it, wrapping, Home End the first and last, the focus going with each.
+/// Items | Text says what the list's place holds, and Text pressed again goes back to the items.
+/// Neither moves as it is pressed, nor does the edge under the list.
 #[test]
-fn the_tab_row_is_one_tab_stop_its_arrows_choose_a_tab() {
+fn text_pressed_again_goes_back_to_the_items() {
     use egui::accesskit::Role;
-    use egui_kittest::kittest::{NodeT as _, Queryable};
-    use escapement_tickwave_egui::panel::Tab;
+    use egui_kittest::kittest::{Queryable, by};
+    let decoded = vec![bytes_decoded(&[Some(b'h'), Some(b'i')])];
+    let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+    let first = decoded[0].store.items().values().next().unwrap();
+    let mut h = panel(&decoded, 0, first, map, &fixture());
+    let places = |h: &Harness<'_, PanelState>| {
+        let of = |name, role| h.get(by().role(role).label(name)).rect();
+        [
+            of("Items", Role::Button),
+            of("Text", Role::Button),
+            of("Height of the item selected", Role::Splitter),
+        ]
+    };
+    let at = places(&h);
+    for (press, text) in [
+        ("Text", true),
+        ("Text", false),
+        ("Text", true),
+        ("Items", false),
+        ("Items", false),
+    ] {
+        h.get(by().role(Role::Button).label(press)).click();
+        h.run();
+        assert_eq!(h.state().text, text, "{press}");
+        assert_eq!(h.query_by_label("Lines").is_some(), text);
+        assert_eq!(h.query_by_role(Role::ListBox).is_some(), !text);
+        assert_eq!(places(&h), at, "{press}");
+    }
+}
+
+/// With nothing selected the panel says how to select an item, under its items; the text has all of
+/// the room instead, until something is selected.
+#[test]
+fn the_panel_says_how_to_select_an_item() {
+    use egui_kittest::kittest::Queryable;
+    let decoded = vec![bytes_decoded(&[Some(b'h'), Some(b'i')])];
+    let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+    let first = decoded[0].store.items().values().next().unwrap();
+    let mut h = panel(&decoded, 0, first, map, &fixture());
+    let says = |h: &Harness<'_, PanelState>| {
+        let how = "Click an item in the list or on its track.";
+        let edge = h.query_by_label("Height of the item selected").is_some();
+        (h.query_by_label(how).is_some(), edge)
+    };
+    assert_eq!(says(&h), (false, true));
+    h.state_mut().selected = None;
+    h.run();
+    assert_eq!(says(&h), (true, true));
+    h.state_mut().text = true;
+    h.run();
+    assert_eq!(says(&h), (false, false));
+    h.state_mut().selected = Some((0, first.id));
+    h.run();
+    assert_eq!(says(&h), (false, true));
+}
+
+/// The edge between the two parts goes where the pointer drags it, and no further than leaves
+/// either 120 points.
+#[test]
+fn the_edge_between_the_list_and_the_item_is_dragged() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
     let (decoded, map, _) = decode(&fixture());
     let t = transfers(&decoded);
     let mut h = panel(&decoded, 0, t[0], map, &fixture());
-    h.get_by_label("Selected").focus();
-    h.run();
-    let key = |h: &mut Harness<'_, PanelState>, k: egui::Key| {
-        h.key_press(k);
+    let edge = |h: &Harness<'_, PanelState>| h.get_by_role(Role::Splitter).rect();
+    let list = |h: &Harness<'_, PanelState>| h.get_by_role(Role::ListBox).rect();
+    let drag = |h: &mut Harness<'_, PanelState>, by: f32| {
+        // Not by its middle, which the edge isn't to jump to.
+        let from = edge(h).center() + egui::vec2(0.0, 3.0);
+        for at in [from, from + egui::vec2(0.0, by)] {
+            h.event(egui::Event::PointerMoved(at));
+            h.run();
+            if at == from {
+                h.event(press(at, true));
+                h.run();
+            }
+        }
+        h.event(press(from + egui::vec2(0.0, by), false));
         h.run();
-        (h.state().tab, focused(h).map(|f| f.1))
     };
-    let on = |tab: Tab, name: &str| (tab, Some(name.to_owned()));
-    assert_eq!(
-        key(&mut h, egui::Key::ArrowLeft),
-        on(Tab::Text, "Text"),
-        "wraps"
-    );
-    assert_eq!(key(&mut h, egui::Key::Home), on(Tab::Selected, "Selected"));
-    assert_eq!(key(&mut h, egui::Key::End), on(Tab::Text, "Text"));
-    assert_eq!(
-        key(&mut h, egui::Key::ArrowRight),
-        on(Tab::Selected, "Selected"),
-        "wraps"
-    );
-    assert_eq!(key(&mut h, egui::Key::ArrowRight), on(Tab::List, "List"));
-    // A tab list whose tab shown is selected.
-    let row = h.get_by_role(Role::TabList);
-    let tabs: Vec<_> = (h.query_all_by_role(Role::Tab))
-        .map(|n| {
-            (
-                n.accesskit_node().label().unwrap_or_default(),
-                n.accesskit_node().is_selected(),
-            )
-        })
-        .collect();
-    assert_eq!(row.accesskit_node().label().as_deref(), Some("Panel tabs"));
-    let named = |s: &str, on: bool| (s.to_owned(), Some(on));
-    assert_eq!(
-        tabs,
-        [
-            named("Selected", false),
-            named("List", true),
-            named("Text", false)
-        ]
-    );
-    let stops = tab_stops(&mut h);
-    let tabs = stops.iter().filter(|(r, _)| *r == Role::Tab).count();
-    assert_eq!(tabs, 1, "{stops:?}");
+    let (at, height) = (edge(&h), h.state().split.height);
+    drag(&mut h, -60.0);
+    assert_eq!(h.state().split.height, height + 60.0);
+    assert_eq!(edge(&h), at.translate(egui::vec2(0.0, -60.0)));
+    assert_eq!(list(&h).bottom(), edge(&h).top(), "the list ends at it");
+    drag(&mut h, 2000.0);
+    assert_eq!(h.state().split.height, 120.0);
+    drag(&mut h, -2000.0);
+    assert_eq!(list(&h).height(), 120.0);
+}
+
+/// A press of the pointer's button at `at`, or its release.
+fn press(at: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    }
+}
+
+/// An item selected elsewhere is brought into sight in the list, near its middle, and the list
+/// stays as it is where it shows the item's row already.
+#[test]
+fn the_list_brings_the_item_selected_into_sight_and_moves_for_nothing_else() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT as _, Queryable};
+    let (decoded, map, _) = decode(&fixture());
+    let t = transfers(&decoded);
+    let ids: Vec<Id> = decoded[0].store.items().keys().copied().collect();
+    let mut h = panel(&decoded, 0, t[0], map, &fixture());
+    // What the list shows whole, by their labels, and the one selected of them.
+    let shown = |h: &Harness<'_, PanelState>| {
+        let list = h.get_by_role(Role::ListBox).rect();
+        let whole = h
+            .query_all_by_role(Role::ListBoxOption)
+            .filter(|n| list.contains_rect(n.rect()));
+        let mut on = None;
+        let rows: Vec<String> = (whole.enumerate())
+            .map(|(k, n)| {
+                let node = n.accesskit_node();
+                if node.is_selected() == Some(true) {
+                    on = Some(k);
+                }
+                node.label().unwrap_or_default()
+            })
+            .collect();
+        (rows, on)
+    };
+    let (top, on) = shown(&h);
+    assert_eq!(on, Some(0));
+    let last = top.len() - 1;
+    h.state_mut().selected = Some((0, ids[last]));
+    h.run();
+    assert_eq!(shown(&h), (top.clone(), Some(last)), "the last in sight");
+    h.state_mut().selected = Some((0, ids[last + 1]));
+    h.run();
+    let (rows, on) = shown(&h);
+    assert_ne!(rows, top, "one out of sight");
+    let on = on.expect("its row in sight");
+    assert!(on.abs_diff(rows.len() / 2) <= 1, "{on} of {}", rows.len());
+}
+
+/// Where the panel is too low for the list and the item selected, the item takes the list's place
+/// as the reader selects one, with the way back at its head.
+#[test]
+fn an_item_selected_takes_the_lists_place_in_a_low_panel() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::Queryable;
+    let (decoded, map, _) = decode(&fixture());
+    let t = transfers(&decoded);
+    let mut h = placed(&decoded, 0, t[0], map, &fixture(), Some(240.0));
+    let shows = |h: &Harness<'_, PanelState>| {
+        let list = h.query_by_role(Role::ListBox).is_some();
+        (list, h.query_by_label("complete").is_some())
+    };
+    // Not for one a host selects.
+    assert_eq!(shows(&h), (true, false));
+    let row = |h: &Harness<'_, PanelState>, k: usize| {
+        h.get_all_by_role(Role::ListBoxOption)
+            .nth(k)
+            .unwrap()
+            .click();
+    };
+    row(&h, 0);
+    h.run();
+    assert_eq!(shows(&h), (false, true));
+    let at = h.state().selected;
+    h.get_by_label("\u{25c2} Back to the list").click();
+    h.run();
+    assert_eq!(shows(&h), (true, false));
+    assert_eq!(h.state().selected, at, "it stays selected");
+    row(&h, 0);
+    h.run();
+    assert_eq!(shows(&h), (false, true), "its row again");
 }
 
 /// The List is one Tab stop, however many rows it shows. Its keys move its active row as the web
@@ -1828,7 +1961,6 @@ fn the_tab_row_is_one_tab_stop_its_arrows_choose_a_tab() {
 fn the_lists_keys_move_its_active_row_and_enter_selects_it() {
     use egui::accesskit::Role;
     use egui_kittest::kittest::{NodeT as _, Queryable};
-    use escapement_tickwave_egui::panel::Tab;
     let (decoded, map, _) = decode(&fixture());
     let t = transfers(&decoded);
     // The List's rows: the analysis's items in id order, every kind shown.
@@ -1836,7 +1968,7 @@ fn the_lists_keys_move_its_active_row_and_enter_selects_it() {
     let last = rows.len() - 1;
     let mut h = panel(&decoded, 0, t[0], map, &fixture());
     h.state_mut().selected = None;
-    h.state_mut().tab = Tab::List;
+    h.state_mut().text = false;
     h.run();
     // The rows the list box shows whole, by their nodes.
     let boxed = h.get_by_role(Role::ListBox).rect();
@@ -1876,7 +2008,7 @@ fn the_lists_keys_move_its_active_row_and_enter_selects_it() {
     // ↑ from none to the first.
     let mut h = panel(&decoded, 0, t[0], map, &fixture());
     h.state_mut().selected = None;
-    h.state_mut().tab = Tab::List;
+    h.state_mut().text = false;
     h.run();
     h.get_by_role(Role::ListBox).focus();
     h.run();
@@ -1884,7 +2016,7 @@ fn the_lists_keys_move_its_active_row_and_enter_selects_it() {
     // From the selected item's row, where none is active.
     let mut h = panel(&decoded, 0, t[0], map, &fixture());
     h.state_mut().selected = Some((0, rows[5]));
-    h.state_mut().tab = Tab::List;
+    h.state_mut().text = false;
     h.run();
     h.get_by_role(Role::ListBox).focus();
     h.run();
@@ -1918,7 +2050,6 @@ fn the_lists_keys_move_its_active_row_and_enter_selects_it() {
 fn the_text_is_one_tab_stop_its_keys_scroll_it() {
     use egui::accesskit::Role;
     use egui_kittest::kittest::{NodeT as _, Queryable};
-    use escapement_tickwave_egui::panel::Tab;
     let byte = |b: u8| Value::Word {
         value: u64::from(b),
         bits: 8,
@@ -1932,7 +2063,7 @@ fn the_text_is_one_tab_stop_its_keys_scroll_it() {
     let items: Vec<_> = decoded[0].store.items().values().cloned().collect();
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let mut h = panel(&decoded, 0, &items[0], map, &fixture());
-    h.state_mut().tab = Tab::Text;
+    h.state_mut().text = true;
     h.run();
     h.get_by_label("Lines").focus();
     h.run();
@@ -1991,14 +2122,14 @@ fn an_export_is_named_after_its_analysis() {
         let mut h = panel(&decoded, 0, &items[0], map, &fixture());
         h.state_mut().enable_export(true);
         let mut saved = vec![];
-        for (tab, save) in [
-            ("List", "Save rows as TSV…"),
-            ("Text", "Save the text…"),
-            ("Selected", "Save item as text…"),
+        for (text, more, save) in [
+            (false, "More for the List", "Save rows as TSV…"),
+            (true, "More for the Text", "Save the text…"),
+            (true, "More for the selected item", "Save item as text…"),
         ] {
-            h.get_by_label(tab).click();
+            h.state_mut().text = text;
             h.run();
-            h.get_by_label("⋯").click();
+            h.get_by_label(more).click();
             h.run();
             h.get_by_label(save).click();
             h.run();
@@ -2012,7 +2143,7 @@ fn an_export_is_named_after_its_analysis() {
 /// A selected item's long value takes further lines within the panel, words apart or one unbroken
 /// run, so nothing beside it is pushed out of sight.
 #[test]
-fn a_long_value_in_selected_wraps_inside_the_panel() {
+fn a_long_value_of_the_item_wraps_inside_the_panel() {
     use egui_kittest::kittest::Queryable;
     use escapement_tickwave_decode::{FieldType, KindDecl, field};
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
@@ -2026,20 +2157,16 @@ fn a_long_value_in_selected_wraps_inside_the_panel() {
         )];
         let items: Vec<_> = decoded[0].store.items().values().cloned().collect();
         let h = panel(&decoded, 0, &items[0], map, &fixture());
-        let next = h.get_by_label("next write \u{25b8}").rect();
+        let end = h.get_by_label("More for the selected item").rect();
         let shown = h.get_by_label(&value).rect();
-        assert!(
-            shown.right() <= next.right() + 0.5,
-            "{shown:?} past {next:?}"
-        );
-        assert!(shown.height() > 2.0 * next.height(), "{shown:?} on lines");
+        assert!(shown.right() <= end.right() + 0.5, "{shown:?} past {end:?}");
+        assert!(shown.height() > 2.0 * end.height(), "{shown:?} on lines");
     }
 }
 
 #[test]
 fn a_narrow_panel_sits_under_the_plot_and_scrolls_inside() {
     use egui_kittest::kittest::Queryable;
-    use escapement_tickwave_egui::panel::Tab;
     let at_least = 360.0 + Panel::PLOT_AT_LEAST;
     assert!(Panel::fits_beside(at_least, 360.0));
     assert!(!Panel::fits_beside(at_least - 1.0, 360.0));
@@ -2056,8 +2183,6 @@ fn a_narrow_panel_sits_under_the_plot_and_scrolls_inside() {
         "just under the plot: {at:?}"
     );
     // The list scrolls inside the height: its rows end above the panel's foot.
-    h.state_mut().tab = Tab::List;
-    h.run();
     let foot = at.top() + height;
     let rows: Vec<egui::Rect> = (t.iter())
         .filter_map(|i| {
@@ -2102,7 +2227,6 @@ fn a_narrow_panel_sits_under_the_plot_and_scrolls_inside() {
 #[ignore = "a measurement"]
 fn panel_frame_times() {
     use egui_kittest::kittest::Queryable;
-    use escapement_tickwave_egui::panel::Tab;
     const N: usize = 1_000_000;
     let values: Vec<Option<u8>> = (0..N).map(|k| Some(b'a' + (k % 26) as u8)).collect();
     let mut a = bytes_decoded(&values);
@@ -2122,18 +2246,17 @@ fn panel_frame_times() {
         step();
         t.elapsed().as_secs_f64() * 1e3
     };
-    for tab in [Tab::Selected, Tab::List, Tab::Text] {
+    for text in [false, true] {
+        let what = if text { "text" } else { "items" };
         let mut h = panel(&decoded, 0, middle, map, &fixture());
-        h.state_mut().tab = tab;
+        h.state_mut().text = text;
         h.run();
-        // A new selection, and in the List and Text tabs the other analysis chosen.
+        // A new selection, and the other analysis chosen.
         let mut chosen = vec![];
         for k in 0..20 {
             h.state_mut().selected = Some((0, ids[N / 2 + k + 1]));
-            if tab != Tab::Selected {
-                h.state_mut().listed = Some(k % 2);
-                h.state_mut().texted = Some((k % 2, escapement_tickwave_decode::KindId(0)));
-            }
+            h.state_mut().listed = Some(k % 2);
+            h.state_mut().texted = Some((k % 2, escapement_tickwave_decode::KindId(0)));
             chosen.push(timed(&mut || h.step()));
         }
         let mut kept = vec![];
@@ -2141,11 +2264,11 @@ fn panel_frame_times() {
             kept.push(timed(&mut || h.step()));
         }
         println!(
-            "{tab:?}: a new selection {:.2} ms (median of 20), a frame after {:.2} ms (median of 50)",
+            "{what}: a new selection {:.2} ms (median of 20), a frame after {:.2} ms (median of 50)",
             median(chosen),
             median(kept)
         );
-        if tab == Tab::List {
+        if !text {
             // A kind left out and put back, and the marked only and all again.
             let mut filtered = vec![];
             for _ in 0..10 {
@@ -2156,7 +2279,7 @@ fn panel_frame_times() {
                 }
             }
             println!(
-                "List: a new filter {:.2} ms (median of 20)",
+                "items: a new filter {:.2} ms (median of 20)",
                 median(filtered)
             );
         }
@@ -2192,10 +2315,11 @@ fn panel_frame_times() {
     );
     drop(h);
     // Stores that grow a thousand items a frame, as a live decode's do.
-    for tab in [Tab::Selected, Tab::List, Tab::Text] {
+    for text in [false, true] {
+        let what = if text { "text" } else { "items" };
         let decoded = vec![bytes_decoded(&values), bytes_decoded(&values)];
         let last = *decoded[0].store.items().keys().next_back().unwrap();
-        let mut h = growing(decoded, (0, last), tab);
+        let mut h = growing(decoded, (0, last), text);
         let mut at = 1000 * (N as Tick + 1);
         let mut grown = vec![];
         for _ in 0..30 {
@@ -2207,7 +2331,7 @@ fn panel_frame_times() {
             grown.push(timed(&mut || h.step()));
         }
         println!(
-            "{tab:?}: a frame after a thousand items appended {:.2} ms (median of 30)",
+            "{what}: a frame after a thousand items appended {:.2} ms (median of 30)",
             median(grown)
         );
     }
@@ -2219,17 +2343,13 @@ struct Grown {
     panel: PanelState,
 }
 
-fn growing(
-    decoded: Vec<Decoded>,
-    selected: (usize, Id),
-    tab: escapement_tickwave_egui::panel::Tab,
-) -> Harness<'static, Grown> {
+fn growing(decoded: Vec<Decoded>, selected: (usize, Id), text: bool) -> Harness<'static, Grown> {
     let timebase = open(&fixture()).timebase();
     let palette = escapement_tickwave_egui::Palette::from_visuals(&egui::Visuals::default());
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let mut panel = PanelState::default();
     panel.selected = Some(selected);
-    panel.tab = tab;
+    panel.text = text;
     let mut h = Harness::builder()
         .with_size(egui::vec2(400.0, 900.0))
         .with_max_steps(READ_FRAMES)
@@ -2278,11 +2398,10 @@ fn byte(b: u8) -> Option<Value> {
 fn the_panel_takes_in_what_a_growing_store_gains() {
     use egui_kittest::kittest::Queryable;
     use escapement_tickwave_decode::{KindDecl, LinkDecl, LinkTo};
-    use escapement_tickwave_egui::panel::Tab;
     // Text: a carriage return waits for what follows it.
     let decoded = vec![bytes_decoded(&[Some(b'x'), Some(b'\r')])];
     let first = *decoded[0].store.items().keys().next().unwrap();
-    let mut h = growing(decoded, (0, first), Tab::Text);
+    let mut h = growing(decoded, (0, first), true);
     h.get_by_label_contains("  x\\r");
     push(&mut h.state_mut().decoded[0], 3000, byte(b'\n'), None);
     h.run();
@@ -2296,7 +2415,7 @@ fn the_panel_takes_in_what_a_growing_store_gains() {
     h.run();
     h.get_by_label_contains("  wx\\n");
     // The list adds a row for an item appended.
-    h.state_mut().panel.tab = Tab::List;
+    h.state_mut().panel.text = false;
     h.run();
     let rows = |h: &Harness<'_, Grown>| h.query_all_by_label_contains("  byte").count();
     let before = rows(&h);
@@ -2312,7 +2431,7 @@ fn the_panel_takes_in_what_a_growing_store_gains() {
     let ty = escapement_tickwave_decode::FieldType::Bits { max: 64 };
     let decoded = vec![text_decoded("frames", ty, vec![frame(b"ab\ncd")])];
     let first = *decoded[0].store.items().keys().next().unwrap();
-    let mut h = growing(decoded, (0, first), Tab::Text);
+    let mut h = growing(decoded, (0, first), true);
     h.get_by_label_contains("  cd");
     push(&mut h.state_mut().decoded[0], 3000, Some(frame(b"e")), None);
     h.run();
@@ -2336,7 +2455,7 @@ fn the_panel_takes_in_what_a_growing_store_gains() {
     };
     let decoded = vec![bytes_decoded(&[Some(b'a'), Some(b'b')]), reader];
     let last = *decoded[0].store.items().keys().next_back().unwrap();
-    let mut h = growing(decoded, (0, last), Tab::Selected);
+    let mut h = growing(decoded, (0, last), false);
     assert!(h.query_by_label_contains("read as ").is_none());
     h.get_by_label("next byte \u{25b8}").click();
     h.run();
@@ -2358,7 +2477,6 @@ fn the_panel_takes_in_what_a_growing_store_gains() {
 fn a_reader_linked_in_a_later_batch_reads_the_selected_item() {
     use egui_kittest::kittest::Queryable;
     use escapement_tickwave_decode::{KindDecl, KindId, LinkDecl, LinkId, LinkTo};
-    use escapement_tickwave_egui::panel::Tab;
     let readers = Schema::new(vec![KindDecl::new("reader").with_links(vec![
         LinkDecl::new("of", vec![LinkTo::Upstream(name("byte"))]),
     ])]);
@@ -2380,7 +2498,7 @@ fn a_reader_linked_in_a_later_batch_reads_the_selected_item() {
         d.store.fill(&d.schema, Some(&read), f).unwrap();
     };
     give(&mut decoded[1], &|out| drop(out.item(KindId(0), 2500)));
-    let mut h = growing(decoded, (0, last), Tab::Selected);
+    let mut h = growing(decoded, (0, last), false);
     assert!(h.query_by_label_contains("read as ").is_none());
     give(&mut h.state_mut().decoded[1], &|out| {
         let mut reader = out.again(rid);
@@ -2395,14 +2513,13 @@ fn a_reader_linked_in_a_later_batch_reads_the_selected_item() {
 fn the_panel_lets_go_of_what_its_store_drops() {
     use egui_kittest::kittest::Queryable;
     use escapement_tickwave_decode::{FieldId, KindId, Span, Val};
-    use escapement_tickwave_egui::panel::Tab;
     let mut d = bytes_decoded(&[Some(b'a'), Some(b'b')]);
     d.store.keep = vec![Span {
         start: 0,
         end: 2500,
     }];
     let first = *d.store.items().keys().next().unwrap();
-    let mut h = growing(vec![d], (0, first), Tab::Text);
+    let mut h = growing(vec![d], (0, first), true);
     h.get_by_label_contains("  ab");
     // Open past the kept span, the store holds it; closed there, it drops it.
     let id = Id::new(KindId(0), 3000);
@@ -2414,7 +2531,7 @@ fn the_panel_lets_go_of_what_its_store_drops() {
     opened.unwrap();
     h.run();
     h.get_by_label_contains("  abz");
-    h.state_mut().panel.tab = Tab::List;
+    h.state_mut().panel.text = false;
     h.run();
     let rows = |h: &Harness<'_, Grown>| h.query_all_by_label_contains("  byte").count();
     assert_eq!(rows(&h), 3);
@@ -2425,7 +2542,7 @@ fn the_panel_lets_go_of_what_its_store_drops() {
     assert!(!h.state().decoded[0].store.items().contains_key(&id));
     h.run();
     assert_eq!(rows(&h), 2);
-    h.state_mut().panel.tab = Tab::Text;
+    h.state_mut().panel.text = true;
     h.run();
     h.get_by_label_contains("  ab");
     assert!(h.query_by_label_contains("abz").is_none());
@@ -2436,7 +2553,7 @@ fn the_panel_lets_go_of_what_its_store_drops() {
 #[test]
 fn the_lists_and_texts_lines_in_place_of_rows_are_presents() {
     use egui_kittest::kittest::Queryable;
-    use escapement_tickwave_egui::panel::{READ_AT_MOST, Tab};
+    use escapement_tickwave_egui::panel::READ_AT_MOST;
     use escapement_tickwave_present::decoding::{list_empty, text_empty};
     let timebase = open(&fixture()).timebase();
     let palette = escapement_tickwave_egui::Palette::from_visuals(&egui::Visuals::default());
@@ -2445,12 +2562,12 @@ fn the_lists_and_texts_lines_in_place_of_rows_are_presents() {
     for (values, read) in [(vec![Some(b'a'); 10 * READ_AT_MOST], false), (vec![], true)] {
         let decoded = vec![bytes_decoded(&values)];
         let lines = [
-            (Tab::List, list_empty(read, 0, false, false)),
-            (Tab::Text, text_empty(read, 0)),
+            (false, list_empty(read, 0, false, false)),
+            (true, text_empty(read, 0)),
         ];
-        for (tab, line) in lines {
+        for (text, line) in lines {
             let mut state = PanelState::default();
-            state.tab = tab;
+            state.text = text;
             let h = Harness::builder()
                 .with_size(egui::vec2(400.0, 900.0))
                 .with_max_steps(1)
@@ -2464,7 +2581,7 @@ fn the_lists_and_texts_lines_in_place_of_rows_are_presents() {
             let line = line.expect("a line in place of rows");
             assert!(
                 h.query_by_label(line).is_some(),
-                "{tab:?}, read {read}: {line}"
+                "text {text}, read {read}: {line}"
             );
         }
     }
@@ -2495,7 +2612,12 @@ fn a_panel_reads_a_large_store_a_slice_a_frame() {
             },
             state,
         );
-    h.get_by_label_contains("Still reading the decode");
+    // Said once for its list and once for what the item may lack.
+    let reading = |h: &Harness<'_, PanelState>| {
+        h.query_all_by_label_contains("Still reading the decode")
+            .count()
+    };
+    assert_eq!(reading(&h), 2);
     // The last item's neighbour is not read yet, so there is none to step to; a click takes two
     // frames.
     h.get_by_label("\u{25c2} previous byte").click();
@@ -2503,17 +2625,13 @@ fn a_panel_reads_a_large_store_a_slice_a_frame() {
     h.step();
     assert_eq!(h.state().selected, Some((0, last)));
     // The List shows no rows until its store is read through.
-    h.state_mut().tab = escapement_tickwave_egui::panel::Tab::List;
-    h.step();
     h.get_by_label("Still reading the decode.");
     assert_eq!(h.query_all_by_label_contains("  byte").count(), 0);
-    while h.query_by_label_contains("Still reading").is_some() {
+    while reading(&h) > 0 {
         h.step();
     }
     assert_eq!(h.ctx.cumulative_frame_nr(), 10, "a slice a frame");
     assert!(h.query_all_by_label_contains("  byte").count() > 10);
-    h.state_mut().tab = escapement_tickwave_egui::panel::Tab::Selected;
-    h.step();
     h.get_by_label("\u{25c2} previous byte").click();
     h.run_steps(3);
     assert_eq!(h.state().selected, Some((0, ids[n - 2])));

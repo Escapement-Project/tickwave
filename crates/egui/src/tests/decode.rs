@@ -905,11 +905,10 @@ fn the_decoded_graph_paints_each_analysis_s_channels_from_its_own_items() {
 
 /// The panel times each analysis's items by its own source's map: the second SWD's first transfer,
 /// at its source's ticks 6,010 to 17,510, two of the recording's ticks each, starts 12.020 µs in
-/// and lasts 23.000 µs, where the first SWD's map would make it 6.010 µs for 11.500 µs. So in the
-/// Selected tab and in the List's rows.
+/// and lasts 23.000 µs, where the first SWD's map would make it 6.010 µs for 11.500 µs. So for
+/// the item selected and in the List's rows.
 #[test]
 fn the_panel_times_each_analysis_s_items_by_its_own_map() {
-    use crate::panel::Tab;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("two.tickwave");
     std::fs::write(&path, two_sources()).unwrap();
@@ -978,9 +977,9 @@ fn the_panel_times_each_analysis_s_items_by_its_own_map() {
             shown(&h, &format!("{first} for 11.500\u{a0}µs"))
         ),
         (true, false),
-        "the Selected tab's time, by the item's own map and by the first analysis's"
+        "the selected item's time, by the item's own map and by the first analysis's"
     );
-    h.state_mut().decoded.panel.tab = Tab::List;
+    h.state_mut().decoded.panel.text = false;
     h.state_mut().decoded.panel.listed = Some(1);
     let row = |h: &Harness<'_, Two>, time: &str| {
         use egui_kittest::kittest::NodeT;
@@ -1086,16 +1085,16 @@ fn an_analysis_labelled_apart_from_its_id_is_cited_by_its_id() {
             _ => None,
         })
     };
-    super::from_menu(&mut h, 0, "Copy the citation");
+    super::from_menu(&mut h, "Copy the citation");
     assert_eq!(copied(&h).as_ref(), Some(&cite), "the citation copied");
-    super::from_menu(&mut h, 0, "Copy as text");
+    super::from_menu(&mut h, "Copy as text");
     let text = copied(&h).unwrap();
     assert!(
         text.lines().any(|l| l == cite),
         "the tab copied as text: {text}"
     );
     assert!(!text.contains("SWD/"), "the tab copied as text: {text}");
-    super::from_menu(&mut h, 0, "Save item as text…");
+    super::from_menu(&mut h, "Save item as text…");
     let export = h.state_mut().decoded.panel.take_export().unwrap();
     assert_eq!(
         export.filename, "wire-item.txt",
@@ -2280,7 +2279,7 @@ fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     let back = crate::decode::bring(&moved, start..end).unwrap_or(moved);
     assert_eq!(h.state().state.window, Window::At(back));
     // Zoom to it: the fourth with a quarter of its length either side.
-    super::from_menu(&mut h, 0, "Zoom to it");
+    super::from_menu(&mut h, "Zoom to it");
     h.run_steps(1);
     let length = end - start;
     let quarter = length / 4;
@@ -2290,8 +2289,8 @@ fn a_panel_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     );
 }
 
-/// Escape in the panel gives the plot the focus, as the web view's does: from a tab, and from the
-/// List with a row clicked. With a menu of the panel's open, it closes the menu alone.
+/// Escape in the panel gives the plot the focus, as the web view's does: from a button, and from
+/// the List with a row clicked. With a menu of the panel's open, it closes the menu alone.
 #[test]
 fn escape_in_the_panel_gives_the_plot_the_focus() {
     use egui::accesskit::Role;
@@ -2306,13 +2305,11 @@ fn escape_in_the_panel_gives_the_plot_the_focus() {
         h.key_press(egui::Key::Escape);
         h.run_steps(2);
     };
-    h.get_by_label("Selected").focus();
+    h.get(by().role(Role::Button).label("Items")).focus();
     h.run_steps(2);
     assert!(!plot(&h));
     escape(&mut h);
-    assert!(plot(&h), "from a tab");
-    h.get_by_label("List").click();
-    h.run_steps(2);
+    assert!(plot(&h), "from a button");
     let row = h.get_all_by_role(Role::ListBoxOption).next().unwrap();
     row.click();
     h.run_steps(2);
@@ -2324,11 +2321,7 @@ fn escape_in_the_panel_gives_the_plot_the_focus() {
     escape(&mut h);
     assert!(plot(&h), "from the List");
     // The List's menu, opened from the keys: Escape closes it, and the plot is left alone.
-    let panel = h.get_by_label("List").rect();
-    let more = (h.get_all_by_label("⋯"))
-        .find(|n| n.rect().left() >= panel.left())
-        .unwrap();
-    more.focus();
+    h.get_by_label("More for the List").focus();
     h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(2);
@@ -2340,10 +2333,7 @@ fn escape_in_the_panel_gives_the_plot_the_focus() {
     );
     assert!(!plot(&h), "the menu alone");
     // An item taken by the keys closes it too.
-    let more = (h.get_all_by_label("⋯"))
-        .find(|n| n.rect().left() >= panel.left())
-        .unwrap();
-    more.focus();
+    h.get_by_label("More for the List").focus();
     h.run_steps(2);
     h.key_press(egui::Key::Enter);
     h.run_steps(2);
@@ -2366,7 +2356,6 @@ fn enter_in_a_list_with_no_row_marked_takes_its_first() {
     let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
     let window = transfers[0].1.start - 10_000..transfers[2].1.end + 10_000;
     let mut h = stepping(&rec, window);
-    h.get_by_label("List").click();
     h.run_steps(3);
     assert_eq!(h.state().decoded.panel.selected, None);
     h.get(by().role(Role::ListBox)).focus();
@@ -2392,7 +2381,7 @@ fn a_list_row_asks_for_its_items_menu_where_the_window_stands() {
     let length = open().length();
     let mut h = configuring(SWD, 0..length);
     stepped(&mut h, "decoded", finished);
-    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.state_mut().decoded.panel.text = false;
     let ends = |k: usize| (transfers[k].1.start, transfers[k].1.end);
     h.state_mut().state.selection = Some(ends(0).0 - 10..ends(3).1 + 10);
     h.run_steps(3);
@@ -2456,7 +2445,7 @@ fn a_row_the_find_box_finds_asks_for_its_menu() {
     use egui::accesskit::Role;
     let mut h = configuring(SWD, 0..open().length());
     stepped(&mut h, "decoded", finished);
-    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.state_mut().decoded.panel.text = false;
     h.run_steps(2);
     h.get_by_label("Find").focus();
     h.get_by_label("Find").type_text("read dp");
@@ -2601,13 +2590,12 @@ fn the_panels_next_looks_past_the_window_and_centres_what_it_finds() {
     assert_eq!(h.state().state.window, Window::At(384_240_125..384_296_128));
 }
 
-/// A step shows the item it selects, as the web view's does: from a collapsed panel, or one on its
-/// List, the panel opens on Selected, showing the item. So does a neighbour among the window's
+/// A step shows the item it selects, as the web view's does: a collapsed panel opens, and one with
+/// room for the list alone has the item in the list's place. So does a neighbour among the window's
 /// items, and one a look past the window finds.
 #[test]
-fn a_step_opens_the_panel_on_selected_showing_its_item() {
+fn a_step_shows_its_item_in_a_panel_put_away_or_too_low_for_both() {
     use crate::Step;
-    use crate::panel::Tab;
     let rec = open();
     let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
     let widest = (0..transfers.len() - 1)
@@ -2625,27 +2613,20 @@ fn a_step_opens_the_panel_on_selected_showing_its_item() {
             };
             let mut h = stepping(&rec, window);
             select(&mut h, from.0);
-            match collapsed {
-                true => h.state_mut().decoded.panel.collapsed = true,
-                false => h.state_mut().decoded.panel.tab = Tab::List,
+            if collapsed {
+                h.state_mut().decoded.panel.collapsed = true;
+            } else {
+                h.set_size(egui::vec2(1400.0, 240.0));
             }
             h.run_steps(2);
-            assert!(
-                h.query_by_label(shown).is_none(),
-                "{case}: Selected not shown"
-            );
+            assert!(h.query_by_label(shown).is_none(), "{case}: not shown");
             step(&mut h, Step::Next);
             frames_until(&mut h, &case, |v| {
                 v.decode.selected(&v.decoded).is_some()
                     && v.decoded.panel.selected == Some((0, to.0))
             });
             h.run_steps(2);
-            let panel = &h.state().decoded.panel;
-            assert_eq!(
-                (panel.tab, panel.collapsed),
-                (Tab::Selected, false),
-                "{case}"
-            );
+            assert!(!h.state().decoded.panel.collapsed, "{case}");
             assert!(h.query_by_label(shown).is_some(), "{case}: the item shown");
         }
     }
@@ -3237,7 +3218,7 @@ fn a_change_that_leaves_no_such_item_says_so_and_one_that_keeps_it_keeps_it() {
     h.state_mut().decoded.panel.selected = None;
     h.run_steps(2);
     assert!(h.query_by_label(GONE).is_none());
-    h.get_by_label("Select an item on a track to see it here.");
+    h.get_by_label("Click an item in the list or on its track.");
     // The window away from it as the change decodes: kept until the window holds it again.
     let mut h = configuring(SESSIONS_APART, window.clone());
     stepped(&mut h, "decoded", finished);
@@ -3858,10 +3839,14 @@ fn channels_shown_alike_are_named_by_their_own_names_in_the_dialogs_words() {
 #[test]
 fn a_ports_list_opens_over_the_dialog_each_time() {
     use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT as _;
     let mut h = configuring("", 0..1_000_000);
     for form in ["Add SWD", "Add SWD again"] {
         super::take_from_list(&mut h, "SWD");
-        let chooser = (h.get_all_by_role(Role::ComboBox).next().expect("a port")).rect();
+        let chooser = (h.get_all_by_role(Role::ComboBox))
+            .find(|n| n.accesskit_node().value().as_deref() == Some("SWCLK"))
+            .expect("a port")
+            .rect();
         let click = |h: &mut Harness<'_, Configuring>, pos: egui::Pos2| {
             let button = |pressed| egui::Event::PointerButton {
                 pos,
@@ -3928,7 +3913,7 @@ fn an_item_its_track_marks_says_why_and_the_lists_toggle_says_what_it_shows() {
     stepped(&mut h, "decoded", finished);
     // ADIv5's AP read whose value the decode couldn't know.
     h.state_mut().decoded.panel.selected = Some((1, Id::new(KindId(4), 378_858_521)));
-    h.state_mut().decoded.panel.tab = crate::panel::Tab::Selected;
+    h.state_mut().decoded.panel.text = false;
     h.run_steps(3);
     h.get_by_label("AP read 0x00 0x00080027");
     assert!(
@@ -3937,7 +3922,7 @@ fn an_item_its_track_marks_says_why_and_the_lists_toggle_says_what_it_shows() {
             == 1,
         "why its track marks it"
     );
-    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.state_mut().decoded.panel.text = false;
     h.run_steps(3);
     h.get_by_label_contains("Kinds: all ").click();
     h.run_steps(2);
@@ -4103,7 +4088,7 @@ fn the_list_lists_the_selection_decoded_for_it_alone() {
     let length = open().length();
     let mut h = configuring(SWD, 0..length);
     stepped(&mut h, "decoded", finished);
-    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.state_mut().decoded.panel.text = false;
     h.state_mut().decoded.panel.listed = Some(0);
     h.run_steps(3);
     h.get_by_label("Zoom in to list items.");
@@ -4187,7 +4172,7 @@ fn a_span_with_too_many_items_is_not_decoded_and_the_list_says_so() {
     };
     let mut h = configuring_with(SWD, 0..length, options);
     stepped(&mut h, "decoded", finished);
-    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.state_mut().decoded.panel.text = false;
     h.state_mut().decoded.panel.listed = Some(0);
     h.state_mut().state.selection = Some(0..length);
     h.run_steps(3);
@@ -4262,11 +4247,11 @@ fn the_list_lists_a_selected_sessions_span_for_the_analysis_it_lists() {
     // A transfer selected, a kind of no summary: no span of its own offered.
     let transfer = meets("swd")[0];
     h.state_mut().decoded.panel.selected = Some((0, transfer));
-    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.state_mut().decoded.panel.text = false;
     h.run_steps(3);
     assert_eq!(items_over_options(&mut h), ["the window"]);
     h.state_mut().decoded.panel.selected = Some((1, session.2));
-    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.state_mut().decoded.panel.text = false;
     h.run_steps(3);
     assert!(items_over_options(&mut h).contains(&"the session".to_owned()));
     items_over(&mut h, "the session");
@@ -4544,6 +4529,8 @@ fn the_add_list_shows_a_form_in_the_same_dialog() {
         matches!(d.progress(), Progress::Running(_))
     });
     h.run_steps(2);
+    // Whose Find is a field too.
+    h.state_mut().decoded.panel.collapsed = true;
     super::from_host(&mut h, "Add decoder…");
     h.get_by_label("Add decoder");
     assert!(
@@ -5207,6 +5194,8 @@ fn the_parts_row_is_named() {
 fn a_decoded_box_draws_the_fullest_label_that_fits() {
     let shown = |width: i64| {
         let mut h = configuring(SWD, 377_090_000..377_090_000 + width);
+        // The items' rows would hold the same labels, and SWD has no text.
+        h.state_mut().decoded.panel.text = true;
         stepped(&mut h, "bound", |d| {
             matches!(d.progress(), Progress::Running(_))
         });
@@ -5283,6 +5272,7 @@ fn the_dialog_lies_inside_the_screen_and_scrolls_inside_itself() {
         matches!(d.progress(), Progress::Running(_))
     });
     h.run_steps(2);
+    h.state_mut().decoded.panel.collapsed = true;
     super::take_from_list(&mut h, "SWD, ADIv5, MEM-AP, a stack");
     // Small only once the form is open, as a choice past the list's foot takes no click.
     h.set_size(egui::vec2(width, height));
@@ -6127,7 +6117,7 @@ fn tab_goes_round_the_decoded_graph_by_named_stops() {
         "{stops:?}"
     );
     assert!(round, "round: {stops:?}");
-    for name in ["Height of SWCLK", "SWD", "ADIv5", "Selected"] {
+    for name in ["Height of SWCLK", "SWD", "ADIv5", "Items"] {
         assert!(
             stops.contains(&Some(name.to_owned())),
             "{name} in {stops:?}"
@@ -6151,7 +6141,7 @@ fn the_selected_session_cut_at_eof_keeps_its_start_and_has_no_duration() {
     );
     stepped(&mut h, "decoded", finished);
     h.state_mut().decoded.panel.selected = Some((1, Id::new(SESSION, 377_095_057)));
-    h.state_mut().decoded.panel.tab = crate::panel::Tab::Selected;
+    h.state_mut().decoded.panel.text = false;
     h.run_steps(3);
     let s = h.state().decode.selected(&h.state().decoded).unwrap();
     assert_eq!(s.start, 377_094_557);
@@ -6260,7 +6250,7 @@ fn choose_line(h: &mut Harness<'_, Configuring>, to: &str) {
 
 /// The Text tab shows `lines`, each a line of its own.
 fn reads_as(h: &mut Harness<'_, Configuring>, lines: &[&str]) {
-    h.state_mut().decoded.panel.tab = crate::panel::Tab::Text;
+    h.state_mut().decoded.panel.text = true;
     let t = Instant::now();
     while !lines.iter().all(|l| h.query_by_label_contains(l).is_some()) {
         h.step();
@@ -6322,11 +6312,10 @@ inputs = { line = "TX" }
 
 /// Over a window whose items the track counts, the Text reads the window decoded for it, and goes
 /// on with the last window's lines until a new one's are read. A character's item shows in
-/// Selected, though the window doesn't hold it, and another tab lets the window's decode go.
+/// shown under it, though the window doesn't hold it, and the items lets the window's decode go.
 #[test]
 fn the_text_reads_a_window_whose_items_the_track_only_counts() {
     use crate::decode::SpanFor;
-    use crate::panel::Tab;
     let end = 2_000_000_000;
     let (mut h, _dir) = uart_decoding(TX.0, end, UART_TX);
     stepped(&mut h, "decoded", finished);
@@ -6384,7 +6373,7 @@ fn the_text_reads_a_window_whose_items_the_track_only_counts() {
     }
     h.run_steps(2);
     assert!(h.state().decoded.panel.selected.is_some());
-    h.state_mut().decoded.panel.tab = Tab::Selected;
+    h.state_mut().decoded.panel.text = false;
     h.run_steps(3);
     assert!(
         h.query_by_label("The item selected is not decoded here.")
@@ -6397,10 +6386,9 @@ fn the_text_reads_a_window_whose_items_the_track_only_counts() {
 #[test]
 fn the_lists_span_comes_back_after_the_text() {
     use crate::decode::SpanFor;
-    use crate::panel::Tab;
     let (mut h, _dir) = uart_decoding(TX.0, 2_000_000_000, UART_TX);
     stepped(&mut h, "decoded", finished);
-    h.state_mut().decoded.panel.tab = Tab::List;
+    h.state_mut().decoded.panel.text = false;
     h.state_mut().state.selection = Some(0..1_000_000);
     h.run_steps(3);
     items_over(&mut h, "the selection");
@@ -6413,7 +6401,7 @@ fn the_lists_span_comes_back_after_the_text() {
     assert!(rows.len() >= 9, "{} rows", rows.len());
     reads_as(&mut h, TX.1);
     assert_eq!(tab(&h.state().decode), Some(SpanFor::Text));
-    h.state_mut().decoded.panel.tab = Tab::List;
+    h.state_mut().decoded.panel.text = false;
     h.run_steps(2);
     stepped(&mut h, "listed again", |d| {
         tab(d) == Some(SpanFor::List) && listed(d, 0).is_some()
@@ -6501,7 +6489,7 @@ fn a_long_label_in_the_list_ends_within_its_row() {
     let mut h = configuring(SWD, 378_800_000..379_100_000);
     h.state_mut().beside = 360.0;
     stepped(&mut h, "decoded", finished);
-    h.state_mut().decoded.panel.tab = crate::panel::Tab::List;
+    h.state_mut().decoded.panel.text = false;
     h.run_steps(3);
     let drawn = super::texts_of(&h.output().shapes);
     assert!(
@@ -6529,7 +6517,7 @@ fn a_long_line_of_text_goes_on_in_the_rows_under_it() {
     choose_line(&mut h, "TX");
     h.get_by_label("Save").click();
     stepped(&mut h, "decoded", finished);
-    reads_as(&mut h, &["100"]);
+    reads_as(&mut h, &["a line"]);
     assert_eq!(cut_or_crowded(&h), [""; 0]);
     let drawn: Vec<(String, egui::Pos2)> = (h.output().shapes.iter())
         .filter_map(|s| match &s.shape {
@@ -6697,7 +6685,6 @@ fn a_link_to_an_item_out_of_the_window_brings_it_into_view() {
 /// those its decode holds past its ends.
 #[test]
 fn the_list_over_the_window_leaves_out_what_lies_outside_it() {
-    use crate::panel::Tab;
     let rec = open();
     let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
     // From the middle of one to past the end of the sixth after it.
@@ -6711,7 +6698,8 @@ fn the_list_over_the_window_leaves_out_what_lies_outside_it() {
         0,
         escapement_tickwave_view::format::model::Ratio::integer(1).unwrap(),
     );
-    h.state_mut().decoded.panel.tab = Tab::List;
+    // Room for all of the rows.
+    h.set_size(egui::vec2(1400.0, 1000.0));
     h.run_steps(3);
     let listed = |i: &usize| {
         let at = escapement_tickwave_present::time(&map, rec.timebase(), transfers[*i].1.start);
