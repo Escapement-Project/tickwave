@@ -509,7 +509,14 @@ impl Capture {
                     &tables,
                 );
             }
-            Some(Landed::Saved { sidecar, placed }) => {
+            Some(Landed::Saved {
+                sidecar,
+                placed,
+                view,
+                tables,
+            }) => {
+                self.stored = (self.viewer).recording(|r| Stored::of(r, view.as_ref()));
+                self.decoding.saved = Arc::new(tables);
                 self.annotating.sidecar = Some(sidecar);
                 self.annotating.placed = placed;
                 *self.annotating.viewed() = self.annotating.read_sidecar();
@@ -578,6 +585,16 @@ impl Capture {
     fn toggle_editor(&mut self, ctx: &egui::Context) {
         if self.annotating.editor_open {
             self.open_document(ctx, self.navigating.navigation.selected_id());
+        }
+    }
+
+    /// What another in its place, or the window's close, would lose of the annotations: all of
+    /// `editing_changed`, or the notes' changes alone where the decoders are `kept` for the recording
+    /// to open with again.
+    pub fn editing_lost(&self, kept: bool) -> bool {
+        match kept {
+            true => (self.annotating.editing.document()).is_some_and(Document::notes_changed),
+            false => self.editing_changed(),
         }
     }
 

@@ -3,11 +3,14 @@
 
 use std::ops::Range;
 
-use escapement_tickwave_egui::view::format::annotations::View;
+use eframe::egui;
+use escapement_tickwave_decode::recipe::Recipe;
+use escapement_tickwave_egui::view::format::annotations::{Analysis, View};
 use escapement_tickwave_egui::view::{ChannelInfo, Recording};
 use escapement_tickwave_egui::{TraceState, Window, Y};
 
-use super::{Capture, Stage, analog, lane};
+use super::{Capture, Stage, analog, bundled_hand, lane};
+use crate::carry;
 use crate::left::{Changed, Leaving, Left};
 
 /// What the recording's stored view says of the rows and the stretch, by the recording it is of.
@@ -81,6 +84,24 @@ fn ordered(order: &[usize], shown: &[usize]) -> Vec<usize> {
         .collect()
 }
 
+/// The decoders as the reader `left` them, over those the sidecar has `now`: one it has changed since,
+/// added or dropped is as it has it.
+fn merged(left: &Changed<Vec<Analysis>>, now: &[Analysis]) -> Vec<Analysis> {
+    fn of<'a>(tables: &'a [Analysis], id: &str) -> Option<&'a Analysis> {
+        tables.iter().find(|t| t.id == id)
+    }
+    let Changed { saved, mine } = left;
+    let kept = mine.iter().filter_map(|m| {
+        let now = of(now, &m.id);
+        match of(saved, &m.id) == now {
+            true => Some(m),
+            false => now,
+        }
+    });
+    let new = (now.iter()).filter(|n| of(mine, &n.id).is_none() && of(saved, &n.id) != Some(n));
+    kept.chain(new).cloned().collect()
+}
+
 impl Capture {
     /// The recording as it stands, to be kept; none for a capture or a merge, which has no content
     /// id until it's saved.
@@ -114,6 +135,14 @@ impl Capture {
         (&mut self.state.heights, &mut self.traces)
     }
 
+    /// The decoders' ids, and whether their panel is shut.
+    #[cfg(test)]
+    pub fn decoders(&self) -> (Vec<String>, bool) {
+        let tables = self.decoding.running().to_tables();
+        let ids = tables.into_iter().map(|t| t.id).collect();
+        (ids, self.stands().panel_shut)
+    }
+
     /// Nothing is kept of it until it's opened again.
     pub fn forget(&mut self) {
         self.forgotten = true;
@@ -130,6 +159,7 @@ impl Capture {
             Window::Follow { .. } => None,
         };
         let now = Stored { shown, stretch };
+        let (mine, saved) = (self.decoding.running(), self.decoding.saved_recipe());
         Left {
             view: (now != self.stored).then(|| Changed {
                 saved: self.stored.view(&self.channels),
@@ -145,12 +175,21 @@ impl Capture {
                 })
                 .collect(),
             cursors: self.cursors.resolved_ticks(),
+            decoders: (mine != saved).then(|| Changed {
+                saved: self.decoding.saved.to_vec(),
+                mine: mine.to_tables(),
+            }),
+            panel_shut: (self.decoding.decode.as_ref()).is_some_and(|(_, s)| s.panel.collapsed),
         }
     }
 
     /// Opens as `left`, which the file has of it.
-    pub fn open_as(&mut self, left: Left) {
+    pub fn open_as(&mut self, ctx: &egui::Context, left: Left) {
         self.stand(&left);
+        self.decode_as(ctx, &left);
+        if let Some((_, state)) = &mut self.decoding.decode {
+            state.panel.collapsed = left.panel_shut;
+        }
         let [a, b] = left.cursors;
         if let Some(a) = a {
             self.cursors.place_a_at(a);
@@ -197,11 +236,76 @@ impl Capture {
         self.lanes = lanes;
     }
 
+    /// Decodes with the decoders of `left`, else the sidecar's. The document takes them as it takes a
+    /// change in the decoder dialog.
+    fn decode_as(&mut self, ctx: &egui::Context, left: &Left) {
+        let saved = self.decoding.saved_recipe();
+        let left = left.decoders.as_ref().map(|left| {
+            // With no sidecar, as beside a copy of the recording, nothing says otherwise.
+            let bare =
+                self.annotating.sidecar.is_none() && self.viewer.recording(bundled_hand).is_none();
+            let tables = match bare {
+                true => left.mine.clone(),
+                false => merged(left, &self.decoding.saved),
+            };
+            // One reading a decoder that the sidecar has dropped goes with it.
+            carry::decoders(&tables, |channel| Some(channel.to_owned()))
+        });
+        let recipe = left.and_then(|tables| Recipe::from_tables(&tables).ok());
+        let recipe = recipe.unwrap_or(saved);
+        if recipe != self.decoding.running() {
+            let written = self.decoding.recipe.clone();
+            (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
+            self.decoding.recipe = written;
+        }
+    }
+
     fn scale(&self, channel: usize, left: &Left) -> Y {
         let ChannelInfo { name, .. } = &self.channels[channel];
         match left.scales.get(name) {
             Some(&(low, high)) if low < high && !self.fitted => Y::Fixed { low, high },
             _ => Y::Fit,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The reader's changes over a sidecar that changed since: each decoder as the sidecar has it
+    /// where that changed, came or went, and as the reader left it where it didn't.
+    #[test]
+    fn a_decoder_changed_in_the_sidecar_since_wins() {
+        let table = |id: &str, version| Analysis {
+            id: id.into(),
+            decoder: "swd".into(),
+            version,
+            label: None,
+            inputs: Default::default(),
+            settings: Default::default(),
+        };
+        let tables = |of: &[(&str, u32)]| -> Vec<_> {
+            of.iter().map(|&(id, version)| table(id, version)).collect()
+        };
+        let saved = [("same", 1), ("theirs", 1), ("gone", 1), ("removed", 1)];
+        let left = Changed {
+            saved: tables(&saved),
+            mine: tables(&[("mine", 9), ("theirs", 9), ("same", 9), ("gone", 9)]),
+        };
+        assert_eq!(
+            merged(&left, &left.saved),
+            left.mine,
+            "the sidecar as it was"
+        );
+        let now = tables(&[("new", 2), ("theirs", 2), ("same", 1), ("removed", 1)]);
+        let expected = [("mine", 9), ("theirs", 2), ("same", 9), ("new", 2)];
+        assert_eq!(merged(&left, &now), tables(&expected));
+        let now = tables(&[("mine", 3), ("removed", 2)]);
+        assert_eq!(
+            merged(&left, &now),
+            now,
+            "one of the reader's id, and one changed"
+        );
     }
 }

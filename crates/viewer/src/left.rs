@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 
 use eframe::egui::Context;
 use escapement_tickwave_desktop as desktop;
-use escapement_tickwave_format::annotations::View;
+use escapement_tickwave_format::annotations::{Analysis, View};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -33,6 +33,7 @@ pub struct Changed<T> {
 #[serde(default)]
 pub struct Left {
     /// The channels shown, in their order, and the stretch, where either differs.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<Changed<View>>,
     /// The rows' heights in points, by channel.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -42,6 +43,12 @@ pub struct Left {
     pub scales: BTreeMap<String, (f64, f64)>,
     /// Cursors A and B, in ticks.
     pub cursors: [Option<i64>; 2],
+    /// The decoders, as their `[[decode]]` tables.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decoders: Option<Changed<Vec<Analysis>>>,
+    /// The panel of what they decode is shut.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub panel_shut: bool,
 }
 
 /// A recording as it stands, to be kept.
@@ -121,17 +128,22 @@ pub fn open(path: &Path, id: &str) -> Option<Left> {
     Some(left)
 }
 
-/// Writes how a recording stands to the file at `path`, and gives what the file has of it now.
+/// Writes how a recording stands to the file at `path`, and gives what this window has seen there.
+/// Its decoders are in the file wherever this succeeds.
 fn keep(path: &Path, leaving: &Leaving) -> io::Result<Left> {
     let Leaving { id, now, had } = leaving;
-    if now == had {
+    if now == had && now.decoders.is_none() {
         // What another window has written since stays.
         return Ok(now.clone());
     }
-    let left = now.clone();
     desktop::change_spare(path, |file: &mut File| {
         let recordings = file.recordings()?;
         let at = place(recordings, id);
+        let there = at.and_then(|at| read(&recordings[at])).unwrap_or_default();
+        let left = Left {
+            decoders: decoders(&there.decoders, now, had)?,
+            ..if now == had { there } else { now.clone() }
+        };
         let entry = Entry {
             id: id.clone(),
             left: left.clone(),
@@ -149,7 +161,22 @@ fn keep(path: &Path, leaving: &Leaving) -> io::Result<Left> {
         recordings.truncate(MOST);
         Ok(true)
     })?;
-    Ok(left)
+    Ok(now.clone())
+}
+
+/// The decoders the file has from now on, where it has those of `there`. Those another window has
+/// changed since stay where this one changed none; where both did it's refused, for the reader to be
+/// asked rather than lose either.
+fn decoders(
+    there: &Option<Changed<Vec<Analysis>>>,
+    now: &Left,
+    had: &Left,
+) -> io::Result<Option<Changed<Vec<Analysis>>>> {
+    match &now.decoders {
+        mine if there.is_none() || [&had.decoders, mine].contains(&there) => Ok(mine.clone()),
+        None => Ok(there.clone()),
+        Some(_) => Err(io::Error::other("another window has other decoders on it")),
+    }
 }
 
 /// The file, and what this window writes to it.
@@ -235,6 +262,8 @@ impl Memory {
 
 #[cfg(test)]
 mod tests {
+    use escapement_tickwave_format::annotations::Input;
+
     use super::*;
 
     fn at(start: i64) -> Left {
@@ -244,6 +273,29 @@ mod tests {
                 mine: View::default().with_start(Some(start)).with_end(Some(900)),
             }),
             ..Left::default()
+        }
+    }
+
+    /// A decoder reading SWCLK, with a setting.
+    fn table(id: &str, share: f64) -> Analysis {
+        Analysis {
+            id: id.into(),
+            decoder: "swd".into(),
+            version: 1,
+            label: None,
+            inputs: [("SWCLK".to_owned(), Input::Channel("SWCLK".into()))].into(),
+            settings: serde_json::from_value(serde_json::json!({ "share": share })).unwrap(),
+        }
+    }
+
+    /// As left with the decoder `id` added, or with none.
+    fn with(id: Option<&str>) -> Left {
+        Left {
+            decoders: id.map(|id| Changed {
+                saved: vec![],
+                mine: vec![table(id, 0.5)],
+            }),
+            ..at(1)
         }
     }
 
@@ -280,6 +332,11 @@ mod tests {
             heights: [("A".to_owned(), 56.7)].into(),
             scales: [("A".to_owned(), (0.1 + 0.2, 1.0 / 3.0 * 1e-12))].into(),
             cursors: [None, Some(41)],
+            decoders: Some(Changed {
+                saved: vec![table("swd", 1.0 / 3.0)],
+                mine: vec![],
+            }),
+            panel_shut: true,
         };
         assert_eq!(open(&path, "a"), None);
         let had = keep(&path, &leaving("a", left.clone(), Left::default())).unwrap();
@@ -288,6 +345,31 @@ mod tests {
         assert_eq!(open(&path, "b"), None);
         keep(&path, &leaving("a", Left::default(), left)).unwrap();
         assert_eq!(ids(&path), [""; 0]);
+    }
+
+    /// Decoders that another window left stay where this one has none of its own, go in where the file
+    /// has lost this one's, and are never written over by this one's: that is refused.
+    #[test]
+    fn neither_window_loses_the_others_decoders() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("left.json");
+        let there = || open(&path, "a").and_then(|l| Some(l.decoders?.mine[0].id.clone()));
+        let write = |now: Option<&str>, had: Option<&str>| {
+            keep(&path, &leaving("a", with(now), with(had))).is_ok()
+        };
+        assert!(write(Some("ours"), None));
+        assert_eq!(there().as_deref(), Some("ours"));
+        let moved = leaving("a", at(2), Left::default());
+        keep(&path, &moved).unwrap();
+        assert_eq!(there().as_deref(), Some("ours"), "with its own view kept");
+        assert!(!write(Some("theirs"), None), "refused");
+        assert_eq!(there().as_deref(), Some("ours"));
+        assert!(write(Some("changed"), Some("ours")));
+        assert_eq!(there().as_deref(), Some("changed"));
+        assert!(write(None, Some("changed")), "saved since");
+        assert_eq!(there(), None);
+        assert!(write(Some("ours"), Some("ours")), "cleared by another");
+        assert_eq!(there().as_deref(), Some("ours"));
     }
 
     /// The hundred opened last: opening one again keeps it from being the next that is dropped, and

@@ -19,7 +19,7 @@ use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error};
 use escapement_tickwave_egui::{Palette, Viewer};
 use escapement_tickwave_format::annotations::{
-    self, Analysis, Annotation, Checked, Included, MeasureKind, Pending as Decoded, Time,
+    self, Analysis, Annotation, Checked, Included, MeasureKind, Pending as Decoded, Time, View,
 };
 use escapement_tickwave_format::edit::{self, Fields, MeasureField, Op};
 use escapement_tickwave_format::header::Header;
@@ -103,7 +103,13 @@ pub enum Landed {
     },
     /// The sidecar saved, which the capture reads from now on: a file of its own where `placed`,
     /// else in the recording.
-    Saved { sidecar: Arc<Sidecar>, placed: bool },
+    /// It says that the recording opens on `view`, with the decoders of `tables`.
+    Saved {
+        sidecar: Arc<Sidecar>,
+        placed: bool,
+        view: Option<View>,
+        tables: Vec<Analysis>,
+    },
 }
 
 /// The save state of notes kept in the recording, in the web's words.
@@ -165,6 +171,8 @@ pub struct Document {
     opens: Opens,
     hand: String,
     entries: Vec<Fields>,
+    /// The baseline's.
+    saved_entries: Vec<Fields>,
     list: List,
     draft: Option<Draft>,
     channels: Vec<ChannelInfo>,
@@ -228,8 +236,13 @@ enum Outcome {
     },
     /// The edit left the text as it was: nothing for the viewer to read again.
     Unchanged,
-    /// The sidecar saved, and where it is kept from now on.
-    Saved(Sidecar, Home),
+    /// The sidecar saved, where it is kept from now on, and what it says of how the recording opens.
+    Saved {
+        sidecar: Sidecar,
+        home: Home,
+        view: Option<View>,
+        tables: Vec<Analysis>,
+    },
     Copied(PathBuf),
 }
 
@@ -252,6 +265,19 @@ struct Picked {
     generated: bool,
     /// Picked from the list: the plot shows it as the form takes it. A lane click shows it already.
     show: bool,
+}
+
+impl Outcome {
+    fn saved(sidecar: Sidecar, home: Home, header: &Header) -> Self {
+        let view = annotations::view(&sidecar.hand, header).ok().flatten();
+        let (tables, _) = annotations::analyses(&sidecar.hand, &sidecar.included(), header);
+        Self::Saved {
+            sidecar,
+            home,
+            view,
+            tables,
+        }
+    }
 }
 
 impl Editing {
@@ -458,6 +484,7 @@ impl Document {
             moves: Vec::new(),
             opens: Opens::default(),
             hand,
+            saved_entries: entries.clone(),
             entries,
             list,
             draft: None,
@@ -485,6 +512,11 @@ impl Document {
     /// The text differs from the baseline's: changes not saved.
     pub fn changed(&self) -> bool {
         self.hand != self.baseline.hand
+    }
+
+    /// The notes differ from the baseline's, whatever the decoders do.
+    pub fn notes_changed(&self) -> bool {
+        self.entries != self.saved_entries
     }
 
     /// The capture is shaped, and the notes go into the recording Save writes.
@@ -1307,7 +1339,7 @@ impl Document {
                     // order, which a bundle's need not be. The file itself isn't read back, as what
                     // an editor has saved there since isn't what this wrote.
                     let saved = Sidecar::including(path, hand);
-                    Ok(Outcome::Saved(saved, Home::File { placed: true }))
+                    Ok(Outcome::saved(saved, Home::File { placed: true }, &header))
                 }
                 Output::SidecarCopy => {
                     baseline.copy_to(&path, &hand, over)?;
@@ -1335,7 +1367,7 @@ impl Document {
                         ..written
                     };
                     let (at, has) = (Some(path), Has::Saved);
-                    Ok(Outcome::Saved(saved, Home::Recording { at, has }))
+                    Ok(Outcome::saved(saved, Home::Recording { at, has }, &header))
                 }
             }
         });
@@ -1401,7 +1433,12 @@ impl Document {
         let decoders = matches!(after, After::Decoders);
         let then = self.then.take();
         match outcome {
-            Ok(Ok(Outcome::Saved(sidecar, home))) => {
+            Ok(Ok(Outcome::Saved {
+                sidecar,
+                home,
+                view,
+                tables,
+            })) => {
                 let sidecar = Arc::new(sidecar);
                 let (file, placed) = match &home {
                     Home::Recording { at: Some(at), .. } => (at.as_path(), false),
@@ -1413,7 +1450,13 @@ impl Document {
                 self.hand.clone_from(&sidecar.hand);
                 self.baseline = Arc::clone(&sidecar);
                 self.home = home;
-                return Some(Landed::Saved { sidecar, placed });
+                self.saved_entries.clone_from(&self.entries);
+                return Some(Landed::Saved {
+                    sidecar,
+                    placed,
+                    view,
+                    tables,
+                });
             }
             Ok(Ok(Outcome::Copied(path))) => {
                 self.notice = Some(format!("Saved {}", path.display()))
@@ -1450,7 +1493,7 @@ impl Document {
                 tables,
             })) => {
                 self.hand = self.baseline.hand.clone();
-                self.entries = edit::fields(&self.hand).unwrap_or_default();
+                self.entries.clone_from(&self.saved_entries);
                 self.list = list;
                 self.unwritten = None;
                 return Some(Landed::Discarded { aliases, tables });
@@ -2811,8 +2854,10 @@ values = {{ evidence = "17" }}
         fields.label = Some("again".into());
         document.apply(&ctx, Op::Replace { index: 0, fields });
         finish(&mut document);
+        assert!(document.notes_changed());
         document.write(&ctx, document.baseline.path.clone(), Output::Sidecar, false);
         assert!(matches!(finish(&mut document), Some(Landed::Saved { .. })));
+        assert!(!document.notes_changed());
         assert!(
             fs::read_to_string(&chosen)
                 .unwrap()
@@ -3185,13 +3230,14 @@ end = 376700000
         finish(&mut document);
         assert!(ids(&viewer).contains(&"here".to_owned()));
         assert_eq!(document.state(), IN_RECORDING);
-        assert!(document.changed());
+        assert!(document.changed() && document.notes_changed());
         document.discard(&ctx);
         assert!(matches!(
             finish(&mut document),
             Some(Landed::Discarded { .. })
         ));
-        assert!(!document.changed());
+        assert!(!document.changed() && !document.notes_changed());
+        assert_eq!(document.notes(), 0);
         assert_eq!(ids(&viewer), baseline);
     }
 

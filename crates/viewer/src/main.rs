@@ -171,10 +171,14 @@ struct Unsaved {
 }
 
 impl Unsaved {
-    fn of(shown: Option<&Capture>) -> Self {
-        shown.map_or_else(Self::default, |c| Self {
-            annotations: c.editing_changed(),
-            any: c.unsaved(),
+    /// Where the decoders are `kept`, they aren't lost.
+    fn of(shown: Option<&Capture>, kept: bool) -> Self {
+        shown.map_or_else(Self::default, |c| {
+            let annotations = c.editing_lost(kept);
+            Self {
+                annotations,
+                any: annotations || c.capture_changed(),
+            }
         })
     }
 
@@ -612,7 +616,7 @@ impl App {
         job: impl FnOnce(&Context, &AtomicBool, &Received) -> Result<Capture, Failure> + Send + 'static,
     ) {
         // The recording open may be the one that opens.
-        self.keep_left();
+        let kept = self.keep_left();
         self.opening = None;
         self.error = None;
         self.repairable = None;
@@ -631,7 +635,7 @@ impl App {
                     file,
                     address,
                     replace_annotations,
-                    unsaved: Unsaved::of(self.capture.as_ref()),
+                    unsaved: Unsaved::of(self.capture.as_ref(), kept),
                     began: ctx.input(|i| i.time),
                     received,
                     converting: None,
@@ -1449,21 +1453,31 @@ impl App {
         self.capture = Some(opened);
     }
 
-    /// Keeps where the reader left off in the recording open, for it to open so again.
-    fn keep_left(&mut self) {
+    /// Keeps where the reader left off in the recording open, for it to open so again. Whether the
+    /// file has it, the decoders with it.
+    fn keep_left(&mut self) -> bool {
         let written = self.left.wait();
         let Some(capture) = &mut self.capture else {
-            return;
+            return false;
         };
         if let Some((id, left)) = written {
             capture.kept_as(&id, left);
         }
         let Some(open) = capture.leaving() else {
-            return;
+            return false;
         };
-        if let Some(left) = self.left.keep(&open) {
-            capture.kept_as(&open.id, left);
-        }
+        let Some(left) = self.left.keep(&open) else {
+            return false;
+        };
+        capture.kept_as(&open.id, left);
+        true
+    }
+
+    /// Whether the window's close, or another opened in its place, would lose changes: not the
+    /// decoders', which the recording opens with again once they're kept.
+    fn loses(&mut self) -> bool {
+        let kept = self.keep_left();
+        Unsaved::of(self.capture.as_ref(), kept).any
     }
 
     /// Keeps it while it's open too, on a worker.
@@ -1789,7 +1803,7 @@ fn open_at(
     Capture::open_source(ctx, source, hand).map(|mut capture| {
         let left = left.zip(capture.leaving());
         if let Some(left) = left.and_then(|(file, open)| left::open(&file, &open.id)) {
-            capture.open_as(left);
+            capture.open_as(ctx, left);
         }
         capture.open_at(target);
         capture
@@ -1929,7 +1943,8 @@ impl eframe::App for App {
                 if let Some(place) = &opening.place {
                     self.kept(|recent| recent.add(place));
                 }
-                match Unsaved::of(self.capture.as_ref()).more_than(opening.unsaved) {
+                let kept = self.keep_left();
+                match Unsaved::of(self.capture.as_ref(), kept).more_than(opening.unsaved) {
                     true => {
                         let opened = Box::new(opened);
                         self.leaving = Some(Leave::Place { opened, over });
@@ -1975,7 +1990,8 @@ impl eframe::App for App {
         let now = ui.input(|i| i.time);
         let ctx = ui.ctx().clone();
         // The window's close asks first where it would lose the annotations' changes.
-        if ctx.input(|i| i.viewport().close_requested()) && unsaved && !self.closing {
+        let closing = ctx.input(|i| i.viewport().close_requested()) && !self.closing;
+        if closing && unsaved && self.loses() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.leaving = Some(Leave::Close);
         }
@@ -2024,7 +2040,7 @@ impl eframe::App for App {
             };
             let loses = match next {
                 Next::Add { .. } => (self.capture.as_ref()).is_some_and(Capture::editing_changed),
-                _ => unsaved,
+                _ => unsaved && refused.is_none() && self.loses(),
             };
             match (refused, loses) {
                 (Some(say), _) => self.error = Some(say.into()),

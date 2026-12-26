@@ -13,6 +13,9 @@ use escapement_tickwave_egui::Y;
 /// energy.tickwave's content id.
 const ENERGY: &str = "blake3:d9a38a24d16a4cdb984ed2a901f89973b02a8c44d80cf3a5deed33b489148326";
 
+/// identify-swd.tickwave's.
+const SWD: &str = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
+
 /// An app with nothing open, which keeps where the reader left off in `dir`.
 fn keeping(dir: &Path) -> App {
     let mut app = app(None);
@@ -242,6 +245,182 @@ fn a_view_saved_since_wins_where_it_differs() {
     std::fs::write(&sidecar, hand.replace("\"I\", \"V\"", "\"P\"")).unwrap();
     let mut again = opened(&ctx, dir.path(), &path, OpenAt::default());
     assert_eq!(view(&mut again), (names(&["P"]), Some(5_000..6_000)));
+}
+
+/// identify-swd in `dir`, with no annotations.
+fn swd(dir: &Path) -> PathBuf {
+    let path = dir.join("swd.tickwave");
+    std::fs::copy(fixture("identify-swd.tickwave"), &path).unwrap();
+    path
+}
+
+/// The decoder `named` added in the dialog as it offers it, and in the document.
+fn add_decoder(app: &mut App, ctx: &Context, named: &str) {
+    let before = capture(app).decoders().0.len();
+    press(app, ctx, "Decoders");
+    press(app, ctx, "Add decoder…");
+    let t = std::time::Instant::now();
+    while !quiet(app, ctx).iter().any(|(l, _)| l == named) {
+        assert!(t.elapsed() < crate::testing::HANGS, "the dialog");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    press(app, ctx, named);
+    press(app, ctx, "Save");
+    assert_eq!(capture(app).decoders().0.len(), before + 1);
+    unsaved(app, ctx);
+}
+
+fn unsaved(app: &mut App, ctx: &Context) {
+    until(app, ctx, "the decoders in the document", |app| {
+        app.capture.as_ref().unwrap().editing_changed()
+    });
+}
+
+/// Whether the window's close asks first, the ask then put away.
+fn asks(app: &mut App, ctx: &Context) -> bool {
+    let out = frame(app, ctx, vec![], true, None);
+    let stays = commands(out).contains(&egui::ViewportCommand::CancelClose);
+    assert_eq!(stays, matches!(app.leaving, Some(Leave::Close)));
+    app.leaving = None;
+    stays
+}
+
+/// A decoder added and not saved is kept without asking, as the window closes and as another opens,
+/// with whether its panel is shut. The recording opens with it, not saved still, and Save puts it in
+/// the recording, which then opens so by itself.
+#[test]
+fn a_decoder_added_is_kept_without_asking() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let path = swd(dir.path());
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    add_decoder(&mut app, &ctx, "SWD");
+    press(&mut app, &ctx, "⇥");
+    assert!(!asks(&mut app, &ctx));
+    drop(app);
+
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    assert_eq!(capture(&mut app).decoders(), (names(&["swd"]), true));
+    unsaved(&mut app, &ctx);
+    let changed = Some("Changes not saved: Save puts them in the recording");
+    assert_eq!(capture(&mut app).save_state().as_deref(), changed);
+    // One added as another opens is kept too.
+    let other = fixture("energy.tickwave");
+    frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
+    assert!(app.opening.is_some() && app.leaving.is_none());
+    add_decoder(&mut app, &ctx, "Clock");
+    landed(&mut app, &ctx);
+    assert!(app.leaving.is_none());
+    assert_eq!(capture(&mut app).path(), other);
+    drop(app);
+
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    assert_eq!(capture(&mut app).decoders().0, names(&["swd", "clock"]));
+    unsaved(&mut app, &ctx);
+    capture(&mut app).set_window(500..900);
+    press(&mut app, &ctx, "Save");
+    until(&mut app, &ctx, "the save", |app| {
+        !app.capture.as_ref().unwrap().editing_changed()
+    });
+    assert!(!asks(&mut app, &ctx));
+    drop(app);
+    assert!(!file(dir.path()).contains("decoders"));
+    assert!(!file(dir.path()).contains("view"), "{}", file(dir.path()));
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    assert_eq!(capture(&mut app).decoders().0, names(&["swd", "clock"]));
+    assert_eq!(capture(&mut app).window(), Some(500..900));
+    assert!(!capture(&mut app).editing_changed());
+}
+
+/// A note is asked about as ever, with a decoder added beside it, and the decoder is kept whatever
+/// the answer.
+#[test]
+fn a_note_is_asked_about_and_the_decoder_beside_it_kept() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let path = swd(dir.path());
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    add_decoder(&mut app, &ctx, "SWD");
+    assert!(!asks(&mut app, &ctx));
+    add_a_note(&mut app, &ctx);
+    until(&mut app, &ctx, "the note", |app| {
+        (app.capture.as_ref().unwrap().document()).is_some_and(|d| d.notes() == 1)
+    });
+    assert!(asks(&mut app, &ctx));
+    drop(app);
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    assert_eq!(capture(&mut app).decoders().0, names(&["swd"]));
+    unsaved(&mut app, &ctx);
+    assert_eq!(capture(&mut app).document().unwrap().notes(), 0);
+    // One added while another opens is asked about when that has opened, though the decoder wasn't
+    // as it began.
+    let other = fixture("energy.tickwave");
+    frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
+    assert!(app.opening.is_some() && app.leaving.is_none());
+    add_a_note(&mut app, &ctx);
+    until(&mut app, &ctx, "the note", |app| {
+        (app.capture.as_ref().unwrap().document()).is_some_and(|d| d.notes() == 1)
+    });
+    landed(&mut app, &ctx);
+    assert!(matches!(app.leaving, Some(Leave::Place { .. })));
+}
+
+/// A decoder added on one of the sidecar's stays with it in a copy without the sidecar, and goes once
+/// the sidecar no longer has the one it reads.
+#[test]
+fn a_decoder_goes_with_the_one_it_reads() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let path = swd(dir.path());
+    let sidecar = dir.path().join("swd.annotations.toml");
+    let head = format!("format = \"tickwave-annotations/1.1\"\nrecording_id = \"{SWD}\"\n");
+    let table = "\n[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
+                 inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
+    std::fs::write(&sidecar, format!("{head}{table}")).unwrap();
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    add_decoder(&mut app, &ctx, "ADIv5 on SWD");
+    drop(app);
+    let left = file(dir.path());
+    let copy = dir.path().join("copy.tickwave");
+    std::fs::copy(&path, &copy).unwrap();
+    let mut app = opened(&ctx, dir.path(), &copy, OpenAt::default());
+    assert_eq!(capture(&mut app).decoders().0, names(&["wire", "adiv5"]));
+    drop(app);
+    std::fs::write(dir.path().join(LEFT_OFF), left).unwrap();
+    std::fs::write(&sidecar, head).unwrap();
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    assert_eq!(capture(&mut app).decoders().0, names(&[]));
+}
+
+/// Decoders that can't be kept are asked about as they were: with nowhere to keep them, in a file
+/// that a later version wrote, where another window has others on the recording, and on the
+/// recording open once the reader has cleared the list.
+#[test]
+fn decoders_that_cannot_be_kept_are_asked_about() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let path = swd(dir.path());
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    let mut other = opened(&ctx, dir.path(), &path, OpenAt::default());
+    add_decoder(&mut app, &ctx, "SWD");
+    add_decoder(&mut other, &ctx, "Clock");
+    assert!(!asks(&mut app, &ctx));
+    assert!(asks(&mut other, &ctx), "this window's are kept");
+    drop(other);
+
+    let kept = file(dir.path());
+    assert!(
+        kept.contains("\"swd\"") && !kept.contains("clock"),
+        "{kept}"
+    );
+    std::fs::write(dir.path().join(LEFT_OFF), "{\"version\": 2}").unwrap();
+    assert!(asks(&mut app, &ctx), "a later version's file");
+    std::fs::write(dir.path().join(LEFT_OFF), kept).unwrap();
+    assert!(!asks(&mut app, &ctx));
+    app.forget();
+    assert!(asks(&mut app, &ctx), "cleared");
+    app.left = Memory::default();
+    assert!(asks(&mut app, &ctx), "nowhere");
 }
 
 /// Two windows on one recording: the last to write has it, and each leaves the other's recordings.
