@@ -1,8 +1,8 @@
 //! tickwave's converter for the browser: the CLI's conversion, run in a worker over files the
 //! reader picked. JavaScript keeps the files and reads them for it through `tickwaveConvert.read`,
-//! a slice at a time, so a Saleae export larger than WASM's memory still converts. It also edits a
-//! sidecar's hand-written file for the annotation editor, bundles a sidecar into a recording, and
-//! ranks a filtered list's choices as the viewer's do.
+//! a slice at a time, so a Saleae export larger than WASM's memory still converts. It also writes a
+//! recording in another tool's format, edits a sidecar's hand-written file for the annotation editor,
+//! bundles a sidecar into a recording, and ranks a filtered list's choices as the viewer's do.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -36,6 +36,12 @@ extern "C" {
     /// valid only during the call.
     #[wasm_bindgen(js_namespace = tickwaveConvert)]
     fn unzipped(chunk: &[u8]);
+    /// The next bytes of the file being exported, a view as `unzipped`'s is.
+    #[wasm_bindgen(js_namespace = tickwaveConvert)]
+    fn exported(chunk: &[u8]);
+    /// How much of an export is done, of how much. Both start again as its next pass does.
+    #[wasm_bindgen(js_namespace = tickwaveConvert)]
+    fn exporting(done: f64, total: f64);
 }
 
 /// A file the worker holds, by its index there.
@@ -498,6 +504,87 @@ pub fn merge(request: &str) -> Result<MergedFile, JsError> {
         report: serde_json::to_string(&report).map_err(js)?,
         file: out.into_inner(),
     })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Format {
+    Vcd,
+    Sr,
+}
+
+#[derive(Deserialize)]
+struct ExportRequest {
+    file: FileRef,
+    format: Format,
+    /// In the order to write them; none takes every one.
+    channels: Vec<String>,
+    /// In ticks; null for the whole recording.
+    window: Option<(i64, i64)>,
+    /// A session file's, as typed; null for the lowest that keeps every edge.
+    rate: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Exported {
+    /// What isn't in the file, a line each.
+    Whole { missing: Vec<String> },
+    /// Nothing was written, as `why` says; `rate` would do.
+    TooLarge { why: String, rate: String },
+}
+
+/// Hands an export's file to the worker, which keeps it out of the module's memory.
+struct ToWorker;
+
+impl std::io::Write for ToWorker {
+    fn write(&mut self, chunk: &[u8]) -> std::io::Result<usize> {
+        exported(chunk);
+        Ok(chunk.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Writes a recording as `tickwave export` does, the file handed to `tickwaveConvert.exported` a
+/// piece at a time. `request` is `{file, format: "vcd" | "sr", channels, window, rate}`, as JSON,
+/// and so is the answer: `{missing}`, or `{why, rate}` where a session file at the exact rate is too
+/// large. Throws with a message on any other refusal.
+#[wasm_bindgen(js_name = exportAs)]
+pub fn export_as(request: &str) -> Result<String, JsError> {
+    use escapement_tickwave_import::export_sr;
+    use escapement_tickwave_import::export_vcd::{self, Wrote};
+    hook();
+    let r: ExportRequest = serde_json::from_str(request).map_err(js)?;
+    let rate = (r.rate.as_deref())
+        .map(str::parse::<SampleRate>)
+        .transpose()
+        .map_err(|why| JsError::new(&why))?;
+    let (input, window) = (r.file.input(), r.window.map(|(start, end)| start..end));
+    let out = std::io::BufWriter::with_capacity(1 << 20, ToWorker);
+    let mut progress = |done: i64, total: i64| {
+        exporting(done as f64, total as f64);
+        std::ops::ControlFlow::Continue(())
+    };
+    let wrote = match r.format {
+        Format::Vcd => {
+            export_vcd::write(&*input, &r.channels, window, out, &mut progress).map(Wrote::from)
+        }
+        Format::Sr => export_sr::write(&*input, &r.channels, window, rate, out, &mut progress)
+            .map(Wrote::from),
+    };
+    let answer = match wrote {
+        Ok(wrote) => Exported::Whole {
+            missing: wrote.missing(),
+        },
+        Err(e) => match e.too_large("sample rate").filter(|_| rate.is_none()) {
+            Some((why, rate)) => Exported::TooLarge { why, rate },
+            None => return Err(js(e)),
+        },
+    };
+    serde_json::to_string(&answer).map_err(js)
 }
 
 #[derive(Deserialize)]

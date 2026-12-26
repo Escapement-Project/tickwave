@@ -166,6 +166,9 @@ fn a_derived_channel_of_two_int_operands_states_its_step_however_its_result_is_k
         })
     };
     let resolution = |name: &str| rec.channels()[rec.channel(name).unwrap()].resolution;
+    // As many figures as an operand is taken to carry; a difference keeps to its step alone.
+    let figures = |name: &str| rec.channels()[rec.channel(name).unwrap()].significant;
+    assert_eq!(["AB", "WX", "BB"].map(figures), [Some(4), None, Some(4)]);
     assert_eq!(resolution("AB"), code(1, 1_000_000, 0, 1));
     assert_eq!(resolution("WX"), code(1, 6, -1, 7));
     assert_eq!(resolution("BB"), code(1, 1_000_000, 0, 1));

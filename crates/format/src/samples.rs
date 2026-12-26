@@ -135,12 +135,12 @@ pub fn to_planes(section: &[u8], width: usize, out: &mut Vec<u8>) {
     }
 }
 
-/// An empty list with room for `n` items, or an error starting with `decode::CANT_HOLD` where
+/// An empty list with room for `n` items, or an error starting with `error::CANT_HOLD` where
 /// the reader can't allocate it.
 fn room<T>(n: usize) -> Result<Vec<T>, String> {
     let mut v = Vec::new();
     v.try_reserve_exact(n)
-        .map_err(|_| format!("{} {n} samples", crate::decode::CANT_HOLD))?;
+        .map_err(|_| format!("{} {n} samples", crate::error::CANT_HOLD))?;
     Ok(v)
 }
 
@@ -191,7 +191,7 @@ fn from_planes(
 
 /// An analog section's `count` samples in `coding`. A code outside its coding's range is
 /// refused. Where the reader can't allocate the samples, the error starts with
-/// `decode::CANT_HOLD`.
+/// `error::CANT_HOLD`.
 pub fn decode(section: &[u8], count: usize, coding: AnalogCoding) -> Result<Values, String> {
     decode_from(section, count, coding, 0)
 }
@@ -416,13 +416,13 @@ impl Product {
             _ => None,
         };
         Some(match derived.op {
-            Op::Multiply => Self::of(a, b),
+            Op::Multiply if derived.params.is_empty() => Self::of(a, b),
             Op::Subtract => Self::difference(a, b),
             Op::Scale => {
                 let by = derived.terms()?;
                 scaled(a, by).map_or(Self::F64Scaled { a, by }, Self::Scaled)
             }
-            Op::MultiplyScaled => {
+            Op::Multiply => {
                 let by = derived.terms()?;
                 scaled(b, by).map_or(Self::F64ByScaled { a, b, by }, |int| {
                     Self::of(a, AnalogCoding::Int(int))
@@ -534,6 +534,18 @@ impl Product {
             }
             _ => self.step().map(|(scale, _)| scale.times(1.0).abs()),
         }
+    }
+
+    /// The most significant figures a reading of the result takes: `stated`, else for a product of
+    /// two channels as many as the operand with fewer, `a` and `b` being what each states. One that
+    /// states none counts as four, as a float's reading does. Its step alone would give a product
+    /// more digits than either operand carries.
+    pub fn figures(&self, stated: Option<u8>, a: Option<u8>, b: Option<u8>) -> Option<u8> {
+        let of_two = matches!(
+            self,
+            Self::Int { .. } | Self::F64 { .. } | Self::F64ByScaled { .. }
+        );
+        stated.or_else(|| of_two.then(|| a.unwrap_or(4).min(b.unwrap_or(4))))
     }
 
     /// The product rule for operands coded `a` and `b`.
@@ -774,6 +786,29 @@ mod tests {
             put(&mut section, s, coding, None);
         }
         crate::writer::analog_raw(&section, coding)
+    }
+
+    #[test]
+    fn a_product_takes_as_many_figures_as_the_operand_with_fewer() {
+        let int = AnalogCoding::Int(IntCoding::new(16, true));
+        let product = Product::of(int, int);
+        let of = |stated, a, b| product.figures(stated, a, b);
+        assert_eq!(of(None, None, None), Some(4));
+        assert_eq!(of(None, Some(6), Some(5)), Some(5));
+        assert_eq!(
+            of(None, Some(6), None),
+            Some(4),
+            "one that states none is four"
+        );
+        assert_eq!(of(None, None, Some(2)), Some(2));
+        assert_eq!(
+            of(Some(7), Some(2), None),
+            Some(7),
+            "its own statement holds"
+        );
+        // One channel under another scale keeps to its step, as the channel does.
+        let scaled = Product::Scaled(IntCoding::new(16, true));
+        assert_eq!(scaled.figures(None, Some(3), Some(3)), None);
     }
 
     #[test]

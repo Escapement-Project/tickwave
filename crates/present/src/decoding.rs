@@ -11,7 +11,7 @@
 //! is derived again in a window chain from the nearest checkpoint before it, whose items the
 //! tracks and the panel read. The chain a new one replaces stays drawn until the new one is.
 //!
-//! A recording's decode record (FORMAT.md, "Decode record") stands in for the pass where it is
+//! A recording's decode record (DECODE-RECORD.md) stands in for the pass where it is
 //! current, as "Using a record" says: read head first, an analysis's density overview draws
 //! zoomed out and its summaries at once, a chain's windows derive from the record's checkpoints,
 //! fetched as a window needs one, and a chain the record gives whole is held at its start, so no

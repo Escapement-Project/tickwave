@@ -13,6 +13,7 @@
 //! decompressed again by each channel's iterator.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
 use std::io::{self, Read};
 use std::path::Path;
 use std::sync::Arc;
@@ -37,6 +38,12 @@ pub struct Import {
 pub struct Skipped {
     pub name: String,
     pub reason: String,
+}
+
+impl fmt::Display for Skipped {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "left out {}: {}", self.name, self.reason)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

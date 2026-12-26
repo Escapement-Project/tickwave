@@ -21,7 +21,7 @@ use escapement_tickwave_view::{
 };
 
 use crate::draw::{Pen, TraceRow, swatch};
-use crate::graph::{KEY_GAP, Layout, Overlaid, Shifts, View, shown_name};
+use crate::graph::{Flag, KEY_GAP, Layout, Overlaid, Shifts, View, shown_name};
 use crate::palette::Palette;
 use crate::viewer::{Facts, Held, Measure, Measured};
 
@@ -242,7 +242,7 @@ pub(crate) fn read(
     held: &Held,
     (traces, lanes, shifts): (&[TraceRow<'_>], &[usize], &Shifts),
     (facts, names): (&Facts, &[(usize, &str)]),
-    flag: (Option<usize>, Option<&str>),
+    flags: &[Flag<'_>],
     measured: Option<&Measured>,
 ) -> Option<Probed> {
     let (row, rect) = row_at(p, layout)?;
@@ -316,7 +316,7 @@ pub(crate) fn read(
             traces,
             |c| shown_name(names, facts, c),
             head,
-            flag,
+            flags,
         ));
     }
     let (at, head) = head(channel)?;
@@ -327,7 +327,10 @@ pub(crate) fn read(
             samples,
             lost,
             ..
-        } => read_trace(probed, &head, i, columns, samples.as_deref(), lost, flag),
+        } => {
+            let flag = Flag::of(flags, channel);
+            read_trace(probed, &head, i, columns, samples.as_deref(), lost, flag)
+        }
         Drawn::Digital {
             columns,
             gaps,
@@ -356,7 +359,7 @@ fn read_overlaid<'h, 'n>(
     traces: &[TraceRow<'_>],
     name: impl Fn(usize) -> &'n str,
     head: impl Fn(usize) -> Option<(usize, Head<'h>)>,
-    flag: (Option<usize>, Option<&str>),
+    flags: &[Flag<'_>],
 ) -> Probed {
     let blank = probed.clone();
     let mut channels = Vec::with_capacity(o.traces.len());
@@ -381,7 +384,7 @@ fn read_overlaid<'h, 'n>(
                 columns,
                 samples.as_deref(),
                 lost,
-                flag,
+                Flag::of(flags, c),
             )
         });
         match read {
@@ -400,7 +403,7 @@ fn read_overlaid<'h, 'n>(
 }
 
 /// An analog channel's reading, as the trace's: the value or the range its column draws at the
-/// tick, marked by a spot on trace `trace`, and `flag`'s word where the flag is high there.
+/// tick, marked by a spot on trace `trace`, and `flag`'s word where its channel is high there.
 fn read_trace(
     mut probed: Probed,
     head: &Head,
@@ -408,7 +411,7 @@ fn read_trace(
     columns: &AnalogColumns,
     samples: Option<&[Point]>,
     lost: &[Range<i64>],
-    (flag, flag_word): (Option<usize>, Option<&str>),
+    flag: Option<&Flag<'_>>,
 ) -> Option<Probed> {
     let Head {
         held,
@@ -427,7 +430,7 @@ fn read_trace(
         Some(points) => from_points(points, c0, c1, tick),
         None => (
             column_at(columns.min[k], columns.max[k]),
-            flag_at(held, flag, k),
+            flag_at(held, flag.map(|f| f.channel), k),
         ),
     };
     let v = |x: f64| {
@@ -450,7 +453,7 @@ fn read_trace(
     };
     probed.reading.lines = lines;
     probed.spots.push((trace, spot));
-    if flagged && let Some(word) = flag_word {
+    if flagged && let Some(word) = flag.and_then(|f| f.word) {
         probed.reading.lines.push(word.into());
     }
     Some(probed)

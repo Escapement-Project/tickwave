@@ -14,7 +14,7 @@ import { REF_ATTRIBUTES } from "../attributes.ts";
 import { CITE, pointTokens, type Cited, type CitedPoint, type CitedSetting, type Citing } from "../chart/cite.ts";
 import { escapeHtml } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
-import { byId } from "../host.ts";
+import { byId, lostFocus, onView } from "../host.ts";
 import { browserKey } from "../keys.ts";
 import { absolute, annotationsFor, BUNDLE_ONLY, bundledIn, prefetch } from "../registry.ts";
 import { TickwaveElement } from "./base.ts";
@@ -94,6 +94,9 @@ export class TickwaveRef extends TickwaveElement {
   #touch = false;
   /** That finger opened the popover, which was closed before it touched. */
   #touchOpened = false;
+  /** The focus went as the page took the reference's tabindex away: it comes back with it. */
+  #patchedOff = false;
+  #unwait: (() => void) | null = null;
 
   // Citing a chart's points.
   /** The popover's list of points, made the first time it shows them. */
@@ -158,6 +161,10 @@ export class TickwaveRef extends TickwaveElement {
     // The focus going on to the chart, or into its table, keeps the rings: the reader reads them
     // there. Going anywhere else takes them away, held or not (#focused).
     this.addEventListener("blur", (e) => {
+      if (!this.hasAttribute("tabindex")) {
+        this.#patchedOff = true;
+        return;
+      }
       const to = e.relatedTarget as Node | null;
       if (to && this.#chartParts().some((p) => p.contains(to))) this.#held = true;
       this.#close();
@@ -185,7 +192,14 @@ export class TickwaveRef extends TickwaveElement {
   override connectedCallback(): void {
     super.connectedCallback();
     if (!this.hasAttribute("tabindex")) this.tabIndex = 0;
+    this.#patched.observe(this, { attributeFilter: ["role", "tabindex", "aria-description"] });
     this.#intersect.observe(this);
+    this.#unwait = onView(() => {
+      if (this.#prefetched || !this.#view) return;
+      // Seen again, it's described by what it cites there.
+      this.#intersect.unobserve(this);
+      this.#intersect.observe(this);
+    });
     document.addEventListener("keydown", this.#escape);
     document.addEventListener("pointerdown", this.#pressed);
     document.addEventListener("focusin", this.#focused);
@@ -193,7 +207,9 @@ export class TickwaveRef extends TickwaveElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.#patched.disconnect();
     this.#intersect.disconnect();
+    this.#unwait?.();
     document.removeEventListener("keydown", this.#escape);
     document.removeEventListener("pointerdown", this.#pressed);
     document.removeEventListener("focusin", this.#focused);
@@ -202,6 +218,19 @@ export class TickwaveRef extends TickwaveElement {
     this.#unfollow?.();
     this.#unfollow = null;
   }
+
+  /** A page patched in place removes what its HTML doesn't have: how the keyboard and assistive tech
+   * reach the reference comes back. */
+  readonly #patched = new MutationObserver(() => {
+    if (!this.hasAttribute("tabindex")) this.tabIndex = 0;
+    if (this.#patchedOff) {
+      this.#patchedOff = false;
+      if (lostFocus(this)) this.focus({ preventScroll: true });
+      else this.#close();
+    }
+    if (this.hasAttribute("for") && !this.hasAttribute("role")) this.setAttribute("role", "button");
+    if (!this.hasAttribute("aria-description")) this.#describe();
+  });
 
   #escape = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;
@@ -247,14 +276,12 @@ export class TickwaveRef extends TickwaveElement {
 
   /** The view named by `for`, if any. */
   get #view(): TickwaveView | null {
-    const el = byId(this, this.getAttribute("for"));
-    return el?.localName === "tickwave-view" ? (el as TickwaveView) : null;
+    return byId(this, this.getAttribute("for"), "tickwave-view") as TickwaveView | null;
   }
 
   /** The chart named by `for`, if any, defined or not. */
   get #chart(): (HTMLElement & Cited) | null {
-    const el = byId(this, this.getAttribute("for"));
-    return el?.localName === "tickwave-chart" ? el : null;
+    return byId(this, this.getAttribute("for"), "tickwave-chart");
   }
 
   /** src, annotations, channels and series: the ref's own, else its view's. */
@@ -431,6 +458,8 @@ export class TickwaveRef extends TickwaveElement {
       return;
     }
     if (!this.#borrowed("src") || this.#pop.matches(":popover-open")) return;
+    // Its view may have come since the reference was last in sight.
+    this.#prefetch();
     this.#readRest();
     if (!this.#inset) {
       this.#inset = document.createElement("tickwave-inset") as TickwaveInset;

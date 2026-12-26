@@ -4,7 +4,7 @@ use std::fs;
 
 mod common;
 
-use common::{tickwave, uart, vcd};
+use common::{polls, tickwave, uart, vcd};
 
 const BIT: u64 = 8681;
 
@@ -44,14 +44,14 @@ fn settings(baud: &str) -> String {
 fn nothing_found_on_a_line_with_edges_names_the_channel_and_the_settings() {
     let uart = "uart:line=top.SLOW,baud=115200";
     let nothing = format!(
-        "uart: found nothing in the 9 edges it read of top.SLOW. Check the channel and the \
+        "uart: found no byte in the 9 edges it read of top.SLOW. Check the channel and the \
          settings: {}",
         settings("115200")
     );
     for form in [&[][..], &["--json"], &["--list"]] {
         let (out, said) = decode(&[&["-d", uart], form].concat());
         assert_eq!(said, nothing, "{form:?}");
-        assert!(!out.contains("found nothing"), "{form:?}: {out}");
+        assert!(!out.contains("found no byte"), "{form:?}: {out}");
     }
     let (_, said) = decode(&["-d", "swd:SWCLK=top.SLOW,SWDIO=top.QUIET", "-d", "adiv5"]);
     let swd = "swd: found nothing in the 9 edges it read of top.SLOW and top.QUIET. Check the \
@@ -93,4 +93,23 @@ fn a_decode_that_reads_its_line_says_nothing_of_the_settings() {
     ] {
         assert_eq!(decode(args).1, "", "{args:?}");
     }
+}
+
+/// On a bus where nobody answers there are no bytes, and nothing is wrong with the channels, unless
+/// they're swapped.
+#[test]
+fn a_bus_nobody_answers_on_was_read_as_it_should_be() {
+    let dir = tempfile::tempdir().unwrap();
+    let capture = dir.path().join("polls.vcd");
+    fs::write(&capture, polls(&[0x51 << 1; 9])).unwrap();
+    let decode = |channels: &str| {
+        let (ok, out, err) = tickwave(&["decode", capture.to_str().unwrap(), "-d", channels]);
+        assert!(ok, "{err}");
+        (out, err)
+    };
+    let (out, err) = decode("i2c:scl=top.SCL,sda=top.SDA");
+    assert!(out.contains("i2c/no-answer: 9\n"), "{out}");
+    assert!(!err.contains("Warning: "), "{err}");
+    let (_, err) = decode("i2c:scl=top.SDA,sda=top.SCL");
+    assert!(err.contains("i2c: found no byte in the "), "{err}");
 }

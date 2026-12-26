@@ -1,4 +1,4 @@
-//! A recipe's decode record over a recording (FORMAT.md, "Decode record"): the forward pass that
+//! A recipe's decode record over a recording (DECODE-RECORD.md): the forward pass that
 //! writes one, and what a reader takes of one where it matches what the reader runs: each
 //! analysis's summaries and density overview, and windows derived from a chain's checkpoints.
 
@@ -19,7 +19,7 @@ use std::sync::Arc;
 /// overview's finest shifts.
 pub const HOST_VERSION: u32 = 4;
 /// The work, in units, between a chain's checkpoints: an edge its wire analysis took, or an
-/// operation the host admitted from one of its analyses, as FORMAT.md counts them.
+/// operation the host admitted from one of its analyses, as DECODE-RECORD.md counts them.
 pub const SPACING: u64 = 1 << 18;
 /// A density overview's finest level spans the axis in at most 2^24 buckets, and a row's counts
 /// take at most 2^21 buckets that aren't 0; 1,024 buckets in a row at the chain's shift take no
@@ -328,8 +328,8 @@ struct Followed {
     checkpoints: Vec<(i64, u64, Vec<u8>)>,
 }
 
-/// How a pass writes a record. The default is FORMAT.md's, which `HOST_VERSION` names; another
-/// spacing still writes a record any reader restores, with its checkpoints elsewhere.
+/// How a pass writes a record. The default is DECODE-RECORD.md's, which `HOST_VERSION` names;
+/// another spacing still writes a record any reader restores, with its checkpoints elsewhere.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Options {
@@ -343,8 +343,8 @@ impl Default for Options {
 }
 
 /// Writes the decode record of `recipe` over `recording`, through `registry`'s decoders: one
-/// forward pass from the start, keeping no items, with the host's default bounds, as FORMAT.md's
-/// "Writing the record" says.
+/// forward pass from the start, keeping no items, with the host's default bounds, as
+/// DECODE-RECORD.md's "Writing the record" says.
 pub fn write(
     recording: &Arc<Recording>,
     recipe: &Recipe,
@@ -591,7 +591,7 @@ pub struct At {
     pub entry: rec::Entry,
 }
 
-/// What a reader takes of a decode record, by the rules of FORMAT.md's "Using a record": for
+/// What a reader takes of a decode record, by the rules of DECODE-RECORD.md's "Using a record": for
 /// each analysis it runs, the record's summaries and density overview where the record holds the
 /// analysis and each one it reads as the reader runs them; for each chain, the checkpoints where
 /// the record holds every analysis of the chain so, with its decoders' state versions and the
@@ -828,8 +828,8 @@ impl Reading {
         })
     }
 
-    /// Why the record is not current for `recipe`, the recipe this reading was made for (FORMAT.md,
-    /// "Using a record"); None where a reader takes all of it. Stale before broken: first an
+    /// Why the record is not current for `recipe`, the recipe this reading was made for
+    /// (DECODE-RECORD.md, "Using a record"); None where a reader takes all of it. Stale before broken: first an
     /// analysis whose stamps differ from what the recipe binds (one the reader doesn't take by its
     /// head, one it reads not taken, one the record holds and the recipe lacks, or a chain's
     /// analyses, state versions or host version), then one whose stamps match and whose part

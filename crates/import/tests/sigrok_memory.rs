@@ -1,12 +1,18 @@
-//! What a sigrok session file's logic stream costs to read, counted by an allocator that tracks
-//! the bytes live.
+//! What a sigrok session file costs to read and to write, counted by an allocator that tracks the
+//! bytes live.
+
+mod common;
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::io::{Cursor, Write};
+use std::io::{self, Cursor, Write};
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Mutex, PoisonError};
 
+use common::whole::{MHZ_100, made, trace, wire};
 use escapement_tickwave_format::model::ChannelData;
-use escapement_tickwave_import::sigrok;
+use escapement_tickwave_import::convert::Settings;
+use escapement_tickwave_import::{export_sr, sigrok};
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
@@ -57,12 +63,16 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static COUNTING: Counting = Counting;
 
+/// Held by each test, as they share the counts.
+static ALONE: Mutex<()> = Mutex::new(());
+
 /// One logic sample of 64 MiB of zeros, deflated to about 64 KB, and one probe named among its
 /// 2^29 bits: the scan keeps state for that probe and one span of the rest, and the probe's
 /// reader a chunk of the stream, so reading it holds a few MB. Sized by the unitsize, the scan
 /// took about 4.4 GB, and each named probe's reader 64 MiB.
 #[test]
 fn a_wide_deflated_sample_is_read_in_little_more_than_its_compressed_bytes() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     const UNIT: usize = 64 << 20;
     let meta = format!(
         "[global]\nsigrok version=0.5.2\n\n[device 1]\ncapturefile=logic-1\ntotal probes=8\n\
@@ -92,4 +102,24 @@ fn a_wide_deflated_sample_is_read_in_little_more_than_its_compressed_bytes() {
     assert_eq!(d.edges.count(), 0);
     let held = PEAK.load(Relaxed) - before;
     assert!(held < 16 << 20, "reading it held {held} bytes");
+}
+
+/// 40 MB of samples are written from two members' worth at a time, and the blocks they come from.
+#[test]
+fn a_session_file_is_written_a_member_at_a_time() {
+    let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    const LENGTH: i64 = 8_000_000;
+    let file = made(MHZ_100, LENGTH, &Settings::default(), || {
+        vec![
+            wire("D", false, &[1, LENGTH - 1], &[], LENGTH),
+            trace("V", 0, &[1.0, 2.0, 3.0], &[]),
+        ]
+    });
+    let before = LIVE.load(Relaxed);
+    PEAK.store(before, Relaxed);
+    let mut go_on = |_, _| ControlFlow::Continue(());
+    let written = export_sr::write(&file, &[], None, None, io::sink(), &mut go_on).unwrap();
+    assert_eq!(written.samples, LENGTH as u64);
+    let held = PEAK.load(Relaxed) - before;
+    assert!(held < 12 << 20, "writing it held {held} bytes");
 }
