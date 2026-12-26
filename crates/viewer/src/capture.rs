@@ -48,11 +48,13 @@ use crate::facts;
 use crate::keys;
 use crate::left::Left;
 use crate::lines::{Line, NONE, figures, live, words};
+use crate::look;
 use crate::measurements::{self, LEAST, MOST, Measurements};
 use crate::merge::{Input, Merging, stem_of};
 use crate::navigation::{self, Destination, DestinationRequest, OpenAt};
 use crate::pairs::Went;
 use crate::picture::Picture;
+use crate::row::drags;
 use crate::save::{Carry, Carrying, MergePlan, Written};
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
@@ -857,7 +859,8 @@ impl Capture {
         let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
         // The menu stays open as channels are ticked, and takes the window's height where it needs it.
         let stays = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        MenuButton::new("Channels").config(stays).ui(ui, |ui| {
+        let channels = MenuButton::from_button(look::opens("Channels")).config(stays);
+        channels.ui(ui, |ui| {
             let mut names: Vec<String> = self.channels.iter().map(|c| c.name.clone()).collect();
             for (c, name) in typed {
                 names[c] = name;
@@ -912,13 +915,15 @@ impl Capture {
                         .collect();
                 });
         });
-        ui.menu_button("Decoders", |ui| {
+        MenuButton::from_button(look::opens("Decoders")).ui(ui, |ui| {
             self.decoding
                 .menu(ui, &self.source, &self.annotating.viewed);
         });
-        ui.toggle_value(&mut self.navigating.navigation.open, "Annotations");
+        let toggle = |on, words| egui::Button::selectable(on, words).frame_when_inactive(true);
+        let open = &mut self.navigating.navigation.open;
+        *open ^= ui.add(toggle(*open, "Annotations")).clicked();
         let editable = self.stage.merging().is_none();
-        let edit = egui::Button::selectable(self.annotating.editor_open, "Edit");
+        let edit = toggle(self.annotating.editor_open, "Edit");
         if (ui.add_enabled(editable, edit))
             .on_disabled_hover_text(MERGE_UNEDITED)
             .clicked()
@@ -926,11 +931,7 @@ impl Capture {
             self.annotating.editor_open = !self.annotating.editor_open;
             self.toggle_editor(ui.ctx());
         }
-        let select =
-            egui::Button::selectable(self.state.select_mode, "Select").frame_when_inactive(true);
-        if ui.add(select).clicked() {
-            self.state.select_mode = !self.state.select_mode;
-        }
+        drags(ui, Ok(&mut self.state.select_mode));
         let decoded = self.decoding.selected();
         let window = self.state.window.resolve(Some(&(0..self.length)), None);
         // Under a persistence view the stepper keeps its room and takes nothing: it steps the
@@ -2189,7 +2190,11 @@ impl Capture {
                 .on_hover_text("Copy the readout's lines")
                 .clicked();
             if ui
-                .add(egui::Button::selectable(open, toggle).min_size(egui::vec2(0.0, height)))
+                .add(
+                    egui::Button::selectable(open, toggle)
+                        .frame_when_inactive(true)
+                        .min_size(egui::vec2(0.0, height)),
+                )
                 .clicked()
             {
                 measurements.open = !open;

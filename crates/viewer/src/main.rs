@@ -22,6 +22,7 @@ mod http;
 mod keys;
 mod left;
 mod lines;
+mod look;
 mod markup;
 mod measurements;
 mod menus;
@@ -395,6 +396,7 @@ struct App {
 impl App {
     fn new(ctx: &Context, mut args: Args) -> Self {
         desktop::install(ctx);
+        look::install(ctx);
         desktop::follow_desktop_face(ctx);
         desktop::follow_desktop_motion(ctx);
         // Spool files a run that stopped left behind, off the window's thread.
