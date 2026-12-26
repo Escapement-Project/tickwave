@@ -92,6 +92,8 @@ pub use escapement_tickwave_present::{LINE_AT_MOST, READ_AT_MOST};
 const CONTROL: f32 = 24.0;
 /// A list row's height.
 const ROW: f32 = 18.0;
+/// What a panel in the host's own room keeps clear at either side.
+const INSET: f32 = 12.0;
 /// What the Find box takes, as its tip says.
 const FIND_TAKES: &str = "Items side by side that hold these words, such as 0x1A 0x20. \
                           \"Text\" in quotes is its bytes.";
@@ -527,14 +529,25 @@ impl PanelState {
     }
 }
 
+/// Where a panel is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Seat {
+    /// Beside the plot, this wide when open.
+    Beside(f32),
+    /// Under the plot, this tall when open.
+    Under(f32),
+    /// All of the room it's given, open: whether it shows is its host's.
+    Filling,
+    /// Not shown, and only read.
+    Unseen,
+}
+
 /// The side panel, `width` points wide when open.
 pub struct Panel<'a> {
     palette: &'a Palette,
     state: &'a mut PanelState,
     analyses: &'a [Analysis<'a>],
-    width: f32,
-    /// Under the plot, this many points tall; else beside it.
-    under: Option<f32>,
+    seat: Seat,
     timebase: Ratio,
     /// The recording's length, in the axis's ticks: as wide as an item's time gets.
     length: i64,
@@ -568,8 +581,7 @@ impl<'a> Panel<'a> {
             palette,
             state,
             analyses,
-            width,
-            under: None,
+            seat: Seat::Beside(width),
             timebase,
             length: i64::MAX / 2,
             spans: None,
@@ -596,9 +608,21 @@ impl<'a> Panel<'a> {
 
     /// The panel under the plot: the whole width, `height` points tall when open and its control's
     /// row collapsed. Its tabs scroll inside it.
-    pub fn under(mut self, height: f32) -> Self {
-        self.under = Some(height);
+    pub fn under(self, height: f32) -> Self {
+        self.seat(Seat::Under(height))
+    }
+
+    pub(crate) fn seat(mut self, seat: Seat) -> Self {
+        self.seat = seat;
         self
+    }
+
+    /// Reads the stores and keeps the item selected with nothing drawn, so a step from it works
+    /// while the panel isn't shown.
+    pub(crate) fn take_in(mut self, ctx: &egui::Context) {
+        self.read(ctx);
+        self.keep();
+        (self.state.focus_in, self.state.find_focused) = (false, false);
     }
 
     /// The height a host reserves under its plot for a panel `height` tall when open, as `state`
@@ -607,16 +631,44 @@ impl<'a> Panel<'a> {
         Self::reserved(state, height)
     }
 
+    /// Whether its tabs show: a host's own panel is put away by not drawing it.
+    fn open(&self) -> bool {
+        self.seat == Seat::Filling || !self.state.collapsed
+    }
+
+    /// The control at the top right of the panel at `rect`, where it stays open or collapsed.
+    fn collapse(&mut self, ui: &mut Ui, control: Rect) {
+        let (sign, hint) = if self.state.collapsed {
+            ("⇤", "Open the panel")
+        } else {
+            ("⇥", "Collapse the panel")
+        };
+        let toggle = ui.put(control, Button::new(self.text(sign)).frame(false));
+        if toggle.on_hover_text(hint).clicked() {
+            self.state.collapsed = !self.state.collapsed;
+            // Put away, a tab's span is let go.
+            if self.state.collapsed {
+                self.let_text_go();
+            }
+            if self.state.collapsed
+                && self.state.span.take().is_some()
+                && let Some(spans) = self.spans.as_mut()
+            {
+                *spans.ask = Some(None);
+            }
+        }
+    }
+
     /// The panel's edge where it meets the capture, down to `foot` where it is beside it, and the
     /// ground of its head, at `head`, while it is open.
     fn grounds(&self, head: Rect, foot: f32) -> Shape {
         let hair = Stroke::new(1.0, self.palette.hair);
-        let edge = match self.under {
-            Some(_) => Shape::hline(head.x_range(), head.top(), hair),
-            None => Shape::vline(head.left(), head.top()..=foot, hair),
+        let edge = match self.seat {
+            Seat::Beside(_) => Shape::vline(head.left(), head.top()..=foot, hair),
+            _ => Shape::hline(head.x_range(), head.top(), hair),
         };
         let mut shapes = vec![edge];
-        if !self.state.collapsed {
+        if self.open() {
             shapes.push(Shape::rect_filled(head, 0.0, self.palette.raised));
             shapes.push(Shape::hline(head.x_range(), head.bottom(), hair));
         }
@@ -1882,51 +1934,35 @@ impl Widget for Panel<'_> {
         // A popup or menu open as the frame began takes this frame's Escape.
         let popup = Popup::is_any_open(ui.ctx());
         let back = self.spans.as_ref().map(|s| s.back);
-        let size = match self.under {
-            Some(h) => vec2(ui.available_width(), Self::reserved_height(self.state, h)),
-            None => vec2(
-                Self::reserved(self.state, self.width),
-                ui.available_height(),
-            ),
+        let size = match self.seat {
+            Seat::Under(h) => vec2(ui.available_width(), Self::reserved_height(self.state, h)),
+            Seat::Beside(w) => vec2(Self::reserved(self.state, w), ui.available_height()),
+            Seat::Filling | Seat::Unseen => ui.available_size(),
         };
         let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
         let ground = ui.painter().add(Shape::Noop);
-        // The control at the top right, where it stays open or collapsed.
-        let control = Rect::from_min_size(
-            pos2(rect.right() - CONTROL, rect.top()),
-            vec2(CONTROL, CONTROL),
-        );
-        let (sign, hint) = if self.state.collapsed {
-            ("⇤", "Open the panel")
-        } else {
-            ("⇥", "Collapse the panel")
+        let filling = self.seat == Seat::Filling;
+        let (room, inset) = match filling {
+            true => (0.0, INSET),
+            false => (CONTROL, 0.0),
         };
-        let toggle = ui.put(control, Button::new(self.text(sign)).frame(false));
-        if toggle.on_hover_text(hint).clicked() {
-            self.state.collapsed = !self.state.collapsed;
-            // Put away, a tab's span is let go.
-            if self.state.collapsed {
-                self.let_text_go();
-            }
-            if self.state.collapsed
-                && self.state.span.take().is_some()
-                && let Some(spans) = self.spans.as_mut()
-            {
-                *spans.ask = Some(None);
-            }
+        let control =
+            Rect::from_min_size(pos2(rect.right() - room, rect.top()), vec2(room, CONTROL));
+        if !filling {
+            self.collapse(ui, control);
         }
         let mut lit = None;
         let mut go = None;
-        let from = match self.under {
-            Some(_) => rect.left(),
-            None => rect.left() - ui.spacing().item_spacing.x,
+        let from = match self.seat {
+            Seat::Beside(_) => rect.left() - ui.spacing().item_spacing.x,
+            _ => rect.left(),
         };
         let head = Rect::from_min_max(pos2(from, rect.top()), control.right_bottom());
         ui.painter().set(ground, self.grounds(head, rect.bottom()));
-        if !self.state.collapsed {
+        if self.open() {
             // The tabs, left of the control.
             let tabs = Rect::from_min_max(
-                rect.left_top(),
+                pos2(rect.left() + inset, rect.top()),
                 pos2(control.left() - 4.0, control.bottom()),
             );
             let row = UiBuilder::new()
@@ -1938,7 +1974,8 @@ impl Widget for Panel<'_> {
             if self.state.tab != Tab::Text {
                 self.let_text_go();
             }
-            let body = Rect::from_min_max(pos2(rect.left(), control.bottom()), rect.right_bottom());
+            let body = Rect::from_min_max(pos2(rect.left(), control.bottom()), rect.right_bottom())
+                .shrink2(vec2(inset, 0.0));
             let builder = UiBuilder::new()
                 .max_rect(body)
                 .layout(Layout::top_down(Align::Min));

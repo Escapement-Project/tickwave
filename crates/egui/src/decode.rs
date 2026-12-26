@@ -19,7 +19,9 @@ use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
 use crate::palette::Palette;
-use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Sought, Spans, Tab, menu_item};
+use crate::panel::{
+    Analysis as PanelAnalysis, Panel, PanelState, Seat, Sought, Spans, Tab, menu_item,
+};
 use crate::state::Window;
 use crate::track::{self, Track, Under, decoder_roles, driver_paints, track_height};
 use crate::viewer::{Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_under};
@@ -29,7 +31,7 @@ use egui::{
     Button, CursorIcon, EventFilter, Id, Key, Popup, Pos2, Rect, Response, Role, Sense, Stroke,
     StrokeKind, Ui, Widget, WidgetInfo, pos2, vec2,
 };
-use escapement_tickwave_decode::recipe::{Recipe, Registry};
+use escapement_tickwave_decode::recipe::{Input, Recipe, Registry};
 use escapement_tickwave_decode::{AnalysisId, Id as ItemId, Item, citation};
 use escapement_tickwave_present::decoding::cite::Marker;
 use escapement_tickwave_present::decoding::persist::Feed;
@@ -862,6 +864,12 @@ pub struct DecodeState {
     framing: Option<Range<i64>>,
     /// The menu the reader asked for on a decoded item this frame (`take_menu`).
     menu: Option<ItemMenu>,
+    /// The reader went to an item on the tracks since `take_picked` last told.
+    picked: bool,
+    /// What the graph last drew gives a panel in the host's own room (`Place::Host`).
+    marks: Marks,
+    /// The plot, which Escape in that panel gives the focus.
+    back: Option<Id>,
     /// A column a click on a crowded track asked to zoom in on, while it does.
     zoom: Option<Zoom>,
     /// Enter on the plot, while it looks for the decoded item under its tick.
@@ -1223,6 +1231,21 @@ impl DecodeState {
         self.menu.take()
     }
 
+    /// Whether the reader has gone to an item since the last call, by a click on its box, Enter on
+    /// the plot or a step, the one already selected included, for a host that brings its own panel
+    /// up on it. A right click isn't one.
+    pub fn take_picked(&mut self) -> bool {
+        std::mem::take(&mut self.picked)
+    }
+
+    /// Opens the decoder dialog on the settings of the analysis of this `id`, as a click on its
+    /// track's name does: a control of the host's own calls it, `opener`, which takes the focus
+    /// back as the dialog closes.
+    pub fn edit_decoder(&mut self, id: &str, opener: &Response) {
+        self.dialog.edit(id, opener.id);
+        opener.ctx.request_repaint();
+    }
+
     /// With `on`, the decoder dialog's list of what can be added offers "Load a module…", for a
     /// host that loads modules of decoders: it reads `take_module_asked`.
     pub fn enable_modules(&mut self, on: bool) {
@@ -1283,6 +1306,10 @@ pub enum Place {
     Beside(f32),
     /// Under the plot, this tall.
     Under(f32),
+    /// In room of the host's own, which draws it there after the graph with `Decode::panel`, in the
+    /// frames where it's `drawn`. In the others it costs a frame nothing until an item is selected,
+    /// which is then still read for `Decode::step`.
+    Host { drawn: bool },
 }
 
 /// How tall a panel that does not fit beside the plot is under it.
@@ -1447,13 +1474,15 @@ impl Widget for DecodedGraph<'_> {
         };
         let (viewer, palette) = graph.borrows();
         let names = graph.shown_names();
-        let timebase = viewer.recording(|r| r.timebase());
         let place = match place {
             Place::Beside(w) if !Panel::fits_beside(ui.available_width(), w) => Place::Under(UNDER),
             p => p,
         };
         // A track's name has its controls where the panel shows: the tracks alone keep it plain.
         let named = place != Place::Nowhere;
+        if let Place::Host { drawn: false } = place {
+            state.panel.lit = None;
+        }
         let response = match place {
             Place::Beside(w) => {
                 ui.horizontal_top(|ui| {
@@ -1466,7 +1495,7 @@ impl Widget for DecodedGraph<'_> {
                     .inner;
                     let marks = marks.with_graph_cursors(state.shown.as_ref());
                     let back = response.id;
-                    panel(ui, decode, state, palette, timebase, w, None, marks, back);
+                    panel(ui, decode, state, palette, Seat::Beside(w), marks, back);
                     response
                 })
                 .inner
@@ -1474,17 +1503,19 @@ impl Widget for DecodedGraph<'_> {
             Place::Under(h) => {
                 let response = tracked(ui, graph, decode, state, painted, named);
                 let marks = marks.with_graph_cursors(state.shown.as_ref());
-                panel(
-                    ui,
-                    decode,
-                    state,
-                    palette,
-                    timebase,
-                    ui.available_width(),
-                    Some(h),
-                    marks,
-                    response.id,
-                );
+                let back = response.id;
+                panel(ui, decode, state, palette, Seat::Under(h), marks, back);
+                response
+            }
+            Place::Host { drawn } => {
+                let response = tracked(ui, graph, decode, state, painted, named);
+                let marks = marks.with_graph_cursors(state.shown.as_ref());
+                if drawn {
+                    (state.marks, state.back) = (marks, Some(response.id));
+                } else if state.panel.selected.is_some() {
+                    let back = response.id;
+                    panel(ui, decode, state, palette, Seat::Unseen, marks, back);
+                }
                 response
             }
             Place::Nowhere => tracked(ui, graph, decode, state, painted, named),
@@ -1858,7 +1889,9 @@ fn can_step_with(r: &Running, state: &DecodeState, step: Step) -> bool {
 
 /// Selects item `at`, a step's, and shows it: the panel open on Selected, as the web view's
 /// `select` with `move` opens it.
-fn stepped_to(panel: &mut PanelState, at: (usize, ItemId)) {
+fn stepped_to(state: &mut DecodeState, at: (usize, ItemId)) {
+    state.picked = true;
+    let panel = &mut state.panel;
     panel.selected = Some(at);
     panel.lit = None;
     panel.tab = Tab::Selected;
@@ -1888,11 +1921,10 @@ fn step_with(r: &Running, state: &mut DecodeState, step: Step) {
         lane.map.axis_saturating(i.start)..lane.map.axis_saturating(i.end.unwrap_or(i.start))
     };
     if let Some(near) = neighbours(r, &state.panel, window, at)[step.index()] {
-        stepped_to(&mut state.panel, (k, near));
         let items = r.source(k, window).store.items();
-        if let Some(to) = items.get(&near).and_then(|i| bring(window, span(i))) {
-            state.jump = Some(to);
-        }
+        let to = items.get(&near).and_then(|i| bring(window, span(i)));
+        stepped_to(state, (k, near));
+        state.jump = to.or(state.jump.take());
         return;
     }
     let Some(kind) = lane.schema.kind(id.kind) else {
@@ -1965,7 +1997,7 @@ fn stepped(r: &Running, state: &mut DecodeState, shown: &Shown, settled: bool) -
                 let start = start.round() as i64;
                 let centred = start..start.saturating_add(s.from.end - s.from.start);
                 state.jump = Some(bring(&centred, span).unwrap_or(centred));
-                stepped_to(&mut state.panel, (k, found));
+                stepped_to(state, (k, found));
                 return None;
             }
             Ask::NotFound(..) => {
@@ -2111,6 +2143,7 @@ fn track_row(
     };
     if let Some(id) = Track::clicked(&t) {
         state.panel.selected = Some((k, id));
+        state.picked |= !t.secondary_clicked();
         state.menu = (t.interact_pointer_pos().filter(|_| t.secondary_clicked()))
             .zip(held(id))
             .and_then(|(at, (items, item))| {
@@ -2169,6 +2202,7 @@ fn resolve_seek(
         match (item, column) {
             (Some(found), _) => {
                 state.panel.selected = Some(found);
+                state.picked = true;
                 state.zoom = None;
             }
             (None, _) if state.zoom.is_some() || !settled => state.seek = Some(seek),
@@ -2251,6 +2285,7 @@ fn zoomed(
 
 /// The marks on the graph the panel's List can list the span of: the graph's selection, and the
 /// host's cursors, from A to B.
+#[derive(Clone, Debug, Default)]
 struct Marks {
     selection: Option<Range<i64>>,
     cursors: Option<Range<i64>>,
@@ -2263,17 +2298,14 @@ impl Marks {
     }
 }
 
-/// The side panel over what the tracks drew, `width` wide, beside the plot or `under` it, Escape
-/// in it giving the focus to the plot, `back`; then what a control in it asked for.
-#[expect(clippy::too_many_arguments, reason = "each is the panel's own")]
+/// The side panel over what the tracks drew, in its `seat`, Escape in it giving the focus to the
+/// plot, `back`; then what a control in it asked for.
 fn panel(
     ui: &mut Ui,
     decode: &Decode,
     state: &mut DecodeState,
     palette: &Palette,
-    timebase: Ratio,
-    width: f32,
-    under: Option<f32>,
+    seat: Seat,
     marks: Marks,
     back: Id,
 ) {
@@ -2351,13 +2383,16 @@ fn panel(
         step: &mut step,
         back,
     };
-    let p = Panel::new(palette, &mut state.panel, &analyses, width, timebase)
+    let timebase = r.recording.timebase();
+    let p = Panel::new(palette, &mut state.panel, &analyses, 0.0, timebase)
+        .seat(seat)
         .length(r.recording.length())
         .spans(spans);
-    let response = ui.add(match under {
-        Some(h) => p.under(h),
-        None => p,
-    });
+    if seat == Seat::Unseen {
+        p.take_in(ui.ctx());
+        return;
+    }
+    let response = ui.add(p);
     // An item a panel control chose, where the window does not show it whole: the window that
     // brings it into view, set before the graph draws again. The panel draws after the graph, so
     // this frame is drawn once more, which sends the new window's queries a frame sooner; a host
@@ -2599,30 +2634,103 @@ impl Decode {
     /// recording's tables, their order included; a recording without tables has none to go back
     /// to. Each takes effect as the decode view next draws.
     pub fn menu(&self, ui: &mut Ui, state: &mut DecodeState) {
-        let g = self.lock();
-        let Phase::Running(r) = &g.phase else {
+        let Some(settings) = self.settings() else {
             ui.add_enabled(false, Button::new("Add decoder…"));
             return;
         };
-        let mine = g.mine.is_some();
-        let can =
-            mine || (!g.recorded.analyses.is_empty() && r.recipe_differs(&g.recorded, &g.recipe));
-        drop(g);
         // What had the focus outside the menu as it opened: kept while the menu shows.
         let opener = state.opener(ui);
         state.dialog.menu = Some((ui.ctx().cumulative_pass_nr(), opener));
         if menu_item(ui, true, Button::new("Add decoder…")) {
             state.add_decoder(ui);
         }
-        let words = match mine {
-            true => "Use my settings",
-            false => "Use the recording's settings",
-        };
-        if menu_item(ui, can, Button::new(words)) {
-            state.dialog.switch = Some(!mine);
-            ui.ctx().request_repaint();
+        if menu_item(ui, settings.can_switch, Button::new(settings.switch)) {
+            self.switch_settings(state);
         }
     }
+
+    /// Whose settings the decoders have, for a control of the host's own that switches between
+    /// them as `menu`'s does. None while nothing is bound.
+    pub fn settings(&self) -> Option<Settings> {
+        let g = self.lock();
+        let Phase::Running(r) = &g.phase else {
+            return None;
+        };
+        let theirs = || !g.recorded.analyses.is_empty() && r.recipe_differs(&g.recorded, &g.recipe);
+        Some(match g.mine.is_some() {
+            true => Settings {
+                switch: "Use my settings",
+                can_switch: true,
+            },
+            false => Settings {
+                switch: "Use the recording's settings",
+                can_switch: theirs(),
+            },
+        })
+    }
+
+    /// Puts the recording's settings in place of the reader's, or the reader's back, as the decode
+    /// view next draws.
+    pub fn switch_settings(&self, state: &mut DecodeState) {
+        let mine = self.lock().mine.is_some();
+        state.dialog.switch = Some(!mine);
+        self.ctx.request_repaint();
+    }
+
+    /// The analyses bound, in the order of their tracks, for a list of the host's own: none until
+    /// they are.
+    pub fn analyses(&self) -> Vec<Bound> {
+        let g = self.lock();
+        let Phase::Running(r) = &g.phase else {
+            return Vec::new();
+        };
+        let bound = |k: usize| {
+            let lane = &r.lanes[k];
+            let id = r.host.name(lane.id);
+            let analysis = g.recipe.analyses.iter().find(|a| a.id == id);
+            let inputs = analysis.map_or(&[][..], |a| &a.inputs);
+            Bound {
+                id: id.to_owned(),
+                name: lane.name.clone(),
+                channels: (inputs.iter())
+                    .filter_map(|(_, input)| match input {
+                        Input::Channel(name) => Some(name.clone()),
+                        Input::Analysis(_) => None,
+                    })
+                    .collect(),
+                on: lane.reads.map(|j| r.lanes[j].name.clone()),
+            }
+        };
+        r.stack_order().into_iter().map(bound).collect()
+    }
+
+    /// The side panel in room of the host's own, which it fills: after the graph drew with
+    /// `Place::Host`, in the same frame. It has no control to put it away, which is the host's.
+    /// An item chosen in it comes into view as one in a panel the graph places does.
+    pub fn panel(&self, ui: &mut Ui, state: &mut DecodeState, palette: &Palette) {
+        let (marks, back) = (state.marks.clone(), state.back.unwrap_or(ui.scope_id()));
+        panel(ui, self, state, palette, Seat::Filling, marks, back);
+    }
+}
+
+/// Whose settings the decoders have (`Decode::settings`): what a control that switches them says,
+/// and whether there are others to switch to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Settings {
+    pub switch: &'static str,
+    pub can_switch: bool,
+}
+
+/// An analysis of the decode (`Decode::analyses`): the channels it reads, by the recording's names,
+/// or the name of the analysis whose items it reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Bound {
+    pub id: String,
+    pub name: String,
+    pub channels: Vec<String>,
+    pub on: Option<String>,
 }
 
 /// The analyses `order` lists that read what analysis `k` reads, its own place among them: those
