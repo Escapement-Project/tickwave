@@ -149,9 +149,29 @@ options. The app has to be beside `tickwave`, or on your `PATH`.
 [The keys](viewer.md#keys) are the same, and Home also works if you haven't clicked in the plot. Press
 F1, and the app lists every key it has. Alt+F, Alt+V and Alt+H open the menus.
 
+## Right-clicking
+
+| What you right-click | What you can do |
+|---|---|
+| something decoded, on its track or in the panel's List | Copy its value, Copy its citation, Note this…, Copy for a page |
+| a note, over the plot or in Annotations | Edit…, Copy its id, Copy for a page |
+| what you've selected | Zoom to it, Note this…, Copy for a page, Open in the browser |
+| a channel | Hide, and for an analog one Fit its values. A capture you haven't saved yet has more, such as Rename… |
+
+In the two lists, the Menu key and Shift+F10 open it too.
+
+- **Note this…** starts a note on that stretch. For something decoded, it also fills in the channels it
+  was read from and what it says.
+- **Copy for a page** gives you the HTML that shows it on [a page of your own](../../web/README.md#the-elements).
+  Put the recording beside the page, and the sidecar if yours is a separate file. A page shows what's in
+  those files, so save your notes and decoders first.
+- **Open in the browser** shows the same stretch in the web viewer. A recording you opened from an
+  address opens on the Open page. For a file, you need the `tickwave` command, beside the app or on your
+  `PATH`. Your recording doesn't leave the computer, and the page can read it until you close the app.
+
 ## What the page doesn't have
 
-- **Hide a channel.** Untick it in Channels, or right-click its row and choose Hide. A line over the
+- **Hide a channel.** Untick it in Channels, or [right-click it](#right-clicking). A line over the
   plot says how many are hidden. If you then save the recording, it opens that way for others too,
   and they can still bring the channel back.
 - **See where you are.** If the recording has an analog channel, all of it is drawn small under the

@@ -122,9 +122,18 @@ it gives ten periods, as two cursors do.
 With both cursors placed, a channel in amps gives the charge between them, and one in watts the
 energy. For Rust hosts, the view crate's `total_name` says which units have such a total.
 
-In the native viewer, a right click on a row opens a menu for its channel: Rename…, Add a sensor's
-reading from it…, Fit its values and Hide. For Rust hosts, `Shown::menu_row` says which row was
-clicked.
+In the native viewer, a right click opens a menu for what's under the pointer. Something decoded can
+be copied, by what it says or by its citation. That and a selection can start a note, and a note can be
+edited. A channel can be renamed, fitted or hidden, and a sensor's reading added from it. In the lists,
+the Menu key and Shift+F10 open it.
+
+Copy for a page, in the same menu, gives the HTML that shows a decoded item, a note or a selection on a
+page of your own. Open in the browser shows a selection in the web viewer: on the Open page for a
+recording from an address, and through `tickwave open` for a file, until you close the app.
+
+For Rust hosts, `Shown::menu_row`, `Shown::menu_note` and `DecodeState::take_menu` say what a right
+click was on. `Decode::set_recorded` says which decoders the recording has, where a decode started with
+others.
 
 In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
 value wraps inside the panel.
