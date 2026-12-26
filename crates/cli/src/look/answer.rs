@@ -464,7 +464,6 @@ impl<'a> Teller<'a> {
                         of,
                         within,
                         median,
-                        ..
                     } => near.push(Near {
                         channel: self.name(other),
                         near: some,

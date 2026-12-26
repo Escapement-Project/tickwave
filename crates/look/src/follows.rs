@@ -144,16 +144,20 @@ impl Gather {
         }
     }
 
-    /// The channel's traits, given its lengths low and high and `scale`, how many of the recording's
-    /// ticks one of its source's lasts. Its picked edges go to `picked`.
-    pub fn finish(self, lengths: [&Lengths; 2], scale: f64, picked: &mut Vec<Picked>) -> Traits {
+    /// The channel's traits, given its lengths low and high, `both` as one, and `scale`, how many of the
+    /// recording's ticks one of its source's lasts. Its picked edges go to `picked`.
+    pub fn finish(
+        self,
+        lengths: [&Lengths; 2],
+        both: &Lengths,
+        scale: f64,
+        picked: &mut Vec<Picked>,
+    ) -> Traits {
         let mut counts = [0; 2];
         for (_, edge) in &self.picker.picked {
             counts[usize::from(edge.level)] += 1;
         }
         picked.extend(self.picker.picked.iter().map(|(_, edge)| *edge));
-        let mut both = lengths[0].clone();
-        both.merge(lengths[1]);
         let time = lengths.map(|l| l.sorted().iter().map(|b| b.total as f64).sum::<f64>());
         let level = time[1] < time[0];
         let short = lengths[usize::from(level)].sorted();
