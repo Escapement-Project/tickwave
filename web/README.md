@@ -528,6 +528,7 @@ Keep the folder whole, because `tickwave.js` finds the others beside itself:
 | `tickwave.js`, `tickwave.css` | always |
 | `tickwave-worker.js`, `tickwave.wasm` | with its first recording |
 | `tickwave-decode-worker.js`, `tickwave-decode.wasm` | when it first decodes one, or shows a persistence view |
+| `tickwave-convert-worker.js`, `tickwave-convert.wasm` | when a reader first exports one, which takes the view's `download` |
 | `tickwave-chart.js` | for a chart, with a script tag of its own |
 | `tickwave-load.js` | in place of `tickwave.js` and `tickwave-chart.js` ([below](#only-when-a-reader-gets-there)) |
 
