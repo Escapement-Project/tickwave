@@ -314,8 +314,9 @@ fn recent(ui: &mut Ui, list: &Recent, busy: Option<&str>, pressed: &mut Pressed)
             .max_height(most)
             .min_scrolled_height(most)
             .show(ui, |ui| {
-                pressed.recent =
-                    list.entries(ui, |ui, words, place| entry(ui, words, None, place, None));
+                pressed.recent = list.entries(ui, |ui, words, says| {
+                    entry(ui, words, None, Some(says), None)
+                });
             });
     });
     if button.gained_focus() {

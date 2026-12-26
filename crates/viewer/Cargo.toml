@@ -29,6 +29,7 @@ png = "0.18.1"
 rustix = { version = "1.1.6", default-features = false, features = ["time"], optional = true }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.156"
 tempfile = "3.27.0"
 textwrap = { version = "0.16.4", default-features = false }
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
@@ -36,9 +37,6 @@ ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-pro
 [features]
 # Each frame's timing, for the wall-clock harness in figures/ (README.md there).
 figures = ["dep:rustix"]
-
-[dev-dependencies]
-serde_json = "1.0.156"
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 xdg-user = "0.3.0"

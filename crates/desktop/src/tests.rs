@@ -385,6 +385,31 @@ fn kept_settings_leave_the_files_other_keys() {
     assert!(crate::kept::<Mine>(&path).is_err());
 }
 
+/// `change_spare` begins a file that isn't a JSON object again, and leaves any file as it is where
+/// the change says there is nothing to write, or refuses.
+#[test]
+fn a_file_the_program_can_do_without_is_begun_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("spare.json");
+    let read = || std::fs::read_to_string(&path).unwrap();
+    for broken in ["not json", "", "[1, 2]", "{\"width\": 6"] {
+        std::fs::write(&path, broken).unwrap();
+        crate::change_spare(&path, |_: &mut Mine| Ok(false)).unwrap();
+        let no = crate::change_spare(&path, |_: &mut Mine| Err(std::io::Error::other("no")));
+        assert_eq!(no.unwrap_err().to_string(), "no");
+        assert_eq!(read(), broken, "nothing to write");
+        let widen = |mine: &mut Mine| {
+            mine.width = 7;
+            Ok(true)
+        };
+        crate::change_spare(&path, widen).unwrap();
+        assert_eq!(crate::kept::<Mine>(&path).unwrap().width, 7, "{broken}");
+    }
+    std::fs::write(&path, r#"{"face": "night"}"#).unwrap();
+    crate::change_spare(&path, |_: &mut Mine| Ok(true)).unwrap();
+    assert!(read().contains("night"), "the other keys stay: {}", read());
+}
+
 /// A settings file that is a link, as a dotfiles folder makes it, stays one: the file it leads to
 /// takes the keys, beside the keys it held.
 #[cfg(unix)]

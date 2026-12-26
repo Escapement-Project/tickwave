@@ -2,6 +2,7 @@ mod annotating;
 mod cursor_time;
 mod decoding;
 mod folding;
+mod left;
 mod navigating;
 mod row_menu;
 mod showing;
@@ -31,6 +32,7 @@ use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
 use self::cursor_time::{Typed, Typing};
 use self::decoding::Decoding;
 use self::folding::Folding;
+use self::left::Stored;
 use self::navigating::Navigating;
 pub use self::showing::Showing;
 pub use self::stage::Stage;
@@ -43,6 +45,7 @@ use crate::explain::Failure;
 use crate::export_form;
 use crate::facts;
 use crate::keys;
+use crate::left::Left;
 use crate::lines::{Line, NONE, figures, live, words};
 use crate::measurements::{self, LEAST, MOST, Measurements};
 use crate::merge::{Input, Merging, stem_of};
@@ -117,6 +120,12 @@ pub struct Capture {
     decoding: Decoding,
     navigating: Navigating,
     folding: Folding,
+    /// How it opens as it was saved.
+    stored: Stored,
+    /// Where the file of where the reader left off has it, as this window last read or wrote that.
+    had: Left,
+    /// Nothing is kept of it.
+    forgotten: bool,
     length: i64,
     /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
     pub press: Option<egui::Key>,
@@ -326,39 +335,23 @@ impl Capture {
             }
             failure => failure,
         })?;
-        let (state, channels, traces, lanes, order) = viewer.recording(|recording| {
-            let channels = recording.channels().to_vec();
-            let stored = recording.stored_view().ok().flatten();
-            let listed: Vec<_> = (0..channels.len()).collect();
-            let visible = stored
-                .as_ref()
-                .and_then(|view| view.channels.as_ref())
-                .map_or_else(
-                    || listed.clone(),
-                    |names| {
-                        names
-                            .iter()
-                            .filter_map(|name| recording.channel(name))
-                            .collect()
-                    },
-                );
-            let mut order = visible.clone();
-            order.extend(listed.iter().filter(|index| !visible.contains(index)));
-            let traces = (visible.iter().copied())
-                .filter(|&index| analog(channels[index].kind))
-                .map(TraceState::new)
-                .collect();
-            let lanes = (visible.into_iter())
-                .filter(|&index| lane(channels[index].kind))
-                .collect();
-
-            let mut state = ViewState::default();
-            if let Some(view) = stored.filter(|view| view.start.is_some() || view.end.is_some()) {
-                state.window =
-                    Window::At(view.start.unwrap_or(0)..view.end.unwrap_or(recording.length()));
-            }
-            (state, channels, traces, lanes, order)
+        let (stored, channels) = viewer.recording(|recording| {
+            let view = recording.stored_view().ok().flatten();
+            let stored = Stored::of(recording, view.as_ref());
+            (stored, recording.channels().to_vec())
         });
+        let visible = &stored.shown;
+        let mut order = visible.clone();
+        order.extend((0..channels.len()).filter(|index| !visible.contains(index)));
+        let traces = (visible.iter().copied())
+            .filter(|&index| analog(channels[index].kind))
+            .map(TraceState::new)
+            .collect();
+        let lanes = (visible.iter().copied())
+            .filter(|&index| lane(channels[index].kind))
+            .collect();
+        let mut state = ViewState::default();
+        state.window = stored.window();
 
         let (tables, recipe, decode_problem) = viewer.recording(|r| match r.analyses() {
             Ok((tables, mut problems)) => {
@@ -405,6 +398,9 @@ impl Capture {
             decoding: Decoding::new(tables, decode_problem),
             navigating: Navigating::default(),
             folding: Folding::default(),
+            stored,
+            had: Left::default(),
+            forgotten: false,
             length,
             press: None,
             picture: Picture::default(),

@@ -1,0 +1,207 @@
+//! How the capture stands, against how it was saved: what is kept of it as it's left, and what it
+//! opens again as.
+
+use std::ops::Range;
+
+use escapement_tickwave_egui::view::format::annotations::View;
+use escapement_tickwave_egui::view::{ChannelInfo, Recording};
+use escapement_tickwave_egui::{TraceState, Window, Y};
+
+use super::{Capture, Stage, analog, lane};
+use crate::left::{Changed, Leaving, Left};
+
+/// What the recording's stored view says of the rows and the stretch, by the recording it is of.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Stored {
+    /// The channels shown, in their order.
+    pub(super) shown: Vec<usize>,
+    /// The stretch, where it isn't the whole recording.
+    pub(super) stretch: Option<Range<i64>>,
+}
+
+impl Stored {
+    /// `view` over `recording`: every channel and all of it, where it says nothing of them. A
+    /// channel the recording doesn't have is passed over.
+    pub(super) fn of(recording: &Recording, view: Option<&View>) -> Self {
+        let shown = match view.and_then(|v| v.channels.as_ref()) {
+            // The kept file may be damaged, and a channel named twice would take another's place.
+            Some(names) => (names.iter().enumerate())
+                .filter(|(at, name)| !names[..*at].contains(name))
+                .filter_map(|(_, name)| recording.channel(name))
+                .collect(),
+            None => (0..recording.channels().len()).collect(),
+        };
+        let length = recording.length();
+        let stretch = view.map(|v| v.start.unwrap_or(0)..v.end.unwrap_or(length));
+        Self {
+            shown,
+            stretch: stretch.and_then(|s| part(s, length)),
+        }
+    }
+
+    /// Every one of the recording's `channels` shown, in its order.
+    fn every(&self, channels: &[ChannelInfo]) -> bool {
+        self.shown.iter().copied().eq(0..channels.len())
+    }
+
+    /// The view that `of` reads as this.
+    fn view(&self, channels: &[ChannelInfo]) -> View {
+        let named = |&c: &usize| Some(channels.get(c)?.name.clone());
+        View::default()
+            .with_channels(
+                (!self.every(channels)).then(|| self.shown.iter().filter_map(named).collect()),
+            )
+            .with_start(self.stretch.as_ref().map(|s| s.start))
+            .with_end(self.stretch.as_ref().map(|s| s.end))
+    }
+
+    pub(super) fn window(&self) -> Window {
+        match &self.stretch {
+            Some(stretch) => Window::At(stretch.clone()),
+            None => Window::Follow { span: i64::MAX },
+        }
+    }
+}
+
+/// `stretch`, where it isn't all of a recording `length` ticks long, or nothing.
+fn part(stretch: Range<i64>, length: i64) -> Option<Range<i64>> {
+    let whole = stretch.start <= 0 && stretch.end >= length;
+    (!whole && stretch.start < stretch.end).then_some(stretch)
+}
+
+/// `order` with the channels `shown` in their order, in the places they have between them: one that
+/// isn't shown keeps its place.
+fn ordered(order: &[usize], shown: &[usize]) -> Vec<usize> {
+    let mut next = shown.iter().copied();
+    (order.iter())
+        .map(|&c| match shown.contains(&c) {
+            true => next.next().unwrap_or(c),
+            false => c,
+        })
+        .collect()
+}
+
+impl Capture {
+    /// The recording as it stands, to be kept; none for a capture or a merge, which has no content
+    /// id until it's saved.
+    pub fn leaving(&self) -> Option<Leaving> {
+        if self.forgotten || !matches!(self.stage, Stage::Recording | Stage::Saved(_)) {
+            return None;
+        }
+        Some(Leaving {
+            id: self.viewer.recording(|r| r.content_id())?.to_string(),
+            now: self.stands(),
+            had: self.had.clone(),
+        })
+    }
+
+    /// The file has `left` of the recording `id` now.
+    pub fn kept_as(&mut self, id: &str, left: Left) {
+        let own = self.viewer.recording(|r| r.content_id());
+        if own.is_some_and(|own| own.to_string() == id) {
+            self.had = left;
+        }
+    }
+
+    /// The rows' heights and the traces, which the reader's gestures change.
+    #[cfg(test)]
+    pub fn rows_mut(
+        &mut self,
+    ) -> (
+        &mut std::collections::BTreeMap<usize, f32>,
+        &mut Vec<TraceState>,
+    ) {
+        (&mut self.state.heights, &mut self.traces)
+    }
+
+    /// Nothing is kept of it until it's opened again.
+    pub fn forget(&mut self) {
+        self.forgotten = true;
+    }
+
+    /// How it stands, in what differs from how it was saved.
+    fn stands(&self) -> Left {
+        let name = |c: usize| self.channels.get(c).map(|c| c.name.clone());
+        let shown: Vec<usize> = (self.order.iter().copied())
+            .filter(|&c| self.shows(c))
+            .collect();
+        let stretch = match &self.state.window {
+            Window::At(window) => part(window.clone(), self.length),
+            Window::Follow { .. } => None,
+        };
+        let now = Stored { shown, stretch };
+        Left {
+            view: (now != self.stored).then(|| Changed {
+                saved: self.stored.view(&self.channels),
+                mine: now.view(&self.channels),
+            }),
+            heights: (self.state.heights.iter())
+                .filter_map(|(&c, &height)| Some((name(c)?, height)))
+                .collect(),
+            scales: (self.traces.iter())
+                .filter_map(|t| match t.y {
+                    Y::Fixed { low, high } => Some((name(t.channel)?, (low, high))),
+                    Y::Fit => None,
+                })
+                .collect(),
+            cursors: self.cursors.resolved_ticks(),
+        }
+    }
+
+    /// Opens as `left`, which the file has of it.
+    pub fn open_as(&mut self, left: Left) {
+        self.stand(&left);
+        let [a, b] = left.cursors;
+        if let Some(a) = a {
+            self.cursors.place_a_at(a);
+        }
+        if let Some(b) = b {
+            self.cursors.place_b_at(b);
+        }
+        self.had = left;
+    }
+
+    /// Stands as `left`: as saved, but for what it has.
+    fn stand(&mut self, left: &Left) {
+        let index = |name: &String| self.channels.iter().position(|c| c.name == *name);
+        let mut now = self.stored.clone();
+        if let Some(Changed { saved, mine }) = &left.view {
+            let [saved, mine] =
+                [saved, mine].map(|v| self.viewer.recording(|r| Stored::of(r, Some(v))));
+            // The channels and the stretch each, where the sidecar says of it what it said then, or
+            // nothing: a copy may be without it.
+            if now.every(&self.channels) || saved.shown == now.shown {
+                now.shown = mine.shown;
+            }
+            if now.stretch.is_none() || saved.stretch == now.stretch {
+                now.stretch = mine.stretch;
+            }
+        }
+        self.order = ordered(&self.order, &now.shown);
+        self.state.window = now.window();
+        self.state.heights = (left.heights.iter())
+            .filter_map(|(name, &height)| Some((index(name)?, height)))
+            .collect();
+        let rows = |kind: fn(_) -> bool| -> Vec<usize> {
+            (self.ordered(kind).into_iter())
+                .filter(|c| now.shown.contains(c))
+                .collect()
+        };
+        let (traces, lanes) = (rows(analog), rows(lane));
+        self.traces = (traces.into_iter())
+            .map(|channel| TraceState {
+                channel,
+                y: self.scale(channel, left),
+            })
+            .collect();
+        self.lanes = lanes;
+    }
+
+    fn scale(&self, channel: usize, left: &Left) -> Y {
+        let ChannelInfo { name, .. } = &self.channels[channel];
+        match left.scales.get(name) {
+            Some(&(low, high)) if low < high && !self.fitted => Y::Fixed { low, high },
+            _ => Y::Fit,
+        }
+    }
+}
