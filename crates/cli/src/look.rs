@@ -228,23 +228,17 @@ fn answer(of: &Opened, channels: &[usize], span: &Range<i64>) -> Result<Answer> 
     let mut not_looked_at: Vec<NotLooked> =
         shown.iter().filter_map(|&c| teller.untold(c)).collect();
     let mut steady = teller.steady_clocks(span);
-    steady.retain_mut(|n| match n {
-        NotLooked::ClockNeverPauses {
-            clock, channels, ..
-        } => {
-            // A decoder that reads both has told.
-            let read = |c: &String| {
-                let has = |r: &answer::Reading, name: &String| {
-                    r.channels.iter().any(|p| p.channel == *name)
-                };
-                reads_as.iter().any(|r| has(r, c) && has(r, clock))
-            };
-            channels.retain(|c| !read(c) && (is_shown(clock) || is_shown(c)));
-            !channels.is_empty()
-        }
-        _ => true,
+    steady.retain_mut(|s| {
+        // A decoder that reads both has told.
+        let read = |c: &String| {
+            let has =
+                |r: &answer::Reading, name: &String| r.channels.iter().any(|p| p.channel == *name);
+            reads_as.iter().any(|r| has(r, c) && has(r, &s.clock))
+        };
+        (s.channels).retain(|c| !read(c) && (is_shown(&s.clock) || is_shown(c)));
+        !s.channels.is_empty()
     });
-    not_looked_at.extend(steady);
+    not_looked_at.extend(steady.into_iter().map(NotLooked::ClockNeverPauses));
     not_looked_at.extend(tried);
     let follows = (teller.told.follows.iter())
         .filter(|f| shown.contains(&f.channel) || shown.contains(&f.leader))

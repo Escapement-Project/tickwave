@@ -3,8 +3,10 @@
 use escapement_tickwave_format::model::Ratio;
 
 use super::against::{
-    Against, Axis, Compared, Earlier, Edges, Event, Held, Lengths, NotCompared, Pair, What,
+    Against, AnalogBurstsDiffer, Axis, BurstsDiffer, Compared, Earlier, Edges, Event, Held,
+    Lengths, NotCompared, Pair, What,
 };
+use super::answer::Unlike;
 use super::text::{FEW, ROWS, Side, TICK, counts, goes, left, names, on, protocols_but};
 use crate::question::{NAMED, Span, Ticks, Unknown, factor};
 use crate::words::{Values, all_of, count, figures, many, pastes, percent, quoted, shown};
@@ -193,27 +195,16 @@ impl Text<'_> {
     }
 
     fn difference(&self, c: &Compared) -> Vec<String> {
-        let mut lines = match &c.what {
-            What::Unlike { unlike } => {
-                let sides = self.side.as_ref().zip(self.name.as_ref());
-                let odd = unlike.as_ref().zip(sides).map(|(u, (side, name))| {
-                    let mut lines = side.odd(u.as_ref()?);
-                    lines[0] = format!("In {name} only, {}", lines[0]);
-                    Some(lines)
-                });
-                odd.recording.or(odd.against).unwrap_or_default()
-            }
-            what => vec![self.sentence(what)],
-        };
+        let mut lines = self.says(&c.what);
         for (k, line) in lines.iter_mut().enumerate() {
             *line = format!("{}{line}", if k == 0 { "  " } else { "    " });
         }
         lines
     }
 
-    /// What differs, in both. Something unlike the rest has lines of its own.
-    fn sentence(&self, what: &What) -> String {
-        match what {
+    /// What differs, in both: a line, or a few for something unlike the rest.
+    fn says(&self, what: &What) -> Vec<String> {
+        let line = match what {
             What::Interval {
                 from,
                 to,
@@ -249,7 +240,8 @@ impl Text<'_> {
                 let of = lasts_of(*of);
                 format!("{}: {of} {long}{}", shown(channel), self.longer(*lasts))
             }
-            What::Bursts { .. } | What::AnalogBursts { .. } => self.bursts(what),
+            What::Bursts(b) => self.bursts(b),
+            What::AnalogBursts(b) => self.analog_bursts(b),
             What::Level {
                 channel,
                 level,
@@ -285,8 +277,19 @@ impl Text<'_> {
                     shown(leader)
                 )
             }
-            What::Unlike { .. } => String::new(),
-        }
+            What::Unlike { unlike } => return self.unlike(unlike),
+        };
+        vec![line]
+    }
+
+    fn unlike(&self, unlike: &Pair<Option<Unlike>>) -> Vec<String> {
+        let sides = self.side.as_ref().zip(self.name.as_ref());
+        let odd = unlike.as_ref().zip(sides).map(|(u, (side, name))| {
+            let mut lines = side.odd(u.as_ref()?);
+            lines[0] = format!("In {name} only, {}", lines[0]);
+            Some(lines)
+        });
+        odd.recording.or(odd.against).unwrap_or_default()
     }
 
     fn interval(
@@ -340,59 +343,40 @@ impl Text<'_> {
         }
     }
 
-    fn bursts(&self, what: &What) -> String {
-        let mut said = Vec::new();
-        let tell_count = |n: &Option<Pair<u64>>| {
-            let count = n.map(|n| n.map(|n| many(n, "burst")));
-            count.map(|n| self.each(&n, ", "))
-        };
-        let channel = match what {
-            What::Bursts {
-                channel,
-                count,
-                edges,
-                apart,
-                source_tick,
-            } => {
-                said.extend(tell_count(count));
-                said.extend(edges.map(|edges| {
-                    let of = edges.map(|n| format!("bursts of {}", many(n, "edge")));
-                    self.each(&of, ", ")
-                }));
-                said.extend(apart.map(|apart| {
-                    let of = apart.zip(self.side.as_ref().zip(*source_tick));
-                    let of = of.map(|([least, most], (side, step))| {
-                        format!("{} apart", side.clock.between(least.0, most.0, step))
-                    });
-                    self.each(&of, ", ")
-                }));
-                channel
-            }
-            What::AnalogBursts {
-                channel,
-                over,
-                count,
-                mean,
-                values,
-            } => {
-                if let Some(count) = count {
-                    let of = count.zip(over.zip(values.as_ref()));
-                    let of = of.map(|(n, (over, values))| match over {
-                        Some(over) => format!("{} over {}", many(n, "burst"), values.say(over)),
-                        None => "none that high".to_owned(),
-                    });
-                    said.push(self.each(&of, ", "));
-                }
-                said.extend(mean.map(|mean| {
-                    let of = mean.zip(values.as_ref());
-                    let of = of.map(|(mean, v)| v.say(mean));
-                    format!("a burst averages {}", self.each(&of, ", "))
-                }));
-                channel
-            }
-            _ => return String::new(),
-        };
-        format!("{}: {}", shown(channel), said.join("; "))
+    fn bursts(&self, b: &BurstsDiffer) -> String {
+        let count = b
+            .count
+            .map(|count| self.each(&count.map(|n| many(n, "burst")), ", "));
+        let edges = b.edges.map(|edges| {
+            let of = edges.map(|n| format!("bursts of {}", many(n, "edge")));
+            self.each(&of, ", ")
+        });
+        let apart = b.apart.map(|apart| {
+            let of = apart.zip(self.side.as_ref().zip(b.source_tick));
+            let of = of.map(|([least, most], (side, step))| {
+                format!("{} apart", side.clock.between(least.0, most.0, step))
+            });
+            self.each(&of, ", ")
+        });
+        let said: Vec<String> = [count, edges, apart].into_iter().flatten().collect();
+        format!("{}: {}", shown(&b.channel), said.join("; "))
+    }
+
+    fn analog_bursts(&self, b: &AnalogBurstsDiffer) -> String {
+        let count = b.count.map(|count| {
+            let of = count.zip(b.over.zip(b.values.as_ref()));
+            let of = of.map(|(n, (over, values))| match over {
+                Some(over) => format!("{} over {}", many(n, "burst"), values.say(over)),
+                None => "none that high".to_owned(),
+            });
+            self.each(&of, ", ")
+        });
+        let mean = b.mean.map(|mean| {
+            let of = mean.zip(b.values.as_ref()).map(|(mean, v)| v.say(mean));
+            format!("a burst averages {}", self.each(&of, ", "))
+        });
+        let said: Vec<String> = [count, mean].into_iter().flatten().collect();
+        format!("{}: {}", shown(&b.channel), said.join("; "))
     }
 
     /// What was measured and is the same or nearly so, on a line.

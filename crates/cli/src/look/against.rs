@@ -179,34 +179,14 @@ pub enum What {
         #[serde(skip)]
         source_tick: Pair<Ratio>,
     },
-    /// Only what differs is there.
-    Bursts {
-        channel: String,
-        count: Option<Pair<u64>>,
-        /// How many edges most of them have.
-        edges: Option<Pair<u64>>,
-        /// From the shortest pause between two to the longest.
-        apart: Option<Pair<[Ticks; 2]>>,
-        #[serde(skip)]
-        source_tick: Pair<Ratio>,
-    },
+    Bursts(BurstsDiffer),
     Level {
         channel: String,
         level: Pair<Held>,
         #[serde(skip)]
         values: Pair<Values>,
     },
-    /// Only what differs is there.
-    AnalogBursts {
-        channel: String,
-        /// The value they go over. None in one that never goes that high.
-        over: Pair<Option<f64>>,
-        count: Option<Pair<u64>>,
-        /// The mean of most of them.
-        mean: Option<Pair<f64>>,
-        #[serde(skip)]
-        values: Pair<Values>,
-    },
+    AnalogBursts(AnalogBurstsDiffer),
     Lag {
         channel: String,
         leader: String,
@@ -221,7 +201,35 @@ pub enum What {
         picks_up: Pair<bool>,
     },
     /// Something unlike the rest of its channel in one of them only.
-    Unlike { unlike: Pair<Option<Unlike>> },
+    Unlike {
+        unlike: Pair<Option<Unlike>>,
+    },
+}
+
+/// Only what differs is there.
+#[derive(Debug, Serialize)]
+pub struct BurstsDiffer {
+    pub channel: String,
+    pub count: Option<Pair<u64>>,
+    /// How many edges most of them have.
+    pub edges: Option<Pair<u64>>,
+    /// From the shortest pause between two to the longest.
+    pub apart: Option<Pair<[Ticks; 2]>>,
+    #[serde(skip)]
+    pub source_tick: Pair<Ratio>,
+}
+
+/// Only what differs is there.
+#[derive(Debug, Serialize)]
+pub struct AnalogBurstsDiffer {
+    pub channel: String,
+    /// The value they go over. None in one that never goes that high.
+    pub over: Pair<Option<f64>>,
+    pub count: Option<Pair<u64>>,
+    /// The mean of most of them.
+    pub mean: Option<Pair<f64>>,
+    #[serde(skip)]
+    pub values: Pair<Values>,
 }
 
 #[derive(Debug, Serialize)]

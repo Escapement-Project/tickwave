@@ -5,8 +5,8 @@
 //! than that, and by more than a clock's rate moves from one run to the next.
 
 use super::against::{
-    APART, Axis, Compared, Earlier, Edges, Event, Held, Kept, Lengths, NotCompared, Pair, What,
-    begins, common, digital, events, few,
+    APART, AnalogBurstsDiffer, Axis, BurstsDiffer, Compared, Earlier, Edges, Event, Held, Kept,
+    Lengths, NotCompared, Pair, What, begins, common, digital, events, few,
 };
 use super::answer::{
     Analog, AnalogBursts, Answer, Asked, BUSY, Channel, Counts, Digital, Does, Follows, Level,
@@ -77,7 +77,7 @@ impl What {
             What::Edges { .. } => 1,
             What::Reading { .. } => 2,
             What::Length { .. } => 3,
-            What::Bursts { .. } | What::AnalogBursts { .. } => 4,
+            What::Bursts(_) | What::AnalogBursts(_) => 4,
             What::Level { .. } => 5,
             What::Lag { .. } => 6,
             What::PicksUp { .. } => 7,
@@ -426,13 +426,13 @@ impl Sides<'_> {
         let far = |most: f64, least: f64| most < least && Pair::new(most, least).by() > APART;
         let further = far(most.recording, least.against) || far(most.against, least.recording);
         if counts || edges.is_some() || further {
-            let what = What::Bursts {
+            let what = What::Bursts(BurstsDiffer {
                 channel: name.to_owned(),
                 count: counts.then_some(count),
                 edges: edges.map(|k| k.map(|k| k.edges)),
                 apart: further.then(|| b.map(|b| b.pauses)),
                 source_tick: d.map(|d| d.source_tick),
-            };
+            });
             found.differs(what, self.first(d));
         }
         counts || edges.is_some()
@@ -524,13 +524,13 @@ impl Sides<'_> {
                 Some(span) => self.see(span, 0.0),
                 None => (b.against.and_then(first)).and_then(|span| self.see_there(span, 0.0)),
             };
-            let what = What::AnalogBursts {
+            let what = What::AnalogBursts(AnalogBurstsDiffer {
                 channel: name.to_owned(),
                 over,
                 count: counts.then_some(count),
                 mean,
                 values: a.map(|a| a.values.clone()),
-            };
+            });
             found.differs(what, see);
         }
         true

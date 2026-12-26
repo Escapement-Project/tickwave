@@ -322,18 +322,27 @@ pub enum NotLooked {
         reason: Option<String>,
     },
     /// No rule looks at a channel that is worked out from others.
-    WorkedOut { channel: String },
-    /// Whether `channels` follow a clock that never pauses can't be told.
-    ClockNeverPauses {
-        clock: String,
-        channels: Vec<String>,
-        /// A place to see them at.
-        see: Span,
+    WorkedOut {
+        channel: String,
     },
+    ClockNeverPauses(Steady),
     /// The channels past the busiest ones, on which no protocol was tried.
-    TooMany { channels: Vec<String> },
+    TooMany {
+        channels: Vec<String>,
+    },
     /// The protocols tried. `tickwave decoders` has more.
-    OnlyProtocols { tried: Vec<&'static str> },
+    OnlyProtocols {
+        tried: Vec<&'static str>,
+    },
+}
+
+/// A clock that never pauses. Whether `channels` follow it can't be told.
+#[derive(Debug, Serialize)]
+pub struct Steady {
+    pub clock: String,
+    pub channels: Vec<String>,
+    /// A place to see them at.
+    pub see: Span,
 }
 
 impl Odd {
@@ -556,7 +565,7 @@ impl<'a> Teller<'a> {
 
     /// The clocks that never pause, each with the busy channels that may follow it: a follower shows by
     /// beginning anew with its leader after a pause.
-    pub fn steady_clocks(&self, within: &Range<i64>) -> Vec<NotLooked> {
+    pub fn steady_clocks(&self, within: &Range<i64>) -> Vec<Steady> {
         let count = self.told.channels.len();
         let alone = |c: usize| !self.told.follows.iter().any(|f| f.channel == c);
         let clocks = (0..count).filter(|&c| {
@@ -575,7 +584,7 @@ impl<'a> Teller<'a> {
                 let at = self.digital(*others.first()?)?.edges.first.first()?.0;
                 let d = self.digital(c)?;
                 let half = d.all.iter().max_by_key(|l| l.count)?.median * factor(self.step(c));
-                Some(NotLooked::ClockNeverPauses {
+                Some(Steady {
                     clock: self.name(c),
                     channels: self.names(others),
                     see: around([at, at], 20.0 * half, span(within)),

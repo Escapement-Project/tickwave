@@ -2,7 +2,7 @@
 
 use super::answer::{
     Analog, AnalogBurst, Answer, Burst, Bursts, Channel, Counts, Digital, Does, Edge, Follows,
-    Near, NotLooked, Odd, Port, Reading, Stretch, Unlike, around,
+    Near, NotLooked, Odd, Port, Reading, Steady, Stretch, Unlike, around,
 };
 use super::timed;
 use crate::question::{Class, NAMED, Span, Unknown, Which, as_picked, from_to, look_at};
@@ -667,8 +667,8 @@ impl Text<'_> {
             let mut rows: Vec<&NotLooked> = Vec::new();
             for n in &answer.not_looked_at {
                 match n {
-                    NotLooked::ClockNeverPauses { clock, .. } => {
-                        steady.push(shown(clock));
+                    NotLooked::ClockNeverPauses(s) => {
+                        steady.push(shown(&s.clock));
                         rows.extend((steady.len() <= 2).then_some(n));
                     }
                     n => rows.push(n),
@@ -709,11 +709,11 @@ impl Text<'_> {
                 "{}: worked out from others, and its own values weren't looked at",
                 shown(channel)
             ),
-            NotLooked::ClockNeverPauses {
+            NotLooked::ClockNeverPauses(Steady {
                 clock,
                 channels,
                 see,
-            } => {
+            }) => {
                 let go = if channels.len() == 1 { "goes" } else { "go" };
                 let clock_is = shown(clock);
                 let line = format!(
