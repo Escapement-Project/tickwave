@@ -546,6 +546,57 @@ looks at a part. The times it prints go into `--window` as they are, for `look` 
 `--json` prints one object for a script, with its times in the recording's ticks. Its `tickwave` key
 is the version that wrote it, since another version may find other things and name them otherwise.
 
+### Against one that works
+
+With a capture of a board that works and one of a board that doesn't, ask what differs:
+
+```sh
+tickwave look works.vcd --against fails.vcd
+```
+
+```text
+works.vcd: 200 ms, ticks of 1 ns, blake3:4b028e073721c878f594b860569b86ab1b93f3ecc97f2b01192ea4af6ad8f03e
+against fails.vcd: 200 ms, ticks of 1 ns, blake3:c194c60e2718db05562535fb53ec75701ad26fa248fff1c60d0116cc23518e61
+Both have VDD, PG, nRST, SCL and SDA.
+
+Lined up where VDD rises, at 5 ms in works.vcd and 8.2 ms in fails.vcd: a time in fails.vcd is 3.2 ms later. It's the earliest edge in both of a channel that was still before it.
+Compared 0 ms to 196.8 ms of works.vcd with 3.2 ms to 200 ms of fails.vcd.
+
+What differs
+  nRST rises 2.1 ms after PG rises in works.vcd, and 120 us after it in fails.vcd
+  I2C, SCL as scl and SDA as sda: 40 transfers and 80 bytes in works.vcd; 3 transfers, none answered in fails.vcd
+  SCL: 40 bursts in works.vcd, 3 bursts in fails.vcd; bursts of 56 edges in works.vcd, bursts of 20 edges in fails.vcd
+
+The same to within 0.97 %: SDA first falls 804.3 us and 796.5 us after nRST rises; PG rises 1.894 ms and 1.892 ms after VDD rises; SCL first falls 5 us after SDA first falls; SCL: pulses of 5 us; 1 more, as near or nearer
+
+What wasn't compared
+  Edges at other times, as other data would have them: SDA (694 and 24)
+  Protocols other than UART, SWD, I2C and CAN
+
+Next
+  each by itself, with what wasn't looked at in it:
+    tickwave look works.vcd
+    tickwave look fails.vcd
+  a picture of the same stretch of both, where the first of these differs:
+    tickwave render works.vcd --window 6.7ms..9.2ms -o look-1.png
+    tickwave render fails.vcd --window 9.9ms..12.4ms -o look-2.png
+```
+
+These two were made for the example. The second board lets go of reset too soon, and its sensor
+isn't answering yet when it's asked.
+
+Record the same signals on both boards, under the same names. The two are lined up by the earliest
+edge they share, on a channel that was still before it, so begin both recordings before the board
+powers up. The answer names that edge. If it's one that has nothing to do with the board, such as a
+button you pressed, the times counted from it mean nothing. Convert both captures without that
+channel, with a `--channel` for each one you keep, and compare those.
+
+Two boards never run alike to the nanosecond. Something seen a few times has to change by more than
+a tenth to be listed as a difference, and something seen often by more than it varies in either
+capture. The bytes on a bus aren't compared, only whether they're answered and how fast they come.
+
+`--window` is a part of the first capture, and the same part of the other once they're lined up.
+
 ## Describing a recording
 
 `tickwave info` says what's in a recording, or in a capture:

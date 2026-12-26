@@ -63,6 +63,10 @@ you don't know: its edges, the lengths of its pulses, its bursts or levels, whic
 which, and what's unlike the rest, with the channels whose edges are beside it. Where a line reads as
 UART, SWD, I2C or CAN, it gives the command that decodes it. `--json` gives the same to a script.
 
+`tickwave look works.vcd --against fails.vcd` says what differs between two captures, such as those
+of a board that works and one that doesn't: how long one edge comes after another, what a bus
+answers, how fast a clock runs, and what one channel does in only one of them.
+
 tickwave decodes UART, in both viewers and in `tickwave decode`. Each UART decoder reads one line,
 and gives its bytes, framing errors, wrong parity, breaks and glitches. You give it the baud rate,
 or have it measure the rate from the line. It marks the bytes that may not begin at a start bit,
