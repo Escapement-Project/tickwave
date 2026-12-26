@@ -2,8 +2,9 @@
 //! every key there is, which the Keys window and the menus read.
 
 use eframe::egui::Key;
+pub use escapement_tickwave_egui::keys::ITS_MENU;
 pub use escapement_tickwave_egui::keys::{CHOICES, FORM, KEYS as VIEWS, MENU, Place};
-use escapement_tickwave_egui::keys::{ITS_MENU, Keys, Press, Table};
+use escapement_tickwave_egui::keys::{Keys, Press, Table};
 
 /// Whatever has the focus.
 pub const ANYWHERE: Place = Place("Anywhere");
@@ -29,6 +30,10 @@ pub const CLOSE: Press = Press::Command(Key::W);
 pub const EVERY: Press = Press::Key(Key::F1);
 /// Taken after the views have had their pick: a plot, a scale or a list with the focus has its own.
 pub const WHOLE: Press = Press::Key(Key::Home);
+
+/// Moves an annotation among those of its file.
+pub const UP: Press = Press::Alt(Key::ArrowUp);
+pub const DOWN: Press = Press::Alt(Key::ArrowDown);
 
 pub static APP: Table = Table(&[
     Keys {
@@ -132,6 +137,11 @@ pub static APP: Table = Table(&[
         place: ANNOTATIONS,
         presses: ITS_MENU,
         does: "open the annotation's menu",
+    },
+    Keys {
+        place: ANNOTATIONS,
+        presses: &[UP, DOWN],
+        does: "move the annotation up, down in its file",
     },
     Keys {
         place: SIDE,

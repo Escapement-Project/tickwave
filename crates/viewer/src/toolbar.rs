@@ -1,5 +1,5 @@
 //! The toolbar, the window's row of controls at its head; and the row at its foot: the cursors'
-//! times, what is under way, and Save.
+//! times, what is under way, Discard changes…, and Save.
 
 use std::sync::atomic::Ordering;
 
@@ -93,16 +93,17 @@ impl App {
     /// times and the rest on one.
     pub(crate) fn foot_height(&self, ui: &Ui) -> f32 {
         let times = Capture::times_least(GAP) + buttons(ui, &["Clear", "Copy"]) + 2.0 * GAP;
-        let rest = SAID + GAP + self.end_width(ui) + 2.0 * SIDE;
-        match self.capture.is_some() && times + rest > ui.available_width() {
+        let width = ui.available_width();
+        let rest = SAID + GAP + self.end_width(ui, width) + 2.0 * SIDE;
+        match self.capture.is_some() && times + rest > width {
             true => FOOT + SECOND,
             false => FOOT,
         }
     }
 
     /// The row at the foot, `at`: the cursors' times, over the graph that gave `plot`, with Clear
-    /// and Copy, what is under way at input time `now`, and at its end Save, whose place is kept
-    /// while there is nothing to save. What was pressed goes in `pressed`.
+    /// and Copy, what is under way at input time `now`, and at its end Discard changes… and Save,
+    /// whose places are kept while there is nothing to save. What was pressed goes in `pressed`.
     pub(crate) fn foot(
         &mut self,
         ui: &mut Ui,
@@ -118,7 +119,8 @@ impl App {
         let two = at.height() > FOOT;
         let mut row = inside.with_max_y(at.top() + FOOT);
         let from_left = Layout::left_to_right(Align::Center);
-        let end = self.end_width(ui);
+        let end = self.end_width(ui, at.width());
+        let discard = discard(at.width());
         if let Some(capture) = &mut self.capture {
             let marks = buttons(ui, &["Clear", "Copy"]);
             let room = match two {
@@ -173,7 +175,7 @@ impl App {
         }
         let at = row.with_min_x(row.right() - end);
         let build = UiBuilder::new().id_salt("save").max_rect(at);
-        ui.scope_builder(build.layout(from_left), |ui| self.end(ui, pressed));
+        ui.scope_builder(build.layout(from_left), |ui| self.end(ui, discard, pressed));
     }
 
     /// The problem the row at the foot, `foot`, cuts short, whole, in a box over what is above it,
@@ -267,15 +269,22 @@ impl App {
         (self.capture.as_ref()).is_some_and(|c| matches!(c.stage, Stage::Saved(_)))
     }
 
-    /// The width of Save's place, whatever stands in it: for a converted capture as wide as Save
-    /// with its name; and of Shape again before it.
-    fn end_width(&self, ui: &Ui) -> f32 {
+    /// The width of Save's place in a row of `width`, whatever stands in it: for a converted
+    /// capture as wide as Save with its name; of Discard changes… before it on a recording; and of
+    /// Shape again before that.
+    fn end_width(&self, ui: &Ui, width: f32) -> f32 {
         let place = match self.end_of() {
             End::Capture(name) | End::Cancel(name) => {
                 let save = buttons(ui, &[&format!("Save {name}")]).min(SAVE);
                 save.max(buttons(ui, &["Cancel"]))
             }
-            End::Notes(_) | End::Nothing => buttons(ui, &["Save"]),
+            End::Notes(_) | End::Nothing => {
+                let save = buttons(ui, &["Save"]);
+                match self.capture.is_some() {
+                    true => buttons(ui, &[discard(width)]) + 8.0 + save,
+                    false => save,
+                }
+            }
         };
         match self.shapes_again() {
             true => place + buttons(ui, &[SHAPE_AGAIN]) + 8.0,
@@ -283,11 +292,18 @@ impl App {
         }
     }
 
-    /// Shape again, where the recording can be, and what stands in Save's place.
-    fn end(&self, ui: &mut Ui, pressed: &mut Pressed) {
+    /// Shape again, where the recording can be, and what stands in Save's place, `discard` the
+    /// words of the button that puts the notes back.
+    fn end(&self, ui: &mut Ui, discard: &str, pressed: &mut Pressed) {
         ui.spacing_mut().item_spacing.x = 8.0;
         if self.shapes_again() && ui.button(SHAPE_AGAIN).clicked() {
             pressed.capture = Some(OfCapture::ShapeAgain);
+        }
+        if matches!(self.end_of(), End::Notes(_)) {
+            let on =
+                self.asked().is_none() && (self.capture.as_ref()).is_some_and(Capture::discards);
+            let button = ui.add_enabled(on, egui::Button::new(discard));
+            pressed.discard |= button.clicked();
         }
         let size = vec2(ui.available_width(), look::TALL);
         match self.end_of() {
@@ -360,9 +376,12 @@ impl App {
         if let Some(saves) = shaping.and_then(Shaping::saves) {
             return Some(Said::Live(saves));
         }
-        (self.capture.as_ref())
-            .and_then(Capture::status_line)
-            .map(Said::Plain)
+        let capture = self.capture.as_ref()?;
+        let says = match capture.editing() {
+            true => Said::Live,
+            false => Said::Plain,
+        };
+        capture.status_line().map(says)
     }
 }
 
@@ -373,6 +392,15 @@ fn buttons(ui: &Ui, words: &[&str]) -> f32 {
     (words.iter())
         .map(|w| (text_width(ui, w, &font) + padding).ceil())
         .sum()
+}
+
+/// The words of the button that puts the notes back as last saved, fewer in a `width` where what
+/// the row says needs the room.
+fn discard(width: f32) -> &'static str {
+    match width < 600.0 {
+        true => "Discard…",
+        false => "Discard changes…",
+    }
 }
 
 fn said_width(ui: &Ui, words: &str) -> f32 {

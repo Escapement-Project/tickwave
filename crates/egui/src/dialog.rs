@@ -15,8 +15,8 @@
 use std::collections::BTreeMap;
 
 use egui::{
-    Align, Align2, Button, ComboBox, Frame, Grid, Id, Key, Layout, Modal, Response, RichText,
-    ScrollArea, TextEdit, Ui, vec2,
+    Align, Align2, Button, ComboBox, Id, Key, Label, Layout, Response, RichText, TextEdit,
+    TextStyle, TextWrapMode, Ui, WidgetText,
 };
 use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Registry};
 use escapement_tickwave_decode::{
@@ -29,6 +29,7 @@ use escapement_tickwave_present::decoding::{
 
 use crate::decode::shown_as;
 use crate::keys::{self, KEYS};
+use crate::modal::{self, Rows};
 use crate::palette::Palette;
 use crate::panel::pick::{self, Choice, Pick};
 
@@ -219,13 +220,13 @@ struct Form {
 
 /// How many recent picks lead the list.
 const RECENT_AT_MOST: usize = 3;
-/// The dialog's widest, in points: on a narrower screen, its width less `GUTTER` either side. Its
-/// top at `TOP` of the screen's height down, `GUTTER` at least.
-const WIDTH: f32 = 480.0;
-const GUTTER: f32 = 16.0;
-const TOP: f32 = 0.08;
-/// A whole number, a time or a list's row as typed, wide enough for a 32-bit word in hex.
-const TYPED: f32 = 96.0;
+/// The dialog's widest, in points.
+const WIDTH: f32 = 520.0;
+/// A field's width: enough for a 32-bit word in hex, or a channel's name.
+const FIELD: f32 = 150.0;
+/// The room between two settings of a form, besides what is between any two things: each may have
+/// a few lines under it.
+const BETWEEN: f32 = 8.0;
 
 /// Setting `decl`'s value `v` as a form holds it: a value this version doesn't know as empty text.
 fn value_of(decl: &SettingDecl, v: &Setting) -> Typed {
@@ -304,15 +305,25 @@ impl<'a> Dialog<'a> {
     }
 
     fn text(&self, t: impl Into<String>) -> RichText {
-        RichText::new(t)
-            .font(self.palette.labels.clone())
-            .color(self.palette.ink)
+        RichText::new(t).color(self.palette.ink)
     }
 
     fn quiet(&self, t: impl Into<String>) -> RichText {
-        RichText::new(t)
-            .font(self.palette.labels.clone())
-            .color(self.palette.ink_2)
+        RichText::new(t).color(self.palette.ink_2)
+    }
+
+    /// A field to type `text` in.
+    fn field<'t>(&self, text: &'t mut String) -> TextEdit<'t> {
+        TextEdit::singleline(text)
+            .font(self.palette.figures.clone())
+            .align(Align2::LEFT_CENTER)
+            .desired_width(FIELD)
+    }
+
+    /// What is said of the thing over it, smaller than that.
+    fn aside(&self, ui: &Ui, t: impl Into<String>) -> RichText {
+        let body = egui::TextStyle::Body.resolve(ui.style()).size;
+        self.quiet(t).size((0.9 * body).round())
     }
 
     fn figures(&self, t: impl Into<String>) -> RichText {
@@ -348,46 +359,23 @@ impl<'a> Dialog<'a> {
         }
         let mut opening = std::mem::take(&mut self.state.opening);
         let was_opening = opening;
-        let screen = ctx.content_rect();
-        let width = (screen.width() - 2.0 * GUTTER).min(WIDTH);
-        let frame = Frame::popup(&ctx.global_style())
-            .fill(self.palette.surface)
-            .stroke(egui::Stroke::new(1.0, self.palette.hair));
-        // Its top fixed, so nothing in it moves as what it holds grows or shrinks: what is left under
-        // it, less the gutter, its frame's margin and its stroke, is for it to scroll in.
-        let top = (screen.height() * TOP).max(GUTTER);
-        let room = screen.height() - top - GUTTER - frame.total_margin().sum().y;
         let add = ui.make_persistent_id("tickwave decoder dialog add");
         let id = ui.make_persistent_id("tickwave decoder dialog");
-        // Below its dropdowns' lists, which open in the foreground. In one order with it, a list
-        // opened again by a press and release in one frame stays under the dialog.
-        let area = Modal::default_area(id)
-            .order(egui::Order::Middle)
-            .anchor(Align2::CENTER_TOP, vec2(0.0, top));
-        let shown = Modal::new(id)
-            .area(area)
-            .backdrop_color(self.palette.ink.gamma_multiply(0.3))
-            .frame(frame)
-            .show(ctx, |ui| {
-                ui.set_width(width - frame.total_margin().sum().x);
-                // The room under its top, not the height it last had, which an area keeps for its
-                // content: else a page taller than the one before scrolls in the old one's height.
-                ui.set_max_height(room);
-                let measures = ui.is_sizing_pass();
-                let act = ScrollArea::vertical()
-                    .max_height(room)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| match self.state.form.take() {
-                        Some(mut form) => {
-                            let act = self.form(ui, &mut form, stack, &mut opening);
-                            self.state.form = Some(form);
-                            act
-                        }
-                        None => self.add_page(ui, stack, add, &mut opening),
-                    })
-                    .inner;
-                (act, measures)
-            });
+        let palette = self.palette;
+        let shown = modal::parts(ctx, palette, id, WIDTH, |ui| {
+            let measures = ui.is_sizing_pass();
+            let act = match self.state.form.take() {
+                Some(mut form) => {
+                    let act = self.form(ui, &mut form, stack, &mut opening);
+                    self.state.form = Some(form);
+                    act
+                }
+                None => modal::body(ui, add.with("page"), 0.0, |ui| {
+                    self.add_page(ui, stack, add, &mut opening)
+                }),
+            };
+            (act, measures)
+        });
         // A pass that only measured it drew nothing to take the focus: the next one gives it.
         self.state.opening |= was_opening && shown.inner.1;
         // A dropdown open as the frame began takes Escape itself; else Escape cancels.
@@ -507,7 +495,7 @@ impl<'a> Dialog<'a> {
         let first: Vec<usize> = (self.state.recent.iter())
             .filter_map(|w| offers.iter().position(|o| o.words == *w))
             .collect();
-        ui.label(self.text("Add decoder").strong());
+        modal::title(ui, self.palette, "Add decoder");
         let taken = pick::filtered(
             ui,
             self.palette,
@@ -549,6 +537,7 @@ impl<'a> Dialog<'a> {
             .collect();
         self.cited(ui, &orphans);
         let mut act = Act::Keep;
+        ui.add_space(modal::OVER);
         // In a row of its own: laid out from the right alone, it would take all the room left.
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -572,7 +561,7 @@ impl<'a> Dialog<'a> {
         // Last, so what it says moves nothing.
         if !self.state.loaded.is_empty() {
             let said = self.quiet(self.state.loaded.clone());
-            ui.add(egui::Label::new(said).wrap());
+            ui.add(Label::new(said).wrap());
         }
         act
     }
@@ -586,8 +575,8 @@ impl<'a> Dialog<'a> {
         ui.add_space(6.0);
         ui.label(self.text("Cited").strong());
         for (citation, state) in lines {
-            ui.add(egui::Label::new(self.figures(citation.clone())).truncate());
-            ui.add(egui::Label::new(self.quiet(state.clone())).truncate());
+            ui.add(Label::new(self.figures(citation.clone())).truncate());
+            ui.add(Label::new(self.quiet(state.clone())).truncate());
         }
     }
 
@@ -631,93 +620,30 @@ impl<'a> Dialog<'a> {
         let registry = stack.registry;
         let edited =
             (form.edits.as_deref()).and_then(|id| stack.analyses.iter().position(|a| a.id == id));
-        ui.label(self.text(form.title.clone()).strong());
-        if let Some(k) = edited {
-            let a = &stack.analyses[k];
-            let def = a.definition;
-            let reads = a
-                .reads
-                .map(|r| format!(", reading {}", stack.analyses[r].label));
-            let said = format!(
-                "{} decoder, version {}{}",
-                def.name,
-                def.version,
-                reads.unwrap_or_default()
-            );
-            ui.add(egui::Label::new(self.quiet(said)).wrap())
-                .on_hover_text(format!("{} {}", def.name, def.version));
-            // In plain words, wrapped where the dialog is narrow rather than cut; the worker's on
-            // hover.
-            ui.add(egui::Label::new(self.quiet(a.record_said.clone())).wrap())
-                .on_hover_text(format!("{}\n{}", a.record_said, a.record));
-            // One line, whole on hover where it's cut: it says why a decoder stopped, as it does,
-            // and moves nothing of the form.
-            ui.add(egui::Label::new(self.figures(a.pass.clone())).truncate());
-            // Why it may decode nothing, while it has decoded none.
-            if let Some(why) = a.why_none.as_deref().filter(|_| a.items == 0) {
-                ui.add(egui::Label::new(self.quiet(why)).wrap());
-            }
-        }
-        let mut ready = true;
-        // Enter in a field saves, as Save does.
-        let mut entered = false;
+        modal::title(ui, self.palette, form.title.clone());
         let tables = form.tables.clone();
-        for (t, table) in form.tables.iter_mut().enumerate() {
-            let Some(entry) = registry.find(&table.decoder, table.version) else {
-                continue;
-            };
-            let def = entry.definition();
-            if tables.len() > 1 {
-                ui.add_space(4.0);
-                ui.label(self.text(table.label.clone().unwrap_or_else(|| entry.label.clone())));
-            }
-            let stacked = (table.inputs.iter()).any(|(_, i)| matches!(i, Input::Analysis(_)));
-            if !stacked && def.wire_input().is_some() {
-                ready &= self.ports(ui, (t, table), &mut form.lines, def, stack, opening);
-            }
-            let input = input_of(def, table, &tables, stack.recipe);
-            // Where the analysis as bound differs from the recording's tables, their value: what
-            // the form holds as it is typed moves nothing under the pointer.
-            let bound = edited.map(|k| &stack.analyses[k]);
-            let held = bound
-                .map(|a| held(a.definition, a.bound))
-                .unwrap_or_default();
-            for (_, decl) in applying(def, input) {
-                let name = decl.name.as_ref();
-                let now = held
-                    .iter()
-                    .find(|(n, _)| n == name)
-                    .map(|(_, v)| settings::said(decl, v));
-                let was = (bound.into_iter().flat_map(|a| a.recorded.iter()))
-                    .find(|(n, _)| n == name)
-                    .map(|(_, v)| settings::said(decl, v))
-                    .filter(|v| now.as_ref() != Some(v));
-                entered |= ui
-                    .push_id(("dialog form setting", t, name), |ui| {
-                        self.setting(ui, &mut form.values, t, decl, was, &form.refused, opening)
-                    })
-                    .inner;
-            }
+        let refused = (form.refused.as_ref()).map(|(why, _)| self.text(format!("Not done: {why}")));
+        let mut under = modal::buttons_height(ui);
+        if let Some(why) = &refused {
+            let (wrap, room) = (Some(TextWrapMode::Wrap), ui.available_width());
+            let why = WidgetText::from(why.clone()).into_galley(ui, wrap, room, TextStyle::Body);
+            under += why.size().y + ui.spacing().item_spacing.y;
         }
-        if let Some(k) = edited {
-            let id = stack.analyses[k].id;
-            let lines: Vec<_> = (stack.cited.iter())
-                .filter(|(c, _)| cited_id(c) == id)
-                .collect();
-            self.cited(ui, &lines);
-        }
-        if let Some((why, _)) = &form.refused {
-            ui.add(egui::Label::new(self.text(format!("Not done: {why}"))).wrap());
+        let (ready, entered) = modal::body(ui, Id::unique(&form.title), under, |ui| {
+            self.fields(ui, form, stack, edited, opening)
+        });
+        if let Some(why) = refused {
+            ui.add(Label::new(why).wrap());
         }
         let mut act = Act::Keep;
         // Under an id of their own, as the lines over them come and go.
         ui.push_id("dialog form buttons", |ui| {
-            ui.horizontal(|ui| {
+            modal::buttons(ui, &["Reset", "Cancel", "Save"], |ui| {
                 let reset = ui
                     .button("Reset")
                     .on_hover_text("Every setting at its default");
                 let cancel = ui.button("Cancel");
-                let save = ui.add_enabled(ready, Button::new("Save"));
+                let save = modal::primary(ui, self.palette, ready, "Save");
                 // A form with no port or setting: Save takes the focus, or Cancel where it waits.
                 first(opening, if ready { &save } else { &cancel });
                 if reset.clicked() {
@@ -753,13 +679,110 @@ impl<'a> Dialog<'a> {
         act
     }
 
+    /// What a form holds between its title and its buttons: of an analysis it edits, what that is
+    /// and how far it has come, then its ports and its settings. Whether each port that needs a
+    /// channel has one, and whether Enter was pressed in a field, which saves as Save does.
+    fn fields(
+        &self,
+        ui: &mut Ui,
+        form: &mut Form,
+        stack: &Stack<'_>,
+        edited: Option<usize>,
+        opening: &mut bool,
+    ) -> (bool, bool) {
+        let registry = stack.registry;
+        let tables = form.tables.clone();
+        let (mut ready, mut entered) = (true, false);
+        if let Some(k) = edited {
+            let a = &stack.analyses[k];
+            let def = a.definition;
+            let reads = a
+                .reads
+                .map(|r| format!(", reading {}", stack.analyses[r].label));
+            let said = format!(
+                "{} decoder, version {}{}",
+                def.name,
+                def.version,
+                reads.unwrap_or_default()
+            );
+            modal::inset(ui, self.palette, |ui| {
+                ui.add(Label::new(self.quiet(said)).wrap())
+                    .on_hover_text(format!("{} {}", def.name, def.version));
+                // In plain words, wrapped where the dialog is narrow rather than cut; the worker's
+                // on hover.
+                ui.add(Label::new(self.quiet(a.record_said.clone())).wrap())
+                    .on_hover_text(format!("{}\n{}", a.record_said, a.record));
+                // One line, whole on hover where it's cut: it says why a decoder stopped, as it
+                // does, and moves nothing of the form.
+                ui.add(Label::new(self.figures(a.pass.clone())).truncate());
+                // Why it may decode nothing, while it has decoded none.
+                if let Some(why) = a.why_none.as_deref().filter(|_| a.items == 0) {
+                    ui.add(Label::new(self.quiet(why)).wrap());
+                }
+            });
+        }
+        let names = self.names(form, stack);
+        let rows = Rows::new(ui, names.iter().map(String::as_str));
+        for (t, table) in form.tables.iter_mut().enumerate() {
+            let Some(entry) = registry.find(&table.decoder, table.version) else {
+                continue;
+            };
+            let def = entry.definition();
+            ui.add_space(BETWEEN);
+            if tables.len() > 1 {
+                ui.separator();
+                let named = table.label.clone().unwrap_or_else(|| entry.label.clone());
+                ui.label(self.text(named).strong());
+            }
+            let stacked = (table.inputs.iter()).any(|(_, i)| matches!(i, Input::Analysis(_)));
+            if !stacked && def.wire_input().is_some() {
+                ready &= self.ports(ui, &rows, (t, table), &mut form.lines, def, stack, opening);
+            }
+            let input = input_of(def, table, &tables, stack.recipe);
+            // Where the analysis as bound differs from the recording's tables, their value: what
+            // the form holds as it is typed moves nothing under the pointer.
+            let bound = edited.map(|k| &stack.analyses[k]);
+            let held = bound
+                .map(|a| held(a.definition, a.bound))
+                .unwrap_or_default();
+            for (_, decl) in applying(def, input) {
+                let name = decl.name.as_ref();
+                let now = held
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, v)| settings::said(decl, v));
+                let was = (bound.into_iter().flat_map(|a| a.recorded.iter()))
+                    .find(|(n, _)| n == name)
+                    .map(|(_, v)| settings::said(decl, v))
+                    .filter(|v| now.as_ref() != Some(v));
+                let (values, refused) = (&mut form.values, &form.refused);
+                ui.add_space(BETWEEN);
+                entered |= ui
+                    .push_id(("dialog form setting", t, name), |ui| {
+                        self.setting(ui, &rows, values, t, decl, was, refused, opening)
+                    })
+                    .inner;
+            }
+        }
+        if let Some(k) = edited {
+            let id = stack.analyses[k].id;
+            let lines: Vec<_> = (stack.cited.iter())
+                .filter(|(c, _)| cited_id(c) == id)
+                .collect();
+            self.cited(ui, &lines);
+        }
+        (ready, entered)
+    }
+
     /// Table `table`'s wire ports, each a chooser of the recording's channels named with their
     /// edges, "none" for an optional one. Over a run of lines that comes in several counts, a chooser
     /// of how many, whose ports past that aren't shown and give up their channels. Whether each port
     /// that needs a channel has one; under them, what a run lacks.
+    #[expect(clippy::too_many_arguments, reason = "each is the form's own")]
     fn ports(
         &self,
         ui: &mut Ui,
+        rows: &Rows,
         (t, table): (usize, &mut Planned),
         chosen_lines: &mut BTreeMap<(usize, usize), u8>,
         def: &Definition,
@@ -778,111 +801,125 @@ impl<'a> Dialog<'a> {
                     .unwrap_or_else(covering)
             })
             .collect();
-        Grid::new(("dialog form ports", table.id.clone()))
-            .num_columns(2)
-            .show(ui, |ui| {
-                for (k, p) in def.ports.iter().enumerate() {
-                    let runs = def.lines.iter().enumerate();
-                    if let Some((run, l)) = runs.clone().find(|(_, l)| l.places().start == k) {
-                        let chosen = &mut counts[run];
-                        if l.counts.len() > 1 {
-                            self.count_of(ui, &table.id, l, chosen);
-                            chosen_lines.insert((t, run), *chosen);
-                        }
-                        let past = l.ports.iter().skip(usize::from(*chosen));
-                        for p in past {
-                            table.inputs.retain(|(n, _)| p.name != n.as_str());
-                        }
-                    }
-                    if (runs.clone())
-                        .any(|(run, l)| l.places().skip(counts[run].into()).any(|place| place == k))
-                    {
-                        continue;
-                    }
-                    let called = p.called();
-                    let named =
-                        format!("{}: {called}", table.label.as_deref().unwrap_or(&table.id));
-                    let port = ui.label(self.quiet(called.to_string()));
-                    if let Some(about) = &p.about {
-                        port.clone().on_hover_text(about.to_string());
-                    }
-                    let at = table.inputs.iter().position(|(n, _)| p.name == n.as_str());
-                    let chosen = at.and_then(|k| match &table.inputs[k].1 {
-                        Input::Channel(c) => Some(c.clone()),
-                        Input::Analysis(_) => None,
-                    });
-                    let mut pick = chosen.clone();
-                    let chooser = ComboBox::from_id_salt((
-                        "dialog form port",
-                        table.id.clone(),
-                        p.name.to_string(),
-                    ))
-                    .selected_text(self.figures(pick.as_deref().map_or("none", |c| stack.name(c))))
-                    .show_ui(ui, |ui| {
-                        if p.optional {
-                            ui.selectable_value(&mut pick, None, "none");
-                        }
-                        for c in stack.channels {
-                            ui.selectable_value(
-                                &mut pick,
-                                Some(c.clone()),
-                                channel_named(stack.running, c, stack.name(c)),
-                            );
-                        }
-                    })
-                    .response
-                    .labelled_by(port.id);
-                    first(opening, &chooser);
-                    chooser.on_hover_text(named);
-                    if pick != chosen {
-                        if let Some(k) = at {
-                            table.inputs.remove(k);
-                        }
-                        if let Some(c) = pick.clone() {
-                            table.inputs.push((p.name.to_string(), Input::Channel(c)));
-                        }
-                    }
-                    ready &= pick.is_some() || p.optional;
-                    ui.end_row();
+        for (k, p) in def.ports.iter().enumerate() {
+            let runs = def.lines.iter().enumerate();
+            if let Some((run, l)) = runs.clone().find(|(_, l)| l.places().start == k) {
+                let chosen = &mut counts[run];
+                if l.counts.len() > 1 {
+                    self.count_of(ui, rows, &table.id, l, chosen);
+                    chosen_lines.insert((t, run), *chosen);
                 }
+                let past = l.ports.iter().skip(usize::from(*chosen));
+                for p in past {
+                    table.inputs.retain(|(n, _)| p.name != n.as_str());
+                }
+            }
+            if (runs.clone())
+                .any(|(run, l)| l.places().skip(counts[run].into()).any(|place| place == k))
+            {
+                continue;
+            }
+            let called = p.called();
+            let named = format!("{}: {called}", table.label.as_deref().unwrap_or(&table.id));
+            let at = table.inputs.iter().position(|(n, _)| p.name == n.as_str());
+            let chosen = at.and_then(|k| match &table.inputs[k].1 {
+                Input::Channel(c) => Some(c.clone()),
+                Input::Analysis(_) => None,
             });
+            let mut pick = chosen.clone();
+            rows.row(ui, self.quiet(called.to_string()), |ui, port| {
+                if let Some(about) = &p.about {
+                    port.clone().on_hover_text(about.to_string());
+                }
+                let chooser = ComboBox::from_id_salt((
+                    "dialog form port",
+                    table.id.clone(),
+                    p.name.to_string(),
+                ))
+                .width(FIELD)
+                .selected_text(self.figures(pick.as_deref().map_or("none", |c| stack.name(c))))
+                .show_ui(ui, |ui| {
+                    if p.optional {
+                        ui.selectable_value(&mut pick, None, "none");
+                    }
+                    for c in stack.channels {
+                        ui.selectable_value(
+                            &mut pick,
+                            Some(c.clone()),
+                            channel_named(stack.running, c, stack.name(c)),
+                        );
+                    }
+                })
+                .response
+                .labelled_by(port.id);
+                first(opening, &chooser);
+                chooser.on_hover_text(named);
+            });
+            if pick != chosen {
+                if let Some(k) = at {
+                    table.inputs.remove(k);
+                }
+                if let Some(c) = pick.clone() {
+                    table.inputs.push((p.name.to_string(), Input::Channel(c)));
+                }
+            }
+            ready &= pick.is_some() || p.optional;
+        }
         for (l, &count) in def.lines.iter().zip(&counts) {
             if let Err(wrong) = l.check(count, |k| given(table, &l.ports[k])) {
                 ready = false;
-                ui.add(egui::Label::new(self.quiet(wrong.to_string())).wrap());
+                ui.add(Label::new(self.quiet(wrong.to_string())).wrap());
             }
         }
         ready
     }
 
     /// A row that chooses how many of the lines `l` table `id` reads.
-    fn count_of(&self, ui: &mut Ui, id: &str, l: &LinesDecl, count: &mut u8) {
+    fn count_of(&self, ui: &mut Ui, rows: &Rows, id: &str, l: &LinesDecl, count: &mut u8) {
         let says = |n: u8| match n {
             0 => "none".to_owned(),
             n => n.to_string(),
         };
-        let label = ui.label(self.quiet(l.name.to_string()));
-        ComboBox::from_id_salt(("dialog form lines", id.to_owned(), l.name.to_string()))
-            .selected_text(self.figures(says(*count)))
-            .width(0.0)
-            .show_ui(ui, |ui| {
-                for &n in &l.counts {
-                    ui.selectable_value(count, n, says(n));
-                }
-            })
-            .response
-            .labelled_by(label.id);
-        ui.end_row();
+        rows.row(ui, self.quiet(l.name.to_string()), |ui, label| {
+            ComboBox::from_id_salt(("dialog form lines", id.to_owned(), l.name.to_string()))
+                .selected_text(self.figures(says(*count)))
+                .width(FIELD)
+                .show_ui(ui, |ui| {
+                    for &n in &l.counts {
+                        ui.selectable_value(count, n, says(n));
+                    }
+                })
+                .response
+                .labelled_by(label.id);
+        });
     }
 
-    /// Setting `decl` of table `t`: its label, its key on hover; one control of its type at the
-    /// form's value; its default beside it, and `was`, the recording's tables' value where the
-    /// analysis differs from them; what it does under it. Marked where Save was refused for it.
+    /// The names of `form`'s rows.
+    fn names(&self, form: &Form, stack: &Stack<'_>) -> Vec<String> {
+        let mut names = vec![];
+        for table in &form.tables {
+            let Some(entry) = stack.registry.find(&table.decoder, table.version) else {
+                continue;
+            };
+            let def = entry.definition();
+            names.extend(def.ports.iter().map(|p| p.called().to_string()));
+            names.extend(def.lines.iter().map(|l| l.name.to_string()));
+            let input = input_of(def, table, &form.tables, stack.recipe);
+            let settings = applying(def, input).into_iter();
+            names.extend(settings.map(|(_, d)| settings::named(d).to_owned()));
+        }
+        names
+    }
+
+    /// The row of setting `decl` of table `t`: its label, its key on hover; one control of its type
+    /// at the form's value; its default beside it, and `was`, the recording's tables' value where
+    /// the analysis differs from them; what it does under it. Marked where Save was refused for it.
     /// Whether Enter was pressed in its field.
     #[expect(clippy::too_many_arguments, reason = "each is the setting's own")]
     fn setting(
         &self,
         ui: &mut Ui,
+        rows: &Rows,
         values: &mut BTreeMap<(usize, String), Typed>,
         t: usize,
         decl: &SettingDecl,
@@ -894,105 +931,105 @@ impl<'a> Dialog<'a> {
         let Some(value) = values.get_mut(&key) else {
             return false;
         };
+        let marked = (refused.as_ref()).is_some_and(|(_, at)| at.as_ref() == Some(&key));
+        let named = settings::named(decl);
+        let name = match was.is_some() || marked {
+            true => self.text(named),
+            false => self.quiet(named),
+        };
+        rows.row(ui, name, |ui, label| {
+            let label = label.clone().on_hover_text(decl.name.to_string());
+            ui.spacing_mut().item_spacing.y = 4.0;
+            let entered = ui.horizontal_wrapped(|ui| {
+                let entered = self.control(ui, value, (t, decl), label.id, opening);
+                if let Some(d) = default_of(decl) {
+                    ui.label(self.quiet(format!("default {}", settings::said(decl, &d))));
+                }
+                if let Some(v) = &was {
+                    ui.label(self.quiet(format!("recording's: {v}")));
+                }
+                entered
+            });
+            if marked {
+                let takes = self.text(settings::takes(decl));
+                ui.label(takes.color(self.palette.attention_ink));
+            }
+            if let Some(about) = &decl.about {
+                ui.add(Label::new(self.aside(ui, about.to_string())).wrap());
+            }
+            entered.inner
+        })
+    }
+
+    /// Setting `decl` of table `t`'s control, holding `value` and named by the label `id`. Whether
+    /// Enter was pressed in its field.
+    fn control(
+        &self,
+        ui: &mut Ui,
+        value: &mut Typed,
+        (t, decl): (usize, &SettingDecl),
+        id: Id,
+        opening: &mut bool,
+    ) -> bool {
         let mut entered = false;
-        let enter =
-            |r: &egui::Response| r.lost_focus() && KEYS.pressed(&r.ctx, keys::FORM, Key::Enter);
-        let named = settings::named(decl).to_owned();
-        let marked = refused
-            .as_ref()
-            .is_some_and(|(_, at)| at.as_ref() == Some(&key));
-        ui.horizontal_wrapped(|ui| {
-            let label = match was.is_some() || marked {
-                true => ui.label(self.text(named.clone())),
-                false => ui.label(self.quiet(named.clone())),
-            };
-            let label = label.on_hover_text(decl.name.to_string());
-            let id = label.id;
-            match (&decl.ty, value) {
-                (SettingType::Flag { .. }, Typed::Flag(on)) => {
-                    first(opening, &ui.checkbox(on, "").labelled_by(id));
+        let enter = |r: &Response| r.lost_focus() && KEYS.pressed(&r.ctx, keys::FORM, Key::Enter);
+        match (&decl.ty, value) {
+            (SettingType::Flag { .. }, Typed::Flag(on)) => {
+                first(opening, &ui.checkbox(on, "").labelled_by(id));
+            }
+            (SettingType::Choice { names, .. }, Typed::Text(chosen)) => {
+                let r = ComboBox::from_id_salt(("dialog form setting", t, decl.name.to_string()))
+                    .width(FIELD)
+                    .selected_text(self.text(chosen.clone()))
+                    .show_ui(ui, |ui| {
+                        for n in names {
+                            ui.selectable_value(chosen, n.to_string(), n.as_ref());
+                        }
+                    })
+                    .response
+                    .labelled_by(id);
+                first(opening, &r);
+            }
+            (SettingType::List { at_most, .. }, Typed::Rows(rows)) => {
+                let named = settings::named(decl);
+                let entry = (decl.entries.as_ref()).map_or("#".to_owned(), |e| e.to_string());
+                // Each row, then one more to type a value into, while there is room.
+                if rows.len() < *at_most && rows.last().is_none_or(|r| !r.trim().is_empty()) {
+                    rows.push(String::new());
                 }
-                (SettingType::Choice { names, .. }, Typed::Text(chosen)) => {
-                    let r =
-                        ComboBox::from_id_salt(("dialog form setting", t, decl.name.to_string()))
-                            .selected_text(self.text(chosen.clone()))
-                            .show_ui(ui, |ui| {
-                                for n in names {
-                                    ui.selectable_value(chosen, n.to_string(), n.as_ref());
-                                }
-                            })
-                            .response
-                            .labelled_by(id);
-                    first(opening, &r);
-                }
-                (SettingType::List { at_most, .. }, Typed::Rows(rows)) => {
-                    let entry = decl
-                        .entries
-                        .as_ref()
-                        .map_or("#".to_owned(), |e| e.to_string());
-                    // Each row, then one more to type a value into, while there is room.
-                    if rows.len() < *at_most && rows.last().is_none_or(|r| !r.trim().is_empty()) {
-                        rows.push(String::new());
+                ui.vertical(|ui| {
+                    let mut gone = None;
+                    let last = rows.len() - 1;
+                    for (r, row) in rows.iter_mut().enumerate() {
+                        ui.horizontal(|ui| {
+                            let which = ui.label(self.quiet(format!("{entry} {r}")));
+                            let field =
+                                self.field(row)
+                                    .hint_text(if r == last { "new" } else { "" });
+                            let typed = (ui.add(field).labelled_by(which.id))
+                                .on_hover_text(format!("{named}: {entry} {r}"));
+                            first(opening, &typed);
+                            entered |= enter(&typed);
+                            let remove = ui.add(Button::new(self.quiet("×")).frame(false));
+                            let says = format!("{named}: remove {entry} {r}");
+                            if remove.on_hover_text(says).clicked() {
+                                gone = Some(r);
+                            }
+                        });
                     }
-                    ui.vertical(|ui| {
-                        let mut gone = None;
-                        let last = rows.len() - 1;
-                        for (r, row) in rows.iter_mut().enumerate() {
-                            ui.horizontal(|ui| {
-                                let which = ui.label(self.quiet(format!("{entry} {r}")));
-                                let mut field = TextEdit::singleline(row)
-                                    .font(self.palette.figures.clone())
-                                    .desired_width(TYPED);
-                                if r == last {
-                                    field = field.hint_text("new");
-                                }
-                                let typed = ui
-                                    .add(field)
-                                    .labelled_by(which.id)
-                                    .on_hover_text(format!("{named}: {entry} {r}"));
-                                first(opening, &typed);
-                                entered |= enter(&typed);
-                                let remove = ui.add(Button::new(self.quiet("×")).frame(false));
-                                if remove
-                                    .on_hover_text(format!("{named}: remove {entry} {r}"))
-                                    .clicked()
-                                {
-                                    gone = Some(r);
-                                }
-                            });
-                        }
-                        if let Some(r) = gone {
-                            rows.remove(r);
-                        }
-                    });
-                }
-                (_, Typed::Text(text)) => {
-                    let field = TextEdit::singleline(text)
-                        .font(self.palette.figures.clone())
-                        .desired_width(TYPED);
-                    let typed = ui.add(field).labelled_by(id);
-                    first(opening, &typed);
-                    entered |= enter(&typed);
-                }
-                _ => {
-                    ui.label(self.quiet("not shown here"));
-                }
+                    if let Some(r) = gone {
+                        rows.remove(r);
+                    }
+                });
             }
-            if let Some(d) = default_of(decl) {
-                ui.label(self.quiet(format!("default {}", settings::said(decl, &d))));
+            (_, Typed::Text(text)) => {
+                let typed = ui.add(self.field(text)).labelled_by(id);
+                first(opening, &typed);
+                entered |= enter(&typed);
             }
-            if let Some(v) = &was {
-                ui.label(self.quiet(format!("recording's: {v}")));
+            _ => {
+                ui.label(self.quiet("not shown here"));
             }
-        });
-        if marked {
-            ui.label(
-                self.text(settings::takes(decl))
-                    .color(self.palette.attention_ink),
-            );
-        }
-        if let Some(about) = &decl.about {
-            ui.add(egui::Label::new(self.quiet(about.to_string()).size(11.0)).wrap());
         }
         entered
     }

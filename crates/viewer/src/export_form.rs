@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eframe::egui;
-use escapement_tickwave_desktop::{self as desktop, Pending, Role, Stopped};
+use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_egui::modal::{self, Rows};
 use escapement_tickwave_egui::view::Bytes;
 use escapement_tickwave_egui::view::readouts::format_bytes;
 use escapement_tickwave_files::{Staged, same_file};
@@ -19,6 +20,7 @@ use escapement_tickwave_import::{export_sr, saleae::SampleRate};
 
 use crate::keys::{self, VIEWS};
 use crate::lines::{live, named, text_width};
+use crate::look;
 use crate::source::{Source, filename};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -101,12 +103,8 @@ enum Control {
     Export,
 }
 
-/// The form's widest, its room at the window's sides, and how far down its top is, as the decoder
-/// dialog's are.
-const WIDTH: f32 = 480.0;
-const GUTTER: f32 = 16.0;
-const TOP: f32 = 0.08;
-const CONTROL_WIDTH: f32 = 280.0;
+/// The form's widest, as the decoder dialog's.
+const WIDTH: f32 = 520.0;
 
 impl Form {
     pub fn new(
@@ -161,32 +159,10 @@ impl Form {
         if self.closed {
             return false;
         }
-        let screen = ctx.content_rect();
-        let frame = egui::Frame::popup(&ctx.global_style())
-            .fill(palette.surface)
-            .stroke(egui::Stroke::new(1.0, palette.hair));
-        let margin = frame.total_margin().sum();
-        // Its top stays where it is as lines come under the buttons.
-        let top = (screen.height() * TOP).max(GUTTER);
-        let room = screen.height() - top - GUTTER - margin.y;
         let id = egui::Id::unique("tickwave export form");
-        // Under its dropdowns' lists.
-        let area = egui::Modal::default_area(id)
-            .order(egui::Order::Middle)
-            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, top));
-        let shown = egui::Modal::new(id)
-            .area(area)
-            .backdrop_color(palette.ink.gamma_multiply(0.3))
-            .frame(frame)
-            .show(ctx, |ui| {
-                ui.set_width((screen.width() - 2.0 * GUTTER).min(WIDTH) - margin.x);
-                ui.set_max_height(room);
-                egui::ScrollArea::vertical()
-                    .max_height(room)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| self.controls(ui, palette, idle))
-                    .inner
-            });
+        let shown = modal::show(ctx, palette, id, WIDTH, |ui| {
+            self.controls(ui, palette, idle)
+        });
         // A dropdown open as the frame began takes Escape itself.
         let escaped = shown.is_top_modal
             && !shown.any_popup_open
@@ -229,20 +205,14 @@ impl Form {
             true => None,
             false => self.focus.take(),
         };
-        let title = format!("Export {}", self.stem());
-        ui.add(egui::Label::new(desktop::text(Role::Title, title)).wrap());
+        modal::title(ui, palette, format!("Export {}", self.stem()));
         let entered = self.choices(ui, choosing, focus);
-        if self.hidden > 0 {
-            let s = if self.hidden == 1 { " is" } else { "s are" };
-            ui.weak(format!("{} hidden channel{s} left out", self.hidden));
-        }
-        let pressed = ui.horizontal(|ui| {
-            // As wide as "Cancel" either way.
-            let font = egui::TextStyle::Button.resolve(ui.style());
-            let width = text_width(ui, "Cancel", &font) + 2.0 * ui.spacing().button_padding.x;
-            let word = if self.saved { "Close" } else { "Cancel" };
+        // As wide as "Cancel" either way.
+        let word = if self.saved { "Close" } else { "Cancel" };
+        let width = modal::button_width(ui, "Cancel");
+        let pressed = modal::buttons(ui, &["Cancel", "Export"], |ui| {
             let cancel = ui.add(egui::Button::new(word).min_size(egui::vec2(width, 0.0)));
-            let export = ui.add_enabled(choosing, egui::Button::new("Export"));
+            let export = modal::primary(ui, palette, choosing, "Export");
             match focus {
                 Some(Control::Cancel) => cancel.request_focus(),
                 Some(Control::Export) => export.request_focus(),
@@ -255,63 +225,62 @@ impl Form {
             }
         });
         self.outcome(ui, palette);
-        pressed.inner
+        pressed
     }
 
-    /// The form's fields: whether Enter was pressed in the rate's.
+    /// The form's fields, and what it leaves out: whether Enter was pressed in the rate's.
     fn choices(&mut self, ui: &mut egui::Ui, choosing: bool, focus: Option<Control>) -> bool {
         let sr = self.asked.format == Format::Sr;
         let mut entered = false;
-        let body = egui::TextStyle::Body.resolve(ui.style());
-        let labels = text_width(ui, "Sample rate", &body) + ui.spacing().item_spacing.x;
-        let width = (ui.available_width() - labels).min(CONTROL_WIDTH);
-        egui::Grid::new("export form")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label("Format");
-                ui.add_enabled_ui(choosing, |ui| {
-                    let format = &mut self.asked.format;
-                    let menu = egui::ComboBox::from_id_salt("export format")
-                        .width(width)
-                        .selected_text(format.words())
-                        .show_ui(ui, |ui| {
-                            for f in [Format::Vcd, Format::Sr] {
-                                ui.selectable_value(format, f, f.words());
-                            }
-                        });
-                    named(ui, &menu.response, "Format");
-                    if focus == Some(Control::Format) {
-                        menu.response.request_focus();
-                    }
-                });
-                ui.end_row();
-                ui.label("Time");
-                ui.add_enabled_ui(choosing, |ui| {
-                    let menu = egui::ComboBox::from_id_salt("export time")
-                        .width(width)
-                        .selected_text(self.spans[self.span].0)
-                        .show_ui(ui, |ui| {
-                            for (k, (words, _)) in self.spans.iter().enumerate() {
-                                ui.selectable_value(&mut self.span, k, *words);
-                            }
-                        });
-                    named(ui, &menu.response, "Time");
-                });
-                ui.end_row();
-                ui.label("Sample rate");
-                let hint = match sr {
-                    true => "the lowest that keeps every edge",
-                    false => "not for a VCD",
-                };
-                let rate = egui::TextEdit::singleline(&mut self.rate)
-                    .hint_text(hint)
-                    .desired_width(width);
-                let rate = ui.add_enabled(choosing && sr, rate);
-                named(ui, &rate, "Sample rate");
-                entered =
-                    rate.lost_focus() && VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Enter);
-                ui.end_row();
+        let rows = Rows::new(ui, ["Format", "Time", "Sample rate"]);
+        rows.row(ui, "Format", |ui, _| {
+            ui.add_enabled_ui(choosing, |ui| {
+                let format = &mut self.asked.format;
+                let menu = egui::ComboBox::from_id_salt("export format")
+                    .width(ui.available_width())
+                    .selected_text(format.words())
+                    .show_ui(ui, |ui| {
+                        for f in [Format::Vcd, Format::Sr] {
+                            ui.selectable_value(format, f, f.words());
+                        }
+                    });
+                named(ui, &menu.response, "Format");
+                if focus == Some(Control::Format) {
+                    menu.response.request_focus();
+                }
             });
+        });
+        rows.row(ui, "Time", |ui, _| {
+            ui.add_enabled_ui(choosing, |ui| {
+                let menu = egui::ComboBox::from_id_salt("export time")
+                    .width(ui.available_width())
+                    .selected_text(self.spans[self.span].0)
+                    .show_ui(ui, |ui| {
+                        for (k, (words, _)) in self.spans.iter().enumerate() {
+                            ui.selectable_value(&mut self.span, k, *words);
+                        }
+                    });
+                named(ui, &menu.response, "Time");
+            });
+        });
+        rows.row(ui, "Sample rate", |ui, _| {
+            let hint = match sr {
+                true => "the lowest that keeps every edge",
+                false => "not for a VCD",
+            };
+            let rate = egui::TextEdit::singleline(&mut self.rate)
+                .hint_text(hint)
+                .min_size(egui::vec2(0.0, look::TALL))
+                .desired_width(f32::INFINITY);
+            let rate = ui.add_enabled(choosing && sr, rate);
+            named(ui, &rate, "Sample rate");
+            entered = rate.lost_focus() && VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Enter);
+        });
+        if self.hidden > 0 {
+            let s = if self.hidden == 1 { " is" } else { "s are" };
+            let says = format!("{} hidden channel{s} left out", self.hidden);
+            ui.label(look::quiet(ui, says));
+        }
         entered
     }
 

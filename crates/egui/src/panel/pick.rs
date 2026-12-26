@@ -6,12 +6,13 @@
 
 use egui::text::LayoutJob;
 use egui::{
-    Button, Id, Key, Popup, PopupCloseBehavior, Response, RichText, Role, TextEdit, TextFormat, Ui,
-    WidgetInfo,
+    Align2, Atom, AtomExt as _, Button, Id, Key, Popup, PopupCloseBehavior, Rect, Response,
+    RichText, Role, Shape, TextEdit, TextFormat, Ui, Vec2, WidgetInfo, vec2,
 };
 use escapement_tickwave_present::rank;
 
 use crate::keys::{self, KEYS};
+use crate::modal::button_width;
 use crate::palette::Palette;
 
 /// A choice in a filtered list: its words, whether it is ticked in a list of several choices at
@@ -114,11 +115,34 @@ impl<'a> Pick<'a> {
     }
 }
 
-/// The button `p.text` names, and under it while it is open, the field and the choices that match
-/// what is typed there, best first. The place among the choices of the one taken this frame.
+/// The arrow at the right end of a dropdown's button, as egui draws its own.
+fn arrow(ui: &Ui) -> Atom<'static> {
+    Atom::paint(Vec2::splat(ui.spacing().icon_width), |ui, args| {
+        let size = args.rect.size() * vec2(0.7, 0.45);
+        let at = Rect::from_center_size(args.rect.center(), size);
+        let ink = ui.visuals().text_color();
+        ui.painter().add(Shape::rotated_triangle(at, 0.0, ink));
+    })
+    .atom_grow(true)
+    .atom_align(Align2::RIGHT_CENTER)
+}
+
+/// How wide a dropdown's button is that has room for the widest of `words`.
+pub fn width(ui: &Ui, words: &[String]) -> f32 {
+    let widest = (words.iter())
+        .map(|words| button_width(ui, words))
+        .fold(0.0, f32::max);
+    widest + ui.spacing().icon_spacing + ui.spacing().icon_width
+}
+
+/// The button `p.text` names, a dropdown's, and under it while it is open, the field and the
+/// choices that match what is typed there, best first. The place among the choices of the one taken
+/// this frame.
 pub fn pick(ui: &mut Ui, palette: &Palette, p: &Pick<'_>) -> (Response, Option<usize>) {
     let (id, width, multi) = (p.id, p.width, p.multi);
-    let button = ui.add(Button::new(p.text.clone()).min_size(egui::vec2(width, 0.0)));
+    let words = (p.text.clone(), arrow(ui));
+    let button = ui.add(Button::new(words).min_size(egui::vec2(width, 0.0)));
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), p.text.text()));
     let opening = button.clicked() && !Popup::is_id_open(ui.ctx(), id.with("popup"));
     let mut taken = None;
     Popup::from_toggle_button_response(&button)
@@ -194,9 +218,12 @@ pub(crate) fn filtered(
         taken = shown.get(t.lit).map(|(c, _)| *c);
         field.request_focus();
     }
+    // In line with what the field holds.
+    let room = egui::Margin::symmetric(ui.spacing().button_padding.x as i8, 2);
     egui::ScrollArea::vertical()
         .max_height(280.0)
         .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             if shown.is_empty() {
                 ui.label(RichText::new("Nothing matches").color(palette.ink_2));
             }
@@ -212,6 +239,7 @@ pub(crate) fn filtered(
                 let r = egui::Frame::new()
                     .fill(fill)
                     .corner_radius(4.0)
+                    .inner_margin(room)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         match choice.ticked {

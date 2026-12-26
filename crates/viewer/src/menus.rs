@@ -52,6 +52,8 @@ pub(crate) struct Pressed {
     pub(crate) save: bool,
     /// Another way to save the notes.
     pub(crate) save_to: Option<Elsewhere>,
+    /// Discard changes….
+    pub(crate) discard: bool,
     pub(crate) new_window: bool,
     pub(crate) close: bool,
     /// The page of Help's window to open, or to shut.

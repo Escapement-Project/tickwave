@@ -3,7 +3,7 @@
 use egui::Event;
 
 use super::adding::showing;
-use super::menus::{LEAST, WIDE, drawn, sent};
+use super::menus::{LEAST, WIDE, after, drawn, find, sent};
 use super::*;
 
 const NARROW: egui::Vec2 = egui::vec2(700.0, 600.0);
@@ -21,8 +21,8 @@ fn places(app: &mut App, ctx: &Context, size: egui::Vec2, labels: &[&str]) -> Ve
     labels.iter().map(place).collect()
 }
 
-/// Nothing the row says moves what is in it, long or short; Save comes into the room at its end
-/// kept for it. All of it is in the window.
+/// Nothing the row says moves what is in it, long or short; Discard changes… and Save come into the
+/// room at its end kept for them. All of it is in the window.
 #[test]
 fn what_the_foot_says_moves_nothing_in_it() {
     for size in [WIDE, NARROW, LEAST] {
@@ -40,6 +40,13 @@ fn what_the_foot_says_moves_nothing_in_it() {
         let with_save = places(&mut app, &ctx, size, &["Clear", "Copy", "Save"]);
         assert_eq!(with_save[..2], quiet, "{size:?}");
         let save = with_save[2];
+        // In fewer words where what the row says needs the room.
+        let discard = match size == LEAST {
+            true => "Discard…",
+            false => "Discard changes…",
+        };
+        let discard = places(&mut app, &ctx, size, &[discard])[0];
+        assert_eq!(discard.right(), save.left() - 8.0, "{size:?}: {discard:?}");
         assert_eq!(save.right(), size.x - 12.0, "at the row's end");
         assert!(save.left() >= quiet[1].right() + 8.0, "{size:?}: {save:?}");
         assert!(save.bottom() <= size.y, "{size:?}: {save:?}");
@@ -47,7 +54,7 @@ fn what_the_foot_says_moves_nothing_in_it() {
         assert_eq!(places(&mut app, &ctx, size, &["Save"]), [save]);
         let nodes = sent(&mut app, &ctx, size, vec![]);
         let said = nodes.iter().find(|n| n.value == "Short.").unwrap().rect;
-        assert!(said.right() <= save.left() - 8.0, "{size:?}: {said:?}");
+        assert!(said.right() <= discard.left() - 8.0, "{size:?}: {said:?}");
         assert!(said.left() >= quiet[1].right(), "{size:?}: {said:?}");
     }
 }
@@ -121,7 +128,10 @@ fn the_panels_width_is_kept_with_the_settings() {
     frame(&mut app, &ctx, vec![step], false, None).drop_without_applying_deltas();
     assert_eq!(app.settings.panel_width, was + 96);
     let mut next = showing(&ctx, &energy);
-    next.size = side::Size::new(app.settings.panel_width as f32);
+    next.size = side::Size::new(
+        app.settings.panel_width as f32,
+        app.settings.panel_split as f32,
+    );
     open_tab(&mut next, Tab::Recording);
     let plot = |app: &mut App| {
         let nodes = quiet(app, &ctx);
@@ -132,4 +142,84 @@ fn the_panels_width_is_kept_with_the_settings() {
             .1
     };
     assert_eq!(plot(&mut next), plot(&mut app));
+}
+
+/// The words by the strip's tabs, and the lines drawn there, in a window `size` points.
+fn strip(app: &mut App, ctx: &Context, size: egui::Vec2) -> (Vec<(String, egui::Rect)>, usize) {
+    sent(app, ctx, size, vec![]);
+    let out = drawn(app, ctx, size, vec![]);
+    let (mut words, mut lines) = (vec![], 0);
+    for shape in &out.shapes {
+        let at = shape.shape.visual_bounding_rect();
+        if at.left() < size.x - side::STRIP + 2.0 || at.top() < 46.0 {
+            continue;
+        }
+        match &shape.shape {
+            egui::Shape::Text(t) => words.push((t.galley.text().into(), at)),
+            egui::Shape::Path(_) => lines += 1,
+            _ => {}
+        }
+    }
+    out.drop_without_applying_deltas();
+    (words, lines)
+}
+
+/// Every tab has its word whole in the least window, where its drawing has no room.
+#[test]
+fn the_tabs_have_words_only_in_the_least_window() {
+    let (_dir, ctx, mut app) = shown(false);
+    let all = Tab::ALL.map(|t| t.words().to_owned());
+    for (size, drawn) in [(WIDE, true), (NARROW, true), (LEAST, false)] {
+        let (words, lines) = strip(&mut app, &ctx, size);
+        let names: Vec<&String> = words.iter().map(|(w, _)| w).collect();
+        assert_eq!(names, all.iter().collect::<Vec<_>>(), "{size:?}");
+        assert_eq!(lines > 0, drawn, "{size:?}: {lines} lines");
+        for (above, below) in words.iter().zip(&words[1..]) {
+            assert!(above.1.bottom() <= below.1.top(), "{size:?}: {words:?}");
+        }
+        assert!(words.iter().all(|(_, r)| r.right() <= size.x), "{words:?}");
+    }
+}
+
+/// The save state is read out as it changes, also over the form that changed it, and Discard
+/// changes… asks before it takes them back.
+#[test]
+fn the_foot_says_the_state_and_discards_with_the_form_open() {
+    let (_dir, ctx, mut app) = shown(false);
+    add_a_note(&mut app, &ctx);
+    let out = drawn(&mut app, &ctx, WIDE, vec![]);
+    let update = out.platform_output.accesskit_update.as_ref().unwrap();
+    let live: Vec<String> = (update.nodes.iter())
+        .filter(|(_, n)| n.live() == Some(egui::accesskit::Live::Polite))
+        .filter_map(|(_, n)| n.value().map(str::to_owned))
+        .collect();
+    out.drop_without_applying_deltas();
+    let state = |said: &[String]| {
+        said.iter()
+            .filter(|w| w.starts_with("Changes not saved"))
+            .count()
+    };
+    assert_eq!(state(&live), 1, "{live:?}");
+    let changed = |app: &App| app.capture.as_ref().unwrap().unsaved();
+    let press = |app: &mut App, words: &str| {
+        let nodes = after(app, &ctx, WIDE, vec![]);
+        let at = find(&nodes, words).rect.center();
+        after(app, &ctx, WIDE, crate::testing::click(at))
+    };
+    let asked = press(&mut app, "Discard changes…");
+    assert!(changed(&app), "asks first");
+    find(&asked, "Keep editing");
+    press(&mut app, "Keep editing");
+    assert!(changed(&app));
+    press(&mut app, "Discard changes…");
+    // Its answer, not the foot's button, which the question covers.
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    let answer = nodes.iter().find(|n| n.label == "Discard changes").unwrap();
+    after(
+        &mut app,
+        &ctx,
+        WIDE,
+        crate::testing::click(answer.rect.center()),
+    );
+    until(&mut app, &ctx, "the discard", |app| !changed(app));
 }

@@ -1,9 +1,8 @@
-//! The annotation editor beside the plot, and the sidecar document it edits. The capture keeps the
-//! document while the editor is closed. Each change applied shows in the plot at once: the
-//! document checks it and the viewer reads the new text (`Viewer::annotate`) on a worker, which
-//! builds the list under the form too. Save writes the file and the capture stays as it is.
+//! The form that changes an annotation, and the sidecar document it edits. The capture keeps the
+//! document while the form is closed. Each change applied shows in the plot at once: the document
+//! checks it and the viewer reads the new text (`Viewer::annotate`) on a worker. Save writes the
+//! file and the capture stays as it is.
 
-use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -13,14 +12,15 @@ use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_desktop::{Pending, Stopped};
+use escapement_tickwave_egui::modal::Rows;
 use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::panel::pick::{self, Choice, Pick};
-use escapement_tickwave_egui::view::readouts::{finest_step, format_interval};
+use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error};
 use escapement_tickwave_egui::{Palette, Viewer};
 use escapement_tickwave_format::annotations::{
-    self, Analysis, Annotation, Checked, Included, MeasureKind, Pending as Decoded, Time, View,
+    self, Analysis, Annotation, Checked, Included, MeasureKind, Time, View,
 };
 use escapement_tickwave_format::edit::{self, Fields, MeasureField, Op};
 use escapement_tickwave_format::header::Header;
@@ -33,13 +33,13 @@ use crate::annotation_bundle;
 use crate::capture_words::time_of;
 use crate::carry::Opens;
 use crate::keys::{self, VIEWS};
-use crate::lines::live;
+use crate::lines::named;
 use crate::look;
-use crate::navigation::Destination;
+use crate::question;
 use crate::sidecar::Sidecar;
 use crate::source::{Source, filename};
 
-/// What New annotation says where there is no span to take: the web's words.
+/// What New… says where there is no span to take: the web's words.
 pub const NO_SPAN: &str =
     "Select a span first, by dragging along the time axis, or place cursor A with a click.";
 
@@ -49,20 +49,20 @@ const NOTHING_TO_TAKE: &str = "There's no selection or cursor A to take: drag al
 /// What the editor asks where another annotation is picked while the form has changes.
 pub const ASK: &str = "The form has changes that aren't applied.";
 
-/// The editor's head on a capture shaped, in place of the sidecar's path: the page's words.
+/// The form's head on a capture shaped, in place of the sidecar's name: the page's words.
 pub const HELD: &str = "Save puts the notes in the recording it writes.";
 
 /// Why Save, or another way to save the notes, does nothing.
 pub const NOTHING_TO_SAVE: &str = "There's nothing to save";
-const FORM_FIRST: &str = "The form in Edit has changes: press its Add or Apply first";
+const FORM_FIRST: &str = "The form in Annotations has changes: press its Add or Apply first";
 const UNDER_WAY: &str = "The notes' last change is still under way";
 
 /// The Channels picker's words for an annotation on every channel.
-const EVERY: &str = "Every channel";
+pub const EVERY: &str = "Every channel";
 
-/// The fewest of the list's rows it shows, however little room the panel leaves it: each row two
-/// lines, its words, then its times and where it comes from.
-const LIST_ROWS: f32 = 3.0;
+/// The height of what the form's last change said went wrong, over its acts: two lines, past which
+/// it scrolls.
+const PROBLEM: f32 = 44.0;
 
 /// The sidecar document, from the first time the editor opens or the decoders change.
 #[derive(Default)]
@@ -136,12 +136,22 @@ enum Has {
     Saved,
 }
 
-/// Where a new annotation can lie, as the plot has it when New annotation or Take the selection
-/// is pressed.
+/// Where a new annotation can lie, as the plot has it when New… or Take the selection is pressed.
 pub struct Plot {
     pub selection: Option<Range<i64>>,
     /// Cursors A and B.
     pub cursors: [Option<i64>; 2],
+}
+
+impl Plot {
+    /// The selection, else the span between the cursors, or a point at cursor A.
+    fn span(&self) -> Option<Range<i64>> {
+        match (&self.selection, self.cursors) {
+            (Some(span), _) => Some(span.clone()),
+            (None, [Some(a), b]) => Some(a.min(b.unwrap_or(a))..a.max(b.unwrap_or(a))),
+            (None, [None, _]) => None,
+        }
+    }
 }
 
 /// A note asked for on what the plot or the decoders show: its stretch, where it is drawn, its
@@ -154,16 +164,11 @@ pub struct NewNote {
 
 /// What the form is to show once the document is read.
 pub enum First {
-    /// The annotation of this id.
-    Pick(String),
+    /// The annotation of this id, which the plot is to show where so.
+    Pick(String, bool),
     Note(NewNote),
-}
-
-/// An annotation for the plot to show, as a click on its label shows it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Show {
-    pub id: String,
-    pub at: Destination,
+    /// A new one where the plot has it.
+    New(Plot),
 }
 
 pub struct Document {
@@ -205,12 +210,14 @@ pub struct Document {
     dialog: Option<(Pending<Option<PathBuf>>, Output)>,
     confirm_discard: bool,
     confirm_remove: bool,
-    /// Another annotation picked while the form differs from the one it shows: the ask waits.
-    asking: Option<Picked>,
-    /// The annotation the ask's Apply goes on to once the change lands.
-    then: Option<Picked>,
-    /// An annotation for the plot to show, which the capture takes.
-    show: Option<Show>,
+    /// Where the reader goes from a form that has changes: the ask waits.
+    asking: Option<Next>,
+    /// Where the ask's Apply goes on to once the change lands.
+    then: Option<Next>,
+    /// The annotation for the plot to show, by its id, which the capture takes.
+    show: Option<String>,
+    /// The one the form was shut on as its changes went in, for the list to choose.
+    left: Option<String>,
 }
 
 /// Another way to save the notes than Save's.
@@ -271,6 +278,23 @@ enum After {
     Other,
 }
 
+/// Where the reader goes from the form: to another annotation, or back to the one chosen.
+#[derive(Clone, Debug, PartialEq)]
+enum Next {
+    Pick(Picked),
+    Close,
+}
+
+/// What was pressed of the form's acts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Act {
+    Submit,
+    Done,
+    Take,
+    Name,
+    Delete,
+}
+
 /// An annotation picked from the list or the lane: by id, and whether it is generated, as the
 /// list has it again after a change.
 #[derive(Clone, Debug, PartialEq)]
@@ -328,8 +352,9 @@ impl Editing {
             *self = match read {
                 Ok(Ok(mut doc)) => {
                     match first {
-                        Some(First::Pick(id)) => doc.pick_id(&id),
+                        Some(First::Pick(id, show)) => doc.pick_id(&id, show),
                         Some(First::Note(note)) => doc.note(note),
+                        Some(First::New(plot)) => doc.new_draft(None, &plot),
                         None => {}
                     }
                     if let Some(recipe) = recipe {
@@ -354,6 +379,13 @@ impl Editing {
         }
     }
 
+    pub fn document_mut(&mut self) -> Option<&mut Document> {
+        match self {
+            Self::Ready(doc) => Some(doc),
+            _ => None,
+        }
+    }
+
     /// The decoders as the reader changed them, `recipe` their `[[decode]]` tables' TOML or why
     /// they can't be written, into the document: once it is read, where it isn't yet. The
     /// capture reads the sidecar first where nothing has.
@@ -365,11 +397,21 @@ impl Editing {
         }
     }
 
-    /// A note clicked in the lane: the form takes it, asking first where it has changes.
-    pub fn pick_id(&mut self, id: &str) {
+    /// The annotation `id` picked: the form takes it, asking first where it has changes. Where it
+    /// is to `show`, the plot goes to it once the form has it.
+    pub fn pick_id(&mut self, id: &str, show: bool) {
         match self {
-            Self::Ready(doc) => doc.pick_id(id),
-            Self::Loading { first, .. } => *first = Some(First::Pick(id.to_owned())),
+            Self::Ready(doc) => doc.pick_id(id, show),
+            Self::Loading { first, .. } => *first = Some(First::Pick(id.to_owned(), show)),
+            Self::Idle | Self::Failed(_) => {}
+        }
+    }
+
+    /// The form on a new annotation where `plot` has it.
+    pub fn new_note(&mut self, plot: Plot) {
+        match self {
+            Self::Ready(doc) => doc.new_draft(None, &plot),
+            Self::Loading { first, .. } => *first = Some(First::New(plot)),
             Self::Idle | Self::Failed(_) => {}
         }
     }
@@ -383,8 +425,8 @@ impl Editing {
         }
     }
 
-    /// The capture's shape changed: each moved channel's move, by its name. The form and the list
-    /// show the notes where they are now drawn.
+    /// The capture's shape changed: each moved channel's move, by its name. The form shows its note
+    /// where it is now drawn.
     pub fn shaped(&mut self, moves: Vec<(String, i64)>) {
         if let Self::Ready(doc) = self {
             doc.shaped(moves);
@@ -404,11 +446,23 @@ impl Editing {
         }
     }
 
-    /// An annotation the list asked the plot to show.
-    pub fn take_show(&mut self) -> Option<Show> {
+    /// The annotation the form was shut on, once.
+    pub fn take_left(&mut self) -> Option<String> {
+        self.document_mut()?.left.take()
+    }
+
+    /// The annotation the plot is to show, now that the form has it.
+    pub fn take_show(&mut self) -> Option<String> {
         match self {
             Self::Ready(doc) => doc.show.take(),
             _ => None,
+        }
+    }
+
+    /// What waits on the reader's answer, over the window.
+    pub fn ask(&mut self, ctx: &egui::Context, palette: &Palette) {
+        if let Self::Ready(doc) = self {
+            doc.ask(ctx, palette);
         }
     }
 
@@ -430,17 +484,36 @@ impl Editing {
         }
     }
 
-    /// The editor's save state, then the document's controls, form and list.
-    pub fn show(&mut self, ui: &mut egui::Ui, plot: &Plot, palette: &Palette) {
-        match self {
-            Self::Idle | Self::Loading { .. } => {
-                ui.label("Reading the sidecar…");
-            }
+    /// The form in `at`, or why there is none yet. Whether the reader pressed Done with no document
+    /// to have a form.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        at: egui::Rect,
+        plot: &Plot,
+        palette: &Palette,
+    ) -> bool {
+        let says = match self {
+            Self::Idle | Self::Loading { .. } => look::quiet(ui, "Reading the sidecar…"),
             Self::Failed(error) => {
-                ui.colored_label(ui.visuals().error_fg_color, error.as_str());
+                egui::RichText::new(error.as_str()).color(ui.visuals().error_fg_color)
             }
-            Self::Ready(doc) => doc.show(ui, plot, palette),
-        }
+            Self::Ready(doc) => {
+                doc.show(ui, at, plot, palette);
+                return false;
+            }
+        };
+        let mut done = false;
+        look::footed(
+            ui,
+            (at, 0.0),
+            "the form",
+            |ui| done = ui.button("Done").clicked(),
+            |ui| {
+                look::band(ui, |ui| ui.add(egui::Label::new(says).wrap()));
+            },
+        );
+        done
     }
 }
 
@@ -525,9 +598,10 @@ impl Document {
             asking: None,
             then: None,
             show: None,
+            left: None,
         };
         if let Some(id) = selected_id {
-            doc.pick_id(&id);
+            doc.pick_id(&id, false);
         }
         Ok(doc)
     }
@@ -636,7 +710,7 @@ impl Document {
 
     /// Why the form can't be given another note now, where it can't.
     pub fn occupied(&self) -> Option<&'static str> {
-        if self.pending.is_some() || self.dialog.is_some() {
+        if !self.idle() {
             Some(UNDER_WAY)
         } else {
             let dirty = self.draft.as_ref().is_some_and(Draft::differs);
@@ -671,29 +745,70 @@ impl Document {
         &self.hand
     }
 
-    /// The list's rows as they read: their words, their times and where they come from, each
-    /// no-break space a space.
-    #[cfg(test)]
-    pub fn rows(&self) -> Vec<[String; 3]> {
-        let plain = |s: &str| s.replace('\u{a0}', " ");
-        (self.list.rows.iter())
-            .map(|r| {
-                let when = self.list.when(r, self.moved(&r.channels));
-                [plain(&r.what), plain(&when), plain(&r.from)]
-            })
-            .collect()
-    }
-
     /// Whether the ask about the form's changes waits on the reader.
-    #[cfg(test)]
     pub fn asking(&self) -> bool {
         self.asking.is_some()
     }
 
-    /// No change is under way.
-    #[cfg(test)]
+    /// No change is under way, nor a file dialog open.
     pub fn idle(&self) -> bool {
-        self.pending.is_none()
+        self.pending.is_none() && self.dialog.is_none()
+    }
+
+    /// Whether the form holds a note, and the id of the one it has from the file.
+    pub fn form(&self) -> Option<Option<&str>> {
+        self.draft.as_ref().map(|draft| match draft.shows {
+            Shows::New => None,
+            _ => draft.original.id.as_deref(),
+        })
+    }
+
+    /// Where annotation `id` is among those written by hand, and how many there are.
+    pub fn place(&self, id: &str) -> Option<(usize, usize)> {
+        let &row = self.list.by_id.get(id)?;
+        match self.list.rows[row].of {
+            Of::Hand(i) => Some((i, self.entries.len())),
+            Of::Generated(_) => None,
+        }
+    }
+
+    /// Whether the file or a generator's has annotation `id`.
+    pub fn has(&self, id: &str) -> bool {
+        self.list.by_id.contains_key(id)
+    }
+
+    /// The ids of the annotations written by hand, none for one that has none.
+    pub fn own(&self) -> impl Iterator<Item = &str> {
+        (self.list.rows.iter())
+            .filter(|r| matches!(r.of, Of::Hand(_)))
+            .map(|r| r.id.as_str())
+    }
+
+    /// Moves annotation `id` before the one above it in the file, or after the one below, where
+    /// there is one and no change is under way.
+    pub fn reorder(&mut self, ctx: &egui::Context, id: &str, up: bool) {
+        let Some((from, of)) = self.place(id).filter(|_| self.pending.is_none()) else {
+            return;
+        };
+        let to = match up {
+            true => from.checked_sub(1),
+            false => Some(from + 1).filter(|&to| to < of),
+        };
+        if let Some(to) = to {
+            self.apply(ctx, Op::Move { from, to });
+        }
+    }
+
+    /// Asks whether to put the sidecar back as it was last saved.
+    pub fn ask_discard(&mut self) {
+        self.confirm_discard = true;
+    }
+
+    /// Lets go of having said there was no span for a new annotation, once `plot` has one.
+    pub fn spanned(&mut self, plot: &Plot) {
+        if self.problem.as_deref() == Some(NO_SPAN) && plot.span().is_some() {
+            self.problem = None;
+        }
     }
 
     /// Whether a decoders' change waits for the change under way.
@@ -712,247 +827,85 @@ impl Document {
         })
     }
 
-    fn show(&mut self, ui: &mut egui::Ui, plot: &Plot, palette: &Palette) {
-        // The file's name, which a long path would push out of the panel.
-        match &self.home {
-            _ if self.held => {
-                ui.add(egui::Label::new(HELD).truncate());
-            }
-            home => {
-                let path = match home {
-                    Home::File { .. } => self.baseline.path.clone(),
-                    Home::Recording { at, .. } => at.clone().unwrap_or_else(|| self.capture.path()),
-                };
-                ui.add(egui::Label::new(filename(&path)).truncate())
-                    .on_hover_text(path.display().to_string());
-            }
-        }
-        let state = ui.add(egui::Label::new(self.state()).truncate());
-        live(ui, state.id);
-        // Under the head the body scrolls: in a short window the form runs past the panel's foot.
-        let room = ui.available_height();
-        egui::ScrollArea::vertical()
-            .id_salt("editor body")
-            .auto_shrink([false, false])
-            .show(ui, |ui| self.body(ui, plot, palette, room));
-        self.ask(ui.ctx());
-    }
-
-    /// The editor under its head: the controls, the form, what the last change said, and the list,
-    /// which takes the rest of the panel's `room`.
-    fn body(&mut self, ui: &mut egui::Ui, plot: &Plot, palette: &Palette, room: f32) {
-        let top = ui.cursor().top();
-        let dirty = self.draft.as_ref().is_some_and(Draft::differs);
-        let idle = self.pending.is_none() && self.dialog.is_none();
-        ui.add_enabled_ui(idle, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(!dirty, egui::Button::new("New annotation"))
-                    .clicked()
-                {
-                    self.new_draft(None, plot);
-                }
-                // A capture's notes go into the recording Save writes: none are saved to go back to.
-                if self.held {
-                    return;
-                }
-                if ui
-                    .add_enabled(self.changed(), egui::Button::new("Discard changes…"))
-                    .clicked()
-                {
-                    self.confirm_discard = true;
-                }
-            });
-            if self.confirm_discard {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Discard changes to this sidecar?");
-                    if ui.button("Discard changes").clicked() {
-                        self.discard(ui.ctx());
-                    }
-                    if ui.button("Keep editing").clicked() {
-                        self.confirm_discard = false;
-                    }
-                });
-            }
-            ui.separator();
-            self.form(ui, plot, palette);
-        });
-        self.said(ui);
-        ui.separator();
-        let left = room - (ui.cursor().top() - top) - ui.spacing().item_spacing.y;
-        ui.add_enabled_ui(idle, |ui| self.list(ui, palette, left));
-    }
-
-    /// What a change is doing, or why the last failed, in a slot two lines tall whatever it
-    /// holds, so the list under it stays put; a longer problem scrolls.
-    fn said(&self, ui: &mut egui::Ui) {
-        let height = 2.0 * ui.text_style_height(&egui::TextStyle::Body);
-        let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), height),
-            egui::Sense::hover(),
-        );
-        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-            if self.pending.is_some() {
-                ui.label("Working…");
-            } else if let Some(problem) = &self.problem {
-                egui::ScrollArea::vertical()
-                    .id_salt("annotation error")
-                    .max_height(height)
-                    .show(ui, |ui| {
-                        ui.colored_label(ui.visuals().error_fg_color, problem)
-                    });
-            } else if let Some(notice) = &self.notice {
-                ui.add(egui::Label::new(notice).truncate())
-                    .on_hover_text(notice);
-            }
-        });
-    }
-
-    /// Every annotation in sidecar order, the one in the form marked; ↑ ↓ move a hand-written one.
-    /// As tall as `left`, or `LIST_ROWS` rows where that is less.
-    fn list(&mut self, ui: &mut egui::Ui, palette: &Palette, left: f32) {
-        let line = ui.text_style_height(&egui::TextStyle::Body);
-        let pad = ui.spacing().button_padding;
-        let row = (2.0 * line + 4.0).max(ui.spacing().interact_size.y);
-        let height = left.max(LIST_ROWS * row);
-        let arrow = egui::WidgetText::from("↑")
-            .into_galley(
-                ui,
-                Some(egui::TextWrapMode::Extend),
-                f32::INFINITY,
-                egui::TextStyle::Button,
-            )
-            .size()
-            .x
-            + 2.0 * pad.x;
-        let shows = self.draft.as_ref().map(|d| d.shows);
-        let hand = self.entries.len();
-        let mut picked = None;
-        let mut moved = None;
-        // Its edge is drawn in its height.
-        let inside = height - 2.0;
-        let scroll = egui::ScrollArea::vertical()
-            .id_salt("annotation list")
-            .max_height(inside)
-            .min_scrolled_height(inside)
-            .auto_shrink([false, false]);
-        look::rows(ui, |ui| {
-            scroll.show_rows(ui, row, self.list.rows.len(), |ui, rows| {
-                for k in rows {
-                    let r = &self.list.rows[k];
-                    ui.horizontal(|ui| {
-                        let arrows = match r.of {
-                            Of::Hand(_) => 2.0 * (arrow + ui.spacing().item_spacing.x),
-                            Of::Generated(_) => 0.0,
-                        };
-                        let width = (ui.available_width() - arrows).max(0.0);
-                        let current = match (r.of, shows) {
-                            (Of::Hand(i), Some(Shows::Own(j))) => i == j,
-                            (Of::Generated(i), Some(Shows::Generated(j))) => i == j,
-                            _ => false,
-                        };
-                        let when = self.list.when(r, self.moved(&r.channels));
-                        if row_button(ui, palette, r, &when, width, row, current).clicked() {
-                            picked = Some(k);
-                        }
-                        if let Of::Hand(i) = r.of {
-                            for (glyph, to, words) in [
-                                ("↑", i.checked_sub(1), "Move up"),
-                                ("↓", Some(i + 1), "Move down"),
-                            ] {
-                                let to = to.filter(|&to| to < hand);
-                                let b = ui.add_enabled(to.is_some(), egui::Button::new(glyph));
-                                let label = format!("{words}: {}", r.id);
-                                b.widget_info(|| {
-                                    egui::WidgetInfo::labeled(
-                                        egui::Role::Button,
-                                        to.is_some(),
-                                        &label,
-                                    )
-                                });
-                                if b.clicked()
-                                    && let Some(to) = to
-                                {
-                                    moved = Some((i, to));
-                                }
-                            }
-                        }
-                    });
-                }
-            })
-        });
-        if let Some(k) = picked {
-            let r = &self.list.rows[k];
-            self.pick(Picked {
-                id: r.id.clone(),
-                generated: matches!(r.of, Of::Generated(_)),
-                show: true,
-            });
-        }
-        if let Some((from, to)) = moved {
-            self.apply(ui.ctx(), Op::Move { from, to });
-        }
-    }
-
-    /// Takes the annotation `picked` into the form, asking first where the form has changes. The
-    /// one the form shows keeps its changes, and the plot shows it where it was picked from the
-    /// list.
-    fn pick(&mut self, picked: Picked) {
-        let Some(k) = self.list.find(&picked) else {
-            return;
+    /// The form, or while there is none, what is under way, in `at`, the lower part of its tab. Its
+    /// acts stay at its foot.
+    fn show(&mut self, ui: &mut egui::Ui, at: egui::Rect, plot: &Plot, palette: &Palette) {
+        let idle = self.idle();
+        let keep = match (&self.problem, idle) {
+            (Some(_), true) => PROBLEM,
+            _ => 0.0,
         };
-        if let Some(d) = &self.draft
-            && d.shows == self.list.rows[k].of.shows()
-        {
-            if picked.show {
-                self.show = self.shown(k);
-            }
-            return;
-        }
-        if self.draft.as_ref().is_some_and(Draft::differs) {
-            self.asking = Some(picked);
-            return;
-        }
-        self.take(picked);
-    }
-
-    /// Where the plot shows row `k`'s annotation: a note on one channel moved, where it is drawn.
-    fn shown(&self, k: usize) -> Option<Show> {
-        let r = &self.list.rows[k];
-        let d = self.moved(&r.channels);
-        (r.show.clone()).map(|show| match show.at {
-            Destination::Marker(span) if d != 0 => Show {
-                at: Destination::Marker(span.start.saturating_add(d)..span.end.saturating_add(d)),
-                ..show
+        let shows = (self.draft.as_ref()).map(|d| (d.shows, d.is_timed()));
+        let mut act = None;
+        let over = look::footed(
+            ui,
+            (at, keep),
+            "the form",
+            |ui| {
+                ui.add_enabled_ui(idle, |ui| act = acts(ui, shows));
+                if !idle {
+                    ui.label(look::quiet(ui, "Working…"));
+                }
             },
-            _ => show,
-        })
+            |ui| {
+                ui.add_enabled_ui(idle, |ui| {
+                    look::band(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        self.head(ui);
+                        self.fields(ui, palette);
+                    });
+                });
+            },
+        );
+        if let Some(problem) = (self.problem.as_ref()).filter(|_| keep > 0.0) {
+            let over = &mut ui.new_child(egui::UiBuilder::new().max_rect(over));
+            egui::ScrollArea::vertical()
+                .id_salt("annotation error")
+                .auto_shrink([false, false])
+                .show(over, |ui| {
+                    ui.colored_label(ui.visuals().error_fg_color, problem);
+                });
+        }
+        if let Some(act) = act {
+            self.act(ui.ctx(), act, plot);
+        }
     }
 
-    /// A note clicked in the lane: its row in the list, hand-written or generated.
-    fn pick_id(&mut self, id: &str) {
-        let Some(k) = self.list.rows.iter().position(|r| r.id == id) else {
+    /// Takes annotation `id` into the form, asking first where that has changes. The one the form
+    /// shows keeps its changes. Where it is to `show`, the plot goes to it.
+    fn pick_id(&mut self, id: &str, show: bool) {
+        let Some(&k) = self.list.by_id.get(id) else {
             return;
         };
-        let generated = matches!(self.list.rows[k].of, Of::Generated(_));
-        self.pick(Picked {
+        let of = self.list.rows[k].of;
+        if (self.draft.as_ref()).is_some_and(|d| d.shows == of.shows()) {
+            if show {
+                self.show = Some(id.to_owned());
+            }
+            return;
+        }
+        let next = Next::Pick(Picked {
             id: id.to_owned(),
-            generated,
-            show: false,
+            generated: matches!(of, Of::Generated(_)),
+            show,
         });
+        match self.draft.as_ref().is_some_and(Draft::differs) {
+            true => self.asking = Some(next),
+            false => self.go(next),
+        }
     }
 
-    /// The form on the annotation `picked`, its changes dropped; the plot shows it where it was
-    /// picked from the list.
-    fn take(&mut self, picked: Picked) {
-        let Some(k) = self.list.find(&picked) else {
+    /// Goes on to `next`, the form's changes dropped.
+    fn go(&mut self, next: Next) {
+        self.problem = None;
+        let Next::Pick(picked) = next else {
+            self.left = self.form().flatten().map(str::to_owned);
+            self.draft = None;
             return;
         };
-        self.confirm_remove = false;
-        self.problem = None;
-        self.draft = Some(self.draft_of(self.list.rows[k].of));
-        if picked.show {
-            self.show = self.shown(k);
+        if let Some(k) = self.list.find(&picked) {
+            self.draft = Some(self.draft_of(self.list.rows[k].of));
+            self.show = picked.show.then_some(picked.id);
         }
     }
 
@@ -980,43 +933,49 @@ impl Document {
         }
     }
 
-    /// Another annotation picked while the form has changes. Apply applies them and goes on
-    /// to it once they land; Discard drops them; Keep editing stays.
-    fn ask(&mut self, ctx: &egui::Context) {
+    /// What waits on the reader's answer, over the window: where to go from a form that has
+    /// changes, and what deleting its annotation or discarding every change would lose.
+    fn ask(&mut self, ctx: &egui::Context, palette: &Palette) {
+        let ask = |words, answers: &[&str], keep| question::ask(ctx, palette, words, answers, keep);
+        if self.confirm_discard {
+            let words = "Discard changes to this sidecar?";
+            match ask(words, &["Discard changes", "Keep editing"], 1) {
+                Some(0) => self.discard(ctx),
+                Some(_) => self.confirm_discard = false,
+                None => {}
+            }
+            return;
+        }
+        if self.confirm_remove {
+            let words = "Delete this annotation?";
+            let answer = ask(words, &["Delete annotation", "Keep annotation"], 1);
+            self.confirm_remove = answer.is_none();
+            if let (Some(0), Some(Shows::Own(index))) =
+                (answer, self.draft.as_ref().map(|d| d.shows))
+            {
+                self.apply(ctx, Op::Remove { index });
+            }
+            return;
+        }
         if self.asking.is_none() {
             return;
         }
-        let mut answer = None;
-        let modal = egui::Modal::new(egui::Id::unique("annotation form changes")).show(ctx, |ui| {
-            ui.label(ASK);
-            ui.horizontal(|ui| {
-                for (words, a) in [
-                    ("Apply", Answer::Apply),
-                    ("Discard", Answer::Discard),
-                    ("Keep editing", Answer::Keep),
-                ] {
-                    if ui.button(words).clicked() {
-                        answer = Some(a);
-                    }
-                }
-            });
-        });
-        if modal.should_close() && answer.is_none() {
-            answer = Some(Answer::Keep);
-        }
-        let Some(answer) = answer else { return };
-        let Some(picked) = self.asking.take() else {
+        // Apply applies the changes and goes on once they land; Discard drops them.
+        let Some(answer) = ask(ASK, &["Keep editing", "Discard", "Apply"], 0) else {
+            return;
+        };
+        let Some(next) = self.asking.take() else {
             return;
         };
         match answer {
-            Answer::Apply => {
+            1 => self.go(next),
+            2 => {
                 if let Some(op) = self.submit() {
-                    self.then = Some(picked);
+                    self.then = Some(next);
                     self.apply(ctx, op);
                 }
             }
-            Answer::Discard => self.take(picked),
-            Answer::Keep => {}
+            _ => {}
         }
     }
 
@@ -1172,99 +1131,80 @@ impl Document {
         }
     }
 
-    /// The form: its title, Add or Apply and the ⋯ menu, then its fields, which keep their
-    /// places whatever it shows. With nothing in it, every field is off.
-    fn form(&mut self, ui: &mut egui::Ui, plot: &Plot, palette: &Palette) {
+    /// What the form is of, and at its right the file that holds it.
+    fn head(&self, ui: &mut egui::Ui) {
         let title = match &self.draft {
-            None => "No annotation chosen".to_owned(),
+            None => String::new(),
             Some(d) => match (d.shows, &d.edited.target) {
                 (Shows::New, Some(target)) => format!("A name for {target}"),
                 (Shows::New, None) => "New annotation".to_owned(),
                 _ => d.original.id.clone().unwrap_or_default(),
             },
         };
-        ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
-        let shows = self.draft.as_ref().map(|d| d.shows);
-        let mut submit = false;
-        let mut take = false;
-        let mut name = false;
-        ui.horizontal(|ui| {
-            let words = match shows {
-                Some(Shows::Own(_)) => "Apply",
-                _ => "Add",
-            };
-            let editable = matches!(shows, Some(Shows::New | Shows::Own(_)));
-            submit = ui.add_enabled(editable, egui::Button::new(words)).clicked();
-            let takes = self
-                .draft
-                .as_ref()
-                .is_some_and(|d| editable && d.is_timed());
-            ui.menu_button("⋯", |ui| {
-                let mut item = |can, says: &str| menu_item(ui, can, egui::Button::new(says));
-                take = item(takes, "Take the selection");
-                name = item(matches!(shows, Some(Shows::Generated(_))), "Name it");
-                if item(matches!(shows, Some(Shows::Own(_))), "Delete…") {
-                    self.confirm_remove = true;
-                }
-            })
-            .response
-            .on_hover_text("More for the annotation");
-        });
-        if take && let Some(draft) = &mut self.draft {
-            self.problem =
-                (!draft.take_span(plot, self.header.timebase)).then(|| NOTHING_TO_TAKE.into());
-        }
-        if name && let Some(Shows::Generated(k)) = shows {
-            let id = self.list.generated[k].id.clone();
-            self.new_draft(Some(id), plot);
-        }
-        let mut op = None;
-        if submit {
-            op = self.submit();
-        }
-        if let Some(Shows::Own(index)) = shows.filter(|_| self.confirm_remove) {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Delete this annotation?");
-                if ui.button("Delete annotation").clicked() {
-                    op = Some(Op::Remove { index });
-                }
-                if ui.button("Keep annotation").clicked() {
-                    self.confirm_remove = false;
-                }
+        let path = match &self.home {
+            _ if self.held => None,
+            Home::File { .. } => Some(self.baseline.path.clone()),
+            Home::Recording { at, .. } => Some(at.clone().unwrap_or_else(|| self.capture.path())),
+        };
+        let (says, whole) = match &path {
+            None => (HELD.to_owned(), HELD.to_owned()),
+            Some(path) => (filename(path), path.display().to_string()),
+        };
+        look::ends(ui, egui::RichText::new(title).strong(), None, |ui| {
+            ui.scope(|ui| {
+                ui.set_max_width((0.6 * ui.available_width()).floor());
+                ui.add(egui::Label::new(look::quiet(ui, says)).truncate())
+                    .on_hover_text(whole);
             });
-        }
-        if let Some(op) = op {
-            self.apply(ui.ctx(), op);
-        }
-        let ticked = self.draft.as_ref().map(Draft::ticked);
-        match &mut self.draft {
-            Some(draft) => draft.show(
-                ui,
-                palette,
-                &self.channels,
-                &self.roles,
-                &self.entries,
-                &self.list.kinds,
-            ),
-            None => {
-                ui.add_enabled_ui(false, |ui| {
-                    Draft::new(Shows::New, Fields::default(), None, self.header.timebase, 0).show(
-                        ui,
-                        palette,
-                        &self.channels,
-                        &self.roles,
-                        &self.entries,
-                        &[],
-                    )
-                });
-            }
-        }
+        });
+    }
+
+    fn fields(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+        let Some(draft) = &mut self.draft else {
+            return;
+        };
+        let ticked = draft.ticked();
+        draft.show(
+            ui,
+            palette,
+            &self.channels,
+            &self.roles,
+            &self.entries,
+            &self.list.kinds,
+        );
         // Its channels ticked otherwise, the times still say where the note is to be drawn.
-        let now = (self.draft.as_ref())
-            .filter(|d| Some(d.ticked()) != ticked)
-            .map(|d| self.moved(&d.ticked()));
-        if let (Some(now), Some(draft)) = (now, &mut self.draft) {
-            draft.moved = now;
+        let now = Some(draft.ticked()).filter(|now| *now != ticked);
+        if let Some(moved) = now.map(|now| self.moved(&now))
+            && let Some(draft) = &mut self.draft
+        {
+            draft.moved = moved;
+        }
+    }
+
+    fn act(&mut self, ctx: &egui::Context, act: Act, plot: &Plot) {
+        match act {
+            Act::Submit => {
+                if let Some(op) = self.submit() {
+                    self.apply(ctx, op);
+                }
+            }
+            Act::Done => match self.draft.as_ref().is_some_and(Draft::differs) {
+                true => self.asking = Some(Next::Close),
+                false => self.go(Next::Close),
+            },
+            Act::Take => {
+                if let Some(draft) = &mut self.draft {
+                    let took = draft.take_span(plot, self.header.timebase);
+                    self.problem = (!took).then(|| NOTHING_TO_TAKE.into());
+                }
+            }
+            Act::Name => {
+                if let Some(Shows::Generated(k)) = self.draft.as_ref().map(|d| d.shows) {
+                    let id = self.list.generated[k].id.clone();
+                    self.new_draft(Some(id), plot);
+                }
+            }
+            Act::Delete => self.confirm_remove = true,
         }
     }
 
@@ -1342,7 +1282,7 @@ impl Document {
             let included = baseline.included();
             let checked = check(&hand, &included, &header, decoders)?;
             let entries = edit::fields(&hand).map_err(message)?;
-            let list = List::build(&entries, checked.annotations, &checked.pending, &header);
+            let list = List::build(&entries, checked.annotations);
             let aliases = preview(&viewer, Some((hand.as_str(), included.as_slice())))?;
             Ok(Outcome::Applied {
                 hand,
@@ -1552,8 +1492,8 @@ impl Document {
                 self.unwritten = None;
                 self.confirm_remove = false;
                 self.follow(after);
-                if let Some(picked) = then {
-                    self.take(picked);
+                if let Some(next) = then {
+                    self.go(next);
                 }
             }
             Ok(Ok(Outcome::Applied {
@@ -1569,8 +1509,8 @@ impl Document {
                 self.unwritten = None;
                 self.confirm_remove = false;
                 self.follow(after);
-                if let Some(picked) = then {
-                    self.take(picked);
+                if let Some(next) = then {
+                    self.go(next);
                 }
                 return Some(Landed::Shown { aliases });
             }
@@ -1597,14 +1537,6 @@ impl Document {
 /// words.
 fn unwritten(why: &str) -> String {
     format!("The decoders' change can't go into the sidecar: {why}")
-}
-
-/// The ask's three answers.
-#[derive(Clone, Copy)]
-enum Answer {
-    Apply,
-    Discard,
-    Keep,
 }
 
 /// The viewer reads `sidecar`, or the recording's bundled annotations with None. It waits for the
@@ -1636,31 +1568,19 @@ impl Of {
     }
 }
 
-/// One annotation in the list, in the web's words (`renderList`): "id · kind · label", its times,
-/// and "names X" for an alias or "from src, named Y" for a generated one.
+/// One annotation of the sidecar.
 struct Row {
     id: String,
-    what: String,
-    /// Its times, as `List::when` words them: a span's the first time they are read, the rest's
-    /// as the list is built.
-    when: OnceCell<String>,
-    /// The span its times are, where it resolves to one.
-    span: Option<(i64, Option<i64>)>,
-    /// The channels it is on, as it resolves: none for every channel.
-    channels: Vec<String>,
-    from: String,
     of: Of,
-    show: Option<Show>,
 }
 
-/// The list under the form: every annotation in sidecar order, the hand-written file's then each
-/// generator's, and the kinds they name. Built on a worker with each change.
+/// Every annotation in sidecar order, the hand-written file's then each generator's, and the kinds
+/// they name. Built on a worker with each change.
 #[derive(Default)]
 struct List {
     rows: Vec<Row>,
-    /// The timebase its spans' times are worded in, and the finest source's tick, their last digit;
-    /// none for a list with no rows.
-    tick: Option<(Ratio, Ratio)>,
+    /// The first row of each id.
+    by_id: HashMap<String, usize>,
     /// The generated annotations, in the rows' order: what the form shows of one, read-only, and
     /// what an alias of one takes as hints.
     generated: Vec<Annotation>,
@@ -1672,133 +1592,45 @@ impl List {
     /// The list of a sidecar as it was read, leaving out what breaks a rule.
     fn read(entries: &[Fields], hand: &str, included: &[Included<'_>], header: &Header) -> Self {
         let resolved = annotations::resolve_lenient(hand, included, header, None);
-        Self::build(entries, resolved.annotations, &resolved.pending, header)
+        Self::build(entries, resolved.annotations)
     }
 
-    /// `entries` the hand-written file's annotations, `annotations` and `decoded` the sidecar
-    /// resolved: each hand-written row has its times where it resolves.
-    fn build(
-        entries: &[Fields],
-        annotations: Vec<Annotation>,
-        decoded: &[(usize, Decoded)],
-        header: &Header,
-    ) -> Self {
+    /// `entries` the hand-written file's annotations, `annotations` the sidecar resolved.
+    fn build(entries: &[Fields], annotations: Vec<Annotation>) -> Self {
         #[cfg(test)]
         assert!(!tests::on_frame(), "the list built on the frame's thread");
-        let tb = header.timebase;
         let (own, generated): (Vec<Annotation>, Vec<Annotation>) =
             annotations.into_iter().partition(|a| a.source.is_none());
-        let resolved = |id: &str| own.iter().find(|a| a.id == id);
-        let cited = |id: &str| decoded.iter().find(|(_, a)| a.id == id).map(|(_, a)| a);
-        let mut kinds = Vec::new();
+        let own: HashMap<&str, &Annotation> = own.iter().map(|a| (a.id.as_str(), a)).collect();
+        let mut list = Self::default();
         let mut seen = HashSet::new();
         let mut kind = |k: Option<&str>| {
             if let Some(k) = k.filter(|k| !k.is_empty())
                 && seen.insert(k.to_owned())
             {
-                kinds.push(k.to_owned());
+                list.kinds.push(k.to_owned());
             }
         };
-        // Each generated annotation an alias names, by its full id: the first alias that does.
-        let mut named: HashMap<&str, &str> = HashMap::new();
-        for f in entries {
-            if let (Some(target), Some(id)) = (f.target.as_deref(), f.id.as_deref()) {
-                named.entry(target).or_insert(id);
-            }
-        }
-        let mut rows = Vec::with_capacity(entries.len() + generated.len());
-        let mut own_at = 0;
         for (i, f) in entries.iter().enumerate() {
             let id = f.id.clone().unwrap_or_default();
-            // In file order, as `own` is: most rows find theirs next.
-            let a = match own.get(own_at).filter(|a| a.id == id) {
-                Some(a) => {
-                    own_at += 1;
-                    Some(a)
-                }
-                None => resolved(&id),
-            };
-            let (when, span, show) = match (a, cited(&id)) {
-                (Some(a), _) => (
-                    OnceCell::new(),
-                    Some((a.start, a.end)),
-                    Some(Destination::Marker(a.start..a.end.unwrap_or(a.start))),
-                ),
-                (None, Some(alias)) => (
-                    OnceCell::from(String::new()),
-                    None,
-                    Some(Destination::Citation(alias.citation.clone())),
-                ),
-                (None, None) => {
-                    let start = time_text(f.start.as_ref());
-                    let when = match &f.end {
-                        Some(end) => format!("{start} to {}", time_text(Some(end))),
-                        None => start,
-                    };
-                    (OnceCell::from(when), None, None)
-                }
-            };
-            let k = a.map_or(f.kind.as_deref(), |a| a.kind.as_deref());
-            let label = a.map_or(f.label.as_deref(), |a| a.label.as_deref());
-            kind(k);
-            rows.push(Row {
-                what: what_words(&id, k, label),
-                when,
-                span,
-                channels: a.map(|a| a.channels.clone()).unwrap_or_default(),
-                from: f
-                    .target
-                    .as_ref()
-                    .map(|t| format!("names {t}"))
-                    .unwrap_or_default(),
+            let a = own.get(id.as_str());
+            kind(a.map_or(f.kind.as_deref(), |a| a.kind.as_deref()));
+            list.rows.push(Row {
                 of: Of::Hand(i),
-                show: show.map(|at| Show { id: id.clone(), at }),
                 id,
             });
         }
         for (k, a) in generated.iter().enumerate() {
             kind(a.kind.as_deref());
-            let named = named.get(a.id.as_str());
-            let source = a.source.as_deref().unwrap_or_default();
-            rows.push(Row {
+            list.rows.push(Row {
                 id: a.id.clone(),
-                what: what_words(&a.id, a.kind.as_deref(), a.label.as_deref()),
-                when: OnceCell::new(),
-                span: Some((a.start, a.end)),
-                channels: a.channels.clone(),
-                from: match named {
-                    Some(named) => format!("from {source}, named {named}"),
-                    None => format!("from {source}"),
-                },
                 of: Of::Generated(k),
-                show: Some(Show {
-                    id: a.id.clone(),
-                    at: Destination::Marker(a.start..a.end.unwrap_or(a.start)),
-                }),
             });
         }
-        Self {
-            rows,
-            tick: Some((tb, finest_step(tb, &header.sources))),
-            generated,
-            kinds,
+        for (k, row) in list.rows.iter().enumerate() {
+            list.by_id.entry(row.id.clone()).or_insert(k);
         }
-    }
-
-    /// Row `r`'s times as the list words them: a span's worked out the first time a frame draws the
-    /// row, so a change on a long list words only the rows shown. A span `moved` ticks later, as
-    /// its note is drawn on a channel moved, is worded each time.
-    fn when<'r>(&self, r: &'r Row, moved: i64) -> std::borrow::Cow<'r, str> {
-        match (r.span, self.tick) {
-            (Some((start, end)), Some(tick)) if moved != 0 => {
-                let later = |t: i64| t.saturating_add(moved);
-                std::borrow::Cow::Owned(span_words(later(start), end.map(later), tick))
-            }
-            _ => std::borrow::Cow::Borrowed(r.when.get_or_init(|| match (r.span, self.tick) {
-                (Some((start, end)), Some(tick)) => span_words(start, end, tick),
-                _ => String::new(),
-            })),
-        }
+        Self { generated, ..list }
     }
 
     /// The row `picked` names.
@@ -1811,79 +1643,6 @@ impl List {
     fn generated(&self, id: &str) -> Option<&Annotation> {
         self.generated.iter().find(|a| a.id == id)
     }
-}
-
-/// "id · kind · label", each where it says anything.
-fn what_words(id: &str, kind: Option<&str>, label: Option<&str>) -> String {
-    [Some(id), kind, label]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ")
-}
-
-/// A span's times, "a to b", or a point's, at timebase `tb` to one tick of the finest source's,
-/// `step`.
-fn span_words(start: i64, end: Option<i64>, (tb, step): (Ratio, Ratio)) -> String {
-    let time = |t| format_interval(t, tb, step);
-    match end {
-        Some(end) => format!("{} to {}", time(start), time(end)),
-        None => time(start),
-    }
-}
-
-/// A row of the list: its words on the first line, its times and where it comes from under them
-/// in the second ink, each cut to the row's width. Lit while its annotation is in the form.
-fn row_button(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    r: &Row,
-    when: &str,
-    width: f32,
-    height: f32,
-    current: bool,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
-    let said: Vec<&str> = [r.what.as_str(), when, r.from.as_str()]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect();
-    let label = said.join(", ");
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, current, &label));
-    if ui.is_rect_visible(rect) {
-        let visuals = ui.style().interact_selectable(&response, current);
-        if current || response.hovered() || response.has_focus() {
-            ui.painter()
-                .rect_filled(rect, visuals.corner_radius, visuals.weak_bg_fill);
-        }
-        let pad = ui.spacing().button_padding;
-        let inner = (width - 2.0 * pad.x).max(0.0);
-        let line = |text: &str, colour| {
-            egui::WidgetText::from(egui::RichText::new(text).color(colour)).into_galley(
-                ui,
-                Some(egui::TextWrapMode::Truncate),
-                inner,
-                egui::TextStyle::Body,
-            )
-        };
-        let top = line(&r.what, visuals.text_color());
-        let second = match (when.is_empty(), r.from.is_empty()) {
-            (false, false) => format!("{when} · {}", r.from),
-            _ => format!("{when}{}", r.from),
-        };
-        // The second ink is for the page's ground, not the lit row's.
-        let second_ink = match current {
-            true => visuals.text_color(),
-            false => palette.ink_2,
-        };
-        let under = line(&second, second_ink);
-        let at = rect.min + egui::vec2(pad.x, 2.0);
-        let below = at + egui::vec2(0.0, top.size().y);
-        ui.painter().galley(at, top, visuals.text_color());
-        ui.painter().galley(below, under, second_ink);
-    }
-    response
 }
 
 /// What the form shows: a new annotation, one of the hand-written file's, or a generated one, by
@@ -1994,13 +1753,10 @@ impl Draft {
         self.times = (self.start.clone(), self.end.clone(), self.moved);
     }
 
-    /// The plot's selection, else the span between the cursors, or a point at cursor A, into the
-    /// time fields; false with none.
+    /// Where `plot` has a new annotation, into the time fields; false where nowhere.
     fn take_span(&mut self, plot: &Plot, tb: Ratio) -> bool {
-        let span = match (&plot.selection, plot.cursors) {
-            (Some(span), _) => span.clone(),
-            (None, [Some(a), b]) => a.min(b.unwrap_or(a))..a.max(b.unwrap_or(a)),
-            (None, [None, _]) => return false,
+        let Some(span) = plot.span() else {
+            return false;
         };
         self.start = time_of(span.start, tb);
         self.end = match span.is_empty() {
@@ -2086,112 +1842,122 @@ impl Draft {
     ) {
         let editable = !matches!(self.shows, Shows::Generated(_));
         let timed = editable && self.is_timed();
-        egui::Grid::new("annotation fields")
-            .num_columns(2)
-            .show(ui, |ui| {
-                // An empty field the file gives is empty; one left out is the named annotation's.
-                fn hint<'a>(own: &Option<String>, named: &'a Option<String>) -> &'a str {
-                    let named = named.as_deref().filter(|_| own.as_deref() != Some(""));
-                    named.unwrap_or("")
-                }
-                let hinted = hint(&self.edited.label, &self.named.label);
-                if optional_text(ui, "Label", &mut self.edited.label, hinted, editable)
-                    && !self.id_typed
-                {
-                    self.suggest_id(entries);
-                }
-                self.id_typed |=
-                    optional_text(ui, "ID", &mut self.edited.id, "stable name", editable);
-                optional_text(
-                    ui,
-                    "Reference",
-                    &mut self.edited.target,
-                    "generated ID or decoded citation",
-                    editable,
-                );
-                ui.label("Start");
-                ui.add_enabled(
-                    timed,
-                    egui::TextEdit::singleline(&mut self.start)
-                        .hint_text("ticks or time with units"),
-                );
-                ui.end_row();
-                ui.label("End");
-                ui.add_enabled(
-                    timed,
-                    egui::TextEdit::singleline(&mut self.end).hint_text("leave blank for a point"),
-                );
-                ui.end_row();
-                ui.label("Channels");
-                ui.add_enabled_ui(timed, |ui| self.channels(ui, palette, channels));
-                ui.end_row();
-                ui.label("Kind");
-                ui.add_enabled_ui(editable, |ui| {
-                    let hinted = hint(&self.edited.kind, &self.named.kind);
-                    kind_field(ui, palette, &mut self.edited.kind, kinds, hinted)
-                });
-                ui.end_row();
-                // Paint and Measure share a row, so the list under the form keeps more of the
-                // panel.
-                ui.label("Paint");
-                ui.horizontal(|ui| {
-                    if !editable {
-                        ui.disable();
-                    }
-                    egui::ComboBox::from_id_salt("annotation paint")
-                        .selected_text(self.edited.paint.as_deref().unwrap_or("None"))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.edited.paint, None, "None");
-                            for role in roles {
-                                ui.selectable_value(
-                                    &mut self.edited.paint,
-                                    Some(role.clone()),
-                                    role,
-                                );
-                            }
-                        });
-                    ui.label("Measure");
-                    let title = self.edited.measure.as_ref().map_or_else(
-                        || "None".to_owned(),
-                        |m| format!("{} {}", m.channel, m.what).trim_start().to_owned(),
-                    );
-                    egui::ComboBox::from_id_salt("annotation measure")
-                        .selected_text(title)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.edited.measure, None, "None");
-                            for c in channels.iter().filter(|c| c.kind == ChannelKind::Digital) {
-                                for what in ["rate", "period", "duration"] {
-                                    let measure = MeasureField {
-                                        channel: c.name.clone(),
-                                        what: what.into(),
-                                    };
-                                    ui.selectable_value(
-                                        &mut self.edited.measure,
-                                        Some(measure),
-                                        format!("{} {what}", c.name),
-                                    );
-                                }
-                            }
-                        });
-                });
-                ui.end_row();
-                ui.label("Text");
-                ui.add_enabled_ui(editable, |ui| {
-                    let mut text = self.edited.text.clone().unwrap_or_default();
-                    let hint = hint(&self.edited.text, &self.named.text);
-                    if ui
-                        .add(
-                            egui::TextEdit::multiline(&mut text)
-                                .desired_rows(2)
-                                .hint_text(hint),
-                        )
-                        .changed()
-                    {
-                        self.edited.text = (!text.is_empty()).then_some(text);
-                    }
-                });
-                ui.end_row();
+        let rows = Rows::new(
+            ui,
+            [
+                "Label",
+                "Start",
+                "Channels",
+                "Kind",
+                "Reference",
+                "Paint",
+                "Text",
+            ],
+        );
+        let ink = ui.visuals().weak_text_color();
+        let name = |words: &str| egui::RichText::new(words).color(ink);
+        // An empty field the file gives is empty; one left out is the named annotation's.
+        fn hint<'a>(own: &Option<String>, named: &'a Option<String>) -> &'a str {
+            let named = named.as_deref().filter(|_| own.as_deref() != Some(""));
+            named.unwrap_or("")
+        }
+        rows.row(ui, name("Label"), |ui, label| {
+            let hinted = hint(&self.edited.label, &self.named.label);
+            if optional_text(ui, label, &mut self.edited.label, hinted, editable) && !self.id_typed
+            {
+                self.suggest_id(entries);
+            }
+        });
+        rows.row(ui, name("Start"), |ui, label| {
+            pair(ui, "End", |ui, end| {
+                let (text, hint, label) = match end {
+                    None => (&mut self.start, "ticks or time with units", label),
+                    Some(end) => (&mut self.end, "none for a point", end),
+                };
+                let field = egui::TextEdit::singleline(text).hint_text(hint);
+                wide(ui, timed, field).labelled_by(label.id);
             });
+        });
+        rows.row(ui, name("Channels"), |ui, _| {
+            ui.add_enabled_ui(timed, |ui| self.channels(ui, palette, channels));
+        });
+        rows.row(ui, name("Kind"), |ui, label| {
+            pair(ui, "ID", |ui, id| match id {
+                None => {
+                    let hinted = hint(&self.edited.kind, &self.named.kind);
+                    ui.add_enabled_ui(editable, |ui| {
+                        kind_field(ui, palette, label, &mut self.edited.kind, kinds, hinted);
+                    });
+                }
+                Some(id) => {
+                    let hint = "stable name";
+                    self.id_typed |= optional_text(ui, id, &mut self.edited.id, hint, editable);
+                }
+            });
+        });
+        rows.row(ui, name("Reference"), |ui, label| {
+            let hint = "generated ID or decoded citation";
+            optional_text(ui, label, &mut self.edited.target, hint, editable);
+        });
+        rows.row(ui, name("Paint"), |ui, _| {
+            pair(ui, "Measure", |ui, measure| {
+                ui.add_enabled_ui(editable, |ui| match measure {
+                    None => self.paint(ui, roles),
+                    Some(_) => self.measure(ui, channels),
+                });
+            });
+        });
+        rows.row(ui, name("Text"), |ui, label| {
+            let mut text = self.edited.text.clone().unwrap_or_default();
+            let hint = hint(&self.edited.text, &self.named.text);
+            let field = egui::TextEdit::multiline(&mut text)
+                .desired_rows(2)
+                .desired_width(f32::INFINITY)
+                .hint_text(hint);
+            let field = ui.add_enabled(editable, field).labelled_by(label.id);
+            if field.changed() {
+                self.edited.text = (!text.is_empty()).then_some(text);
+            }
+        });
+    }
+
+    fn paint(&mut self, ui: &mut egui::Ui, roles: &[String]) {
+        let menu = egui::ComboBox::from_id_salt("annotation paint")
+            .width(ui.available_width())
+            .truncate()
+            .selected_text(self.edited.paint.as_deref().unwrap_or("None"))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.edited.paint, None, "None");
+                for role in roles {
+                    ui.selectable_value(&mut self.edited.paint, Some(role.clone()), role);
+                }
+            });
+        named(ui, &menu.response, "Paint");
+    }
+
+    fn measure(&mut self, ui: &mut egui::Ui, channels: &[ChannelInfo]) {
+        let title = self.edited.measure.as_ref().map_or_else(
+            || "None".to_owned(),
+            |m| format!("{} {}", m.channel, m.what).trim_start().to_owned(),
+        );
+        let menu = egui::ComboBox::from_id_salt("annotation measure")
+            .width(ui.available_width())
+            .truncate()
+            .selected_text(title)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.edited.measure, None, "None");
+                for c in channels.iter().filter(|c| c.kind == ChannelKind::Digital) {
+                    for what in ["rate", "period", "duration"] {
+                        let measure = MeasureField {
+                            channel: c.name.clone(),
+                            what: what.into(),
+                        };
+                        let words = format!("{} {what}", c.name);
+                        ui.selectable_value(&mut self.edited.measure, Some(measure), words);
+                    }
+                }
+            });
+        named(ui, &menu.response, "Measure");
     }
 
     /// The Channels picker: the recording's channels filtered as the reader types, the ones the
@@ -2209,23 +1975,7 @@ impl Draft {
             [one] => one.clone(),
             _ => many(on.len()),
         };
-        // As wide as the widest it can say, so what follows it holds its place.
-        let widest = std::iter::once(EVERY.to_owned())
-            .chain(names.iter().map(|n| n.to_string()))
-            .chain([many(names.len())])
-            .map(|w| {
-                egui::WidgetText::from(w)
-                    .into_galley(
-                        ui,
-                        Some(egui::TextWrapMode::Extend),
-                        f32::INFINITY,
-                        egui::TextStyle::Button,
-                    )
-                    .size()
-                    .x
-            })
-            .fold(0.0, f32::max);
-        let width = widest + 2.0 * ui.spacing().button_padding.x;
+        let width = ui.available_width();
         let id = ui.make_persistent_id("annotation channels");
         let (_, taken) = pick::pick(
             ui,
@@ -2259,6 +2009,7 @@ impl Draft {
 fn kind_field(
     ui: &mut egui::Ui,
     palette: &Palette,
+    label: &egui::Response,
     value: &mut Option<String>,
     kinds: &[String],
     hint: &str,
@@ -2271,11 +2022,10 @@ fn kind_field(
     }
     let id = ui.make_persistent_id("annotation kind");
     let mut text = value.clone().unwrap_or_default();
-    let field = ui.add(
-        egui::TextEdit::singleline(&mut text)
-            .id(id.with("field"))
-            .hint_text(hint),
-    );
+    let field = egui::TextEdit::singleline(&mut text)
+        .id(id.with("field"))
+        .hint_text(hint);
+    let field = wide(ui, true, field).labelled_by(label.id);
     let mut o: Open = ui.data(|d| d.get_temp(id).unwrap_or_default());
     let matches: Vec<usize> = (rank(&text, kinds).into_iter())
         .map(|(k, _)| k)
@@ -2381,27 +2131,83 @@ fn fields_of(a: &Annotation) -> Fields {
     }
 }
 
-/// A grid row: `label`, then its field, off where not `enabled`. Whether the reader changed it.
+/// The form's acts, from the left: Add or Apply, Done, and the ⋯ menu. The form's is what it
+/// `shows`, and whether that has times of its own.
+fn acts(ui: &mut egui::Ui, shows: Option<(Shows, bool)>) -> Option<Act> {
+    let (shows, timed) = shows.unzip();
+    let editable = matches!(shows, Some(Shows::New | Shows::Own(_)));
+    let mut act = None;
+    let words = match shows {
+        Some(Shows::Own(_)) => "Apply",
+        _ => "Add",
+    };
+    if ui.add_enabled(editable, look::prime(words)).clicked() {
+        act = Some(Act::Submit);
+    }
+    if ui.button("Done").clicked() {
+        act = Some(Act::Done);
+    }
+    let menu = ui.menu_button("⋯", |ui| {
+        let takes = editable && timed == Some(true);
+        for (can, words, does) in [
+            (takes, "Take the selection", Act::Take),
+            (
+                matches!(shows, Some(Shows::Generated(_))),
+                "Name it",
+                Act::Name,
+            ),
+            (matches!(shows, Some(Shows::Own(_))), "Delete…", Act::Delete),
+        ] {
+            if menu_item(ui, can, egui::Button::new(words)) {
+                act = Some(does);
+            }
+        }
+    });
+    named(ui, &menu.response, "More for the annotation");
+    act
+}
+
+/// The field of `value`, called by `label`, off where not `enabled`. Whether the reader changed it.
 fn optional_text(
     ui: &mut egui::Ui,
-    label: &str,
+    label: &egui::Response,
     value: &mut Option<String>,
     hint: &str,
     enabled: bool,
 ) -> bool {
-    ui.label(label);
     let mut text = value.clone().unwrap_or_default();
-    let changed = ui
-        .add_enabled(
-            enabled,
-            egui::TextEdit::singleline(&mut text).hint_text(hint),
-        )
-        .changed();
+    let field = egui::TextEdit::singleline(&mut text).hint_text(hint);
+    let changed = wide(ui, enabled, field).labelled_by(label.id).changed();
     if changed {
         *value = (!text.is_empty()).then_some(text);
     }
-    ui.end_row();
     changed
+}
+
+/// `field` across the room there is, as tall as a button.
+fn wide(ui: &mut egui::Ui, enabled: bool, field: egui::TextEdit<'_>) -> egui::Response {
+    let size = egui::vec2(ui.available_width(), look::TALL);
+    let field = field.min_size(size).desired_width(size.x);
+    ui.add_enabled(enabled, field)
+}
+
+/// Two fields side by side in a form's row, the second called `name`: `add` lays each out, the
+/// second given its name's label.
+fn pair(
+    ui: &mut egui::Ui,
+    name: &str,
+    mut add: impl FnMut(&mut egui::Ui, Option<&egui::Response>),
+) {
+    /// The second name's column, as wide in every row.
+    const NAME: f32 = 58.0;
+    let gap = ui.spacing().item_spacing.x;
+    let field = ((ui.available_width() - NAME - 2.0 * gap) / 2.0).floor();
+    ui.horizontal(|ui| {
+        look::cell(ui, field, |ui| add(ui, None));
+        let name = egui::RichText::new(name).color(ui.visuals().weak_text_color());
+        let name = look::cell(ui, NAME, |ui| ui.label(name));
+        look::cell(ui, ui.available_width(), |ui| add(ui, Some(&name)));
+    });
 }
 
 /// A time a form shows but can't change, to the recording's own tick, its no-break space a space, as
@@ -3478,43 +3284,15 @@ end = 376700000
         assert_eq!(ids(&viewer), baseline);
     }
 
-    /// A merged recording ticks finer than its sources: the list's times read to the finest
-    /// source's tick, 1 ns of a recording at 12 GHz.
-    #[test]
-    fn the_lists_times_read_to_the_finest_sources_tick() {
-        let file = include_bytes!("../../../web/fixtures/identify-swd.tickwave");
-        let footer = escapement_tickwave_format::decode::Footer::parse_file(file);
-        let mut header = footer.unwrap().header;
-        header.timebase = Ratio::integer(12_000_000_000).unwrap();
-        let hand = format!(
-            "format = \"tickwave-annotations/1\"\nrecording_id = \"{}\"\n\n\
-             [[annotation]]\nid = \"one\"\nstart = 120007\nend = 360011\n",
-            header.content_id
-        );
-        let one = Fields {
-            id: Some("one".into()),
-            start: Some(Time::Ticks(120_007)),
-            end: Some(Time::Ticks(360_011)),
-            ..Fields::default()
-        };
-        let list = List::read(&[one], &hand, &[], &header);
-        // 10.00058 and 30.00092 µs, on ticks of 1/12 ns.
-        let when = |moved| list.when(&list.rows[0], moved).replace('\u{a0}', " ");
-        assert_eq!(when(0), "10.001 µs to 30.001 µs");
-        assert_eq!(when(12_000), "11.001 µs to 31.001 µs");
-    }
-
     pub(crate) fn finish(document: &mut Document) -> Option<Landed> {
         let landed = settle(document);
         assert!(document.problem.is_none(), "{:?}", document.problem);
         landed
     }
 
-    /// What lands of the change under way, a refused one too.
-    /// On a capture shaped, the editor holds the notes for the recording Save writes: it says so
-    /// in place of a path and says no save state. A note on one moved channel shows where it is
-    /// drawn, in the list and in the form, and follows the move as it changes; one on every
-    /// channel stays. The form's times go back to the file unmoved.
+    /// On a capture shaped, the document holds the notes for the recording Save writes, and says no
+    /// save state. The form shows a note on one moved channel where it is drawn, and follows the
+    /// move as it changes; one on every channel stays. Its times go back to the file unmoved.
     #[test]
     fn a_held_document_shows_its_notes_moved_and_keeps_them_unmoved() {
         let dir = tempfile::tempdir().unwrap();
@@ -3546,22 +3324,8 @@ end = 376700000
         assert_eq!(document.state(), "", "no save state");
         assert_eq!(document.notes(), 2);
         let tb = document.header.timebase;
-        let when = |doc: &Document| {
-            doc.rows()
-                .into_iter()
-                .map(|r| r[1].clone())
-                .collect::<Vec<_>>()
-        };
-        let words =
-            |a: i64, b: i64| span_words(a, Some(b), (tb, Ratio::ONE)).replace('\u{a0}', " ");
-        assert_eq!(when(&document), [words(2000, 3000), words(2000, 3000)]);
         document.shaped(vec![("SWCLK".into(), 500)]);
-        assert_eq!(
-            when(&document),
-            [words(2500, 3500), words(2000, 3000)],
-            "the list"
-        );
-        document.pick_id("clk");
+        document.pick_id("clk", false);
         let shown = |t: i64| match crate::carry::time_value(t, tb) {
             Time::Text(text) => text,
             Time::Ticks(t) => t.to_string(),
@@ -3592,7 +3356,7 @@ end = 376700000
             (Some(2000), Some(3000)),
             "unmoved"
         );
-        document.pick_id("all");
+        document.pick_id("all", false);
         assert_eq!(
             times(&document),
             ("2000".to_owned(), "3000".to_owned()),
@@ -3600,7 +3364,7 @@ end = 376700000
         );
         // With only its label changed, its times stay as the file has them, though it moved with
         // the form on it.
-        document.pick_id("clk");
+        document.pick_id("clk", false);
         document.shaped(vec![("SWCLK".into(), 900)]);
         let apply = |document: &mut Document, change: &dyn Fn(&mut Draft)| {
             change(document.draft.as_mut().unwrap());
@@ -3665,7 +3429,7 @@ end = 376700000
         )
         .unwrap();
         let refer = |document: &mut Document, id: &str, to: Option<&str>| {
-            document.pick_id(id);
+            document.pick_id(id, false);
             document.draft.as_mut().unwrap().edited.target = to.map(str::to_owned);
             let op = document.submit().unwrap();
             document.apply(&ctx, op);
@@ -3675,7 +3439,7 @@ end = 376700000
         let named = "\n[[annotation]]\nid = \"own\"\nref = \"gen/read\"\n";
         assert_eq!(document.hand, [&head, named, alias].concat());
         document.shaped(vec![("SWCLK".into(), 100), ("SWDIO".into(), 500)]);
-        document.pick_id("alias");
+        document.pick_id("alias", false);
         assert_eq!(document.draft_times(), Some(("5.500 µs", "6.500 µs")));
         document.shaped(Vec::new());
         refer(&mut document, "alias", None);

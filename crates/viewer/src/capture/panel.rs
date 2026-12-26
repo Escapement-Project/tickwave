@@ -5,23 +5,22 @@ use eframe::egui::{self, Id, Key, Popup, Rect, Response, Ui, UiBuilder};
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::panel::menu_item;
+use escapement_tickwave_egui::split::Split;
 
+use super::Capture;
 use super::right_click::On;
-use super::{Capture, MERGE_UNEDITED};
-use crate::annotation_edit::{self, Document};
+use crate::annotation_edit::Document;
 use crate::asked::READ_BY;
 use crate::capture_list::Listed;
 use crate::keys::{self, APP};
 use crate::look;
-use crate::navigation::DestinationRequest;
 use crate::side::{MARGIN, Room, Seat, Size, Tab};
 
-/// The most of the panel's height the cards of the decoders take, over the decoder panel; past it,
-/// they scroll.
-const CARDS: f32 = 0.35;
-/// The share of it the annotation chosen has under the list, and its least and its most.
-const CHOSEN: f32 = 0.3;
-const CHOSEN_HEIGHT: std::ops::RangeInclusive<f32> = 84.0..=200.0;
+/// A decoder's row, and how many of them show at most: past that they scroll. A low panel shows
+/// fewer, as many as this share of it holds.
+const ROW: f32 = 34.0;
+const ROWS: usize = 4;
+const SHARE: f32 = 0.35;
 /// The details' rows whose values are figures alone, set in the figures font.
 const FIGURES: [&str; 4] = ["Length", "One tick", "Size", "Content id"];
 
@@ -109,12 +108,16 @@ impl Capture {
             panel.spacing_mut().item_spacing.y = 0.0;
             match tab {
                 Tab::Channels => listed = self.channels_tab(panel, palette, converting),
-                Tab::Decoders => self.decoders_tab(panel, palette),
-                Tab::Annotations => self.annotations_tab(panel, palette),
+                Tab::Decoders => self.decoders_tab(panel, palette, &mut size.split),
+                Tab::Annotations => self.annotations_tab(panel, palette, &mut size.split),
                 Tab::Measure => self.measure_tab(panel, palette),
                 Tab::Recording => self.recording_tab(panel, palette, read),
             }
         }
+        if tab != Some(Tab::Annotations) {
+            self.annotating.together = None;
+        }
+        self.annotating.editing.ask(&ctx, palette);
         self.leave_panel(ui, plot.as_ref(), within, over(&at), popup);
         self.right_click_menu(&ctx);
         Body {
@@ -168,9 +171,9 @@ impl Capture {
         self.in_panel = focus.is_some_and(|focus| holds(ui.ctx(), panel, focus));
     }
 
-    /// The decoders: Add decoder…, a card an analysis with its Settings…, and under them what the
-    /// analyses found.
-    fn decoders_tab(&mut self, ui: &mut Ui, palette: &Palette) {
+    /// The decoders: Add decoder…, a row an analysis with its Settings…, and under them what the
+    /// analyses found: the items, and the one selected under those, `split` between them.
+    fn decoders_tab(&mut self, ui: &mut Ui, palette: &Palette, split: &mut Split) {
         let failed = (self.decoding.decode.as_ref()).is_some_and(|(d, _)| d.failure().is_some());
         let settings = (self.decoding.decode.as_ref()).and_then(|(d, _)| d.settings());
         let (mut start, mut switch) = (false, false);
@@ -211,35 +214,42 @@ impl Capture {
             }
             return;
         }
-        let most = (ui.available_height() * CARDS).round();
-        egui::ScrollArea::vertical()
-            .id_salt("the decoders")
-            .max_height(most)
-            .min_scrolled_height(most)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                for bound in &analyses {
-                    let on = match &bound.on {
-                        Some(on) => format!("on {on}"),
-                        None => bound.channels.join(", "),
-                    };
-                    look::card(ui, |ui| {
-                        look::titled(ui, palette, &bound.name, &on, |ui| {
+        let fit = (ui.available_height() * SHARE / ROW) as usize;
+        let shown = analyses.len().min(ROWS).min(fit.max(1)) as f32;
+        let most = shown * ROW + (shown - 1.0);
+        look::boxed_rows(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("the decoders")
+                .max_height(most)
+                .min_scrolled_height(most)
+                .show(ui, |ui| {
+                    for (k, bound) in analyses.iter().enumerate() {
+                        if k > 0 {
+                            look::rule(ui);
+                        }
+                        let on = match &bound.on {
+                            Some(on) => format!("on {on}"),
+                            None => bound.channels.join(", "),
+                        };
+                        let name = &bound.name;
+                        let edit = look::titled_row(ui, palette, ROW, (name, &on), |ui| {
                             let button = ui.button("Settings…");
-                            let name = format!("Settings of {}", bound.name);
-                            crate::lines::named(ui, &button, &name);
-                            if button.clicked() {
-                                state.edit_decoder(&bound.id, &button);
-                            }
+                            crate::lines::named(ui, &button, &format!("Settings of {name}"));
+                            button
                         });
-                    });
-                }
-                ui.add_space(10.0);
-            });
+                        if edit.clicked() {
+                            state.edit_decoder(&bound.id, &edit);
+                        }
+                    }
+                });
+        });
         look::rule(ui);
         // The parts of the decoder panel stand as far apart as in any other window.
         ui.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
+        ui.spacing_mut().interact_size.y = look::TALL;
+        state.panel.split = *split;
         decode.panel(ui, state, palette);
+        *split = state.panel.split;
         if let Some(menu) = state.take_menu() {
             self.right_click.ask(menu.at, On::Item(menu.item));
         }
@@ -258,78 +268,6 @@ impl Capture {
 
     fn start_decoding(&mut self, ctx: &egui::Context, recipe: Recipe) {
         (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
-    }
-
-    /// The annotations: the list with its search and its kinds over the one chosen, or with Edit
-    /// on, the form in their place.
-    fn annotations_tab(&mut self, ui: &mut Ui, palette: &Palette) {
-        let editable = self.stage.merging().is_none();
-        let mut pressed = false;
-        look::head(ui, "Annotations", None, |ui| {
-            let edit = egui::Button::selectable(self.annotating.editor_open, "Edit")
-                .frame_when_inactive(true);
-            pressed = (ui.add_enabled(editable, edit))
-                .on_disabled_hover_text(MERGE_UNEDITED)
-                .clicked();
-        });
-        if pressed {
-            self.annotating.editor_open ^= true;
-            self.toggle_editor(ui.ctx());
-        }
-        if self.annotating.editor_open {
-            let plot = annotation_edit::Plot {
-                selection: self.state.selection.clone(),
-                cursors: self.cursors.resolved_ticks(),
-            };
-            look::band(ui, |ui| self.annotating.editing.show(ui, &plot, palette));
-            return;
-        }
-        self.navigating.navigation.left_out_ui(ui);
-        // As tall whichever is chosen, so the list stays as it is while the reader goes through it.
-        let whole = ui.available_height();
-        let chosen = (whole * CHOSEN)
-            .clamp(*CHOSEN_HEIGHT.start(), *CHOSEN_HEIGHT.end())
-            .round();
-        let list = egui::vec2(ui.available_width(), (whole - chosen).max(0.0));
-        let layout = egui::Layout::top_down(egui::Align::Min);
-        let target = ui
-            .allocate_ui_with_layout(list, layout, |ui| {
-                let target = self.navigating.navigation.panel(ui);
-                ui.set_min_height(list.y);
-                target
-            })
-            .inner;
-        egui::ScrollArea::vertical()
-            .id_salt("the annotation chosen")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                look::band(ui, |ui| {
-                    self.annotating.details(
-                        ui,
-                        palette,
-                        self.navigating.navigation.selected(),
-                        &self.channels,
-                        &self.viewer,
-                    );
-                });
-            });
-        match target {
-            Some(DestinationRequest::Destination(to)) => {
-                if let Some(id) = self.navigating.navigation.selected_id() {
-                    (self.navigating).show(&mut self.state, &id, Some(to), self.length);
-                }
-            }
-            Some(DestinationRequest::Id(id)) => {
-                self.navigating.citation = None;
-                self.navigating.problem = None;
-                self.navigating.target = Some(id);
-                self.poll_navigation();
-            }
-            Some(DestinationRequest::Menu { id, at }) => {
-                self.right_click.ask(at, On::Note(id));
-            }
-            None => {}
-        }
     }
 
     /// The recording's details, a label and a value a row, the last saying when a program `read`
