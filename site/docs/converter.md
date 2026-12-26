@@ -12,6 +12,7 @@
 - `bundle` writes a copy of a recording with its sidecar inside.
 - `decode` runs protocol decoders over a recording, and writes their decode record into it.
 - `render` draws a window of a recording, or one of its persistence views, as an SVG or a PNG, which [Rendering a figure](render.md) covers.
+- `export` writes a recording, or a part of one, as a VCD or a sigrok session file.
 - `chart` writes the data that a page's chart draws, from annotations in recordings' sidecars, as [Charts from recordings](../../CHARTS.md#charts-from-recordings) describes.
 - `repair` finishes a recording cut off before its end.
 - `recut` writes a recording that a recorder flushed often again, in blocks of the usual size.
@@ -20,7 +21,7 @@
 
 A command's status lines go to standard error. With `-v`, each has the time and a level in front, such as `2026-12-22T14:06:12.770716Z  INFO tickwave:`, and a command that makes a recording also gives its blocks, its content id and how long it took.
 
-A command writes its output whole, or leaves what was there as it was. Where it replaces a file, it says so. It refuses to write to a file you have made read-only, to a file it reads, and to anything that isn't a file, such as `/dev/stdout`. `render` alone takes `-o -`, for standard output. Two commands can update the recording they read: `decode --record`, and `bundle` with that recording as its output. If another recording takes that one's place meanwhile, they stop and leave it alone.
+A command writes its output whole, or leaves what was there as it was. Where it replaces a file, it says so. It refuses to write to a file you have made read-only, to a file it reads, and to anything that isn't a file, such as `/dev/stdout`. Only `render` and `export` take `-o -`, for standard output. Two commands can update the recording they read: `decode --record`, and `bundle` with that recording as its output. If another recording takes that one's place meanwhile, they stop and leave it alone.
 
 ## Getting it
 
@@ -748,6 +749,50 @@ identify-swd.bundle.tickwave: its decode record is current for 2 analyses
 `--check` writes nothing. It says whether the recording's record is current: written by this tickwave's decoders, at their versions, for the tables it reads as `--record` does, with every checkpoint in it restoring. It exits with status 0 where the record is current, and 3 where it's missing or stale, naming the analysis that differs. A tickwave release that changes a decoder's output raises its version, so after an upgrade `--check` reports each recording to decode again. Where the versions match but part of the record doesn't read, such as a checkpoint that doesn't restore, the record is broken, and `--check` exits with status 4, as `--full` does below.
 
 `--full`, with `--check`, also decodes the whole recording again and compares the result with the record. Where the versions match but the results differ, or a decoder stops before the end, it exits with status 4. That's a fault in tickwave, as a broken record is: a decoder whose output or state changed without a new version, or a decode that came out differently twice. Any other problem exits with status 1.
+
+## Exporting a recording
+
+`tickwave export` writes a recording for another tool: as a VCD, or as a sigrok session file for PulseView and sigrok-cli. The name after `-o` says which, or `--format` does.
+
+`--channel` picks the channels, in the order you name them, and `--window` a part of the recording, such as `--window 376ms..390ms`. Give it a capture instead of a recording, and it's converted first.
+
+Neither file holds the recording's annotations or decoded items, or a channel worked out from others, such as a power. A line names each channel left out.
+
+### As a VCD
+
+```sh
+tickwave export identify-swd.tickwave -o identify-swd.vcd
+```
+
+```text
+identify-swd.vcd: 2 channels, 0.523583100 s, timescale 1 ns, 240 kB
+```
+
+Times are the recording's own. A window from 376 ms starts at 376 ms, not at 0, so you can find the same moment in both files.
+
+Digital channels become wires and analog channels become reals, each value in the channel's own unit. Where samples were lost, or a channel wasn't recorded, a wire is `x` and a real is `nan`.
+
+Three more things don't fit:
+
+- **Units** aren't in it.
+- **Names** can't have a space or a character outside ASCII. Those become `_`, and a line gives the new name.
+- **Some clock rates.** A VCD counts time in units from 1 s down to 1 fs. A tick of a 96 MHz clock is no whole number of any of them, so such times are rounded to 1 fs, or to a longer unit in a capture over 9 seconds, and a line says by how much.
+
+### As a sigrok session
+
+```sh
+tickwave export identify-swd.tickwave -o identify-swd.sr
+```
+
+```text
+identify-swd.sr: 2 channels, 0.523583100 s, 523583100 samples at 1 GHz, 568 kB
+```
+
+A session file has a sample of every channel at one rate, from its start to its end. `export` takes the lowest rate that has a sample at every edge and every analog sample, so nothing moves. Where that comes to more than 4 GB of samples, it stops and says so, with a rate that would do. Give that or any other as `--rate`, such as `--rate 50M`. An edge between two samples then shows at the later one. A pulse between two samples is lost, and a line says how many were.
+
+The file starts at 0, whatever window you give. It has no units either: sigrok shows every analog channel in volts.
+
+Nor can it say that a level isn't known. Where samples were lost, or a channel wasn't recorded, a digital channel keeps the level it had, and an analog one is NaN. A line says in how many places.
 
 ## Repairing a recording
 

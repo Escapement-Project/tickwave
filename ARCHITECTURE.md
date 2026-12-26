@@ -49,7 +49,8 @@ flowchart BT
   reads and writes.
 - **`files`** puts a file in place whole, over the one there or as a new one. Everything the CLI
   and the native viewer write for the user goes through it.
-- **`import`** turns other tools' captures into recordings, and merges, moves and trims channels.
+- **`import`** turns other tools' captures into recordings, and merges, moves and trims channels. It
+  writes a recording as a VCD too.
 - **`view`** answers what a window of a recording shows: columns, samples, statistics, markers,
   readouts, the time axis, and persistence views. It draws nothing.
 - **`look`** tells what a whole recording holds in a few statements, for a reader who hasn't seen it:
@@ -132,6 +133,7 @@ In the native viewer:
 | the file format | `FORMAT.md`, then `crates/format/src/writer.rs`, `reader.rs` and `decode.rs` |
 | the sidecar | `ANNOTATIONS.md`, then `crates/format/src/annotations.rs` |
 | a capture format tickwave reads | `crates/import/src/capture.rs` |
+| a format tickwave exports to | `crates/import/src/export_vcd.rs` and `crates/cli/src/export.rs` |
 | a protocol decoder | `DECODING.md`, "Writing a decoder", then `crates/decoders` |
 | what a readout says | `testdata/view/readouts.json`, then `web/src/readouts.ts` and `crates/view/src/readouts.rs` |
 | how a row draws | `web/src/render/plot.ts`, `crates/egui/src/draw.rs` and `crates/render/src/plot.rs` |
