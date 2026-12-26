@@ -265,7 +265,16 @@ fn add_decoder(app: &mut App, ctx: &Context, named: &str) {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     press(app, ctx, named);
-    press(app, ctx, "Save");
+    // The dialog's Save, beside its Cancel: the toolbar has a Save too while a decoder isn't saved.
+    let nodes = quiet(app, ctx);
+    let at = |label| {
+        (nodes.iter())
+            .filter(move |(l, _)| l == label)
+            .map(|(_, r)| r.center())
+    };
+    let cancel = at("Cancel").next().expect("the dialog's Cancel");
+    let save = at("Save").find(|save| (save.y - cancel.y).abs() < 1.0);
+    click(app, ctx, save.expect("the dialog's Save"));
     assert_eq!(capture(app).decoders().0.len(), before + 1);
     unsaved(app, ctx);
 }
