@@ -65,7 +65,8 @@ flowchart BT
   `viewer` is the app around it, with files, the annotation editor and saving.
 - **`viewing`** is what an open viewer tells a program that asks what it shows, and the local socket
   that crosses. `viewer` and `tickwave open` answer, and `tickwave viewing` asks. A page answers its
-  `tickwave open` over a WebSocket (`site/viewing.ts`).
+  `tickwave open` over a WebSocket (`site/viewing.ts`). Its `open` module hands a recording from one
+  `tickwave-viewer` to another, at a socket of its own, so that asking never opens anything.
 - **`wasm`**, **`convert-wasm`** and **`decode-wasm`** are thin layers that give the browser the
   crates beneath them.
 
