@@ -257,6 +257,7 @@ fn a_persons_note_takes_hand_written_and_another_generators_is_never_changed() {
         let (status, why) = refused(dir, &args("di"));
         assert_eq!(status, 5, "{why}");
         assert!(why.contains("the nearest are [\"dip\""), "{why}");
+        assert_eq!(refused(dir, &args("i2c/transfer/78750")).0, 5);
     }
     let hand = |args: &[&str]| done(dir, &[args, &["--hand-written"]].concat());
     hand(&[

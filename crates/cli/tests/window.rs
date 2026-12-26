@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 use common::{uart, vcd};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn run(dir: &Path, args: &[&str]) -> (i32, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tickwave"));
@@ -53,6 +53,11 @@ fn recording() -> tempfile::TempDir {
     fs::write(path("rec.annotations.toml"), sidecar).unwrap();
     fs::write(path("other.toml"), format!("{head}{other}")).unwrap();
     fs::write(path("none.toml"), &head).unwrap();
+    let made = json!({"format": "tickwave-annotations/1", "recording_id": id, "source": "i2c"});
+    let note = json!({"id": "transfer/5", "start": 5, "label": "made"});
+    fs::write(path("made.jsonl"), format!("{made}\n{note}\n")).unwrap();
+    let includes = head.replacen('\n', "\ninclude = [\"made.jsonl\"]\n", 1);
+    fs::write(path("made.toml"), includes).unwrap();
     says(
         dir.path(),
         &["bundle", "rec.tickwave", "-o", "bundled.tickwave"],
@@ -241,6 +246,16 @@ fn every_command_refuses_the_same_and_says_why() {
             "names a decoded item, serial/byte/20000",
         ),
         (
+            &["--at", "@i2c/transfer/6", "--sidecar", "made.toml"],
+            5,
+            "the nearest are [\"i2c/transfer/5\"]",
+        ),
+        (
+            &["--window", "@i2c/transfer/78750"],
+            6,
+            "It reads as a decoded item's id, and only a decode finds where that is",
+        ),
+        (
             &["--window", "@reset"],
             1,
             "is one place, at 0.000004000 s, and has no end. To see what's around it: --at @reset \
@@ -260,6 +275,9 @@ fn every_command_refuses_the_same_and_says_why() {
         let (code, _, err) = run(dir.path(), &args);
         assert_eq!(code, 5, "{args:?}: {err}");
         assert!(err.contains("--sidecar <FILE>"), "{args:?}: {err}");
+        let args = ask(command, &["--at", "@uart/byte/20000"], "bare/rec.tickwave");
+        let (code, _, err) = run(dir.path(), &args);
+        assert_eq!(code, 6, "{args:?}: {err}");
     }
     // `render` draws the sidecar's notes. The others have no other use for it.
     for command in &COMMANDS[..4] {

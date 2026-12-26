@@ -22,8 +22,8 @@ use serde_json::{Map, Value};
 use crate::input::needs_recording;
 use crate::recording::read_footer;
 use crate::sidecar::{
-    AGENT, Note, SidecarFiles, is_agents, note_in, read_sidecar, reported, resolve_bundled,
-    resolve_files, sidecar_beside,
+    AGENT, Note, SidecarFiles, is_agents, no_note, note_in, read_sidecar, reported,
+    resolve_bundled, resolve_files, sidecar_beside,
 };
 use crate::window::Place;
 use crate::words::{annotations, as_argument, json, quoted, shown, there_are};
@@ -228,9 +228,9 @@ impl<'a> Sidecar<'a> {
             };
         }
         let (checked, _) = self.check()?;
-        Err(match note_in(&self.path, &checked, id) {
-            Ok(_) => anyhow!("{path}: {id:?} is on no line of its own"),
-            Err(why) => why,
+        Err(match checked.annotations.iter().any(|a| a.id == id) {
+            true => anyhow!("{path}: {id:?} is on no line of its own"),
+            false => no_note(&self.path, &checked, id),
         })
     }
 
