@@ -104,6 +104,19 @@ pub fn skipped_in(skipped: &[(String, String)], input: &str) -> Vec<(String, Str
         .collect()
 }
 
+/// `notes` as a merge says them of the capture `input`.
+pub fn notes_in(notes: &[String], input: &str) -> Vec<String> {
+    (notes.iter())
+        .map(|note| format!("in {input}, {note}"))
+        .collect()
+}
+
+/// What a list says of its captures under their facts: what the reader left out, then its notes.
+pub fn beside_facts(skipped: &[(String, String)], notes: &[String]) -> String {
+    let words = [left_out(skipped), merge_report(notes)];
+    words.join(" ").trim().to_owned()
+}
+
 /// A capture with nothing to take.
 pub fn no_channels(name: &str) -> String {
     format!("{name} has no channels tickwave can take.")
@@ -526,6 +539,15 @@ mod tests {
                             .map(|(n, why)| (n, why.as_str().unwrap().to_owned()))
                             .collect();
                         serde_json::json!(skipped_in(&skipped, s("input")))
+                    }
+                    "notes_in" => {
+                        serde_json::json!(notes_in(&strings(&a["notes"]), s("input")))
+                    }
+                    "beside_facts" => {
+                        let skipped: Vec<(String, String)> = (pairs("skipped").into_iter())
+                            .map(|(n, why)| (n, why.as_str().unwrap().to_owned()))
+                            .collect();
+                        beside_facts(&skipped, &strings(&a["notes"])).into()
                     }
                     "no_channels" => no_channels(s("name")).into(),
                     "unread" => unread(kind(&a["kind"]), s("file"), s("message")).into(),

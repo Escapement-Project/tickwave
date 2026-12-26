@@ -16,7 +16,7 @@ use escapement_tickwave_view::Bytes;
 use tracing::info;
 
 use crate::TARGET;
-use crate::convert::{report_rate, report_skipped};
+use crate::convert::{report_notes, report_rate, report_skipped};
 use crate::progress::Bars;
 use crate::recording::{is_recording, read_footer};
 use crate::words::quoted;
@@ -105,6 +105,7 @@ pub fn open(path: &Path) -> Result<(Data, u64, Footer)> {
         })
         .with_context(|| reading(path))?;
     report_rate(&converted.header);
+    report_notes(&described.notes);
     info!(
         target: TARGET,
         "{}: {}, converted for this command and not kept. To keep the recording: {line}",

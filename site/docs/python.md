@@ -92,6 +92,9 @@ with manager.load_capture("/home/you/boot.sal") as capture:
     rec = tickwave.saleae.record(capture, channels, "boot.tickwave")
 ```
 
+An MSO's two digital ports start a little apart. Each channel has all that its port recorded, and
+[`unknown`](#where-nothing-was-recorded) covers the time before the later one began.
+
 While it works, the raw export lies in a folder beside the recording, so the disk needs room for that.
 Saleae's server has to run on the same machine.
 
