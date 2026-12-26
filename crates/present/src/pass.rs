@@ -46,7 +46,8 @@ pub struct Run {
     channels: Vec<String>,
     settings: String,
     /// The kinds the analysis is run for: those with text where it has any, else all but its
-    /// summaries. Whether any item of theirs came, asked for or not.
+    /// summaries, which are all it's run for where it has no others. Whether any item of theirs came,
+    /// asked for or not.
     sought: Vec<bool>,
     found: bool,
 }
@@ -305,10 +306,11 @@ pub fn bind(
             .collect();
         let targets = label_targets(&schema);
         let lines = Lines::of(&schema);
+        let summaries = schema.kinds.iter().all(|kind| kind.summary);
         let sought = schema.kinds.iter().enumerate().map(|(k, kind)| {
             let id = KindId(u16::try_from(k).unwrap_or(u16::MAX));
             match lines.is_empty() {
-                true => !kind.summary,
+                true => summaries || !kind.summary,
                 false => lines.iter().any(|l| l.kind() == id),
             }
         });
