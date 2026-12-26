@@ -618,6 +618,21 @@ fn the_least_height_holds_the_rows_and_the_axis() {
     assert!((drawn(&h).layout.rect.height() - least).abs() < 0.01);
 }
 
+/// What a graph draws besides its rows: the cursors' strip, the lane of notes and the axis.
+#[test]
+fn a_host_is_told_what_isnt_the_rows() {
+    let (mut h, _gate) = drawing();
+    assert!((h.state().round - 24.0).abs() < 0.01, "the axis alone");
+    h.state_mut().cursors = Some(Default::default());
+    h.state_mut().notes = Some(crate::Notes::Always);
+    h.state_mut().height = Some(400.0);
+    h.run_steps(2);
+    let layout = drawn(&h).layout;
+    let rows: f32 = rows(&h).iter().map(|r| r.height()).sum();
+    assert!(layout.strip.is_some() && layout.notes.is_some());
+    assert!((h.state().round + rows - layout.rect.height()).abs() < 0.01);
+}
+
 fn unavailable() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures/unavailable.tickwave")
 }

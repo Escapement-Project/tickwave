@@ -724,14 +724,24 @@ impl<'a> Graph<'a> {
     /// recording has annotations now. It draws this tall where `height`, or the space left, is
     /// less.
     pub fn least_height(&self, ctx: &egui::Context) -> f32 {
-        let label_row = (ctx.fonts_mut(|f| f.row_height(&self.palette.labels)) + 2.0).ceil();
-        let figure_row = ctx.fonts_mut(|f| f.row_height(&self.palette.figures));
         let facts = self.viewer.facts();
-        let least = (self.plan((label_row, figure_row), &facts, self.notes_now(&facts))).least;
+        let least = self.plan_now(ctx, &facts).least;
         match self.persistence {
             Some(id) => least.max(self.table_least(ctx, id, &facts)),
             None => least,
         }
+    }
+
+    /// How much of `least_height` isn't the rows': a host that gives the graph less than all of it
+    /// shows this much less of them than that.
+    pub fn round_rows(&self, ctx: &egui::Context) -> f32 {
+        self.plan_now(ctx, &self.viewer.facts()).around
+    }
+
+    fn plan_now(&self, ctx: &egui::Context, facts: &Facts) -> Plan {
+        let label_row = (ctx.fonts_mut(|f| f.row_height(&self.palette.labels)) + 2.0).ceil();
+        let figure_row = ctx.fonts_mut(|f| f.row_height(&self.palette.figures));
+        self.plan((label_row, figure_row), facts, self.notes_now(facts))
     }
 
     /// A key the host presses for the reader this frame, taken as the focused plot takes it,
@@ -885,8 +895,8 @@ impl Layout {
 
 /// The rows a graph lays out: in order, the overlaid ones, how each is sized, the head bands as
 /// each headed row's place and its group, the band of the lane of notes over them, the key's
-/// height, the room the lanes grow into, the least height the graph takes, and the height it takes
-/// where none is given.
+/// height, the room the lanes grow into, what isn't the rows', the least height the graph takes,
+/// and the height it takes where none is given.
 struct Plan {
     order: Vec<Row>,
     overlaid: Vec<Overlaid>,
@@ -896,6 +906,7 @@ struct Plan {
     band: f32,
     key: f32,
     grows: Option<f32>,
+    around: f32,
     least: f32,
     natural: f32,
 }
@@ -1857,6 +1868,7 @@ impl<'a> Graph<'a> {
             band,
             key,
             grows,
+            around,
             least,
             natural,
             heads,
