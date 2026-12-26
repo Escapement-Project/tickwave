@@ -16,7 +16,7 @@ use super::merging::merging;
 use super::saving::names;
 use super::shaping::key;
 use super::*;
-use crate::testing::{Gate, Node, fixture_bytes, nodes_of, set_save_to};
+use crate::testing::{Gate, HANGS, Node, fixture_bytes, nodes_of, set_save_to};
 
 const SR: &str = "sigrok session (.sr)";
 
@@ -98,7 +98,7 @@ fn answer(app: &mut App, ctx: &Context) -> Vec<String> {
             said.sort_by(|a, b| a.0.total_cmp(&b.0));
             return said.into_iter().map(|(_, words)| words).collect();
         }
-        assert!(started.elapsed() < Duration::from_secs(20), "no answer");
+        assert!(started.elapsed() < HANGS, "no answer");
         std::thread::sleep(Duration::from_millis(2));
     }
 }
@@ -138,11 +138,7 @@ fn held(app: &mut App, ctx: &Context) -> Arc<Gate> {
 fn left(dir: &Path, left: &[&str]) {
     let started = Instant::now();
     while names(dir) != left {
-        assert!(
-            started.elapsed() < Duration::from_secs(20),
-            "{:?}",
-            names(dir)
-        );
+        assert!(started.elapsed() < HANGS, "{:?}", names(dir));
         std::thread::sleep(Duration::from_millis(2));
     }
 }

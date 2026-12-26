@@ -36,7 +36,7 @@ use crate::carry::Kept;
 use crate::convert::{Converting, Progress};
 use crate::derive_form;
 use crate::files::Kind;
-use crate::lines::live;
+use crate::lines::{live, named, text_width};
 use crate::merge::Merging;
 use crate::merge_settings::{Landing, MergingInput, MergingRow, merge_settings};
 use crate::save::{Carry, Chosen, MergePlan, Origin, Written};
@@ -320,9 +320,6 @@ enum Line<'a> {
     /// How far a Save has got.
     Saving(String),
 }
-
-/// How long the window's close waits for a cancelled Save's worker to stop.
-pub(crate) const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// A recording Save wrote from a capture or a merge, while what it came from waits to be shaped
 /// again, and what its conversion or merge found.
@@ -1271,12 +1268,8 @@ impl Shaping {
         let Some(saving) = self.saving.take() else {
             return;
         };
-        saving.result.cancel();
         saving.converting.0.cancel();
-        let waited = std::time::Instant::now();
-        while saving.result.poll().is_none() && waited.elapsed() < STOP_WAIT {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        saving.result.stop();
     }
 
     /// The list under the view: the capture's name, what it offers and what the reader left out,
@@ -1867,12 +1860,6 @@ fn head_ui(
     .inner
 }
 
-/// `text`'s width in `font`.
-pub(crate) fn text_width(ui: &egui::Ui, text: &str, font: &egui::FontId) -> f32 {
-    let color = ui.visuals().text_color();
-    ui.fonts_mut(|f| f.layout_no_wrap(text.into(), font.clone(), color).size().x)
-}
-
 /// The widest of `texts` in `font`: the width a control takes so it keeps its place as its words
 /// change.
 fn widest(ui: &egui::Ui, texts: &[&str], font: &egui::FontId) -> f32 {
@@ -1907,13 +1894,6 @@ pub(crate) fn take_whole(edit: &egui::Response, text: &str) {
     state.cursor.set_char_range(Some(all));
     state.store(&edit.ctx, edit.id);
     edit.request_focus();
-}
-
-/// `response`'s widget named `label` for a screen reader: the words of the label beside it, or
-/// over its column.
-pub(crate) fn named(ui: &egui::Ui, response: &egui::Response, label: &str) {
-    ui.ctx()
-        .accesskit_node_builder(response.id, |node| node.set_label(label));
 }
 
 /// `text` quiet, its figures in the figures font, so a column of counts lines up. Each part sits

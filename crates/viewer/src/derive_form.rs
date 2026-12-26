@@ -5,7 +5,7 @@
 use eframe::egui;
 use escapement_tickwave_import::derive::{Derive, Rule};
 
-use crate::capture_list::{named, text_width};
+use crate::lines::{named, text_width};
 
 /// A channel to work from.
 pub struct Choice {
