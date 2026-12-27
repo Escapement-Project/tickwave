@@ -51,6 +51,8 @@ fn negative_zero() {
 fn refuses_what_has_no_coding() {
     assert_eq!(recover_codes([]), None);
     assert_eq!(recover_codes([1.0, f32::NAN]), None);
+    // A NaN of all ones, alone and among values that have codes.
+    assert_eq!(recover_codes([1.0, f32::from_bits(u32::MAX), 0.0]), None);
     assert_eq!(recover_codes([1.0, f32::INFINITY]), None);
     assert_eq!(recover_codes([0.0, -0.0, 1.0]), None);
     // 65536 steps need 17 bits; 65535 fit in 16.
