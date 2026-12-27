@@ -310,6 +310,19 @@ pub(crate) struct Mark {
     pub next: Option<i64>,
 }
 
+/// The row the probe reads, its name in ink, and what the reading marks in it.
+pub(crate) struct Read<'a> {
+    pub row: Row,
+    pub rect: Rect,
+    /// Whether the row is washed across the plot: not where the reading sits inside it.
+    pub wash: bool,
+    /// The spots an analog reading reads, at `x`, each on its trace by its index.
+    pub x: f32,
+    pub spots: &'a [(usize, Spot)],
+    /// The pulse a lane's reading measures.
+    pub mark: Option<Mark>,
+}
+
 /// What a frame draws from.
 pub(crate) struct Frame<'a> {
     /// The graph's part of what the host shows; the painter reaches the rows alone.
@@ -335,14 +348,7 @@ pub(crate) struct Frame<'a> {
     pub pixels_per_point: f32,
     /// Where the Live toggle sits, which the axis's labels keep clear of.
     pub live: Option<Rect>,
-    /// The row the probe reads, a lane's name drawn in ink, washed across the plot where `wash`.
-    pub probed: Option<(Row, Rect)>,
-    /// Whether the row read is washed: not where the reading sits inside it.
-    pub wash: bool,
-    /// The spots an analog reading reads, at its x, each on its trace by its index.
-    pub spots: Option<(f32, &'a [(usize, Spot)])>,
-    /// The pulse the probe measures, marked in the lane it is in.
-    pub mark: Option<(Rect, Mark)>,
+    pub read: Option<Read<'a>>,
     /// The lane of notes as the frame draws it, the rules for its notes under the rows.
     pub notes: Option<Drawing<'a>>,
     /// The overlays the layout's overlaid rows draw.
@@ -357,12 +363,7 @@ pub(crate) struct Frame<'a> {
 }
 
 impl Frame<'_> {
-    /// The part of the plot and the lanes the graph draws over.
-    fn field(&self) -> Rect {
-        self.layout.plot
-    }
-
-    fn name(&self, c: usize) -> &str {
+    pub(crate) fn name(&self, c: usize) -> &str {
         shown_name(self.names, self.facts, c)
     }
 
@@ -1255,7 +1256,7 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
     let l = f.layout;
     let p = f.palette;
     let px = 1.0 / ui.ctx().pixels_per_point();
-    let field = f.field();
+    let field = l.plot;
     let painter = ui.painter();
     // The time axis and the key, which lie past the rows.
     let mut under = painter.clone();
@@ -1288,38 +1289,27 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
     if let Some(s) = f.selection
         && let Some((a, b)) = f.across(s.start as f64, s.end as f64, px)
     {
-        painter.rect_filled(
-            Rect::from_min_max(pos2(a, field.top()), pos2(b, field.bottom())),
-            0.0,
-            p.wash,
-        );
+        painter.rect_filled(Rect::from_x_y_ranges(a..=b, field.y_range()), 0.0, p.wash);
     }
     if let Some(s) = f.lit
         && let Some((a, b)) = f.across(s.start as f64, s.end as f64, px)
     {
         let b = b.max(a + 1.0);
-        painter.rect_filled(
-            Rect::from_min_max(pos2(a, field.top()), pos2(b, field.bottom())),
-            0.0,
-            p.wash,
-        );
+        painter.rect_filled(Rect::from_x_y_ranges(a..=b, field.y_range()), 0.0, p.wash);
         for x in [a, b] {
-            painter.line_segment(
-                [pos2(x, field.top()), pos2(x, field.bottom())],
-                Stroke::new(1.0, p.ink_2),
-            );
+            painter.vline(x, field.y_range(), Stroke::new(1.0, p.ink_2));
         }
     }
-    if let Some((_, rect)) = f.probed.filter(|_| f.wash) {
-        painter.rect_filled(rect, 0.0, p.wash);
-    }
-    if let Some((lane, mark)) = &f.mark {
-        paint_mark(ui, mark, *lane, f.view, p);
-    }
-    if let Some((x, spots)) = &f.spots {
-        for &(i, spot) in *spots {
+    if let Some(read) = &f.read {
+        if read.wash {
+            painter.rect_filled(read.rect, 0.0, p.wash);
+        }
+        if let Some(mark) = &read.mark {
+            paint_mark(ui, mark, read.rect, f.view, p);
+        }
+        for &(i, spot) in read.spots {
             let row = &f.traces[i];
-            paint_spot(ui, spot, *x, |v| row.y_at(v), row.rect, p);
+            paint_spot(ui, spot, read.x, |v| row.y_at(v), row.rect, p);
         }
     }
     if let Some(notes) = &f.notes {
@@ -1604,7 +1594,7 @@ fn axes(ui: &Ui, f: &Frame, painter: &egui::Painter) -> Vec<Label> {
         }
         let info = f.facts.channels.get(row.channel);
         let right = l.gutter.right() - 6.0;
-        let read = matches!(f.probed, Some((Row::Trace(j), _)) if j == i);
+        let read = (f.read.as_ref()).is_some_and(|r| r.row == Row::Trace(i));
         let mut name = None;
         if let Some(o) = l.overlaid_of(i) {
             overlay_key(f, o, rect, read, painter, &mut labels);
@@ -1652,7 +1642,7 @@ fn axes(ui: &Ui, f: &Frame, painter: &egui::Painter) -> Vec<Label> {
     }
     for (i, (&c, rect)) in f.lanes.iter().zip(&l.lanes).enumerate() {
         if c < f.facts.channels.len() {
-            let read = matches!(f.probed, Some((Row::Lane(k), _)) if k == i);
+            let read = (f.read.as_ref()).is_some_and(|r| r.row == Row::Lane(i));
             labels.push((
                 f.name(c).to_owned(),
                 pos2(l.gutter.right() - 6.0, {

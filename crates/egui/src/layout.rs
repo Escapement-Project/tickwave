@@ -80,6 +80,17 @@ impl Layout {
         (self.overlaid.iter()).find(|o| o.traces.iter().any(|&(t, _)| t == i))
     }
 
+    /// The traces drawn in trace `i`'s row: itself, or its overlaid row's in its list's order.
+    pub(crate) fn row_traces(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        let overlaid = self.overlaid_of(i);
+        let alone = overlaid.is_none().then_some(i);
+        alone.into_iter().chain(
+            overlaid
+                .into_iter()
+                .flat_map(|o| o.traces.iter().map(|t| t.0)),
+        )
+    }
+
     /// Whether trace `i` is a later trace of an overlaid row, which has no row of its own: its
     /// first trace's stands for the row.
     pub(crate) fn later(&self, i: usize) -> bool {

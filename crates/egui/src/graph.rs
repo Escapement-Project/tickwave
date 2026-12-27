@@ -2563,6 +2563,17 @@ impl<'a> Graph<'a> {
             .flatten()
     }
 
+    /// The paint roles the sidecar declares, then the decoders' it does not.
+    fn roles<'f>(&self, facts: &'f Facts) -> Cow<'f, [Role]> {
+        let mut roles = Cow::Borrowed(&facts.roles[..]);
+        for r in self.decoded.paints.iter().flat_map(|p| p.roles) {
+            if !roles.iter().any(|d| d.name == r.name) {
+                roles.to_mut().push(r.clone());
+            }
+        }
+        roles
+    }
+
     fn set_scale(&mut self, row: usize, r: ValueRange) {
         *self.scale(row) = Y::Fixed {
             low: r.lo,
@@ -2870,6 +2881,42 @@ impl Widget for Graph<'_> {
         let lit = (notes.as_ref().zip(hover))
             .filter(|&(_, p)| !drag.dragged() && layout.on_rows(p))
             .and_then(|(l, p)| l.at(p));
+        let paints = held.as_ref().map_or(&[][..], |h| &h.answer.markers.paints);
+        let roles = self.roles(&facts);
+        let fades = self
+            .shape
+            .as_deref()
+            .map_or_else(Vec::new, ShapeState::kept);
+        let mut drawn = draw::Frame {
+            visible: whole.intersect(layout.rect),
+            layout: &layout,
+            view: &view,
+            traces: &traces,
+            named_traces: self.trace.is_none(),
+            palette: self.palette,
+            facts: &facts,
+            held: held.as_ref(),
+            lanes: self.lanes,
+            selection: self.state.selection.as_ref(),
+            lit: self.lit.as_ref(),
+            ink: self.palette.trace_colour(facts.stored.as_ref()),
+            roles: &roles,
+            paints,
+            decoded: self.decoded,
+            pixels_per_point: ui.pixels_per_point(),
+            live,
+            read: None,
+            notes: notes.as_ref().map(|laid| notes::Drawing {
+                laid,
+                lit,
+                focus: self.state.note.as_deref(),
+                every: self.note_rules,
+            }),
+            overlays: self.overlays_in(&facts),
+            shifts: &shifts,
+            fades: &fades,
+            names: self.names,
+        };
         // What the probe reads at the pointer, from the answer held, while no drag holds the
         // graph.
         let probing = tracing::debug_span!("probe").entered();
@@ -2892,35 +2939,8 @@ impl Widget for Graph<'_> {
             }
             None => {}
         }
-        let mut probed = (pointer.zip(held.as_ref())).and_then(|(p, h)| {
-            let measured = memory.measured.as_ref();
-            probe::read(
-                p,
-                &layout,
-                &view,
-                h,
-                (&traces, self.lanes, &shifts),
-                (&facts, self.names),
-                self.flags,
-                measured,
-            )
-        });
-        // An overlaid row's reading goes under the row's name, a line a trace after its swatch.
-        if let Some(probed) = probed.as_mut()
-            && let Row::Trace(i) = probed.row
-            && let Some(o) = layout.overlaid_of(i)
-        {
-            let p = self.palette;
-            let overlay = &self.overlays_in(&facts)[o.overlay];
-            let (ink, ppp) = (p.trace_colour(facts.stored.as_ref()), ui.pixels_per_point());
-            probed.name = self.row_name(&layout, &facts, probed.row);
-            probed.swatches = (o.traces.iter())
-                .map(|&(_, place)| {
-                    let pen = draw::overlay_pen(p, overlay, place, ink, ppp);
-                    (pen, p.swatch(overlay, place))
-                })
-                .collect();
-        }
+        let mut probed =
+            pointer.and_then(|p| probe::read(p, &drawn, self.flags, memory.measured.as_ref()));
         self.rest(ui, &mut memory, probed.as_mut(), held.as_ref(), time);
         drop(probing);
         {
@@ -2932,88 +2952,14 @@ impl Widget for Graph<'_> {
             let wanted = self.request(columns, &facts, notes);
             self.ask(ui, wanted, &view.window, held.as_ref(), asking);
         }
-        let paints = held.as_ref().map_or(&[][..], |h| &h.answer.markers.paints);
-        let declared = (self.decoded.paints.iter()).flat_map(|p| p.roles);
-        let roles: Cow<[Role]> = if declared.clone().next().is_none() {
-            Cow::Borrowed(&facts.roles[..])
-        } else {
-            let mut roles = facts.roles.to_vec();
-            for r in declared {
-                if !roles.iter().any(|d| d.name == r.name) {
-                    roles.push(r.clone());
-                }
-            }
-            Cow::Owned(roles)
-        };
         // The reading laid out before the frame, which washes the row it reads where it is short.
         let laid = probed.as_ref().map(|probed| {
-            let (lines, swatches) = (&probed.reading.lines, &probed.swatches[..]);
-            let swatched = !swatches.is_empty();
-            let (many, one) = (
-                probe::lay_out(ui, lines, self.palette, false, swatched),
-                probe::lay_out(ui, lines, self.palette, true, swatched),
-            );
-            let size = probe::size_of(&many, swatches, false);
-            let one_size = probe::size_of(&one, swatches, true);
-            (many, one, size, one_size)
-        });
-        let tall = (probed.as_ref()).is_some_and(|probed| {
-            let traces = match probed.row {
-                Row::Trace(i) => layout.overlaid_of(i).map_or(1, |o| o.traces.len()),
-                Row::Lane(_) => 1,
-            };
             let word = Flag::of(self.flags, probed.reading.channel).and_then(|f| f.word);
-            probe::tall(
-                probed.rect,
-                probe::tallest(ui, probed.row, traces, word, self.palette),
-            )
+            probe::LaidOut::of(ui, probed, word, self.palette)
         });
-        let wash = probed.is_some() && !tall;
-        let fades = self
-            .shape
-            .as_deref()
-            .map_or_else(Vec::new, ShapeState::kept);
+        drawn.read = (probed.as_ref().zip(laid.as_ref())).map(|(r, laid)| r.on_row(!laid.tall));
         ui.set_clip_rect(rows);
-        draw::graph(
-            ui,
-            &draw::Frame {
-                visible: whole.intersect(layout.rect),
-                layout: &layout,
-                view: &view,
-                traces: &traces,
-                named_traces: self.trace.is_none(),
-                palette: self.palette,
-                facts: &facts,
-                held: held.as_ref(),
-                lanes: self.lanes,
-                selection: self.state.selection.as_ref(),
-                lit: self.lit.as_ref(),
-                ink: self.palette.trace_colour(facts.stored.as_ref()),
-                roles: &roles,
-                paints,
-                decoded: self.decoded,
-                pixels_per_point: ui.pixels_per_point(),
-                live,
-                probed: probed.as_ref().map(|x| (x.row, x.rect)),
-                wash,
-                spots: (probed.as_ref())
-                    .filter(|x| !x.spots.is_empty())
-                    .map(|x| (x.under, &x.spots[..])),
-                mark: (probed.as_ref())
-                    .and_then(|x| x.mark.map(|m| (x.rect, m)))
-                    .filter(|_| matches!(probed.as_ref().map(|x| x.row), Some(Row::Lane(_)))),
-                notes: notes.as_ref().map(|laid| notes::Drawing {
-                    laid,
-                    lit,
-                    focus: self.state.note.as_deref(),
-                    every: self.note_rules,
-                }),
-                overlays: self.overlays_in(&facts),
-                shifts: &shifts,
-                fades: &fades,
-                names: self.names,
-            },
-        );
+        draw::graph(ui, &drawn);
         self.paint_heads(ui, &layout);
         ui.set_clip_rect(whole);
         if let Some(cursors) = &self.cursors {
@@ -3046,43 +2992,12 @@ impl Widget for Graph<'_> {
         }
         #[cfg(test)]
         let mut placed = None;
-        if let (Some(probed), Some(p), Some((many, one, size, one_size))) = (&probed, pointer, laid)
-        {
+        if let (Some(probed), Some(p), Some(laid)) = (&probed, pointer, laid) {
             let _span = tracing::debug_span!("reading").entered();
-            let visible = layout.rect.intersect(ui.clip_rect());
-            // The ranges under a reading across [x0, x1] of the trace read, or of each an
-            // overlaid row shows, as y spans.
-            let read: Vec<&draw::TraceRow<'_>> = match probed.row {
-                Row::Trace(i) => match layout.overlaid_of(i) {
-                    Some(o) => o.traces.iter().map(|&(t, _)| &traces[t]).collect(),
-                    None => traces.get(i).into_iter().collect(),
-                },
-                Row::Lane(_) => Vec::new(),
-            };
-            let band = |x0: f32, x1: f32| -> Vec<(f32, f32)> {
-                let (a, b) = (view.tick(x0).floor() as i64, view.tick(x1).ceil() as i64);
-                let mut ys = Vec::new();
-                for (row, t) in read.iter().filter_map(|r| r.data.as_ref().map(|t| (r, t))) {
-                    ys.extend(
-                        (t.ranges(&(a..b.max(a + 1))).into_iter())
-                            .map(|(lo, hi)| (row.y_at(hi), row.y_at(lo))),
-                    );
-                }
-                ys
-            };
-            let (rect, on_one) = probe::place(
-                size, one_size, probed, tall, p, &layout, visible, live, band,
-            );
-            let galleys = if on_one { one } else { many };
-            let said = (
-                probed.name.as_str(),
-                &probed.reading.lines[..],
-                &probed.swatches[..],
-            );
-            probe::paint(ui, id, said, galleys, on_one, rect, visible, self.palette);
+            let _rect = laid.paint(ui, id, probed, p, &drawn);
             #[cfg(test)]
             {
-                placed = Some(rect);
+                placed = Some(_rect);
             }
         }
         if memory.hint.as_ref().is_some_and(|h| time >= h.until) {
