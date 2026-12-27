@@ -77,6 +77,14 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// The heights of a row of labels and a row of figures.
+    pub(crate) fn line_heights(&self, ctx: &egui::Context) -> (f32, f32) {
+        ctx.fonts_mut(|f| {
+            let label = (f.row_height(&self.labels) + 2.0).ceil();
+            (label, f.row_height(&self.figures))
+        })
+    }
+
     /// A palette from the host's egui theme, as the web's elements fall back on the system's
     /// colours on a page without tokens: the trace and marker lines in the text colour, axis labels
     /// and lane names in the weak text colour, rules mixed from the text colour into the panel's,

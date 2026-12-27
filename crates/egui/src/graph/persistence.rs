@@ -82,8 +82,7 @@ impl<'a> Graph<'a> {
     /// The least height the table `id` needs, once its viewer has read it: the cursors' strip, its
     /// rows at their least, the time axis and the key; 0 before.
     pub(super) fn table_least(&self, ctx: &egui::Context, id: &str, facts: &Facts) -> f32 {
-        let label_row = (ctx.fonts_mut(|f| f.row_height(&self.palette.labels)) + 2.0).ceil();
-        let figure_row = ctx.fonts_mut(|f| f.row_height(&self.palette.figures));
+        let (label_row, figure_row) = self.palette.line_heights(ctx);
         let folding = self.viewer.fold_shown();
         match folding.table.as_ref().filter(|t| t.id() == id) {
             Some(table) => {
@@ -98,8 +97,7 @@ impl<'a> Graph<'a> {
     pub(super) fn persistence_ui(mut self, ui: &mut Ui, id: egui::Id, table_id: &str) -> Response {
         let p = self.palette;
         let facts = self.viewer.facts();
-        let label_row = (ui.fonts_mut(|f| f.row_height(&p.labels)) + 2.0).ceil();
-        let figure_row = ui.fonts_mut(|f| f.row_height(&p.figures));
+        let (label_row, figure_row) = p.line_heights(ui.ctx());
         let mut memory: Memory = ui.data(|d| d.get_temp(id)).unwrap_or_default();
         // The rows' height, as a frame of them would take it: the box holds when a table comes
         // or goes.

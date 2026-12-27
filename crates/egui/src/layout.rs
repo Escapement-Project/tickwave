@@ -80,6 +80,11 @@ impl Layout {
         (self.overlaid.iter()).find(|o| o.traces.iter().any(|&(t, _)| t == i))
     }
 
+    /// The overlaid row trace `i` is drawn in where its traces share one scale.
+    pub(crate) fn shared(&self, i: usize) -> Option<&Overlaid> {
+        self.overlaid_of(i).filter(|o| o.shared)
+    }
+
     /// The traces drawn in trace `i`'s row: itself, or its overlaid row's in its list's order.
     pub(crate) fn row_traces(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         let overlaid = self.overlaid_of(i);
