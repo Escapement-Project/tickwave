@@ -7,13 +7,16 @@
 # archives, tickwave-vX.Y.Z-<target>, tickwave-viewer-vX.Y.Z-<target> and tickwave-web-vX.Y.Z.zip
 # (web-zip.sh: the files a page needs, for a site of one's own), the Python wheels,
 # tickwave-X.Y.Z-cp311-abi3-<platform>.whl (wheel.sh), which go to no package index, and the
-# SHA256SUMS of them all. Run by hand, it builds all of it and publishes nothing.
+# SHA256SUMS of them all. Run by hand, and every Monday on main, it builds all of it and publishes
+# nothing: a pull request tests the native viewer on Linux alone.
 name: release
 
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
   workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
 
 permissions:
   contents: write
