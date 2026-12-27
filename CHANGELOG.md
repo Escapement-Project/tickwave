@@ -1094,7 +1094,7 @@ channels, to fill from several threads at once, and the file stays the same. Wit
 `Compression::Offload`, a block's edges are coded on the other threads too, so closing one no longer
 holds up its caller. `Writer::samples` takes many of an analog channel's samples in one call, in the
 type it stores them in. `Writer::edges_all` takes the edges of all digital channels at once and
-shares them out over threads by itself.
+shares them out over threads by itself, and `cut::Cutter` makes them of a logic analyzer's samples.
 
 Recordings of digital channels are smaller: at level 3 by about a third for two debug probes' traffic,
 and at level 19, the default, by 5 to 6 %. At that level they also take under half the work to

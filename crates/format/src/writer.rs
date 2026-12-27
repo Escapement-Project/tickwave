@@ -258,9 +258,9 @@ const EDGES_AT_ONCE: usize = 1 << 14;
 /// The most samples `Writer::samples` takes in one step.
 const SAMPLES_AT_ONCE: usize = 1 << 12;
 
-/// The edges that are worth another thread: waking one takes some microseconds, as long as some
-/// thousands of edges do.
-const EDGES_A_THREAD: usize = 1 << 14;
+/// The edges that are worth another thread, to `Writer::edges_all` and to a cutter: waking one
+/// takes some microseconds, as long as some thousands of edges do.
+pub(crate) const EDGES_A_THREAD: usize = 1 << 14;
 
 /// Where frames are compressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
