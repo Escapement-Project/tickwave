@@ -2,14 +2,17 @@
 // what it draws, and the frames and paths the plot asks for.
 
 import type { PlotHost } from "../src/render/plot.ts";
+import { stripOf, type Strip } from "./sheet-stub.ts";
 
 /** What a context drew: each text, each stroke with the style, dash and width it took, and, where
- * the caller keeps them, each rectangle filled and each clip as the rectangles it took. */
+ * the caller keeps them, each rectangle filled, each clip as the rectangles it took and each strip
+ * of an image. */
 export interface Drawn {
   readonly texts: string[];
   readonly strokes: { readonly style: string; readonly dash: readonly number[]; readonly width: number }[];
   readonly rects?: { readonly style: string; readonly x: number; readonly y: number; readonly w: number; readonly h: number }[];
   readonly clips?: { readonly x: number; readonly w: number }[][];
+  readonly strips?: Strip[];
 }
 
 /** A 2D context that takes every call, and records in `drawn` the text and strokes it draws. */
@@ -26,6 +29,7 @@ export function context(drawn: Drawn): CanvasRenderingContext2D {
     beginPath: () => void (path = []),
     rect: (x: number, _y: number, w: number) => void path.push({ x, w }),
     clip: () => void drawn.clips?.push(path),
+    drawImage: (...args: unknown[]) => void drawn.strips?.push(stripOf(args)),
   };
   return new Proxy(o, {
     get: (o, k) => (k in o ? o[k] : typeof k === "string" && k in fns ? fns[k] : () => undefined),
