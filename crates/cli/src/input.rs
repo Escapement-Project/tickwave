@@ -86,16 +86,17 @@ pub fn open(path: &Path) -> Result<(Data, u64, Footer)> {
         return Ok((Data::File(file), len, footer));
     }
     let capture = capture_at(path)?;
-    let described = capture.describe().with_context(|| reading(path))?;
+    let opened = capture.open(true).with_context(|| reading(path))?;
+    let described = &opened.described;
     report_skipped(&described.skipped);
-    let line = line(&capture, &described, path);
+    let line = line(&capture, described, path);
     let channels = match &capture {
         Capture::Saleae(_) => described.as_named(),
         _ => Vec::new(),
     };
     let mut out = Cursor::new(Vec::new());
     let settings = Settings::default();
-    let converted = capture
+    let converted = opened
         .convert(&channels, None, &settings, &Bars::default(), &mut out)
         .map_err(|e| match e {
             convert::Error::Saleae(saleae::Error::NoRate(_)) => {
