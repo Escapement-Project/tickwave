@@ -728,7 +728,7 @@ fn annotate_runs_off_the_frame() {
     // A window where the lane lays the new note out among the generated ones.
     capture.state.window = Window::At(376_990_000..377_110_000);
     capture.state.selection = Some(377_000_000..377_100_000);
-    let held = annotation_edit::tests::hold(&capture.viewer);
+    let held = crate::testing::hold(&capture.viewer);
     capture.press("New…");
     capture.press("Add");
     for _ in 0..20 {

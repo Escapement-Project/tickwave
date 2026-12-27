@@ -41,7 +41,7 @@ pub(super) fn drawn(
         ..Default::default()
     };
     let mut eframe = eframe::Frame::_new_kittest();
-    annotation_edit::tests::as_frame(|| {
+    crate::testing::as_frame(|| {
         ctx.run_ui(input, |ui| {
             eframe::App::logic(app, ui.ctx(), &mut eframe);
             eframe::App::ui(app, ui, &mut eframe)

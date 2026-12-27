@@ -189,7 +189,7 @@ fn the_annotations_panel_keeps_its_catalog_while_it_is_read_again() {
     let rows = shown(&mut capture);
     assert!(rows >= 2, "the row and the details");
     capture.annotations();
-    let held = annotation_edit::tests::hold_catalog(&capture.viewer);
+    let held = crate::testing::hold_catalog(&capture.viewer);
     capture.state.selection = Some(377_000_000..377_100_000);
     capture.press("New…");
     capture.press("Add");

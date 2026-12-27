@@ -207,7 +207,7 @@ impl Scene {
         let (capture, menus, ctx) = (&mut self.capture, &mut self.menus, &self.ctx);
         let panel = &mut self.panel;
         capture.picture.before(&mut input);
-        annotation_edit::tests::as_frame(|| {
+        crate::testing::as_frame(|| {
             capture.keep_following(ctx, false);
             capture.poll_navigation();
             ctx.run_ui(input, |ui| {

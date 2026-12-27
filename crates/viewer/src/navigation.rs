@@ -249,7 +249,7 @@ impl Catalog {
     /// has it, by its place, into `marks`.
     fn take(&mut self, viewer: &Viewer, marks: &mut Vec<(u64, Mark)>) -> Result<(), String> {
         #[cfg(test)]
-        crate::annotation_edit::tests::gate(viewer, "catalog");
+        crate::testing::gate(viewer, "catalog");
         let catalog = self;
         let before = catalog.entries.len();
         let first = catalog.entries.iter().map(|e| e.place + 1).max();

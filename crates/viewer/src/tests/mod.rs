@@ -119,7 +119,7 @@ fn frame(
             .push(std::sync::Arc::new(Dropped(path.to_owned())));
     }
     let mut eframe = eframe::Frame::_new_kittest();
-    annotation_edit::tests::as_frame(|| {
+    crate::testing::as_frame(|| {
         if let Some(capture) = &mut app.capture {
             capture.poll_navigation();
         }
@@ -399,10 +399,8 @@ fn dropping(app: &mut App, ctx: &Context, paths: &[PathBuf]) {
         (input.dropped_files).push(std::sync::Arc::new(Dropped(path.clone())));
     }
     let mut eframe = eframe::Frame::_new_kittest();
-    annotation_edit::tests::as_frame(|| {
-        ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut eframe))
-    })
-    .drop_without_applying_deltas();
+    crate::testing::as_frame(|| ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut eframe)))
+        .drop_without_applying_deltas();
 }
 
 /// Puts `ctx` in the face and the look the app wears.
@@ -1132,7 +1130,7 @@ fn frame_at(app: &mut App, ctx: &Context, time: f64) -> Vec<(String, egui::Rect)
         ..Default::default()
     };
     let mut eframe = eframe::Frame::_new_kittest();
-    let out = annotation_edit::tests::as_frame(|| {
+    let out = crate::testing::as_frame(|| {
         ctx.run_ui(input, |ui| {
             eframe::App::logic(app, ui.ctx(), &mut eframe);
             eframe::App::ui(app, ui, &mut eframe)
@@ -1562,7 +1560,7 @@ fn a_long_line_leaves_the_toolbar_and_the_plot_in_place() {
             ..Default::default()
         };
         let mut eframe = eframe::Frame::_new_kittest();
-        let out = annotation_edit::tests::as_frame(|| {
+        let out = crate::testing::as_frame(|| {
             ctx.run_ui(input, |ui| {
                 eframe::App::logic(app, ui.ctx(), &mut eframe);
                 eframe::App::ui(app, ui, &mut eframe)
@@ -1625,7 +1623,7 @@ fn run_until(
             ..Default::default()
         };
         let mut eframe = eframe::Frame::_new_kittest();
-        let out = annotation_edit::tests::as_frame(|| {
+        let out = crate::testing::as_frame(|| {
             ctx.run_ui(input, |ui| {
                 eframe::App::logic(app, ui.ctx(), &mut eframe);
                 eframe::App::ui(app, ui, &mut eframe)
