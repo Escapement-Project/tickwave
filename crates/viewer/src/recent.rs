@@ -8,11 +8,20 @@ use escapement_tickwave_desktop::{self as desktop, Role, text};
 use serde::{Deserialize, Serialize};
 
 use crate::files::{self, CaptureFiles, Kind, SIDECAR_ALONE, Taken};
-use crate::folders::filename;
+use crate::folders::{filename, own_files};
+use crate::http::{self, is_address};
+use crate::keys;
+use crate::settings::settings_problem;
 use crate::source::{At, Item};
-use crate::{EMPTY_WIDTH, HINT, http, is_address, keys, own_files, settings_problem};
 
 const MOST: usize = 10;
+/// The most the empty window's words and errors take across.
+pub const EMPTY_WIDTH: f32 = 560.0;
+/// What the empty window says opens: the Open page's words.
+pub const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
+                    .toml and .jsonl files if it has them. Or convert a capture: a Saleae \
+                    export's folder, a sigrok .sr file, or a .vcd or .csv file. A folder or a \
+                    .zip of any of these opens too.";
 /// What Clear the list does beside.
 const CLEARS: &str = "Also forgets where you left off in each recording";
 

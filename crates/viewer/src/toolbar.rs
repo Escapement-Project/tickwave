@@ -7,13 +7,13 @@ use eframe::egui::{self, Align, Context, Layout, Rect, Response, Ui, UiBuilder, 
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::view::readouts::format_bytes;
 
-use crate::capture::{Capture, FOLLOWING, GROWING, QUIET, Stage};
+use crate::capture::{Capture, FOLLOWING, GROWING, QUIET, STALL, Stage};
 use crate::capture_list::Pressed as OfCapture;
 use crate::folders::filename;
 use crate::lines::text_width;
 use crate::menus::{NOTHING_OPEN, On, Pressed};
 use crate::row::drags;
-use crate::{App, STALL, keys, lines, look};
+use crate::{App, keys, lines, look};
 
 pub(crate) const STILL_LOADING: &str = "Still loading after 5 s.";
 const REPAIR: &str = "Repair a copy…";

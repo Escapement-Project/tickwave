@@ -1,9 +1,13 @@
 //! The viewer's own settings, kept in the file its face is kept in (`KeptFace`), beside its key,
 //! through desktop's `kept` and `keep`.
 
+use std::io;
+use std::path::{Path, PathBuf};
+
 use escapement_tickwave_egui::split::Split;
 use serde::{Deserialize, Serialize};
 
+use crate::folders;
 use crate::side::WIDTH;
 
 /// The file's keys the viewer keeps. A key the file lacks takes its default.
@@ -27,6 +31,19 @@ impl Default for Settings {
             panel_split: Split::default().height as u32,
         }
     }
+}
+
+/// The viewer's settings, in the user's config directory: `~/.config/tickwave` on Linux.
+pub fn settings_path() -> Option<PathBuf> {
+    folders::config().map(|dir| dir.join("tickwave").join("tickwave-viewer.json"))
+}
+
+/// Why the settings in `path` could not be read or kept: `what` is "read" or "keep".
+pub fn settings_problem(what: &str, path: &Path, error: &io::Error) -> String {
+    format!(
+        "Could not {what} the settings in {}: {error}",
+        path.display()
+    )
 }
 
 #[cfg(test)]

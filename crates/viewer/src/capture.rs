@@ -72,6 +72,9 @@ use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
 use crate::stepper::Go;
 
+/// Seconds of input time an open, or the plot's data, may take before the toolbar says it is
+/// still loading: the web's `STALL_MS`.
+pub const STALL: f64 = 5.0;
 const STRIP_HEIGHT: f32 = 64.0;
 /// The least of the rows that a panel under the plot leaves in sight.
 const ROWS_LEAST: f32 = 160.0;
@@ -795,11 +798,10 @@ impl Capture {
         self.cursors.resolved_ticks()
     }
 
-    /// Whether the plot's data has been on its way for `crate::STALL` seconds of input time at
+    /// Whether the plot's data has been on its way for `STALL` seconds of input time at
     /// `now`, by the last frame's account.
     pub fn stalled(&self, now: f64) -> bool {
-        self.busy_since
-            .is_some_and(|since| now - since >= crate::STALL)
+        self.busy_since.is_some_and(|since| now - since >= STALL)
     }
 
     /// Notes when the viewer went busy, each frame, and asks for the frame that says it stalled.
@@ -813,9 +815,9 @@ impl Capture {
             (true, None) => Some(now),
         };
         if let Some(since) = self.busy_since
-            && now - since < crate::STALL
+            && now - since < STALL
         {
-            ctx.request_repaint_after_secs((since + crate::STALL - now) as f32);
+            ctx.request_repaint_after_secs((since + STALL - now) as f32);
         }
     }
 

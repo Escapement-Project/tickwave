@@ -956,6 +956,12 @@ fn header_of(res: &Response<Body>, name: header::HeaderName) -> Option<String> {
     res.headers().get(name)?.to_str().ok().map(str::to_owned)
 }
 
+/// Whether `text` is an address the viewer reads: http:// or https://.
+pub fn is_address(text: &str) -> bool {
+    let lower = text.get(..8).unwrap_or(text).to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
 /// The name of the file at `url`, as the viewer says it: its address's last part, its escapes
 /// undone, or the address itself where it has no last part.
 pub fn name_of_address(url: &str) -> String {

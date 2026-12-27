@@ -1,5 +1,6 @@
 //! The user's folders, where each system keeps them, and what a file in one is called.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use etcetera::BaseStrategy;
@@ -39,4 +40,33 @@ pub fn downloads() -> Option<PathBuf> {
 pub fn downloads() -> Option<PathBuf> {
     let folder = etcetera::home_dir().ok()?.join("Downloads");
     folder.is_dir().then_some(folder)
+}
+
+/// The files a dropped or picked folder holds itself, by name: not those in folders inside it,
+/// as the Open page takes a folder.
+pub fn own_files(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            out.push(entry.path());
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// A folder's name, as a Saleae export in it is named after it.
+pub fn folder_name(folder: &Path) -> Option<String> {
+    Some(folder.file_name()?.to_string_lossy().into_owned())
+}
+
+/// The files dropped, as a set to take, with the name of the folder they are the files of: a
+/// folder dropped alone stands for its own files, as the Open page takes one; with other things,
+/// a folder is left out.
+pub fn dropped_set(dropped: Vec<PathBuf>) -> io::Result<(Vec<PathBuf>, Option<String>)> {
+    match dropped.as_slice() {
+        [one] if one.is_dir() => Ok((own_files(one)?, folder_name(one))),
+        _ => Ok((dropped.into_iter().filter(|p| !p.is_dir()).collect(), None)),
+    }
 }

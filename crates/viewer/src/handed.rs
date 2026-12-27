@@ -10,8 +10,9 @@ use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use escapement_tickwave_viewing::open::{self, Answer, Ask, Request, Stands};
 use escapement_tickwave_viewing::{Listener, Places};
 
+use crate::http::is_address;
 use crate::navigation::{OpenAt, parse_window};
-use crate::{App, Args, is_address};
+use crate::{App, Args};
 
 /// What another program would have a window open, as the command line gives it.
 pub struct Given {
