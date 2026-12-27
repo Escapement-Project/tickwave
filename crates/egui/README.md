@@ -104,6 +104,20 @@ channels moved and before which, and the host changes what it gives `Graph::orde
 dragged moves as it passes the middle of its neighbour, and Escape puts it back. Moved rows slide to
 their places over 150 ms, or are there at once with `Graph::motion(false)`.
 
+`Graph::overview` draws the whole recording in a strip over the time axis, as wide as the plot, in a
+graph arranged like that. The window is a raised piece of it, never narrower than 10 points, and two
+curves join its ends to the plot's. Fine upright lines show how much happens on the digital channels
+in view, each as high as the logarithm of its edges, and the first trace draws as a line above them. Both
+come from the recording's overviews. The strip's drawing is kept until its size, its colours, its
+marks or the recording changes, so a pan draws only what moves with the window again.
+
+You give it an `Overview` each frame: `errors`, the ticks to mark along the strip's foot; `searched`, how far
+the search for them has come, with the rest hatched; `says`, what the strip's end says of a recording still
+being written; and `leads`, whether there is a window to go back to or forward to. Two buttons beside
+the strip go there, and a third shows the whole recording. The graph keeps no windows itself:
+`Shown::goes` says which way the reader asked to go, and `Shown::target` is the window the graph is
+going to, for your `present::trail::Trail`. The native viewer does both.
+
 `Graph::lanes_fill` gives the lanes a height to grow into. Those the reader hasn't sized share what
 the rows leave of it, as much each as an unset trace, up to 84 points. A handle moved then keeps the
 lanes over it at the height they are drawn.
@@ -386,8 +400,8 @@ solid.
 
 A graph from `Graph::lanes_only` draws its lanes, the lane of notes over them where it shows, and
 the time axis: no trace, no value scale, and no flag. Its height is what those take unless the host
-gives one. It has no strip either: the strip is the trace's overview, so a view of digital channels
-alone has none.
+gives one. It has no `Strip` either, which draws the trace alone. `Graph::overview` draws digital
+channels too.
 
 While a query runs, the graph draws the latest answer moved to the window on screen. An answer
 covers the window and a width either side, so a pan draws at once and a zoom stretches what is
@@ -533,6 +547,18 @@ cursor as anywhere else. The response is `changed()` as the cursor goes. `Shown:
 so what the panel's List offers from A to B, stays as the drag found it until the search after the
 release is done, and `Cursors::moving` is true until then.
 
+With `Graph::overview`, a flag carries its cursor's time. Two stand outside the stretch between them,
+whose length is written there, and neither covers the other. A press on a flag opens a field for its
+time: "5.2 ms", or a number alone in the unit shown. Enter puts the cursor there, or says at the flag
+why it can't, and Escape leaves it as it was. The flag of a cursor out of sight waits at that end of
+the plot, and a press on it brings the cursor into view. `typed_tick` reads a time as the field does,
+for one of your own.
+
+On the strip over the plot, a drag on the raised piece moves the window, a drag on an end of it changes
+that end, and a press elsewhere brings the window there and goes on as a drag. The wheel zooms about
+the time under the pointer. While the recording is being written, the strip's right end takes the Live
+toggle's place.
+
 The wheel zooms at once. For a graph inside a scrolling area, `Graph::wheel_after_press(true)` takes
 the web view's rule instead: the wheel zooms once the reader has pressed in the graph, until the
 pointer leaves it, and stays in the input until then, over a value scale too.
@@ -572,6 +598,10 @@ finest resolution among them. A scale keeps its middle inside that range, zooms 
 it, and zooms in no further than four steps of the instrument's resolution. Until the graph's first
 answer gives the range, Home does nothing and the values in view stand in for it. A graph of lanes
 alone has no value scale.
+
+The strip over the plot is a Tab stop. ← and → move the window a tenth of its span, or all of it with
+Shift; Home and End go to the recording's ends; + and − zoom. While the recording is being written, End
+follows it.
 
 The plot is a Tab stop too, and a press on it or on a decoder's rows gives it the focus. Those
 aren't Tab stops themselves. With the focus it takes the web view's keys:
@@ -744,6 +774,9 @@ side panel's head. A window that puts the graph on another colour than `surface`
 `Shown::ground` with that first, as the native viewer does: it's the notes, the rows and the time axis,
 without the names or the cursors' flags.
 
+`fault_fill` marks an error a decoder found, and `fault_ink` writes its words. `from_visuals` takes both
+from your theme's error colour.
+
 `backdrop` lies over the window behind a dialog, and is darker than either face: a wash of ink would light
 up a dark window. `title` is the font of a dialog's title.
 
@@ -860,6 +893,13 @@ from `present::rows`, so the web view has the same. `DecodeState::opened` names 
 A decoder's row reads its item at the pointer, in the fullest words that fit, or while the pointer
 is elsewhere, at the item selected. A box too narrow for its label has it to its right, where it
 ends before the next box begins.
+
+An error has a row of its own, which a shut decoder doesn't show. So the row that stands for the decoder
+marks the item each error happened to, as `present::wrong` gives them: along the foot of its box and in
+its words, in the palette's `fault_fill` and `fault_ink`. The box says "Write 0x48, 0 bytes: No answer from
+0x48", or the error's words alone where that doesn't fit. An error that happened to no item of the row has a
+box there itself, or a line along the row's foot where another item is in its place. `Track::wrong` does the
+same for a track of your own, and `Track::errors` marks errors on a row that only counts its items.
 
 A decoder's rows keep their height from the first frame. One with more than one lane, where its
 items may overlap, has a bracket down its lanes beside the plot.

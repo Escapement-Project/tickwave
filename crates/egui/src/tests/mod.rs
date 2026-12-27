@@ -23,6 +23,7 @@ mod live;
 #[cfg(feature = "decode")]
 mod measure;
 mod notes;
+mod overview;
 mod persist_controls;
 #[cfg(feature = "decode")]
 mod persist_fed;
@@ -549,6 +550,8 @@ pub fn palette() -> Palette {
         ink_2: Color32::from_rgb(90, 90, 90),
         attention_fill: Color32::from_rgb(240, 160, 0),
         attention_ink: Color32::from_rgb(160, 80, 0),
+        fault_fill: Color32::from_rgb(220, 0, 60),
+        fault_ink: Color32::from_rgb(170, 0, 40),
         wash: Color32::from_rgba_unmultiplied(0, 0, 200, 40),
         backdrop: Color32::from_black_alpha(60),
         figures: FontId::monospace(11.0),
@@ -616,6 +619,8 @@ pub struct Host {
     pub rows_moved: Vec<crate::RowsMoved>,
     /// Whether the names have a column of their own (`Graph::names_column`).
     pub column: bool,
+    /// What the strip over the axis shows, where a test asks for one (`Graph::overview`).
+    pub over: Option<Over>,
     /// Whether the rows have height handles (`Graph::row_handles`).
     pub handles: bool,
     /// Whether the grips are drawn (`Graph::grips`).
@@ -662,6 +667,15 @@ pub struct Host {
     pub persistence: Option<&'static str>,
     /// Where the graph drew in the last frame.
     pub rect: egui::Rect,
+}
+
+/// What a test host's `Graph::overview` is given.
+#[derive(Default)]
+pub struct Over {
+    pub leads: [bool; 2],
+    pub errors: Vec<i64>,
+    pub searched: Option<i64>,
+    pub says: Option<(&'static str, bool)>,
 }
 
 /// An analysis's decoded paint: its stretches, the channels it paints, the decoder's roles, and
@@ -723,6 +737,7 @@ pub fn harness_sized(
         order: Vec::new(),
         rows_moved: Vec::new(),
         column: false,
+        over: None,
         handles: true,
         grips: true,
         value_gestures: true,
@@ -790,6 +805,14 @@ pub fn harness_sized(
             graph = graph.press(host.press.take());
             if host.column {
                 graph = graph.names_column(true);
+            }
+            if let Some(over) = &host.over {
+                graph = graph.overview(crate::Overview {
+                    leads: over.leads,
+                    errors: &over.errors,
+                    searched: over.searched,
+                    says: over.says,
+                });
             }
             if host.wheel_after_press {
                 graph = graph.wheel_after_press(true);

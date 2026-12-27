@@ -37,11 +37,15 @@ use crate::sync::unpoisoned;
 use crate::viewer::{Facts, Held, Landed, Measure, Measured, Request, Viewer, raw_whole};
 
 mod column;
+mod flags;
+mod overview;
 mod persistence;
 mod shaping;
 
 pub(crate) use self::column::HeldRows;
 pub use self::column::RowsMoved;
+pub use self::flags::typed_tick;
+pub use self::overview::{Goes, Overview};
 
 #[cfg(test)]
 pub(crate) use persistence::{key_job, line_words};
@@ -199,6 +203,8 @@ pub struct Graph<'a> {
     fed: bool,
     /// The names' column (`names_column`).
     column: Option<Column<'a>>,
+    /// The whole recording small over the rows (`overview`).
+    overview: Option<Overview<'a>>,
 }
 
 /// The analog and derived rows.
@@ -272,6 +278,7 @@ impl<'a> Graph<'a> {
             persistence: None,
             fed: false,
             column: None,
+            overview: None,
         }
     }
 
@@ -721,14 +728,15 @@ struct Heights {
 }
 
 /// The rows a graph lays out: in order, the overlaid ones, how each is sized, the head bands as
-/// each headed row's place and its group, the band of the lane of notes over them, the key's
-/// height, what isn't the rows', the least height the graph takes, and the height it takes where
-/// none is given.
+/// each headed row's place and its group, the heights of the recording small over them, of the strip
+/// the cursors' flags lie in and of the lane of notes, the key's height, what isn't the rows', the
+/// least height the graph takes, and the height it takes where none is given.
 struct Plan {
     order: Vec<Row>,
     overlaid: Vec<Overlaid>,
     heights: Heights,
     heads: Vec<(usize, usize)>,
+    over: f32,
     strip: f32,
     band: f32,
     key: f32,
@@ -771,6 +779,8 @@ pub enum ShapeChange {
 #[non_exhaustive]
 pub struct Shown {
     pub window: Range<i64>,
+    /// The window it goes to: another than `window` while it eases there.
+    pub target: Range<i64>,
     /// Where the plot lies across the graph, in points: a track drawn under the graph on its
     /// time axis lines up with it.
     pub plot: Range<f32>,
@@ -811,6 +821,9 @@ pub struct Shown {
     pub menu_row: Option<Vec<usize>>,
     /// The rows a grip or its keys moved in that frame, with `Graph::names_column`.
     pub rows_moved: Option<RowsMoved>,
+    /// Where the reader asked to go in that frame, with `Graph::overview`: the host moves the window
+    /// there.
+    pub goes: Option<Goes>,
     /// What a grip, a bar or a key changed in that frame, with `Graph::shaping`: a frame that
     /// both moves a row's channel and its row says it reordered it.
     pub shape_change: Option<ShapeChange>,
@@ -849,10 +862,27 @@ pub struct Shown {
 }
 
 impl Shown {
+    /// Forgets what a gesture did in the frame it was of.
+    fn settle(&mut self) {
+        self.reading = None;
+        self.clicked_note = None;
+        self.menu_note = None;
+        self.menu_row = None;
+        self.rows_moved = None;
+        self.goes = None;
+        self.shape_change = None;
+        self.last_trim = None;
+        #[cfg(feature = "decode")]
+        {
+            self.entered = None;
+        }
+    }
+
     /// What a graph would have drawn over `window` across `plot`, for a host that draws a track
     /// without a graph above it, a bench for one.
     pub fn new(window: Range<i64>, plot: Range<f32>) -> Self {
         Self {
+            target: window.clone(),
             window,
             plot,
             y: (0.0, 1.0),
@@ -867,6 +897,7 @@ impl Shown {
             menu_note: None,
             menu_row: None,
             rows_moved: None,
+            goes: None,
             shape_change: None,
             last_trim: None,
             marks: [None, None],
@@ -883,6 +914,7 @@ impl Shown {
                 lanes: Vec::new(),
                 held: Vec::new(),
                 order: Vec::new(),
+                overview: None,
                 strip: None,
                 axis: Rect::NOTHING,
                 room: None,
@@ -1061,8 +1093,11 @@ struct Memory {
     last_trim: Option<shaping::LastTrim>,
     /// The last frame showed a persistence table: a frame without one drops its fold.
     folding: bool,
-    /// What `names_column` keeps.
+    /// What `names_column` keeps, and `overview`.
     column: self::column::Kept,
+    overview: self::overview::Kept,
+    /// The time being typed at a cursor's flag.
+    typing: Option<flags::Typing>,
 }
 
 /// A pulse the pointer rests in, as the probe read it first, with the window the reader had then;
@@ -1353,12 +1388,11 @@ impl<'a> Graph<'a> {
         }
         let mut layout = Layout {
             gutter: Rect::from_min_max(pos2(rect.left(), plot.top()), plot.left_bottom()),
-            strip: (plan.strip > 0.0).then(|| {
-                Rect::from_min_size(
-                    pos2(rect.left(), down.strip),
-                    vec2(rect.width(), plan.strip),
-                )
-            }),
+            overview: (plan.over > 0.0)
+                .then(|| across(down.strip - overview::STRIP, overview::STRIP)),
+            strip: (plan.strip > 0.0)
+                .then(|| across(down.strip, plan.strip).with_min_x(rect.left()))
+                .map(|lane| lane.with_max_x(rect.right())),
             room,
             axis: across(down.axis, AXIS_HEIGHT),
             key: (plan.key > 0.0).then(|| {
@@ -1509,10 +1543,18 @@ impl<'a> Graph<'a> {
 
     /// The height of the strip the cursors' flags lie in, there whether or not any is placed.
     fn strip(&self) -> f32 {
-        match self.cursors {
-            Some(_) => cursors::STRIP,
-            None => 0.0,
+        match (&self.overview, &self.cursors) {
+            (Some(_), _) => overview::LANE,
+            (None, Some(_)) => cursors::STRIP,
+            (None, None) => 0.0,
         }
+    }
+
+    /// The height of the recording small over that strip, with the room above it.
+    fn over(&self) -> f32 {
+        self.overview
+            .as_ref()
+            .map_or(0.0, |_| overview::OVER + overview::STRIP)
     }
 
     /// The rows in order, each sized by the height the reader set for it, if any, and the least
@@ -1581,8 +1623,8 @@ impl<'a> Graph<'a> {
             false => 0.0,
         };
         let heads = self.headed(&order, &traces);
-        let strip = self.strip();
-        let around = strip + band + HEAD * heads.len() as f32 + AXIS_HEIGHT + key;
+        let (over, strip) = (self.over(), self.strip());
+        let around = over + strip + band + HEAD * heads.len() as f32 + AXIS_HEIGHT + key;
         let least = around + rows::least(&sized, self.fixed());
         let grows = self.lanes_fill.map(|height| height - around);
         if let Some(room) = grows {
@@ -1593,6 +1635,7 @@ impl<'a> Graph<'a> {
             order,
             overlaid,
             heights: Heights { sized, grows },
+            over,
             strip,
             band,
             key,
@@ -1947,7 +1990,9 @@ impl<'a> Graph<'a> {
         let foot = r.bottom().max(r.top() + self.reaches);
         let area = Rect::from_min_max(r.min, pos2(r.right(), foot));
         let (zooms, sideways) = self.wheel(ui, area, plot.left(), on_scale, &mut memory.armed);
-        for (x, factor) in zooms.into_iter().flatten() {
+        // Over the recording small, the wheel is that strip's (`overview_input`).
+        let small = layout.overview.is_some_and(|o| ui.rect_contains_pointer(o));
+        for (x, factor) in zooms.into_iter().flatten().filter(|_| !small) {
             self.zoom(target, x, factor, live, extent);
         }
         let pointer = ui.input(|i| i.pointer.hover_pos());
@@ -2054,7 +2099,8 @@ impl<'a> Graph<'a> {
         if shift || self.state.select_mode {
             return None;
         }
-        cursors.hold(ui, (view, frame.layout), self.palette, at, finger)
+        let ink = (self.palette, (frame.facts.timebase, frame.facts.step));
+        cursors.hold(ui, (view, frame.layout), ink, at, finger)
     }
 
     /// Whether a drag from `origin` selects: along the time axis, with Shift on the plot's rows or
@@ -2708,6 +2754,23 @@ impl<'a> Graph<'a> {
         };
     }
 
+    /// Asks the viewer for what `frame` needs, drawn over `window` (`request`, `ask`).
+    fn ask_for(
+        &self,
+        ui: &Ui,
+        frame: &Frame,
+        notes: Option<(&[String], u32)>,
+        window: &Range<i64>,
+        asking: bool,
+    ) {
+        let _span = tracing::debug_span!("build query").entered();
+        let columns = (frame.layout.plot.width() * ui.pixels_per_point())
+            .round()
+            .max(1.0) as u32;
+        let wanted = self.request(columns, frame.facts, notes);
+        self.ask(ui, wanted, window, frame.held, asking);
+    }
+
     /// What the graph asks of its viewer: with `notes`, the window's page of notes for a lane that
     /// wide in whole points over the channels shown, as many as room thinning can keep.
     fn request(&self, columns: u32, facts: &Facts, notes: Option<(&[String], u32)>) -> Request {
@@ -2741,6 +2804,7 @@ impl<'a> Graph<'a> {
         let mut fallbacks: Vec<(usize, u32)> = self.lanes.iter().map(|&l| (l, columns)).collect();
         // The first trace's whole range is the strip's; each other's is one column over the extent.
         fallbacks.extend(self.trace_channels().skip(1).map(|t| (t, 1)));
+        fallbacks.extend(self.counted().iter().map(|&c| (c, columns)));
         Request {
             window: self.state.window.clone(),
             // A window of its own doesn't move with now, so a moving now asks nothing.
@@ -2849,6 +2913,7 @@ impl Widget for Graph<'_> {
         // As last drawn, so a change the host has made since counts too.
         let marks = memory.shown.as_ref().map(|s| s.marks);
         let extent = held.as_ref().and_then(|h| h.answer.extent.clone());
+        let lies = self.lies(&layout, extent.as_ref(), facts.live, &mut memory.overview);
         let live = facts.live.then(|| self.live_rect(ui, &layout));
         let frame = Frame {
             layout: &layout,
@@ -2881,6 +2946,7 @@ impl Widget for Graph<'_> {
         if let Some(item) = self.framing.take() {
             self.frame_item(item, layout.plot, extent.as_ref());
         }
+        let goes = self.overview_input(ui, id, &frame, lies.as_ref(), &mut memory);
         let target = View::new(
             self.state.window.resolve(extent.as_ref(), self.now),
             layout.plot,
@@ -2944,6 +3010,7 @@ impl Widget for Graph<'_> {
             self.show_note(c, &view, extent.as_ref(), &mut memory, time);
         }
         let on_note = clicked_note.is_some();
+        self.press_flags(ui, id, &frame, &view, &mut memory);
         let (entered, cursors_changed) =
             self.cursor_input(ui, &frame, &view, (enter, on_note), &mut memory);
         let on_cursor = self.on_cursor(ui, &frame, &view, &memory);
@@ -2958,12 +3025,12 @@ impl Widget for Graph<'_> {
         self.set_ranges(&mut traces, &frame, &view, memory.shown.as_ref());
         self.name_scales(&scales, &traces, &layout, &facts);
         if let Some(rect) = live {
-            self.live_toggle(ui, id, rect, &view);
+            self.live_toggle(ui, id, rect, &view, extent.as_ref());
         }
         // Not where a menu or a window lies over the graph.
         let hover = ui
             .input(|i| i.pointer.hover_pos())
-            .filter(|_| ui.rect_contains_pointer(layout.rect));
+            .filter(|&p| ui.rect_contains_pointer(layout.rect) && !layout.on_overview(p));
         // The note under the pointer, while no drag holds the graph: washed, and its words shown.
         let lit = (notes.as_ref().zip(hover))
             .filter(|&(_, p)| !drag.dragged() && layout.on_notes(p))
@@ -2992,7 +3059,7 @@ impl Widget for Graph<'_> {
             paints,
             decoded: self.decoded,
             pixels_per_point: ui.pixels_per_point(),
-            live,
+            live: live.filter(|_| layout.overview.is_none()),
             read: None,
             notes: notes.as_ref().map(|laid| notes::Drawing {
                 laid,
@@ -3018,15 +3085,8 @@ impl Widget for Graph<'_> {
             pointer.and_then(|p| probe::read(p, &drawn, self.flags, memory.measured.as_ref()));
         self.rest(ui, &mut memory, probed.as_mut(), held.as_ref(), time);
         drop(probing);
-        {
-            let _span = tracing::debug_span!("build query").entered();
-            let columns = (layout.plot.width() * ui.pixels_per_point())
-                .round()
-                .max(1.0) as u32;
-            let notes = layout.notes.map(|_| (&names[..], lane_width));
-            let wanted = self.request(columns, &facts, notes);
-            self.ask(ui, wanted, &view.window, held.as_ref(), asking);
-        }
+        let notes_of = layout.notes.map(|_| (&names[..], lane_width));
+        self.ask_for(ui, &frame, notes_of, &view.window, asking);
         // The reading laid out before the frame, which washes the row it reads where it is short.
         let laid = probed.as_ref().map(|probed| {
             let word = Flag::of(self.flags, probed.reading.channel).and_then(|f| f.word);
@@ -3034,8 +3094,11 @@ impl Widget for Graph<'_> {
         });
         drawn.read = (probed.as_ref().zip(laid.as_ref())).map(|(r, laid)| r.on_row(!laid.tall));
         let held_rows = self.paint_rows(ui, rows, &drawn, hover, &grips);
+        let kept = &mut memory.overview;
+        self.paint_overview(ui, id, &frame, lies.as_ref(), (&view, ticks), kept);
+        let clock = (facts.timebase, facts.step);
         if let Some(cursors) = &self.cursors {
-            cursors.paint(ui, &view, &layout, on_cursor, self.palette);
+            cursors.paint(ui, &view, &layout, clock, on_cursor, self.palette);
         }
         if self.grips {
             self.paint_handles(ui, &layout, &handles);
@@ -3060,12 +3123,9 @@ impl Widget for Graph<'_> {
                 placed = Some(_rect);
             }
         }
-        if memory.hint.as_ref().is_some_and(|h| time >= h.until) {
-            memory.hint = None;
-        }
-        if let Some(hint) = &memory.hint {
-            self.paint_hint(ui, &layout, hint, time);
-        }
+        self.paint_hint(ui, &layout, &mut memory, time);
+        // Over all else, as a field is.
+        let typed = self.type_time(ui, id, &frame, &view, &mut memory);
         memory.shown = Some(Shown {
             reading: probed.map(|x| x.reading),
             cursor_span: self.cursors.as_ref().and_then(|c| c.span()),
@@ -3077,6 +3137,7 @@ impl Widget for Graph<'_> {
             menu_note,
             menu_row,
             rows_moved,
+            goes,
             shape_change,
             held: held_rows,
             last_trim: memory.last_trim.as_ref().map(|t| t.channel),
@@ -3093,6 +3154,7 @@ impl Widget for Graph<'_> {
             picture: self.picture(&layout, notes.as_ref()),
             grid: held.as_ref().map(|h| h.answer.grid),
             window: view.window.clone(),
+            target: self.state.window.resolve(extent.as_ref(), self.now),
             plot: layout.plot.left()..layout.plot.right(),
             #[cfg(test)]
             layout,
@@ -3117,7 +3179,7 @@ impl Widget for Graph<'_> {
             ui.request_repaint();
         }
         let now = (self.state.window.clone(), self.state.selection.clone());
-        if cursors_changed || now != before {
+        if cursors_changed || typed || now != before {
             response.mark_changed();
         }
         response
@@ -3603,10 +3665,13 @@ impl Graph<'_> {
         said
     }
 
-    /// `hint` over the middle of the rows in ink, the page's ground in its words, as the web
-    /// view's: fading in and out over an ease unless `motion` is off.
-    fn paint_hint(&self, ui: &Ui, layout: &Layout, hint: &Hint, time: f64) {
-        self.paint_hint_over(ui, layout.plot, layout.rect, hint, time);
+    /// The hint, until it has been up long enough, over the middle of the rows in ink, the page's
+    /// ground in its words, as the web view's: fading in and out over an ease unless `motion` is off.
+    fn paint_hint(&self, ui: &Ui, layout: &Layout, memory: &mut Memory, time: f64) {
+        memory.hint.take_if(|h| time >= h.until);
+        if let Some(hint) = &memory.hint {
+            self.paint_hint_over(ui, layout.plot, layout.rect, hint, time);
+        }
     }
 
     /// `paint_hint` over `rows`, clipped to `rect`.
@@ -3635,8 +3700,12 @@ impl Graph<'_> {
         }
     }
 
-    /// Where the Live toggle sits: at the time axis's right end, one size whichever its state.
+    /// Where the Live toggle sits: at the time axis's right end, one size whichever its state, or the
+    /// end of the strip over that.
     fn live_rect(&self, ui: &Ui, layout: &Layout) -> Rect {
+        if let Some(room) = self.end_room(layout) {
+            return room;
+        }
         let p = self.palette;
         let word = ui
             .painter()
@@ -3651,7 +3720,14 @@ impl Graph<'_> {
 
     /// The Live toggle, while the recording is being written: a click, or Space or Enter while it
     /// has the focus, stops following at the window drawn, or follows again at its span.
-    fn live_toggle(&mut self, ui: &Ui, id: egui::Id, rect: Rect, view: &View) {
+    fn live_toggle(
+        &mut self,
+        ui: &Ui,
+        id: egui::Id,
+        rect: Rect,
+        view: &View,
+        extent: Option<&Range<i64>>,
+    ) {
         let following = matches!(self.state.window, Window::Follow { .. });
         let response = ui.interact(rect, id.with("live"), Sense::click());
         response.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, following, LIVE));
@@ -3659,9 +3735,7 @@ impl Graph<'_> {
             let w = &view.window;
             self.state.window = match following {
                 true => Window::At(w.clone()),
-                false => Window::Follow {
-                    span: w.end - w.start,
-                },
+                false => self.followed(w, extent),
             };
         }
     }
@@ -3669,6 +3743,9 @@ impl Graph<'_> {
     /// The toggle as the window is now: filled in ink while it follows, outlined while not, with
     /// an ink ring while it has the focus.
     fn paint_live(&self, ui: &Ui, id: egui::Id, rect: Rect) {
+        if self.overview.is_some() {
+            return self.paint_end(ui, id, rect);
+        }
         let p = self.palette;
         let following = matches!(self.state.window, Window::Follow { .. });
         let (fill, text) = match following {

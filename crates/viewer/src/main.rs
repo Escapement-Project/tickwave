@@ -1553,6 +1553,7 @@ impl App {
             let body = capture.body(ui, &palette, &mut self.size, foot, (&read, converting));
             capture.home(ui.ctx());
             capture.end(ui.ctx());
+            capture.back(ui.ctx());
             pressed.extend(body.listed.removed.map(Command::Remove));
             pressed.extend(body.listed.add.map(Command::Derive));
             let split = self.size.split.height as u32;

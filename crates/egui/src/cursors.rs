@@ -3,6 +3,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use egui::{Galley, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
+use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::readouts::format_interval;
 
 use crate::layout::{Layout, View};
 use crate::viewer::{Found, PendingSeek, Seek};
@@ -12,7 +14,13 @@ use crate::{Palette, Viewer};
 /// height and the room each side of its word.
 pub(crate) const STRIP: f32 = 20.0;
 const FLAG: f32 = 18.0;
-const FLAG_PAD: f32 = 6.0;
+pub(crate) const FLAG_PAD: f32 = 6.0;
+/// A flag's height that carries its time (`Graph::overview`), the room its chevron takes where the
+/// cursor is out of sight, how far two flags stay apart, and the length between them from each.
+const TIMED: f32 = 22.0;
+const CHEVRON: f32 = 9.0;
+const APART: f32 = 2.0;
+const CLEAR: f32 = 8.0;
 /// How far from where it is put a cursor snaps to an edge, in points.
 const SNAP_REACH: f32 = 6.0;
 /// How near a cursor's line or its flag a pointer takes hold of it, and a finger its flag, in points.
@@ -208,6 +216,11 @@ impl Cursors {
         self.put(usize::from(self.marks[0].is_some()), Mark::at(tick));
     }
 
+    /// Puts cursor `which` at `tick`, keeping the other.
+    pub(crate) fn put_at(&mut self, which: usize, tick: i64) {
+        self.put(which, Mark::at(tick));
+    }
+
     /// Has the graph pan to `tick` in its next frame, as a step does: until it is in the window's
     /// middle, where it is outside the window.
     pub fn bring_into_view(&mut self, tick: i64) {
@@ -248,21 +261,17 @@ impl Cursors {
         &self,
         ui: &Ui,
         (view, layout): (&View, &Layout),
-        p: &Palette,
+        (p, clock): (&Palette, (Ratio, Ratio)),
         at: Pos2,
         finger: bool,
     ) -> Option<Hold> {
         let lined = !finger && layout.plot.y_range().contains(at.y);
         let reach = if finger { FINGER } else { HOLD };
-        let flags = flags(ui, self.ticks(), view, layout.strip?, p);
+        let flags = self.flags(ui, view, layout, clock, p);
         (flags.into_iter().flatten())
             .map(|f| {
                 let flag = f.rect.distance_to_pos(at);
-                let line = if lined {
-                    (f.x - at.x).abs()
-                } else {
-                    f32::INFINITY
-                };
+                let line = (f.x.filter(|_| lined)).map_or(f32::INFINITY, |x| (x - at.x).abs());
                 let hold = Hold {
                     which: f.which,
                     flag: (flag <= reach).then_some(reach),
@@ -285,7 +294,8 @@ impl Cursors {
             which: hold.which,
             was: mark.tick,
             was_on: mark.channel,
-            from: (mark.tick - view.window.start) as f64 / view.per,
+            from: ((mark.tick - view.window.start) as f64 / view.per)
+                .clamp(0.0, f64::from(view.width)),
             press,
             flag: hold.flag,
             asked: None,
@@ -496,18 +506,49 @@ impl Cursors {
         }
     }
 
+    /// The flags as `layout` has them: with their times under the recording small, else alone.
+    pub(crate) fn flags(
+        &self,
+        ui: &Ui,
+        view: &View,
+        layout: &Layout,
+        clock: (Ratio, Ratio),
+        p: &Palette,
+    ) -> [Option<Flag>; 2] {
+        match (layout.strip, layout.overview) {
+            (None, _) => [None, None],
+            (Some(strip), None) => flags(ui, self.ticks(), view, strip, p),
+            (Some(lane), Some(over)) => {
+                let lane = Rect::from_x_y_ranges(over.x_range(), lane.y_range());
+                timed(ui, self.ticks(), view, lane, clock, p)
+            }
+        }
+    }
+
     /// The cursors over `layout`'s rows, `lit` the one the pointer is on or drags.
     pub(crate) fn paint(
         &self,
         ui: &Ui,
         view: &View,
         layout: &Layout,
+        clock: (Ratio, Ratio),
         lit: Option<usize>,
         p: &Palette,
     ) {
-        if let Some(strip) = layout.strip {
-            paint_ticks(ui, self.ticks(), view, strip, layout.foot(), lit, p);
+        let Some(strip) = layout.strip else { return };
+        let flags = self.flags(ui, view, layout, clock, p);
+        let painter = ui.painter_at(Rect::from_min_max(
+            strip.min,
+            pos2(strip.right(), layout.foot()),
+        ));
+        if layout.overview.is_some()
+            && let [Some(a), Some(b)] = self.ticks()
+        {
+            let length = (a.max(b)).saturating_sub(a.min(b));
+            let words = format!("\u{394} {}", format_interval(length, clock.0, clock.1));
+            between(&painter, &flags, layout.plot.x_range(), words, p);
         }
+        paint_flags(&painter, flags, layout.foot(), lit, p);
     }
 }
 
@@ -664,11 +705,13 @@ fn near(index: usize, x: f64, view: &View, channels: &[usize], viewer: &Viewer) 
     }
 }
 
-/// Cursor `which` as drawn: its line's x, and its flag.
-struct Flag {
-    which: usize,
-    x: f32,
-    rect: Rect,
+/// Cursor `which` as drawn: its line's x, None where it is out of sight, and its flag.
+pub(crate) struct Flag {
+    pub which: usize,
+    pub x: Option<f32>,
+    pub rect: Rect,
+    /// Out of sight to the left, or to the right.
+    out: Option<bool>,
     word: Arc<Galley>,
 }
 
@@ -698,8 +741,9 @@ fn flags(
         let rect = Rect::from_center_size(pos2(x, strip.center().y), size);
         Some(Flag {
             which,
-            x,
+            x: Some(x),
             rect,
+            out: None,
             word,
         })
     });
@@ -710,6 +754,107 @@ fn flags(
         right = f.rect.left() - 1.0;
     }
     flags
+}
+
+/// The cursors at `ticks` with their times, in `lane`, from the left. Each flag stands at its line:
+/// two outside what is between them, one alone right of it, or left of it where there is no room. One
+/// whose cursor `view` doesn't show stands at the lane's end that way. None leaves the lane, and they
+/// stay `APART`: where they have no room for the times they have their names alone.
+fn timed(
+    ui: &Ui,
+    ticks: [Option<i64>; 2],
+    view: &View,
+    lane: Rect,
+    clock: (Ratio, Ratio),
+    p: &Palette,
+) -> [Option<Flag>; 2] {
+    let mut named = [(0, ticks[0], "A"), (1, ticks[1], "B")];
+    let both = ticks[0].is_some() && ticks[1].is_some();
+    if both && ticks[1] < ticks[0] {
+        named.swap(0, 1);
+    }
+    let out = |t: i64| match t {
+        t if t < view.window.start => Some(true),
+        t if t > view.window.end => Some(false),
+        _ => None,
+    };
+    let laid = |short: bool| {
+        named.map(|(_, tick, name)| {
+            let time = format_interval(tick?, clock.0, clock.1);
+            let words = if short {
+                name.to_owned()
+            } else {
+                format!("{name} {time}")
+            };
+            let word = (ui.painter()).layout_no_wrap(words, p.figures.clone(), p.surface);
+            let chevron = out(tick?).map_or(0.0, |_| CHEVRON);
+            Some((word.size().x + 2.0 * FLAG_PAD + chevron, word))
+        })
+    };
+    let wide = |laid: &[Option<(f32, Arc<Galley>)>; 2]| {
+        laid.iter().flatten().map(|l| l.0 + APART).sum::<f32>() - APART
+    };
+    let mut words = laid(false);
+    if wide(&words) > lane.width() {
+        words = laid(true);
+    }
+    let mut words = words.into_iter();
+    let mut flags = named.map(|(which, tick, _)| {
+        let first = words.len() == 2;
+        let ((width, word), tick) = words.next()?.zip(tick)?;
+        let x = view.x(tick as f64);
+        let left = match (out(tick), both) {
+            (Some(true), _) => lane.left(),
+            (Some(false), _) => lane.right() - width,
+            (None, true) if first => x - width,
+            (None, false) if x + width > lane.right() => x - width,
+            (None, _) => x,
+        };
+        let left = left.min(lane.right() - width).max(lane.left());
+        let top = lane.center().y - TIMED / 2.0;
+        Some(Flag {
+            which,
+            x: out(tick).is_none().then_some(x),
+            out: out(tick),
+            rect: Rect::from_min_size(pos2(left, top), vec2(width, TIMED)),
+            word,
+        })
+    });
+    if let [Some(a), Some(b)] = &mut flags {
+        let over = (a.rect.right() + APART - b.rect.left()).max(0.0);
+        let room = (lane.right() - b.rect.right()).max(0.0);
+        b.rect = b.rect.translate(vec2(over.min(room), 0.0));
+        a.rect = a.rect.translate(vec2(-(over - room).max(0.0), 0.0));
+    }
+    flags
+}
+
+/// `words`, the length between the cursors of `flags`: between the two flags, or where it has no room
+/// there, right of the right one, or left of the left one, inside `across`.
+fn between(
+    painter: &egui::Painter,
+    flags: &[Option<Flag>; 2],
+    across: egui::Rangef,
+    words: String,
+    p: &Palette,
+) {
+    let [Some(a), Some(b)] = flags else { return };
+    let words = painter.layout_no_wrap(words, p.figures.clone(), p.ink);
+    let wide = words.size().x;
+    let (from, to) = (a.rect.right(), b.rect.left());
+    let left = if to - from >= wide + 2.0 * CLEAR {
+        (from + to - wide) / 2.0
+    } else if b.rect.right() + CLEAR + wide <= across.max {
+        b.rect.right() + CLEAR
+    } else if a.rect.left() - CLEAR - wide >= across.min {
+        a.rect.left() - CLEAR - wide
+    } else {
+        return;
+    };
+    let at = pos2(left, a.rect.center().y - words.size().y / 2.0);
+    let ground = Rect::from_min_size(at, words.size()).expand2(vec2(4.0, 1.0));
+    painter.rect_filled(ground, 2.0, p.surface);
+    painter.galley(at, words, p.ink);
 }
 
 /// Cursors at `ticks` across `view`: each a flag in `strip`, and under it a dashed line down to
@@ -724,10 +869,35 @@ pub(crate) fn paint_ticks(
     p: &Palette,
 ) {
     let painter = ui.painter_at(Rect::from_min_max(strip.min, pos2(strip.right(), axis)));
-    for f in flags(ui, ticks, view, strip, p).into_iter().flatten() {
-        rule(&painter, f.x, f.rect.bottom()..axis, p);
+    paint_flags(&painter, flags(ui, ticks, view, strip, p), axis, lit, p);
+}
+
+/// `flags`, and under each a dashed line down to `foot`, or where its cursor is out of sight a
+/// chevron that way; `lit`'s ringed.
+fn paint_flags(
+    painter: &egui::Painter,
+    flags: [Option<Flag>; 2],
+    foot: f32,
+    lit: Option<usize>,
+    p: &Palette,
+) {
+    for f in flags.into_iter().flatten() {
+        if let Some(x) = f.x {
+            rule(painter, x, f.rect.bottom()..foot, p);
+        }
         painter.rect_filled(f.rect, 2.0, p.ink);
-        let at = f.rect.center() - f.word.size() / 2.0;
+        let mut at = f.rect.center() - f.word.size() / 2.0;
+        if let Some(left) = f.out {
+            at.x += if left { CHEVRON } else { -CHEVRON } / 2.0;
+            let (x, to) = match left {
+                true => (f.rect.left() + FLAG_PAD, 4.0),
+                false => (f.rect.right() - FLAG_PAD, -4.0),
+            };
+            let y = f.rect.center().y;
+            let chevron = [(x + to, y - 4.0), (x, y), (x + to, y + 4.0)];
+            let line = chevron.map(|(x, y)| pos2(x, y)).to_vec();
+            painter.add(egui::Shape::line(line, Stroke::new(1.5, p.surface)));
+        }
         painter.galley(at, f.word, p.surface);
         if lit == Some(f.which) {
             let ring = Stroke::new(1.0, p.ink_2);

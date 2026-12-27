@@ -21,7 +21,7 @@ fn reading(ctx: &Context, recording: PathBuf, sidecar: Option<PathBuf>) -> App {
     until(&mut app, ctx, "the view", |app| {
         !app.capture.as_ref().unwrap().viewer_busy()
     });
-    let track = on(&mut app, ctx, "SWD");
+    let track = on(&mut app, ctx, "SWD's rows");
     click(&mut app, ctx, track);
     app
 }

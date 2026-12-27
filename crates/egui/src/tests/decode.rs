@@ -8,6 +8,7 @@ mod later;
 mod reads;
 mod rows;
 mod worker;
+mod wrong;
 
 use super::{finished, palette, until};
 use crate::decode::{Asked, Decode, DecodeOptions, DecodeState, Phase, Place, Progress, Running};

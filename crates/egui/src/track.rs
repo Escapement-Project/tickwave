@@ -18,7 +18,9 @@
 use egui::{
     Align2, CursorIcon, Rangef, Rect, Response, Sense, Shape, Stroke, Ui, Widget, pos2, vec2,
 };
-use escapement_tickwave_decode::{Element, ElementType, Id, Item, Schema, SeqId, Span, Tick};
+use escapement_tickwave_decode::{
+    Element, ElementType, Id, Item, KindId, Schema, SeqId, Span, Tick,
+};
 use escapement_tickwave_present as present;
 use escapement_tickwave_view::columns::Grid;
 use escapement_tickwave_view::format::annotations::Role;
@@ -26,6 +28,7 @@ use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::shade;
 
+use crate::draw;
 use crate::graph::Shown;
 use crate::grip;
 use crate::palette::{PROVISIONAL_DASH, Palette};
@@ -40,7 +43,10 @@ pub const ROW: f32 = 24.0;
 const DASH: f32 = PROVISIONAL_DASH[0];
 const GAP: f32 = PROVISIONAL_DASH[1];
 const PAD: f32 = 3.0;
-const HATCH: f32 = 6.0;
+/// The foot of an item's box that an error happened to; and an error's mark on a row that counts its
+/// items: how wide it is at least, and how tall.
+const FOOT: f32 = 3.0;
+const ERROR: egui::Vec2 = vec2(3.0, 4.0);
 /// Room in the gutter at either side of its names, and between a track's name and its rows'.
 const GUTTER_PAD: f32 = 6.0;
 /// The room at the left of a track's name for its grip's dots, there whether or not it has one.
@@ -136,6 +142,8 @@ pub struct Track<'a> {
     timebase: Option<Ratio>,
     summaries: Option<(&'a std::collections::BTreeMap<Id, Item>, present::Reach)>,
     to_counts: bool,
+    wrong: Option<&'a present::wrong::Wrong>,
+    errors: &'a [i64],
     /// The lanes its rows take together, and each kind's range of them.
     lanes: usize,
     rows: Vec<std::ops::Range<usize>>,
@@ -202,6 +210,8 @@ impl<'a> Track<'a> {
             timebase: None,
             summaries: None,
             to_counts: false,
+            wrong: None,
+            errors: &[],
             lanes,
             rows,
             kept: None,
@@ -292,6 +302,22 @@ impl<'a> Track<'a> {
     /// the track draws density, as where it is crowded.
     pub fn to_counts(mut self, on: bool) -> Self {
         self.to_counts = on;
+        self
+    }
+
+    /// What the analysis's errors happened to on the row that stands for it, `wrong`'s of its
+    /// schema's `lead` row: marked there in the fault colour and said with the item's words, and an
+    /// error that happened to nothing on that row drawn there itself. Without it, an error is drawn
+    /// on its own row alone, as any item.
+    pub fn wrong(mut self, wrong: Option<&'a present::wrong::Wrong>) -> Self {
+        self.wrong = wrong;
+        self
+    }
+
+    /// Where the analysis's errors are, in axis ticks, in order: marked at the foot of the row that
+    /// stands for it where that only counts its items.
+    pub fn errors(mut self, errors: &'a [i64]) -> Self {
+        self.errors = errors;
         self
     }
 
@@ -449,7 +475,7 @@ impl Track<'_> {
             let from = s.x(settled as f64).max(plot.left());
             let to = stop_x.unwrap_or(plot.right());
             for row in &places.shown {
-                hatched(*row, from, to, p, &mut shapes);
+                draw::hatched(*row, from, to, p, &mut shapes);
             }
         }
         let (hit, on_column) = self.contents(
@@ -599,22 +625,10 @@ impl Track<'_> {
     }
 }
 
-/// What isn't decoded yet of `plot`, from `x0` to `x1` across: washed and hatched up to the right,
-/// never over what is decoded.
-fn hatched(plot: Rect, x0: f32, x1: f32, p: &Palette, shapes: &mut Vec<Shape>) {
-    let wash = p.ink_2.gamma_multiply(p.pale * 0.25);
-    shapes.push(Shape::rect_filled(
-        Rect::from_min_max(pos2(x0, plot.top()), pos2(x1, plot.bottom())),
-        0.0,
-        wash,
-    ));
-    let stroke = Stroke::new(1.0, p.hair);
-    let mut x = x0 - plot.height();
-    while x < x1 {
-        let at = |to: f32| pos2(to, plot.bottom() - (to - x));
-        let ends = [at(x.max(x0)), at((x + plot.height()).min(x1))];
-        shapes.push(Shape::line_segment(ends, stroke));
-        x += HATCH;
+/// Adds `mesh` to `shapes`, if it holds anything.
+fn add_mesh(mesh: egui::Mesh, shapes: &mut Vec<Shape>) {
+    if !mesh.is_empty() {
+        shapes.push(Shape::mesh(mesh));
     }
 }
 
@@ -788,9 +802,8 @@ impl Track<'_> {
                 }
             }
         }
-        if !mesh.is_empty() {
-            shapes.push(Shape::mesh(mesh));
-        }
+        add_mesh(mesh, shapes);
+        self.error_marks(s, lanes, shapes);
     }
 
     /// The column of `grid` the track counts items in nearest `x`, within a few points, as
@@ -829,6 +842,128 @@ impl Track<'_> {
             .filter(|&k| counts(k))
             .min_by_key(|&k| k.abs_diff(at))
             .map(span)
+    }
+
+    /// Each error's place at the foot of the row that stands for the decoder, two in one place as one.
+    fn error_marks(&self, s: &Scale, lanes: &[Rect], shapes: &mut Vec<Shape>) {
+        let (Some(foot), w) = (self.lead_foot(lanes), &self.shown.window) else {
+            return;
+        };
+        let mut mesh = egui::Mesh::default();
+        let mut reached = f32::NEG_INFINITY;
+        let first = self.errors.partition_point(|&t| t < w.start);
+        for &t in self.errors[first..].iter().take_while(|&&t| t < w.end) {
+            let x = s.x(t as f64);
+            if x < reached {
+                continue;
+            }
+            let from = x.min(s.right - ERROR.x).max(s.left);
+            reached = from + ERROR.x;
+            let at = pos2(from, foot.bottom() - PAD - ERROR.y);
+            mesh.add_colored_rect(Rect::from_min_size(at, ERROR), self.palette.fault_fill);
+        }
+        add_mesh(mesh, shapes);
+    }
+
+    /// `meeting`, each with the id it is laid by: its own, and for an error that happened to nothing
+    /// on the row that stands for the decoder, one of that row's kind too, where that row has nothing
+    /// at its time. The errors it has something at the time of come after: no item gives way to them.
+    fn laid_by<'s>(&self, meeting: Vec<&'s Item>) -> (Vec<(Id, &'s Item)>, Vec<&'s Item>) {
+        let apart = self.wrong.map_or(&[][..], |w| &w.apart);
+        let on_row =
+            |k: &KindId| (self.schema.kind(*k)).is_some_and(|kind| kind.row == self.schema.lead);
+        let lead = (0..self.schema.kinds.len() as u16).map(KindId).find(on_row);
+        let Some(lead) = lead.filter(|_| !apart.is_empty()) else {
+            return (meeting.into_iter().map(|i| (i.id, i)).collect(), vec![]);
+        };
+        // The row's items' starts, in order, and the furthest any up to each reaches.
+        let mut reached: Vec<(Tick, Tick)> = vec![];
+        for i in meeting.iter().filter(|i| on_row(&i.id.kind)) {
+            let end = i.end.unwrap_or(Tick::MAX);
+            let so_far = reached.last().map_or(end, |&(_, e)| e.max(end));
+            reached.push((i.start, so_far));
+        }
+        let taken = |i: &Item| {
+            let before = reached.partition_point(|&(from, _)| from < i.end.unwrap_or(Tick::MAX));
+            before > 0 && reached[before - 1].1 > i.start
+        };
+        // No item of that kind is there under the same id: its own is counted from the other end.
+        let on_lead = |id: Id| Id {
+            kind: lead,
+            disc: !id.disc,
+            ..id
+        };
+        let errors = meeting
+            .iter()
+            .filter(|i| apart.binary_search(&i.id).is_ok());
+        let (over, free): (Vec<&Item>, Vec<&Item>) = errors.partition(|i| taken(i));
+        let mut free = free.into_iter().peekable();
+        let mut laid = Vec::with_capacity(meeting.len() + free.len());
+        for &i in &meeting {
+            laid.push((i.id, i));
+            laid.extend(free.next_if(|e| e.id == i.id).map(|e| (on_lead(e.id), e)));
+        }
+        (laid, over)
+    }
+
+    /// The errors of `over` (`laid_by`) along the foot of the row that stands for the decoder, over
+    /// what it has there, and what the pointer and `click` hit of them.
+    fn laid_over<'s>(
+        &self,
+        s: &Scale,
+        lanes: &[Rect],
+        (over, store): (Vec<&'s Item>, &'s std::collections::BTreeMap<Id, Item>),
+        (pointer, click): (Option<egui::Pos2>, Option<egui::Pos2>),
+        hit: &mut Hit<'s>,
+        shapes: &mut Vec<Shape>,
+    ) {
+        let Some(row) = self.lead_foot(lanes).filter(|_| !over.is_empty()) else {
+            return;
+        };
+        for error in over {
+            let (start, end) = self.ticks(error);
+            let x = s.across(start, end);
+            let x = Rangef::new(x.min, x.max.max(x.min + ERROR.x));
+            let foot = row.bottom() - PAD;
+            let r = Rect::from_x_y_ranges(x, foot - ERROR.y..=foot);
+            shapes.push(Shape::rect_filled(r, 0.0, self.palette.fault_fill));
+            if pointer.is_some_and(|q| r.contains(q)) {
+                hit.pointed = Some((error, store));
+            }
+            if click.is_some_and(|q| r.contains(q)) {
+                hit.clicked = Some(error.id);
+            }
+        }
+    }
+
+    /// The last lane of the row that stands for the decoder, where it shows.
+    fn lead_foot(&self, lanes: &[Rect]) -> Option<Rect> {
+        let mut rows = self.schema.kinds.iter().zip(&self.rows);
+        let (_, taken) = rows.find(|(k, _)| k.row == self.schema.lead)?;
+        let foot = lanes.get(taken.clone())?.last().copied();
+        foot.filter(|r| r.is_positive())
+    }
+
+    /// Whether `item` is an error, or an error happened to it.
+    fn is_wrong(&self, item: &Item) -> bool {
+        let is_error = || self.schema.kind(item.id.kind).is_some_and(|k| k.error);
+        (self.wrong).is_some_and(|w| w.items.contains_key(&item.id) || is_error())
+    }
+
+    /// The error that happened to `item`.
+    fn error_of(&self, item: &Item) -> Option<&Item> {
+        self.items.get(self.wrong?.items.get(&item.id)?)
+    }
+
+    /// `item`'s words and those of the `error` that happened to it.
+    fn with_error(
+        &self,
+        store: &std::collections::BTreeMap<Id, Item>,
+        item: &Item,
+        error: &Item,
+    ) -> String {
+        let of = |item| present::heading(self.schema, self.labels, store, item);
+        format!("{}: {}", of(item), of(error))
     }
 
     /// The selected item's start, where the window holds it, as an ink tick across the density's
@@ -870,7 +1005,6 @@ impl Track<'_> {
         // The lane of `hit.under`.
         let mut above = usize::MAX;
         let p = self.palette;
-        let axis = |t: Tick| self.map.axis_saturating(t) as f64;
         let pointer = ui.input(|i| i.pointer.hover_pos());
         // On what shows of the track, and not on a menu over it.
         let pointer = pointer.filter(|_| ui.rect_contains_pointer(ui.clip_rect()));
@@ -879,33 +1013,25 @@ impl Track<'_> {
         // items come in time order, says how far they can run beside it.
         let mut bare: Vec<Option<(Rect, &Item)>> = vec![None; lanes.len()];
         let mut laid = present::Lanes::new(lanes.len(), &self.rows);
-        let ticks = |i: &Item| (axis(i.start), axis(i.end.unwrap_or(self.settled)));
-        // Where a row has more than one lane, the items are laid through the lanes kept, ahead of
-        // drawing them; otherwise each as it comes, as nothing is kept.
-        let at = match self.rows.iter().any(|r| r.len() > 1) {
-            true => {
-                let ticked: Vec<(Id, f64, f64)> = (meeting.iter())
-                    .map(|&i| {
-                        let (start, end) = ticks(i);
-                        (i.id, start, end)
-                    })
-                    .collect();
-                Some(kept.lay(&mut laid, &ticked, self.provisional))
-            }
-            false => None,
-        };
-        for (n, &item) in meeting.iter().enumerate() {
-            let (start, end) = ticks(item);
+        let (meeting, mut over) = self.laid_by(meeting);
+        let under = self.lead_foot(lanes).filter(|_| !over.is_empty());
+        let at = self.kept_lanes(&meeting, &mut laid, kept);
+        for (n, &(by, item)) in meeting.iter().enumerate() {
+            let (start, end) = self.ticks(item);
             let lane = match at {
                 Some(at) => at[n],
-                None => laid.place(item.id.kind, start, end),
+                None => laid.place(by.kind, start, end),
             };
             let x = s.across(start, end);
-            let row = lanes[lane.unwrap_or(laid.row(item.id.kind).start)];
+            let row = lanes[lane.unwrap_or(laid.row(by.kind).start)];
             if !is_shown(Some(&row)) {
                 continue;
             }
             let Some(lane) = lane else {
+                if by != item.id {
+                    over.push(item);
+                    continue;
+                }
                 // Every lane of its row holds an item it overlaps: an overflow mark over the
                 // first lane instead of a box.
                 shapes.push(Shape::line_segment(
@@ -928,28 +1054,13 @@ impl Track<'_> {
             if self.under.is_some_and(|at| x.contains(at)) && lane < above {
                 (above, hit.under) = (lane, Some(item.id));
             }
-            let marked = condition(item);
-            let stroke = match (self.selected == Some(item.id), marked) {
-                (true, _) => Stroke::new(2.0, p.ink),
-                (false, true) => Stroke::new(1.0, p.attention_ink),
-                (false, false) => Stroke::new(1.0, p.ink_2),
-            };
-            let mut room = r.width() - 2.0 * PAD;
-            let cut = item.cut.is_some() && s.x(end) <= s.right;
-            if cut || present::unknown_end(item, self.provisional) {
-                let mark = if cut { "/" } else { "?" };
-                room -= self.open_box(ui, r, stroke, mark, shapes);
-            } else {
-                shapes.push(Shape::rect_stroke(r, 2.0, stroke, egui::StrokeKind::Inside));
+            let ends = s.x(end) <= s.right;
+            let meets = |e: &&Item| self.ticks(e).0 < end && start < self.ticks(e).1;
+            let footed = under == Some(row) && over.iter().any(meets);
+            if !self.boxed(ui, &least, r, (item, store, ends, footed), shapes) {
+                bare[lane] = Some((r, item));
             }
-            match self.words(ui, &least, store, item, room, p.ink) {
-                Some(galley) => {
-                    let at = pos2(r.left() + PAD, r.center().y - galley.size().y / 2.0);
-                    shapes.push(Shape::galley(at, galley, p.ink));
-                }
-                None => bare[lane] = Some((r, item)),
-            }
-            let bits = (self.schema.kind(item.id.kind)).and_then(|k| self.schema.bits_row(k.row));
+            let bits = (self.schema.kind(by.kind)).and_then(|k| self.schema.bits_row(k.row));
             if let Some(&prow) = (bits.and_then(|b| parts.get(b))).filter(|r| is_shown(Some(r))) {
                 self.parts_of(ui, s, item, prow, &least, shapes);
             }
@@ -957,6 +1068,7 @@ impl Track<'_> {
         for last in bare.into_iter().flatten() {
             self.beside(ui, &least, store, last, s.right, shapes);
         }
+        self.laid_over(s, lanes, (over, store), (pointer, click), &mut hit, shapes);
         hit
     }
 
@@ -995,6 +1107,75 @@ impl Track<'_> {
         taken
     }
 
+    /// The axis ticks `item` lies on.
+    fn ticks(&self, item: &Item) -> (f64, f64) {
+        let axis = |t: Tick| self.map.axis_saturating(t) as f64;
+        (axis(item.start), axis(item.end.unwrap_or(self.settled)))
+    }
+
+    /// The lane of each of `meeting` where a row has more than one: laid through the lanes `kept`,
+    /// ahead of drawing them. None otherwise, as each is laid as it comes and nothing is kept.
+    fn kept_lanes<'k>(
+        &self,
+        meeting: &[(Id, &Item)],
+        laid: &mut present::Lanes<'_>,
+        kept: &'k mut Kept,
+    ) -> Option<&'k [Option<usize>]> {
+        if self.rows.iter().all(|r| r.len() < 2) {
+            return None;
+        }
+        let ticked: Vec<_> = (meeting.iter())
+            .map(|&(by, i)| {
+                let (start, end) = self.ticks(i);
+                (by, start, end)
+            })
+            .collect();
+        Some(kept.lay(laid, &ticked, self.provisional))
+    }
+
+    /// `item`'s box at `r`, open at its end where it was cut short there, which `ends` says the window
+    /// shows, and its words in it, read from `store`: whether it has room for any. `footed` where an
+    /// error by itself has its foot over the box (`laid_over`).
+    fn boxed(
+        &self,
+        ui: &Ui,
+        least: &Least<'_>,
+        r: Rect,
+        (item, store, ends, footed): (&Item, &std::collections::BTreeMap<Id, Item>, bool, bool),
+        shapes: &mut Vec<Shape>,
+    ) -> bool {
+        let p = self.palette;
+        let stroke = match (self.selected == Some(item.id), condition(item)) {
+            (true, _) => Stroke::new(2.0, p.ink),
+            (false, true) => Stroke::new(1.0, p.attention_ink),
+            (false, false) => Stroke::new(1.0, p.ink_2),
+        };
+        let mut room = r.width() - 2.0 * PAD;
+        let cut = item.cut.is_some() && ends;
+        if cut || present::unknown_end(item, self.provisional) {
+            let mark = if cut { "/" } else { "?" };
+            room -= self.open_box(ui, r, stroke, mark, shapes);
+        } else {
+            shapes.push(Shape::rect_stroke(r, 2.0, stroke, egui::StrokeKind::Inside));
+        }
+        let (wrong, mut middle) = (self.is_wrong(item), r.center().y);
+        let ink = if wrong { p.fault_ink } else { p.ink };
+        if wrong || footed {
+            middle -= FOOT / 2.0;
+        }
+        if wrong {
+            let foot = r.shrink(stroke.width.min(r.width() / 4.0));
+            let foot = foot.with_min_y(foot.bottom() - FOOT);
+            shapes.push(Shape::rect_filled(foot, 0.0, p.fault_fill));
+        }
+        let Some(words) = self.words(ui, least, store, item, room, ink) else {
+            return false;
+        };
+        let at = pos2(r.left() + PAD, middle - words.size().y / 2.0);
+        shapes.push(Shape::galley(at, words, ink));
+        true
+    }
+
     /// An item's words to the right of its box `r`, too narrow for them, where they end before
     /// `next`.
     fn beside(
@@ -1011,9 +1192,10 @@ impl Track<'_> {
         if room <= 0.0 {
             return;
         }
-        let ink = match condition(item) {
-            true => p.attention_ink,
-            false => p.ink_2,
+        let ink = match (self.is_wrong(item), condition(item)) {
+            (true, _) => p.fault_ink,
+            (false, true) => p.attention_ink,
+            (false, false) => p.ink_2,
         };
         if let Some(galley) = self.words(ui, least, store, item, room, ink) {
             let at = pos2(from, r.center().y - galley.size().y / 2.0);
@@ -1038,6 +1220,12 @@ impl Track<'_> {
         }
         let lay = |s: String| ui.painter().layout_no_wrap(s, labels.clone(), ink);
         let texts = present::candidates(self.schema, self.labels, store, item);
+        let Some(error) = self.error_of(item) else {
+            return present::first_fitting(texts, room, lay, |g| g.size().x);
+        };
+        let whole = self.with_error(store, item, error);
+        let errors = present::candidates(self.schema, self.labels, store, error);
+        let texts = [whole].into_iter().chain(errors).chain(texts);
         present::first_fitting(texts, room, lay, |g| g.size().x)
     }
 
@@ -1134,7 +1322,10 @@ impl Track<'_> {
     /// What resting the pointer on `item` shows: the first of its labels that applies
     /// (`present::label`), its linked fields read from `store`, then its start and duration.
     fn hover(&self, item: &Item, store: &std::collections::BTreeMap<Id, Item>) -> String {
-        let label = present::label(self.schema, self.labels, store, item);
+        let label = match self.error_of(item) {
+            Some(error) => self.with_error(store, item, error),
+            None => present::label(self.schema, self.labels, store, item),
+        };
         present::hover(label, &self.map, self.timebase, item, self.provisional)
     }
 }
@@ -1651,6 +1842,81 @@ pub(crate) mod tests {
             ink(&pale, palette.attention_ink.gamma_multiply(palette.pale)),
             marks
         );
+    }
+
+    /// What a track over ticks 0..100, a point each, draws of a word on ticks 10 to 30 and of errors
+    /// that happened to nothing, each on its ticks, with `errors` where the row only counts: each
+    /// fill in the fault colour on the row that stands for the decoder, and the outlines there.
+    fn with_errors(at: &[(i64, i64)], errors: &[i64], window: i64) -> (Vec<Rect>, Vec<Rect>) {
+        use escapement_tickwave_decode::{KindDecl, Store};
+        let schema = Schema::new(vec![
+            KindDecl::new("word"),
+            KindDecl::error("fault").with_row(1),
+        ]);
+        let mut store = Store::with_keep(vec![all()]);
+        let items = store.fill(&schema, None, |out| {
+            out.item(KindId(0), 10).close(30);
+            for &(from, to) in at {
+                out.item(KindId(1), from).close(to);
+            }
+        });
+        items.unwrap();
+        let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+        let density = Density::of(&schema, store.items(), &map, condition);
+        let shown = Shown::new(0..window, 0.0..100.0);
+        let palette = Palette::from_visuals(&egui::Visuals::light());
+        let (labels, items) = (Labels::default(), store.items());
+        let wrong = present::wrong::wrong(&schema, items, 0);
+        assert_eq!(wrong.apart.len(), at.len());
+        let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            let of = (&schema, items, &density, &labels, &palette);
+            let track = Track::new(&shown, "t", of.0, of.1, of.2, of.3, of.4, map);
+            ui.add(track.wrong(Some(&wrong)).errors(errors));
+        });
+        out.textures_delta.clear();
+        let fault = (out.shapes.iter())
+            .flat_map(|c| fills(&c.shape))
+            .filter(|(r, c)| *c == palette.fault_fill && in_row(r, 0.0))
+            .map(|(r, _)| r)
+            .collect();
+        let boxes = (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                Shape::Rect(r) if !r.stroke.is_empty() && in_row(&r.rect, 0.0) => Some(r.rect),
+                _ => None,
+            })
+            .collect();
+        (fault, boxes)
+    }
+
+    /// An error that happened to nothing on the row that stands for the decoder has a box there where
+    /// the row has nothing else, and where it has, only a foot under that, whichever came first: it
+    /// takes no item's place. Two at a time are one box and one foot.
+    #[test]
+    fn an_error_by_itself_has_a_box_where_nothing_else_is() {
+        let across =
+            |of: &[Rect]| -> Vec<(f32, f32)> { of.iter().map(|r| (r.left(), r.right())).collect() };
+        let word = (10.0, 30.0);
+        let (fault, boxes) = with_errors(&[(50, 80)], &[], 100);
+        assert_eq!(across(&boxes), [word, (50.0, 80.0)]);
+        assert_eq!(across(&fault), [(51.0, 79.0)]);
+        for (from, to) in [(5, 20), (12, 20), (25, 60)] {
+            let (fault, boxes) = with_errors(&[(from, to)], &[], 100);
+            assert_eq!(across(&boxes), [word]);
+            assert_eq!(across(&fault), [(from as f32, to as f32)]);
+        }
+        let (fault, boxes) = with_errors(&[(50, 80), (60, 90)], &[], 100);
+        assert_eq!(across(&boxes), [word, (50.0, 80.0)]);
+        assert_eq!(across(&fault), [(51.0, 79.0), (60.0, 90.0)]);
+    }
+
+    /// Where the row only counts its items, each error found has a mark at its foot, two in one place
+    /// one, and none outside the window.
+    #[test]
+    fn a_row_that_counts_marks_the_errors_found_at_its_foot() {
+        let (marks, boxes) = with_errors(&[], &[-50, 20_000, 20_500, 60_000, 100_050], 100_000);
+        assert_eq!(boxes, []);
+        let at = |x: f32| Rect::from_min_size(pos2(x, ROW - PAD - ERROR.y), ERROR);
+        assert_eq!(marks, [at(20.0), at(60.0)]);
     }
 
     /// Zoomed out, a row of summary kinds draws its items as boxes from the analysis's summaries,

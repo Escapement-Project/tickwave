@@ -858,18 +858,9 @@ fn the_figures_stay_until_the_next_are_in_while_a_cursor_is_dragged() {
         .find(|(l, _)| l.starts_with("Plot."))
         .unwrap()
         .1;
-    // The window's middle: A's line.
-    let shown = scene.whole_output(vec![]);
-    let x = (shown.shapes.iter())
-        .filter_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == "A" => {
-                Some(t.visual_bounding_rect().center().x)
-            }
-            _ => None,
-        })
-        .filter(|x| plot.x_range().contains(*x))
-        .fold(0.0, f32::max);
-    shown.drop_without_applying_deltas();
+    // A is in the window's middle, and the strip as wide as the plot.
+    let strip = nodes.iter().find(|(l, _)| l == "The whole capture");
+    let x = strip.expect("the strip").1.center().x;
     let from = egui::pos2(x, plot.center().y);
     let mut waited = vec![];
     let mut events = click(from);

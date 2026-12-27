@@ -52,6 +52,9 @@ pub struct Palette {
     /// Where the instrument lost data, at `shade`.
     pub attention_fill: Color32,
     pub attention_ink: Color32,
+    /// An error a decoder found: its mark, and its words.
+    pub fault_fill: Color32,
+    pub fault_ink: Color32,
     /// The selection.
     pub wash: Color32,
     /// What lies over the window behind a dialog, darker than either face: ink would brighten the
@@ -89,12 +92,13 @@ impl Palette {
     /// colours on a page without tokens: the trace and marker lines in the text colour, axis labels
     /// and lane names in the weak text colour, rules mixed from the text colour into the panel's,
     /// at 22 %, the anchor rule at 45 % and a grip at 75 %, a panel's head at 6 %, the selection and
-    /// lost time washed with the text colour, the attention colour from the theme's warning colour;
-    /// a dialog over black at 30 %, 50 % on a dark theme; figures and labels in the host's
-    /// monospace font at 11 points and a dialog's title in its proportional one at 18; the web's
-    /// opacities and its line weight, 1.5 points, and a decoded part's fill at 0.18, which the web
-    /// does not draw. The trace takes the recording's stored colour where it has one, on the
-    /// theme's face, and the host sets no role's look, series colour or line pattern.
+    /// lost time washed with the text colour, the attention colour from the theme's warning colour
+    /// and an error's from its error colour; a dialog over black at 30 %, 50 % on a dark theme;
+    /// figures and labels in the host's monospace font at 11 points and a dialog's title in its
+    /// proportional one at 18; the web's opacities and its line weight, 1.5 points, and a decoded
+    /// part's fill at 0.18, which the web does not draw. The trace takes the recording's stored
+    /// colour where it has one, on the theme's face, and the host sets no role's look, series colour
+    /// or line pattern.
     pub fn from_visuals(v: &Visuals) -> Self {
         let ink = v.text_color();
         Self {
@@ -112,6 +116,8 @@ impl Palette {
             ink_2: v.weak_text_color(),
             attention_fill: ink,
             attention_ink: v.warn_fg_color,
+            fault_fill: v.error_fg_color,
+            fault_ink: v.error_fg_color,
             wash: ink.gamma_multiply(0.12),
             backdrop: Color32::from_black_alpha(if v.dark_mode { 128 } else { 77 }),
             figures: FontId::monospace(11.0),
@@ -205,6 +211,8 @@ impl From<&escapement_tickwave_desktop::Face> for Palette {
         p.ink_2 = face.ink_2;
         p.attention_fill = face.attention_fill;
         p.attention_ink = face.attention_ink;
+        p.fault_fill = face.fault_fill;
+        p.fault_ink = face.fault_ink;
         p.wash = face.wash();
         p.series = BTreeMap::from([
             ("verge".to_owned(), face.series_verge),

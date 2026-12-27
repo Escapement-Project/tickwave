@@ -205,6 +205,33 @@ fn the_end_moves_in_until_the_reader_moves_the_view() {
     assert_eq!(w.seen(), 0..6_000_000);
 }
 
+/// Following leaves nothing to go back to but where it was let go at. Back from there on follows
+/// nothing.
+#[test]
+fn back_goes_to_where_following_was_let_go_at() {
+    let mut w = Window::new();
+    let back = |w: &mut Window| !find(&w.frame(vec![]), "Back to what was shown before").off;
+    w.seen();
+    for _ in 0..3 {
+        w.write(1_000);
+        w.seen();
+        (0..30).for_each(|_| _ = w.frame(vec![]));
+    }
+    assert!(!back(&mut w));
+    w.capture().set_window(500_000..900_000);
+    w.seen();
+    assert!(back(&mut w));
+    w.write(1_000);
+    w.tap(Key::Backspace);
+    assert_eq!(w.capture().window(), Some(0..5_000 * STEP));
+    w.write(1_000);
+    assert_eq!(
+        w.capture().window(),
+        Some(0..5_000 * STEP),
+        "it holds still"
+    );
+}
+
 /// In a field, End is the caret's.
 #[test]
 fn end_in_a_field_leaves_the_view() {

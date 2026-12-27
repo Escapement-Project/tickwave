@@ -92,6 +92,7 @@ impl<'a> Graph<'a> {
     /// and scales.
     pub fn names_column(mut self, on: bool) -> Self {
         self.column = on.then(Column::default);
+        self.overview = self.overview.filter(|_| on);
         self
     }
 
@@ -145,10 +146,11 @@ impl<'a> Graph<'a> {
     /// bands `banded` tall in all.
     pub(super) fn down(&self, rect: Rect, shown: Rect, plan: &Plan, banded: f32) -> Down {
         if self.column.is_some() {
-            let over = plan.strip + AXIS_HEIGHT + plan.band;
-            let strip = rect.top().max(shown.top()).min(rect.bottom() - over);
+            let over = plan.over + plan.strip + AXIS_HEIGHT + plan.band;
+            let first = rect.top().max(shown.top()).min(rect.bottom() - over);
+            let strip = first + plan.over;
             let axis = strip + plan.strip;
-            let top = strip + over;
+            let top = first + over;
             return Down {
                 strip,
                 axis,

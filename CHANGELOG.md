@@ -202,6 +202,26 @@ For Rust hosts, `Graph::names_column` arranges a graph like that, and `Graph::de
 `Shown::rows_moved` says which rows moved, `DecodeState::opened` which decoders are open, and
 `Y::Whole` keeps a trace on its whole range. `Decode::tracks_height` and `keys::TRACK` are gone.
 
+In the native viewer, the whole recording has a strip over the time axis, with what's on screen as a
+raised piece of it. Drag that piece to move, drag an end of it to zoom, or press elsewhere on the
+strip to go there. It shows how much happens on the digital channels, which it left out before, with
+the first analog channel above them, and marks your cursors and the item selected. While a recording is
+being written, its right end says so and follows it.
+
+Beside the strip, two arrows go back to what was on screen before and forward again, as Backspace and
+Shift+Backspace do.
+
+The flags of cursors A and B have their times on them there. Press one and type another time, such as
+"5.2 ms". A cursor that's out of sight leaves its flag at that end, and a press on it brings the cursor
+into view.
+
+A decoder's row there shows its errors, whose own rows are shut away at first. The transfer that nobody
+answered is marked in red and says "No answer from 0x48".
+
+For Rust hosts, `Graph::overview` draws that strip, `Shown::goes` says when the reader asks to go back or
+forward, and `typed_tick` reads a time as a flag does. `Track::wrong` and `Track::errors` mark errors
+on a track, in the `Palette`'s new `fault_fill` and `fault_ink`.
+
 In the native viewer, five tabs down the right edge open one panel beside the plot: Channels, Decoders,
 Annotations, Measure and Recording. They have what was in the toolbar's menus and in panels under and
 beside the plot. Each channel has a ⋯ with the menu of its row, each decoder a row with its settings,

@@ -25,6 +25,8 @@ use crate::source::{Hand, Source};
 pub const FOLLOWING: &str = "Following";
 pub const GROWING: &str = "Being written";
 pub const QUIET: &str = "Nothing written for 10 s";
+/// `QUIET`, in a narrow window and at the strip's end.
+pub const QUIET_SHORT: &str = "Quiet for 10 s";
 /// How often, at most, the list takes in the annotations that come.
 const LIST: Duration = Duration::from_secs(1);
 
@@ -173,6 +175,14 @@ impl Capture {
             _ if follows => Some(FOLLOWING),
             _ => Some(GROWING),
         }
+    }
+
+    /// The same for the strip's end, and whether nothing comes.
+    pub(super) fn end_says(&self) -> Option<(&'static str, bool)> {
+        self.following_says().map(|says| match says {
+            QUIET => (QUIET_SHORT, true),
+            says => (says, false),
+        })
     }
 
     /// Takes in what came of a recording followed, called every frame, whether anything is drawn;

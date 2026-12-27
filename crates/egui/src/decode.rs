@@ -42,7 +42,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use rows::{Laid, Listed, Naming, Of, Shows};
+use rows::{Laid, Listed, Naming, Of, Shows, Wrongs};
 use seek::{Ask, Counted, Planner};
 
 pub use escapement_tickwave_present::decoding::cite::{Aliased, Look};
@@ -970,6 +970,9 @@ pub struct DecodeState {
     reselect: Option<Reselect>,
     /// The lanes each analysis's items took on its track last frame, by the analysis's id.
     kept: BTreeMap<AnalysisId, Kept>,
+    /// What each analysis's errors happened to on the row that stands for it, by its id, as its
+    /// store last changed.
+    wrong: Wrongs,
     /// The decoders opened, by their analyses' ids: each shows its every row and its wires.
     open: Vec<String>,
     /// The rows as last listed, which hold their places while the decoders are bound again.
@@ -1467,7 +1470,7 @@ fn tracked(
             facts: &facts,
             names,
         };
-        let doing = (&mut state.open, &mut state.dialog);
+        let doing = (&mut state.open, &mut state.dialog, &mut state.wrong);
         rows::names(ui, palette, &of, &laid, &shown.window, naming, doing);
         // A row sets the pointer's shape for what lies under a cursor's line.
         if shown.on_cursor {
@@ -1994,6 +1997,7 @@ fn decoder_rows(
     let selected = (state.panel.selected)
         .filter(|(s, _)| *s == k)
         .map(|(_, id)| id);
+    let wrong = rows::wrongs(&mut state.wrong, lane, src.store);
     let track = Track::new(
         shown,
         &lane.name,
@@ -2011,6 +2015,7 @@ fn decoder_rows(
     .provisional(src.provisional)
     .summaries((r.summaries_of(k)).map(|s| (s.items(), r.summary_reach(k))))
     .to_counts(src.to_counts)
+    .wrong(Some(wrong))
     .selected(selected)
     .lit(state.panel.lit)
     .timebase(tb)

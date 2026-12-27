@@ -654,7 +654,7 @@ impl EveryPair {
             return;
         }
         let was = self.limit.as_ref().map_or("", |(_, text)| text);
-        if keys::APP.pressed(ui.ctx(), keys::TIME, Key::Escape) {
+        if keys::VIEWS.pressed(ui.ctx(), keys::TIME, Key::Escape) {
             (self.typed, self.wrong) = (was.to_owned(), false);
             return;
         }
@@ -689,7 +689,7 @@ impl EveryPair {
         if matches!(self.walk, Some((Walk::Under | Walk::Over, _))) {
             self.walk = None;
         }
-        if keys::APP.pressed(ui.ctx(), keys::TIME, Key::Enter) {
+        if keys::VIEWS.pressed(ui.ctx(), keys::TIME, Key::Enter) {
             field.request_focus();
         }
     }

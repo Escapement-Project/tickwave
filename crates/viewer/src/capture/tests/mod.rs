@@ -5,6 +5,7 @@ mod annotations_panel;
 mod decoding;
 mod editing;
 mod following;
+mod going;
 mod grounds;
 mod navigating;
 mod opening;
@@ -106,6 +107,7 @@ fn window(
     capture.sidecar_problems(ui);
     let body = capture.body(ui, palette, panel, FOOT, ("", false));
     capture.home(ui.ctx());
+    capture.back(ui.ctx());
     let layout = egui::Layout::left_to_right(egui::Align::Center);
     let foot = egui::UiBuilder::new().max_rect(body.foot).layout(layout);
     ui.scope_builder(foot, |ui| {
