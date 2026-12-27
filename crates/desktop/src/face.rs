@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use egui::{Context, Id, Theme, ThemePreference};
 use serde::{Deserialize, Serialize};
 
+use crate::motion;
+use crate::turn::{turn, turning};
+
 /// Which face the window wears: the desktop's, or one the user keeps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -115,6 +118,8 @@ pub struct KeptFace {
     kept: Kept,
     /// The choice and the desktop's face the window last wore.
     worn: (FaceChoice, Option<Theme>),
+    /// Whether the window is up, in a face the user has seen: one chosen from then on is turned to.
+    up: bool,
 }
 
 /// The file's contents. A field the file lacks takes its default.
@@ -136,6 +141,7 @@ impl KeptFace {
             // egui starts on the system's theme, which is what Desktop wears until the desktop's
             // face is known.
             worn: (FaceChoice::Desktop, None),
+            up: false,
         }
     }
 
@@ -159,11 +165,27 @@ impl KeptFace {
 
     /// Wears the face the choice and the desktop's face ask for. Call it once a frame. The theme is
     /// set only when either changes, so one set from outside the choice holds.
+    ///
+    /// The window turns to a face the user chooses as the project's pages do, dipping to the new
+    /// one's page colour and back over a quarter of a second, unless it holds still ([`motion`]).
+    /// It opens in its face, and takes the desktop's change, at once.
     pub fn wear(&mut self, ctx: &Context) {
+        let up = std::mem::replace(&mut self.up, true);
         let asked = (self.kept.face, desktop_face(ctx));
-        if asked != self.worn {
-            ctx.set_theme(asked.0.preference(asked.1));
-            self.worn = asked;
+        if asked == self.worn || turning(ctx) {
+            return;
+        }
+        let chosen = up && asked.0 != self.worn.0;
+        self.worn = asked;
+        let preference = asked.0.preference(asked.1);
+        let theme = match preference {
+            ThemePreference::Light => Theme::Light,
+            ThemePreference::Dark => Theme::Dark,
+            ThemePreference::System => ctx.system_theme().unwrap_or(ctx.theme()),
+        };
+        let turns = chosen && theme != ctx.theme() && motion(ctx);
+        if !(turns && turn(ctx, preference, theme)) {
+            ctx.set_theme(preference);
         }
     }
 }

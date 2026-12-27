@@ -295,6 +295,96 @@ fn a_chosen_face_is_worn_and_kept() {
     assert_eq!(next.ctx.theme(), Theme::Light);
 }
 
+/// How much of the window a rectangle over all of it in `colour` hides; None where there is none.
+fn covered<S>(h: &Harness<'_, S>, colour: egui::Color32) -> Option<f32> {
+    let all = h.ctx.viewport_rect();
+    h.output().shapes.iter().rev().find_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.rect == all => {
+            (0..=20u8).map(|n| f32::from(n) / 20.0).find(|a| {
+                let (is, would) = (r.fill, colour.gamma_multiply(*a));
+                (is.a().abs_diff(would.a()) <= 7) && (is.r().abs_diff(would.r()) <= 7)
+            })
+        }
+        _ => None,
+    })
+}
+
+/// A face the user picks comes under a cover in its own page colour: the old face until that is
+/// full, the new one from then on, and a press while it lasts lands on nothing.
+#[test]
+fn the_window_turns_to_a_chosen_face_under_a_cover() {
+    let mut h = Harness::builder()
+        .with_step_dt(0.02)
+        .with_context_setup(install)
+        .build_ui_state(
+            |ui, (kept, pressed): &mut (KeptFace, u32)| {
+                kept.wear(ui.ctx());
+                *pressed += u32::from(ui.button("Press").clicked());
+            },
+            (KeptFace::load(None), 0),
+        );
+    h.run_steps(2);
+    assert_eq!(covered(&h, DAY.page), None);
+    h.state_mut().0.choose(FaceChoice::Day);
+    let mut seen = vec![];
+    for _ in 0..20 {
+        h.step();
+        seen.push((h.ctx.theme(), covered(&h, DAY.page)));
+        if seen.len() == 3 {
+            h.get_by_label("Press").click();
+        }
+    }
+    // The theme read after a frame is the next one's.
+    let changed = seen.iter().position(|s| s.0 == Theme::Light).unwrap();
+    assert_eq!(seen[changed].1, Some(1.0), "{seen:?}");
+    assert_eq!(seen[changed + 1].1, Some(1.0), "{seen:?}");
+    let some = |s: &[(Theme, Option<f32>)]| s.iter().filter_map(|s| s.1).collect::<Vec<_>>();
+    assert!(some(&seen[..=changed]).is_sorted(), "{seen:?}");
+    assert!(
+        some(&seen[changed..]).is_sorted_by(|a, b| a >= b),
+        "{seen:?}"
+    );
+    let last = seen.iter().rposition(|s| s.1.is_some()).unwrap();
+    assert!((11..=15).contains(&last), "a quarter of a second: {seen:?}");
+    assert_eq!(h.state().1, 0, "pressed under the cover");
+    h.get_by_label("Press").click();
+    h.run_steps(2);
+    assert_eq!(h.state().1, 1);
+}
+
+/// It opens in the face it keeps, and takes one the desktop changes to, without turning, as it does
+/// any where the desktop asks for reduced motion.
+#[test]
+fn only_a_choice_turns_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("face.json");
+    KeptFace::load(Some(path.clone())).choose(FaceChoice::Day);
+    let mut h = Harness::builder()
+        .with_step_dt(0.02)
+        .with_context_setup(install)
+        .build_ui_state(
+            |ui, kept: &mut KeptFace| kept.wear(ui.ctx()),
+            KeptFace::load(Some(path)),
+        );
+    assert_eq!(h.ctx.theme(), Theme::Light);
+    h.state_mut().choose(FaceChoice::Desktop);
+    set_desktop_face(&h.ctx, Some(Theme::Light));
+    h.step();
+    assert_eq!(covered(&h, NIGHT.page), None, "the same face");
+    set_desktop_face(&h.ctx, Some(Theme::Dark));
+    h.step();
+    assert_eq!(
+        (h.ctx.theme(), covered(&h, NIGHT.page)),
+        (Theme::Dark, None)
+    );
+    // Nor does a choice, where the window holds still.
+    set_motion(&h.ctx, false);
+    h.state_mut().choose(FaceChoice::Day);
+    h.step();
+    let now = (h.ctx.theme(), covered(&h, DAY.page));
+    assert_eq!(now, (Theme::Light, None));
+}
+
 /// A kept face is read from the file Verge's window has always written, and a file the window
 /// cannot read gives way to the desktop's face rather than keep the window from opening.
 #[test]
