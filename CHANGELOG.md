@@ -209,6 +209,9 @@ page that shows notes itself can cancel `tickwave-annotation`, and the panel sta
 The web viewer keeps up with your hand as you pan over decoded tracks, or over an analog trace with many
 samples to a pixel. On a slow computer it could be a second behind.
 
+In the web viewer, decoded boxes only a pixel or two wide are no longer darker than wider ones, and the
+gaps between them show.
+
 The Open page asks before you leave a capture whose names, moves or other settings aren't saved. It
 used to ask only about notes.
 
