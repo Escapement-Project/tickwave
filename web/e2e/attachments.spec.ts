@@ -54,11 +54,13 @@ test("a zip with several recordings lists them, and each opens with its own side
   // Where the list is on the page: an opened view scrolls itself into sight.
   const onPage = () => pick.evaluate((p: HTMLElement) => ({ top: p.getBoundingClientRect().top + scrollY, height: p.offsetHeight }));
   const at = await onPage();
+  // The one before stays until the next has been read.
+  const opened = (name: string) => expect.poll(async () => (await facts(page)).Recording).toBe(name);
   await pick.getByLabel("identify-swd.tickwave").check();
-  expect((await facts(page)).Recording).toBe("identify-swd.tickwave");
+  await opened("identify-swd.tickwave");
   await expect(page.locator("tickwave-view .steps .count")).toHaveText("– of 1");
   await pick.getByLabel("identify-jtag.tickwave").check();
-  expect((await facts(page)).Recording).toBe("identify-jtag.tickwave");
+  await opened("identify-jtag.tickwave");
   await expect(page.locator("tickwave-view .steps")).toBeHidden();
   const now = await onPage();
   // Firefox's top can be off by 2^-15 px from one measure to the next.
