@@ -1,17 +1,20 @@
 //! Finds decoded items by what a reader types: words that a label or a value holds, in the order
-//! they stand along a row of the track.
+//! they stand along a row of the track. A note's words and a channel's name are found by the same
+//! (`Query::matches`), and a time typed is one to go to (`typed_time`): the cases both viewers keep
+//! to are in testdata/view/find.json. `decoding::Running::find_matches` looks through a whole capture.
 
 use std::collections::{BTreeMap, HashMap};
 
-use escapement_tickwave_decode::{Id, Item, Schema, Tick, Value};
+use escapement_tickwave_decode::{Id, Item, KindDecl, Schema, Tick, Value};
 
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::time;
 
 use crate::condition;
 use crate::text::{self, Labels};
 
-/// The most matches a find holds.
+/// The most rows a search holds (`decoding::Search`).
 pub const FOUND_AT_MOST: usize = 10_000;
 
 /// The most words a query holds: the rest of a longer one is dropped.
@@ -88,6 +91,23 @@ impl Query {
             within,
         })
     }
+
+    /// Whether `text` alone holds all of it, in order: a note's words, or a channel's name as the
+    /// view shows it.
+    pub fn matches(&self, text: &str) -> bool {
+        let said = Said {
+            words: words(text).collect(),
+            text: text.as_bytes().to_vec(),
+        };
+        said.takes(&self.words) == self.words.len()
+    }
+}
+
+/// The tick on the axis that a find goes to where a reader typed a time with its unit, as "260.3
+/// ms", in a recording `length` ticks long. None for anything else, a number alone among it.
+pub fn typed_time(typed: &str, timebase: Ratio, length: i64) -> Option<i64> {
+    let at = time::to_ticks(&time::typed_time(typed, "")?, timebase)?;
+    (0..=length).contains(&at).then_some(at)
 }
 
 /// The places within one item that a mark before word `at` of `query` makes, `within` holding those
@@ -157,15 +177,15 @@ impl Said {
     fn takes(&self, query: &[Word]) -> usize {
         let (mut words, mut text) = (self.words.iter(), &self.text[..]);
         let mut in_text = false;
-        (query.iter())
-            .take_while(|q| match q {
+        (query.iter().enumerate())
+            .take_while(|(n, q)| match q {
                 Word::Hex(d) => words.any(|w| hex(w) == Some(d)),
                 Word::Part(p) => words.any(|w| begins(w, p)),
-                // The bytes of a text stand side by side.
+                // The bytes of a text stand side by side, or begin where this one's end.
                 Word::Byte(b) => {
                     let at = match in_text {
                         true => (text.first() == Some(b)).then_some(0),
-                        false => text.iter().position(|t| t == b),
+                        false => (0..text.len()).find(|&at| stands(&query[*n..], &text[at..])),
                     };
                     in_text = true;
                     at.is_some_and(|at| {
@@ -176,6 +196,15 @@ impl Said {
             })
             .count()
     }
+}
+
+/// Whether the bytes `query` begins with stand at the start of `text`, or as many as it has.
+fn stands(query: &[Word], text: &[u8]) -> bool {
+    let mut same = query.iter().zip(text).map_while(|(q, t)| match q {
+        Word::Byte(b) => Some(b == t),
+        _ => None,
+    });
+    same.all(|same| same)
 }
 
 /// A place the query matches.
@@ -233,33 +262,59 @@ struct Row {
     showing: Vec<usize>,
 }
 
-/// Finds a query's matches among one analysis's items, taken in order of their starts.
-pub struct Finder {
-    query: Query,
+/// What a finder looks for.
+#[derive(Clone, Debug)]
+pub(crate) enum Question {
+    /// Items of an error kind (`KindDecl::error`).
+    Errors,
+    Words(Query),
+}
+
+impl Question {
+    /// Whether an item of kind `kind` may be, or be part of, what it looks for.
+    pub fn asks(&self, kind: &KindDecl) -> bool {
+        match self {
+            Self::Errors => kind.error,
+            Self::Words(_) => true,
+        }
+    }
+}
+
+/// Finds what a question asks for among one analysis's items, taken in order of their starts.
+pub(crate) struct Finder {
+    question: Question,
     rows: HashMap<usize, Row>,
     found: Vec<Match>,
 }
 
 impl Finder {
-    pub fn new(query: Query) -> Self {
+    pub fn new(question: Question) -> Self {
         Self {
-            query,
+            question,
             rows: HashMap::new(),
             found: vec![],
         }
     }
 
-    /// The matches so far, in the order they were completed.
+    /// The matches so far, in the order they were completed: the first `FOUND_AT_MOST` to start,
+    /// once none is `begun`, and maybe a few after those.
     pub fn found(&self) -> &[Match] {
         &self.found
     }
 
-    /// Whether it holds as many as it may: it finds no more.
-    pub fn full(&self) -> bool {
-        self.found.len() >= FOUND_AT_MOST
+    /// Where the earliest match begun starts, which the items to come may complete.
+    pub fn begun(&self) -> Option<Tick> {
+        let begun = self.rows.values().flat_map(|r| &r.begun);
+        begun.map(|b| b.of.start).min()
     }
 
-    /// Takes in `item`, among `items` of `schema`, which `labels` head.
+    /// Whether nothing it takes now would be among the first `FOUND_AT_MOST`.
+    pub fn full(&self) -> bool {
+        self.found.len() >= FOUND_AT_MOST && self.begun().is_none()
+    }
+
+    /// Takes in `item`, among `items` of `schema`, which `labels` head: one of a kind the question
+    /// asks for.
     pub fn take(
         &mut self,
         schema: &Schema,
@@ -268,8 +323,15 @@ impl Finder {
         item: &Item,
     ) {
         let label = text::heading(schema, labels, items, item);
+        let full = self.found.len() >= FOUND_AT_MOST;
+        let Question::Words(query) = &self.question else {
+            if !full {
+                self.found.push(Match::of(item, label));
+            }
+            return;
+        };
         let said = said(schema, item, &label);
-        let (query, within) = (&self.query.words[..], self.query.within);
+        let (query, within) = (&query.words[..], query.within);
         let row = schema.kind(item.id.kind).map_or(0, |k| k.row);
         let row = self.rows.entry(row).or_default();
         if row.parent != item.parent {
@@ -290,11 +352,14 @@ impl Finder {
             m.shown += 1;
             m.shown < SHOWN_AT_MOST
         });
-        row.begun.push(Begun {
-            of: Match::of(item, label.clone()),
-            taken: 1,
-        });
-        let newest = row.begun.len() - 1;
+        let newest = row.begun.len();
+        // Full, it begins no more, but those begun start before some it holds.
+        if !full {
+            row.begun.push(Begun {
+                of: Match::of(item, label.clone()),
+                taken: 1,
+            });
+        }
         let mut k = 0;
         // Of those this item completes, the one that began last: the others hold it whole.
         let mut shortest = None;
@@ -319,7 +384,7 @@ impl Finder {
             }
             taken != 0 && !whole
         });
-        if let Some(m) = shortest.filter(|_| found.len() < FOUND_AT_MOST) {
+        if let Some(m) = shortest {
             if item.parent.is_some() && m.shown < SHOWN_AT_MOST {
                 row.showing.push(found.len());
             }
@@ -334,6 +399,7 @@ mod tests {
     use escapement_tickwave_decode::{
         Field, FieldDecl, FieldId, FieldType, KindDecl, KindId, Label, Reason,
     };
+    use serde_json::json;
 
     const TRANSFER: KindId = KindId(0);
     const ADDRESS: KindId = KindId(1);
@@ -421,7 +487,7 @@ mod tests {
     fn matches(items: &[Item], typed: &str) -> Vec<Match> {
         let schema = schema();
         let by: BTreeMap<Id, Item> = items.iter().map(|i| (i.id, i.clone())).collect();
-        let mut finder = Finder::new(Query::parse(typed).unwrap());
+        let mut finder = Finder::new(Question::Words(Query::parse(typed).unwrap()));
         for item in items {
             finder.take(&schema, &Labels::default(), &by, item);
         }
@@ -616,7 +682,7 @@ mod tests {
             let bits = 8 * text.len() as u32;
             let bytes = text.to_vec().into();
             let item = item(KindId(0), 0, None, &[Value::Bits { bytes, bits }]);
-            let mut finder = Finder::new(Query::parse("\"boot\"").unwrap());
+            let mut finder = Finder::new(Question::Words(Query::parse("\"boot\"").unwrap()));
             let by = BTreeMap::from([(item.id, item.clone())]);
             finder.take(&schema, &Labels::default(), &by, &item);
             finder.found().len()
@@ -624,6 +690,7 @@ mod tests {
         assert_eq!(said(b"reboot"), 1);
         assert_eq!(said(b"by oath"), 0);
         assert_eq!(said(b"boo out"), 0);
+        assert_eq!(said(b"boo reboot"), 1);
     }
 
     #[test]
@@ -631,5 +698,61 @@ mod tests {
         for typed in ["", "  ", "\"", "\"\""] {
             assert_eq!(Query::parse(typed), None, "{typed:?}");
         }
+    }
+
+    /// What a find makes of what is typed, as testdata/view/find.json gives it.
+    #[test]
+    fn what_is_typed_reads_as_the_shared_table_says() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/view/find.json");
+        let table: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let tests = table["tests"].as_array().unwrap();
+        for row in tests.iter().flat_map(|t| t["rows"].as_array().unwrap()) {
+            let (args, typed) = (&row["args"], row["args"]["typed"].as_str().unwrap());
+            let got = match row["fn"].as_str().unwrap() {
+                "matches" => {
+                    let text = args["text"].as_str().unwrap();
+                    json!(Query::parse(typed).is_some_and(|q| q.matches(text)))
+                }
+                "typed_time" => {
+                    let of = |n: usize| args["timebase"][n].as_u64().unwrap();
+                    let timebase = Ratio::new(of(0), of(1)).unwrap();
+                    let length = args["length"].as_i64().unwrap();
+                    json!(typed_time(typed, timebase, length))
+                }
+                other => panic!("find.json has no {other}"),
+            };
+            assert_eq!(got, row["expect"], "{args}");
+        }
+    }
+
+    /// On two rows, a match begun first is completed last, by when the other row has filled the
+    /// finder: it is held all the same, as it starts before the rest. Then nothing more is.
+    #[test]
+    fn a_full_finder_completes_what_began_before_it_was() {
+        let schema = schema();
+        let of = |kind, at| {
+            let fields = [Value::Name(0), Value::Word { value: 1, bits: 8 }];
+            item(KindId(kind), at, None, &fields)
+        };
+        let mut finder = Finder::new(Question::Words(Query::parse("write write").unwrap()));
+        let take = |finder: &mut Finder, item: Item| {
+            let by = BTreeMap::from([(item.id, item.clone())]);
+            finder.take(&schema, &Labels::default(), &by, &item);
+        };
+        take(&mut finder, of(0, 5));
+        let many = FOUND_AT_MOST as Tick + 3;
+        (0..many).for_each(|k| take(&mut finder, of(1, 10 + k)));
+        assert!(!finder.full() && finder.begun() == Some(5));
+        take(&mut finder, of(0, 10 + many));
+        assert!(finder.full());
+        let mut starts: Vec<Tick> = finder.found().iter().map(|m| m.start).collect();
+        starts.sort_unstable();
+        starts.truncate(FOUND_AT_MOST);
+        assert!(
+            starts
+                .into_iter()
+                .eq(std::iter::once(5).chain(10..many + 6))
+        );
     }
 }

@@ -395,7 +395,7 @@ that spell it. Where the kinds you left out, or "marked only", hide some of them
 rows says how many. A click on a row goes there, and zooms in where the view only counted its items.
 A row you click in a find or a span stays where it is, where the native viewer moved it to the
 middle of the List. For Rust hosts, `present::find` has the rule, and `Running::find_matches` looks
-through a decode with it.
+through one lane or the whole decode with it.
 
 `tickwave info`, `decode` and `render` take a capture without converting it first: a sigrok session, a
 VCD file, a CSV table or the folder of a Saleae export. They write nothing, and give the `convert` line that keeps

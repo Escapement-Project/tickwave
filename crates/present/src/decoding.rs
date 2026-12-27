@@ -1,8 +1,8 @@
 //! A decode view's analyses as a recipe binds them over a recording: the host's forward pass,
 //! what each analysis draws, the window chains a view derives, the recording's decode record where
 //! it is current, the sidecar's aliases of decoded items, a persistence view's walk over a span
-//! (`walk_span`), which `persist::Feed` hands to its fold, and the capture's errors, found in the
-//! background (`find_errors`). A host runs it where it chooses, as
+//! (`walk_span`), which `persist::Feed` hands to its fold, and what a reader finds in the whole
+//! capture (`find_matches`), its errors among it (`find_errors`). A host runs it where it chooses, as
 //! egui's `Decode` runs it on a worker thread: it steps the host and calls `after_step`, hands it
 //! the window its view shows with `ask`, and reads what each analysis draws with `source`. A host
 //! whose frames read what it holds makes the reads itself, apart from it (`read_apart`).
@@ -20,19 +20,19 @@
 //! reads the record again for the analyses as changed.
 
 pub mod cite;
-mod errors;
-mod find;
+mod foot;
 pub mod given;
 pub mod persist;
 mod reads;
+mod search;
 pub mod settings;
 #[cfg(test)]
 mod stops;
 mod walk;
 
-pub use errors::{CaptureError, Errors, ErrorsPlan};
-pub use find::Finding;
+pub use foot::{Count, Entry, Opens, foot};
 pub use reads::{Own, Read, ReadOf, Unread};
+pub use search::{Common, Group, Hit, Search, SearchFor, SearchPlan};
 pub use walk::Walked;
 
 use crate::{Density, Labels, Reach, condition, time};
@@ -222,6 +222,10 @@ pub struct DecodeOptions {
     /// it, as a render draws one: the tally's finest buckets are a window chain's, over this span
     /// alone. None counts the whole recording.
     pub tally_within: Option<Range<i64>>,
+    /// Whether the host fetches the recording's bytes ahead of what reads them: a search reads a
+    /// piece only once the host has fetched its bytes (`Running::plan_search`) and says so
+    /// (`Running::search_on`).
+    pub fetches: bool,
 }
 
 impl Default for DecodeOptions {
@@ -233,6 +237,7 @@ impl Default for DecodeOptions {
             ladders: true,
             list_at_most: LIST_ITEMS_AT_MOST,
             tally_within: None,
+            fetches: false,
         }
     }
 }
@@ -345,10 +350,11 @@ pub struct Running {
     listing: Option<ListChain>,
     /// The span a fold walks, where one does (`walk_span`).
     walk: Option<walk::Walk>,
-    /// What the List's box finds, where a reader typed there (`find_matches`).
-    finding: Option<Finding>,
-    /// The capture's errors, where its host asked for them (`find_errors`).
-    errors: Option<Errors>,
+    /// What a reader typed finds (`find_matches`) and the capture's errors (`find_errors`), by `SearchFor`,
+    /// where its host asked for them.
+    searches: [Option<Search>; 2],
+    /// Whether its host fetches the recording's bytes ahead (`DecodeOptions::fetches`).
+    fetches: bool,
     /// The analyses as bound, and the registry they bind through: what an alias's channels and
     /// measure come from.
     recipe: Recipe,
@@ -592,8 +598,8 @@ impl Running {
             cites: vec![],
             listing: None,
             walk: None,
-            finding: None,
-            errors: None,
+            searches: [None, None],
+            fetches: options.fetches,
             recipe: recipe.clone(),
             registry: registry.clone(),
             left_out,
@@ -1359,7 +1365,7 @@ impl Running {
         {
             self.restarted(root, whole[root]);
         } else {
-            self.errors_restarted(root);
+            self.searches_restarted(root);
         }
         Ok(())
     }
@@ -1387,8 +1393,7 @@ impl Running {
             (l.chain, l.summaries, l.state) = (None, None, Listing::Waiting);
         }
         self.walk_restarted(root);
-        self.find_restarted(root);
-        self.errors_restarted(root);
+        self.searches_restarted(root);
     }
 
     /// Has lane `k`'s chain decode exactly `axis` for `tab`, in a window chain of its own that
@@ -2012,8 +2017,8 @@ impl Running {
         if let Err(why) = self.walk_step() {
             self.walk_failed(why);
         }
-        self.find_step();
-        self.errors_step();
+        self.search_step(SearchFor::Find);
+        self.search_step(SearchFor::Errors);
         self.look_on() || swapped || cited
     }
 

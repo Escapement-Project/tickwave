@@ -73,7 +73,7 @@ use egui::{
 };
 use escapement_tickwave_decode::{Id, Item, KindId, Schema, Span, Store, Tick};
 use escapement_tickwave_present::decoding::{
-    Finding, Listing, SpanFor, list_empty, span_says, text_empty,
+    Hit, Listing, Search, SpanFor, list_empty, span_says, text_empty,
 };
 use escapement_tickwave_present::find::{Match, Query};
 use escapement_tickwave_present::selected::{self, Panelled, Selected, span_of};
@@ -468,8 +468,8 @@ pub(crate) struct Spans<'a> {
     pub stopped: Vec<Option<String>>,
     pub span_stopped: Option<String>,
     /// The Find box's find, the line over its rows for as many as show of it
-    /// (`Running::find_line`), and why it looked no further (`Running::find_short`).
-    pub finding: Option<&'a Finding>,
+    /// (`Running::find_line`), and why it looked no further (`Running::search_short`).
+    pub finding: Option<&'a Search>,
     pub find_line: &'a dyn Fn(usize) -> Option<String>,
     pub find_short: Option<String>,
     /// Whether previous, then next, may look past the window from the selected item, where the
@@ -631,8 +631,6 @@ pub struct PanelState {
     /// What is typed in the List's Find box, and what the decode was last asked to find for it.
     find: String,
     sought: Option<Sought>,
-    /// Why the decode didn't look for it.
-    pub(crate) unsought: Option<String>,
     /// The find is one just asked for: its rows start from their top.
     find_fresh: bool,
     /// The focus was in the Find box as the last frame ended, as `focus_in` has it of the panel.
@@ -1408,24 +1406,27 @@ impl<'a> Panel<'a> {
         });
         if want != self.state.sought {
             self.state.find_fresh = true;
-            self.state.unsought = None;
             self.state.sought.clone_from(&want);
             self.state.requests.find = Some(want.clone());
             return want.map(|_| vec![]);
         }
         want?;
         let hidden = self.hidden(listed);
-        let found = spans
-            .finding
-            .map(|f| f.rows(&hidden, self.state.conditions));
-        Some(found.unwrap_or_default())
+        let shown =
+            |m: &&Match| !hidden.contains(&m.id.kind) && (m.marked || !self.state.conditions);
+        let rows = spans.finding.into_iter().flat_map(|f| f.rows(None));
+        let matches = rows.filter_map(|hit| match hit {
+            Hit::Item(_, m) => Some(m),
+            Hit::Note(_) => None,
+        });
+        Some(matches.filter(shown).collect())
     }
 
     /// The line over the rows of what the Find box finds, `rows` of them: how many there are and
     /// how far it has looked, and as its tip, why no further.
     fn find_line(&self, ui: &mut Ui, spans: &Spans<'_>, rows: usize) {
-        let says = (self.state.unsought.clone()).or((spans.find_line)(rows));
-        let line = Label::new(self.words(says.unwrap_or_default())).truncate();
+        let says = (spans.find_line)(rows).unwrap_or_default();
+        let line = Label::new(self.words(says)).truncate();
         let (sides, over) = self.room();
         let room = Margin::symmetric(sides as i8, (over / 2.0) as i8);
         let line = (Frame::new().inner_margin(room)).show(ui, |ui| ui.add(line));
