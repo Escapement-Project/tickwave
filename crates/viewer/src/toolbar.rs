@@ -1,21 +1,17 @@
 //! The toolbar, the window's row of controls at its head; and the row at its foot: the cursors'
 //! times, what is under way, Discard changes…, and Save.
 
-use std::sync::atomic::Ordering;
-
 use eframe::egui::{self, Align, Context, Layout, Rect, Response, Ui, UiBuilder, vec2};
 use escapement_tickwave_egui::Palette;
-use escapement_tickwave_egui::view::readouts::format_bytes;
 
 use crate::capture::{Capture, FOLLOWING, GROWING, QUIET, Stage};
-use crate::capture_list::{Pressed as OfCapture, Shaping};
+use crate::command::{Command, Next};
 use crate::lines::text_width;
-use crate::menus::{NOTHING_OPEN, On, Pressed};
+use crate::menus::{NOTHING_OPEN, On};
+use crate::opening::STILL_LOADING;
 use crate::row::drags;
-use crate::source::filename;
-use crate::{App, STALL, keys, lines, look};
+use crate::{App, keys, lines, look};
 
-pub(crate) const STILL_LOADING: &str = "Still loading after 5 s.";
 const REPAIR: &str = "Repair a copy…";
 /// `QUIET`, in a narrow window.
 const QUIET_SHORT: &str = "Quiet for 10 s";
@@ -55,9 +51,8 @@ enum End<'a> {
 }
 
 impl App {
-    /// The toolbar: the menus and the capture's controls. What was pressed, with what `pressed` has
-    /// from the keys.
-    pub(crate) fn toolbar(&mut self, ui: &mut Ui, mut pressed: Pressed, theme: usize) -> Pressed {
+    /// The toolbar: the menus and the capture's controls.
+    pub(crate) fn toolbar(&mut self, ui: &mut Ui, pressed: &mut Vec<Command>, theme: usize) {
         let frame = egui::Frame::new()
             .fill(ui.visuals().panel_fill)
             .inner_margin(egui::Margin::symmetric(12, 9));
@@ -66,17 +61,16 @@ impl App {
             .show(ui, |ui| {
                 self.asking.mark(ui, 12.0);
                 ui.horizontal_wrapped(|ui| {
-                    let (asked, busy, shown) = (self.asked(), self.busy(), self.shown());
+                    let (asked, busy) = (self.asked(), self.busy());
                     let on = On {
                         capture: self.capture.as_mut(),
-                        shown,
                         face: &mut self.face,
                         recent: &mut self.recent,
                         asked,
                         busy,
                         opening: self.opening.is_some(),
                     };
-                    self.menus.show(ui, on, &mut pressed);
+                    self.menus.show(ui, on, pressed);
                     ui.separator();
                     let Some(capture) = &mut self.capture else {
                         // As it stands with a recording open, so opening one doesn't move it.
@@ -90,7 +84,6 @@ impl App {
                     }
                 });
             });
-        pressed
     }
 
     /// How tall the row at the foot of `ui` is: two rows where the window is too narrow for the
@@ -112,7 +105,7 @@ impl App {
         ui: &mut Ui,
         palette: &Palette,
         (at, plot): (Rect, Option<&Response>),
-        pressed: &mut Pressed,
+        pressed: &mut Vec<Command>,
         now: f64,
     ) {
         ui.painter().rect_filled(at, 0.0, ui.visuals().panel_fill);
@@ -193,7 +186,7 @@ impl App {
 
     /// The problem the row at the foot, `foot`, cuts short, whole, in a box over what is above it,
     /// so nothing moves for it, with the row's buttons. Whether Dismiss was pressed.
-    fn whole_problem(&self, ctx: &Context, foot: Rect, pressed: &mut Pressed) -> bool {
+    fn whole_problem(&self, ctx: &Context, foot: Rect, pressed: &mut Vec<Command>) -> bool {
         let Some(problem) = &self.error else {
             return false;
         };
@@ -228,9 +221,10 @@ impl App {
         if self.to_repair().is_some() {
             ways.push((repair(ui), Way::Repair));
         }
-        let stops = (self.opening.as_ref()).filter(|o| o.address || o.converting.is_some());
-        if let Some(opening) = stops.filter(|_| self.unzipping.is_none()) {
-            let words = match opening.converting {
+        let stops = (self.opening.as_ref().map(|o| &o.what))
+            .filter(|o| o.address || o.converting.is_some());
+        if let Some(opens) = stops.filter(|_| self.unzipping.is_none()) {
+            let words = match opens.converting {
                 Some(_) => "Cancel",
                 None => "Stop",
             };
@@ -239,7 +233,7 @@ impl App {
         ways
     }
 
-    fn press_ways(&self, ui: &mut Ui, pressed: &mut Pressed) {
+    fn press_ways(&self, ui: &mut Ui, pressed: &mut Vec<Command>) {
         ui.spacing_mut().item_spacing.x = 8.0;
         let mut ways = self.ways(ui);
         if ui.layout().prefer_right_to_left() {
@@ -259,8 +253,8 @@ impl App {
             match (way, &self.repairing) {
                 (Way::StopRepair, Some(repairing)) => repairing.result.cancel(),
                 (Way::StopRepair, None) => {}
-                (Way::Repair, _) => pressed.repair = true,
-                (Way::Stop, _) => pressed.stop = true,
+                (Way::Repair, _) => pressed.push(Command::Open(Next::Repair)),
+                (Way::Stop, _) => pressed.push(Command::Stop),
             }
         }
     }
@@ -270,7 +264,7 @@ impl App {
             return End::Nothing;
         };
         match capture.stage.shaping() {
-            Some(shaping) if shaping.saving() => End::Cancel(&shaping.recording),
+            Some(shaping) if capture.saving() => End::Cancel(&shaping.recording),
             Some(shaping) => End::Capture(&shaping.recording),
             None if capture.notes_changed() => End::Notes(capture.to_save().err().or(self.asked())),
             None => End::Nothing,
@@ -306,26 +300,30 @@ impl App {
     }
 
     /// Shape again, where the recording can be, and what stands in Save's place.
-    fn end(&self, ui: &mut Ui, pressed: &mut Pressed) {
+    fn end(&self, ui: &mut Ui, pressed: &mut Vec<Command>) {
         ui.spacing_mut().item_spacing.x = 8.0;
         if self.shapes_again() && ui.button(SHAPE_AGAIN).clicked() {
-            pressed.capture = Some(OfCapture::ShapeAgain);
+            pressed.push(Command::Open(Next::ShapeAgain));
         }
         if matches!(self.end_of(), End::Notes(_)) {
             let on =
                 self.asked().is_none() && (self.capture.as_ref()).is_some_and(Capture::discards);
             let button = ui.add_enabled(on, egui::Button::new(discard(ui)));
-            pressed.discard |= button.clicked();
+            if button.clicked() {
+                pressed.push(Command::Discard);
+            }
         }
         let size = vec2(ui.available_width(), look::TALL);
         match self.end_of() {
             End::Nothing => {}
             End::Notes(off) => {
                 let save = ui.add_enabled(off.is_none(), look::prime("Save").min_size(size));
-                pressed.save |= save
+                let save = save
                     .on_hover_text(keys::SAVE.text(ui.ctx()))
-                    .on_disabled_hover_text(off.unwrap_or_default())
-                    .clicked();
+                    .on_disabled_hover_text(off.unwrap_or_default());
+                if save.clicked() {
+                    pressed.push(Command::Save(None));
+                }
             }
             End::Capture(name) => {
                 let words = format!("Save {name}");
@@ -334,13 +332,13 @@ impl App {
                 if cut {
                     save = save.on_hover_text(&words);
                 }
-                if save.clicked() {
-                    pressed.capture = Some(OfCapture::Save);
+                if save.clicked() && self.asked().is_none() {
+                    pressed.push(Command::Save(None));
                 }
             }
             End::Cancel(_) => {
                 if ui.add_sized(size, egui::Button::new("Cancel")).clicked() {
-                    pressed.capture = Some(OfCapture::Cancel);
+                    pressed.push(Command::CancelSave);
                 }
             }
         }
@@ -352,31 +350,13 @@ impl App {
     /// capture's status.
     pub(crate) fn foot_says(&self, now: f64) -> Option<Said> {
         if let Some(repairing) = &self.repairing {
-            let read = repairing.read.load(Ordering::Relaxed);
-            let share = (read * 100).checked_div(repairing.size).unwrap_or(0);
-            let name = filename(&repairing.from);
-            return Some(Said::Plain(format!("Repairing {name}: {share} %")));
+            return Some(Said::Plain(repairing.line()));
         }
         if let Some(unzipping) = &self.unzipping {
             return Some(Said::Plain(format!("Unzipping {}…", unzipping.names)));
         }
-        if let Some(converting) = self.opening.as_ref().and_then(|o| o.converting.as_ref()) {
-            return Some(Said::Live(converting.0.line()));
-        }
         if let Some(opening) = &self.opening {
-            let got = opening.received.got.load(Ordering::Relaxed);
-            let of = opening.received.of.load(Ordering::Relaxed);
-            let name = &opening.name;
-            return Some(Said::Live(match (got, of) {
-                (0, _) if now - opening.began >= STALL => STILL_LOADING.into(),
-                (0, _) => format!("Opening {name}"),
-                (got, u64::MAX) => format!("Opening {name}: {}", format_bytes(got)),
-                (got, of) => format!(
-                    "Opening {name}: {} of {}",
-                    format_bytes(got),
-                    format_bytes(of)
-                ),
-            }));
+            return Some(Said::Live(opening.line(now)));
         }
         let failure = || self.capture.as_ref().and_then(Capture::failure);
         if let Some(problem) = self.error.clone().or_else(failure) {
@@ -385,11 +365,10 @@ impl App {
         if self.capture.as_ref().is_some_and(|c| c.stalled(now)) {
             return Some(Said::Live(STILL_LOADING.into()));
         }
-        let shaping = self.capture.as_ref().and_then(|c| c.stage.shaping());
-        if let Some(saves) = shaping.and_then(Shaping::saves) {
+        let capture = self.capture.as_ref()?;
+        if let Some(saves) = capture.save_line() {
             return Some(Said::Live(saves));
         }
-        let capture = self.capture.as_ref()?;
         let says = match capture.editing() {
             true => Said::Live,
             false => Said::Plain,

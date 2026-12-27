@@ -94,14 +94,23 @@ impl Entry {
     }
 
     fn title(&self) -> &str {
-        self.decoded()
+        self.title_by(self.decoded())
+    }
+
+    /// Its title where `alias` is what the decode says of it.
+    fn title_by<'a>(&'a self, alias: Option<&'a Aliased>) -> &'a str {
+        alias
             .and_then(|alias| alias.annotation.label.as_deref())
             .filter(|label| !label.is_empty())
             .unwrap_or(&self.title)
     }
 
     fn kind(&self) -> Option<&str> {
-        self.decoded()
+        self.kind_by(self.decoded())
+    }
+
+    fn kind_by<'a>(&'a self, alias: Option<&'a Aliased>) -> Option<&'a str> {
+        alias
             .and_then(|alias| alias.annotation.kind.as_deref())
             .or(self.kind.as_deref())
     }
@@ -188,20 +197,12 @@ impl Entry {
         if self.decoded() == update.as_ref() {
             return (false, false);
         }
-        let next = update.as_ref().map(|alias| &alias.annotation);
-        let title = next
-            .and_then(|a| a.label.as_deref())
-            .filter(|label| !label.is_empty())
-            .unwrap_or(&self.title);
-        let kind = next
-            .and_then(|a| a.kind.as_deref())
-            .or(self.kind.as_deref());
-        let start = update
-            .as_ref()
+        let next = update.as_ref();
+        let start = next
             .filter(|alias| alias.look == Look::Current)
             .map(|alias| alias.annotation.start);
-        let order_changed = self.start() != start || self.kind() != kind;
-        let title_changed = self.title() != title;
+        let order_changed = self.start() != start || self.kind() != self.kind_by(next);
+        let title_changed = self.title() != self.title_by(next);
         if let EntryTarget::Alias { decoded, .. } = &mut self.target {
             *decoded = update.map(Box::new);
         }
@@ -228,6 +229,21 @@ struct Catalog {
     sorted: bool,
 }
 
+/// A catalog being read on a worker.
+struct Reading(Pending<Result<Catalog, String>>);
+
+impl Reading {
+    /// Starts to read the annotations that the recordings of the viewers `from` have.
+    fn start(ctx: &egui::Context, from: Vec<Arc<Viewer>>) -> std::io::Result<Self> {
+        Pending::spawn(ctx, "tickwave annotations", move || Catalog::read(&from)).map(Self)
+    }
+
+    fn poll(&self) -> Option<Result<Catalog, String>> {
+        let stopped = |Stopped| Err("The annotation reader stopped.".into());
+        Some(self.0.poll()?.unwrap_or_else(stopped))
+    }
+}
+
 impl Catalog {
     /// The annotations that the recordings of the viewers `from` have, one's after another's.
     fn read(from: &[Arc<Viewer>]) -> Result<Self, String> {
@@ -249,10 +265,9 @@ impl Catalog {
     /// has it, by its place, into `marks`.
     fn take(&mut self, viewer: &Viewer, marks: &mut Vec<(u64, Mark)>) -> Result<(), String> {
         #[cfg(test)]
-        crate::annotation_edit::tests::gate(viewer, "catalog");
-        let catalog = self;
-        let before = catalog.entries.len();
-        let first = catalog.entries.iter().map(|e| e.place + 1).max();
+        crate::testing::gate(viewer, "catalog");
+        let before = self.entries.len();
+        let first = self.entries.iter().map(|e| e.place + 1).max();
         let first = first.unwrap_or(0);
         viewer.recording(|r| {
             r.load_markers().map_err(|why| why.to_string())?;
@@ -274,7 +289,7 @@ impl Catalog {
                         named.entry(target.clone()).or_insert_with(|| a.id.clone());
                     }
                     let from = [("From", a.source), ("Names", a.target)];
-                    catalog.entries.push(Entry {
+                    self.entries.push(Entry {
                         search: format!("{} {title}", a.id).to_lowercase(),
                         title,
                         id: a.id,
@@ -295,7 +310,7 @@ impl Catalog {
                     break;
                 }
             }
-            for entry in &mut catalog.entries[before..] {
+            for entry in &mut self.entries[before..] {
                 if let Some(id) = named.remove(&entry.id) {
                     entry.from.push(("Named", id));
                 }
@@ -310,10 +325,8 @@ impl Catalog {
                     .label
                     .filter(|label| !label.is_empty())
                     .unwrap_or_else(|| alias.id.clone());
-                catalog
-                    .aliases
-                    .insert(alias.id.clone(), catalog.entries.len());
-                catalog.entries.push(Entry {
+                self.aliases.insert(alias.id.clone(), self.entries.len());
+                self.entries.push(Entry {
                     search: format!("{} {title} {}", alias.id, alias.citation).to_lowercase(),
                     title,
                     id: alias.id,
@@ -330,7 +343,7 @@ impl Catalog {
                     measure: None,
                 });
             }
-            catalog.left_out.extend_from_slice(r.markers_left_out());
+            self.left_out.extend_from_slice(r.markers_left_out());
             Ok(())
         })
     }
@@ -428,7 +441,7 @@ pub enum Destination {
 enum List {
     #[default]
     Idle,
-    Loading(Pending<Result<Catalog, String>>),
+    Loading(Reading),
     Ready(Catalog),
     Failed(String),
 }
@@ -440,7 +453,7 @@ pub struct Navigation {
     unfiltered: bool,
     /// The catalog read again after the recording's annotations changed: the list shows the one
     /// it has until this lands.
-    next: Option<Pending<Result<Catalog, String>>>,
+    next: Option<Reading>,
     /// Counts each change to what `marks` gives: the catalog read, an alias resolved or let go.
     generation: u64,
     text: String,
@@ -483,32 +496,26 @@ impl Navigation {
         if !matches!(self.list, List::Idle) {
             return;
         }
-        self.list = match Pending::spawn(ctx, "tickwave annotations", move || Catalog::read(&from))
-        {
-            Ok(pending) => List::Loading(pending),
+        self.list = match Reading::start(ctx, from) {
+            Ok(reading) => List::Loading(reading),
             Err(error) => List::Failed(error.to_string()),
         };
     }
 
     pub fn poll(&mut self) {
-        if let List::Loading(pending) = &self.list {
-            let result = match pending.poll() {
-                Some(Ok(result)) => result,
-                None => return,
-                Some(Err(Stopped)) => Err("The annotation reader stopped.".into()),
-            };
+        if let List::Loading(reading) = &self.list {
+            let Some(result) = reading.poll() else { return };
             self.list = match result {
                 Ok(catalog) => List::Ready(catalog),
                 Err(problem) => List::Failed(problem),
             };
             self.landed();
         }
-        let Some(answer) = self.next.as_ref().and_then(Pending::poll) else {
+        let Some(result) = self.next.as_ref().and_then(Reading::poll) else {
             return;
         };
         self.next = None;
         let selected = self.selected_id();
-        let result = answer.unwrap_or_else(|Stopped| Err("The annotation reader stopped.".into()));
         self.list = match (result, std::mem::take(&mut self.list)) {
             (Ok(mut catalog), List::Ready(old)) => {
                 catalog.carry_aliases(&old);
@@ -569,7 +576,7 @@ impl Navigation {
             self.load(ctx, from);
             return;
         }
-        self.next = Pending::spawn(ctx, "tickwave annotations", move || Catalog::read(&from)).ok();
+        self.next = Reading::start(ctx, from).ok();
     }
 
     /// What changes when `marks` gives another list.

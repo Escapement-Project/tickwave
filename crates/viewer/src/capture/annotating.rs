@@ -17,8 +17,8 @@ use super::notes_tab::Together;
 use crate::annotation_edit::{EVERY, Editing};
 use crate::lines::{Line, NONE, WAITING, figures, words};
 use crate::look;
-use crate::measurements;
 use crate::navigation::Selected;
+use crate::read;
 use crate::sidecar::Sidecar;
 
 /// The web's lead over a sidecar's problems.
@@ -93,7 +93,7 @@ pub(super) struct Annotating {
     /// recording's to show, without it (`sidecar` is then None).
     pub(super) problems: Option<SidecarProblems>,
     /// The measure reading of the annotation the Annotations tab shows.
-    pub(super) measure: measurements::Read<MeasureAsk, Result<Option<Reading>, Error>>,
+    pub(super) measure: read::Read<MeasureAsk, Result<Option<Reading>, Error>>,
     /// The form is open in the Annotations tab, under the list.
     pub(super) editor_open: bool,
     /// The sidecar document the form edits, kept while it is closed.

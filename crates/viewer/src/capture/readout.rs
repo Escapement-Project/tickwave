@@ -9,6 +9,7 @@ use escapement_tickwave_egui::{Graph, Palette};
 
 use super::Capture;
 use super::cursor_time::{self, Typed, Typing};
+use super::folding::ViewMarks;
 use crate::lines::{Line, figures, live, words};
 use crate::look;
 use crate::measurements::{self, Measurements};
@@ -32,8 +33,8 @@ impl Capture {
             steps: &self.steps,
             free: self.cursor_step,
             timebase: self.timebase,
-            traces: self.traces.iter().map(|t| t.channel).collect(),
-            lanes: &self.lanes,
+            traces: self.rows.traces.iter().map(|t| t.channel).collect(),
+            lanes: &self.rows.lanes,
             cursors: self.cursors.resolved_ticks(),
             placed: self.cursors.ticks()[0].is_some(),
             moving: self.cursors.moving(),
@@ -43,9 +44,19 @@ impl Capture {
         }
     }
 
+    /// `ticks` as the readouts write a time between edges or cursors.
+    pub(super) fn time(&self, ticks: i64) -> String {
+        format_interval(ticks, self.timebase, self.cursor_step)
+    }
+
+    /// The persistence view's marks, while one shows.
+    fn view_marks(&self) -> Option<ViewMarks> {
+        self.folding.view_marks(self.timebase, self.cursor_step)
+    }
+
     /// Δt as the cursor line gives it: the time, and the rate a period that long makes.
     fn delta(&self, ticks: i64) -> String {
-        let time = format_interval(ticks, self.timebase, self.cursor_step);
+        let time = self.time(ticks);
         let rate = (ticks.checked_abs())
             .and_then(|span| format_rate(1, span, self.timebase, 1, self.cursor_step));
         match rate {
@@ -57,7 +68,7 @@ impl Capture {
     /// The cursor line in the web view's words: A, and B and Δt where B is placed.
     fn cursor_line(&self) -> Option<Line> {
         let [a, b] = self.cursors.ticks();
-        let at = |ticks| format_interval(ticks, self.timebase, self.cursor_step);
+        let at = |ticks| self.time(ticks);
         let a = a?;
         let mut parts = vec![words("A"), figures(at(a))];
         if let Some(b) = b {
@@ -73,7 +84,7 @@ impl Capture {
     /// web view's words: what Copy copies.
     pub(super) fn copied(&self) -> String {
         let open = self.tabs.open == Some(Tab::Measure);
-        let lines: Vec<String> = match self.folding.view_marks(self.timebase, self.cursor_step) {
+        let lines: Vec<String> = match self.view_marks() {
             Some(view) => {
                 let span = view.span.as_ref().filter(|_| open);
                 view.cursor.iter().chain(span).map(Line::text).collect()
@@ -121,7 +132,7 @@ impl Capture {
     /// edges like the cursors'.
     pub(super) fn measure_tab(&mut self, ui: &mut Ui, palette: &Palette) {
         // Under a persistence view, the view's own marks, from the anchor (Q9).
-        if let Some(view) = self.folding.view_marks(self.timebase, self.cursor_step) {
+        if let Some(view) = self.view_marks() {
             look::head(ui, Tab::Measure.words(), None, |_| {});
             if let Some(span) = &view.span {
                 look::band(ui, |ui| span.show(ui, palette));
@@ -144,7 +155,7 @@ impl Capture {
         look::page(ui);
         // Every pair is of edges both cursors are at rest on.
         let placed = self.cursors.resolved_ticks();
-        let on_two = placed.iter().all(Option::is_some) && !self.lanes.is_empty();
+        let on_two = placed.iter().all(Option::is_some) && !self.rows.lanes.is_empty();
         let answer = self.viewer.answer();
         let mut measurements: Measurements = std::mem::take(&mut self.measurements);
         let shown = self.readout(answer.as_deref());
@@ -182,14 +193,14 @@ impl Capture {
     pub fn times(&mut self, ui: &mut Ui, palette: &Palette, plot: Option<&Response>, room: f32) {
         let [a, b] = self.cursors.ticks();
         // Under a persistence view, its cursor line, and no time is typed.
-        let view = self.folding.view_marks(self.timebase, self.cursor_step);
+        let view = self.view_marks();
         let slots = match &view {
             Some(v) => ["A", "B", "B \u{2212} A"].map(|name| {
                 let figure = v.slots.iter().find(|(n, _)| *n == name);
                 (name, figure.map(|(_, value)| value.clone()))
             }),
             None => {
-                let at = |t| format_interval(t, self.timebase, self.cursor_step);
+                let at = |t| self.time(t);
                 let delta = a.zip(b).and_then(|(a, b)| b.checked_sub(a));
                 [
                     ("A", a.map(at)),
@@ -278,7 +289,7 @@ impl Capture {
     /// Clear and Copy, for the row at the foot.
     pub fn clear_and_copy(&mut self, ui: &mut Ui) {
         // Whether there is a cursor line, and a selection's.
-        let view = self.folding.view_marks(self.timebase, self.cursor_step);
+        let view = self.view_marks();
         let (cursor, span) = match &view {
             Some(v) => (v.cursor.is_some(), v.span.is_some()),
             None => (

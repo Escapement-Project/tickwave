@@ -10,8 +10,9 @@ use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use escapement_tickwave_viewing::open::{self, Answer, Ask, Request, Stands};
 use escapement_tickwave_viewing::{Listener, Places};
 
+use crate::http::is_address;
 use crate::navigation::{OpenAt, parse_window};
-use crate::{App, Args, is_address};
+use crate::{App, Args};
 
 /// What another program would have a window open, as the command line gives it.
 pub struct Given {
@@ -208,9 +209,9 @@ impl App {
         let has_it = match (&self.opening, &self.capture) {
             // What's still opening has nowhere to go to yet.
             (Some(opening), _) => {
-                let recording = opening.converting.is_none();
+                let recording = opening.what.converting.is_none();
                 let plain = given.sidecar.is_none() && !given.aims();
-                let at = opening.place.as_deref().and_then(Place::of);
+                let at = opening.what.place.as_deref().and_then(Place::of);
                 recording && plain && at.is_some() && at == given.at
             }
             (None, Some(capture)) => capture.is(given),

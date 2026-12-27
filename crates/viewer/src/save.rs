@@ -16,7 +16,7 @@ use escapement_tickwave_files::{Staged, same_file};
 use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::edit::{self, Op};
 use escapement_tickwave_format::header::Header;
-use escapement_tickwave_import::capture::{Capture as Captured, Described};
+use escapement_tickwave_import::capture::Described;
 use escapement_tickwave_import::convert::{Error, Keep, Settings};
 use escapement_tickwave_import::derive::Derive;
 use escapement_tickwave_import::merge;
@@ -24,22 +24,13 @@ use escapement_tickwave_import::saleae::SampleRate;
 use escapement_tickwave_import::sidecar;
 
 use crate::annotation_bundle;
-use crate::capture::Capture;
 use crate::capture_words::{failed, merge_report, stored, took};
 use crate::carry::{self, Axis, Carried, Kept, Note, Opens, Saved};
-use crate::convert::Progress;
+use crate::convert::{Origin, Progress};
+use crate::folders::filename;
 use crate::merge::Input;
 use crate::sidecar::Sidecar;
 use crate::source::{Item, Source};
-
-/// The capture a recording was converted from, kept for Save to convert again: its reader, and
-/// the files it reads.
-pub struct Origin {
-    pub captured: Captured,
-    /// Its files. A zip's deflated file is the spool file `captured` maps, which goes with the last
-    /// item holding it.
-    pub files: Vec<Item>,
-}
 
 /// What Save converts the capture with: the list's settings and the view's moves and trims, as the
 /// Open page's Save sends them.
@@ -101,10 +92,9 @@ impl Chosen {
     }
 }
 
-/// The recording Save wrote, opened, and what its conversion found: how the analog channels are
-/// stored, or what a merge left out or renamed.
+/// What a Save found as it wrote the recording: how the analog channels are stored, or what a merge
+/// left out or renamed.
 pub struct Written {
-    pub capture: Capture,
     pub took: String,
     pub stored: String,
     /// What Save says of the notes and decoders it carried, where it carried any, and of how the
@@ -129,10 +119,39 @@ pub struct Carry {
     pub opens: Opens,
 }
 
-/// What Save writes: `chosen` from `origin`, or, where `first` holds the first conversion's
-/// recording and what it found, that recording as it is; with what `carry` carries, where there is
-/// any, in a sidecar bundled in it.
-pub struct Plan {
+/// What a Save writes.
+pub enum Plan {
+    Capture(CapturePlan),
+    Merge(MergePlan),
+}
+
+impl Plan {
+    pub fn destination(&self) -> &Path {
+        match self {
+            Self::Capture(plan) => &plan.destination,
+            Self::Merge(plan) => &plan.destination,
+        }
+    }
+
+    /// It copies the first conversion's recording, which has no passes to count.
+    pub fn copies(&self) -> bool {
+        matches!(self, Self::Capture(CapturePlan { first: Some(_), .. }))
+    }
+
+    /// Writes it, or says why not in the Open page's words. `progress` counts the passes;
+    /// `cancelled` is the job's own flag, which Cancel sets with `progress`'s.
+    pub fn write(self, progress: &Progress, cancelled: &AtomicBool) -> Result<Written, String> {
+        match self {
+            Self::Capture(plan) => save(plan, progress, cancelled),
+            Self::Merge(plan) => save_merge(plan, progress, cancelled),
+        }
+    }
+}
+
+/// What a capture's Save writes: `chosen` from `origin`, or, where `first` holds the first
+/// conversion's recording and what it found, that recording as it is; with what `carry` carries,
+/// where there is any, in a sidecar bundled in it.
+pub struct CapturePlan {
     pub origin: Arc<Origin>,
     pub chosen: Chosen,
     pub first: Option<(File, String, String)>,
@@ -140,23 +159,15 @@ pub struct Plan {
     pub destination: PathBuf,
 }
 
-/// Writes `plan` and opens what it wrote, saying why not in the Open page's words where the
-/// conversion fails. `progress` counts the conversion's passes; `cancelled` is the job's own flag,
-/// which Cancel sets with `progress`'s.
-pub fn save(
-    ctx: &eframe::egui::Context,
-    plan: Plan,
-    progress: &Progress,
-    cancelled: &AtomicBool,
-) -> Result<Written, String> {
-    let Plan {
+fn save(plan: CapturePlan, progress: &Progress, cancelled: &AtomicBool) -> Result<Written, String> {
+    let CapturePlan {
         origin,
         chosen,
         first,
         carry,
         destination,
     } = plan;
-    let name = crate::source::filename(&destination);
+    let name = filename(&destination);
     let could_not = |why: &dyn std::fmt::Display| format!("Could not save {name}: {why}");
     refuse_read(&destination, origin.files.iter().map(Item::read_from))?;
     let mut out = Staged::replacing(&destination).map_err(|e| could_not(&e))?;
@@ -196,7 +207,7 @@ pub fn save(
     let (sidecar, said) = carried_or_said(carry, &header, &name);
     match sidecar {
         Some(text) => {
-            let sidecar = crate::source::filename(&sidecar::beside(&destination));
+            let sidecar = filename(&sidecar::beside(&destination));
             let files = BTreeMap::from([(sidecar, text)]);
             let bundled = with_files(&written, &destination, &header, files)?;
             if cancelled.load(Ordering::Relaxed) {
@@ -206,10 +217,7 @@ pub fn save(
         }
         None => out.place().map_err(|e| could_not(&e))?,
     }
-    let capture =
-        Capture::open_source(ctx, Source::File(destination), None).map_err(|f| f.words())?;
     Ok(Written {
-        capture,
         took: took_words,
         stored: stored_words,
         carried: said,
@@ -229,7 +237,7 @@ fn with_files(
         .and_then(|out| annotation_bundle::bundled(written, out, header.content_id, files))
         .map(|(out, _)| out)
         .map_err(|e| {
-            let name = crate::source::filename(destination);
+            let name = filename(destination);
             format!("{name} couldn't be saved with what's on it: {e}")
         })
 }
@@ -243,7 +251,7 @@ fn refuse_read<'a>(
     match (reads.into_iter().flatten()).find(|read| same_file(read, destination)) {
         Some(read) => Err(format!(
             "Choose another file to save to: {} stays as it is.",
-            crate::source::filename(read)
+            filename(read)
         )),
         None => Ok(()),
     }
@@ -260,12 +268,8 @@ pub struct MergePlan {
     pub destination: PathBuf,
 }
 
-/// Merges `plan`'s recordings, each with the sidecar it bundles or else its own, and opens what it
-/// wrote, with what the merge left out or renamed; or why not, in the Open page's words.
-/// `progress` counts the merge's passes; `cancelled` is the job's own flag, which Cancel sets with
-/// `progress`'s.
-pub fn save_merge(
-    ctx: &eframe::egui::Context,
+/// Merges `plan`'s recordings, each with the sidecar it bundles or else its own.
+fn save_merge(
     plan: MergePlan,
     progress: &Progress,
     cancelled: &AtomicBool,
@@ -277,7 +281,7 @@ pub fn save_merge(
         opens,
         destination,
     } = plan;
-    let name = crate::source::filename(&destination);
+    let name = filename(&destination);
     let could_not = |why: &dyn std::fmt::Display| format!("Could not save {name}: {why}");
     let sidecars = (inputs.iter().map(Input::sidecar))
         .collect::<Result<Vec<_>, _>>()
@@ -341,11 +345,8 @@ pub fn save_merge(
         let bundled = with_files(&written, &destination, &header, files)?;
         bundled.place().map_err(|e| could_not(&e))?;
     }
-    let capture =
-        Capture::open_source(ctx, Source::File(destination), None).map_err(|f| f.words())?;
     let report: Vec<String> = merged.notes.iter().map(ToString::to_string).collect();
     Ok(Written {
-        capture,
         took: took(size, started.elapsed().as_secs_f64(), true),
         stored: merge_report(&report),
         carried: (!said.is_empty()).then(|| said.join(" ")),

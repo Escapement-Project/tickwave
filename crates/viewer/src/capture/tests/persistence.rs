@@ -288,7 +288,7 @@ fn the_flag_shows_a_table_or_says_the_sidecar_lacks_it() {
     });
     assert_eq!(scene.folding.persistence.as_deref(), Some("rails"));
     assert_eq!(scene.failure(), None);
-    (scene.traces, scene.lanes) = (Vec::new(), Vec::new());
+    (scene.rows.traces, scene.rows.lanes) = (Vec::new(), Vec::new());
     assert_eq!(folded_whole(&mut scene).id, "rails");
     let mut scene = tabled(dir.path());
     scene.open_at(OpenAt {

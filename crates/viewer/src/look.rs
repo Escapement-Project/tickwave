@@ -321,6 +321,9 @@ pub(crate) fn footed(
     kept.shrink2(vec2(f32::from(SIDES), 0.0))
 }
 
+/// The room a figure's name has before it.
+pub(crate) const NAME: f32 = 58.0;
+
 /// What `add` lays out from the left end of a row, in `width` of it and as tall as a button: what
 /// follows it in the row stands in the same place whatever it holds.
 pub(crate) fn cell<R>(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui) -> R) -> R {

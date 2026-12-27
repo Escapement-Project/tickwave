@@ -1,46 +1,14 @@
 //! The Channels tab: a recording's channels, each with a tick that shows its row and the menu that
 //! a right click on that opens; or the list that says what a converted capture's Save writes.
 
-use eframe::egui::{self, RichText, Ui};
+use eframe::egui::{self, Ui};
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::view::ChannelKind;
 
 use super::{Capture, analog};
-use crate::capture_list::Listed;
+use crate::capture_list::{Listed, Ticked};
 use crate::capture_words::recording_about;
 use crate::look;
-
-/// A channel's row that says only whether it shows.
-pub struct Ticked {
-    pub channel: usize,
-    name: String,
-    about: String,
-    pub shown: bool,
-}
-
-impl Ticked {
-    /// The tick, what the channel is, and the button of its menu. Whether the tick changed, and
-    /// where the menu goes once it's asked for.
-    pub fn show(&mut self, ui: &mut Ui, palette: &Palette) -> (bool, Option<egui::Pos2>) {
-        let row = |ui: &mut Ui| {
-            let room = ui.available_width() - look::MORE - ui.spacing().item_spacing.x;
-            let from_right = egui::Layout::right_to_left(egui::Align::Center);
-            let from_left = egui::Layout::left_to_right(egui::Align::Center);
-            let ticked = |ui: &mut Ui| {
-                ui.label(look::quiet(ui, &self.about));
-                let tick = |ui: &mut Ui| {
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                    let words = RichText::new(&self.name).font(palette.labels.clone());
-                    ui.checkbox(&mut self.shown, words).changed()
-                };
-                ui.with_layout(from_left, tick).inner
-            };
-            let changed = look::cell(ui, room, |ui| ui.with_layout(from_right, ticked).inner);
-            (changed, look::more(ui, &self.name))
-        };
-        look::entry(ui, |ui| ui.horizontal(row).inner)
-    }
-}
 
 impl Capture {
     pub(super) fn channels_tab(
@@ -78,7 +46,8 @@ impl Capture {
         title: &str,
         kind: fn(ChannelKind) -> bool,
     ) {
-        let channels = self.ordered(kind);
+        let of_kind = |&c: &usize| kind(self.channels[c].kind);
+        let channels: Vec<usize> = (self.rows.order.iter().copied()).filter(of_kind).collect();
         if channels.is_empty() {
             return;
         }
@@ -92,7 +61,7 @@ impl Capture {
         let mut ticked = self.ticked(channel);
         let (changed, menu) = ticked.show(ui, palette);
         if changed {
-            self.set_shown(channel, ticked.shown);
+            self.rows.set(channel, ticked.shown);
         }
         if let Some(at) = menu {
             self.right_click.ask_row(at, channel);
@@ -112,7 +81,7 @@ impl Capture {
             channel,
             name: info.name.clone(),
             about,
-            shown: self.shows(channel),
+            shown: self.rows.shows(channel),
         }
     }
 
@@ -120,7 +89,7 @@ impl Capture {
     /// doesn't.
     fn shaped_channels(&mut self, ui: &mut Ui, palette: &Palette, converting: bool) -> Listed {
         let selection = self.state.selection.clone();
-        let merge = self.stage.merging().is_some();
+        let (merge, saving) = (self.stage.merging().is_some(), self.saving());
         // A merge's derived channels have no row of its own.
         let others: Vec<Ticked> = (0..self.channels.len())
             .filter(|&c| merge && self.stage.shaping().is_some_and(|s| !s.lists(c)))
@@ -129,12 +98,15 @@ impl Capture {
         let Some(shaping) = self.stage.shaping_mut() else {
             return Listed::default();
         };
-        let listed = shaping.list(ui, palette, (selection, others), converting);
+        // Save writes what the list said when it was pressed, and a capture converted again takes
+        // the list as it stands once it's done.
+        let idle = !saving && !converting;
+        let listed = shaping.list(ui, palette, (selection, others), idle);
         if let Some((channel, at)) = listed.menu {
             self.right_click.ask_row(at, channel);
         }
         for &(channel, shown) in listed.taken.iter().chain(&listed.shown) {
-            self.set_shown(channel, shown);
+            self.rows.set(channel, shown);
         }
         if !listed.taken.is_empty() {
             self.show_derived();

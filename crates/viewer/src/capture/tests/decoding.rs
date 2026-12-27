@@ -346,7 +346,7 @@ fn a_decoder_change_during_another_goes_in_after_it() {
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1400.0, 900.0));
     capture.annotations();
-    let held = annotation_edit::tests::hold(&capture.viewer);
+    let held = crate::testing::hold(&capture.viewer);
     capture.state.selection = Some(377_000_000..377_100_000);
     capture.press("New…");
     capture.press("Add");

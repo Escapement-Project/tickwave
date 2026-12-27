@@ -125,10 +125,10 @@ fn the_channels_are_the_rows_from_the_top() {
     };
     let (_dir, mut scene) = uart();
     assert_eq!(names(&scene), ["TX", "RX"]);
-    scene.order.reverse();
+    scene.rows.order.reverse();
     assert_eq!(names(&scene), ["RX", "TX"]);
     let tx = scene.channels.iter().position(|c| c.name == "TX").unwrap();
-    scene.lanes.retain(|&c| c != tx);
+    scene.rows.lanes.retain(|&c| c != tx);
     assert_eq!(names(&scene), ["RX"]);
 }
 

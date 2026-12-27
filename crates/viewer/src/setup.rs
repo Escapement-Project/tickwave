@@ -10,8 +10,9 @@ use escapement_tickwave_format::header::ChannelKind;
 use crate::annotation_bundle::{files, footer};
 use crate::carry::decoders;
 use crate::explain::Failure;
+use crate::folders::filename;
 use crate::sidecar::Sidecar;
-use crate::source::{Hand, Source, filename};
+use crate::source::{Hand, Source};
 
 /// A channel as the recording has it.
 #[derive(Clone, Debug)]

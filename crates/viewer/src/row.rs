@@ -1,7 +1,9 @@
-//! How the toolbar's wrapping row lays out: its groups, and what a drag does.
+//! What the toolbar's wrapping row and the menus lay out: its groups, what a drag does, and a
+//! menu's entries.
 
-use eframe::egui::{self, Ui};
-use escapement_tickwave_egui::panel::either;
+use eframe::egui::{self, Button, Ui, Widget};
+use escapement_tickwave_egui::keys::Press;
+use escapement_tickwave_egui::panel::{either, menu_item};
 
 /// What `add` lays out, as one group of a wrapping row: its controls stay on one row, lined up
 /// with the row's controls so far. Where the room left on the row is less than the group took as
@@ -40,4 +42,34 @@ pub(crate) fn drags(ui: &mut Ui, select: Result<&mut bool, &str>) {
     group(ui, "what a drag does", |ui| {
         either(ui, ["Move", "Select"], select);
     });
+}
+
+/// An entry of a menu: its words, the key that does the same, what it does where the words don't
+/// say, and why it is off, where it is. Whether it was chosen.
+pub fn entry(
+    ui: &mut Ui,
+    words: &str,
+    key: Option<Press>,
+    says: Option<&str>,
+    off: Option<&str>,
+) -> bool {
+    let mut button = Button::new(words);
+    if let Some(key) = key {
+        button = button.shortcut_text(key.text(ui.ctx()));
+    }
+    told(ui, button, says, off)
+}
+
+/// `entry`'s, whatever `item` draws it.
+pub fn told(ui: &mut Ui, item: impl Widget, says: Option<&str>, off: Option<&str>) -> bool {
+    menu_item(ui, off.is_none(), |ui: &mut Ui| {
+        let entry = ui.add(item);
+        if entry.gained_focus() {
+            entry.scroll_to_me(None);
+        }
+        match off.or(says) {
+            Some(words) => entry.on_hover_text(words).on_disabled_hover_text(words),
+            None => entry,
+        }
+    })
 }

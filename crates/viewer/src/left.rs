@@ -15,6 +15,8 @@ use serde_json::Value;
 
 use crate::side::Tab;
 
+/// Beside the settings, which are read at each start and held short.
+pub const LEFT_OFF: &str = "tickwave-viewer-left-off.json";
 /// The recordings kept, the last opened first.
 const MOST: usize = 100;
 /// Seconds from one write to the next while a recording is open.

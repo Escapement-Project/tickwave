@@ -169,7 +169,7 @@ fn no_picture_without_a_plot() {
         None,
         egui::vec2(1200.0, 700.0),
     );
-    scene.lanes.clear();
+    scene.rows.lanes.clear();
     scene.press("File");
     let (nodes, _) = scene.seen();
     let item = nodes.iter().find(|n| n.label == "Save a picture…").unwrap();

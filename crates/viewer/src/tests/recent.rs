@@ -291,7 +291,13 @@ fn the_empty_window_has_a_button_that_opens() {
         let button = find(&nodes, "Open…");
         assert!(!button.off);
         let pressed = after(&mut app, &ctx, WIDE, click(button.rect.center()));
-        assert!(matches!(app.dialog, Some(Dialog::Open(_))));
+        assert!(matches!(
+            app.dialog,
+            Some(Dialog {
+                wants: Wants::Files { add: false },
+                ..
+            })
+        ));
         assert!(find(&pressed, "Open…").off);
     }
 }

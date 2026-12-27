@@ -7,11 +7,22 @@ use eframe::egui::{Align, Button, Label, Layout, RichText, ScrollArea, TextStyle
 use escapement_tickwave_desktop::{self as desktop, Role, text};
 use serde::{Deserialize, Serialize};
 
-use crate::files::{self, CaptureFiles, Kind, Shown, Taken};
-use crate::source::{At, Item, filename};
-use crate::{EMPTY_WIDTH, HINT, http, is_address, keys, own_files, settings_problem};
+use crate::command::{Command, Next};
+use crate::files::{self, CaptureFiles, Kind, SIDECAR_ALONE, Taken};
+use crate::folders::{filename, own_files};
+use crate::http::{self, is_address};
+use crate::keys;
+use crate::settings::settings_problem;
+use crate::source::{At, Item};
 
 const MOST: usize = 10;
+/// The most the empty window's words and errors take across.
+pub const EMPTY_WIDTH: f32 = 560.0;
+/// What the empty window says opens: the Open page's words.
+pub const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
+                    .toml and .jsonl files if it has them. Or convert a capture: a Saleae \
+                    export's folder, a sigrok .sr file, or a .vcd or .csv file. A folder or a \
+                    .zip of any of these opens too.";
 /// What Clear the list does beside.
 const CLEARS: &str = "Also forgets where you left off in each recording";
 
@@ -33,15 +44,6 @@ pub struct Recent {
     began: bool,
     /// The list couldn't be kept, which the window has said once.
     unkept: bool,
-}
-
-/// What was chosen of the list, or in the window with nothing open.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Chosen {
-    /// Open…, beside the list.
-    Pick,
-    Place(String),
-    Clear,
 }
 
 impl Recent {
@@ -136,28 +138,27 @@ impl Recent {
     }
 
     /// An entry for each and one that clears the list, each drawn by `entry` from its words and what
-    /// they don't say: the whole place. What was chosen.
+    /// they don't say: the whole place.
     pub fn entries(
         &self,
         ui: &mut Ui,
+        pressed: &mut Vec<Command>,
         mut entry: impl FnMut(&mut Ui, &str, &str) -> bool,
-    ) -> Option<Chosen> {
-        let mut chosen = None;
+    ) {
         for (words, place) in self.words().iter().zip(&self.places) {
             if entry(ui, words, place) {
-                chosen = Some(Chosen::Place(place.clone()));
+                pressed.push(Command::Open(Next::Recent(place.clone())));
             }
         }
         ui.separator();
         if entry(ui, "Clear the list", CLEARS) {
-            chosen = Some(Chosen::Clear);
+            pressed.push(Command::Forget);
         }
-        chosen
     }
 
-    /// The window with nothing open: what opens, Open…, the list, and `error` in full. What was
-    /// chosen, which nothing is unless `idle`.
-    pub fn empty(&self, ui: &mut Ui, error: Option<&str>, idle: bool) -> Option<Chosen> {
+    /// The window with nothing open: what opens, Open…, the list, and `error` in full. It takes
+    /// nothing unless `idle`.
+    pub fn empty(&self, ui: &mut Ui, error: Option<&str>, idle: bool, pressed: &mut Vec<Command>) {
         const AROUND: Vec2 = vec2(8.0, 5.0);
         const APART: f32 = 2.0;
         const BEFORE: f32 = 12.0;
@@ -170,7 +171,6 @@ impl Recent {
         let open = row + BEFORE;
         let above = (ui.available_height() - 50.0 - open - list).max(0.0) / 2.0;
         let width = EMPTY_WIDTH.min(ui.available_width());
-        let mut chosen = None;
         let shown = |ui: &mut Ui| {
             ui.add_space(above);
             ui.label(text(Role::Title, "Open a capture"));
@@ -181,7 +181,7 @@ impl Recent {
             ui.add_space(BEFORE);
             let pick = ui.add_enabled(idle, Button::new("Open…"));
             if pick.on_hover_text(keys::OPEN.text(ui.ctx())).clicked() {
-                chosen = Some(Chosen::Pick);
+                pressed.push(Command::Open(Next::Pick));
             }
             if !self.is_empty() {
                 ui.add_space(16.0);
@@ -193,12 +193,11 @@ impl Recent {
                         ui.add_space(AROUND.x);
                         ui.label(text(Role::Label, "Open recent"));
                     });
-                    let entry = self.entries(ui, |ui, words, says| {
+                    self.entries(ui, pressed, |ui, words, says| {
                         let button = Button::new(words).frame_when_inactive(false).truncate();
                         let button = ui.add_enabled(idle, button);
                         button.on_hover_text(says).clicked()
                     });
-                    chosen = chosen.take().or(entry);
                 });
             }
             // The toolbar's line is the one read out.
@@ -213,7 +212,6 @@ impl Recent {
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.with_layout(Layout::top_down(Align::Center), shown);
         });
-        chosen
     }
 }
 
@@ -260,7 +258,7 @@ pub fn capture(chosen: &CaptureFiles, items: &[Item]) -> Option<String> {
         && let Ok(own) = own_files(folder)
     {
         let names: Vec<String> = own.iter().map(|p| filename(p)).collect();
-        let all = matches!(files::taken(&names, Shown::Nothing), Taken::Convert)
+        let all = matches!(files::taken(&names, Err(SIDECAR_ALONE)), Taken::Convert)
             && files::capture(&names, None).is_ok_and(|c| c.files.len() == of.len());
         if all {
             return file(folder);

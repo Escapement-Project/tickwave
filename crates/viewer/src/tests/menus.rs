@@ -41,7 +41,7 @@ pub(super) fn drawn(
         ..Default::default()
     };
     let mut eframe = eframe::Frame::_new_kittest();
-    annotation_edit::tests::as_frame(|| {
+    crate::testing::as_frame(|| {
         ctx.run_ui(input, |ui| {
             eframe::App::logic(app, ui.ctx(), &mut eframe);
             eframe::App::ui(app, ui, &mut eframe)
@@ -218,13 +218,42 @@ fn the_file_menu_has_the_notes_read() {
         "Save a copy of the recording with the notes…",
     ];
     let capture = app.capture.as_ref().unwrap();
-    assert!(capture.document().is_none() && capture.uncopied().is_some());
+    assert!(capture.document().is_none() && capture.off(Offer::CopyNotes).is_some());
     after(&mut app, &ctx, WIDE, vec![alt(Key::F)]);
     noted(&mut app, &ctx);
     let nodes = after(&mut app, &ctx, WIDE, vec![]);
     for save in saves {
         assert!(!find(&nodes, save).off, "{save}");
     }
+}
+
+/// On a Mac, Option and a letter type a character: in a text field they leave the menus shut, and
+/// elsewhere they open one, which names its keys as a Mac does.
+#[test]
+fn on_a_mac_option_and_a_letter_type_in_a_field() {
+    let ctx = desktop_context();
+    ctx.set_os(egui::os::OperatingSystem::Mac);
+    let mut app = showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
+    let opens = |app: &mut App| {
+        let nodes = after(app, &ctx, WIDE, vec![alt(Key::F)]);
+        labels(&nodes).contains(&"Open… Cmd+O")
+    };
+    after(&mut app, &ctx, WIDE, vec![]);
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    let annotations = find(&nodes, "Annotations").rect.center();
+    let nodes = after(&mut app, &ctx, WIDE, crate::testing::click(annotations));
+    let search = (nodes.iter().find(|n| n.role == Role::TextInput)).expect("the search box");
+    after(
+        &mut app,
+        &ctx,
+        WIDE,
+        crate::testing::click(search.rect.center()),
+    );
+    assert!(!opens(&mut app));
+    let escape = vec![key(Key::Escape, Modifiers::NONE)];
+    after(&mut app, &ctx, WIDE, vec![escape]);
+    ctx.memory_mut(|m| m.stop_text_input());
+    assert!(opens(&mut app));
 }
 
 /// Alt and a letter open a menu, and ↓ goes into it; ← → go to the one beside it, round and round;

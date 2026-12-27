@@ -661,7 +661,7 @@ fn save_writes_the_merge_the_cli_writes() {
     assert!(shown.stage.merging().is_none() && shown.stage.shaping().is_none());
     assert_eq!(shown.source.file(), Some(to.as_path()));
     let saved = shown.stage.saved().unwrap();
-    let (took, report) = (saved.took.clone(), saved.stored.clone());
+    let (took, report) = (saved.written.took.clone(), saved.written.stored.clone());
     assert!(took.contains(", merged in "), "{took}");
     assert!(
         report.starts_with(
@@ -773,7 +773,7 @@ fn save_says_what_a_merges_list_cant_save() {
         press(app, &ctx, "Save identify-swd+energy.tickwave");
         let capture = app.capture.as_ref().unwrap();
         assert_eq!(capture.failure().as_deref(), Some(said));
-        assert!(!capture.stage.shaping().unwrap().saving() && !to.exists());
+        assert!(!capture.saving() && !to.exists());
     };
     for name in ["SWCLK", "SWDIO"] {
         keyed(&mut app, &ctx, &format!("Take {name}"), egui::Key::Space);
@@ -812,20 +812,16 @@ fn save_takes_each_time_on_its_own_ticks() {
     let (dir, mut app) = merging(&ctx);
     let i = channel(&app, "I");
     let capture = app.capture.as_mut().unwrap();
-    let Stage::Merge {
-        merging,
-        shaping: list,
-    } = &mut capture.stage
-    else {
-        panic!("a merge")
-    };
+    let list = capture.stage.shaping_mut().unwrap();
     let (v, span) = list.channel_named("V").unwrap();
     list.shape.set_offset(i, 130);
     assert_eq!(list.shape.offset(i), 125, "landed on the source's tick");
     list.shape
         .set_keep(v, Some(span.start + 130..span.start + 260));
     list.shape.set_align(1, 7);
-    let settings = list.merge_settings(merging, "m".into()).unwrap();
+    let settings = list
+        .merge_settings(list.merged().unwrap(), "m".into())
+        .unwrap();
     let energy = escapement_tickwave_format::model::Ratio::integer(96_000_000).unwrap();
     let merged = escapement_tickwave_format::model::Ratio::integer(12_000_000_000).unwrap();
     let at = |t: &str, tb| ticks_of(t, tb).unwrap().unwrap();
@@ -852,7 +848,7 @@ fn save_takes_each_time_on_its_own_ticks() {
     let align = settings.inputs[1].align.as_deref().unwrap();
     assert_eq!(at(align, merged), 7, "{align}");
     let plan = crate::save::MergePlan {
-        inputs: merging.inputs.clone(),
+        inputs: list.merged().unwrap().inputs.clone(),
         settings,
         decoders: crate::carry::Carried::default(),
         opens: crate::carry::Opens::default(),
@@ -860,7 +856,7 @@ fn save_takes_each_time_on_its_own_ticks() {
     };
     let progress = crate::convert::Progress::new(&ctx);
     let still = std::sync::atomic::AtomicBool::new(false);
-    let saved = crate::save::save_merge(&ctx, plan, &progress, &still);
+    let saved = crate::save::Plan::Merge(plan).write(&progress, &still);
     assert_eq!(saved.err(), None, "the merge takes them");
 }
 
@@ -981,7 +977,7 @@ fn a_merges_save_cancelled_at_its_end_places_nothing() {
     };
     let progress = crate::convert::Progress::new(&ctx);
     let cancelled = std::sync::atomic::AtomicBool::new(true);
-    let saved = crate::save::save_merge(&ctx, plan, &progress, &cancelled);
+    let saved = crate::save::Plan::Merge(plan).write(&progress, &cancelled);
     assert_eq!(saved.err().as_deref(), Some("the merge was stopped"));
     assert_eq!(names(dir.path()), inputs);
 }

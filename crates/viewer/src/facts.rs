@@ -64,7 +64,7 @@ pub fn finest(timebase: Ratio, sources: impl Iterator<Item = (Option<Ratio>, Rat
 
 /// An object's entries in the order JavaScript gives them: keys that are array indices first,
 /// ascending, then the rest in the order they were written, which a header's sorted map gives.
-fn entries(map: &BTreeMap<String, String>) -> Vec<(&String, &String)> {
+fn entries(map: &BTreeMap<String, String>) -> Vec<(String, String)> {
     let index = |k: &str| {
         let canonical = k == "0" || (!k.starts_with('0') && k.bytes().all(|b| b.is_ascii_digit()));
         canonical
@@ -74,8 +74,9 @@ fn entries(map: &BTreeMap<String, String>) -> Vec<(&String, &String)> {
     // Each index is a key's alone, so the indices sort unstably; the rest keep the map's order.
     let (mut out, rest): (Vec<_>, Vec<_>) = map.iter().partition(|(k, _)| index(k).is_some());
     out.sort_unstable_by_key(|(k, _)| index(k));
-    out.extend(rest);
-    out
+    (out.into_iter().chain(rest))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
 }
 
 /// A channel as the details list it: its name, an analog one's unit, how it was moved and where
@@ -146,11 +147,7 @@ pub fn rows(d: &Described) -> Vec<(String, String)> {
             rows.push(("Starts".into(), format!("{into} into the capture")));
         }
         // A merged recording's source keeps the metadata of the recording it came from.
-        rows.extend(
-            entries(&s.meta)
-                .into_iter()
-                .map(|(k, v)| (k.clone(), v.clone())),
-        );
+        rows.extend(entries(&s.meta));
         match s.rate {
             Some(RateOrigin::Inferred) => {
                 rows.push(("Sample rate".into(), "inferred from the edges".into()))
@@ -164,11 +161,7 @@ pub fn rows(d: &Described) -> Vec<(String, String)> {
             rows.push(("Converted by".into(), converter));
         }
     }
-    rows.extend(
-        entries(&d.meta)
-            .into_iter()
-            .map(|(k, v)| (k.clone(), v.clone())),
-    );
+    rows.extend(entries(&d.meta));
     if let Some(id) = &d.content_id {
         rows.push(("Content id".into(), id.clone()));
     }

@@ -8,10 +8,9 @@
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
-use eframe::egui;
-use escapement_tickwave_desktop::{Pending, Stopped};
+use eframe::egui::{self, RichText, Ui};
+use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::view::ChannelInfo;
 use escapement_tickwave_egui::view::ChannelKind;
 use escapement_tickwave_egui::view::format::mapping::{Mapping, axis_ratio};
@@ -19,13 +18,11 @@ use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::shape::{ChannelShape, held_keep};
 use escapement_tickwave_egui::{Palette, ShapeChange, ShapeState};
 use escapement_tickwave_format::annotations::Analysis;
-use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::capture::Described;
-use escapement_tickwave_import::convert::{Found, Settings};
+use escapement_tickwave_import::convert::Settings;
 use escapement_tickwave_import::derive::{self, Derive};
 use escapement_tickwave_import::merge;
 
-use crate::capture::{Capture, Ticked};
 use crate::capture_words::{
     SELECT_FIRST, Trimmed, Unreadable, align_label, bad_time, beside_facts, capture_facts,
     channel_about, merging_facts, merging_heading, meta_of, not_merged, notes_in, recording_about,
@@ -33,16 +30,14 @@ use crate::capture_words::{
     trimmed,
 };
 use crate::carry::Kept;
-use crate::convert::{Converting, Progress};
+use crate::convert::{Adding, First};
 use crate::derive_form;
-use crate::files::Kind;
 use crate::lines::{live, named, text_width};
 use crate::look;
 use crate::merge::Merging;
 use crate::merge_settings::{Landing, MergingInput, MergingRow, merge_settings};
-use crate::save::{Carry, Chosen, MergePlan, Origin, Written};
+use crate::save::{CapturePlan, Carry, Chosen};
 use crate::setup::{self, Setup};
-use crate::source::filename;
 
 /// The width of a row's tick, and of its Unit field.
 const TICK_WIDTH: f32 = 24.0;
@@ -100,6 +95,29 @@ struct Row {
     derived: Option<Derive>,
 }
 
+impl Row {
+    /// The row of `channel`, taken under its own name.
+    fn new(name: &str, channel: usize, analog: bool, unit: &str, about: String) -> Self {
+        Self {
+            source: name.to_owned(),
+            channel,
+            input: None,
+            own: name.to_owned(),
+            analog,
+            about,
+            take: true,
+            name: name.to_owned(),
+            unit: unit.to_owned(),
+            own_unit: unit.to_owned(),
+            times_open: false,
+            times: Default::default(),
+            written: Default::default(),
+            unreadable: [false; 3],
+            derived: None,
+        }
+    }
+}
+
 /// What the view takes of a recording's setup the list took.
 pub struct TakenSetup {
     /// The list's channels, in their new order, and whether each shows.
@@ -124,10 +142,7 @@ pub struct Shaping {
     /// A Saleae export of version 0 records no sample rate: the list offers a field for it.
     rate_missing: bool,
     rate: String,
-    title: String,
-    level: i32,
-    block_kib: u32,
-    meta: String,
+    rest: Rest,
     /// The recording's size and the seconds its conversion took, and how each analog channel is
     /// stored.
     took: String,
@@ -151,13 +166,40 @@ pub struct Shaping {
     /// The recording's name, `<stem>.tickwave`, which Save offers.
     pub recording: String,
     of: Of,
+    /// A merge's head rows, one a recording.
+    heads: Vec<Head>,
     /// Where the last Save wrote, which the next offers.
     pub last: Option<PathBuf>,
-    saving: Option<Saving>,
     /// The form for a channel worked out from the capture's.
     deriving: derive_form::Form,
     /// The channel whose Name takes the focus as the list is next drawn.
     naming: Option<usize>,
+}
+
+/// The title, the encoding and the metadata, as typed.
+#[derive(Clone)]
+struct Rest {
+    title: String,
+    level: i32,
+    block_kib: u32,
+    meta: String,
+}
+
+impl Default for Rest {
+    fn default() -> Self {
+        let defaults = Settings::default();
+        Self {
+            title: String::new(),
+            level: defaults.level,
+            block_kib: defaults.block_kib,
+            meta: String::new(),
+        }
+    }
+}
+
+/// `typed` without the space around it, where that leaves any.
+fn given(typed: &str) -> Option<String> {
+    Some(typed.trim().to_owned()).filter(|t| !t.is_empty())
 }
 
 /// What was pressed in the list.
@@ -176,12 +218,36 @@ pub struct Listed {
     pub menu: Option<(usize, egui::Pos2)>,
 }
 
-/// What a capture is converted again with for its list to have a channel worked out from its own:
-/// every such channel, and the units typed, by the channels' names in the capture.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Adding {
-    pub units: Vec<(String, String)>,
-    pub derived: Vec<Derive>,
+/// A channel's row that says only whether it shows.
+pub struct Ticked {
+    pub channel: usize,
+    pub name: String,
+    pub about: String,
+    pub shown: bool,
+}
+
+impl Ticked {
+    /// The tick, what the channel is, and the button of its menu. Whether the tick changed, and
+    /// where the menu goes once it's asked for.
+    pub fn show(&mut self, ui: &mut Ui, palette: &Palette) -> (bool, Option<egui::Pos2>) {
+        let row = |ui: &mut Ui| {
+            let room = ui.available_width() - look::MORE - ui.spacing().item_spacing.x;
+            let from_right = egui::Layout::right_to_left(egui::Align::Center);
+            let from_left = egui::Layout::left_to_right(egui::Align::Center);
+            let ticked = |ui: &mut Ui| {
+                ui.label(look::quiet(ui, &self.about));
+                let tick = |ui: &mut Ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                    let words = RichText::new(&self.name).font(palette.labels.clone());
+                    ui.checkbox(&mut self.shown, words).changed()
+                };
+                ui.with_layout(from_left, tick).inner
+            };
+            let changed = look::cell(ui, room, |ui| ui.with_layout(from_right, ticked).inner);
+            (changed, look::more(ui, &self.name))
+        };
+        look::entry(ui, |ui| ui.horizontal(row).inner)
+    }
 }
 
 /// What the list shapes.
@@ -190,13 +256,14 @@ enum Of {
     /// and files, which Save converts again; and what that conversion took, which Save with the
     /// list as it left it writes again.
     Capture { from: Box<First>, first: Chosen },
-    /// Recordings being merged, a head row each.
-    Merge { heads: Vec<Head> },
+    /// Recordings being merged.
+    Merge(Merging),
 }
 
 /// A merge's recording, at the head of its rows: its name, and its alignment as typed and as the
 /// shape last wrote it, which a field left with other text takes, and whether that reads as no
 /// time.
+#[derive(Default)]
 struct Head {
     name: String,
     align: String,
@@ -211,10 +278,7 @@ struct Head {
 pub struct TableFields {
     rows: Vec<RowFields>,
     aligns: Vec<(String, String)>,
-    title: String,
-    level: i32,
-    block_kib: u32,
-    meta: String,
+    rest: Rest,
 }
 
 impl TableFields {
@@ -244,53 +308,6 @@ struct RowFields {
     times: [String; 3],
 }
 
-/// What a capture's first conversion gives its list.
-#[derive(Clone)]
-pub struct First {
-    pub kind: Kind,
-    /// The capture as the list's heading names it.
-    pub name: String,
-    /// The recording's name, `<stem>.tickwave`.
-    pub recording: String,
-    pub described: Described,
-    /// Each analog channel's codes, the recording's size and the seconds the conversion took.
-    pub found: (Found, u64, f64),
-    pub origin: Arc<Origin>,
-    /// The recording's header.
-    pub header: Arc<Header>,
-    /// The channels it worked out from the capture's, with the units typed for those.
-    pub added: Adding,
-}
-
-/// A Save under way: how far its conversion has got, and what it gives.
-struct Saving {
-    /// Stops the conversion when Cancel drops it.
-    converting: Converting,
-    /// Save copies the first conversion's recording, which has no passes to count.
-    copying: bool,
-    destination: PathBuf,
-    result: Pending<Result<Written, String>>,
-}
-
-/// What was pressed of a capture's in the row at the foot: Save asks where; Cancel stops one; Shape
-/// again puts the saved recording away for the capture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pressed {
-    Save,
-    Cancel,
-    ShapeAgain,
-}
-
-/// A recording Save wrote from a capture or a merge, while what it came from waits to be shaped
-/// again, and what its conversion or merge found.
-pub struct Saved {
-    pub again: Box<Capture>,
-    pub took: String,
-    pub stored: String,
-    /// What Save says of the notes and decoders it carried, where it carried any.
-    pub carried: Option<String>,
-}
-
 impl Shaping {
     /// What `first` described as the list shows it, every channel taken under its own name with
     /// the converter's defaults, as the first conversion took them, with what that conversion
@@ -312,26 +329,13 @@ impl Shaping {
             .collect();
         let facts = capture_facts(first.kind, described.channels.len(), &unitless);
         let skipped = skipped(described);
-        let defaults = Settings::default();
         let (codes, size, seconds) = &first.found;
         // The first conversion takes every channel under its own name, in the capture's order.
         let mut rows: Vec<Row> = (described.channels.iter().enumerate())
-            .map(|(i, c)| Row {
-                source: c.name.clone(),
-                channel: (channels.iter().position(|n| n.name == c.name)).unwrap_or(i),
-                input: None,
-                own: c.name.clone(),
-                analog: c.analog,
-                about: channel_about(c.analog, c.count),
-                take: true,
-                name: c.name.clone(),
-                unit: c.unit.clone().unwrap_or_default(),
-                own_unit: c.unit.clone().unwrap_or_default(),
-                times_open: false,
-                times: Default::default(),
-                written: Default::default(),
-                unreadable: [false; 3],
-                derived: None,
+            .map(|(i, c)| {
+                let channel = channels.iter().position(|n| n.name == c.name).unwrap_or(i);
+                let (unit, about) = (c.unit.as_deref(), channel_about(c.analog, c.count));
+                Row::new(&c.name, channel, c.analog, unit.unwrap_or_default(), about)
             })
             .collect();
         for d in &first.added.derived {
@@ -340,59 +344,40 @@ impl Shaping {
             };
             let under = (rows.iter()).position(|r| Some(&r.source) == d.operands().first());
             let row = Row {
-                source: d.name.clone(),
-                channel,
-                input: None,
-                own: d.name.clone(),
-                analog: true,
-                about: String::new(),
-                take: true,
-                name: d.name.clone(),
-                unit: channels[channel].unit.clone(),
-                own_unit: channels[channel].unit.clone(),
-                times_open: false,
-                times: Default::default(),
-                written: Default::default(),
-                unreadable: [false; 3],
                 derived: Some(d.clone()),
+                ..Row::new(
+                    &d.name,
+                    channel,
+                    true,
+                    &channels[channel].unit,
+                    String::new(),
+                )
             };
             rows.insert(under.map_or(rows.len(), |i| i + 1), row);
         }
+        let took = took(*size, *seconds, false);
         Self {
             name: first.name.clone(),
             facts,
-            taken: String::new(),
-            setup: None,
-            rows,
             beside_facts: beside_facts(&skipped, &notes(described)),
             rate_missing: described.rate_missing,
-            rate: String::new(),
-            title: String::new(),
-            level: defaults.level,
-            block_kib: defaults.block_kib,
-            meta: String::new(),
-            took: took(*size, *seconds, false),
+            took,
             stored: stored(codes),
-            shape: ShapeState::default(),
-            spans,
-            landings: Vec::new(),
-            added: Vec::new(),
-            timebase,
             begin_s,
-            problem: None,
             recording: first.recording.clone(),
-            of: Of::Capture {
-                first: Chosen {
-                    units: first.added.units.clone(),
-                    derived: first.added.derived.clone(),
-                    ..Chosen::plain(described)
+            ..Self::of(
+                Of::Capture {
+                    first: Chosen {
+                        units: first.added.units.clone(),
+                        derived: first.added.derived.clone(),
+                        ..Chosen::plain(described)
+                    },
+                    from: Box::new(first),
                 },
-                from: Box::new(first),
-            },
-            last: None,
-            saving: None,
-            deriving: Default::default(),
-            naming: None,
+                rows,
+                spans,
+                timebase,
+            )
         }
     }
 
@@ -402,7 +387,7 @@ impl Shaping {
     /// taken. `channels` are the recording's channels, `spans` where each one's data lies,
     /// `mappings` where each one's source's ticks lie, and `timebase` its ticks a second.
     pub fn merging(
-        merging: &Merging,
+        merging: Merging,
         recording: String,
         channels: &[ChannelInfo],
         spans: Vec<Option<Range<i64>>>,
@@ -435,31 +420,18 @@ impl Shaping {
                 let channel = channels.iter().position(|i| i.name == c.name)?;
                 let info = &channels[channel];
                 let analog = !matches!(info.kind, ChannelKind::Digital);
+                let about = recording_about(analog, &info.unit);
                 Some(Row {
-                    source: c.name.clone(),
-                    channel,
                     input: Some(c.input),
                     own: c.own.clone(),
-                    analog,
-                    about: recording_about(analog, &info.unit),
-                    take: true,
-                    name: c.name.clone(),
-                    unit: info.unit.clone(),
-                    own_unit: info.unit.clone(),
-                    times_open: false,
-                    times: Default::default(),
-                    written: Default::default(),
-                    unreadable: [false; 3],
-                    derived: None,
+                    ..Row::new(&c.name, channel, analog, &info.unit, about)
                 })
             })
             .collect();
         let heads = (inputs.iter())
             .map(|i| Head {
                 name: i.name.clone(),
-                align: String::new(),
-                written: String::new(),
-                unreadable: false,
+                ..Head::default()
             })
             .collect();
         let skipped: Vec<(String, String)> = (inputs.iter())
@@ -470,33 +442,43 @@ impl Shaping {
             .filter_map(|i| Some((i, i.capture.as_ref()?)))
             .flat_map(|(i, first)| notes_in(&notes(&first.described), &i.name))
             .collect();
-        let defaults = Settings::default();
         Self {
             name: merging_heading(inputs.len()),
             facts: merging_facts(&facts),
+            beside_facts: beside_facts(&skipped, &notes),
+            landings,
+            added,
+            recording,
+            heads,
+            ..Self::of(Of::Merge(merging), rows, spans, timebase)
+        }
+    }
+
+    /// A list of `rows` with nothing typed, moved or said yet.
+    fn of(of: Of, rows: Vec<Row>, spans: Vec<Option<Range<i64>>>, timebase: Ratio) -> Self {
+        Self {
+            name: String::new(),
+            facts: String::new(),
             taken: String::new(),
             setup: None,
             rows,
-            beside_facts: beside_facts(&skipped, &notes),
+            beside_facts: String::new(),
             rate_missing: false,
             rate: String::new(),
-            title: String::new(),
-            level: defaults.level,
-            block_kib: defaults.block_kib,
-            meta: String::new(),
+            rest: Rest::default(),
             took: String::new(),
             stored: String::new(),
             shape: ShapeState::default(),
             spans,
-            landings,
-            added,
+            landings: Vec::new(),
+            added: Vec::new(),
             timebase,
             begin_s: None,
             problem: None,
-            recording,
-            of: Of::Merge { heads },
+            recording: String::new(),
+            of,
+            heads: Vec::new(),
             last: None,
-            saving: None,
             deriving: Default::default(),
             naming: None,
         }
@@ -506,7 +488,15 @@ impl Shaping {
     pub fn first(&self) -> Option<&First> {
         match &self.of {
             Of::Capture { from, .. } => Some(from),
-            Of::Merge { .. } => None,
+            Of::Merge(_) => None,
+        }
+    }
+
+    /// The recordings merged, where the list shapes a merge.
+    pub fn merged(&self) -> Option<&Merging> {
+        match &self.of {
+            Of::Merge(merging) => Some(merging),
+            Of::Capture { .. } => None,
         }
     }
 
@@ -530,7 +520,7 @@ impl Shaping {
         let derived = (added.iter())
             .filter_map(|r| Some((r.derived.as_ref()?).renamed(r.name.trim(), |c| self.named(c))))
             .collect();
-        let meta = meta_of(&self.meta)?;
+        let meta = meta_of(&self.rest.meta)?;
         let units = (taken.iter().zip(&channels))
             .filter(|(r, _)| r.analog)
             .filter_map(|(r, (_, to))| {
@@ -557,14 +547,13 @@ impl Shaping {
                 ));
             }
         }
-        let text = |t: &str| Some(t.trim().to_owned()).filter(|t| !t.is_empty());
         Ok(Chosen {
             channels,
-            rate: self.rate_missing.then(|| text(&self.rate)).flatten(),
-            title: text(&self.title),
+            rate: self.rate_missing.then(|| given(&self.rate)).flatten(),
+            title: given(&self.rest.title),
             meta,
-            level: self.level,
-            block_kib: self.block_kib,
+            level: self.rest.level,
+            block_kib: self.rest.block_kib,
             units,
             offsets,
             keeps_begin_s: self.begin_s.filter(|_| !keeps.is_empty()),
@@ -667,7 +656,7 @@ impl Shaping {
             Of::Capture { from, .. } => {
                 self.chosen().as_ref() != Ok(&Chosen::plain(&from.described))
             }
-            Of::Merge { .. } => false,
+            Of::Merge(_) => false,
         }
     }
 
@@ -718,17 +707,16 @@ impl Shaping {
             })
             .collect();
         let chosen = merge_settings(&inputs, tb, &rows)?;
-        let meta = meta_of(&self.meta)?;
-        let title = Some(self.title.trim().to_owned()).filter(|t| !t.is_empty());
+        let meta = meta_of(&self.rest.meta)?;
         let mut settings = chosen.settings();
         for (s, input) in settings.inputs.iter_mut().zip(&merging.inputs) {
             s.derived.clone_from(&input.added);
         }
         Ok(merge::Settings {
-            title,
+            title: given(&self.rest.title),
             meta: meta.into_iter().collect(),
-            level: self.level,
-            block_kib: self.block_kib,
+            level: self.rest.level,
+            block_kib: self.rest.block_kib,
             stem,
             ..settings
         })
@@ -771,98 +759,28 @@ impl Shaping {
         kept
     }
 
-    /// Starts a Save of `chosen` to `destination` on a worker, counting its passes with
-    /// `progress`, with what `carry` carries: a copy of the first conversion's recording, read from
-    /// `first`, where `chosen` is what that conversion took.
-    pub fn save(
-        &mut self,
-        ctx: &egui::Context,
+    /// The Save of `chosen` to `destination` with what `carry` carries: a copy of the first
+    /// conversion's recording, read from `first`, where `chosen` is what that conversion took. None
+    /// where the list is a merge's.
+    pub fn plan(
+        &self,
         chosen: Chosen,
         carry: Carry,
         first: Option<std::fs::File>,
         destination: PathBuf,
-        progress: Arc<Progress>,
-    ) {
+    ) -> Option<CapturePlan> {
         let Of::Capture { from, first: took } = &self.of else {
-            return;
+            return None;
         };
         let first = (first.filter(|_| chosen == *took))
             .map(|f| (f, self.took.clone(), self.stored.clone()));
-        let copying = first.is_some();
-        let plan = crate::save::Plan {
+        Some(CapturePlan {
             origin: Arc::clone(&from.origin),
             chosen,
             first,
             carry,
-            destination: destination.clone(),
-        };
-        self.start(
-            ctx,
-            copying,
             destination,
-            progress,
-            move |ctx, progress, cancelled| crate::save::save(ctx, plan, progress, cancelled),
-        );
-    }
-
-    /// Starts a merge's Save, `plan`, on a worker, counting its passes with `progress`.
-    pub fn save_merge(&mut self, ctx: &egui::Context, plan: MergePlan, progress: Arc<Progress>) {
-        let destination = plan.destination.clone();
-        self.start(
-            ctx,
-            false,
-            destination,
-            progress,
-            move |ctx, progress, cancelled| crate::save::save_merge(ctx, plan, progress, cancelled),
-        );
-    }
-
-    /// Starts `job`, a Save to `destination` that copies a recording where `copying`, on a worker,
-    /// counting its passes with `progress`.
-    fn start(
-        &mut self,
-        ctx: &egui::Context,
-        copying: bool,
-        destination: PathBuf,
-        progress: Arc<Progress>,
-        job: impl FnOnce(&egui::Context, &Progress, &AtomicBool) -> Result<Written, String>
-        + Send
-        + 'static,
-    ) {
-        let (worker, worker_ctx) = (Arc::clone(&progress), ctx.clone());
-        let started = Pending::cancellable(ctx, "tickwave save", move |cancelled| {
-            job(&worker_ctx, &worker, cancelled)
-        });
-        match started {
-            Ok(result) => {
-                self.problem = None;
-                self.saving = Some(Saving {
-                    converting: Converting(progress),
-                    copying,
-                    destination,
-                    result,
-                });
-            }
-            Err(why) => self.problem = Some(format!("Could not start the save: {why}")),
-        }
-    }
-
-    /// What the Save under way gave, once it has: the recording it wrote, opened, or why not.
-    /// Where it wrote is where the next Save offers.
-    pub fn poll_save(&mut self) -> Option<Result<Written, String>> {
-        let done = self.saving.as_ref()?.result.poll()?;
-        let saving = self.saving.take()?;
-        match done {
-            Ok(Ok(written)) => {
-                self.last = Some(saving.destination);
-                Some(Ok(written))
-            }
-            Ok(Err(why)) => Some(Err(why)),
-            Err(Stopped) => Some(Err(format!(
-                "Could not save {}: the save stopped",
-                filename(&saving.destination)
-            ))),
-        }
+        })
     }
 
     /// Each channel under the name typed for it, where one is typed, as the view shows it.
@@ -909,12 +827,8 @@ impl Shaping {
         self.setup.is_some()
     }
 
-    /// A setup read, once it is, taken by the list, and what the view takes of it. A Save under way
-    /// keeps the list as it was when pressed, so the setup waits for it.
+    /// A setup read, once it is, taken by the list, and what the view takes of it.
     pub fn poll_setup(&mut self) -> Option<TakenSetup> {
-        if self.saving.is_some() {
-            return None;
-        }
         let read = self.setup.as_ref()?.poll()?;
         self.setup = None;
         let channels: Vec<setup::Channel> = (self.rows.iter())
@@ -971,10 +885,7 @@ impl Shaping {
 
     /// Every head's Aligned by as the shape has it: no alignment empty.
     fn write_aligns(&mut self) {
-        let Of::Merge { heads } = &mut self.of else {
-            return;
-        };
-        for (g, head) in heads.iter_mut().enumerate() {
+        for (g, head) in self.heads.iter_mut().enumerate() {
             let ticks = self.shape.align(g);
             head.written = match ticks {
                 0 => String::new(),
@@ -995,12 +906,7 @@ impl Shaping {
 
     /// `take_align`, the field left as typed: whether it read.
     fn read_align(&mut self, g: usize) -> bool {
-        let Of::Merge { heads } = &mut self.of else {
-            return false;
-        };
-        let Some(head) = heads.get_mut(g) else {
-            return false;
-        };
+        let head = &mut self.heads[g];
         match ticks_of(&head.align, self.timebase) {
             Ok(ticks) => {
                 head.unreadable = false;
@@ -1077,10 +983,6 @@ impl Shaping {
             Ok(None) => String::new(),
             Err(Unreadable) => text.to_owned(),
         };
-        let heads = match &self.of {
-            Of::Merge { heads } => heads.as_slice(),
-            Of::Capture { .. } => &[],
-        };
         TableFields {
             rows: (self.rows.iter())
                 .map(|r| RowFields {
@@ -1091,13 +993,10 @@ impl Shaping {
                     times: r.times.each_ref().map(|t| time(t)),
                 })
                 .collect(),
-            aligns: (heads.iter())
+            aligns: (self.heads.iter())
                 .map(|h| (h.name.clone(), time(&h.align)))
                 .collect(),
-            title: self.title.clone(),
-            level: self.level,
-            block_kib: self.block_kib,
-            meta: self.meta.clone(),
+            rest: self.rest.clone(),
         }
     }
 
@@ -1116,27 +1015,18 @@ impl Shaping {
                 }
             }
         }
-        if let Of::Merge { heads } = &mut self.of {
-            for head in heads.iter_mut() {
-                let kept = fields.aligns.iter().find(|(name, _)| *name == head.name);
-                head.align = kept.map(|(_, a)| a.clone()).unwrap_or_default();
-            }
+        for head in &mut self.heads {
+            let kept = fields.aligns.iter().find(|(name, _)| *name == head.name);
+            head.align = kept.map(|(_, a)| a.clone()).unwrap_or_default();
         }
-        self.title.clone_from(&fields.title);
-        self.level = fields.level;
-        self.block_kib = fields.block_kib;
-        self.meta.clone_from(&fields.meta);
+        self.rest.clone_from(&fields.rest);
         // Every one read, whether or not one before it didn't.
         let mut read = true;
         for r in 0..self.rows.len() {
             read &= self.read_times(r);
         }
-        let heads = match &self.of {
-            Of::Merge { heads } => heads.len(),
-            Of::Capture { .. } => 0,
-        };
         let mut aligned = true;
-        for g in 0..heads {
+        for g in 0..self.heads.len() {
             aligned &= self.read_align(g);
         }
         // Fields that read are written as the shape has them; one that doesn't stays as kept.
@@ -1196,56 +1086,24 @@ impl Shaping {
         said([&took, &self.stored, ""])
     }
 
-    /// How far a Save has got.
-    pub fn saves(&self) -> Option<String> {
-        let saving = self.saving.as_ref()?;
-        Some(match saving.copying {
-            true => format!("Saving {}", filename(&saving.destination)),
-            false => saving.converting.0.line(),
-        })
-    }
-
-    /// Cancel: a Save under way stops.
-    pub fn cancel_save(&mut self) {
-        self.saving = None;
-    }
-
     /// The capture as the list's heading names it.
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    /// A Save is under way.
-    pub fn saving(&self) -> bool {
-        self.saving.is_some()
-    }
-
-    /// Cancels a Save under way and waits, a few seconds at most, for its worker to stop, so
-    /// its partial file goes before the process does.
-    pub fn stop_save(&mut self) {
-        let Some(saving) = self.saving.take() else {
-            return;
-        };
-        saving.converting.0.cancel();
-        saving.result.stop();
     }
 
     /// The list, in the Channels tab: under a head with the capture's name, Take none or Take all,
     /// and Trim to the view's `selection`, what the capture offers and what the reader left out, a
     /// row a channel, a merge's under a head row a recording, those of the `others`, the form for a
     /// channel worked out from a capture's, the rate where the capture records none, Title, and
-    /// Encoding; and at its foot what the conversion found. It takes nothing while `converting`, as
-    /// the capture is converted again.
+    /// Encoding; and at its foot what the conversion found. It takes nothing unless `idle`.
     pub fn list(
         &mut self,
         ui: &mut egui::Ui,
         palette: &Palette,
         (selection, others): (Option<Range<i64>>, Vec<Ticked>),
-        converting: bool,
+        idle: bool,
     ) -> Listed {
         let mut listed = Listed::default();
-        // While Save runs it converts what the list said when it was pressed.
-        let idle = self.saving.is_none() && !converting;
         let name = self.name.clone();
         look::head(ui, &name, None, |ui| {
             ui.add_enabled_ui(idle, |ui| {
@@ -1315,10 +1173,8 @@ impl Shaping {
                     }
                 }
             };
-            let Of::Merge { heads } = &mut self.of else {
-                return every(ui, None, listed);
-            };
-            for (g, head) in heads.iter_mut().enumerate() {
+            every(ui, None, listed);
+            for (g, head) in self.heads.iter_mut().enumerate() {
                 let (aligned, removed) = head_ui(ui, head, palette);
                 take_align = take_align.or(aligned.then_some(g));
                 listed.removed = listed.removed.or(removed.then_some(g));
@@ -1345,7 +1201,7 @@ impl Shaping {
             });
         }
         look::band(ui, |ui| {
-            if let Of::Merge { .. } = self.of {
+            if self.merged().is_some() {
                 ui.add(egui::Label::new(look::quiet(ui, MERGE_NOTE)).wrap());
             }
             let choices = self.choices();
@@ -1377,22 +1233,22 @@ impl Shaping {
             ui.add(egui::Label::new(look::quiet(ui, how)).wrap());
         }
         ui.label("Title");
-        let title = egui::TextEdit::singleline(&mut self.title).desired_width(f32::INFINITY);
+        let title = egui::TextEdit::singleline(&mut self.rest.title).desired_width(f32::INFINITY);
         let title = ui.add(title);
         named(ui, &title, "Title");
         egui::CollapsingHeader::new("Encoding")
             .id_salt("capture encoding")
             .show(ui, |ui| {
                 ui.label("zstd level");
-                let level = ui.add(egui::DragValue::new(&mut self.level).range(LEVELS));
+                let level = ui.add(egui::DragValue::new(&mut self.rest.level).range(LEVELS));
                 named(ui, &level, "zstd level");
                 ui.label("Block size, in KiB");
-                let block =
-                    ui.add(egui::DragValue::new(&mut self.block_kib).range(1..=MOST_BLOCK_KIB));
+                let block = ui
+                    .add(egui::DragValue::new(&mut self.rest.block_kib).range(1..=MOST_BLOCK_KIB));
                 named(ui, &block, "Block size, in KiB");
                 ui.label("Metadata, one key = value a line");
                 let meta = ui.add(
-                    egui::TextEdit::multiline(&mut self.meta)
+                    egui::TextEdit::multiline(&mut self.rest.meta)
                         .hint_text("firmware = verge")
                         .desired_rows(3)
                         .desired_width(f32::INFINITY),
@@ -1525,10 +1381,10 @@ impl Shaping {
     /// The rate, the title, the metadata field's text and the encoding, as typed.
     pub fn fields_as(&mut self, rate: &str, title: &str, meta: &str, level: i32, block_kib: u32) {
         self.rate = rate.into();
-        self.title = title.into();
-        self.meta = meta.into();
-        self.level = level;
-        self.block_kib = block_kib;
+        self.rest.title = title.into();
+        self.rest.meta = meta.into();
+        self.rest.level = level;
+        self.rest.block_kib = block_kib;
     }
 
     /// The recording's channel the row named `name` stands for, and where its data lies.
@@ -1538,16 +1394,8 @@ impl Shaping {
     }
 }
 
-impl Saved {
-    /// What the Save's conversion found, and what it carried.
-    pub fn found(&self) -> Option<String> {
-        let carried = self.carried.as_deref().unwrap_or_default();
-        said([&self.took, &self.stored, carried])
-    }
-}
-
 /// The `parts` there are, as one line.
-fn said(parts: [&str; 3]) -> Option<String> {
+pub fn said(parts: [&str; 3]) -> Option<String> {
     let said: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
     (!said.is_empty()).then(|| said.join("  "))
 }

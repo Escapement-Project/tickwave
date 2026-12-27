@@ -14,6 +14,7 @@ use escapement_tickwave_import::sidecar;
 use escapement_tickwave_import::zipped::{Data, Limits, Zipped as ZipFile};
 use tempfile::NamedTempFile;
 
+use crate::folders::filename;
 use crate::http::Http;
 use crate::sidecar::Sidecar;
 use crate::spool;
@@ -356,14 +357,6 @@ pub fn hand(hand: &Item, jsonl: &[&Item], beside: &Path) -> Option<Hand> {
         }))),
         At::Zipped(_) => None,
     }
-}
-
-/// A file's name as the viewer says it: the last part of its path, lossily.
-pub fn filename(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
 }
 
 /// The ends of the names a zip's files are taken by, as the Open page's unzip worker takes them.

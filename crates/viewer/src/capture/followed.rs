@@ -20,8 +20,6 @@ use crate::following::{Following, Stands, Started};
 use crate::keys;
 use crate::source::{Hand, Source};
 
-/// Why what reads a finished recording is off while one is followed.
-pub const UNFINISHED: &str = "The recording isn't finished";
 /// The row at the foot's words: while the view follows the end, while it holds still, and where
 /// nothing more comes.
 pub const FOLLOWING: &str = "Following";

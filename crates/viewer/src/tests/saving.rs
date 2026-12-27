@@ -446,7 +446,7 @@ fn every_conversion_the_cli_makes_saves_alike() {
         let fixture = data().join(case["source"].as_str().unwrap());
         let source = match case["v0"] == true {
             true => {
-                let copy = dir.path().join(source::filename(&fixture));
+                let copy = dir.path().join(filename(&fixture));
                 super::converting::v0_copy(&fixture, &copy);
                 copy
             }
@@ -472,7 +472,7 @@ fn every_conversion_the_cli_makes_saves_alike() {
                 row.map_or(to.to_owned(), |(source, _)| source.clone())
             };
             let rows = derived.iter().map(|d| d.renamed(&d.name, of));
-            let adding = crate::capture_list::Adding {
+            let adding = crate::convert::Adding {
                 units: Vec::new(),
                 derived: rows.collect(),
             };
@@ -608,7 +608,7 @@ fn every_conversion_the_cli_makes_saves_alike() {
             })
             .collect();
         let saved = capture.stage.saved().unwrap();
-        assert_eq!(saved.stored, stored(&codes), "{name}: the codes");
+        assert_eq!(saved.written.stored, stored(&codes), "{name}: the codes");
     }
 }
 
@@ -674,8 +674,8 @@ fn a_save_cancelled_at_its_end_places_nothing() {
     };
     let chosen = crate::save::Chosen::plain(&captured.describe().unwrap());
     let to = dir.path().join("cancelled.tickwave");
-    let plan = crate::save::Plan {
-        origin: Arc::new(crate::save::Origin {
+    let plan = crate::save::Plan::Capture(crate::save::CapturePlan {
+        origin: Arc::new(crate::convert::Origin {
             captured,
             files: Vec::new(),
         }),
@@ -687,10 +687,10 @@ fn a_save_cancelled_at_its_end_places_nothing() {
         )),
         carry: crate::save::Carry::default(),
         destination: to.clone(),
-    };
+    });
     let progress = crate::convert::Progress::new(&ctx);
     let cancelled = std::sync::atomic::AtomicBool::new(true);
-    let saved = crate::save::save(&ctx, plan, &progress, &cancelled);
+    let saved = plan.write(&progress, &cancelled);
     assert_eq!(saved.err().as_deref(), Some("the conversion was stopped"));
     assert!(names(dir.path()).is_empty(), "{:?}", names(dir.path()));
 }

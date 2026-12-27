@@ -26,9 +26,9 @@ use escapement_tickwave_desktop::KeptFace;
 use escapement_tickwave_import::sidecar;
 
 use super::*;
-use crate::files::Shown;
+use crate::command::Command;
 use crate::lines::WAITING;
-use crate::menus::{Menus, On, Pressed};
+use crate::menus::{Menus, On};
 use crate::side::Size;
 use crate::testing::{self, HANGS, Node, click, fixture, generated, labelled, nodes_of};
 
@@ -89,11 +89,10 @@ fn window(
     ui: &mut egui::Ui,
     palette: &Palette,
 ) {
-    let mut pressed = Pressed::default();
+    let mut pressed = Vec::new();
     ui.horizontal_wrapped(|ui| {
         let on = On {
             capture: Some(&mut *capture),
-            shown: Shown::Recording,
             face: &mut KeptFace::load(None),
             recent: &mut crate::recent::Recent::default(),
             asked: None,
@@ -121,11 +120,15 @@ fn window(
                 capture.ask_discard();
             }
             let on = capture.to_save().is_ok();
-            pressed.save |= ui.add_enabled(on, egui::Button::new("Save")).clicked();
+            if ui.add_enabled(on, egui::Button::new("Save")).clicked() {
+                pressed.push(Command::Save(None));
+            }
         }
     });
-    if pressed.save || pressed.save_to.is_some() {
-        capture.save_notes(ui.ctx(), None, pressed.save_to);
+    for command in pressed {
+        if let Command::Save(to) = command {
+            capture.save_notes(ui.ctx(), None, to);
+        }
     }
 }
 
@@ -135,6 +138,8 @@ fn context() -> egui::Context {
     escapement_tickwave_desktop::install(&ctx);
     crate::look::install(&ctx);
     ctx.enable_accesskit();
+    // The keys have other names on a Mac.
+    ctx.set_os(egui::os::OperatingSystem::Nix);
     ctx
 }
 
@@ -204,7 +209,7 @@ impl Scene {
         let (capture, menus, ctx) = (&mut self.capture, &mut self.menus, &self.ctx);
         let panel = &mut self.panel;
         capture.picture.before(&mut input);
-        annotation_edit::tests::as_frame(|| {
+        crate::testing::as_frame(|| {
             capture.keep_following(ctx, false);
             capture.poll_navigation();
             ctx.run_ui(input, |ui| {

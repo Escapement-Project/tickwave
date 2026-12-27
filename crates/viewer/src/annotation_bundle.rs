@@ -1,3 +1,5 @@
+//! The sidecar bundled in a recording's own file: read out of it, and written into a copy of it.
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};

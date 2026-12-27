@@ -225,8 +225,8 @@ fn the_readouts_lines_on_energy() {
     ];
     want.extend(stats);
     assert_eq!(lines, want);
-    capture.traces.clear();
-    capture.lanes.clear();
+    capture.rows.traces.clear();
+    capture.rows.lanes.clear();
     assert_eq!(capture.settled(), [want[0].as_str(), want[10].as_str()]);
 }
 
@@ -364,7 +364,7 @@ fn the_periods_menu_changes_the_periods_line() {
     assert_eq!(last(capture.settled()), format!("Periods of SWDIO {SWDIO}"));
     // With SWDIO hidden, the first lane's again.
     let swdio = capture.viewer.recording(|r| r.channel("SWDIO")).unwrap();
-    capture.lanes.retain(|&c| c != swdio);
+    capture.rows.lanes.retain(|&c| c != swdio);
     assert_eq!(last(capture.settled()), format!("Periods of SWCLK {SWCLK}"));
 }
 
@@ -480,8 +480,8 @@ fn the_figures_line_gives_the_panels_reads_once() {
     let shown = capture.figures_line();
     let parts: Vec<&str> = shown.split(" ; ").collect();
     assert_eq!(parts.len(), 3, "{shown}");
-    capture.traces.clear();
-    capture.lanes.clear();
+    capture.rows.traces.clear();
+    capture.rows.lanes.clear();
     for _ in 0..3 {
         capture.whole(vec![]);
     }

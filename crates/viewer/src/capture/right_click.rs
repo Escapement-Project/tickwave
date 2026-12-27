@@ -11,19 +11,20 @@ use eframe::egui::{
 use escapement_tickwave_decode::recipe::{Analysis, Input, Recipe};
 use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::view::format::annotations::Citation;
-use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::{Graph, SelectedItem, Shown, Window, Y};
 
-use super::{Capture, MERGE_UNEDITED, UNFINISHED, UNSAVED, analog, bundled_hand};
-use crate::annotation_edit::NewNote;
+use super::off::UNSAVED;
+use super::{Capture, Offer, analog, bundled_hand};
+use crate::annotation_edit::{FormOn, NewNote};
 use crate::browser::{self, At, Serve, Way};
+use crate::folders::filename;
 use crate::keys::{self, APP};
 use crate::markup::Files;
-use crate::menus::entry;
 use crate::navigation;
+use crate::row::entry;
 use crate::side::Tab;
 use crate::sidecar::Sidecar;
-use crate::source::{Source, filename};
+use crate::source::Source;
 
 /// The most of a name that heads a menu, in characters: the rest is in its hover text.
 const HEADING: usize = 48;
@@ -276,7 +277,7 @@ impl Capture {
     /// "Copy for a page": the phrase `words`, which shows `cited` there. `unsaved` says why a page
     /// couldn't.
     fn page_entry(&self, ui: &mut Ui, cited: &str, words: &str, unsaved: Option<&str>) {
-        let off = self.stage.shaping().map(|_| UNSAVED).or(unsaved);
+        let off = self.off(Offer::Cite).or(unsaved);
         if entry(ui, "Copy for a page", None, None, off) {
             let markup = self.files().reference(cited, words);
             ui.ctx().copy_text(markup);
@@ -295,8 +296,8 @@ impl Capture {
     /// What the window shows, as a page can show it. It has the notes and the decoders as saved, so
     /// the selected item is left out where they'd give another.
     pub(super) fn to_browser(&self) -> Result<ToBrowser, &'static str> {
-        if self.stage.followed().is_some() {
-            return Err(UNFINISHED);
+        if let Some(why) = self.off(Offer::Browse) {
+            return Err(why);
         }
         let own = self.annotating.own_sidecar();
         // Whether the page reads what is saved here.
@@ -363,7 +364,7 @@ impl Capture {
         span: &Range<i64>,
         browser: Result<ToBrowser, &'static str>,
     ) {
-        let length = format_interval(span.end - span.start, self.timebase, self.cursor_step);
+        let length = self.time(span.end - span.start);
         heading(ui, &format!("Selection, {length}"));
         if entry(ui, "Zoom to it", None, None, None) {
             self.state.window = Window::At(navigation::around(span.clone(), self.length));
@@ -373,11 +374,12 @@ impl Capture {
             channels: Vec::new(),
             label: String::new(),
         });
-        let off = self.stage.shaping().map(|_| UNSAVED);
+        let off = self.off(Offer::Cite);
         let without = self.editing_changed().then_some(WITHOUT_UNSAVED);
         if entry(ui, "Copy for a page", None, without, off) {
-            let rows = self.order.iter().filter(|&&c| self.shows(c));
-            let names: Vec<_> = rows.map(|&c| self.channels[c].name.as_str()).collect();
+            let names: Vec<_> = (self.rows.shown())
+                .map(|c| self.channels[c].name.as_str())
+                .collect();
             let markup = self.files().view(span.clone(), &names);
             ui.ctx().copy_text(markup);
         }
@@ -393,30 +395,13 @@ impl Capture {
         }
     }
 
-    /// Why no note can be written, where none can.
-    pub(super) fn unnoted(&self) -> Option<&'static str> {
-        (self.stage.merging().is_some()).then_some(MERGE_UNEDITED)
-    }
-
-    /// Why the form can't have annotation `id`, where it can't: what a recording's writer wrote is in
-    /// the document once it's finished.
-    pub(super) fn unedited(&self, id: &str) -> Option<&'static str> {
-        let followed = self.stage.followed().is_some();
-        let document = (self.annotating.editing.document()).filter(|_| followed);
-        (self.unnoted()).or(document.filter(|d| !d.has(id)).map(|_| UNFINISHED))
-    }
-
     /// "Note this…", which opens the form with `note` in it.
     fn note_entry(&mut self, ui: &mut Ui, note: impl FnOnce() -> NewNote) {
-        let off = (self.unnoted()).or_else(|| {
-            let document = self.annotating.editing.document();
-            document.and_then(|d| d.occupied())
-        });
-        if entry(ui, "Note this…", None, None, off) {
+        if entry(ui, "Note this…", None, None, self.off(Offer::NewNote)) {
             self.annotating.editor_open = true;
             self.tabs.show(Tab::Annotations);
             self.open_document(ui.ctx());
-            self.annotating.editing.note(note());
+            self.annotating.editing.form_on(FormOn::Note(note()));
         }
     }
 
@@ -435,8 +420,8 @@ impl Capture {
     }
 
     fn channel_items(&mut self, ui: &mut Ui, channel: usize) {
+        let idle = !self.saving();
         if let Some(shaping) = self.stage.shaping_mut() {
-            let idle = !shaping.saving();
             if shaping.lists(channel) && menu_item(ui, idle, Button::new("Rename…")) {
                 shaping.rename(channel);
                 self.tabs.show(Tab::Channels);
@@ -448,7 +433,7 @@ impl Capture {
             }
         }
         if analog(self.channels[channel].kind) {
-            let trace = self.traces.iter_mut().find(|t| t.channel == channel);
+            let trace = self.rows.traces.iter_mut().find(|t| t.channel == channel);
             // Kept fitted, the rows take no scale of their own.
             let trace = trace.filter(|t| !self.fitted && t.y != Y::Fit);
             if menu_item(ui, trace.is_some(), Button::new("Fit its values"))
@@ -457,9 +442,9 @@ impl Capture {
                 trace.y = Y::Fit;
             }
         }
-        let shows = self.shows(channel);
+        let shows = self.rows.shows(channel);
         if menu_item(ui, true, Button::new(if shows { "Hide" } else { "Show" })) {
-            self.set_shown(channel, !shows);
+            self.rows.set(channel, !shows);
         }
     }
 }

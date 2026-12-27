@@ -1,6 +1,8 @@
+use super::Capture;
 use super::followed::Followed;
-use crate::capture_list::{Saved, Shaping};
+use crate::capture_list::{Shaping, said};
 use crate::merge::Merging;
+use crate::save::Written;
 
 /// What a capture shown is, which says what its bar and its list hold and what Save writes.
 pub enum Stage {
@@ -8,21 +10,37 @@ pub enum Stage {
     Recording,
     /// A recording that another program is still writing.
     Followed(Box<Followed>),
-    /// A capture converted as it opened, while it is shaped: the list that describes it and what
-    /// its conversion found.
-    Shaped(Shaping),
-    /// A merge being made, not saved yet: the recordings this one merged as they were added, and
-    /// the list that shapes them.
-    Merge { merging: Merging, shaping: Shaping },
+    /// A capture converted as it opened, or a merge being made, while it is shaped: the list that
+    /// describes it, and what its conversion found.
+    Shaped(Box<Shaping>),
     /// A recording Save wrote from a shaped capture, which Shape again puts away for it.
     Saved(Saved),
+}
+
+/// A recording Save wrote from a capture or a merge, while what it came from waits to be shaped
+/// again, and what its conversion or merge found.
+pub struct Saved {
+    pub again: Box<Capture>,
+    pub written: Written,
+}
+
+impl Saved {
+    /// What the Save's conversion found, and what it carried.
+    pub fn found(&self) -> Option<String> {
+        let Written {
+            took,
+            stored,
+            carried,
+        } = &self.written;
+        said([took, stored, carried.as_deref().unwrap_or_default()])
+    }
 }
 
 impl Stage {
     /// The list, where there is one: a capture's or a merge's.
     pub fn shaping(&self) -> Option<&Shaping> {
         match self {
-            Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => Some(shaping),
+            Stage::Shaped(shaping) => Some(shaping),
             Stage::Recording | Stage::Followed(_) | Stage::Saved(_) => None,
         }
     }
@@ -36,16 +54,14 @@ impl Stage {
 
     pub fn shaping_mut(&mut self) -> Option<&mut Shaping> {
         match self {
-            Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => Some(shaping),
+            Stage::Shaped(shaping) => Some(shaping),
             Stage::Recording | Stage::Followed(_) | Stage::Saved(_) => None,
         }
     }
 
+    /// The recordings merged, of a merge being made.
     pub fn merging(&self) -> Option<&Merging> {
-        match self {
-            Stage::Merge { merging, .. } => Some(merging),
-            _ => None,
-        }
+        self.shaping()?.merged()
     }
 
     #[cfg(test)]

@@ -18,10 +18,11 @@ use escapement_tickwave_import::export_vcd::{self, Error, Wrote};
 use escapement_tickwave_import::input::Input;
 use escapement_tickwave_import::{export_sr, saleae::SampleRate};
 
+use crate::folders::filename;
 use crate::keys::{self, VIEWS};
 use crate::lines::{live, named, text_width};
 use crate::look;
-use crate::source::{Source, filename};
+use crate::source::Source;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Format {

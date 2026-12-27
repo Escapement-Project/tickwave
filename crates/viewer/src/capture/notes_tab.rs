@@ -7,9 +7,9 @@ use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::panel::{back_to, menu_item};
 use escapement_tickwave_egui::split::Split;
 
-use super::Capture;
 use super::right_click::On;
-use crate::annotation_edit::{Document, Plot};
+use super::{Capture, Offer};
+use crate::annotation_edit::{Document, FormOn, Plot};
 use crate::look;
 use crate::navigation::{Asked, READING};
 
@@ -45,8 +45,7 @@ impl Capture {
             return;
         }
         look::head(ui, "Annotations", None, |ui| {
-            let document = self.annotating.editing.document();
-            let off = (self.unnoted()).or_else(|| document.and_then(Document::occupied));
+            let off = self.off(Offer::NewNote);
             let new = ui.add_enabled(off.is_none(), Button::new("New…"));
             if (new.on_disabled_hover_text(off.unwrap_or_default())).clicked() {
                 self.new_note(ui.ctx());
@@ -123,7 +122,10 @@ impl Capture {
     /// Goes to the annotation `id` picked in the list: once the form takes it, where that is open.
     fn show_note(&mut self, id: &str) {
         if self.annotating.editor_open {
-            return self.annotating.editing.pick_id(id, true);
+            return self
+                .annotating
+                .editing
+                .form_on(FormOn::Pick(id.to_owned(), true));
         }
         if let Some(to) = self.navigating.navigation.destination(id) {
             (self.navigating).show(&mut self.state, id, Some(to), self.length);
@@ -157,7 +159,7 @@ impl Capture {
             let says = if navigation.reading() {
                 READING
             } else if navigation.is_empty() {
-                self.unnoted().unwrap_or(NONE_YET)
+                self.off(Offer::Annotate).unwrap_or(NONE_YET)
             } else {
                 NONE_CHOSEN
             };
@@ -215,7 +217,9 @@ impl Capture {
     pub(super) fn edit_note(&mut self, ctx: &egui::Context, id: &str) {
         self.annotating.editor_open = true;
         self.open_document(ctx);
-        self.annotating.editing.pick_id(id, false);
+        self.annotating
+            .editing
+            .form_on(FormOn::Pick(id.to_owned(), false));
         self.shut_form();
     }
 
@@ -224,7 +228,7 @@ impl Capture {
         let plot = self.plot();
         self.annotating.editor_open = true;
         self.open_document(ctx);
-        self.annotating.editing.new_note(plot);
+        self.annotating.editing.form_on(FormOn::New(plot));
         self.shut_form();
     }
 
@@ -257,7 +261,10 @@ impl Capture {
         }
         let went = was.is_some_and(|was| was.catalog == now.catalog && was.chosen != now.chosen);
         match (went, &now.chosen, &now.form) {
-            (true, Some(chosen), _) => self.annotating.editing.pick_id(chosen, false),
+            (true, Some(chosen), _) => {
+                let pick = FormOn::Pick(chosen.clone(), false);
+                self.annotating.editing.form_on(pick);
+            }
             (_, _, Some(form)) => navigation.select_id(form),
             (_, _, None) => navigation.unselect(),
         }

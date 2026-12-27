@@ -16,6 +16,7 @@ use std::time::Duration;
 use escapement_tickwave_egui::view::Bytes;
 use escapement_tickwave_import::sidecar::is_beside;
 use escapement_tickwave_import::zipped::Limits;
+use percent_encoding::{percent_decode_str, utf8_percent_encode};
 use tempfile::NamedTempFile;
 use ureq::http::{Response, Uri, header};
 use ureq::{Body, ResponseExt};
@@ -23,6 +24,7 @@ use ureq::{Body, ResponseExt};
 use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::record::MAX_BUNDLE;
 
+use crate::markup::NAME;
 use crate::sidecar::Sidecar;
 use crate::spool;
 
@@ -319,12 +321,8 @@ impl Http {
         stop: &AtomicBool,
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Self, HttpError> {
-        let uri: Uri = url.parse().map_err(|_| HttpError::Refused {
-            name: url.to_owned(),
-            why: "isn't an address".into(),
-        })?;
+        let (uri, name) = parsed(url)?;
         let host = uri.host().unwrap_or("the server").to_owned();
-        let name = name_of(&uri).unwrap_or_else(|| url.to_owned());
         let mut http = Self {
             url: url.to_owned(),
             name,
@@ -835,11 +833,7 @@ fn agent(options: &Options) -> ureq::Agent {
 /// (`MAX_BUNDLE`), as a local sidecar's files are read. An include that isn't there, or isn't named
 /// on its own, is left out, for the check to name.
 pub fn sidecar(url: &str, options: &Options) -> Result<Sidecar, HttpError> {
-    let uri: Uri = url.parse().map_err(|_| HttpError::Refused {
-        name: url.to_owned(),
-        why: "isn't an address".into(),
-    })?;
-    let name = name_of(&uri).unwrap_or_else(|| url.to_owned());
+    let (uri, name) = parsed(url)?;
     let agent = agent(options);
     let mut left = MAX_BUNDLE as u64;
     let mut whole = |url: &str, name: &str| -> Result<String, HttpError> {
@@ -921,15 +915,7 @@ fn unanswered(error: ureq::Error, name: &str, host: &str) -> HttpError {
 fn beside(uri: &Uri, name: &str) -> String {
     let path = uri.path();
     let folder = &path[..path.rfind('/').map_or(0, |at| at + 1)];
-    let mut escaped = String::new();
-    for b in name.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                escaped.push(b as char)
-            }
-            other => escaped.push_str(&format!("%{other:02X}")),
-        }
-    }
+    let escaped = utf8_percent_encode(name, NAME);
     let scheme = uri.scheme_str().unwrap_or("https");
     let authority = uri.authority().map_or("", |a| a.as_str());
     format!("{scheme}://{authority}{folder}{escaped}")
@@ -956,6 +942,12 @@ fn header_of(res: &Response<Body>, name: header::HeaderName) -> Option<String> {
     res.headers().get(name)?.to_str().ok().map(str::to_owned)
 }
 
+/// Whether `text` is an address the viewer reads: http:// or https://.
+pub fn is_address(text: &str) -> bool {
+    let lower = text.get(..8).unwrap_or(text).to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
 /// The name of the file at `url`, as the viewer says it: its address's last part, its escapes
 /// undone, or the address itself where it has no last part.
 pub fn name_of_address(url: &str) -> String {
@@ -964,26 +956,21 @@ pub fn name_of_address(url: &str) -> String {
         .unwrap_or_else(|| url.to_owned())
 }
 
+/// The address `url`, and the name of the file there.
+fn parsed(url: &str) -> Result<(Uri, String), HttpError> {
+    let uri: Uri = url.parse().map_err(|_| HttpError::Refused {
+        name: url.to_owned(),
+        why: "isn't an address".into(),
+    })?;
+    let name = name_of(&uri).unwrap_or_else(|| url.to_owned());
+    Ok((uri, name))
+}
+
 /// The last part of `uri`'s path, its percent escapes undone, as the Open page names a file by
 /// its address (web/src/wasm/bytes.ts); None where the path ends in `/`.
 fn name_of(uri: &Uri) -> Option<String> {
     let last = uri.path().rsplit('/').next().filter(|l| !l.is_empty())?;
-    let mut bytes = Vec::with_capacity(last.len());
-    let mut rest = last.as_bytes();
-    while let Some((&b, tail)) = rest.split_first() {
-        let hex = |c: u8| (c as char).to_digit(16);
-        match (b, tail) {
-            (b'%', [h, l, more @ ..]) if hex(*h).is_some() && hex(*l).is_some() => {
-                bytes.push((hex(*h)? * 16 + hex(*l)?) as u8);
-                rest = more;
-            }
-            _ => {
-                bytes.push(b);
-                rest = tail;
-            }
-        }
-    }
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    Some(percent_decode_str(last).decode_utf8_lossy().into_owned())
 }
 
 #[cfg(test)]

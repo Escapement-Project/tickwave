@@ -6,11 +6,15 @@ mod folding;
 mod followed;
 mod handed;
 mod left;
+pub mod made;
 mod navigating;
 mod notes_tab;
-mod panel;
+mod off;
+pub mod panel;
 mod readout;
 mod right_click;
+mod rows;
+mod saving;
 mod showing;
 mod stage;
 
@@ -29,25 +33,30 @@ use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Cursors, Graph, Notes, Palette, Place, ShapeChange, Shown, Strip, TraceState, ViewState,
-    Viewer, ViewerOptions, Window, Y,
+    Cursors, Graph, Notes, Palette, Place, ShapeChange, Shown, Strip, ViewState, Viewer,
+    ViewerOptions, Window, Y,
 };
 
 use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
-pub use self::channels::Ticked;
 use self::cursor_time::Typing;
 use self::decoding::Decoding;
 use self::folding::Folding;
-pub use self::followed::{FOLLOWING, GROWING, QUIET, UNFINISHED};
+pub use self::followed::{FOLLOWING, GROWING, QUIET};
+pub use self::left::AS_SAVED;
 use self::left::Stored;
+use self::made::Again;
 use self::navigating::Navigating;
+#[cfg(test)]
+pub use self::off::{CAPTURE_SIDECAR, MERGE_UNEDITED, UNFINISHED, UNFINISHED_SIDECAR};
+pub use self::off::{NO_SETUP, Offer, Saves};
 use self::right_click::RightClick;
+use self::rows::Rows;
+use self::saving::Saving;
 pub use self::showing::Showing;
-pub use self::stage::Stage;
-use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed};
-use crate::capture_list::{Adding, First, Shaping, TableFields, TakenSetup};
-use crate::carry::{self, Axis, Carried, Opens};
-use crate::convert::{Again, Progress};
+pub use self::stage::{Saved, Stage};
+use crate::annotation_edit::{self, Document, Editing, Elsewhere, FormOn, Landed};
+use crate::capture_list::{Shaping, TableFields, TakenSetup};
+use crate::convert::{Adding, First};
 use crate::explain::Failure;
 use crate::export_form;
 use crate::facts;
@@ -60,12 +69,14 @@ use crate::navigation::{self, Destination, OpenAt};
 use crate::pairs::Went;
 use crate::picture::Picture;
 use crate::row::drags;
-use crate::save::{Carry, Carrying, MergePlan, Written};
 use crate::side::{MARGIN, Tab, Tabs};
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
 use crate::stepper::Go;
 
+/// Seconds of input time an open, or the plot's data, may take before the toolbar says it is
+/// still loading: the web's `STALL_MS`.
+pub const STALL: f64 = 5.0;
 const STRIP_HEIGHT: f32 = 64.0;
 /// The least of the rows that a panel under the plot leaves in sight.
 const ROWS_LEAST: f32 = 160.0;
@@ -77,23 +88,6 @@ pub const VIEW: [(&str, egui::Key); 3] = [
 ];
 /// The Fit entry's words while a persistence view shows: the web view's.
 const FIT_AROUND: &str = "Fit the window around each occurrence";
-/// Why an entry of the menus is off.
-const UNSAVED: &str = "Save it as a recording first";
-const NO_CHANNEL: &str = "Choose a channel to display first";
-const SAVING: &str = "It's being saved";
-const BY_ADDRESS: &str =
-    "A recording opened by its address can't be merged: download it, then open the file";
-const UNREAD: &str = "The notes are being read";
-const UNREADABLE: &str = "The notes couldn't be read: New… in Annotations says why";
-
-/// What Save writes.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Saves {
-    /// The notes, where they are kept.
-    Notes,
-    /// A capture, or a merge, as a recording.
-    Capture,
-}
 
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
@@ -102,6 +96,8 @@ pub struct Capture {
     read_at: SystemTime,
     /// Whether it is a recording, a capture being shaped, a merge being made, or what Save wrote.
     pub stage: Stage,
+    /// The Save of a capture shaped or a merge, while it's under way.
+    saving: Option<Saving>,
     viewer: Arc<Viewer>,
     state: ViewState,
     cursors: Cursors,
@@ -121,11 +117,7 @@ pub struct Capture {
     /// Each channel's reading step: the ticks one tick of its source spans.
     steps: Vec<Ratio>,
     channels: Vec<ChannelInfo>,
-    traces: Vec<TraceState>,
-    lanes: Vec<usize>,
-    /// Every channel, in the stored view's order and then the recording's: the graph's rows keep
-    /// it, analog and digital interleaved, and the Channels menu lists each kind in it.
-    order: Vec<usize>,
+    rows: Rows,
     /// When the viewer last went busy, in input time, while it stays so.
     busy_since: Option<f64>,
     annotating: Annotating,
@@ -135,9 +127,8 @@ pub struct Capture {
     /// How it opens as it was saved.
     stored: Stored,
     /// Where the file of where the reader left off has it, as this window last read or wrote that.
-    had: Left,
-    /// Nothing is kept of it.
-    forgotten: bool,
+    /// None once nothing is kept of it.
+    had: Option<Left>,
     /// How the reader had it before `go_back` put it back as it was saved.
     before: Option<Left>,
     length: i64,
@@ -215,12 +206,6 @@ fn analog(kind: ChannelKind) -> bool {
     matches!(kind, ChannelKind::Analog | ChannelKind::Derived { .. })
 }
 
-/// A channel the graph draws as a lane: a digital one, or one this version can't read, whose row
-/// holds its place and says so.
-fn lane(kind: ChannelKind) -> bool {
-    matches!(kind, ChannelKind::Digital | ChannelKind::Unavailable)
-}
-
 /// The wheel over the names column, left of the plot, scrolls the rows of the scroll area `ui` is
 /// in, the value scales aside: called after the graph, which leaves the wheel there and zooms a
 /// scale's values with it.
@@ -241,9 +226,6 @@ fn scroll_names(ui: &egui::Ui, shown: &Shown) {
 /// The lane's words while editing where no annotation lies on a channel shown: the web's
 /// `EMPTY_LANE`.
 const EMPTY_LANE: &str = "No annotations on the channels shown";
-/// Why Edit is off on a merge being made, which the page hides its editor's control for.
-pub const MERGE_UNEDITED: &str =
-    "A merge being made has no annotations to edit: Save it, then edit the recording Save writes.";
 
 impl Capture {
     /// The recording at `path`, with the sidecar `annotations` or the one beside it; or why it
@@ -385,13 +367,7 @@ impl Capture {
         let visible = &stored.shown;
         let mut order = visible.clone();
         order.extend((0..channels.len()).filter(|index| !visible.contains(index)));
-        let traces = (visible.iter().copied())
-            .filter(|&index| analog(channels[index].kind))
-            .map(TraceState::new)
-            .collect();
-        let lanes = (visible.iter().copied())
-            .filter(|&index| lane(channels[index].kind))
-            .collect();
+        let rows = Rows::new(&channels, order, visible);
         let mut state = ViewState::default();
         state.window = stored.window();
 
@@ -413,6 +389,7 @@ impl Capture {
             source: opened.source,
             read_at: opened.read_at,
             stage: Stage::Recording,
+            saving: None,
             busy_since: None,
             viewer: Arc::new(viewer),
             state,
@@ -428,16 +405,13 @@ impl Capture {
             cursor_step,
             steps,
             channels,
-            traces,
-            lanes,
-            order,
+            rows,
             annotating: Annotating::new(opened.sidecar, opened.placed, opened.problems),
             decoding: Decoding::new(tables, decode_problem),
             navigating: Navigating::default(),
             folding: Folding::default(),
             stored,
-            had: Left::default(),
-            forgotten: false,
+            had: Some(Left::default()),
             before: None,
             length,
             press: None,
@@ -459,7 +433,7 @@ impl Capture {
     /// persistence tables, and the catalog the stepper and the Annotations panel read.
     fn begin(&mut self, ctx: &egui::Context, recipe: Recipe) {
         if !recipe.analyses.is_empty() {
-            (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
+            self.decode(ctx, recipe);
         }
         (self.folding).read_tables(&self.viewer, &self.channels);
         (self.navigating.navigation).load(ctx, vec![Arc::clone(&self.viewer)]);
@@ -604,6 +578,11 @@ impl Capture {
         self.write_recipe(ctx, text);
     }
 
+    /// Decodes with `recipe` in place of the decoders running.
+    fn decode(&mut self, ctx: &egui::Context, recipe: Recipe) {
+        (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
+    }
+
     /// The decoders' tables' TOML into the document, or why they can't be written, which the
     /// state line then says: the sidecar read first where it isn't.
     fn write_recipe(&mut self, ctx: &egui::Context, text: Result<String, String>) {
@@ -718,21 +697,19 @@ impl Capture {
     /// The channels shown, in the order of their rows.
     #[cfg(test)]
     pub fn rows(&self) -> Vec<usize> {
-        (self.order.iter().copied())
-            .filter(|&c| self.shows(c))
-            .collect()
+        self.rows.shown().collect()
     }
 
     /// Every channel, in the order the graph's rows take them.
     #[cfg(test)]
     pub fn order(&self) -> &[usize] {
-        &self.order
+        &self.rows.order
     }
 
     /// The traces shown, in the order the graph takes them: the first supplies the overview.
     #[cfg(test)]
     pub fn trace_order(&self) -> Vec<usize> {
-        self.traces.iter().map(|t| t.channel).collect()
+        self.rows.traces.iter().map(|t| t.channel).collect()
     }
 
     /// Selects `span`, as a drag along the time axis does.
@@ -745,8 +722,7 @@ impl Capture {
     #[cfg(test)]
     pub fn decode_with(&mut self, ctx: &egui::Context, recipe: Recipe) {
         let written = self.decoding.recipe.clone();
-        self.decoding
-            .start(ctx, &self.source, &self.annotating.viewed, recipe);
+        self.decode(ctx, recipe);
         self.decoding.recipe = written;
     }
 
@@ -806,11 +782,10 @@ impl Capture {
         self.cursors.resolved_ticks()
     }
 
-    /// Whether the plot's data has been on its way for `crate::STALL` seconds of input time at
+    /// Whether the plot's data has been on its way for `STALL` seconds of input time at
     /// `now`, by the last frame's account.
     pub fn stalled(&self, now: f64) -> bool {
-        self.busy_since
-            .is_some_and(|since| now - since >= crate::STALL)
+        self.busy_since.is_some_and(|since| now - since >= STALL)
     }
 
     /// Notes when the viewer went busy, each frame, and asks for the frame that says it stalled.
@@ -824,24 +799,23 @@ impl Capture {
             (true, None) => Some(now),
         };
         if let Some(since) = self.busy_since
-            && now - since < crate::STALL
+            && now - since < STALL
         {
-            ctx.request_repaint_after_secs((since + crate::STALL - now) as f32);
+            ctx.request_repaint_after_secs((since + STALL - now) as f32);
         }
     }
 
-    /// The status at the foot where no problem shows: how far a Save has got, what the navigation
-    /// is under way with, else where a copy of the notes went, or their save state while there are
-    /// changes not saved, why the decoders' change didn't go into the sidecar, or while the form is
-    /// open, that they are; else what reading the annotations left out, or what a conversion found.
+    /// The status at the foot where no problem shows: what the navigation is under way with, else
+    /// where a copy of the notes went, or their save state while there are changes not saved, why
+    /// the decoders' change didn't go into the sidecar, or while the form is open, that they are;
+    /// else what reading the annotations left out, or what a conversion found.
     pub fn status_line(&self) -> Option<String> {
-        let saving = || self.stage.shaping().and_then(Shaping::saves);
         let notes = self.annotating.editing.document().and_then(|d| {
             let says = d.changed() || d.unwritten().is_some() || self.annotating.editor_open;
             let state = Some(d.state()).filter(|state| says && !state.is_empty());
             d.notice().map(str::to_owned).or(state)
         });
-        (saving().or_else(|| self.navigating.status()))
+        (self.navigating.status())
             .or(notes)
             .or_else(|| self.navigating.left_out_line())
             .or_else(|| self.found())
@@ -852,8 +826,8 @@ impl Capture {
         match &self.stage {
             Stage::Recording | Stage::Followed(_) => None,
             // The list says it itself.
-            Stage::Shaped(_) | Stage::Merge { .. } if self.tabs.open == Some(Tab::Channels) => None,
-            Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => shaping.found(),
+            Stage::Shaped(_) if self.tabs.open == Some(Tab::Channels) => None,
+            Stage::Shaped(shaping) => shaping.found(),
             Stage::Saved(saved) => saved.found(),
         }
     }
@@ -946,19 +920,6 @@ impl Capture {
         })
     }
 
-    /// Why no other recording can be added to merge with this one, where none can.
-    pub fn unmergeable(&self) -> Option<&'static str> {
-        if matches!(self.source, Source::Url(_)) {
-            return Some(BY_ADDRESS);
-        }
-        if self.stage.followed().is_some() {
-            return Some(UNFINISHED);
-        }
-        (self.stage.shaping())
-            .is_some_and(Shaping::saving)
-            .then_some(SAVING)
-    }
-
     /// The notes have changes that a Save of their own writes: a capture's go into the recording
     /// its own Save writes.
     pub fn notes_changed(&self) -> bool {
@@ -983,37 +944,10 @@ impl Capture {
         }
     }
 
-    /// What Save writes now, or why it writes nothing.
-    pub fn to_save(&self) -> Result<Saves, &'static str> {
-        match (self.stage.shaping(), self.annotating.editing.document()) {
-            (Some(shaping), _) if shaping.saving() => Err(SAVING),
-            (Some(_), _) => Ok(Saves::Capture),
-            (None, _) if self.stage.followed().is_some() && self.editing_changed() => {
-                Err(UNFINISHED)
-            }
-            (None, Some(notes)) => notes.unsaved().map_or(Ok(Saves::Notes), Err),
-            (None, None) => Err(annotation_edit::NOTHING_TO_SAVE),
-        }
-    }
-
     /// Has the notes read, where nothing has: the File menu, which saves them elsewhere.
     pub fn read_notes(&mut self, ctx: &egui::Context) {
-        if self.unnoted().is_none() && matches!(self.annotating.editing, Editing::Idle) {
+        if self.off(Offer::Annotate).is_none() && matches!(self.annotating.editing, Editing::Idle) {
             self.open_document(ctx);
-        }
-    }
-
-    /// Why the notes can't be saved elsewhere now, where they can't.
-    pub fn uncopied(&self) -> Option<&'static str> {
-        match (&self.stage, self.annotating.editing.document()) {
-            (Stage::Merge { .. }, _) => Some(MERGE_UNEDITED),
-            (Stage::Shaped(_), _) => Some(annotation_edit::HELD),
-            (Stage::Followed(_), _) => Some(UNFINISHED),
-            (_, None) => Some(match self.annotating.editing {
-                Editing::Failed(_) => UNREADABLE,
-                _ => UNREAD,
-            }),
-            (_, Some(notes)) => notes.uncopied(),
         }
     }
 
@@ -1074,7 +1008,7 @@ impl Capture {
         // every stored one.
         self.order_first(groups.iter().flat_map(|(_, cs)| cs.clone()).collect());
         let mut shaping = Shaping::merging(
-            &merging,
+            merging,
             self.source.name(),
             &self.channels,
             self.spans(),
@@ -1083,25 +1017,19 @@ impl Capture {
         );
         shaping.shape.set_groups(groups);
         shaping.shape.set_steps(self.steps.clone());
-        self.stage = Stage::Merge { merging, shaping };
+        self.stage = Stage::Shaped(Box::new(shaping));
         self.tabs.show(Tab::Channels);
         if let Some(fields) = fields {
             self.restore_fields(fields);
         }
     }
 
-    /// Puts the rows of `first` first, in that order, the rest after them as they were.
+    /// Puts the rows of `first` first in a recording just opened, whose traces are all fitted.
     fn order_first(&mut self, first: Vec<usize>) {
-        let rest: Vec<usize> = (self.order.iter().copied())
-            .filter(|c| !first.contains(c))
-            .collect();
-        self.order = [first, rest].concat();
-        self.traces = (self.ordered(analog).into_iter())
-            .filter_map(|c| self.traces.iter().find(|t| t.channel == c).copied())
-            .collect();
-        self.lanes = (self.ordered(lane).into_iter())
-            .filter(|c| self.lanes.contains(c))
-            .collect();
+        let shown: Vec<usize> = self.rows.shown().collect();
+        self.rows.put_first(first);
+        let order = std::mem::take(&mut self.rows.order);
+        self.rows = Rows::new(&self.channels, order, &shown);
     }
 
     /// `fields`, kept from another list, on this one: each channel shown as its row is taken.
@@ -1110,7 +1038,7 @@ impl Capture {
             return;
         };
         for (channel, taken) in shaping.restore_fields(&fields) {
-            self.set_shown(channel, taken);
+            self.rows.set(channel, taken);
         }
         self.show_derived();
     }
@@ -1120,7 +1048,7 @@ impl Capture {
     fn show_derived(&mut self) {
         for channel in 0..self.channels.len() {
             if matches!(self.channels[channel].kind, ChannelKind::Derived { .. }) {
-                self.set_shown(channel, self.saves(channel));
+                self.rows.set(channel, self.saves(channel));
             }
         }
     }
@@ -1150,184 +1078,8 @@ impl Capture {
         let shaping = Shaping::new(first, &self.channels, spans, self.timebase, begin_s);
         // One worked out from others stands under the first of them, as in the list.
         self.order_first(shaping.order());
-        self.stage = Stage::Shaped(shaping);
+        self.stage = Stage::Shaped(Box::new(shaping));
         self.tabs.show(Tab::Channels);
-    }
-
-    /// Whether the shaped capture or merge can be saved as the list stands; where it can't, the
-    /// row at the foot says why.
-    pub fn save_check(&mut self) -> bool {
-        let (checked, shaping) = match &mut self.stage {
-            Stage::Merge { merging, shaping } => {
-                let settings = shaping.merge_settings(merging, String::new());
-                (settings.map(drop), shaping)
-            }
-            Stage::Shaped(shaping) => (shaping.chosen().map(drop), shaping),
-            Stage::Recording | Stage::Followed(_) | Stage::Saved(_) => return false,
-        };
-        match checked {
-            Ok(()) => true,
-            Err(why) => {
-                shaping.problem = Some(why);
-                false
-            }
-        }
-    }
-
-    /// Where Save offers to write: where it last wrote, else where the converted capture stands,
-    /// `<stem>.tickwave` beside the capture; a merge's, its recordings' stems joined by `+` beside
-    /// the first.
-    pub fn save_destination(&self) -> PathBuf {
-        (self.stage.shaping())
-            .and_then(|s| s.last.clone())
-            .unwrap_or_else(|| self.path())
-    }
-
-    /// Saves the shaped capture to `destination` on a worker, `progress` counting its passes, with
-    /// the notes and decoders on it, to open as the view stands: the list's settings, or, where
-    /// they are what the first conversion took, a copy of its recording. A merge's recordings are
-    /// merged with the list's settings, the generator files it bundles named after `destination`,
-    /// as `tickwave merge` names them after its output.
-    pub fn start_save(
-        &mut self,
-        ctx: &egui::Context,
-        destination: PathBuf,
-        progress: Arc<Progress>,
-    ) {
-        let opens = self.opens();
-        let decoders = self.decoders_by_saved_name();
-        if let Stage::Merge { merging, shaping } = &mut self.stage {
-            let stem = stem_of(&crate::source::filename(&destination));
-            match shaping.merge_settings(merging, stem) {
-                Ok(settings) => {
-                    let plan = MergePlan {
-                        inputs: merging.inputs.clone(),
-                        settings,
-                        decoders,
-                        opens,
-                        destination,
-                    };
-                    shaping.save_merge(ctx, plan, progress);
-                }
-                Err(why) => shaping.problem = Some(why),
-            }
-            return;
-        }
-        let first = match &self.source {
-            Source::Converted(c) => c.spool.reopen().ok(),
-            _ => None,
-        };
-        let carried = self.carried();
-        let Stage::Shaped(shaping) = &mut self.stage else {
-            return;
-        };
-        match shaping.chosen() {
-            Ok(chosen) => {
-                let carry = Carry {
-                    carrying: carried,
-                    kept: shaping.kept(&chosen),
-                    opens,
-                };
-                shaping.save(ctx, chosen, carry, first, destination, progress)
-            }
-            Err(why) => shaping.problem = Some(why),
-        }
-    }
-
-    /// How the view stands, by the names and on the axis of what Save writes: the first recording
-    /// of a merge where its alignment puts it. A view of all the data as captured has no window,
-    /// though a channel moved ends past it.
-    fn opens(&self) -> Opens {
-        let shaping = self.stage.shaping();
-        let named = self.saved_names();
-        let end = shaping.map_or_else(|| self.viewer.recording(|r| r.length()), Shaping::end);
-        let window = match &self.state.window {
-            Window::At(window) if window.start <= 0 && window.end >= end => None,
-            Window::At(window) => {
-                let mut axis = (self.viewer).recording(|r| Axis::of(r.timebase(), r.sources()));
-                if self.stage.merging().is_some() {
-                    axis.origin += shaping.map_or(0, |s| s.shape.align(0));
-                }
-                Some((window.clone(), axis))
-            }
-            Window::Follow { .. } => None,
-        };
-        Opens {
-            channels: (self.order.iter().copied())
-                .filter(|&c| self.shows(c) && self.saves(c))
-                .map(|c| named[c].clone())
-                .collect(),
-            window,
-        }
-    }
-
-    /// Each channel's name in what Save writes: the one typed for it, else its own.
-    fn saved_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.channels.iter().map(|c| c.name.clone()).collect();
-        for (c, name) in (self.stage.shaping())
-            .map(Shaping::names)
-            .unwrap_or_default()
-        {
-            names[c] = name;
-        }
-        names
-    }
-
-    /// The decoders running, reading the channels Save writes by the names it gives them, and how
-    /// many of them read one it leaves out.
-    fn decoders_by_saved_name(&self) -> Carried {
-        let tables = self.decoding.recipe.to_tables();
-        let names = self.saved_names();
-        let named = |name: &str| {
-            let c = self.channels.iter().position(|c| c.name == name)?;
-            self.saves(c).then(|| names[c].clone())
-        };
-        let decode = carry::decoders(&tables, named);
-        Carried {
-            decoders: tables.len() - decode.len(),
-            decode,
-            ..Default::default()
-        }
-    }
-
-    /// Whether channel `c` has its row in the view.
-    fn shows(&self, c: usize) -> bool {
-        self.lanes.contains(&c) || self.traces.iter().any(|t| t.channel == c)
-    }
-
-    /// Whether Save writes channel `c`: one whose row the list takes, or a merge's derived one, which
-    /// has no row, of two it takes. One of a capture that has no row was removed.
-    fn saves(&self, c: usize) -> bool {
-        let row = |c| self.stage.shaping().and_then(|s| s.taken(c));
-        match (row(c), &self.channels[c].kind, &self.stage) {
-            (Some(false), ..) => false,
-            (_, &ChannelKind::Derived { operands: (a, b) }, Stage::Merge { .. }) => {
-                row(a).unwrap_or(true) && row(b).unwrap_or(true)
-            }
-            (Some(true), ..) => true,
-            (None, ChannelKind::Derived { .. }, _) => self.stage.shaping().is_none(),
-            (None, ..) => true,
-        }
-    }
-
-    /// What Save carries into the recording it writes, where there are notes or decoders on the
-    /// shaped capture: its sidecar's text, and the header it's held to.
-    pub fn carried(&self) -> Option<Carrying> {
-        self.stage.shaping()?;
-        let Some(doc) = self.annotating.editing.document() else {
-            // Not read yet: what it was converted again with, to add a channel.
-            let sidecar = self.annotating.sidecar.as_ref()?;
-            let header = Arc::clone(&self.stage.shaping()?.first()?.header);
-            return Some(Carrying {
-                hand: sidecar.hand.clone(),
-                header,
-            });
-        };
-        if doc.notes() == 0 && self.decoding.recipe.analyses.is_empty() {
-            return None;
-        }
-        let (hand, header) = doc.carrying();
-        Some(Carrying { hand, header })
     }
 
     /// `op` applied to the annotation document, once it is read: false while it isn't, or while a
@@ -1344,13 +1096,6 @@ impl Capture {
         self.annotating.editing.document()
     }
 
-    /// Cancels a Save under way, its partial file gone once this returns, or a few seconds on.
-    pub fn stop_save(&mut self) {
-        if let Some(shaping) = self.stage.shaping_mut() {
-            shaping.stop_save();
-        }
-    }
-
     /// Removes its spool files, and those of the capture Save wrote this from, as the process is
     /// about to end: any thread that holds a source would keep its file past that. One that reads a
     /// file has it open, and isn't waited for.
@@ -1365,24 +1110,6 @@ impl Capture {
         if let Stage::Saved(saved) = &self.stage {
             saved.again.remove_spools();
         }
-    }
-
-    /// The recording a Save under way wrote, opened, once it has; a Save that failed says why on
-    /// the toolbar's line.
-    pub fn poll_save(&mut self) -> Option<Written> {
-        let shaping = self.stage.shaping_mut()?;
-        match shaping.poll_save()? {
-            Ok(written) => Some(written),
-            Err(why) => {
-                shaping.problem = Some(why);
-                None
-            }
-        }
-    }
-
-    /// The capture is shaped, and what Save would write isn't the capture as converted.
-    pub fn capture_changed(&self) -> bool {
-        self.stage.shaping().is_some_and(Shaping::changed)
     }
 
     /// The capture to convert again with the channels `adding`.
@@ -1411,27 +1138,24 @@ impl Capture {
             let name = &shown.channels.get(c)?.name;
             self.channels.iter().position(|i| i.name == *name)
         };
-        self.order = taken.iter().map(|&(c, _)| c).collect();
         let rest = (0..self.channels.len()).filter(|c| !taken.iter().any(|(t, _)| t == c));
-        self.order.extend(rest);
-        let traces: Vec<TraceState> = (shown.traces.iter())
-            .filter_map(|t| {
-                Some(TraceState {
-                    channel: now(t.channel)?,
-                    y: t.y,
-                })
-            })
+        let order = taken.iter().map(|&(c, _)| c).chain(rest).collect();
+        let shows: Vec<usize> = (taken.iter())
+            .filter_map(|&(c, taken)| taken.then_some(c))
             .collect();
+        let mut rows = Rows::new(&self.channels, order, &shows);
+        for was in &shown.rows.traces {
+            let trace = (rows.traces.iter_mut()).find(|t| Some(t.channel) == now(was.channel));
+            if let Some(trace) = trace {
+                trace.y = was.y;
+            }
+        }
         let heights = (shown.state.heights.iter())
             .filter_map(|(&c, &h)| Some((now(c)?, h)))
             .collect();
         self.state = shown.state.clone();
         self.state.heights = heights;
-        self.traces = traces;
-        self.lanes.clear();
-        for c in 0..self.channels.len() {
-            self.set_shown(c, taken.contains(&(c, true)));
-        }
+        self.rows = rows;
         self.cursors = std::mem::take(&mut shown.cursors);
         self.tabs = shown.tabs;
         self.annotating.editor_open = shown.annotating.editor_open;
@@ -1450,24 +1174,24 @@ impl Capture {
     /// A setup read, once it is: the rows in its order, those it hides hidden, and its decoders in
     /// place of the capture's, where it has any that read its channels.
     pub fn poll_setup(&mut self, ctx: &egui::Context) {
+        // A Save under way keeps the list as it was when pressed, so the setup waits for it.
+        if self.saving() {
+            return;
+        }
         let taken = self.stage.shaping_mut().and_then(Shaping::poll_setup);
         let Some(TakenSetup { rows, decoders }) = taken else {
             return;
         };
-        let rest: Vec<usize> = (self.order.iter().copied())
-            .filter(|c| !rows.iter().any(|(r, _)| r == c))
-            .collect();
-        self.order = rows.iter().map(|&(c, _)| c).chain(rest).collect();
+        self.rows.put_first(rows.iter().map(|&(c, _)| c).collect());
         for (channel, shown) in rows {
-            self.set_shown(channel, shown);
+            self.rows.set(channel, shown);
         }
         if decoders.is_empty() {
             return;
         }
         match Recipe::from_tables(&decoders) {
             Ok(recipe) => {
-                self.decoding
-                    .start(ctx, &self.source, &self.annotating.viewed, recipe);
+                self.decode(ctx, recipe);
                 self.write_recipe(ctx, annotations::recipe_text(&decoders));
             }
             Err(why) => self.decoding.problem = Some(why.to_string()),
@@ -1478,42 +1202,11 @@ impl Capture {
     /// in the order, and the list follows.
     fn follow_shape(&mut self, change: ShapeChange) {
         if let ShapeChange::Reordered { channel, before } = change {
-            self.order.retain(|&c| c != channel);
-            let at = before.and_then(|b| self.order.iter().position(|&c| c == b));
-            self.order.insert(at.unwrap_or(self.order.len()), channel);
+            self.rows.move_to(channel, before);
         }
         if let Some(shaping) = self.stage.shaping_mut() {
-            shaping.follow(change, &self.order);
+            shaping.follow(change, &self.rows.order);
         }
-    }
-
-    /// Shows or hides `channel`'s row, the rest as they are, in the order.
-    fn set_shown(&mut self, channel: usize, shown: bool) {
-        if analog(self.channels[channel].kind) {
-            self.traces = (self.ordered(analog).into_iter())
-                .filter_map(|c| {
-                    let now = self.traces.iter().find(|t| t.channel == c).copied();
-                    match c == channel {
-                        true => shown.then(|| now.unwrap_or_else(|| TraceState::new(c))),
-                        false => now,
-                    }
-                })
-                .collect();
-        } else {
-            self.lanes = (self.ordered(lane).into_iter())
-                .filter(|&c| match c == channel {
-                    true => shown,
-                    false => self.lanes.contains(&c),
-                })
-                .collect();
-        }
-    }
-
-    /// The channels `kind` takes, in the rows' order.
-    fn ordered(&self, kind: fn(ChannelKind) -> bool) -> Vec<usize> {
-        (self.order.iter().copied())
-            .filter(|&index| kind(self.channels[index].kind))
-            .collect()
     }
 
     /// This frame's line of the timing log: what the graph drew last, then the panel's reads.
@@ -1545,7 +1238,7 @@ impl Capture {
     pub fn keep_fitted(&mut self, on: bool) {
         self.fitted = on;
         if on {
-            for trace in &mut self.traces {
+            for trace in &mut self.rows.traces {
                 trace.y = Y::Fit;
             }
         }
@@ -1642,27 +1335,10 @@ impl Capture {
         self.decoding.decode.as_mut()?.1.panel.take_export()
     }
 
-    /// Why there's nothing to take a picture of, where there isn't.
-    pub fn unpictured(&self) -> Option<&'static str> {
-        self.nothing_shown().then_some(NO_CHANNEL)
-    }
-
-    /// Why Export… has nothing to write, where it hasn't.
-    pub fn unexported(&self) -> Option<&'static str> {
-        if self.stage.shaping().is_some() {
-            Some(UNSAVED)
-        } else if self.stage.followed().is_some() {
-            Some(UNFINISHED)
-        } else {
-            (self.traces.is_empty() && self.lanes.is_empty()).then_some(NO_CHANNEL)
-        }
-    }
-
     /// Export…'s form for what the view shows, opened by `opener`.
     pub fn export_form(&self, opener: egui::Id) -> export_form::Form {
-        let shown: Vec<String> = (self.order.iter())
-            .filter(|&&c| self.lanes.contains(&c) || self.traces.iter().any(|t| t.channel == c))
-            .map(|&c| self.channels[c].name.clone())
+        let shown: Vec<String> = (self.rows.shown())
+            .map(|c| self.channels[c].name.clone())
             .collect();
         let hidden = self.channels.len() - shown.len();
         // A persistence view shows no one span of the recording.
@@ -1682,7 +1358,7 @@ impl Capture {
 
     /// No plot is drawn. A persistence view shows its table's channels, whichever the reader chose.
     fn nothing_shown(&self) -> bool {
-        self.traces.is_empty() && self.lanes.is_empty() && self.folding.persistence.is_none()
+        self.rows.none() && self.folding.persistence.is_none()
     }
 
     /// Draws the plot in `ui`, and gives the graph, where there is one. `tab` is the panel's, open
@@ -1708,12 +1384,12 @@ impl Capture {
         let hidden = match self.folding.persistence {
             Some(_) => 0,
             None => (0..self.channels.len())
-                .filter(|&c| self.saves(c) && !self.shows(c))
+                .filter(|&c| self.saves(c) && !self.rows.shows(c))
                 .count(),
         };
         let whole = ui.available_height();
         self.decoding.record_line(ui, palette, hidden);
-        let has_trace = !self.traces.is_empty();
+        let has_trace = !self.rows.traces.is_empty();
         let strip_space = if has_trace {
             STRIP_HEIGHT + ui.spacing().item_spacing.y
         } else {
@@ -1744,18 +1420,22 @@ impl Capture {
                 let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
                 let names: Vec<(usize, &str)> =
                     typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
-                let mut graph =
-                    Graph::traces(&self.viewer, &mut self.state, palette, &mut self.traces)
-                        .lanes(&self.lanes)
-                        .order(&self.order)
-                        .cursors(&mut self.cursors)
-                        .press(press)
-                        .motion(escapement_tickwave_desktop::motion(ui.ctx()))
-                        .window_statistics(false)
-                        .value_gestures(!self.fitted)
-                        .persistence(self.folding.persistence.as_deref())
-                        .grips(!self.picture.next())
-                        .follow_zoomed(false);
+                let mut graph = Graph::traces(
+                    &self.viewer,
+                    &mut self.state,
+                    palette,
+                    &mut self.rows.traces,
+                )
+                .lanes(&self.rows.lanes)
+                .order(&self.rows.order)
+                .cursors(&mut self.cursors)
+                .press(press)
+                .motion(escapement_tickwave_desktop::motion(ui.ctx()))
+                .window_statistics(false)
+                .value_gestures(!self.fitted)
+                .persistence(self.folding.persistence.as_deref())
+                .grips(!self.picture.next())
+                .follow_zoomed(false);
                 if let Some(shaping) = self.stage.shaping_mut() {
                     graph = graph.shaping(&mut shaping.shape).names(&names);
                 }
@@ -1793,7 +1473,8 @@ impl Capture {
                         self.bring(ui.ctx(), Tab::Annotations);
                         // While editing, the form takes it, asking first where it has changes.
                         if self.annotating.editor_open {
-                            self.annotating.editing.pick_id(&note.id, false);
+                            let pick = FormOn::Pick(note.id.clone(), false);
+                            self.annotating.editing.form_on(pick);
                         }
                     }
                     #[cfg(feature = "figures")]

@@ -465,7 +465,8 @@ fn trim_to_the_selection_trims_every_channel() {
 /// for files that can't open at all.
 #[test]
 fn a_shaped_capture_takes_no_sidecar() {
-    use crate::files::{CAPTURE_SIDECAR, NOTHING_HERE};
+    use crate::capture::CAPTURE_SIDECAR;
+    use crate::files::NOTHING_HERE;
     let (ctx, mut app) = shaped();
     let clk = channel(&app, "digital_4_0");
     let shaping = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
@@ -1011,11 +1012,11 @@ fn a_captures_item_is_for_no_page() {
     let mut app = decoding_swd(&ctx);
     decoded(&mut app, &ctx, "swd/transfer/377095057").unwrap();
     (app.capture.as_mut().unwrap()).set_window(377_100_000..377_135_000);
-    let t = std::time::Instant::now();
-    while app.capture.as_ref().unwrap().viewer_busy() {
-        assert!(t.elapsed() < crate::testing::HANGS);
-        quiet(&mut app, &ctx);
-    }
+    // A frame asks for the window; before it, nothing is under way.
+    quiet(&mut app, &ctx);
+    until(&mut app, &ctx, "the window's items", |app| {
+        !app.capture.as_ref().unwrap().viewer_busy()
+    });
     let nodes = quiet(&mut app, &ctx);
     let named = |starts: &str| {
         let found = nodes.iter().find(|(l, _)| l.starts_with(starts));

@@ -5,9 +5,9 @@ use std::ops::Range;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
-/// What stays as it is in an address of one file: `#`, `?`, `%` and `:` are characters of a name
-/// like any other.
-const NAME: &AsciiSet = &NON_ALPHANUMERIC
+/// What an address of one file escapes: `#`, `?`, `%` and `:` are characters of a name like any
+/// other.
+pub const NAME: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'.')
     .remove(b'_')

@@ -129,7 +129,6 @@ impl Capture {
             Arc::clone(&self.viewer),
             self.annotating.sidecar.clone(),
             self.channels.clone(),
-            None,
             Mode {
                 placed: self.annotating.placed,
                 held: false,

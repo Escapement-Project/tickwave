@@ -1,3 +1,6 @@
+//! A recording's sidecar as the viewer holds it, the hand-written file and those it includes, and
+//! how it is read and written on disk.
+
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -10,7 +13,7 @@ use escapement_tickwave_egui::view::format::{
 use escapement_tickwave_files::Staged;
 use escapement_tickwave_import::sidecar;
 
-use crate::source::filename;
+use crate::folders::filename;
 
 #[derive(Clone, Debug)]
 pub struct Sidecar {

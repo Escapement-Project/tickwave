@@ -14,7 +14,7 @@ use escapement_tickwave_viewing::open::Request;
 use super::handed::{listening, request, takes};
 use super::menus::{LEAST, WIDE, drawn as drawn_in, find, sent, tapped};
 use super::*;
-use crate::capture::{FOLLOWING, GROWING, QUIET, Saves, UNFINISHED};
+use crate::capture::{FOLLOWING, GROWING, Offer, QUIET, Saves, UNFINISHED, UNFINISHED_SIDECAR};
 use crate::testing::{HANGS, Node, Recorder, STEP};
 
 const REPAIR: &str = "Repair a copy…";
@@ -477,13 +477,12 @@ fn another_recording_in_its_place_is_said() {
 fn what_needs_it_finished_says_so() {
     let mut w = Window::new();
     let capture = w.capture();
-    assert_eq!(capture.unmergeable(), Some(UNFINISHED));
-    assert_eq!(capture.uncopied(), Some(UNFINISHED));
+    assert_eq!(capture.off(Offer::Add), Some(UNFINISHED));
+    assert_eq!(capture.off(Offer::CopyNotes), Some(UNFINISHED));
     assert!(capture.leaving().is_none());
-    assert_eq!(w.app.shown(), Shown::Unfinished);
     let sidecar = w.dir.path().join("growing.annotations.toml");
     let refused = w.app.refused(&[sidecar]);
-    assert_eq!(refused.as_deref(), Some(files::UNFINISHED_SIDECAR));
+    assert_eq!(refused.as_deref(), Some(UNFINISHED_SIDECAR));
     let nodes = w.frame(vec![]);
     assert!(!nodes.iter().any(|n| n.label == "Save"));
 }

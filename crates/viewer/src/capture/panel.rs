@@ -10,12 +10,13 @@ use escapement_tickwave_egui::split::Split;
 use super::Capture;
 use super::right_click::On;
 use crate::annotation_edit::Document;
-use crate::asked::READ_BY;
 use crate::capture_list::Listed;
 use crate::keys::{self, APP};
 use crate::look;
 use crate::side::{MARGIN, Room, Seat, Size, Tab};
 
+/// The details' label for the same.
+pub const READ_BY: &str = "Read by programs";
 /// A decoder's row, and how many of them show at most: past that they scroll. A low panel shows
 /// fewer, as many as this share of it holds.
 const ROW: f32 = 34.0;
@@ -198,7 +199,7 @@ impl Capture {
         });
         if start {
             self.decoding.problem = None;
-            self.start_decoding(ui.ctx(), Recipe::default());
+            self.decode(ui.ctx(), Recipe::default());
         }
         let Some((decode, state)) = &mut self.decoding.decode else {
             look::band(ui, |ui| ui.label(look::quiet(ui, "No decoders yet.")));
@@ -259,15 +260,11 @@ impl Capture {
     fn add_decoder(&mut self, ui: &mut Ui) {
         if self.decoding.decode.is_none() {
             self.decoding.problem = None;
-            self.start_decoding(ui.ctx(), Recipe::default());
+            self.decode(ui.ctx(), Recipe::default());
         }
         if let Some((_, state)) = &mut self.decoding.decode {
             state.add_decoder(ui);
         }
-    }
-
-    fn start_decoding(&mut self, ctx: &egui::Context, recipe: Recipe) {
-        (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
     }
 
     /// The recording's details, a label and a value a row, the last saying when a program `read`

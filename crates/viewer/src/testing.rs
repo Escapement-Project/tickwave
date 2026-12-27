@@ -1,10 +1,14 @@
 //! What the viewer's tests read from a frame's output, and the events they send it.
 
+use std::cell::Cell;
 use std::io::Write as _;
 use std::path::PathBuf;
+use std::sync::{Condvar, Mutex, MutexGuard};
+use std::thread::ThreadId;
 
 use eframe::egui;
 use egui::accesskit;
+use escapement_tickwave_egui::Viewer;
 use escapement_tickwave_format::header::{
     AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
     SourceHeader,
@@ -350,5 +354,72 @@ impl Recorder {
             self.file.write_all(&self.writer.take_output()).unwrap();
         }
         self.file.write_all(&self.writer.take_output()).unwrap();
+    }
+}
+
+/// What waits, by the viewer's address and the gate's name ("preview", "catalog"), each with
+/// the thread that holds it: the frame's.
+static HELD: Mutex<Vec<(usize, &'static str, ThreadId)>> = Mutex::new(Vec::new());
+static TURN: Condvar = Condvar::new();
+
+/// Holds `viewer`'s previews on their workers until the guard drops; one reached on the
+/// calling thread, the frame's, panics.
+pub fn hold(viewer: &Viewer) -> Held {
+    hold_at(viewer, "preview")
+}
+
+/// Holds `viewer`'s catalog reads the same way.
+pub fn hold_catalog(viewer: &Viewer) -> Held {
+    hold_at(viewer, "catalog")
+}
+
+fn hold_at(viewer: &Viewer, what: &'static str) -> Held {
+    let at = viewer as *const Viewer as usize;
+    held().push((at, what, std::thread::current().id()));
+    Held(at, what)
+}
+
+/// The held viewers, whatever a test that panicked holding them left.
+fn held() -> MutexGuard<'static, Vec<(usize, &'static str, ThreadId)>> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub struct Held(usize, &'static str);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        held().retain(|(at, what, _)| (*at, *what) != (self.0, self.1));
+        TURN.notify_all();
+    }
+}
+
+thread_local! {
+    /// The thread draws a test's frame: nothing that waits or builds the list may run there.
+    static ON_FRAME: Cell<bool> = const { Cell::new(false) };
+}
+
+/// `run` on the frame's thread, as a frame: `on_frame` says so while it runs.
+pub fn as_frame<T>(run: impl FnOnce() -> T) -> T {
+    ON_FRAME.set(true);
+    let out = run();
+    ON_FRAME.set(false);
+    out
+}
+
+pub fn on_frame() -> bool {
+    ON_FRAME.get()
+}
+
+pub fn gate(viewer: &Viewer, what: &'static str) {
+    let at = viewer as *const Viewer as usize;
+    let me = std::thread::current().id();
+    let mut guard = held();
+    while let Some(&(_, _, frame)) = guard.iter().find(|(a, w, _)| (*a, *w) == (at, what)) {
+        // Let go first: the hold's guard drops as the panic unwinds, and takes the lock.
+        if frame == me {
+            drop(guard);
+            panic!("the frame's thread reached the held {what}");
+        }
+        guard = TURN.wait(guard).unwrap_or_else(|e| e.into_inner());
     }
 }

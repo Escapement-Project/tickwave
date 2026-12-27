@@ -1,11 +1,12 @@
+//! The Measurements tab: what the window, the selection and the cursors hold of each channel, read
+//! on workers.
+
 use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
 
 use egui::{self, RichText};
-use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::probe::{self, PulseFigures};
 use escapement_tickwave_egui::view::readouts::{
@@ -24,30 +25,10 @@ use crate::lines::{
 };
 use crate::look;
 use crate::pairs::{EveryPair, PairSteps, Reads, Went};
+use crate::read::Read;
 
-/// The room a figure's name has before it.
-pub(crate) const NAME: f32 = 58.0;
 /// Between a card's lines.
 const LINES: f32 = 5.0;
-
-/// The least between two reads of the same of a recording that grows, and how many times as long as
-/// the last took.
-const AGAIN: Duration = Duration::from_secs(1);
-const REST: u32 = 4;
-
-/// How long to rest after what `began` then, before it's done again as the recording grows.
-pub(crate) fn rest(began: Instant) -> Instant {
-    Instant::now() + (began.elapsed() * REST).max(AGAIN)
-}
-
-/// Whether that rest still lasts, until `at`; the window is drawn again as it ends.
-pub(crate) fn resting(ctx: &egui::Context, at: Option<Instant>) -> bool {
-    let left = at.and_then(|at| at.checked_duration_since(Instant::now()));
-    if let Some(left) = left {
-        ctx.request_repaint_after(left);
-    }
-    left.is_some()
-}
 
 #[derive(Default)]
 pub struct Measurements {
@@ -61,98 +42,6 @@ pub struct Measurements {
     chosen: Option<usize>,
     /// Every pair of edges like the cursors'.
     pub pairs: EveryPair,
-}
-
-/// A read of the recording off the frame: the ask it answers or is under way for, its job, and
-/// its answer. A newer ask overtakes it.
-pub(crate) struct Read<Q, A> {
-    asked: Option<Q>,
-    job: Option<Pending<A>>,
-    pub(crate) answer: Option<A>,
-    pub(crate) problem: Option<String>,
-    /// The recording has grown since the last job started.
-    grown: bool,
-    /// When that was, and when the same may be read again.
-    began: Option<Instant>,
-    rested: Option<Instant>,
-}
-
-impl<Q, A> Default for Read<Q, A> {
-    fn default() -> Self {
-        Self {
-            asked: None,
-            job: None,
-            answer: None,
-            problem: None,
-            grown: false,
-            began: None,
-            rested: None,
-        }
-    }
-}
-
-impl<Q: Clone + PartialEq + Send + 'static, A: Send + 'static> Read<Q, A> {
-    /// The recording has grown: the same ask is read again, and its answer stays until the next is
-    /// in.
-    pub(crate) fn grew(&mut self) {
-        self.grown = true;
-    }
-
-    /// Asks `ask`. The same ask keeps its job or its answer; another drops them, cancels the job
-    /// under way and starts its own once that has stopped, so one reader at a time reads the file
-    /// however fast the asks change. Where `follows`, another keeps the last answer until its own is
-    /// in, and lets the job under way finish first, so figures come however long the asks go on
-    /// changing.
-    pub(crate) fn ask(
-        &mut self,
-        ctx: &egui::Context,
-        viewer: &Arc<Viewer>,
-        (ask, follows): (Option<Q>, bool),
-        name: &str,
-        read: impl FnOnce(&Recording, &Q, &AtomicBool) -> A + Send + 'static,
-    ) {
-        if self.asked.is_some() && self.asked != ask && !follows {
-            (self.asked, self.answer, self.problem) = (None, None, None);
-            if let Some(job) = &self.job {
-                job.cancel();
-            }
-        }
-        if let Some(job) = &self.job {
-            match job.poll() {
-                Some(Ok(answer)) if self.asked.is_some() => self.answer = Some(answer),
-                Some(Err(Stopped)) if self.asked.is_some() => {
-                    self.problem = Some("The measurement reader stopped.".into());
-                }
-                None => return,
-                _ => {}
-            }
-            self.job = None;
-            self.rested = self.began.map(rest);
-        }
-        let Some(ask) = ask else {
-            return;
-        };
-        let same = self.asked.as_ref() == Some(&ask);
-        if same && (!self.grown || resting(ctx, self.rested)) {
-            return;
-        }
-        self.problem = None;
-        let (viewer, asked) = (Arc::clone(viewer), ask.clone());
-        let job = Pending::cancellable(ctx, name, move |cancel| {
-            // One that grows waits for its readers, and the plot with it: a copy is read.
-            let copy = viewer.recording(|r| r.content_id().is_none().then(|| r.moved(&[])));
-            match copy {
-                Some(Ok(copy)) => read(&copy, &asked, cancel),
-                _ => viewer.recording(|recording| read(recording, &asked, cancel)),
-            }
-        });
-        (self.grown, self.began) = (false, Some(Instant::now()));
-        match job {
-            Ok(job) => self.job = Some(job),
-            Err(error) => self.problem = Some(error.to_string()),
-        }
-        self.asked = Some(ask);
-    }
 }
 
 /// The cursors' readings: each channel shown at A and B, and where B is placed, each digital
@@ -741,10 +630,10 @@ fn grid(ui: &mut egui::Ui, palette: &Palette, named: &[Named]) {
                     cell.inner
                 };
                 let words = look::quiet(ui, name);
-                cell(ui, NAME, words);
+                cell(ui, look::NAME, words);
                 ui.add_space(6.0);
                 let text = RichText::new(value).font(palette.figures.clone());
-                let figure = cell(ui, wide - NAME - 14.0, text);
+                let figure = cell(ui, wide - look::NAME - 14.0, text);
                 live(ui, figure.id);
                 // A label is read out by its value, not by a name given it.
                 let said = format!("{name} {value}");

@@ -45,7 +45,7 @@ pub(super) fn takes(app: &mut App, ctx: &Context, places: &Places, request: Requ
             ..Default::default()
         };
         let mut eframe = eframe::Frame::_new_kittest();
-        let out = annotation_edit::tests::as_frame(|| {
+        let out = crate::testing::as_frame(|| {
             ctx.run_ui(input, |ui| {
                 eframe::App::logic(app, ui.ctx(), &mut eframe);
                 eframe::App::ui(app, ui, &mut eframe)

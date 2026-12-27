@@ -7,14 +7,15 @@ use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::view::format::annotations::{Analysis, View};
 use escapement_tickwave_egui::view::{ChannelInfo, Recording};
-use escapement_tickwave_egui::{TraceState, Window, Y};
+use escapement_tickwave_egui::{Window, Y};
 
-use super::{Capture, Stage, UNFINISHED, UNSAVED, analog, bundled_hand, lane};
+use super::rows::Rows;
+use super::{Capture, Stage, bundled_hand};
 use crate::carry;
 use crate::left::{Changed, Leaving, Left};
 use crate::side::Tab;
 
-const AS_SAVED: &str = "As it was saved";
+pub const AS_SAVED: &str = "As it was saved";
 
 /// What the recording's stored view says of the rows and the stretch, by the recording it is of.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -114,13 +115,11 @@ impl Capture {
     /// The recording as it stands, to be kept; none for a capture or a merge, which has no content
     /// id until it's saved, or for one still being written.
     pub fn leaving(&self) -> Option<Leaving> {
-        if self.forgotten || !self.recorded() {
-            return None;
-        }
+        let had = (self.had.clone()).filter(|_| self.recorded())?;
         Some(Leaving {
             id: self.viewer.recording(|r| r.content_id())?.to_string(),
             now: self.stands(),
-            had: self.had.clone(),
+            had,
         })
     }
 
@@ -128,18 +127,18 @@ impl Capture {
         matches!(self.stage, Stage::Recording | Stage::Saved(_))
     }
 
-    /// The File menu's entry that puts the view and the decoders back as they were saved, and pressed
-    /// again, as the reader had them: its words, and why it's off.
-    pub fn back_entry(&self) -> (&'static str, Option<&'static str>) {
-        if !self.recorded() {
-            let followed = self.stage.followed().map(|_| UNFINISHED);
-            return (AS_SAVED, Some(followed.unwrap_or(UNSAVED)));
+    /// The words of the File menu's entry that puts the view and the decoders back as they were
+    /// saved, and pressed again, as the reader had them.
+    pub fn back_words(&self) -> &'static str {
+        match self.before.is_some() && self.unchanged() {
+            true => "As I had it",
+            false => AS_SAVED,
         }
-        match (self.changes() == Left::default(), &self.before) {
-            (false, _) => (AS_SAVED, None),
-            (true, Some(_)) => ("As I had it", None),
-            (true, None) => (AS_SAVED, Some("Nothing differs from how it was saved")),
-        }
+    }
+
+    /// The view and the decoders are as they were saved.
+    pub(super) fn unchanged(&self) -> bool {
+        self.changes() == Left::default()
     }
 
     /// What that entry does. The notes, the cursors and the panel stay.
@@ -169,8 +168,10 @@ impl Capture {
     /// The file has `left` of the recording `id` now.
     pub fn kept_as(&mut self, id: &str, left: Left) {
         let own = self.viewer.recording(|r| r.content_id());
-        if own.is_some_and(|own| own.to_string() == id) {
-            self.had = left;
+        if let Some(had) = &mut self.had
+            && own.is_some_and(|own| own.to_string() == id)
+        {
+            *had = left;
         }
     }
 
@@ -180,9 +181,9 @@ impl Capture {
         &mut self,
     ) -> (
         &mut std::collections::BTreeMap<usize, f32>,
-        &mut Vec<TraceState>,
+        &mut Vec<escapement_tickwave_egui::TraceState>,
     ) {
-        (&mut self.state.heights, &mut self.traces)
+        (&mut self.state.heights, &mut self.rows.traces)
     }
 
     /// The decoders' ids, and the tab open.
@@ -195,15 +196,13 @@ impl Capture {
 
     /// Nothing is kept of it until it's opened again.
     pub fn forget(&mut self) {
-        self.forgotten = true;
+        self.had = None;
     }
 
     /// How it stands, in what differs from how it was saved.
     fn stands(&self) -> Left {
         let name = |c: usize| self.channels.get(c).map(|c| c.name.clone());
-        let shown: Vec<usize> = (self.order.iter().copied())
-            .filter(|&c| self.shows(c))
-            .collect();
+        let shown: Vec<usize> = self.rows.shown().collect();
         let stretch = match &self.state.window {
             Window::At(window) => part(window.clone(), self.length),
             Window::Follow { .. } => None,
@@ -219,7 +218,7 @@ impl Capture {
             heights: (self.state.heights.iter())
                 .filter_map(|(&c, &height)| Some((name(c)?, height)))
                 .collect(),
-            scales: (self.traces.iter())
+            scales: (self.rows.traces.iter())
                 .filter_map(|t| match t.y {
                     Y::Fixed { low, high } => Some((name(t.channel)?, (low, high))),
                     Y::Fit => None,
@@ -251,7 +250,7 @@ impl Capture {
         if let Some(b) = b {
             self.cursors.place_b_at(b);
         }
-        self.had = left;
+        self.had = Some(left);
     }
 
     /// Stands as `left`: as saved, but for what it has.
@@ -270,24 +269,16 @@ impl Capture {
                 now.stretch = mine.stretch;
             }
         }
-        self.order = ordered(&self.order, &now.shown);
         self.state.window = now.window();
         self.state.heights = (left.heights.iter())
             .filter_map(|(name, &height)| Some((index(name)?, height)))
             .collect();
-        let rows = |kind: fn(_) -> bool| -> Vec<usize> {
-            (self.ordered(kind).into_iter())
-                .filter(|c| now.shown.contains(c))
-                .collect()
-        };
-        let (traces, lanes) = (rows(analog), rows(lane));
-        self.traces = (traces.into_iter())
-            .map(|channel| TraceState {
-                channel,
-                y: self.scale(channel, left),
-            })
-            .collect();
-        self.lanes = lanes;
+        let order = ordered(&self.rows.order, &now.shown);
+        let mut rows = Rows::new(&self.channels, order, &now.shown);
+        for trace in &mut rows.traces {
+            trace.y = self.scale(trace.channel, left);
+        }
+        self.rows = rows;
     }
 
     /// Decodes with the decoders of `left`, else the sidecar's. The document takes them as it takes a
@@ -296,7 +287,7 @@ impl Capture {
         let recipe = self.decoders_of(left);
         if recipe != self.decoding.running() {
             let written = self.decoding.recipe.clone();
-            (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
+            self.decode(ctx, recipe);
             if let Some((decode, _)) = &self.decoding.decode {
                 decode.set_recorded(self.decoding.saved_recipe());
             }

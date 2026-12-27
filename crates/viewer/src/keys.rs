@@ -2,8 +2,7 @@
 //! every key there is, which the Keys window and the menus read.
 
 use eframe::egui::Key;
-pub use escapement_tickwave_egui::keys::ITS_MENU;
-pub use escapement_tickwave_egui::keys::{CHOICES, FORM, KEYS as VIEWS, MENU, Place};
+pub use escapement_tickwave_egui::keys::{CHOICES, FORM, ITS_MENU, KEYS as VIEWS, MENU, Place};
 use escapement_tickwave_egui::keys::{Keys, Press, Table};
 
 /// Whatever has the focus.
