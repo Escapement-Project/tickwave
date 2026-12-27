@@ -18,7 +18,9 @@ toml = { version = "1.2.1", optional = true }
 toml_edit = { version = "0.25.19", optional = true }
 # Without its default features: a reader takes only current zstd frames, so the legacy formats'
 # decoders would be dead code, 70 KB of it in a WASM build.
-zstd = { version = "0.14.3", default-features = false }
+# `experimental` names the parameter that codes bytes outside matches at a fast strategy
+# (`compress::LONG_MATCHES`).
+zstd = { version = "0.14.3", default-features = false, features = ["experimental"] }
 
 [features]
 default = ["encode", "annotations", "toml"]

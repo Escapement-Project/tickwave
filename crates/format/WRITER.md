@@ -79,18 +79,25 @@ It compresses blocks at the level it is given, and overview blocks at zstd level
 level is. Annotation parts are compressed at the level it is given, strips and the annotation bundle
 at the finish. By default the compression of every other frame is spread over the calls after its
 record is made, on the caller's thread. A frame is cut into slices of 8 KiB of decoded bytes from
-its start. While any frame is pending, every call, `take_output` included, compresses the next
-slice, and the slices after it while they fit in 8 KiB together, so no call does much work however
-large a block is. `edges` and `samples`, which take many items in one call, compress a slice for
-each of them, as single calls would, so no more waits after them than after those. Each slice ends a
-zstd block inside the frame, so the frame's bytes depend on the data, the level and the slice, never
-on how the calls fall. Its records leave in file order: a record waits behind the frames before it,
-so a flush's known-through record leaves only after the bytes of that flush's blocks. A closed block
-reaches the output within one call for each slice still to compress of the frames up to and
-including its own. A ready-made option compresses on other threads instead, channels in parallel,
-and gives the same bytes. A digital channel's edges are coded there too: the channel goes on in a
-second list, and gets the first back once it is coded. A block that closes before then is coded by
-the call that closes it. `finish` compresses whatever is still pending.
+its start, or of 32 KiB in a block of edges of more than 128 KiB. While any frame is pending, every
+call, `take_output` included, compresses the next slice, and the frames after it while they fit in 8
+KiB together, so no call does much work however large a block is. `edges` and `samples`, which take
+many items in one call, compress a slice for each of them, as single calls would, so no more waits
+after them than after those. Each slice ends a zstd block inside the frame, so the frame's bytes
+depend on the data and the level, never on how the calls fall. Its records leave in file order: a
+record waits behind the frames before it, so a flush's known-through record leaves only after the
+bytes of that flush's blocks. A closed block reaches the output within one call for each slice still
+to compress of the frames up to and including its own, and for a block of edges one more for each 32
+KiB. A ready-made option compresses on other threads instead, channels in parallel, and gives the
+same bytes. A digital channel's edges are coded there too: the channel goes on in a second list, and
+gets the first back once it is coded. A block that closes before then is coded by the call that
+closes it. `finish` compresses whatever is still pending.
+
+A block of edges is compressed twice, and the shorter frame is written: once at its level, and once
+with matches of 20 bytes and up alone and the other bytes coded by how often each comes. The second
+is a small part of the work, and it wins where the intervals are as random as they look, as a data
+line's often are. From level 18 on, a block of edges in long slices is searched as levels 16 and 17
+search, which takes a fraction of the work and makes files of real traffic smaller.
 
 ## Memory
 

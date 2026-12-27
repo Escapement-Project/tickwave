@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::annotations::View;
 use crate::codec::{get_uleb, put_uleb};
-use crate::compress::{SLICE, Slicer, Slot, compress};
+use crate::compress::{Holds, Making, SLICE, Slicer, Slot, compress};
 use crate::decode::{
     check_declaration, inflate_limited, level_after, lost_after_end, lost_before_start,
 };
@@ -262,7 +262,7 @@ const SAMPLES_AT_ONCE: usize = 1 << 12;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Compression {
-    /// On the caller's thread, a slice of at most 8 KiB of decoded bytes a call, so no call does
+    /// On the caller's thread, a slice of 8 or 32 KiB of decoded bytes a call, so no call does
     /// much work however large a block is. `Writer::edges` compresses a slice for each edge.
     #[default]
     Spread,
@@ -739,12 +739,12 @@ enum Placed {
 }
 
 enum State {
-    /// Compressed here, a slice a call: `out` holds the frame of the first `consumed` bytes.
+    /// Compressed here, a slice a call, from the first on `making`.
     Here {
         raw: Arc<Vec<u8>>,
         level: i32,
-        consumed: usize,
-        out: Vec<u8>,
+        holds: Holds,
+        making: Option<Making>,
     },
     Done {
         raw: Arc<Vec<u8>>,
@@ -3202,16 +3202,23 @@ impl Writer {
     }
 
     fn queue_frame(&mut self, of: FrameOf, section: Section, level: i32) {
+        let holds = match &of {
+            FrameOf::Block { head, .. } => match self.chans[head.channel as usize].data {
+                Data::Digital(_) => Holds::Edges,
+                Data::Analog(_) => Holds::Samples,
+            },
+            _ => Holds::Other,
+        };
         let state = match self.options.compression {
             Compression::Spread => State::Here {
                 raw: section.code(),
                 level,
-                consumed: 0,
-                out: Vec::new(),
+                holds,
+                making: None,
             },
             Compression::Offload => {
                 self.offloaded += 1;
-                State::Off(Slot::spawn(level, || section.code()))
+                State::Off(Slot::spawn(level, holds, || section.code()))
             }
         };
         self.queue.push_back(Item::Frame(of, state));
@@ -3267,22 +3274,14 @@ impl Writer {
                 if at == self.queue.len() {
                     break;
                 }
-                let Item::Frame(_, state) = &mut self.queue[at] else {
-                    unreachable!("a pending item is a frame")
+                let Item::Frame(_, State::Here { raw, level, .. }) = &self.queue[at] else {
+                    unreachable!("a pending item is a frame to compress here")
                 };
-                let State::Here {
-                    raw,
-                    level,
-                    consumed,
-                    ..
-                } = state
-                else {
-                    unreachable!("a pending frame is compressed here")
-                };
-                let next = SLICE.min(raw.len() - *consumed);
+                let next = SLICE.min(raw.len());
                 if spent > 0 && spent + next > budget {
                     break;
                 }
+                spent += next;
                 let level = *level;
                 let si = self.slicer(level)?;
                 let slicer = &mut self.slicers[si];
@@ -3290,20 +3289,17 @@ impl Writer {
                     unreachable!()
                 };
                 let State::Here {
-                    raw, consumed, out, ..
+                    raw, holds, making, ..
                 } = state
                 else {
                     unreachable!()
                 };
-                if *consumed == 0 {
-                    slicer.begin(raw.len())?;
+                if making.is_none() {
+                    *making = Some(slicer.begin(raw, *holds)?);
                 }
-                let end = *consumed + next;
-                slicer.slice(&raw[*consumed..end], end == raw.len(), out)?;
-                *consumed = end;
-                spent += next;
-                if end == raw.len() {
-                    let (raw, frame) = (Arc::clone(raw), std::mem::take(out));
+                let making = making.as_mut().expect("begun above");
+                if let Some(frame) = slicer.step(raw, making)? {
+                    let raw = Arc::clone(raw);
                     *state = State::Done { raw, frame };
                 }
             }

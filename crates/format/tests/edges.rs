@@ -2,6 +2,8 @@
 //! file that `edge`, called for each of them, writes, and refuses what that refuses, with the edges
 //! before it in.
 
+use escapement_tickwave_format::compress::compress;
+use escapement_tickwave_format::decode::{Index, inflate_limited};
 use escapement_tickwave_format::header::{
     Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
 };
@@ -282,4 +284,51 @@ fn an_edge_before_its_channels_start_is_refused_for_that() {
         Err(WriteError::BeforeStart { start: 100, .. })
     ));
     w.edges(1, &[100]).unwrap();
+}
+
+/// Random intervals take less room with long matches alone, whatever compresses them. A call
+/// finds those in 32 KiB, and compresses 8 KiB of a block this short at its level.
+#[test]
+fn a_block_of_edges_is_written_as_the_shorter_of_two_frames() {
+    let mut draw = Draw(7);
+    let one = Ratio::integer(1).unwrap();
+    let source = SourceHeader::new(SourceFormat::Other("a".into()), one);
+    let channel = DeclaredChannel::new("A".into(), DeclaredKind::digital(false));
+    let declaration = Declaration::new(one, vec![channel], vec![source]).with_overview_shift(8);
+    let mut t = 0;
+    let ticks: Vec<i64> = (0..100_000)
+        .map(|_| {
+            t += 1 + draw.below(u64::MAX).trailing_ones() as i64;
+            t
+        })
+        .collect();
+    for compression in [Compression::Spread, Compression::Offload] {
+        let options = WriteOptions::default().with_level(3);
+        let mut w =
+            Writer::new(declaration.clone(), options.with_compression(compression)).unwrap();
+        w.edges(0, &ticks).unwrap();
+        w.flush(t + 1).unwrap();
+        let mut file = w.take_output();
+        let mut calls = 1;
+        while compression == Compression::Spread && file.len() < 10_000 && calls < 100 {
+            file.extend(w.take_output());
+            calls += 1;
+        }
+        file.extend(w.finish(t + 1, &[t + 1], Finish::default()).unwrap().tail);
+        let row = Index::of_file(&file).unwrap().blocks[0][0].row;
+        let (frame, long) = (
+            &file[row.offset as usize..][..row.length as usize],
+            row.decoded_length as usize,
+        );
+        assert!((64 << 10..128 << 10).contains(&long), "{long}");
+        let raw = inflate_limited(frame, long, long).unwrap();
+        let at_its_level = compress(&raw, 3).unwrap().len();
+        assert!(
+            frame.len() * 10 < at_its_level * 9,
+            "{} against {at_its_level}",
+            frame.len()
+        );
+        let most = long.div_ceil(8 << 10) + long.div_ceil(32 << 10);
+        assert!(calls <= most, "{calls} calls, {most} at most");
+    }
 }
