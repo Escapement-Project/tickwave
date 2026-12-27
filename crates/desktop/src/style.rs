@@ -254,6 +254,7 @@ fn fonts() -> FontDefinitions {
 pub fn install(ctx: &Context) {
     ctx.set_fonts(fonts());
     ctx.add_plugin(LastInput::default());
+    ctx.add_plugin(crate::turn::Turn::default());
     for (theme, face) in [(Theme::Light, &DAY), (Theme::Dark, &NIGHT)] {
         ctx.style_mut_of(theme, |style| {
             for role in Role::ALL {

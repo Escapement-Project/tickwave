@@ -1,7 +1,7 @@
 //! The Escapement Project's face for its desktop apps in egui, tickwave's native viewer and Verge:
 //! the design tokens, the fonts, egui's widgets set in them, and the focus ring; the window
 //! following the desktop's day or night face and its reduced-motion setting, and a face the user
-//! keeps; and plumbing both apps share: work on a thread of its own that the window polls, a file
+//! keeps, which the window turns to as the project's pages do; and plumbing both apps share: work on a thread of its own that the window polls, a file
 //! dialog the window keeps drawing behind, and a settings file each part of an app keeps its own
 //! keys in ([`kept`], [`keep`]).
 //!
@@ -24,6 +24,7 @@ mod settings;
 mod style;
 #[cfg(test)]
 mod tests;
+mod turn;
 
 pub use face::{FaceChoice, KeptFace, desktop_face, follow_desktop_face, set_desktop_face};
 pub use motion::{follow_desktop_motion, motion, set_motion};
