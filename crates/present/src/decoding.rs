@@ -2439,14 +2439,15 @@ pub struct Source<'a> {
     /// not stop where it does.
     pub stopped: Option<&'a StoppedAt>,
     pub provisional: bool,
-    /// The window is left underived and no chain draws it: the lane draws its rows' counts, as
-    /// where it is crowded, but for its rows of summary kinds (`summary_rows`).
+    /// No chain draws the window, as it is left underived, or none is ready yet: the lane draws its
+    /// rows' counts, as where it is crowded, but for its rows of summary kinds (`summary_rows`).
+    /// False of an analysis of summaries alone, whose items are all here.
     pub to_counts: bool,
 }
 
 impl Source<'_> {
-    /// Whether a view draws the analysis's rows as counts over `window`, `width` points wide:
-    /// left to the counts, or crowded there.
+    /// Whether a view draws the analysis's rows as counts over `window`, `width` points wide: no
+    /// chain draws it, or it is crowded there.
     pub fn counted(&self, window: &Range<i64>, width: f32) -> bool {
         self.to_counts || self.density.crowded(window, width)
     }
@@ -2545,7 +2546,9 @@ impl Running {
                 lost: self.host.lost(lane.id),
                 stopped,
                 provisional: false,
-                to_counts: self.skipped[lane.root].as_ref() == Some(window),
+                // Its items here are its summaries alone. Drawn as items, its other rows would be
+                // empty until a chain comes.
+                to_counts: !summaries_only(&lane.schema),
             },
         }
     }

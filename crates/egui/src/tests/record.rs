@@ -665,6 +665,59 @@ fn a_sparse_window_draws_counts_then_items_on_zoom() {
     assert!(!r.source(0, &near).items.is_empty());
 }
 
+/// Zooming in on SWD's sessions, frame by frame, each frame drawn before its window is asked for
+/// and before what was asked for is decoded: a row whose items the pass has counted there is never
+/// left empty.
+#[test]
+fn a_row_the_pass_counted_is_never_empty_while_its_window_is_decoded() {
+    let (file, length) = swd_long();
+    let width = 400.0;
+    let mut r = bound(&file, SESSIONS);
+    while (0..r.lanes.len()).any(|k| !r.host.over(r.lanes[k].id)) {
+        assert!(r.host.step().unwrap(), "the pass goes on");
+        r.after_step();
+    }
+    let mut waited = vec![0; r.lanes.len()];
+    let mut span = length;
+    while span > 4096 {
+        let window = 0..span;
+        for ask in [false, true] {
+            if ask {
+                let asked = crate::decode::Asked {
+                    window: window.clone(),
+                    width,
+                    per_second: 1e9,
+                };
+                r.ask(&asked).unwrap();
+            }
+            for (k, waited) in waited.iter_mut().enumerate() {
+                let (lane, src) = (&r.lanes[k], r.source(k, &window));
+                let of_items = |row: usize| {
+                    (lane.schema.kinds.iter()).any(|kind| kind.row == row && !kind.summary)
+                };
+                let counted = (lane.tally.rows().iter().enumerate())
+                    .filter(|&(_, &row)| of_items(row))
+                    .map(|(n, _)| {
+                        let scale = lane.tally.row_scale(n, 0.0);
+                        lane.tally.row_count(n, scale, 0, span).0
+                    })
+                    .sum::<u64>();
+                let holds =
+                    (src.items.values()).any(|i| !lane.schema.kind(i.id.kind).unwrap().summary);
+                if counted > 0 && !holds {
+                    *waited += 1;
+                    assert!(
+                        src.counted(&window, width),
+                        "lane {k} draws none of {counted} items over {window:?}, asked {ask}"
+                    );
+                }
+            }
+        }
+        span = span * 4 / 5;
+    }
+    assert!(waited.iter().all(|&n| n > 5), "waited for {waited:?} times");
+}
+
 /// Zoomed far in by Ctrl and the wheel near the start of a capture whose reads run its whole
 /// length, then back out past the whole of it, a view draws what one opened there draws. That
 /// window is crowded, so it derives nothing and the record's overview draws it, not a chain a
