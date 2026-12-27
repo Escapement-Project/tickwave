@@ -4340,6 +4340,24 @@ mod tests {
         assert_eq!((w.chans[0].start, w.chans[1].start), (2, 8));
     }
 
+    /// A gap can be told of once a promise is past its end. One that fills its block then closes it
+    /// there, not at the next promise.
+    #[test]
+    fn a_gap_that_fills_a_block_closes_it_at_the_promise_there_is() {
+        let mut w = writer();
+        w.edge(1, 5).unwrap();
+        w.promise(50).unwrap();
+        w.chans[1].size = w.options.block_bytes - 17;
+        let gap = |from| Gap {
+            from,
+            to: from + 5,
+            level: false,
+        };
+        w.gap(1, gap(20)).unwrap();
+        assert_eq!((w.chans[1].start, w.chans[1].items), (50, 0));
+        assert!(!w.chans[1].full && w.full.is_empty());
+    }
+
     /// A block closed while another thread still codes the channel's last is coded by the caller,
     /// so a channel never holds more than two lists; once that one is back, it is used again.
     #[test]
@@ -4428,6 +4446,21 @@ mod tests {
                 let want = section_size(&ticks[..=i]);
                 assert_eq!(size, want, "{:?} at {i}", &ticks[..=i]);
                 assert_eq!(ahead, want, "size_with at {i}");
+            }
+            // Cut anywhere, before the step came to what it is or after, each part has its own.
+            for at in (1..ticks.len()).step_by(7) {
+                let mut kept = EdgeRun::of(&ticks);
+                let (before, after) = (section_size(&ticks[..at]), section_size(&ticks[at..]));
+                assert_eq!(kept.size_to(at), before, "{ticks:?} to {at}");
+                let rest = kept.split_off(at);
+                for (run, ticks, size) in
+                    [(kept, &ticks[..at], before), (rest, &ticks[at..], after)]
+                {
+                    let mut coded = Vec::new();
+                    run.encode(&mut coded);
+                    assert_eq!((run.size, coded.len()), (size, size), "{ticks:?}");
+                    assert_eq!(run.ticks, ticks);
+                }
             }
         }
     }
