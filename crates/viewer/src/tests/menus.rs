@@ -227,6 +227,35 @@ fn the_file_menu_has_the_notes_read() {
     }
 }
 
+/// On a Mac, Option and a letter type a character: in a text field they leave the menus shut, and
+/// elsewhere they open one, which names its keys as a Mac does.
+#[test]
+fn on_a_mac_option_and_a_letter_type_in_a_field() {
+    let ctx = desktop_context();
+    ctx.set_os(egui::os::OperatingSystem::Mac);
+    let mut app = showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
+    let opens = |app: &mut App| {
+        let nodes = after(app, &ctx, WIDE, vec![alt(Key::F)]);
+        labels(&nodes).contains(&"Open… Cmd+O")
+    };
+    after(&mut app, &ctx, WIDE, vec![]);
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    let annotations = find(&nodes, "Annotations").rect.center();
+    let nodes = after(&mut app, &ctx, WIDE, crate::testing::click(annotations));
+    let search = (nodes.iter().find(|n| n.role == Role::TextInput)).expect("the search box");
+    after(
+        &mut app,
+        &ctx,
+        WIDE,
+        crate::testing::click(search.rect.center()),
+    );
+    assert!(!opens(&mut app));
+    let escape = vec![key(Key::Escape, Modifiers::NONE)];
+    after(&mut app, &ctx, WIDE, vec![escape]);
+    ctx.memory_mut(|m| m.stop_text_input());
+    assert!(opens(&mut app));
+}
+
 /// Alt and a letter open a menu, and ↓ goes into it; ← → go to the one beside it, round and round;
 /// Escape, or the letter again, shuts it, and the focus is where it was, with nothing typed there.
 #[test]

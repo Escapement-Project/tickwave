@@ -414,6 +414,8 @@ fn desktop_context() -> Context {
     let ctx = Context::default();
     dressed(&ctx);
     ctx.enable_accesskit();
+    // The keys have other names on a Mac.
+    ctx.set_os(egui::os::OperatingSystem::Nix);
     ctx
 }
 
