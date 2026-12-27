@@ -86,7 +86,8 @@ export interface KeptAnswers {
  * stretch its role, by its place among `roles`, and its span in ticks. */
 export interface DecodedPaint {
   readonly roles: readonly string[];
-  readonly spans: readonly (readonly [number, number, number])[];
+  /** As `LaneAnswer.paint` is written, each drawn over those before it. */
+  readonly spans: readonly ArrayLike<number>[];
   /** From a window decoded ahead of the forward pass: drawn pale and dashed, as its items are. */
   readonly provisional: boolean;
 }

@@ -195,7 +195,7 @@ test("a decoded wire's fills are one image, each column in the look of the role 
   }, [], s);
   const spec = { id: "swd", label: "", lanes: 1, bits: [], rows: [], spans: [], roles: ["probe", "target"] };
   const paint = (provisional: boolean) => {
-    plot.decoded = { ...NOTHING_DECODED, specs: [spec], paint: new Map([["X", [{ roles: spec.roles, spans: [[0, 200_000, 500_000], [1, 500_000, 700_000]], provisional }]]]) };
+    plot.decoded = { ...NOTHING_DECODED, specs: [spec], paint: new Map([["X", [{ roles: spec.roles, spans: [[0, 200_000, 500_000, 1, 500_000, 700_000]], provisional }]]]) };
     for (const list of [d.strips!, d.clips!]) list.length = 0;
     plot.drawNow();
     return d.strips!;

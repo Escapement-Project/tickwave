@@ -1890,10 +1890,12 @@ export class Plot {
     const decoded = this.decoded.paint.get(channel) ?? [];
     const mark = decoded.some((d) => d.provisional) ? PROVISIONAL : "";
     for (const d of decoded) {
-      const pale = d.provisional ? PROVISIONAL : "";
-      for (const [role, start, end] of d.spans) {
-        const name = d.roles[role];
-        if (name !== undefined) spans.push({ from: Math.round(this.xAt(start) * dpr), to: Math.round(this.xAt(end) * dpr), role: name + pale });
+      const names = d.provisional ? d.roles.map((name) => name + PROVISIONAL) : d.roles;
+      for (const paint of d.spans) {
+        for (let i = 0; i < paint.length; i += 3) {
+          const role = names[paint[i]];
+          if (role !== undefined) spans.push({ from: Math.round(this.xAt(paint[i + 1]) * dpr), to: Math.round(this.xAt(paint[i + 2]) * dpr), role });
+        }
       }
     }
     const declared = this.annotations?.declared.roles ?? [];
