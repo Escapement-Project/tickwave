@@ -9,6 +9,14 @@ repository = "https://github.com/Escapement-Project/tickwave"
 publish = false
 
 # The browser's decoder: size and speed matter more than build time.
+# Backtraces name lines of this workspace's code. A debugger shows no variables: for those, build with
+# `--config 'profile.dev.debug=true'`.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.wasm]
 inherits = "release"
 lto = true
