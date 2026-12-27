@@ -854,11 +854,9 @@ impl Repairer {
                         },
                     ) => {
                         let l = s.tracks.ladder(c).expect("a ladder until the finish");
-                        for (&k, &tick) in source.iter().zip(edges) {
-                            ch.hasher.edge(k);
-                            l.edge(k, tick);
-                            *n += 1;
-                        }
+                        ch.hasher.edges(&source);
+                        l.edges(&source, edges);
+                        *n += source.len() as u64;
                         *level = level_after(
                             *initial,
                             &source,
@@ -881,28 +879,22 @@ impl Repairer {
                         for r in runs[from..].iter().take_while(|r| r.index < to) {
                             list.push(*r);
                         }
-                        for (index, value) in (*first_index..).zip(values.iter()) {
-                            let tick = self.reader.sample_axis_tick(c, index).ok_or_else(|| {
-                                corrupt(format!(
-                                    "channel {c}: sample {index} has no place on the axis"
-                                ))
-                            })?;
-                            ch.hasher.sample(value);
-                            s.tracks
-                                .ladder(c)
-                                .expect("a ladder until the finish")
-                                .sample(tick, value);
-                            for i in 0..s.operand_of[c].len() {
-                                let d = s.operand_of[c][i];
-                                if let Some(p) = s.pairs[d].take(c, value) {
-                                    s.tracks
-                                        .ladder(stored + d)
-                                        .expect("a ladder until the finish")
-                                        .sample(tick, p);
-                                }
-                            }
-                            *count += 1;
+                        let reader = &self.reader;
+                        let tick = |i: usize| reader.sample_axis_tick(c, first_index + i as u64);
+                        // The places ascend, so where the last has one, each does.
+                        if values
+                            .len()
+                            .checked_sub(1)
+                            .is_some_and(|last| tick(last).is_none())
+                        {
+                            let what = format!("channel {c}: a sample has no place on the axis");
+                            return Err(corrupt(what).into());
                         }
+                        ch.hasher.samples(values.as_batch());
+                        let at = |i| tick(i).unwrap_or(i64::MAX);
+                        let derived = (&mut s.pairs[..], &s.operand_of[c][..], stored);
+                        s.tracks.samples(c, values.as_batch(), at, derived);
+                        *count += values.len() as u64;
                     }
                     _ => unreachable!("blocks follow the declaration"),
                 }

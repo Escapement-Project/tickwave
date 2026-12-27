@@ -1098,7 +1098,8 @@ type it stores them in.
 Recordings of digital channels are smaller: at level 3 by about a third for two debug probes' traffic,
 and at level 19, the default, by 5 to 6 %. At that level they also take under half the work to
 compress. A sigrok session of 16 digital channels converts in 0.7 s where it took 1.8, and one of
-three analog channels in 1.6 s where it took 2.8.
+three analog channels in 1.6 s where it took 2.8. Merging two recordings takes about a third of the
+time it did, and repairing one a third to a half.
 
 Long digital channels read faster, in both viewers and on the command line. In the native viewer and
 on the command line, so do the samples a scope stored as whole numbers, and a persistence view of an

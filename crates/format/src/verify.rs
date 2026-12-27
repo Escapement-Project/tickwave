@@ -434,16 +434,16 @@ impl Verify {
             ) => {
                 let hasher = hasher.as_mut().expect("the declaration came first");
                 let l = ov.tracks.ladder(c).expect("a ladder until the length");
-                for (&k, &tick) in source.iter().zip(edges) {
+                for &k in source {
                     if want.next() != Some(k) {
                         return Err(mismatch(format!(
                             "channel {name}: edge at source tick {k} differs"
                         )));
                     }
-                    hasher.edge(k);
-                    l.edge(k, tick);
-                    *count += 1;
                 }
+                hasher.edges(source);
+                l.edges(source, edges);
+                *count += source.len() as u64;
             }
             (
                 BlockChannel::Analog {
@@ -466,28 +466,23 @@ impl Verify {
                     if !samples.next().is_some_and(|s| same(s, value)) {
                         return Err(mismatch(format!("channel {name}: sample {index} differs")));
                     }
-                    hasher.sample(value);
-                    let tick = map
-                        .and_then(|map| {
-                            map.axis_place(grid.sample_place(*first, breaks, index), grid.d())
-                        })
-                        .ok_or_else(|| {
-                            mismatch(format!("channel {name}: sample {index} has no place"))
-                        })?;
-                    ov.tracks
-                        .ladder(c)
-                        .expect("a ladder until the length")
-                        .sample(tick, value);
-                    for i in 0..ov.operand_of[c].len() {
-                        let d = ov.operand_of[c][i];
-                        if let Some(p) = ov.pairs[d].take(c, value) {
-                            ov.tracks
-                                .ladder(stored + d)
-                                .expect("a ladder until the length")
-                                .sample(tick, p);
-                        }
-                    }
                 }
+                let tick = |i: usize| {
+                    let place = grid.sample_place(*first, breaks, first_index + i as u64);
+                    map.and_then(|map| map.axis_place(place, grid.d()))
+                };
+                // The places ascend, so where the last has one, each does.
+                if values
+                    .len()
+                    .checked_sub(1)
+                    .is_some_and(|last| tick(last).is_none())
+                {
+                    return Err(mismatch(format!("channel {name}: a sample has no place")));
+                }
+                hasher.samples(values.as_batch());
+                let at = |i| tick(i).unwrap_or(i64::MAX);
+                let derived = (&mut ov.pairs[..], &ov.operand_of[c][..], stored);
+                ov.tracks.samples(c, values.as_batch(), at, derived);
             }
             _ => unreachable!("blocks follow the declaration"),
         }

@@ -1892,6 +1892,26 @@ impl Tracks {
         t.ladder.as_mut().filter(|_| t.length.is_none())
     }
 
+    /// A block's samples of stored channel `c` onto its ladder, as `Ladder::samples` takes them, and
+    /// what `pairs`, the derived channels, make of them onto theirs, which follow the `stored`
+    /// channels': `over_c` are those `c` is an operand of. None of them has ended.
+    pub fn samples(
+        &mut self,
+        c: usize,
+        samples: Batch<'_>,
+        at: impl Fn(usize) -> i64,
+        (pairs, over_c, stored): (&mut [Pair], &[usize], usize),
+    ) {
+        const OPEN: &str = "a ladder until the channel's end";
+        self.ladder(c).expect(OPEN).samples(samples, &at);
+        for &d in over_c {
+            if let Some(product) = pairs[d].take_batch(c, samples) {
+                let ladder = self.ladder(stored + d).expect(OPEN);
+                ladder.samples(product.as_batch(), &at);
+            }
+        }
+    }
+
     /// Channel `o` is known through axis tick `to`.
     pub fn settle(&mut self, o: usize, to: i64) {
         let t = &mut self.tracks[o];

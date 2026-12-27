@@ -1300,13 +1300,22 @@ pub fn generator_file(
     out
 }
 
-/// Hands `each` the edges a digital block's section holds, in its source's ticks (FORMAT.md,
-/// "Blocks"): its step, its first edge, then each later interval over the step. None for an
-/// empty section.
-fn section_edges(section: &[u8], mut each: impl FnMut(i64)) -> Result<(), &'static str> {
+/// A copied block's items, once its checks have let them in.
+enum Taken {
+    /// With the first and last one's axis ticks, where there are any.
+    Edges(Vec<i64>, Option<(i64, i64)>),
+    /// With their run, and whether they start it.
+    Samples(samples::Values, Break, bool),
+}
+
+/// The edges a digital block's section holds, in its source's ticks (FORMAT.md, "Blocks"): its
+/// step, its first edge, then each later interval over the step. None for an empty section.
+fn section_edges(section: &[u8]) -> Result<Vec<i64>, &'static str> {
     const PAST: &str = "an edge lies past source tick 2^53";
+    // Each number ends in its one byte below 128.
+    let mut edges = Vec::with_capacity(section.iter().filter(|&&b| b < 0x80).count());
     if section.is_empty() {
-        return Ok(());
+        return Ok(edges);
     }
     let mut at = 0;
     let step = get_uleb(section, &mut at).ok_or("its step is cut short")?;
@@ -1318,9 +1327,9 @@ fn section_edges(section: &[u8], mut each: impl FnMut(i64)) -> Result<(), &'stat
         if k >= JSON_SAFE {
             return Err(PAST);
         }
-        each(k as i64);
+        edges.push(k as i64);
         if at == section.len() {
-            return Ok(());
+            return Ok(edges);
         }
         let interval = get_uleb(section, &mut at).ok_or("an interval is cut short")?;
         k = (interval.checked_mul(step))
@@ -2097,7 +2106,7 @@ impl Writer {
         self.check_channel(c)?;
         let t = self.chans[c].place_edge(tick, || self.name(c))?;
         self.before_item(c, t, Some(tick))?;
-        let size = self.take_edge::<true>(c, tick, t);
+        let size = self.take_edge(c, tick, t);
         self.after_item(c, t, size)
     }
 
@@ -2183,21 +2192,14 @@ impl Writer {
     }
 
     /// Takes an edge of digital channel `c` at source tick `tick`, axis tick `t`, that the
-    /// channel's rules have let in, and returns its open block's new size. Without `CODED` the
-    /// edge goes in uncounted and the size is 0: a copied block's frame stands in for the section
-    /// its run would code, and `close_with` reads only the run's ticks.
+    /// channel's rules have let in, and returns its open block's new size.
     #[inline(always)]
-    fn take_edge<const CODED: bool>(&mut self, c: usize, tick: i64, t: i64) -> usize {
+    fn take_edge(&mut self, c: usize, tick: i64, t: i64) -> usize {
         let ch = &mut self.chans[c];
         let Data::Digital(d) = &mut ch.data else {
             unreachable!()
         };
-        let size = if CODED {
-            d.open.push(tick)
-        } else {
-            d.open.ticks.push(tick);
-            0
-        };
+        let size = d.open.push(tick);
         d.last_edge = tick;
         d.edges += 1;
         ch.hasher.edge(tick);
@@ -2684,16 +2686,10 @@ impl Writer {
         };
         let taken = match &self.chans[c].data {
             Data::Digital(d) => {
-                let (mut first, mut last, mut n) = (0, 0, 0usize);
-                section_edges(&raw, |k| {
-                    if n == 0 {
-                        first = k;
-                    }
-                    last = k;
-                    n += 1;
-                })
-                .map_err(|why| copied(format!("isn't a digital channel's section: {why}")))?;
-                if n > 0 {
+                let edges = section_edges(&raw)
+                    .map_err(|why| copied(format!("isn't a digital channel's section: {why}")))?;
+                let mut span = None;
+                if let (Some(&first), Some(&last)) = (edges.first(), edges.last()) {
                     let (t0, t1) = (self.place(c, first)?, self.place(c, last)?);
                     if first < d.start {
                         return Err(WriteError::BeforeStart {
@@ -2719,8 +2715,9 @@ impl Writer {
                         });
                     }
                     within(t0, t1)?;
+                    span = Some((t0, t1));
                 }
-                None
+                Taken::Edges(edges, span)
             }
             Data::Analog(a) => {
                 let len = a.coding.sample_len();
@@ -2753,52 +2750,63 @@ impl Writer {
                     let at = |i: u64| self.place_units(c, grid.place(run, a.count + i), grid);
                     within(at(0)?, at(n as u64 - 1)?)?;
                 }
-                Some((values, run, a.next_run.is_some()))
+                Taken::Samples(values, run, a.next_run.is_some())
             }
         };
         if self.chans[c].start < span.start {
             self.close(c, span.start)?;
         }
         match taken {
-            None => {
-                let map = self.chans[c].map;
-                section_edges(&raw, |k| {
-                    let t = map.axis_saturating(k);
-                    let size = self.take_edge::<false>(c, k, t);
-                    self.took(c, t, size);
-                })
-                .expect("the section read once already");
-            }
-            Some((values, run, starts)) => {
-                let Data::Analog(a) = &self.chans[c].data else {
-                    unreachable!()
-                };
-                let (grid, coding, first) = (a.grid, a.coding, a.count);
-                for (i, sample) in values.iter().enumerate() {
-                    let index = first + i as u64;
-                    let tick = self.place_units(c, grid.place(run, index), grid)?;
-                    let code = match (coding, sample) {
-                        (coding @ AnalogCoding::Codes { .. }, Sample::F32(value)) => {
-                            Some(code_of(value, coding).ok_or_else(|| WriteError::Coding {
-                                channel: self.name(c),
-                                index,
-                                value,
-                                coding,
-                            })?)
-                        }
-                        _ => None,
-                    };
-                    for &d in &self.operand_of[c] {
-                        self.check_partner(c, d, index, run)?;
-                    }
-                    let size =
-                        self.take_sample(c, sample, tick, (run, starts && i == 0), coding, code);
-                    self.took(c, tick, size);
+            Taken::Edges(edges, Some(at)) => self.channel(c)?.take(&edges, at),
+            Taken::Edges(_, None) => {}
+            Taken::Samples(values, run, starts) => {
+                // The one that starts a run goes in alone.
+                let alone = usize::from(starts).min(values.len());
+                let (first, rest) = values.as_batch().split_at(alone);
+                self.take_each(c, first, (run, starts))?;
+                if !rest.is_empty() && !self.take_samples(c, rest) {
+                    // One at a time, which says what is wrong with the one refused.
+                    self.take_each(c, rest, (run, false))?;
                 }
             }
         }
         self.close_with::<true>(c, span.end, Some((frame.to_vec(), raw)))?;
         self.advance()
+    }
+
+    /// Takes a copied block's samples of analog channel `c` one at a time, on `run`, which the
+    /// first of them starts where `starts`.
+    fn take_each(
+        &mut self,
+        c: usize,
+        samples: Batch<'_>,
+        (run, starts): (Break, bool),
+    ) -> Result<(), WriteError> {
+        let Data::Analog(a) = &self.chans[c].data else {
+            unreachable!("samples on an analog channel")
+        };
+        let (grid, coding, first) = (a.grid, a.coding, a.count);
+        for (i, sample) in samples.iter().enumerate() {
+            let index = first + i as u64;
+            let tick = self.place_units(c, grid.place(run, index), grid)?;
+            let code = match (coding, sample) {
+                (coding @ AnalogCoding::Codes { .. }, Sample::F32(value)) => {
+                    Some(code_of(value, coding).ok_or_else(|| WriteError::Coding {
+                        channel: self.name(c),
+                        index,
+                        value,
+                        coding,
+                    })?)
+                }
+                _ => None,
+            };
+            for &d in &self.operand_of[c] {
+                self.check_partner(c, d, index, run)?;
+            }
+            let size = self.take_sample(c, sample, tick, (run, starts && i == 0), coding, code);
+            self.took(c, tick, size);
+        }
+        Ok(())
     }
 
     /// The paint roles generator `source` declares (ANNOTATIONS.md, "Roles"), each a role's table,
