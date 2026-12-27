@@ -13,12 +13,13 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::io::Read;
 use std::sync::Arc;
 
 use crate::header::{AnalogCoding, DeclaredChannel, DeclaredKind, Derived, Stored};
 pub use crate::mapping::MAX_SHIFT;
 use crate::model::{Batch, Gap, Sample};
-use crate::samples::Product;
+use crate::samples::{self, Product, Values, product_values};
 
 /// The step between levels, as a shift.
 pub const STEP: u8 = 4;
@@ -2062,25 +2063,19 @@ impl Pair {
     }
 
     fn put(&mut self, side: usize, sample: Sample) {
-        let size = self.held[side].1;
-        let bytes = match sample {
-            Sample::F32(v) => v.to_le_bytes().to_vec(),
-            Sample::F64(v) => v.to_le_bytes().to_vec(),
-            Sample::U64(c) => c.to_le_bytes()[..size].to_vec(),
-            Sample::I64(c) => c.to_le_bytes()[..size].to_vec(),
+        let bits = match sample {
+            Sample::F32(v) => u64::from(v.to_bits()),
+            Sample::F64(v) => v.to_bits(),
+            Sample::U64(c) => c,
+            Sample::I64(c) => c as u64,
         };
-        self.waiting[side].extend(bytes);
+        self.waiting[side].extend(&bits.to_le_bytes()[..self.held[side].1]);
     }
 
     fn pop(&mut self, side: usize) -> Option<Sample> {
         let (stored, size) = self.held[side];
-        if self.waiting[side].len() < size {
-            return None;
-        }
         let mut b = [0u8; 8];
-        for (slot, byte) in b.iter_mut().zip(self.waiting[side].drain(..size)) {
-            *slot = byte;
-        }
+        self.waiting[side].read_exact(&mut b[..size]).ok()?;
         Some(match stored {
             Stored::F32 => Sample::F32(f32::from_le_bytes(b[..4].try_into().unwrap())),
             Stored::F64 => Sample::F64(f64::from_le_bytes(b)),
@@ -2109,6 +2104,43 @@ impl Pair {
         } else {
             self.product.sample(partner, sample)
         })
+    }
+
+    /// Whether `n` more samples of channel `c` can wait: `too_far_ahead` for the last of them.
+    pub fn holds(&self, c: usize, n: usize) -> bool {
+        self.side(c).is_none_or(|mine| {
+            let paired = self.waiting[1 - mine].len() / self.held[1 - mine].1;
+            let left = self.waiting[mine].len() / self.held[mine].1 + n.saturating_sub(paired);
+            left * self.coded[mine] <= MAX_AHEAD
+        })
+    }
+
+    /// `take` for each of `samples`: the derived samples the first of them complete, one each.
+    pub fn take_batch(&mut self, c: usize, samples: Batch<'_>) -> Option<Values> {
+        let product = self.product;
+        let of = |a, b| Some(product_values(product, a, b).expect("operands of its codings"));
+        let Some(mine) = self.side(c) else {
+            return (self.operands[0].0 == c).then(|| of(samples, samples))?;
+        };
+        let other = 1 - mine;
+        let (stored, size) = self.held[other];
+        let n = samples.len().min(self.waiting[other].len() / size);
+        let (paired, ahead) = samples.split_at(n);
+        let mut bytes = Vec::new();
+        samples::put_bytes(&mut bytes, ahead, self.held[mine].1);
+        self.waiting[mine].extend(&bytes);
+        if n == 0 {
+            return None;
+        }
+        let mut bytes = vec![0; n * size];
+        (self.waiting[other].read_exact(&mut bytes)).expect("it holds as many");
+        self.index += n as u64;
+        let partner = samples::from_bytes(&bytes, stored, size);
+        if mine == 0 {
+            of(paired, partner.as_batch())
+        } else {
+            of(partner.as_batch(), paired)
+        }
     }
 
     /// An operand sample still waiting for the other operand's.

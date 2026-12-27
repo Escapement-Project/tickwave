@@ -2449,10 +2449,17 @@ impl Writer {
             Some(apart) => from + i as i64 * apart,
             None => axis_in(&map, grid, run, index + i as u64),
         };
-        let ladder = self.ochans[c].ladder.as_mut();
-        ladder
-            .expect("a ladder until the finish")
-            .samples(samples, at);
+        let ladder = |o: &mut OChan, samples: Batch<'_>| {
+            let ladder = o.ladder.as_mut().expect("a ladder until the finish");
+            ladder.samples(samples, at);
+        };
+        ladder(&mut self.ochans[c], samples);
+        for &d in &self.operand_of[c] {
+            if let Some(product) = self.pairs[d].take_batch(c, samples) {
+                ladder(&mut self.ochans[self.chans.len() + d], product.as_batch());
+            }
+        }
+        let ch = &mut self.chans[c];
         if ch.items == 0 {
             ch.first_tick = from;
         }
@@ -2464,7 +2471,7 @@ impl Writer {
 
     /// The first and last axis tick of analog channel `c`'s next `n` samples and the run they lie
     /// on, where `sample` would let each of them in whatever its value, and none needs a block
-    /// closed before it. None for an operand of a derived channel, whose samples pair one at a time.
+    /// closed before it.
     fn lets_in(&self, c: usize, n: usize) -> Option<(i64, i64, Break)> {
         let ch = &self.chans[c];
         let Data::Analog(a) = &ch.data else {
@@ -2476,9 +2483,18 @@ impl Writer {
         let at = |index| self.place_units(c, a.grid.place(run, index), a.grid).ok();
         let (from, to) = (at(a.count)?, at(last)?);
         ch.is_open_at(from, self.promise, || self.name(c)).ok()?;
+        let paired = self.operand_of[c].iter().all(|&d| {
+            let [(x, _), (y, _)] = self.pairs[d].operands;
+            let Data::Analog(partner) = &self.chans[if x == c { y } else { x }].data else {
+                return false;
+            };
+            // Those the partner has sit on one run where the first and the last of them do.
+            let same = |index| run_of(&partner.runs, index) == Some(run);
+            let there = partner.count.min(last + 1);
+            self.pairs[d].holds(c, n) && (there <= a.count || (same(a.count) && same(there - 1)))
+        });
         let fits = ch.size + n * a.coding.sample_len() <= MAX_BLOCK;
-        let alone = self.operand_of[c].is_empty();
-        (alone && fits && !self.options.promise_with_items).then_some((from, to, run))
+        (paired && fits && !self.options.promise_with_items).then_some((from, to, run))
     }
 
     /// `sample`, compiled in this crate whatever the caller's type, so the item path inlines.

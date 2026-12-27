@@ -179,13 +179,47 @@ fn put_low<const W: usize>(section: &mut Vec<u8>, codes: impl ExactSizeIterator<
     }
 }
 
+/// The codes `put_low` put, the bytes above their `W` zero.
+fn low<const W: usize>(bytes: &[u8]) -> Vec<u64> {
+    let code = |b: &[u8; W]| {
+        let mut whole = [0; 8];
+        whole[..W].copy_from_slice(b);
+        u64::from_le_bytes(whole)
+    };
+    bytes.as_chunks::<W>().0.iter().map(code).collect()
+}
+
 /// Each of `samples`' bytes together: a float whole, a code's `width` low bytes.
-fn put_bytes(out: &mut Vec<u8>, samples: Batch<'_>, width: usize) {
+pub(crate) fn put_bytes(out: &mut Vec<u8>, samples: Batch<'_>, width: usize) {
     match samples {
         Batch::F32(v) => out.extend(v.iter().flat_map(|v| v.to_le_bytes())),
         Batch::F64(v) => out.extend(v.iter().flat_map(|v| v.to_le_bytes())),
         Batch::U64(v) => by_width!(width, put_low(out, v.iter().copied())),
         Batch::I64(v) => by_width!(width, put_low(out, v.iter().map(|&c| c as u64))),
+    }
+}
+
+/// The samples `put_bytes` put, `width` bytes each.
+pub(crate) fn from_bytes(bytes: &[u8], stored: Stored, width: usize) -> Values {
+    match stored {
+        Stored::F32 => Values::F32(
+            low::<4>(bytes)
+                .iter()
+                .map(|&b| f32::from_bits(b as u32))
+                .collect(),
+        ),
+        Stored::F64 => Values::F64(low::<8>(bytes).iter().map(|&b| f64::from_bits(b)).collect()),
+        Stored::U64 => Values::U64(by_width!(width, low(bytes))),
+        Stored::I64 => {
+            let spare = 64 - 8 * width as u32;
+            let codes = by_width!(width, low(bytes));
+            Values::I64(
+                codes
+                    .iter()
+                    .map(|&c| ((c << spare) as i64) >> spare)
+                    .collect(),
+            )
+        }
     }
 }
 
@@ -788,7 +822,7 @@ fn int_of(s: Sample) -> i128 {
 
 /// A derived channel's samples in a block, from its operands' values there, which share their
 /// first index and their count. One operand alone is both.
-pub fn product_values(product: Product, a: &Values, b: &Values) -> Result<Values, String> {
+pub fn product_values(product: Product, a: Batch<'_>, b: Batch<'_>) -> Result<Values, String> {
     if a.len() != b.len() {
         return Err(format!(
             "its operands hold {} and {} samples in the block",
@@ -805,14 +839,14 @@ pub fn product_values(product: Product, a: &Values, b: &Values) -> Result<Values
             .collect()
     }
     Ok(match (product, a, b) {
-        (Product::Int { signed: false, .. }, Values::U64(x), Values::U64(y)) => {
+        (Product::Int { signed: false, .. }, Batch::U64(x), Batch::U64(y)) => {
             Values::U64(x.iter().zip(y).map(|(&x, &y)| x * y).collect())
         }
         (Product::Int { signed: true, .. }, a, b) => Values::I64(match (a, b) {
-            (Values::U64(x), Values::U64(y)) => signed(x, y),
-            (Values::U64(x), Values::I64(y)) => signed(x, y),
-            (Values::I64(x), Values::U64(y)) => signed(x, y),
-            (Values::I64(x), Values::I64(y)) => signed(x, y),
+            (Batch::U64(x), Batch::U64(y)) => signed(x, y),
+            (Batch::U64(x), Batch::I64(y)) => signed(x, y),
+            (Batch::I64(x), Batch::U64(y)) => signed(x, y),
+            (Batch::I64(x), Batch::I64(y)) => signed(x, y),
             _ => return Err(NOT_INT.into()),
         }),
         (Product::F64 { a: ca, b: cb }, a, b) => {
@@ -829,7 +863,8 @@ pub fn product_values(product: Product, a: &Values, b: &Values) -> Result<Values
             each_f64(b, cb, |y| *slots.next().expect("as many as a's") -= y);
             Values::F64(out)
         }
-        (Product::Scaled(_), Values::U64(_) | Values::I64(_), _) => a.clone(),
+        (Product::Scaled(_), Batch::U64(x), _) => Values::U64(x.to_vec()),
+        (Product::Scaled(_), Batch::I64(x), _) => Values::I64(x.to_vec()),
         (Product::F64Scaled { a: ca, by }, a, _) => {
             let mut out = Vec::with_capacity(a.len());
             each_f64(a, ca, |x| out.push(by.value(x)));
@@ -857,10 +892,10 @@ pub fn product_values(product: Product, a: &Values, b: &Values) -> Result<Values
                     .collect()
             }
             Values::I64(match (a, b) {
-                (Values::U64(x), Values::U64(y)) => diff(x, y, ka, kb),
-                (Values::U64(x), Values::I64(y)) => diff(x, y, ka, kb),
-                (Values::I64(x), Values::U64(y)) => diff(x, y, ka, kb),
-                (Values::I64(x), Values::I64(y)) => diff(x, y, ka, kb),
+                (Batch::U64(x), Batch::U64(y)) => diff(x, y, ka, kb),
+                (Batch::U64(x), Batch::I64(y)) => diff(x, y, ka, kb),
+                (Batch::I64(x), Batch::U64(y)) => diff(x, y, ka, kb),
+                (Batch::I64(x), Batch::I64(y)) => diff(x, y, ka, kb),
                 _ => return Err(NOT_INT.into()),
             })
         }
@@ -872,12 +907,12 @@ const NOT_INT: &str = "an integer product's operands don't hold integer codes";
 
 /// Calls `f` with each of `values`' samples as `value_f64` gives it under `coding`, the match on
 /// the samples' type made once rather than for each sample.
-fn each_f64(values: &Values, coding: AnalogCoding, mut f: impl FnMut(f64)) {
+fn each_f64(values: Batch<'_>, coding: AnalogCoding, mut f: impl FnMut(f64)) {
     match values {
-        Values::F32(v) => v.iter().for_each(|&x| f(f64::from(x))),
-        Values::F64(v) => v.iter().for_each(|&x| f(x)),
-        Values::U64(v) => v.iter().for_each(|&c| f(value_f64(Sample::U64(c), coding))),
-        Values::I64(v) => v.iter().for_each(|&c| f(value_f64(Sample::I64(c), coding))),
+        Batch::F32(v) => v.iter().for_each(|&x| f(f64::from(x))),
+        Batch::F64(v) => v.iter().for_each(|&x| f(x)),
+        Batch::U64(v) => v.iter().for_each(|&c| f(value_f64(Sample::U64(c), coding))),
+        Batch::I64(v) => v.iter().for_each(|&c| f(value_f64(Sample::I64(c), coding))),
     }
 }
 
@@ -1327,7 +1362,7 @@ mod tests {
                 let each: Vec<Sample> = (a.iter().zip(b.iter()))
                     .map(|(x, y)| p.sample(x, y))
                     .collect();
-                let block = product_values(p, a, b).unwrap();
+                let block = product_values(p, a.as_batch(), b.as_batch()).unwrap();
                 assert_eq!(block.iter().collect::<Vec<_>>(), each, "{p:?}");
             }
         }
@@ -1341,13 +1376,13 @@ mod tests {
             Product::of(int(8, true), int(8, false)),
         ] {
             assert_eq!(
-                product_values(p, &empty, &empty),
+                product_values(p, empty.as_batch(), empty.as_batch()),
                 Err(NOT_INT.to_owned()),
                 "{p:?}"
             );
             let one = Values::F32(vec![1.0]);
             assert_eq!(
-                product_values(p, &one, &Values::U64(vec![1])),
+                product_values(p, one.as_batch(), Batch::U64(&[1])),
                 Err(NOT_INT.to_owned())
             );
         }
