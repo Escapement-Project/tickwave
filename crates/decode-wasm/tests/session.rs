@@ -4997,6 +4997,26 @@ fn a_find_over_every_analysis_narrows_to_its_groups() {
     assert_eq!(errors["stretch"], json!([3 * long, 16 * long]));
 }
 
+/// The foot as the page draws it, before the errors are asked for and once they are found.
+#[test]
+fn the_foot_comes_with_its_counts() {
+    let (served, held, mut s) =
+        errors_of(&faulted(600, &[100, 400]), SYNTHETIC, BindWith::default());
+    errors_over(&mut s, &held, &served.bytes);
+    // 600 reads of a register with an RDBUFF read after each, 3 transfers before them and 2 that
+    // were answered FAULT.
+    let count = |says: &str, widest: &str| json!({"says": says, "widest": widest, "grows": false});
+    let entry = |opens: &str, analysis: Value, name: &str, count: Value| json!({"opens": opens, "analysis": analysis, "name": name, "count": count, "text": false});
+    let foot = s.foot(2, false);
+    let expected = json!([
+        entry("find", Value::Null, "find", Value::Null),
+        entry("errors", Value::Null, "errors", count("2", "2")),
+        entry("decoder", json!(0), "SWD", count("1,205", "1,205")),
+        entry("notes", Value::Null, "notes", count("2", "2")),
+    ]);
+    assert_eq!(foot, expected);
+}
+
 /// The errors go on over a changed decode: found again for a setting, for a view that keeps half
 /// the capture, and for what a removal leaves.
 #[test]

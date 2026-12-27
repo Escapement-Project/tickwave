@@ -521,6 +521,13 @@ decoder = "can"
 version = 1
 inputs = { RX = "CAN" }
 "#;
+    pub(in crate::decoding) const SPI: &str = r#"
+[[decode]]
+id = "spi"
+decoder = "spi"
+version = 1
+inputs = { SCK = "SCK", CS = "CS", MOSI = "MOSI", MISO = "MISO" }
+"#;
     pub(in crate::decoding) const SMBUS: &str = r#"
 [[decode]]
 id = "i2c"

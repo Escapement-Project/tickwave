@@ -510,6 +510,11 @@ impl DecodeSession {
         Ok(page.to_string())
     }
 
+    /// The entries of the view's foot (`Session::foot`).
+    pub fn foot(&mut self, notes: usize, may_write: bool) -> String {
+        self.s.foot(notes, may_write).to_string()
+    }
+
     pub fn text(
         &self,
         analysis: usize,

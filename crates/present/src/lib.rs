@@ -12,7 +12,7 @@
 //! - `decoding`: a recipe's analyses bound over a recording as a view decodes them: the record,
 //!   the forward pass, the window chains a view derives, the sidecar's aliases of decoded items,
 //!   a persistence view's walk over a span, what a find and the errors' list found and group by,
-//!   and a reader's changes. The host runs it on a thread
+//!   what stands at a viewer's foot (`foot`), and a reader's changes. The host runs it on a thread
 //!   or in a worker of its own.
 //! - `pass`: a recipe's analyses run over a recording once, each item handed on as it closes, as
 //!   `tickwave decode` writes them.

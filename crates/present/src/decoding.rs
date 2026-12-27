@@ -20,6 +20,7 @@
 //! reads the record again for the analyses as changed.
 
 pub mod cite;
+mod foot;
 pub mod given;
 pub mod persist;
 mod reads;
@@ -29,6 +30,7 @@ pub mod settings;
 mod stops;
 mod walk;
 
+pub use foot::{Count, Entry, Opens, foot};
 pub use reads::{Own, Read, ReadOf, Unread};
 pub use search::{Common, Group, Hit, Search, SearchFor, SearchPlan};
 pub use walk::Walked;

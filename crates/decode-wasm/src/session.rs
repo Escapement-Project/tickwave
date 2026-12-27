@@ -15,8 +15,8 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, Common, DecodeOptions, Hit, LIST_ITEMS_AT_MOST, Listing,
-    NO_SUCH_ANALYSIS, Origin, Record, Running, SearchFor, SpanFor, cite, held, list_empty,
-    not_bound, on_channels, preset_says, settings, tab_added, table_of, text_empty,
+    NO_SUCH_ANALYSIS, Opens, Origin, Record, Running, SearchFor, SpanFor, cite, foot, held,
+    list_empty, not_bound, on_channels, preset_says, settings, tab_added, table_of, text_empty,
 };
 use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
@@ -1199,6 +1199,27 @@ impl Session {
             "stretch": s.stretch().map(|s| [s.before, s.length]),
         });
         joined(page, [("rows", Json::Array(out))])
+    }
+
+    /// The entries of the view's foot, in their order (`foot`), beside `notes` notes that a reader
+    /// may add to where they `may_write`: what each `opens`, a decoder's with its `analysis`' place,
+    /// its `name`, whether its list is of `text`, and its `count`, null where nobody counts it, else
+    /// what it `says`, the `widest` it may come to say, and whether it still `grows`.
+    pub fn foot(&mut self, notes: usize, may_write: bool) -> Json {
+        let entries = foot(Some(&mut self.running), notes, may_write);
+        let entries = entries.into_iter().map(|e| {
+            let (opens, analysis) = match e.opens {
+                Opens::Find => ("find", None),
+                Opens::Errors => ("errors", None),
+                Opens::Decoder(k) => ("decoder", Some(k)),
+                Opens::Notes => ("notes", None),
+            };
+            let count = e.count.map(
+                |c| json!({"says": c.says, "widest": c.widest, "grows": c.grows}),
+            );
+            json!({"opens": opens, "analysis": analysis, "name": e.name, "count": count, "text": e.text})
+        });
+        Json::Array(entries.collect())
     }
 
     /// What each analysis draws over the window last asked for: how many of each row's items
