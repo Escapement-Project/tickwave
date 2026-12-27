@@ -210,6 +210,8 @@ impl Capture {
         let now = Stored { shown, stretch };
         let (mine, saved) = (self.decoding.running(), self.decoding.saved_recipe());
         let own = own_tab(&saved);
+        let is = |id: &String| mine.analyses.iter().any(|a| a.id == *id);
+        let opened = self.decoding.opened().iter().filter(|id| is(id));
         Left {
             view: (now != self.stored).then(|| Changed {
                 saved: self.stored.view(&self.channels),
@@ -221,9 +223,14 @@ impl Capture {
             scales: (self.rows.traces.iter())
                 .filter_map(|t| match t.y {
                     Y::Fixed { low, high } => Some((name(t.channel)?, (low, high))),
-                    Y::Fit => None,
+                    Y::Whole | Y::Fit => None,
                 })
                 .collect(),
+            fitted: (self.rows.traces.iter())
+                .filter(|t| t.y == Y::Fit && !self.fitted)
+                .filter_map(|t| name(t.channel))
+                .collect(),
+            opened: opened.cloned().collect(),
             cursors: self.cursors.resolved_ticks(),
             decoders: (mine != saved).then(|| Changed {
                 saved: self.decoding.saved.to_vec(),
@@ -274,11 +281,12 @@ impl Capture {
             .filter_map(|(name, &height)| Some((index(name)?, height)))
             .collect();
         let order = ordered(&self.rows.order, &now.shown);
-        let mut rows = Rows::new(&self.channels, order, &now.shown);
+        let mut rows = Rows::new(&self.channels, order, &now.shown, self.rows.scale);
         for trace in &mut rows.traces {
             trace.y = self.scale(trace.channel, left);
         }
         self.rows = rows;
+        self.decoding.open(left.opened.clone());
     }
 
     /// Decodes with the decoders of `left`, else the sidecar's. The document takes them as it takes a
@@ -316,7 +324,8 @@ impl Capture {
         let ChannelInfo { name, .. } = &self.channels[channel];
         match left.scales.get(name) {
             Some(&(low, high)) if low < high && !self.fitted => Y::Fixed { low, high },
-            _ => Y::Fit,
+            _ if left.fitted.contains(name) => Y::Fit,
+            _ => self.rows.scale,
         }
     }
 }

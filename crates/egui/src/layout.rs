@@ -6,6 +6,7 @@ use std::ops::Range;
 use egui::{Pos2, Rect};
 use escapement_tickwave_view::overlay::Overlay;
 
+use crate::column::Placed;
 use crate::rows::Row;
 use crate::state::Kept;
 use crate::viewer::Facts;
@@ -29,12 +30,15 @@ pub(crate) struct Layout {
     /// the lanes' names, and the rows' handles.
     pub gutter: Rect,
     /// Right of the names column, from the graph's top or the cursors' strip to the time axis:
-    /// what shows of the rows, and above them of the lane of notes where that is drawn.
+    /// what shows of the rows, and above them of the lane of notes where that is drawn. With
+    /// `column`, from the lane of notes or the time axis to the graph's foot.
     pub plot: Rect,
     /// The rows, which run on under the strip and the time axis where those are held in sight
     /// (`Graph::layout`): `on_rows` says whether a point is on what shows of them.
     pub traces: Vec<Rect>,
     pub lanes: Vec<Rect>,
+    /// The rows a decode draws, across the plot as the others are.
+    pub held: Vec<Rect>,
     /// The rows from the top: an overlaid row's is its first trace's.
     pub order: Vec<Row>,
     /// The overlaid rows, whose traces share the first's rect in `traces`.
@@ -55,6 +59,8 @@ pub(crate) struct Layout {
     /// The key of the recording's paint roles, under the time axis: kept whenever the recording
     /// declares a role, so its height never changes as the reader moves.
     pub key: Option<Rect>,
+    /// The names' column of `Graph::names_column`, where the graph has one.
+    pub column: Option<Placed>,
 }
 
 impl Layout {
@@ -63,15 +69,70 @@ impl Layout {
         Rect::from_x_y_ranges(self.rect.x_range(), self.plot.y_range())
     }
 
+    /// The plot's part of the graph between its strip and the end of its rows and their axis.
+    pub(crate) fn ground(&self) -> Rect {
+        let top = self.strip.map_or(self.rect.top(), |s| s.bottom());
+        let bottom = self.axis.bottom().max(self.plot.bottom());
+        Rect::from_x_y_ranges(self.plot.x_range(), top..=bottom)
+    }
+
     /// Whether `p` is beside what shows of the rows.
     pub(crate) fn on_rows(&self, p: Pos2) -> bool {
         self.plot.y_range().contains(p.y)
+    }
+
+    /// Whether `p` is on the lane of notes: beside the rows, or over them where the column has it.
+    pub(crate) fn on_notes(&self, p: Pos2) -> bool {
+        match self.column {
+            Some(_) => self.notes.is_some_and(|n| n.contains(p)),
+            None => self.on_rows(p),
+        }
+    }
+
+    /// Whether `p` is on the plot, the lane of notes over it included.
+    pub(crate) fn plotted(&self, p: Pos2) -> bool {
+        self.plot.contains(p)
+            || self
+                .notes
+                .is_some_and(|n| n.contains(p) && self.on_notes(p))
+    }
+
+    /// Whether `y` is past the rows on the time axis's side, where nothing under it is a lane's.
+    pub(crate) fn past_rows(&self, y: f32) -> bool {
+        match self.column {
+            Some(_) => y < self.plot.top(),
+            None => y >= self.axis.top(),
+        }
+    }
+
+    /// Where a line down the rows ends.
+    pub(crate) fn foot(&self) -> f32 {
+        match self.column {
+            Some(_) => self.plot.bottom(),
+            None => self.axis.top(),
+        }
+    }
+
+    /// Moves row `r` down by `by`.
+    pub(crate) fn move_row(&mut self, r: Row, by: f32) {
+        let by = egui::vec2(0.0, by);
+        match r {
+            Row::Lane(k) => self.lanes[k] = self.lanes[k].translate(by),
+            Row::Held(k) => self.held[k] = self.held[k].translate(by),
+            Row::Trace(i) => {
+                let row = self.traces[i].translate(by);
+                for t in self.row_traces(i).collect::<Vec<_>>() {
+                    self.traces[t] = row;
+                }
+            }
+        }
     }
 
     pub(crate) fn row(&self, r: Row) -> Rect {
         match r {
             Row::Trace(i) => self.traces[i],
             Row::Lane(k) => self.lanes[k],
+            Row::Held(k) => self.held[k],
         }
     }
 

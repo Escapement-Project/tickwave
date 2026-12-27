@@ -12,12 +12,13 @@ use egui::{
 use escapement_tickwave_view::columns::Grid;
 use escapement_tickwave_view::format::annotations::{OverlayScale, Role};
 use escapement_tickwave_view::overlay::{self, Overlay, RowOf};
-use escapement_tickwave_view::readouts::{format_marks_said, widest_mark};
+use escapement_tickwave_view::readouts::{format_interval, format_marks_said, widest_mark};
 use escapement_tickwave_view::scale::{
     Marks, Rounded, ScaleLimits, ValueRange, edge_place, range_marks, rounded, scale_limits,
 };
 use escapement_tickwave_view::{ChannelKind, MarkerCursor, MarkerQuery, NoteLane, Resolution};
 
+use crate::column::{self as names, Column};
 use crate::cursors::{self, Cursors, Hold, Near, Span, Step, Stepped};
 use crate::draw::{self, Decoded, DecodedPaint, Trace, fitted};
 use crate::grip;
@@ -35,8 +36,12 @@ use crate::state::{Kept, ShapeState, ViewState, Window, Y};
 use crate::sync::unpoisoned;
 use crate::viewer::{Facts, Held, Landed, Measure, Measured, Request, Viewer, raw_whole};
 
+mod column;
 mod persistence;
 mod shaping;
+
+pub(crate) use self::column::HeldRows;
+pub use self::column::RowsMoved;
 
 #[cfg(test)]
 pub(crate) use persistence::{key_job, line_words};
@@ -69,6 +74,8 @@ const MAX_POINTS_PER_TICK: f64 = 40.0;
 const MAX_TICKS: f64 = (1u64 << 62) as f64;
 const MIN_TRACE: f32 = 40.0;
 const MIN_NAMED_TRACE: f32 = 112.0;
+/// With `Graph::names_column`, where a trace's name and reading stand between its scale's figures.
+const MIN_COLUMN_TRACE: f32 = 60.0;
 /// A zoom step's ease, in seconds: a decode view's tracks slide and fade over it too.
 pub(crate) const EASE: f64 = 0.15;
 /// The Live toggle's word, and the room around it.
@@ -163,8 +170,6 @@ pub struct Graph<'a> {
     measures_window: bool,
     cursors: Option<&'a mut Cursors>,
     wheel_after_press: bool,
-    /// The height of a decode's tracks drawn under the graph, which take its wheel as it does.
-    tracks: f32,
     /// The host's room, from the graph's top (`reaches`).
     reaches: f32,
     /// The rows' order, by channel.
@@ -192,6 +197,8 @@ pub struct Graph<'a> {
     persistence: Option<&'a str>,
     /// A decode feeds the view's fold (`DecodedGraph`).
     fed: bool,
+    /// The names' column (`names_column`).
+    column: Option<Column<'a>>,
 }
 
 /// The analog and derived rows.
@@ -251,7 +258,6 @@ impl<'a> Graph<'a> {
             measures_window: true,
             cursors: None,
             wheel_after_press: false,
-            tracks: 0.0,
             order: &[],
             values: true,
             handles: true,
@@ -265,6 +271,7 @@ impl<'a> Graph<'a> {
             names: &[],
             persistence: None,
             fed: false,
+            column: None,
         }
     }
 
@@ -366,12 +373,6 @@ impl<'a> Graph<'a> {
         self.names
     }
 
-    /// Whether what moves eases (`motion`), for a widget that wraps it and moves things of its own.
-    #[cfg(feature = "decode")]
-    pub(crate) fn eases(&self) -> bool {
-        self.motion
-    }
-
     /// The host's view state, for a widget that wraps it and moves the window.
     #[cfg(feature = "decode")]
     pub(crate) fn state_mut(&mut self) -> &mut ViewState {
@@ -385,14 +386,6 @@ impl<'a> Graph<'a> {
     #[cfg(feature = "decode")]
     pub(crate) fn frame(mut self, item: Range<i64>) -> Self {
         self.framing = Some(item);
-        self
-    }
-
-    /// The tracks `height` points tall that a wrapping widget draws right under the graph: the
-    /// wheel over them moves time as over the plot, and their names column is the graph's.
-    #[cfg(feature = "decode")]
-    pub(crate) fn tracks_under(mut self, height: f32) -> Self {
-        self.tracks = height;
         self
     }
 
@@ -691,7 +684,7 @@ impl<'a> Graph<'a> {
 
     fn plan_now(&self, ctx: &egui::Context, facts: &Facts) -> Plan {
         let lines = self.palette.line_heights(ctx);
-        self.plan(lines, facts, self.notes_now(facts))
+        self.plan(lines, facts, self.notes_now(facts), &[])
     }
 
     /// A key the host presses for the reader this frame, taken as the focused plot takes it,
@@ -707,8 +700,8 @@ impl<'a> Graph<'a> {
 
 /// What a frame's gestures and keys read and none of them changes: the rows laid out, the
 /// recording's facts, the answer held and its extent, the plot's response and the drag's over it
-/// and a decode's tracks, the Live toggle while the recording is being written, and the tracks'
-/// rect.
+/// and the room under it, the Live toggle while the recording is being written, and that room's
+/// response.
 #[derive(Clone, Copy)]
 struct Frame<'f> {
     layout: &'f Layout,
@@ -718,7 +711,6 @@ struct Frame<'f> {
     response: &'f Response,
     drag: &'f Response,
     toggle: Option<Rect>,
-    tracks: Option<Rect>,
     under: Option<&'f Response>,
 }
 
@@ -817,14 +809,22 @@ pub struct Shown {
     /// The channels of the row clicked with the secondary button in that frame, on its name, its
     /// scale or its plot, for a menu of the host's: one, or an overlaid row's in its order.
     pub menu_row: Option<Vec<usize>>,
+    /// The rows a grip or its keys moved in that frame, with `Graph::names_column`.
+    pub rows_moved: Option<RowsMoved>,
     /// What a grip, a bar or a key changed in that frame, with `Graph::shaping`: a frame that
     /// both moves a row's channel and its row says it reordered it.
     pub shape_change: Option<ShapeChange>,
     /// The channel whose trim Escape takes back, on the plot or pressed by the host
     /// (`Graph::press`): the one a bar trimmed last, until a channel moves or a mark changes.
     pub last_trim: Option<usize>,
-    /// Cursors A and B as drawn, which a decode's tracks draw on.
+    /// Cursors A and B as drawn.
     pub(crate) marks: [Option<i64>; 2],
+    /// Where the rows a decode listed lie.
+    #[cfg_attr(
+        not(feature = "decode"),
+        expect(dead_code, reason = "a decode draws its rows there")
+    )]
+    pub(crate) held: Option<HeldRows>,
     /// The pointer is on a cursor it could take hold of, or drags one.
     #[cfg_attr(
         not(feature = "decode"),
@@ -866,9 +866,11 @@ impl Shown {
             clicked_note: None,
             menu_note: None,
             menu_row: None,
+            rows_moved: None,
             shape_change: None,
             last_trim: None,
             marks: [None, None],
+            held: None,
             on_cursor: false,
             entered: None,
             persistence: None,
@@ -879,6 +881,7 @@ impl Shown {
                 plot: Rect::NOTHING,
                 traces: Vec::new(),
                 lanes: Vec::new(),
+                held: Vec::new(),
                 order: Vec::new(),
                 strip: None,
                 axis: Rect::NOTHING,
@@ -889,6 +892,7 @@ impl Shown {
                 key: None,
                 overlaid: Vec::new(),
                 heads: Vec::new(),
+                column: None,
             },
             #[cfg(test)]
             placed: None,
@@ -1057,6 +1061,8 @@ struct Memory {
     last_trim: Option<shaping::LastTrim>,
     /// The last frame showed a persistence table: a frame without one drops its fold.
     folding: bool,
+    /// What `names_column` keeps.
+    column: self::column::Kept,
 }
 
 /// A pulse the pointer rests in, as the probe read it first, with the window the reader had then;
@@ -1092,6 +1098,14 @@ struct Scale {
     fixed: bool,
     limits: ScaleLimits,
     whole: Option<ValueRange>,
+}
+
+fn nows(scales: &[(usize, Scale)]) -> Vec<ValueRange> {
+    scales.iter().map(|(_, s)| s.now).collect()
+}
+
+fn limits(scales: &[(usize, Scale)]) -> Vec<ScaleLimits> {
+    scales.iter().map(|(_, s)| s.limits).collect()
 }
 
 impl Scale {
@@ -1187,7 +1201,7 @@ fn wheel_factor(ui: &Ui, y: f32) -> f32 {
 }
 
 /// Runs `add` with what it draws and the pointer it takes clipped to `rect`.
-fn clipped<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
+pub(crate) fn clipped<R>(ui: &mut Ui, rect: Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
     let before = ui.clip_rect();
     ui.set_clip_rect(rect);
     let r = add(ui);
@@ -1238,21 +1252,20 @@ fn marks_of(
 }
 
 impl<'a> Graph<'a> {
-    /// The frame's rows laid out, and how they were sized, which the handles change.
-    fn layout(&self, ui: &mut Ui, facts: &Facts, notes: bool) -> (Layout, Heights) {
-        let _span = tracing::debug_span!("layout").entered();
+    /// How wide the names column is over the rows `plan` lays out: as wide as the widest value label
+    /// a unit can take, so the plot stays where it is as the labels change; with no trace, as wide as
+    /// the lanes' names. With `names_column`, as wide for every recording.
+    fn gutter_width(&self, ui: &Ui, facts: &Facts, plan: &Plan) -> f32 {
+        if self.column.is_some() {
+            return names::width(ui.available_width(), self.gutter);
+        }
         let p = self.palette;
         let measure =
             |text: &str, font: &egui::FontId| draw::text_width(ui.painter(), p, text, font);
-        let (label_row, figure_row) = p.line_heights(ui.ctx());
-        let plan = self.plan((label_row, figure_row), facts, notes);
-        // As wide as the widest value label a unit can take, so the plot stays where it is as
-        // the labels change; with no trace, as wide as the lanes' names.
-        let mut gutter: f32 = 0.0;
         let marks = |c: usize| measure(&widest_mark(facts.unit(c)), &p.figures);
+        let mut gutter = self.trace_channels().map(marks).fold(0.0, f32::max);
         let name = |c: usize| shown_name(self.names, facts, c);
         for c in self.trace_channels() {
-            gutter = gutter.max(marks(c));
             if self.names_traces() && c < facts.channels.len() {
                 gutter = gutter.max(measure(name(c), &p.labels));
             }
@@ -1280,72 +1293,74 @@ impl<'a> Graph<'a> {
             };
             gutter = gutter.max(left + MARKS_GAP + right);
         }
-        // With `shaping`, room for the grips at the left, and for the bars past the plot's end.
-        let (grip, bar) = match self.shape {
-            Some(_) => (shaping::GRIP, shaping::BAR),
-            None => (0.0, 0.0),
-        };
-        let gutter = ((gutter + 12.0).ceil().max(40.0) + grip).max(self.gutter);
+        // With `shaping`, room for the grips at the left.
+        let grip = self.shape.as_ref().map_or(0.0, |_| shaping::GRIP);
+        ((gutter + 12.0).ceil().max(40.0) + grip).max(self.gutter)
+    }
+
+    /// The frame's rows laid out, and how they were sized, which the handles change.
+    fn layout(
+        &self,
+        ui: &mut Ui,
+        facts: &Facts,
+        notes: bool,
+        painted: &[usize],
+    ) -> (Layout, Heights) {
+        let _span = tracing::debug_span!("layout").entered();
+        let (label_row, figure_row) = self.palette.line_heights(ui.ctx());
+        let keys = self.role_lines(ui, facts, painted);
+        let plan = self.plan((label_row, figure_row), facts, notes, &keys);
+        let gutter = self.gutter_width(ui, facts, &plan);
+        // With `shaping`, room for the bars past the plot's end.
+        let bar = self.shape.as_ref().map_or(0.0, |_| shaping::BAR);
         let height = self.height_of(ui, &plan);
         let width = ui.available_width().max(gutter + 40.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        // The strip and the time axis stay in sight where the graph is taller than what shows of
-        // it, the rows scrolling between them.
-        let shown = ui.clip_rect();
-        let foot = rect.bottom() - plan.key - AXIS_HEIGHT;
-        let head = rect.top().max(shown.top()).min(foot - plan.strip);
-        let top = head + plan.strip;
-        let bottom = foot.min(shown.bottom() - AXIS_HEIGHT).max(top);
-        let plot = Rect::from_min_max(
-            pos2(rect.left() + gutter, top),
-            pos2(rect.right() - bar, bottom),
-        );
         let banded = HEAD * plan.heads.len() as f32;
-        let from = rect.top() + plan.strip;
-        let room = self.fixed().then_some(foot - from - plan.band - banded);
+        let down = self.down(rect, ui.clip_rect(), &plan, banded);
+        let plot = Rect::from_x_y_ranges(rect.left() + gutter..=rect.right() - bar, down.plot);
+        let across = |top: f32, height: f32| {
+            Rect::from_min_max(pos2(plot.left(), top), pos2(plot.right(), top + height))
+        };
+        let room = self.fixed().then_some(down.room);
         let heights = rows::heights(&plan.heights.sized, room);
-        // A fixed height that no trace takes up is left over the rows.
-        let over = room.map_or(0.0, |r| (r - heights.iter().sum::<f32>()).max(0.0));
+        // A fixed height that no trace takes up is left over the rows, or with `names_column`, under
+        // which the time axis lies, under them.
+        let over = room
+            .filter(|_| self.column.is_none())
+            .map_or(0.0, |r| (r - heights.iter().sum::<f32>()).max(0.0));
         let mut traces = vec![Rect::NOTHING; self.trace_channels().count()];
         let mut lanes = vec![Rect::NOTHING; self.lanes.len()];
-        // The lane of notes right over the first row.
-        let notes = (plan.band > 0.0).then(|| {
-            let top = from + over;
-            Rect::from_min_max(pos2(plot.left(), top), pos2(plot.right(), top + plan.band))
-        });
-        let mut top = from + plan.band + over;
+        let mut held = Vec::new();
+        let mut top = down.from + over;
         let mut heads = Vec::new();
         for (place, (&r, &h)) in plan.order.iter().zip(&heights).enumerate() {
             if let Some(&(_, group)) = plan.heads.iter().find(|&&(p, _)| p == place) {
-                let band =
-                    Rect::from_min_max(pos2(rect.left(), top), pos2(plot.right(), top + HEAD));
-                heads.push(Head {
-                    group,
-                    place,
-                    rect: band,
-                });
+                let rect = across(top, HEAD).with_min_x(rect.left());
+                heads.push(Head { group, place, rect });
                 top += HEAD;
             }
-            let row = Rect::from_min_max(pos2(plot.left(), top), pos2(plot.right(), top + h));
+            let row = across(top, h);
             match r {
                 Row::Trace(i) => match plan.overlaid.iter().find(|o| o.traces[0].0 == i) {
                     Some(o) => o.traces.iter().for_each(|&(t, _)| traces[t] = row),
                     None => traces[i] = row,
                 },
                 Row::Lane(k) => lanes[k] = row,
+                Row::Held(_) => held.push(row),
             }
             top += h;
         }
-        let layout = Layout {
+        let mut layout = Layout {
             gutter: Rect::from_min_max(pos2(rect.left(), plot.top()), plot.left_bottom()),
             strip: (plan.strip > 0.0).then(|| {
-                Rect::from_min_size(pos2(rect.left(), head), vec2(rect.width(), plan.strip))
+                Rect::from_min_size(
+                    pos2(rect.left(), down.strip),
+                    vec2(rect.width(), plan.strip),
+                )
             }),
             room,
-            axis: Rect::from_min_max(
-                pos2(plot.left(), bottom),
-                pos2(plot.right(), bottom + AXIS_HEIGHT),
-            ),
+            axis: across(down.axis, AXIS_HEIGHT),
             key: (plan.key > 0.0).then(|| {
                 Rect::from_min_max(
                     pos2(plot.left(), rect.bottom() - plan.key),
@@ -1356,13 +1371,16 @@ impl<'a> Graph<'a> {
             plot,
             traces,
             lanes,
+            held,
             order: plan.order,
             overlaid: plan.overlaid,
             heads,
             label_row,
             figure_row,
-            notes,
+            notes: (plan.band > 0.0).then(|| across(down.notes + over, plan.band)),
+            column: None,
         };
+        layout.column = self.columned(&layout, facts);
         (layout, plan.heights)
     }
 
@@ -1392,7 +1410,10 @@ impl<'a> Graph<'a> {
     /// but each overlay with two or more of its traces shown in one row (`overlay::rows`), its
     /// first trace's in its list, at the place of the earliest of them; and those overlaid rows.
     fn rows_of(&self, traces: &[usize], facts: &Facts) -> (Vec<Row>, Vec<Overlaid>) {
-        let order = rows::ordered(traces, self.lanes, self.order);
+        let order = match self.listing() {
+            Some(listing) => listing.order(traces, self.lanes),
+            None => rows::ordered(traces, self.lanes, self.order),
+        };
         let overlays = self.overlays_in(facts);
         if overlays.is_empty() {
             return (order, Vec::new());
@@ -1400,7 +1421,7 @@ impl<'a> Graph<'a> {
         let shown: Vec<usize> = (order.iter())
             .filter_map(|&r| match r {
                 Row::Trace(i) => Some(traces[i]),
-                Row::Lane(_) => None,
+                Row::Lane(_) | Row::Held(_) => None,
             })
             .collect();
         let unavailable: Vec<usize> = (shown.iter().copied())
@@ -1453,7 +1474,7 @@ impl<'a> Graph<'a> {
                     }
                     None => Some(r),
                 },
-                Row::Lane(_) => Some(r),
+                Row::Lane(_) | Row::Held(_) => Some(r),
             })
             .collect();
         (order, overlaid)
@@ -1497,18 +1518,26 @@ impl<'a> Graph<'a> {
     /// The rows in order, each sized by the height the reader set for it, if any, and the least
     /// height the graph takes: each row's least, the cursors' strip, the lane of notes where
     /// `notes` has it show, the time axis and the key. `rows` is a label's row and a figure's, which
-    /// an overlaid row's names column stacks.
-    fn plan(&self, (label_row, figure_row): (f32, f32), facts: &Facts, notes: bool) -> Plan {
+    /// an overlaid row's names column stacks; `keys` the channels whose rows have the key of
+    /// who drives them, with how many lines it takes (`role_lines`).
+    fn plan(
+        &self,
+        (label_row, figure_row): (f32, f32),
+        facts: &Facts,
+        notes: bool,
+        keys: &[(usize, usize)],
+    ) -> Plan {
         let traces: Vec<usize> = self.trace_channels().collect();
         let (order, overlaid) = self.rows_of(&traces, facts);
         let overlays = self.overlays_in(facts);
-        let key = match facts.roles.is_empty() {
+        let key = match facts.roles.is_empty() || self.column.is_some() {
             true => 0.0,
             false => label_row + 2.0 * KEY_PAD,
         };
-        let least = match self.names_traces() {
-            true => MIN_NAMED_TRACE,
-            false => MIN_TRACE,
+        let least = match (self.names_traces(), &self.column) {
+            (true, Some(_)) => MIN_COLUMN_TRACE,
+            (true, None) => MIN_NAMED_TRACE,
+            (false, _) => MIN_TRACE,
         };
         let mut sized: Vec<Sized> = (order.iter())
             .map(|&r| {
@@ -1520,14 +1549,31 @@ impl<'a> Graph<'a> {
                     // shared scale, two a trace each its own.
                     let n = o.traces.len() as f32;
                     let marks = if o.shared { 2.0 } else { 2.0 * n };
-                    let need = ((n + 1.0) * label_row).max(marks * figure_row) + 12.0;
+                    let (key, marks) = ((n + 1.0) * label_row, marks * figure_row);
+                    // In a column, each trace's reading is where the marks would be: they stand
+                    // over and under it.
+                    let need = match &self.column {
+                        Some(_) => key + marks,
+                        None => key.max(marks),
+                    } + 12.0;
                     return Sized::overlaid(set, least, need.ceil());
                 }
-                let (trace, channel) = match r {
-                    Row::Trace(i) => (true, traces[i]),
-                    Row::Lane(k) => (false, self.lanes[k]),
-                };
-                Sized::new(trace, self.state.heights.get(&channel).copied(), least)
+                let set = |c: usize| self.state.heights.get(&c).copied();
+                match r {
+                    Row::Trace(i) => Sized::new(true, set(traces[i]), least),
+                    Row::Lane(k) => {
+                        let c = self.lanes[k];
+                        let row = Sized::new(false, set(c), least);
+                        match keys.iter().find(|(k, _)| *k == c) {
+                            Some((_, n)) => row.keyed((1 + n) as f32 * label_row + 6.0),
+                            None => row,
+                        }
+                    }
+                    Row::Held(k) => {
+                        let held = self.listing().and_then(|l| l.held(k));
+                        Sized::held(held.map_or(0.0, |h| h.1))
+                    }
+                }
             })
             .collect();
         let band = match notes {
@@ -1559,22 +1605,24 @@ impl<'a> Graph<'a> {
 
     /// The rows of `order` a head band goes above, with `shaping` grouped: each whose group
     /// differs from the row's above, by its place, with its group. An overlaid row is its first
-    /// trace's channel's, by index among `traces`.
+    /// trace's channel's, by index among `traces`. A decoder's row over its wires is in their first
+    /// one's group; another row a decode draws, in the group above it.
     fn headed(&self, order: &[Row], traces: &[usize]) -> Vec<(usize, usize)> {
         let Some(shape) = self.shape.as_deref().filter(|s| !s.groups().is_empty()) else {
             return Vec::new();
         };
-        let group = |r: &Row| {
+        let (mut above, mut block) = (None, None);
+        let mut heads = Vec::new();
+        for (place, r) in order.iter().enumerate() {
             let channel = match *r {
                 Row::Trace(i) => traces[i],
                 Row::Lane(k) => self.lanes[k],
+                Row::Held(k) => match self.wire_under(k, &mut block) {
+                    Some(c) => c,
+                    None => continue,
+                },
             };
-            shape.group_of(channel)
-        };
-        let mut above = None;
-        let mut heads = Vec::new();
-        for (place, r) in order.iter().enumerate() {
-            let g = group(r);
+            let g = shape.group_of(channel);
             if let Some(g) = g
                 && above != Some(g)
             {
@@ -1592,10 +1640,11 @@ impl<'a> Graph<'a> {
         &self,
         row: usize,
         traces: &[draw::TraceRow<'_>],
-        layout: &Layout,
+        frame: &Frame,
         view: &View,
         before: Option<&Shown>,
     ) -> ((f64, f64), Option<(f64, f64)>) {
+        let layout = frame.layout;
         let trace = &traces[row];
         let raw = |t: &draw::TraceRow<'_>| {
             (t.data.as_ref())
@@ -1616,17 +1665,24 @@ impl<'a> Graph<'a> {
                 .find(|(c, _)| *c == trace.channel)
                 .map(|(_, y)| *y),
         });
-        (self.range(self.row_y(layout, row), fit.or(previous)), fit)
+        let y = self.row_y(layout, row);
+        let whole = (frame.held.filter(|_| y == Y::Whole))
+            .and_then(|h| self.row_whole(h, frame.facts, layout, traces, row))
+            .map(|r| (r.lo, r.hi));
+        (
+            whole.unwrap_or_else(|| self.range(y, fit.or(previous))),
+            fit,
+        )
     }
 
-    /// The range `y` draws, lower end first: where it fits, `fit`, or before there is one, a range
-    /// to start from.
+    /// The range `y` draws, lower end first: where it fits, or the whole range isn't known yet,
+    /// `fit`, or before there is one, a range to start from.
     fn range(&self, y: Y, fit: Option<(f64, f64)>) -> (f64, f64) {
         ordered(match (y, fit) {
             (Y::Fixed { low, high }, _) => (low, high),
-            (Y::Fit, Some(fit)) => fit,
-            (Y::Fit, None) if self.include_zero => (0.0, 1.0),
-            (Y::Fit, None) => (-1.0, 1.0),
+            (_, Some(fit)) => fit,
+            (_, None) if self.include_zero => (0.0, 1.0),
+            (_, None) => (-1.0, 1.0),
         })
     }
 
@@ -1642,7 +1698,7 @@ impl<'a> Graph<'a> {
         let layout = frame.layout;
         for i in 0..traces.len() {
             if layout.shared(i).is_none_or(|o| o.traces[0].0 == i) {
-                traces[i].y = self.trace_range(i, traces, layout, view, shown).0;
+                traces[i].y = self.trace_range(i, traces, frame, view, shown).0;
             }
         }
         for o in layout.overlaid.iter().filter(|o| o.shared) {
@@ -1665,15 +1721,15 @@ impl<'a> Graph<'a> {
 
     /// The `Y` trace `row` draws by: its own, but under an overlaid row's shared scale the first
     /// fixed one among the row's traces in its list, so a range the reader set holds whichever
-    /// of them shows; Fit where none is fixed.
+    /// of them shows; where none is, the whole range where any has that, else Fit.
     fn row_y(&self, layout: &Layout, row: usize) -> Y {
-        match layout.shared(row) {
-            Some(o) => (o.traces.iter())
-                .map(|&(t, _)| self.y_of(t))
-                .find(|y| matches!(y, Y::Fixed { .. }))
-                .unwrap_or(Y::Fit),
-            None => self.y_of(row),
-        }
+        let Some(o) = layout.shared(row) else {
+            return self.y_of(row);
+        };
+        let ys = || o.traces.iter().map(|&(t, _)| self.y_of(t));
+        (ys().find(|y| matches!(y, Y::Fixed { .. })))
+            .or_else(|| ys().find(|y| *y == Y::Whole))
+            .unwrap_or(Y::Fit)
     }
 
     /// The window `view` shows, as one the user has moved.
@@ -1841,6 +1897,7 @@ impl<'a> Graph<'a> {
         let row = (layout.order.iter())
             .find(|&&r| layout.on_rows(p) && layout.row(r).y_range().contains(p.y))?;
         Some(match *row {
+            Row::Held(_) => return None,
             Row::Lane(k) => vec![self.lanes[k]],
             Row::Trace(i) => {
                 let channels: Vec<usize> = self.trace_channels().collect();
@@ -1856,7 +1913,7 @@ impl<'a> Graph<'a> {
         (layout.order.iter())
             .filter_map(|&r| match r {
                 Row::Lane(k) => Some(self.lanes[k]).filter(digital),
-                Row::Trace(_) => None,
+                Row::Trace(_) | Row::Held(_) => None,
             })
             .collect()
     }
@@ -1887,7 +1944,7 @@ impl<'a> Graph<'a> {
         } = *frame;
         let (plot, live) = (layout.plot, toggle.is_some());
         let r = response.rect;
-        let foot = (r.bottom() + self.tracks).max(r.top() + self.reaches);
+        let foot = r.bottom().max(r.top() + self.reaches);
         let area = Rect::from_min_max(r.min, pos2(r.right(), foot));
         let (zooms, sideways) = self.wheel(ui, area, plot.left(), on_scale, &mut memory.armed);
         for (x, factor) in zooms.into_iter().flatten() {
@@ -1997,17 +2054,15 @@ impl<'a> Graph<'a> {
         if shift || self.state.select_mode {
             return None;
         }
-        let places = (view, frame.layout, frame.tracks);
-        cursors.hold(ui, places, self.palette, at, finger)
+        cursors.hold(ui, (view, frame.layout), self.palette, at, finger)
     }
 
-    /// Whether a drag from `origin` selects: along the time axis, with Shift on the plot's rows, a
-    /// decode's tracks or the room under them, or anywhere in `select_mode`.
+    /// Whether a drag from `origin` selects: along the time axis, with Shift on the plot's rows or
+    /// the room under them, or anywhere in `select_mode`.
     fn selects_from(&self, origin: Pos2, shift: bool, frame: &Frame) -> bool {
         let layout = frame.layout;
         let on = |r: Option<Rect>| r.is_some_and(|r| r.contains(origin));
-        let on_plot =
-            layout.plot.contains(origin) || on(frame.tracks) || on(frame.under.map(|u| u.rect));
+        let on_plot = layout.plotted(origin) || on(frame.under.map(|u| u.rect));
         self.state.select_mode || layout.axis.contains(origin) || (shift && on_plot)
     }
 
@@ -2028,7 +2083,7 @@ impl<'a> Graph<'a> {
             ..
         } = *frame;
         let trace = &traces[row];
-        let (drawn, fit) = self.trace_range(row, traces, layout, view, shown);
+        let (drawn, fit) = self.trace_range(row, traces, frame, view, shown);
         let values = |(lo, hi)| ValueRange { lo, hi };
         let whole = held
             .and_then(|h| self.whole(h, facts, trace.channel))
@@ -2115,10 +2170,46 @@ impl<'a> Graph<'a> {
     }
 
     /// Fits trace row `row`'s values to what the window shows: each of an overlaid row's traces.
+    /// With `names_column`, where they fit already it goes back to the whole recording's.
     fn fit_row(&mut self, row: usize, layout: &Layout) {
+        let fits = self.column.is_some() && self.row_y(layout, row) == Y::Fit;
+        self.scale_row(row, layout, if fits { Y::Whole } else { Y::Fit });
+    }
+
+    fn scale_row(&mut self, row: usize, layout: &Layout, to: Y) {
         for t in layout.row_traces(row) {
-            *self.scale(t) = Y::Fit;
+            *self.scale(t) = to;
         }
+    }
+
+    /// `key`, held with Shift or not, on the scale of trace row `row`, whose traces' are `s`.
+    fn scale_key(
+        &mut self,
+        (key, shift): (Key, bool),
+        row: usize,
+        layout: &Layout,
+        s: &[(usize, Scale)],
+    ) {
+        let (now, limits) = (nows(s), limits(s));
+        let step = SCALE_STEP[usize::from(shift)];
+        let to = match key {
+            // Up moves the trace up: the values shown move down.
+            Key::ArrowUp => overlay::move_each(&now, &limits, -step),
+            Key::ArrowDown => overlay::move_each(&now, &limits, step),
+            Key::Plus | Key::Equals => overlay::zoom_each(&now, &limits, 0.5, 1.0 / SCALE_ZOOM),
+            Key::Minus => overlay::zoom_each(&now, &limits, 0.5, SCALE_ZOOM),
+            Key::Home if self.column.is_some() => {
+                return self.scale_row(row, layout, Y::Whole);
+            }
+            Key::Home => match s.iter().map(|(_, s)| s.whole).collect() {
+                Some(whole) => whole,
+                None => return,
+            },
+            // With the names' column a press fits it, and egui has Enter press what has the focus.
+            Key::Enter if self.column.is_none() => return self.fit_row(row, layout),
+            _ => return,
+        };
+        self.set_scales(s, &to);
     }
 
     /// The value scales' gestures. On a trace row's scale, the wheel turned up or down, as time's
@@ -2139,8 +2230,6 @@ impl<'a> Graph<'a> {
         let response = frame.response;
         let shown = memory.shown.take();
         let scales_of = |this: &Self, row| this.scales_of(row, traces, view, frame, shown.as_ref());
-        let nows = |s: &[(usize, Scale)]| s.iter().map(|(_, s)| s.now).collect::<Vec<_>>();
-        let limits = |s: &[(usize, Scale)]| s.iter().map(|(_, s)| s.limits).collect::<Vec<_>>();
         let (pointer, origin) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.press_origin()));
         let row_at = |y: f32| {
             (traces.iter().position(|t| t.rect.y_range().contains(y))).map(|i| frame.layout.lead(i))
@@ -2163,7 +2252,11 @@ impl<'a> Graph<'a> {
             if scale.clicked() || scale.drag_started() {
                 scale.request_focus();
             }
-            if scale.double_clicked() {
+            let pressed = match self.column {
+                Some(_) => scale.clicked(),
+                None => scale.double_clicked(),
+            };
+            if pressed {
                 self.fit_row(row, frame.layout);
             } else if scale.drag_started_by(PointerButton::Primary) {
                 memory.moving = Some(Moving {
@@ -2186,26 +2279,7 @@ impl<'a> Graph<'a> {
             if scale.has_focus() {
                 for (key, shift) in KEYS.taken(ui.ctx(), keys::SCALE) {
                     let s = scales_of(self, row);
-                    let (now, limits) = (nows(&s), limits(&s));
-                    let step = SCALE_STEP[usize::from(shift)];
-                    let to = match key {
-                        // Up moves the trace up: the values shown move down.
-                        Key::ArrowUp => Some(overlay::move_each(&now, &limits, -step)),
-                        Key::ArrowDown => Some(overlay::move_each(&now, &limits, step)),
-                        Key::Plus | Key::Equals => {
-                            Some(overlay::zoom_each(&now, &limits, 0.5, 1.0 / SCALE_ZOOM))
-                        }
-                        Key::Minus => Some(overlay::zoom_each(&now, &limits, 0.5, SCALE_ZOOM)),
-                        Key::Home => (s.iter()).map(|(_, s)| s.whole).collect(),
-                        Key::Enter => {
-                            self.fit_row(row, frame.layout);
-                            None
-                        }
-                        _ => None,
-                    };
-                    if let Some(to) = to {
-                        self.set_scales(&s, &to);
-                    }
+                    self.scale_key((key, shift), row, frame.layout, &s);
                 }
             }
         }
@@ -2307,8 +2381,8 @@ impl<'a> Graph<'a> {
     /// The whole recording, followed, and each trace's channel's whole range where the answer held
     /// gives it, else its fit; an overlaid row's traces under a shared scale the whole range of all
     /// of them. While the recording is being written, each trace fits instead: the window is the
-    /// whole recording, so the fit covers it and grows with it. With `value_gestures` off, the
-    /// traces are left as they are.
+    /// whole recording, so the fit covers it and grows with it. With `names_column` each takes
+    /// `Y::Whole`. With `value_gestures` off, the traces are left as they are.
     fn fit(
         &mut self,
         traces: &[draw::TraceRow<'_>],
@@ -2321,6 +2395,10 @@ impl<'a> Graph<'a> {
             return;
         }
         for row in 0..traces.len() {
+            if self.column.is_some() {
+                *self.scale(row) = Y::Whole;
+                continue;
+            }
             let whole = (held.filter(|_| !facts.live))
                 .and_then(|h| self.row_whole(h, facts, layout, traces, row));
             *self.scale(row) = whole.map_or(Y::Fit, |r| Y::Fixed {
@@ -2357,16 +2435,17 @@ impl<'a> Graph<'a> {
     /// Each row's height handle: its row's place in the order, the id of its grip, and the band
     /// on the row's lower edge in the names column that grip takes the pointer over: none, less
     /// than no height, where the edge is out of sight. In a graph of a fixed height a last trace
-    /// has no handle.
+    /// has no handle, and a decode's row none in any.
     fn handle_bands(&self, id: egui::Id, layout: &Layout) -> Vec<(usize, egui::Id, Rect)> {
-        let last_trace = self.fixed() && matches!(layout.order.last(), Some(Row::Trace(_)));
-        let count = layout.order.len() - usize::from(last_trace);
-        (layout.order.iter().enumerate().take(count))
-            .map(|(i, &r)| {
+        let last = (layout.order.iter()).rposition(|r| !matches!(r, Row::Held(_)));
+        (layout.order.iter().enumerate())
+            .filter_map(|(i, &r)| {
                 let edge = layout.row(r).bottom();
                 let place = match r {
+                    Row::Trace(_) if self.fixed() && last == Some(i) => return None,
                     Row::Trace(t) => (0, t),
                     Row::Lane(k) => (1, k),
+                    Row::Held(_) => return None,
                 };
                 let reach = match layout.plot.y_range().expand(0.5).contains(edge) {
                     true => 4.0,
@@ -2376,7 +2455,7 @@ impl<'a> Graph<'a> {
                     pos2(layout.rect.left(), edge - reach),
                     pos2(layout.plot.left(), edge + reach),
                 );
-                (i, id.with(("row height", place)), rect)
+                Some((i, id.with(("row height", place)), rect))
             })
             .collect()
     }
@@ -2407,6 +2486,8 @@ impl<'a> Graph<'a> {
                 None => Kept::Channel(traces[i]),
             },
             Row::Lane(k) => Kept::Channel(self.lanes[k]),
+            // A decode's row takes no height: the loops under leave it out.
+            Row::Held(_) => Kept::Channel(usize::MAX),
         };
         let now: Vec<f32> = (layout.order.iter())
             .map(|&r| layout.row(r).height())
@@ -2470,7 +2551,7 @@ impl<'a> Graph<'a> {
                 }
                 let row = match r {
                     Row::Lane(k) => Some(self.lanes[k]),
-                    Row::Trace(_) => None,
+                    Row::Trace(_) | Row::Held(_) => None,
                 };
                 self.take_steps(ui, keys::EDGE, row);
             }
@@ -2479,9 +2560,7 @@ impl<'a> Graph<'a> {
                 g.hovered() || g.dragged() || (h.has_focus() && keyboard),
             ));
         }
-        if !held {
-            memory.resize = None;
-        }
+        memory.resize = memory.resize.take().filter(|_| held);
         let Some((i, to)) = to else {
             return shown;
         };
@@ -2494,7 +2573,7 @@ impl<'a> Graph<'a> {
         // A lane drawn shorter than its height, giving way to the traces' floors, is held where
         // it is drawn, so that the edge a handle moves follows the pointer.
         for (j, r) in sized.iter().enumerate() {
-            if !r.trace && r.set.is_some_and(|set| set > from[j] + 0.01) {
+            if !r.trace && !r.held && r.set.is_some_and(|set| set > from[j] + 0.01) {
                 state.set_height(kept(layout.order[j]), from[j]);
             }
         }
@@ -2523,7 +2602,7 @@ impl<'a> Graph<'a> {
                 let share = sum / count.max(1) as f32;
                 let new = rows::resized(from, sized, i, to.unwrap_or(share), room);
                 for (j, &r) in layout.order.iter().enumerate() {
-                    if matches!(r, Row::Trace(_)) || j == i + 1 {
+                    if matches!(r, Row::Trace(_)) || Some(j) == rows::below(sized, i) {
                         state.set_height(kept(r), new[j]);
                     }
                 }
@@ -2575,6 +2654,7 @@ impl<'a> Graph<'a> {
                 None => trace(i).to_owned(),
             },
             Row::Lane(k) => name(self.lanes[k]).to_owned(),
+            Row::Held(_) => String::new(),
         }
     }
 
@@ -2745,7 +2825,8 @@ impl Widget for Graph<'_> {
             memory.folding = false;
         }
         let notes = self.notes_laid_out(&facts, &mut memory);
-        let (layout, heights) = self.layout(ui, &facts, notes);
+        let time = ui.input(|i| i.time);
+        let (layout, heights) = self.placed(ui, &facts, held.as_ref(), notes, (&mut memory, time));
         // The bars where the last frame drew them, where a press lands.
         let last = (memory.shown.as_ref()).map(|s| View::new(s.window.clone(), layout.plot));
         let bands = self.shape_bands(id, &layout, &facts, last.as_ref());
@@ -2755,7 +2836,9 @@ impl Widget for Graph<'_> {
         // Where the rows show: what is on them neither draws nor takes the pointer past it.
         let whole = ui.clip_rect();
         let rows = whole.intersect(layout.rows());
-        let (mut response, drag, tracks, under) = self.interact(ui, id, &layout);
+        let (mut response, drag, under) = self.interact(ui, id, &layout);
+        let (rows_moved, grips) =
+            clipped(ui, rows, |ui| self.row_grips(ui, id, &layout, &mut memory));
         let scales = clipped(ui, rows, |ui| self.scale_widgets(ui, id, &layout));
         // After the scales, so a handle takes the press over a scale's edge.
         let handles = match self.handles {
@@ -2766,7 +2849,6 @@ impl Widget for Graph<'_> {
         // As last drawn, so a change the host has made since counts too.
         let marks = memory.shown.as_ref().map(|s| s.marks);
         let extent = held.as_ref().and_then(|h| h.answer.extent.clone());
-        let time = ui.input(|i| i.time);
         let live = facts.live.then(|| self.live_rect(ui, &layout));
         let frame = Frame {
             layout: &layout,
@@ -2776,7 +2858,6 @@ impl Widget for Graph<'_> {
             response: &response,
             drag: &drag,
             toggle: live,
-            tracks,
             under: under.as_ref(),
         };
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
@@ -2826,10 +2907,7 @@ impl Widget for Graph<'_> {
             memory.ease = self.ease(&view, time).filter(|_| eases);
         }
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
-        // The channels shown, by name, which the lane of notes takes annotations on.
-        let names: Vec<String> = (self.trace_channels().chain(self.lanes.iter().copied()))
-            .filter_map(|c| facts.channels.get(c).map(|c| c.name.clone()))
-            .collect();
+        let names = self.noted(&facts);
         // The lane's width in whole points, the scale its page is asked and laid out at.
         let lane_width = layout.plot.width().round().max(1.0) as u32;
         let moved_notes = (held.as_ref())
@@ -2857,7 +2935,7 @@ impl Widget for Graph<'_> {
         });
         let note_under = |button| {
             (notes.as_ref().zip(response.interact_pointer_pos()))
-                .filter(|&(_, p)| response.clicked_by(button) && layout.on_rows(p))
+                .filter(|&(_, p)| response.clicked_by(button) && layout.on_notes(p))
                 .and_then(|(lane, p)| lane.at(p).and_then(|i| lane.clicked(i)))
         };
         let menu_note = note_under(PointerButton::Secondary);
@@ -2888,7 +2966,7 @@ impl Widget for Graph<'_> {
             .filter(|_| ui.rect_contains_pointer(layout.rect));
         // The note under the pointer, while no drag holds the graph: washed, and its words shown.
         let lit = (notes.as_ref().zip(hover))
-            .filter(|&(_, p)| !drag.dragged() && layout.on_rows(p))
+            .filter(|&(_, p)| !drag.dragged() && layout.on_notes(p))
             .and_then(|(l, p)| l.at(p));
         let paints = held.as_ref().map_or(&[][..], |h| &h.answer.markers.paints);
         let roles = self.roles(&facts);
@@ -2896,6 +2974,7 @@ impl Widget for Graph<'_> {
             .shape
             .as_deref()
             .map_or_else(Vec::new, ShapeState::kept);
+        let painted = memory.column.painted.clone();
         let mut drawn = draw::Frame {
             visible: whole.intersect(layout.rect),
             layout: &layout,
@@ -2925,6 +3004,8 @@ impl Widget for Graph<'_> {
             shifts: &shifts,
             fades: &fades,
             names: self.names,
+            painted: &painted,
+            item: (self.column.as_ref()).and_then(|c| c.at.as_ref()?.span.as_ref()),
         };
         // What the probe reads at the pointer, from the answer held, while no drag holds the
         // graph.
@@ -2952,10 +3033,7 @@ impl Widget for Graph<'_> {
             probe::LaidOut::of(ui, probed, word, self.palette)
         });
         drawn.read = (probed.as_ref().zip(laid.as_ref())).map(|(r, laid)| r.on_row(!laid.tall));
-        clipped(ui, rows, |ui| {
-            draw::graph(ui, &drawn);
-            self.paint_heads(ui, &layout);
-        });
+        let held_rows = self.paint_rows(ui, rows, &drawn, hover, &grips);
         if let Some(cursors) = &self.cursors {
             cursors.paint(ui, &view, &layout, on_cursor, self.palette);
         }
@@ -2998,7 +3076,9 @@ impl Widget for Graph<'_> {
             clicked_note,
             menu_note,
             menu_row,
+            rows_moved,
             shape_change,
+            held: held_rows,
             last_trim: memory.last_trim.as_ref().map(|t| t.channel),
             marks: ticks,
             on_cursor: on_cursor.is_some(),
@@ -3009,10 +3089,7 @@ impl Widget for Graph<'_> {
                 |t| t.y,
             ),
             traces: traces.iter().map(|r| (r.channel, r.y)).collect(),
-            ground: Rect::from_x_y_ranges(
-                layout.plot.x_range(),
-                layout.strip.map_or(layout.rect.top(), |s| s.bottom())..=layout.axis.bottom(),
-            ),
+            ground: layout.ground(),
             picture: self.picture(&layout, notes.as_ref()),
             grid: held.as_ref().map(|h| h.answer.grid),
             window: view.window.clone(),
@@ -3087,13 +3164,16 @@ impl Graph<'_> {
     }
 
     /// What a picture of the graph shows of it: all but the grips' column and the bars', and at the
-    /// top the strip only where a flag stands in it, the lane of notes only where it holds any.
+    /// top the strip only where a flag stands in it, the lane of notes only where it holds any, or
+    /// where the time axis is over it.
     fn picture(&self, layout: &Layout, notes: Option<&notes::Laid<'_>>) -> Rect {
-        let sides = self.shape.as_ref().map_or(0.0, |_| shaping::GRIP);
+        let gripped = self.shape.is_some() || self.column.is_some();
+        let sides = if gripped { shaping::GRIP } else { 0.0 };
         let flagged = (self.cursors.as_ref()).is_some_and(|c| c.ticks()[0].is_some());
         let bare = notes.filter(|lane| lane.out.is_empty() && lane.left_out == 0);
         let top = match layout.strip.filter(|_| flagged) {
             Some(strip) => strip.top(),
+            None if self.column.is_some() => layout.axis.top(),
             None => bare.map_or(layout.plot.top(), |lane| lane.rect.bottom()),
         };
         Rect::from_min_max(
@@ -3102,32 +3182,21 @@ impl Graph<'_> {
         )
     }
 
-    /// The plot's response; the drag's over it, over a decode's tracks and over the room under them;
-    /// the tracks' rect; and that room's response.
+    /// The plot's response; the drag's over it and over the room under it; and that room's response.
     fn interact(
         &self,
         ui: &Ui,
         id: egui::Id,
         layout: &Layout,
-    ) -> (Response, Response, Option<Rect>, Option<Response>) {
+    ) -> (Response, Response, Option<Response>) {
         let response = ui.interact(layout.rect, id, Sense::click_and_drag());
-        // A decode's tracks across the plot: a drag there is the plot's, a click the track's.
-        let across = |top: f32, foot: f32| {
-            (foot > top).then(|| Rect::from_x_y_ranges(layout.plot.x_range(), top..=foot))
-        };
-        let top = layout.rect.bottom();
-        let foot = top + self.tracks;
-        let tracks = across(top, foot);
-        let room = across(foot, layout.rect.top() + self.reaches);
-        // The plot's drags and clicks reach over both, but the plot is the Tab stop.
+        let (top, foot) = (layout.rect.bottom(), layout.rect.top() + self.reaches);
+        let room = (foot > top).then(|| Rect::from_x_y_ranges(layout.plot.x_range(), top..=foot));
+        // The plot's drags and clicks reach over it, but the plot is the Tab stop.
         let sense = Sense::CLICK | Sense::DRAG;
         let under = room.map(|r| ui.interact(r, id.with("under"), sense));
-        let drag = [
-            tracks.map(|r| ui.interact(r, id.with("tracks"), sense)),
-            under.clone(),
-        ];
-        let drag = (drag.into_iter().flatten()).fold(response.clone(), |d, r| d.union(r));
-        (response, drag, tracks, under)
+        let drag = (under.iter().cloned()).fold(response.clone(), |d, r| d.union(r));
+        (response, drag, under)
     }
 
     /// Each trace row's value scale's response, with the trace that stands for its row: beside it
@@ -3137,8 +3206,10 @@ impl Graph<'_> {
         (layout.traces.iter().zip(self.trace_channels()).enumerate())
             .filter(|&(i, _)| !layout.later(i))
             .map(|(i, (rect, channel))| {
+                // With `names_column`, its figures alone: the name beside them is the row's.
+                let left = (layout.column.as_ref()).map_or(layout.gutter.left(), |c| c.marks);
                 let gutter = Rect::from_min_max(
-                    pos2(layout.gutter.left(), rect.top()),
+                    pos2(left, rect.top()),
                     pos2(layout.gutter.right(), rect.bottom()),
                 );
                 (i, self.scale_widget(ui, gutter, scale_id(id, channel)))
@@ -3279,7 +3350,7 @@ impl Graph<'_> {
             && let Some(p) = ([Some(response), frame.under].into_iter().flatten())
                 .find(|r| r.clicked_by(PointerButton::Primary))
                 .and_then(Response::interact_pointer_pos)
-            && (layout.plot.contains(p) || frame.under.is_some_and(|u| u.rect.contains(p)))
+            && (layout.plotted(p) || frame.under.is_some_and(|u| u.rect.contains(p)))
         {
             let lane = (layout.lanes.iter().position(|r| r.contains(p)))
                 .map(|i| self.lanes[i])
@@ -3417,12 +3488,16 @@ impl Graph<'_> {
                     true => range,
                     false => format!(", {range}"),
                 };
-                let keys = match self.values {
-                    true => {
+                let keys = match (self.values, &self.column) {
+                    (true, None) => {
                         " Up and down move it, plus and minus zoom it, Enter fits it to the \
                          values in view, Home shows the whole range."
                     }
-                    false => "",
+                    (true, Some(_)) => {
+                        " Up and down move it, plus and minus zoom it, Enter fits it to the \
+                         values in view and back, Home shows the whole range."
+                    }
+                    (false, _) => "",
                 };
                 WidgetInfo::labeled(
                     egui::Role::Group,

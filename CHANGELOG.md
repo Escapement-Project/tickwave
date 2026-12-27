@@ -204,6 +204,21 @@ For Rust hosts, the graph draws the grips, and `Graph::grips(false)` leaves them
 `grip` and `raised`, `Shown::ground` is where the capture is drawn, and the `grip` module draws one on an
 edge of your own.
 
+In the native viewer, a decoder has one row among the channels, where the wires it reads were, with
+their names after its own. The arrow before its name opens its wires and its other rows. Decoders on
+the same wires stand under them as a tree. Every row has a grip: drag it, or press the up or down
+arrow on it, and the row moves, a decoder with everything on it. A decoder's name opens its settings,
+which can remove it too.
+
+The names have a column of their own there, where each row says what its channel or decoder reads
+under the pointer. The time axis and the lane of notes are over the rows and stay in sight. An
+analog row keeps the scale of the whole recording while you zoom. Press its scale to fit what's in
+view, and again to go back.
+
+For Rust hosts, `Graph::names_column` arranges a graph like that, and `Graph::decoded` always does.
+`Shown::rows_moved` says which rows moved, `DecodeState::opened` which decoders are open, and
+`Y::Whole` keeps a trace on its whole range. `Decode::tracks_height` and `keys::TRACK` are gone.
+
 In the native viewer, five tabs down the right edge open one panel beside the plot: Channels, Decoders,
 Annotations, Measure and Recording. They have what was in the toolbar's menus and in panels under and
 beside the plot. Each channel has a ⋯ with the menu of its row, each decoder a row with its settings,
@@ -1108,6 +1123,10 @@ blocks, the content id and how long it took. Standard output is as it was.
 Long digital channels read faster, in both viewers and on the command line. In the native viewer and
 on the command line, so do the samples a scope stored as whole numbers, and a persistence view of an
 analog channel drawn as a line.
+
+The native viewer turns between day and night as the web page does: it dips to the new face's page
+colour and comes back up in it. For Rust hosts, `KeptFace::wear` of the desktop crate does so in any
+window that calls the crate's `install`.
 
 A decoder says which of its kinds are errors, with `KindDecl::error`: SWD's FAULT, missing or
 invalid acknowledge and wrong parity, JTAG-DP's invalid acknowledge, I2C's address without an answer

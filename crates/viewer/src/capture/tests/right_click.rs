@@ -87,8 +87,11 @@ impl Scene {
         egui::pos2(plot.rect.center().x, name.rect.center().y)
     }
 
-    /// Where row `name`'s lane is down, and the middle of the plot across.
+    /// Where row `name`'s lane is down, and the middle of the plot across. The decoders are opened:
+    /// shut, one stands for its wires.
     fn on_row(&mut self, name: &str) -> egui::Pos2 {
+        let ids = self.decoding.running().analyses.into_iter().map(|a| a.id);
+        self.decoding.open(ids.collect());
         let nodes = self.whole(vec![]);
         let plot = (nodes.iter())
             .find(|(l, _)| l.starts_with("Plot."))

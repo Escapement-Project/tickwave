@@ -115,14 +115,15 @@ fn x_of(h: &Harness<'_, View>, window: &Range<i64>, t: i64) -> f32 {
     plot.left() + across * plot.width()
 }
 
-/// The shapes painted in the track, under the plot's row: the rects in the lost shade, and how many
-/// of a hatch's lines.
+/// The shapes painted in the decoder's row: the rects in the lost shade, and how many of a hatch's
+/// lines.
 fn shades(h: &Harness<'_, View>) -> (Vec<Rect>, usize) {
-    let (p, plot) = (palette(), h.state().plot.unwrap());
+    let p = palette();
     let lost = p.attention_fill.gamma_multiply(p.shade);
-    let shapes = || h.output().shapes.iter().map(|s| &s.shape);
+    let drawn = super::flat(&h.output().shapes);
+    let shapes = || drawn.iter().map(|s| &s.shape);
     let rects = shapes().filter_map(|s| match s {
-        Shape::Rect(r) if r.fill == lost && r.rect.top() >= plot.bottom() => Some(r.rect),
+        Shape::Rect(r) if r.fill == lost => Some(r.rect),
         _ => None,
     });
     let slanted = shapes().filter(|s| match s {
@@ -146,9 +147,11 @@ fn a_track_is_shaded_from_where_its_decoder_stopped_and_a_tip_says_why() {
     let window = 59_000..61_000;
     let mut h = view(window.clone(), 1400.0);
     let (lost, hatched) = shades(&h);
-    let [past] = lost[..] else {
+    // The decoder's row and its bits, with the wire's between them.
+    let [past, bits] = lost[..] else {
         panic!("{lost:?}");
     };
+    assert_eq!(past.x_range(), bits.x_range());
     let (stop, right) = (x_of(&h, &window, STOP), h.state().plot.unwrap().right());
     assert!(
         (past.left() - stop).abs() < 1.0,

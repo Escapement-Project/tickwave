@@ -1,7 +1,7 @@
 //! The plot's rows: every channel's place among them, and which show.
 
-use escapement_tickwave_egui::TraceState;
 use escapement_tickwave_egui::view::ChannelInfo;
+use escapement_tickwave_egui::{TraceState, Y};
 
 use super::analog;
 
@@ -13,21 +13,29 @@ pub(super) struct Rows {
     /// The channels drawn as lanes: the digital ones, and those this version can't read, whose rows
     /// hold their places and say so.
     pub lanes: Vec<usize>,
+    /// The scale a trace starts with.
+    pub scale: Y,
     /// Which channels are drawn as traces.
     analog: Vec<bool>,
 }
 
 impl Rows {
-    /// The rows of `channels` in `order`, those of `shown` showing, each trace fitted.
-    pub fn new(channels: &[ChannelInfo], order: Vec<usize>, shown: &[usize]) -> Self {
+    /// The rows of `channels` in `order`, those of `shown` showing, each trace at `scale`.
+    pub fn new(channels: &[ChannelInfo], order: Vec<usize>, shown: &[usize], scale: Y) -> Self {
         let analog: Vec<bool> = channels.iter().map(|c| analog(c.kind)).collect();
         let (traces, lanes): (Vec<usize>, Vec<usize>) = (order.iter().copied())
             .filter(|c| shown.contains(c))
             .partition(|&c| analog[c]);
         Self {
             order,
-            traces: traces.into_iter().map(TraceState::new).collect(),
+            traces: (traces.into_iter())
+                .map(|c| TraceState {
+                    y: scale,
+                    ..TraceState::new(c)
+                })
+                .collect(),
             lanes,
+            scale,
             analog,
         }
     }
@@ -52,7 +60,11 @@ impl Rows {
         let place = |c: usize| self.order.iter().position(|&o| o == c);
         if self.analog[channel] {
             self.traces.retain(|t| shown || t.channel != channel);
-            self.traces.extend(new.then(|| TraceState::new(channel)));
+            let y = self.scale;
+            self.traces.extend(new.then(|| TraceState {
+                y,
+                ..TraceState::new(channel)
+            }));
             self.traces.sort_by_key(|t| place(t.channel));
         } else {
             self.lanes.retain(|&c| shown || c != channel);
@@ -69,10 +81,27 @@ impl Rows {
         self.order = [first, rest].concat();
     }
 
-    /// Moves `channel`'s row before that of `before`, or to the end.
-    pub fn move_to(&mut self, channel: usize, before: Option<usize>) {
-        self.order.retain(|&c| c != channel);
+    /// Moves the rows of `channels` before that of `before`, or to the end.
+    pub fn move_to(&mut self, channels: &[usize], before: Option<usize>) {
+        self.order.retain(|c| !channels.contains(c));
         let at = before.and_then(|b| self.order.iter().position(|&c| c == b));
-        self.order.insert(at.unwrap_or(self.order.len()), channel);
+        let at = at.unwrap_or(self.order.len());
+        self.order.splice(at..at, channels.iter().copied());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A decoder's channels move together, in their own order, before the channel named or to the
+    /// end, whichever of them show.
+    #[test]
+    fn channels_move_together() {
+        let mut rows = Rows::new(&[], vec![4, 0, 1, 2, 3], &[], Y::Whole);
+        rows.move_to(&[2, 1], Some(4));
+        assert_eq!(rows.order, [2, 1, 4, 0, 3]);
+        rows.move_to(&[2, 1], None);
+        assert_eq!(rows.order, [4, 0, 3, 2, 1]);
     }
 }

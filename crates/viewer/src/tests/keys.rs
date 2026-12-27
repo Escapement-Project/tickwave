@@ -215,6 +215,10 @@ impl Scene {
                 words(n).is_some_and(|l| l.starts_with(start)) && role.is_none_or(|r| n.role() == r)
             })
             .collect();
+        let whole = (found.iter()).any(|(_, n)| words(n).as_deref() == Some(start));
+        let found: Vec<_> = (found.into_iter())
+            .filter(|(_, n)| !whole || words(n).as_deref() == Some(start))
+            .collect();
         // Of two, the nodes' order picks one, which isn't the same on every machine.
         let [(id, node)] = found[..] else {
             let labels: Vec<_> = (update.nodes.iter())
@@ -345,12 +349,15 @@ fn scene(place: Place, press: Press) -> Scene {
         }
         places::SCALE => {
             let mut scene = Scene::recording("energy.tickwave", None).at(any("Scale of V"));
-            if press == Press::Key(Key::Enter) {
-                scene.press_key(Key::Plus);
+            match press {
+                Press::Key(Key::Enter) => scene.press_key(Key::Plus),
+                // It starts at the whole range.
+                Press::Key(Key::Home) => scene.press_key(Key::Enter),
+                _ => {}
             }
             scene
         }
-        // The last row, and the last track: one up, each has somewhere to go down to.
+        // The last row: one up, it has somewhere to go down to.
         places::GRIP => {
             let mut scene = Scene::merging().at(any("Move SWDIO,"));
             if press == Press::Key(Key::ArrowDown) {
@@ -370,15 +377,7 @@ fn scene(place: Place, press: Press) -> Scene {
             scene
         }
         places::NAME => Scene::decoding().at(a(Role::Button, "first")),
-        // A track's grip comes with the focus on its name.
-        places::TRACK => {
-            let named = Scene::decoding().at(a(Role::Button, "second"));
-            let mut scene = named.at(any("Move second"));
-            if press == Press::Key(Key::ArrowDown) {
-                scene.press_key(Key::ArrowUp);
-            }
-            scene
-        }
+        places::ROW => Scene::recording("energy.tickwave", None).at(any("Move I")),
         places::LIST => {
             let mut scene = Scene::panel().at(a(Role::ListBox, "Items"));
             scene.press_key(Key::PageDown);

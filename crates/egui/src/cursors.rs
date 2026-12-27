@@ -247,13 +247,12 @@ impl Cursors {
     pub(crate) fn hold(
         &self,
         ui: &Ui,
-        (view, layout, tracks): (&View, &Layout, Option<Rect>),
+        (view, layout): (&View, &Layout),
         p: &Palette,
         at: Pos2,
         finger: bool,
     ) -> Option<Hold> {
-        let lined = |r: Rect| r.y_range().contains(at.y);
-        let lined = !finger && (lined(layout.plot) || tracks.is_some_and(lined));
+        let lined = !finger && layout.plot.y_range().contains(at.y);
         let reach = if finger { FINGER } else { HOLD };
         let flags = flags(ui, self.ticks(), view, layout.strip?, p);
         (flags.into_iter().flatten())
@@ -507,7 +506,7 @@ impl Cursors {
         p: &Palette,
     ) {
         if let Some(strip) = layout.strip {
-            paint_ticks(ui, self.ticks(), view, strip, layout.axis.top(), lit, p);
+            paint_ticks(ui, self.ticks(), view, strip, layout.foot(), lit, p);
         }
     }
 }
@@ -618,7 +617,7 @@ impl Span {
 fn put(at: Pos2, view: &View, layout: &Layout, near: Near) -> Put {
     let x = f64::from((at.x - view.left).clamp(0.0, view.width));
     let tick = (view.window.start).saturating_add((x * view.per).round() as i64);
-    let channels = match at.y >= layout.axis.top() {
+    let channels = match layout.past_rows(at.y) {
         true => near.digital.to_vec(),
         false => at_lane(at, layout, near.lanes, near.digital),
     };
@@ -733,28 +732,6 @@ pub(crate) fn paint_ticks(
         if lit == Some(f.which) {
             let ring = Stroke::new(1.0, p.ink_2);
             painter.rect_stroke(f.rect, 2.0, ring, StrokeKind::Outside);
-        }
-    }
-}
-
-/// The lines of the cursors at `ticks` on through a decode's tracks, `tracks`, under the graph.
-#[cfg(feature = "decode")]
-pub(crate) fn paint_rules(
-    ui: &Ui,
-    ticks: [Option<i64>; 2],
-    view: &View,
-    tracks: Rect,
-    p: &Palette,
-) {
-    let painter = ui.painter_at(tracks);
-    for tick in ticks.into_iter().flatten() {
-        if (view.window.start..=view.window.end).contains(&tick) {
-            rule(
-                &painter,
-                view.x(tick as f64),
-                tracks.top()..tracks.bottom(),
-                p,
-            );
         }
     }
 }

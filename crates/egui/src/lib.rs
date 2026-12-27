@@ -10,6 +10,8 @@
 //! thread's are `sketch job`, `query job`, `shape job`, `fold job` and `snapshot`, around the view
 //! core's own.
 
+mod cells;
+mod column;
 mod cursors;
 #[cfg(feature = "decode")]
 mod decode;
@@ -49,7 +51,9 @@ pub use decode::{
 pub use draw::DecodedPaint;
 pub use escapement_tickwave_view as view;
 pub use escapement_tickwave_view::roles::Driven;
-pub use graph::{Extras, Folded, FoldedAnchor, Graph, Notes, ShapeChange, Shown, TraceState};
+pub use graph::{
+    Extras, Folded, FoldedAnchor, Graph, Notes, RowsMoved, ShapeChange, Shown, TraceState,
+};
 pub use notes::ClickedNote;
 pub use palette::Palette;
 pub use probe::{Flag, Reading};
