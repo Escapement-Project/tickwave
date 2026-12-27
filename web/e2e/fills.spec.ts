@@ -7,20 +7,20 @@ import { test, expect } from "@playwright/test";
 
 const VIEW = "/e2e/pages/view.html?open&src=fixtures/identify-jtag.tickwave";
 
-/** Row 0's pixel columns right of its words, each as its alphas from the row's top to its bottom. */
-async function columns(page: import("@playwright/test").Page): Promise<number[][]> {
-  return page.locator("#v").evaluate((v) => {
+/** A row's pixel columns right of its words, each as its alphas from the row's top to its bottom. */
+async function columns(page: import("@playwright/test").Page, row = 0): Promise<number[][]> {
+  return page.locator("#v").evaluate((v, row) => {
     const root = v.shadowRoot!;
     const canvas = root.querySelector("canvas")!;
     const handles = [...root.querySelectorAll<HTMLElement>('[part="row-handle"]')];
     const dpr = canvas.width / canvas.getBoundingClientRect().width;
-    const top = Math.round((handles[0].offsetTop - 28) * dpr);
-    const bottom = Math.round(handles[0].offsetTop * dpr);
-    const left = Math.round((handles[0].offsetWidth + 200) * dpr);
+    const top = Math.round((handles[row].offsetTop - 28) * dpr);
+    const bottom = Math.round(handles[row].offsetTop * dpr);
+    const left = Math.round((handles[row].offsetWidth + 200) * dpr);
     const width = canvas.width - left - Math.round(20 * dpr);
     const d = canvas.getContext("2d")!.getImageData(left, top, width, bottom - top).data;
     return Array.from({ length: width }, (_, x) => Array.from({ length: bottom - top }, (_, y) => d[4 * (y * width + x) + 3]));
-  });
+  }, row);
 }
 
 /** A column's alphas as runs of one value: [alpha, how many rows]. */
@@ -70,7 +70,7 @@ test("a crowded row's band and rails each draw at one opacity down the column, t
   expect(unlike).toBeGreaterThan(10);
 });
 
-test("a crowded row its notes split into stretches puts each piece's fills once a draw, however many stretches take turns at them", async ({ page }) => {
+test("a crowded row its notes split into stretches puts and draws each line width's fills once a draw, however many stretches take turns at them", async ({ page }) => {
   // 40 ms of identify-swd: SWCLK and SWDIO crowd, and the sidecar paints the probe's and the
   // target's turns, the target's heavier, so each row's stretches take turns at a line width's
   // fills and another's.
@@ -102,8 +102,11 @@ test("a crowded row its notes split into stretches puts each piece's fills once 
   await frames();
   const n = await page.evaluate(() => (window as unknown as { e2eCounts: { puts: number; images: number; draws: number } }).e2eCounts);
   expect(n.draws).toBe(1);
-  // Not vacuous: a stretch draws its fills' three layers, and dozens of them do.
-  expect(n.images / 3).toBeGreaterThan(50);
-  // Two rows, each a piece at two line widths: four sets of fills, put once each.
+  // Two rows, each at two line widths at most: four sets of fills, put once each, and each drawn
+  // as its band and its two rails.
   expect(n.puts).toBeLessThanOrEqual(4);
+  expect(n.images).toBe(3 * n.puts);
+  // Not vacuous: dozens of stretches take turns along SWDIO, the target's painted taller.
+  const tops = (await columns(page, 1)).map((c) => painted(c)[0]);
+  expect(tops.filter((top, x) => x > 0 && top !== tops[x - 1]).length).toBeGreaterThan(50);
 });

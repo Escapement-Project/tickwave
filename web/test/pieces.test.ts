@@ -9,7 +9,9 @@ import { digitalTrace, FillPen } from "../src/render/trace.ts";
 import { looks } from "../src/render/shade.ts";
 import { MemorySource } from "../src/memory-source.ts";
 import { knownSpans, rebased, type AnalogChannel, type Channel, type DigitalChannel, type Gap } from "../src/source.ts";
-import { drawn } from "./overlay-fixture.ts";
+import { NOTHING_DECODED, PALE } from "../src/render/decoded.ts";
+import { drawn, palette } from "./overlay-fixture.ts";
+import { canvases } from "./sheet-stub.ts";
 
 /** A generator of whole numbers below `n`, the same each run. */
 function random(seed: number): (n: number) => number {
@@ -133,15 +135,8 @@ const LENGTH = 1_000_000;
 /** What a frame of a recording takes whose one channel's data `n` gaps or breaks split: its strokes,
  * its clips, the shades of its losses, and how many columns its models and pens hold. */
 async function frameWith(t: { after: (f: () => void) => void }, kind: "digital" | "analog", n: number) {
-  const g = globalThis as unknown as { document?: unknown; ImageData?: unknown; Float64Array: Float64ArrayConstructor };
-  g.document = { createElement: () => ({ getContext: () => ({ putImageData() {}, clearRect() {}, fillRect() {}, getImageData: () => ({ data: [0, 0, 0, 255] }), canvas: { width: 0 } }) }) };
-  g.ImageData = function (w: number, h: number) {
-    return { data: new Uint8ClampedArray(4 * w * h) };
-  };
-  t.after(() => {
-    delete g.document;
-    delete g.ImageData;
-  });
+  const g = globalThis as unknown as { Float64Array: Float64ArrayConstructor };
+  canvases(t);
   const step = LENGTH / (n + 1);
   const at = Array.from({ length: n }, (_, i) => Math.round((i + 1) * step));
   const channel =
@@ -186,4 +181,51 @@ test("gaps less than a pixel apart shade as one, so no shade lies over another",
   const { shades } = await frameWith(t, "digital", 4000);
   assert.equal(shades, 1);
   assert.equal((await frameWith(t, "digital", 10)).shades, 10);
+});
+
+test("a decoded wire's fills are one image, each column in the look of the role painting it, pale where that is provisional", async (t) => {
+  canvases(t);
+  // An edge every 500 ticks, far more than a column's, painted from 200,000 to 500,000 by the probe
+  // and on to 700,000 by the target, which draws a thicker line.
+  const ticks = Float64Array.from({ length: 2000 }, (_, i) => 500 * i + 100);
+  const s = new MemorySource({ title: "x", timebase: { num: 1e9, den: 1 }, length: LENGTH, channels: [{ kind: "digital", name: "X", end: LENGTH, initial: 0, ticks }] }, { levels: [] });
+  const looks = { probe: { colour: "#ff0000", weight: null, dash: null }, target: { colour: "#0000ff", weight: 1.5, dash: null } };
+  const { plot, d } = await drawn(t, [0], (p) => {
+    p.palette = { ...palette, roleTokens: (name: string) => looks[name as keyof typeof looks] };
+  }, [], s);
+  const spec = { id: "swd", label: "", lanes: 1, bits: [], rows: [], spans: [], roles: ["probe", "target"] };
+  const paint = (provisional: boolean) => {
+    plot.decoded = { ...NOTHING_DECODED, specs: [spec], paint: new Map([["X", [{ roles: spec.roles, spans: [[0, 200_000, 500_000, 1, 500_000, 700_000]], provisional }]]]) };
+    for (const list of [d.strips!, d.clips!]) list.length = 0;
+    plot.drawNow();
+    return d.strips!;
+  };
+  const strips = paint(false);
+  const { plotLeft, plotRight } = plot.layout!;
+  const at = (tick: number) => Math.round(((plotRight - plotLeft) * tick) / LENGTH);
+  /** Each run of columns of the bands drawn, as its colour and where it lies. */
+  const runs = (alpha: number) =>
+    strips.filter((b) => b.height > 5).map(({ pixels }) => {
+      const out: [string, number, number][] = [];
+      pixels.forEach(([r, g, b, a], c) => {
+        if (a === 0) return;
+        assert.ok(Math.abs(a - alpha) <= 2, `column ${c} at ${a}`);
+        const colour = `${r} ${g} ${b}`;
+        const last = out.at(-1);
+        if (last?.[0] === colour && last[2] === c) last[2]++;
+        else out.push([colour, c, c + 1]);
+      });
+      return out;
+    });
+  const trace = "17 17 17";
+  const [red, blue] = ["255 0 0", "0 0 255"];
+  const full = strips[0].pixels[10][3];
+  assert.deepEqual(runs(full), [
+    [[trace, 0, at(200_000)], [red, at(200_000), at(500_000)], [trace, at(700_000), at(LENGTH)]],
+    [[blue, at(500_000), at(700_000)]],
+  ]);
+  assert.equal(d.clips!.length, 0, "a fill takes no clip");
+  const [pale] = paint(true).filter((b) => b.height > 5);
+  assert.ok(Math.abs(pale.pixels[at(300_000)][3] - PALE * full) <= 1);
+  assert.equal(pale.pixels[at(800_000)][3], full, "off what the decode paints");
 });

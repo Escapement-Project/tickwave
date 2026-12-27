@@ -432,13 +432,14 @@ export class ViewDecode {
       if (!info) continue;
       // What each answer kept painted outside the windows of those newer than it, oldest first,
       // so a newer one's paint is drawn over an older one's where they meet.
-      const kept: (readonly [number, number, number])[][] = [];
+      const kept: ArrayLike<number>[] = [];
       const newer: Answered[] = under ? [under] : [];
       for (const layer of this.#kept) {
-        kept.push(outside(layer.answers[k]?.lane.paint ?? [], newer));
+        const spans = layer.answers[k]?.lane.paint;
+        if (spans) kept.push(outside(spans, newer));
         newer.push(layer.window);
       }
-      const spans = [...kept.reverse().flat(), ...(lane?.paint ?? [])];
+      const spans = [...kept.reverse(), lane?.paint ?? []].filter((s) => s.length > 0);
       if (spans.length > 0) paint.set(channel, [...(paint.get(channel) ?? []), { roles: info.roles, spans, provisional: lane?.provisional ?? false }]);
     }
     return paint;
@@ -610,19 +611,20 @@ export class ViewDecode {
   }
 }
 
-/** The parts of paint `spans` ([role, start, end]) outside every window of `windows`. */
-function outside(spans: readonly (readonly [number, number, number])[], windows: readonly Answered[]): (readonly [number, number, number])[] {
+/** The parts of `paint` (`LaneAnswer.paint`) outside every window of `windows`, as it is written. */
+function outside(paint: ArrayLike<number>, windows: readonly Answered[]): number[] {
   const cuts = [...windows].sort((a, b) => a.start - b.start);
-  const out: (readonly [number, number, number])[] = [];
-  for (const [role, start, end] of spans) {
-    let from = start;
+  const out: number[] = [];
+  for (let i = 0; i < paint.length; i += 3) {
+    const [role, end] = [paint[i], paint[i + 2]];
+    let from = paint[i + 1];
     for (const w of cuts) {
       if (w.end <= from) continue;
       if (w.start >= end) break;
-      if (w.start > from) out.push([role, from, w.start]);
+      if (w.start > from) out.push(role, from, w.start);
       from = Math.max(from, w.end);
     }
-    if (from < end) out.push([role, from, end]);
+    if (from < end) out.push(role, from, end);
   }
   return out;
 }
