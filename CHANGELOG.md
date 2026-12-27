@@ -1096,6 +1096,9 @@ For Rust hosts, `Writer::edges` takes many of a channel's edges in one call and 
 `edge` writes for each of them. A recorder of fast wires keeps up on one thread where single calls
 fell behind: it takes about a quarter of their time.
 
+A recorder in Rust that sets no overview shift gets one that suits its channels. Its files were many
+times as large without one, and took far longer to write.
+
 Long digital channels read faster, in both viewers and on the command line. In the native viewer and
 on the command line, so do the samples a scope stored as whole numbers, and a persistence view of an
 analog channel drawn as a line.
