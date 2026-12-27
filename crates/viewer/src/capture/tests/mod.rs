@@ -138,6 +138,8 @@ fn context() -> egui::Context {
     escapement_tickwave_desktop::install(&ctx);
     crate::look::install(&ctx);
     ctx.enable_accesskit();
+    // The keys have other names on a Mac.
+    ctx.set_os(egui::os::OperatingSystem::Nix);
     ctx
 }
 
