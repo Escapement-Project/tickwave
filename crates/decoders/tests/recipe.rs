@@ -392,6 +392,36 @@ fn every_decoder_gives_its_versions_and_marks_its_summary_kinds() {
     );
 }
 
+/// What a view counts as errors: each thing that goes wrong on a decoder's lines, once. Not what a
+/// healthy bus does, as a WAIT, a clock held low or a break, nor what follows another error, as
+/// CAN's error flag and the sessions' own word for an error of SWD's.
+#[test]
+fn every_decoder_marks_its_error_kinds() {
+    let r = registry();
+    let mut errors = vec![];
+    for d in r.decoders.iter().map(|e| e.definition()) {
+        for k in d.schema.kinds.iter().filter(|k| k.error) {
+            errors.push(format!("{}/{}", d.name, k.name));
+        }
+    }
+    assert_eq!(
+        errors,
+        [
+            "swd/fault",
+            "swd/no-ack",
+            "swd/bad-ack",
+            "swd/parity",
+            "uart/framing",
+            "uart/parity",
+            "i2c/no-answer",
+            "i2c/refused",
+            "smbus/wrong-pec",
+            "smbus/timeout",
+            "can/fault",
+        ]
+    );
+}
+
 /// A form names each setting by its label: every registered decoder labels every one, in words of
 /// its own, not its key.
 #[test]

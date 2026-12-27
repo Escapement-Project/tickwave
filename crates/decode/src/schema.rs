@@ -1007,6 +1007,11 @@ pub struct KindDecl {
     /// 1.1). Its parents are summary kinds too.
     #[cfg_attr(feature = "external", serde(default))]
     pub summary: bool,
+    /// Whether it is an error kind: each of its items is one thing that went wrong on the lines,
+    /// as a wrong parity is. A view counts and lists them, so nothing a healthy bus does is one,
+    /// as an SWD WAIT isn't, nor an item for an error that another item already stands for.
+    #[cfg_attr(feature = "external", serde(default))]
+    pub error: bool,
 }
 
 /// What an analysis may emit.
@@ -1580,6 +1585,15 @@ impl KindDecl {
             text: None,
             measure: None,
             summary: false,
+            error: false,
+        }
+    }
+
+    /// An error kind, else as `new` gives it.
+    pub fn error(name: impl Into<Name>) -> Self {
+        Self {
+            error: true,
+            ..Self::new(name)
         }
     }
 

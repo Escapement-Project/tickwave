@@ -187,10 +187,9 @@ pub fn transfer_labels() -> Vec<Label> {
     ]
 }
 
-/// An error over its transfer's request: "WAIT to a read DP 0x0C".
-fn error(kind: &'static str, head: &'static str) -> KindDecl {
-    KindDecl::new(kind)
-        .with_parents(["transfer"])
+/// `kind`, an acknowledge other than OK over its transfer's request: "WAIT to a read DP 0x0C".
+fn refusal(kind: KindDecl, head: &'static str) -> KindDecl {
+    kind.with_parents(["transfer"])
         .with_row(3)
         .with_fields(error_fields(vec![name("read"), name("write")]))
         .with_labels(vec![
@@ -225,7 +224,7 @@ pub fn schema() -> Schema {
     let bit = || ElementType::Bit;
     let mut fields = transfer_fields();
     fields.push(field("idle", FieldType::Phase));
-    let mut bad_ack = error("bad-ack", "Invalid acknowledge");
+    let mut bad_ack = refusal(KindDecl::error("bad-ack"), "Invalid acknowledge");
     (bad_ack.fields).push(field("ack", FieldType::Bits { max: 3 }).in_notation(Notation::Binary));
     bad_ack.labels.insert(
         0,
@@ -239,7 +238,7 @@ pub fn schema() -> Schema {
         .text(" ")
         .field(ERROR_A),
     );
-    let parity = KindDecl::new("parity")
+    let parity = KindDecl::error("parity")
         .with_parents(["transfer"])
         .with_row(3)
         .with_fields(error_fields(vec![name("Read"), name("Write")]))
@@ -330,9 +329,9 @@ pub fn schema() -> Schema {
         data,
         part("ack-check", "Acknowledge check", Measure::Period, 2),
         part("turnaround", "Turnaround", Measure::Period, 2),
-        error("wait", "WAIT").with_links(vec![in_run()]),
-        error("fault", "FAULT"),
-        error("no-ack", "No acknowledge"),
+        refusal(KindDecl::new("wait"), "WAIT").with_links(vec![in_run()]),
+        refusal(KindDecl::error("fault"), "FAULT"),
+        refusal(KindDecl::error("no-ack"), "No acknowledge"),
         bad_ack,
         parity,
         run,

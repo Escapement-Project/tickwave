@@ -134,7 +134,7 @@ const TICK_BOUND: Tick = 1 << 60;
 pub fn schema() -> Schema {
     // The shorter label fits over a byte where its hex and character do.
     let error = |kind: &'static str, label: &'static str, short: &'static str| {
-        KindDecl::new(kind)
+        KindDecl::error(kind)
             .with_parents(["byte"])
             .with_row(2)
             .with_labels([label, short].map(|t| Label::default().text(t)).to_vec())

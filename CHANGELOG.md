@@ -1092,6 +1092,11 @@ Long digital channels read faster, in both viewers and on the command line. In t
 on the command line, so do the samples a scope stored as whole numbers, and a persistence view of an
 analog channel drawn as a line.
 
+A decoder says which of its kinds are errors, with `KindDecl::error`: SWD's FAULT, missing or
+invalid acknowledge and wrong parity, I2C's address without an answer and refused byte, SMBus's
+wrong PEC and time-out, a UART's framing and parity errors, and CAN's faults. Nothing a healthy bus
+does is one, such as an SWD WAIT.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a

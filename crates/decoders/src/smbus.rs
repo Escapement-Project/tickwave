@@ -201,14 +201,13 @@ pub fn schema() -> Schema {
                 label().field(VALUE),
             ])
     };
-    let note = |kind: &'static str| {
-        KindDecl::new(kind)
-            .with_row(2)
+    let note = |kind: KindDecl| {
+        kind.with_row(2)
             // A PEC, a low, a byte and a message.
             .with_lanes(4)
     };
     let extended = |kind: &'static str, wide: [&'static str; 2]| {
-        note(kind)
+        note(KindDecl::new(kind))
             .with_fields(vec![field("by", FieldType::Text { max: 32 })])
             .with_labels(vec![
                 label().text(wide[0]).field(BY).text(wide[1]),
@@ -277,10 +276,10 @@ pub fn schema() -> Schema {
             .with_text(VALUE),
         part("device", "device", 7),
         pec,
-        note("wrong-pec")
+        note(KindDecl::error("wrong-pec"))
             .with_parents(["message"])
             .with_labels(vec![label().text("Wrong PEC")]),
-        note("timeout")
+        note(KindDecl::error("timeout"))
             .with_measure(Measure::Duration, "SCL")
             .with_labels(vec![
                 label().text("Clock low past the time-out"),

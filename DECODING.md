@@ -418,6 +418,21 @@ record's checkpoints is taken between steps, where everything stacked on the wir
 all that it gave. It holds the items open there without their elements, as a forward pass
 that keeps no items holds them.
 
+## Errors
+
+A kind may be an error kind. Each of its items is one thing that went wrong on the lines: a wrong
+parity, an address nobody answered, a frame without its stop bit. A view counts these items and
+lists them, so somebody who opens a capture sees where to look first.
+
+Nothing that a healthy bus does is an error. An SWD target answers WAIT while it is busy, and an I2C
+device may hold the clock low, so neither `wait` nor `held` is an error kind. An item cut short by
+the end of the recording isn't an error either, nor is a value the decoder couldn't know: those say
+something of the recording ("Items").
+
+Each error is one item. CAN's `error-flag` isn't an error kind, since it follows a `fault`. Nor are
+the kinds of SWD sessions that say which of a session's errors one is, since SWD has given the error
+itself.
+
 ## Summaries
 
 A kind may be a summary kind. Its items are what the whole forward pass gives, there are few of
@@ -917,6 +932,7 @@ A decoder that views read well also does this:
 - It closes what it has open at a cut (`Draft::cut`), with what cut it.
 - It marks as summary kinds those whose items are few, come of the whole pass, and are wanted at
   once.
+- It gives each thing that goes wrong on the lines an item of its own, of an error kind ("Errors").
 - It has a state version, so that a decode record can hold its checkpoints. It raises its output and
   state versions when either changes.
 

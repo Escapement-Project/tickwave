@@ -130,7 +130,7 @@
   "crates/decoders/src/jtag.rs schema": 88,
   "crates/decoders/src/sessions.rs schema": 138,
   "crates/decoders/src/smbus.rs follow": 82,
-  "crates/decoders/src/smbus.rs schema": 128,
+  "crates/decoders/src/smbus.rs schema": 127,
   "crates/decoders/src/spi.rs schema": 106,
   "crates/decoders/src/swd.rs Swd::transfer": 140,
   "crates/decoders/src/swd.rs schema": 128,

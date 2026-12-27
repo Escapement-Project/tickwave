@@ -207,7 +207,8 @@ impl Instance for Listened {
 }
 
 /// A module built for another layout of these bytes would misread them, and nothing but the
-/// version tells it apart. So where this fails and the module here didn't change, raise `ABI`.
+/// version tells it apart. So where this fails and the module here didn't change, raise `ABI`: but
+/// for a field added to the definitions with a default, which either side reads without the other's.
 #[test]
 fn the_bytes_of_the_boundary_are_those_of_its_version() {
     let compiled = Compiled::new(&meter(&module("faults", "faults.wasm")).unwrap()).unwrap();
@@ -224,7 +225,7 @@ fn the_bytes_of_the_boundary_are_those_of_its_version() {
     while h.step().unwrap() {}
     let digest = all.lock().unwrap().clone().finalize();
     let digest: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
-    assert_eq!((external::ABI, digest.as_str()), (2, "382b78aada50389e"));
+    assert_eq!((external::ABI, digest.as_str()), (2, "a97c379f2d05d3bc"));
 }
 
 /// Whatever a module answers, its host doesn't panic, and goes on with what isn't stacked on it.
