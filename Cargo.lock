@@ -1970,6 +1970,7 @@ dependencies = [
  "escapement-tickwave-format",
  "fastrand",
  "indicatif",
+ "memchr",
  "memmap2",
  "rc-zip",
  "rust-ini",

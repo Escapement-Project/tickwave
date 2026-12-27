@@ -106,7 +106,7 @@ impl<R: Read> Text<R> {
         let mut looked = 0;
         loop {
             let held = &self.buf[self.at + looked..self.len];
-            if let Some(n) = held.iter().position(|&b| b == b'\n') {
+            if let Some(n) = memchr::memchr(b'\n', held) {
                 let from = self.at;
                 self.at += looked + n + 1;
                 self.line += 1;
