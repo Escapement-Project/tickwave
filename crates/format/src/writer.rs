@@ -354,7 +354,7 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
 
 /// A digital channel's edges in its open block, in its source's ticks, and the size its section
 /// comes to (FORMAT.md, "Blocks"): `step`, the first edge, then each later interval over `step`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct EdgeRun {
     ticks: Vec<i64>,
     /// The greatest common divisor of the intervals that are not zero; 0 while there is none.
@@ -363,21 +363,6 @@ struct EdgeRun {
     intervals: usize,
     /// The intervals' own bytes, over a step of 1: the most any step makes of them.
     whole: usize,
-    /// How many intervals have each bit length, 0 to 64: a smaller step's bytes come from these.
-    /// Counted until the step is 1, which has none smaller.
-    lengths: Box<[u32; 65]>,
-}
-
-impl Default for EdgeRun {
-    fn default() -> Self {
-        Self {
-            ticks: Vec::new(),
-            step: 0,
-            intervals: 0,
-            whole: 0,
-            lengths: Box::new([0; 65]),
-        }
-    }
 }
 
 /// The inverse of `a`, odd, modulo 2^64: `a × it` is 1. Each step of Newton's method doubles the
@@ -391,31 +376,26 @@ fn odd_inverse(a: u64) -> u64 {
     x
 }
 
-/// The bytes the intervals from `last` to `ticks`' first and between its ticks take as they are,
-/// none of them negative. Counted in passes the compiler vectorises: a byte each, and one more for
-/// each 7 bits it reaches past.
-fn interval_bytes(last: i64, ticks: &[i64]) -> usize {
+/// The bytes the intervals between `ticks`, none of them negative, take over `step`, a divisor of
+/// each: one, and one more for each `step × 2^7j` an interval reaches. Counted in passes the
+/// compiler vectorises.
+fn interval_bytes(ticks: &[i64], step: u64) -> usize {
     const RUN: usize = 512;
-    let Some(&first) = ticks.first() else {
-        return 0;
-    };
-    let mut bytes = uleb_len((first - last) as u64) + ticks.len() - 1;
-    for from in (0..ticks.len() - 1).step_by(RUN) {
+    let mut bytes = ticks.len().saturating_sub(1);
+    for from in (0..bytes).step_by(RUN) {
         let run = &ticks[from..ticks.len().min(from + RUN + 1)];
         let intervals = || run[1..].iter().zip(run).map(|(b, a)| (b - a) as u64);
         let any = intervals().fold(0, |any, i| any | i);
-        for j in 1..uleb_len(any) {
-            bytes += intervals()
-                .map(|i| u64::from(i >> (7 * j) != 0))
-                .sum::<u64>() as usize;
+        for j in 1..10 {
+            let Some(reach) = step.checked_mul(1 << (7 * j)).filter(|&r| r <= any) else {
+                break;
+            };
+            // Both are below 2^63, so the difference's top bit says that the interval is less.
+            let less: u64 = intervals().map(|i| i.wrapping_sub(reach) >> 63).sum();
+            bytes += run.len() - 1 - less as usize;
         }
     }
     bytes
-}
-
-/// Bits in `v`: 0 for 0.
-fn bit_length(v: u64) -> usize {
-    64 - v.leading_zeros() as usize
 }
 
 impl EdgeRun {
@@ -453,43 +433,6 @@ impl EdgeRun {
         }
     }
 
-    /// The intervals' bytes over `step`, a divisor of each. An interval over `step` takes a byte,
-    /// and one more for each `step × 2^7j` it reaches. The intervals' bit lengths say which reach
-    /// each such bound, except where the bound falls inside a bit length some interval has: that
-    /// length's intervals are read.
-    fn coded(&self, step: u64) -> usize {
-        let mut bytes = self.ticks.len().saturating_sub(1);
-        let (mut read, mut reads) = ([0u64; 9], 0);
-        for j in 1..10 {
-            let Some(reach) = step.checked_mul(1 << (7 * j)) else {
-                break;
-            };
-            let b = bit_length(reach);
-            let longer: usize = self.lengths[b + 1..].iter().map(|&c| c as usize).sum();
-            if reach.is_power_of_two() {
-                bytes += longer + self.lengths[b] as usize;
-            } else if self.lengths[b] == 0 {
-                bytes += longer;
-            } else {
-                bytes += longer;
-                read[reads] = reach;
-                reads += 1;
-            }
-        }
-        if reads > 0 {
-            for w in self.ticks.windows(2) {
-                let interval = (w[1] - w[0]) as u64;
-                for &reach in &read[..reads] {
-                    // `reach` lies inside the length's span, so only that length's intervals
-                    // reach it without being counted above.
-                    bytes +=
-                        usize::from(interval >= reach && bit_length(interval) == bit_length(reach));
-                }
-            }
-        }
-        bytes
-    }
-
     /// The section's size with an edge at `tick`, no earlier than the last, taken in.
     fn size_with(&self, tick: i64) -> usize {
         let Some(&last) = self.ticks.last() else {
@@ -501,7 +444,7 @@ impl EdgeRun {
         let intervals = if step == self.step {
             self.intervals + uleb_len(interval / self.step())
         } else {
-            self.coded(step.max(1)) + uleb_len(interval / step.max(1))
+            interval_bytes(&self.ticks, step.max(1)) + uleb_len(interval / step.max(1))
         };
         uleb_len(step.max(1)) + uleb_len(first as u64) + intervals
     }
@@ -513,14 +456,11 @@ impl EdgeRun {
             let step = self.step_with(interval);
             self.ticks.push(tick);
             self.whole += uleb_len(interval);
-            if self.step != 1 {
-                self.lengths[bit_length(interval)] += 1;
-            }
             if step != self.step {
                 // A smaller step codes every interval again, at most 64 times a block: the step
                 // only shrinks, by a factor of 2 at least each time.
                 self.step = step;
-                self.intervals = self.coded(self.step());
+                self.intervals = interval_bytes(&self.ticks, self.step());
             } else {
                 self.intervals += uleb_len(interval / self.step());
             }
@@ -534,55 +474,44 @@ impl EdgeRun {
     fn extend(&mut self, ticks: &[i64]) {
         let mut rest = ticks;
         while let Some(&next) = rest.first() {
-            let n = self.extend_on_step(rest);
-            rest = &rest[n..];
+            let n = self.on_step(rest);
             if n == 0 {
                 // It sets the step, or makes it smaller: at most 64 times a block.
                 self.push(next);
                 rest = &rest[1..];
+                continue;
             }
+            let last = self.ticks.len() - 1;
+            self.ticks.extend_from_slice(&rest[..n]);
+            let whole = interval_bytes(&self.ticks[last..], 1);
+            self.whole += whole;
+            self.intervals += match self.step {
+                1 => whole,
+                step => interval_bytes(&self.ticks[last..], step),
+            };
+            rest = &rest[n..];
         }
     }
 
-    /// Takes those of `ticks`, from the first on, that leave the step as it is, and returns how
-    /// many.
-    fn extend_on_step(&mut self, ticks: &[i64]) -> usize {
-        let Some(&last) = self.ticks.last() else {
-            return 0;
+    /// How many of `ticks`, from the first on, leave the step as it is.
+    fn on_step(&self, ticks: &[i64]) -> usize {
+        let mut before = match self.ticks.last() {
+            Some(&last) if self.step > 0 => last,
+            _ => return 0,
         };
-        let n = match self.step {
-            0 => 0,
-            1 => {
-                let bytes = interval_bytes(last, ticks);
-                self.intervals += bytes;
-                self.whole += bytes;
-                ticks.len()
-            }
-            step => {
-                // `interval × the inverse of the step's odd part`, turned right by its factors of
-                // 2, is the quotient where the step divides the interval, and past every quotient
-                // where it doesn't.
-                let shift = step.trailing_zeros();
-                let inverse = odd_inverse(step >> shift);
-                let most = u64::MAX / step;
-                let (mut before, mut n) = (last, 0);
-                for &tick in ticks {
-                    let interval = (tick - before) as u64;
-                    let over = interval.wrapping_mul(inverse).rotate_right(shift);
-                    if over > most {
-                        break;
-                    }
-                    self.intervals += uleb_len(over);
-                    self.whole += uleb_len(interval);
-                    self.lengths[bit_length(interval)] += 1;
-                    before = tick;
-                    n += 1;
-                }
-                n
-            }
+        if self.step == 1 {
+            return ticks.len();
+        }
+        // The interval times the inverse of the step's odd part, turned right by its factors of 2,
+        // is the quotient where the step divides it, and past every quotient where it doesn't.
+        let shift = self.step.trailing_zeros();
+        let inverse = odd_inverse(self.step >> shift);
+        let most = u64::MAX / self.step;
+        let off = |&tick: &i64| {
+            let interval = (tick - std::mem::replace(&mut before, tick)) as u64;
+            interval.wrapping_mul(inverse).rotate_right(shift) > most
         };
-        self.ticks.extend_from_slice(&ticks[..n]);
-        n
+        ticks.iter().position(off).unwrap_or(ticks.len())
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
