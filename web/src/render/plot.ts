@@ -1384,9 +1384,8 @@ export class Plot {
   #need(): void {
     const l = this.layout;
     if (!l || !this.info) return;
-    const ncols = Math.max(1, Math.round((l.plotRight - l.plotLeft) * this.#dpr));
     const to = this.target;
-    const per = (to.end - to.start) / ncols;
+    const per = (to.end - to.start) / this.columns;
     this.#most = shareOf(this.drawn.map((t) => t.wants(to.start, to.end, per)));
     for (const t of this.drawn) t.need(to.start, to.end, per, this.#most);
     if (this.trackSource && this.decoded.specs.length > 0) {
@@ -1410,10 +1409,14 @@ export class Plot {
     });
   }
 
-  #perColumn(): number {
+  /** The columns a row reads and draws in: a device pixel each. */
+  get columns(): number {
     const l = this.layout;
-    if (!l) return 1;
-    return (this.view.end - this.view.start) / Math.max(1, Math.round((l.plotRight - l.plotLeft) * this.#dpr));
+    return l ? Math.max(1, Math.round((l.plotRight - l.plotLeft) * this.#dpr)) : 1;
+  }
+
+  #perColumn(): number {
+    return this.layout ? (this.view.end - this.view.start) / this.columns : 1;
   }
 
   /** The plot as it stands over `colours` (`onColours`), without what the pointer adds to it, the

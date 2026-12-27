@@ -611,6 +611,7 @@ export class TickwaveView extends TickwaveElement {
     });
     this.#strip = new Strip(this.root, {
       plot: this.#plot,
+      edges: () => this.#persistence.edges ?? this.#plot.layout!,
       info: () => this.#loaded?.info ?? null,
       whole: () => ({ start: this.#start(), end: this.#extent() }),
       marks: () => ({
@@ -745,6 +746,10 @@ export class TickwaveView extends TickwaveElement {
       timelineKey: () => {
         this.#keyShown = null;
         this.#renderKey();
+      },
+      laid: () => {
+        this.#strip.stand();
+        this.#strip.follow();
       },
       label: (said) => {
         this.#persistenceSaid = said;

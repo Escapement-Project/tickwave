@@ -6,18 +6,21 @@ import assert from "node:assert/strict";
 import type { Palette } from "../src/palette.ts";
 import { columnsOf, drawStripMarks, heights, LEAST, pieceOf, type Marks } from "../src/render/whole.ts";
 import { countOf } from "../src/render/shade.ts";
-import type { DigitalOverview } from "../src/source.ts";
+import type { DigitalTile } from "../src/render/track.ts";
 import { context, type Drawn } from "./plot-stub.ts";
 
 const COUNTS = Array.from({ length: 20 }, (_, d) => countOf(d));
 
 /** A level of `bucket` ticks from 0 with `edges` in its buckets, few enough that a density stands
  * for just so many. */
-const level = (bucket: number, edges: number[]): DigitalOverview => {
+const level = (bucket: number, edges: number[]): DigitalTile => {
   const density = edges.map((n) => COUNTS.indexOf(n));
   assert.ok(!density.includes(-1));
-  return { kind: "digital", start: 0, bucket, density: Uint8Array.from(density), duty: new Uint8Array(edges.length).fill(7) };
+  const data = { kind: "digital", start: 0, bucket, density: Uint8Array.from(density), duty: new Uint8Array(edges.length).fill(7) } as const;
+  return { kind: "digital-overview", start: 0, end: bucket * edges.length, asked: bucket, data };
 };
+
+const edgesAt = (...ticks: number[]): DigitalTile => ({ kind: "edges", start: 0, end: 1000, data: { level: 0, ticks: Float64Array.from(ticks) } });
 
 const near = (got: ArrayLike<number>, want: number[]) => {
   assert.equal(got.length, want.length);
@@ -35,6 +38,15 @@ test("a column stands as tall as the logarithm of its edges on every channel, ag
 test("a bucket wider than a column shares its edges among those it covers", () => {
   // Six edges over two columns, three in each, and none in the other two.
   near(heights([level(200, [6, 0])], { start: 0, end: 400 }, 4), [1, 1, 0, 0]);
+});
+
+test("edges count in the columns they stand in, a pulse apart from the next, beside another channel's buckets", () => {
+  const whole = { start: 100, end: 500 };
+  // 100 and 199 in the first column, 200 in the second, none in the third, 499 in the last. Those
+  // before the strip and at its end are in none.
+  near(heights([edgesAt(50, 100, 199, 200, 499, 500)], whole, 4), [1, 1 / Math.log2(3), 0, 1 / Math.log2(3)]);
+  // With 2 more in each of the first two: 4, 3, 0 and 1.
+  near(heights([edgesAt(100, 199, 200, 499), level(300, [6, 0])], whole, 4), [1, 2 / Math.log2(5), 0, 1 / Math.log2(5)]);
 });
 
 test("the window's piece lies over it, no narrower than it can be held by and inside the strip", () => {

@@ -82,6 +82,8 @@ export interface PersistenceHost {
   fitKey(): void;
   /** The timeline's key, back in its place. */
   timelineKey(): void;
+  /** The table is laid out, or has gone: its edges may be others. */
+  laid(): void;
   /** What the plot is, for its accessible name; null gives it back to the timeline. */
   label(said: string | null): void;
   /** Whether the plain wheel zooms with no press first. */
@@ -206,6 +208,11 @@ export class PersistenceView {
   /** The table shown; null while the timeline is. */
   get id(): string | null {
     return this.#id;
+  }
+
+  /** The edges of the plot of the table shown, CSS px; null while the timeline is. */
+  get edges(): { readonly plotLeft: number; readonly plotRight: number } | null {
+    return this.#id === null ? null : this.#plot.layout;
   }
 
   /** What the table shown shows, its times in ticks from each occurrence; null while the timeline
@@ -478,6 +485,7 @@ export class PersistenceView {
     this.#readout.style.minHeight = "";
     this.#keyWidth = null;
     this.#host.timelineKey();
+    this.#host.laid();
     this.#host.label(null);
     this.#release();
     this.#host.emit("tickwave-persistence", { id: null, folded: [], total: [], complete: false });
@@ -580,6 +588,7 @@ export class PersistenceView {
     if (!Number.isFinite(kept) || l.height > kept) box.style[this.#follows ? "minHeight" : "height"] = `${l.height}px`;
     this.#plot.view = this.#atHome ? this.#home() : this.#clamped(this.#plot.view);
     this.#placeScale();
+    this.#host.laid();
   }
 
   /** The window the table shows first and fits to, inside `around` (`PersistenceHost.home`). */

@@ -5,8 +5,9 @@ import { browserKey } from "../keys.ts";
 import { formatInterval } from "../readouts.ts";
 import { canvasRatio, clear } from "../render/canvas.ts";
 import type { Plot } from "../render/plot.ts";
-import { drawPiece, drawStripMarks, drawWhole, PITCH, pieceOf, type Line, type Marks } from "../render/whole.ts";
-import { readingStep, type DigitalOverview, type RecordingInfo } from "../source.ts";
+import { EDGES_AT_MOST, TOGETHER_AT_MOST, type DigitalTile } from "../render/track.ts";
+import { drawPiece, drawStripMarks, drawWhole, pieceOf, type Line, type Marks } from "../render/whole.ts";
+import { readingStep, type RecordingInfo } from "../source.ts";
 import type { Window } from "../trail.ts";
 import { DRAG_PX } from "./base.ts";
 import { FLAGS_CSS, FLAGS_HTML, type Flags } from "./flags.ts";
@@ -51,6 +52,8 @@ ${FLAGS_CSS}`;
 /** What the strip asks of its view. */
 export interface StripHost {
   readonly plot: Plot;
+  /** The edges of the plot in sight: the timeline's, or a persistence view's. */
+  edges(): { readonly plotLeft: number; readonly plotRight: number };
   info(): RecordingInfo | null;
   /** The recording's span, which the window is held to. */
   whole(): Window;
@@ -134,13 +137,20 @@ export class Strip {
   place(ground: string, flags: Flags, bar: HTMLElement | null): void {
     const l = this.#host.plot.layout!;
     const [h, under, flag] = this.#size;
-    this.#width = l.plotRight - l.plotLeft;
     this.over.style.backgroundColor = ground;
-    Object.assign(this.#el.style, { left: `${l.plotLeft}px`, width: `${this.#width}px`, height: `${h}px` });
-    flags.place(l.plotLeft, this.#width, flag, ground);
+    this.#el.style.height = `${h}px`;
+    this.stand();
+    flags.place(l.plotLeft, l.plotRight - l.plotLeft, flag, ground);
     if (bar && this.#moves.parentElement !== bar) bar.append(this.#moves);
     else if (!bar && this.#moves.parentElement !== this.over) this.over.prepend(this.#moves);
     this.#moves.style.top = `${h + (under - 26) / 2}px`;
+  }
+
+  /** Puts the strip on the edges of the plot in sight. */
+  stand(): void {
+    const { plotLeft, plotRight } = this.#host.edges();
+    this.#width = plotRight - plotLeft;
+    Object.assign(this.#el.style, { left: `${plotLeft}px`, width: `${this.#width}px` });
   }
 
   /** Keeps the strip `top` px under the top of the page as the page scrolls, or where that is null,
@@ -173,7 +183,7 @@ export class Strip {
     const face = [p, w, h, globalThis.devicePixelRatio, whole.start, whole.end];
 
     const { recording, marks, shown } = this.#layers;
-    const [digital, analog] = this.#levels(whole, w);
+    const [digital, analog] = this.#tiles(whole);
     if (digital) this.#draw(recording, [...face, analog?.level, analog?.range.lo, analog?.range.hi, ...digital], h, (ctx) => drawWhole(ctx, p, whole, w, h, digital, analog));
     const m = this.#host.marks();
     this.#draw(marks, [...face, m.errors, m.searched, m.picked, m.selection?.start, m.selection?.end, m.cursors.a, m.cursors.b], h, (ctx) =>
@@ -188,26 +198,28 @@ export class Strip {
     if (drew) this.#sayWindow(view, whole);
   }
 
-  /** The digital channels' overviews and the first analog one's: null until every channel's is in,
-   * so the columns don't grow as they land. */
-  #levels(whole: Window, w: number): [DigitalOverview[] | null, Line | null] {
+  /** The digital channels' tiles and the first analog one's overview: null until every channel has
+   * one, so the columns don't grow as they land. */
+  #tiles(whole: Window): [DigitalTile[] | null, Line | null] {
     const { plot } = this.#host;
-    const per = (whole.end - whole.start) / w;
-    const digital: DigitalOverview[] = [];
+    const per = (whole.end - whole.start) / plot.columns;
+    const digital: DigitalTile[] = [];
     let analog: Line | null = null;
     let landed = true;
     const l = plot.layout;
     const first = l?.rows.find((r) => r.track.channel.kind === "analog")?.track ?? plot.drawn.find((t) => t.channel.kind === "analog");
     // A wire folded into its decoder's row counts as any other; the rows past those a canvas holds
     // read nothing.
-    for (const t of l && l.rows.length < l.of ? plot.drawn : plot.tracks) {
+    const counted = l && l.rows.length < l.of ? plot.drawn : plot.tracks;
+    const most = Math.min(EDGES_AT_MOST, TOGETHER_AT_MOST / counted.length);
+    for (const t of counted) {
       if (t.channel.kind === "unavailable" || (t.channel.kind === "analog" && t !== first)) continue;
       t.begin();
-      const level = t.whole(t === first ? per : per * PITCH);
-      landed &&= level !== null || t.baseSettled;
-      if (level?.kind === "digital-overview") digital.push(level.data);
+      const tile = t.whole(per, most);
+      landed &&= tile !== null || t.baseSettled;
+      if (tile?.kind === "edges" || tile?.kind === "digital-overview") digital.push(tile);
       const range = t.wholeRange();
-      if (level?.kind === "analog-overview" && range) analog = { level: level.data, range };
+      if (tile?.kind === "analog-overview" && range) analog = { level: tile.data, range };
     }
     return [landed ? digital : null, analog];
   }

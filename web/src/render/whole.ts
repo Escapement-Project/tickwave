@@ -4,13 +4,15 @@
 // (elements/strip.ts) has the canvas.
 
 import type { Palette } from "../palette.ts";
-import type { AnalogOverview, DigitalOverview } from "../source.ts";
+import { gallop, lowerBound } from "../search.ts";
+import type { AnalogOverview } from "../source.ts";
 import type { Window } from "../trail.ts";
 import { analogFromOverview, digitalFromLevels, type AnalogColumns, type Grid } from "./columns.ts";
 import type { ValueRange } from "./scale.ts";
+import type { DigitalTile } from "./track.ts";
 
 /** From one digital column to the next, and how wide each is drawn, CSS px. */
-export const PITCH = 2;
+const PITCH = 2;
 const COLUMN = 1.4;
 /** The room under the digital columns, which the errors' marks have, and over the analog line. */
 const EDGE = 7;
@@ -24,10 +26,22 @@ const RADIUS = 4;
 const gridOf = (whole: Window, count: number): Grid => ({ x0: whole.start, per: (whole.end - whole.start) / count, count });
 
 /** How tall each of `count` digital columns stands, from 0 to 1: the logarithm of its edges on every
- * channel of `levels`, against the busiest column's. */
-export function heights(levels: readonly DigitalOverview[], whole: Window, count: number): Float64Array {
+ * channel, whose tiles are `channels`, against the busiest column's. */
+export function heights(channels: readonly DigitalTile[], whole: Window, count: number): Float64Array {
   const edges = new Float64Array(count);
-  for (const level of levels) digitalFromLevels(gridOf(whole, count), level, whole.start, whole.end).edges.forEach((n, c) => (edges[c] += n));
+  const grid = gridOf(whole, count);
+  for (const t of channels) {
+    if (t.kind === "digital-overview") digitalFromLevels(grid, t.data, whole.start, whole.end).edges.forEach((n, c) => (edges[c] += n));
+    else {
+      const { ticks } = t.data;
+      let from = lowerBound(ticks, whole.start);
+      for (let c = 0; c < count; c++) {
+        const to = gallop(ticks, whole.start + (c + 1) * grid.per, from);
+        edges[c] += to - from;
+        from = to;
+      }
+    }
+  }
   const most = Math.log2(1 + edges.reduce((a, b) => Math.max(a, b), 0));
   return edges.map((n) => (most > 0 ? Math.log2(1 + n) / most : 0));
 }
@@ -39,7 +53,7 @@ export interface Line {
 }
 
 /** Draws the recording `w` by `h` CSS px. */
-export function drawWhole(ctx: CanvasRenderingContext2D, p: Palette, whole: Window, w: number, h: number, digital: readonly DigitalOverview[], analog: Line | null): void {
+export function drawWhole(ctx: CanvasRenderingContext2D, p: Palette, whole: Window, w: number, h: number, digital: readonly DigitalTile[], analog: Line | null): void {
   const tallest = h * (analog ? 0.42 : 0.62);
   ctx.fillStyle = ctx.strokeStyle = p.ink2;
   ctx.globalAlpha = 0.34;

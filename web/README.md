@@ -1351,8 +1351,10 @@ click or a drag under the rows does what it does on them.
 
 Over the time axis, on the plot's edges, a strip shows the whole recording, however far in the view
 is. It has a column for every 2 pixels, taller the more edges the digital channels shown have in it,
-and the first analog channel shown as a line above them. Both come from the overviews, so the strip
-fetches no edges. An inset, a reference and a chart have none.
+and the first analog channel shown as a line above them. A digital channel's columns come from what
+its row reads for the whole recording: its edges, or its overview where that is as fine as a column.
+A view that opens zoomed in reads those too, once its rows have theirs. An inset, a reference and a
+chart have no strip.
 
 What the view shows is a raised piece of the strip, at least 10 pixels wide, with a curve from each
 of its ends to that end of the plot. Drag the piece to move along the capture, or an end of it to

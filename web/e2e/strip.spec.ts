@@ -253,6 +253,84 @@ test("a persistence view leaves the strip nothing to take hold of", async ({ pag
   await expect(view.locator(".flags")).toBeHidden();
 });
 
+test("the strip stands on a persistence view's edges while one shows, and on the timeline's again after", async ({ page }) => {
+  await page.goto(`${VIEW}?open&src=fixtures/persistence.bundle.tickwave`);
+  const view = page.locator("#v");
+  await settled(view);
+  const show = (which: number | null) =>
+    view.evaluate((v, which) => {
+      const t = v as unknown as { persistence: string | null; persistences: { id: string }[] };
+      t.persistence = which === null ? null : t.persistences[which].id;
+      return (v as View).settled();
+    }, which);
+  const strip = () => view.evaluate((v) => [...v.shadowRoot!.querySelectorAll(".strip, .strip canvas")].map((e) => [e.getBoundingClientRect().left, e.getBoundingClientRect().right].map(Math.round)));
+  const [timeline] = await strip();
+  await show(0);
+  /** The longest line across the persistence view's canvas: a level, over all of its plot. */
+  const plot = await view.evaluate((v) => {
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".persistence canvas")!;
+    const { left, width } = c.getBoundingClientRect();
+    const { data } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
+    let best = [0, 0];
+    for (let y = 0; y < c.height; y++)
+      for (let x = 0, from = 0; x < c.width; x++) {
+        if (data[4 * (y * c.width + x) + 3] === 0) from = x + 1;
+        else if (x + 1 - from > best[1] - best[0]) best = [from, x + 1];
+      }
+    return best.map((x) => Math.round(left + (x * width) / c.width));
+  });
+  expect(plot[0]).toBeLessThan(timeline[0] - 20);
+  await expect.poll(strip).toEqual([plot, plot]);
+  await show(null);
+  await expect.poll(strip).toEqual([timeline, timeline]);
+});
+
+/** Where on the strip the columns that hold an edge are, CSS px along it: those that differ there
+ * from the blank between them and the errors' marks, off the strip's ends, which the piece's outline
+ * crosses. */
+const busy = (view: Locator) =>
+  view.evaluate((v) => {
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".strip canvas")!;
+    const { width } = c.getBoundingClientRect();
+    const { height } = v.shadowRoot!.querySelector(".strip")!.getBoundingClientRect();
+    const scale = c.width / width;
+    const row = (y: number) => c.getContext("2d")!.getImageData(0, Math.round(y * scale), c.width, 1).data;
+    const [foot, blank] = [row(height - 8), row(height - 7)];
+    const at: number[] = [];
+    for (let x = 8; x < width - 8; x += 2) {
+      const i = 4 * Math.round(x * scale);
+      if (Math.abs(foot[i] - blank[i]) > 4) at.push(x);
+    }
+    return at;
+  });
+
+test("bursts on quiet lines stand apart in the strip, as they are, where the view opens whole and where it opens zoomed in", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const src = `${VIEW}?open&src=fixtures/i2c.tickwave`;
+  await page.goto(src);
+  const view = page.locator("#v");
+  await settled(view);
+  /** How many bursts there are: stretches of such columns with a blank one on each side. */
+  const stretches = async () => (await busy(view)).filter((x, i, all) => x !== all[i - 1] + 2).length;
+  // The clock's row has five. Each line's finest overview bucket is an eighth of the capture or
+  // more: from those the strip has one, all over it.
+  await expect.poll(stretches).toBe(5);
+  const whole = await busy(view);
+  const width = await view.evaluate((v) => v.shadowRoot!.querySelector(".strip")!.getBoundingClientRect().width);
+  await page.goto(`${src}&window=${encodeURIComponent("300 us 310 us")}`);
+  await settled(view);
+  const { start, end } = await shown(view);
+  expect(end - start).toBe(10_000);
+  // The outline of the window's piece crosses the columns there.
+  const beside = (all: number[]) => all.filter((x) => Math.abs(x / width - (start + end) / 2 / 1_015_001) > 0.02);
+  await expect.poll(async () => beside(await busy(view))).toEqual(beside(whole));
+  // A view asks for the whole recording before it goes to the window it opens at. In another order
+  // its rows begin again there, so the strip has only what it asks for itself.
+  await view.evaluate((v) => v.setAttribute("channels", "SDA SCL"));
+  await settled(view);
+  await expect.poll(async () => beside(await busy(view))).toEqual(beside(whole));
+});
+
 test("a bus's activity stays in the strip when a decoder folds its wires away", async ({ page }) => {
   await page.goto(`${VIEW}?open&src=fixtures/i2c.tickwave&wheel=zoom`);
   const view = page.locator("#v");
