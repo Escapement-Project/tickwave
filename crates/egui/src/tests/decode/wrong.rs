@@ -53,6 +53,7 @@ fn bus(name: &str, recipe: &str) -> Harness<'static, Bus> {
                 let palette = palette();
                 let graph = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
                     .lanes(&[0, 1])
+                    .overview(crate::Overview::default())
                     .motion(false)
                     .decoded(&v.decode, &mut v.decoded)
                     .panel(crate::Place::Host { drawn: false });
@@ -298,4 +299,73 @@ fn an_error_that_happened_to_nothing_on_the_row_is_drawn_there_itself() {
     let rows = h.state().shown.as_ref().unwrap().layout.held.len();
     let times = (1..rows).filter(|&r| words(&h, r).iter().any(|w| w.0 == error));
     assert_eq!(times.count(), 1);
+}
+
+/// The marks at the foot of the strip and at that of the row `r`, across.
+fn marks(h: &Harness<'_, Bus>, r: usize) -> [Vec<f32>; 2] {
+    let layout = &h.state().shown.as_ref().unwrap().layout;
+    let fault = palette().fault_fill;
+    [layout.overview.unwrap(), layout.held[r]].map(|area| {
+        let shapes = flat(&h.output().shapes);
+        let meshes = shapes.iter().filter_map(|s| match &s.shape {
+            Shape::Mesh(m) => Some(m),
+            _ => None,
+        });
+        let quads = meshes.flat_map(|m| m.vertices.as_chunks::<4>().0);
+        let mut at: Vec<f32> = quads
+            .filter(|q| q[0].color == fault && q.iter().all(|v| area.contains(v.pos)))
+            .map(|q| (q[0].pos.x + q[3].pos.x) / 2.0)
+            .collect();
+        at.sort_by(f32::total_cmp);
+        at
+    })
+}
+
+/// Every error of the capture is marked in the strip and, where the bus's row only counts its
+/// items, at its foot; and the marks stay as the recording is read again and that takes its place.
+#[test]
+fn every_error_of_the_capture_is_marked_and_stays_as_it_is_read_again() {
+    let mut h = bus("i2c", I2C);
+    // So wide a window that the bus's row counts its items.
+    let extent = h.state().viewer.answer().unwrap().extent.clone().unwrap();
+    h.state_mut().state.window = Window::At(0..2_000 * extent.end);
+    h.run_steps(3);
+    let of = |words| named(&h, ("i2c", I2C, 0), words).start;
+    // The errors' own items, in their row.
+    let at = [of("No answer from 0x2C"), of("Byte refused")];
+    until(&mut h, "both marks", |v| {
+        let g = v.decode.lock();
+        matches!(&g.phase, crate::decode::Phase::Running(r) if r.errors().is_some_and(|e| e.over()))
+    });
+    let found = marks(&h, 0);
+    let strip = h.state().shown.as_ref().unwrap().layout.overview.unwrap();
+    let small = |t: i64| strip.left() + strip.width() * (t as f32 / extent.end as f32);
+    // In the row both are in one place.
+    let xs = [
+        at.map(small).to_vec(),
+        vec![across(&h, &(at[0]..at[1])).min],
+    ];
+    for (places, xs) in found.iter().zip(&xs) {
+        assert_eq!(places.len(), xs.len(), "{found:?}");
+        for (x, at) in places.iter().zip(xs) {
+            assert!((x - at).abs() <= 3.0, "{found:?} for {xs:?}");
+        }
+    }
+    let mut later = Some(h.state().decode.again());
+    let t = Instant::now();
+    let mut after = 0;
+    while after < 20 {
+        assert!(t.elapsed() < Duration::from_secs(20), "read again");
+        if let Some(l) = later.take() {
+            let v = h.state_mut();
+            match finished(&l) && v.decode.matched_by(&l) {
+                true => assert!(v.decode.take_over(l, &mut v.decoded)),
+                false => later = Some(l),
+            }
+        }
+        h.step();
+        assert_eq!(marks(&h, 0), found);
+        after += usize::from(later.is_none());
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }

@@ -69,7 +69,8 @@ const SHOW_WHOLE: &str = "Show the whole capture";
 pub struct Overview<'a> {
     /// Whether the host has a window to go back to, and one to go forward to (`Shown::goes`).
     pub leads: [bool; 2],
-    /// Where each error of the recording is, in axis ticks, in order.
+    /// Where each error of the recording is, in axis ticks, in order. A graph with a decode
+    /// (`Graph::decoded`) marks what that finds instead, and so `searched`.
     pub errors: &'a [i64],
     /// How far the search for them has come; None where there is none, or it is done.
     pub searched: Option<i64>,
@@ -207,6 +208,20 @@ impl<'a> Graph<'a> {
     pub fn overview(mut self, overview: Overview<'a>) -> Self {
         self.column.get_or_insert_default();
         self.overview = Some(overview);
+        self
+    }
+
+    #[cfg(feature = "decode")]
+    pub(crate) fn has_overview(&self) -> bool {
+        self.overview.is_some()
+    }
+
+    /// The errors a decode has found, `searched` how far, in place of the host's.
+    #[cfg(feature = "decode")]
+    pub(crate) fn erring(mut self, errors: &'a [i64], searched: Option<i64>) -> Self {
+        if let Some(o) = &mut self.overview {
+            (o.errors, o.searched) = (errors, searched);
+        }
         self
     }
 
