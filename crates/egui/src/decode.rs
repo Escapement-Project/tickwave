@@ -1026,7 +1026,106 @@ struct Fade {
 /// The opacity of a track the reader is moving, at the place it would land.
 const MOVING: f32 = 0.4;
 
+/// What this frame's tracks move by: the time, and whether they ease or are there at once; their
+/// top on the screen; whether they lie in another order than the last frame's, and how far their
+/// slide to it has gone; and the tracks that are faded.
+struct Motion {
+    now: f64,
+    eases: bool,
+    top: f32,
+    reordered: bool,
+    slid: Option<f32>,
+    faded: Vec<String>,
+}
+
 impl Tracks {
+    /// Begins a frame that lays out the tracks `ids`, in that order, from `top` on the screen. In
+    /// another order than the last frame's, each slides from where that frame drew it.
+    fn begin<'a>(
+        &mut self,
+        ids: impl Iterator<Item = &'a str>,
+        now: f64,
+        eases: bool,
+        top: f32,
+    ) -> Motion {
+        let reordered =
+            !self.laid.is_empty() && !self.laid.iter().map(|(id, _)| id.as_str()).eq(ids);
+        if reordered {
+            self.slide = Some(Slide {
+                since: now,
+                from: BTreeMap::new(),
+            });
+        }
+        let slid = (self.slide.as_ref())
+            .filter(|s| !done(s.since, now, eases))
+            .map(|s| eased(s.since, now));
+        if slid.is_none() {
+            self.slide = None;
+        }
+        Motion {
+            now,
+            eases,
+            top,
+            reordered,
+            slid,
+            faded: (self.preview.as_ref()).map_or(vec![], |p| p.faded.clone()),
+        }
+    }
+
+    /// Adds the `i`th track laid out, `track` of analysis `id`, to `ui`, slid and faded. Its
+    /// response, and where it is drawn.
+    fn add(
+        &mut self,
+        ui: &mut Ui,
+        motion: &Motion,
+        (i, id): (usize, &str),
+        track: Track<'_>,
+    ) -> (Response, Rect) {
+        let top = ui.cursor().top() - motion.top;
+        if let Some(s) = &mut self.slide
+            && motion.reordered
+            && let Some(&drawn) = self.drawn.get(id)
+            && drawn != top
+        {
+            s.from.insert(id.to_owned(), drawn - top);
+        }
+        let offset = match (&self.slide, motion.slid) {
+            (Some(s), Some(f)) => s.from.get(id).map_or(0.0, |d| d * (1.0 - f)),
+            _ => 0.0,
+        };
+        let faded = motion.faded.iter().any(|f| f == id);
+        let alpha = self.alpha(id, faded, motion.now, motion.eases);
+        let t = shifted(ui, track, offset, alpha);
+        // What the last frame kept is updated in place: a frame in the same order allocates none.
+        match self.drawn.get_mut(id) {
+            Some(drawn) => *drawn = top + offset,
+            None => _ = self.drawn.insert(id.to_owned(), top + offset),
+        }
+        let middle = t.rect.center().y - motion.top;
+        match self.laid.get_mut(i) {
+            Some((was, m)) if was == id => *m = middle,
+            Some(slot) => *slot = (id.to_owned(), middle),
+            None => self.laid.push((id.to_owned(), middle)),
+        }
+        let drawn = t.rect.translate(vec2(0.0, offset));
+        (t, drawn)
+    }
+
+    /// Ends a frame that laid out `count` tracks: those gone are forgotten, and egui draws again
+    /// while one is on its way.
+    fn end(&mut self, ctx: &egui::Context, motion: &Motion, count: usize) {
+        if (self.slide.as_ref()).is_some_and(|s| s.from.is_empty()) {
+            self.slide = None;
+        }
+        self.laid.truncate(count);
+        (self.drawn).retain(|id, _| self.laid.iter().any(|(l, _)| l == id));
+        self.fades.retain(|id, _| self.drawn.contains_key(id));
+        let fading = (self.fades.values()).any(|f| !done(f.since, motion.now, motion.eases));
+        if self.slide.is_some() || fading {
+            ctx.request_repaint();
+        }
+    }
+
     /// The lanes in the order their tracks lay out this frame where it isn't `stack`, the
     /// decode's. While the reader holds a track's grip, the track and those reading it take the
     /// place among its siblings that the pointer picks by the rows' middles as the drag began,
@@ -1616,7 +1715,7 @@ fn tracked(
         return response;
     }
     let (viewer, palette) = graph.borrows();
-    let (motion, cursors, grips) = (graph.eases(), graph.has_cursors(), graph.has_grips());
+    let (eases, cursors, grips) = (graph.eases(), graph.has_cursors(), graph.has_grips());
     let painting = painting(ui, palette, decode, state.shown.as_ref(), painted);
     let paints: Vec<DecodedPaint<'_>> = (painting.sets.iter())
         .map(|(paints, channels, roles, provisional)| DecodedPaint {
@@ -1638,123 +1737,41 @@ fn tracked(
         return response;
     };
     let seek_x = start_seek(state, &shown);
-    // The topmost track's item under the seek's tick, and the first column counted there.
-    let (mut item, mut column) = (None, None);
-    let tb = viewer.recording(|r| r.timebase());
-    let per_second = tb.num() as f64 / tb.den() as f64;
-    let length = viewer.recording(|r| r.length());
-    decode.show(
-        shown.window.clone(),
-        shown.plot.end - shown.plot.start,
-        per_second,
-    );
+    let (tb, length) = viewer.recording(|r| (r.timebase(), r.length()));
+    let asked = Asked {
+        window: shown.window.clone(),
+        width: shown.plot.end - shown.plot.start,
+        per_second: tb.num() as f64 / tb.den() as f64,
+    };
+    decode.show(asked.window.clone(), asked.width, asked.per_second);
     let g = decode.lock();
     if let Phase::Running(r) = &g.phase {
-        let stack = r.stack_order();
-        state
-            .kept
-            .retain(|id, _| r.lanes.iter().any(|l| l.id == *id));
-        let now = ui.input(|i| i.time);
-        let origin = ui.cursor().top();
-        let mut tracks = std::mem::take(&mut state.tracks);
-        let previewed = tracks.order(ui, r, &stack, named, origin, &mut state.dialog.change);
-        let order = previewed.as_deref().unwrap_or(stack.as_slice());
-        let id_of = |k: usize| r.host.name(r.lanes[k].id);
-        // In another order than the last frame's: each slides from where that frame drew it.
-        let reordered = !tracks.laid.is_empty()
-            && !(tracks.laid.iter().map(|(id, _)| id.as_str())).eq(order.iter().map(|&k| id_of(k)));
-        if reordered {
-            tracks.slide = Some(Slide {
-                since: now,
-                from: BTreeMap::new(),
-            });
-        }
-        let slid = (tracks.slide.as_ref())
-            .filter(|s| !done(s.since, now, motion))
-            .map(|s| eased(s.since, now));
-        if slid.is_none() {
-            tracks.slide = None;
-        }
-        let faded = (tracks.preview.as_ref())
-            .map_or(&[][..], |p| &p.faded[..])
-            .to_vec();
         let rows = Rows {
             r,
             shown: &shown,
             length,
-            stack: &stack,
+            stack: &r.stack_order(),
             palette,
             tb,
             seek_x,
             response: &response,
-            origin,
-            now,
-            motion,
             named,
             grips,
-            reordered,
-            slid,
-            faded: &faded,
         };
-        // What the last frame kept is updated in place: a frame in the same order allocates none.
-        for (i, &k) in order.iter().enumerate() {
-            match track_row(ui, &rows, i, k, &mut tracks, state) {
-                Some(Under::Item(id)) if item.is_none() => item = Some((k, id)),
-                Some(Under::Counted(at)) if column.is_none() => column = Some((k, at)),
-                _ => {}
-            }
-        }
-        if (tracks.slide.as_ref()).is_some_and(|s| s.from.is_empty()) {
-            tracks.slide = None;
-        }
-        tracks.laid.truncate(order.len());
-        (tracks.drawn).retain(|id, _| order.iter().any(|&k| id_of(k) == id));
-        tracks.fades.retain(|id, _| tracks.drawn.contains_key(id));
-        let fading = (tracks.fades.values()).any(|f| !done(f.since, now, motion));
-        if tracks.slide.is_some() || fading {
-            ui.ctx().request_repaint();
-        }
-        state.tracks = tracks;
-        let foot = ui.min_rect().bottom();
-        let plot = Rect::from_x_y_ranges(shown.plot.start..=shown.plot.end, origin..=foot);
-        cursors::paint_rules(
-            ui,
-            shown.marks,
-            &View::new(shown.window.clone(), plot),
-            plot,
-            palette,
-        );
+        let found = track_rows(ui, &rows, eases, state);
         // A track sets the pointer's shape for what lies under a cursor's line.
         if shown.on_cursor {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
-        // Until the worker has decoded the window shown, an item may yet come.
         let taken = g.shown.as_ref().is_some_and(|a| a.window == shown.window);
-        let settled = taken && (0..r.lanes.len()).all(|k| !r.deriving(k, &shown.window));
-        if resolve_seek(state, &shown.window, item, column, settled) {
-            let said = NO_ITEM[usize::from(cursors)];
-            graphs::say(ui.ctx(), response.id, said, graphs::HINT_SHOWN);
-        }
-        reselect(r, state, &shown.window, settled);
-        if let Some(said) = stepped(r, state, &shown, settled) {
+        let none = NO_ITEM[usize::from(cursors)];
+        if let Some(said) = go_on(r, state, &asked, taken, found, none) {
             graphs::say(ui.ctx(), response.id, &said, graphs::HINT_SHOWN);
         }
         if state.jump.is_some() {
-            ui.ctx().request_discard("a step looked past the window");
+            ui.ctx()
+                .request_discard("a step or a click on a column moved the window");
             ui.ctx().request_repaint();
-        }
-        if let Some(z) = state.zoom.take() {
-            let width = shown.plot.end - shown.plot.start;
-            let asked = Asked {
-                window: shown.window.clone(),
-                width,
-                per_second,
-            };
-            state.zoom = zoomed(r, z, &asked, taken, &mut state.jump);
-            if state.jump.is_some() {
-                ui.ctx().request_discard("a click zoomed in on a column");
-                ui.ctx().request_repaint();
-            }
         }
     }
     drop(g);
@@ -1763,6 +1780,66 @@ fn tracked(
     }
     state.shown = Some(shown);
     response
+}
+
+/// What the tracks draw under the seek's tick: the topmost track's item, and the first column that
+/// counts its items there, each with its lane.
+#[derive(Clone, Copy, Default)]
+struct Found {
+    item: Option<(usize, ItemId)>,
+    column: Option<(usize, i64)>,
+}
+
+/// A track for each analysis of `rows`, and the cursors' rules over them.
+fn track_rows(ui: &mut Ui, rows: &Rows<'_>, eases: bool, state: &mut DecodeState) -> Found {
+    let (r, shown) = (rows.r, rows.shown);
+    state
+        .kept
+        .retain(|id, _| r.lanes.iter().any(|l| l.id == *id));
+    let top = ui.cursor().top();
+    let (tracks, change) = (&mut state.tracks, &mut state.dialog.change);
+    let previewed = tracks.order(ui, r, rows.stack, rows.named, top, change);
+    let order = previewed.as_deref().unwrap_or(rows.stack);
+    let ids = order.iter().map(|&k| r.host.name(r.lanes[k].id));
+    let motion = tracks.begin(ids, ui.input(|i| i.time), eases, top);
+    let mut found = Found::default();
+    for (i, &k) in order.iter().enumerate() {
+        match track_row(ui, rows, &motion, (i, k), state) {
+            Some(Under::Item(id)) => _ = found.item.get_or_insert((k, id)),
+            Some(Under::Counted(at)) => _ = found.column.get_or_insert((k, at)),
+            None => {}
+        }
+    }
+    state.tracks.end(ui.ctx(), &motion, order.len());
+    let foot = ui.min_rect().bottom();
+    let plot = Rect::from_x_y_ranges(shown.plot.start..=shown.plot.end, top..=foot);
+    let view = View::new(shown.window.clone(), plot);
+    cursors::paint_rules(ui, shown.marks, &view, plot, rows.palette);
+    found
+}
+
+/// Takes what the reader has under way as far as this frame lets it: Enter's seek, of which the
+/// tracks have `found` what they draw under its tick; a selection held across a change; a step past
+/// the window; and the zoom in on a column. `taken` where the worker has taken in the window shown,
+/// `asked`. What the plot then says, `none` where the seek ends finding no item.
+fn go_on(
+    r: &Running,
+    state: &mut DecodeState,
+    asked: &Asked,
+    taken: bool,
+    found: Found,
+    none: &str,
+) -> Option<String> {
+    let window = &asked.window;
+    // Until the worker has decoded the window shown, an item may yet come.
+    let settled = taken && (0..r.lanes.len()).all(|k| !r.deriving(k, window));
+    let vain = resolve_seek(state, window, found, settled).then(|| none.to_owned());
+    reselect(r, state, window, settled);
+    let said = stepped(r, state, asked, settled);
+    if let Some(z) = state.zoom.take() {
+        state.zoom = zoomed(r, z, asked, taken, &mut state.jump);
+    }
+    said.or(vain)
 }
 
 /// What `tracked`'s graph draws from the decode (`painting`).
@@ -2015,17 +2092,17 @@ fn step_with(r: &Running, state: &mut DecodeState, step: Step) {
     });
 }
 
-/// A step past the window (`Decode::step`) taken on as far as this frame lets it, `shown` the
+/// A step past the window (`Decode::step`) taken on as far as this frame lets it, `asked` the
 /// window drawn and the decode `settled` on it. Another window drawn than the one the step set, as
 /// the reader moving it or a host setting one gives, or another item selected, ends it where it
 /// is, nothing said. Where it ends finding none, what the plot says.
-fn stepped(r: &Running, state: &mut DecodeState, shown: &Shown, settled: bool) -> Option<String> {
+fn stepped(r: &Running, state: &mut DecodeState, asked: &Asked, settled: bool) -> Option<String> {
     if (state.vain).is_some_and(|(at, _)| state.panel.selected != Some(at)) {
         state.vain = None;
     }
     let mut s = state.stepping.take()?;
     let (k, id) = s.item;
-    let window = &shown.window;
+    let window = &asked.window;
     if state.panel.selected != Some(s.item) || *window != s.seen || k >= r.lanes.len() {
         return None;
     }
@@ -2035,10 +2112,7 @@ fn stepped(r: &Running, state: &mut DecodeState, shown: &Shown, settled: bool) -
     loop {
         s.ask = match s.ask {
             Ask::Show(..) if !settled => break,
-            Ask::Show(..) => {
-                let width = shown.plot.end - shown.plot.start;
-                s.plan.shown(r.source(k, window).counted(window, width))
-            }
+            Ask::Show(..) => (s.plan).shown(r.source(k, window).counted(window, asked.width)),
             Ask::Stretch(at) => {
                 let next = s.step == Step::Next;
                 let (stretch, whole) = r.row_stretch(k, id.kind, at.round() as i64, next);
@@ -2097,8 +2171,8 @@ fn stepped(r: &Running, state: &mut DecodeState, shown: &Shown, settled: bool) -
 
 /// What each track's row reads that the frame fixes: the decode, the window drawn, how long the
 /// recording is by now, the stack's order, the palette and the recording's timebase; where the
-/// seek's tick sits on the plot, and the plot's response; the tracks' top on the screen, the time,
-/// and the slide and fades under way.
+/// seek's tick sits on the plot, and the plot's response; whether the names have their controls,
+/// and their grips dots.
 #[derive(Clone, Copy)]
 struct Rows<'f> {
     r: &'f Running,
@@ -2109,25 +2183,17 @@ struct Rows<'f> {
     tb: Ratio,
     seek_x: Option<f32>,
     response: &'f Response,
-    origin: f32,
-    now: f64,
-    motion: bool,
     named: bool,
     grips: bool,
-    reordered: bool,
-    slid: Option<f32>,
-    faded: &'f [String],
 }
 
-/// Lane `k`'s track, the `i`th laid out: slid and faded as `tracks` has it, what a click, a double
-/// click or a column's zoom on it asks of `state`, and its name's controls where they show. What it
-/// finds under the seek's tick.
+/// Lane `k`'s track, the `i`th laid out: what a click, a double click or a column's zoom on it asks
+/// of `state`, and its name's controls where they show. What it finds under the seek's tick.
 fn track_row(
     ui: &mut Ui,
     rows: &Rows<'_>,
-    i: usize,
-    k: usize,
-    tracks: &mut Tracks,
+    motion: &Motion,
+    (i, k): (usize, usize),
     state: &mut DecodeState,
 ) -> Option<Under> {
     let Rows {
@@ -2139,14 +2205,8 @@ fn track_row(
         tb,
         seek_x,
         response,
-        origin,
-        now,
-        motion,
         named,
         grips,
-        reordered,
-        slid,
-        faded,
     } = *rows;
     let (lane, id) = (&r.lanes[k], r.host.name(r.lanes[k].id));
     let src = r.source(k, &shown.window);
@@ -2177,30 +2237,7 @@ fn track_row(
     .timebase(tb)
     .kept(state.kept.entry(lane.id).or_default())
     .under(seek_x);
-    let top = ui.cursor().top() - origin;
-    if let Some(s) = &mut tracks.slide
-        && reordered
-        && let Some(&drawn) = tracks.drawn.get(id)
-        && drawn != top
-    {
-        s.from.insert(id.to_owned(), drawn - top);
-    }
-    let offset = match (&tracks.slide, slid) {
-        (Some(s), Some(f)) => s.from.get(id).map_or(0.0, |d| d * (1.0 - f)),
-        _ => 0.0,
-    };
-    let alpha = tracks.alpha(id, faded.iter().any(|f| f == id), now, motion);
-    let t = shifted(ui, track, offset, alpha);
-    match tracks.drawn.get_mut(id) {
-        Some(drawn) => *drawn = top + offset,
-        None => _ = tracks.drawn.insert(id.to_owned(), top + offset),
-    }
-    let middle = t.rect.center().y - origin;
-    match tracks.laid.get_mut(i) {
-        Some((was, m)) if was == id => *m = middle,
-        Some(slot) => *slot = (id.to_owned(), middle),
-        None => tracks.laid.push((id.to_owned(), middle)),
-    }
+    let (t, drawn) = state.tracks.add(ui, motion, (i, id), track);
     // The tracks are the plot's, as in the web view: a click there gives it the keys.
     if t.clicked() {
         response.request_focus();
@@ -2241,31 +2278,29 @@ fn track_row(
     }
     if named {
         let siblings = siblings(r, stack, k);
-        let among = Among {
+        let name = Named {
+            lane: k,
+            id,
+            label: &lane.name,
+            rect: drawn,
+            row_name: track::first_row_name(ui, palette, &lane.schema, drawn, shown.plot.start),
             place: siblings.iter().position(|&j| j == k),
             count: siblings.len(),
             dots: grips,
         };
-        let rect = t.rect.translate(vec2(0.0, offset));
-        let row_name = track::first_row_name(ui, palette, &lane.schema, rect, shown.plot.start);
-        match name_controls(ui, palette, rect, &lane.name, row_name, id, &among, state) {
-            Some(Named::Move(to)) => state.dialog.change = Some(Change::Move(k, to)),
-            Some(Named::Remove) => state.dialog.change = Some(Change::Remove(k)),
-            None => {}
-        }
+        name_controls(ui, palette, &name, &mut state.dialog);
     }
     under
 }
 
-/// Enter selects the topmost item under its tick, `item`. Where a crowded track counts items
-/// there, `column`, it zooms in on them first, as a click on the column does, and selects once one
+/// Enter selects the topmost item under its tick, as `found`. Where a crowded track counts items
+/// there, it zooms in on them first, as a click on the column does, and selects once one
 /// is drawn there. Until the decode has `settled` on `window`, the window shown, an item may yet
 /// come. Whether the seek ends finding none, which the plot says.
 fn resolve_seek(
     state: &mut DecodeState,
     window: &Range<i64>,
-    item: Option<(usize, escapement_tickwave_decode::Id)>,
-    column: Option<(usize, i64)>,
+    Found { item, column }: Found,
     settled: bool,
 ) -> bool {
     if let Some(mut seek) = state.seek.take() {
@@ -2821,16 +2856,15 @@ fn siblings(r: &Running, order: &[usize], k: usize) -> Vec<usize> {
         .collect()
 }
 
-/// What a track's name's controls asked for this frame: a move to a place among its siblings, or
-/// its removal.
-enum Named {
-    Move(usize),
-    Remove,
-}
-
-/// A track's place among its siblings, where known, how many they are, and whether its grip's dots
-/// are drawn.
-struct Among {
+/// A track's name, as its controls take it: its lane, its analysis's id and the name; where the
+/// track is drawn, and its first row's label; its place among its siblings, where known, how many
+/// they are, and whether its grip's dots are drawn.
+struct Named<'a> {
+    lane: usize,
+    id: &'a str,
+    label: &'a str,
+    rect: Rect,
+    row_name: Option<Rect>,
     place: Option<usize>,
     count: usize,
     dots: bool,
@@ -2849,28 +2883,24 @@ fn grip_id(ui: &Ui, id: &str) -> Id {
     name_id(ui, id).with("grip")
 }
 
-/// Track `label`'s controls over its name, the track drawn at `rect`, its analysis's id `id`: the
-/// name, a button that opens its dialog; where it has siblings, a grip at the name's left, which a
-/// drag up or down moves among them (`Tracks::order`), as do the up and down arrows while it has
-/// the focus, its dots drawn where `among` says so; and a ⋯ after the name with Move up and Move
-/// down, each disabled at its end of the siblings, and Remove. The ⋯ shows over the name's row's
-/// label while the pointer is over the row, or a control of the three has the focus, so the name
-/// stays whole; that label, drawn at `row_name`, is covered whole where the ⋯ reaches it, rather
-/// than a piece of it left showing past it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a name's controls read all of it"
-)]
-fn name_controls(
-    ui: &mut Ui,
-    palette: &Palette,
-    rect: Rect,
-    label: &str,
-    row_name: Option<Rect>,
-    id: &str,
-    among: &Among,
-    state: &mut DecodeState,
-) -> Option<Named> {
+/// A track's controls over its name, which ask their changes of `dialog`: the name, a button that
+/// opens its dialog; where it has siblings, a grip at the name's left, which a drag up or down
+/// moves among them (`Tracks::order`), as do the up and down arrows while it has the focus; and a ⋯
+/// after the name with Move up and Move down, each disabled at its end of the siblings, and Remove.
+/// The ⋯ shows over the name's row's label while the pointer is over the row, or a control of the
+/// three has the focus, so the name stays whole; that label is covered whole where the ⋯ reaches
+/// it, rather than a piece of it left showing past it.
+fn name_controls(ui: &mut Ui, palette: &Palette, named: &Named<'_>, dialog: &mut DialogState) {
+    let Named {
+        lane,
+        id,
+        label,
+        rect,
+        row_name,
+        place,
+        count,
+        dots,
+    } = *named;
     let name = track::name_rect(ui, palette, rect, label);
     let more_left = name.right() + 2.0;
     let row = Rect::from_min_max(
@@ -2884,7 +2914,6 @@ fn name_controls(
         || ui.memory(|m| [base, grip_id, more_id].iter().any(|&i| m.has_focus(i)))
         || Popup::is_id_open(&ctx, more_id.with("popup"))
         || ctx.is_being_dragged(grip_id);
-    let mut asked = None;
     let n = ui.interact(name.expand2(vec2(2.0, 1.0)), base, Sense::click());
     n.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
     // Hue-free: the ink's wash under the pointer, an ink ring for the focus.
@@ -2898,10 +2927,9 @@ fn name_controls(
     }
     let n = n.on_hover_text(format!("{label}: its ports and settings"));
     if n.clicked() {
-        state.dialog.edit(id, base);
+        dialog.edit(id, base);
     }
     let inset = |r: Rect| r.shrink2(vec2(0.0, 2.0));
-    let (place, count) = (among.place, among.count);
     if count > 1 {
         let grip_rect = inset(Rect::from_min_max(
             row.min,
@@ -2909,7 +2937,7 @@ fn name_controls(
         ));
         let g = ui.interact(grip_rect, grip_id, Sense::click_and_drag());
         g.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Move {label}")));
-        if among.dots {
+        if dots {
             let at = pos2(rect.left() + grip::DOTS / 2.0, row.center().y);
             let lit = g.hovered() || g.dragged() || g.has_focus();
             grip::dots(palette, ui.painter(), at, lit);
@@ -2927,10 +2955,10 @@ fn name_controls(
                 [Key::ArrowUp, Key::ArrowDown].map(|key| KEYS.take(ui.ctx(), keys::TRACK, key));
             if let Some(k) = place {
                 if up && k > 0 {
-                    asked = Some(Named::Move(k - 1));
+                    dialog.change = Some(Change::Move(lane, k - 1));
                 }
                 if down && k + 1 < count {
-                    asked = Some(Named::Move(k + 1));
+                    dialog.change = Some(Change::Move(lane, k + 1));
                 }
             }
         }
@@ -2951,7 +2979,7 @@ fn name_controls(
         });
     }
     if !shown {
-        return asked;
+        return;
     }
     if let Some(r) = row_name.filter(|r| r.left() < more_left + MORE) {
         // The names stand on the host's own ground.
@@ -2979,25 +3007,23 @@ fn name_controls(
             .rect_stroke(more_rect, 4.0, ring, StrokeKind::Outside);
     }
     Popup::menu(&m).show(|ui| {
-        let up = place.is_some_and(|k| k > 0);
-        let down = place.is_some_and(|k| k + 1 < count);
-        if menu_item(ui, up, Button::new("Move up")) {
-            asked = place.map(|k| Named::Move(k - 1));
-        }
-        if menu_item(ui, down, Button::new("Move down")) {
-            asked = place.map(|k| Named::Move(k + 1));
+        let up = place.and_then(|k| k.checked_sub(1));
+        let down = place.map(|k| k + 1).filter(|&k| k < count);
+        for (to, says) in [(up, "Move up"), (down, "Move down")] {
+            if menu_item(ui, to.is_some(), Button::new(says)) {
+                dialog.change = to.map(|to| Change::Move(lane, to));
+            }
         }
         let remove = ui.button("Remove");
         if remove
             .on_hover_text(format!("Remove {label}, and every decoder that reads it"))
             .clicked()
         {
-            asked = Some(Named::Remove);
+            dialog.change = Some(Change::Remove(lane));
             ui.close();
         }
     });
     m.on_hover_text(format!("More for {label}"));
-    asked
 }
 
 /// An alias as the graph's lane of notes draws it: what `aliased` gives, and the hover `marker`'s
