@@ -6,6 +6,8 @@ use std::sync::atomic::AtomicU64;
 
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_view::Error;
+#[cfg(feature = "live")]
+use escapement_tickwave_view::{Cache, Recording};
 
 #[cfg(feature = "live")]
 use super::live::Live;
@@ -258,6 +260,53 @@ fn annotate_on_a_file_still_being_written_is_unfinished() {
     assert!(matches!(v.annotate(None), Err(Error::Unfinished)));
     assert_eq!(v.recording(|r| r.marker_count()), before);
     assert_eq!(before, 1);
+}
+
+/// A live viewer shows the annotations of a finished recording it is given, in place of those its
+/// writer writes from then on; with None, its writer's own.
+#[cfg(feature = "live")]
+#[test]
+fn a_live_viewer_shows_the_annotations_of_the_recording_it_is_given() {
+    let mut live = Live::new(fixture());
+    let snapshot = live.write(3000);
+    let mut h = harness(ViewState {
+        window: Window::At(2 * SECOND..3 * SECOND),
+        ..ViewState::default()
+    });
+    h.state_mut().notes = Some(Notes::Always);
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    let said =
+        |label: &'static str| move |h: &Harness<'_, Host>| texts(h).iter().any(|(t, _)| t == label);
+    stepped(&mut h, "an answer", |h| viewer(h).answer().is_some());
+    assert!(!viewer(&h).facts().markers);
+    // Its channels with no data, longer than what is written so far, and the note.
+    let empty = {
+        let (w, mut out) = live.cap.writer();
+        let length = 100 * SECOND;
+        out.extend(
+            w.finish(length, &[length; 5], Default::default())
+                .unwrap()
+                .tail,
+        );
+        out
+    };
+    let hand = hand(&empty, ADDED);
+    let notes = Recording::open(Arc::new(Arc::<[u8]>::from(empty)), Cache::new(0)).unwrap();
+    let notes = notes.with_sidecar(&hand, &[]).unwrap();
+    viewer(&h).annotate_from(Some(notes));
+    stepped(&mut h, "the note", said("added"));
+    assert!(viewer(&h).facts().markers);
+    live.write(6000);
+    let later = live.mark(2_600_000, 1);
+    viewer(&h).update(later);
+    stepped(&mut h, "the recording longer", |h| {
+        viewer(h).recording(|r| r.length()) == 6 * SECOND && !viewer(h).busy()
+    });
+    h.run_steps(3);
+    assert!(said("added")(&h) && !said("1 marker 1")(&h));
+    viewer(&h).annotate_from(None);
+    stepped(&mut h, "the writer's marker", said("1 marker 1"));
+    assert!(!said("added")(&h));
 }
 
 /// The lane of notes draws a note `annotate` adds.

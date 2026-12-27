@@ -191,11 +191,18 @@ pub(crate) struct Facts {
 }
 
 impl Facts {
-    /// What a frame reads of `r`. Its roles, stored view and overlays come from its bundle alone,
+    /// What a frame reads of `r`, its annotations from `notes` where it is given
+    /// (`Viewer::annotate_from`). Its roles, stored view and overlays come from its bundle alone,
     /// read the first time, no annotation part with them; a bundle that doesn't read declares
     /// none. Where a graph shapes it, `moves` the moves `r` is read with, each channel's span
     /// too, which may read a channel's list in pages.
-    fn of(r: &Recording, live: bool, moves: Option<&[(usize, i64)]>) -> Self {
+    fn of(
+        r: &Recording,
+        notes: Option<&Recording>,
+        live: bool,
+        moves: Option<&[(usize, i64)]>,
+    ) -> Self {
+        let notes = notes.unwrap_or(r);
         let spans = moves.map(|moves| {
             let d = |c: usize| moves.iter().find(|m| m.0 == c).map_or(0, |m| m.1);
             (0..r.channels().len())
@@ -209,12 +216,12 @@ impl Facts {
             timebase: r.timebase(),
             step: finest_step(r.timebase(), r.sources()),
             channels: r.channels().into(),
-            markers: r.annotated(),
+            markers: notes.annotated(),
             live,
             length: r.length(),
-            roles: r.roles().unwrap_or_default().into(),
-            stored: r.stored_view().ok().flatten().and_then(|v| v.colour),
-            overlays: r.overlays().unwrap_or_default().into(),
+            roles: notes.roles().unwrap_or_default().into(),
+            stored: notes.stored_view().ok().flatten().and_then(|v| v.colour),
+            overlays: notes.overlays().unwrap_or_default().into(),
             spans,
         }
     }
@@ -277,6 +284,10 @@ struct Slot {
     update_failure: Option<String>,
     #[cfg(feature = "live")]
     snapshot: Option<Snapshot>,
+    /// The recording whose annotations stand in for those of the one being written
+    /// (`Viewer::annotate_from`), and whether it was given since the facts were last read.
+    #[cfg(feature = "live")]
+    notes: (Option<Arc<Recording>>, bool),
     /// A recording to put in place of the one the viewer reads, with its number: `reopen`'s or
     /// `annotate`'s, the latest asked.
     replace: Option<(u64, Recording)>,
@@ -361,6 +372,7 @@ impl Slot {
         {
             self.finished_live |= self.facts.live;
             self.snapshot = None;
+            self.notes = (None, false);
         }
         if let Some(cancel) = &self.running {
             cancel.store(true, Ordering::Relaxed);
@@ -368,6 +380,14 @@ impl Slot {
         self.fold.cancel();
         self.sent = None;
         self.replaces
+    }
+
+    /// The recording given for its annotations, where one was.
+    fn noted(&self) -> Option<Arc<Recording>> {
+        #[cfg(feature = "live")]
+        return self.notes.0.clone();
+        #[cfg(not(feature = "live"))]
+        None
     }
 
     /// After a snapshot, the newest request again, whatever its window, from the answer to it
@@ -653,13 +673,15 @@ impl Viewer {
                 update_failure: None,
                 #[cfg(feature = "live")]
                 snapshot: None,
+                #[cfg(feature = "live")]
+                notes: (None, false),
                 replace: None,
                 asked: None,
                 moving: None,
                 moves: Arc::new([]),
                 replaces: 0,
                 replaced: 0,
-                facts: Facts::of(&recording, live, None),
+                facts: Facts::of(&recording, None, live, None),
                 #[cfg(test)]
                 snapshots: 0,
                 #[cfg(test)]
@@ -716,6 +738,24 @@ impl Viewer {
             return;
         }
         slot.snapshot = Some(snapshot);
+        drop(slot);
+        self.shared.wake.notify_all();
+    }
+
+    /// Shows the annotations of `notes` in place of those of the recording being written, with
+    /// their roles, trace colour and overlays; with None, its own again. `annotate` takes them from
+    /// a sidecar, which a recording isn't read with before it is finished: this takes them from
+    /// a finished one of the same timebase and channels, such as one the host writes in memory
+    /// with no data in it, read with the sidecar the reader edits. It asks nothing of `notes` but
+    /// its annotations. The graph asks again for the same view. They hold until this is
+    /// called again, or a `reopen` opens the finished file; a viewer of a finished one takes none.
+    #[cfg(feature = "live")]
+    pub fn annotate_from(&self, notes: Option<Recording>) {
+        let mut slot = self.shared.slot();
+        if slot.finished_live || !slot.facts.live {
+            return;
+        }
+        slot.notes = (notes.map(Arc::new), true);
         drop(slot);
         self.shared.wake.notify_all();
     }
@@ -828,6 +868,23 @@ impl Viewer {
             .held
             .as_ref()
             .map(|h| Arc::clone(&h.answer))
+    }
+
+    /// Draws what `other` answered last until an answer of its own lands, for a host that puts this
+    /// viewer in `other`'s place: the finished file of the recording that one followed, opened
+    /// beside it, takes over with no empty frame between. Once this one has an answer, it does
+    /// nothing.
+    pub fn take_place_of(&self, other: &Self) {
+        let held = other.shared.slot().held.clone();
+        let mut slot = self.shared.slot();
+        if slot.held.is_none() {
+            slot.held = held.map(|held| Held {
+                // Of no request of this one's.
+                #[cfg(feature = "live")]
+                generation: 0,
+                ..held
+            });
+        }
     }
 
     /// Why the last snapshot could not be taken, or else why the last query failed, until one
@@ -1238,7 +1295,8 @@ fn answer(shared: &Shared) {
                     continue;
                 }
                 #[cfg(feature = "live")]
-                if let Some(snapshot) = slot.snapshot.take() {
+                if slot.snapshot.is_some() || slot.notes.1 {
+                    let snapshot = slot.snapshot.take();
                     let follow_up;
                     (slot, follow_up) = snapshot_job(shared, slot, snapshot);
                     if let Some(job) = follow_up {
@@ -1298,7 +1356,7 @@ fn replace_job<'s>(
         true => &moves[..],
         false => &[],
     };
-    let facts = Facts::of(&recording, false, shaped.then_some(read));
+    let facts = Facts::of(&recording, None, false, shaped.then_some(read));
     *shared.write() = recording;
     slot = shared.slot();
     if !moved {
@@ -1319,12 +1377,13 @@ fn shape_job<'s>(
     moves: Moves,
 ) -> MutexGuard<'s, Slot> {
     let live = slot.facts.live;
+    let notes = slot.noted();
     drop(slot);
     let moved = {
         let _span = tracing::debug_span!("shape job").entered();
         let recording = shared.read().moved(&moves);
         recording.map(|r| {
-            let facts = Facts::of(&r, live, Some(&moves[..]));
+            let facts = Facts::of(&r, notes.as_deref(), live, Some(&moves[..]));
             *shared.write() = r;
             facts
         })
@@ -1406,23 +1465,27 @@ fn measure_job<'s>(
     slot
 }
 
-/// Applies `snapshot` to the recording the viewer reads. Where it applies and no request waits,
-/// the newest request again, of the new snapshot, to run next (`Slot::again`).
+/// Applies `snapshot`, where there is one, to the recording the viewer reads, and reads its facts
+/// again, the annotations given for it with them. Where it applies and no request waits, the newest
+/// request again, of the new snapshot, to run next (`Slot::again`).
 #[cfg(feature = "live")]
 fn snapshot_job<'s>(
     shared: &'s Shared,
     mut slot: MutexGuard<'s, Slot>,
-    snapshot: Snapshot,
+    snapshot: Option<Snapshot>,
 ) -> (MutexGuard<'s, Slot>, Option<Job>) {
     slot.applying = true;
+    slot.notes.1 = false;
+    let notes = slot.noted();
+    let newer = snapshot.is_some();
     let moves = slot.asked.is_some().then(|| Arc::clone(&slot.moves));
     drop(slot);
     let updated = {
         let _span = tracing::debug_span!("snapshot").entered();
         let mut recording = shared.write();
-        recording
-            .update(snapshot)
-            .map(|()| Facts::of(&recording, true, moves.as_deref()))
+        snapshot
+            .map_or(Ok(()), |s| recording.update(s))
+            .map(|()| Facts::of(&recording, notes.as_deref(), true, moves.as_deref()))
     };
     slot = shared.slot();
     slot.applying = false;
@@ -1431,9 +1494,11 @@ fn snapshot_job<'s>(
             slot.facts = facts;
             #[cfg(test)]
             {
-                slot.snapshots += 1;
+                slot.snapshots += u64::from(newer);
             }
-            slot.update_failure = None;
+            if newer {
+                slot.update_failure = None;
+            }
             // A request waiting runs next, of the new snapshot.
             if slot.pending.is_none()
                 && let Some(job) = slot.again()
@@ -1453,9 +1518,9 @@ fn snapshot_job<'s>(
 fn query_job(shared: &Shared, job: Job, live: bool) {
     // Nothing held yet for this recording: a sketch from its coarsest levels first, which a
     // finished file's footer holds, so a frame draws while the query reads what it needs.
-    let unsketched = {
+    let (unsketched, notes) = {
         let slot = shared.slot();
-        slot.held.is_none() && !slot.no_sketch
+        (slot.held.is_none() && !slot.no_sketch, slot.noted())
     };
     if unsketched {
         sketch(shared, &job, live);
@@ -1477,7 +1542,15 @@ fn query_job(shared: &Shared, job: Job, live: bool) {
                 Some(answer) => Ok(answer),
                 None => recording.query(&query, &job.cancel),
             }
-            .map(|answer| (answer, query, maps, from_held))
+            .and_then(|mut answer| {
+                if let Some(notes) = &notes {
+                    // The annotations alone: over the same window and columns, no channel's data.
+                    let mut of_them = Query::new(query.window.clone(), query.columns);
+                    (of_them.markers, of_them.aligned) = (query.markers.clone(), query.aligned);
+                    answer.markers = notes.query(&of_them, &job.cancel)?.markers;
+                }
+                Ok((answer, query, maps, from_held))
+            })
         }))
     };
     let mut slot = shared.slot();
@@ -1593,6 +1666,8 @@ mod tests {
             update_failure: None,
             #[cfg(feature = "live")]
             snapshot: None,
+            #[cfg(feature = "live")]
+            notes: (None, false),
             replace: None,
             asked: None,
             moving: None,

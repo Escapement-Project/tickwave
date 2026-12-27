@@ -159,7 +159,7 @@ pub(crate) struct Inner {
     /// Why the last change the reader asked for was refused.
     refused: Option<String>,
     /// Counts the hosts the worker has run: a new one walks nothing a fold was fed from.
-    run: u64,
+    pub(crate) run: u64,
     /// Counts the times the recording was asked for again: a `reopen` that another call has
     /// overtaken gives way to it.
     opens: u64,
@@ -183,19 +183,31 @@ impl Decode {
         recipe: Recipe,
         open: impl Fn() -> Result<Arc<Recording>, BindFailure> + Send + Sync + 'static,
     ) -> Self {
+        let inner = Inner {
+            phase: Phase::Binding,
+            unread: None,
+            shown: None,
+            recorded: recipe.clone(),
+            recipe,
+            mine: None,
+            refused: None,
+            run: 0,
+            opens: 0,
+        };
+        Self::with(ctx, options, Arc::new(registry), inner, Arc::new(open))
+    }
+
+    /// Starts a worker on what `inner` asks for.
+    fn with(
+        ctx: &egui::Context,
+        options: DecodeOptions,
+        registry: Arc<Registry>,
+        inner: Inner,
+        open: Arc<Open>,
+    ) -> Self {
         let d = Self {
             shared: Arc::new(Shared {
-                inner: Mutex::new(Inner {
-                    phase: Phase::Binding,
-                    unread: None,
-                    shown: None,
-                    recorded: recipe.clone(),
-                    recipe,
-                    mine: None,
-                    refused: None,
-                    run: 0,
-                    opens: 0,
-                }),
+                inner: Mutex::new(inner),
                 wants: AtomicBool::new(false),
                 turn: AtomicU64::new(0),
                 asked: Mutex::new(None),
@@ -203,8 +215,8 @@ impl Decode {
                 #[cfg(test)]
                 feeds: AtomicU64::new(0),
             }),
-            open: Arc::new(open),
-            registry: Mutex::new(Arc::new(registry)),
+            open,
+            registry: Mutex::new(registry),
             ctx: ctx.clone(),
             options,
             workers: Mutex::new(vec![]),
@@ -307,6 +319,53 @@ impl Decode {
             state.reselect = Some(carried);
         }
         self.rebuild(self.recipe());
+    }
+
+    /// A second decode, of the recording as the opener gives it now, beside this one, which goes on
+    /// being drawn: for a recording that grows. It has this one's analyses, decoders and options,
+    /// and decodes the window this one was last asked for. `take_over` puts it in this one's place,
+    /// once it has decoded as much as the host wants to show.
+    pub fn again(&self) -> Self {
+        let g = self.lock();
+        let inner = Inner {
+            phase: Phase::Binding,
+            unread: None,
+            shown: self.shared.asked().clone().or_else(|| g.shown.clone()),
+            recipe: g.recipe.clone(),
+            recorded: g.recorded.clone(),
+            mine: g.mine.clone(),
+            refused: None,
+            run: 0,
+            opens: 0,
+        };
+        drop(g);
+        let (registry, open) = (self.registry(), Arc::clone(&self.open));
+        Self::with(&self.ctx, self.options.clone(), registry, inner, open)
+    }
+
+    /// Puts `later`, which `again` made of this decode, in its place: the next frame draws from it.
+    /// What is selected is found again there, as `restart` finds it. False, and nothing changes,
+    /// where the reader has changed the analyses since.
+    pub fn take_over(&mut self, later: Self, state: &mut DecodeState) -> bool {
+        {
+            let g = self.lock();
+            if g.recipe != later.recipe() || !Arc::ptr_eq(&self.registry(), &later.registry()) {
+                return false;
+            }
+            if let Phase::Running(r) = &g.phase
+                && let Some(carried) = carry(r, &state.panel)
+            {
+                state.reselect = Some(carried);
+            }
+            let mut to = later.lock();
+            (to.recorded, to.mine) = (g.recorded.clone(), g.mine.clone());
+            // A fold fed from the run before is asked for again, from this one's start.
+            to.run = g.run + 1;
+            let fed = (self.shared.fold.lock().unwrap_or_else(|e| e.into_inner())).take();
+            *later.shared.fold.lock().unwrap_or_else(|e| e.into_inner()) = fed;
+        }
+        *self = later;
+        true
     }
 
     fn registry(&self) -> Arc<Registry> {
