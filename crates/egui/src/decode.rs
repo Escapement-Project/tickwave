@@ -870,7 +870,7 @@ fn work(
             }
             refused = taken.err();
         }
-        if *finds && r.errors().is_none() {
+        if *finds && r.search(SearchFor::Errors).is_none() {
             r.find_errors();
         }
         let drawn = r.after_step();
