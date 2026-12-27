@@ -46,6 +46,7 @@ pub mod rows;
 pub mod selected;
 mod text;
 pub mod trail;
+pub mod wrong;
 
 pub use density::{Density, Reach, RowScale, SummaryRows, summary_rows};
 pub use index::{
