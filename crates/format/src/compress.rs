@@ -9,9 +9,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
 #[cfg(feature = "encode")]
-use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(feature = "encode")]
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, OnceLock};
 
 use zstd::zstd_safe::{self, CCtx, CParameter, InBuffer, OutBuffer, ResetDirective};
 
@@ -139,50 +137,41 @@ pub fn bundle_payload(
     Ok(out)
 }
 
-/// A frame another thread compresses: the writer waits on it in file order.
+/// A frame another thread makes: the writer waits on it in file order.
 #[cfg(feature = "encode")]
+#[derive(Default)]
 pub(crate) struct Slot {
-    done: Mutex<Option<io::Result<Vec<u8>>>>,
-    ready: Condvar,
-    /// Set once `done` holds the frame, so a poll needs no lock before then.
-    filled: AtomicBool,
+    raw: OnceLock<Arc<Vec<u8>>>,
+    frame: OnceLock<io::Result<Vec<u8>>>,
 }
 
 #[cfg(feature = "encode")]
 impl Slot {
-    /// Compresses `raw` at `level` on rayon's threads.
-    pub fn spawn(raw: Arc<Vec<u8>>, level: i32) -> Arc<Self> {
-        let slot = Arc::new(Self {
-            done: Mutex::new(None),
-            ready: Condvar::new(),
-            filled: AtomicBool::new(false),
-        });
+    /// Compresses what `raw` gives at `level`, both on rayon's threads.
+    pub fn spawn(level: i32, raw: impl FnOnce() -> Arc<Vec<u8>> + Send + 'static) -> Arc<Self> {
+        let slot = Arc::new(Self::default());
         let filled = Arc::clone(&slot);
         rayon::spawn(move || {
-            let frame = compress(&raw, level);
-            *filled.done.lock().unwrap_or_else(|e| e.into_inner()) = Some(frame);
-            filled.filled.store(true, Ordering::Release);
-            filled.ready.notify_all();
+            let frame = compress(filled.raw.get_or_init(raw), level);
+            let _ = filled.frame.set(frame);
         });
         slot
     }
 
-    /// The frame, if it is done.
-    pub fn try_take(&self) -> Option<io::Result<Vec<u8>>> {
-        if !self.filled.load(Ordering::Acquire) {
-            return None;
-        }
-        self.done.lock().unwrap_or_else(|e| e.into_inner()).take()
+    pub fn is_done(&self) -> bool {
+        self.frame.get().is_some()
+    }
+
+    /// The decoded bytes, once they are made.
+    pub fn raw(&self) -> &Arc<Vec<u8>> {
+        self.raw.wait()
     }
 
     /// The frame, once it is done.
-    pub fn wait(&self) -> io::Result<Vec<u8>> {
-        let mut done = self.done.lock().unwrap_or_else(|e| e.into_inner());
-        loop {
-            if let Some(frame) = done.take() {
-                return frame;
-            }
-            done = self.ready.wait(done).unwrap_or_else(|e| e.into_inner());
+    pub fn frame(&self) -> io::Result<&[u8]> {
+        match self.frame.wait() {
+            Ok(frame) => Ok(frame),
+            Err(e) => Err(io::Error::other(e.to_string())),
         }
     }
 }
@@ -191,27 +180,21 @@ impl Slot {
 mod tests {
     use super::*;
 
-    /// A frame another thread compresses is taken by a poll once it is done, and only once. The
-    /// bound is in polls, as a writer polls it on each call.
+    /// A frame another thread makes isn't done before its bytes are, and then holds them.
     #[test]
-    fn a_frame_compressed_elsewhere_is_taken_once_when_done() {
-        let raw = Arc::new(
-            (0..100_000u32)
-                .flat_map(|i| (i % 251).to_le_bytes())
-                .collect(),
-        );
-        let slot = Slot::spawn(Arc::clone(&raw), 3);
-        let mut polls = 0u64;
-        let frame = loop {
-            if let Some(frame) = slot.try_take() {
-                break frame.unwrap();
-            }
-            polls += 1;
-            assert!(polls < 10_000_000, "not taken in {polls} polls");
-            std::thread::yield_now();
-        };
-        assert_eq!(frame, compress(&raw, 3).unwrap());
-        assert!(slot.try_take().is_none(), "taken twice");
+    fn a_frame_made_elsewhere_is_done_once_its_bytes_are_made_and_compressed() {
+        let raw: Arc<Vec<u8>> = Arc::new((0..100_000u32).flat_map(u32::to_le_bytes).collect());
+        let (go, wait) = std::sync::mpsc::channel();
+        let made = Arc::clone(&raw);
+        let slot = Slot::spawn(3, move || {
+            wait.recv().unwrap();
+            made
+        });
+        assert!(!slot.is_done());
+        go.send(()).unwrap();
+        assert_eq!(slot.raw(), &raw);
+        assert_eq!(slot.frame().unwrap(), compress(&raw, 3).unwrap());
+        assert!(slot.is_done());
     }
 
     #[test]
@@ -233,8 +216,8 @@ mod tests {
         assert_eq!(out, whole);
         assert_eq!(crate::inflate::inflate(&whole, raw.len()).unwrap(), raw);
         // On another thread.
-        let slot = Slot::spawn(Arc::new(raw.clone()), 3);
-        assert_eq!(slot.wait().unwrap(), whole);
+        let made = Arc::new(raw.clone());
+        assert_eq!(Slot::spawn(3, || made).frame().unwrap(), whole);
         // Nothing at all is a frame too.
         let empty = compress(&[], 19).unwrap();
         assert_eq!(

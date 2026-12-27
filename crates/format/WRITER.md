@@ -83,19 +83,22 @@ calls fall. Its records leave in file order: a record waits behind the frames be
 flush's known-through record leaves only after the bytes of that flush's blocks. A closed block
 reaches the output within one call for each slice still to compress of the frames up to and
 including its own. A ready-made option compresses on other threads instead, channels in parallel,
-and gives the same bytes. `finish` compresses whatever is still pending.
+and gives the same bytes. A digital channel's edges are coded there too: the channel goes on in a
+second list, and gets the first back once it is coded. A block that closes before then is coded by
+the call that closes it. `finish` compresses whatever is still pending.
 
 ## Memory
 
-It holds each channel's open block, at most 4 MiB; each table's open pages at each depth (at most
-4,096 entries each) and the top index's entries; each overview level's open block and open run with
-their sums; each derived channel's waiting samples, at most 4 MiB; each generator's lines since its
-last annotation part, under 64 KiB and one line; each channel's gaps whose blocks are still open, at
-most 4 MiB of them; the frames waiting for compression; and the content id's running digests. Each
-of those is bounded whatever the recording's length, so a month-long recording holds a few open
-pages of index, not every block's row, gap or annotation. Some fill slowly: a coarse level's open
-block over days, a directory's open page over months, so the writer's memory rises toward that bound
-for a long while.
+It holds each channel's open block, at most 4 MiB; for a digital channel, a list of its edges, 8
+bytes each, and with compression on other threads a second one; each table's open pages at each
+depth (at most 4,096 entries each) and the top index's entries; each overview level's open block and
+open run with their sums; each derived channel's waiting samples, at most 4 MiB; each generator's
+lines since its last annotation part, under 64 KiB and one line; each channel's gaps whose blocks
+are still open, at most 4 MiB of them; the frames waiting for compression; and the content id's
+running digests. Each of those is bounded whatever the recording's length, so a month-long recording
+holds a few open pages of index, not every block's row, gap or annotation. Some fill slowly: a
+coarse level's open block over days, a directory's open page over months, so the writer's memory
+rises toward that bound for a long while.
 
 ## Gaps and runs
 

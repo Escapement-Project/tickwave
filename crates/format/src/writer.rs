@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::annotations::View;
 use crate::codec::{get_uleb, put_uleb};
@@ -533,6 +533,12 @@ impl EdgeRun {
         ticks.iter().position(off).unwrap_or(ticks.len())
     }
 
+    fn section(&self) -> Vec<u8> {
+        let mut raw = Vec::with_capacity(self.size());
+        self.encode(&mut raw);
+        raw
+    }
+
     fn encode(&self, out: &mut Vec<u8>) {
         let Some(&first) = self.ticks.first() else {
             return;
@@ -554,6 +560,46 @@ impl EdgeRun {
                 out.extend(intervals().map(|i| i as u8));
             } else {
                 intervals().for_each(|i| put_uleb(out, i));
+            }
+        }
+    }
+}
+
+/// The list a channel fills next, once the thread that codes its last block gives it back.
+#[derive(Clone)]
+struct Spare(Arc<Mutex<Option<Vec<i64>>>>);
+
+impl Spare {
+    fn put(&self, list: Option<Vec<i64>>) -> Option<Vec<i64>> {
+        let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::replace(&mut *held, list)
+    }
+}
+
+/// What a closed block's frame decodes to.
+enum Section {
+    Coded(Arc<Vec<u8>>),
+    /// Edges still to code, for whichever thread compresses them, their list then the channel's.
+    Edges(EdgeRun, Spare),
+}
+
+impl Section {
+    fn len(&self) -> usize {
+        match self {
+            Section::Coded(raw) => raw.len(),
+            Section::Edges(run, _) => run.size(),
+        }
+    }
+
+    fn code(self) -> Arc<Vec<u8>> {
+        match self {
+            Section::Coded(raw) => raw,
+            Section::Edges(run, spare) => {
+                let raw = run.section();
+                let mut list = run.ticks;
+                list.clear();
+                spare.put(Some(list));
+                Arc::new(raw)
             }
         }
     }
@@ -581,6 +627,7 @@ struct DigitalState {
     last_edge: i64,
     edges: u64,
     open: EdgeRun,
+    spare: Spare,
     /// The last gap taken, and how many.
     last_gap: Option<Gap>,
     gap_count: u64,
@@ -591,6 +638,46 @@ struct DigitalState {
     listed: ListHasher,
     last_listed: Option<Gap>,
     list: TableWriter<Gap>,
+}
+
+impl DigitalState {
+    fn new(c: usize, initial: bool, start: i64) -> Self {
+        Self {
+            initial,
+            level: initial,
+            start,
+            last_edge: start,
+            edges: 0,
+            open: EdgeRun::default(),
+            spare: Spare(Arc::new(Mutex::new(Some(Vec::new())))),
+            last_gap: None,
+            gap_count: 0,
+            pending: VecDeque::new(),
+            listed: ListHasher::new(),
+            last_listed: None,
+            list: TableWriter::new(c as u32, Table::Gaps, true),
+        }
+    }
+
+    /// The open block's section, the channel going on with `next`. `elsewhere` leaves its coding
+    /// to the thread that compresses it, except while that thread still has the channel's last:
+    /// then there is no list to go on with, and it is coded here.
+    fn close(&mut self, next: EdgeRun, elsewhere: bool) -> Section {
+        match elsewhere.then(|| self.spare.put(None)).flatten() {
+            Some(list) => {
+                let closing = std::mem::replace(&mut self.open, next);
+                if self.open.ticks.is_empty() {
+                    self.open.ticks = list;
+                }
+                Section::Edges(closing, self.spare.clone())
+            }
+            None => {
+                let raw = self.open.section();
+                self.open.go_on_as(next);
+                Section::Coded(Arc::new(raw))
+            }
+        }
+    }
 }
 
 struct AnalogState {
@@ -653,10 +740,28 @@ enum Placed {
 }
 
 enum State {
-    Waiting,
-    Running { consumed: usize, out: Vec<u8> },
-    Done(Vec<u8>),
+    /// Compressed here, a slice a call: `out` holds the frame of the first `consumed` bytes.
+    Here {
+        raw: Arc<Vec<u8>>,
+        level: i32,
+        consumed: usize,
+        out: Vec<u8>,
+    },
+    Done {
+        raw: Arc<Vec<u8>>,
+        frame: Vec<u8>,
+    },
     Off(Arc<Slot>),
+}
+
+impl State {
+    /// What the frame decodes to, once another thread has made it.
+    fn raw(&self) -> &Arc<Vec<u8>> {
+        match self {
+            State::Here { raw, .. } | State::Done { raw, .. } => raw,
+            State::Off(slot) => slot.raw(),
+        }
+    }
 }
 
 enum FrameOf {
@@ -677,23 +782,24 @@ enum FrameOf {
 
 enum Item {
     Record(Vec<u8>, Placed),
-    Frame {
-        of: FrameOf,
-        raw: Arc<Vec<u8>>,
-        level: i32,
-        state: State,
-    },
+    Frame(FrameOf, State),
 }
 
 impl Item {
     fn pending(&self) -> bool {
-        matches!(
-            self,
-            Item::Frame {
-                state: State::Waiting | State::Running { .. },
-                ..
-            }
-        )
+        matches!(self, Item::Frame(_, State::Here { .. }))
+    }
+
+    /// The frame another thread makes, where this is one.
+    fn slot(&self) -> Option<&Slot> {
+        match self {
+            Item::Frame(_, State::Off(slot)) => Some(slot),
+            _ => None,
+        }
+    }
+
+    fn is_ready(&self) -> bool {
+        !self.pending() && self.slot().is_none_or(Slot::is_done)
     }
 }
 
@@ -1321,8 +1427,7 @@ pub struct Writer {
     head: u64,
     cursor: u64,
     slicers: Vec<Slicer>,
-    /// The queue's frames in `State::Off`: every change of a frame's state to or from it moves
-    /// this count.
+    /// The queue's frames in `State::Off`.
     offloaded: usize,
     /// The most frames compressing on other threads before a call waits for the oldest.
     offload_limit: usize,
@@ -1376,20 +1481,7 @@ impl Writer {
             let data = match &channel.data {
                 DeclaredKind::Digital { initial } => {
                     let start = declaration.start(c).ok_or_else(unmapped)?;
-                    Data::Digital(DigitalState {
-                        initial: *initial,
-                        level: *initial,
-                        start,
-                        last_edge: start,
-                        edges: 0,
-                        open: EdgeRun::default(),
-                        last_gap: None,
-                        gap_count: 0,
-                        pending: VecDeque::new(),
-                        listed: ListHasher::new(),
-                        last_listed: None,
-                        list: TableWriter::new(c as u32, Table::Gaps, true),
-                    })
+                    Data::Digital(DigitalState::new(c, *initial, start))
                 }
                 DeclaredKind::Analog { coding, .. } => Data::Analog(AnalogState {
                     grid: channel.grid().ok_or_else(unmapped)?,
@@ -2608,7 +2700,11 @@ impl Writer {
     /// Generator `g`'s lines since its last part, as a part queued for compression.
     fn write_part(&mut self, g: usize) {
         if let Some((raw, span)) = self.generators[g].take() {
-            self.queue_frame(FrameOf::Part { span }, Arc::new(raw), self.options.level);
+            self.queue_frame(
+                FrameOf::Part { span },
+                Section::Coded(Arc::new(raw)),
+                self.options.level,
+            );
         }
     }
 
@@ -2703,7 +2799,7 @@ impl Writer {
         };
         self.queue_frame(
             FrameOf::Overview { o, li: s.li, head },
-            s.raw,
+            Section::Coded(s.raw),
             OVERVIEW_BLOCK_LEVEL,
         );
     }
@@ -2728,7 +2824,7 @@ impl Writer {
         debug_assert!(end > start, "a block ends after it starts");
         let (frame, copied) = copied.filter(|_| COPIED).unzip();
         let listed;
-        let (raw, word, kept, kept_size) = match &mut ch.data {
+        let (section, word, kept, kept_size) = match &mut ch.data {
             Data::Digital(d) => {
                 let map = ch.map;
                 let split = d
@@ -2738,11 +2834,6 @@ impl Writer {
                 let kept = d.open.split_off(split);
                 let closing = &d.open;
                 debug_assert!(copied.is_none() || kept.ticks.is_empty());
-                let raw = copied.unwrap_or_else(|| {
-                    let mut raw = Vec::with_capacity(closing.size());
-                    closing.encode(&mut raw);
-                    raw
-                });
                 let word = closing.ticks.len() as u32 | if d.level { LEVEL_BIT } else { 0 };
                 let ending = d.pending.iter().take_while(|&&(_, t)| t < end).count();
                 let gaps: Vec<Gap> = d.pending.drain(..ending).map(|(g, _)| g).collect();
@@ -2757,8 +2848,14 @@ impl Writer {
                 listed = Placed::Gaps(c, gaps);
                 let n = closing.ticks.len();
                 let size = kept.size();
-                d.open.go_on_as(kept);
-                (raw, word, n as u32, size)
+                let section = match copied {
+                    Some(raw) => {
+                        d.open.go_on_as(kept);
+                        Section::Coded(Arc::new(raw))
+                    }
+                    None => d.close(kept, self.options.compression == Compression::Offload),
+                };
+                (section, word, n as u32, size)
             }
             Data::Analog(a) => {
                 let first = ch.closed_items;
@@ -2798,11 +2895,11 @@ impl Writer {
                     a.listed.brk(b);
                 }
                 listed = Placed::Breaks(c, breaks);
-                (raw, lo as u32, lo as u32, size)
+                (Section::Coded(Arc::new(raw)), lo as u32, lo as u32, size)
             }
         };
         let decoded_length =
-            u32::try_from(raw.len()).map_err(|_| WriteError::BlockTooLarge(raw.len()))?;
+            u32::try_from(section.len()).map_err(|_| WriteError::BlockTooLarge(section.len()))?;
         let ch = &mut self.chans[c];
         let items_left = ch.items - kept;
         let head = BlockHead {
@@ -2826,13 +2923,12 @@ impl Writer {
         let level = self.options.level;
         let of = FrameOf::Block { head, first_index };
         match frame {
-            Some(frame) => self.queue.push_back(Item::Frame {
-                of,
-                raw: Arc::new(raw),
-                level,
-                state: State::Done(frame),
-            }),
-            None => self.queue_frame(of, Arc::new(raw), level),
+            Some(frame) => {
+                let raw = section.code();
+                let done = State::Done { raw, frame };
+                self.queue.push_back(Item::Frame(of, done));
+            }
+            None => self.queue_frame(of, section, level),
         }
         // Its list's entries follow the block, so a list page comes after it.
         self.put(Vec::new(), listed);
@@ -2886,20 +2982,20 @@ impl Writer {
         }
     }
 
-    fn queue_frame(&mut self, of: FrameOf, raw: Arc<Vec<u8>>, level: i32) {
+    fn queue_frame(&mut self, of: FrameOf, section: Section, level: i32) {
         let state = match self.options.compression {
-            Compression::Spread => State::Waiting,
+            Compression::Spread => State::Here {
+                raw: section.code(),
+                level,
+                consumed: 0,
+                out: Vec::new(),
+            },
             Compression::Offload => {
                 self.offloaded += 1;
-                State::Off(Slot::spawn(Arc::clone(&raw), level))
+                State::Off(Slot::spawn(level, || section.code()))
             }
         };
-        self.queue.push_back(Item::Frame {
-            of,
-            raw,
-            level,
-            state,
-        });
+        self.queue.push_back(Item::Frame(of, state));
     }
 
     /// A record without a frame now in the file at `at`: its list takes what it lists.
@@ -2952,77 +3048,56 @@ impl Writer {
                 if at == self.queue.len() {
                     break;
                 }
-                let Item::Frame {
-                    raw, level, state, ..
-                } = &self.queue[at]
-                else {
+                let Item::Frame(_, state) = &mut self.queue[at] else {
                     unreachable!("a pending item is a frame")
                 };
-                let consumed = match state {
-                    State::Running { consumed, .. } => *consumed,
-                    _ => 0,
+                let State::Here {
+                    raw,
+                    level,
+                    consumed,
+                    ..
+                } = state
+                else {
+                    unreachable!("a pending frame is compressed here")
                 };
-                let next = SLICE.min(raw.len() - consumed);
+                let next = SLICE.min(raw.len() - *consumed);
                 if spent > 0 && spent + next > budget {
                     break;
                 }
-                let (raw, level) = (Arc::clone(raw), *level);
+                let level = *level;
                 let si = self.slicer(level)?;
                 let slicer = &mut self.slicers[si];
-                let Item::Frame { state, .. } = &mut self.queue[at] else {
+                let Item::Frame(_, state) = &mut self.queue[at] else {
                     unreachable!()
                 };
-                if matches!(state, State::Waiting) {
+                let State::Here {
+                    raw, consumed, out, ..
+                } = state
+                else {
+                    unreachable!()
+                };
+                if *consumed == 0 {
                     slicer.begin(raw.len())?;
-                    *state = State::Running {
-                        consumed: 0,
-                        out: Vec::new(),
-                    };
                 }
-                let State::Running { consumed, out } = state else {
-                    unreachable!()
-                };
                 let end = *consumed + next;
                 slicer.slice(&raw[*consumed..end], end == raw.len(), out)?;
                 *consumed = end;
                 spent += next;
                 if end == raw.len() {
-                    *state = State::Done(std::mem::take(out));
+                    let (raw, frame) = (Arc::clone(raw), std::mem::take(out));
+                    *state = State::Done { raw, frame };
                 }
             }
         } else {
             debug_assert_eq!(
                 self.offloaded,
-                self.queue
-                    .iter()
-                    .filter(|i| matches!(
-                        i,
-                        Item::Frame {
-                            state: State::Off(_),
-                            ..
-                        }
-                    ))
-                    .count(),
+                self.queue.iter().filter_map(Item::slot).count(),
                 "the frames compressing on other threads"
             );
             // Wait for the oldest frames while more are being compressed than the threads hold.
             while self.offloaded > self.offload_limit {
-                let Some(Item::Frame { state, .. }) = self.queue.iter_mut().find(|i| {
-                    matches!(
-                        i,
-                        Item::Frame {
-                            state: State::Off(_),
-                            ..
-                        }
-                    )
-                }) else {
-                    break;
-                };
-                let State::Off(slot) = state else {
-                    unreachable!()
-                };
-                *state = State::Done(slot.wait()?);
-                self.offloaded -= 1;
+                let oldest = self.queue.iter().find_map(Item::slot);
+                oldest.expect("a frame of those counted").frame()?;
                 self.emit()?;
             }
         }
@@ -3039,26 +3114,7 @@ impl Writer {
 
     /// Writes the queue's ready records, in order, up to the first frame not yet compressed.
     fn emit(&mut self) -> Result<(), WriteError> {
-        loop {
-            let ready = match self.queue.front_mut() {
-                None => break,
-                Some(Item::Record(..)) => true,
-                Some(Item::Frame { state, .. }) => match state {
-                    State::Done(_) => true,
-                    State::Off(slot) => match slot.try_take() {
-                        Some(frame) => {
-                            *state = State::Done(frame?);
-                            self.offloaded -= 1;
-                            true
-                        }
-                        None => false,
-                    },
-                    _ => false,
-                },
-            };
-            if !ready {
-                break;
-            }
+        while self.queue.front().is_some_and(Item::is_ready) {
             let item = self.queue.pop_front().expect("a front item");
             self.head += 1;
             self.cursor = self.cursor.max(self.head);
@@ -3068,13 +3124,14 @@ impl Writer {
                     self.out.extend_from_slice(&bytes);
                     self.placed(placed, at);
                 }
-                Item::Frame {
-                    of,
-                    raw,
-                    state: State::Done(frame),
-                    ..
-                } => self.write_frame(of, &raw, &frame, at)?,
-                Item::Frame { .. } => unreachable!("only a compressed frame is ready"),
+                Item::Frame(of, State::Done { raw, frame }) => {
+                    self.write_frame(of, &raw, &frame, at)?;
+                }
+                Item::Frame(of, State::Off(slot)) => {
+                    self.offloaded -= 1;
+                    self.write_frame(of, slot.raw(), slot.frame()?, at)?;
+                }
+                Item::Frame(..) => unreachable!("only a compressed frame is ready"),
             }
         }
         Ok(())
@@ -3146,15 +3203,8 @@ impl Writer {
 
     /// Compresses and writes everything that waits.
     fn drain_all(&mut self) -> Result<(), WriteError> {
-        if self.options.compression == Compression::Offload {
-            for item in &mut self.queue {
-                if let Item::Frame { state, .. } = item
-                    && let State::Off(slot) = state
-                {
-                    *state = State::Done(slot.wait()?);
-                    self.offloaded -= 1;
-                }
-            }
+        for slot in self.queue.iter().filter_map(Item::slot) {
+            slot.frame()?;
         }
         while !self.queue.is_empty() {
             self.compress(usize::MAX)?;
@@ -3188,7 +3238,8 @@ impl Writer {
                 }
                 _ => {}
             }
-            if let Item::Frame { of, raw, .. } = item {
+            if let Item::Frame(of, state) = item {
+                let raw = state.raw();
                 match of {
                     FrameOf::Block { head, first_index } => {
                         unwritten[head.channel as usize].push(Unwritten {
@@ -3222,8 +3273,7 @@ impl Writer {
             .map(|(c, (ch, mut unwritten))| {
                 let (raw, word, gaps, breaks, first_run) = match &ch.data {
                     Data::Digital(d) => {
-                        let mut raw = Vec::new();
-                        d.open.encode(&mut raw);
+                        let raw = d.open.section();
                         let word = ch.items | if d.level { LEVEL_BIT } else { 0 };
                         let mut waiting = std::mem::take(&mut queued_gaps[c]);
                         waiting.extend(d.pending.iter().map(|&(g, _)| g));
@@ -3598,7 +3648,11 @@ impl Writer {
         }
         if let Bundling::Files { parts, .. } = bundling {
             for (raw, span) in parts.drain(..) {
-                self.queue_frame(FrameOf::Part { span }, Arc::new(raw), self.options.level);
+                self.queue_frame(
+                    FrameOf::Part { span },
+                    Section::Coded(Arc::new(raw)),
+                    self.options.level,
+                );
             }
         }
         self.drain_all()?;
@@ -4158,6 +4212,38 @@ mod tests {
         w.sample(0, 3u64).unwrap();
         w.edge(1, 9).unwrap();
         assert_eq!((w.chans[0].start, w.chans[1].start), (2, 8));
+    }
+
+    /// A block closed while another thread still codes the channel's last is coded by the caller,
+    /// so a channel never holds more than two lists; once that one is back, it is used again.
+    #[test]
+    fn a_channel_closes_elsewhere_with_one_list_to_spare() {
+        let mut d = DigitalState::new(0, false, 0);
+        let fill = |d: &mut DigitalState, from: i64| {
+            let ticks: Vec<i64> = (from..from + 100).collect();
+            d.open.extend(&ticks);
+            EdgeRun::of(&ticks).section()
+        };
+        let want = [fill(&mut d, 0)];
+        let first = d.close(EdgeRun::default(), true);
+        assert!(matches!(first, Section::Edges(..)));
+        let second = fill(&mut d, 100);
+        let closed = d.close(EdgeRun::default(), true);
+        assert!(matches!(&closed, Section::Coded(raw) if **raw == second));
+        assert_eq!(first.len(), want[0].len());
+        assert_eq!(*first.code(), want[0]);
+        let third = fill(&mut d, 200);
+        let closed = d.close(EdgeRun::of(&[300, 301]), true);
+        assert!(matches!(closed, Section::Edges(..)));
+        assert_eq!(
+            (d.open.ticks.as_slice(), closed.len()),
+            (&[300, 301][..], third.len())
+        );
+        assert_eq!(*closed.code(), third);
+        assert!(matches!(
+            d.close(EdgeRun::default(), false),
+            Section::Coded(_)
+        ));
     }
 
     /// The section's size worked out from the edges alone, as FORMAT.md defines it.
