@@ -6,6 +6,7 @@ mod find;
 mod hosted;
 mod later;
 mod reads;
+mod rows;
 mod worker;
 
 use super::{finished, palette, until};
@@ -86,6 +87,23 @@ pub(super) fn decoding(ctx: &egui::Context, recipe: &str) -> Decode {
         recipe,
         opening(fixture()),
     )
+}
+
+/// A decode's view state with every decoder of `recipe` open.
+pub(super) fn opened(recipe: &str) -> DecodeState {
+    all_open(Recipe::parse(recipe).unwrap())
+}
+
+pub(super) fn all_open(recipe: Recipe) -> DecodeState {
+    let mut state = DecodeState::default();
+    state.open(recipe.analyses.into_iter().map(|a| a.id).collect());
+    state
+}
+
+/// The top of the first row a graph's decode draws, with what the graph showed.
+pub(super) fn first_row(shown: crate::Shown) -> (crate::Shown, f32) {
+    let top = shown.layout.held.first().map_or(f32::NAN, |r| r.top());
+    (shown, top)
 }
 
 /// The same recipe's analyses, every item kept, run to the end.
@@ -376,17 +394,17 @@ struct View {
     lanes: Vec<usize>,
     place: Place,
     /// What `Graph::shown` read from the decoded graph's response last frame: the gutter it drew,
-    /// and the widest its tracks' names take.
-    shown: Option<(f32, f32)>,
+    /// and how many rows of its decoders lie in it.
+    shown: Option<(f32, usize)>,
     /// The height the decoded graph took last frame, panel included.
     height: f32,
 }
 
-/// The decoded graph draws the tracks under the graph, answers `Graph::shown`, and lays out the
-/// height `tracks_height` says, with the panel under it or nowhere. With the panel, a track's name
-/// is a button that opens its dialog; with the tracks alone, plain text.
+/// The decoded graph draws the decoders' rows among its own, answers `Graph::shown`, and keeps its
+/// names' column as wide whatever a name takes, with the panel under it or nowhere. With the panel,
+/// a decoder's name is a button that opens its dialog; with the rows alone, plain text.
 #[test]
-fn the_decoded_graph_draws_its_tracks_under_the_graph() {
+fn the_decoded_graph_draws_its_decoders_among_its_rows() {
     use egui::accesskit::Role;
     use egui_kittest::kittest::{NodeT, Queryable};
     let rec = open();
@@ -413,13 +431,11 @@ fn the_decoded_graph_draws_its_tracks_under_the_graph() {
                             .decoded(&v.decode, &mut v.decoded)
                             .panel(place),
                     );
-                    let names = match &v.decode.lock().phase {
-                        Phase::Running(run) => (run.lanes.iter())
-                            .map(|l| crate::track::gutter(ui, &palette, &l.name, &l.schema))
-                            .fold(0.0, f32::max),
-                        _ => 0.0,
-                    };
-                    v.shown = Graph::shown(&r).map(|s| (s.plot.start - r.rect.left(), names));
+                    v.shown = Graph::shown(&r).map(|s| {
+                        let inside = s.layout.held.iter().all(|h| r.rect.contains_rect(*h));
+                        let rows = if inside { s.layout.held.len() } else { 0 };
+                        (s.plot.start - r.rect.left(), rows)
+                    });
                     v.height = ui.min_rect().height();
                 },
                 {
@@ -431,7 +447,7 @@ fn the_decoded_graph_draws_its_tracks_under_the_graph() {
                             ..ViewState::default()
                         },
                         decode: decoding(&ctx, LONG),
-                        decoded: DecodeState::default(),
+                        decoded: opened(LONG),
                         lanes: lanes.clone(),
                         place,
                         shown: None,
@@ -453,12 +469,9 @@ fn the_decoded_graph_draws_its_tracks_under_the_graph() {
             std::thread::sleep(Duration::from_millis(2));
         }
         h.run_steps(3);
-        let (gutter, names) = (h.state().shown).expect("Graph::shown reads its response");
-        assert!(
-            names > 60.0 && gutter >= names,
-            "the gutter holds the tracks' names: {gutter} for {names}"
-        );
-        assert!(h.state().decode.tracks_height() > 0.0);
+        let (column, rows) = (h.state().shown).expect("Graph::shown reads its response");
+        assert_eq!(column, 232.0, "the names' column");
+        assert!(rows > 1, "SWD's rows inside the graph: {rows}");
         heights.push(h.state().height);
         let named = (h.query_all_by_label("SWD on the debug port"))
             .filter(|n| n.accesskit_node().role() == Role::Button)
@@ -534,7 +547,7 @@ fn painting(
                     Recipe::parse(recipe).unwrap(),
                     opening(path.to_owned()),
                 ),
-                decoded: DecodeState::default(),
+                decoded: opened(recipe),
                 lanes,
                 painted,
                 drawn: vec![],
@@ -563,7 +576,7 @@ fn painting(
 /// that its clip shows.
 fn drawn_in(h: &Harness<'_, Painting>, colour: egui::Color32, k: usize) -> Vec<Range<f32>> {
     let lane = h.state().drawn[k];
-    (h.output().shapes.iter())
+    (super::flat(&h.output().shapes).iter())
         .filter_map(|s| {
             let egui::Shape::Mesh(m) = &s.shape else {
                 return None;
@@ -628,6 +641,40 @@ fn the_decoded_graph_paints_swdio_by_who_drives_it_unless_the_host_names_other_c
         "SWCLK's and SWDIO's paint, by the probe and the target: by default, after a clock, on \
          SWCLK, on none"
     );
+}
+
+/// Zoomed out until its items are only counted, a wire who drives which would be told of draws in
+/// neutral ink, never in one party's colour; a wire nobody is told of draws in its own.
+#[test]
+fn a_wire_whose_items_are_only_counted_draws_in_no_partys_colour() {
+    const PROBE: egui::Color32 = egui::Color32::from_rgb(0, 0, 230);
+    const TARGET: egui::Color32 = egui::Color32::from_rgb(230, 0, 0);
+    let rec = open();
+    let lanes = vec![rec.channel("SWCLK").unwrap(), rec.channel("SWDIO").unwrap()];
+    let all = kept();
+    let first = (all.store(all.index("swd").unwrap()).items().values().next())
+        .unwrap()
+        .start;
+    let window = first - 20_000..first + 80_000;
+    let looks = [("probe", PROBE), ("target", TARGET)];
+    let mut h = painting(&fixture(), (SWD, "swd"), lanes, window, looks, None);
+    let p = palette();
+    let [own, neutral] = [p.trace.unwrap(), p.ink_2];
+    let inks = |h: &Harness<'_, Painting>, k: usize| {
+        [own, neutral, PROBE, TARGET].map(|c| !drawn_in(h, c, k).is_empty())
+    };
+    assert_eq!(inks(&h, 0), [true, false, false, false]);
+    assert!(!inks(&h, 1)[1], "decoded, no part is neutral");
+    h.state_mut().state.window = Window::At(0..i64::MAX / 4);
+    let t = Instant::now();
+    while h.state().decode.shown().is_none_or(|w| w.end < 1 << 40) || inks(&h, 1)[2] {
+        assert!(t.elapsed() < Duration::from_secs(20), "zoomed out");
+        h.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(3);
+    assert_eq!(inks(&h, 0), [true, false, false, false]);
+    assert_eq!(inks(&h, 1), [false, true, false, false]);
 }
 
 /// The decoders' I2C bus (testdata/decoders/README.md), and its channels SCL and SDA.
@@ -857,7 +904,7 @@ fn the_decoded_graph_paints_each_analysis_s_channels_from_its_own_items() {
                         recipe,
                         opening(path.clone()),
                     ),
-                    decoded: DecodeState::default(),
+                    decoded: opened(TWO),
                     lanes: vec![0, 1, 2, 3],
                     shown: None,
                 }
@@ -880,7 +927,7 @@ fn the_decoded_graph_paints_each_analysis_s_channels_from_its_own_items() {
     let shown = h.state().shown.clone().expect("a frame drawn");
     // The leftmost of the target's vertices in each lane.
     let first = |lane: egui::Rect| {
-        (h.output().shapes.iter())
+        (super::flat(&h.output().shapes).iter())
             .filter_map(|s| match &s.shape {
                 egui::Shape::Mesh(m) => Some(&m.vertices),
                 _ => None,
@@ -1136,7 +1183,7 @@ fn shots() {
                         .decoded(&v.decode, &mut v.decoded)
                         .panel(place),
                 );
-                v.shown = Graph::shown(&r).map(|s| (s.plot.start - r.rect.left(), 0.0));
+                v.shown = Graph::shown(&r).map(|s| (s.plot.start - r.rect.left(), 0));
             },
             View {
                 viewer: Viewer::open(&ctx, &fixture()).unwrap(),
@@ -1145,7 +1192,7 @@ fn shots() {
                     ..ViewState::default()
                 },
                 decode: decoding(&ctx, SWD),
-                decoded: DecodeState::default(),
+                decoded: opened(SWD),
                 lanes,
                 place: Place::Beside(360.0),
                 shown: None,
@@ -1351,7 +1398,7 @@ fn frame_times() {
                     false => ui.add(graph),
                 };
                 if let Some(s) = Graph::shown(&r) {
-                    let top = r.rect.bottom() + ui.spacing().item_spacing.y;
+                    let (s, top) = first_row(s);
                     drawn.set((s.plot.start, s.plot.end, top));
                 }
             });
@@ -1857,7 +1904,7 @@ fn a_frame_keeps_its_lane_frame_after_frame_while_it_stays_in_the_window() {
                         recipe,
                         opening(path.clone()),
                     ),
-                    decoded: DecodeState::default(),
+                    decoded: opened(CJTAG),
                     lanes,
                 }
             },
@@ -1931,8 +1978,7 @@ fn stepping(rec: &Recording, window: Range<i64>) -> Harness<'static, Stepped> {
                         .decoded(&v.decode, &mut v.decoded)
                         .panel(Place::Beside(360.0)),
                 );
-                let top = r.rect.bottom() + ui.spacing().item_spacing.y;
-                v.drawn = Graph::shown(&r).map(|s| (s, top));
+                v.drawn = Graph::shown(&r).map(first_row);
             },
             {
                 let ctx = egui::Context::default();
@@ -1943,7 +1989,7 @@ fn stepping(rec: &Recording, window: Range<i64>) -> Harness<'static, Stepped> {
                         ..ViewState::default()
                     },
                     decode: decoding(&ctx, SWD),
-                    decoded: DecodeState::default(),
+                    decoded: opened(SWD),
                     lanes,
                     drawn: None,
                     ready: false,
@@ -2001,8 +2047,7 @@ fn framed(window: Range<i64>, traced: bool) -> Harness<'static, Framed> {
                         .height(400.0),
                 };
                 let r = ui.add(graph.lanes(&v.lanes).decoded(&v.decode, &mut v.decoded));
-                let top = r.rect.bottom() + ui.spacing().item_spacing.y;
-                v.drawn = Graph::shown(&r).map(|s| (s, top));
+                v.drawn = Graph::shown(&r).map(first_row);
             },
             Framed {
                 viewer,
@@ -2013,7 +2058,7 @@ fn framed(window: Range<i64>, traced: bool) -> Harness<'static, Framed> {
                 traces,
                 lanes,
                 decode: decoding(&ctx, SWD),
-                decoded: DecodeState::default(),
+                decoded: opened(SWD),
                 drawn: None,
             },
         );
@@ -2118,8 +2163,8 @@ fn a_right_click_on_a_decoded_item_asks_for_its_menu() {
     assert_eq!(h.state().decoded.panel.selected, None);
 }
 
-/// The tracks take the plot's drags and clicks, but Tab from the plot goes on past them to a
-/// control with a name, a row's height handle.
+/// The decoders' rows take the plot's drags and clicks, but Tab from the plot goes on past them to a
+/// control with a name, the first row's grip.
 #[test]
 fn the_tracks_are_no_tab_stop_of_their_own() {
     use egui_kittest::kittest::{NodeT as _, by};
@@ -2131,11 +2176,12 @@ fn the_tracks_are_no_tab_stop_of_their_own() {
     h.step();
     let focused = h.query(by().predicate(|n| n.is_focused()));
     let label = focused.map(|n| n.accesskit_node().label());
-    assert_eq!(label, Some(Some("Height of SWCLK".to_owned())));
+    assert_eq!(label, Some(Some("Move SWD".to_owned())));
 }
 
-/// With a decoded item selected, a double click on a trace's scale fits its values, and on a row's
-/// height handle gives the row its default: neither zooms to the item nor moves the window.
+/// With a decoded item selected, a double click on a trace's scale gives it its default, the whole
+/// recording's, and one on a row's height handle gives the row its own: neither zooms to the item
+/// nor moves the window.
 #[test]
 fn a_double_click_on_a_scale_or_a_handle_zooms_to_no_item() {
     let all = kept();
@@ -2172,7 +2218,7 @@ fn a_double_click_on_a_scale_or_a_handle_zooms_to_no_item() {
     assert!(matches!(h.state().traces[0].y, crate::Y::Fixed { .. }));
     double_click(&mut h, scale.center());
     h.run_steps(2);
-    assert_eq!(h.state().traces[0].y, crate::Y::Fit, "the scale fits");
+    assert_eq!(h.state().traces[0].y, crate::Y::Whole, "the scale's own");
     assert_eq!(h.state().state.window, Window::At(window.clone()));
     assert_eq!(h.state().decoded.panel.selected, selected);
 
@@ -2180,7 +2226,7 @@ fn a_double_click_on_a_scale_or_a_handle_zooms_to_no_item() {
     super::drag(&mut h, handle.center(), egui::vec2(0.0, 30.0), 4);
     h.run_steps(2);
     let data = h.state().lanes[0];
-    assert_eq!(h.state().state.heights.get(&data), Some(&54.0));
+    assert_eq!(h.state().state.heights.get(&data), Some(&66.0));
     let handle = h.get_by_label("Height of SWDIO").rect();
     double_click(&mut h, handle.center());
     h.run_steps(2);
@@ -2513,7 +2559,7 @@ fn can(h: &Harness<'static, Stepped>, step: crate::Step) -> bool {
 
 /// Whether the last frame painted `words`.
 fn says(h: &Harness<'static, Stepped>, words: &str) -> bool {
-    (h.output().shapes.iter())
+    (super::flat(&h.output().shapes).iter())
         .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == words))
 }
 
@@ -2794,8 +2840,7 @@ fn a_click_on_a_crowded_column_zooms_in_until_its_items_draw_apart() {
                         .decoded(&v.decode, &mut v.decoded)
                         .panel(Place::Beside(360.0)),
                 );
-                let top = r.rect.bottom() + ui.spacing().item_spacing.y;
-                v.drawn = Graph::shown(&r).map(|s| (s, top));
+                v.drawn = Graph::shown(&r).map(first_row);
             },
             {
                 let ctx = egui::Context::default();
@@ -2806,7 +2851,7 @@ fn a_click_on_a_crowded_column_zooms_in_until_its_items_draw_apart() {
                         ..ViewState::default()
                     },
                     decode: decoding(&ctx, SWD),
-                    decoded: DecodeState::default(),
+                    decoded: opened(SWD),
                     lanes,
                     drawn: None,
                     ready: false,
@@ -2922,8 +2967,7 @@ fn zoomed_out_the_sessions_track_draws_the_session_from_the_pass_and_a_click_sel
                         .decoded(&v.decode, &mut v.decoded)
                         .panel(Place::Beside(360.0)),
                 );
-                let top = r.rect.bottom() + ui.spacing().item_spacing.y;
-                v.drawn = Graph::shown(&r).map(|s| (s, top));
+                v.drawn = Graph::shown(&r).map(first_row);
             },
             {
                 let ctx = egui::Context::default();
@@ -2934,7 +2978,7 @@ fn zoomed_out_the_sessions_track_draws_the_session_from_the_pass_and_a_click_sel
                         ..ViewState::default()
                     },
                     decode: decoding(&ctx, SESSIONS),
-                    decoded: DecodeState::default(),
+                    decoded: opened(SESSIONS),
                     lanes,
                     drawn: None,
                     ready: false,
@@ -2959,7 +3003,7 @@ fn zoomed_out_the_sessions_track_draws_the_session_from_the_pass_and_a_click_sel
     let (shown, top) = h.state().drawn.clone().unwrap();
     let per = (window.end - window.start) as f32 / (shown.plot.end - shown.plot.start);
     let at = |t: i64| shown.plot.start + (t - window.start) as f32 / per;
-    let shapes: Vec<egui::Shape> = (h.output().shapes.iter())
+    let shapes: Vec<egui::Shape> = (super::flat(&h.output().shapes).iter())
         .map(|c| c.shape.clone())
         .collect();
     let boxed = (shapes.iter())
@@ -3038,39 +3082,21 @@ fn configuring_with(
     window: Range<i64>,
     options: DecodeOptions,
 ) -> Harness<'static, Configuring> {
-    // kittest's own step.
-    configured(recipe, window, options, 1.0 / 4.0)
-}
-
-/// `configuring`, its frames a 60th of a second apart rather than kittest's quarter, so an ease
-/// takes several.
-fn paced(recipe: &str, window: Range<i64>) -> Harness<'static, Configuring> {
-    configured(recipe, window, DecodeOptions::default(), 1.0 / 60.0)
-}
-
-fn configured(
-    recipe: &str,
-    window: Range<i64>,
-    options: DecodeOptions,
-    step: f32,
-) -> Harness<'static, Configuring> {
     let rec = open();
     let lanes = vec![rec.channel("SWCLK").unwrap(), rec.channel("SWDIO").unwrap()];
-    configured_on(fixture(), lanes, recipe, window, options, step)
+    configured_on(fixture(), lanes, recipe, window, options)
 }
 
-/// `configured` over the recording at `path`, its channels `lanes` drawn.
+/// `configuring_with` over the recording at `path`, its channels `lanes` drawn.
 fn configured_on(
     path: PathBuf,
     lanes: Vec<usize>,
     recipe: &str,
     window: Range<i64>,
     options: DecodeOptions,
-    step: f32,
 ) -> Harness<'static, Configuring> {
     let ctx = egui::Context::default();
     Harness::builder()
-        .with_step_dt(step)
         .with_size(egui::vec2(1400.0, 900.0))
         .build_ui_state(
             |ui, v: &mut Configuring| {
@@ -3109,7 +3135,7 @@ fn configured_on(
                     Recipe::parse(recipe).unwrap(),
                     opening(path),
                 )),
-                decoded: DecodeState::default(),
+                decoded: opened(recipe),
                 lanes,
                 cursors: None,
                 motion: true,
@@ -4393,7 +4419,7 @@ fn use_the_recordings_settings_and_use_mine_put_each_back() {
         _ => (None, 0),
     };
     // ADIv5 removed, every setting as it was: they differ.
-    super::from_track_menu(&mut h, "ADIv5", "Remove");
+    super::remove_decoder(&mut h, "ADIv5");
     stepped(&mut h, "ADIv5 removed", |d| bound(d) == (Some(1), 1));
     h.run_steps(2);
     assert!(item(&mut h, "Use the recording's settings"));
@@ -4590,61 +4616,6 @@ fn the_add_list_shows_a_form_in_the_same_dialog() {
     assert_eq!(first.as_deref(), Some("Clock"));
 }
 
-/// A track's grip is at its name's left, and its ⋯ after it while the name has the focus: the name
-/// stays whole, and its first row's name, where the ⋯ reaches it, is covered whole. The sessions,
-/// alone in reading SWD, have no grip.
-#[test]
-fn a_tracks_grip_comes_before_its_name_and_its_more_after() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::by;
-    let mut h = configuring(SESSIONS_CLOCK, 0..1_000_000);
-    stepped(&mut h, "decoded", finished);
-    h.run_steps(2);
-    let mut reached = 0;
-    for label in ["SWD", "SWD sessions", "Clock"] {
-        h.get(by().label(label).role(Role::Button)).focus();
-        h.run_steps(2);
-        let name = h.get(by().label(label).role(Role::Button)).rect();
-        let words = format!("Move {label}");
-        let grip = h.query_by_label(&words).map(|g| g.rect());
-        assert_eq!(grip.is_none(), label == "SWD sessions", "{label}");
-        let more = h.get_by_label(&format!("More for {label}")).rect();
-        assert!(
-            grip.is_none_or(|g| g.right() <= name.left() && g.width() >= 14.0),
-            "{label}: grip {grip:?}, name {name:?}"
-        );
-        assert!(more.left() >= name.right(), "{label}: ⋯ {more:?}");
-        for r in grip.into_iter().chain([more]) {
-            assert!(
-                r.top() >= name.top() - 4.0 && r.bottom() <= name.bottom() + 4.0,
-                "{label}: {r:?} over the name's row"
-            );
-        }
-        // The first row's name they reach is covered whole once drawn; one they don't, isn't.
-        for (row, covered) in row_names_after(&h, name) {
-            assert_eq!(
-                covered,
-                row.left() < more.right(),
-                "{label}: row name at {row:?}, ⋯ {more:?}"
-            );
-            reached += usize::from(covered);
-        }
-    }
-    assert!(reached > 0, "a row's name the ⋯ reaches");
-    // With the focus gone, they hide, and so does what covered the name.
-    h.key_press(egui::Key::Escape);
-    h.run_steps(2);
-    for label in ["SWD", "SWD sessions", "Clock"] {
-        let name = h.get(by().label(label).role(Role::Button)).rect();
-        assert!(
-            row_names_after(&h, name)
-                .iter()
-                .all(|(_, covered)| !covered),
-            "{label}: a row name covered with its controls hidden"
-        );
-    }
-}
-
 /// An item under the pointer is washed, and not where a menu lies between them.
 #[test]
 fn an_item_under_a_menu_is_not_lit() {
@@ -4654,7 +4625,7 @@ fn an_item_under_a_menu_is_not_lit() {
     let p = super::palette();
     // The last frame's boxes of items, by their outlines, and those washed.
     let boxes = |h: &Harness<'_, Configuring>, washed: bool| -> Vec<egui::Rect> {
-        (h.output().shapes.iter())
+        (super::flat(&h.output().shapes).iter())
             .filter_map(|s| match &s.shape {
                 egui::Shape::Rect(r) if washed && r.fill == p.wash => Some(r.rect),
                 egui::Shape::Rect(r) if !washed && r.stroke.color == p.ink_2 => Some(r.rect),
@@ -4675,459 +4646,6 @@ fn an_item_under_a_menu_is_not_lit() {
     ));
     h.run_steps(4);
     assert!(!lit(&h), "lit through the menu");
-}
-
-/// The texts the last frame drew on the line of the name at `name` and right of it, each with
-/// whether a rect in the host's ground's colour painted after it covers it.
-fn row_names_after(h: &Harness<'_, Configuring>, name: egui::Rect) -> Vec<(egui::Rect, bool)> {
-    let shapes = &h.output().shapes;
-    let ground = h.ctx.global_style().visuals.panel_fill;
-    (shapes.iter().enumerate())
-        .filter_map(|(i, s)| match &s.shape {
-            egui::Shape::Text(t) => Some((i, t.visual_bounding_rect())),
-            _ => None,
-        })
-        .filter(|(_, r)| r.left() > name.right() && (r.center().y - name.center().y).abs() < 4.0)
-        .map(|(i, r)| {
-            let covered = shapes[i + 1..].iter().any(|s| {
-                matches!(&s.shape, egui::Shape::Rect(c) if c.fill == ground && c.rect.contains_rect(r))
-            });
-            (r, covered)
-        })
-        .collect()
-}
-
-/// A track's ⋯ shows over its name's row while the name has the focus, and not before.
-/// Moved by its ⋯, its grip's keys or a drag among its siblings, a track takes its table along in
-/// the recipe, and nothing decodes again. The order alone offers "Use the recording's settings",
-/// which puts it back as moves, decoding nothing again either.
-#[test]
-fn a_track_moves_among_its_siblings_and_the_recordings_settings_put_its_order_back() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::{NodeT, by};
-    let mut h = configuring(SESSIONS_CLOCK, 0..1_000_000);
-    stepped(&mut h, "decoded", finished);
-    h.run_steps(2);
-    let ids = |d: &Decode| -> Vec<String> {
-        (d.recipe().analyses.iter()).map(|a| a.id.clone()).collect()
-    };
-    let order = |d: &Decode| -> Vec<String> {
-        match &d.lock().phase {
-            Phase::Running(r) => (r.stack_order().into_iter())
-                .map(|k| r.lanes[k].name.clone())
-                .collect(),
-            _ => vec![],
-        }
-    };
-    let runs = |d: &Decode| -> Vec<_> {
-        match &d.lock().phase {
-            Phase::Running(r) => r.lanes.iter().map(|l| r.host.run_id(l.id)).collect(),
-            _ => vec![],
-        }
-    };
-    let offered = |h: &mut Harness<'_, Configuring>| -> bool {
-        h.get_by_label(super::HOST_MENU).click();
-        h.run_steps(2);
-        let words = by()
-            .label("Use the recording's settings")
-            .role(Role::Button);
-        let on = !h.get(words).accesskit_node().is_disabled();
-        h.key_press(egui::Key::Escape);
-        h.run_steps(2);
-        on
-    };
-    assert_eq!(ids(&h.state().decode), ["swd", "sessions", "clock"]);
-    assert_eq!(order(&h.state().decode), ["SWD", "SWD sessions", "Clock"]);
-    let before = runs(&h.state().decode);
-    assert!(!offered(&mut h), "nothing differs yet");
-    // The clock's ⋯, not there until its name has the focus.
-    assert!(h.query_by_label("More for Clock").is_none());
-    // Move up, from the clock's ⋯: before SWD and its sessions, which stay together.
-    super::from_track_menu(&mut h, "Clock", "Move up");
-    assert_eq!(ids(&h.state().decode), ["clock", "swd", "sessions"]);
-    assert_eq!(order(&h.state().decode), ["Clock", "SWD", "SWD sessions"]);
-    assert_eq!(runs(&h.state().decode), before, "nothing decodes again");
-    // The order alone differs from the recording's: its settings are offered, and put it back.
-    assert!(offered(&mut h));
-    super::from_host(&mut h, "Use the recording's settings");
-    assert_eq!(ids(&h.state().decode), ["swd", "sessions", "clock"]);
-    assert_eq!(runs(&h.state().decode), before, "taken as moves");
-    // The clock's grip, focused: up, then down again.
-    h.get(by().label("Clock").role(Role::Button)).focus();
-    h.run_steps(2);
-    h.get_by_label("Move Clock").focus();
-    h.run_steps(2);
-    h.key_press(egui::Key::ArrowUp);
-    h.run_steps(2);
-    assert_eq!(ids(&h.state().decode), ["clock", "swd", "sessions"]);
-    assert!(
-        h.get_by_label("Move Clock").is_focused(),
-        "the focus stays on the grip"
-    );
-    h.key_press(egui::Key::ArrowDown);
-    h.run_steps(2);
-    assert_eq!(ids(&h.state().decode), ["swd", "sessions", "clock"]);
-    // SWD's grip dragged down past the middle of the clock's track.
-    h.get(by().label("SWD").role(Role::Button)).focus();
-    h.run_steps(2);
-    let from = h.get_by_label("Move SWD").rect().center();
-    let to = h
-        .get(by().label("Clock").role(Role::Button))
-        .rect()
-        .center()
-        .y
-        + 30.0;
-    h.event(egui::Event::PointerMoved(from));
-    h.step();
-    h.event(egui::Event::PointerButton {
-        pos: from,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    h.step();
-    for k in 1..=6 {
-        let y = from.y + (to - from.y) * k as f32 / 6.0;
-        h.event(egui::Event::PointerMoved(egui::pos2(from.x, y)));
-        h.step();
-    }
-    h.event(egui::Event::PointerButton {
-        pos: egui::pos2(from.x, to),
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    h.run_steps(2);
-    assert_eq!(ids(&h.state().decode), ["clock", "swd", "sessions"]);
-    assert_eq!(runs(&h.state().decode), before, "nothing decodes again");
-}
-
-/// The tables' ids in the reader's recipe, in order.
-fn table_ids(d: &Decode) -> Vec<String> {
-    (d.recipe().analyses.iter()).map(|a| a.id.clone()).collect()
-}
-
-/// Each track `labels` names as the last frame drew its name in the gutter, top down: its label,
-/// its top, and its opacity, from the ink its words are drawn in.
-fn drawn_names(h: &Harness<'_, Configuring>, labels: &[&str]) -> Vec<(String, f32, f32)> {
-    let ink = palette().ink;
-    let mut out: Vec<(String, egui::Pos2, f32)> = vec![];
-    for s in &h.output().shapes {
-        let egui::Shape::Text(t) = &s.shape else {
-            continue;
-        };
-        let text = t.galley.text();
-        if !labels.contains(&text) {
-            continue;
-        }
-        let alpha = f32::from(t.fallback_color.a()) / f32::from(ink.a());
-        // The gutter's words are the leftmost: the panel may show the name too.
-        match out.iter_mut().find(|(l, ..)| l == text) {
-            Some((_, at, _)) if at.x <= t.pos.x => {}
-            Some(o) => *o = (text.to_owned(), t.pos, alpha),
-            None => out.push((text.to_owned(), t.pos, alpha)),
-        }
-    }
-    out.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
-    (out.into_iter()).map(|(l, at, a)| (l, at.y, a)).collect()
-}
-
-const TRACKS: [&str; 3] = ["SWD", "SWD sessions", "Clock"];
-
-/// The tracks of `SESSIONS_CLOCK` as the last frame drew them, top down.
-fn shown(h: &Harness<'_, Configuring>) -> Vec<String> {
-    (drawn_names(h, &TRACKS).into_iter())
-        .map(|(l, ..)| l)
-        .collect()
-}
-
-/// Track `label`'s opacity as the last frame drew it.
-fn opacity(h: &Harness<'_, Configuring>, label: &str) -> f32 {
-    drawn_names(h, &[label])[0].2
-}
-
-/// Track `label`'s grip, at its name's left, pressed and moved, held, to `y` over six frames; where
-/// the pointer is.
-fn hold_grip(h: &mut Harness<'_, Configuring>, label: &str, y: f32) -> egui::Pos2 {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::by;
-    let name = h.get(by().label(label).role(Role::Button)).rect();
-    let from = name.left_center() - egui::vec2(13.0, 0.0);
-    h.event(egui::Event::PointerMoved(from));
-    h.step();
-    h.event(egui::Event::PointerButton {
-        pos: from,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    h.step();
-    for k in 1..=6 {
-        let at = egui::pos2(from.x, from.y + (y - from.y) * k as f32 / 6.0);
-        h.event(egui::Event::PointerMoved(at));
-        h.step();
-    }
-    egui::pos2(from.x, y)
-}
-
-/// The pointer's button let go at `at`, in one frame.
-fn let_go(h: &mut Harness<'_, Configuring>, at: egui::Pos2) {
-    h.event(egui::Event::PointerButton {
-        pos: at,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    h.step();
-}
-
-/// The clock's grip, which moves among the wire analyses, hovered: what its tooltip says.
-fn grip_said(face: bool) -> Harness<'static, Configuring> {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::by;
-    let mut h = configuring(SESSIONS_CLOCK, 0..1_000_000);
-    #[cfg(feature = "face")]
-    if face {
-        escapement_tickwave_desktop::install(&h.ctx);
-    }
-    #[cfg(not(feature = "face"))]
-    let _ = face;
-    stepped(&mut h, "decoded", finished);
-    h.run_steps(2);
-    h.get(by().label("Clock").role(Role::Button)).focus();
-    h.run_steps(2);
-    let grip = h.get_by_label("Move Clock").rect();
-    h.hover_at(grip.center());
-    h.run_steps(4);
-    h
-}
-
-/// On egui's own fonts, which lack the arrows, a grip's tooltip names its keys in words.
-#[test]
-fn a_grips_tooltip_names_its_keys_in_words_where_the_font_lacks_arrows() {
-    let h = grip_said(false);
-    h.get_by_label("Move Clock: drag it up or down, or press the up or down arrow");
-}
-
-/// In the desktop face, whose fonts draw the arrows, a grip's tooltip names its keys by them.
-#[cfg(feature = "face")]
-#[test]
-fn in_the_desktop_face_a_grips_tooltip_names_its_keys_by_arrows() {
-    let h = grip_said(true);
-    h.get_by_label("Move Clock: drag it up or down, or press ↑ or ↓");
-}
-
-/// The dots drawn left of track `label`'s name, in ink and in the grips' colour at rest.
-fn dots(h: &Harness<'_, Configuring>, label: &str) -> [usize; 2] {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::by;
-    let name = h.get(by().label(label).role(Role::Button)).rect();
-    let room = egui::Rect::from_min_max(name.min - egui::vec2(18.0, 0.0), name.left_bottom());
-    let p = super::palette();
-    [p.ink, p.grip].map(|ink| {
-        (h.output().shapes.iter())
-            .filter(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.fill == ink && room.contains(c.center)))
-            .count()
-    })
-}
-
-/// A track with siblings shows the six dots of its grip at rest, in ink under the pointer. One
-/// alone, SWD among the wire analyses or its sessions among SWD's readers, has none, and a drag
-/// where they would be moves and fades nothing.
-#[test]
-fn a_tracks_grip_shows_at_rest_only_where_it_has_siblings() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::by;
-    let mut h = configuring(SESSIONS_CLOCK, 0..1_000_000);
-    stepped(&mut h, "decoded", finished);
-    h.run_steps(2);
-    for (label, rest) in [("SWD", 6), ("SWD sessions", 0), ("Clock", 6)] {
-        assert_eq!(dots(&h, label), [0, rest], "{label}");
-    }
-    let clock = h.get_by_label("Move Clock").rect().center();
-    h.hover_at(clock);
-    h.run_steps(2);
-    assert_eq!([dots(&h, "SWD"), dots(&h, "Clock")], [[0, 6], [6, 0]]);
-
-    let mut h = configuring(SESSIONS, 0..1_000_000);
-    stepped(&mut h, "decoded", finished);
-    h.run_steps(2);
-    for label in ["SWD", "SWD sessions"] {
-        assert_eq!(dots(&h, label), [0, 0], "{label}");
-        assert!(h.query_by_label(&format!("Move {label}")).is_none());
-    }
-    let swd = h
-        .get(by().label("SWD").role(Role::Button))
-        .rect()
-        .center()
-        .y;
-    hold_grip(&mut h, "SWD sessions", swd);
-    h.run_steps(2);
-    assert_ne!(
-        h.output().platform_output.cursor_icon,
-        egui::CursorIcon::Grabbing
-    );
-    let drawn = drawn_names(&h, &["SWD", "SWD sessions"]);
-    let order: Vec<_> = drawn.iter().map(|(l, ..)| l.as_str()).collect();
-    assert_eq!(order, ["SWD", "SWD sessions"]);
-    assert_eq!(opacity(&h, "SWD sessions"), 1.0, "not faded while held");
-}
-
-/// Dragged by its grip, a track shows faded where it would land before it's let go, the tracks it
-/// passes moved aside, and nothing is changed until it is let go.
-#[test]
-fn a_dragged_track_shows_faded_where_it_would_land_and_changes_nothing_until_let_go() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::by;
-    let mut h = configuring(SESSIONS_CLOCK, 0..1_000_000);
-    stepped(&mut h, "decoded", finished);
-    h.run_steps(2);
-    assert_eq!(shown(&h), TRACKS);
-    // The clock's grip held over SWD's first row, above the middle of SWD's track.
-    let swd = h
-        .get(by().label("SWD").role(Role::Button))
-        .rect()
-        .center()
-        .y;
-    hold_grip(&mut h, "Clock", swd);
-    h.run_steps(2);
-    assert_eq!(shown(&h), ["Clock", "SWD", "SWD sessions"]);
-    assert_eq!(opacity(&h, "Clock"), 0.4, "faded");
-    assert_eq!(opacity(&h, "SWD"), 1.0);
-    assert_eq!(opacity(&h, "SWD sessions"), 1.0);
-    assert_eq!(
-        table_ids(&h.state().decode),
-        ["swd", "sessions", "clock"],
-        "nothing changed while held"
-    );
-}
-
-/// Let go, a dragged track lands where it was shown, opaque: the move is made as it's let go, and
-/// no frame draws the tracks in their old order meanwhile. The graph's motion is off, so each frame
-/// draws its tracks where it lays them out, at the opacity they are going to.
-#[test]
-fn a_dragged_track_let_go_lands_where_it_was_shown_and_no_frame_shows_the_old_order() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::by;
-    let mut h = configuring(SESSIONS_CLOCK, 0..1_000_000);
-    h.state_mut().motion = false;
-    stepped(&mut h, "decoded", finished);
-    h.run_steps(2);
-    let swd = h
-        .get(by().label("SWD").role(Role::Button))
-        .rect()
-        .center()
-        .y;
-    let at = hold_grip(&mut h, "Clock", swd);
-    assert_eq!(shown(&h), ["Clock", "SWD", "SWD sessions"]);
-    let_go(&mut h, at);
-    assert_eq!(table_ids(&h.state().decode), ["clock", "swd", "sessions"]);
-    // Off the clock's grip, which lands under it: its hover text names arrows egui's own fonts
-    // lack, and kittest fails on a glyph missing.
-    h.remove_cursor();
-    for frame in 0..6 {
-        assert_eq!(
-            shown(&h),
-            ["Clock", "SWD", "SWD sessions"],
-            "{frame} frames after"
-        );
-        assert_eq!(opacity(&h, "Clock"), 1.0, "{frame} frames after");
-        h.step();
-    }
-}
-
-/// Escape while a track is dragged puts the tracks back in their order and makes no change, even
-/// once the pointer is let go. SWD, dragged, takes its sessions with it.
-#[test]
-fn escape_while_a_track_is_dragged_puts_the_tracks_back_and_changes_nothing() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::by;
-    let mut h = configuring(SESSIONS_CLOCK, 0..1_000_000);
-    stepped(&mut h, "decoded", finished);
-    h.run_steps(2);
-    // SWD's grip held past the middle of the clock's track.
-    let clock = h
-        .get(by().label("Clock").role(Role::Button))
-        .rect()
-        .center()
-        .y
-        + 30.0;
-    let at = hold_grip(&mut h, "SWD", clock);
-    h.run_steps(2);
-    assert_eq!(shown(&h), ["Clock", "SWD", "SWD sessions"]);
-    assert_eq!(opacity(&h, "SWD"), 0.4);
-    assert_eq!(opacity(&h, "SWD sessions"), 0.4, "with SWD");
-    h.key_press(egui::Key::Escape);
-    h.run_steps(2);
-    assert_eq!(shown(&h), TRACKS);
-    for label in TRACKS {
-        assert_eq!(opacity(&h, label), 1.0, "{label}");
-    }
-    let_go(&mut h, at);
-    h.run_steps(2);
-    assert_eq!(shown(&h), TRACKS);
-    assert_eq!(table_ids(&h.state().decode), ["swd", "sessions", "clock"]);
-}
-
-/// Moved, a track slides from where it was to its place over several frames, quick at first, its
-/// name's button with it, each frame asking for the next; with the graph's motion off, it is there
-/// at once.
-#[test]
-fn a_moved_track_slides_to_its_place_and_with_motion_off_is_there_at_once() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::by;
-    let mut h = paced(SESSIONS_CLOCK, 0..1_000_000);
-    stepped(&mut h, "decoded", finished);
-    h.run_steps(2);
-    h.get(by().label("Clock").role(Role::Button)).focus();
-    h.run_steps(2);
-    h.get_by_label("Move Clock").focus();
-    h.run_steps(2);
-    let top = |h: &Harness<'_, Configuring>| drawn_names(h, &["Clock"])[0].1;
-    let asked = |h: &Harness<'_, Configuring>| {
-        (h.output().viewport_output.get(&egui::ViewportId::ROOT))
-            .is_some_and(|v| v.repaint_delay.is_zero())
-    };
-    let bottom = top(&h);
-    // Where it was drawn, frame by frame as it changed, and where a frame asked for none after it.
-    let (mut tops, mut quiet) = (vec![bottom], vec![]);
-    h.key_press(egui::Key::ArrowUp);
-    for frame in 0..30 {
-        let at = top(&h);
-        let name = h.get(by().label("Clock").role(Role::Button)).rect();
-        assert!(
-            (name.top() + 1.0 - at).abs() < 0.5,
-            "frame {frame}: its name's button at {name:?}, its name drawn at {at}"
-        );
-        if tops.last() != Some(&at) {
-            tops.push(at);
-            if !asked(&h) {
-                quiet.push(at);
-            }
-        }
-        h.step();
-    }
-    let up = *tops.last().unwrap();
-    assert!(tops.len() > 4, "{tops:?}");
-    assert!(tops.is_sorted_by(|a, b| a > b), "{tops:?}");
-    assert!(
-        quiet.iter().all(|&q| q == up),
-        "each frame on the way asks for the next: {quiet:?} of {tops:?}"
-    );
-    // Quick at first: past half way a third of the way through.
-    let third = tops[tops.len() / 3];
-    assert!(bottom - third > (bottom - up) / 2.0, "{tops:?}");
-    h.state_mut().motion = false;
-    let mut tops = vec![up];
-    h.key_press(egui::Key::ArrowDown);
-    for _ in 0..30 {
-        let at = top(&h);
-        if tops.last() != Some(&at) {
-            tops.push(at);
-        }
-        h.step();
-    }
-    assert_eq!(tops, [up, bottom]);
 }
 
 /// The dialog opened from the host's menu by the keys gives the focus back to the menu's button as
@@ -5191,7 +4709,7 @@ fn the_parts_row_is_named() {
 }
 
 /// A decoded box draws the fullest of its item's labels that fits it (`present::first_fitting`). The
-/// DP read of DPIDR across 200 µs holds its access and acknowledge but not its value, and ADIv5's
+/// DP read of DPIDR across 170 µs holds its access and acknowledge but not its value, and ADIv5's
 /// box for it, longer, its register and value; across 400 µs, the read its port and ADIv5's its
 /// register alone.
 #[test]
@@ -5217,7 +4735,7 @@ fn a_decoded_box_draws_the_fullest_label_that_fits() {
         super::texts_of(&h.output().shapes)
     };
     let has = |texts: &[String], t: &str| texts.iter().any(|x| x == t);
-    let narrow = shown(200_000);
+    let narrow = shown(170_000);
     assert!(has(&narrow, "Read DP 0x00: OK"), "{narrow:?}");
     assert!(!has(&narrow, "Read DP 0x00: OK, 0x6BA02477"), "{narrow:?}");
     assert!(has(&narrow, "DP read DPIDR 0x6BA02477"), "{narrow:?}");
@@ -5227,40 +4745,6 @@ fn a_decoded_box_draws_the_fullest_label_that_fits() {
         !has(&wide, "Read DP 0x00: OK") && !has(&wide, "DP read DPIDR"),
         "{wide:?}"
     );
-}
-
-/// A row of more than one lane is bracketed down its lanes between the row names and the plot:
-/// ADIv5's one row, unnamed, on two lanes, as two AP reads may overlap. SWD's rows, a lane each,
-/// are not.
-#[test]
-fn a_row_of_more_than_one_lane_is_bracketed_beside_the_plot() {
-    let mut h = configuring(SWD, 377_000_000..377_300_000);
-    stepped(&mut h, "bound", |d| {
-        matches!(d.progress(), Progress::Running(_))
-    });
-    h.run_steps(3);
-    let shapes = &h.output().shapes;
-    // The row names end GUTTER_PAD (6) left of the plot: "bits" is one.
-    let names_end = (shapes.iter())
-        .find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == escapement_tickwave_decode::BITS_ROW => {
-                Some(t.pos.x + t.galley.size().x)
-            }
-            _ => None,
-        })
-        .unwrap();
-    let rules: Vec<f32> = (shapes.iter())
-        .filter_map(|s| match &s.shape {
-            egui::Shape::LineSegment { points: [a, b], .. }
-                if a.x == b.x && a.x > names_end && a.x < names_end + 5.5 =>
-            {
-                Some(b.y - a.y)
-            }
-            _ => None,
-        })
-        .collect();
-    // Two lanes of 24 less 3 at either end, and the stroke's half-point at either end.
-    assert_eq!(rules, [41.0], "beside the plot, {names_end} on");
 }
 
 /// The decoder dialog lies inside the screen, 16 points in from either side where the screen is
@@ -5379,7 +4863,7 @@ fn decoders_are_added_stacked_and_removed_from_the_dialog() {
     // Each of the preset's decoders is here on its channels.
     assert!(!offered(&mut h, "SWD, ADIv5, MEM-AP, a stack"));
     // ADIv5 removed from its track's ⋯, with MEM-AP, which reads it.
-    super::from_track_menu(&mut h, "ADIv5", "Remove");
+    super::remove_decoder(&mut h, "ADIv5");
     stepped(&mut h, "bound again", |d| {
         matches!(d.progress(), Progress::Running(_))
     });
@@ -6237,7 +5721,7 @@ fn uart_with(
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("uart.tickwave");
     std::fs::write(&path, uart_lines(tx, end)).unwrap();
-    let mut h = configured_on(path, vec![0, 1], recipe, 0..end, options, 1.0 / 4.0);
+    let mut h = configured_on(path, vec![0, 1], recipe, 0..end, options);
     stepped(&mut h, "bound", |d| {
         matches!(d.progress(), Progress::Running(_))
     });
@@ -6468,7 +5952,7 @@ fn the_uart_preset_adds_a_track_for_each_direction() {
 fn cut_or_crowded(h: &Harness<'_, Configuring>) -> Vec<String> {
     use egui::epaint::Shape;
     let left = 1400.0 - h.state().beside;
-    let texts: Vec<_> = (h.output().shapes.iter())
+    let texts: Vec<_> = (super::flat(&h.output().shapes).iter())
         .filter_map(|s| match &s.shape {
             Shape::Text(t) if t.pos.x >= left && !t.galley.text().is_empty() => Some((
                 t.galley.text().to_owned(),
@@ -6529,7 +6013,7 @@ fn a_long_line_of_text_goes_on_in_the_rows_under_it() {
     stepped(&mut h, "decoded", finished);
     reads_as(&mut h, &["a line"]);
     assert_eq!(cut_or_crowded(&h), [""; 0]);
-    let drawn: Vec<(String, egui::Pos2)> = (h.output().shapes.iter())
+    let drawn: Vec<(String, egui::Pos2)> = (super::flat(&h.output().shapes).iter())
         .filter_map(|s| match &s.shape {
             egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos)),
             _ => None,
@@ -6574,7 +6058,7 @@ settings = {{ {settings} }}
         stepped(&mut h, "decoded", finished);
         reads_as(&mut h, &["  hello\\n  !", others]);
         let ink = super::palette().attention_ink;
-        let marked: Vec<String> = (h.output().shapes.iter())
+        let marked: Vec<String> = (super::flat(&h.output().shapes).iter())
             .filter_map(|s| match &s.shape {
                 egui::Shape::Text(t) if t.galley.text().contains("ell") => Some(&t.galley.job),
                 _ => None,
@@ -6754,7 +6238,7 @@ fn a_cursor_is_drawn_and_dragged_across_the_decodes_tracks() {
                     ..ViewState::default()
                 },
                 decode: decoding(&ctx, SWD),
-                decoded: DecodeState::default(),
+                decoded: opened(SWD),
                 cursors: crate::Cursors::default(),
                 rect: egui::Rect::NOTHING,
             },
@@ -6769,12 +6253,12 @@ fn a_cursor_is_drawn_and_dragged_across_the_decodes_tracks() {
     h.run_steps(3);
     // Under the graph's own rect.
     let top = h.state().rect.bottom();
-    let tracks = top..top + h.state().decode.tracks_height();
+    let tracks = top - 24.0..top;
     assert!(tracks.end - tracks.start > 20.0, "{tracks:?}");
     // The line's dashes in the tracks, by their x.
     let ink = palette().ink;
     let dashes = |h: &Harness<'_, Dragging>| -> Vec<f32> {
-        (h.output().shapes.iter())
+        (super::flat(&h.output().shapes).iter())
             .filter_map(|s| match &s.shape {
                 egui::Shape::LineSegment { points, stroke } if stroke.color == ink => {
                     let y = points[0].y;
@@ -6827,7 +6311,7 @@ fn spis_form_shows_the_data_lines_chosen_and_waits_for_each() {
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/decoders/spi.tickwave");
     let options = DecodeOptions::default();
-    let mut h = configured_on(path, (0..6).collect(), "", 0..60_000, options, 1.0 / 4.0);
+    let mut h = configured_on(path, (0..6).collect(), "", 0..60_000, options);
     stepped(&mut h, "bound", |d| {
         matches!(d.progress(), Progress::Running(_))
     });
@@ -6879,7 +6363,7 @@ fn an_i2c_bus_is_added_as_its_form_starts_and_its_text_read() {
     use egui_kittest::kittest::{NodeT, by};
     let (path, lanes) = i2c_bus();
     let options = DecodeOptions::default();
-    let mut h = configured_on(path, lanes, "", 28_000..332_000, options, 1.0 / 4.0);
+    let mut h = configured_on(path, lanes, "", 28_000..332_000, options);
     stepped(&mut h, "bound", |d| {
         matches!(d.progress(), Progress::Running(_))
     });

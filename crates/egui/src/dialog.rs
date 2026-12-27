@@ -295,7 +295,8 @@ struct Form {
     /// Each setting's value as the form holds it, by its table's place and its name.
     values: BTreeMap<(usize, String), Typed>,
     refused: Option<Refused>,
-    /// Save was pressed: the next frame closes the dialog, unless the decode refused the change.
+    /// Save or Remove was pressed: the next frame closes the dialog, unless the decode refused the
+    /// change.
     saved: bool,
 }
 
@@ -314,6 +315,20 @@ impl Form {
             values,
             refused: None,
             saved: false,
+        }
+    }
+
+    /// Every setting at its default.
+    fn reset(&mut self, stack: &Stack<'_>) {
+        for (t, table) in self.tables.iter().enumerate() {
+            let Some(def) = stack.definition(table) else {
+                continue;
+            };
+            for decl in stack.settings(def, table, &self.tables) {
+                if let Some(v) = default_of(decl) {
+                    (self.values).insert((t, decl.name.to_string()), value_of(decl, &v));
+                }
+            }
         }
     }
 }
@@ -500,7 +515,7 @@ impl<'a> Dialog<'a> {
             Act::Cancel => self.state.close(),
             Act::Keep if escaped => self.state.close(),
             Act::Keep => {}
-            Act::Save(c) => {
+            Act::Make(c) => {
                 if let Some(form) = self.state.form.as_mut() {
                     form.saved = true;
                     form.refused = None;
@@ -639,44 +654,58 @@ impl<'a> Dialog<'a> {
         if let Some(why) = refused {
             ui.add(Label::new(why).wrap());
         }
-        let mut act = Act::Keep;
         // Under an id of their own, as the lines over them come and go.
         ui.push_id("dialog form buttons", |ui| {
-            modal::buttons(ui, &["Reset", "Cancel", "Save"], |ui| {
-                let reset = ui
-                    .button("Reset")
-                    .on_hover_text("Every setting at its default");
-                let cancel = ui.button("Cancel");
-                let save = modal::primary(ui, self.palette, ready, "Save");
-                // A form with no port or setting: Save takes the focus, or Cancel where it waits.
-                first(opening, if ready { &save } else { &cancel });
-                if reset.clicked() {
-                    for (t, table) in form.tables.iter().enumerate() {
-                        let Some(def) = stack.definition(table) else {
-                            continue;
-                        };
-                        for decl in stack.settings(def, table, &form.tables) {
-                            if let Some(v) = default_of(decl) {
-                                form.values
-                                    .insert((t, decl.name.to_string()), value_of(decl, &v));
-                            }
-                        }
+            self.form_buttons(ui, form, stack, edited, (ready, entered), opening)
+        })
+        .inner
+    }
+
+    /// The form's Reset, Cancel and Save, and for the analysis it edits, `edited`, Remove. Save
+    /// waits for `ready`; `entered` saves as it does.
+    fn form_buttons(
+        &self,
+        ui: &mut Ui,
+        form: &mut Form,
+        stack: &Stack<'_>,
+        edited: Option<usize>,
+        (ready, entered): (bool, bool),
+        opening: &mut bool,
+    ) -> Act {
+        let mut act = Act::Keep;
+        let words = &["Remove", "Reset", "Cancel", "Save"][usize::from(edited.is_none())..];
+        modal::buttons(ui, words, |ui| {
+            let remove = edited.map(|k| {
+                let label = stack.analyses[k].label;
+                let said = format!("Remove {label}, and every decoder that reads it");
+                (k, ui.button("Remove").on_hover_text(said))
+            });
+            let reset = ui
+                .button("Reset")
+                .on_hover_text("Every setting at its default");
+            let cancel = ui.button("Cancel");
+            let save = modal::primary(ui, self.palette, ready, "Save");
+            // A form with no port or setting: Save takes the focus, or Cancel where it waits.
+            first(opening, if ready { &save } else { &cancel });
+            if reset.clicked() {
+                form.reset(stack);
+            }
+            if cancel.clicked() {
+                act = Act::Cancel;
+            }
+            if save.clicked() || (entered && ready) {
+                act = match self.saved(form, edited, stack) {
+                    Ok(Some(c)) => Act::Make(c),
+                    Ok(None) => Act::Cancel,
+                    Err(refused) => {
+                        form.refused = Some(refused);
+                        Act::Keep
                     }
-                }
-                if cancel.clicked() {
-                    act = Act::Cancel;
-                }
-                if save.clicked() || (entered && ready) {
-                    act = match self.saved(form, edited, stack) {
-                        Ok(Some(c)) => Act::Save(c),
-                        Ok(None) => Act::Cancel,
-                        Err(refused) => {
-                            form.refused = Some(refused);
-                            Act::Keep
-                        }
-                    };
-                }
-            })
+                };
+            }
+            if let Some((k, _)) = remove.filter(|(_, r)| r.clicked()) {
+                act = Act::Make(Change::Remove(k));
+            }
         });
         act
     }
@@ -1113,5 +1142,5 @@ impl<'a> Dialog<'a> {
 enum Act {
     Keep,
     Cancel,
-    Save(Change),
+    Make(Change),
 }

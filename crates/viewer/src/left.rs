@@ -45,6 +45,12 @@ pub struct Left {
     /// The value scales set, by channel: the lowest value and the highest.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub scales: BTreeMap<String, (f64, f64)>,
+    /// The channels whose values fit what the window shows.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fitted: Vec<String>,
+    /// The decoders opened, by their ids.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub opened: Vec<String>,
     /// Cursors A and B, in ticks.
     pub cursors: [Option<i64>; 2],
     /// The decoders, as their `[[decode]]` tables.
@@ -338,6 +344,8 @@ mod tests {
             }),
             heights: [("A".to_owned(), 56.7)].into(),
             scales: [("A".to_owned(), (0.1 + 0.2, 1.0 / 3.0 * 1e-12))].into(),
+            fitted: vec!["B".into()],
+            opened: vec!["swd".into()],
             cursors: [None, Some(41)],
             decoders: Some(Changed {
                 saved: vec![table("swd", 1.0 / 3.0)],

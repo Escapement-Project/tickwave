@@ -134,10 +134,9 @@ fn a_picture_takes_the_decoded_tracks_and_leaves_the_panel() {
     let mut scene = Scene::open(fixture("decoding.bundle.tickwave"), None, size);
     scene.state.window = Window::At(377_000_000..377_600_000);
     scene.until("the decode", |s| {
-        s.decoding
-            .decode
-            .as_ref()
-            .is_some_and(|(d, _)| d.tracks_height() > 0.0)
+        s.decoding.decode.as_ref().is_some_and(|(d, _)| {
+            matches!(d.progress(), escapement_tickwave_egui::Progress::Running(_))
+        })
     });
     let t = taken(&mut scene);
     for track in ["SWD", "transfers", "errors"] {
@@ -146,9 +145,9 @@ fn a_picture_takes_the_decoded_tracks_and_leaves_the_panel() {
     assert_eq!(t.holds("Items"), Some(false), "the panel in {:?}", t.of);
 }
 
-/// While editing, a recording without notes has a lane that says so: its picture leaves it out.
+/// While editing, a recording without notes has a lane that says so: its picture doesn't.
 #[test]
-fn a_picture_leaves_out_a_lane_that_holds_no_notes() {
+fn a_picture_doesnt_say_that_the_lane_holds_no_notes() {
     let (_dir, recording) = identify_copy(false);
     let mut scene = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     scene.annotations();
@@ -157,8 +156,14 @@ fn a_picture_leaves_out_a_lane_that_holds_no_notes() {
     scene.until("the view's answer", |s| {
         s.viewer_answered() && !s.viewer_busy()
     });
+    let said = |scene: &mut Scene| {
+        scene.whole(vec![]);
+        scene.seen().1.iter().any(|(w, _)| w == EMPTY_LANE)
+    };
+    assert!(said(&mut scene));
     let t = taken(&mut scene);
-    assert_eq!(t.holds(EMPTY_LANE), Some(false), "{:?}", t.of);
+    assert_eq!(t.holds(EMPTY_LANE), None, "{:?}", t.of);
+    assert!(said(&mut scene), "again in the next frame");
     assert_eq!(t.holds("SWCLK"), Some(true), "{:?}", t.of);
 }
 

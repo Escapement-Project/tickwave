@@ -43,7 +43,7 @@ fn window(h: &Harness<'_, Host>) -> Range<i64> {
 fn fixed(h: &Harness<'_, Host>) -> (f64, f64) {
     match h.state().state.y {
         Y::Fixed { low, high } => (low, high),
-        Y::Fit => panic!("a fixed value range"),
+        Y::Fit | Y::Whole => panic!("a fixed value range"),
     }
 }
 
@@ -575,16 +575,16 @@ mod tracks {
         lanes: Vec<usize>,
         wheel_after_press: bool,
         cursors: crate::Cursors,
-        /// The graph's rect, its plot's span across it, and the foot of the tracks under it, as
-        /// the last frame drew them.
+        /// The graph's rect, its plot's span across it, and the decoders' rows in it, as the last
+        /// frame drew them.
         graph: Rect,
         plot: Range<f32>,
-        foot: f32,
+        tracks: Rect,
         scroll_left: Vec2,
     }
 
-    /// SWCLK and SWDIO of tickwave's SWD capture over `window`, with SWD and ADIv5's tracks
-    /// under them, the panel nowhere, drawn once the decode has drawn them.
+    /// SWCLK and SWDIO of tickwave's SWD capture over `window`, with SWD and ADIv5 open
+    /// among them, the panel nowhere, drawn once the decode has drawn them.
     fn tracked(window: Window, wheel_after_press: bool) -> Harness<'static, Tracked> {
         let ctx = egui::Context::default();
         let viewer = Viewer::open(&ctx, &crate::tests::decode::fixture()).unwrap();
@@ -599,7 +599,6 @@ mod tracks {
                     if v.wheel_after_press {
                         graph = graph.wheel_after_press(true);
                     }
-                    let top = ui.cursor().top();
                     let r = ui.add(
                         (graph.lanes(&v.lanes))
                             .decoded(&v.decode, &mut v.decoded)
@@ -608,8 +607,8 @@ mod tracks {
                     v.scroll_left += ui.input(|i| i.smooth_scroll_delta);
                     if let Some(s) = Graph::shown(&r) {
                         (v.graph, v.plot) = (r.rect, s.plot);
+                        v.tracks = (s.layout.held.iter()).fold(Rect::NOTHING, |a, &r| a | r);
                     }
-                    v.foot = top + ui.min_rect().height();
                 },
                 Tracked {
                     viewer,
@@ -618,13 +617,13 @@ mod tracks {
                         ..ViewState::default()
                     },
                     decode: decoding(&ctx, SWD),
-                    decoded: DecodeState::default(),
+                    decoded: crate::tests::decode::opened(SWD),
                     lanes: lanes.into(),
                     wheel_after_press,
                     cursors: crate::Cursors::default(),
                     graph: Rect::NOTHING,
                     plot: 0.0..0.0,
-                    foot: 0.0,
+                    tracks: Rect::NOTHING,
                     scroll_left: Vec2::ZERO,
                 },
             );
@@ -636,14 +635,14 @@ mod tracks {
         }
         h.run_steps(3);
         let v = h.state();
-        assert!(v.foot > v.graph.bottom() + 40.0, "tracks under the graph");
+        assert!(v.tracks.height() > 40.0, "the decoder's rows in the graph");
         h
     }
 
     /// The middle of the tracks, at `x`.
     fn on_tracks(h: &Harness<'_, Tracked>, x: f32) -> Pos2 {
         let v = h.state();
-        pos2(x, (v.graph.bottom() + v.foot) / 2.0)
+        pos2(x, v.tracks.center().y)
     }
 
     fn shown(h: &Harness<'_, Tracked>) -> Range<i64> {
@@ -837,7 +836,7 @@ mod tracks {
         h.step();
         enter(&mut h, 3);
         assert_eq!(h.state().decoded.panel.selected, None);
-        let said = (h.output().shapes.iter()).any(|s| match &s.shape {
+        let said = (crate::tests::flat(&h.output().shapes).iter()).any(|s| match &s.shape {
             egui::Shape::Text(t) => t.galley.text() == "No decoded item at cursor A",
             _ => false,
         });
@@ -1203,7 +1202,7 @@ fn the_plot_keeps_its_left_edge_as_the_scales_marks_change() {
     wait(&mut h);
     let marks = |h: &Harness<'_, Host>| -> Vec<(String, f32)> {
         let gutter = drawn(h).layout.gutter;
-        (h.output().shapes.iter())
+        (crate::tests::flat(&h.output().shapes).iter())
             .filter_map(|s| match &s.shape {
                 egui::Shape::Text(t)
                     if t.galley.text().ends_with('A') && gutter.contains(t.pos) =>

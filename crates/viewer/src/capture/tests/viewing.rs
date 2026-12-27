@@ -254,14 +254,14 @@ fn home_fits_the_capture_unless_a_text_field_has_the_focus() {
     frame(&mut capture, true, true);
     frame(&mut capture, false, true);
     assert_eq!(capture.state.window, shown, "Home in a text field");
-    assert!(capture.rows.traces.iter().all(|t| t.y == Y::Fit));
+    capture.rows.traces.iter_mut().for_each(|t| t.y = Y::Fit);
     frame(&mut capture, false, false);
     frame(&mut capture, true, false);
     frame(&mut capture, false, false);
     assert_eq!(capture.state.window, ViewState::default().window);
     let ys: Vec<Y> = capture.rows.traces.iter().map(|t| t.y).collect();
     assert!(
-        ys.iter().all(|y| matches!(y, Y::Fixed { .. })),
+        ys.iter().all(|y| *y == Y::Whole),
         "each trace's whole range: {ys:?}"
     );
 }
@@ -281,15 +281,10 @@ fn the_view_menus_items_do_what_their_keys_do() {
         (w.start + w.end - 480000 - 1920000).abs() <= 2,
         "about the middle: {w:?}"
     );
+    capture.rows.traces.iter_mut().for_each(|t| t.y = Y::Fit);
     capture.view_item("Fit the whole capture");
     assert_eq!(capture.state.window, ViewState::default().window);
-    assert!(
-        capture
-            .rows
-            .traces
-            .iter()
-            .all(|t| matches!(t.y, Y::Fixed { .. }))
-    );
+    assert!(capture.rows.traces.iter().all(|t| t.y == Y::Whole));
 }
 
 /// In the desktop face the app wears, the View menu's shortcuts draw their arrows in the font
@@ -482,7 +477,7 @@ fn the_details_figures_are_in_figures() {
 /// until the reader moves it, and the wheel over a scale zooms its values again.
 #[test]
 fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
-    let mut capture = Scene::energy(egui::vec2(1000.0, 440.0));
+    let mut capture = Scene::energy(egui::vec2(1000.0, 420.0));
     // One trace, so the rows run past the window and the wheel has them to scroll.
     capture.rows.traces.truncate(1);
     capture.rows.traces[0].y = Y::Fixed {
@@ -581,19 +576,19 @@ fn an_overlaid_rows_menu_is_by_channel() {
 #[test]
 fn home_on_a_focused_value_scale_is_the_scales() {
     let mut capture = Scene::energy(egui::vec2(1000.0, 700.0));
+    capture.rows.traces[1..]
+        .iter_mut()
+        .for_each(|t| t.y = Y::Fit);
     let shown = capture.state.window.clone();
     let scales = scales(capture.whole(vec![]));
     let (_, first) = (scales.iter())
         .min_by(|a, b| a.1.top().total_cmp(&b.1.top()))
         .expect("a scale's node");
     capture.click(first.center());
+    assert_eq!(capture.rows.traces[0].y, Y::Fit);
     capture.whole(vec![pressed(egui::Key::Home)]);
     assert_eq!(capture.state.window, shown);
-    assert!(
-        matches!(capture.rows.traces[0].y, Y::Fixed { .. }),
-        "{:?}",
-        capture.rows.traces[0].y
-    );
+    assert_eq!(capture.rows.traces[0].y, Y::Whole);
     assert!(capture.rows.traces[1..].iter().all(|t| t.y == Y::Fit));
 }
 
@@ -602,7 +597,7 @@ fn home_on_a_focused_value_scale_is_the_scales() {
 /// leaves; over the plot it zooms time and moves no row.
 #[test]
 fn the_wheel_over_a_lanes_name_scrolls_the_rows_and_over_a_scale_or_the_plot_zooms() {
-    let size = egui::vec2(1000.0, 440.0);
+    let size = egui::vec2(1000.0, 420.0);
     let mut capture = Scene::energy(size);
     // One trace, so the first lane's name is in sight under its scale, the rows still running
     // past the window.

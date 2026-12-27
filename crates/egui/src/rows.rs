@@ -3,11 +3,13 @@
 
 use std::ops::RangeInclusive;
 
-/// A row by its position among the traces or digital lanes.
+/// A row by its position among the traces, the digital lanes, or the rows a decode draws
+/// (`column::Listing`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Row {
     Trace(usize),
     Lane(usize),
+    Held(usize),
 }
 
 /// The heights a reader can give a row, in points, as the web view's `ROW_LIMITS`: a digital or
@@ -47,13 +49,18 @@ pub(crate) struct Sized {
     /// The height the reader set: a lane's held to its limits, a trace's to its least limit
     /// alone, since traces share what they fill in proportion to theirs.
     pub set: Option<f32>,
-    /// What an unset lane takes: `LANE_HEIGHT`, or more after `grow`.
+    /// What a lane gives way to in a graph of a fixed height, and grows from while it's unset:
+    /// `LANE_HEIGHT`, or what an unset one's key needs (`Sized::keyed`).
+    pub base: f32,
+    /// What an unset lane takes: its `base`, or more after `grow`.
     pub own: f32,
     /// The least an unset trace takes.
     pub least: f32,
     /// The least the row takes once its height is set: its kind's least limit, or what an overlaid
     /// row's names column needs.
     pub low: f32,
+    /// A row a decode draws, whose height nothing here changes.
+    pub held: bool,
 }
 
 impl Sized {
@@ -66,9 +73,32 @@ impl Sized {
         Self {
             trace,
             set: set.map(held),
+            base: LANE_HEIGHT,
             own: LANE_HEIGHT,
             least,
             low: *limits.start(),
+            held: false,
+        }
+    }
+
+    /// This lane with a key under its name, as tall as `need` until the reader sets its height.
+    pub(crate) fn keyed(mut self, need: f32) -> Self {
+        if self.set.is_none() {
+            (self.base, self.own) = (need.max(self.base), need.max(self.own));
+        }
+        self
+    }
+
+    /// A row a decode draws, `height` tall.
+    pub(crate) fn held(height: f32) -> Self {
+        Self {
+            trace: false,
+            set: Some(height),
+            base: height,
+            own: height,
+            least: height,
+            low: height,
+            held: true,
         }
     }
 
@@ -79,9 +109,11 @@ impl Sized {
         Self {
             trace: true,
             set: set.map(|h| h.max(low)),
+            base: LANE_HEIGHT,
             own: LANE_HEIGHT,
             least: least.max(need),
             low,
+            held: false,
         }
     }
 
@@ -106,7 +138,7 @@ pub(crate) fn limits(trace: bool) -> RangeInclusive<f32> {
 /// trace, up to `GROWN_LANE`.
 pub(crate) fn grow(rows: &mut [Sized], room: f32) {
     for r in rows.iter_mut() {
-        r.own = LANE_HEIGHT;
+        r.own = r.base;
     }
     let taken: f32 = rows.iter().map(|r| r.set.unwrap_or(r.floor())).sum();
     let unset = rows.iter().filter(|r| r.set.is_none()).count();
@@ -119,8 +151,8 @@ pub(crate) fn grow(rows: &mut [Sized], room: f32) {
 /// Each row's height. A lane takes the height set, or its own. Within `room`, the traces
 /// share what the lanes leave, in proportion to the heights set, an unset trace as much as the
 /// unset ones share equally, and each at least its floor. Where the traces at their floors leave
-/// the lanes too little, the lanes give way, each in proportion to what it holds above 24, down
-/// to 24. With no room, a trace takes the height set or its least.
+/// the lanes too little, the lanes give way, each in proportion to what it holds above its `base`,
+/// down to it. With no room, a trace takes the height set or its least.
 pub(crate) fn heights(rows: &[Sized], room: Option<f32>) -> Vec<f32> {
     let mut out: Vec<f32> = rows.iter().map(Sized::floor).collect();
     let Some(room) = room else {
@@ -136,11 +168,10 @@ pub(crate) fn heights(rows: &[Sized], room: Option<f32>) -> Vec<f32> {
     let floors: f32 = traces.iter().map(|&i| rows[i].floor()).sum();
     let over = lanes().map(|i| out[i]).sum::<f32>() + floors - room;
     if over > 0.0 {
-        let least = *LANE_LIMITS.start();
-        let above: f32 = lanes().map(|i| out[i] - least).sum();
+        let above: f32 = lanes().map(|i| out[i] - rows[i].base).sum();
         let k = (over / above).min(1.0);
         for i in lanes() {
-            out[i] -= (out[i] - least) * k;
+            out[i] -= (out[i] - rows[i].base) * k;
         }
     }
     let space = room - lanes().map(|i| out[i]).sum::<f32>();
@@ -175,15 +206,20 @@ pub(crate) fn heights(rows: &[Sized], room: Option<f32>) -> Vec<f32> {
     out
 }
 
-/// The least the rows take: each row's floor, but a lane's 24 where they share a fixed room,
+/// The least the rows take: each row's floor, but a lane's `base` where they share a fixed room,
 /// since the lanes give way to the traces' floors there.
 pub(crate) fn least(rows: &[Sized], fixed: bool) -> f32 {
     (rows.iter())
         .map(|r| match (fixed, r.trace) {
-            (true, false) => *LANE_LIMITS.start(),
+            (true, false) => r.base,
             _ => r.floor(),
         })
         .sum()
+}
+
+/// The row a trace `i` trades its height with: the next under it but a decode's.
+pub(crate) fn below(rows: &[Sized], i: usize) -> Option<usize> {
+    (i + 1..rows.len()).find(|&j| !rows[j].held)
 }
 
 /// The heights row `i`, now `heights[i]`, can take. With no room, its kind's limits, an overlaid
@@ -203,10 +239,11 @@ pub(crate) fn reach(heights: &[f32], rows: &[Sized], i: usize, room: Option<f32>
     match (room, rows[i].trace) {
         (None, _) => (rows[i].low, *kind.end()),
         (Some(_), true) => {
-            let Some(&below) = heights.get(i + 1) else {
+            let Some(b) = below(rows, i) else {
                 return (now, now);
             };
-            let ((lo, hi), (b_lo, b_hi)) = (held(i), held(i + 1));
+            let below = heights[b];
+            let ((lo, hi), (b_lo, b_hi)) = (held(i), held(b));
             (lo.max(now - (b_hi - below)), hi.min(now + (below - b_lo)))
         }
         (Some(room), false) => {
@@ -237,12 +274,14 @@ pub(crate) fn resized(
     let mut out = heights.to_vec();
     match (room, rows[i].trace) {
         (Some(_), true) => {
-            out[i + 1] = heights[i + 1] - (a - heights[i]);
-            out[i] = a;
+            if let Some(b) = below(rows, i) {
+                out[b] = heights[b] - (a - heights[i]);
+                out[i] = a;
+            }
         }
         (Some(room), false) => {
             let mut set = rows.to_vec();
-            for j in (0..rows.len()).filter(|&j| !rows[j].trace) {
+            for j in (0..rows.len()).filter(|&j| !rows[j].trace && !rows[j].held) {
                 set[j].set = Some(heights[j]);
             }
             set[i].set = Some(a);

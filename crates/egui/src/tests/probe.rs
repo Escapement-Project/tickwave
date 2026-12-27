@@ -2446,6 +2446,7 @@ fn placing() -> crate::layout::Layout {
             r(100.0, 300.0, 1000.0, 330.0),
             r(100.0, 330.0, 1000.0, 360.0),
         ],
+        held: vec![],
         order: vec![
             crate::rows::Row::Trace(0),
             crate::rows::Row::Lane(0),
@@ -2460,6 +2461,7 @@ fn placing() -> crate::layout::Layout {
         key: None,
         overlaid: Vec::new(),
         heads: Vec::new(),
+        column: None,
     }
 }
 
@@ -2627,6 +2629,7 @@ fn every_reading_stays_inside_what_shows_of_the_graph() {
             Pos2::new(100.0, 0.0),
             Pos2::new(1000.0, 30.0),
         )],
+        held: vec![],
         order: vec![Row::Lane(0)],
         strip: None,
         axis: Rect::from_min_max(Pos2::new(100.0, 30.0), Pos2::new(1000.0, 54.0)),
@@ -2637,6 +2640,7 @@ fn every_reading_stays_inside_what_shows_of_the_graph() {
         key: None,
         overlaid: Vec::new(),
         heads: Vec::new(),
+        column: None,
     };
     let cut = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1000.0, 40.0));
     let p = Pos2::new(500.0, 15.0);

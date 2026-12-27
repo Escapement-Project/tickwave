@@ -5,6 +5,7 @@ use super::{
     Decode, DecodeState, Duration, Graph, Harness, Instant, Phase, Place, Queryable, Range, SWD,
     ViewState, Viewer, Window, decoding, finished, fixture, of_kind, open, palette,
 };
+use super::{first_row, opened};
 use crate::Step;
 use crate::decode::Bound;
 use egui::accesskit::Role;
@@ -42,7 +43,7 @@ fn hosted(open_panel: bool) -> Harness<'static, Hosted> {
             ..ViewState::default()
         },
         decode: decoding(&ctx, SWD),
-        decoded: DecodeState::default(),
+        decoded: opened(SWD),
         lanes,
         open: open_panel,
         drawn: None,
@@ -71,8 +72,7 @@ fn draw(ui: &mut egui::Ui, v: &mut Hosted) {
                 .decoded(&v.decode, &mut v.decoded)
                 .panel(Place::Host { drawn: v.open }),
         );
-        let top = r.rect.bottom() + ui.spacing().item_spacing.y;
-        v.drawn = Graph::shown(&r).map(|s| (s, top));
+        v.drawn = Graph::shown(&r).map(first_row);
         if std::mem::take(&mut v.settings) {
             v.decoded.edit_decoder("swd", &r);
         }

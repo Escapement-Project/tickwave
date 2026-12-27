@@ -1,0 +1,614 @@
+//! The decoders' rows among a graph's own: opened and shut, a tree where decoders share wires,
+//! moved by their grips, and what the names' column reads of them.
+
+use super::{
+    Decode, DecodeOptions, DecodeState, Duration, Graph, Harness, Instant, Queryable, Recipe,
+    SESSIONS_CLOCK, SWD_TABLE, ViewState, Viewer, Window, finished, opening, palette, registry,
+    two_sources,
+};
+use crate::tests::flat;
+use egui::{Pos2, Rect};
+use escapement_tickwave_format::decode::Footer;
+use escapement_tickwave_view::format::annotations::Included;
+
+/// A host of four digital channels that keeps their order, as tickwave's viewer does.
+struct Arranged {
+    viewer: Viewer,
+    state: ViewState,
+    decode: Decode,
+    decoded: DecodeState,
+    lanes: Vec<usize>,
+    order: Vec<usize>,
+    names: Vec<(usize, &'static str)>,
+    motion: bool,
+    shape: Option<crate::ShapeState>,
+    shown: Option<crate::Shown>,
+    /// The recording's directory, there as long as it is read.
+    _dir: tempfile::TempDir,
+}
+
+/// SWCLK, SWDIO, CLK2 and DIO2, a wire's four transfers and the same later on another, over their
+/// first 40,000 ticks, decoded by `recipe`, every decoder shut.
+fn arranged(recipe: &str) -> Harness<'static, Arranged> {
+    annotated(recipe, "")
+}
+
+/// `arranged`, with `annotations`, TOML tables, as the recording's sidecar.
+fn annotated(recipe: &str, annotations: &str) -> Harness<'static, Arranged> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("two.tickwave");
+    let file = two_sources();
+    let id = Footer::parse_file(&file).unwrap().header.content_id;
+    let hand =
+        format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n{annotations}");
+    std::fs::write(&path, file).unwrap();
+    let included: [Included<'_>; 0] = [];
+    let ctx = egui::Context::default();
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1200.0, 700.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, v: &mut Arranged| {
+                let palette = palette();
+                let mut graph = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                    .lanes(&v.lanes)
+                    .order(&v.order)
+                    .names(&v.names)
+                    .motion(v.motion);
+                if let Some(shape) = &mut v.shape {
+                    graph = graph.shaping(shape);
+                }
+                let graph = (graph.decoded(&v.decode, &mut v.decoded))
+                    .panel(crate::Place::Host { drawn: false });
+                v.shown = Graph::shown(&ui.add(graph));
+                if let Some(m) = v.shown.as_ref().and_then(|s| s.rows_moved.clone()) {
+                    v.order.retain(|c| !m.channels.contains(c));
+                    let at = m.before.and_then(|b| v.order.iter().position(|&c| c == b));
+                    let at = at.unwrap_or(v.order.len());
+                    v.order.splice(at..at, m.channels);
+                }
+            },
+            Arranged {
+                viewer: Viewer::open_annotated(&ctx, &path, &hand, &included).unwrap(),
+                state: ViewState {
+                    window: Window::At(0..40_000),
+                    ..ViewState::default()
+                },
+                decode: Decode::start(
+                    &ctx,
+                    DecodeOptions::default(),
+                    registry(),
+                    Recipe::parse(recipe).unwrap(),
+                    opening(path),
+                ),
+                decoded: DecodeState::default(),
+                lanes: vec![0, 1, 2, 3],
+                order: vec![0, 1, 2, 3],
+                names: vec![],
+                motion: false,
+                shape: None,
+                shown: None,
+                _dir: dir,
+            },
+        );
+    let t = Instant::now();
+    while !finished(&h.state().decode) || h.state().viewer.answer().is_none() {
+        assert!(t.elapsed() < Duration::from_secs(20), "decoded");
+        h.step();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    h.run_steps(5);
+    h
+}
+
+/// The words the last frame drew in the names' column over the rows, a row at a time from the top.
+fn column(h: &Harness<'_, Arranged>) -> Vec<(f32, Vec<(String, Rect)>)> {
+    let shown = h.state().shown.as_ref().expect("a frame drawn");
+    let (left, top) = (shown.plot.start, shown.layout.plot.top());
+    let mut words: Vec<(String, Rect)> = (flat(&h.output().shapes).iter())
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => {
+                let at = Rect::from_min_size(t.pos, t.galley.size());
+                (at.left() < left && at.top() > top).then(|| {
+                    let said: String = t.galley.rows.iter().map(|r| r.text()).collect();
+                    (said, at)
+                })
+            }
+            _ => None,
+        })
+        .collect();
+    words.sort_by(|a, b| a.1.center().y.total_cmp(&b.1.center().y));
+    let mut rows: Vec<(f32, Vec<(String, Rect)>)> = vec![];
+    for (word, at) in words {
+        match rows.last_mut() {
+            Some((y, row)) if (at.center().y - *y).abs() < 2.0 => row.push((word, at)),
+            _ => rows.push((at.center().y, vec![(word, at)])),
+        }
+    }
+    for (_, row) in &mut rows {
+        row.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+    }
+    rows
+}
+
+/// The first words of each row, from the top.
+fn names(h: &Harness<'_, Arranged>) -> Vec<String> {
+    (column(h).into_iter())
+        .map(|(_, row)| row[0].0.clone())
+        .collect()
+}
+
+/// The words of the row named `name` after its name, and where they lie.
+fn beside(h: &Harness<'_, Arranged>, name: &str) -> Vec<(String, Rect)> {
+    let mut rows = column(h).into_iter().map(|(_, row)| row);
+    let row = rows.find(|row| row[0].0 == name);
+    row.unwrap_or_else(|| panic!("no row named {name}"))
+        .split_off(1)
+}
+
+fn said(h: &Harness<'_, Arranged>, name: &str) -> Vec<String> {
+    beside(h, name).into_iter().map(|(word, _)| word).collect()
+}
+
+/// A frame's rows, as the graph laid them out.
+fn rows(h: &Harness<'_, Arranged>) -> Vec<f32> {
+    let layout = &h.state().shown.as_ref().expect("a frame drawn").layout;
+    layout.order.iter().map(|&r| layout.row(r).top()).collect()
+}
+
+/// The items the decode has let out, and its tables: another after something decoded again.
+fn decoded(h: &Harness<'_, Arranged>) -> (u64, Recipe) {
+    let d = &h.state().decode;
+    let run = d.lock().run;
+    (run, d.recipe())
+}
+
+/// Presses at `from` and moves to `y` down the screen in steps, the button held.
+fn hold(h: &mut Harness<'_, Arranged>, from: Pos2, y: f32) {
+    h.event(egui::Event::PointerMoved(from));
+    h.step();
+    crate::tests::button(h, from, true);
+    h.step();
+    for k in 1..=6 {
+        let y = from.y + (y - from.y) * k as f32 / 6.0;
+        h.event(egui::Event::PointerMoved(Pos2::new(from.x, y)));
+        h.step();
+    }
+}
+
+/// While the rows are shaped every decoder is open, without a chevron, and its rows stand in a
+/// group with its wires: a group has one head, over the decoder.
+#[test]
+fn shaped_a_decoder_is_open_under_its_groups_one_head() {
+    let mut h = arranged(SWD_TABLE);
+    let mut shape = crate::ShapeState::default();
+    let both = (0..4).map(|c| h.state().lanes[c]).collect();
+    shape.set_groups(vec![("both".into(), both), ("none".into(), vec![])]);
+    h.state_mut().shape = Some(shape);
+    h.run_steps(3);
+    let layout = &h.state().shown.as_ref().unwrap().layout;
+    assert_eq!((layout.lanes.len(), layout.held.len()), (4, 6));
+    let [head] = &layout.heads[..] else {
+        panic!("{:?}", layout.heads);
+    };
+    assert_eq!(head.rect.bottom(), layout.held[0].top());
+    assert!(h.query_by_label("SWD's rows").is_none());
+}
+
+/// What a screen reader is told of SWD's chevron, which kittest's nodes don't say.
+#[derive(Default)]
+struct Expanded(Option<bool>);
+
+impl egui::Plugin for Expanded {
+    fn debug_name(&self) -> &'static str {
+        "expanded"
+    }
+
+    fn output_hook(&mut self, _: &egui::Context, output: &mut egui::FullOutput) {
+        let nodes = (output.platform_output.accesskit_update.iter()).flat_map(|u| &u.nodes);
+        self.0 = (nodes.map(|(_, node)| node))
+            .find(|n| n.label() == Some("SWD's rows"))
+            .and_then(|n| n.is_expanded());
+    }
+}
+
+/// Shut, a decoder is one row in its wires' place, named before them. Its chevron opens its wires
+/// and its other rows under it, and shuts them again.
+#[test]
+fn a_chevron_opens_a_decoders_rows_and_shuts_them_again() {
+    let mut h = arranged(SWD_TABLE);
+    h.ctx.add_plugin(Expanded::default());
+    h.step();
+    let expanded = |h: &Harness<'_, Arranged>| h.ctx.plugin::<Expanded>().lock().0;
+    let shut = ["SWD", "CLK2", "DIO2"];
+    let state = |h: &Harness<'_, Arranged>| (names(h), expanded(h));
+    let is = |rows: &[&str], on| (rows.iter().map(|r| r.to_string()).collect(), Some(on));
+    assert_eq!(state(&h), is(&shut, false));
+    assert_eq!(said(&h, "SWD"), ["SWCLK SWDIO"]);
+    assert!(h.state().decoded.opened().is_empty());
+    h.get_by_label("SWD's rows").click();
+    h.run_steps(2);
+    let open = [
+        "SWD",
+        "SWCLK",
+        "SWDIO",
+        // The key of who drives it, on two lines.
+        "probe",
+        "neither",
+        "parts",
+        "after ack",
+        "errors",
+        "WAIT runs",
+        "bits",
+        "CLK2",
+        "DIO2",
+    ];
+    assert_eq!(state(&h), is(&open, true));
+    assert_eq!(h.state().decoded.opened(), ["swd"]);
+    h.get_by_label("SWD's rows").click();
+    h.run_steps(2);
+    assert_eq!(state(&h), is(&shut, false));
+}
+
+/// Decoders that share a wire stand under one set of wires, joined to them by lines, and one that
+/// reads another under that one. A decoder alone on its wires has no lines, open or shut.
+#[test]
+fn decoders_that_share_wires_are_a_tree_under_them() {
+    let mut h = arranged(SESSIONS_CLOCK);
+    let tree = [
+        "SWCLK",
+        "SWDIO",
+        "probe",
+        "SWD",
+        "SWD sessions",
+        "Clock",
+        "CLK2",
+        "DIO2",
+    ];
+    assert_eq!(names(&h), tree);
+    assert_eq!(said(&h, "SWD sessions"), ["on SWD"]);
+    // Down from the wires and from SWD, and where each ends.
+    let lines = |h: &Harness<'_, Arranged>| -> Vec<[Pos2; 2]> {
+        let rule = palette().rule;
+        (flat(&h.output().shapes).iter())
+            .filter_map(|s| match s.shape {
+                egui::Shape::LineSegment { points, stroke } if stroke.color == rule => Some(points),
+                _ => None,
+            })
+            .filter(|[a, _]| a.x < 40.0)
+            .collect()
+    };
+    let middle = |h: &Harness<'_, Arranged>, name: &str| {
+        let rows = column(h);
+        rows.iter().find(|(_, row)| row[0].0 == name).unwrap().0
+    };
+    let drawn = lines(&h);
+    let (down, across): (Vec<_>, Vec<_>) = drawn.iter().partition(|[a, b]| a.x == b.x);
+    let to = |[_, b]: &[Pos2; 2]| b.y;
+    let clock = middle(&h, "Clock");
+    let sessions = middle(&h, "SWD sessions");
+    assert_eq!(
+        down.iter().copied().map(to).collect::<Vec<_>>(),
+        [clock, sessions]
+    );
+    let ends: Vec<f32> = across.iter().copied().map(to).collect();
+    // The wire's row has its key under its name: the line goes to the row's middle.
+    assert_eq!(ends.len(), 4);
+    assert_eq!(ends[1..], [middle(&h, "SWD"), clock, sessions]);
+    for k in [2, 1] {
+        h.state_mut().decoded.dialog.change = Some(crate::decode::Change::Remove(k));
+        h.run_steps(4);
+    }
+    assert_eq!(names(&h), ["SWD", "CLK2", "DIO2"]);
+    assert_eq!(lines(&h), [[Pos2::ZERO; 2]; 0]);
+}
+
+/// A decoder's grip takes it and its wires past another decoder as the pointer passes that one's
+/// middle, and the host is told of both wires. Nothing decodes again, and the recipe stays.
+#[test]
+fn a_decoders_grip_moves_it_with_its_wires_and_decodes_nothing_again() {
+    let mut h = arranged(super::TWO);
+    assert_eq!(names(&h), ["SWD", "SWD"]);
+    assert_eq!(said(&h, "SWD"), ["SWCLK SWDIO"]);
+    let before = decoded(&h);
+    let grips: Vec<Rect> = h.get_all_by_label("Move SWD").map(|n| n.rect()).collect();
+    // Short of the second's middle, then past it.
+    hold(&mut h, grips[0].center(), grips[1].center().y - 2.0);
+    assert_eq!(h.state().order, [0, 1, 2, 3]);
+    h.event(egui::Event::PointerMoved(
+        grips[1].center() + egui::vec2(0.0, 2.0),
+    ));
+    h.run_steps(2);
+    assert_eq!(h.state().order, [2, 3, 0, 1]);
+    crate::tests::button(&mut h, grips[1].center(), false);
+    h.run_steps(2);
+    assert_eq!(said(&h, "SWD"), ["CLK2 DIO2"]);
+    assert_eq!(decoded(&h), before);
+}
+
+/// Escape while a grip is held puts its decoder back where the drag began, and the rest of the
+/// drag moves nothing.
+#[test]
+fn escape_while_a_grip_is_held_puts_its_rows_back() {
+    let mut h = arranged(SWD_TABLE);
+    let grip = h.get_by_label("Move SWD").rect().center();
+    let last = *rows(&h).last().unwrap() + 20.0;
+    hold(&mut h, grip, last);
+    assert_eq!(h.state().order, [2, 3, 0, 1]);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert_eq!(h.state().order, [0, 1, 2, 3]);
+    h.event(egui::Event::PointerMoved(Pos2::new(grip.x, last - 1.0)));
+    h.run_steps(2);
+    assert_eq!(h.state().order, [0, 1, 2, 3]);
+    crate::tests::button(&mut h, Pos2::new(grip.x, last), false);
+    h.run_steps(2);
+    assert_eq!(h.state().order, [0, 1, 2, 3]);
+}
+
+/// With the focus on a grip ↓ and ↑ move its rows one place and the focus stays on it, and at the
+/// list's ends they move nothing.
+#[test]
+fn the_arrows_move_the_rows_of_the_grip_with_the_focus() {
+    let mut h = arranged(SWD_TABLE);
+    h.get_by_label("Move SWD").focus();
+    h.run_steps(2);
+    let mut seen = vec![];
+    for key in [
+        egui::Key::ArrowUp,
+        egui::Key::ArrowDown,
+        egui::Key::ArrowDown,
+    ] {
+        h.key_press(key);
+        h.run_steps(2);
+        seen.push(h.state().order.clone());
+    }
+    assert_eq!(seen, [[0, 1, 2, 3], [2, 0, 1, 3], [2, 3, 0, 1]]);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(2);
+    assert_eq!(h.state().order, [2, 3, 0, 1]);
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(2);
+    assert_eq!(h.state().order, [2, 0, 1, 3]);
+}
+
+/// Moved, a row slides to its place, quick at first, each frame on the way asking for the next;
+/// with motion off it is there at once.
+#[test]
+fn a_moved_row_slides_to_its_place_and_with_motion_off_is_there_at_once() {
+    let mut h = arranged(SWD_TABLE);
+    let top = |h: &Harness<'_, Arranged>| {
+        let layout = &h.state().shown.as_ref().unwrap().layout;
+        layout.held[0].top()
+    };
+    let asked = |h: &Harness<'_, Arranged>| {
+        (h.output().viewport_output.get(&egui::ViewportId::ROOT))
+            .is_some_and(|v| v.repaint_delay.is_zero())
+    };
+    h.get_by_label("Move SWD").focus();
+    h.run_steps(2);
+    let mut run = |motion: bool, key: egui::Key| {
+        h.state_mut().motion = motion;
+        let mut tops = vec![top(&h)];
+        let mut quiet = vec![];
+        h.key_press(key);
+        for _ in 0..30 {
+            h.step();
+            if tops.last() != Some(&top(&h)) {
+                tops.push(top(&h));
+                if !asked(&h) {
+                    quiet.push(top(&h));
+                }
+            }
+        }
+        (tops, quiet)
+    };
+    let (tops, quiet) = run(true, egui::Key::ArrowDown);
+    let (first, last) = (tops[0], *tops.last().unwrap());
+    assert!(tops.len() > 4 && tops.is_sorted(), "{tops:?}");
+    assert!(quiet.iter().all(|&q| q == last), "{quiet:?} of {tops:?}");
+    let third = tops[tops.len() / 3];
+    assert!(third - first > (last - first) / 2.0, "{tops:?}");
+    let (tops, _) = run(false, egui::Key::ArrowUp);
+    assert_eq!(tops, [last, first]);
+}
+
+/// The pointer on CLK2's grip until its tooltip shows.
+fn grip_said(face: bool) -> Harness<'static, Arranged> {
+    let mut h = arranged(SWD_TABLE);
+    #[cfg(feature = "face")]
+    if face {
+        escapement_tickwave_desktop::install(&h.ctx);
+        h.run_steps(2);
+    }
+    #[cfg(not(feature = "face"))]
+    let _ = face;
+    let grip = h.get_by_label("Move CLK2").rect();
+    h.hover_at(grip.center());
+    h.run_steps(60);
+    h
+}
+
+#[test]
+fn a_grips_tooltip_names_its_keys_in_words_where_the_font_lacks_arrows() {
+    let h = grip_said(false);
+    h.get_by_label("Move CLK2: drag it up or down, or press the up or down arrow");
+}
+
+#[cfg(feature = "face")]
+#[test]
+fn in_the_desktop_face_a_grips_tooltip_names_its_keys_by_arrows() {
+    let h = grip_said(true);
+    h.get_by_label("Move CLK2: drag it up or down, or press \u{2191} or \u{2193}");
+}
+
+/// Where the pointer is over tick `t`, on the first decoder's row.
+fn over(h: &Harness<'_, Arranged>, t: f64) -> Pos2 {
+    let shown = h.state().shown.as_ref().unwrap();
+    let across = (t / 40_000.0) as f32 * (shown.plot.end - shown.plot.start);
+    Pos2::new(shown.plot.start + across, shown.layout.held[0].center().y)
+}
+
+/// What the corner over the names says, from the left.
+fn corner(h: &Harness<'_, Arranged>) -> Vec<String> {
+    let shown = h.state().shown.as_ref().expect("a frame drawn");
+    let (left, top) = (shown.plot.start - 20.0, shown.layout.plot.top());
+    let mut said: Vec<(f32, String)> = (flat(&h.output().shapes).iter())
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t)
+                if t.pos.y < top && t.pos.x < left && s.clip_rect.contains(t.pos) =>
+            {
+                Some((t.pos.x, t.galley.text().replace('\u{a0}', " ")))
+            }
+            _ => None,
+        })
+        .collect();
+    said.sort_by(|a, b| a.0.total_cmp(&b.0));
+    said.into_iter().map(|s| s.1).collect()
+}
+
+/// The first of SWD's items over its line, a write from 2,010 to 13,510 ns.
+fn first_write(h: &Harness<'_, Arranged>) -> escapement_tickwave_decode::Item {
+    let g = h.state().decode.lock();
+    let crate::decode::Phase::Running(r) = &g.phase else {
+        panic!("running");
+    };
+    let items = r.source(0, &(0..40_000)).items;
+    let ends = items.values().find(|i| i.end.is_some());
+    ends.expect("an item").clone()
+}
+
+/// Under the pointer a decoder reads its item and a wire its level, and the corner says when. A
+/// decoder without an item there reads nothing, and its wires' names stand in the reading's place.
+#[test]
+fn the_names_read_what_is_under_the_pointer() {
+    let mut h = arranged(SWD_TABLE);
+    let read = |h: &mut Harness<'_, Arranged>, t: f64| {
+        let at = over(h, t);
+        h.hover_at(at);
+        h.run_steps(3);
+        [said(h, "SWD"), said(h, "CLK2"), corner(h)]
+    };
+    let words = |w: [&str; 3]| w.map(|w| vec![w.to_owned()]);
+    assert_eq!(
+        read(&mut h, 2_110.0),
+        words(["Write DP 0x08: OK", "low", "2.109 µs"])
+    );
+    assert_eq!(
+        read(&mut h, 39_000.0),
+        words(["Read AP 0x0C: OK", "high", "38.999 µs"])
+    );
+    assert_eq!(
+        read(&mut h, 1_000.0),
+        words(["SWCLK SWDIO", "low", "999 ns"])
+    );
+}
+
+/// With the pointer off the plot the names read the selected item: its words, a wire's level where
+/// it starts, and in the corner when it was and for how long. Its span is washed down every row.
+#[test]
+fn the_names_read_the_selected_item_while_the_pointer_is_elsewhere() {
+    let mut h = arranged(SWD_TABLE);
+    let item = first_write(&h);
+    h.hover_at(Pos2::new(5.0, 690.0));
+    h.run_steps(3);
+    assert_eq!((said(&h, "CLK2"), corner(&h)), (vec![], vec![]));
+    let washed = |h: &Harness<'_, Arranged>| -> Vec<Rect> {
+        let shown = h.state().shown.as_ref().unwrap();
+        let x = |t: i64| {
+            let width = shown.plot.end - shown.plot.start;
+            shown.plot.start + t as f32 / 40_000.0 * width
+        };
+        let (from, to) = (x(item.start), x(item.end.unwrap()));
+        (flat(&h.output().shapes).iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r)
+                    if (r.rect.left() - from).abs() < 1.0 && (r.rect.right() - to).abs() < 1.0 =>
+                {
+                    Some(r.rect.intersect(s.clip_rect))
+                }
+                _ => None,
+            })
+            .filter(|r| r.height() > 60.0)
+            .collect()
+    };
+    assert_eq!(washed(&h), []);
+    h.state_mut().decoded.panel.selected = Some((0, item.id));
+    h.run_steps(3);
+    assert_eq!(said(&h, "SWD"), ["Write DP 0x08: OK"]);
+    assert_eq!(
+        (said(&h, "CLK2"), said(&h, "DIO2")),
+        (vec!["low".into()], vec!["low".into()])
+    );
+    assert_eq!(corner(&h), ["2.010 µs", "for", "11.500 µs"]);
+    let layout = &h.state().shown.as_ref().unwrap().layout;
+    let [wash] = washed(&h)[..] else {
+        panic!("{:?}", washed(&h));
+    };
+    let last = *layout.order.last().unwrap();
+    assert!(wash.top() <= layout.held[0].top() && wash.bottom() >= layout.row(last).bottom());
+    // The pointer's reading takes its place, and the wash stays.
+    let at = over(&h, 39_000.0);
+    h.hover_at(at);
+    h.run_steps(3);
+    assert_eq!(
+        (said(&h, "SWD"), washed(&h).len()),
+        (vec!["Read AP 0x0C: OK".into()], 1)
+    );
+}
+
+/// A name too long for its cell is cut before what the row reads is, and shown whole where the
+/// pointer rests on it.
+#[test]
+fn a_long_name_is_cut_before_its_reading_and_whole_under_the_pointer() {
+    const NAME: &str = "a second clock with a very long name indeed";
+    let mut h = arranged(SWD_TABLE);
+    h.state_mut().names = vec![(2, NAME)];
+    let at = over(&h, 39_000.0);
+    h.hover_at(at);
+    h.run_steps(3);
+    let rows = column(&h);
+    let (_, row) = &rows[1];
+    let [(name, name_at), (reading, reading_at)] = &row[..] else {
+        panic!("{row:?}");
+    };
+    assert!(
+        name.starts_with("a second") && name.ends_with('\u{2026}'),
+        "{name}"
+    );
+    assert_eq!(reading, "high");
+    assert!(
+        name_at.right() < reading_at.left(),
+        "{name_at} {reading_at}"
+    );
+    assert!(h.query_by_label(NAME).is_none());
+    h.hover_at(name_at.center());
+    h.run_steps(60);
+    h.get_by_label(NAME);
+}
+
+/// A decoder's wires have no row while it is shut, and the lane of notes still has what is noted on
+/// them, since the host shows them.
+#[test]
+fn a_shut_decoders_wires_have_no_row_and_keep_their_notes() {
+    let note = "[[annotation]]\nid = \"a\"\nstart = 20_000\nlabel = \"on the wire\"\n\
+                channels = [\"SWDIO\"]\n";
+    let mut h = annotated(SWD_TABLE, note);
+    let shown = |h: &Harness<'_, Arranged>| {
+        let layout = &h.state().shown.as_ref().unwrap().layout;
+        let lane = layout.notes.expect("the lane of notes");
+        let noted = (flat(&h.output().shapes).iter()).any(|s| match &s.shape {
+            egui::Shape::Text(t) => t.galley.text() == "on the wire" && lane.contains(t.pos),
+            _ => false,
+        });
+        (layout.lanes.len(), noted)
+    };
+    assert_eq!(shown(&h), (2, true));
+    h.state_mut().decoded.open(vec!["swd".into()]);
+    h.run_steps(3);
+    assert_eq!(shown(&h), (4, true));
+    h.state_mut().decoded.open(vec![]);
+    h.state_mut().lanes = vec![0, 2, 3];
+    h.run_steps(3);
+    assert_eq!(shown(&h), (2, false), "SWDIO hidden by the host");
+}

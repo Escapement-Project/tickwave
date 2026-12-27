@@ -224,11 +224,12 @@ fn shown(changed: bool) -> (tempfile::TempDir, Context, App) {
 /// have a change not saved.
 fn add_a_note(app: &mut App, ctx: &Context) {
     annotations(app, ctx);
-    let plot = (quiet(app, ctx).into_iter())
-        .find(|(l, _)| l.starts_with("Plot."))
-        .unwrap()
-        .1;
-    click(app, ctx, plot.center());
+    let nodes = quiet(app, ctx);
+    let find = |starts| nodes.iter().find(|(l, _)| l.starts_with(starts));
+    let plot = find("Plot.").unwrap().1;
+    // On a channel's row, or in the room under a decoder's, whose items take a click.
+    let y = find("Height of").map_or(plot.bottom() + 20.0, |(_, edge)| edge.top() - 8.0);
+    click(app, ctx, egui::pos2(plot.center().x, y));
     // A new annotation starts at A once A has snapped, which the viewer's thread looks up.
     until(app, ctx, "cursor A", |app| {
         app.capture

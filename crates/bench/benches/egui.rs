@@ -31,12 +31,12 @@
 //! And `decoded_frame`, a frame of the graph with its decode on the bench's swd-long capture
 //! (`Capture::SwdLong`), drawn as egui's `frame_times` test draws a decode: SWCLK and SWDIO in
 //! lanes under SWD, ADIv5 and MEM-AP's tracks and the side panel, 1,920 points wide, the pass
-//! finished, over 440 reads in the middle, about as crowded as the tracks still draw boxes in.
-//! Its wires painted by who drives them (the default), with the pointer away or resting on a
-//! read's box; and unpainted.
+//! finished, over 380 reads in the middle, about as crowded as the tracks still draw boxes in.
+//! Every decoder open, its wires painted by who drives them (the default), with the pointer away or
+//! resting on a read's box; and unpainted. And with every decoder shut, as a recording opens.
 //!
 //! And `decoded_roles`, the painted frame with SWD's three driver roles each in a colour of the
-//! host's own, as a host with role tokens draws them, so a row's stretches differ: over the 440
+//! host's own, as a host with role tokens draws them, so a row's stretches differ: over the 380
 //! reads (`coloured`), where the lanes draw solid, and over 40 of them (`zoomed_40`), where SWDIO
 //! draws its lines.
 //!
@@ -408,10 +408,9 @@ version = 1
 inputs = { accesses = { analysis = "adi" } }
 "#;
 
-/// Reads of the window, and the read in the window's middle. The plot is 1,448 points wide at this
-/// layout. Over that width, `frame_times` on this capture with SWD and ADIv5 finds 463 transfers
-/// in the widest window that still draws boxes; 440 reads stay under it.
-const WINDOW_READS: i64 = 440;
+/// Reads of the window, and the read in the window's middle. Over 440 reads, SWD's rows count their
+/// items at this layout and draw no boxes.
+const WINDOW_READS: i64 = 380;
 const MIDDLE_READ: i64 = 2000;
 /// Ticks a read.
 const READ: i64 = 48 * SWD_PERIOD;
@@ -428,8 +427,8 @@ struct Decoded {
     time: f64,
 }
 
-/// The decoded graph's frame, the pointer moved where it rests; with the plot's ends and the
-/// top of its first track, whether a box's hover text shows, and the window it drew.
+/// The decoded graph's frame, the pointer moved where it rests; with the plot's ends and top,
+/// whether a box's hover text shows, and the window it drew.
 fn decoded(d: &mut Decoded) -> (egui::FullOutput, (f32, f32, f32), bool, Option<Range<i64>>) {
     let Decoded {
         host,
@@ -461,11 +460,7 @@ fn decoded(d: &mut Decoded) -> (egui::FullOutput, (f32, f32, f32), bool, Option<
             false => ui.add(graph.painted(&[])),
         };
         if let Some(s) = Graph::shown(&r) {
-            drawn = (
-                s.plot.start,
-                s.plot.end,
-                r.rect.bottom() + ui.spacing().item_spacing.y,
-            );
+            drawn = (s.plot.start, s.plot.end, r.rect.top());
             window = Some(s.window);
         }
     });
@@ -480,16 +475,25 @@ fn finished(d: &Decode) -> bool {
     matches!(d.progress(), Progress::Running(r) if r.iter().all(|x| x.finished.is_some()))
 }
 
-/// swd-long's decode, its pass finished, its window the reads around the middle one, painted
-/// where `painted`; the pointer on that read's box where `pointed`.
-fn decoded_landed((painted, pointed): (bool, bool)) -> Decoded {
+/// swd-long's decode, its pass finished, its window the reads around the middle one, its decoders
+/// open, painted where `painted`; the pointer on that read's box where `pointed`.
+fn decoded_landed(how: (bool, bool)) -> Decoded {
+    swd_long(how, true)
+}
+
+/// `decoded_landed`, painted, its decoders shut.
+fn shut(_: ()) -> Decoded {
+    swd_long((true, false), false)
+}
+
+fn swd_long((painted, pointed): (bool, bool), open: bool) -> Decoded {
     let ctx = egui::Context::default();
     let path = Capture::SwdLong.path(DIR);
     let viewer = Viewer::open(&ctx, &path).unwrap();
     let start = 10 + (SWD_BEFORE + MIDDLE_READ * 48) * SWD_PERIOD - WINDOW_READS / 2 * READ;
     let mut state = ViewState::default();
     state.window = Window::At(start..start + WINDOW_READS * READ);
-    let open = move || {
+    let opener = move || {
         let file = std::fs::File::open(&path)?;
         Ok(Arc::new(Recording::open(
             Arc::new(file),
@@ -497,7 +501,11 @@ fn decoded_landed((painted, pointed): (bool, bool)) -> Decoded {
         )?))
     };
     let recipe = Recipe::parse(SWD).unwrap();
-    let decode = Decode::start(&ctx, DecodeOptions::default(), registry(), recipe, open);
+    let mut opened = DecodeState::default();
+    if open {
+        opened.open(recipe.analyses.iter().map(|a| a.id.clone()).collect());
+    }
+    let decode = Decode::start(&ctx, DecodeOptions::default(), registry(), recipe, opener);
     let mut d = Decoded {
         host: Host {
             palette: Palette::from_visuals(&egui::Visuals::dark()),
@@ -513,7 +521,7 @@ fn decoded_landed((painted, pointed): (bool, bool)) -> Decoded {
             button: None,
         },
         decode,
-        state: DecodeState::default(),
+        state: opened,
         pointer: None,
         painted,
         time: 0.0,
@@ -535,14 +543,14 @@ fn decoded_landed((painted, pointed): (bool, bool)) -> Decoded {
     }
     assert!(quiet == 5, "the decode never settled");
     if pointed {
-        // The middle read's box: its middle, in the first of the tracks' rows that holds it.
+        // The middle read's box: its middle, in the first row down that holds it.
         let (left, right, top) = drawn;
         let w = start..start + WINDOW_READS * READ;
         let middle = 10 + (SWD_BEFORE + MIDDLE_READ * 48) * SWD_PERIOD + READ / 2;
         let per = (w.end - w.start) as f32 / (right - left);
         let x = left + (middle - w.start) as f32 / per;
         // A second of frames at rest: the box's hover text shows once egui's tooltip delay passes.
-        let on = (0..8).find(|&row| {
+        let on = (0..40).find(|&row| {
             d.pointer = Some(Pos2::new(x, top + (row as f32 + 0.5) * ROW));
             (0..60).map(|_| decoded(&mut d).2).last().unwrap()
         });
@@ -557,6 +565,7 @@ fn decoded_landed((painted, pointed): (bool, bool)) -> Decoded {
 #[bench::crowded(args = ((true, false),), setup = decoded_landed)]
 #[bench::pointed(args = ((true, true),), setup = decoded_landed)]
 #[bench::unpainted(args = ((false, false),), setup = decoded_landed)]
+#[bench::shut(args = ((),), setup = shut)]
 fn decoded_frame(mut d: Decoded) -> Decoded {
     black_box(decoded(&mut d));
     d
