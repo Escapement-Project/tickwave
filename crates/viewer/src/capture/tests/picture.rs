@@ -138,6 +138,9 @@ fn a_picture_takes_the_decoded_tracks_and_leaves_the_panel() {
             matches!(d.progress(), escapement_tickwave_egui::Progress::Running(_))
         })
     });
+    // The decoder's every row, which start folded into one.
+    let (_, state) = scene.decoding.decode.as_mut().unwrap();
+    state.open(vec!["wire".to_string()]);
     let t = taken(&mut scene);
     for track in ["SWD", "transfers", "errors"] {
         assert_eq!(t.holds(track), Some(true), "{track} in {:?}", t.of);
