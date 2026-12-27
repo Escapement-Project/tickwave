@@ -910,7 +910,7 @@ fn items(
                     alpha: PART,
                 });
             }
-            outlines.push(outline(x0, y0, x1 - x0, y1 - y0, Paint::Role("hair")));
+            outlines.push(outline(x0, y0, x1 - x0, y1 - y0, Paint::Role("ink-2")));
             let mid = (y0 + y1) / 2.0 + 4.0;
             if let Some(elements) = &part.elements {
                 // Its bits: each cell's start ticked, its value in the cell's middle.

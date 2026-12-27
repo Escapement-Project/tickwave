@@ -939,7 +939,7 @@ impl Track<'_> {
         let p = self.palette;
         let axis = |t: Tick| self.map.axis_saturating(t) as f64;
         let kind = self.schema.kind(item.id.kind);
-        let rule = Stroke::new(1.0, p.hair);
+        let rule = Stroke::new(1.0, p.ink_2);
         for f in &item.fields {
             let Some(span) = f.span else { continue };
             let (x0, x1) = (s.x(axis(span.start)), s.x(axis(span.end)));
@@ -1324,6 +1324,44 @@ pub(crate) mod tests {
         out.textures_delta.clear();
         let fills = out.shapes.iter().flat_map(|c| fills(&c.shape)).collect();
         (fills, palette)
+    }
+
+    /// Zoomed in, an item's bits stand out as its box does: outlined in the same ink, as zoomed out
+    /// both rows are filled in the same.
+    #[test]
+    fn an_items_bits_are_outlined_as_its_box_is() {
+        use escapement_tickwave_decode::{FieldDecl, FieldId, FieldType, KindDecl, Store, Val};
+        let data = FieldDecl::new("data", FieldType::Word { bits: 8 });
+        let schema = Schema::new(vec![KindDecl::new("word").with_fields(vec![data])]);
+        let mut store = Store::with_keep(vec![all()]);
+        let items = store.fill(&schema, None, |out| {
+            let mut item = out.item(KindId(0), 10);
+            item.part(FieldId(0), Val::Word(0x5a), Span { start: 10, end: 90 });
+            item.close(90);
+        });
+        items.unwrap();
+        let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
+        let density = Density::of(&schema, store.items(), &map, condition);
+        let shown = Shown::new(0..100, 0.0..100.0);
+        let palette = Palette::from_visuals(&egui::Visuals::dark());
+        let labels = Labels::default();
+        let items = store.items();
+        let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            let of = (&schema, items, &density, &labels, &palette);
+            ui.add(Track::new(&shown, "t", of.0, of.1, of.2, of.3, of.4, map).parts(true));
+        });
+        out.textures_delta.clear();
+        let outlines: Vec<(Rect, Stroke)> = (out.shapes.iter())
+            .filter_map(|c| match &c.shape {
+                Shape::Rect(r) if !r.stroke.is_empty() => Some((r.rect, r.stroke)),
+                _ => None,
+            })
+            .collect();
+        let [(item, of_item), (bits, of_bits)] = outlines[..] else {
+            panic!("a box and its bits: {outlines:?}");
+        };
+        assert!(in_row(&item, 0.0) && in_row(&bits, 1.0));
+        assert_eq!(of_bits, of_item);
     }
 
     /// Whether `r` lies in the track's `row`th strip from its top.
