@@ -2,7 +2,7 @@
 //! and reader here share, so a value, a code's bytes and a product come out the same everywhere.
 
 use crate::header::{AnalogCoding, Derived, Exact, IntCoding, Op, Scale, Stored, code_value};
-use crate::model::Sample;
+use crate::model::{Batch, Sample};
 
 /// A block's samples of one analog channel, in the type it stores: f32 values for an `f32` or a
 /// `codes` channel, f64 values, or an `int` channel's codes.
@@ -16,12 +16,7 @@ pub enum Values {
 
 impl Values {
     pub fn len(&self) -> usize {
-        match self {
-            Self::F32(v) => v.len(),
-            Self::F64(v) => v.len(),
-            Self::U64(v) => v.len(),
-            Self::I64(v) => v.len(),
-        }
+        self.as_batch().len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -38,7 +33,16 @@ impl Values {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = Sample> + '_ {
-        (0..self.len()).map(|i| self.get(i).expect("inside"))
+        self.as_batch().iter()
+    }
+
+    pub fn as_batch(&self) -> Batch<'_> {
+        match self {
+            Self::F32(v) => Batch::F32(v),
+            Self::F64(v) => Batch::F64(v),
+            Self::U64(v) => Batch::U64(v),
+            Self::I64(v) => Batch::I64(v),
+        }
     }
 
     /// The f32 values of an `f32` or `codes` channel; None for any other.
@@ -164,6 +168,73 @@ macro_rules! by_width {
             _ => $f::<8>($($arg),*),
         }
     };
+}
+
+/// The low `W` bytes of each of `codes`.
+fn put_low<const W: usize>(section: &mut Vec<u8>, codes: impl ExactSizeIterator<Item = u64>) {
+    let from = section.len();
+    section.resize(from + W * codes.len(), 0);
+    for (at, code) in section[from..].as_chunks_mut::<W>().0.iter_mut().zip(codes) {
+        at.copy_from_slice(&code.to_le_bytes()[..W]);
+    }
+}
+
+/// Each of `samples`' bytes together: a float whole, a code's `width` low bytes.
+fn put_bytes(out: &mut Vec<u8>, samples: Batch<'_>, width: usize) {
+    match samples {
+        Batch::F32(v) => out.extend(v.iter().flat_map(|v| v.to_le_bytes())),
+        Batch::F64(v) => out.extend(v.iter().flat_map(|v| v.to_le_bytes())),
+        Batch::U64(v) => by_width!(width, put_low(out, v.iter().copied())),
+        Batch::I64(v) => by_width!(width, put_low(out, v.iter().map(|&c| c as u64))),
+    }
+}
+
+/// `put` for each of `samples`: false, and the section as it was, where `misfit` or `code_of`
+/// refuses one of them.
+pub fn put_batch(section: &mut Vec<u8>, samples: Batch<'_>, coding: AnalogCoding) -> bool {
+    let fit = match (samples, coding) {
+        (
+            Batch::F32(v),
+            AnalogCoding::Codes {
+                bits,
+                scale,
+                offset,
+            },
+        ) => {
+            let from = section.len();
+            let limit = f64::from(1u32 << bits);
+            // A few at a time, their codes apart from their bytes: the compiler vectorises both.
+            let mut codes = [0; 64];
+            for some in v.chunks(codes.len()) {
+                let mut fit = true;
+                for (code, &v) in codes.iter_mut().zip(some) {
+                    let exact;
+                    (*code, exact) = code_at(v, (scale, offset), limit);
+                    fit &= exact;
+                }
+                if !fit {
+                    section.truncate(from);
+                    return false;
+                }
+                let codes = codes[..some.len()].iter().map(|&c| u64::from(c));
+                by_width!(coding.sample_len(), put_low(section, codes));
+            }
+            return true;
+        }
+        (Batch::F32(_), AnalogCoding::F32) | (Batch::F64(_), AnalogCoding::F64) => true,
+        (Batch::U64(v), AnalogCoding::Int(int)) if !int.signed => {
+            int.holds(i128::from(v.iter().fold(0, |all, &c| all | c)))
+        }
+        // A negative code's bits turned over: a code fits where that does.
+        (Batch::I64(v), AnalogCoding::Int(int)) if int.signed => int.holds(i128::from(
+            v.iter().fold(0, |all, &c| all | (c ^ (c >> 63))),
+        )),
+        _ => false,
+    };
+    if fit {
+        put_bytes(section, samples, coding.sample_len());
+    }
+    fit
 }
 
 /// A section of codes, each `width` bytes together, as byte planes: every code's lowest byte,

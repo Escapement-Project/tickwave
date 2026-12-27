@@ -81,11 +81,11 @@ at the finish. By default the compression of every other frame is spread over th
 record is made, on the caller's thread. A frame is cut into slices of 8 KiB of decoded bytes from
 its start. While any frame is pending, every call, `take_output` included, compresses the next
 slice, and the slices after it while they fit in 8 KiB together, so no call does much work however
-large a block is. `edges`, which takes many edges in one call, compresses a slice for each of them,
-as single calls would, so no more waits after it than after those. Each slice ends a zstd block
-inside the frame, so the frame's bytes depend on the data, the level and the slice, never on how the
-calls fall. Its records leave in file order: a record waits behind the frames before it, so a
-flush's known-through record leaves only after the bytes of that flush's blocks. A closed block
+large a block is. `edges` and `samples`, which take many items in one call, compress a slice for
+each of them, as single calls would, so no more waits after them than after those. Each slice ends a
+zstd block inside the frame, so the frame's bytes depend on the data, the level and the slice, never
+on how the calls fall. Its records leave in file order: a record waits behind the frames before it,
+so a flush's known-through record leaves only after the bytes of that flush's blocks. A closed block
 reaches the output within one call for each slice still to compress of the frames up to and
 including its own. A ready-made option compresses on other threads instead, channels in parallel,
 and gives the same bytes. A digital channel's edges are coded there too: the channel goes on in a

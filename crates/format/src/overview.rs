@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use crate::header::{AnalogCoding, DeclaredChannel, DeclaredKind, Derived, Stored};
 pub use crate::mapping::MAX_SHIFT;
-use crate::model::{Gap, Sample};
+use crate::model::{Batch, Gap, Sample};
 use crate::samples::Product;
 
 /// The step between levels, as a shift.
@@ -877,6 +877,22 @@ impl AnalogValue {
         }
     }
 
+    fn take_all(&mut self, samples: Batch<'_>) {
+        fn all<T: Num>(b: &mut Bucket<T>, samples: &[T]) {
+            // Its own, which the loop can keep in registers.
+            let mut own = *b;
+            samples.iter().for_each(|&v| own.take(v));
+            *b = own;
+        }
+        match (self, samples) {
+            (Self::F32(b), Batch::F32(v)) => all(b, v),
+            (Self::F64(b), Batch::F64(v)) => all(b, v),
+            (Self::U64(b), Batch::U64(v)) => all(b, v),
+            (Self::I64(b), Batch::I64(v)) => all(b, v),
+            (b, _) => unreachable!("samples of another type than a {b:?} bucket's"),
+        }
+    }
+
     fn fold(&mut self, next: &Self) {
         match (self, next) {
             (Self::F32(a), Self::F32(b)) => a.fold(b),
@@ -947,6 +963,29 @@ struct DigitalEvent {
 fn inside(from: i128, to: i128, span: (i64, i64)) -> u64 {
     let (a, b) = (from.max(i128::from(span.0)), to.min(i128::from(span.1)));
     if b > a { (b - a) as u64 } else { 0 }
+}
+
+/// How many of `n` items are `inside`, the first of them and those after it up to some place:
+/// looked for around `guess`.
+fn count_inside(n: usize, guess: usize, inside: impl Fn(usize) -> bool) -> usize {
+    // Item `low - 1` is inside, and item `high` isn't.
+    let (mut low, mut high) = (1, n);
+    let mut step = 1;
+    let mut next = guess.clamp(1, n) - 1;
+    while low < high {
+        if next < low || next >= high {
+            next = low + (high - low) / 2;
+        }
+        if inside(next) {
+            low = next + 1;
+            next += step;
+        } else {
+            high = next;
+            next = next.saturating_sub(step);
+        }
+        step *= 2;
+    }
+    low
 }
 
 enum Intake {
@@ -1492,6 +1531,28 @@ impl Ladder {
                 v.take(sample);
                 events.push_back((bucket, v));
             }
+        }
+    }
+
+    /// `sample` for each of `samples`, the `i`th at axis tick `at(i)`, in order.
+    pub fn samples(&mut self, samples: Batch<'_>, at: impl Fn(usize) -> i64) {
+        let shift = self.finest;
+        let Intake::Analog { stored, events } = &mut self.intake else {
+            unreachable!("samples on an analog channel")
+        };
+        let (mut rest, mut from, mut last) = (samples, 0, 1);
+        while !rest.is_empty() {
+            let bucket = at(from) as u64 >> shift;
+            debug_assert!(bucket >= self.base, "a sample in a settled bucket");
+            // Samples lie evenly, so a bucket holds about as many as the one before it.
+            let n = count_inside(rest.len(), last, |i| at(from + i) as u64 >> shift == bucket);
+            let (inside, after) = rest.split_at(n);
+            if events.back().is_none_or(|&(b, _)| b != bucket) {
+                events.push_back((bucket, AnalogValue::empty(*stored)));
+            }
+            let (_, value) = events.back_mut().expect("the bucket just made sure of");
+            value.take_all(inside);
+            (rest, from, last) = (after, from + n, n);
         }
     }
 

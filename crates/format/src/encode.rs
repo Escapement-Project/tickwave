@@ -9,7 +9,7 @@ use std::io::Write;
 use std::ops::Range;
 use std::sync::Arc;
 
-use self::feed::{Feed, Items, Runs};
+use self::feed::{Feed, Held, Items, Runs};
 use crate::header::{AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceHeader};
 use crate::mapping::{self, Mapping, Spacing};
 use crate::model::{ChannelData, Grid, Recording, Samples};
@@ -196,8 +196,7 @@ pub fn encode_to(
                 feeds.push(match copied(i)? {
                     Some((blocks, next)) => Items::copied(blocks, next, gaps, None),
                     None => Items::Digital {
-                        edges: d.edges,
-                        held: Vec::new(),
+                        edges: Held::new(d.edges),
                         gaps,
                     },
                 });
@@ -237,8 +236,7 @@ pub fn encode_to(
                         Items::copied(blocks, next, VecDeque::new(), Some(runs))
                     }
                     None => Items::Analog {
-                        samples: a.samples.into_samples(),
-                        held: Vec::new(),
+                        samples: feed::held(a.samples),
                         // A grid past 2^16 is refused with the declaration.
                         grid: Grid::new(a.period, a.phase).unwrap_or(Grid::WHOLE),
                         runs,

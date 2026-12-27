@@ -28,7 +28,7 @@ use crate::header::{
 };
 use crate::index::{Due, Entry, Row, Table, TableIndex, TableWriter};
 use crate::mapping::Mapping;
-use crate::model::{Break, Gap, Grid, Sample};
+use crate::model::{Batch, Break, Gap, Grid, Sample};
 use crate::overview::{self, Column, Ladder, Pair, Settled, Unpaired};
 use crate::parts::{Part, PartRow, placed_span};
 use crate::record::{
@@ -254,6 +254,9 @@ pub use crate::record::MAX_WAITING_GAPS;
 /// The most edges `Writer::edges` takes in one step: few enough that a step is short, and that a
 /// block near its target has room for them all, at 10 bytes each.
 const EDGES_AT_ONCE: usize = 1 << 14;
+
+/// The most samples `Writer::samples` takes in one step.
+const SAMPLES_AT_ONCE: usize = 1 << 12;
 
 /// Where frames are compressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2384,6 +2387,98 @@ impl Writer {
     /// its run and the period.
     pub fn sample(&mut self, c: usize, value: impl Into<Sample>) -> Result<(), WriteError> {
         self.sample_one(c, value.into())
+    }
+
+    /// `sample` for each of `samples`, in order: the file is the one those calls would write. A
+    /// recorder with many samples at hand gives them here, at a fraction of those calls' cost.
+    /// Where a sample is refused, those before it are in.
+    pub fn samples<'a>(
+        &mut self,
+        c: usize,
+        samples: impl Into<Batch<'a>>,
+    ) -> Result<(), WriteError> {
+        let mut rest: Batch<'a> = samples.into();
+        while !rest.is_empty() {
+            self.check_failed()?;
+            self.check_channel(c)?;
+            // The sample that starts a run goes in alone.
+            let starts = match &self.chans[c].data {
+                Data::Analog(a) => a.next_run.is_some(),
+                Data::Digital(_) => true,
+            };
+            let most = if starts { 1 } else { SAMPLES_AT_ONCE };
+            let (some, after) = rest.split_at(most.min(rest.len()));
+            rest = after;
+            if starts || !self.take_samples(c, some) {
+                // One at a time, which says what is wrong with the one refused.
+                some.iter().try_for_each(|s| self.sample_one(c, s))?;
+                continue;
+            }
+            self.mark_full(c);
+            if !self.queue.is_empty() {
+                // What the single calls would compress, so no more waits than after them.
+                self.compress(some.len() * SLICE)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes `samples` into channel `c`'s open block and run together. False, and nothing taken,
+    /// where one of them can't go in, or needs a block closed before it.
+    fn take_samples(&mut self, c: usize, samples: Batch<'_>) -> bool {
+        let n = samples.len();
+        let Some((from, to, run)) = self.lets_in(c, n) else {
+            return false;
+        };
+        let ch = &mut self.chans[c];
+        let Data::Analog(a) = &mut ch.data else {
+            unreachable!("`lets_in` lets samples in an analog channel alone")
+        };
+        if !samples::put_batch(&mut a.open, samples, a.coding) {
+            return false;
+        }
+        let (index, size) = (a.count, a.open.len());
+        a.count += n as u64;
+        ch.hasher.samples(samples);
+        let (map, grid) = (ch.map, a.grid);
+        // Whole ticks apart, as nearly every channel's are, they need no more than this.
+        let whole = grid.d() == 1 && map.m().den() == 1;
+        let apart = whole.then(|| grid.step() * u128::from(map.m().num()));
+        let apart = apart.and_then(|apart| i64::try_from(apart).ok());
+        let at = |i: usize| match apart {
+            Some(apart) => from + i as i64 * apart,
+            None => axis_in(&map, grid, run, index + i as u64),
+        };
+        let ladder = self.ochans[c].ladder.as_mut();
+        ladder
+            .expect("a ladder until the finish")
+            .samples(samples, at);
+        if ch.items == 0 {
+            ch.first_tick = from;
+        }
+        ch.items += n as u32;
+        ch.size = size;
+        ch.last_tick = to;
+        true
+    }
+
+    /// The first and last axis tick of analog channel `c`'s next `n` samples and the run they lie
+    /// on, where `sample` would let each of them in whatever its value, and none needs a block
+    /// closed before it. None for an operand of a derived channel, whose samples pair one at a time.
+    fn lets_in(&self, c: usize, n: usize) -> Option<(i64, i64, Break)> {
+        let ch = &self.chans[c];
+        let Data::Analog(a) = &ch.data else {
+            return None;
+        };
+        let run = *a.runs.back()?;
+        let last = a.count + n as u64 - 1;
+        // The mapping keeps their order, so the rest lie between these two.
+        let at = |index| self.place_units(c, a.grid.place(run, index), a.grid).ok();
+        let (from, to) = (at(a.count)?, at(last)?);
+        ch.is_open_at(from, self.promise, || self.name(c)).ok()?;
+        let fits = ch.size + n * a.coding.sample_len() <= MAX_BLOCK;
+        let alone = self.operand_of[c].is_empty();
+        (alone && fits && !self.options.promise_with_items).then_some((from, to, run))
     }
 
     /// `sample`, compiled in this crate whatever the caller's type, so the item path inlines.

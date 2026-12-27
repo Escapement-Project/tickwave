@@ -1092,7 +1092,8 @@ For Rust hosts, `Writer::edges` takes many of a channel's edges in one call and 
 fell behind: it takes about a quarter of their time. `Writer::channels` lends out the digital
 channels, to fill from several threads at once, and the file stays the same. With
 `Compression::Offload`, a block's edges are coded on the other threads too, so closing one no longer
-holds up its caller.
+holds up its caller. `Writer::samples` takes many of an analog channel's samples in one call, in the
+type it stores them in.
 
 Long digital channels read faster, in both viewers and on the command line. In the native viewer and
 on the command line, so do the samples a scope stored as whole numbers, and a persistence view of an
