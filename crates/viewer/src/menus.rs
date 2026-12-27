@@ -52,6 +52,8 @@ pub(crate) struct Pressed {
     pub(crate) save: bool,
     /// Another way to save the notes.
     pub(crate) save_to: Option<Elsewhere>,
+    /// Discard changes….
+    pub(crate) discard: bool,
     pub(crate) new_window: bool,
     pub(crate) close: bool,
     /// The page of Help's window to open, or to shut.
@@ -260,10 +262,10 @@ fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Pressed) -> Opti
     let words = "Use the setup of a recording…";
     pressed.setup = entry(ui, words, None, Some(SETUP), setup);
     ui.separator();
-    let saves = on
-        .capture
-        .as_ref()
-        .map(|c| (c.to_save().err(), c.uncopied()));
+    let saves = on.capture.as_mut().map(|capture| {
+        capture.read_notes(ui.ctx());
+        (capture.to_save().err(), capture.uncopied())
+    });
     let (save, copy) = saves.map_or((nothing, nothing), |(save, copy)| {
         (save.or(on.asked), copy.or(on.asked))
     });

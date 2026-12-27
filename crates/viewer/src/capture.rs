@@ -7,6 +7,7 @@ mod followed;
 mod handed;
 mod left;
 mod navigating;
+mod notes_tab;
 mod panel;
 mod readout;
 mod right_click;
@@ -82,9 +83,8 @@ const NO_CHANNEL: &str = "Choose a channel to display first";
 const SAVING: &str = "It's being saved";
 const BY_ADDRESS: &str =
     "A recording opened by its address can't be merged: download it, then open the file";
-/// The document's own words, which has no change in it.
-const NOT_SAVED: &str = "Changes not saved";
-const UNREAD: &str = "Press Edit first, which reads the notes";
+const UNREAD: &str = "The notes are being read";
+const UNREADABLE: &str = "The notes couldn't be read: New… in Annotations says why";
 
 /// What Save writes.
 #[derive(Debug, PartialEq, Eq)]
@@ -462,7 +462,7 @@ impl Capture {
             (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
         }
         (self.folding).read_tables(&self.viewer, &self.channels);
-        (self.navigating.navigation).load(ctx, Arc::clone(&self.viewer));
+        (self.navigating.navigation).load(ctx, vec![Arc::clone(&self.viewer)]);
         // For the timing harness: the panel open from the first frame.
         #[cfg(feature = "figures")]
         if std::env::var_os("TICKWAVE_FIGURES_MEASUREMENTS").is_some() {
@@ -512,29 +512,24 @@ impl Capture {
     pub(super) fn follow_document(&mut self, ctx: &egui::Context) {
         self.take_recipe(ctx);
         if let Some(shaping) = self.stage.shaping() {
-            let moves = (shaping.shape.moves().into_iter())
+            let moves: Vec<_> = (shaping.shape.moves().into_iter())
                 .filter_map(|(c, d)| Some((self.channels.get(c)?.name.clone(), d)))
                 .collect();
+            self.navigating.navigation.shaped(&moves);
             self.annotating.editing.shaped(moves);
         }
+        let chosen = self.navigating.navigation.selected_id();
+        // One that only the list has, as its writer's on a recording followed, goes with none.
+        let chosen =
+            chosen.filter(|id| (self.annotating.editing.document()).is_some_and(|d| d.has(id)));
         match self.annotating.editing.poll(ctx) {
-            Some(Landed::Shown { .. } | Landed::Discarded { .. }) if self.show_notes(ctx) => {}
             Some(Landed::Shown { aliases }) => {
-                self.navigating
-                    .navigation
-                    .reload(ctx, Arc::clone(&self.viewer));
-                self.folding.read_tables(&self.viewer, &self.channels);
-                *self.annotating.viewed() = self.annotating.read_sidecar();
-                if aliases {
+                if self.take_notes(ctx) && aliases {
                     self.decoding.restart();
                 }
             }
             Some(Landed::Discarded { aliases, tables }) => {
-                self.navigating
-                    .navigation
-                    .reload(ctx, Arc::clone(&self.viewer));
-                self.folding.read_tables(&self.viewer, &self.channels);
-                *self.annotating.viewed() = self.annotating.read_sidecar();
+                let aliases = self.take_notes(ctx) && aliases;
                 self.decoding.take_back(
                     ctx,
                     &self.source,
@@ -554,16 +549,44 @@ impl Capture {
                 self.before = None;
                 self.annotating.sidecar = Some(sidecar);
                 self.annotating.placed = placed;
-                self.annotating.brought = None;
                 self.read_at = SystemTime::now();
                 *self.annotating.viewed() = self.annotating.read_sidecar();
             }
             None => {}
         }
-        if let Some(show) = self.annotating.editing.take_show() {
-            self.navigating
-                .show(&mut self.state, &show.id, Some(show.at), self.length);
+        let navigation = &mut self.navigating.navigation;
+        // One deleted goes from the panel at once, not once the catalog is read again.
+        if let (Some(document), Some(id)) = (self.annotating.editing.document(), chosen)
+            && !document.has(&id)
+        {
+            navigation.unselect();
         }
+        if let Some(id) = self.annotating.editing.take_left()
+            && navigation.selected_id().as_ref() != Some(&id)
+        {
+            navigation.select_id(&id);
+        }
+        if let Some(id) = self.annotating.editing.take_show() {
+            let to = self.navigating.navigation.destination(&id);
+            self.navigating.show(&mut self.state, &id, to, self.length);
+        }
+        let plot = self.plot();
+        if let Some(document) = self.annotating.editing.document_mut() {
+            document.spanned(&plot);
+        }
+        self.shut_form();
+    }
+
+    /// Takes in the document's notes as they are now. Whether the decoders can read an alias of one of
+    /// their items among them: a recording followed is read with none until it's finished.
+    fn take_notes(&mut self, ctx: &egui::Context) -> bool {
+        self.read_list(ctx);
+        if self.show_notes() {
+            return false;
+        }
+        self.folding.read_tables(&self.viewer, &self.channels);
+        *self.annotating.viewed() = self.annotating.read_sidecar();
+        true
     }
 
     /// Where the decoders differ from those last bound or written, their tables go into the
@@ -572,10 +595,6 @@ impl Capture {
         let Some((decode, _)) = &self.decoding.decode else {
             return;
         };
-        // They go into the finished recording's.
-        if self.stage.followed().is_some() {
-            return;
-        }
         let recipe = decode.recipe();
         if recipe == self.decoding.recipe {
             return;
@@ -588,24 +607,22 @@ impl Capture {
     /// The decoders' tables' TOML into the document, or why they can't be written, which the
     /// state line then says: the sidecar read first where it isn't.
     fn write_recipe(&mut self, ctx: &egui::Context, text: Result<String, String>) {
-        self.open_document(ctx, None);
+        self.open_document(ctx);
         self.annotating.editing.take_recipe(ctx, text);
     }
 
-    /// Reads the sidecar into the editor on a worker, where it isn't read or being read; the
-    /// document opens on annotation `selected_id`.
-    fn open_document(&mut self, ctx: &egui::Context, selected_id: Option<String>) {
+    /// Reads the sidecar into the document on a worker, where it isn't read or being read.
+    fn open_document(&mut self, ctx: &egui::Context) {
         if matches!(self.annotating.editing, Editing::Idle | Editing::Failed(_)) {
             self.annotating.editing = match self.edited(ctx) {
-                Ok((source, viewer, sidecar)) => Editing::open(
+                Ok((source, viewer)) => Editing::open(
                     ctx,
                     source,
                     viewer,
-                    sidecar,
+                    self.annotating.sidecar.clone(),
                     self.channels.clone(),
-                    selected_id,
                     annotation_edit::Mode {
-                        placed: self.annotating.placed && self.stage.followed().is_none(),
+                        placed: self.annotating.placed,
                         held: self.stage.shaping().is_some(),
                     },
                 ),
@@ -614,22 +631,12 @@ impl Capture {
         }
     }
 
-    /// Opens or closes the editor; opening it the first time reads the sidecar on a worker.
-    fn toggle_editor(&mut self, ctx: &egui::Context) {
-        if self.annotating.editor_open {
-            self.open_document(ctx, self.navigating.navigation.selected_id());
-        }
-    }
-
     /// What another in its place, or the window's close, would lose of the annotations: all of
     /// `editing_changed`, or the notes' changes alone where the decoders are `kept` for the recording
     /// to open with again.
     pub fn editing_lost(&self, kept: bool) -> bool {
         match kept {
-            true => {
-                self.annotating.brought.is_some()
-                    || (self.annotating.editing.document()).is_some_and(Document::notes_changed)
-            }
+            true => (self.annotating.editing.document()).is_some_and(Document::notes_changed),
             false => self.editing_changed(),
         }
     }
@@ -647,11 +654,7 @@ impl Capture {
     /// The annotation document has changes not saved: on a capture shaped, there are notes or
     /// decoders on it.
     pub fn editing_changed(&self) -> bool {
-        if self.stage.followed().is_some() {
-            return !self.decoding.running().analyses.is_empty() || self.editing_lost(true);
-        }
         match self.annotating.editing.document() {
-            _ if self.annotating.brought.is_some() => true,
             Some(d) if d.held() => d.notes() > 0 || !self.decoding.recipe.analyses.is_empty(),
             Some(d) => d.changed(),
             None => false,
@@ -741,8 +744,10 @@ impl Capture {
     /// Decodes `recipe`, as a decoder added in the decoder dialog does.
     #[cfg(test)]
     pub fn decode_with(&mut self, ctx: &egui::Context, recipe: Recipe) {
+        let written = self.decoding.recipe.clone();
         self.decoding
             .start(ctx, &self.source, &self.annotating.viewed, recipe);
+        self.decoding.recipe = written;
     }
 
     /// The span on the axis of the decoded item `citation` names, selected and shown, as `--at`
@@ -826,20 +831,16 @@ impl Capture {
     }
 
     /// The status at the foot where no problem shows: how far a Save has got, what the navigation
-    /// is under way with, else, with the editor closed (open, it says so itself), where a copy of
-    /// the notes went, or the save state while there are changes not saved or why the decoders'
-    /// change didn't go into the sidecar, else what reading the annotations left out, or what a
-    /// conversion found.
+    /// is under way with, else where a copy of the notes went, or their save state while there are
+    /// changes not saved, why the decoders' change didn't go into the sidecar, or while the form is
+    /// open, that they are; else what reading the annotations left out, or what a conversion found.
     pub fn status_line(&self) -> Option<String> {
         let saving = || self.stage.shaping().and_then(Shaping::saves);
-        let notes = self.unseen().and_then(|d| {
-            let state = (d.changed() || d.unwritten().is_some()).then(|| d.state());
+        let notes = self.annotating.editing.document().and_then(|d| {
+            let says = d.changed() || d.unwritten().is_some() || self.annotating.editor_open;
+            let state = Some(d.state()).filter(|state| says && !state.is_empty());
             d.notice().map(str::to_owned).or(state)
         });
-        let document = self.annotating.editing.document();
-        let brought = self.annotating.brought.is_some() && !document.is_some_and(Document::changed);
-        // The editor has no change of its own to say then.
-        let notes = notes.or(brought.then(|| NOT_SAVED.into()));
         (saving().or_else(|| self.navigating.status()))
             .or(notes)
             .or_else(|| self.navigating.left_out_line())
@@ -857,7 +858,12 @@ impl Capture {
         }
     }
 
-    /// The annotation document while the editor, which says how it stands, isn't shown.
+    /// Whether the form of a note is open.
+    pub fn editing(&self) -> bool {
+        self.annotating.editor_open
+    }
+
+    /// The annotation document while its form, which says what went wrong, isn't shown.
     fn unseen(&self) -> Option<&Document> {
         let shown = self.annotating.editor_open && self.tabs.open == Some(Tab::Annotations);
         (self.annotating.editing.document()).filter(|_| !shown)
@@ -956,13 +962,24 @@ impl Capture {
     /// The notes have changes that a Save of their own writes: a capture's go into the recording
     /// its own Save writes.
     pub fn notes_changed(&self) -> bool {
-        match self.stage.followed() {
-            Some(_) => self.editing_changed(),
-            None => {
-                let changed = |d: &Document| d.changed() && !d.held();
-                self.annotating.brought.is_some()
-                    || (self.annotating.editing.document()).is_some_and(changed)
-            }
+        let changed = |d: &Document| d.changed() && !d.held();
+        (self.annotating.editing.document()).is_some_and(changed)
+    }
+
+    /// Whether the notes' changes can be put back now.
+    pub fn discards(&self) -> bool {
+        self.notes_changed()
+            && self
+                .annotating
+                .editing
+                .document()
+                .is_some_and(Document::idle)
+    }
+
+    /// Asks whether to put the notes and the decoders back as they were last saved.
+    pub fn ask_discard(&mut self) {
+        if let Some(document) = self.annotating.editing.document_mut() {
+            document.ask_discard();
         }
     }
 
@@ -974,14 +991,15 @@ impl Capture {
             (None, _) if self.stage.followed().is_some() && self.editing_changed() => {
                 Err(UNFINISHED)
             }
-            (None, Some(notes)) => {
-                let unsaved = match self.annotating.brought {
-                    Some(_) => notes.uncopied(),
-                    None => notes.unsaved(),
-                };
-                unsaved.map_or(Ok(Saves::Notes), Err)
-            }
+            (None, Some(notes)) => notes.unsaved().map_or(Ok(Saves::Notes), Err),
             (None, None) => Err(annotation_edit::NOTHING_TO_SAVE),
+        }
+    }
+
+    /// Has the notes read, where nothing has: the File menu, which saves them elsewhere.
+    pub fn read_notes(&mut self, ctx: &egui::Context) {
+        if self.unnoted().is_none() && matches!(self.annotating.editing, Editing::Idle) {
+            self.open_document(ctx);
         }
     }
 
@@ -991,7 +1009,10 @@ impl Capture {
             (Stage::Merge { .. }, _) => Some(MERGE_UNEDITED),
             (Stage::Shaped(_), _) => Some(annotation_edit::HELD),
             (Stage::Followed(_), _) => Some(UNFINISHED),
-            (_, None) => Some(UNREAD),
+            (_, None) => Some(match self.annotating.editing {
+                Editing::Failed(_) => UNREADABLE,
+                _ => UNREAD,
+            }),
             (_, Some(notes)) => notes.uncopied(),
         }
     }
@@ -1313,7 +1334,7 @@ impl Capture {
     /// change is under way.
     #[cfg(test)]
     pub fn edit(&mut self, ctx: &egui::Context, op: escapement_tickwave_format::edit::Op) -> bool {
-        self.open_document(ctx, None);
+        self.open_document(ctx);
         self.annotating.editing.apply(ctx, op)
     }
 
@@ -1415,7 +1436,7 @@ impl Capture {
         self.tabs = shown.tabs;
         self.annotating.editor_open = shown.annotating.editor_open;
         if self.annotating.editor_open || self.annotating.sidecar.is_some() {
-            self.open_document(ctx, None);
+            self.open_document(ctx);
         }
     }
 
@@ -1742,10 +1763,10 @@ impl Capture {
                 if has_trace {
                     graph = graph.height(height - tracks);
                 }
-                // While editing, the lane stays, saying so where it holds nothing. Closed, it stays
-                // while the annotations hold any: `Notes::Annotated` alone keeps its first
-                // layout's decision, so a capture opened with none would lose the lane as the
-                // editor that gave it its first note closes.
+                // While the form is open, the lane stays, saying so where it holds nothing. Closed,
+                // it stays while the annotations hold any: `Notes::Annotated` alone keeps its first
+                // layout's decision, so a capture opened with none would lose the lane as the form
+                // that gave it its first note closes.
                 if self.annotating.editor_open {
                     graph = graph.notes(Notes::Always).empty_notes(EMPTY_LANE);
                 } else if self.navigating.navigation.annotated() {
@@ -1772,7 +1793,7 @@ impl Capture {
                         self.bring(ui.ctx(), Tab::Annotations);
                         // While editing, the form takes it, asking first where it has changes.
                         if self.annotating.editor_open {
-                            self.annotating.editing.pick_id(&note.id);
+                            self.annotating.editing.pick_id(&note.id, false);
                         }
                     }
                     #[cfg(feature = "figures")]

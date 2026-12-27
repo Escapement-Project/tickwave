@@ -2,6 +2,7 @@
 //! can type over, and the Measure tab.
 
 use eframe::egui::{self, Rect, Response, Ui, vec2};
+use escapement_tickwave_egui::panel::{end, joined};
 use escapement_tickwave_egui::view::Answer;
 use escapement_tickwave_egui::view::readouts::{format_interval, format_rate};
 use escapement_tickwave_egui::{Graph, Palette};
@@ -292,10 +293,9 @@ impl Capture {
         // The cursor line needs A, and with A unplaced the Measure tab's only line is the
         // selection's.
         let copyable = cursor || (span && self.tabs.open == Some(Tab::Measure));
-        let button = |ui: &Ui, words| {
-            egui::Button::new(words).corner_radius(look::end(ui, words == "Clear"))
-        };
-        look::joined(ui, |ui| {
+        let button =
+            |ui: &Ui, words| egui::Button::new(words).corner_radius(end(ui, words == "Clear"));
+        joined(ui, |ui| {
             let clear = button(ui, "Clear");
             if ui
                 .add_enabled(cursor || span || trim.is_some(), clear)

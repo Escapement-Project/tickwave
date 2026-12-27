@@ -273,7 +273,7 @@ fn a_zipped_recording_decodes_and_edits_through_its_bytes() {
     }
     let hand = opened_with(&path).remove(0).unwrap_or_default();
     assert!(hand.contains("from-a-zip"), "{hand}");
-    scene.open_document(&ctx, None);
+    scene.open_document(&ctx);
     let text = loop {
         scene.whole(vec![]);
         if let Some(doc) = scene.annotating.editing.document() {

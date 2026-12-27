@@ -20,7 +20,7 @@ use escapement_tickwave_view::readouts::finest_step;
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{
-    Answer, Bytes, Cache, ChannelInfo, Error, MarkerQuery, Query, Recording,
+    Answer, Bytes, Cache, ChannelInfo, Error, MarkerAnswer, MarkerQuery, Query, Recording, notes,
 };
 
 use crate::cursors::{Found, PendingSeek, SEEKS, Seek};
@@ -191,17 +191,18 @@ pub(crate) struct Facts {
 }
 
 impl Facts {
-    /// What a frame reads of `r`, its annotations from `notes` where it is given
-    /// (`Viewer::annotate_from`). Its roles, stored view and overlays come from its bundle alone,
-    /// read the first time, no annotation part with them; a bundle that doesn't read declares
-    /// none. Where a graph shapes it, `moves` the moves `r` is read with, each channel's span
-    /// too, which may read a channel's list in pages.
+    /// What a frame reads of `r`, and of `notes` whose annotations show beside those of a live one
+    /// (`Viewer::annotate_from`), which declares nothing itself. Its roles, stored view and overlays
+    /// come from its bundle alone, read the first time, no annotation part with them; a bundle that
+    /// doesn't read declares none. Where a graph shapes it, `moves` the moves `r` is read with, each
+    /// channel's span too, which may read a channel's list in pages.
     fn of(
         r: &Recording,
         notes: Option<&Recording>,
         live: bool,
         moves: Option<&[(usize, i64)]>,
     ) -> Self {
+        let annotated = r.annotated() || notes.is_some_and(Recording::annotated);
         let notes = notes.unwrap_or(r);
         let spans = moves.map(|moves| {
             let d = |c: usize| moves.iter().find(|m| m.0 == c).map_or(0, |m| m.1);
@@ -216,7 +217,7 @@ impl Facts {
             timebase: r.timebase(),
             step: finest_step(r.timebase(), r.sources()),
             channels: r.channels().into(),
-            markers: notes.annotated(),
+            markers: annotated,
             live,
             length: r.length(),
             roles: notes.roles().unwrap_or_default().into(),
@@ -284,7 +285,7 @@ struct Slot {
     update_failure: Option<String>,
     #[cfg(feature = "live")]
     snapshot: Option<Snapshot>,
-    /// The recording whose annotations stand in for those of the one being written
+    /// The recording whose annotations show beside those of the one being written
     /// (`Viewer::annotate_from`), and whether it was given since the facts were last read.
     #[cfg(feature = "live")]
     notes: (Option<Arc<Recording>>, bool),
@@ -742,13 +743,14 @@ impl Viewer {
         self.shared.wake.notify_all();
     }
 
-    /// Shows the annotations of `notes` in place of those of the recording being written, with
-    /// their roles, trace colour and overlays; with None, its own again. `annotate` takes them from
+    /// Shows the annotations of `notes` beside those of the recording being written, with their
+    /// roles, trace colour and overlays; with None, its own alone again. `annotate` takes them from
     /// a sidecar, which a recording isn't read with before it is finished: this takes them from
     /// a finished one of the same timebase and channels, such as one the host writes in memory
     /// with no data in it, read with the sidecar the reader edits. It asks nothing of `notes` but
-    /// its annotations. The graph asks again for the same view. They hold until this is
-    /// called again, or a `reopen` opens the finished file; a viewer of a finished one takes none.
+    /// its annotations, which the lane and the rows show; a list of markers (`MarkerQuery::list`)
+    /// has the recording's own alone. The graph asks again for the same view. They hold until this
+    /// is called again, or a `reopen` opens the finished file; a viewer of a finished one takes none.
     #[cfg(feature = "live")]
     pub fn annotate_from(&self, notes: Option<Recording>) {
         let mut slot = self.shared.slot();
@@ -1543,11 +1545,13 @@ fn query_job(shared: &Shared, job: Job, live: bool) {
                 None => recording.query(&query, &job.cancel),
             }
             .and_then(|mut answer| {
-                if let Some(notes) = &notes {
+                if let Some(notes) = notes.filter(|notes| notes.annotated()) {
                     // The annotations alone: over the same window and columns, no channel's data.
                     let mut of_them = Query::new(query.window.clone(), query.columns);
                     (of_them.markers, of_them.aligned) = (query.markers.clone(), query.aligned);
-                    answer.markers = notes.query(&of_them, &job.cancel)?.markers;
+                    (of_them.markers.list, of_them.markers.successor_of) = (None, None);
+                    let theirs = notes.query(&of_them, &job.cancel)?.markers;
+                    put_beside(&mut answer.markers, theirs);
                 }
                 Ok((answer, query, maps, from_held))
             })
@@ -1566,6 +1570,17 @@ fn query_job(shared: &Shared, job: Job, live: bool) {
         drop(slot);
         shared.ctx.request_repaint();
     }
+}
+
+/// Puts `theirs`, the annotations given for a recording being written, beside its `own`, which
+/// paint nothing.
+fn put_beside(own: &mut MarkerAnswer, theirs: MarkerAnswer) {
+    own.window.total += theirs.window.total;
+    own.window.entries.extend(theirs.window.entries);
+    (own.window.entries).sort_by(|a, b| notes::by_time(&a.annotation, &b.annotation));
+    own.paints = theirs.paints;
+    let anywhere = own.notes_anywhere.zip(theirs.notes_anywhere);
+    own.notes_anywhere = anywhere.map(|(own, theirs)| own || theirs);
 }
 
 /// `m`'s pulse with the edges it lacks found in `r`, the span its channel is known over around

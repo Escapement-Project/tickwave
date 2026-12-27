@@ -107,7 +107,8 @@ impl Decoding {
             return;
         };
         if let Some((later, began)) = self.later.take() {
-            if !read_all(&later) {
+            // Taken before it draws what is drawn, the rows would show counts for a moment.
+            if !read_all(&later) || !decode.matched_by(&later) {
                 self.later = Some((later, began));
                 return;
             }

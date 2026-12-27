@@ -178,9 +178,20 @@ edge of your own.
 
 In the native viewer, five tabs down the right edge open one panel beside the plot: Channels, Decoders,
 Annotations, Measure and Recording. They have what was in the toolbar's menus and in panels under and
-beside the plot. Each channel has a ⋯ with the menu of its row, each decoder a card with its settings,
+beside the plot. Each channel has a ⋯ with the menu of its row, each decoder a row with its settings,
 and the readings at the cursors a card a channel. The panel's edge drags. Save, what's under way and
 what went wrong are in the row at the bottom, after the cursors' times.
+
+In Decoders and Annotations, what you click in the list shows under it, with a bar between them to drag.
+For something decoded, that was in a tab of its own, and for a note, behind Edit, which had a second list
+in another order. New… writes a note, and Alt+↑ and Alt+↓ move one in its file. The dialogs have room
+round what they hold, their fields in line, and at night a darker window behind them, not a brighter one.
+In a small window, the buttons of a decoder's settings stay in sight.
+
+For Rust hosts, `PanelState::tab` and `Tab` are gone: `PanelState::text` says whether the panel lists the
+items or their text, and `PanelState::split` where the item selected starts under them. `Palette` has a
+`backdrop` and a `title`. The modules `modal` and `split` draw a dialog, and a list with what's chosen in
+it, as the panel and the decoder dialog are.
 
 For Rust hosts, `Place::Host` leaves the decode's panel to a host, which draws it with `Decode::panel`.
 `Decode::analyses`, `Decode::settings`, `DecodeState::edit_decoder` and `DecodeState::take_picked` are
@@ -189,6 +200,9 @@ rows'.
 
 In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
 value wraps inside the panel.
+
+A decoded row no longer goes empty for a moment in the native viewer while you zoom. Until the items of
+the new stretch are decoded, it shows how many there are.
 
 A note's text shows to whoever opens the recording. In both viewers it's there when you point at the
 note, and on a page a click also opens the panel on it. New annotation covers the span between

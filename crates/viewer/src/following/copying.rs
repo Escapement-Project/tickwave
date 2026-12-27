@@ -43,11 +43,8 @@ struct Copy {
     known: i64,
     /// How far the data goes that was copied.
     end: i64,
-    annotations: Vec<Annotation>,
+    annotations: usize,
 }
-
-/// One of the recording's own annotations: what wrote it, and its line of JSON.
-pub type Annotation = (String, String);
 
 pub fn writer(d: Declaration) -> Result<Writer, WriteError> {
     Writer::new(d, WriteOptions::default().with_level(LEVEL))
@@ -72,9 +69,9 @@ impl Copier {
         self.copy.as_ref().map(|c| c.writer.declaration())
     }
 
-    /// The annotations copied since they were last taken.
-    pub fn take_annotations(&mut self) -> Vec<Annotation> {
-        (self.copy.as_mut()).map_or_else(Vec::new, |c| std::mem::take(&mut c.annotations))
+    /// How many annotations the copy has.
+    pub fn annotations(&self) -> usize {
+        self.copy.as_ref().map_or(0, |c| c.annotations)
     }
 
     /// The copy as it stands. What it covers is in the file once `write` wrote it.
@@ -173,13 +170,13 @@ impl Copy {
             open: vec![false; n],
             known: 0,
             end: 0,
-            annotations: Vec::new(),
+            annotations: 0,
         })
     }
 
     fn annotate(&mut self, source: &str, line: &str) -> Result<(), Error> {
         (self.writer).carried_annotation(source, serde_json::from_str(line)?)?;
-        self.annotations.push((source.into(), line.into()));
+        self.annotations += 1;
         Ok(())
     }
 

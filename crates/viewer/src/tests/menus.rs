@@ -169,10 +169,13 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Night",
     ];
     let help = ["Keys F1", "The documentation", "About tickwave"];
+    let mut recording = recording;
+    recording.capture.as_mut().unwrap().read_notes(&ctx);
+    noted(&mut recording, &ctx);
     // How many of File's and of View's are off. Open recent is, but for the capture, which was dropped.
     let of = [
         (app(None), [11, 9], "nothing"),
-        (recording, [6, 0], "a recording"),
+        (recording, [4, 0], "a recording"),
         (shaped, [5, 0], "a capture"),
         (merge, [7, 0], "a merge"),
     ];
@@ -194,6 +197,33 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
             let said: Vec<_> = grey.iter().map(|n| (&n.label, &n.says)).collect();
             assert_eq!(grey.len(), off, "{menu} with {what} open: {said:#?}");
         }
+    }
+}
+
+/// Frames until the notes of the recording `app` shows are read.
+fn noted(app: &mut App, ctx: &Context) {
+    until(app, ctx, "the notes", |app| {
+        app.capture.as_ref().unwrap().document().is_some()
+    });
+}
+
+/// What the File menu saves of a recording's notes needs them read, and opening it has them read,
+/// whatever else is open: the entries come on in it.
+#[test]
+fn the_file_menu_has_the_notes_read() {
+    let ctx = desktop_context();
+    let mut app = showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
+    let saves = [
+        "Save the sidecar on its own…",
+        "Save a copy of the recording with the notes…",
+    ];
+    let capture = app.capture.as_ref().unwrap();
+    assert!(capture.document().is_none() && capture.uncopied().is_some());
+    after(&mut app, &ctx, WIDE, vec![alt(Key::F)]);
+    noted(&mut app, &ctx);
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    for save in saves {
+        assert!(!find(&nodes, save).off, "{save}");
     }
 }
 
@@ -276,9 +306,9 @@ fn a_menu_taller_than_the_window_scrolls() {
     }
 }
 
-/// Save stands at the toolbar's end while the notes have changes, and nothing else in the window
-/// moves as it comes and goes, however the row wraps, what the toolbar says last of all; nor does
-/// the row as a menu opens.
+/// Save stands at the foot's end while the notes have changes, and Discard changes… before it.
+/// Nothing else in the window moves as they come and go, however the foot wraps, what it says last
+/// of all; nor does the bar as a menu opens.
 #[test]
 fn nothing_moves_as_save_comes_and_goes() {
     let dir = copies(&[("identify-swd.tickwave", "identify-swd.tickwave")]);
@@ -297,7 +327,7 @@ fn nothing_moves_as_save_comes_and_goes() {
             assert_eq!(none, open, "{control}, {size}");
         }
     }
-    // What shows at each size, but for Save, and where.
+    // What shows at each size, but for Save and Discard, and where.
     let shown = |app: &mut App, saves: bool| -> Vec<Vec<(String, egui::Rect)>> {
         let each = |&size: &egui::Vec2| {
             app.error = Some(long.into());
@@ -305,6 +335,9 @@ fn nothing_moves_as_save_comes_and_goes() {
             let save = nodes.iter().position(|n| n.label == "Save");
             let save = save.map(|k| nodes.remove(k).rect.right());
             assert_eq!(save, saves.then_some(size.x - 12.0), "Save's end, {size}");
+            let had = nodes.len();
+            nodes.retain(|n| !n.label.starts_with("Discard"));
+            assert_eq!(had - nodes.len(), usize::from(saves), "Discard, {size}");
             let mut said: Vec<_> = (nodes.into_iter())
                 .filter(|n| n.role != Role::TextRun)
                 .map(|n| (n.label + &n.value, n.rect))
@@ -344,8 +377,10 @@ fn the_save_key_saves_what_there_is_to_save() {
     let save = || vec![tapped(Key::S, CTRL)];
     let (_dir, ctx, mut app) = shown(true);
     let form = after(&mut app, &ctx, WIDE, vec![]);
+    let label = (form.iter()).find(|n| n.role == Role::Label && n.value == "Label");
+    let under = label.expect("the form's first field").rect.top() - 10.0;
     let field = (form.iter())
-        .filter(|n| n.role == Role::TextInput)
+        .filter(|n| n.role == Role::TextInput && n.rect.top() > under)
         .min_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
         .expect("the form's first field");
     after(
@@ -361,7 +396,7 @@ fn the_save_key_saves_what_there_is_to_save() {
         vec![vec![Event::Text("words".into())]],
     );
     after(&mut app, &ctx, WIDE, save());
-    let says = "The form in Edit has changes: press its Add or Apply first";
+    let says = "The form in Annotations has changes: press its Add or Apply first";
     assert_eq!(app.error.as_deref(), Some(says));
     assert!(capture_of(&app).unsaved());
     let nodes = after(&mut app, &ctx, WIDE, vec![]);
@@ -370,8 +405,8 @@ fn the_save_key_saves_what_there_is_to_save() {
     run_until(&mut app, &ctx, WIDE, "the change", |app| {
         capture_of(app).document().unwrap().idle()
     });
-    let edit = find(&nodes, "Edit").rect.center();
-    after(&mut app, &ctx, WIDE, crate::testing::click(edit));
+    let done = find(&nodes, "Done").rect.center();
+    after(&mut app, &ctx, WIDE, crate::testing::click(done));
     after(&mut app, &ctx, WIDE, save());
     run_until(&mut app, &ctx, WIDE, "the save", |app| {
         !capture_of(app).unsaved()
@@ -386,11 +421,11 @@ fn the_save_key_saves_what_there_is_to_save() {
     assert!(to.exists());
 }
 
-/// With the editor closed the toolbar says where a copy of the notes went, or why it didn't.
+/// With the form closed the foot says where a copy of the notes went, or why it didn't.
 #[test]
 fn the_toolbar_says_what_became_of_a_copy() {
     let (dir, ctx, mut app) = shown(true);
-    press_edit(&mut app, &ctx);
+    press(&mut app, &ctx, "Done");
     let to = dir.path().join("copy.tickwave");
     let gone = dir.path().join("no such folder").join("copy.tickwave");
     for (to, says) in [(&to, "Saved "), (&gone, "")] {

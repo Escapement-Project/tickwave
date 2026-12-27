@@ -1,27 +1,26 @@
-//! The reader's notes on a recording followed: edited over a finished recording that stands in for it,
-//! and put with those of the finished one once it's there.
+//! The reader's notes and decoders on a recording followed: edited over a finished recording that
+//! stands in for it, and put with those of the finished one once it's there.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui;
+use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::Viewer;
-use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
-use escapement_tickwave_format::edit::{self, Fields, Op};
-use escapement_tickwave_import::sidecar;
+use escapement_tickwave_format::annotations;
+use escapement_tickwave_format::edit::Fields;
 
 use super::Followed;
-use crate::annotation_edit::Editing;
+use crate::annotation_edit::{Document, Editing, Mode};
 use crate::capture::{Capture, Stage};
 use crate::explain::Failure;
-use crate::sidecar::Sidecar;
-use crate::source::{Converted, Hand, Source};
+use crate::left::{Changed, Left};
+use crate::source::{Converted, Source};
 
 /// What the notes are edited over, as a live recording is read with no sidecar.
 pub(super) struct StandIn {
     source: Source,
-    pub(super) viewer: Arc<Viewer>,
+    viewer: Arc<Viewer>,
 }
 
 impl StandIn {
@@ -30,48 +29,26 @@ impl StandIn {
     }
 }
 
-/// What the notes are edited over, and the sidecar they start from.
-type Edited = (Source, Arc<Viewer>, Option<Arc<Sidecar>>);
+/// What the reader has on a recording followed, which goes with it to the finished one.
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct Kept {
+    notes: Vec<Fields>,
+    decoders: Recipe,
+}
+
+impl Kept {
+    /// How the finished recording opens with the decoders, beside its own.
+    pub(super) fn left(&self) -> Left {
+        let (saved, mine) = (Vec::new(), self.decoders.to_tables());
+        Left {
+            decoders: (!mine.is_empty()).then_some(Changed { saved, mine }),
+            ..Left::default()
+        }
+    }
+}
 
 fn words(why: impl std::fmt::Display) -> String {
     why.to_string()
-}
-
-/// The sidecar the recording `source` holds, which `viewer` shows, else one with nothing in it.
-fn held(source: &Source, viewer: &Viewer) -> Result<Sidecar, String> {
-    let path = sidecar::beside(&source.path());
-    let bundle = viewer.recording(|r| r.bundled_sidecar(MAX_BUNDLE));
-    if let Some(bundle) = bundle.map_err(words)? {
-        return Sidecar::from_bundle(path, bundle.files);
-    }
-    let id = viewer.recording(|r| r.content_id()).ok_or("it has no id")?;
-    let start = Op::Start {
-        recording: source.name(),
-        recording_id: id.to_string(),
-    };
-    Ok(Sidecar {
-        path,
-        hand: edit::edit("", &start).map_err(words)?,
-        files: Vec::new(),
-    })
-}
-
-/// `text` with `notes` after its own, one whose id it has already under another.
-fn with(mut text: String, notes: Vec<Fields>) -> Result<String, edit::Error> {
-    let own = edit::fields(&text)?;
-    let after = own.len();
-    let mut taken: HashSet<String> = own.into_iter().filter_map(|note| note.id).collect();
-    for (index, mut fields) in (after..).zip(notes) {
-        if let Some(id) = &fields.id
-            && taken.contains(id)
-        {
-            let free = (2..).map(|k| format!("{id}-{k}"));
-            fields.id = free.into_iter().find(|id| !taken.contains(id));
-        }
-        taken.extend(fields.id.clone());
-        text = edit::edit(&text, &Op::Insert { index, fields })?;
-    }
-    Ok(text)
 }
 
 impl Followed {
@@ -98,73 +75,92 @@ impl Followed {
 }
 
 impl Capture {
-    /// What the editor opens over.
-    pub(in crate::capture) fn edited(&mut self, ctx: &egui::Context) -> Result<Edited, String> {
+    /// What the document is read from and shown in.
+    pub(in crate::capture) fn edited(
+        &mut self,
+        ctx: &egui::Context,
+    ) -> Result<(Source, Arc<Viewer>), String> {
         let Stage::Followed(followed) = &mut self.stage else {
-            let sidecar = self.annotating.sidecar.clone();
-            return Ok((self.source.clone(), Arc::clone(&self.viewer), sidecar));
+            return Ok((self.source.clone(), Arc::clone(&self.viewer)));
         };
         let over = followed.stand_in(ctx, &self.source)?;
-        let sidecar = held(&over.source, &over.viewer)?;
-        let (source, viewer) = (over.source.clone(), Arc::clone(&over.viewer));
-        Ok((source, viewer, Some(Arc::new(sidecar))))
+        Ok((over.source.clone(), Arc::clone(&over.viewer)))
     }
 
-    /// Shows the notes on a recording followed as they are now, where it's one.
-    pub(in crate::capture) fn show_notes(&mut self, ctx: &egui::Context) -> bool {
+    /// Has the list read again what the viewers show: on a recording followed, the reader's notes
+    /// and its writer's.
+    pub(in crate::capture) fn read_list(&mut self, ctx: &egui::Context) {
+        let followed = self.stage.followed();
+        let notes = followed.and_then(|f| Some(Arc::clone(&f.stand_in.as_ref()?.viewer)));
+        let from = notes.into_iter().chain([Arc::clone(&self.viewer)]);
+        (self.navigating.navigation).reload(ctx, from.collect());
+    }
+
+    /// Shows the document's notes over a recording followed. False where it's a finished one,
+    /// whose own viewer has them.
+    pub(in crate::capture) fn show_notes(&self) -> bool {
         let Some(over) = self.stage.followed().and_then(|f| f.stand_in.as_ref()) else {
             return false;
         };
-        let viewer = Arc::clone(&over.viewer);
-        self.viewer
-            .annotate_from(viewer.recording(|r| r.moved(&[])).ok());
-        self.navigating.navigation.reload(ctx, viewer);
+        let notes = over.viewer.recording(|r| r.moved(&[]));
+        self.viewer.annotate_from(notes.ok());
         true
     }
 
-    /// The reader's notes on a recording followed; none while they're being read or changed, or
-    /// the form in the editor has some that isn't in them.
-    pub(super) fn settled(&self) -> Option<Vec<Fields>> {
-        match &self.annotating.editing {
-            Editing::Idle | Editing::Failed(_) => Some(Vec::new()),
-            Editing::Loading { .. } => None,
-            Editing::Ready(notes) if notes.occupied().is_some() => None,
-            Editing::Ready(notes) => edit::fields(&notes.carrying().0).ok(),
-        }
+    /// What the reader has on a recording followed; none while a note is being read or changed, or
+    /// a question about them waits. The form goes with it as it is.
+    pub(super) fn kept(&self) -> Option<Kept> {
+        let notes = match &self.annotating.editing {
+            Editing::Idle | Editing::Failed(_) => Vec::new(),
+            Editing::Loading { .. } => return None,
+            Editing::Ready(document) => document.settled()?.to_vec(),
+        };
+        Some(Kept {
+            notes,
+            decoders: self.decoding.running(),
+        })
     }
 
-    /// What keeps the finished recording from its place: a note in the form, most of all.
-    pub fn waits(&self) -> Option<String> {
-        self.stage.followed()?.finished.as_ref()?;
-        let why = self.annotating.editing.document()?.occupied()?;
-        Some(format!("Finished. {why}."))
-    }
-
-    /// This recording, just opened from its file, with `notes` after its own: they're kept nowhere
-    /// yet.
-    pub(super) fn bringing(self, ctx: &egui::Context, notes: Vec<Fields>) -> Result<Self, Failure> {
-        let name = self.source.name();
-        let failed = |why: String| Failure::Other {
-            message: format!("Could not put the notes on {name}: {why}"),
-        };
-        let own = match &self.annotating.sidecar {
-            Some(sidecar) => Sidecar::clone(sidecar),
-            None => held(&self.source, &self.viewer).map_err(failed)?,
-        };
-        let put = Arc::new(Sidecar {
-            hand: with(own.hand.clone(), notes).map_err(|why| failed(words(why)))?,
-            path: own.path.clone(),
-            files: own.files.clone(),
+    /// This recording, just opened from its file, with what is `kept` beside its own notes and
+    /// decoders, as changes not saved.
+    pub(super) fn bringing(mut self, kept: &Kept) -> Result<Self, Failure> {
+        let opened = Document::open(
+            self.source.clone(),
+            Arc::clone(&self.viewer),
+            self.annotating.sidecar.clone(),
+            self.channels.clone(),
+            None,
+            Mode {
+                placed: self.annotating.placed,
+                held: false,
+            },
+        );
+        let recipe = self.decoders_of(&kept.left());
+        let changed = recipe != self.decoding.saved_recipe();
+        let text = changed.then(|| annotations::recipe_text(&recipe.to_tables()));
+        let brought = opened.and_then(|mut document| {
+            let aliases = document.bring(&kept.notes, text)?;
+            Ok((document, aliases))
         });
-        let hand = Some(Hand::Read(put));
-        let mut opened = Self::open_source(ctx, self.source.clone(), hand)?;
-        if let (None, Some(problems)) = (&opened.annotating.sidecar, &opened.annotating.problems) {
-            return Err(failed(problems.lines.join("; ")));
+        let (document, aliases) = match brought {
+            Ok(brought) => brought,
+            Err(why) if *kept == Kept::default() => {
+                self.annotating.editing = Editing::Failed(why);
+                return Ok(self);
+            }
+            Err(why) => {
+                let name = self.source.name();
+                return Err(Failure::Other {
+                    message: format!("Could not put the notes on {name}: {why}"),
+                });
+            }
+        };
+        self.annotating.editing = Editing::Ready(Box::new(document));
+        self.decoding.recipe = recipe;
+        *self.annotating.viewed() = self.annotating.read_sidecar();
+        if aliases {
+            self.decoding.restart();
         }
-        opened.annotating.brought = Some(Arc::new(own));
-        if let Some(problems) = self.annotating.problems {
-            opened.annotating.problems = Some(problems);
-        }
-        Ok(opened)
+        Ok(self)
     }
 }

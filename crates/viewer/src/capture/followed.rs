@@ -10,15 +10,14 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::{Viewer, Window};
-use escapement_tickwave_format::edit::Fields;
 
-use self::notes::StandIn;
+use self::notes::{Kept, StandIn};
 use super::{Capture, Opened, Stage};
+use crate::annotation_edit::Editing;
 use crate::explain::Failure;
 use crate::facts;
 use crate::following::{Following, Stands, Started};
 use crate::keys;
-use crate::left::{Changed, Left};
 use crate::source::{Hand, Source};
 
 /// Why what reads a finished recording is off while one is followed.
@@ -44,14 +43,14 @@ pub struct Followed {
     /// Where the finished recording is: at its own path, or a repaired copy's.
     finished: Option<Source>,
     opening: Option<Opening>,
-    /// What the reader's notes are edited over, once there's an editor open or a note.
+    /// What the reader's notes are edited over, once they're read.
     stand_in: Option<StandIn>,
 }
 
-/// The finished recording on its way, with the notes the reader had as it began.
+/// The finished recording on its way, with what the reader had as it began.
 struct Opening {
     result: Pending<Result<Capture, Failure>>,
-    notes: Vec<Fields>,
+    kept: Kept,
 }
 
 impl Followed {
@@ -219,12 +218,12 @@ impl Capture {
             self.annotating.grew();
         }
         // The viewer takes a snapshot in its own time: the last of them are read a second time.
-        if followed.listed != [news.annotations; 2] && followed.stand_in.is_none() {
+        if followed.listed != [news.annotations; 2] {
             let since = followed.listed_at.elapsed();
             if since >= LIST {
                 followed.listed = [news.annotations, followed.listed[0]];
                 followed.listed_at = Instant::now();
-                (self.navigating.navigation).reload(ctx, self.viewer.clone());
+                self.read_list(ctx);
             }
             ctx.request_repaint_after(LIST.saturating_sub(since));
         }
@@ -232,7 +231,7 @@ impl Capture {
 
     /// Opens the finished recording, where there is one, and once it's open, takes it in.
     fn open_finished(&mut self, ctx: &egui::Context, held: bool) -> bool {
-        let settled = self.settled();
+        let kept = self.kept();
         let Stage::Followed(followed) = &mut self.stage else {
             return false;
         };
@@ -241,25 +240,19 @@ impl Capture {
         };
         let name = source.name();
         let stopped = |why: &dyn std::fmt::Display| format!("Could not open {name}: {why}");
-        let Some(notes) = settled else {
+        let Some(kept) = kept else {
             return false;
         };
         // A note since it began isn't in it.
-        let opening = (followed.opening.take()).filter(|opening| opening.notes == notes);
+        let opening = (followed.opening.take()).filter(|opening| opening.kept == kept);
         let Some(opening) = opening else {
-            let (hand, put) = (followed.hand.clone(), notes.clone());
+            let (hand, brought) = (followed.hand.clone(), kept.clone());
             let job = {
                 let ctx = ctx.clone();
-                move || {
-                    let opened = Self::open_source(&ctx, source, hand)?;
-                    match put.is_empty() {
-                        true => Ok(opened),
-                        false => opened.bringing(&ctx, put),
-                    }
-                }
+                move || Self::open_source(&ctx, source, hand)?.bringing(&brought)
             };
             match Pending::spawn(ctx, "tickwave open", job) {
-                Ok(result) => followed.opening = Some(Opening { result, notes }),
+                Ok(result) => followed.opening = Some(Opening { result, kept }),
                 Err(why) => followed.stop(stopped(&why)),
             }
             return false;
@@ -283,12 +276,13 @@ impl Capture {
             followed.stop(stopped(&"another recording took its place"));
             return false;
         }
-        self.become_finished(ctx, opened);
+        self.become_finished(ctx, opened, &opening.kept);
         true
     }
 
-    /// Takes in `opened`, what this one followed, finished: everything the reader set stays.
-    fn become_finished(&mut self, ctx: &egui::Context, opened: Self) {
+    /// Takes in `opened`, what this one followed, finished, with what was `kept`: everything the
+    /// reader set stays.
+    fn become_finished(&mut self, ctx: &egui::Context, opened: Self, kept: &Kept) {
         self.length = opened.length;
         if let Window::Follow { span } = self.state.window
             && span < self.length
@@ -302,33 +296,36 @@ impl Capture {
         self.folding = opened.folding;
         let was = std::mem::replace(&mut self.annotating, opened.annotating);
         self.annotating.editor_open = was.editor_open;
+        self.annotating.measure = was.measure;
+        self.annotating.grew();
         self.sidecar_from(was.address.map(|(url, _)| url));
-        if was.editor_open || self.annotating.brought.is_some() {
-            self.open_document(ctx, self.navigating.navigation.selected_id());
+        if let (Editing::Ready(was), Some(now)) =
+            (was.editing, self.annotating.editing.document_mut())
+        {
+            let navigation = &mut self.navigating.navigation;
+            let chosen = navigation.selected_id();
+            if let Some(id) = chosen.and_then(|id| now.renamed(&was, &id)) {
+                navigation.select_id(id);
+            }
+            now.take_form(*was);
         }
-        let mine = self.decoding.running().to_tables();
+        let left = kept.left();
         let theirs = !opened.decoding.saved_recipe().analyses.is_empty();
-        if theirs || mine.is_empty() {
-            self.decoding = opened.decoding;
-        } else {
+        match (theirs, &left.decoders) {
+            (true, Some(_)) => {
+                self.decoding = opened.decoding;
+                self.decode_as(ctx, &left);
+            }
             // The reader's go on where the recording has none.
-            self.decoding.finish(&self.source, opened.decoding);
-            self.annotating.viewed = was.viewed;
-            *self.annotating.viewed() = self.annotating.read_sidecar();
-        }
-        if theirs && !mine.is_empty() {
-            let saved = Vec::new();
-            let decoders = Some(Changed { saved, mine });
-            self.decode_as(
-                ctx,
-                &Left {
-                    decoders,
-                    ..Left::default()
-                },
-            );
+            (false, Some(_)) => {
+                self.decoding.finish(&self.source, opened.decoding);
+                self.annotating.viewed = was.viewed;
+                *self.annotating.viewed() = self.annotating.read_sidecar();
+            }
+            (_, None) => self.decoding = opened.decoding,
         }
         self.measurements.grew();
-        (self.navigating.navigation).reload(ctx, self.viewer.clone());
+        self.read_list(ctx);
     }
 
     /// End goes back to following, the window as wide as it is: called after the capture is drawn,

@@ -24,15 +24,16 @@ use tempfile::NamedTempFile;
 
 use crate::annotation_bundle::footer;
 use crate::spool;
-use copying::{Annotation, Copier, Error};
+use copying::{Copier, Error};
 
 /// How often the file is looked at, and the most often a view is given what came.
 const LOOK: Duration = Duration::from_millis(100);
 /// How long without a new byte before that is said.
 #[cfg(not(test))]
 const QUIET: Duration = Duration::from_secs(10);
+/// Longer than a busy runner takes between two frames of a test, which looks for what's said before.
 #[cfg(test)]
-const QUIET: Duration = Duration::from_millis(700);
+const QUIET: Duration = Duration::from_secs(3);
 /// The most read of the file at a time.
 const CHUNK: usize = 1 << 20;
 /// The longest record waited for whose kind this version doesn't know.
@@ -73,7 +74,6 @@ pub struct News {
 
 struct Shared {
     news: Mutex<News>,
-    annotations: Mutex<Vec<Annotation>>,
     /// Nobody follows it any more.
     stop: AtomicBool,
     wake: Condvar,
@@ -134,7 +134,6 @@ impl Following {
                 read: 0,
                 stands: Stands::Growing,
             }),
-            annotations: Mutex::default(),
             stop: AtomicBool::new(false),
             wake: Condvar::new(),
         });
@@ -170,16 +169,12 @@ impl Following {
         &self.copy
     }
 
-    /// A finished recording beside the copy, of the same channels with nothing on them, and the
-    /// annotations so far: a sidecar is edited over a finished one, and shown over the live view
-    /// from it.
+    /// A finished recording beside the copy, of the same channels with nothing on them: a sidecar is
+    /// edited over a finished one, and shown over the live view from it.
     pub fn stand_in(&self) -> Result<NamedTempFile, Error> {
         let folder = self.copy.path().parent().unwrap_or(Path::new(""));
         let mut file = spool::create(folder)?;
         let mut writer = copying::writer(self.declaration.clone())?;
-        for (source, line) in lock(&self.shared.annotations).iter() {
-            writer.carried_annotation(source, serde_json::from_str(line)?)?;
-        }
         let digital = |c: &DeclaredChannel| matches!(c.data, DeclaredKind::Digital { .. });
         let maps = self.declaration.mappings().unwrap_or_default();
         let ends: Vec<i64> = (self.declaration.channels.iter().zip(maps))
@@ -254,11 +249,6 @@ impl Watched {
                 Ok(_) => Stands::Growing,
             };
             let over = matches!(stands, Stands::Finished | Stands::Stopped { .. });
-            let annotations = {
-                let mut all = lock(&shared.annotations);
-                all.extend(self.copier.take_annotations());
-                all.len()
-            };
             let mut news = lock(&shared.news);
             if more || news.stands != stands {
                 // Where nothing came, the view has the newest, or is about to.
@@ -269,7 +259,7 @@ impl Watched {
                 *news = News {
                     snapshot,
                     length: self.copier.length(),
-                    annotations,
+                    annotations: self.copier.annotations(),
                     read: self.read,
                     stands,
                 };

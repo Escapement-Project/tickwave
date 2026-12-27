@@ -23,8 +23,13 @@ type Growing = Arc<Mutex<Vec<u8>>>;
 
 /// The recording as it is opened, drawn, `LINE` decoded beside it to its end.
 fn showing() -> (Harness<'static, Configuring>, Growing, tempfile::TempDir) {
-    let (mut h, dir) = uart_sending(SENT.0, SENT.1);
-    let growing: Growing = Arc::new(Mutex::new(uart_lines(SENT.0, SENT.1)));
+    showing_to(SENT.1)
+}
+
+/// `showing`, of a recording that ends at `end`.
+fn showing_to(end: i64) -> (Harness<'static, Configuring>, Growing, tempfile::TempDir) {
+    let (mut h, dir) = uart_sending(SENT.0, end);
+    let growing: Growing = Arc::new(Mutex::new(uart_lines(SENT.0, end)));
     let now = Arc::clone(&growing);
     let open = move || {
         let bytes = Arc::new(now.lock().unwrap().clone());
@@ -124,4 +129,92 @@ fn a_decode_that_takes_over_counts_its_run_after_the_one_before() {
     assert_eq!(later.lock().run, before, "as many runs as the one before");
     assert!(take_over(&mut h, later));
     assert!(h.state().decode.lock().run > before);
+}
+
+/// Over a window too long to decode ahead of the pass, the later one has counts alone until it is
+/// asked again after its pass: only once it draws the items this one draws is it a match, also
+/// where the window has moved since it was made.
+#[test]
+fn a_decode_made_again_matches_once_it_draws_the_items_the_one_drawn_does() {
+    let (mut h, growing, _dir) = showing_to(5_000_000);
+    let counted = |d: &Decode, window: &Range<i64>| {
+        let g = d.lock();
+        let Phase::Running(r) = &g.phase else {
+            return true;
+        };
+        r.source(0, window).counted(window, 400.0)
+    };
+    let shown = |h: &Harness<'_, Configuring>| h.state().decode.shown().unwrap();
+    stepped(&mut h, "drawn", |d| {
+        d.shown().is_some_and(|w| !counted(d, &w))
+    });
+    *growing.lock().unwrap() = uart_lines(GROWN.0, 5_500_000);
+    for moved in [false, true] {
+        let later = h.state().decode.again();
+        stepped(&mut h, "the later one's pass", |_| {
+            finished(&later) && !later.busy()
+        });
+        if moved {
+            let window = 500_000..5_000_000;
+            h.state_mut().state.window = Window::At(window.clone());
+            stepped(&mut h, "moved", |d| d.shown() == Some(window.clone()));
+        }
+        let window = shown(&h);
+        assert!(
+            counted(&later, &window),
+            "counts to begin with, moved {moved}"
+        );
+        stepped(&mut h, "matched", |d| d.matched_by(&later));
+        assert!(!counted(&later, &window), "moved {moved}");
+        assert!(take_over(&mut h, later));
+        h.run_steps(1);
+        assert!(!counted(&h.state().decode, &window), "moved {moved}");
+    }
+}
+
+/// What a recording has grown by since the one drawn read it: its track hatches there, as ahead of
+/// a pass, and the list says the decode is still read, until the later one takes its place.
+#[test]
+fn what_a_recording_has_grown_by_is_hatched_until_it_is_decoded() {
+    let (mut h, growing, dir) = showing();
+    // How far along the plot the track's hatch starts: its strokes alone slant.
+    let hatched = |h: &Harness<'_, Configuring>| {
+        let slant = |s: &egui::epaint::ClippedShape| match &s.shape {
+            egui::Shape::LineSegment { points: [a, b], .. } if a.x < b.x && a.y > b.y => {
+                Some((a.x - s.clip_rect.left()) / s.clip_rect.width())
+            }
+            _ => None,
+        };
+        (h.output().shapes.iter())
+            .filter_map(slant)
+            .reduce(f32::min)
+    };
+    let says = |h: &Harness<'_, Configuring>, words: &str| h.query_by_label(words).is_some();
+    let past = Window::At(SENT.1 + 100_000..GROWN.1);
+    assert_eq!(hatched(&h), None);
+    let bytes = uart_lines(GROWN.0, GROWN.1);
+    let path = dir.path().join("longer.tickwave");
+    std::fs::write(&path, &bytes).unwrap();
+    *growing.lock().unwrap() = bytes;
+    h.state_mut().viewer = Viewer::open(&h.ctx, &path).unwrap();
+    h.state_mut().state.window = Window::At(0..GROWN.1);
+    h.run_steps(3);
+    let (from, read) = (hatched(&h).unwrap(), SENT.1 as f32 / GROWN.1 as f32);
+    assert!(
+        (read..read + 0.02).contains(&from),
+        "from {from}, read to {read}"
+    );
+    h.state_mut().state.window = past.clone();
+    h.run_steps(3);
+    assert!(says(&h, "Still reading the decode."));
+    let later = h.state().decode.again();
+    stepped(&mut h, "matched", |d| {
+        finished(&later) && !later.busy() && d.matched_by(&later)
+    });
+    assert!(take_over(&mut h, later));
+    h.run_steps(5);
+    assert_eq!(
+        (hatched(&h), says(&h, "Still reading the decode.")),
+        (None, false)
+    );
 }

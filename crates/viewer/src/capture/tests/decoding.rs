@@ -34,9 +34,9 @@ fn an_alias_added_binds_the_decode_again() {
     }
     let selected = capture.decoding.decode.as_ref().unwrap().1.panel.selected;
     let starts = capture.decoding.starts;
-    capture.edit();
+    capture.annotations();
     capture.state.selection = Some(377_200_000..377_300_000);
-    capture.press("New annotation");
+    capture.press("New…");
     let nodes = capture.whole(vec![]);
     let reference = at(&nodes, "Reference");
     let field = egui::pos2(reference.right() + 120.0, reference.center().y);
@@ -88,9 +88,9 @@ fn a_resolved_alias_stays_resolved_through_a_reload() {
             .any(|(_, a)| a.id == "first-read" && a.end.is_some())
     };
     capture.until("first-read resolved", |c| resolved(c));
-    capture.edit();
+    capture.annotations();
     capture.state.selection = Some(377_200_000..377_300_000);
-    capture.press("New annotation");
+    capture.press("New…");
     capture.press("Add");
     capture.landed();
     capture.catalog_holds("annotation");
@@ -123,8 +123,9 @@ fn an_alias_whose_reference_changed_waits_and_keeps_no_old_place() {
     });
     let (old, _) = capture.navigating.navigation.alias("first-read").unwrap();
     assert_eq!(old, "wire/transfer/377095057");
+    capture.annotations();
     capture.navigating.navigation.select_id("first-read");
-    capture.edit();
+    capture.press("Edit");
     let nodes = capture.whole(vec![]);
     let reference = at(&nodes, "Reference");
     capture.click(egui::pos2(reference.right() + 120.0, reference.center().y));
@@ -297,7 +298,7 @@ fn decoders_that_cant_be_written_say_why() {
         std::thread::sleep(Duration::from_millis(2));
     }
     assert!(!capture.unsaved(), "nothing written");
-    capture.edit();
+    capture.annotations();
     let said = heard(&capture.whole(vec![]));
     assert!(said.iter().any(|l| l == says), "{said:?}");
 }
@@ -313,7 +314,7 @@ fn discarding_a_decoder_change_puts_the_decoders_back() {
     let mut capture = Scene::open(recording, None, egui::vec2(1400.0, 900.0));
     capture.add_swd();
     capture.until("the tables written", |c| c.unsaved());
-    capture.edit();
+    capture.annotations();
     capture.press("Discard changes…");
     capture.press("Discard changes");
     capture.landed();
@@ -344,10 +345,10 @@ fn a_decoder_change_during_another_goes_in_after_it() {
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1400.0, 900.0));
-    capture.edit();
+    capture.annotations();
     let held = annotation_edit::tests::hold(&capture.viewer);
     capture.state.selection = Some(377_000_000..377_100_000);
-    capture.press("New annotation");
+    capture.press("New…");
     capture.press("Add");
     capture.add_swd();
     capture.until("the decoders queued", |c| {
@@ -444,9 +445,9 @@ fn the_decodes_opener_reads_the_documents_text_as_it_opens() {
     let recording = dir.path().join("decoding.bundle.tickwave");
     fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
     let mut capture = Scene::open(recording.clone(), None, egui::vec2(1600.0, 900.0));
-    capture.edit();
+    capture.annotations();
     capture.state.selection = Some(377_200_000..377_300_000);
-    capture.press("New annotation");
+    capture.press("New…");
     capture.press("Add");
     capture.landed();
     let opens = opened_with(&recording).len();
@@ -663,10 +664,13 @@ fn decoders_read_a_finished_recording_with_its_sidecar() {
     let copy = dir.path().join("copy.tickwave");
     fs::copy(&path, &copy).unwrap();
     let id = Capture::open(&ctx, copy, None).unwrap().id();
-    let hand = format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n");
+    let hand =
+        format!("# Its own.\nformat = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n");
     fs::write(dir.path().join("growing.annotations.toml"), &hand).unwrap();
     let t = Instant::now();
-    while opened_with(&path).last() != Some(&Some(hand.clone())) {
+    let its_own =
+        |read: Option<Option<String>>| read.flatten().is_some_and(|s| s.contains("# Its"));
+    while !its_own(opened_with(&path).pop()) {
         capture.keep_following(&ctx, false);
         assert!(t.elapsed() < HANGS, "{:?}", opened_with(&path));
         std::thread::sleep(Duration::from_millis(2));

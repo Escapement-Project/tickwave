@@ -762,7 +762,7 @@ labels read. Then the second writes each line, with its label read through them.
 | --- | --- |
 | `citation` | `<analysis>/<kind>/<anchor>`, with `.<discriminator>` where there is one, as a citation names the item |
 | `analysis`, `kind` | the analysis's id in the recipe, and the kind's name |
-| `start`, `end` | the item's extent in axis ticks. On a cut item, `end` is how far the view draws it |
+| `start`, `end` | the item's extent in axis ticks. `start` can come before the item's first edge: an SWD transfer starts half a clock before the rise its citation names. On a cut item, `end` is how far the view draws it |
 | `cut` | what kept the decoder from seeing the end: `gap`, `recording-end`, or `too-dense` where the item's frame needed more edges than a decoder may hold. Otherwise absent |
 | `incomplete` | why it closed incomplete, the schema's cause; null when it closed complete |
 | `parent` | its parent's citation, or null |

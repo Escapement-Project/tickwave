@@ -509,7 +509,7 @@ fn a_view_draws_from_the_record_what_it_draws_from_the_pass() {
         );
         // The overview knows no item's length, so where the tally finds the items too short to
         // draw apart, the record's chain derives the window for its items to say so. The tracks
-        // draw the same, and the List tab lists that chain's items.
+        // draw the same, and the panel lists that chain's items.
         let derived = (drawn(a.state()), drawn(b.state()));
         assert_eq!(
             derived.0, derives,
@@ -519,11 +519,7 @@ fn a_view_draws_from_the_record_what_it_draws_from_the_pass() {
             derived.0 || !derived.1,
             "case {k}: a window the pass derives, the record does"
         );
-        let tabs: &[_] = match derived.0 == derived.1 {
-            true => &[crate::panel::Tab::Selected, crate::panel::Tab::List],
-            false => &[crate::panel::Tab::Selected],
-        };
-        // Zoomed in, the first item starting in the window selected in both, its tab in full.
+        // Zoomed in, the first item starting in the window selected in both, shown in full.
         let first = |v: &View| {
             let g = v.decode.lock();
             let Phase::Running(r) = &g.phase else {
@@ -541,18 +537,16 @@ fn a_view_draws_from_the_record_what_it_draws_from_the_pass() {
                 h.state_mut().decoded.panel.selected = Some((0, id));
             }
         }
-        for &tab in tabs {
-            for h in [&mut a, &mut b] {
-                h.state_mut().decoded.panel.tab = tab;
-                h.run_steps(3);
-            }
-            let (x, y) = (shapes(&a), shapes(&b));
-            assert!(
-                x == y,
-                "case {k} ({window:?}, {tab:?}): what the record draws is what the pass draws: {}",
-                differ(&x, &y)
-            );
+        for h in [&mut a, &mut b] {
+            h.state_mut().decoded.panel.collapsed = derived.0 != derived.1;
+            h.run_steps(3);
         }
+        let (x, y) = (shapes(&a), shapes(&b));
+        assert!(
+            x == y,
+            "case {k} ({window:?}): what the record draws is what the pass draws: {}",
+            differ(&x, &y)
+        );
         // Each analysis's dialog: what it decoded, but for what it takes from the record.
         let status = |h: &Harness<'_, View>| -> Vec<String> {
             (super::texts_of(&h.output().shapes).into_iter())
@@ -669,6 +663,59 @@ fn a_sparse_window_draws_counts_then_items_on_zoom() {
     asked(&mut r, near.clone(), 1000);
     assert!(!r.chains[0].to_counts);
     assert!(!r.source(0, &near).items.is_empty());
+}
+
+/// Zooming in on SWD's sessions, frame by frame, each frame drawn before its window is asked for
+/// and before what was asked for is decoded: a row whose items the pass has counted there is never
+/// left empty.
+#[test]
+fn a_row_the_pass_counted_is_never_empty_while_its_window_is_decoded() {
+    let (file, length) = swd_long();
+    let width = 400.0;
+    let mut r = bound(&file, SESSIONS);
+    while (0..r.lanes.len()).any(|k| !r.host.over(r.lanes[k].id)) {
+        assert!(r.host.step().unwrap(), "the pass goes on");
+        r.after_step();
+    }
+    let mut waited = vec![0; r.lanes.len()];
+    let mut span = length;
+    while span > 4096 {
+        let window = 0..span;
+        for ask in [false, true] {
+            if ask {
+                let asked = crate::decode::Asked {
+                    window: window.clone(),
+                    width,
+                    per_second: 1e9,
+                };
+                r.ask(&asked).unwrap();
+            }
+            for (k, waited) in waited.iter_mut().enumerate() {
+                let (lane, src) = (&r.lanes[k], r.source(k, &window));
+                let of_items = |row: usize| {
+                    (lane.schema.kinds.iter()).any(|kind| kind.row == row && !kind.summary)
+                };
+                let counted = (lane.tally.rows().iter().enumerate())
+                    .filter(|&(_, &row)| of_items(row))
+                    .map(|(n, _)| {
+                        let scale = lane.tally.row_scale(n, 0.0);
+                        lane.tally.row_count(n, scale, 0, span).0
+                    })
+                    .sum::<u64>();
+                let holds =
+                    (src.items.values()).any(|i| !lane.schema.kind(i.id.kind).unwrap().summary);
+                if counted > 0 && !holds {
+                    *waited += 1;
+                    assert!(
+                        src.counted(&window, width),
+                        "lane {k} draws none of {counted} items over {window:?}, asked {ask}"
+                    );
+                }
+            }
+        }
+        span = span * 4 / 5;
+    }
+    assert!(waited.iter().all(|&n| n > 5), "waited for {waited:?} times");
 }
 
 /// Zoomed far in by Ctrl and the wheel near the start of a capture whose reads run its whole
@@ -969,7 +1016,6 @@ fn the_record_is_read_head_first_then_a_frame_as_a_window_needs_it() {
 /// panel gives its group's count, and the session its span.
 #[test]
 fn the_summaries_show_at_once_and_a_window_closes_its_session_from_the_record_or_the_pass() {
-    use crate::panel::Tab;
     let swd = fixture("identify-swd.tickwave");
     let with = decoded(&swd, SESSIONS, SPACING);
     let all = kept(&swd, SESSIONS);
@@ -1054,7 +1100,7 @@ fn the_summaries_show_at_once_and_a_window_closes_its_session_from_the_record_or
                 .expect("the session");
             (r.held(0), transfer, session)
         };
-        h.state_mut().decoded.panel.tab = Tab::Selected;
+        h.state_mut().decoded.panel.text = false;
         h.state_mut().decoded.panel.selected = Some((1, transfer));
         h.run_steps(3);
         let texts = super::texts_of(&h.output().shapes);
@@ -1871,7 +1917,6 @@ fn pan_to_drawn() {
 #[test]
 #[ignore = "writes pictures where TICKWAVE_SHOTS says"]
 fn shots() {
-    use crate::panel::Tab;
     let Some(dir) = std::env::var_os("TICKWAVE_SHOTS").map(PathBuf::from) else {
         return;
     };
@@ -1947,7 +1992,7 @@ fn shots() {
             .unwrap()
     };
     h.state_mut().decoded.panel.selected = Some((0, id));
-    h.state_mut().decoded.panel.tab = Tab::Selected;
+    h.state_mut().decoded.panel.text = false;
     shoot(&mut h, "3-window-from-the-record.png");
     super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
     // Its dialog again, which says what the chain takes from the record now.

@@ -208,7 +208,7 @@ fn a_decoders_unsaved_setting_is_told_from_the_saved_one() {
 
 /// The document saved to its file, by the editor's Save.
 fn save(scene: &mut Scene) {
-    scene.edit();
+    scene.annotations();
     scene.press("Save");
     scene.until("the save", |s| !s.unsaved());
 }

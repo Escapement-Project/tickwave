@@ -512,10 +512,10 @@ fn a_copy_reads_as_a_finished_recording_at_any_time() {
     }
 }
 
-/// What the notes are edited over has the recording's channels and its own annotations, and takes a
+/// What the notes are edited over has the recording's channels and nothing on them, and takes a
 /// note anywhere.
 #[test]
-fn the_stand_in_has_the_channels_and_the_annotations() {
+fn the_stand_in_has_the_channels_alone() {
     let dir = tempfile::tempdir().unwrap();
     let mut recorder = Recorder::new(dir.path().join("run.tickwave"));
     recorder.write(500);
@@ -529,13 +529,7 @@ fn the_stand_in_has_the_channels_and_the_annotations() {
     let bytes = Arc::new(File::open(file.path()).unwrap());
     let read = Recording::open(bytes, Cache::new(1 << 20)).unwrap();
     assert_eq!(read.channels(), at.1.channels());
-    let marks = read.markers(0..i64::MAX, None, 9);
-    let ids: Vec<&str> = marks
-        .entries
-        .iter()
-        .map(|m| m.annotation.id.as_str())
-        .collect();
-    assert_eq!(ids, ["recorder/sync", "recorder/late"]);
+    assert_eq!(read.markers(0..i64::MAX, None, 9).total, 0);
     let id = read.content_id().unwrap();
     let hand = format!(
         "format = \"tickwave-annotations/1\"\nrecording = \"run.tickwave\"\nrecording_id = \"{id}\"\n\n\

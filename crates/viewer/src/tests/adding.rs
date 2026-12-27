@@ -96,12 +96,12 @@ fn a_recording_added_merges_with_the_one_shown() {
     let out = frame(&mut app, &ctx, vec![], false, None);
     let nodes = crate::testing::nodes_of(&out);
     out.drop_without_applying_deltas();
-    let edit = nodes.iter().find(|n| n.label == "Edit").unwrap();
-    assert!(edit.off, "Edit is off on a merge being made");
+    let new = nodes.iter().find(|n| n.label == "New…").unwrap();
+    assert!(new.off, "no new annotation on a merge being made");
     frame(
         &mut app,
         &ctx,
-        vec![egui::Event::PointerMoved(edit.rect.center())],
+        vec![egui::Event::PointerMoved(new.rect.center())],
         false,
         None,
     )

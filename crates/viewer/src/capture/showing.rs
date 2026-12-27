@@ -104,8 +104,7 @@ impl Capture {
                 None => Saved::Opened(Arc::clone(&self.decoding.saved)),
                 Some(document) => {
                     let (sidecar, header) = document.saved();
-                    let had = self.annotating.brought.clone();
-                    Saved::Sidecar(had.unwrap_or(sidecar), header)
+                    Saved::Sidecar(sidecar, header)
                 }
             },
             hand: document.map(|d| d.carrying().0),

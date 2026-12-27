@@ -2,19 +2,18 @@
 //! off their ground, and the parts of a panel.
 
 use eframe::egui::{
-    self, Button, Color32, Context, CornerRadius, Margin, Rect, Shadow, Shape, Stroke, StrokeKind,
-    Theme, Ui, Vec2, epaint::RectShape, pos2, vec2,
+    self, Button, Color32, Context, Margin, Rect, Shadow, Shape, Stroke, StrokeKind, Theme, Ui,
+    Vec2, epaint::RectShape, pos2, vec2,
 };
 use egui::class::{ClassName, HasClasses as _};
 use egui::theme::{DefaultStyle, StyleProvider};
 use egui::widget_style::{ButtonStyle, StyleArgs, WidgetState};
 use escapement_tickwave_desktop::{self as desktop, DAY, Face, NIGHT};
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_egui::modal::PRIMARY;
 
 /// A button that is its name alone until the pointer is on it or its menu is open: a menu's.
 const PLAIN: ClassName = ClassName::from_static("tickwave::plain");
-/// The window's one button filled with ink: Save.
-const PRIME: ClassName = ClassName::from_static("tickwave::prime");
 
 /// The room inside a button, which makes it `TALL`.
 const PADDING: Vec2 = vec2(11.0, 5.0);
@@ -62,7 +61,7 @@ impl StyleProvider<ButtonStyle> for Raised {
         let plain = [PLAIN, Button::CLASS_HIDE_FRAME_WHEN_INACTIVE];
         if args.classes.has_class(&Button::CLASS_SELECTED) {
             frame.stroke.color = face.ink;
-        } else if args.classes.has_class(&PRIME) {
+        } else if args.classes.has_class(&PRIMARY) {
             let on = args.state == WidgetState::Inactive;
             frame.fill = if on { face.ink } else { face.ink_2 };
             frame.stroke.color = frame.fill;
@@ -127,30 +126,12 @@ pub(crate) fn menu<'a>(ui: &Ui, name: &'a str, open: bool) -> Button<'a> {
     }
 }
 
-/// Save's button, or what stands in its place, of the `words`.
+/// The button of the `words` that does what it stands among is for, filled with ink: Save, or what
+/// stands in its place, and a note's Add or Apply.
 pub(crate) fn prime(words: &str) -> Button<'_> {
     let mut button = Button::new(words);
-    button.add_class(PRIME);
+    button.add_class(PRIMARY);
     button
-}
-
-/// Lays out what `add` does as controls joined at their edges, on one row.
-pub(crate) fn joined<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    ui.scope(|ui| {
-        // Two edges between them are one.
-        ui.spacing_mut().item_spacing.x = -1.0;
-        add(ui)
-    })
-    .inner
-}
-
-/// The corners of a joined control: rounded at the end it is at, the `first` or the last.
-pub(crate) fn end(ui: &Ui, first: bool) -> CornerRadius {
-    let r = ui.visuals().widgets.inactive.corner_radius;
-    match first {
-        true => CornerRadius { ne: 0, se: 0, ..r },
-        false => CornerRadius { nw: 0, sw: 0, ..r },
-    }
 }
 
 /// The ground of what is read between the buttons at `first` and `last`, joined to both.
@@ -229,18 +210,30 @@ pub(crate) fn more(ui: &mut Ui, name: &str) -> Option<egui::Pos2> {
 
 /// A box on the page in a panel, for what is of one thing.
 pub(crate) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let frame = egui::Frame::new()
+    part(ui, boxed(ui).inner_margin(Margin::symmetric(11, 9)), add)
+}
+
+/// Such a box for rows from edge to edge of it, with room under it as over it.
+pub(crate) fn boxed_rows<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let mut frame = boxed(ui);
+    frame.outer_margin.bottom = BAND;
+    part(ui, frame, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        add(ui)
+    })
+}
+
+fn boxed(ui: &Ui) -> egui::Frame {
+    egui::Frame::new()
         .fill(ui.visuals().panel_fill)
         .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
         .corner_radius(4)
-        .inner_margin(Margin::symmetric(11, 9))
         .outer_margin(Margin {
             left: SIDES,
             right: SIDES,
             top: BAND,
             bottom: 0,
-        });
-    part(ui, frame, add)
+        })
 }
 
 /// A card's first row: its `name`, what it `says` after that in the quieter ink, and what `add`
@@ -256,13 +249,33 @@ pub(crate) fn titled(
     ends(ui, name.strong(), Some(says), add);
 }
 
+/// One of `boxed_rows`, `height` points tall, as `titled` has a card's.
+pub(crate) fn titled_row<R>(
+    ui: &mut Ui,
+    palette: &Palette,
+    height: f32,
+    (name, says): (&str, &str),
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let (_, at) = ui.allocate_space(vec2(ui.available_width(), height));
+    let inside = at.shrink2(vec2(f32::from(SIDES) - 1.0, (height - TALL) / 2.0));
+    let row = &mut ui.new_child(egui::UiBuilder::new().max_rect(inside));
+    let name = egui::RichText::new(name).font(palette.labels.clone());
+    ends(row, name.strong(), Some(says), add)
+}
+
 /// A row as tall as a button: `title` and what is `said` after it, cut to the room `add` leaves,
 /// which lays out from the right end.
-fn ends(ui: &mut Ui, title: egui::RichText, says: Option<&str>, add: impl FnOnce(&mut Ui)) {
+pub(crate) fn ends<R>(
+    ui: &mut Ui,
+    title: egui::RichText,
+    says: Option<&str>,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
     let size = vec2(ui.available_width(), TALL);
     let from_right = egui::Layout::right_to_left(egui::Align::Center);
-    ui.allocate_ui_with_layout(size, from_right, |ui| {
-        add(ui);
+    let laid = ui.allocate_ui_with_layout(size, from_right, |ui| {
+        let added = add(ui);
         let from_left = egui::Layout::left_to_right(egui::Align::Center);
         ui.with_layout(from_left, |ui| {
             ui.add(egui::Label::new(title).truncate());
@@ -270,7 +283,42 @@ fn ends(ui: &mut Ui, title: egui::RichText, says: Option<&str>, add: impl FnOnce
                 ui.add(egui::Label::new(quiet(ui, says)).truncate());
             }
         });
+        added
     });
+    laid.inner
+}
+
+/// `at` as the part of a panel under its list: what `foot` lays out from the left in a row at its
+/// foot, where that stays, and over it what `add` does, which scrolls under the id `name`. The room
+/// it was to `keep` clear between them, `keep` points tall.
+pub(crate) fn footed(
+    ui: &mut Ui,
+    (at, keep): (Rect, f32),
+    name: &str,
+    foot: impl FnOnce(&mut Ui),
+    add: impl FnOnce(&mut Ui),
+) -> Rect {
+    let row = at.with_min_y(at.bottom() - 2.0 * f32::from(BAND) - TALL);
+    let kept = at.with_min_y(row.top() - keep).with_max_y(row.top());
+    let over = at.with_max_y(kept.top());
+    let build = egui::UiBuilder::new().id_salt(name).max_rect(over);
+    let ui_over = &mut ui.new_child(build);
+    ui_over.shrink_clip_rect(over);
+    ui_over.spacing_mut().item_spacing.y = 0.0;
+    egui::ScrollArea::vertical()
+        .id_salt(name)
+        .auto_shrink([false, false])
+        .show(ui_over, add);
+    let edge = ui.visuals().widgets.noninteractive.bg_stroke;
+    ui.painter().hline(row.x_range(), row.top() + 0.5, edge);
+    let build = egui::UiBuilder::new()
+        .id_salt((name, "foot"))
+        .max_rect(row.shrink2(vec2(f32::from(SIDES), f32::from(BAND))))
+        .layout(egui::Layout::left_to_right(egui::Align::Center));
+    let row = &mut ui.new_child(build);
+    row.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
+    foot(row);
+    kept.shrink2(vec2(f32::from(SIDES), 0.0))
 }
 
 /// What `add` lays out from the left end of a row, in `width` of it and as tall as a button: what

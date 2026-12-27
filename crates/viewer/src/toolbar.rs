@@ -1,5 +1,5 @@
 //! The toolbar, the window's row of controls at its head; and the row at its foot: the cursors'
-//! times, what is under way, and Save.
+//! times, what is under way, Discard changes…, and Save.
 
 use std::sync::atomic::Ordering;
 
@@ -17,11 +17,15 @@ use crate::{App, STALL, keys, lines, look};
 
 pub(crate) const STILL_LOADING: &str = "Still loading after 5 s.";
 const REPAIR: &str = "Repair a copy…";
+/// `QUIET`, in a narrow window.
+const QUIET_SHORT: &str = "Quiet for 10 s";
 const SHAPE_AGAIN: &str = "Shape again";
 
 /// The height of the row at the foot, and of the second one a narrow window has.
 const FOOT: f32 = 42.0;
 const SECOND: f32 = 36.0;
+/// In a window narrower than this, its words are shorter.
+const NARROW: f32 = 660.0;
 /// The room at its sides, and between its groups.
 const SIDE: f32 = 12.0;
 const GAP: f32 = 16.0;
@@ -101,8 +105,8 @@ impl App {
     }
 
     /// The row at the foot, `at`: the cursors' times, over the graph that gave `plot`, with Clear
-    /// and Copy, what is under way at input time `now`, and at its end Save, whose place is kept
-    /// while there is nothing to save. What was pressed goes in `pressed`.
+    /// and Copy, what is under way at input time `now`, and at its end Discard changes… and Save,
+    /// whose places are kept while there is nothing to save. What was pressed goes in `pressed`.
     pub(crate) fn foot(
         &mut self,
         ui: &mut Ui,
@@ -144,7 +148,7 @@ impl App {
             row.min.x = marks.right() + GAP;
         }
         let said = self.foot_says(now);
-        let ways = self.ways();
+        let ways = self.ways(ui);
         let words: Vec<&str> = ways.iter().map(|(words, _)| *words).collect();
         let took = match (&said, ways.is_empty()) {
             // Its words stay where they are as the button comes and goes.
@@ -216,13 +220,13 @@ impl App {
     /// The buttons for what is under way: Stop repair while a copy is written, else Repair a copy…
     /// after an open finds a local file cut off; and Stop while an address opens, Cancel while a
     /// capture converts.
-    fn ways(&self) -> Vec<(&'static str, Way)> {
+    fn ways(&self, ui: &Ui) -> Vec<(&'static str, Way)> {
         if self.repairing.is_some() {
             return vec![("Stop repair", Way::StopRepair)];
         }
         let mut ways = Vec::new();
         if self.to_repair().is_some() {
-            ways.push((REPAIR, Way::Repair));
+            ways.push((repair(ui), Way::Repair));
         }
         let stops = (self.opening.as_ref()).filter(|o| o.address || o.converting.is_some());
         if let Some(opening) = stops.filter(|_| self.unzipping.is_none()) {
@@ -237,7 +241,7 @@ impl App {
 
     fn press_ways(&self, ui: &mut Ui, pressed: &mut Pressed) {
         ui.spacing_mut().item_spacing.x = 8.0;
-        let mut ways = self.ways();
+        let mut ways = self.ways(ui);
         if ui.layout().prefer_right_to_left() {
             ways.reverse();
         }
@@ -278,15 +282,22 @@ impl App {
         (self.capture.as_ref()).is_some_and(|c| matches!(c.stage, Stage::Saved(_)))
     }
 
-    /// The width of Save's place, whatever stands in it: for a converted capture as wide as Save
-    /// with its name; and of Shape again before it.
+    /// The width of Save's place in a row of `width`, whatever stands in it: for a converted
+    /// capture as wide as Save with its name; of Discard changes… before it on a recording; and of
+    /// Shape again before that.
     fn end_width(&self, ui: &Ui) -> f32 {
         let place = match self.end_of() {
             End::Capture(name) | End::Cancel(name) => {
                 let save = buttons(ui, &[&format!("Save {name}")]).min(SAVE);
                 save.max(buttons(ui, &["Cancel"]))
             }
-            End::Notes(_) | End::Nothing => buttons(ui, &["Save"]),
+            End::Notes(_) | End::Nothing => {
+                let save = buttons(ui, &["Save"]);
+                match self.capture.is_some() {
+                    true => buttons(ui, &[discard(ui)]) + 8.0 + save,
+                    false => save,
+                }
+            }
         };
         match self.shapes_again() {
             true => place + buttons(ui, &[SHAPE_AGAIN]) + 8.0,
@@ -299,6 +310,12 @@ impl App {
         ui.spacing_mut().item_spacing.x = 8.0;
         if self.shapes_again() && ui.button(SHAPE_AGAIN).clicked() {
             pressed.capture = Some(OfCapture::ShapeAgain);
+        }
+        if matches!(self.end_of(), End::Notes(_)) {
+            let on =
+                self.asked().is_none() && (self.capture.as_ref()).is_some_and(Capture::discards);
+            let button = ui.add_enabled(on, egui::Button::new(discard(ui)));
+            pressed.discard |= button.clicked();
         }
         let size = vec2(ui.available_width(), look::TALL);
         match self.end_of() {
@@ -373,9 +390,11 @@ impl App {
             return Some(Said::Live(saves));
         }
         let capture = self.capture.as_ref()?;
-        (capture.waits().map(Said::Live))
-            .or_else(|| capture.following_says().map(Said::Following))
-            .or_else(|| capture.status_line().map(Said::Plain))
+        let says = match capture.editing() {
+            true => Said::Live,
+            false => Said::Plain,
+        };
+        (capture.following_says().map(Said::Following)).or_else(|| capture.status_line().map(says))
     }
 }
 
@@ -386,6 +405,33 @@ fn buttons(ui: &Ui, words: &[&str]) -> f32 {
     (words.iter())
         .map(|w| (text_width(ui, w, &font) + padding).ceil())
         .sum()
+}
+
+/// The window is one whose row at the foot has shorter words, as what it says needs the room.
+fn narrow(ui: &Ui) -> bool {
+    ui.ctx().content_rect().width() < NARROW
+}
+
+/// The words of the button that puts the notes back.
+fn discard(ui: &Ui) -> &'static str {
+    match narrow(ui) {
+        true => "Discard…",
+        false => "Discard changes…",
+    }
+}
+
+fn repair(ui: &Ui) -> &'static str {
+    match narrow(ui) {
+        true => "Repair…",
+        false => REPAIR,
+    }
+}
+
+fn quiet(ui: &Ui) -> &'static str {
+    match narrow(ui) {
+        true => QUIET_SHORT,
+        false => QUIET,
+    }
 }
 
 fn said_width(ui: &Ui, words: &str) -> f32 {
@@ -399,6 +445,7 @@ fn following(ui: &mut Ui, words: &str) {
     let layout = Layout::left_to_right(Align::Center);
     ui.allocate_ui_with_layout(size, layout, |ui| {
         ui.set_min_width(size.x);
+        let words = if words == QUIET { quiet(ui) } else { words };
         let text = look::quiet(ui, words);
         let mut said = ui.add(egui::Label::new(text).truncate());
         if words == GROWING {
@@ -410,13 +457,13 @@ fn following(ui: &mut Ui, words: &str) {
 
 /// The width of the words for a file followed, whichever they are.
 fn following_width(ui: &Ui) -> f32 {
-    let widths = [FOLLOWING, GROWING, QUIET].map(|words| said_width(ui, words));
+    let widths = [FOLLOWING, GROWING, quiet(ui)].map(|words| said_width(ui, words));
     widths.into_iter().fold(0.0, f32::max).ceil()
 }
 
 /// The room Repair a copy… takes beside them.
 fn repair_room(ui: &Ui) -> f32 {
-    buttons(ui, &[REPAIR]) + 8.0
+    buttons(ui, &[repair(ui)]) + 8.0
 }
 
 /// What the row at the foot says, and how.

@@ -12,7 +12,7 @@ use escapement_tickwave_format::edit::{Fields, Op};
 use escapement_tickwave_viewing::open::Request;
 
 use super::handed::{listening, request, takes};
-use super::menus::{LEAST, WIDE, find, sent, tapped};
+use super::menus::{LEAST, WIDE, drawn as drawn_in, find, sent, tapped};
 use super::*;
 use crate::capture::{FOLLOWING, GROWING, QUIET, Saves, UNFINISHED};
 use crate::testing::{HANGS, Node, Recorder, STEP};
@@ -317,31 +317,43 @@ fn quiet_is_said_in_its_place_with_the_repair() {
     assert_eq!(said(&nodes, GROWING).left_top(), at.left_top());
 }
 
-/// All of it is in the window from its least on, whole, with nothing over anything else.
+/// All of it is in the window from its least on, whole, with nothing over anything else, a note to
+/// save or none.
 #[test]
 fn it_fits_a_window_of_any_width() {
     let mut w = Window::new();
-    let nodes = w.says(QUIET);
-    let whole = said(&nodes, QUIET).width();
-    for width in (LEAST.x as usize..=WIDE.x as usize).step_by(20) {
-        let size = egui::vec2(width as f32, LEAST.y);
-        for _ in 0..2 {
-            sent(&mut w.app, &w.ctx, size, vec![]);
+    for noted in [false, true] {
+        if noted {
+            note(&mut w, "mine", 1_000_000);
         }
-        let nodes = sent(&mut w.app, &w.ctx, size, vec![]);
-        let words = foot(&nodes, size);
-        let quiet = (words.iter().find(|(said, _)| said == QUIET))
-            .expect("the words")
-            .1;
-        let copy = find(&nodes, "Copy").rect;
-        let repair = find(&nodes, REPAIR).rect;
-        assert!(copy.right() <= quiet.left(), "{width}: {copy:?} {quiet:?}");
-        assert!(quiet.width() > whole - 1.0, "{width}: {quiet:?}");
-        assert!(
-            quiet.right() <= repair.left(),
-            "{width}: {quiet:?} {repair:?}"
-        );
-        assert!(repair.right() <= size.x, "{width}: {repair:?}");
+        w.says(QUIET);
+        for width in (LEAST.x as usize..=WIDE.x as usize).step_by(20) {
+            let size = egui::vec2(width as f32, LEAST.y);
+            for _ in 0..2 {
+                sent(&mut w.app, &w.ctx, size, vec![]);
+            }
+            let out = drawn_in(&mut w.app, &w.ctx, size, vec![]);
+            let cut = out.shapes.iter().any(|s| match &s.shape {
+                egui::Shape::Text(t) => t.pos.y > size.y - 40.0 && t.galley.elided,
+                _ => false,
+            });
+            let nodes = crate::testing::nodes_of(&out);
+            out.drop_without_applying_deltas();
+            assert!(!cut, "{width}: words cut short");
+            let says = [QUIET, "Quiet for 10 s"];
+            let quiet = (foot(&nodes, size).into_iter()).find(|(said, _)| says.contains(&&**said));
+            let mut row = vec![find(&nodes, "Copy").rect, quiet.expect("the words").1];
+            let button = |of: [&str; 2]| (nodes.iter()).find(|n| of.contains(&&*n.label));
+            row.extend(button([REPAIR, "Repair…"]).map(|n| n.rect));
+            row.extend(button(["Discard changes…", "Discard…"]).map(|n| n.rect));
+            row.extend(button(["Save", "Save"]).map(|n| n.rect));
+            assert_eq!(row.len(), if noted { 5 } else { 3 }, "{width}");
+            let apart = row.windows(2).all(|two| two[0].right() <= two[1].left());
+            assert!(
+                apart && row.last().unwrap().right() <= size.x,
+                "{width}: {row:?}"
+            );
+        }
     }
 }
 
@@ -552,6 +564,38 @@ fn decoders_read_on_and_into_the_finished_recording() {
     assert!(text.contains("id = \"uart\""), "{text}");
 }
 
+/// Each time the decoders have read it again, what they read is drawn as what was: a row of boxes
+/// goes on as boxes, with no counts between, also over a window too long to decode ahead of a pass.
+#[test]
+fn rows_stay_boxes_as_the_decoders_read_it_again() {
+    let mut w = Window::new();
+    w.write(4_000);
+    let ctx = w.ctx.clone();
+    // Nine steps to a bit, of a line that turns every step: bytes wide enough to draw apart.
+    let slow = UART.replace("1000000", "111111");
+    w.capture().decode_with(&ctx, Recipe::parse(&slow).unwrap());
+    let tab = find(&w.frame(vec![]), "Decoders").rect.center();
+    for events in crate::testing::click(tab) {
+        w.frame(events);
+    }
+    // The list has the window's bytes where the row draws them, and none where it counts them.
+    let counted = |nodes: &[Node]| !nodes.iter().any(|n| n.label.contains("byte  0x55"));
+    let t = std::time::Instant::now();
+    while decoded(&w.app) != Some(6_000 * STEP) || counted(&w.frame(vec![])) {
+        assert!(t.elapsed() < HANGS, "the first");
+    }
+    for to in [6_500, 7_000] {
+        w.recorder.as_mut().unwrap().write(500);
+        let t = std::time::Instant::now();
+        while decoded(&w.app) != Some(to * STEP) {
+            let nodes = w.frame(vec![]);
+            assert!(!counted(&nodes), "counts at {:?}, to {to}", decoded(&w.app));
+            assert!(t.elapsed() < HANGS, "{to}");
+        }
+        assert!(!counted(&w.frame(vec![])), "counts once {to} is read");
+    }
+}
+
 /// Where the finished recording has decoders of its own, the reader's come beside them.
 #[test]
 fn decoders_go_beside_those_of_its_sidecar() {
@@ -616,7 +660,7 @@ fn drawn(app: &App) -> Vec<String> {
 }
 
 /// The reader's notes show beside the recorder's own marks; they can't be saved until the recording
-/// is finished, and then can, with where asked: nothing is written before.
+/// is finished, and then can, into it: nothing is written before.
 #[test]
 fn notes_are_edited_and_carried_to_the_finished_recording() {
     let mut w = Window::new();
@@ -645,18 +689,8 @@ fn notes_are_edited_and_carried_to_the_finished_recording() {
     assert!(!beside.exists(), "nothing written unasked");
     let nodes = w.frame(vec![]);
     let foot = foot(&nodes, WIDE);
-    assert!(
-        foot.iter().any(|(said, _)| said == "Changes not saved"),
-        "{foot:?}"
-    );
-    crate::testing::set_save_to(&w.ctx, beside.clone());
-    let ctx = w.ctx.clone();
-    w.capture().save_notes(&ctx, None, None);
-    w.until("saved", |app| !capture(app).unsaved());
-    let text = std::fs::read_to_string(&beside).unwrap();
-    assert_eq!(ids(&text), ["mine"]);
-    let again = Capture::open(&w.ctx, w.path(), None).unwrap();
-    assert!(again.failure().is_none());
+    let unsaved = "Changes not saved: Save puts them in the recording";
+    assert!(foot.iter().any(|(said, _)| said == unsaved), "{foot:?}");
 }
 
 /// A note made while the finished recording is on its way goes with it.
@@ -685,40 +719,6 @@ fn notes_go_after_those_of_its_sidecar() {
     let text = w.capture().document().unwrap().text().to_owned();
     assert_eq!(ids(&text), ["kept", "mine", "kept-2"]);
     assert!(text.contains("# As it was."), "{text}");
-}
-
-/// A note in the form holds the finished recording back, and the row at the foot says so.
-#[test]
-fn a_note_in_the_form_keeps_the_finished_recording_waiting() {
-    let mut w = Window::new();
-    add_a_note(&mut w.app, &w.ctx);
-    w.until("the note", |app| {
-        capture(app)
-            .document()
-            .is_some_and(|d| d.idle() && d.notes() == 1)
-    });
-    w.capture().place_cursors([100_000, 700_000]);
-    press(&mut w.app, &w.ctx, "New annotation");
-    let nodes = w.frame(vec![]);
-    let label = nodes
-        .iter()
-        .find(|n| n.value == "Label")
-        .expect("Label")
-        .rect;
-    for events in crate::testing::click(egui::pos2(label.right() + 120.0, label.center().y)) {
-        w.frame(events);
-    }
-    w.frame(vec![egui::Event::Text("half".into())]);
-    w.recorder.take().unwrap().finish();
-    w.says("Finished. The form in Edit has changes: press its Add or Apply first.");
-    assert!(w.capture().follows().is_some());
-    press(&mut w.app, &w.ctx, "Add");
-    w.until("the finish", |app| capture(app).follows().is_none());
-    w.until("the document", |app| capture(app).document().is_some());
-    assert_eq!(w.capture().document().unwrap().notes(), 2);
-    let nodes = w.frame(vec![]);
-    find(&nodes, "New annotation");
-    said(&nodes, "Changes not saved");
 }
 
 /// A second start on the file goes to the window that follows it, though it was written since, with

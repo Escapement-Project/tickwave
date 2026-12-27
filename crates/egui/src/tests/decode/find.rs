@@ -1,7 +1,6 @@
 //! The List's Find box.
 
 use super::*;
-use crate::panel::Tab;
 use egui::accesskit::Role;
 use egui::{Key, Rect};
 use egui_kittest::kittest::{NodeT, by};
@@ -12,7 +11,7 @@ use escapement_tickwave_present::Row;
 fn whole() -> Harness<'static, Configuring> {
     let mut h = configuring(SWD, 0..open().length());
     stepped(&mut h, "decoded", finished);
-    h.state_mut().decoded.panel.tab = Tab::List;
+    h.state_mut().decoded.panel.text = false;
     h.run_steps(3);
     h
 }
@@ -83,19 +82,19 @@ fn selected(h: &Harness<'static, Configuring>) -> Option<Id> {
 }
 
 /// Zoomed out to the whole capture, whose items the tracks count: what is typed is looked for in
-/// all of it, and a click on a row zooms to its item, which Selected then shows. The box, the tabs
-/// and what's around them stay where they were, from before anything is typed. Escape empties the
+/// all of it, and a click on a row zooms to its item, shown under the list. The box and what's
+/// around it stay where they were, from before anything is typed. Escape empties the
 /// box, and with nothing in it, gives the plot the focus.
 #[test]
 fn a_find_looks_in_the_whole_capture_and_its_row_zooms_to_the_item() {
     let mut h = whole();
     h.get_by_label("Zoom in to list items.");
     let places = |h: &Harness<'static, Configuring>| -> Vec<Rect> {
-        let tabs =
-            ["Selected", "List", "Text"].map(|t| h.get(by().label(t).role(Role::Tab)).rect());
-        [h.get(the_box()).rect(), h.get_by_label("⋯").rect()]
+        let around = ["Items", "Text", "More for the List"];
+        let around = around.map(|l| h.get(by().label(l).role(Role::Button)).rect());
+        [h.get(the_box()).rect()]
             .into_iter()
-            .chain(tabs)
+            .chain(around)
             .collect()
     };
     let at = places(&h);
@@ -214,7 +213,7 @@ fn a_finds_rows_are_the_last_texts_and_the_lists_filters_narrow_them() {
     assert!(0 < others && others < reads);
     assert!(reads > 60, "{reads} rows, more than the List shows");
     assert!(line(&h, &format!("{reads} found in the whole capture")));
-    h.get_by_label_contains("Kinds: all ").click();
+    h.get_by_label("All 12 kinds").click();
     h.run_steps(2);
     h.get(by().label("transfer").role(Role::CheckBox)).click();
     h.run_steps(2);
@@ -231,14 +230,14 @@ fn a_find_looks_in_the_span_the_list_lists() {
     let some = &all[10..20];
     h.state_mut().state.selection = Some(some[0].0.start..some[9].0.end.unwrap());
     h.run_steps(2);
-    items_over(&mut h, "the selection");
+    items_over(&mut h, "In the selection");
     typed(&mut h, "dp");
     found(&mut h);
     let shown: Vec<String> = rows(&h).into_iter().map(|(r, _)| r).collect();
     let want: Vec<String> = some.iter().map(|(_, r)| r.clone()).collect();
     assert_eq!(shown, want);
     h.get_by_label("10 found in the span");
-    items_over(&mut h, "the window");
+    items_over(&mut h, "In the window");
     h.run_steps(2);
     found(&mut h);
     h.get_by_label_contains(" found in the whole capture");

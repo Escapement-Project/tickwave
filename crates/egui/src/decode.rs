@@ -19,9 +19,7 @@ use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
 use crate::palette::Palette;
-use crate::panel::{
-    Analysis as PanelAnalysis, Panel, PanelState, Seat, Sought, Spans, Tab, menu_item,
-};
+use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Seat, Sought, Spans, menu_item};
 use crate::state::Window;
 use crate::track::{self, Track, Under, decoder_roles, driver_paints, track_height};
 use crate::viewer::{Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_under};
@@ -324,7 +322,7 @@ impl Decode {
     /// A second decode, of the recording as the opener gives it now, beside this one, which goes on
     /// being drawn: for a recording that grows. It has this one's analyses, decoders and options,
     /// and decodes the window this one was last asked for. `take_over` puts it in this one's place,
-    /// once it has decoded as much as the host wants to show.
+    /// once it has decoded as much as the host wants to show, and draws as much (`matched_by`).
     pub fn again(&self) -> Self {
         let g = self.lock();
         let inner = Inner {
@@ -341,6 +339,34 @@ impl Decode {
         drop(g);
         let (registry, open) = (self.registry(), Arc::clone(&self.open));
         Self::with(&self.ctx, self.options.clone(), registry, inner, open)
+    }
+
+    /// Asks `later`, which `again` made of this decode, for the window this one shows, which may
+    /// have moved since. Whether it draws items there wherever this one does, and not the counts it
+    /// draws until it has decoded a window. Ask every frame, as the graph asks this one.
+    pub fn matched_by(&self, later: &Self) -> bool {
+        let g = self.lock();
+        let asked = self.shared.asked().clone().or_else(|| g.shown.clone());
+        let (Phase::Running(now), Some(asked)) = (&g.phase, asked) else {
+            return true;
+        };
+        later.show(asked.window.clone(), asked.width, asked.per_second);
+        let l = later.lock();
+        let Phase::Running(then) = &l.phase else {
+            return matches!(l.phase, Phase::Refused(_));
+        };
+        if g.recipe != l.recipe || now.lanes.len() != then.lanes.len() {
+            return true;
+        }
+        // Taken in once its passes were over, and decoded: what it draws there is all it will.
+        let settled = l.shown.as_ref() == Some(&asked)
+            && (0..then.lanes.len())
+                .all(|k| then.waits_for(k).is_none() && !then.deriving(k, &asked.window));
+        let counted = |r: &Running, k| {
+            r.source(k, &asked.window)
+                .counted(&asked.window, asked.width)
+        };
+        settled || (0..now.lanes.len()).all(|k| counted(now, k) || !counted(then, k))
     }
 
     /// Puts `later`, which `again` made of this decode, in its place: the next frame draws from it.
@@ -516,8 +542,7 @@ impl Decode {
             self.wake();
         }
         if let Some((span, lane, item)) = target {
-            state.panel.selected = Some((lane, item));
-            state.panel.tab = Tab::Selected;
+            state.panel.pick((lane, item));
             state.panel.collapsed = false;
             Ok(Some(span))
         } else {
@@ -553,7 +578,7 @@ impl Decode {
     }
 
     /// Selects the item before or after the selected one, of its kind, as the decode view next
-    /// draws, and shows it: the panel opens on Selected. One among the window's items is brought
+    /// draws, and shows it: the panel opens. One among the window's items is brought
     /// into view. Else the view looks past the window over the frames that follow: one window
     /// after another where its row's counts say items start, 24 at most. The one found is
     /// selected, shown and centred at the window's width. Where none turns up, the window goes
@@ -1527,11 +1552,13 @@ impl Widget for DecodedGraph<'_> {
             graph = graph.fed();
         }
         // What the panel's List can list besides the window, as the graph had them last frame.
-        let marks = Marks {
-            selection: graph.state_mut().selection.clone(),
-            cursors,
-        };
+        let selection = graph.state_mut().selection.clone();
         let (viewer, palette) = graph.borrows();
+        let marks = Marks {
+            selection,
+            cursors,
+            length: viewer.recording(|r| r.length()),
+        };
         let names = graph.shown_names();
         let place = match place {
             Place::Beside(w) if !Panel::fits_beside(ui.available_width(), w) => Place::Under(UNDER),
@@ -1636,6 +1663,7 @@ fn tracked(
     let (mut item, mut column) = (None, None);
     let tb = viewer.recording(|r| r.timebase());
     let per_second = tb.num() as f64 / tb.den() as f64;
+    let length = viewer.recording(|r| r.length());
     decode.show(
         shown.window.clone(),
         shown.plot.end - shown.plot.start,
@@ -1674,6 +1702,7 @@ fn tracked(
         let rows = Rows {
             r,
             shown: &shown,
+            length,
             stack: &stack,
             palette,
             tb,
@@ -1946,14 +1975,13 @@ fn can_step_with(r: &Running, state: &DecodeState, step: Step) -> bool {
     near[step.index()].is_some() || beyond(r, state, at, item.start)[step.index()]
 }
 
-/// Selects item `at`, a step's, and shows it: the panel open on Selected, as the web view's
-/// `select` with `move` opens it.
+/// Selects item `at`, a step's, and shows it in the panel, open, as the web view's `select` with
+/// `move` does.
 fn stepped_to(state: &mut DecodeState, at: (usize, ItemId)) {
     state.picked = true;
     let panel = &mut state.panel;
-    panel.selected = Some(at);
+    panel.pick(at);
     panel.lit = None;
-    panel.tab = Tab::Selected;
     panel.collapsed = false;
 }
 
@@ -2088,13 +2116,15 @@ fn stepped(r: &Running, state: &mut DecodeState, shown: &Shown, settled: bool) -
     None
 }
 
-/// What each track's row reads that the frame fixes: the decode, the window drawn, the stack's
-/// order, the palette and the recording's timebase; where the seek's tick sits on the plot, and the
-/// plot's response; the tracks' top on the screen, the time, and the slide and fades under way.
+/// What each track's row reads that the frame fixes: the decode, the window drawn, how long the
+/// recording is by now, the stack's order, the palette and the recording's timebase; where the
+/// seek's tick sits on the plot, and the plot's response; the tracks' top on the screen, the time,
+/// and the slide and fades under way.
 #[derive(Clone, Copy)]
 struct Rows<'f> {
     r: &'f Running,
     shown: &'f Shown,
+    length: i64,
     stack: &'f [usize],
     palette: &'f Palette,
     tb: Ratio,
@@ -2124,6 +2154,7 @@ fn track_row(
     let Rows {
         r,
         shown,
+        length,
         stack,
         palette,
         tb,
@@ -2140,6 +2171,8 @@ fn track_row(
     } = *rows;
     let (lane, id) = (&r.lanes[k], r.host.name(r.lanes[k].id));
     let src = r.source(k, &shown.window);
+    let settled =
+        read_to(r, length).map_or(src.settled, |to| src.settled.min(lane.map.first_at(to)));
     let selected = (state.panel.selected)
         .filter(|(s, _)| *s == k)
         .map(|(_, id)| id);
@@ -2153,7 +2186,7 @@ fn track_row(
         palette,
         lane.map,
     )
-    .settled(src.settled)
+    .settled(settled)
     .lost(src.lost)
     .stopped(src.stopped.map(|s| (s.at, r.stop_tip(k, s))))
     .parts(lane.reads.is_none())
@@ -2201,7 +2234,7 @@ fn track_row(
             .find_map(|items| Some((items, items.get(&id)?)))
     };
     if let Some(id) = Track::clicked(&t) {
-        state.panel.selected = Some((k, id));
+        state.panel.pick((k, id));
         state.picked |= !t.secondary_clicked();
         state.menu = (t.interact_pointer_pos().filter(|_| t.secondary_clicked()))
             .zip(held(id))
@@ -2260,7 +2293,7 @@ fn resolve_seek(
         seek.seen = window.clone();
         match (item, column) {
             (Some(found), _) => {
-                state.panel.selected = Some(found);
+                state.panel.pick(found);
                 state.picked = true;
                 state.zoom = None;
             }
@@ -2343,11 +2376,12 @@ fn zoomed(
 }
 
 /// The marks on the graph the panel's List can list the span of: the graph's selection, and the
-/// host's cursors, from A to B.
+/// host's cursors, from A to B. And how long the recording the graph draws is.
 #[derive(Clone, Debug, Default)]
 struct Marks {
     selection: Option<Range<i64>>,
     cursors: Option<Range<i64>>,
+    length: i64,
 }
 
 impl Marks {
@@ -2355,6 +2389,12 @@ impl Marks {
         self.cursors = self.cursors.or_else(|| shown?.cursor_span.clone());
         self
     }
+}
+
+/// Where what `r` decodes ends, of a recording that is `length` long by now: None where that is all
+/// of it. One that grows does so while its analyses are decoded (`Decode::again`).
+fn read_to(r: &Running, length: i64) -> Option<i64> {
+    Some(r.recording.length()).filter(|&to| to < length)
 }
 
 /// The side panel over what the tracks drew, in its `seat`, Escape in it giving the focus to the
@@ -2424,6 +2464,7 @@ fn panel(
         store: r.list_lane().and_then(|k| r.listed_store(k)),
         at_most: r.list_at_most(),
         counted: &counted,
+        behind: read_to(r, marks.length).is_some_and(|to| to < window.end),
         stopped: (0..r.lanes.len())
             .map(|k| r.stopped_before(k, &window))
             .collect(),
@@ -2480,7 +2521,7 @@ fn panel(
     // A row the List took from elsewhere than a window that only counts its items: the window
     // zooms to it, for panned there it would hold no item to show.
     let uncounted = went.is_some_and(|(k, id)| {
-        state.panel.tab == Tab::List && counted[k] && r.item_in(k, &window, &id).is_none()
+        state.panel.from_list && counted[k] && r.item_in(k, &window, &id).is_none()
     });
     // Zoomed to the selected item, as the graph frames it (`Graph::frame`).
     let framed = std::mem::take(&mut state.panel.frame)

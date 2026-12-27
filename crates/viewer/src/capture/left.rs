@@ -293,7 +293,19 @@ impl Capture {
     /// Decodes with the decoders of `left`, else the sidecar's. The document takes them as it takes a
     /// change in the decoder dialog.
     pub(super) fn decode_as(&mut self, ctx: &egui::Context, left: &Left) {
-        let saved = self.decoding.saved_recipe();
+        let recipe = self.decoders_of(left);
+        if recipe != self.decoding.running() {
+            let written = self.decoding.recipe.clone();
+            (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
+            if let Some((decode, _)) = &self.decoding.decode {
+                decode.set_recorded(self.decoding.saved_recipe());
+            }
+            self.decoding.recipe = written;
+        }
+    }
+
+    /// The decoders of `left`, else the sidecar's.
+    pub(super) fn decoders_of(&self, left: &Left) -> Recipe {
         let left = left.decoders.as_ref().map(|left| {
             // With no sidecar, as beside a copy of the recording, nothing says otherwise.
             let bare =
@@ -306,15 +318,7 @@ impl Capture {
             carry::decoders(&tables, |channel| Some(channel.to_owned()))
         });
         let recipe = left.and_then(|tables| Recipe::from_tables(&tables).ok());
-        let recipe = recipe.unwrap_or_else(|| saved.clone());
-        if recipe != self.decoding.running() {
-            let written = self.decoding.recipe.clone();
-            (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
-            if let Some((decode, _)) = &self.decoding.decode {
-                decode.set_recorded(saved);
-            }
-            self.decoding.recipe = written;
-        }
+        recipe.unwrap_or_else(|| self.decoding.saved_recipe())
     }
 
     fn scale(&self, channel: usize, left: &Left) -> Y {

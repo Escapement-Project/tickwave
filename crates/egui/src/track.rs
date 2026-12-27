@@ -461,10 +461,10 @@ impl Widget for Track<'_> {
             let stroke = Stroke::new(1.0, p.hair);
             let mut x = x0 - plot.height();
             while x < x1 {
-                shapes.push(Shape::line_segment(
-                    [pos2(x, plot.bottom()), pos2(x + plot.height(), plot.top())],
-                    stroke,
-                ));
+                // Up to the right, and never over what is decoded.
+                let at = |to: f32| pos2(to, plot.bottom() - (to - x));
+                let ends = [at(x.max(x0)), at((x + plot.height()).min(x1))];
+                shapes.push(Shape::line_segment(ends, stroke));
                 x += HATCH;
             }
         }
