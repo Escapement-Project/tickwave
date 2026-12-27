@@ -218,10 +218,11 @@ coarsest level. A finished file's footer holds that level, so the first frame wa
 the footer. That frame also settles whether the graph shows the lane of notes by default: it does
 where the recording has annotations then, read or not ([The lane of notes](#the-lane-of-notes)).
 
-A graph following a recording as it's written draws every frame. After each snapshot the viewer
-answers the last request again itself, at once, whatever its window: it keeps the columns of the
-answer it holds before the first tick the snapshot changed, and reads only from there. A followed
-window ends at the now the graph gave it last.
+A graph following a recording as it's written draws every frame while the host gives it a now, and
+otherwise as each snapshot's answer lands. After each snapshot the viewer answers the last request
+again itself, at once, whatever its window: it keeps the columns of the answer it holds before the
+first tick the snapshot changed, and reads only from there. A followed window ends at the now the
+graph gave it last.
 
 The graph asks again when what it asks changes, or when the window has moved past what the answer
 covers. A change of the channels drawn is asked at once. Any other change waits only for a request
@@ -274,7 +275,9 @@ What you do for a viewer of a recording that its writer is still writing:
 - **Now.** Each frame while recording, give `Graph::now` in the recording's ticks: the newest
   snapshot's data end plus the time since it was published, kept a little ahead of the data at
   most. From the writer's finish on, give None: a now left set moves a followed window past the
-  recording's end.
+  recording's end. With a now, the graph asks for every frame while it follows. Without one, a
+  followed window ends where the data does, and moves only as a snapshot is taken: nothing is drawn
+  again while nothing comes.
 - **Busy.** Once `busy` is false, a followed window's answer is of the last snapshot given, or
   failed. To wait for the answer to a snapshot, wait for `busy` to turn false.
 - **The window's statistics.** A snapshot's follow-up ends its window at the now the graph gave the
@@ -294,8 +297,8 @@ window follows the recording's end, or stays where it was put. The value range f
 shows, or stays where it was moved. The graph and the strip change the state as the reader moves
 them, and you can change it too. A pan, a zoom or a selection gives the window a place of its own,
 and setting it to follow again resumes following. A zoom while following a recording being written
-keeps following, at the new span, about the end. A selection drag stops following, so the span
-marked stays where it was drawn.
+keeps following, at the new span, about the end; with `Graph::follow_zoomed` off it stops there, as a
+pan does. A selection drag stops following, so the span marked stays where it was drawn.
 
 `Graph::shown` reads, from the graph's response, the window and the value range it drew last, and
 what the probe read. To fix Y where it is on screen, set `Y::Fixed` from that range.

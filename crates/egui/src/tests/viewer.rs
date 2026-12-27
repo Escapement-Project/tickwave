@@ -224,7 +224,7 @@ fn a_live_recording_is_followed_and_a_reopen_keeps_the_view() {
 }
 
 #[test]
-fn only_a_graph_following_a_live_recording_asks_for_every_frame() {
+fn only_a_graph_following_the_hosts_now_asks_for_every_frame() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("live.tickwave");
     let cap = Capture::new(1000, 2000, noisy);
@@ -241,6 +241,12 @@ fn only_a_graph_following_a_live_recording_asks_for_every_frame() {
     let mut h = harness(following.clone());
     h.state_mut().viewer = Some(Viewer::live(&h.ctx, &path, w.snapshot()).unwrap());
     followed(&mut h, 2 * SECOND);
+    for _ in 0..5 {
+        h.step();
+    }
+    assert!(repaint(&h) > Duration::from_secs(1), "{:?}", repaint(&h));
+    // It ends at the host's now, which moves.
+    h.state_mut().now = Some(2 * SECOND);
     for _ in 0..5 {
         h.step();
     }
