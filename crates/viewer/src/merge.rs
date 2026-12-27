@@ -24,7 +24,6 @@ use crate::capture_words::{
 use crate::convert::{self, First, Progress};
 use crate::facts::finest;
 use crate::files::{CaptureFiles, beside_capture, sidecar};
-use crate::folders::filename;
 use crate::source::{self, Hand, Item, Source};
 use crate::spool;
 
@@ -104,11 +103,7 @@ impl Input {
         if !loaded.unread.is_empty() {
             return Err(loaded.unread.join("; "));
         }
-        Ok(loaded.sidecar?.map(|s| {
-            let mut files: BTreeMap<String, String> = s.files.into_iter().collect();
-            files.insert(filename(&s.path), s.hand);
-            files
-        }))
+        Ok(loaded.sidecar?.map(|s| s.bundle_files(s.hand.clone())))
     }
 
     /// The recording read, its timebase and step taken from it.

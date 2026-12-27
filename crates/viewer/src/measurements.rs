@@ -1,3 +1,6 @@
+//! The Measurements tab: what the window, the selection and the cursors hold of each channel, read
+//! on workers.
+
 use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;

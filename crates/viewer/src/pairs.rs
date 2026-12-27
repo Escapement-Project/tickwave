@@ -28,7 +28,7 @@ use crate::read::Read;
 
 /// About how many edges are read between two looks at how far the reading is.
 const STRETCH: u64 = 1 << 20;
-/// The room `Cell::Gap` adds, and a menu's width, which holds its widest word.
+/// The room `Cell::Gap` adds.
 const GAP: f32 = 10.0;
 /// The width of the limit's box.
 const LIMIT: f32 = 84.0;
@@ -454,7 +454,7 @@ impl EveryPair {
             .collect()
     }
 
-    /// Whether figures are still to come.
+    /// Why there are no figures, where the reading failed.
     pub fn problem(&self) -> Option<String> {
         match &self.read.answer {
             Some(Err(error)) => Some(error.to_string()),

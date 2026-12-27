@@ -259,19 +259,13 @@ pub fn carry(notes: &[Note], tables: &[Analysis], saved: &Saved) -> Carried {
         start = start.max(0);
         end = end.map(|end| end.min(saved.length));
         let last = end.unwrap_or(start.saturating_add(1));
-        let span = |k: &Kept| {
-            let d = ticks(k.moved);
-            (tick(k.from).saturating_add(d), tick(k.to).saturating_add(d))
+        let held = |k: &Kept| {
+            let end = |t: i64| tick(t).saturating_add(ticks(k.moved));
+            start < end(k.to) && last > end(k.from)
         };
         let inside = match &kept {
-            Some(kept) => kept.iter().any(|k| {
-                let (a, b) = span(k);
-                start < b && last > a
-            }),
-            None => saved.channels.iter().any(|(_, k)| {
-                let (a, b) = span(k);
-                start < b && last > a
-            }),
+            Some(kept) => kept.iter().any(|k| held(k)),
+            None => saved.channels.iter().any(|(_, k)| held(k)),
         };
         if !inside {
             out.outside += 1;

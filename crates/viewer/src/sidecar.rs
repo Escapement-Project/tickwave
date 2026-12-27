@@ -1,3 +1,6 @@
+//! A recording's sidecar as the viewer holds it, the hand-written file and those it includes, and
+//! how it is read and written on disk.
+
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
