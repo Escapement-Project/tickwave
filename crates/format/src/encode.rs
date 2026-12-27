@@ -13,10 +13,10 @@ use self::feed::{Feed, Items, Runs};
 use crate::header::{AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceHeader};
 use crate::mapping::{self, Mapping, Spacing};
 use crate::model::{ChannelData, Grid, Recording, Samples};
+pub use crate::samples::code_of;
 use crate::samples::coding_name;
 pub use crate::writer::{
-    Bundle, Compression, Finish, Finished, WriteError, WriteOptions, Writer, code_of,
-    generator_file,
+    Bundle, Compression, Finish, Finished, WriteError, WriteOptions, Writer, generator_file,
 };
 
 #[derive(Debug, thiserror::Error)]

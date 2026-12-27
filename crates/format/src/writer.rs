@@ -24,7 +24,7 @@ use crate::hash::{self, ChannelHasher, ListHasher};
 use crate::header::{
     AnalogCoding, BlockRow, ChannelHeader, ChannelKind, ContentId, Declaration, DeclaredChannel,
     DeclaredKind, DerivedHeader, Header, INLINE_LIST, JSON_SAFE, LEVEL_BIT, OverviewLevel,
-    OverviewRow, Preamble, code_value,
+    OverviewRow, Preamble,
 };
 use crate::index::{Due, Entry, Row, Table, TableIndex, TableWriter};
 use crate::mapping::Mapping;
@@ -35,7 +35,7 @@ use crate::record::{
     self, BlockHead, Kind, MAX_BLOCK, MAX_DECLARATION, MAX_GENERATORS, MAX_PART,
     MAX_WAITING_GAP_COUNT, OverviewHead,
 };
-use crate::samples;
+use crate::samples::{self, code_of};
 use crate::snapshot::{
     Annotations, ChannelSnapshot, LevelSnapshot, ListSnapshot, OverviewSnapshot, Snapshot,
     Unwritten,
@@ -331,24 +331,6 @@ impl WriteOptions {
         self.compression = compression;
         self
     }
-}
-
-/// The code for `value` under `coding`, if one reproduces it exactly.
-pub fn code_of(value: f32, coding: AnalogCoding) -> Option<u16> {
-    let AnalogCoding::Codes {
-        bits,
-        scale,
-        offset,
-    } = coding
-    else {
-        return None;
-    };
-    let code = ((f64::from(value) - offset) / scale).round();
-    if !(0.0..f64::from(1u32 << bits)).contains(&code) {
-        return None;
-    }
-    let code = code as u16;
-    (code_value(code, scale, offset).to_bits() == value.to_bits()).then_some(code)
 }
 
 fn uleb_len(v: u64) -> usize {

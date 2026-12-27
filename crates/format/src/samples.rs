@@ -127,12 +127,54 @@ pub fn put(section: &mut Vec<u8>, sample: Sample, coding: AnalogCoding, code: Op
     }
 }
 
+/// The code for `value` under a `codes` coding below `limit`, and whether it reproduces it exactly.
+#[inline]
+fn code_at(value: f32, (scale, offset): (f64, f64), limit: f64) -> (u16, bool) {
+    let x = (f64::from(value) - offset) / scale;
+    let code = (x + 0.5) as i32 as u16;
+    let same = code_value(code, scale, offset).to_bits() == value.to_bits();
+    (code, (x > -0.5) & (x < limit - 0.5) & same)
+}
+
+/// The code for `value` under `coding`, if one reproduces it exactly.
+pub fn code_of(value: f32, coding: AnalogCoding) -> Option<u16> {
+    let AnalogCoding::Codes {
+        bits,
+        scale,
+        offset,
+    } = coding
+    else {
+        return None;
+    };
+    let (code, exact) = code_at(value, (scale, offset), f64::from(1u32 << bits));
+    exact.then_some(code)
+}
+
+/// `$f` for codes of `$width` bytes each, 1 to 8, compiled for each width.
+macro_rules! by_width {
+    ($width:expr, $f:ident($($arg:expr),*)) => {
+        match $width {
+            1 => $f::<1>($($arg),*),
+            2 => $f::<2>($($arg),*),
+            3 => $f::<3>($($arg),*),
+            4 => $f::<4>($($arg),*),
+            5 => $f::<5>($($arg),*),
+            6 => $f::<6>($($arg),*),
+            7 => $f::<7>($($arg),*),
+            _ => $f::<8>($($arg),*),
+        }
+    };
+}
+
 /// A section of codes, each `width` bytes together, as byte planes: every code's lowest byte,
 /// then every code's next, and so on.
 pub fn to_planes(section: &[u8], width: usize, out: &mut Vec<u8>) {
-    for plane in 0..width {
-        out.extend(section.iter().skip(plane).step_by(width));
+    fn planes<const W: usize>(section: &[u8], out: &mut Vec<u8>) {
+        for plane in 0..W {
+            out.extend(section.as_chunks::<W>().0.iter().map(|code| code[plane]));
+        }
     }
+    by_width!(width, planes(section, out));
 }
 
 /// An empty list with room for `n` items, or an error starting with `error::CANT_HOLD` where
@@ -786,6 +828,75 @@ mod tests {
             put(&mut section, s, coding, None);
         }
         crate::writer::analog_raw(&section, coding)
+    }
+
+    /// Every code comes back from its own value, and a value between two codes, or beyond them, has
+    /// none, right up to the f32 beside a code's.
+    #[test]
+    fn a_value_has_the_code_that_stands_for_it_exactly() {
+        let codings = [
+            (1, 1.0, 0.0),
+            (8, 0.5, 0.0),
+            (12, 20.0 / 4096.0, -10.0),
+            (12, -0.1, 3.3),
+            (16, 1.0 / 3.0, -0.7),
+            (16, 0.000_152_587_890_625, -5.0),
+            // Codes closer than two f32s are, the first of them more than half a step past one.
+            (8, 2f64.powi(-30), 1.0 + 0.7 * 2f64.powi(-30)),
+        ];
+        for (bits, scale, offset) in codings {
+            let coding = AnalogCoding::Codes {
+                bits,
+                scale,
+                offset,
+            };
+            let codes = 0..1u32 << bits;
+            // The rule as it reads: the nearest code, if there is one and it gives this value.
+            let plainly = |v: f32| {
+                let code = ((f64::from(v) - offset) / scale).round();
+                let code = codes
+                    .contains(&(code as i64 as u32))
+                    .then_some(code as u16)?;
+                (code_value(code, scale, offset).to_bits() == v.to_bits()).then_some(code)
+            };
+            for code in codes.clone() {
+                let value = code_value(code as u16, scale, offset);
+                if scale.abs() > 1e-6 {
+                    let found = code_of(value, coding);
+                    assert_eq!(found, Some(code as u16), "{code} of {coding:?}");
+                }
+                let half = (offset + (f64::from(code) + 0.5) * scale) as f32;
+                for v in [value, value.next_up(), value.next_down(), half] {
+                    assert_eq!(code_of(v, coding), plainly(v), "{v} of {coding:?}");
+                }
+            }
+            for steps in [-1.0, -0.5, f64::from(codes.end), 1e12] {
+                let v = (offset + steps * scale) as f32;
+                assert_eq!(
+                    code_of(v, coding),
+                    plainly(v),
+                    "{steps} steps of {coding:?}"
+                );
+            }
+            for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                assert_eq!(code_of(v, coding), None, "{v}");
+            }
+        }
+    }
+
+    #[test]
+    fn codes_of_every_width_come_back_from_their_planes() {
+        for width in 1..=8 {
+            let codes: Vec<u64> = (1..=300u64)
+                .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - 8 * width))
+                .collect();
+            let bytes: Vec<u8> = (codes.iter())
+                .flat_map(|c| c.to_le_bytes().into_iter().take(width))
+                .collect();
+            let mut planes = Vec::new();
+            to_planes(&bytes, width, &mut planes);
+            assert_eq!(from_planes(&planes, codes.len(), width, 0), Ok(codes));
+        }
     }
 
     #[test]
