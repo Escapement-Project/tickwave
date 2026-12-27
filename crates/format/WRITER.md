@@ -32,6 +32,11 @@ one `edge` would write for each of them in turn, and it refuses what `edge` refu
 before that one in. It costs a fraction of the single calls, except in a writer that promises with
 each item, where it makes them.
 
+`channels()` lends out the digital channels, each with the same `edges`, for a recorder to fill side
+by side on threads of its own. Once they are given back, the next promise closes the blocks they
+filled, and the file is the one a single thread would write. A lent channel can't close a block, so
+it refuses an edge past the 4 MiB one holds, and the edges it takes promise nothing.
+
 ## Limits
 
 Its target is at most 2 MiB, half the most a block can hold, 1 MiB unless it is given another. It

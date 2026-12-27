@@ -208,7 +208,7 @@
   "crates/format/src/writer.rs Writer::close_with": 128,
   "crates/format/src/writer.rs Writer::copy_block": 175,
   "crates/format/src/writer.rs Writer::header": 87,
-  "crates/format/src/writer.rs Writer::new": 130,
+  "crates/format/src/writer.rs Writer::new": 127,
   "crates/format/src/writer.rs Writer::snapshot": 147,
   "crates/import/src/csv.rs Layout::find": 130,
   "crates/import/src/csv.rs Sheet::read": 112,

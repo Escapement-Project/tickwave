@@ -268,6 +268,16 @@ pub enum Compression {
     Offload,
 }
 
+impl Compression {
+    /// The most frames compressing on other threads at once.
+    fn most_elsewhere(self) -> usize {
+        match self {
+            Compression::Offload => 2 * rayon::current_num_threads().max(1) + 2,
+            Compression::Spread => 0,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct WriteOptions {
@@ -1396,6 +1406,184 @@ pub(crate) fn groups(
         .collect()
 }
 
+/// Where source tick `k` of the channel `name` names, whose mapping is `map`, lies on the axis,
+/// refusing either tick outside `0..2^53` (FORMAT.md, "Times"), as a reader would.
+#[inline]
+fn place(map: &Mapping, name: impl Fn() -> String, k: i64) -> Result<i64, WriteError> {
+    let safe = 0..JSON_SAFE as i64;
+    if !safe.contains(&k) {
+        return Err(WriteError::SourceTick {
+            channel: name(),
+            tick: k,
+        });
+    }
+    match map.axis(k) {
+        Some(t) if safe.contains(&t) => Ok(t),
+        _ => Err(WriteError::AxisTick {
+            channel: name(),
+            tick: k,
+        }),
+    }
+}
+
+impl Chan {
+    /// Where an edge at source tick `tick` of the channel `name` lies on the axis, refusing one
+    /// out of the channel's order, and any on an analog channel.
+    #[inline]
+    fn place_edge(&self, tick: i64, name: impl Fn() -> String) -> Result<i64, WriteError> {
+        let Data::Digital(d) = &self.data else {
+            return Err(WriteError::Kind {
+                channel: name(),
+                kind: "analog",
+            });
+        };
+        let t = place(&self.map, &name, tick)?;
+        if tick < d.start {
+            return Err(WriteError::BeforeStart {
+                channel: name(),
+                tick,
+                start: d.start,
+            });
+        }
+        if tick < d.last_edge {
+            return Err(WriteError::Order {
+                channel: name(),
+                tick,
+                previous: d.last_edge,
+            });
+        }
+        match d.last_gap {
+            Some(g) if tick <= g.to => Err(WriteError::EdgeInGap {
+                channel: name(),
+                tick,
+                to: g.to,
+            }),
+            _ => Ok(t),
+        }
+    }
+
+    /// The open block's decoded size with the next item taken: an edge at source tick `edge`, or
+    /// else a sample. An edge's is worked out only near the limit.
+    #[inline]
+    fn size_with(&self, edge: Option<i64>) -> usize {
+        match (&self.data, edge) {
+            (Data::Digital(d), Some(tick)) if d.open.may_pass(1, MAX_BLOCK) => {
+                d.open.size_with(tick)
+            }
+            (Data::Digital(_), Some(_)) => 0,
+            (Data::Analog(a), _) => self.size + a.coding.sample_len(),
+            (Data::Digital(_), None) => unreachable!("a digital channel's item is an edge"),
+        }
+    }
+
+    /// Refuses an item at axis tick `t` before the latest promise to the channel `name`, `promise`
+    /// the one to every channel, or before its open block.
+    #[inline]
+    fn is_open_at(
+        &self,
+        t: i64,
+        promise: i64,
+        name: impl Fn() -> String,
+    ) -> Result<(), WriteError> {
+        let promise = self.promise.max(promise);
+        if t < promise {
+            return Err(WriteError::BeforePromise {
+                channel: name(),
+                tick: t,
+                promise,
+            });
+        }
+        if t < self.start {
+            return Err(WriteError::Order {
+                channel: name(),
+                tick: t,
+                previous: self.start,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// One of a writer's digital channels, lent by `Writer::channels`.
+pub struct DigitalChannel<'w> {
+    index: usize,
+    name: &'w str,
+    ch: &'w mut Chan,
+    ladder: &'w mut Ladder,
+    /// The latest promise to every channel.
+    promise: i64,
+}
+
+impl DigitalChannel<'_> {
+    /// Its place among the declaration's channels.
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    /// `Writer::edges` for this channel. It can't close a block, so it refuses an edge past what
+    /// one holds, 4 MiB, until the writer has a promise that lets the block close.
+    pub fn edges(&mut self, ticks: &[i64]) -> Result<(), WriteError> {
+        for some in ticks.chunks(EDGES_AT_ONCE) {
+            if let Some(span) = self.lets_in(some) {
+                self.take(some, span);
+                continue;
+            }
+            // One at a time, which says what is wrong with the one refused.
+            for &tick in some {
+                let t = self.ch.place_edge(tick, || self.name.to_owned())?;
+                self.ch
+                    .is_open_at(t, self.promise, || self.name.to_owned())?;
+                if self.ch.size_with(Some(tick)) > MAX_BLOCK {
+                    let channel = self.name.to_owned();
+                    return Err(WriteError::BlockFull { channel, tick: t });
+                }
+                self.take(&[tick], (t, t));
+            }
+        }
+        Ok(())
+    }
+
+    /// The first and last axis tick of `ticks`, where each of them can go in and none needs a
+    /// block closed before it.
+    fn lets_in(&self, ticks: &[i64]) -> Option<(i64, i64)> {
+        let (&first, &last) = (ticks.first()?, ticks.last()?);
+        // The mapping keeps their order, so the rest lie between these two.
+        let name = || self.name.to_owned();
+        let at = |tick| self.ch.place_edge(tick, name).ok();
+        let (from, to) = (at(first)?, at(last)?);
+        self.ch.is_open_at(from, self.promise, name).ok()?;
+        let fits = match &self.ch.data {
+            Data::Digital(d) => !d.open.may_pass(ticks.len(), MAX_BLOCK),
+            Data::Analog(_) => false,
+        };
+        (fits && ticks.is_sorted()).then_some((from, to))
+    }
+
+    /// Takes edges the channel's rules have let in, from its first axis tick to its last.
+    fn take(&mut self, ticks: &[i64], (first, last): (i64, i64)) {
+        let ch = &mut *self.ch;
+        let Data::Digital(d) = &mut ch.data else {
+            unreachable!("only a digital channel is lent")
+        };
+        d.open.extend(ticks);
+        d.last_edge = ticks[ticks.len() - 1];
+        d.edges += ticks.len() as u64;
+        ch.hasher.edges(ticks);
+        if ch.map.is_identity() {
+            self.ladder.edges(ticks, ticks);
+        } else {
+            let axis: Vec<i64> = ticks.iter().map(|&k| ch.map.axis_saturating(k)).collect();
+            self.ladder.edges(ticks, &axis);
+        }
+        if ch.items == 0 {
+            ch.first_tick = first;
+        }
+        ch.items += ticks.len() as u32;
+        ch.size = d.open.size();
+        ch.last_tick = last;
+    }
+}
+
 /// Writes one recording (see the module's documentation).
 ///
 /// Its memory follows the channels, the block size and the frames waiting for compression, not
@@ -1417,6 +1605,8 @@ pub struct Writer {
     full: Vec<usize>,
     /// The latest promise to every channel.
     promise: i64,
+    /// The edges taken before the channels were lent out, until the next promise.
+    lent: Option<u64>,
     /// The latest known-through record's tick; 0 before the first.
     known: i64,
     out: Vec<u8>,
@@ -1547,12 +1737,9 @@ impl Writer {
         out.extend_from_slice(&Preamble::stating(&declaration.derived).to_bytes());
         record::write(&mut out, Kind::Declaration, &[&json]);
         let lines = crate::annotations::Lines::declared(&declaration);
-        let offload_limit = match options.compression {
-            Compression::Offload => 2 * rayon::current_num_threads().max(1) + 2,
-            Compression::Spread => 0,
-        };
         Ok(Self {
             declaration: Arc::new(declaration),
+            offload_limit: options.compression.most_elsewhere(),
             options,
             chans,
             ochans,
@@ -1561,6 +1748,7 @@ impl Writer {
             partners,
             full: Vec::new(),
             promise: 0,
+            lent: None,
             known: 0,
             out,
             taken: 0,
@@ -1569,7 +1757,6 @@ impl Writer {
             cursor: 0,
             slicers: Vec::new(),
             offloaded: 0,
-            offload_limit,
             lines,
             generators: Vec::new(),
             roles: BTreeMap::new(),
@@ -1671,24 +1858,9 @@ impl Writer {
         self.chans[c].promise.max(self.promise)
     }
 
-    /// Where source tick `k` of channel `c` lies on the axis, refusing either tick outside
-    /// `0..2^53` (FORMAT.md, "Times"), as a reader would.
     #[inline]
     fn place(&self, c: usize, k: i64) -> Result<i64, WriteError> {
-        let safe = 0..JSON_SAFE as i64;
-        if !safe.contains(&k) {
-            return Err(WriteError::SourceTick {
-                channel: self.name(c),
-                tick: k,
-            });
-        }
-        match self.chans[c].map.axis(k) {
-            Some(t) if safe.contains(&t) => Ok(t),
-            _ => Err(WriteError::AxisTick {
-                channel: self.name(c),
-                tick: k,
-            }),
-        }
+        place(&self.chans[c].map, || self.name(c), k)
     }
 
     /// Where a sample's place of `units / d` source ticks lies on the axis, refusing a place whose
@@ -1755,22 +1927,8 @@ impl Writer {
         if self.options.promise_with_items && t > self.promise {
             self.promise(t)?;
         }
-        let promise = self.promise_of(c);
-        if t < promise {
-            return Err(WriteError::BeforePromise {
-                channel: self.name(c),
-                tick: t,
-                promise,
-            });
-        }
-        if t < self.chans[c].start {
-            return Err(WriteError::Order {
-                channel: self.name(c),
-                tick: t,
-                previous: self.chans[c].start,
-            });
-        }
-        if self.size_with(c, edge) > MAX_BLOCK {
+        self.chans[c].is_open_at(t, self.promise, || self.name(c))?;
+        if self.chans[c].size_with(edge) > MAX_BLOCK {
             // Closing at the latest promise to the channel and its partners may make room.
             let p = self.partners[c]
                 .iter()
@@ -1780,7 +1938,7 @@ impl Writer {
             if p > ch.start && ch.items > 0 && ch.first_tick < p {
                 self.close(c, p)?;
             }
-            if self.size_with(c, edge) > MAX_BLOCK {
+            if self.chans[c].size_with(edge) > MAX_BLOCK {
                 return Err(WriteError::BlockFull {
                     channel: self.name(c),
                     tick: t,
@@ -1788,21 +1946,6 @@ impl Writer {
             }
         }
         Ok(())
-    }
-
-    /// Channel `c`'s open block's decoded size with its next item taken: an edge at source tick
-    /// `edge`, or else a sample. An edge's is worked out only near the limit.
-    #[inline]
-    fn size_with(&self, c: usize, edge: Option<i64>) -> usize {
-        let ch = &self.chans[c];
-        match (&ch.data, edge) {
-            (Data::Digital(d), Some(tick)) if d.open.may_pass(1, MAX_BLOCK) => {
-                d.open.size_with(tick)
-            }
-            (Data::Digital(_), Some(_)) => 0,
-            (Data::Analog(a), _) => ch.size + a.coding.sample_len(),
-            (Data::Digital(_), None) => unreachable!("a digital channel's item is an edge"),
-        }
     }
 
     /// An item of channel `c` at axis tick `t` went in, its open block now `size` bytes.
@@ -1864,6 +2007,7 @@ impl Writer {
     /// has reached its size closes there. Promises go forward.
     pub fn promise(&mut self, before: i64) -> Result<(), WriteError> {
         self.check_failed()?;
+        self.take_back()?;
         if before < self.promise {
             return Err(WriteError::Promise {
                 before,
@@ -1892,6 +2036,7 @@ impl Writer {
     pub fn promise_channel(&mut self, c: usize, before: i64) -> Result<(), WriteError> {
         self.check_failed()?;
         self.check_channel(c)?;
+        self.take_back()?;
         if before < self.chans[c].promise {
             return Err(WriteError::Promise {
                 before,
@@ -1969,36 +2114,7 @@ impl Writer {
     pub fn edge(&mut self, c: usize, tick: i64) -> Result<(), WriteError> {
         self.check_failed()?;
         self.check_channel(c)?;
-        let Data::Digital(d) = &self.chans[c].data else {
-            return Err(WriteError::Kind {
-                channel: self.name(c),
-                kind: "analog",
-            });
-        };
-        let t = self.place(c, tick)?;
-        if tick < d.start {
-            return Err(WriteError::BeforeStart {
-                channel: self.name(c),
-                tick,
-                start: d.start,
-            });
-        }
-        if tick < d.last_edge {
-            return Err(WriteError::Order {
-                channel: self.name(c),
-                tick,
-                previous: d.last_edge,
-            });
-        }
-        if let Some(g) = d.last_gap
-            && tick <= g.to
-        {
-            return Err(WriteError::EdgeInGap {
-                channel: self.name(c),
-                tick,
-                to: g.to,
-            });
-        }
+        let t = self.chans[c].place_edge(tick, || self.name(c))?;
         self.before_item(c, t, Some(tick))?;
         let size = self.take_edge::<true>(c, tick, t);
         self.after_item(c, t, size)
@@ -2008,73 +2124,81 @@ impl Writer {
     /// recorder with many edges at hand gives them here, at a fraction of those calls' cost. Where
     /// an edge is refused, those before it are in.
     pub fn edges(&mut self, c: usize, ticks: &[i64]) -> Result<(), WriteError> {
-        ticks
-            .chunks(EDGES_AT_ONCE)
-            .try_for_each(|some| match self.lets_in(c, some) {
-                Some(span) => self.take_edges(c, some, span),
+        for some in ticks.chunks(EDGES_AT_ONCE) {
+            self.check_failed()?;
+            let alone = self.options.promise_with_items;
+            let mut channel = self.channel(c)?;
+            let Some(span) = channel.lets_in(some).filter(|_| !alone) else {
                 // One at a time, which says what is wrong with the one refused.
-                None => some.iter().try_for_each(|&tick| self.edge(c, tick)),
+                some.iter().try_for_each(|&tick| self.edge(c, tick))?;
+                continue;
+            };
+            channel.take(some, span);
+            self.mark_full(c)?;
+            if !self.queue.is_empty() {
+                // What the single calls would compress, so no more waits than after them.
+                self.compress(some.len() * SLICE)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Lends out the digital channels, in the declaration's order, for a recorder to fill side by
+    /// side on threads of its own. Then `promise` closes the blocks they filled: the file is the
+    /// one `edges` would write, called for each channel in turn. `promise_with_items` doesn't
+    /// reach these edges.
+    ///
+    /// Waking a thread takes some microseconds, so this pays with thousands of edges a channel.
+    pub fn channels(&mut self) -> Result<Vec<DigitalChannel<'_>>, WriteError> {
+        self.check_failed()?;
+        self.take_back()?;
+        self.lent = Some(self.edges_taken());
+        let promise = self.promise;
+        let states = self.chans.iter_mut().zip(&mut self.ochans);
+        Ok((self.declaration.channels.iter().zip(states).enumerate())
+            .filter(|(_, (_, (ch, _)))| matches!(ch.data, Data::Digital(_)))
+            .map(|(index, (channel, (ch, o)))| DigitalChannel {
+                index,
+                name: &channel.name,
+                ch,
+                ladder: o.ladder.as_mut().expect("a ladder until the finish"),
+                promise,
             })
+            .collect())
     }
 
-    /// Takes edges of channel `c` that `lets_in` let in, from its first axis tick to its last.
-    fn take_edges(
-        &mut self,
-        c: usize,
-        ticks: &[i64],
-        (first, last): (i64, i64),
-    ) -> Result<(), WriteError> {
-        let ch = &mut self.chans[c];
-        let Data::Digital(d) = &mut ch.data else {
-            unreachable!("only a digital channel lets edges in")
-        };
-        d.open.extend(ticks);
-        d.last_edge = ticks[ticks.len() - 1];
-        d.edges += ticks.len() as u64;
-        ch.hasher.edges(ticks);
+    /// Channel `c`, as `channels` lends a digital one: it refuses an analog one's edges.
+    #[inline]
+    fn channel(&mut self, c: usize) -> Result<DigitalChannel<'_>, WriteError> {
+        self.check_channel(c)?;
         let ladder = self.ochans[c].ladder.as_mut();
-        let ladder = ladder.expect("a ladder until the finish");
-        if ch.map.is_identity() {
-            ladder.edges(ticks, ticks);
-        } else {
-            let axis: Vec<i64> = ticks.iter().map(|&k| ch.map.axis_saturating(k)).collect();
-            ladder.edges(ticks, &axis);
-        }
-        if ch.items == 0 {
-            ch.first_tick = first;
-        }
-        ch.items += ticks.len() as u32;
-        ch.size = d.open.size();
-        ch.last_tick = last;
-        self.mark_full(c)?;
-        if self.queue.is_empty() {
-            return Ok(());
-        }
-        // What the single calls would compress, so no more waits than after them.
-        self.compress(ticks.len() * SLICE)
+        Ok(DigitalChannel {
+            index: c,
+            name: &self.declaration.channels[c].name,
+            ch: &mut self.chans[c],
+            ladder: ladder.expect("a ladder until the finish"),
+            promise: self.promise,
+        })
     }
 
-    /// The first and last axis tick of `ticks`, source ticks of digital channel `c`, where `edge`
-    /// would take every one of them and close no block between them.
-    fn lets_in(&self, c: usize, ticks: &[i64]) -> Option<(i64, i64)> {
-        let (&first, &last) = (ticks.first()?, ticks.last()?);
-        let ch = self.chans.get(c)?;
-        let Data::Digital(d) = &ch.data else {
-            return None;
+    fn edges_taken(&self) -> u64 {
+        let edges = |ch: &Chan| match &ch.data {
+            Data::Digital(d) => d.edges,
+            Data::Analog(_) => 0,
         };
-        let in_order = first >= d.start.max(d.last_edge)
-            && d.last_gap.is_none_or(|g| first > g.to)
-            && ticks.is_sorted();
-        if self.failed.is_some()
-            || self.options.promise_with_items
-            || !in_order
-            || d.open.may_pass(ticks.len(), MAX_BLOCK)
-        {
-            return None;
+        self.chans.iter().map(edges).sum()
+    }
+
+    /// Does for the edges the channels took while they were lent what `edges` does for its own.
+    fn take_back(&mut self) -> Result<(), WriteError> {
+        let Some(before) = self.lent.take() else {
+            return Ok(());
+        };
+        for c in 0..self.chans.len() {
+            self.mark_full(c)?;
         }
-        // The mapping keeps their order, so the rest lie between these two.
-        let (from, to) = (self.place(c, first).ok()?, self.place(c, last).ok()?);
-        (from >= self.promise_of(c).max(ch.start)).then_some((from, to))
+        let taken = (self.edges_taken() - before) as usize;
+        self.compress(taken.saturating_mul(SLICE))
     }
 
     /// Takes an edge of digital channel `c` at source tick `tick`, axis tick `t`, that the

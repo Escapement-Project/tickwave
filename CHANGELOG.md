@@ -1089,7 +1089,10 @@ blocks, the content id and how long it took. Standard output is as it was.
 
 For Rust hosts, `Writer::edges` takes many of a channel's edges in one call and writes the file that
 `edge` writes for each of them. A recorder of fast wires keeps up on one thread where single calls
-fell behind: it takes about a quarter of their time.
+fell behind: it takes about a quarter of their time. `Writer::channels` lends out the digital
+channels, to fill from several threads at once, and the file stays the same. With
+`Compression::Offload`, a block's edges are coded on the other threads too, so closing one no longer
+holds up its caller.
 
 Long digital channels read faster, in both viewers and on the command line. In the native viewer and
 on the command line, so do the samples a scope stored as whole numbers, and a persistence view of an
