@@ -1092,6 +1092,10 @@ Long digital channels read faster, in both viewers and on the command line. In t
 on the command line, so do the samples a scope stored as whole numbers, and a persistence view of an
 analog channel drawn as a line.
 
+The native viewer turns between day and night as the web page does: it dips to the new face's page
+colour and comes back up in it. For Rust hosts, `KeptFace::wear` of the desktop crate does so in any
+window that calls the crate's `install`.
+
 A decoder says which of its kinds are errors, with `KindDecl::error`: SWD's FAULT, missing or
 invalid acknowledge and wrong parity, JTAG-DP's invalid acknowledge, I2C's address without an answer
 and refused byte, SMBus's wrong PEC and time-out, a UART's framing and parity errors, and CAN's
