@@ -209,9 +209,9 @@ impl App {
         let has_it = match (&self.opening, &self.capture) {
             // What's still opening has nowhere to go to yet.
             (Some(opening), _) => {
-                let recording = opening.converting.is_none();
+                let recording = opening.what.converting.is_none();
                 let plain = given.sidecar.is_none() && !given.aims();
-                let at = opening.place.as_deref().and_then(Place::of);
+                let at = opening.what.place.as_deref().and_then(Place::of);
                 recording && plain && at.is_some() && at == given.at
             }
             (None, Some(capture)) => capture.is(given),

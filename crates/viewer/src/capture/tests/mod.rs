@@ -26,8 +26,9 @@ use escapement_tickwave_desktop::KeptFace;
 use escapement_tickwave_import::sidecar;
 
 use super::*;
+use crate::command::Command;
 use crate::lines::WAITING;
-use crate::menus::{Menus, On, Pressed};
+use crate::menus::{Menus, On};
 use crate::side::Size;
 use crate::testing::{self, HANGS, Node, click, fixture, generated, labelled, nodes_of};
 
@@ -88,7 +89,7 @@ fn window(
     ui: &mut egui::Ui,
     palette: &Palette,
 ) {
-    let mut pressed = Pressed::default();
+    let mut pressed = Vec::new();
     ui.horizontal_wrapped(|ui| {
         let on = On {
             capture: Some(&mut *capture),
@@ -119,11 +120,15 @@ fn window(
                 capture.ask_discard();
             }
             let on = capture.to_save().is_ok();
-            pressed.save |= ui.add_enabled(on, egui::Button::new("Save")).clicked();
+            if ui.add_enabled(on, egui::Button::new("Save")).clicked() {
+                pressed.push(Command::Save(None));
+            }
         }
     });
-    if pressed.save || pressed.save_to.is_some() {
-        capture.save_notes(ui.ctx(), None, pressed.save_to);
+    for command in pressed {
+        if let Command::Save(to) = command {
+            capture.save_notes(ui.ctx(), None, to);
+        }
     }
 }
 

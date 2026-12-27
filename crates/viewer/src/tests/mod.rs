@@ -1,8 +1,17 @@
 use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::address::NOT_AN_ADDRESS;
+use crate::leaving::{
+    LEAVE_ON_SHAPE_AGAIN, LOSE_CAPTURE_ON_CLOSE, LOSE_CAPTURE_ON_OPEN, LOSE_ON_CLOSE, LOSE_ON_OPEN,
+    LOSE_ON_SHAPE_AGAIN,
+};
+use crate::opening::STILL_LOADING;
 use crate::recent::{EMPTY_WIDTH, HINT};
 use crate::side::Tab;
+use crate::source::At;
 use crate::testing::{NOBODY, generated, labelled};
-use crate::toolbar::{STILL_LOADING, Said};
+use crate::toolbar::Said;
 
 /// A capture read with a sidecar Open annotations chose over the shown one takes its place
 /// where the sidecar opened, and not where none of it is the recording's; a capture opened
@@ -301,7 +310,7 @@ fn opening_another_with_unsaved_changes_asks_first() {
     frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
     press(&mut app, &ctx, "Open without saving");
     assert_eq!(
-        app.opening.as_ref().and_then(|o| o.file.clone()),
+        app.opening.as_ref().and_then(|o| o.what.file.clone()),
         Some(other.clone())
     );
 
@@ -309,7 +318,7 @@ fn opening_another_with_unsaved_changes_asks_first() {
     frame(&mut app, &ctx, vec![], false, Some(&other)).drop_without_applying_deltas();
     assert!(app.leaving.is_none());
     assert_eq!(
-        app.opening.as_ref().and_then(|o| o.file.clone()),
+        app.opening.as_ref().and_then(|o| o.what.file.clone()),
         Some(other)
     );
 }
@@ -1492,7 +1501,7 @@ fn a_sidecar_dropped_alone_reads_over_the_recording_shown() {
     let mut app = app(Some(shown));
     dropping(&mut app, &ctx, &[d.join("notes.annotations.toml")]);
     assert!(
-        app.opening.as_ref().is_some_and(|o| o.replace_annotations),
+        app.opening.as_ref().is_some_and(|o| o.what.over),
         "read over it"
     );
     run_until(&mut app, &ctx, SIZE, "the open", |app| {
@@ -1509,7 +1518,11 @@ fn a_sidecar_dropped_alone_reads_over_the_recording_shown() {
     ));
     dropping(&mut app, &ctx, &[vcd]);
     assert_eq!(app.error, None);
-    assert!(app.opening.as_ref().is_some_and(|o| o.converting.is_some()));
+    assert!(
+        app.opening
+            .as_ref()
+            .is_some_and(|o| o.what.converting.is_some())
+    );
 }
 
 /// Choosing from the list with the annotations' changes not saved asks first, in the web's

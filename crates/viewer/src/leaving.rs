@@ -32,6 +32,26 @@ pub enum Leave {
     Place { opened: Box<Capture>, over: bool },
 }
 
+impl Leave {
+    /// What the window asks, and the words of the answer that goes on, over the capture `shown`.
+    pub fn asks(&self, shown: Option<&Capture>) -> (&'static str, &'static str) {
+        // On a capture shaped, its notes and decoders go with the list's settings, moves and trims.
+        let capture = shown.is_some_and(|c| c.stage.shaping().is_some());
+        match (self, capture) {
+            // The list's settings, moves and trims go into the merge; the notes don't.
+            (Self::Open(Next::Add { .. }), _) => (LOSE_ON_OPEN, "Add without saving"),
+            (Self::Close, true) => (LOSE_CAPTURE_ON_CLOSE, "Close without saving"),
+            (Self::Close, false) => (LOSE_ON_CLOSE, "Close without saving"),
+            (_, true) => (LOSE_CAPTURE_ON_OPEN, "Open without saving"),
+            (Self::Open(Next::ShapeAgain), false) => match shown.is_some_and(Capture::unsaved) {
+                true => (LOSE_ON_SHAPE_AGAIN, "Shape again without saving"),
+                false => (LEAVE_ON_SHAPE_AGAIN, "Shape again without them"),
+            },
+            (_, false) => (LOSE_ON_OPEN, "Open without saving"),
+        }
+    }
+}
+
 /// What another capture in the shown one's place would lose.
 #[derive(Clone, Copy, Default)]
 pub struct Unsaved {

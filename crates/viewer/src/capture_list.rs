@@ -262,15 +262,6 @@ struct RowFields {
     times: [String; 3],
 }
 
-/// What was pressed of a capture's in the row at the foot: Save asks where; Cancel stops one; Shape
-/// again puts the saved recording away for the capture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pressed {
-    Save,
-    Cancel,
-    ShapeAgain,
-}
-
 impl Shaping {
     /// What `first` described as the list shows it, every channel taken under its own name with
     /// the converter's defaults, as the first conversion took them, with what that conversion

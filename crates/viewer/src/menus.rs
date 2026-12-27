@@ -9,12 +9,12 @@ use escapement_tickwave_egui::keys::Press;
 
 use crate::annotation_edit::Elsewhere;
 use crate::capture::{AS_SAVED, Capture, NO_SETUP, Offer, VIEW};
-use crate::capture_list::Pressed as OfCapture;
+use crate::command::{Command, Next};
 use crate::help::{DOCUMENTATION, Page};
 use crate::keys::{self, APP};
 use crate::look;
 use crate::picture::Picture;
-use crate::recent::{Chosen, Recent};
+use crate::recent::Recent;
 use crate::row::{entry, group, told};
 use crate::side::Tab;
 
@@ -31,35 +31,6 @@ const BACK: &str = "The stretch, the channels and the decoders. The notes stay";
 /// Why an entry is off with nothing open, and while something opens.
 pub const NOTHING_OPEN: &str = "Open a capture or a recording first";
 const OPENING: &str = "Something is still opening";
-
-/// What the toolbar, the row at the foot, or a key that does the same, was pressed for this frame.
-#[derive(Default)]
-pub(crate) struct Pressed {
-    pub(crate) pick: bool,
-    pub(crate) folder: bool,
-    /// Of Open recent.
-    pub(crate) recent: Option<Chosen>,
-    pub(crate) address: bool,
-    pub(crate) annotations: bool,
-    /// Use the setup of a recording….
-    pub(crate) setup: bool,
-    pub(crate) add: bool,
-    pub(crate) add_folder: bool,
-    pub(crate) save: bool,
-    /// Another way to save the notes.
-    pub(crate) save_to: Option<Elsewhere>,
-    /// Discard changes….
-    pub(crate) discard: bool,
-    pub(crate) new_window: bool,
-    pub(crate) close: bool,
-    /// The page of Help's window to open, or to shut.
-    pub(crate) help: Option<Page>,
-    pub(crate) repair: bool,
-    /// Stop, while an address opens, or Cancel, while a capture converts.
-    pub(crate) stop: bool,
-    /// Of a converted capture's, in the row at the foot.
-    pub(crate) capture: Option<OfCapture>,
-}
 
 /// What the menus act on, and why some of it can't be done now.
 pub struct On<'a> {
@@ -94,7 +65,7 @@ pub struct Menus {
 }
 
 impl Menus {
-    pub fn show(&mut self, ui: &mut Ui, mut on: On<'_>, pressed: &mut Pressed) {
+    pub fn show(&mut self, ui: &mut Ui, mut on: On<'_>, pressed: &mut Vec<Command>) {
         let ctx = ui.ctx().clone();
         let was = self.open;
         let mut k = 0;
@@ -209,35 +180,51 @@ fn asked_for(
 }
 
 /// `button` is what opens the menu. Open recent's id, where it can be opened.
-fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Pressed) -> Option<Id> {
+fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Vec<Command>) -> Option<Id> {
     let (asked, busy) = (on.asked, on.busy);
-    pressed.pick |= entry(ui, "Open…", Some(keys::OPEN), None, busy);
+    if entry(ui, "Open…", Some(keys::OPEN), None, busy) {
+        pressed.push(Command::Open(Next::Pick));
+    }
     let recent = recent(ui, on.recent, busy, pressed);
-    pressed.folder = entry(ui, "Open a folder…", None, None, busy);
-    pressed.address |= entry(ui, "Open an address…", Some(keys::ADDRESS), None, busy);
+    if entry(ui, "Open a folder…", None, None, busy) {
+        pressed.push(Command::Open(Next::Folder));
+    }
+    if entry(ui, "Open an address…", Some(keys::ADDRESS), None, busy) {
+        pressed.push(Command::Address);
+    }
     let annotations = on.off(Offer::OpenNotes).or(busy);
-    pressed.annotations = entry(ui, "Open annotations…", None, None, annotations);
+    if entry(ui, "Open annotations…", None, None, annotations) {
+        pressed.push(Command::Open(Next::Annotations));
+    }
     ui.separator();
     let opening = on.opening.then_some(OPENING);
     let add = on.off(Offer::Add).or(busy).or(opening);
-    pressed.add = entry(ui, "Add a recording…", None, Some(ADD), add);
-    pressed.add_folder = entry(ui, "Add an export's folder…", None, None, add);
+    if entry(ui, "Add a recording…", None, Some(ADD), add) {
+        pressed.push(Command::Open(Next::Add { folder: false }));
+    }
+    if entry(ui, "Add an export's folder…", None, None, add) {
+        pressed.push(Command::Open(Next::Add { folder: true }));
+    }
     let setup = (on.capture.as_ref()).map_or(Some(NO_SETUP), |c| c.off(Offer::SetUp));
     let words = "Use the setup of a recording…";
-    pressed.setup = entry(ui, words, None, Some(SETUP), setup.or(busy));
+    if entry(ui, words, None, Some(SETUP), setup.or(busy)) {
+        pressed.push(Command::Setup);
+    }
     ui.separator();
     if let Some(capture) = &mut on.capture {
         capture.read_notes(ui.ctx());
     }
     let save = (on.capture.as_ref()).map_or(Some(NOTHING_OPEN), |c| c.to_save().err());
-    pressed.save |= entry(ui, "Save", Some(keys::SAVE), None, save.or(asked));
+    if entry(ui, "Save", Some(keys::SAVE), None, save.or(asked)) {
+        pressed.push(Command::Save(None));
+    }
     let copy = on.off(Offer::CopyNotes).or(asked);
     if entry(ui, "Save the sidecar on its own…", None, None, copy) {
-        pressed.save_to = Some(Elsewhere::Sidecar);
+        pressed.push(Command::Save(Some(Elsewhere::Sidecar)));
     }
     let words = "Save a copy of the recording with the notes…";
     if entry(ui, words, None, None, copy) {
-        pressed.save_to = Some(Elsewhere::Copy);
+        pressed.push(Command::Save(Some(Elsewhere::Copy)));
     }
     if entry(ui, "Save a picture…", None, None, on.off(Offer::Picture))
         && let Some(capture) = &mut on.capture
@@ -257,13 +244,22 @@ fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Pressed) -> Opti
         capture.go_back(ui.ctx());
     }
     ui.separator();
-    pressed.new_window |= entry(ui, "New window", Some(keys::NEW), None, None);
-    pressed.close |= entry(ui, "Close the window", Some(keys::CLOSE), None, None);
+    if entry(ui, "New window", Some(keys::NEW), None, None) {
+        pressed.push(Command::NewWindow);
+    }
+    if entry(ui, "Close the window", Some(keys::CLOSE), None, None) {
+        pressed.push(Command::Close);
+    }
     recent
 }
 
 /// Open recent, and the list beside it.
-fn recent(ui: &mut Ui, list: &Recent, busy: Option<&str>, pressed: &mut Pressed) -> Option<Id> {
+fn recent(
+    ui: &mut Ui,
+    list: &Recent,
+    busy: Option<&str>,
+    pressed: &mut Vec<Command>,
+) -> Option<Id> {
     let button = Button::new("Open recent").right_text(SubMenuButton::arrow_atom(None));
     let none = list.is_empty().then_some("Nothing has been opened yet");
     if let Some(off) = busy.or(none) {
@@ -277,7 +273,7 @@ fn recent(ui: &mut Ui, list: &Recent, busy: Option<&str>, pressed: &mut Pressed)
             .max_height(most)
             .min_scrolled_height(most)
             .show(ui, |ui| {
-                pressed.recent = list.entries(ui, |ui, words, says| {
+                list.entries(ui, pressed, |ui, words, says| {
                     entry(ui, words, None, Some(says), None)
                 });
             });
@@ -326,9 +322,9 @@ fn view(ui: &mut Ui, on: &mut On<'_>) {
     }
 }
 
-fn help(ui: &mut Ui, pressed: &mut Pressed) {
+fn help(ui: &mut Ui, pressed: &mut Vec<Command>) {
     if entry(ui, "Keys", Some(keys::EVERY), None, None) {
-        pressed.help = Some(Page::Keys);
+        pressed.push(Command::Help(Page::Keys));
     }
     let says = format!("Opens {DOCUMENTATION} in your browser");
     if entry(ui, "The documentation", None, Some(&says), None) {
@@ -336,6 +332,6 @@ fn help(ui: &mut Ui, pressed: &mut Pressed) {
     }
     ui.separator();
     if entry(ui, "About tickwave", None, None, None) {
-        pressed.help = Some(Page::About);
+        pressed.push(Command::Help(Page::About));
     }
 }

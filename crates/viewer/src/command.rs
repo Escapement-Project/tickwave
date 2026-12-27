@@ -2,6 +2,39 @@
 
 use std::path::PathBuf;
 
+use crate::annotation_edit::Elsewhere;
+use crate::convert::Adding;
+use crate::help::Page;
+
+pub enum Command {
+    Open(Next),
+    /// Open an address…, whose form then asks for one.
+    Address,
+    /// Use the setup of a recording….
+    Setup,
+    /// The notes, or the capture shaped, whichever Save writes now; or the notes, `Elsewhere`.
+    Save(Option<Elsewhere>),
+    /// Cancel, while a Save runs.
+    CancelSave,
+    /// Discard changes….
+    Discard,
+    /// Stop, while an address opens, or Cancel, while a capture converts.
+    Stop,
+    /// Close, on the pick list.
+    ClosePicks,
+    /// Remove, on a merge's recording at this place.
+    Remove(usize),
+    /// Add, on the form for a channel worked out from a capture's.
+    Derive(Adding),
+    /// Clear the list, of the recordings opened last.
+    Forget,
+    NewWindow,
+    Close,
+    /// The page of Help's window to open, or to shut.
+    Help(Page),
+}
+
+/// What to show in the shown one's place, which asks first where that would lose changes.
 pub enum Next {
     Pick,
     Folder,
