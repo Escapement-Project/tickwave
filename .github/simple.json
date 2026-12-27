@@ -99,7 +99,6 @@
   "crates/cli/src/decode.rs line": 107,
   "crates/cli/src/decode/list.rs write_holding": 133,
   "crates/cli/src/info.rs write_info": 293,
-  "crates/cli/src/look.rs against": 81,
   "crates/cli/src/record.rs write": 98,
   "crates/cli/src/render.rs run": 175,
   "crates/convert-wasm/src/lib.rs bundle": 86,
