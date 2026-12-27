@@ -625,7 +625,7 @@ function parts(d: DrawTracks, top: number, list: NonNullable<LaneAnswer["items"]
     const x1 = Math.min(plotRight, b);
     const colour = part.role === null ? null : colours[part.role];
     if (colour) bands.fill(colour, x0, y0, x1 - x0, y1 - y0, PART);
-    bands.outline(p.hair, 1, x0, y0, x1 - x0, y1 - y0);
+    bands.outline(p.ink2, 1, x0, y0, x1 - x0, y1 - y0);
     if (part.elements) {
       // Its bits: each cell's start ticked, its value in the cell's middle.
       for (const [s, e, value] of part.elements) {

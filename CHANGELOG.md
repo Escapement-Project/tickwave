@@ -201,6 +201,9 @@ rows'.
 In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
 value wraps inside the panel.
 
+A decoded item's bits are outlined as strongly as the item, in both viewers and in `tickwave render`'s
+figures. At night, the row all but vanished as you zoomed in.
+
 A decoded row no longer goes empty for a moment in the native viewer while you zoom. Until the items of
 the new stretch are decoded, it shows how many there are.
 
