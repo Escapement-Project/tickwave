@@ -942,6 +942,9 @@ doesn't know, and keeps the key when you save. It changes only the fields you ch
 annotation that names a generated one used to lose an empty `kind` when you changed another field.
 Where such an annotation has channels of its own, the form shows those.
 
+A note's text over several lines, written into a sidecar with Windows line ends, reads as you typed
+it, with no carriage returns in it. The rest of such a file keeps its line ends.
+
 A page reads a sidecar's included files whatever their names hold. One with `#`, `?`, `%` or `:` in
 its name was looked for elsewhere, and the page showed no annotations. A name with a folder in it is
 refused, as `tickwave annotations check` refuses it, and nothing is fetched for it.

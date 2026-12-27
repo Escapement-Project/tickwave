@@ -506,6 +506,34 @@ fn a_crlf_file_keeps_its_line_ends() {
     );
 }
 
+/// A text over several lines reads as it was typed in a file of either line end, a view's or a
+/// writer's; and a file that has both keeps every line it had.
+#[test]
+fn a_text_over_several_lines_reads_as_typed_in_a_crlf_file() {
+    let op = r#"{"op": "insert", "index": 0, "fields": {"id": "n", "start": 1, "label": "l", "text": "one\ntwo"}}"#;
+    let texts = |file: &str| -> Vec<Option<String>> {
+        let read = fields(file).unwrap();
+        read.iter().map(|f| f.text.clone()).collect()
+    };
+    let file = ok(HEAD, op);
+    let crlf = ok(&HEAD.replace('\n', "\r\n"), op);
+    assert_eq!(crlf, file.replace('\n', "\r\n"));
+    assert_eq!(texts(&crlf), [Some("one\ntwo".to_owned())]);
+    let included = [Included {
+        name: "rec.wire_swd.jsonl",
+        text: GENERATED,
+    }];
+    let resolved = resolve(&crlf, &included, &header(), None).unwrap();
+    let note = resolved.annotations.iter().find(|a| a.id == "n").unwrap();
+    assert_eq!(note.text.as_deref(), Some("one\ntwo"));
+    let same = r#"{"op": "change", "index": 0, "fields": {"text": "one\ntwo"}, "remove": []}"#;
+    assert_eq!(ok(&crlf, same), crlf);
+
+    let both = format!("{}{A}", HEAD.replace('\n', "\r\n"));
+    assert!(ok(&both, op).starts_with(&HEAD.replace('\n', "\r\n")));
+    assert!(ok(&both, op).ends_with(A));
+}
+
 #[test]
 fn a_file_without_a_last_line_end_gains_one_where_a_table_follows() {
     let text = "format = 'x'\n\n[[annotation]]\nid = \"a\"";

@@ -129,6 +129,7 @@ pub struct Error(String);
 /// Read the managed fields of each annotation in file order. Of a `measure`, what a later version
 /// adds to it is left out, and a `channel` it doesn't give is "".
 pub fn fields(text: &str) -> Result<Vec<Fields>, Error> {
+    let text = &crate::annotations::lines(text);
     let doc = Document::parse(text).map_err(|why| Error(why.to_string()))?;
     if let Some(item) = doc.as_table().get("annotation") {
         annotation_tables(item)?;
@@ -262,8 +263,18 @@ pub fn edit_json(text: &str, op: &str) -> Result<String, Error> {
     edit(text, &op)
 }
 
-/// Applies `op` to the hand-written file's `text`.
+/// `text` with each line ending in LF, where all of them end in CRLF.
+fn crlf_lines(text: &str) -> Option<String> {
+    let ends = text.matches("\r\n").count();
+    (ends > 0 && text.matches('\n').count() == ends).then(|| text.replace("\r\n", "\n"))
+}
+
+/// Applies `op` to the hand-written file's `text`. A file whose lines all end in CRLF keeps those
+/// line ends.
 pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
+    if let Some(lines) = crlf_lines(text) {
+        return Ok(edit(&lines, op)?.replace('\n', "\r\n"));
+    }
     if let Op::Start {
         recording,
         recording_id,
@@ -272,10 +283,9 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
         return start(text, recording, recording_id);
     }
     let parsed = Document::parse(text).map_err(|e| Error(e.to_string()))?;
-    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
     // Before the layout, which a file whose annotations aren't `[[annotation]]` tables has none of.
     if let Op::Include { file } = op {
-        return include(text, &parsed, eol, file);
+        return include(text, &parsed, file);
     }
     let layout = Layout::of(&parsed, text)?;
     let n = layout.groups.len();
@@ -293,7 +303,6 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
     let splice = Splice {
         text,
         layout: &layout,
-        eol,
     };
     match op {
         Op::Start { .. } | Op::Include { .. } => unreachable!("handled above"),
@@ -310,7 +319,7 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
             };
             let before = splice.before(at);
             let new = new_table(fields, !text[..before].trim().is_empty());
-            Ok(splice.apply(None, Some((at, newlines(new, eol)))))
+            Ok(splice.apply(None, Some((at, new))))
         }
         Op::Replace { index, fields } | Op::Change { index, fields, .. } => {
             in_range(*index)?;
@@ -340,7 +349,7 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
             array.push(table.clone());
             let item = Item::ArrayOfTables(array);
             let start = group.ranges[0].start;
-            let region = rendered(text, start, group.header.end, &key, item, eol);
+            let region = rendered(text, start, group.header.end, &key, item);
             Ok(splice.apply(Some(*index), Some((Anchor::Before(*index), region))))
         }
         Op::Remove { index } => {
@@ -359,7 +368,7 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
                 .map(|r| &text[r.clone()])
                 .collect();
             if !moved.ends_with('\n') {
-                moved.push_str(eol);
+                moved.push('\n');
             }
             // The tables between `from` and `to` shift by one, so `to` names a table that stays.
             let at = if to < from {
@@ -379,7 +388,6 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
                 text,
                 &parsed,
                 &layout,
-                eol,
                 &tables.map_err(|p| Error(p.join("; ")))?,
             )
         }
@@ -397,7 +405,7 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
             .into_iter()
             .filter_map(|(k, v)| Some((k, v?)))
             .collect();
-            view(text, parsed, &layout, eol, &given, |key| match key {
+            view(text, parsed, &layout, &given, |key| match key {
                 "channels" => channels.is_some(),
                 key => key != "colour",
             })
@@ -408,14 +416,7 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
 /// The text of a table from `start`, where its lines begin, with `item`, one table or a list of
 /// one, in its place: up to its header's line, which `header_end` lies on, as the file has it, and
 /// what follows rendered again.
-fn rendered(
-    text: &str,
-    start: usize,
-    header_end: usize,
-    key: &Key,
-    mut item: Item,
-    eol: &str,
-) -> String {
+fn rendered(text: &str, start: usize, header_end: usize, key: &Key, mut item: Item) -> String {
     let table = match &mut item {
         Item::ArrayOfTables(array) => array.get_mut(0),
         item => item.as_table_mut(),
@@ -428,9 +429,9 @@ fn rendered(
     let line_end = (text[header_end..].find('\n')).map_or(text.len(), |n| header_end + n + 1);
     let mut region = text[start..line_end].to_owned();
     if !body.is_empty() && !region.ends_with('\n') {
-        region.push_str(eol);
+        region.push('\n');
     }
-    region + &newlines(body.to_owned(), eol)
+    region + body
 }
 
 /// `Op::Start`: a new file, where `text` is none yet.
@@ -448,7 +449,7 @@ fn start(text: &str, recording: &str, recording_id: &str) -> Result<String, Erro
 }
 
 /// `Op::Include`: one insertion into `text`, whose TOML is `parsed`.
-fn include(text: &str, parsed: &Document<&str>, eol: &str, file: &str) -> Result<String, Error> {
+fn include(text: &str, parsed: &Document<&str>, file: &str) -> Result<String, Error> {
     let span = |item: Option<Range<usize>>| item.expect("a parsed value has a span");
     let root = parsed.as_table();
     let name = Value::from(file);
@@ -470,8 +471,8 @@ fn include(text: &str, parsed: &Document<&str>, eol: &str, file: &str) -> Result
         let id_end = span(id.span()).end;
         let line = format!("include = [{name}]");
         match text[id_end..].find('\n') {
-            Some(n) => (id_end + n + 1, line + eol),
-            None => (text.len(), eol.to_owned() + &line),
+            Some(n) => (id_end + n + 1, line + "\n"),
+            None => (text.len(), "\n".to_owned() + &line),
         }
     };
     Ok(text[..at].to_owned() + &new + &text[at..])
@@ -483,7 +484,6 @@ fn view(
     text: &str,
     parsed: Document<&str>,
     layout: &Layout,
-    eol: &str,
     given: &[(&str, Value)],
     goes: impl Fn(&str) -> bool,
 ) -> Result<String, Error> {
@@ -500,7 +500,7 @@ fn view(
         let at = starts(0);
         let mut out = text[..at].to_owned();
         if !out.is_empty() && !out.ends_with('\n') {
-            out.push_str(eol);
+            out.push('\n');
         }
         let mut table = Table::new();
         set(&mut table, &KEYS, given, goes);
@@ -508,7 +508,7 @@ fn view(
         table.decor_mut().set_prefix(blank);
         let mut one = DocumentMut::new();
         one.insert(key, Item::Table(table));
-        return Ok(out + &newlines(one.to_string(), eol) + &text[at..]);
+        return Ok(out + &one.to_string() + &text[at..]);
     }
     let header =
         (was.and_then(Item::as_table)).and_then(|t| Some((header_start(t, text)?, t.span()?.end)));
@@ -524,21 +524,14 @@ fn view(
             table.decor_mut().set_prefix("\n");
             doc.insert(key, Item::Table(table));
         }
-        return Ok(newlines(doc.to_string(), eol));
+        return Ok(doc.to_string());
     };
     let key = doc.as_table().key(key).expect("found above").clone();
     let table = doc["view"].as_table_mut().expect("found above");
     set(table, &KEYS, given, goes);
     let region = match table.is_empty() {
         true => String::new(),
-        false => rendered(
-            text,
-            start,
-            header_end,
-            &key,
-            Item::Table(table.clone()),
-            eol,
-        ),
+        false => rendered(text, start, header_end, &key, Item::Table(table.clone())),
     };
     Ok(text[..start].to_owned() + &region + &text[starts(start + 1)..])
 }
@@ -548,7 +541,6 @@ fn decode(
     text: &str,
     parsed: &Document<&str>,
     layout: &Layout,
-    eol: &str,
     tables: &[Analysis],
 ) -> Result<String, Error> {
     let old: Vec<&Table> = match parsed.as_table().get("decode") {
@@ -605,7 +597,7 @@ fn decode(
                 array.push(table);
                 let header = old[i].span().expect("a parsed table has a span");
                 let item = Item::ArrayOfTables(array);
-                rendered(text, ranges[i][0].start, header.end, &key, item, eol)
+                rendered(text, ranges[i][0].start, header.end, &key, item)
             }
             None => {
                 let mut table = Table::new();
@@ -616,7 +608,7 @@ fn decode(
                 array.push(table);
                 let mut one = DocumentMut::new();
                 one.insert("decode", Item::ArrayOfTables(array));
-                newlines(one.to_string(), eol)
+                one.to_string()
             }
         };
         block += &piece;
@@ -653,7 +645,7 @@ fn decode(
     };
     let place = |out: &mut String| {
         if !out.is_empty() && !out.ends_with('\n') {
-            out.push_str(eol);
+            out.push('\n');
         }
         out.push_str(&block);
     };
@@ -899,7 +891,6 @@ enum Anchor {
 struct Splice<'a> {
     text: &'a str,
     layout: &'a Layout,
-    eol: &'a str,
 }
 
 impl Splice<'_> {
@@ -923,7 +914,7 @@ impl Splice<'_> {
                 && *anchor == at
             {
                 if !out.is_empty() && !out.ends_with('\n') {
-                    out.push_str(self.eol);
+                    out.push('\n');
                 }
                 out.push_str(new);
             }
@@ -967,15 +958,6 @@ fn new_table(fields: &Fields, blank: bool) -> String {
     let mut doc = DocumentMut::new();
     doc.insert("annotation", Item::ArrayOfTables(array));
     doc.to_string()
-}
-
-/// `text` with its line ends written as `eol`.
-fn newlines(text: String, eol: &str) -> String {
-    if eol == "\n" {
-        text
-    } else {
-        text.replace("\r\n", "\n").replace('\n', eol)
-    }
 }
 
 /// Sets the keys `given` in `table`, and removes those of the others of `keys` that `goes` names. A
