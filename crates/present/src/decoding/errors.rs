@@ -199,7 +199,7 @@ impl Running {
             fetches,
             filled: None,
         });
-        self.errors_step();
+        self.errors_asked();
     }
 
     /// The errors found so far; None where none were asked for.
@@ -280,6 +280,13 @@ impl Running {
         for c in chains.filter(|c| c.pieces.root == root) {
             c.fetched = Some(to);
         }
+        self.errors_asked();
+    }
+
+    /// `errors_step` at a host's word, which may come between a step and `after_step`: what that
+    /// step closed is counted first, as the pass has moved past it.
+    fn errors_asked(&mut self) {
+        self.tally_lanes();
         self.errors_step();
     }
 
@@ -618,6 +625,34 @@ inputs = { SWCLK = "SWCLK1", SWDIO = "SWDIO1" }
             assert!(deriving(&r).is_none(), "a chain left");
         }
         every
+    }
+
+    /// Asked for, and told of bytes, between a step of the decode and its end, however far that had
+    /// come.
+    #[test]
+    fn errors_asked_for_in_the_middle_of_a_step_are_all_found() {
+        let rec = opened(written(&[mixed(300, 11)]), None);
+        let every = decoded(&rec, WIRE);
+        for fetches in [false, true] {
+            for steps in 0.. {
+                let mut r = bound_to(&rec, WIRE, &pieces_of(60));
+                (0..steps).for_each(|_| _ = step(&mut r));
+                let more = r.host.step().unwrap();
+                r.look_for_errors(fetches);
+                r.after_step();
+                while !r.errors().unwrap().over() {
+                    r.host.step().unwrap();
+                    if let Some(plan) = r.plan_errors(1 << 20, |_, _| false).unwrap() {
+                        r.errors_on(plan.root, plan.to);
+                    }
+                    r.after_step();
+                }
+                assert_eq!(said(&r), every, "after {steps} steps, fetched: {fetches}");
+                if !more {
+                    break;
+                }
+            }
+        }
     }
 
     /// Over two analyses at once and one stacked on the first, FAULTs among the WAITs of their row,

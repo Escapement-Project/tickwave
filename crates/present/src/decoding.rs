@@ -477,6 +477,8 @@ pub struct Chains {
     /// Chains some lanes took before a newer one replaced them as pending, oldest first, each kept
     /// while a lane draws it.
     held: Vec<Chain>,
+    /// Whether the pass has handed a lane of the chain summaries that `close_passed` hasn't seen.
+    handed: bool,
 }
 
 impl Chains {
@@ -1988,15 +1990,16 @@ impl Running {
     /// pending chain whose window is drawn replaces the drawn one; and each cited item as far as
     /// it resolves. Whether a chain or a cited marker changed.
     pub fn after_step(&mut self) -> bool {
-        let fresh = self.tally_lanes();
+        self.tally_lanes();
         let mut swapped = false;
-        for (root, fresh) in fresh.into_iter().enumerate().take(self.chains.len()) {
+        for root in 0..self.chains.len() {
             self.redo_provisional(root);
             let (ready, took) = self.take_pending(root);
             swapped |= ready || took;
             // The pass's summaries close what the drawn chain holds open, as the record's do: when
             // the chain is drawn, and when the pass hands more over, which can be later.
-            if (ready || fresh) && self.close_passed(root) {
+            let handed = std::mem::take(&mut self.chains[root].handed);
+            if (ready || handed) && self.close_passed(root) {
                 swapped = true;
             }
             self.grow_densities(root);
@@ -2016,10 +2019,8 @@ impl Running {
 
     /// Tallies what each lane's forward run closed since the last step, afresh where the run is a
     /// new one, and keeps what the pass handed over; drops each lane's estimate once its root's run
-    /// is over, and shrinks the tally of a run that is. By root, whether a lane of its chain had
-    /// summaries handed over.
-    fn tally_lanes(&mut self) -> Vec<bool> {
-        let mut fresh = vec![false; self.lanes.len()];
+    /// is over, and shrinks the tally of a run that is.
+    fn tally_lanes(&mut self) {
         for l in &mut self.lanes {
             let run = self.host.run_id(l.id);
             if run != l.run {
@@ -2031,7 +2032,7 @@ impl Running {
             for item in self.host.handed(l.id) {
                 l.reach.take(&item);
                 l.passed.put_closed(item);
-                fresh[l.root] = true;
+                self.chains[l.root].handed = true;
             }
         }
         for k in 0..self.lanes.len() {
@@ -2042,7 +2043,6 @@ impl Running {
                 self.lanes[k].tally.shrink();
             }
         }
-        fresh
     }
 
     /// Derives root `root`'s drawn chain again from a checkpoint where it is a window derived ahead
