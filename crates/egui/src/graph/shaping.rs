@@ -9,7 +9,6 @@ use egui::{
     Align2, CursorIcon, Id, Key, PointerButton, Pos2, Rect, Response, Sense, Stroke, StrokeKind,
     Ui, WidgetInfo, pos2, vec2,
 };
-use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
 use escapement_tickwave_view::shape::{held_keep, key_step, snap};
@@ -333,10 +332,9 @@ impl Graph<'_> {
     /// Channel `channel`'s edges in the answer `held` holds, at the moves it was read with,
     /// where its columns were read from the edges themselves: those a grip or a bar lands on.
     fn held_edges(held: &Held, channel: usize) -> Option<Vec<i64>> {
-        let at = held.request.channels.iter().position(|&c| c == channel)?;
-        let Some(Drawn::Digital {
+        let Drawn::Digital {
             edges: Some(spans), ..
-        }) = held.answer.channels.get(at)
+        } = held.drawn(channel)?
         else {
             return None;
         };
@@ -438,11 +436,7 @@ impl Graph<'_> {
 
     /// Channel `channel`'s step, the ticks one tick of its source spans, from the answer held.
     fn step(held: Option<&Held>, channel: usize) -> Ratio {
-        held.and_then(|h| {
-            let at = h.request.channels.iter().position(|&c| c == channel)?;
-            h.maps.get(at).map(Mapping::m)
-        })
-        .unwrap_or(Ratio::ONE)
+        (held.and_then(|h| h.mapping(channel))).map_or(Ratio::ONE, |m| m.m())
     }
 
     /// The frame's grips and bars, as the web view's shaping editor has them. A grip's drag

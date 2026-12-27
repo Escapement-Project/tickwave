@@ -410,12 +410,7 @@ impl<'a> Graph<'a> {
                 .filter(|&k| matches!(kind(traces[k].channel()), Some(ChannelKind::Unavailable)))
                 .collect(),
             units: (traces.iter())
-                .map(|t| {
-                    facts
-                        .channels
-                        .get(t.channel())
-                        .map_or(String::new(), |c| c.unit.clone())
-                })
+                .map(|t| facts.unit(t.channel()).to_owned())
                 .collect(),
             rows: laid_rows,
             row_of,

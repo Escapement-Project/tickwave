@@ -260,19 +260,19 @@ pub(crate) fn read(
     // What reads trace `channel`, `i` among the graph's traces, or a lane: its facts and mapping,
     // where the answer holds it.
     let head = |channel: usize| {
-        let at = held.request.channels.iter().position(|&c| c == channel)?;
+        let drawn = held.drawn(channel)?;
         let head = Head {
             view,
             held,
             facts,
             info: facts.channels.get(channel)?,
-            map: held.maps.get(at).copied().unwrap_or(Mapping::IDENTITY),
+            map: held.mapping(channel).unwrap_or(Mapping::IDENTITY),
             tick,
             k,
             c0: grid.x0 + k as f64 * grid.per,
             c1: grid.x0 + (k + 1) as f64 * grid.per,
         };
-        Some((at, head))
+        Some((drawn, head))
     };
     let probed = |name: String| Probed {
         row,
@@ -309,9 +309,9 @@ pub(crate) fn read(
             flags,
         ));
     }
-    let (at, head) = head(channel)?;
+    let (drawn, head) = head(channel)?;
     let probed = probed(shown_name(names, facts, channel).to_owned());
-    match answer.channels.get(at)? {
+    match drawn {
         Drawn::Analog {
             columns,
             samples,
@@ -348,7 +348,7 @@ fn read_overlaid<'h, 'n>(
     o: &Overlaid,
     traces: &[TraceRow<'_>],
     name: impl Fn(usize) -> &'n str,
-    head: impl Fn(usize) -> Option<(usize, Head<'h>)>,
+    head: impl Fn(usize) -> Option<(&'h Drawn, Head<'h>)>,
     flags: &[Flag<'_>],
 ) -> Probed {
     let blank = probed.clone();
@@ -357,13 +357,13 @@ fn read_overlaid<'h, 'n>(
         let c = traces[t].channel;
         let name = name(c);
         channels.push(c);
-        let read = head(c).and_then(|(at, head)| {
-            let Some(Drawn::Analog {
+        let read = head(c).and_then(|(drawn, head)| {
+            let Drawn::Analog {
                 columns,
                 samples,
                 lost,
                 ..
-            }) = head.held.answer.channels.get(at)
+            } = drawn
             else {
                 return None;
             };
@@ -616,18 +616,13 @@ fn read_lane(
 /// Whether the flag channel `flag` is high anywhere in column `k`, where the answer holds its
 /// columns: a column holding a flagged sample.
 fn flag_at(held: &Held, flag: Option<usize>, k: usize) -> bool {
-    let Some(at) = flag.and_then(|f| held.request.channels.iter().position(|&c| c == f)) else {
+    let Some(Drawn::Digital { columns, .. }) = flag.and_then(|f| held.drawn(f)) else {
         return false;
     };
-    match held.answer.channels.get(at) {
-        Some(Drawn::Digital { columns, .. }) => {
-            matches!(
-                columns.state.get(k),
-                Some(State::High | State::Rise | State::Fall | State::Busy)
-            )
-        }
-        _ => false,
-    }
+    matches!(
+        columns.state.get(k),
+        Some(State::High | State::Rise | State::Fall | State::Busy)
+    )
 }
 
 /// An analog column's reading: its one value, its range, or nothing where it holds nothing.
@@ -656,14 +651,11 @@ fn exact_column(columns: &DigitalColumns, k: usize, m: Ratio) -> Option<Dense> {
 /// no edge between them.
 pub(crate) fn one_pulse(held: &Held, channel: usize, a: i64, b: i64) -> bool {
     let (lo, hi) = (a.min(b), a.max(b));
-    let Some(at) = held.request.channels.iter().position(|&c| c == channel) else {
-        return false;
-    };
     let answer = &held.answer;
     if lo < answer.around.start || hi >= answer.around.end {
         return false;
     }
-    let Some(Drawn::Digital { columns, edges, .. }) = answer.channels.get(at) else {
+    let Some(Drawn::Digital { columns, edges, .. }) = held.drawn(channel) else {
         return false;
     };
     if let Some(spans) = edges {

@@ -131,6 +131,22 @@ pub(crate) struct Held {
     pub wholes: Arc<[(usize, Option<ValueRange>)]>,
 }
 
+impl Held {
+    /// Where the answer has channel `channel`, if it was asked for.
+    fn place(&self, channel: usize) -> Option<usize> {
+        self.request.channels.iter().position(|&c| c == channel)
+    }
+
+    /// Channel `channel` as the answer has it.
+    pub(crate) fn drawn(&self, channel: usize) -> Option<&Drawn> {
+        self.answer.channels.get(self.place(channel)?)
+    }
+
+    pub(crate) fn mapping(&self, channel: usize) -> Option<Mapping> {
+        self.maps.get(self.place(channel)?).copied()
+    }
+}
+
 /// The values over the extent of each channel `request` asks a strip or a fallback of, from its
 /// columns in `answer`: their least and greatest, as the web view's `Track.wholeRange` gives them
 /// before zero and rounding; None until they hold a value. The strip's channel first, then each
@@ -239,6 +255,11 @@ pub(crate) struct Facts {
 }
 
 impl Facts {
+    /// Channel `c`'s unit, empty where it has none or there is no such channel.
+    pub(crate) fn unit(&self, c: usize) -> &str {
+        self.channels.get(c).map_or("", |c| c.unit.as_str())
+    }
+
     /// What a frame reads of `r`, and of `notes` whose annotations show beside those of a live one
     /// (`Viewer::annotate_from`), which declares nothing itself. Its roles, stored view and overlays
     /// come from its bundle alone, read the first time, no annotation part with them; a bundle that

@@ -1211,10 +1211,7 @@ impl<'a> Graph<'a> {
         // As wide as the widest value label a unit can take, so the plot stays where it is as
         // the labels change; with no trace, as wide as the lanes' names.
         let mut gutter: f32 = 0.0;
-        let marks = |c: usize| {
-            let unit = facts.channels.get(c).map_or("", |c| c.unit.as_str());
-            measure(widest_mark(unit), &p.figures)
-        };
+        let marks = |c: usize| measure(widest_mark(facts.unit(c)), &p.figures);
         let name = |c: usize| shown_name(self.names, facts, c).to_owned();
         for c in self.trace_channels() {
             gutter = gutter.max(marks(c));
@@ -3466,12 +3463,8 @@ impl Graph<'_> {
     ) {
         let name = |c: usize| shown_name(self.names, facts, c);
         let says = |t: &draw::TraceRow<'_>| {
-            let unit = facts
-                .channels
-                .get(t.channel)
-                .map_or("", |c| c.unit.as_str());
             let m = t.marks?;
-            format_marks_said(m.top, m.bottom, m.place, unit)
+            format_marks_said(m.top, m.bottom, m.place, facts.unit(t.channel))
         };
         for (row, scale) in scales {
             scale.widget_info(|| {

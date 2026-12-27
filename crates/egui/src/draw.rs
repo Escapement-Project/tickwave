@@ -84,13 +84,12 @@ impl<'a> Trace<'a> {
     /// Channel `channel` in `held`, where it was asked for as an analog trace.
     pub fn of(held: &'a Held, channel: usize) -> Option<Self> {
         let answer = &held.answer;
-        let at = held.request.channels.iter().position(|&c| c == channel)?;
         let Drawn::Analog {
             columns,
             samples,
             lost,
             ..
-        } = answer.channels.get(at)?
+        } = held.drawn(channel)?
         else {
             return None;
         };
@@ -1627,8 +1626,7 @@ fn axes(ui: &Ui, f: &Frame, painter: &egui::Painter) -> Vec<Label> {
         let Some(m) = row.marks else {
             continue;
         };
-        let unit = info.map_or("", |info| info.unit.as_str());
-        let texts = format_marks(m.top, m.bottom, m.place, unit);
+        let texts = format_marks(m.top, m.bottom, m.place, f.facts.unit(row.channel));
         let range = ValueRange {
             lo: row.y.0,
             hi: row.y.1,
@@ -1749,13 +1747,9 @@ fn stacked_marks(
     let marked: Vec<(usize, (String, String))> = (o.traces.iter())
         .filter_map(|&(t, place)| {
             let row = &f.traces[t];
-            let unit = f
-                .facts
-                .channels
-                .get(row.channel)
-                .map_or("", |c| c.unit.as_str());
             let m = row.marks?;
-            Some((place, format_marks(m.top, m.bottom, m.place, unit)?))
+            let texts = format_marks(m.top, m.bottom, m.place, f.facts.unit(row.channel))?;
+            Some((place, texts))
         })
         .collect();
     let width = |text: &str| {
@@ -1871,10 +1865,7 @@ fn unavailable(ui: &Ui, f: &Frame, rect: Rect) {
 fn lane(ui: &Ui, f: &Frame, pens: &Pens, c: usize, rect: Rect, px: f32) {
     let p = f.palette;
     let Some(held) = f.held else { return };
-    let Some(at) = held.request.channels.iter().position(|&x| x == c) else {
-        return;
-    };
-    let Some(Drawn::Digital { columns, gaps, .. }) = held.answer.channels.get(at) else {
+    let Some(Drawn::Digital { columns, gaps, .. }) = held.drawn(c) else {
         return;
     };
     let strip = (held.request.fallbacks.iter())
