@@ -2716,7 +2716,7 @@ impl Writer {
                     .open
                     .ticks
                     .partition_point(|&k| map.axis_saturating(k) < end);
-                let (closing, kept) = if split == d.open.ticks.len() {
+                let (mut closing, mut kept) = if split == d.open.ticks.len() {
                     (std::mem::take(&mut d.open), EdgeRun::default())
                 } else {
                     (
@@ -2744,6 +2744,11 @@ impl Writer {
                 listed = Placed::Gaps(c, gaps);
                 let n = closing.ticks.len();
                 let size = kept.size();
+                if kept.ticks.is_empty() {
+                    // The next block fills the same list, which took as long to grow as to fill.
+                    closing.ticks.clear();
+                    kept.ticks = closing.ticks;
+                }
                 d.open = kept;
                 (raw, word, n as u32, size)
             }
