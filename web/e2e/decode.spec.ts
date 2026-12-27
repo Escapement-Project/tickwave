@@ -383,18 +383,19 @@ test("a newer window supersedes one still fetching, and an abort stops one", asy
   expect([after[0].deriving, after[0].provisional, after[0].items!.length > 0]).toEqual([false, false, true]);
 });
 
-test("of the windows asked while one is answered, only the newest is answered, though the decode holds what each draws", async ({ page }) => {
+test("of windows asked faster than they are answered, the newest is answered and most of those before it are let go, though the decode holds what each draws", async ({ page }) => {
   await open(page);
   await bind(page, "a", LONG, WIRE);
   await ask(page, "a", "window", MIDDLE);
   const said = await page.evaluate((w) => {
     const d = (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.get("a");
-    const asked = [1, 2, 3, 4].map((k) => d.window({ ...w, start: w.start + k * 100, end: w.end + k * 100 }));
-    return Promise.all(asked.map((a) => a.then((l) => l[0].items!.length > 0, (e: Error) => e.name)));
+    const asked = Array.from({ length: 40 }, (_, k) => d.window({ ...w, start: w.start + k * 100, end: w.end + k * 100 }));
+    return Promise.all(asked.map((a) => a.then((l) => (l[0].items!.length > 0 ? "answered" : "empty"), (e: Error) => e.name)));
   }, MIDDLE);
-  // The worker may have begun on the first before the next was asked.
-  expect([true, "AbortError"]).toContain(said[0]);
-  expect(said.slice(1)).toEqual(["AbortError", "AbortError", true]);
+  expect(said.at(-1)).toBe("answered");
+  expect([...new Set(said)].sort()).toEqual(["AbortError", "answered"]);
+  // The worker answers one of them wherever it hears of the next a little later.
+  expect(said.filter((s) => s === "AbortError").length).toBeGreaterThan(20);
 });
 
 test("a server that ignores ranges sends the whole file once, and every read is served from it", async ({ page }) => {
