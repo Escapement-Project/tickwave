@@ -36,8 +36,8 @@ fn hundred_ms_of_pairs(mut s: Synth) {
 
 /// A writer with nothing in it, and 100,000 of DIO0's edges as a debug probe's clock at 10 MHz
 /// makes them, in the axis's 96 MHz ticks: bursts of 50 clocks, 4 to 6 ticks from one edge to the
-/// next, and 200 to 700 ticks between two bursts.
-fn clock_bursts(_: ()) -> (Synth, Vec<i64>) {
+/// next, and 200 to 700 ticks between two bursts. All of them are whole multiples of `step`.
+fn clock_bursts(step: i64) -> (Synth, Vec<i64>) {
     let (mut tick, mut draw) = (0, 1u32);
     let ticks = (0..100_000)
         .map(|k| {
@@ -48,7 +48,7 @@ fn clock_bursts(_: ()) -> (Synth, Vec<i64>) {
             } else {
                 4 + draw % 3
             };
-            tick += i64::from(wait);
+            tick += i64::from(wait) * step;
             tick
         })
         .collect();
@@ -58,7 +58,8 @@ fn clock_bursts(_: ()) -> (Synth, Vec<i64>) {
 // Those edges taken as a recorder has them, 2,000 at a time, each batch promised and its output
 // taken.
 #[library_benchmark]
-#[bench::hundred_thousand(args = ((),), setup = clock_bursts)]
+#[bench::hundred_thousand(args = (1,), setup = clock_bursts)]
+#[bench::on_a_step(args = (4,), setup = clock_bursts)]
 fn dense_edges_in_batches((mut s, ticks): (Synth, Vec<i64>)) {
     for batch in ticks.chunks(2_000) {
         s.writer.edges(DIO0, batch).unwrap();
@@ -70,7 +71,7 @@ fn dense_edges_in_batches((mut s, ticks): (Synth, Vec<i64>)) {
 
 // The same, a call for each edge.
 #[library_benchmark]
-#[bench::hundred_thousand(args = ((),), setup = clock_bursts)]
+#[bench::hundred_thousand(args = (1,), setup = clock_bursts)]
 fn dense_edges_one_at_a_time((mut s, ticks): (Synth, Vec<i64>)) {
     for batch in ticks.chunks(2_000) {
         for &tick in batch {
