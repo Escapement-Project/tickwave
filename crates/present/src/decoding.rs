@@ -1,7 +1,8 @@
 //! A decode view's analyses as a recipe binds them over a recording: the host's forward pass,
 //! what each analysis draws, the window chains a view derives, the recording's decode record where
-//! it is current, the sidecar's aliases of decoded items, and a persistence view's walk over a span
-//! (`walk_span`), which `persist::Feed` hands to its fold. A host runs it where it chooses, as
+//! it is current, the sidecar's aliases of decoded items, a persistence view's walk over a span
+//! (`walk_span`), which `persist::Feed` hands to its fold, and the capture's errors, found in the
+//! background (`find_errors`). A host runs it where it chooses, as
 //! egui's `Decode` runs it on a worker thread: it steps the host and calls `after_step`, hands it
 //! the window its view shows with `ask`, and reads what each analysis draws with `source`. A host
 //! whose frames read what it holds makes the reads itself, apart from it (`read_apart`).
@@ -19,6 +20,7 @@
 //! reads the record again for the analyses as changed.
 
 pub mod cite;
+mod errors;
 mod find;
 pub mod given;
 pub mod persist;
@@ -28,6 +30,7 @@ pub mod settings;
 mod stops;
 mod walk;
 
+pub use errors::{CaptureError, Errors, ErrorsPlan};
 pub use find::Finding;
 pub use reads::{Own, Read, ReadOf, Unread};
 pub use walk::Walked;
@@ -344,6 +347,8 @@ pub struct Running {
     walk: Option<walk::Walk>,
     /// What the List's box finds, where a reader typed there (`find_matches`).
     finding: Option<Finding>,
+    /// The capture's errors, where its host asked for them (`find_errors`).
+    errors: Option<Errors>,
     /// The analyses as bound, and the registry they bind through: what an alias's channels and
     /// measure come from.
     recipe: Recipe,
@@ -586,6 +591,7 @@ impl Running {
             listing: None,
             walk: None,
             finding: None,
+            errors: None,
             recipe: recipe.clone(),
             registry: registry.clone(),
             left_out,
@@ -1350,6 +1356,8 @@ impl Running {
             && self.host.run_id(self.lanes[up].id) != runs[up]
         {
             self.restarted(root, whole[root]);
+        } else {
+            self.errors_restarted(root);
         }
         Ok(())
     }
@@ -1378,6 +1386,7 @@ impl Running {
         }
         self.walk_restarted(root);
         self.find_restarted(root);
+        self.errors_restarted(root);
     }
 
     /// Has lane `k`'s chain decode exactly `axis` for `tab`, in a window chain of its own that
@@ -2001,6 +2010,7 @@ impl Running {
             self.walk_failed(why);
         }
         self.find_step();
+        self.errors_step();
         self.look_on() || swapped || cited
     }
 
