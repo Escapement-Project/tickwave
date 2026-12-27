@@ -251,6 +251,16 @@ where it read 3.300610500 mW.
 A channel whose own unit has a prefix, such as mA, reads as 5 µA or 5 A where it read as 5 mmA or
 5 kmA.
 
+Open a recording that another program is still writing, and the native viewer follows it: the end moves
+along as more comes, and once it's finished, the finished recording opens in its place with your view, notes
+and decoders. It used to say that the file was cut off. Move or zoom to stay where you are, and press End to
+follow again. For ten seconds without anything new, it says so and offers Repair a copy…
+
+For Rust hosts, a graph that follows a recording being written asks for every frame only where it's given a
+`Graph::now`. With `Graph::follow_zoomed(false)`, a zoom stops following. `Viewer::take_place_of`,
+`Viewer::annotate_from`, and `Decode::again`, `matched_by` and `take_over` are for a host that follows a file
+as the native viewer does.
+
 The native viewer has menus: File, View and Help. What opens, adds, saves and exports is in File, so the
 toolbar is left with what you read a capture with. Open recent has the last ten things you opened, and
 so does the window while nothing's open. New window opens another beside it. Save is a button while your

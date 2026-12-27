@@ -126,6 +126,10 @@ In the native viewer:
    one comes.
 4. Decoding runs on a thread of its own, through `present::decoding`.
 
+A recording that another program is still writing is copied as it comes, by `crates/viewer/src/following.rs`,
+through a `Writer` of the app's own. The `Viewer` reads that copy from the writer's snapshots, and the finished
+file takes its place.
+
 `tickwave render` asks `view` for one window, waits for it, and writes the picture.
 
 ## Where to start for a change

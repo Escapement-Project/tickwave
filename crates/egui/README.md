@@ -288,6 +288,15 @@ What you do for a viewer of a recording that its writer is still writing:
 - **A copy over the file.** To replace the finished file with a compacted copy, write the copy
   beside it while the viewer reads the original, then `release`, rename the copy over the file,
   and `reopen`. Windows refuses the rename while the viewer holds the file.
+- **Another file's end.** Where the finished recording is a file of its own, as when you copy one that
+  another program writes, open a `Viewer` on it and call `take_place_of` with the live one. It draws the
+  live one's last answer until it has its own, so no frame between is empty.
+- **The reader's notes.** A recording being written is read with no sidecar, which names a finished one.
+  `Viewer::annotate_from` shows the annotations of another recording beside its own: write one with the same
+  channels and no data, and read it with the sidecar.
+- **Decoders** read a finished recording. `Decode::again` starts a second decode of what your opener gives by
+  now, beside the one drawn. Once `Decode::matched_by` says it draws as much, `Decode::take_over` puts it in
+  the first one's place, with what's selected. What the recording has grown by since is hatched.
 
 ## The view the host keeps
 
