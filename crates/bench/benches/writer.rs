@@ -34,6 +34,54 @@ fn hundred_ms_of_pairs(mut s: Synth) {
     black_box(w.take_output());
 }
 
+/// A writer with nothing in it, and 100,000 of DIO0's edges as a debug probe's clock at 10 MHz
+/// makes them, in the axis's 96 MHz ticks: bursts of 50 clocks, 4 to 6 ticks from one edge to the
+/// next, and 200 to 700 ticks between two bursts.
+fn clock_bursts(_: ()) -> (Synth, Vec<i64>) {
+    let (mut tick, mut draw) = (0, 1u32);
+    let ticks = (0..100_000)
+        .map(|k| {
+            // An LFSR of 32 bits.
+            draw = (draw >> 1) ^ (0xa300_0000 & (draw & 1).wrapping_neg());
+            let wait = if k % 100 == 0 {
+                200 + draw % 500
+            } else {
+                4 + draw % 3
+            };
+            tick += i64::from(wait);
+            tick
+        })
+        .collect();
+    (verge(1), ticks)
+}
+
+// Those edges taken as a recorder has them, 2,000 at a time, each batch promised and its output
+// taken.
+#[library_benchmark]
+#[bench::hundred_thousand(args = ((),), setup = clock_bursts)]
+fn dense_edges_in_batches((mut s, ticks): (Synth, Vec<i64>)) {
+    for batch in ticks.chunks(2_000) {
+        s.writer.edges(DIO0, batch).unwrap();
+        s.writer.promise(batch[batch.len() - 1]).unwrap();
+        black_box(s.writer.take_output());
+    }
+    black_box(s);
+}
+
+// The same, a call for each edge.
+#[library_benchmark]
+#[bench::hundred_thousand(args = ((),), setup = clock_bursts)]
+fn dense_edges_one_at_a_time((mut s, ticks): (Synth, Vec<i64>)) {
+    for batch in ticks.chunks(2_000) {
+        for &tick in batch {
+            s.writer.edge(DIO0, tick).unwrap();
+        }
+        s.writer.promise(batch[batch.len() - 1]).unwrap();
+        black_box(s.writer.take_output());
+    }
+    black_box(s);
+}
+
 /// DIO0 with 100,000 edges every 96 ticks in its open block, and none past them.
 fn dense_edges(_: ()) -> Synth {
     let mut s = verge(16);
@@ -158,6 +206,8 @@ library_benchmark_group!(
     name = writer,
     benchmarks = [
         hundred_ms_of_pairs,
+        dense_edges_in_batches,
+        dense_edges_one_at_a_time,
         late_step_shrink,
         flush_dense_block,
         flush_shrunk_block,
