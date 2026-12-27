@@ -208,6 +208,23 @@ fn the_layouts_other_tools_write() {
     assert_eq!(s.recording().timebase, Ratio::integer(1_000_000).unwrap());
 }
 
+/// A row that holds nothing but 0s and 1s is still one of numbers where its column has others.
+#[test]
+fn an_analog_column_keeps_its_zeros_and_ones() {
+    let s = sheet("Time,D,A,B (V)\n0,0,0,0\n1,1,1,1\n2,1,1,1\n3,0,0.5,1\n4,1,1,0\n");
+    let analog = |name: &str, unit: &str, scale, values: &[i64]| {
+        let period = Ratio::integer(1).unwrap();
+        let samples = codes(values);
+        Read::Analog(name.into(), unit.into(), 0, period, scale, samples)
+    };
+    let expected = [
+        digital("D", false, 5, &[1, 3, 4], &[]),
+        analog("A", "", Some([1, 2]), &[0, 2, 2, 1, 2]),
+        analog("B", "V", Some([1, 1]), &[0, 1, 1, 1, 0]),
+    ];
+    assert_eq!(contents(&s), expected);
+}
+
 /// Samples at 48 kHz with their times rounded to a microsecond, and to a tenth of one: the period
 /// is 1/48000 s in ticks, and every sample is within a tick of its row's time.
 #[test]

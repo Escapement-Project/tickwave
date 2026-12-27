@@ -89,6 +89,10 @@ answers, how fast a clock runs, and what one channel does in only one of them.
 had been still before it. Lost samples are in the list too, and no time is given across them. It lists
 the first 40 rows and says how many there are, and `--json` has them all.
 
+Captures convert faster: a CSV of 16 digital channels in a sixth of the time. `tickwave look` takes about
+a third of the time it did, `--against` a fifth, and a question about a raw capture converts it at zstd's
+fastest level, as the result is thrown away. An analog channel you didn't ask `look` about isn't read.
+
 `tickwave measure` times a clock's periods, how long after one channel's edges another's come, and how
 long an analog channel takes from one value to another. It gives the shortest, the median, the longest
 and the mean, says so where no one of them stands for the rest, and lists each length with where it first

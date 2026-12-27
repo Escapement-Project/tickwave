@@ -176,6 +176,7 @@ impl Sheet {
         Layout::find(&mut text)?;
         let mut first = None;
         let mut now = 0;
+        let mut levels = 0;
         rows(&mut text, &layout, &mut |row, time, cells| {
             let at = time.ticks(places);
             let first = *first.get_or_insert(at);
@@ -184,20 +185,11 @@ impl Sheet {
                 let message = "a time further from the first than 2^53 ticks";
                 return Err(wrong(row, layout.time, message));
             }
-            let tick = tick as i64;
-            for (column, cell) in columns.iter_mut().zip(cells) {
-                match column {
-                    Column::Digital(levels) => levels.push(tick, cell),
-                    Column::Analog(fit, values) => {
-                        if let Some(n) = Number::parse(cell, layout.comma()) {
-                            fit.push(tick);
-                            values.push(n.value());
-                        }
-                    }
-                    Column::Left => {}
-                }
+            now = tick as i64;
+            if let Cells::Levels(..) = cells {
+                levels = now;
             }
-            now = tick;
+            take(&mut columns, &layout, now, cells);
             Ok(())
         })?;
 
@@ -206,7 +198,10 @@ impl Sheet {
         let mut skipped = layout.skipped;
         for ((column, kind), about) in columns.into_iter().zip(&survey.kinds).zip(layout.columns) {
             let data = match (column, kind) {
-                (Column::Digital(levels), _) => levels.finish(now).ok_or("never 0 or 1".to_owned()),
+                (Column::Digital(column), _) => {
+                    let data = column.finish(now, levels);
+                    data.ok_or("never 0 or 1".to_owned())
+                }
                 (Column::Analog(fit, values), Kind::Analog { most, .. }) => {
                     fit.even().map(|(first, period)| {
                         Data::Analog(Even {
@@ -434,6 +429,41 @@ enum Column {
     Left,
 }
 
+impl Column {
+    fn push(&mut self, tick: i64, cell: &[u8], comma: bool) {
+        match self {
+            Self::Digital(levels) => levels.push(tick, cell),
+            Self::Analog(fit, values) => {
+                if let Some(n) = Number::parse(cell, comma) {
+                    fit.push(tick);
+                    values.push(n.value());
+                }
+            }
+            Self::Left => {}
+        }
+    }
+}
+
+/// Gives each of `columns` its cell of the row at `tick`, but a digital one no level it has already.
+fn take(columns: &mut [Column], layout: &Layout, tick: i64, cells: Cells<'_>) {
+    let columns = columns.iter_mut().zip(&layout.columns);
+    match cells {
+        Cells::All(cells) => {
+            for (column, about) in columns {
+                column.push(tick, cells[about.at], layout.comma());
+            }
+        }
+        Cells::Levels(before, cells) => {
+            for (column, about) in columns {
+                let (was, is) = (before[about.at - 1], &cells[about.at - 1]);
+                if was != *is || !matches!(column, Column::Digital(_)) {
+                    column.push(tick, &is[1..], layout.comma());
+                }
+            }
+        }
+    }
+}
+
 /// A digital column's levels, and what its empty cells say of where it ends.
 #[derive(Default)]
 struct Levels {
@@ -465,13 +495,14 @@ impl Levels {
         self.given = Some(tick);
     }
 
-    /// The channel, in a table whose last row is at tick `last`; None where its level is never
-    /// known.
-    fn finish(mut self, last: i64) -> Option<Data> {
+    /// The channel, in a table whose last row is at tick `last`, and the last that `Cells::Levels`
+    /// gave at `levels`; None where its level is never known.
+    fn finish(mut self, last: i64, levels: i64) -> Option<Data> {
         let given = self.given.unwrap_or(0);
         if self.bit.touched {
             self.bit.commit(given, true);
         }
+        let given = given.max(levels);
         let end = if self.changes { last } else { given };
         let ended = (end < last && self.bit.level.is_some()).then_some(end);
         let known = self.bit.finish(end + 1)?;
@@ -699,12 +730,35 @@ struct About {
     at: usize,
     /// Whether it is the row's last cell, under no header.
     unnamed: bool,
+    /// Whether its unit is an analog one, so that a 0 or 1 in it is a number.
+    analog: bool,
+}
+
+impl About {
+    fn new(name: String, unit: &str, at: usize, unnamed: bool) -> Self {
+        Self {
+            name,
+            unit: unit.to_owned(),
+            at,
+            unnamed,
+            analog: is_unit(unit),
+        }
+    }
 }
 
 impl Layout {
     /// Whether a number may have a decimal comma.
     fn comma(&self) -> bool {
         self.delimiter != b','
+    }
+
+    /// A time's cell, in seconds.
+    fn seconds(&self, cell: &[u8]) -> Option<Number> {
+        let time = Number::parse(cell, self.comma())?;
+        Some(Number {
+            places: time.places - self.unit,
+            ..time
+        })
     }
 
     /// Reads to the table's first line, and takes that.
@@ -824,12 +878,7 @@ impl Layout {
                 }
                 numbered
             };
-            columns.push(About {
-                name,
-                unit: inner(unit).to_owned(),
-                at,
-                unnamed,
-            });
+            columns.push(About::new(name, inner(unit), at, unnamed));
         }
         Ok(Self {
             delimiter,
@@ -1025,14 +1074,37 @@ const TIME_UNITS: [(i32, &str); 5] = [
     (-12, "ps psec picosecond picoseconds"),
 ];
 
-/// What `rows` gives each row to: its number, its time in seconds, and the cells of its columns.
-type Row<'a> = dyn FnMut(u64, Number, &[&[u8]]) -> Result<(), Error> + 'a;
+/// What `rows` gives each row to: its number, its time in seconds, and its cells.
+type Row<'a> = dyn FnMut(u64, Number, Cells<'_>) -> Result<(), Error> + 'a;
 
-/// Gives `row` each row of the table from the one `layout` holds: its number, its time in seconds,
-/// and its cells in the order of `layout.columns`.
+enum Cells<'a> {
+    /// Every cell.
+    All(&'a [&'a [u8]]),
+    /// Those after the time, in a row where they are all a bare 0 or 1, as they were in the row
+    /// before it: that row's, then its own, each with the delimiter before it.
+    Levels(&'a [[u8; 2]], &'a [[u8; 2]]),
+}
+
+/// Gives `row` each row of the table from the one `layout` holds.
 fn rows<R: Read>(text: &mut Text<R>, layout: &Layout, row: &mut Row<'_>) -> Result<(), Error> {
     let mut previous: Option<Number> = None;
+    // The last row's levels, where it held nothing else after its time.
+    let mut before: Vec<[u8; 2]> = Vec::new();
     let mut take = |line: u64, bytes: &[u8], ended: bool| {
+        let levels = levels(bytes, layout);
+        if let Some((time, now)) = levels
+            && now.len() == before.len()
+            && previous.is_some_and(|p| !time.before(p))
+        {
+            previous = Some(time);
+            row(line, time, Cells::Levels(&before, now))?;
+            before.copy_from_slice(now);
+            return Ok(());
+        }
+        before.clear();
+        if let Some((_, now)) = levels {
+            before.extend_from_slice(now);
+        }
         // Room for the row's cells, kept nowhere past it: they borrow the line.
         let mut held = [&b""[..]; 64];
         let mut more = Vec::new();
@@ -1060,12 +1132,7 @@ fn rows<R: Read>(text: &mut Text<R>, layout: &Layout, row: &mut Row<'_>) -> Resu
             return Err(wrong(line, n - 1, message));
         }
         let cell = all[layout.time];
-        let time = Number::parse(cell, layout.comma())
-            .map(|t| Number {
-                places: t.places - layout.unit,
-                ..t
-            })
-            .ok_or_else(|| wrong(line, layout.time, no_time(cell)))?;
+        let time = (layout.seconds(cell)).ok_or_else(|| wrong(line, layout.time, no_time(cell)))?;
         if let Some(p) = previous
             && time.before(p)
         {
@@ -1073,10 +1140,7 @@ fn rows<R: Read>(text: &mut Text<R>, layout: &Layout, row: &mut Row<'_>) -> Resu
             return Err(wrong(line, layout.time, message));
         }
         previous = Some(time);
-        for (to, about) in layout.columns.iter().enumerate() {
-            all[to] = all[about.at];
-        }
-        row(line, time, &all[..layout.columns.len()])
+        row(line, time, Cells::All(all))
     };
     take(text.line() - 1, &layout.start, true)?;
     loop {
@@ -1088,6 +1152,21 @@ fn rows<R: Read>(text: &mut Text<R>, layout: &Layout, row: &mut Row<'_>) -> Resu
             take(line, bytes, ended)?;
         }
     }
+}
+
+/// The time and the levels of a row that holds nothing else, as most rows of a digital table do.
+/// None for any other, and for one that needs a closer look.
+fn levels<'a>(line: &'a [u8], layout: &Layout) -> Option<(Number, &'a [[u8; 2]])> {
+    let at = line.len().checked_sub(2 * (layout.cells - 1))?;
+    let (time, levels) = line.split_at(at);
+    let (levels, _) = levels.as_chunks();
+    // All of them in one go, which takes fewer steps than stopping at the first that isn't.
+    let zero = u16::from_le_bytes([layout.delimiter, b'0']);
+    let plain = |&pair: &[u8; 2]| u16::from_le_bytes(pair) & !0x100 == zero;
+    if layout.time != 0 || !levels.iter().fold(true, |all, pair| all & plain(pair)) {
+        return None;
+    }
+    Some((layout.seconds(time)?, levels))
 }
 
 impl Number {
@@ -1139,12 +1218,16 @@ impl Survey {
             survey.finest = survey.finest.max(time.places);
             survey.first.get_or_insert(time);
             survey.last = Some(time);
-            for ((kind, cell), about) in survey.kinds.iter_mut().zip(cells).zip(&layout.columns) {
+            survey.rows = row;
+            // A column that took a 0 or a 1 in the row before takes another as it did.
+            let Cells::All(cells) = cells else {
+                return Ok(());
+            };
+            for (kind, about) in survey.kinds.iter_mut().zip(&layout.columns) {
+                let cell = cells[about.at];
                 match kind {
                     Kind::Unread(..) => {}
-                    Kind::Empty | Kind::Digital
-                        if level(cell).is_some() && !is_unit(&about.unit) =>
-                    {
+                    Kind::Empty | Kind::Digital if !about.analog && level(cell).is_some() => {
                         if !cell.is_empty() {
                             *kind = Kind::Digital;
                         }
@@ -1164,7 +1247,6 @@ impl Survey {
                     }
                 }
             }
-            survey.rows = row;
             Ok(())
         })?;
         Ok(survey)
