@@ -20,6 +20,8 @@
 //! - `selected`: the side panel's Selected tab, as text.
 //! - `find`: items by what a reader types, in the order their words stand along a row.
 //! - `rows`: which rows a view has, its decoders' folded or not.
+//! - `cells`: what a card reads an item by, each value at its stretch of time.
+//! - `moment`: what the other decoders found while an item lasted.
 //! - `trail`: where a view goes back and forward to.
 //! - `rank`: a filtered list's choices ranked against what a reader typed.
 //!
@@ -37,6 +39,7 @@ mod density;
 pub mod find;
 mod index;
 mod layout;
+pub mod moment;
 pub mod pass;
 mod rank;
 pub mod rows;
