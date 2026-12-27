@@ -8,24 +8,26 @@
 use crate::bytes::Held;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::{
-    AnalysisId, Decimal, ElementType, Id, Item, KindDecl, KindId, ReadError, Schema, SeqId,
-    Setting, SettingDecl, SettingType, Tick,
+    AnalysisId, Decimal, ElementType, Id, Item, KindDecl, KindId, ReadError, Revision, Schema,
+    SeqId, Setting, SettingDecl, SettingType, Store, Tick,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
-    Asked, BindFailure, Change, DecodeOptions, LIST_ITEMS_AT_MOST, Listing, NO_SUCH_ANALYSIS,
+    Asked, BindFailure, Change, DecodeOptions, LIST_ITEMS_AT_MOST, Lane, Listing, NO_SUCH_ANALYSIS,
     Origin, Record, Running, SpanFor, cite, held, list_empty, not_bound, on_channels, preset_says,
     settings, tab_added, table_of, text_empty,
 };
 use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
+use escapement_tickwave_present::wrong::{Wrong, wrong};
 use escapement_tickwave_present::{
     END_UNKNOWN, Found, Index, Kept, Lanes, READ_AT_MOST, Row, candidates, driver_paint,
-    every_cell, hover, label, named_texts, part_texts, summary_rows, unknown_end, wrapped,
+    every_cell, heading, hover, label, named_texts, part_texts, summary_rows, unknown_end, wrapped,
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{Bytes, Cache, Error, Recording};
 use serde::{Deserialize, Serialize};
@@ -131,6 +133,8 @@ pub struct Session {
     errors_begun: u64,
     /// The lanes each analysis's items took in the last answer the view drew, by the analysis's id.
     kept: BTreeMap<AnalysisId, Kept>,
+    /// What each analysis's errors happened to, by its id, as its store last changed.
+    wrongs: BTreeMap<AnalysisId, (Revision, Wrong)>,
     /// Whether the view draws the answer for the window last asked for (`Window::drawn`).
     drawn: bool,
     /// The name the page shows each channel under, by its recorded name, where it shows another.
@@ -249,6 +253,7 @@ impl Session {
             looked: 0,
             errors_begun: 0,
             kept: BTreeMap::new(),
+            wrongs: BTreeMap::new(),
             drawn: true,
             names: BTreeMap::new(),
         };
@@ -1186,9 +1191,10 @@ impl Session {
             .collect();
         let r = &self.running;
         // What the last answer laid, of the analyses still bound.
-        self.kept
-            .retain(|id, _| r.lanes.iter().any(|l| l.id == *id));
-        let (kept, drawn) = (&mut self.kept, self.drawn);
+        let bound = |id: &AnalysisId| r.lanes.iter().any(|l| l.id == *id);
+        self.kept.retain(|id, _| bound(id));
+        self.wrongs.retain(|id, _| bound(id));
+        let (kept, wrongs, drawn) = (&mut self.kept, &mut self.wrongs, self.drawn);
         let tb = r.recording.timebase();
         let per = (w.end - w.start) as f64 / f64::from(asked.width);
         let lanes: Vec<Json> = (0..r.lanes.len())
@@ -1228,34 +1234,15 @@ impl Session {
                     let end = item.end.unwrap_or(src.settled);
                     (item.id, axis(item.start) as f64, axis(end) as f64)
                 };
-                // Each item on its lane `at` of `row`, as the track draws it: its labels, linked
-                // fields read from `store`, and its parts.
-                let item_of = |item: &Item, store: &BTreeMap<Id, Item>, at, row: Range<usize>| {
-                    let (_, start, end) = ticks(item);
-                    let labels: Vec<String> =
-                        candidates(&lane.schema, &lane.labels, store, item).collect();
-                    let first = label(&lane.schema, &lane.labels, store, item);
-                    let hover = hover(first, &map, Some(tb), item, src.provisional);
-                    let parts = match lane.reads {
-                        None => parts_of(&lane.schema, &map, item, per, self.bit),
-                        Some(_) => vec![],
-                    };
-                    let scalars = json!({
-                        "key": Key::from(item.id),
-                        "start": start,
-                        "end": end,
-                        "open": item.end.is_none(),
-                        "cut": item.cut.map(|c| c.code()),
-                        "lane": at,
-                        "row": row.start,
-                        "condition": escapement_tickwave_present::condition(item),
-                    });
-                    let moved = [
-                        ("labels", Json::from(labels)),
-                        ("hover", Json::String(hover)),
-                        ("parts", Json::Array(parts)),
-                    ];
-                    joined(scalars, moved)
+                let drawing = Drawing {
+                    lane,
+                    items: src.items,
+                    wrong: wrongs_of(wrongs, lane, src.store),
+                    settled: src.settled,
+                    provisional: src.provisional,
+                    tb,
+                    per,
+                    bit: self.bit,
                 };
                 if src.counted(w, asked.width) {
                     let summaries = r.summaries_of(k).map(|s| s.items());
@@ -1301,7 +1288,7 @@ impl Session {
                         let ticked: Vec<_> = drawn.items.iter().map(|&i| ticks(i)).collect();
                         let at = kept.lay(&mut laid, &ticked, src.provisional);
                         let items: Vec<Json> = (drawn.items.iter().zip(at))
-                            .map(|(i, &at)| item_of(i, store, at, laid.row(i.id.kind)))
+                            .map(|(i, &at)| drawing.item(i, store, at, laid.row(i.id.kind)))
                             .collect();
                         o.insert("items".into(), Json::Array(items));
                     } else {
@@ -1314,7 +1301,7 @@ impl Session {
                 let ticked: Vec<_> = meeting.iter().map(|&i| ticks(i)).collect();
                 let at = kept.lay(&mut laid, &ticked, src.provisional);
                 let items: Vec<Json> = (meeting.iter().zip(at))
-                    .map(|(&i, &at)| item_of(i, src.items, at, laid.row(i.id.kind)))
+                    .map(|(&i, &at)| drawing.item(i, src.items, at, laid.row(i.id.kind)))
                     .collect();
                 o.insert("items".into(), Json::Array(items));
                 let paint: Vec<[f64; 3]> =
@@ -2056,6 +2043,102 @@ fn bound(
         Some(aliases.to_vec()),
         with.generators.clone(),
     )
+}
+
+/// What `lane`'s errors in `store` happened to on the row that stands for it, read again only once
+/// the store changed.
+fn wrongs_of<'w>(
+    all: &'w mut BTreeMap<AnalysisId, (Revision, Wrong)>,
+    lane: &Lane,
+    store: &Store,
+) -> &'w Wrong {
+    let now = store.revision();
+    let read = || match lane.schema.kinds.iter().any(|k| k.error) {
+        true => wrong(&lane.schema, store.items(), lane.schema.lead),
+        false => Wrong::default(),
+    };
+    let (seen, wrong) = all.entry(lane.id).or_insert_with(|| (now, read()));
+    if *seen != now {
+        (*seen, *wrong) = (now, read());
+    }
+    wrong
+}
+
+/// What an answer writes one analysis's items with.
+struct Drawing<'a> {
+    lane: &'a Lane,
+    items: &'a BTreeMap<Id, Item>,
+    wrong: &'a Wrong,
+    settled: Tick,
+    provisional: bool,
+    tb: Ratio,
+    /// Ticks a point.
+    per: f64,
+    bit: f64,
+}
+
+impl Drawing<'_> {
+    /// `item` on its lane `at` of `row`, as the track draws it: its labels, linked fields read from
+    /// `store`, its parts, and what went wrong with it.
+    fn item(
+        &self,
+        item: &Item,
+        store: &BTreeMap<Id, Item>,
+        at: Option<usize>,
+        row: Range<usize>,
+    ) -> Json {
+        let Lane {
+            schema,
+            labels,
+            map,
+            ..
+        } = self.lane;
+        let axis = |t: Tick| map.axis_saturating(t) as f64;
+        let texts: Vec<String> = candidates(schema, labels, store, item).collect();
+        let first = label(schema, labels, store, item);
+        let hover = hover(first, map, Some(self.tb), item, self.provisional);
+        let parts = match self.lane.reads {
+            None => parts_of(schema, map, item, self.per, self.bit),
+            Some(_) => vec![],
+        };
+        let scalars = json!({
+            "key": Key::from(item.id),
+            "start": axis(item.start),
+            "end": axis(item.end.unwrap_or(self.settled)),
+            "open": item.end.is_none(),
+            "cut": item.cut.map(|c| c.code()),
+            "lane": at,
+            "row": row.start,
+            "condition": escapement_tickwave_present::condition(item),
+        });
+        let moved = [
+            ("labels", Json::from(texts)),
+            ("hover", Json::String(hover)),
+            ("parts", Json::Array(parts)),
+        ];
+        let mut out = joined(scalars, moved);
+        if let Some(wrong) = self.wrong_with(item, store) {
+            out["wrong"] = wrong;
+        }
+        out
+    }
+
+    /// What went wrong with `item`: the error that happened to it, or that it is one. None where
+    /// nothing did.
+    fn wrong_with(&self, item: &Item, store: &BTreeMap<Id, Item>) -> Option<Json> {
+        let Lane { schema, labels, .. } = self.lane;
+        let error = (self.wrong.items.get(&item.id)).and_then(|id| self.items.get(id));
+        let Some(error) = error else {
+            let is_error = schema.kind(item.id.kind).is_some_and(|k| k.error);
+            // `wrong` reads a store in the order of its ids, and so gives them.
+            let apart = || self.wrong.apart.binary_search(&item.id).is_ok();
+            return is_error.then(|| json!({"both": null, "error": [], "apart": apart()}));
+        };
+        let of = |items, item| heading(schema, labels, items, item);
+        let both = format!("{}: {}", of(store, item), of(self.items, error));
+        let error: Vec<String> = candidates(schema, labels, self.items, error).collect();
+        Some(json!({"both": both, "error": error, "apart": false}))
+    }
 }
 
 /// Each row of `schema` as a view lists it: its first lane, its lanes, its name and the bits row

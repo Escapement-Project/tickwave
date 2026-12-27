@@ -523,8 +523,10 @@ export class RowsList {
       for (const item of items) for (const part of item.start <= tick && tick < item.end ? item.parts : []) if (part.start <= tick && tick < part.end) return part.texts[0] || null;
       return null;
     }
-    const mine = items.filter((i) => i.row === place!.lane);
-    const at = (key && mine.find((i) => sameKey(i.key, key))) ?? mine.find((i) => i.start <= tick && tick < i.end);
-    return at?.labels[0] ?? null;
+    const stands = place!.lane === plot.decoded.specs[row.analysis]?.lead;
+    const mine = items.filter((i) => i.row === place!.lane || (stands && i.wrong?.apart));
+    const now = mine.filter((i) => i.start <= tick && tick < i.end);
+    const at = (key && mine.find((i) => sameKey(i.key, key))) ?? now.find((i) => i.wrong?.apart) ?? now[0];
+    return at?.wrong?.error[0] ?? at?.labels[0] ?? null;
   }
 }

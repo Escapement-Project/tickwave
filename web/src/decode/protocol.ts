@@ -605,6 +605,20 @@ export interface ItemAnswer {
   readonly labels: readonly string[];
   readonly hover: string;
   readonly parts: readonly PartAnswer[];
+  /** Left out where nothing went wrong with it. */
+  readonly wrong?: Wrong;
+}
+
+/** What went wrong with an item that stands for others: the first error that happened to it. Or that
+ * the item is an error itself. */
+export interface Wrong {
+  /** Its own words and the error's; null of an error, whose labels say it. */
+  readonly both: string | null;
+  /** The error's labels, fullest first. */
+  readonly error: readonly string[];
+  /** An error that happened to nothing in the row that stands for its decoder: that row draws it
+   * itself. */
+  readonly apart: boolean;
 }
 
 /** One row's columns where its analysis's items crowd: the lanes it takes, from the first, how many

@@ -18,6 +18,8 @@ export const palette: Palette = {
   page: "#ffffff",
   wash: "#333333",
   attention: "#000000",
+  fault: "#000000",
+  faultFill: "#000000",
   trace: TRACE,
   ink2: INK2,
   night: false,

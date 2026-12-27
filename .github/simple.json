@@ -106,7 +106,7 @@
   "crates/decode-wasm/src/persist.rs Persist::new": 84,
   "crates/decode-wasm/src/session.rs Session::analyses": 85,
   "crates/decode-wasm/src/session.rs Session::analysis": 83,
-  "crates/decode-wasm/src/session.rs Session::answer_of": 146,
+  "crates/decode-wasm/src/session.rs Session::answer_of": 130,
   "crates/decode-wasm/src/session.rs Session::select": 93,
   "crates/decode/src/contract/run.rs WireRun for OnFrames::read": 84,
   "crates/decode/src/host.rs Bound::new": 100,

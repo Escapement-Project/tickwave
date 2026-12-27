@@ -591,6 +591,57 @@ fn a_crowded_window_answers_density_in_its_columns_and_a_narrow_one_its_items() 
     assert_eq!(a[0]["provisional"], false, "from the record");
 }
 
+/// The row that stands for a decoder shows none of its errors, so an item there carries the words of
+/// the one that happened to it, and an error that happened to nothing there says so.
+#[test]
+fn an_item_says_what_went_wrong_with_it_and_an_error_whether_its_row_has_to_show_it() {
+    const BUS: &str = r#"
+        [[decode]]
+        id = "bus"
+        decoder = "i2c"
+        version = 1
+        inputs = { SCL = "SCL", SDA = "SDA" }
+
+        [[decode]]
+        id = "s"
+        decoder = "smbus"
+        version = 1
+        inputs = { transfers = { analysis = "bus" } }
+    "#;
+    let answers = |name: &str, w: Window| {
+        let (_, held) = served(file(&format!("testdata/decoders/{name}.tickwave")));
+        let mut s = Session::bind(held, &tables(BUS), vec![]).unwrap();
+        s.window(&w).unwrap();
+        settle(&mut s, |_| false);
+        settled_answer(&mut s)
+    };
+    let kinds = |lane: &Value| -> Vec<Value> {
+        (lane["items"].as_array().unwrap().iter())
+            .map(|i| json!([i["labels"][0], i.get("wrong")]))
+            .collect()
+    };
+    // A write nobody answered, and one of two bytes of which the second was refused.
+    let bus = kinds(&answers("i2c", window(535_000, 635_000, 1000.0))[0]);
+    let wrong = |own: &str, error: &[&str]| json!([own, {"both": format!("{own}: {}", error[0]), "error": error, "apart": false}]);
+    let error = |own: &str, apart| json!([own, {"both": null, "error": [], "apart": apart}]);
+    for said in [
+        wrong(
+            "Write 0x2C, 0 bytes",
+            &["No answer from 0x2C", "No answer", "NACK"],
+        ),
+        wrong("Write 0x50, 2 bytes", &["Byte refused", "Refused"]),
+        error("No answer from 0x2C", false),
+        error("Byte refused", false),
+        json!(["0x10, ACK", null]),
+    ] {
+        assert!(bus.contains(&said), "{said} in {bus:?}");
+    }
+    let smbus = answers("smbus", window(32_700_000, 32_900_000, 1000.0));
+    let held = error("Clock low past the time-out", true);
+    let messages = kinds(&smbus[1]);
+    assert!(messages.contains(&held), "{messages:?}");
+}
+
 #[test]
 fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));

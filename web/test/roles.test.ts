@@ -19,6 +19,8 @@ function palette(name: string, host: Partial<RoleTokens>, night: boolean): Palet
     page: "",
     wash: "",
     attention: "",
+    fault: "",
+    faultFill: "",
     trace: "trace",
     night,
     fontText: "",

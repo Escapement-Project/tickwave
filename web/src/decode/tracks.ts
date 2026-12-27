@@ -656,5 +656,5 @@ export function decodeTarget(src: URL): DecodeTarget | null {
 export function specOf(a: AnalysisInfo): TrackSpec {
   const rows = a.listed.flatMap(([lane, , name]) => (name === null ? [] : [[lane, name] as const]));
   const spans = a.listed.flatMap(([lane, lanes]) => (lanes > 1 ? [[lane, lanes] as const] : []));
-  return { id: a.id, label: a.label, lanes: a.lanes, bits: a.bits, rows, spans, roles: a.roles };
+  return { id: a.id, label: a.label, lanes: a.lanes, bits: a.bits, rows, spans, lead: a.listed[a.lead]?.[0] ?? 0, roles: a.roles };
 }
