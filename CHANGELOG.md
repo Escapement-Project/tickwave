@@ -201,6 +201,9 @@ rows'.
 In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
 value wraps inside the panel.
 
+A decoded row no longer goes empty for a moment in the native viewer while you zoom. Until the items of
+the new stretch are decoded, it shows how many there are.
+
 A note's text shows to whoever opens the recording. In both viewers it's there when you point at the
 note, and on a page a click also opens the panel on it. New annotation covers the span between
 cursors A and B where nothing is selected, and in the native viewer it writes times, not ticks. A
