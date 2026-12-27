@@ -751,7 +751,7 @@ function pushProgress(o: Open): boolean {
   const progress = o.session.progress();
   const line = o.session.recordLine();
   const listing = o.session.listing();
-  const finding = o.session.finding();
+  const finding = o.session.search(false);
   const moved = progress !== o.pushed.progress || line !== o.pushed.line || listing !== o.pushed.listing;
   if (!moved && finding === o.pushed.finding) return false;
   [o.pushed.progress, o.pushed.line, o.pushed.listing, o.pushed.finding] = [progress, line, listing, finding];
@@ -866,21 +866,21 @@ function fail(o: Open, e: unknown): void {
 /** Fetches what `o`'s find reads next, and has it read that. A window goes first: it stops this
  * fetch, and nothing is fetched or read for the find until it is answered. */
 async function feed(o: Open): Promise<void> {
-  if (o.feeding || o.window || o.failed || o.closed || !o.session.findWaits()) return;
+  if (o.feeding || o.window || o.failed || o.closed || !o.session.searchWaits(false)) return;
   const stop = (o.feeding = new AbortController());
   const { signal: stands } = o.wants.stop;
   const wanted = AbortSignal.any([stop.signal, stands]);
   try {
     for (let round = 0; round < ROUNDS; round++) {
-      const { n } = JSON.parse(o.session.finding()) as Finding;
-      const plan = JSON.parse(o.session.findPlan()) as { ready: boolean; to: number | null; ranges: [number, number][] };
+      const { n } = JSON.parse(o.session.search(false)) as Finding;
+      const plan = JSON.parse(o.session.searchPlan(false)) as { ready: boolean; to: number | null; analysis: number | null; ranges: [number, number][] };
       await readAhead(o, o.store, plan.ranges, stop.signal, wanted);
       if (o.closed || o.window) return;
       // Another find since, or this one started over: it reads elsewhere.
-      if ((JSON.parse(o.session.finding()) as Finding | null)?.n !== n) return;
+      if ((JSON.parse(o.session.search(false)) as Finding | null)?.n !== n) return;
       if (!plan.ready) continue;
-      if (plan.to === null) return;
-      o.session.findOn(plan.to);
+      if (plan.to === null || plan.analysis === null) return;
+      o.session.searchOn(false, plan.analysis, plan.to);
       step(o);
       return;
     }
@@ -1186,7 +1186,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     }
     case "find": {
       const o = await opened(m.key);
-      const looks = o.session.find(m.analysis, m.span ? JSON.stringify(m.span) : undefined, m.typed);
+      const looks = o.session.find(m.analysis, m.span ? JSON.stringify(m.span) : undefined, m.typed, new Float64Array());
       if (!looks) o.feeding?.abort();
       o.failed = null;
       step(o);
@@ -1194,7 +1194,8 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     }
     case "found": {
       const o = await opened(m.key);
-      return JSON.parse(o.session.found(Uint16Array.from(m.hidden), m.conditions, m.rows[0], m.rows[1], JSON.stringify(m.item))) as FoundPage | null;
+      const narrowed = JSON.stringify({ hidden: m.hidden, conditions: m.conditions });
+      return JSON.parse(o.session.found(false, narrowed, m.rows[0], m.rows[1], JSON.stringify(m.item))) as FoundPage | null;
     }
     case "module": {
       await load();

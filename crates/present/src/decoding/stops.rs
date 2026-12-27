@@ -1,8 +1,9 @@
 //! What a view shows where a decoder broke a rule: every window comes to its end, holding what the
 //! pass gave before the stop, and says where that was.
 
-use super::{Asked, BindFailure, DecodeOptions, Listing, Running, SpanFor, cite::Cited};
-use crate::Labels;
+use super::{
+    Asked, BindFailure, DecodeOptions, Hit, Listing, Running, SearchFor, SpanFor, cite::Cited,
+};
 use crate::find::Query;
 use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::{
@@ -430,11 +431,12 @@ fn a_list_and_a_walk_past_a_stop_come_to_an_end() {
 fn a_find_past_a_stop_says_how_far_it_looked() {
     let find = |r: &mut Running, axis: Range<i64>| {
         let beat = Query::parse("beat").unwrap();
-        r.find_matches(0, axis, beat, Labels::default()).unwrap();
+        r.find_matches(beat, Some(0), axis, vec![]);
         settle(r);
-        assert!(r.finding().unwrap().over());
-        let rows = r.finding().unwrap().rows(&[], false).len();
-        (r.find_line(rows).unwrap(), r.find_short())
+        let f = r.search(SearchFor::Find).unwrap();
+        assert!(f.over());
+        let line = r.find_line(f.count()).unwrap();
+        (line, r.search_short(SearchFor::Find))
     };
     let mut r = bound(&chain("a", "stops", "notes"));
     let (line, short) = find(&mut r, 0..LENGTH);
@@ -451,9 +453,10 @@ fn the_errors_up_to_a_stop_are_found_and_the_stop_is_said() {
     for (wire, notes) in STOPPING {
         let mut r = bound(&[chain("a", wire, notes), chain("b", "beats", "notes")].concat());
         r.find_errors();
-        assert_eq!(r.errors_short(), None);
+        assert_eq!(r.search_short(SearchFor::Errors), None);
         settle(&mut r);
-        assert!(r.errors().unwrap().over() && r.errors().unwrap().through() == LENGTH);
+        let e = r.search(SearchFor::Errors).unwrap();
+        assert!(e.over() && e.through() == LENGTH);
         let (found, short) = match wire {
             "stops" => {
                 let stop = r.host.stopped(r.lanes[0].id).unwrap();
@@ -465,7 +468,7 @@ fn the_errors_up_to_a_stop_are_found_and_the_stop_is_said() {
             _ => (vec![(0, LONG), (2, LONG), (0, LATE), (2, LATE)], None),
         };
         assert_eq!(errors(&r), found, "{wire}");
-        assert_eq!(r.errors_short(), short, "{wire}");
+        assert_eq!(r.search_short(SearchFor::Errors), short, "{wire}");
     }
 }
 
@@ -475,18 +478,23 @@ fn the_errors_up_to_a_stop_are_found_and_the_stop_is_said() {
 fn errors_open_at_a_pieces_end_are_found_once() {
     let mut r = bound(&chain("b", "beats", "notes"));
     settle(&mut r);
-    r.find_errors_fetched();
+    r.fetches = true;
+    r.find_errors();
     for to in [LONG.anchor + 1, LATE.anchor + 1] {
-        assert!(r.errors_wait(), "for a piece to {to}");
-        r.errors_on(0, to);
+        assert!(r.search_waits(SearchFor::Errors), "for a piece to {to}");
+        r.search_on(SearchFor::Errors, 0, to);
         settle(&mut r);
     }
-    assert!(r.errors().unwrap().over());
+    assert!(r.search(SearchFor::Errors).unwrap().over());
     assert_eq!(errors(&r), [(0, LONG), (0, LATE)]);
 }
 
 /// The errors found, each by its lane and id.
 fn errors(r: &Running) -> Vec<(usize, Id)> {
-    let found = r.errors().unwrap().found().iter();
-    found.map(|e| (e.lane, e.item.id)).collect()
+    let rows = r.search(SearchFor::Errors).unwrap().rows(None);
+    rows.map(|hit| match hit {
+        Hit::Item(lane, m) => (lane, m.id),
+        Hit::Note(_) => unreachable!("an error is an item"),
+    })
+    .collect()
 }
