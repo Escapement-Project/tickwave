@@ -82,6 +82,8 @@ const NO_CHANNEL: &str = "Choose a channel to display first";
 const SAVING: &str = "It's being saved";
 const BY_ADDRESS: &str =
     "A recording opened by its address can't be merged: download it, then open the file";
+/// The document's own words, which has no change in it.
+const NOT_SAVED: &str = "Changes not saved";
 const UNREAD: &str = "Press Edit first, which reads the notes";
 
 /// What Save writes.
@@ -516,6 +518,7 @@ impl Capture {
             self.annotating.editing.shaped(moves);
         }
         match self.annotating.editing.poll(ctx) {
+            Some(Landed::Shown { .. } | Landed::Discarded { .. }) if self.show_notes(ctx) => {}
             Some(Landed::Shown { aliases }) => {
                 self.navigating
                     .navigation
@@ -551,6 +554,7 @@ impl Capture {
                 self.before = None;
                 self.annotating.sidecar = Some(sidecar);
                 self.annotating.placed = placed;
+                self.annotating.brought = None;
                 self.read_at = SystemTime::now();
                 *self.annotating.viewed() = self.annotating.read_sidecar();
             }
@@ -592,18 +596,21 @@ impl Capture {
     /// document opens on annotation `selected_id`.
     fn open_document(&mut self, ctx: &egui::Context, selected_id: Option<String>) {
         if matches!(self.annotating.editing, Editing::Idle | Editing::Failed(_)) {
-            self.annotating.editing = Editing::open(
-                ctx,
-                self.source.clone(),
-                Arc::clone(&self.viewer),
-                self.annotating.sidecar.clone(),
-                self.channels.clone(),
-                selected_id,
-                annotation_edit::Mode {
-                    placed: self.annotating.placed,
-                    held: self.stage.shaping().is_some(),
-                },
-            );
+            self.annotating.editing = match self.edited(ctx) {
+                Ok((source, viewer, sidecar)) => Editing::open(
+                    ctx,
+                    source,
+                    viewer,
+                    sidecar,
+                    self.channels.clone(),
+                    selected_id,
+                    annotation_edit::Mode {
+                        placed: self.annotating.placed && self.stage.followed().is_none(),
+                        held: self.stage.shaping().is_some(),
+                    },
+                ),
+                Err(why) => Editing::Failed(why),
+            };
         }
     }
 
@@ -619,7 +626,10 @@ impl Capture {
     /// to open with again.
     pub fn editing_lost(&self, kept: bool) -> bool {
         match kept {
-            true => (self.annotating.editing.document()).is_some_and(Document::notes_changed),
+            true => {
+                self.annotating.brought.is_some()
+                    || (self.annotating.editing.document()).is_some_and(Document::notes_changed)
+            }
             false => self.editing_changed(),
         }
     }
@@ -638,9 +648,10 @@ impl Capture {
     /// decoders on it.
     pub fn editing_changed(&self) -> bool {
         if self.stage.followed().is_some() {
-            return !self.decoding.running().analyses.is_empty();
+            return !self.decoding.running().analyses.is_empty() || self.editing_lost(true);
         }
         match self.annotating.editing.document() {
+            _ if self.annotating.brought.is_some() => true,
             Some(d) if d.held() => d.notes() > 0 || !self.decoding.recipe.analyses.is_empty(),
             Some(d) => d.changed(),
             None => false,
@@ -825,6 +836,10 @@ impl Capture {
             let state = (d.changed() || d.unwritten().is_some()).then(|| d.state());
             d.notice().map(str::to_owned).or(state)
         });
+        let document = self.annotating.editing.document();
+        let brought = self.annotating.brought.is_some() && !document.is_some_and(Document::changed);
+        // The editor has no change of its own to say then.
+        let notes = notes.or(brought.then(|| NOT_SAVED.into()));
         (saving().or_else(|| self.navigating.status()))
             .or(notes)
             .or_else(|| self.navigating.left_out_line())
@@ -943,7 +958,11 @@ impl Capture {
     pub fn notes_changed(&self) -> bool {
         match self.stage.followed() {
             Some(_) => self.editing_changed(),
-            None => (self.annotating.editing.document()).is_some_and(|d| d.changed() && !d.held()),
+            None => {
+                let changed = |d: &Document| d.changed() && !d.held();
+                self.annotating.brought.is_some()
+                    || (self.annotating.editing.document()).is_some_and(changed)
+            }
         }
     }
 
@@ -955,7 +974,13 @@ impl Capture {
             (None, _) if self.stage.followed().is_some() && self.editing_changed() => {
                 Err(UNFINISHED)
             }
-            (None, Some(notes)) => notes.unsaved().map_or(Ok(Saves::Notes), Err),
+            (None, Some(notes)) => {
+                let unsaved = match self.annotating.brought {
+                    Some(_) => notes.uncopied(),
+                    None => notes.unsaved(),
+                };
+                unsaved.map_or(Ok(Saves::Notes), Err)
+            }
             (None, None) => Err(annotation_edit::NOTHING_TO_SAVE),
         }
     }
@@ -1311,8 +1336,9 @@ impl Capture {
     pub fn remove_spools(&self) {
         let inputs = self.merged_so_far();
         let sources = inputs.iter().map(|i| &i.source).chain([&self.source]);
-        let followed = self.stage.followed().map(followed::Followed::spool);
-        for spool in sources.filter_map(Source::spool).chain(followed) {
+        let followed = self.stage.followed().into_iter();
+        let spools = followed.flat_map(followed::Followed::spools);
+        for spool in sources.filter_map(Source::spool).chain(spools) {
             let _ = std::fs::remove_file(spool);
         }
         if let Stage::Saved(saved) = &self.stage {

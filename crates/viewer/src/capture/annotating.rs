@@ -81,6 +81,9 @@ pub(super) struct Annotating {
     /// The sidecar is a file on disk, or would be beside a local recording. Otherwise the editor's
     /// first Save asks where.
     pub(super) placed: bool,
+    /// The sidecar as the recording's file has it, where the one read has notes besides that the
+    /// reader put on the recording while it was followed, until it's saved.
+    pub(super) brought: Option<Arc<Sidecar>>,
     /// The address a sidecar was read at as the capture opened, and what it had there.
     pub(super) address: Option<(String, Option<Arc<Sidecar>>)>,
     /// The sidecar's problems: the capture is shown with the rest of it, or where none of it is this
@@ -108,6 +111,7 @@ impl Annotating {
         Self {
             sidecar: sidecar.clone(),
             placed,
+            brought: None,
             address: None,
             problems,
             measure: Default::default(),

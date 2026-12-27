@@ -7,6 +7,7 @@ use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::Progress;
+use escapement_tickwave_format::edit::{Fields, Op};
 
 use super::menus::{LEAST, WIDE, find, sent, tapped};
 use super::*;
@@ -105,7 +106,7 @@ impl Window {
             if done(&self.app) {
                 return nodes;
             }
-            let has = foot(&nodes, WIDE);
+            let has = (foot(&nodes, WIDE), drawn(&self.app));
             assert!(t.elapsed() < HANGS, "{what}: {has:?}");
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -564,11 +565,165 @@ fn decoders_go_beside_those_of_its_sidecar() {
     });
 }
 
+/// A note on the recording, put in as the editor's Add does.
+fn note(w: &mut Window, id: &str, start: i64) {
+    let ctx = w.ctx.clone();
+    let time = |ticks| Some(escapement_tickwave_format::annotations::Time::Ticks(ticks));
+    let fields = Fields {
+        id: Some(id.into()),
+        start: time(start),
+        end: time(start + 40_000),
+        label: Some(id.into()),
+        ..Fields::default()
+    };
+    let t = std::time::Instant::now();
+    loop {
+        let index = w.capture().document().map_or(0, |d| d.notes());
+        let op = Op::Insert {
+            index,
+            fields: fields.clone(),
+        };
+        if w.capture().edit(&ctx, op) {
+            break;
+        }
+        assert!(t.elapsed() < HANGS, "the document");
+        w.frame(vec![]);
+    }
+    w.until("the note", |app| {
+        (capture(app).document())
+            .is_some_and(|d| d.idle() && ids(d.text()).contains(&id.to_owned()))
+    });
+}
+
+/// The ids of the notes in a sidecar's `text`, in order.
+fn ids(text: &str) -> Vec<String> {
+    let notes = escapement_tickwave_format::edit::fields(text).unwrap();
+    notes.into_iter().filter_map(|n| n.id).collect()
+}
+
+/// The ids of the notes drawn.
+fn drawn(app: &App) -> Vec<String> {
+    let answer = (app.capture.as_ref()).and_then(|c| c.viewer().answer());
+    let markers = answer.map(|a| a.markers.clone()).unwrap_or_default();
+    let mut ids: Vec<String> = (markers.window.entries.iter())
+        .map(|m| m.annotation.id.clone())
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// The reader's notes show beside the recorder's own marks; they can't be saved until the recording
+/// is finished, and then can, with where asked: nothing is written before.
+#[test]
+fn notes_are_edited_and_carried_to_the_finished_recording() {
+    let mut w = Window::new();
+    w.recorder.as_mut().unwrap().mark("sync", 7_000);
+    w.until("the recorder's", |app| drawn(app) == ["recorder/sync"]);
+    note(&mut w, "mine", 1_000_000);
+    w.until("both", |app| drawn(app) == ["mine", "recorder/sync"]);
+    // The list is read by itself.
+    w.until("both listed", |app| capture(app).annotations() == 2);
+    assert_eq!(w.capture().to_save(), Err(UNFINISHED));
+    assert!(w.capture().unsaved(), "a close asks");
+    let nodes = w.frame(vec![]);
+    assert!(find(&nodes, "Save").off);
+    w.write(1_000);
+    assert_eq!(drawn(&w.app), ["mine", "recorder/sync"], "as it grows");
+    w.recorder.as_mut().unwrap().mark("late", 9_000);
+    w.finish();
+    w.until("all of them", |app| {
+        drawn(app) == ["mine", "recorder/late", "recorder/sync"]
+    });
+    w.until("the document", |app| capture(app).document().is_some());
+    assert_eq!(w.capture().to_save(), Ok(Saves::Notes));
+    assert!(w.capture().unsaved());
+    assert!(w.capture().editing_lost(true));
+    let beside = w.dir.path().join("growing.annotations.toml");
+    assert!(!beside.exists(), "nothing written unasked");
+    let nodes = w.frame(vec![]);
+    let foot = foot(&nodes, WIDE);
+    assert!(
+        foot.iter().any(|(said, _)| said == "Changes not saved"),
+        "{foot:?}"
+    );
+    crate::testing::set_save_to(&w.ctx, beside.clone());
+    let ctx = w.ctx.clone();
+    w.capture().save_notes(&ctx, None, None);
+    w.until("saved", |app| !capture(app).unsaved());
+    let text = std::fs::read_to_string(&beside).unwrap();
+    assert_eq!(ids(&text), ["mine"]);
+    let again = Capture::open(&w.ctx, w.path(), None).unwrap();
+    assert!(again.failure().is_none());
+}
+
+/// A note made while the finished recording is on its way goes with it.
+#[test]
+fn a_note_made_as_the_finished_recording_opens_goes_with_it() {
+    let mut w = Window::new();
+    note(&mut w, "first", 1_000_000);
+    w.recorder.take().unwrap().finish();
+    w.until("it opens", |app| capture(app).finishing());
+    note(&mut w, "second", 1_200_000);
+    w.until("the finish", |app| capture(app).follows().is_none());
+    w.until("the document", |app| capture(app).document().is_some());
+    let text = w.capture().document().unwrap().text().to_owned();
+    assert_eq!(ids(&text), ["first", "second"]);
+}
+
+/// Those of the sidecar it has are kept, and come first, one of the reader's with an id it has under
+/// another.
+#[test]
+fn notes_go_after_those_of_its_sidecar() {
+    let mut w = Window::new();
+    note(&mut w, "mine", 1_000_000);
+    note(&mut w, "kept", 1_200_000);
+    w.finish_with("# As it was.\n[[annotation]]\nid = \"kept\"\nstart = 5000\n");
+    w.until("the document", |app| capture(app).document().is_some());
+    let text = w.capture().document().unwrap().text().to_owned();
+    assert_eq!(ids(&text), ["kept", "mine", "kept-2"]);
+    assert!(text.contains("# As it was."), "{text}");
+}
+
+/// A note in the form holds the finished recording back, and the row at the foot says so.
+#[test]
+fn a_note_in_the_form_keeps_the_finished_recording_waiting() {
+    let mut w = Window::new();
+    add_a_note(&mut w.app, &w.ctx);
+    w.until("the note", |app| {
+        capture(app)
+            .document()
+            .is_some_and(|d| d.idle() && d.notes() == 1)
+    });
+    w.capture().place_cursors([100_000, 700_000]);
+    press(&mut w.app, &w.ctx, "New annotation");
+    let nodes = w.frame(vec![]);
+    let label = nodes
+        .iter()
+        .find(|n| n.value == "Label")
+        .expect("Label")
+        .rect;
+    for events in crate::testing::click(egui::pos2(label.right() + 120.0, label.center().y)) {
+        w.frame(events);
+    }
+    w.frame(vec![egui::Event::Text("half".into())]);
+    w.recorder.take().unwrap().finish();
+    w.says("Finished. The form in Edit has changes: press its Add or Apply first.");
+    assert!(w.capture().follows().is_some());
+    press(&mut w.app, &w.ctx, "Add");
+    w.until("the finish", |app| capture(app).follows().is_none());
+    w.until("the document", |app| capture(app).document().is_some());
+    assert_eq!(w.capture().document().unwrap().notes(), 2);
+    let nodes = w.frame(vec![]);
+    find(&nodes, "New annotation");
+    said(&nodes, "Changes not saved");
+}
+
 /// As the process ends, what it wrote for itself goes.
 #[test]
 fn its_copies_go_as_the_app_ends() {
     let mut w = Window::new();
-    assert_eq!(w.spools(), 1);
+    note(&mut w, "mine", 1_000_000);
+    assert_eq!(w.spools(), 2);
     w.capture().remove_spools();
     assert_eq!(w.spools(), 0);
 }

@@ -373,7 +373,8 @@ impl App {
             return Some(Said::Live(saves));
         }
         let capture = self.capture.as_ref()?;
-        (capture.following_says().map(Said::Following))
+        (capture.waits().map(Said::Live))
+            .or_else(|| capture.following_says().map(Said::Following))
             .or_else(|| capture.status_line().map(Said::Plain))
     }
 }

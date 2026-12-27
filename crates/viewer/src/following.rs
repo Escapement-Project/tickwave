@@ -5,7 +5,7 @@
 mod copying;
 
 use std::fs::File;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -14,15 +14,17 @@ use std::time::{Duration, Instant};
 use eframe::egui::Context;
 use escapement_tickwave_egui::view::Bytes;
 use escapement_tickwave_format::decode::DecodeError;
+use escapement_tickwave_format::header::{Declaration, DeclaredChannel, DeclaredKind};
 use escapement_tickwave_format::record::{self, Kind, Next};
 use escapement_tickwave_format::repair::{RepairError, Repairer};
 use escapement_tickwave_format::snapshot::Snapshot;
+use escapement_tickwave_format::writer::Finish;
 use same_file::Handle;
 use tempfile::NamedTempFile;
 
 use crate::annotation_bundle::footer;
 use crate::spool;
-use copying::{Annotation, Copier};
+use copying::{Annotation, Copier, Error};
 
 /// How often the file is looked at, and the most often a view is given what came.
 const LOOK: Duration = Duration::from_millis(100);
@@ -35,6 +37,10 @@ const QUIET: Duration = Duration::from_millis(700);
 const CHUNK: usize = 1 << 20;
 /// The longest record waited for whose kind this version doesn't know.
 const MOST_UNKNOWN: u64 = 64 << 20;
+
+/// How long the stand-in is, in ticks: longer than any recording gets, with room left for a source
+/// whose ticks are finer.
+const STAND_IN: i64 = 1 << 50;
 
 /// How the file stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +87,7 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Following {
     shared: Arc<Shared>,
     copy: Arc<Copied>,
+    declaration: Declaration,
 }
 
 /// What came of starting to follow a file.
@@ -115,7 +122,8 @@ impl Following {
                 Ok(Look::Nothing | Look::Damaged(_)) | Err(_) => return Ok(Started::Nothing),
             }
         };
-        let Some(snapshot) = watched.copier.snapshot() else {
+        let started = (watched.copier.snapshot()).zip(watched.copier.declaration().cloned());
+        let Some((snapshot, declaration)) = started else {
             return Ok(Started::Nothing);
         };
         let shared = Arc::new(Shared {
@@ -136,6 +144,7 @@ impl Following {
                 spool: copy,
                 shared: Arc::clone(&shared),
             }),
+            declaration,
         };
         let (ctx, kept) = (ctx.clone(), Arc::clone(&following.copy));
         std::thread::Builder::new()
@@ -159,6 +168,30 @@ impl Following {
 
     pub fn copy(&self) -> &Arc<Copied> {
         &self.copy
+    }
+
+    /// A finished recording beside the copy, of the same channels with nothing on them, and the
+    /// annotations so far: a sidecar is edited over a finished one, and shown over the live view
+    /// from it.
+    pub fn stand_in(&self) -> Result<NamedTempFile, Error> {
+        let folder = self.copy.path().parent().unwrap_or(Path::new(""));
+        let mut file = spool::create(folder)?;
+        let mut writer = copying::writer(self.declaration.clone())?;
+        for (source, line) in lock(&self.shared.annotations).iter() {
+            writer.carried_annotation(source, serde_json::from_str(line)?)?;
+        }
+        let digital = |c: &DeclaredChannel| matches!(c.data, DeclaredKind::Digital { .. });
+        let maps = self.declaration.mappings().unwrap_or_default();
+        let ends: Vec<i64> = (self.declaration.channels.iter().zip(maps))
+            .filter(|(c, _)| digital(c))
+            .map(|(_, map)| map.first_at(STAND_IN))
+            .collect();
+        while writer.pending() {
+            file.write_all(&writer.take_output())?;
+        }
+        file.write_all(&writer.take_output())?;
+        file.write_all(&writer.finish(STAND_IN, &ends, Finish::default())?.tail)?;
+        Ok(file)
     }
 }
 

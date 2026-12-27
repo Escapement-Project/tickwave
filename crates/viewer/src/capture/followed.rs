@@ -1,6 +1,8 @@
 //! A recording that another program is still writing, shown as far as it goes: what came of it each
 //! frame, and the finished recording in its place once there is one.
 
+mod notes;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -8,7 +10,9 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::{Viewer, Window};
+use escapement_tickwave_format::edit::Fields;
 
+use self::notes::StandIn;
 use super::{Capture, Opened, Stage};
 use crate::explain::Failure;
 use crate::facts;
@@ -39,7 +43,15 @@ pub struct Followed {
     listed_at: Instant,
     /// Where the finished recording is: at its own path, or a repaired copy's.
     finished: Option<Source>,
-    opening: Option<Pending<Result<Capture, Failure>>>,
+    opening: Option<Opening>,
+    /// What the reader's notes are edited over, once there's an editor open or a note.
+    stand_in: Option<StandIn>,
+}
+
+/// The finished recording on its way, with the notes the reader had as it began.
+struct Opening {
+    result: Pending<Result<Capture, Failure>>,
+    notes: Vec<Fields>,
 }
 
 impl Followed {
@@ -51,9 +63,10 @@ impl Followed {
         }
     }
 
-    /// Its copy in the folder for scratch files.
-    pub fn spool(&self) -> &Path {
-        self.following.copy().path()
+    /// The files in the folder for scratch files it has.
+    pub fn spools(&self) -> impl Iterator<Item = &Path> {
+        let noted = self.stand_in.as_ref().and_then(StandIn::spool);
+        noted.into_iter().chain([self.following.copy().path()])
     }
 
     /// A repair can write what there is of it.
@@ -114,6 +127,7 @@ impl Capture {
             listed_at: Instant::now(),
             finished: None,
             opening: None,
+            stand_in: None,
         }));
         Ok(capture)
     }
@@ -196,7 +210,7 @@ impl Capture {
             self.annotating.grew();
         }
         // The viewer takes a snapshot in its own time: the last of them are read a second time.
-        if followed.listed != [news.annotations; 2] {
+        if followed.listed != [news.annotations; 2] && followed.stand_in.is_none() {
             let since = followed.listed_at.elapsed();
             if since >= LIST {
                 followed.listed = [news.annotations, followed.listed[0]];
@@ -209,6 +223,7 @@ impl Capture {
 
     /// Opens the finished recording, where there is one, and once it's open, takes it in.
     fn open_finished(&mut self, ctx: &egui::Context, held: bool) -> bool {
+        let settled = self.settled();
         let Stage::Followed(followed) = &mut self.stage else {
             return false;
         };
@@ -217,20 +232,34 @@ impl Capture {
         };
         let name = source.name();
         let stopped = |why: &dyn std::fmt::Display| format!("Could not open {name}: {why}");
-        let Some(opening) = &followed.opening else {
-            let hand = followed.hand.clone();
+        let Some(notes) = settled else {
+            return false;
+        };
+        // A note since it began isn't in it.
+        let opening = (followed.opening.take()).filter(|opening| opening.notes == notes);
+        let Some(opening) = opening else {
+            let (hand, put) = (followed.hand.clone(), notes.clone());
             let job = {
                 let ctx = ctx.clone();
-                move || Self::open_source(&ctx, source, hand)
+                move || {
+                    let opened = Self::open_source(&ctx, source, hand)?;
+                    match put.is_empty() {
+                        true => Ok(opened),
+                        false => opened.bringing(&ctx, put),
+                    }
+                }
             };
             match Pending::spawn(ctx, "tickwave open", job) {
-                Ok(opening) => followed.opening = Some(opening),
+                Ok(result) => followed.opening = Some(Opening { result, notes }),
                 Err(why) => followed.stop(stopped(&why)),
             }
             return false;
         };
-        let opened = match opening.poll() {
-            None => return false,
+        let opened = match opening.result.poll() {
+            None => {
+                followed.opening = Some(opening);
+                return false;
+            }
             Some(Ok(Ok(opened))) => opened,
             Some(Ok(Err(failure))) => {
                 followed.stop(failure.words());
@@ -264,6 +293,9 @@ impl Capture {
         self.folding = opened.folding;
         let was = std::mem::replace(&mut self.annotating, opened.annotating);
         self.annotating.editor_open = was.editor_open;
+        if was.editor_open || self.annotating.brought.is_some() {
+            self.open_document(ctx, self.navigating.navigation.selected_id());
+        }
         let mine = self.decoding.running().to_tables();
         let theirs = !opened.decoding.saved_recipe().analyses.is_empty();
         if theirs || mine.is_empty() {

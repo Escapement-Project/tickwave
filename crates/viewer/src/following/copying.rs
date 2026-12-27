@@ -67,6 +67,11 @@ impl Copier {
         self.copy.as_ref().map_or(0, |c| c.end.max(c.known))
     }
 
+    /// What the recording says of itself.
+    pub fn declaration(&self) -> Option<&Declaration> {
+        self.copy.as_ref().map(|c| c.writer.declaration())
+    }
+
     /// The annotations copied since they were last taken.
     pub fn take_annotations(&mut self) -> Vec<Annotation> {
         (self.copy.as_mut()).map_or_else(Vec::new, |c| std::mem::take(&mut c.annotations))
