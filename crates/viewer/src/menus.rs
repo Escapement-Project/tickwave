@@ -316,6 +316,11 @@ fn view(ui: &mut Ui, on: &mut On<'_>) {
     ui.separator();
     let worn = on.face.choice();
     for (choice, words) in FaceChoice::ALL {
+        // Among the menu's other entries "Desktop" alone wouldn't say what it is.
+        let words = match choice {
+            FaceChoice::Desktop => "Day or night as the desktop",
+            _ => words,
+        };
         if told(ui, RadioButton::new(choice == worn, words), None, None) {
             on.face.choose(choice);
         }

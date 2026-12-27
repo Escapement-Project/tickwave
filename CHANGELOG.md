@@ -1092,6 +1092,10 @@ Long digital channels read faster, in both viewers and on the command line. In t
 on the command line, so do the samples a scope stored as whole numbers, and a persistence view of an
 analog channel drawn as a line.
 
+The native viewer turns between day and night as the web page does: it dips to the new face's page
+colour and comes back up in it. For Rust hosts, `KeptFace::wear` of the desktop crate does so in any
+window that calls the crate's `install`.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a
