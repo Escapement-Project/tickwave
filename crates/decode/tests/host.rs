@@ -239,6 +239,13 @@ fn a_schema_and_its_inputs_are_checked_when_added() {
         ),
         (toy_schema().with_lead(1), SchemaError::Lead(1)),
         (
+            Schema::new(vec![KindDecl::new("a").with_read_as("b")]),
+            SchemaError::ReadAs {
+                kind: name("a"),
+                other: name("b"),
+            },
+        ),
+        (
             schema(vec![kind("k", vec![], vec![], vec![]).with_sequences(
                 vec![seq("bits", ElementType::Bit).with_names(["a", ""])],
             )]),

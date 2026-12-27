@@ -191,10 +191,9 @@ pub fn schema() -> Schema {
     let to = || label().field(TO);
     let by = || label().field(PROTOCOL).text(" ").field(TO);
     let command = |after: Label| after.text(", command ").field(SENT_COMMAND);
+    let in_message = |kind| KindDecl::new(kind).with_parents(["message"]).with_row(1);
     let part = |kind: &'static str, short: &'static str, bits| {
-        KindDecl::new(kind)
-            .with_parents(["message"])
-            .with_row(1)
+        in_message(kind)
             .with_fields(vec![field(kind, word(bits))])
             .with_labels(vec![
                 label().text(short).text(" ").field(VALUE),
@@ -257,17 +256,13 @@ pub fn schema() -> Schema {
             ]),
         part("command", "command", 8),
         count,
-        KindDecl::new("data")
-            .with_parents(["message"])
-            .with_row(1)
+        in_message("data")
             .with_fields(vec![field("data", FieldType::Bits { max: 64 })])
             .with_labels(vec![
                 label().text("data 0x").field(VALUE),
                 label().text("0x").field(VALUE),
             ]),
-        KindDecl::new("block")
-            .with_parents(["message"])
-            .with_row(1)
+        in_message("block")
             .with_fields(vec![
                 field("bytes", FieldType::Bits { max: 256 }),
                 field("shown", FieldType::Text { max: 128 }),
@@ -278,6 +273,7 @@ pub fn schema() -> Schema {
         pec,
         note(KindDecl::error("wrong-pec"))
             .with_parents(["message"])
+            .with_read_as("message")
             .with_labels(vec![label().text("Wrong PEC")]),
         note(KindDecl::error("timeout"))
             .with_measure(Measure::Duration, "SCL")

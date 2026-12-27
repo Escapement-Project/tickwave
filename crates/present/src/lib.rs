@@ -20,6 +20,9 @@
 //! - `selected`: the side panel's Selected tab, as text.
 //! - `find`: items by what a reader types, in the order their words stand along a row.
 //! - `rows`: which rows a view has, its decoders' folded or not.
+//! - `cells`: what a card reads an item by, each value at its stretch of time.
+//! - `moment`: what the other decoders found while an item lasted.
+//! - `trail`: where a view goes back and forward to.
 //! - `rank`: a filtered list's choices ranked against what a reader typed.
 //!
 //! A view fits the text to its widths and draws it. Where a choice turns on a width, as whether a
@@ -30,16 +33,20 @@ use escapement_tickwave_decode::{Closed, Item, Schema, Status, Value};
 // What a view calls for each item or column of a frame is `#[inline]`, with what it calls in turn:
 // a frame drawn in egui would otherwise call each out of line, across the crate boundary.
 
+pub mod cells;
 pub mod decoding;
 mod density;
 pub mod find;
 mod index;
 mod layout;
+pub mod moment;
 pub mod pass;
 mod rank;
 pub mod rows;
 pub mod selected;
 mod text;
+pub mod trail;
+pub mod wrong;
 
 pub use density::{Density, Reach, RowScale, SummaryRows, summary_rows};
 pub use index::{
