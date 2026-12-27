@@ -443,6 +443,7 @@ changed on your disk meanwhile, it won't write over it.
 | `--persistence rises` | opens on that [persistence view](viewer.md#persistence-views) |
 | `--sidecar notes.toml` | takes that sidecar, not the one beside the recording |
 | `--native` | opens it in [the app](native-viewer.md), if `tickwave-viewer` is beside `tickwave` or on your PATH. That takes an `https://` address too |
+| `--new-window` | with `--native`, opens a new window, even if another has the recording |
 | `--no-browser` | only prints the address, for a browser you start yourself |
 | `--port 8080` | serves on that port. Otherwise it's any that's free |
 

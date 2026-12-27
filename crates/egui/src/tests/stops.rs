@@ -4,7 +4,6 @@
 use super::record::{View, opening_with, stepped, texts_of_view, view_through};
 use super::{open_form, palette};
 use crate::decode::{Decode, DecodeOptions, Phase};
-use crate::panel::Tab;
 use egui::{Pos2, Rect, Shape, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -181,7 +180,7 @@ fn the_list_and_the_line_above_the_plot_say_where_a_decoder_stopped() {
     let line = h.state().decode.record_line().unwrap();
     assert_eq!((&*line.said, line.worker), (WHEN, format!("{WHEN}: {WHY}")));
 
-    h.state_mut().decoded.panel.tab = Tab::List;
+    h.state_mut().decoded.panel.text = false;
     h.run_steps(3);
     assert!(says(&h, &format!("{WHEN}: {WHY}")));
     assert!(!says(&h, "No items here."));

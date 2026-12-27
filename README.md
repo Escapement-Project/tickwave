@@ -121,7 +121,7 @@ the screen, and where to start for a change.
 | `crates/egui` | the native renderer, for any egui program |
 | `crates/desktop` | the project's look for its desktop apps |
 | `crates/viewer` | the app, `tickwave-viewer` |
-| `crates/viewing` | how an open viewer tells `tickwave viewing` what it shows |
+| `crates/viewing` | how an open viewer tells `tickwave viewing` what it shows, and takes a recording opened from outside |
 | `crates/cli` | the command, `tickwave` |
 | `crates/python` | the Python package, `tickwave` |
 | `crates/wasm`, `crates/convert-wasm`, `crates/decode-wasm` | the crates above, for the browser |

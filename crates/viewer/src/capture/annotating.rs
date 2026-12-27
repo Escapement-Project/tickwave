@@ -1,5 +1,5 @@
 //! A capture's sidecar: the one its viewer reads, what is wrong with it, the document the editor
-//! edits, and the annotation the Annotations panel shows.
+//! edits, and the annotation the Annotations tab shows.
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -7,13 +7,16 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use eframe::egui;
+use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::view::format::annotations::MeasureKind;
-use escapement_tickwave_egui::view::readouts::{Measure, Reading, measure_reading};
+use escapement_tickwave_egui::view::readouts::{Measure, Reading, format_count, measure_reading};
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{Palette, Viewer};
 
-use crate::annotation_edit::Editing;
+use super::notes_tab::Together;
+use crate::annotation_edit::{EVERY, Editing};
 use crate::lines::{Line, NONE, WAITING, figures, words};
+use crate::look;
 use crate::measurements;
 use crate::navigation::Selected;
 use crate::sidecar::Sidecar;
@@ -29,6 +32,9 @@ pub(super) const OWN_LEAD: &str =
 pub(super) const REFUSED_LEAD: &str = "The sidecar has problems, so it wasn't opened:";
 /// The most the problems' list takes of the window's height; past it, it scrolls.
 const PROBLEMS_HEIGHT: f32 = 96.0;
+/// The size of the title of the annotation the tab shows, and the height of a row about it.
+const TITLE: f32 = 14.0;
+const ROW: f32 = 18.0;
 
 /// A sidecar with problems: where it is, a line a problem, the lead over them, and whether
 /// its box is shown.
@@ -86,12 +92,14 @@ pub(super) struct Annotating {
     /// The sidecar's problems: the capture is shown with the rest of it, or where none of it is this
     /// recording's to show, without it (`sidecar` is then None).
     pub(super) problems: Option<SidecarProblems>,
-    /// The measure reading of the annotation the Annotations panel shows.
+    /// The measure reading of the annotation the Annotations tab shows.
     measure: measurements::Read<MeasureAsk, Result<Option<Reading>, Error>>,
-    /// The annotation editor is open beside the plot.
+    /// The form is open in the Annotations tab, under the list.
     pub(super) editor_open: bool,
-    /// The sidecar document the editor edits, kept while it is closed.
+    /// The sidecar document the form edits, kept while it is closed.
     pub(super) editing: Editing,
+    /// Where the list and the form last stood together, while the tab shows both.
+    pub(super) together: Option<Together>,
     /// The sidecar the viewer reads now, which the decode's opener reads each time it opens the
     /// recording: a decode bound again in place takes the document's text as it is then.
     pub(super) viewed: Viewed,
@@ -113,6 +121,7 @@ impl Annotating {
             measure: Default::default(),
             editor_open: false,
             editing: Editing::Idle,
+            together: None,
             viewed: Arc::new(Mutex::new(sidecar)),
         }
     }
@@ -197,27 +206,64 @@ impl Annotating {
             });
     }
 
-    /// The annotation the panel shows: its title, its text, and its measure with the reading,
-    /// read on a worker.
+    /// The annotation the panel shows: its title, times and text, its measure, and what it is on
+    /// and from.
     pub(super) fn details(
         &mut self,
         ui: &mut egui::Ui,
         palette: &Palette,
-        shown: Option<Selected>,
+        shown: &Selected,
+        channels: &[ChannelInfo],
+        viewer: &Arc<Viewer>,
+    ) {
+        let title = desktop::text(desktop::Role::Instruction, shown.title).size(TITLE);
+        ui.add(egui::Label::new(title).wrap());
+        let mono = |text: &str| egui::RichText::new(text).font(palette.figures.clone());
+        ui.label(mono(&shown.times).color(palette.ink_2));
+        if let Some(text) = shown.text {
+            ui.add(egui::Label::new(text).wrap());
+        }
+        self.reading(ui, palette, shown, channels, viewer);
+        let on = match shown.channels {
+            [] => EVERY.to_owned(),
+            on => on.join(", "),
+        };
+        let place = (self.editing.document()).and_then(|d| d.place(shown.id));
+        let place = place.map(|(at, of)| {
+            let [at, of] = [at + 1, of].map(|n| format_count(n as i64));
+            format!("{at} of {of} in the file")
+        });
+        let kind = shown.kind.map(str::to_owned);
+        let rows = [("Channels", Some(on)), ("Kind", kind)]
+            .into_iter()
+            .chain([("ID", Some(shown.id.to_owned()))])
+            .chain((shown.from.iter()).map(|(what, of)| (*what, Some(of.clone()))))
+            .chain([("Place", place)]);
+        egui::Grid::new("the annotation chosen")
+            .num_columns(2)
+            .spacing([14.0, 4.0])
+            .min_row_height(ROW)
+            .show(ui, |ui| {
+                for (what, says) in rows {
+                    let Some(says) = says else { continue };
+                    ui.label(look::quiet(ui, what));
+                    ui.add(egui::Label::new(mono(&says)).wrap());
+                    ui.end_row();
+                }
+            });
+    }
+
+    /// The measure of the annotation the panel shows, with its reading, which a worker reads.
+    fn reading(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        shown: &Selected,
         channels: &[ChannelInfo],
         viewer: &Arc<Viewer>,
     ) {
         let mut ask = None;
-        if let Some(shown) = &shown {
-            ui.label(egui::RichText::new(shown.title).strong());
-            if let Some(text) = shown.text {
-                ui.label(text);
-            }
-        }
-        let measured = shown
-            .as_ref()
-            .and_then(|s| Some((s.id, s.measure.clone()?)));
-        if let Some((id, (measure, span))) = measured {
+        if let Some((measure, span)) = shown.measure.clone() {
             let channel = (channels.iter())
                 .position(|c| c.name == measure.channel && c.kind == ChannelKind::Digital);
             match channel {
@@ -240,8 +286,8 @@ impl Annotating {
                 // The web view's words.
                 None => {
                     let problem = format!(
-                        "annotation {id} measures {}, which is not a digital channel",
-                        measure.channel
+                        "annotation {} measures {}, which is not a digital channel",
+                        shown.id, measure.channel
                     );
                     Line(vec![words(problem)]).show(ui, palette);
                 }

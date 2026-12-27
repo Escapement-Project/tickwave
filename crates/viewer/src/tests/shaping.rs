@@ -708,8 +708,8 @@ fn a_move_restart_keeps_the_panel_and_the_started_recipe() {
     );
     let now = &state.panel;
     assert_eq!(
-        (now.selected, now.tab, now.collapsed),
-        (panel.selected, panel.tab, panel.collapsed),
+        (now.selected, now.text, now.collapsed),
+        (panel.selected, panel.text, panel.collapsed),
         "the panel as it was"
     );
     assert_eq!((decode.recipe(), recipe.clone()), recipes);

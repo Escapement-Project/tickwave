@@ -16,7 +16,7 @@ use nix::unistd::{Pid, Uid, User};
 
 use crate::ask::CantLook;
 use crate::listen::CantListen;
-use crate::places::Places;
+use crate::places::{Places, Way};
 
 /// How long a viewer waits for another that is starting.
 const STARTING_WITHIN: Duration = Duration::from_secs(1);
@@ -35,6 +35,14 @@ pub(crate) fn places() -> Vec<PathBuf> {
     places
 }
 
+/// How the names of the sockets for `way` end.
+fn end(way: Way) -> &'static str {
+    match way {
+        Way::Viewing => ".sock",
+        Way::Open => ".open",
+    }
+}
+
 /// The socket a viewer listens on.
 pub(crate) struct Door {
     socket: UnixListener,
@@ -42,10 +50,10 @@ pub(crate) struct Door {
 }
 
 impl Door {
-    pub fn open(places: &Places) -> Result<Self, CantListen> {
+    pub fn open(places: &Places, way: Way) -> Result<Self, CantListen> {
         let mut why = Vec::new();
         for folder in &places.0 {
-            match Self::open_in(folder) {
+            match Self::open_in(folder, way) {
                 Ok(door) => return Ok(door),
                 Err(e) => why.push(format!("{}: {e}", folder.display())),
             }
@@ -56,19 +64,20 @@ impl Door {
         Err(CantListen(why.join("; ")))
     }
 
-    fn open_in(folder: &Path) -> io::Result<Self> {
+    fn open_in(folder: &Path, way: Way) -> io::Result<Self> {
         make_own(folder)?;
         // Held until the socket listens: between its name's coming and its listening it looks dead.
         let lock = lock(folder)?;
         if lock.is_some() {
-            sweep(folder)?;
+            sweep(folder, way)?;
         }
         let mut random = [0; 4];
         getrandom::fill(&mut random).map_err(io::Error::other)?;
         let name = format!(
-            "{}-{:08x}.sock",
+            "{}-{:08x}{}",
             std::process::id(),
-            u32::from_ne_bytes(random)
+            u32::from_ne_bytes(random),
+            end(way)
         );
         let path = folder.join(name);
         let socket = UnixListener::bind(&path)?;
@@ -136,10 +145,11 @@ fn lock(folder: &Path) -> io::Result<Option<Flock<File>>> {
     }
 }
 
-/// Removes the sockets in `folder` of viewers that died: nobody listens on one, and its process is
-/// gone. Either alone isn't enough, as a viewer in a container has a process this one can't see.
-fn sweep(folder: &Path) -> io::Result<()> {
-    for found in sockets(folder)? {
+/// Removes the sockets for `way` in `folder` of viewers that died: nobody listens on one, and its
+/// process is gone. Either alone isn't enough, as a viewer in a container has a process this one
+/// can't see.
+fn sweep(folder: &Path, way: Way) -> io::Result<()> {
+    for found in sockets(folder, way)? {
         let gone = (found.pid)
             .and_then(|pid| i32::try_from(pid).ok())
             .is_some_and(|pid| kill(Pid::from_raw(pid), None) == Err(Errno::ESRCH));
@@ -190,15 +200,15 @@ impl Knocker {
     }
 }
 
-/// The sockets in `folder`, by their names.
-fn sockets(folder: &Path) -> io::Result<Vec<Knocker>> {
+/// The sockets for `way` in `folder`, by their names.
+fn sockets(folder: &Path, way: Way) -> io::Result<Vec<Knocker>> {
     let mut found = Vec::new();
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         let name = entry.file_name();
         let pid = name
             .to_str()
-            .and_then(|name| name.strip_suffix(".sock")?.split_once('-'))
+            .and_then(|name| name.strip_suffix(end(way))?.split_once('-'))
             .and_then(|(pid, _)| pid.parse().ok())
             .filter(|&pid| pid != 0);
         if pid.is_some() && entry.file_type().is_ok_and(|t| t.is_socket()) {
@@ -218,11 +228,11 @@ pub(crate) fn may_ask() -> Result<(), CantLook> {
     }
 }
 
-/// Every socket in `places`. A place that isn't there has none.
-pub(crate) fn doors(places: &Places) -> Result<Vec<Knocker>, CantLook> {
+/// Every socket for `way` in `places`. A place that isn't there has none.
+pub(crate) fn doors(places: &Places, way: Way) -> Result<Vec<Knocker>, CantLook> {
     let mut found = Vec::new();
     for folder in &places.0 {
-        match sockets(folder) {
+        match sockets(folder, way) {
             Ok(more) => found.extend(more),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => {

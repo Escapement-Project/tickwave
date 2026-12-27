@@ -10,6 +10,16 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Places(pub(crate) Vec<PathBuf>);
 
+/// What a viewer hears at a door. The doors stand in the same places, each kind by names of its own,
+/// so that who looks for one kind finds none of the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Way {
+    /// A question of what the viewer shows ([`crate::ask`]).
+    Viewing,
+    /// A recording to open ([`crate::open`]).
+    Open,
+}
+
 impl Places {
     /// The places of the user this program runs as.
     pub fn of_user() -> Self {

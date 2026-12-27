@@ -272,7 +272,8 @@ def viewer(args):
         env["TICKWAVE_FIGURES"] = str(log)
         if args.measured or {"select", "cursors"} & set(gestures):
             env["TICKWAVE_FIGURES_MEASUREMENTS"] = "1"
-        cmd = [args.viewer, args.recording]
+        # Of its own: a window open on this machine would take the recording.
+        cmd = [args.viewer, "--new-window", args.recording]
         if args.sidecar:
             cmd += ["--sidecar", args.sidecar]
         stderr = out / f"{args.name}.stderr"

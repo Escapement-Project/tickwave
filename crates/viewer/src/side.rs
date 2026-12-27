@@ -1,13 +1,13 @@
 //! The panel beside the capture, the strip of tabs at the window's right edge that opens it, and
 //! where these lie with the capture and the row at the foot.
 
-use eframe::egui::accesskit::{Action, ActionData};
 use eframe::egui::{
     self, Context, CursorIcon, EventFilter, Id, Key, Pos2, Rect, Role, Sense, Shape, Stroke, Ui,
     WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::panel::Panel;
+use escapement_tickwave_egui::split::Split;
 use escapement_tickwave_egui::{Palette, grip};
 use serde::{Deserialize, Serialize};
 
@@ -27,8 +27,6 @@ const NARROWEST: f32 = 360.0;
 /// Its height under the capture: at first, and at least.
 const HEIGHT: f32 = 280.0;
 const LOWEST: f32 = 240.0;
-/// What assistive technology moves the edge by at a time.
-const STEP: f32 = 24.0;
 /// The room between the capture and what is round it.
 pub const MARGIN: f32 = 12.0;
 
@@ -273,6 +271,8 @@ pub struct Room {
 #[derive(Clone, Copy, Debug)]
 pub struct Size {
     pub width: f32,
+    /// Between a tab's list and what is chosen in it, under the list.
+    pub split: Split,
     height: f32,
     /// The most the window leaves the panel, where it was last laid out.
     most: f32,
@@ -282,14 +282,15 @@ pub struct Size {
 
 impl Default for Size {
     fn default() -> Self {
-        Self::new(WIDTH)
+        Self::new(WIDTH, Split::default().height)
     }
 }
 
 impl Size {
-    pub fn new(width: f32) -> Self {
+    pub fn new(width: f32, split: f32) -> Self {
         Self {
             width,
+            split: Split::new(split),
             height: HEIGHT,
             most: f32::INFINITY,
             held: 0.0,
@@ -339,7 +340,7 @@ impl Size {
             };
             self.most = most;
             let now = size.clamp(least, most);
-            let mut to = asked(ctx, now);
+            let mut to = grip::asked(ctx, Self::edge(), now);
             resized = to.is_some();
             if let Some(edge) = ctx.read_response(Self::edge()) {
                 resized |= edge.drag_stopped();
@@ -391,19 +392,7 @@ impl Size {
             true => ("Width of the panel", panel.width(), NARROWEST),
             false => ("Height of the panel", panel.height(), LOWEST),
         };
-        response.widget_info(|| {
-            let mut info = WidgetInfo::labeled(Role::Splitter, true, name);
-            info.value = Some(now.into());
-            info
-        });
-        ui.ctx().accesskit_node_builder(response.id, |node| {
-            node.set_min_numeric_value(least.into());
-            node.set_max_numeric_value(self.most.floor().into());
-            node.set_numeric_value_step(STEP.into());
-            for action in [Action::Increment, Action::Decrement, Action::SetValue] {
-                node.add_action(action);
-            }
-        });
+        grip::splitter(&response, name, now, least..=self.most.floor());
         let lit = response.hovered() || response.dragged();
         if lit {
             ui.set_cursor_icon(match down {
@@ -423,18 +412,4 @@ impl Size {
         let room = if down { edge.height() } else { edge.width() };
         grip::bar(palette, painter, grip::EDGE, edge.center(), down, room, lit);
     }
-}
-
-/// The size assistive technology asks for the panel, now `now`.
-fn asked(ctx: &Context, now: f32) -> Option<f32> {
-    let edge = Size::edge();
-    ctx.input(|i| {
-        let times = |action| i.num_accesskit_action_requests(edge, action) as f32;
-        let steps = times(Action::Increment) - times(Action::Decrement);
-        let set = i.accesskit_action_requests(edge, Action::SetValue).last();
-        match set.and_then(|r| r.data.as_ref()) {
-            Some(ActionData::NumericValue(to)) => Some(*to as f32),
-            _ => (steps != 0.0).then_some(now + steps * STEP),
-        }
-    })
 }

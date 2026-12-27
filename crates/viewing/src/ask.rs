@@ -8,12 +8,12 @@ use std::time::Instant;
 
 use crate::answer::Reply;
 use crate::ends::{self, Connected};
-use crate::places::Places;
+use crate::places::{Places, Way};
 use crate::wire;
 
 /// The most viewers asked. A user's folder holds a socket for each viewer open, and one for each
 /// that died since a viewer last started.
-const MOST: usize = 256;
+pub(crate) const MOST: usize = 256;
 
 /// What asking found.
 #[derive(Debug, Default)]
@@ -69,7 +69,7 @@ pub fn ask() -> Result<Found, CantLook> {
 /// it starts.
 pub fn ask_in(places: &Places) -> Result<Found, CantLook> {
     ends::may_ask()?;
-    let mut doors = ends::doors(places)?;
+    let mut doors = ends::doors(places, Way::Viewing)?;
     doors.truncate(MOST);
     let until = Instant::now() + wire::ASKED_WITHIN;
     let (tell, told) = mpsc::channel();

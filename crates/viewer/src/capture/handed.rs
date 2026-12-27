@@ -1,0 +1,78 @@
+//! Whether the capture shown is the recording that another program would have a window open.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use super::Capture;
+use crate::handed::{Given, Place};
+use crate::navigation::OpenAt;
+use crate::source::Source;
+
+impl Capture {
+    /// Whether this is the recording `given` names, with the sidecar where it names one. It isn't
+    /// where the recording or its sidecar was written since they were read: whoever wrote it would
+    /// be shown what it no longer says.
+    pub fn is(&self, given: &Given) -> bool {
+        let read_from = self.source.read_from();
+        let at = match &self.source {
+            Source::Url(http) => Some(Place::Address(http.url().into())),
+            _ => read_from.and_then(Place::file),
+        };
+        let sidecar = self.sidecar_file();
+        let has = |ours: Option<Place>, wanted: &Option<Place>| ours.is_some() && ours == *wanted;
+        has(at, &given.at)
+            && (given.sidecar_at.as_ref()).is_none_or(|wanted| {
+                let file = sidecar.as_deref().and_then(Place::file);
+                has(self.sidecar_address().or(file), wanted)
+            })
+            && !(read_from.map(Path::to_path_buf).into_iter())
+                .chain(self.includes())
+                .chain(sidecar)
+                .any(|path| self.written_since(&path))
+    }
+
+    /// The file of the sidecar shown, or refused for its problems, or where one would be.
+    fn sidecar_file(&self) -> Option<PathBuf> {
+        let annotating = &self.annotating;
+        match (&annotating.sidecar, &annotating.problems) {
+            (Some(sidecar), _) => annotating.placed.then(|| sidecar.path.clone()),
+            (None, Some(problems)) => Some(problems.path.clone()),
+            (None, None) => self.source.beside(),
+        }
+    }
+
+    /// The files the sidecar shown includes.
+    fn includes(&self) -> impl Iterator<Item = PathBuf> {
+        let placed = (self.annotating.sidecar.iter()).filter(|_| self.annotating.placed);
+        placed.flat_map(|s| s.files.iter().map(|(name, _)| s.path.with_file_name(name)))
+    }
+
+    /// Where the sidecar shown was read, where that was an address and it hasn't been saved since.
+    fn sidecar_address(&self) -> Option<Place> {
+        let (url, had) = self.annotating.address.as_ref()?;
+        let same = match (had, &self.annotating.sidecar) {
+            (Some(had), Some(now)) => Arc::ptr_eq(had, now),
+            (had, now) => had.is_none() && now.is_none(),
+        };
+        same.then(|| Place::Address(url.clone()))
+    }
+
+    fn written_since(&self, path: &Path) -> bool {
+        let written = path.metadata().and_then(|meta| meta.modified());
+        written.is_ok_and(|at| at > self.read_at)
+    }
+
+    /// Goes where another program asks, `target`, in place of anywhere asked for before: on the
+    /// plot, unless it is a persistence view.
+    pub fn go_to(&mut self, target: OpenAt) {
+        let navigating = &mut self.navigating;
+        navigating.target = None;
+        navigating.citation = None;
+        navigating.problem = None;
+        navigating.keep_window = false;
+        if target.persistence.is_none() {
+            self.folding.show_table(None);
+        }
+        self.open_at(target);
+    }
+}

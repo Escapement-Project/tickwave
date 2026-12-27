@@ -2,139 +2,135 @@
 
 use super::*;
 
-/// The editor's list: every annotation in sidecar order, the hand-written file's then the
-/// generator's lines, each in the web's words (`renderList`): "id · kind · label", its times,
-/// and "names X" for an alias or "from src, named Y" for a generated one. The expected rows
-/// are identify-swd.annotations.toml's and identify-swd.swd.jsonl's, read by hand. The row
-/// drawn says the same.
+/// The list holds every annotation, the hand-written file's and the generator's, by time: each by
+/// its label, with its kind and its times under it. What it is from, and an alias's or a named
+/// one's other, is said of the one chosen. The words are identify-swd.annotations.toml's and
+/// identify-swd.swd.jsonl's, read by hand.
 #[test]
-fn the_editors_list_holds_every_annotation_in_sidecar_order() {
+fn the_list_holds_the_files_annotations_and_the_generators() {
     if !generated("identify-swd.swd.jsonl") {
         return;
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
-    let rows = capture.annotating.editing.document().unwrap().rows();
-    // 8 hand-written, and the generator file's 688 lines less its first.
-    assert_eq!(rows.len(), 8 + 687);
-    let ids: Vec<&str> = (rows.iter().take(9))
-        .map(|r| r[0].split(" · ").next().unwrap())
-        .collect();
-    assert_eq!(
-        ids,
-        [
-            "first-wait",
-            "attach",
-            "line-reset",
-            "jtag-to-swd",
-            "dpidr-read",
-            "dpidr-request",
-            "dpidr-ack",
-            "reset-clock",
-            "swd/reset/376719436"
-        ]
-    );
-    let row = |what: &str, when: &str, from: &str| -> [String; 3] {
-        [what.into(), when.into(), from.into()]
+    capture.annotations();
+    let row = |capture: &mut Scene, id: &str| {
+        let row = capture.show_row(id);
+        (row.label, row.says.replace('\u{a0}', " "))
     };
+    let attach = row(&mut capture, "attach");
+    let reset = row(&mut capture, "swd/reset/376719436");
+    let first = "Attaching: line reset, select, line reset, then the first read";
+    let times = "attach · 376.719436 ms to 377.140560 ms";
+    assert_eq!((attach.0.as_str(), attach.1.as_str()), (first, times));
+    let times = "reset · 376.719436 ms to 376.774581 ms";
     assert_eq!(
-        rows[0],
-        row(
-            "first-wait · wait · The target answers WAIT",
-            "379.065159 ms to 379.068159 ms",
-            "names swd/wait/379065159"
-        )
+        (reset.0.as_str(), reset.1.as_str()),
+        ("line reset, 51 clocks", times)
     );
-    assert_eq!(
-        rows[1],
-        row(
-            "attach · attach · Attaching: line reset, select, line reset, then the first read",
-            "376.719436 ms to 377.140560 ms",
-            ""
-        )
-    );
-    assert_eq!(
-        rows[8],
-        row(
-            "swd/reset/376719436 · reset · line reset, 51 clocks",
-            "376.719436 ms to 376.774581 ms",
-            "from swd, named line-reset"
-        )
-    );
-    assert_eq!(
-        rows[10],
-        row(
-            "swd/reset/376944982 · reset · line reset, 51 clocks",
-            "376.944982 ms to 377.000125 ms",
-            "from swd"
-        )
-    );
-    let nodes = capture.whole(vec![]);
+    // By time: first-wait is the file's first, and the last of these.
+    let tick = (capture.timebase, capture.cursor_step);
+    let at = |id| capture.navigating.navigation.row(id, tick).unwrap().0;
+    assert!(at("attach") < at("reset-clock") && at("reset-clock") < at("first-wait"));
+    let mut says = |id: &str| {
+        capture.press_row(id);
+        let nodes = capture.seen().0;
+        let edit = nodes.iter().find(|n| n.label == "Edit").unwrap().rect;
+        let mut said: Vec<&Node> = (nodes.iter())
+            .filter(|n| n.role == egui::accesskit::Role::Label && n.rect.left() >= edit.left())
+            .filter(|n| n.rect.bottom() < edit.top())
+            .collect();
+        let grip = (nodes.iter()).find(|n| n.label == "Height of the annotation chosen");
+        said.retain(|n| n.rect.top() > grip.unwrap().rect.top());
+        said.sort_by(|a, b| {
+            let place = |n: &Node| (n.rect.center().y.round(), n.rect.left());
+            place(a).partial_cmp(&place(b)).unwrap()
+        });
+        let said: Vec<String> = said.iter().map(|n| n.value.clone()).collect();
+        said.join("|")
+    };
+    let wait = says("first-wait");
     assert!(
-        nodes.iter().any(|(l, _)| l
-            == "first-wait · wait · The target answers WAIT, 379.065159\u{a0}ms to \
-                379.068159\u{a0}ms, names swd/wait/379065159"),
-        "{nodes:?}"
+        wait.starts_with("The target answers WAIT|379.065159 ms to 379.068159 ms|"),
+        "{wait}"
+    );
+    assert!(wait.contains("Channels|SWDIO|Kind|wait|ID|first-wait|Names|swd/wait/379065159|"));
+    assert!(wait.ends_with("Place|1 of 8 in the file"), "{wait}");
+    let named = says("swd/reset/376719436");
+    let from = "ID|swd/reset/376719436|From|swd|Named|line-reset";
+    assert!(named.ends_with(from), "{named}");
+    let reset = says("swd/reset/376944982");
+    assert!(
+        reset.ends_with("ID|swd/reset/376944982|From|swd"),
+        "{reset}"
     );
 }
 
-/// ↑ and ↓ beside a hand-written row move it in the file; the first can't go up. A generated
-/// row has neither.
+/// Alt+↑ and Alt+↓ on a hand-written annotation's row move it in the file, and so do its menu's
+/// entries, where there is one to move it past; a generated one has neither.
 #[test]
-fn the_arrows_move_a_hand_written_annotation() {
+fn an_annotation_is_moved_in_the_file_from_its_row_and_its_menu() {
     if !generated("identify-swd.swd.jsonl") {
         return;
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
-    let nodes = capture.seen().0;
-    let arrow = |label: &str| (nodes.iter()).find(|n| n.label == label).map(|n| n.off);
-    assert_eq!(
-        arrow("Move up: first-wait"),
-        Some(true),
-        "the first can't go up"
-    );
-    assert_eq!(arrow("Move down: first-wait"), Some(false));
-    capture.press("Move down: first-wait");
-    capture.landed();
-    let order = |capture: &Capture| {
-        let text = capture
-            .annotating
-            .editing
-            .document()
-            .unwrap()
-            .text()
-            .to_owned();
-        (
-            text.find("id = \"attach\"").unwrap(),
-            text.find("id = \"first-wait\"").unwrap(),
-        )
+    capture.annotations();
+    let place = |capture: &Scene, id: &str| {
+        let document = capture.annotating.editing.document().unwrap();
+        let text = document.text().to_owned();
+        let at = |id: &str| text.find(&format!("id = \"{id}\""));
+        (document.place(id), at("first-wait") < at("attach"))
     };
-    let (attach, first) = order(&capture);
-    assert!(attach < first, "moved down");
-    let rows = capture.annotating.editing.document().unwrap().rows();
-    assert!(rows[0][0].starts_with("attach · "), "{:?}", rows[0]);
-    assert!(rows[1][0].starts_with("first-wait · "), "{:?}", rows[1]);
-    capture.press("Move up: first-wait");
+    let alt = |key| pressed_with(key, egui::Modifiers::ALT);
+    assert_eq!(place(&capture, "first-wait"), (Some((0, 8)), true));
+    capture.press_row("first-wait");
+    capture.whole(vec![alt(egui::Key::ArrowUp)]);
     capture.landed();
-    let (attach, first) = order(&capture);
-    assert!(first < attach, "and up again");
+    assert_eq!(
+        place(&capture, "first-wait"),
+        (Some((0, 8)), true),
+        "the first"
+    );
+    capture.whole(vec![alt(egui::Key::ArrowDown)]);
+    capture.landed();
+    assert_eq!(place(&capture, "first-wait"), (Some((1, 8)), false));
+    capture.whole(vec![alt(egui::Key::ArrowUp)]);
+    capture.landed();
+    assert_eq!(place(&capture, "first-wait"), (Some((0, 8)), true));
+    let menu = |capture: &mut Scene, id: &str| {
+        capture.press_row(id);
+        capture.press("More for the annotation");
+        let entries = capture.labels();
+        let ways = ["Move up in the file", "Move down in the file"];
+        ways.map(|way| {
+            (entries.iter())
+                .find(|(l, _)| l.starts_with(way))
+                .map(|e| e.1.1)
+        })
+    };
+    let shut = |capture: &mut Scene| capture.whole(vec![pressed(egui::Key::Escape)]);
+    assert_eq!(menu(&mut capture, "first-wait"), [Some(true), Some(false)]);
+    shut(&mut capture);
+    assert_eq!(menu(&mut capture, "reset-clock"), [Some(false), Some(true)]);
+    shut(&mut capture);
+    assert_eq!(menu(&mut capture, "swd/reset/376719436"), [None, None]);
+    shut(&mut capture);
+    menu(&mut capture, "attach");
+    let entries = capture.labels();
+    let up = entries.iter().find(|(l, _)| l.starts_with("Move up"));
+    capture.click(up.unwrap().1.0.center());
+    capture.landed();
+    assert_eq!(place(&capture, "attach"), (Some((0, 8)), false));
     // The form follows the annotation it shows as it moves: Apply then changes that one.
+    capture.edit("attach");
+    capture.show_row("attach");
     capture.press_row("attach");
-    capture.press("Move up: attach");
+    capture.whole(vec![alt(egui::Key::ArrowDown)]);
     capture.landed();
-    let rows = capture.annotating.editing.document().unwrap().rows();
-    assert!(rows[0][0].starts_with("attach · "), "{:?}", rows[0]);
+    assert_eq!(place(&capture, "attach"), (Some((1, 8)), true));
     capture.retype("Label", "Attaching");
-    let nodes = capture.whole(vec![]);
-    let apply = (nodes.iter())
-        .filter(|(l, _)| l == "Apply")
-        .map(|(_, r)| *r)
-        .min_by(|a, b| a.top().total_cmp(&b.top()))
-        .unwrap();
-    capture.click(apply.center());
+    capture.press("Apply");
     capture.landed();
     let doc = capture.annotating.editing.document().unwrap();
     assert_eq!(doc.problem(), None);
@@ -152,17 +148,6 @@ fn the_arrows_move_a_hand_written_annotation() {
         table("first-wait").contains("The target answers WAIT"),
         "{text}"
     );
-    // The last hand-written row and the first generated one, in view together: arrows on the
-    // one, none on the other, and the last can't go down.
-    let (_, nodes) = capture.show_row("swd/reset/376719436");
-    let has = |label: &str| nodes.iter().any(|(l, _)| l == label);
-    assert!(
-        has("Move up: reset-clock") && has("Move down: reset-clock"),
-        "{nodes:?}"
-    );
-    assert!(!has("Move up: swd/reset/376719436") && !has("Move down: swd/reset/376719436"));
-    let last = (capture.seen().0.into_iter()).find(|n| n.label == "Move down: reset-clock");
-    assert!(last.unwrap().off, "the last can't go down");
 }
 
 /// Another annotation picked while the form differs from the one it shows asks first.
@@ -175,7 +160,7 @@ fn picking_another_annotation_asks_first_where_the_form_has_changes() {
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
+    capture.annotations();
     let before = capture
         .annotating
         .editing
@@ -185,14 +170,14 @@ fn picking_another_annotation_asks_first_where_the_form_has_changes() {
         .to_owned();
     let asked = |capture: &Capture| capture.annotating.editing.document().unwrap().asking();
     // Unchanged: nothing asked.
-    capture.press_row("attach");
+    capture.edit("attach");
     assert_eq!(capture.title(), "attach");
-    capture.press_row("dpidr-read");
+    capture.edit("dpidr-read");
     assert!(!asked(&capture));
     assert_eq!(capture.title(), "dpidr-read");
     // Keep editing.
     capture.retype("Label", "Reading DPIDR");
-    capture.press_row("attach");
+    capture.edit("attach");
     assert!(asked(&capture));
     let said = heard(&capture.whole(vec![]));
     assert!(said.iter().any(|l| l == annotation_edit::ASK), "{said:?}");
@@ -202,7 +187,7 @@ fn picking_another_annotation_asks_first_where_the_form_has_changes() {
     let nodes = capture.seen().0;
     assert_eq!(field(&nodes, "Label").value, "Reading DPIDR");
     // Discard.
-    capture.press_row("attach");
+    capture.edit("attach");
     capture.answer("Discard");
     assert_eq!(capture.title(), "attach");
     assert_eq!(
@@ -211,7 +196,7 @@ fn picking_another_annotation_asks_first_where_the_form_has_changes() {
     );
     // Apply.
     capture.retype("Label", "Attach");
-    capture.press_row("first-wait");
+    capture.edit("first-wait");
     capture.answer("Apply");
     capture.landed();
     let text = capture
@@ -234,7 +219,7 @@ fn an_aliass_span_and_channels_are_off_and_the_form_keeps_its_height() {
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
+    capture.annotations();
     let form = |capture: &mut Scene| {
         let nodes = capture.seen().0;
         let f = |label: &str| {
@@ -244,12 +229,12 @@ fn an_aliass_span_and_channels_are_off_and_the_form_keeps_its_height() {
         let foot = field(&nodes, "Text").rect.bottom();
         ([f("Label"), f("Start"), f("End"), f("Channels")], foot)
     };
-    capture.press_row("attach");
+    capture.edit("attach");
     let (span, foot) = form(&mut capture);
     assert_eq!(span[1].1, "376.719436 ms");
     assert!(!span[1].2 && !span[2].2 && !span[3].2, "{span:?}");
     assert_eq!(span[3].0, "2 channels");
-    capture.press_row("first-wait");
+    capture.edit("first-wait");
     let (alias, held) = form(&mut capture);
     assert!(!alias[0].2, "the label takes changes");
     assert_eq!(
@@ -281,7 +266,7 @@ fn a_change_to_one_field_leaves_every_other_as_the_file_has_it() {
     fs::write(sidecar::beside(&recording), file("hand")).unwrap();
     fs::write(dir.path().join("every.gen.jsonl"), file("generated")).unwrap();
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
+    capture.annotations();
 
     // What the form shows of each note: its channels, its measure, and whether its text's hint is
     // the generator's.
@@ -300,7 +285,13 @@ fn a_change_to_one_field_leaves_every_other_as_the_file_has_it() {
         let of = |key: &str| change[key].as_str();
         let note = of("note").unwrap();
         if note != on {
-            capture.press_row(note);
+            // Its measure is of a channel this version can't read, so no list shows it.
+            if note == "of-e" {
+                capture.press("Edit one…");
+                capture.press(note);
+            } else {
+                capture.edit(note);
+            }
             let expected = match note {
                 "alias" => ("D", "None", false),
                 "of-e" => ("Every channel", "E rate", false),
@@ -397,8 +388,8 @@ fn drawn_in(texts: &[(String, egui::Rect)], starts: &str, rect: egui::Rect) -> b
 fn name_it_opens_an_alias_with_the_generated_ones_words_as_hints() {
     let (_dir, recording) = events_copy();
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
-    capture.press_row("events/ready");
+    capture.annotations();
+    capture.edit("events/ready");
     assert_eq!(capture.title(), "events/ready");
     let nodes = capture.seen().0;
     for label in ["Label", "ID", "Start", "Kind", "Text"] {
@@ -412,7 +403,7 @@ fn name_it_opens_an_alias_with_the_generated_ones_words_as_hints() {
         .find(|n| n.label == "Add" || n.label == "Apply")
         .unwrap();
     assert!(apply.off);
-    capture.press("⋯");
+    capture.press("More for the annotation");
     capture.press("Name it");
     assert_eq!(capture.title(), "A name for events/ready");
     let (nodes, texts) = capture.seen();
@@ -451,8 +442,8 @@ fn an_aliass_empty_fields_show_no_hints_and_are_no_changes() {
            text = \"\"\nmeasure = { what = \"ripple\", of = \"SWCLK\" }\n";
     fs::write(&path, &hand).unwrap();
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
-    capture.press_row("quiet");
+    capture.annotations();
+    capture.edit("quiet");
     let (nodes, texts) = capture.seen();
     for (label, hint) in [
         ("Label", "Target ready"),
@@ -466,13 +457,13 @@ fn an_aliass_empty_fields_show_no_hints_and_are_no_changes() {
     capture.retype("Label", "Loud");
     capture.whole(vec![pressed_with(egui::Key::A, egui::Modifiers::COMMAND)]);
     capture.whole(vec![pressed(egui::Key::Backspace)]);
-    capture.press_row("events/ready");
+    capture.edit("events/ready");
     let doc = capture.annotating.editing.document().unwrap();
     assert!(!doc.asking(), "nothing changed");
     assert_eq!(doc.text(), hand);
     assert_eq!(capture.title(), "events/ready");
     // Another field's change leaves them empty.
-    capture.press_row("quiet");
+    capture.edit("quiet");
     capture.retype("ID", "hush");
     let nodes = capture.whole(vec![]);
     capture.click(at(&nodes, "Apply").center());
@@ -491,9 +482,9 @@ fn the_channels_picker_says_every_channel_the_name_or_how_many() {
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
+    capture.annotations();
     capture.state.selection = Some(377_000_000..377_100_000);
-    capture.press("New annotation");
+    capture.press("New…");
     let says = |capture: &mut Scene| field(&capture.seen().0, "Channels").label.clone();
     assert_eq!(says(&mut capture), "Every channel");
     capture.press("Every channel");
@@ -522,9 +513,9 @@ fn the_kind_field_offers_the_sidecars_kinds_that_match() {
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
+    capture.annotations();
     capture.state.selection = Some(377_000_000..377_100_000);
-    capture.press("New annotation");
+    capture.press("New…");
     let kind = |capture: &mut Scene| {
         let nodes = capture.seen().0;
         let f = field(&nodes, "Kind");
@@ -533,8 +524,6 @@ fn the_kind_field_offers_the_sidecars_kinds_that_match() {
             .filter(|n| {
                 n.rect.left() >= f.rect.left() - 1.0 && n.rect.top() < f.rect.bottom() + 200.0
             })
-            // The list's arrows lie under the form too.
-            .filter(|n| !n.label.starts_with("Move "))
             .map(|n| n.label.clone())
             .collect();
         (f.value.clone(), f.rect, offered)
@@ -569,8 +558,12 @@ fn a_notes_click_fills_the_form_and_a_rows_click_shows_it_in_the_plot() {
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.state.window = Window::At(377_150_000..377_260_000);
-    capture.edit();
-    capture.catalogued();
+    capture.annotations();
+    capture.edit("attach");
+    capture.state.window = Window::At(377_150_000..377_260_000);
+    capture.until("the lane's notes", |s| {
+        s.viewer_answered() && !s.viewer_busy()
+    });
     let out = capture.whole_output(vec![]);
     let note = text_at(&out, "ABORT write");
     out.drop_without_applying_deltas();
@@ -578,7 +571,7 @@ fn a_notes_click_fills_the_form_and_a_rows_click_shows_it_in_the_plot() {
     capture.click(note);
     let id = capture.title();
     assert!(id.starts_with("swd/write/"), "{id}");
-    capture.press_row("attach");
+    capture.edit("attach");
     for _ in 0..5 {
         capture.whole(vec![]);
     }
@@ -595,29 +588,101 @@ fn a_notes_click_fills_the_form_and_a_rows_click_shows_it_in_the_plot() {
 const PLOT: &str = "Plot. ← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, . takes A to the \
     next edge and > B, Esc clears";
 
-/// Edit puts the form in the list's place and, pressed again, the list back.
+/// Edit turns the part under the list into the form, and Done turns it back: the list stays where
+/// it is. With nothing chosen that part says what to do.
 #[test]
-fn edit_puts_the_form_in_the_lists_place_and_back() {
+fn edit_turns_the_part_under_the_list_into_the_form_and_done_goes_back() {
     if !generated("identify-swd.swd.jsonl") {
         return;
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.catalogued();
-    capture.tabs.show(Tab::Annotations);
-    let shows = |capture: &mut Scene| {
-        let nodes = capture.whole(vec![]);
-        let plot = at(&nodes, PLOT).right();
-        ["Go", "New annotation"].map(|control| {
-            let control = nodes.iter().find(|(l, _)| l == control);
-            control.is_some_and(|(_, r)| r.left() > plot)
-        })
+    capture.annotations();
+    let says = |capture: &mut Scene, words: &str| {
+        let nodes = capture.seen().0;
+        nodes.iter().any(|n| n.label == words || n.value == words)
     };
-    assert_eq!(shows(&mut capture), [true, false]);
-    capture.edit();
-    assert_eq!(shows(&mut capture), [false, true]);
-    capture.press_edit();
-    assert_eq!(shows(&mut capture), [true, false]);
+    let hint = "Click a note in the list or over the plot.";
+    assert!(says(&mut capture, hint) && !says(&mut capture, "Edit"));
+    capture.press_row("attach");
+    assert!(!says(&mut capture, hint) && !says(&mut capture, "Done"));
+    let row = capture.show_row("attach").rect;
+    capture.press("Edit");
+    assert_eq!(capture.title(), "attach");
+    assert!(!says(&mut capture, "Edit"));
+    assert_eq!(capture.show_row("attach").rect, row);
+    capture.press("Done");
+    assert!(says(&mut capture, "Edit") && !says(&mut capture, "Done"));
+    assert_eq!(capture.show_row("attach").rect, row);
+}
+
+/// Done asks about the form's changes first, and with Keep editing the form stays.
+#[test]
+fn done_asks_first_where_the_form_has_changes() {
+    let (_dir, recording) = events_copy();
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
+    capture.annotations();
+    capture.state.selection = Some(377_000_000..377_100_000);
+    capture.press("New…");
+    capture.retype("Label", "Mine");
+    capture.press("Done");
+    capture.answer("Keep editing");
+    assert_eq!(field(&capture.seen().0, "Label").value, "Mine");
+    capture.press("Done");
+    capture.answer("Discard");
+    capture.whole(vec![]);
+    assert!(!capture.annotating.editor_open);
+    assert_eq!(capture.annotating.editing.document().unwrap().notes(), 0);
+    capture.press("New…");
+    capture.retype("Label", "Mine");
+    capture.press("Done");
+    capture.answer("Apply");
+    capture.landed();
+    assert!(!capture.annotating.editor_open);
+    assert_eq!(capture.annotating.editing.document().unwrap().notes(), 1);
+    capture.catalog_holds("mine");
+    let chosen = capture.navigating.navigation.selected_id();
+    assert_eq!(chosen.as_deref(), Some("mine"), "the one written");
+}
+
+/// The form follows what is chosen elsewhere, a step here, asking first where it has changes; with
+/// Keep editing the list goes back to the form's.
+#[test]
+fn the_form_follows_a_step_and_asks_first() {
+    if !generated("identify-swd.swd.jsonl") {
+        return;
+    }
+    let (_dir, recording) = identify_copy(true);
+    let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
+    capture.annotations();
+    capture.edit("dpidr-request");
+    let step = |capture: &mut Scene, id: &str| {
+        let to = capture.navigating.navigation.destination(id);
+        let Capture {
+            navigating,
+            state,
+            length,
+            ..
+        } = &mut capture.capture;
+        navigating.show(state, id, to, *length);
+        capture.whole(vec![]);
+        capture.whole(vec![]);
+    };
+    step(&mut capture, "dpidr-ack");
+    assert_eq!(capture.title(), "dpidr-ack");
+    capture.retype("Label", "Acknowledged");
+    step(&mut capture, "attach");
+    capture.answer("Keep editing");
+    capture.whole(vec![]);
+    assert_eq!(capture.title(), "dpidr-ack");
+    let chosen = capture.navigating.navigation.selected_id();
+    assert_eq!(chosen.as_deref(), Some("dpidr-ack"));
+    step(&mut capture, "attach");
+    capture.answer("Discard");
+    capture.whole(vec![]);
+    assert_eq!(capture.title(), "attach");
+    let chosen = capture.navigating.navigation.selected_id();
+    assert_eq!(chosen.as_deref(), Some("attach"));
 }
 
 /// An annotation added shows in the graph's answer, the lane's page holding it, with no save:
@@ -631,11 +696,11 @@ fn an_applied_change_shows_in_the_lane_without_a_save() {
     let sidecar = dir.path().join("identify-swd.annotations.toml");
     let before = fs::read_to_string(&sidecar).unwrap();
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
+    capture.annotations();
     // A window where the lane lays the new note out among the generated ones.
     capture.state.window = Window::At(376_990_000..377_110_000);
     capture.state.selection = Some(377_000_000..377_100_000);
-    capture.press("New annotation");
+    capture.press("New…");
     capture.press("Add");
     capture.landed();
     capture.lane_holds("annotation", true);
@@ -659,12 +724,12 @@ fn annotate_runs_off_the_frame() {
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
+    capture.annotations();
     // A window where the lane lays the new note out among the generated ones.
     capture.state.window = Window::At(376_990_000..377_110_000);
     capture.state.selection = Some(377_000_000..377_100_000);
     let held = annotation_edit::tests::hold(&capture.viewer);
-    capture.press("New annotation");
+    capture.press("New…");
     capture.press("Add");
     for _ in 0..20 {
         let nodes = capture.whole(vec![]);
@@ -686,9 +751,9 @@ fn save_keeps_the_view_and_reopens_nothing() {
     let (dir, recording) = identify_copy(true);
     let sidecar = dir.path().join("identify-swd.annotations.toml");
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
+    capture.annotations();
     capture.state.selection = Some(377_000_000..377_100_000);
-    capture.press("New annotation");
+    capture.press("New…");
     capture.press("Add");
     capture.landed();
     let window = Window::At(376_900_000..377_300_000);
@@ -721,7 +786,7 @@ fn save_keeps_the_view_and_reopens_nothing() {
 fn a_copy_saved_with_the_notes_opens_as_the_view_stands() {
     let (dir, recording) = identify_copy(false);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
+    capture.annotations();
     capture.lanes.remove(0);
     let window = Window::At(376_900_000..377_300_000);
     capture.state.window = window.clone();
@@ -735,8 +800,8 @@ fn a_copy_saved_with_the_notes_opens_as_the_view_stands() {
     assert_eq!(copy.state.window, window);
 }
 
-/// New annotation takes the selection; else a point at cursor A; with neither, the web's
-/// words and no form.
+/// New… takes the selection; else a point at cursor A; with neither, the web's words and no
+/// form.
 #[test]
 fn new_annotation_takes_the_selection_else_cursor_a_else_says_so() {
     if !generated("identify-swd.swd.jsonl") {
@@ -744,75 +809,46 @@ fn new_annotation_takes_the_selection_else_cursor_a_else_says_so() {
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
+    capture.annotations();
     let times = |capture: &Capture| {
         let doc = capture.annotating.editing.document().unwrap();
         doc.draft_times().map(|(s, e)| (s.to_owned(), e.to_owned()))
     };
-    capture.press("New annotation");
-    let said = heard(&capture.whole(vec![]));
-    assert!(
-        said.iter().any(|l| l == annotation_edit::NO_SPAN),
-        "{said:?}"
-    );
+    capture.press("New…");
+    let said = capture.failure();
+    assert_eq!(said.as_deref(), Some(annotation_edit::NO_SPAN));
     assert_eq!(times(&capture), None, "no form");
     capture.cursors.place_at(377_050_000);
-    capture.press("New annotation");
+    capture.press("New…");
     assert_eq!(
         times(&capture),
         Some(("377.050000 ms".into(), String::new()))
     );
-    // The new one untouched, New annotation takes the selection in its place: the button,
-    // over the form's title that says the same.
+    // The new one untouched, New… takes the selection in its place.
     capture.state.selection = Some(377_000_000..377_100_000);
-    let nodes = capture.whole(vec![]);
-    let button = (nodes.iter())
-        .filter(|(l, _)| l == "New annotation")
-        .map(|(_, r)| *r)
-        .min_by(|a, b| a.top().total_cmp(&b.top()))
-        .unwrap();
-    capture.click(button.center());
+    capture.press("New…");
     assert_eq!(
         times(&capture),
         Some(("377.000000 ms".into(), "377.100000 ms".into()))
     );
 }
 
-/// The save state line, a polite live region under the editor's head, in the web's words: nothing
-/// until there is a note, then that it's not saved and where Save puts it, then "Saved" and the
-/// recording's file until the next change. With the editor closed, the capture gives the same words
-/// for the toolbar.
+/// The save state at the foot while the form is open, in the web's words: nothing until there is a
+/// note, then that it's not saved and where Save puts it, then "Saved" and the recording's file
+/// until the next change.
 #[test]
 fn the_save_state_reads_changed_then_saved() {
     let (_dir, recording) = identify_copy(false);
     let mut capture = Scene::open(recording.clone(), None, egui::vec2(1600.0, 900.0));
-    capture.edit();
+    capture.annotations();
     let state = |capture: &mut Scene| {
-        // Taken before the output drops: dropped as a failing assertion unwinds, an output
-        // that carries texture changes aborts the run.
-        let out = capture.whole_output(vec![]);
-        let update = out.platform_output.accesskit_update.as_ref().unwrap();
-        // The label, not the text run inside it.
-        let line = (update.nodes.iter())
-            .filter(|(_, n)| n.role() == egui::accesskit::Role::Label)
-            .find(|(_, n)| {
-                let words = n.label().or(n.value()).unwrap_or_default();
-                words.starts_with("Saved ") || words.starts_with("Changes not saved")
-            })
-            .map(|(_, n)| {
-                let words = n.label().or(n.value()).unwrap_or_default().to_owned();
-                (words, n.live())
-            });
-        out.drop_without_applying_deltas();
-        line.map(|(words, live)| {
-            assert_eq!(live, Some(egui::accesskit::Live::Polite));
-            words
-        })
+        let says = heard(&capture.whole(vec![]));
+        (says.into_iter()).find(|l| l.starts_with("Saved ") || l.starts_with("Changes not saved"))
     };
     assert_eq!(state(&mut capture), None);
     let changed = Some("Changes not saved: Save puts them in the recording");
     capture.state.selection = Some(377_000_000..377_100_000);
-    capture.press("New annotation");
+    capture.press("New…");
     capture.press("Add");
     capture.landed();
     assert_eq!(state(&mut capture).as_deref(), changed);
@@ -823,20 +859,20 @@ fn the_save_state_reads_changed_then_saved() {
         Some("Saved identify-swd.tickwave")
     );
     assert!(!capture.unsaved());
-    capture.press("New annotation");
+    capture.press("New…");
     capture.press("Add");
     capture.landed();
     assert_eq!(state(&mut capture).as_deref(), changed);
-    capture.press_edit();
+    capture.press("Done");
     assert_eq!(capture.save_state().as_deref(), changed);
     // The recording on its own has the notes saved, and not the one since.
     let mut again = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    again.edit();
+    again.annotations();
     assert_eq!(again.annotating.editing.document().unwrap().notes(), 1);
 }
 
-/// While the editor is open the lane of notes stays, though the capture has no annotation,
-/// and says so: the web's `EMPTY_LANE`. Closed, the lane goes with nothing to show.
+/// While the form is open the lane of notes stays, though the capture has no annotation, and says
+/// so: the web's `EMPTY_LANE`. The tab alone brings no lane.
 #[test]
 fn the_lane_stays_while_editing_and_says_when_empty() {
     let (_dir, recording) = identify_copy(false);
@@ -849,9 +885,14 @@ fn the_lane_stays_while_editing_and_says_when_empty() {
         said
     };
     for _ in 0..5 {
-        assert!(!words(&mut capture), "no lane, the editor closed");
+        assert!(!words(&mut capture), "no lane, the tab shut");
     }
-    capture.edit();
+    capture.annotations();
+    for _ in 0..5 {
+        assert!(!words(&mut capture), "no lane, no form");
+    }
+    capture.state.selection = Some(377_000_000..377_100_000);
+    capture.press("New…");
     let t = Instant::now();
     while !words(&mut capture) {
         assert!(t.elapsed() < Duration::from_secs(20), "the lane's words");
@@ -867,14 +908,14 @@ fn a_lane_given_its_first_note_in_the_editor_stays_once_it_closes() {
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.state.window = Window::At(376_990_000..377_110_000);
     let bare = capture.first_row();
-    capture.edit();
+    capture.annotations();
     capture.state.selection = Some(377_000_000..377_100_000);
-    capture.press("New annotation");
+    capture.press("New…");
     capture.retype("Label", "Idle before the read");
     capture.press("Add");
     capture.landed();
     capture.catalog_holds("idle-before-the-read");
-    capture.press_edit();
+    capture.press("Done");
     let drawn = |capture: &mut Scene| {
         let out = capture.whole_output(vec![]);
         let note = text_at(&out, "Idle before the read");
@@ -896,42 +937,41 @@ fn a_lane_given_its_first_note_in_the_editor_stays_once_it_closes() {
     );
 }
 
-/// A capture opened with no annotation, the editor opened and closed with nothing applied:
-/// the lane goes with the editor.
+/// A capture opened with no annotation, the form opened and closed with nothing applied: the lane
+/// goes with the form.
 #[test]
 fn a_lane_never_given_a_note_goes_when_the_editor_closes() {
     let (_dir, recording) = identify_copy(false);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.catalogued();
     let bare = capture.first_row();
-    capture.edit();
+    capture.annotations();
+    capture.state.selection = Some(377_000_000..377_100_000);
+    capture.press("New…");
+    capture.whole(vec![]);
     assert!(
         capture.first_row().top() > bare.top(),
         "the lane while editing"
     );
-    capture.press_edit();
+    capture.press("Done");
     for _ in 0..10 {
         assert_eq!(capture.first_row(), bare, "no lane");
     }
 }
 
-/// In a short window the editor's body scrolls under its head: the form's last field and the
-/// line saying what went wrong come into the panel, and the head and the state line stay put.
+/// In a short window the form takes the list's place and scrolls over its acts: its last field
+/// comes into the panel, and the acts and the line saying what went wrong stay where they are.
 #[test]
-fn the_editors_body_scrolls_under_its_head() {
+fn the_form_scrolls_over_its_acts() {
     if !generated("identify-swd.swd.jsonl") {
         return;
     }
     let (_dir, recording) = identify_copy(true);
     let size = egui::vec2(1600.0, 600.0);
     let mut capture = Scene::open(recording, None, size);
-    capture.edit();
-    capture.press_row("attach");
-    // The body back at its top, the list's row picked.
-    let top = egui::pos2(size.x - 300.0, 150.0);
-    for _ in 0..4 {
-        capture.turn(top, 400.0);
-    }
+    capture.annotations();
+    capture.navigating.navigation.select_id("attach");
+    capture.press("Edit");
     // A start that doesn't read: Apply says why, under the form.
     let nodes = capture.whole(vec![]);
     let start = at(&nodes, "Start");
@@ -946,35 +986,32 @@ fn the_editors_body_scrolls_under_its_head() {
         .expect("Apply says why")
         .to_owned();
     let nodes = capture.whole(vec![]);
-    let head = *at(&nodes, "Edit");
-    let floor = size.y - FOOT;
-    assert!(
-        at(&nodes, "Text").bottom() > floor,
-        "the form runs past the foot"
-    );
+    let kept =
+        |nodes: &[(String, egui::Rect)]| ["Apply", "Done", &problem].map(|label| *at(nodes, label));
+    let (stay, says) = (kept(&nodes), kept(&nodes)[2]);
+    assert!(stay[0].bottom() < size.y - FOOT, "{:?}", stay[0]);
+    assert!(says.bottom() <= stay[0].top(), "{says:?} over the acts");
+    let last = |nodes: &[(String, egui::Rect)]| at(nodes, "Text").bottom();
+    assert!(last(&nodes) > says.top(), "the form runs past its room");
     let body = egui::pos2(size.x - 300.0, at(&nodes, "Label").center().y);
-    let inside = |nodes: &[(String, egui::Rect)], label: &str| {
-        (nodes.iter()).any(|(l, r)| l == label && r.bottom() <= floor && r.top() > head.bottom())
-    };
     for _ in 0..20 {
         let nodes = capture.whole(vec![]);
-        if inside(&nodes, "Text") && inside(&nodes, &problem) {
-            assert_eq!(*at(&nodes, "Edit"), head, "the head stays");
+        if last(&nodes) <= says.top() {
+            assert_eq!(kept(&nodes), stay, "they stay");
             return;
         }
         capture.turn(body, -200.0);
     }
-    let nodes = capture.whole(vec![]);
-    panic!("Text and {problem:?} never in the panel: {nodes:?}");
+    panic!("Text never in the panel");
 }
 
-/// The toolbar's status line where no problem shows: what the navigation is under way with,
-/// else, with the editor closed, the save state while there are changes not saved, else what
-/// reading the annotations left out. Saved, or the editor open, it says no state. The capture
+/// The status at the foot where no problem shows: what the navigation is under way with, else the
+/// save state while there are changes not saved, the form open or shut, else what reading the
+/// annotations left out. The capture
 /// is unavailable.tickwave with a sidecar of its own holding a note on V, a channel this
 /// version can't read: left out by the sidecar given at open and by the previewed one alike.
 #[test]
-fn the_toolbar_says_the_state_only_while_unsaved() {
+fn the_foot_says_the_state_only_while_unsaved() {
     let dir = tempfile::tempdir().unwrap();
     let recording = dir.path().join("unavailable.tickwave");
     fs::copy(fixture("unavailable.tickwave"), &recording).unwrap();
@@ -996,25 +1033,24 @@ fn the_toolbar_says_the_state_only_while_unsaved() {
     capture.catalogued();
     let left = Some("1 left out of the annotations".to_owned());
     assert_eq!(capture.status_line(), left);
-    capture.edit();
+    capture.annotations();
     capture.state.selection = Some(10_000..20_000);
-    capture.press("New annotation");
+    capture.press("New…");
     capture.press("Add");
     capture.landed();
     capture.catalog_holds("annotation");
-    assert_eq!(capture.status_line(), left, "the editor says it");
-    capture.press_edit();
-    assert_eq!(capture.status_line().as_deref(), Some("Changes not saved"));
+    let unsaved = Some("Changes not saved");
+    assert_eq!(capture.status_line().as_deref(), unsaved, "the form open");
+    capture.press("Done");
+    assert_eq!(capture.status_line().as_deref(), unsaved, "and shut");
     capture.navigating.target = Some("annotation".into());
     assert_eq!(
         capture.status_line().as_deref(),
         Some("Reading annotations…")
     );
     capture.navigating.target = None;
-    capture.press_edit();
     capture.press("Save");
     capture.landed();
-    capture.press_edit();
     assert!(!capture.unsaved());
     assert_eq!(capture.status_line(), left, "saved: no state words");
 }
@@ -1028,17 +1064,17 @@ fn the_editors_controls_hold_their_place_as_the_state_line_fills() {
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
+    capture.annotations();
     let nodes = capture.whole(vec![]);
     assert_eq!(capture.save_state(), None, "says nothing");
-    let before = *at(&nodes, "New annotation");
+    let before = *at(&nodes, "New…");
     capture.state.selection = Some(377_000_000..377_100_000);
-    capture.press("New annotation");
+    capture.press("New…");
     capture.press("Add");
     capture.landed();
     let nodes = capture.whole(vec![]);
     assert_eq!(capture.save_state().as_deref(), Some("Changes not saved"));
-    assert_eq!(*at(&nodes, "New annotation"), before);
+    assert_eq!(*at(&nodes, "New…"), before);
 }
 
 /// The editor keeps its width as its form changes, an alias's, with no span, and a span's,
@@ -1050,12 +1086,12 @@ fn the_plot_holds_its_place_as_the_form_changes() {
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.edit();
+    capture.annotations();
     let plot = |capture: &mut Scene| *at(&capture.whole(vec![]), PLOT);
     let none = plot(&mut capture);
-    capture.press_row("first-wait");
+    capture.edit("first-wait");
     let alias = plot(&mut capture);
-    capture.press_row("attach");
+    capture.edit("attach");
     let span = plot(&mut capture);
     assert_eq!(alias, none);
     assert_eq!(span, none);

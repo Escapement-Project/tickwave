@@ -3,13 +3,18 @@
 
 use escapement_tickwave_egui::{Decode, DecodeState, ViewState, Window};
 
-use crate::navigation::{self, Destination, Navigation};
+use crate::navigation::{self, Destination, Navigation, READING};
 use crate::stepper::Stepper;
 
 /// The catalog of what can be gone to, and what was asked for and isn't shown yet.
 #[derive(Default)]
 pub(super) struct Navigating {
     pub(super) navigation: Navigation,
+    /// The annotation chosen has the list's place, where the panel is too low for both: from when
+    /// the reader chooses one until they go back.
+    pub(super) in_front: bool,
+    /// The height of what is over the list, as last drawn.
+    pub(super) head: f32,
     /// The toolbar's stepper, through one kind of annotation or the selected decoded item's kind.
     pub(super) stepper: Stepper,
     /// An annotation or a citation asked for by ID (`--at`, the panel's Go), shown once the
@@ -103,6 +108,7 @@ impl Navigating {
             self.navigation.select_id(id);
         }
         state.note = Some(id.to_owned());
+        self.in_front = true;
         self.problem = None;
         self.citation = None;
         match to {
@@ -116,7 +122,7 @@ impl Navigating {
         if let Some(citation) = &self.citation {
             return Some(format!("Finding {citation}…"));
         }
-        self.target.as_ref().map(|_| "Reading annotations…".into())
+        self.target.as_ref().map(|_| READING.into())
     }
 
     /// "3 left out of the annotations", once the catalog is read and it left any out.

@@ -1,8 +1,7 @@
 //! How the toolbar's wrapping row lays out: its groups, and what a drag does.
 
 use eframe::egui::{self, Ui};
-
-use crate::look;
+use escapement_tickwave_egui::panel::either;
 
 /// What `add` lays out, as one group of a wrapping row: its controls stay on one row, lined up
 /// with the row's controls so far. Where the room left on the row is less than the group took as
@@ -38,23 +37,7 @@ pub(crate) fn group<R>(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> R) 
 /// What a drag on the plot does, as two joined buttons: moves it, or selects, where `select` says
 /// so. Select pressed again goes back to Move. Both are off where `select` says why.
 pub(crate) fn drags(ui: &mut Ui, select: Result<&mut bool, &str>) {
-    let on = select.as_deref().copied();
-    let pressed = group(ui, "what a drag does", |ui| {
-        look::joined(ui, |ui| {
-            ["Move", "Select"].map(|words| {
-                let this = on.is_ok_and(|select| select == (words == "Select"));
-                let button = egui::Button::selectable(this, words)
-                    .frame_when_inactive(true)
-                    .corner_radius(look::end(ui, words == "Move"));
-                let button = ui.add_enabled(on.is_ok(), button);
-                match on {
-                    Ok(_) => button.clicked(),
-                    Err(why) => button.on_disabled_hover_text(*why).clicked(),
-                }
-            })
-        })
+    group(ui, "what a drag does", |ui| {
+        either(ui, ["Move", "Select"], select);
     });
-    if let Ok(select) = select {
-        *select = !pressed[0] && (*select ^ pressed[1]);
-    }
 }

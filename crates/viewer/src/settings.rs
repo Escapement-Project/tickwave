@@ -1,6 +1,7 @@
 //! The viewer's own settings, kept in the file its face is kept in (`KeptFace`), beside its key,
 //! through desktop's `kept` and `keep`.
 
+use escapement_tickwave_egui::split::Split;
 use serde::{Deserialize, Serialize};
 
 use crate::side::WIDTH;
@@ -14,6 +15,8 @@ pub struct Settings {
     pub keep_values_fitted: bool,
     /// The width of the panel beside the capture, in points, one for every tab.
     pub panel_width: u32,
+    /// The height, in points, of what is chosen under a tab's list, one for every tab.
+    pub panel_split: u32,
 }
 
 impl Default for Settings {
@@ -21,6 +24,7 @@ impl Default for Settings {
         Self {
             keep_values_fitted: false,
             panel_width: WIDTH as u32,
+            panel_split: Split::default().height as u32,
         }
     }
 }
@@ -41,6 +45,7 @@ mod tests {
         let on = Settings {
             keep_values_fitted: true,
             panel_width: 520,
+            panel_split: 200,
         };
         keep(&path, &on).unwrap();
         assert_eq!(kept::<Settings>(&path).unwrap(), on);

@@ -85,14 +85,10 @@ fn the_editor_on_a_shaped_capture_holds_its_notes() {
         &data().join("saleae/swd50-cut"),
         &dir.path().join("held.tickwave"),
     );
-    press_edit(&mut app, &ctx);
-    run_until(&mut app, &ctx, SIZE, "the document", |app| {
-        app.capture.as_ref().unwrap().document().is_some()
-    });
-    let nodes = quiet(&mut app, &ctx);
-    assert!(nodes.iter().any(|(l, _)| l == HELD), "{nodes:?}");
+    annotations(&mut app, &ctx);
+    let shown = quiet(&mut app, &ctx);
     for gone in ["Save", "Discard changes…"] {
-        assert!(!nodes.iter().any(|(l, _)| l == gone), "{gone}");
+        assert!(!shown.iter().any(|(l, _)| l == gone), "{gone}");
     }
     assert!(!capture(&mut app).unsaved(), "no notes yet");
     edit(
@@ -101,28 +97,31 @@ fn the_editor_on_a_shaped_capture_holds_its_notes() {
         note(0, "a-note", (2000, 3000), &["analog_0"]),
     );
     assert!(capture(&mut app).unsaved(), "a note to lose");
-    // The editor's list shows the note where the plot draws it: with analog_0 moved, moved.
-    let when = |app: &mut App| capture(app).document().unwrap().rows()[0][1].clone();
-    let before = when(&mut app);
-    let list = capture(&mut app).stage.shaping_mut().unwrap();
-    let (a0, _) = list.channel_named("analog_0").unwrap();
-    list.shape.set_offset(a0, 1000);
-    quiet(&mut app, &ctx);
-    let after = when(&mut app);
+    until_drawn(&mut app, &ctx, "a-note");
+    // The list shows the note where the plot draws it: with analog_0 moved, moved.
+    let row = |app: &mut App| {
+        let nodes = nodes(app, &ctx);
+        let button = egui::accesskit::Role::Button;
+        let row = nodes
+            .iter()
+            .find(|n| n.label == "a-note" && n.role == button);
+        row.expect("its row").says.replace('\u{a0}', " ")
+    };
     let tb = capture(&mut app).viewer().recording(|r| r.timebase());
     let at = |t| {
         escapement_tickwave_egui::view::readouts::format_interval(t, tb, Ratio::ONE)
             .replace('\u{a0}', " ")
     };
-    assert_eq!(
-        after,
-        format!("{} to {}", at(3000), at(4000)),
-        "was {before}"
-    );
-    let drawn = quiet(&mut app, &ctx);
-    let row = (drawn.iter()).find(|(l, _)| l.starts_with("a-note, "));
-    let row = row.map(|(l, _)| l.replace('\u{a0}', " "));
-    assert_eq!(row, Some(format!("a-note, {after}")), "the list as drawn");
+    assert_eq!(row(&mut app), format!("{} to {}", at(2000), at(3000)));
+    let list = capture(&mut app).stage.shaping_mut().unwrap();
+    let (a0, _) = list.channel_named("analog_0").unwrap();
+    list.shape.set_offset(a0, 1000);
+    quiet(&mut app, &ctx);
+    assert_eq!(row(&mut app), format!("{} to {}", at(3000), at(4000)));
+    press(&mut app, &ctx, "a-note");
+    press(&mut app, &ctx, "Edit");
+    let nodes = quiet(&mut app, &ctx);
+    assert!(nodes.iter().any(|(l, _)| l == HELD), "{nodes:?}");
 }
 
 /// A new annotation covers the span between the cursors, whichever is first, and says it in times
@@ -132,10 +131,7 @@ fn a_new_annotation_covers_the_span_between_the_cursors() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("span.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
-    press_edit(&mut app, &ctx);
-    run_until(&mut app, &ctx, SIZE, "the document", |app| {
-        app.capture.as_ref().unwrap().document().is_some()
-    });
+    annotations(&mut app, &ctx);
     let plot = (quiet(&mut app, &ctx).into_iter())
         .find(|(l, _)| l.starts_with("Plot."))
         .unwrap()
@@ -151,7 +147,7 @@ fn a_new_annotation_covers_the_span_between_the_cursors() {
         unreachable!()
     };
     assert!(b < a, "B is the first: {b} {a}");
-    press(&mut app, &ctx, "New annotation");
+    press(&mut app, &ctx, "New…");
     let tb = capture(&mut app).viewer().recording(|r| r.timebase());
     let mut fields = nodes(&mut app, &ctx);
     fields.retain(|n| n.role == egui::accesskit::Role::TextInput);
@@ -534,10 +530,11 @@ fn notes_saved_since_are_asked_about_as_the_capture_is_shaped_again() {
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
     edit(&mut app, &ctx, note(1, "second", (5000, 6000), &[]));
-    press_edit(&mut app, &ctx);
+    annotations(&mut app, &ctx);
     press(&mut app, &ctx, "Save");
-    until_drawn(&mut app, &ctx, "Saved x.tickwave");
-    assert!(!capture(&mut app).unsaved());
+    until(&mut app, &ctx, "the save", |app| {
+        !app.capture.as_ref().unwrap().unsaved()
+    });
     let held = |app: &mut App| {
         open_tab(app, Tab::Annotations);
         ["first", "second"].map(|note| says(app, &ctx, note))
@@ -568,7 +565,7 @@ fn shape_again_keeps_its_place_as_save_comes_in_a_narrow_window() {
     let to = dir.path().join("narrow.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
     edit(&mut app, &ctx, note(0, "every", (5000, 6000), &[]));
-    press_edit(&mut app, &ctx);
+    annotations(&mut app, &ctx);
     let narrow = egui::vec2(640.0, 800.0);
     let at = |app: &mut App, label: &str| {
         let mut nodes = Vec::new();

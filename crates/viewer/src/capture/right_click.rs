@@ -186,7 +186,8 @@ impl Capture {
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::Down));
         }
         // The key that opened it shuts it, whatever it is on.
-        let shut = !opening && !APP.taken(ctx, keys::ANNOTATIONS).is_empty();
+        let key = |&press| APP.take(ctx, keys::ANNOTATIONS, press);
+        let shut = !opening && keys::ITS_MENU.iter().any(key);
         let (of, browser) = (open.of.clone(), open.browser.clone());
         let layer = egui::LayerId::background();
         let popup = Popup::new(Id::unique("right click"), ctx.clone(), of.at, layer)
@@ -247,13 +248,24 @@ impl Capture {
     fn note_items(&mut self, ui: &mut Ui, id: &str) {
         heading(ui, self.navigating.navigation.title(id).unwrap_or(id));
         if entry(ui, "Edit…", None, None, self.unnoted()) {
-            self.annotating.editor_open = true;
             self.tabs.show(Tab::Annotations);
-            self.open_document(ui.ctx(), None);
-            self.annotating.editing.pick_id(id);
+            self.edit_note(ui.ctx(), id);
         }
         if entry(ui, "Copy its id", None, None, None) {
             ui.ctx().copy_text(id.to_owned());
+        }
+        if let Some(document) = self.annotating.editing.document_mut()
+            && let Some((at, of)) = document.place(id)
+        {
+            for (words, press, end) in [
+                ("Move up in the file", keys::UP, at == 0),
+                ("Move down in the file", keys::DOWN, at + 1 == of),
+            ] {
+                let off = end.then_some("There is none to move it past");
+                if entry(ui, words, Some(press), None, off) {
+                    document.reorder(ui.ctx(), id, press == keys::UP);
+                }
+            }
         }
         let document = self.annotating.editing.document();
         let added = document.is_some_and(|d| d.added(id));
@@ -379,11 +391,11 @@ impl Capture {
     }
 
     /// Why no note can be written, where none can.
-    fn unnoted(&self) -> Option<&'static str> {
+    pub(super) fn unnoted(&self) -> Option<&'static str> {
         (self.stage.merging().is_some()).then_some(MERGE_UNEDITED)
     }
 
-    /// "Note this…", which opens Edit with `note` in its form.
+    /// "Note this…", which opens the form with `note` in it.
     fn note_entry(&mut self, ui: &mut Ui, note: impl FnOnce() -> NewNote) {
         let off = (self.unnoted()).or_else(|| {
             let document = self.annotating.editing.document();

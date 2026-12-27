@@ -17,6 +17,7 @@ mod facts;
 mod figures;
 mod files;
 mod folders;
+mod handed;
 mod help;
 mod http;
 mod keys;
@@ -31,6 +32,7 @@ mod merge_settings;
 mod navigation;
 mod pairs;
 mod picture;
+mod question;
 mod recent;
 mod row;
 mod save;
@@ -64,13 +66,14 @@ use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_decode::recipe::{Entry, Registry};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
-use escapement_tickwave_desktop::{self as desktop, KeptFace, Pending, Role, Stopped};
-use escapement_tickwave_egui::Palette;
-use escapement_tickwave_egui::view::time::TimeSpec;
+use escapement_tickwave_desktop::{self as desktop, KeptFace, Pending, Stopped};
+use escapement_tickwave_egui::{Palette, modal};
 use escapement_tickwave_import::repair;
 use escapement_tickwave_viewing::Places;
+use escapement_tickwave_viewing::open::hand_over;
 use explain::Failure;
 use files::{Added, Set, Shown, Taken};
+use handed::Handed;
 use help::{Help, Page};
 use http::Http;
 use keys::VIEWS;
@@ -80,7 +83,6 @@ use navigation::{OpenAt, parse_window};
 use recent::{Chosen, Recent};
 use settings::Settings;
 use source::{At, Hand, Item, Source, filename};
-use std::ops::Range;
 
 #[cfg(not(test))]
 use escapement_tickwave_desktop::picker;
@@ -91,6 +93,8 @@ const APP_ID: &str = "io.github.escapement_project.Tickwave";
 const TITLE: &str = "tickwave";
 /// The most the empty window's words and errors take across.
 const EMPTY_WIDTH: f32 = 560.0;
+/// How wide the form for an address is, which has room beside its names for a long one.
+const ADDRESS_WIDTH: f32 = 640.0;
 /// What the empty window says opens: the Open page's words.
 const HINT: &str = "Choose Open… or drop files here: a .tickwave recording, with its sidecar's \
                     .toml and .jsonl files if it has them. Or convert a capture: a Saleae \
@@ -124,12 +128,21 @@ struct Args {
     #[arg(long, requires = "capture", value_name = "ID")]
     at: Option<String>,
     /// Open at START..END, both in ticks or both with time units.
-    #[arg(long, requires = "capture", value_parser = parse_window, value_name = "START..END")]
-    window: Option<Range<TimeSpec>>,
+    #[arg(long, requires = "capture", value_parser = as_window, value_name = "START..END")]
+    window: Option<String>,
     /// Open on the persistence view the sidecar's `[[persistence]]` table of this ID gives, in
     /// place of the plot. With an ID the sidecar lacks, the plot shows and the toolbar says so.
     #[arg(long, requires = "capture", value_name = "ID")]
     persistence: Option<String>,
+    /// Open a window of its own. Without it, the window that has the recording open comes to the
+    /// front, else an empty window takes what's given.
+    #[arg(long)]
+    new_window: bool,
+}
+
+/// `text`, where it reads as a window: another viewer is handed it as given.
+fn as_window(text: &str) -> Result<String, String> {
+    parse_window(text).map(|_| text.to_owned())
 }
 
 impl Args {
@@ -137,7 +150,7 @@ impl Args {
     fn target(&mut self) -> OpenAt {
         OpenAt {
             id: self.at.take(),
-            window: self.window.take(),
+            window: self.window.take().and_then(|w| parse_window(&w).ok()),
             persistence: self.persistence.take(),
         }
     }
@@ -390,6 +403,8 @@ struct App {
     left: Memory,
     /// What a program asking what the viewer shows is told, and the reader of it.
     asking: Asking,
+    /// The programs that have a recording for this window to open.
+    handed: Handed,
     /// The files this window has open in the browser, which stop being served as it closes.
     served: Vec<Served>,
     #[cfg(feature = "figures")]
@@ -421,7 +436,7 @@ impl App {
         let mut app = Self {
             palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
             face: KeptFace::load(path),
-            size: side::Size::new(settings.panel_width as f32),
+            size: side::Size::new(settings.panel_width as f32, settings.panel_split as f32),
             settings,
             capture: None,
             opening: None,
@@ -443,12 +458,15 @@ impl App {
             recent,
             left,
             asking: Asking::default(),
+            handed: Handed::default(),
             served: Vec::new(),
             #[cfg(feature = "figures")]
             figures: figures::Figures::from_env(),
         };
         // Without it the viewer is whole but for `tickwave viewing`, which then finds none.
         let _ = app.asking.start(ctx, Places::of_user());
+        // And without it, a recording opened from outside gets a window of its own.
+        let _ = app.handed.start(ctx, Places::of_user());
         let target = args.target();
         if let Some(capture) = args.capture {
             app.open_given(ctx, capture, args.sidecar, target);
@@ -1393,7 +1411,7 @@ impl App {
     /// Asks before what loses the annotations' unsaved changes: the window's close, cancelled
     /// meanwhile, or another capture. Close without saving or Open without saving goes on;
     /// Keep editing, Escape or a click off the ask stays.
-    fn ask_to_leave(&mut self, ctx: &Context, frame: &eframe::Frame) {
+    fn ask_to_leave(&mut self, ctx: &Context, frame: &eframe::Frame, theme: usize) {
         let Some(leave) = &self.leaving else {
             return;
         };
@@ -1415,24 +1433,10 @@ impl App {
             }
             (Leave::Open(_) | Leave::Place { .. }, false) => (LOSE_ON_OPEN, "Open without saving"),
         };
-        let mut answer = None;
-        let modal =
-            egui::Modal::new(egui::Id::unique("lose unsaved annotations")).show(ctx, |ui| {
-                ui.set_max_width(420.0);
-                ui.label(words);
-                ui.horizontal(|ui| {
-                    if ui.button(go).clicked() {
-                        answer = Some(true);
-                    }
-                    if ui.button("Keep editing").clicked() {
-                        answer = Some(false);
-                    }
-                });
-            });
-        if modal.should_close() && answer.is_none() {
-            answer = Some(false);
-        }
-        let Some(go) = answer else { return };
+        let answer = question::ask(ctx, &self.palettes[theme], words, &[go, "Keep editing"], 1);
+        let Some(go) = answer.map(|answer| answer == 0) else {
+            return;
+        };
         let Some(leave) = self.leaving.take() else {
             return;
         };
@@ -1546,35 +1550,41 @@ impl App {
     /// Open an address…'s form while it shows: the recording's address and, optionally, its
     /// sidecar's, as the Open page's form takes them. Open, or Enter in a field, hands them on
     /// where each is an address; Cancel, Escape or a click off it puts it away.
-    fn address_form(&mut self, ctx: &Context) -> Option<Next> {
+    fn address_form(&mut self, ctx: &Context, theme: usize) -> Option<Next> {
+        let palette = &self.palettes[theme];
         let form = self.address.as_mut()?;
         let mut open = false;
         let mut cancel = false;
-        let modal = egui::Modal::new(egui::Id::unique("open an address")).show(ctx, |ui| {
-            ui.set_width(EMPTY_WIDTH);
-            ui.label(desktop::text(Role::Title, "Open an address"));
-            ui.add_space(8.0);
-            let field = |ui: &mut Ui, label: &str, text: &mut String, hint: &str| {
-                let said = ui.label(label);
-                let edit = ui.add(
-                    egui::TextEdit::singleline(text)
-                        .hint_text(hint)
-                        .desired_width(f32::INFINITY),
-                );
-                let edit = edit.labelled_by(said.id);
-                let entered =
-                    edit.lost_focus() && VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Enter);
-                (edit, entered)
+        let id = egui::Id::unique("open an address");
+        let modal = modal::show(ctx, palette, id, ADDRESS_WIDTH, |ui| {
+            modal::title(ui, palette, "Open an address");
+            let names = [
+                "The recording's address",
+                "Its sidecar's address, if it has one",
+            ];
+            let rows = modal::Rows::new(ui, names);
+            let field = |ui: &mut Ui, name: &str, text: &mut String, hint: &str| {
+                rows.row(ui, name, |ui, said| {
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(text)
+                            .hint_text(hint)
+                            .desired_width(f32::INFINITY),
+                    );
+                    let edit = edit.labelled_by(said.id);
+                    let entered =
+                        edit.lost_focus() && VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Enter);
+                    (edit, entered)
+                })
             };
             let (first_field, first) = field(
                 ui,
-                "The recording's address",
+                names[0],
                 &mut form.recording,
                 "https://example.org/capture.tickwave",
             );
             let (_, second) = field(
                 ui,
-                "Its sidecar's address, if it has one",
+                names[1],
                 &mut form.sidecar,
                 "https://example.org/capture.annotations.toml",
             );
@@ -1588,11 +1598,10 @@ impl App {
                 let said = ui.label(text);
                 lines::live(ui, said.id);
             }
-            ui.horizontal(|ui| {
-                open |= ui
-                    .add_enabled(!form.recording.trim().is_empty(), egui::Button::new("Open"))
-                    .clicked();
+            modal::buttons(ui, &["Cancel", "Open"], |ui| {
                 cancel = ui.button("Cancel").clicked();
+                let given = !form.recording.trim().is_empty();
+                open |= modal::primary(ui, palette, given, "Open").clicked();
             });
         });
         if cancel || (modal.should_close() && !open) {
@@ -1927,9 +1936,10 @@ impl eframe::App for App {
         }
     }
 
-    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         self.asking.hear(ctx);
         self.asking.answer(self.capture.as_ref());
+        self.take_handed(ctx, frame);
         self.face.wear(ctx);
         self.poll_export();
         self.poll_dialog(ctx);
@@ -2043,6 +2053,11 @@ impl eframe::App for App {
         if pressed.setup && idle {
             self.pick_setup(&ctx, frame);
         }
+        if pressed.discard
+            && let Some(capture) = &mut self.capture
+        {
+            capture.ask_discard();
+        }
         if pressed.save || pressed.save_to.is_some() {
             self.save(&ctx, frame, pressed.save_to);
         }
@@ -2062,7 +2077,7 @@ impl eframe::App for App {
             }
             _ => {}
         }
-        let addressed = self.address_form(&ctx);
+        let addressed = self.address_form(&ctx, theme);
         let next = self.next(dropped, member, &pressed, addressed);
         let addressing = matches!(next, Some(Next::Address { .. }));
         if (idle || addressing)
@@ -2085,7 +2100,7 @@ impl eframe::App for App {
                 (None, false) => self.go(&ctx, frame, next),
             }
         }
-        self.ask_to_leave(&ctx, frame);
+        self.ask_to_leave(&ctx, frame, theme);
         self.export_form(&ctx, frame, theme);
         if let Some(k) = listed.removed {
             self.remove(&ctx, k);
@@ -2169,8 +2184,11 @@ impl App {
             capture.take_registry(&self.registry);
             let body = capture.body(ui, &palette, &mut self.size, foot, (&read, converting));
             capture.home(ui.ctx());
-            if body.resized {
+            let split = self.size.split.height as u32;
+            let set = split != self.settings.panel_split && !ui.input(|i| i.pointer.any_down());
+            if body.resized || set {
                 self.settings.panel_width = self.size.width as u32;
+                self.settings.panel_split = split;
                 self.keep_settings();
             }
             self.foot(ui, &palette, (body.foot, body.plot.as_ref()), pressed, now);
@@ -2199,6 +2217,9 @@ fn icon() -> egui::IconData {
 
 fn main() -> eframe::Result {
     let args = Args::parse();
+    if handed::request(&args).is_some_and(|request| hand_over(&request)) {
+        return Ok(());
+    }
     let icon = icon();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -2300,6 +2321,7 @@ mod tests {
             recent: Recent::default(),
             left: Memory::default(),
             asking: Asking::default(),
+            handed: Handed::default(),
             served: Vec::new(),
             #[cfg(feature = "figures")]
             figures: None,
@@ -2370,10 +2392,23 @@ mod tests {
         }
     }
 
-    /// Presses Edit, in the Annotations tab.
-    fn press_edit(app: &mut App, ctx: &Context) {
+    /// The Annotations tab opened, and frames until its document has read the sidecar and the list
+    /// the recording's annotations.
+    fn annotations(app: &mut App, ctx: &Context) {
         open_tab(app, Tab::Annotations);
-        press(app, ctx, "Edit");
+        until(app, ctx, "the document", |app| {
+            app.capture.as_ref().unwrap().document().is_some()
+        });
+        until_said(app, ctx, |says| says != "Reading annotations…");
+    }
+
+    /// Frames until all of what one says is as `right` has it.
+    fn until_said(app: &mut App, ctx: &Context, right: impl Fn(&str) -> bool) {
+        let t = std::time::Instant::now();
+        while !quiet(app, ctx).iter().all(|(l, _)| right(l)) {
+            assert!(t.elapsed() < crate::testing::HANGS, "still said");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
     }
 
     /// Chooses `entry` of `menu`, which its key follows where it has one.
@@ -2418,18 +2453,10 @@ mod tests {
         (dir, ctx, app)
     }
 
-    /// A note added in the editor where a click in the plot put cursor A: the annotations then
+    /// A note added in the form where a click in the plot put cursor A: the annotations then
     /// have a change not saved.
     fn add_a_note(app: &mut App, ctx: &Context) {
-        press_edit(app, ctx);
-        let t = std::time::Instant::now();
-        while !quiet(app, ctx).iter().any(|(l, _)| l == "New annotation") {
-            assert!(
-                t.elapsed() < std::time::Duration::from_secs(20),
-                "the editor"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        annotations(app, ctx);
         let plot = (quiet(app, ctx).into_iter())
             .find(|(l, _)| l.starts_with("Plot."))
             .unwrap()
@@ -2441,13 +2468,7 @@ mod tests {
                 .as_ref()
                 .is_some_and(|c| c.placed()[0].is_some())
         });
-        let nodes = quiet(app, ctx);
-        let button = (nodes.iter())
-            .filter(|(l, _)| l == "New annotation")
-            .map(|(_, r)| *r)
-            .min_by(|a, b| a.top().total_cmp(&b.top()))
-            .unwrap();
-        click(app, ctx, button.center());
+        press(app, ctx, "New…");
         press(app, ctx, "Add");
         until(app, ctx, "the change", |app| {
             app.capture.as_ref().is_some_and(|c| c.editing_changed())
@@ -4236,6 +4257,7 @@ mod tests {
     mod deriving;
     mod exporting;
     mod foot;
+    mod handed;
     mod keys;
     mod left;
     mod menus;

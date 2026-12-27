@@ -37,11 +37,9 @@ fn a_pick_in_the_panel_keeps_its_list_where_it_is() {
     let before = rows(&mut capture);
     assert!(before.len() >= 3, "{before:?}");
     capture.click(before[2].1.center());
-    let picked = capture
-        .navigating
-        .navigation
-        .selected()
-        .map(|s| s.title.to_string());
+    let tick = (capture.timebase, capture.cursor_step);
+    let picked = capture.navigating.navigation.selected(tick);
+    let picked = picked.map(|s| s.title.to_string());
     assert_eq!(picked.as_ref(), Some(&before[2].0), "picked");
     let after = rows(&mut capture);
     assert_eq!(after[..3], before[..3], "the list where it was");
@@ -117,6 +115,9 @@ fn the_annotations_panel_keeps_its_scroll_through_a_reload() {
     let mut capture = Scene::open(recording, None, size);
     capture.catalogued();
     capture.tabs.show(Tab::Annotations);
+    capture.until("the sidecar read", |c| {
+        c.annotating.editing.document().is_some()
+    });
     capture.navigating.navigation.select_id("first-wait");
     // The panel's first row in view: the topmost button under its search field.
     let first = |capture: &mut Scene| {
@@ -134,7 +135,7 @@ fn the_annotations_panel_keeps_its_scroll_through_a_reload() {
             .filter(in_panel)
             .filter(|n| n.rect.top() > search.bottom())
             .min_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
-            .map(|n| n.label.clone())
+            .map(|n| (n.label.clone(), n.says.clone()))
     };
     let shown = first(&mut capture);
     // The panel's list turned well away from the selected row.
@@ -144,13 +145,14 @@ fn the_annotations_panel_keeps_its_scroll_through_a_reload() {
     }
     let away = first(&mut capture);
     assert_ne!(away, shown, "turned");
-    capture.edit();
-    capture.state.selection = Some(377_000_000..377_100_000);
-    capture.press("New annotation");
-    capture.press("Add");
+    let read = capture.navigating.navigation.generation();
+    let ctx = capture.ctx.clone();
+    let document = capture.annotating.editing.document_mut().unwrap();
+    document.reorder(&ctx, "attach", false);
     capture.landed();
-    capture.catalog_holds("annotation");
-    capture.press_edit();
+    capture.until("the catalog read again", |c| {
+        c.navigating.navigation.generation() > read
+    });
     for _ in 0..10 {
         capture.whole(vec![]);
     }
@@ -158,16 +160,12 @@ fn the_annotations_panel_keeps_its_scroll_through_a_reload() {
         capture.navigating.navigation.selected_id().as_deref(),
         Some("first-wait")
     );
-    // The list as the reader turned it, the new annotation one row in it at most; scrolled
-    // back, the selected row would head it.
-    let selected = Some("The target answers WAIT".to_owned());
-    assert_ne!(away, selected);
-    assert_ne!(first(&mut capture), selected, "not scrolled back");
+    assert_eq!(first(&mut capture), away, "not scrolled back");
 }
 
 /// While the catalog is read again after a change, the Annotations panel keeps the one it
-/// has: its rows and the annotation selected stay, and so do the details. The new one then
-/// swaps in, the selection kept by id.
+/// has. The one written is chosen as the new catalog swaps in, and its part says until then that
+/// it's read.
 #[test]
 fn the_annotations_panel_keeps_its_catalog_while_it_is_read_again() {
     if !generated("identify-swd.swd.jsonl") {
@@ -190,26 +188,27 @@ fn the_annotations_panel_keeps_its_catalog_while_it_is_read_again() {
     };
     let rows = shown(&mut capture);
     assert!(rows >= 2, "the row and the details");
-    capture.edit();
+    capture.annotations();
     let held = annotation_edit::tests::hold_catalog(&capture.viewer);
     capture.state.selection = Some(377_000_000..377_100_000);
-    capture.press("New annotation");
+    capture.press("New…");
     capture.press("Add");
     capture.landed();
-    capture.press_edit();
+    capture.press("Done");
+    let chosen = |capture: &Capture| capture.navigating.navigation.selected_id();
     for _ in 0..20 {
-        assert_eq!(shown(&mut capture), rows);
-        assert_eq!(
-            capture.navigating.navigation.selected_id().as_deref(),
-            Some("attach")
+        let says = heard(&capture.whole(vec![]));
+        assert_eq!(says.iter().filter(|l| *l == title).count(), 1, "its row");
+        assert!(
+            says.iter().any(|l| l == navigation::READING),
+            "the new one's part"
         );
+        assert_eq!(chosen(&capture), None);
     }
     drop(held);
     capture.catalog_holds("annotation");
-    assert_eq!(
-        capture.navigating.navigation.selected_id().as_deref(),
-        Some("attach")
-    );
+    assert_eq!(chosen(&capture).as_deref(), Some("annotation"));
+    capture.press_row("attach");
     assert_eq!(shown(&mut capture), rows);
 }
 

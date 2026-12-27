@@ -18,7 +18,7 @@ pub const ASKED_WITHIN: Duration = Duration::from_secs(2);
 /// it didn't.
 pub const ANSWERED_WITHIN: Duration = Duration::from_millis(1500);
 /// How long a viewer waits for a question, and for its answer to be taken.
-const TAKEN_WITHIN: Duration = Duration::from_secs(1);
+pub(crate) const TAKEN_WITHIN: Duration = Duration::from_secs(1);
 
 /// What an asker sends.
 #[derive(Serialize, Deserialize)]
@@ -70,7 +70,7 @@ pub(crate) fn ask(stream: &mut Stream, until: Instant) -> io::Result<Reply> {
 }
 
 /// The bytes to the first newline, which must come within `most` bytes and before `until`.
-fn read_line(stream: &mut Stream, most: usize, until: Instant) -> io::Result<Vec<u8>> {
+pub(crate) fn read_line(stream: &mut Stream, most: usize, until: Instant) -> io::Result<Vec<u8>> {
     let mut line = Vec::new();
     let mut part = [0; 4096];
     loop {
@@ -92,7 +92,7 @@ fn read_line(stream: &mut Stream, most: usize, until: Instant) -> io::Result<Vec
     }
 }
 
-fn write_all(stream: &mut Stream, mut bytes: &[u8], until: Instant) -> io::Result<()> {
+pub(crate) fn write_all(stream: &mut Stream, mut bytes: &[u8], until: Instant) -> io::Result<()> {
     while !bytes.is_empty() {
         stream.wait_until(until)?;
         match stream.write(bytes) {
@@ -110,6 +110,6 @@ fn again(error: &io::Error) -> bool {
     matches!(error.kind(), Interrupted | TimedOut | WouldBlock)
 }
 
-fn invalid(why: String) -> io::Error {
+pub(crate) fn invalid(why: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why)
 }

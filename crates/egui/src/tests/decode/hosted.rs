@@ -7,7 +7,6 @@ use super::{
 };
 use crate::Step;
 use crate::decode::Bound;
-use crate::panel::Tab;
 use egui::accesskit::Role;
 
 /// The host's room: down the right of the window, under a row of its own.
@@ -110,25 +109,18 @@ fn a_panel_in_the_hosts_room_fills_it_and_has_no_control_to_put_it_away() {
     let mut h = hosted(true);
     h.state_mut().decoded.panel.collapsed = true;
     h.run_steps(2);
-    let tabs: Vec<_> = h.get_all_by_role(Role::Tab).map(|t| t.rect()).collect();
-    assert_eq!(tabs.len(), 3);
-    assert!(tabs.iter().all(|t| ROOM.contains_rect(*t)), "{tabs:?}");
+    let edge = h.get_by_label("Height of the item selected").rect();
+    let list = h.get_by_role(Role::ListBox).rect();
+    assert_eq!(edge.x_range(), ROOM.x_range(), "the edge goes across it");
+    assert!(ROOM.contains_rect(list), "{list:?}");
     for sign in ["⇤", "⇥"] {
         assert!(h.query_by_label(sign).is_none(), "{sign}");
     }
-    let head = palette().raised;
-    let wide = (h.output().shapes.iter()).any(|s| match &s.shape {
-        egui::Shape::Vec(v) => v.iter().any(|s| match s {
-            egui::Shape::Rect(r) => r.fill == head && r.rect.x_range() == ROOM.x_range(),
-            _ => false,
-        }),
-        _ => false,
-    });
-    assert!(wide, "its head goes across the room");
     assert!(h.query_by_label("SWD").is_some(), "a name's control");
     h.state_mut().open = false;
     h.run_steps(2);
-    assert!(h.query_by_role(Role::Tab).is_none(), "nothing in its place");
+    let left = h.query_by_role(Role::ListBox);
+    assert!(left.is_none(), "nothing in its place");
 }
 
 /// With the host's panel not shown, nothing is read of the stores until an item is selected. Then a
@@ -161,7 +153,7 @@ fn a_step_goes_on_while_the_hosts_panel_is_not_shown() {
 #[test]
 fn what_the_hosts_panel_lit_goes_out_with_it() {
     let mut h = hosted(true);
-    h.state_mut().decoded.panel.tab = Tab::List;
+    h.state_mut().decoded.panel.text = false;
     h.run_steps(3);
     let at = h
         .get_all_by_role(Role::ListBoxOption)

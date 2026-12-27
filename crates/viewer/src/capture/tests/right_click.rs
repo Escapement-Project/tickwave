@@ -154,7 +154,6 @@ fn a_decoded_items_menu_copies_its_value_and_citation() {
     let citation = "wire/transfer/377095057";
     assert_eq!(scene.chosen(&menu, "Copy its citation"), [citation]);
     let shown = scene.state.window.clone();
-    scene.press("List");
     let nodes = scene.seen().0;
     let listed =
         |n: &&Node| n.role == egui::accesskit::Role::ListBoxOption && n.label.ends_with(value);
@@ -238,7 +237,7 @@ fn no_note_starts_over_a_form_with_changes() {
     let why = scene.annotating.editing.document().unwrap().occupied();
     assert_eq!(
         why,
-        Some("The form in Edit has changes: press its Add or Apply first")
+        Some("The form in Annotations has changes: press its Add or Apply first")
     );
     assert_eq!(scene.typed("Label"), "typed");
 }
@@ -322,6 +321,8 @@ fn a_notes_menu_opens_from_the_list_by_a_click_or_a_key() {
         "The <ack> & what follows",
         "Edit…",
         "Copy its id",
+        "Move up in the file Alt+Up",
+        "Move down in the file Alt+Down",
         "Copy for a page",
     ];
     assert_eq!(words(&menu), entries);
@@ -463,7 +464,7 @@ fn a_page_is_given_no_sidecar_for_notes_in_the_recording() {
     for _ in 0..2 {
         let menu = scene.asked("load-on");
         assert_eq!(scene.chosen(&menu, "Copy for a page"), [markup]);
-        scene.edit();
+        scene.annotations();
     }
 }
 

@@ -33,9 +33,9 @@ fn an_alias_added_binds_the_decode_again() {
     }
     let selected = capture.decoding.decode.as_ref().unwrap().1.panel.selected;
     let starts = capture.decoding.starts;
-    capture.edit();
+    capture.annotations();
     capture.state.selection = Some(377_200_000..377_300_000);
-    capture.press("New annotation");
+    capture.press("New…");
     let nodes = capture.whole(vec![]);
     let reference = at(&nodes, "Reference");
     let field = egui::pos2(reference.right() + 120.0, reference.center().y);
@@ -87,9 +87,9 @@ fn a_resolved_alias_stays_resolved_through_a_reload() {
             .any(|(_, a)| a.id == "first-read" && a.end.is_some())
     };
     capture.until("first-read resolved", |c| resolved(c));
-    capture.edit();
+    capture.annotations();
     capture.state.selection = Some(377_200_000..377_300_000);
-    capture.press("New annotation");
+    capture.press("New…");
     capture.press("Add");
     capture.landed();
     capture.catalog_holds("annotation");
@@ -122,8 +122,9 @@ fn an_alias_whose_reference_changed_waits_and_keeps_no_old_place() {
     });
     let (old, _) = capture.navigating.navigation.alias("first-read").unwrap();
     assert_eq!(old, "wire/transfer/377095057");
+    capture.annotations();
     capture.navigating.navigation.select_id("first-read");
-    capture.edit();
+    capture.press("Edit");
     let nodes = capture.whole(vec![]);
     let reference = at(&nodes, "Reference");
     capture.click(egui::pos2(reference.right() + 120.0, reference.center().y));
@@ -296,7 +297,7 @@ fn decoders_that_cant_be_written_say_why() {
         std::thread::sleep(Duration::from_millis(2));
     }
     assert!(!capture.unsaved(), "nothing written");
-    capture.edit();
+    capture.annotations();
     let said = heard(&capture.whole(vec![]));
     assert!(said.iter().any(|l| l == says), "{said:?}");
 }
@@ -312,7 +313,7 @@ fn discarding_a_decoder_change_puts_the_decoders_back() {
     let mut capture = Scene::open(recording, None, egui::vec2(1400.0, 900.0));
     capture.add_swd();
     capture.until("the tables written", |c| c.unsaved());
-    capture.edit();
+    capture.annotations();
     capture.press("Discard changes…");
     capture.press("Discard changes");
     capture.landed();
@@ -343,10 +344,10 @@ fn a_decoder_change_during_another_goes_in_after_it() {
     }
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1400.0, 900.0));
-    capture.edit();
+    capture.annotations();
     let held = annotation_edit::tests::hold(&capture.viewer);
     capture.state.selection = Some(377_000_000..377_100_000);
-    capture.press("New annotation");
+    capture.press("New…");
     capture.press("Add");
     capture.add_swd();
     capture.until("the decoders queued", |c| {
@@ -443,9 +444,9 @@ fn the_decodes_opener_reads_the_documents_text_as_it_opens() {
     let recording = dir.path().join("decoding.bundle.tickwave");
     fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
     let mut capture = Scene::open(recording.clone(), None, egui::vec2(1600.0, 900.0));
-    capture.edit();
+    capture.annotations();
     capture.state.selection = Some(377_200_000..377_300_000);
-    capture.press("New annotation");
+    capture.press("New…");
     capture.press("Add");
     capture.landed();
     let opens = opened_with(&recording).len();

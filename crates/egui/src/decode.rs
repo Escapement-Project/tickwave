@@ -19,9 +19,7 @@ use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
 use crate::palette::Palette;
-use crate::panel::{
-    Analysis as PanelAnalysis, Panel, PanelState, Seat, Sought, Spans, Tab, menu_item,
-};
+use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Seat, Sought, Spans, menu_item};
 use crate::state::Window;
 use crate::track::{self, Track, Under, decoder_roles, driver_paints, track_height};
 use crate::viewer::{Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_under};
@@ -457,8 +455,7 @@ impl Decode {
             self.wake();
         }
         if let Some((span, lane, item)) = target {
-            state.panel.selected = Some((lane, item));
-            state.panel.tab = Tab::Selected;
+            state.panel.pick((lane, item));
             state.panel.collapsed = false;
             Ok(Some(span))
         } else {
@@ -494,7 +491,7 @@ impl Decode {
     }
 
     /// Selects the item before or after the selected one, of its kind, as the decode view next
-    /// draws, and shows it: the panel opens on Selected. One among the window's items is brought
+    /// draws, and shows it: the panel opens. One among the window's items is brought
     /// into view. Else the view looks past the window over the frames that follow: one window
     /// after another where its row's counts say items start, 24 at most. The one found is
     /// selected, shown and centred at the window's width. Where none turns up, the window goes
@@ -1887,14 +1884,13 @@ fn can_step_with(r: &Running, state: &DecodeState, step: Step) -> bool {
     near[step.index()].is_some() || beyond(r, state, at, item.start)[step.index()]
 }
 
-/// Selects item `at`, a step's, and shows it: the panel open on Selected, as the web view's
-/// `select` with `move` opens it.
+/// Selects item `at`, a step's, and shows it in the panel, open, as the web view's `select` with
+/// `move` does.
 fn stepped_to(state: &mut DecodeState, at: (usize, ItemId)) {
     state.picked = true;
     let panel = &mut state.panel;
-    panel.selected = Some(at);
+    panel.pick(at);
     panel.lit = None;
-    panel.tab = Tab::Selected;
     panel.collapsed = false;
 }
 
@@ -2142,7 +2138,7 @@ fn track_row(
             .find_map(|items| Some((items, items.get(&id)?)))
     };
     if let Some(id) = Track::clicked(&t) {
-        state.panel.selected = Some((k, id));
+        state.panel.pick((k, id));
         state.picked |= !t.secondary_clicked();
         state.menu = (t.interact_pointer_pos().filter(|_| t.secondary_clicked()))
             .zip(held(id))
@@ -2201,7 +2197,7 @@ fn resolve_seek(
         seek.seen = window.clone();
         match (item, column) {
             (Some(found), _) => {
-                state.panel.selected = Some(found);
+                state.panel.pick(found);
                 state.picked = true;
                 state.zoom = None;
             }
@@ -2421,7 +2417,7 @@ fn panel(
     // A row the List took from elsewhere than a window that only counts its items: the window
     // zooms to it, for panned there it would hold no item to show.
     let uncounted = went.is_some_and(|(k, id)| {
-        state.panel.tab == Tab::List && counted[k] && r.item_in(k, &window, &id).is_none()
+        state.panel.from_list && counted[k] && r.item_in(k, &window, &id).is_none()
     });
     // Zoomed to the selected item, as the graph frames it (`Graph::frame`).
     let framed = std::mem::take(&mut state.panel.frame)
