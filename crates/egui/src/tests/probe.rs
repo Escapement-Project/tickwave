@@ -2376,7 +2376,7 @@ fn a_reading_beside_the_pointer_goes_left_unless_the_left_has_no_room() {
     let (plot, lane) = (layout.traced(), layout.lanes[0]);
     let p = Pos2::new(plot.center().x, lane.center().y);
     let mut probed = crate::probe::Probed {
-        row: crate::probe::Row::Lane(0),
+        row: crate::rows::Row::Lane(0),
         rect: lane,
         name: "DIO0".into(),
         reading: Reading {
@@ -2416,7 +2416,7 @@ fn a_reading_beside_the_pointer_goes_left_unless_the_left_has_no_room() {
     probed.under = near.x;
     assert!(place(&probed, near).left() > near.x);
     // A marked pulse's reading, centred under the pulse.
-    probed.mark = Some(crate::probe::Mark {
+    probed.mark = Some(crate::draw::Mark {
         level: true,
         start: 4_010 * MS,
         end: 4_020 * MS,
@@ -2433,11 +2433,11 @@ fn a_reading_beside_the_pointer_goes_left_unless_the_left_has_no_room() {
 
 /// A graph's parts for `probe::place` alone, in points: a trace 300 tall over two lanes of 30 and
 /// the time axis, the plot from x 100 to 1000 beside a gutter.
-fn placing() -> crate::graph::Layout {
+fn placing() -> crate::layout::Layout {
     let r = |x0: f32, y0: f32, x1: f32, y1: f32| {
         Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1))
     };
-    crate::graph::Layout {
+    crate::layout::Layout {
         rect: r(0.0, 0.0, 1000.0, 384.0),
         gutter: r(0.0, 0.0, 100.0, 384.0),
         plot: r(100.0, 0.0, 1000.0, 300.0),
@@ -2447,9 +2447,9 @@ fn placing() -> crate::graph::Layout {
             r(100.0, 330.0, 1000.0, 360.0),
         ],
         order: vec![
-            crate::probe::Row::Trace(0),
-            crate::probe::Row::Lane(0),
-            crate::probe::Row::Lane(1),
+            crate::rows::Row::Trace(0),
+            crate::rows::Row::Lane(0),
+            crate::rows::Row::Lane(1),
         ],
         strip: None,
         axis: r(100.0, 360.0, 1000.0, 384.0),
@@ -2464,7 +2464,7 @@ fn placing() -> crate::graph::Layout {
 }
 
 /// What the pointer read in `rect`, a reading of the trace or of lane `lane`, beside `under`.
-fn probed_in(row: crate::probe::Row, rect: Rect, under: f32) -> crate::probe::Probed {
+fn probed_in(row: crate::rows::Row, rect: Rect, under: f32) -> crate::probe::Probed {
     crate::probe::Probed {
         row,
         rect,
@@ -2490,7 +2490,7 @@ fn placed_in(
     probed: &crate::probe::Probed,
     tall: bool,
     p: Pos2,
-    layout: &crate::graph::Layout,
+    layout: &crate::layout::Layout,
     visible: Rect,
     trace: &[(f32, f32)],
 ) -> Rect {
@@ -2504,7 +2504,7 @@ fn placed_in(
 /// Beside a row that isn't tall, a reading goes on the side toward the rows' middle, 4 points off.
 #[test]
 fn a_reading_sits_beside_its_row_on_the_side_toward_the_rows_middle() {
-    use crate::probe::Row;
+    use crate::rows::Row;
     let layout = placing();
     let (plot, lane) = (layout.traced(), layout.lanes[0]);
     let p = |rect: Rect| Pos2::new(500.0, rect.center().y);
@@ -2532,7 +2532,7 @@ fn a_reading_sits_beside_its_row_on_the_side_toward_the_rows_middle() {
 /// side it takes, in a tall row and beside a lane alike.
 #[test]
 fn a_reading_beside_the_pointer_keeps_the_cursors_room_on_either_side() {
-    use crate::probe::Row;
+    use crate::rows::Row;
     let layout = placing();
     let (plot, lane) = (layout.traced(), layout.lanes[0]);
     for (row, rect, tall) in [(Row::Trace(0), plot, true), (Row::Lane(0), lane, false)] {
@@ -2573,7 +2573,7 @@ fn a_reading_beside_the_pointer_keeps_the_cursors_room_on_either_side() {
 /// of the trace there, rather than placed clear of it off screen and moved onto it.
 #[test]
 fn a_tall_rows_reading_keeps_to_the_part_of_the_row_on_screen() {
-    use crate::probe::Row;
+    use crate::rows::Row;
     let layout = placing();
     let plot = layout.traced();
     let visible = Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(1000.0, 384.0));
@@ -2599,12 +2599,12 @@ fn a_tall_rows_reading_keeps_to_the_part_of_the_row_on_screen() {
 /// over a time axis off screen, and pinned at the left of what shows where wider than it.
 #[test]
 fn every_reading_stays_inside_what_shows_of_the_graph() {
-    use crate::probe::Row;
+    use crate::rows::Row;
     let layout = placing();
     let lane = layout.lanes[0];
     // A marked pulse whose middle, at x 150, is left of what shows from x 400.
     let mut marked = probed_in(Row::Lane(0), lane, 150.0);
-    marked.mark = Some(crate::probe::Mark {
+    marked.mark = Some(crate::draw::Mark {
         level: true,
         start: 0,
         end: 1,
@@ -2618,7 +2618,7 @@ fn every_reading_stays_inside_what_shows_of_the_graph() {
         "{r:?} under the pulse, in {right:?}"
     );
     // One lane and its axis, the axis cut off at the foot of the screen: over it, on screen.
-    let one = crate::graph::Layout {
+    let one = crate::layout::Layout {
         rect: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1000.0, 54.0)),
         gutter: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(100.0, 54.0)),
         plot: Rect::from_min_max(Pos2::new(100.0, 0.0), Pos2::new(1000.0, 0.0)),
@@ -2838,7 +2838,7 @@ fn an_overlaid_rows_reading_puts_each_traces_swatch_before_its_line() {
         .collect();
     assert!((lefts[1] - lefts[0] - 2.0).abs() < 0.01, "{lefts:?}");
     assert!((lefts[2] - lefts[0]).abs() < 0.01, "{lefts:?}");
-    let first = lefts[0] - 18.0 - crate::graph::KEY_GAP;
+    let first = lefts[0] - 18.0 - crate::layout::KEY_GAP;
     assert!((0.0..=8.0).contains(&first), "{lefts:?}");
     let swatches = (shapes(&h).iter())
         .filter_map(|c| match &c.shape {
@@ -2881,13 +2881,14 @@ fn an_overlaid_rows_reading_on_one_line_keeps_each_swatch_before_its_part() {
     // Each after its swatch: 18 and the gap after the part before it.
     for w in parts.windows(2) {
         let gap = w[1].1.left() - w[0].1.right();
-        assert!((gap - 18.0 - crate::graph::KEY_GAP).abs() < 0.01, "{gap}");
+        assert!((gap - 18.0 - crate::layout::KEY_GAP).abs() < 0.01, "{gap}");
     }
 }
 
 #[test]
 fn an_overlaid_rows_tallest_reading_is_a_line_a_trace() {
-    use crate::probe::{Row, tallest};
+    use crate::probe::tallest;
+    use crate::rows::Row;
     let ctx = egui::Context::default();
     let palette = palette();
     let mut heights = (0.0, 0.0, 0.0);

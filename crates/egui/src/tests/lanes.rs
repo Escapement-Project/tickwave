@@ -8,7 +8,7 @@ use escapement_tickwave_format::snapshot::Snapshot;
 
 use super::*;
 use crate::Window;
-use crate::graph::AXIS_HEIGHT;
+use crate::layout::AXIS_HEIGHT;
 use crate::rows::LANE_HEIGHT;
 
 /// DIO0 to DIO3 on a 1 MHz axis: DIO0 a 100 Hz square wave, DIO1 a 10 Hz one, DIO2 a 1 ms pulse

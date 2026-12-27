@@ -1,0 +1,248 @@
+//! Where a graph's parts sit, and the window across its plot: what laying out decides, and drawing,
+//! the probe, the cursors and the notes read.
+
+use std::ops::Range;
+
+use egui::{Pos2, Rect};
+use escapement_tickwave_view::overlay::Overlay;
+
+use crate::rows::Row;
+use crate::state::Kept;
+use crate::viewer::Facts;
+
+pub(crate) const AXIS_HEIGHT: f32 = 24.0;
+/// Room above and below the key's labels.
+pub(crate) const KEY_PAD: f32 = 3.0;
+/// In an overlaid row's names column, from a swatch of its key to its trace's name, and from the
+/// label and the key to the marks, as the web view's.
+pub(crate) const KEY_GAP: f32 = 4.0;
+pub(crate) const MARKS_GAP: f32 = 10.0;
+/// A group's head band (`ShapeState::set_groups`): its name at the labels' size, with room above
+/// and below, as the web view's `HEAD_PX`.
+pub(crate) const HEAD: f32 = 22.0;
+
+/// Where the graph's parts sit, in points.
+#[derive(Clone, Debug)]
+pub(crate) struct Layout {
+    pub rect: Rect,
+    /// The names column left of the plot, beside every row: the value scales beside the traces,
+    /// the lanes' names, and the rows' handles.
+    pub gutter: Rect,
+    /// Right of the names column, from the graph's top or the cursors' strip to the time axis:
+    /// what shows of the rows, and above them of the lane of notes where that is drawn.
+    pub plot: Rect,
+    /// The rows, which run on under the strip and the time axis where those are held in sight
+    /// (`Graph::layout`): `on_rows` says whether a point is on what shows of them.
+    pub traces: Vec<Rect>,
+    pub lanes: Vec<Rect>,
+    /// The rows from the top: an overlaid row's is its first trace's.
+    pub order: Vec<Row>,
+    /// The overlaid rows, whose traces share the first's rect in `traces`.
+    pub overlaid: Vec<Overlaid>,
+    /// The head bands of a graph that shapes grouped channels, from the top.
+    pub heads: Vec<Head>,
+    /// The strip across the graph's top that the cursors' flags lie in, in a graph with cursors.
+    pub strip: Option<Rect>,
+    pub axis: Rect,
+    /// The height the rows share, in a graph of a fixed height.
+    pub room: Option<f32>,
+    /// A label's row, a sub-lane's label among them.
+    pub label_row: f32,
+    /// A value scale's figure's row, which an overlaid row's marks stack in.
+    pub figure_row: f32,
+    /// The lane of notes, across the plot right over the first row, where it shows.
+    pub notes: Option<Rect>,
+    /// The key of the recording's paint roles, under the time axis: kept whenever the recording
+    /// declares a role, so its height never changes as the reader moves.
+    pub key: Option<Rect>,
+}
+
+impl Layout {
+    /// What shows of the rows and of their names, between the strip and the time axis.
+    pub(crate) fn rows(&self) -> Rect {
+        Rect::from_x_y_ranges(self.rect.x_range(), self.plot.y_range())
+    }
+
+    /// Whether `p` is beside what shows of the rows.
+    pub(crate) fn on_rows(&self, p: Pos2) -> bool {
+        self.plot.y_range().contains(p.y)
+    }
+
+    pub(crate) fn row(&self, r: Row) -> Rect {
+        match r {
+            Row::Trace(i) => self.traces[i],
+            Row::Lane(k) => self.lanes[k],
+        }
+    }
+
+    /// The overlaid row trace `i` is drawn in, if it is.
+    pub(crate) fn overlaid_of(&self, i: usize) -> Option<&Overlaid> {
+        (self.overlaid.iter()).find(|o| o.traces.iter().any(|&(t, _)| t == i))
+    }
+
+    /// The overlaid row trace `i` is drawn in where its traces share one scale.
+    pub(crate) fn shared(&self, i: usize) -> Option<&Overlaid> {
+        self.overlaid_of(i).filter(|o| o.shared)
+    }
+
+    /// The traces drawn in trace `i`'s row: itself, or its overlaid row's in its list's order.
+    pub(crate) fn row_traces(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        let overlaid = self.overlaid_of(i);
+        let alone = overlaid.is_none().then_some(i);
+        alone.into_iter().chain(
+            overlaid
+                .into_iter()
+                .flat_map(|o| o.traces.iter().map(|t| t.0)),
+        )
+    }
+
+    /// Whether trace `i` is a later trace of an overlaid row, which has no row of its own: its
+    /// first trace's stands for the row.
+    pub(crate) fn later(&self, i: usize) -> bool {
+        self.overlaid_of(i).is_some_and(|o| o.traces[0].0 != i)
+    }
+
+    /// The row trace `i` is drawn in, its own or its overlaid row's first trace's.
+    pub(crate) fn lead(&self, i: usize) -> usize {
+        self.overlaid_of(i).map_or(i, |o| o.traces[0].0)
+    }
+}
+
+#[cfg(test)]
+impl Layout {
+    /// From the plot's top to the last trace's bottom, or with no trace to the first row's top:
+    /// the traces and the band over them where the traces come first.
+    pub(crate) fn traced(&self) -> Rect {
+        let bottom = match self.traces.iter().map(|r| r.bottom()).reduce(f32::max) {
+            Some(b) => b,
+            None => self
+                .order
+                .first()
+                .map_or(self.plot.bottom(), |&r| self.row(r).top()),
+        };
+        Rect::from_min_max(self.plot.min, Pos2::new(self.plot.right(), bottom))
+    }
+}
+
+/// A group's head band, above a row whose group differs from the row's above: the group, by its
+/// place in the host's `ShapeState`, the row it heads, by its place in the order, and the band,
+/// across the names column and the plot.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Head {
+    pub group: usize,
+    pub place: usize,
+    pub rect: Rect,
+}
+
+/// An overlay's row: the overlay, by its index in those the graph draws, whether its traces share
+/// one scale, and its traces shown, in its list's order, each by its index among the graph's traces
+/// and its place in the list. The first stands for the row: the rows' order names it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Overlaid {
+    pub overlay: usize,
+    pub shared: bool,
+    pub traces: Vec<(usize, usize)>,
+}
+
+/// An overlaid row's name: the overlay's label, else its traces' channel names, `names`, joined.
+pub(crate) fn row_label<'n>(o: &Overlay, names: impl IntoIterator<Item = &'n str>) -> String {
+    match o.label() {
+        Some(label) => label.to_owned(),
+        None => names.into_iter().collect::<Vec<_>>().join(" / "),
+    }
+}
+
+/// Channel `c`'s name as the rows show it: the one `names` gives it, else the recording's.
+pub(crate) fn shown_name<'n>(names: &[(usize, &'n str)], facts: &'n Facts, c: usize) -> &'n str {
+    match names.iter().find(|n| n.0 == c) {
+        Some(&(_, name)) => name,
+        None => facts.channels.get(c).map_or("", |i| i.name.as_str()),
+    }
+}
+
+impl Kept {
+    /// Where overlaid row `o`'s height is kept, `overlays` those the graph draws.
+    pub(crate) fn of(overlays: &[Overlay], o: &Overlaid) -> Self {
+        Self::Overlay(overlays[o.overlay].traces()[0].channel())
+    }
+}
+
+/// The window on screen, along the plot.
+#[derive(Clone, Debug)]
+pub(crate) struct View {
+    pub window: Range<i64>,
+    pub left: f32,
+    pub width: f32,
+    /// Ticks a point.
+    pub per: f64,
+}
+
+impl View {
+    pub(crate) fn new(window: Range<i64>, plot: Rect) -> Self {
+        let width = plot.width().max(1.0);
+        Self {
+            per: (window.end - window.start) as f64 / f64::from(width),
+            window,
+            left: plot.left(),
+            width,
+        }
+    }
+
+    pub fn x(&self, tick: f64) -> f32 {
+        self.left + ((tick - self.window.start as f64) / self.per) as f32
+    }
+
+    pub fn tick(&self, x: f32) -> f64 {
+        self.window.start as f64 + f64::from(x - self.left) * self.per
+    }
+
+    /// The view a row draws an answer through whose channel has moved `d` ticks since it was
+    /// read: the window `d` earlier.
+    pub(crate) fn shifted(&self, d: i64) -> Self {
+        let w = &self.window;
+        Self {
+            window: w.start.saturating_sub(d)..w.end.saturating_sub(d),
+            left: self.left,
+            width: self.width,
+            per: self.per,
+        }
+    }
+}
+
+/// Each channel whose row draws the answer held moved, by its move since that answer was read.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Shifts(Vec<(usize, i64)>);
+
+impl Shifts {
+    /// `live`'s move of each channel against `held`'s.
+    pub(crate) fn of_moves(live: &[(usize, i64)], held: &[(usize, i64)]) -> Self {
+        let at = |m: &[(usize, i64)], c: usize| m.iter().find(|x| x.0 == c).map_or(0, |x| x.1);
+        let mut shifts: Vec<(usize, i64)> = (live.iter().chain(held))
+            .map(|&(c, _)| (c, at(live, c).saturating_sub(at(held, c))))
+            .filter(|&(_, d)| d != 0)
+            .collect();
+        shifts.sort_unstable();
+        shifts.dedup();
+        Self(shifts)
+    }
+
+    /// Channel `c`'s.
+    pub(crate) fn of(&self, c: usize) -> i64 {
+        self.0.iter().find(|x| x.0 == c).map_or(0, |x| x.1)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// An annotation's on `channels`, by name: its one channel's, as `Recording::moved` moves an
+    /// annotation on one channel and leaves one on none or several.
+    pub(crate) fn of_named(&self, channels: &[String], facts: &Facts) -> i64 {
+        match channels {
+            [one] if !self.is_empty() => (facts.channels.iter())
+                .position(|c| c.name == *one)
+                .map_or(0, |c| self.of(c)),
+            _ => 0,
+        }
+    }
+}

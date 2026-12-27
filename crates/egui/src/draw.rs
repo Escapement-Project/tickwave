@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use egui::epaint::{CircleShape, PathShape, Tessellator};
-use egui::{Align2, Color32, Mesh, Pos2, Rangef, Rect, Shape, Stroke, Ui, pos2};
-use escapement_tickwave_view::axis::time_axis;
+use egui::{Align2, Color32, FontId, Mesh, Pos2, Rangef, Rect, Shape, Stroke, Ui, pos2};
+use escapement_tickwave_view::axis::{AxisTick, time_axis};
 use escapement_tickwave_view::columns::{
     DigitalColumns, Grid, State, line_fit, line_runs, line_values,
 };
@@ -12,15 +12,15 @@ use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::overlay::{self, Overlay};
 use escapement_tickwave_view::readouts::format_marks;
-use escapement_tickwave_view::roles::{self, Dash, LookColour, Stretch};
+use escapement_tickwave_view::roles::{self, Dash, Driven, LookColour, Stretch};
 use escapement_tickwave_view::scale::{Marks, ValueRange, mark_places};
 use escapement_tickwave_view::shade::{self, Look};
 use escapement_tickwave_view::{AnalogColumns, ChannelKind, Cut, Drawn, Paint, Point, StripAnswer};
 
-use crate::graph::{
-    Decoded, KEY_GAP, Layout, Overlaid, Shifts, View, fitted, row_label, shown_name,
-};
-use crate::palette::Palette;
+use crate::layout::{KEY_GAP, Layout, Overlaid, Shifts, View, row_label, shown_name};
+use crate::notes::{CitedMarker, Drawing};
+use crate::palette::{PROVISIONAL_DASH, Palette};
+use crate::rows::Row;
 use crate::viewer::{Facts, Held};
 
 /// A lane's high level sits this far under its top, and its low level this far over its foot.
@@ -44,6 +44,12 @@ const SWATCH_GAP: f32 = 5.0;
 const ROLE_GAP: f32 = 12.0;
 /// The opacity of the surface over the part of a channel a trim leaves out, as the web view's.
 const FADE: f32 = 0.7;
+/// A pulse's span marks: how far inside the lane's levels, as the web's sit, and their heads'
+/// length.
+const MARK_OFF: f32 = 3.0;
+const ARROW: f32 = 5.0;
+/// The probe's spot's radius, a bar's width and its least half height.
+pub(crate) const SPOT: f32 = 3.0;
 
 /// One column of a trace, or the part of one, in ticks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,13 +84,12 @@ impl<'a> Trace<'a> {
     /// Channel `channel` in `held`, where it was asked for as an analog trace.
     pub fn of(held: &'a Held, channel: usize) -> Option<Self> {
         let answer = &held.answer;
-        let at = held.request.channels.iter().position(|&c| c == channel)?;
         let Drawn::Analog {
             columns,
             samples,
             lost,
             ..
-        } = answer.channels.get(at)?
+        } = held.drawn(channel)?
         else {
             return None;
         };
@@ -247,6 +252,27 @@ fn part(c: &Columns, from: i64, to: i64, clip: bool, out: &mut Vec<Piece>) {
     }
 }
 
+/// One analysis's paint from decoded output: its stretches, the channels they paint (empty: every
+/// one), and the roles their indices name, the analysis's own.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DecodedPaint<'a> {
+    pub paints: &'a [Driven],
+    pub channels: &'a [String],
+    pub roles: &'a [Role],
+    /// The paints come from a window decoded ahead of the forward pass, as a track's
+    /// `provisional` says of its items: they draw at the palette's `pale`, dashed where their
+    /// role's look has no dash of its own.
+    pub provisional: bool,
+}
+
+/// Paint from decoded output, an analysis's at a time; and the aliases a decode resolves from a
+/// sidecar's aliases of decoded items.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Decoded<'a> {
+    pub paints: &'a [DecodedPaint<'a>],
+    pub cited: &'a [CitedMarker],
+}
+
 pub(crate) struct TraceRow<'a> {
     pub channel: usize,
     pub rect: Rect,
@@ -264,6 +290,37 @@ impl TraceRow<'_> {
         let (lo, hi) = self.y;
         self.rect.bottom() - ((value - lo) / (hi - lo)) as f32 * self.rect.height()
     }
+}
+
+/// The point an analog reading reads, marked on the trace at the pointer's x: one value, a dot;
+/// a column's least and greatest, a bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Spot {
+    Value(f64),
+    Range(f64, f64),
+}
+
+/// A pulse the reading measures, marked on its lane: a span along its level between its edges,
+/// and one along the other level over its period.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Mark {
+    pub level: bool,
+    pub start: i64,
+    pub end: i64,
+    pub next: Option<i64>,
+}
+
+/// The row the probe reads, its name in ink, and what the reading marks in it.
+pub(crate) struct Read<'a> {
+    pub row: Row,
+    pub rect: Rect,
+    /// Whether the row is washed across the plot: not where the reading sits inside it.
+    pub wash: bool,
+    /// The spots an analog reading reads, at `x`, each on its trace by its index.
+    pub x: f32,
+    pub spots: &'a [(usize, Spot)],
+    /// The pulse a lane's reading measures.
+    pub mark: Option<Mark>,
 }
 
 /// What a frame draws from.
@@ -291,16 +348,9 @@ pub(crate) struct Frame<'a> {
     pub pixels_per_point: f32,
     /// Where the Live toggle sits, which the axis's labels keep clear of.
     pub live: Option<Rect>,
-    /// The row the probe reads, a lane's name drawn in ink, washed across the plot where `wash`.
-    pub probed: Option<(crate::probe::Row, Rect)>,
-    /// Whether the row read is washed: not where the reading sits inside it.
-    pub wash: bool,
-    /// The spots an analog reading reads, at its x, each on its trace by its index.
-    pub spots: Option<(f32, &'a [(usize, crate::probe::Spot)])>,
-    /// The pulse the probe measures, marked in the lane it is in.
-    pub mark: Option<(Rect, crate::probe::Mark)>,
+    pub read: Option<Read<'a>>,
     /// The lane of notes as the frame draws it, the rules for its notes under the rows.
-    pub notes: Option<crate::notes::Drawing<'a>>,
+    pub notes: Option<Drawing<'a>>,
     /// The overlays the layout's overlaid rows draw.
     pub overlays: &'a [Overlay],
     /// Each channel's move since the answer held was read: a lane draws it moved by it, and a
@@ -313,12 +363,7 @@ pub(crate) struct Frame<'a> {
 }
 
 impl Frame<'_> {
-    /// The part of the plot and the lanes the graph draws over.
-    fn field(&self) -> Rect {
-        self.layout.plot
-    }
-
-    fn name(&self, c: usize) -> &str {
+    pub(crate) fn name(&self, c: usize) -> &str {
         shown_name(self.names, self.facts, c)
     }
 
@@ -586,6 +631,23 @@ pub(crate) struct Pen {
     colour: Color32,
     width: f32,
     dash: Option<Vec<f32>>,
+}
+
+impl Pen {
+    /// `dash` is in line widths. A host's line weight may be tiny: a dash whose period is under a
+    /// device pixel, `ppp` of them a point, would cut a row into more pieces than it has pixels, and
+    /// shows as solid anyway, so it is.
+    pub(crate) fn new(colour: Color32, width: f32, dash: Dash, ppp: f32) -> Self {
+        let dash = match dash {
+            Dash::Solid => None,
+            Dash::Pattern(d) => Some(d.iter().map(|&x| x as f32 * width).collect::<Vec<f32>>()),
+        };
+        Self {
+            colour,
+            width,
+            dash: dash.filter(|d| d.iter().sum::<f32>() * ppp >= 1.0),
+        }
+    }
 }
 
 /// Each dash of `line` whose pattern, (dash, gap) lengths, is `phase` along at its first point,
@@ -974,24 +1036,8 @@ fn role_pen(f: &Frame, name: &str) -> Option<Pen> {
         LookColour::Ink => p.ink,
     };
     let width = p.line_weight + look.weight as f32;
-    let dash = match look.dash {
-        Dash::Solid => None,
-        Dash::Pattern(d) => Some(d.iter().map(|&x| x as f32 * width).collect::<Vec<f32>>()),
-    };
-    // A dash is at least a line width a period, but a host's line weight may be tiny: a period
-    // under a device pixel would cut a row into more pieces than it has pixels, and shows as
-    // solid anyway.
-    let dash = dash.filter(|d| d.iter().sum::<f32>() * f.pixels_per_point >= 1.0);
-    Some(Pen {
-        colour,
-        width,
-        dash,
-    })
+    Some(Pen::new(colour, width, look.dash, f.pixels_per_point))
 }
-
-/// A provisional window's dash and the gap after it, in points: a track's outlines of its items,
-/// and the decoded paint from them.
-pub(crate) const PROVISIONAL_DASH: [f32; 2] = [3.0, 2.0];
 
 /// `top` over `under`, two cuts of the same columns: each column takes `top`'s role where it has
 /// one, else `under`'s, marked true where `under`'s role draws it. Neighbours alike are one
@@ -1189,6 +1235,18 @@ fn bands(
     }
 }
 
+/// The fitted range from the values shown: zero where the graph includes it, and a twentieth
+/// either side.
+pub(crate) fn fitted((lo, hi): (f64, f64), include_zero: bool) -> (f64, f64) {
+    let (lo, hi) = if include_zero {
+        (lo.min(0.0), hi.max(0.0))
+    } else {
+        (lo, hi)
+    };
+    let margin = if hi > lo { (hi - lo) * 0.05 } else { 1.0 };
+    (lo - margin, hi + margin)
+}
+
 /// `p` onto `line`, along a level stretch where the two points before it are already on one.
 fn step(line: &mut Vec<Pos2>, p: Pos2) {
     let n = line.len();
@@ -1203,7 +1261,7 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
     let l = f.layout;
     let p = f.palette;
     let px = 1.0 / ui.ctx().pixels_per_point();
-    let field = f.field();
+    let field = l.plot;
     let painter = ui.painter();
     // The time axis and the key, which lie past the rows.
     let mut under = painter.clone();
@@ -1236,38 +1294,27 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
     if let Some(s) = f.selection
         && let Some((a, b)) = f.across(s.start as f64, s.end as f64, px)
     {
-        painter.rect_filled(
-            Rect::from_min_max(pos2(a, field.top()), pos2(b, field.bottom())),
-            0.0,
-            p.wash,
-        );
+        painter.rect_filled(Rect::from_x_y_ranges(a..=b, field.y_range()), 0.0, p.wash);
     }
     if let Some(s) = f.lit
         && let Some((a, b)) = f.across(s.start as f64, s.end as f64, px)
     {
         let b = b.max(a + 1.0);
-        painter.rect_filled(
-            Rect::from_min_max(pos2(a, field.top()), pos2(b, field.bottom())),
-            0.0,
-            p.wash,
-        );
+        painter.rect_filled(Rect::from_x_y_ranges(a..=b, field.y_range()), 0.0, p.wash);
         for x in [a, b] {
-            painter.line_segment(
-                [pos2(x, field.top()), pos2(x, field.bottom())],
-                Stroke::new(1.0, p.ink_2),
-            );
+            painter.vline(x, field.y_range(), Stroke::new(1.0, p.ink_2));
         }
     }
-    if let Some((_, rect)) = f.probed.filter(|_| f.wash) {
-        painter.rect_filled(rect, 0.0, p.wash);
-    }
-    if let Some((lane, mark)) = &f.mark {
-        crate::probe::paint_mark(ui, mark, *lane, f.view, p);
-    }
-    if let Some((x, spots)) = &f.spots {
-        for &(i, spot) in *spots {
+    if let Some(read) = &f.read {
+        if read.wash {
+            painter.rect_filled(read.rect, 0.0, p.wash);
+        }
+        if let Some(mark) = &read.mark {
+            paint_mark(ui, mark, read.rect, f.view, p);
+        }
+        for &(i, spot) in read.spots {
             let row = &f.traces[i];
-            crate::probe::paint_spot(ui, spot, *x, |v| row.y_at(v), row.rect, p);
+            paint_spot(ui, spot, read.x, |v| row.y_at(v), row.rect, p);
         }
     }
     if let Some(notes) = &f.notes {
@@ -1352,28 +1399,14 @@ fn overlaid(ui: &Ui, f: &Frame, pens: &Pens, o: &Overlaid, px: f32) {
 }
 
 /// The pen trace `place` of overlay `o` draws in where no role paints it: its colour and dash
-/// (`Palette::overlay_look`), `trace` the colour a channel's row draws in, at `p`'s line weight;
-/// solid where the dash's period is under a device pixel, `ppp` of them a point, as a role's.
+/// (`Palette::overlay_look`), `trace` the colour a channel's row draws in, at `p`'s line weight.
 pub(crate) fn overlay_pen(p: &Palette, o: &Overlay, place: usize, trace: Color32, ppp: f32) -> Pen {
     let (colour, dash) = p.overlay_look(o, place, trace);
-    pen(p, colour, dash, ppp)
+    Pen::new(colour, p.line_weight, dash, ppp)
 }
 
-/// The pen a trace of `colour` and `dash`, in line widths, draws in at `p`'s line weight: solid
-/// where the dash's period is under a device pixel, `ppp` of them a point, as a role's.
-pub(crate) fn pen(p: &Palette, colour: Color32, dash: Dash, ppp: f32) -> Pen {
-    let width = p.line_weight;
-    let dash = match dash {
-        Dash::Solid => None,
-        Dash::Pattern(d) => Some(d.iter().map(|&x| x as f32 * width).collect::<Vec<f32>>()),
-    };
-    let dash = dash.filter(|d| d.iter().sum::<f32>() * ppp >= 1.0);
-    Pen {
-        colour,
-        width,
-        dash,
-    }
-}
+/// A trace's sample in a key or a reading: the pen it draws in, and how long the sample is.
+pub(crate) type Swatch = (Pen, f32);
 
 /// A key's swatch: `length` points of `pen`'s line from `at`, its dash from its start.
 pub(crate) fn swatch(painter: &egui::Painter, at: Pos2, length: f32, pen: &Pen) {
@@ -1387,6 +1420,76 @@ pub(crate) fn swatch(painter: &egui::Painter, at: Pos2, length: f32, pen: &Pen) 
             dashes(&line, pattern, 0.0, &mut Vec::new(), |d| {
                 painter.add(PathShape::line(d.clone(), stroke));
             });
+        }
+    }
+}
+
+/// Paints a pulse's marks in `lane`, clipped to the plot's width: the width's span just inside
+/// its level, the period's just inside the other, each with heads that point at the edges where
+/// it is wide enough to show them.
+pub(crate) fn paint_mark(ui: &Ui, mark: &Mark, lane: Rect, view: &View, palette: &Palette) {
+    let clip = Rect::from_min_max(
+        pos2(view.left, lane.top()),
+        pos2(view.left + view.width, lane.bottom()),
+    );
+    let painter = ui.painter().with_clip_rect(clip);
+    let (high, low) = lane_levels(lane);
+    let (high, low) = (high + MARK_OFF, low - MARK_OFF);
+    let (near, far) = if mark.level { (high, low) } else { (low, high) };
+    let x = |t: i64| view.x(t as f64);
+    let stroke = Stroke::new(1.0, palette.ink);
+    let span = |a: f32, b: f32, y: f32| {
+        let off = ARROW + 2.0;
+        let (lo, hi) = (
+            (a + 1.0).max(clip.left() - off),
+            (b - 1.0).min(clip.right() + off),
+        );
+        if hi <= lo {
+            return;
+        }
+        painter.line_segment([pos2(lo, y), pos2(hi, y)], stroke);
+        if b - a >= 2.0 * ARROW + 6.0 {
+            for (tip, back) in [(lo, lo + ARROW), (hi, hi - ARROW)] {
+                painter.add(Shape::convex_polygon(
+                    vec![pos2(tip, y), pos2(back, y - 3.0), pos2(back, y + 3.0)],
+                    palette.ink,
+                    Stroke::NONE,
+                ));
+            }
+        }
+    };
+    span(x(mark.start), x(mark.end), near);
+    if let Some(next) = mark.next {
+        span(x(mark.start), x(next), far);
+    }
+}
+
+/// Paints the spot an analog reading reads at `x`, in ink, clipped to `plot`: a dot on one value,
+/// a bar over a column's least to greatest.
+pub(crate) fn paint_spot(
+    ui: &Ui,
+    spot: Spot,
+    x: f32,
+    y_at: impl Fn(f64) -> f32,
+    plot: Rect,
+    palette: &Palette,
+) {
+    let painter = ui.painter().with_clip_rect(plot);
+    match spot {
+        Spot::Value(v) => {
+            painter.circle_filled(pos2(x, y_at(v)), SPOT, palette.ink);
+        }
+        Spot::Range(lo, hi) => {
+            let (top, bottom) = (y_at(hi), y_at(lo));
+            let (mid, half) = ((top + bottom) / 2.0, ((bottom - top) / 2.0).max(SPOT));
+            painter.rect_filled(
+                Rect::from_min_max(
+                    pos2(x - SPOT / 2.0, mid - half),
+                    pos2(x + SPOT / 2.0, mid + half),
+                ),
+                0.0,
+                palette.ink,
+            );
         }
     }
 }
@@ -1416,28 +1519,35 @@ fn key(painter: &egui::Painter, f: &Frame, rect: Rect) {
     }
 }
 
+/// How wide `text` is in `font`. Laid out in the ink most of it draws in, so egui keeps one layout
+/// for the measure and the drawing.
+pub(crate) fn text_width(painter: &egui::Painter, p: &Palette, text: &str, font: &FontId) -> f32 {
+    let galley = painter.layout_no_wrap(text.to_owned(), font.clone(), p.ink_2);
+    galley.size().x
+}
+
+/// The ticks of a time axis `width` points long over `window`.
+pub(crate) fn time_ticks(
+    painter: &egui::Painter,
+    p: &Palette,
+    window: &Range<i64>,
+    width: f32,
+    timebase: Ratio,
+) -> Vec<AxisTick> {
+    let (start, end) = (window.start as f64, window.end as f64);
+    let measure = |s: &str| text_width(painter, p, s, &p.figures);
+    time_axis(start, end, f64::from(width), timebase, measure, AXIS_GAP).ticks
+}
+
 /// The time axis's line, a rule across the field at each of its ticks, and the ticks' labels for
 /// drawing last. `painter` reaches the axis, under the rows.
 fn time_labels(f: &Frame, field: Rect, painter: &egui::Painter) -> Vec<Label> {
     let l = f.layout;
     let p = f.palette;
     let hair = Stroke::new(1.0, p.hair);
-    let w = &f.view.window;
-    let axis = time_axis(
-        w.start as f64,
-        w.end as f64,
-        f64::from(l.plot.width()),
-        f.facts.timebase,
-        |s| {
-            painter
-                .layout_no_wrap(s.to_owned(), p.figures.clone(), p.ink_2)
-                .size()
-                .x
-        },
-        AXIS_GAP,
-    );
+    let ticks = time_ticks(painter, p, &f.view.window, l.plot.width(), f.facts.timebase);
     painter.line_segment([l.gutter.left_bottom(), l.axis.right_top()], hair);
-    (axis.ticks.iter())
+    (ticks.into_iter())
         .map(|t| {
             let x = l.plot.left() + t.x as f32;
             painter.line_segment([pos2(x, field.top()), pos2(x, field.bottom())], hair);
@@ -1446,7 +1556,7 @@ fn time_labels(f: &Frame, field: Rect, painter: &egui::Painter) -> Vec<Label> {
                 Stroke::new(1.0, p.ink_2),
             );
             (
-                t.label.clone(),
+                t.label,
                 pos2(x, l.axis.top() + 5.0),
                 Align2::CENTER_TOP,
                 p.figures.clone(),
@@ -1482,12 +1592,35 @@ fn axes(ui: &Ui, f: &Frame, painter: &egui::Painter) -> Vec<Label> {
         }
         let info = f.facts.channels.get(row.channel);
         let right = l.gutter.right() - 6.0;
-        let read = matches!(f.probed, Some((crate::probe::Row::Trace(j), _)) if j == i);
+        let read = (f.read.as_ref()).is_some_and(|r| r.row == Row::Trace(i));
         let mut name = None;
         if let Some(o) = l.overlaid_of(i) {
-            overlay_key(f, o, rect, read, painter, &mut labels);
+            let overlay = &f.overlays[o.overlay];
+            let own = |place| {
+                let pen = overlay_pen(p, overlay, place, f.ink, f.pixels_per_point);
+                (pen, p.swatch(overlay, place))
+            };
+            let name = |t: usize| f.name(f.traces[t].channel);
+            let label = row_label(overlay, o.traces.iter().map(|&(t, _)| name(t)));
+            overlay_key(
+                painter,
+                p,
+                pos2(l.gutter.left() + 6.0, rect.center().y),
+                l.label_row,
+                (label, if read { p.ink } else { p.ink_2 }),
+                (o.traces.iter()).map(|&(t, place)| (own(place), name(t))),
+                &mut labels,
+            );
             if !o.shared {
-                stacked_marks(f, o, rect, painter, &mut labels);
+                let marked = (o.traces.iter()).filter_map(|&(t, place)| {
+                    let (row, unit) = (&f.traces[t], f.facts.unit(f.traces[t].channel));
+                    let m = row.marks?;
+                    let texts = format_marks(m.top, m.bottom, m.place, unit)?;
+                    Some((Some(own(place)), texts))
+                });
+                let marked: Vec<_> = marked.collect();
+                let across = (right, rect.y_range().shrink(1.0));
+                stacked_marks(painter, p, across, l.figure_row, &marked, &mut labels);
                 continue;
             }
         } else if f.named_traces && info.is_some() {
@@ -1504,8 +1637,7 @@ fn axes(ui: &Ui, f: &Frame, painter: &egui::Painter) -> Vec<Label> {
         let Some(m) = row.marks else {
             continue;
         };
-        let unit = info.map_or("", |info| info.unit.as_str());
-        let texts = format_marks(m.top, m.bottom, m.place, unit);
+        let texts = format_marks(m.top, m.bottom, m.place, f.facts.unit(row.channel));
         let range = ValueRange {
             lo: row.y.0,
             hi: row.y.1,
@@ -1531,7 +1663,7 @@ fn axes(ui: &Ui, f: &Frame, painter: &egui::Painter) -> Vec<Label> {
     }
     for (i, (&c, rect)) in f.lanes.iter().zip(&l.lanes).enumerate() {
         if c < f.facts.channels.len() {
-            let read = matches!(f.probed, Some((crate::probe::Row::Lane(k), _)) if k == i);
+            let read = (f.read.as_ref()).is_some_and(|r| r.row == Row::Lane(i));
             labels.push((
                 f.name(c).to_owned(),
                 pos2(l.gutter.right() - 6.0, {
@@ -1562,111 +1694,60 @@ fn clear_of(name: Option<Rangef>, top: f32, height: f32, row: Rangef) -> Option<
 }
 
 /// A label for drawing last: its words, where and how it is anchored, its font and its colour.
-type Label = (String, Pos2, Align2, egui::FontId, Color32);
+pub(crate) type Label = (String, Pos2, Align2, FontId, Color32);
 
-/// Overlaid row `o`'s label and key, in `rect`'s middle at the left of the names column: the label,
-/// in ink where the probe reads the row, then a line a trace, its swatch and its channel's name.
-fn overlay_key(
-    f: &Frame,
-    o: &Overlaid,
-    rect: Rect,
-    read: bool,
+/// An overlaid row's label and key at the left of the names column, their middle at `at`: the
+/// `label` in its colour, then a line `line` tall for each of `traces`, its swatch and its name.
+pub(crate) fn overlay_key<'n>(
     painter: &egui::Painter,
+    p: &Palette,
+    at: Pos2,
+    line: f32,
+    label: (String, Color32),
+    traces: impl ExactSizeIterator<Item = (Swatch, &'n str)>,
     labels: &mut Vec<Label>,
 ) {
-    let p = f.palette;
-    let overlay = &f.overlays[o.overlay];
-    let name = |t: usize| f.name(f.traces[t].channel);
-    let line = f.layout.label_row;
-    let top = rect.center().y - (o.traces.len() + 1) as f32 * line / 2.0;
-    let x = f.layout.gutter.left() + 6.0;
-    let label = row_label(overlay, o.traces.iter().map(|&(t, _)| name(t)));
-    let ink = if read { p.ink } else { p.ink_2 };
-    labels.push((
-        label,
-        pos2(x, top + line / 2.0),
-        Align2::LEFT_CENTER,
-        p.labels.clone(),
-        ink,
-    ));
-    for (k, &(t, place)) in o.traces.iter().enumerate() {
+    let mut add = |text, at, ink| {
+        labels.push((text, at, Align2::LEFT_CENTER, p.labels.clone(), ink));
+    };
+    let top = at.y - (traces.len() + 1) as f32 * line / 2.0;
+    add(label.0, pos2(at.x, top + line / 2.0), label.1);
+    for (k, ((pen, length), name)) in traces.enumerate() {
         let y = top + (k as f32 + 1.5) * line;
-        let length = p.swatch(overlay, place);
-        swatch(
-            painter,
-            pos2(x, y),
-            length,
-            &overlay_pen(f.palette, overlay, place, f.ink, f.pixels_per_point),
-        );
-        let at = pos2(x + length + KEY_GAP, y);
-        labels.push((
-            name(t).to_owned(),
-            at,
-            Align2::LEFT_CENTER,
-            p.labels.clone(),
-            p.ink_2,
-        ));
+        swatch(painter, pos2(at.x, y), length, &pen);
+        add(name.to_owned(), pos2(at.x + length + KEY_GAP, y), p.ink_2);
     }
 }
 
-/// Overlaid row `o`'s marks where its traces each take their own scale, at the right of the names
-/// column: each trace's top and bottom stacked in the traces' order from the row's top and its
-/// foot, the first trace's outermost, its swatch before each.
-fn stacked_marks(
-    f: &Frame,
-    o: &Overlaid,
-    rect: Rect,
+/// The marks of an overlaid row whose traces each take their own scale, their right at `right`:
+/// each trace's top and bottom in lines `line` tall, stacked in the traces' order from `row`'s top
+/// and its foot, the first trace's outermost, its swatch before each.
+pub(crate) fn stacked_marks(
     painter: &egui::Painter,
+    p: &Palette,
+    (right, row): (f32, Rangef),
+    line: f32,
+    marked: &[(Option<Swatch>, (String, String))],
     labels: &mut Vec<Label>,
 ) {
-    let p = f.palette;
-    let overlay = &f.overlays[o.overlay];
-    let right = f.layout.gutter.right() - 6.0;
-    let line = f.layout.figure_row;
-    let marked: Vec<(usize, (String, String))> = (o.traces.iter())
-        .filter_map(|&(t, place)| {
-            let row = &f.traces[t];
-            let unit = f
-                .facts
-                .channels
-                .get(row.channel)
-                .map_or("", |c| c.unit.as_str());
-            let m = row.marks?;
-            Some((place, format_marks(m.top, m.bottom, m.place, unit)?))
-        })
-        .collect();
-    let width = |text: &str| {
-        (painter.layout_no_wrap(text.to_owned(), p.figures.clone(), p.ink_2))
-            .size()
-            .x
-    };
+    let width = |text: &str| text_width(painter, p, text, &p.figures);
     let widest = (marked.iter())
         .flat_map(|(_, (top, bottom))| [width(top), width(bottom)])
         .fold(0.0, f32::max);
-    for (k, (place, (top, bottom))) in marked.into_iter().enumerate() {
-        let (a, b) = (
-            rect.top() + 1.0 + k as f32 * line,
-            rect.bottom() - 1.0 - k as f32 * line,
-        );
-        let length = p.swatch(overlay, place);
-        let pen = overlay_pen(f.palette, overlay, place, f.ink, f.pixels_per_point);
-        let x = right - widest - KEY_GAP - length;
-        swatch(painter, pos2(x, a + line / 2.0), length, &pen);
-        swatch(painter, pos2(x, b - line / 2.0), length, &pen);
-        labels.push((
-            top,
-            pos2(right, a),
-            Align2::RIGHT_TOP,
-            p.figures.clone(),
-            p.ink_2,
-        ));
-        labels.push((
-            bottom,
-            pos2(right, b),
-            Align2::RIGHT_BOTTOM,
-            p.figures.clone(),
-            p.ink_2,
-        ));
+    for (k, (own, (top, bottom))) in marked.iter().enumerate() {
+        let (a, b) = (row.min + k as f32 * line, row.max - k as f32 * line);
+        if let Some((pen, length)) = own {
+            let x = right - widest - KEY_GAP - length;
+            swatch(painter, pos2(x, a + line / 2.0), *length, pen);
+            swatch(painter, pos2(x, b - line / 2.0), *length, pen);
+        }
+        for (text, y, align) in [
+            (top, a, Align2::RIGHT_TOP),
+            (bottom, b, Align2::RIGHT_BOTTOM),
+        ] {
+            let at = pos2(right, y);
+            labels.push((text.clone(), at, align, p.figures.clone(), p.ink_2));
+        }
     }
 }
 
@@ -1748,10 +1829,7 @@ fn unavailable(ui: &Ui, f: &Frame, rect: Rect) {
 fn lane(ui: &Ui, f: &Frame, pens: &Pens, c: usize, rect: Rect, px: f32) {
     let p = f.palette;
     let Some(held) = f.held else { return };
-    let Some(at) = held.request.channels.iter().position(|&x| x == c) else {
-        return;
-    };
-    let Some(Drawn::Digital { columns, gaps, .. }) = held.answer.channels.get(at) else {
+    let Some(Drawn::Digital { columns, gaps, .. }) = held.drawn(c) else {
         return;
     };
     let strip = (held.request.fallbacks.iter())
@@ -2143,27 +2221,14 @@ pub(crate) fn strip(
 /// extent the strip spans.
 pub(crate) fn strip_axis(ui: &Ui, rect: Rect, extent: &Range<i64>, timebase: Ratio, p: &Palette) {
     let painter = ui.painter().with_clip_rect(rect);
-    let axis = time_axis(
-        extent.start as f64,
-        extent.end as f64,
-        f64::from(rect.width()),
-        timebase,
-        |s| {
-            painter
-                .layout_no_wrap(s.to_owned(), p.figures.clone(), p.ink_2)
-                .size()
-                .x
-        },
-        AXIS_GAP,
-    );
     let tick = Stroke::new(1.0, p.ink_2);
-    for t in &axis.ticks {
+    for t in time_ticks(&painter, p, extent, rect.width(), timebase) {
         let x = rect.left() + t.x as f32;
         painter.line_segment([pos2(x, rect.top()), pos2(x, rect.top() + 3.0)], tick);
         painter.text(
             pos2(x, rect.top() + 3.0),
             Align2::CENTER_TOP,
-            &t.label,
+            t.label,
             p.figures.clone(),
             p.ink_2,
         );
