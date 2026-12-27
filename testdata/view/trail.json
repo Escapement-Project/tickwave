@@ -1,0 +1,15 @@
+{
+  "about": "Where a view goes back and forward to (the web's `web/src/trail.ts`, and `crates/present/src/trail.rs`). A step is `shows` with a window's start and end, the time in milliseconds and whether back and forward then lead anywhere; `follows` with a window shown for following a recording as it grows, and the same; or `back` or `forward` with the window it goes to, null for none. A window is a place once it has stayed `rests` milliseconds, and `most` are kept behind.",
+  "rests": 450.0,
+  "most": 60,
+  "cases": [
+    {"name": "the first window leads nowhere", "steps": [["shows", 0, 100, 0, [false, false]], ["back", null], ["forward", null], ["shows", 0, 100, 5000, [false, false]]]},
+    {"name": "a pan is one move, however many windows it goes through", "steps": [["shows", 0, 100, 0, [false, false]], ["shows", 1, 101, 10, [true, false]], ["shows", 2, 102, 26, [true, false]], ["shows", 9, 109, 42, [true, false]], ["back", [0, 100]], ["forward", [9, 109]]]},
+    {"name": "a rest between two moves makes a place", "steps": [["shows", 0, 100, 0, [false, false]], ["shows", 10, 110, 10, [true, false]], ["shows", 20, 120, 460, [true, false]], ["back", [10, 110]], ["back", [0, 100]], ["back", null]]},
+    {"name": "a shorter one doesn't", "steps": [["shows", 0, 100, 0, [false, false]], ["shows", 10, 110, 10, [true, false]], ["shows", 20, 120, 459, [true, false]], ["back", [0, 100]], ["back", null]]},
+    {"name": "frames that show the same window don't begin its rest again", "steps": [["shows", 0, 100, 0, [false, false]], ["shows", 10, 110, 10, [true, false]], ["shows", 10, 110, 300, [true, false]], ["shows", 20, 120, 470, [true, false]], ["back", [10, 110]]]},
+    {"name": "back in the middle of a move goes to where it began, and forward to where it had come", "steps": [["shows", 0, 100, 0, [false, false]], ["shows", 10, 110, 10, [true, false]], ["back", [0, 100]], ["shows", 0, 100, 20, [false, true]], ["forward", [10, 110]], ["back", [0, 100]]]},
+    {"name": "a move after going back leaves from there, and nothing is ahead", "steps": [["shows", 0, 100, 0, [false, false]], ["shows", 10, 110, 10, [true, false]], ["shows", 20, 120, 1000, [true, false]], ["back", [10, 110]], ["shows", 10, 110, 1010, [true, true]], ["shows", 50, 150, 1020, [true, false]], ["back", [10, 110]], ["back", [0, 100]]]},
+    {"name": "a recording followed as it grows leaves no places but the one it's let go at", "steps": [["follows", 0, 100, [false, false]], ["follows", 10, 110, [false, false]], ["follows", 20, 120, [false, false]], ["shows", 5, 105, 1000, [true, false]], ["back", [20, 120]], ["back", null]]}
+  ]
+}
