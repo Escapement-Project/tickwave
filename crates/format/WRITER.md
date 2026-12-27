@@ -27,6 +27,11 @@ tick before the end of any block it has closed. The encoder, which takes items i
 channels, promises with each item, so its blocks close as they reach the target, and a sparse
 channel's one block at the finish.
 
+A recorder with many of a channel's edges at hand gives them to `edges(c, ticks)`. The file is the
+one `edge` would write for each of them in turn, and it refuses what `edge` refuses, with the edges
+before that one in. It costs a fraction of the single calls, except in a writer that promises with
+each item, where it makes them.
+
 ## Limits
 
 Its target is at most 2 MiB, half the most a block can hold, 1 MiB unless it is given another. It
@@ -71,13 +76,14 @@ at the finish. By default the compression of every other frame is spread over th
 record is made, on the caller's thread. A frame is cut into slices of 8 KiB of decoded bytes from
 its start. While any frame is pending, every call, `take_output` included, compresses the next
 slice, and the slices after it while they fit in 8 KiB together, so no call does much work however
-large a block is. Each slice ends a zstd block inside the frame, so the frame's bytes depend on the
-data, the level and the slice, never on how the calls fall. Its records leave in file order: a
-record waits behind the frames before it, so a flush's known-through record leaves only after the
-bytes of that flush's blocks. A closed block reaches the output within one call for each slice still
-to compress of the frames up to and including its own. A ready-made option compresses on other
-threads instead, channels in parallel, and gives the same bytes. `finish` compresses whatever is
-still pending.
+large a block is. `edges`, which takes many edges in one call, compresses a slice for each of them,
+as single calls would, so no more waits after it than after those. Each slice ends a zstd block
+inside the frame, so the frame's bytes depend on the data, the level and the slice, never on how the
+calls fall. Its records leave in file order: a record waits behind the frames before it, so a
+flush's known-through record leaves only after the bytes of that flush's blocks. A closed block
+reaches the output within one call for each slice still to compress of the frames up to and
+including its own. A ready-made option compresses on other threads instead, channels in parallel,
+and gives the same bytes. `finish` compresses whatever is still pending.
 
 ## Memory
 

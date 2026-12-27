@@ -251,12 +251,16 @@ pub const MAX_TARGET: usize = MAX_BLOCK / 2;
 
 pub use crate::record::MAX_WAITING_GAPS;
 
+/// The most edges `Writer::edges` takes in one step: few enough that a step is short, and that a
+/// block near its target has room for them all, at 10 bytes each.
+const EDGES_AT_ONCE: usize = 1 << 14;
+
 /// Where frames are compressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Compression {
     /// On the caller's thread, a slice of at most 8 KiB of decoded bytes a call, so no call does
-    /// much work however large a block is.
+    /// much work however large a block is. `Writer::edges` compresses a slice for each edge.
     #[default]
     Spread,
     /// On rayon's threads, channels in parallel, giving the bytes `Spread` gives. A call waits
@@ -350,26 +354,15 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
 
 /// A digital channel's edges in its open block, in its source's ticks, and the size its section
 /// comes to (FORMAT.md, "Blocks"): `step`, the first edge, then each later interval over `step`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct EdgeRun {
     ticks: Vec<i64>,
     /// The greatest common divisor of the intervals that are not zero; 0 while there is none.
     step: u64,
     /// The intervals' bytes over `step`.
     intervals: usize,
-    /// How many intervals have each bit length, 0 to 64: a smaller step's bytes come from these.
-    lengths: Box<[u32; 65]>,
-}
-
-impl Default for EdgeRun {
-    fn default() -> Self {
-        Self {
-            ticks: Vec::new(),
-            step: 0,
-            intervals: 0,
-            lengths: Box::new([0; 65]),
-        }
-    }
+    /// The intervals' own bytes, over a step of 1: the most any step makes of them.
+    whole: usize,
 }
 
 /// The inverse of `a`, odd, modulo 2^64: `a × it` is 1. Each step of Newton's method doubles the
@@ -383,18 +376,52 @@ fn odd_inverse(a: u64) -> u64 {
     x
 }
 
-/// Bits in `v`: 0 for 0.
-fn bit_length(v: u64) -> usize {
-    64 - v.leading_zeros() as usize
+/// The bytes the intervals between `ticks`, none of them negative, take over `step`, a divisor of
+/// each: one, and one more for each `step × 2^7j` an interval reaches. Counted in passes the
+/// compiler vectorises.
+fn interval_bytes(ticks: &[i64], step: u64) -> usize {
+    const RUN: usize = 512;
+    let mut bytes = ticks.len().saturating_sub(1);
+    for from in (0..bytes).step_by(RUN) {
+        let run = &ticks[from..ticks.len().min(from + RUN + 1)];
+        let intervals = || run[1..].iter().zip(run).map(|(b, a)| (b - a) as u64);
+        let any = intervals().fold(0, |any, i| any | i);
+        for j in 1..10 {
+            let Some(reach) = step.checked_mul(1 << (7 * j)).filter(|&r| r <= any) else {
+                break;
+            };
+            // Both are below 2^63, so the difference's top bit says that the interval is less.
+            let less: u64 = intervals().map(|i| i.wrapping_sub(reach) >> 63).sum();
+            bytes += run.len() - 1 - less as usize;
+        }
+    }
+    bytes
 }
 
 impl EdgeRun {
     fn of(ticks: &[i64]) -> Self {
         let mut run = Self::default();
-        for &t in ticks {
-            run.push(t);
-        }
+        run.extend(ticks);
         run
+    }
+
+    /// Keeps the edges before the one at `at`, and returns the others.
+    fn split_off(&mut self, at: usize) -> Self {
+        if at == self.ticks.len() {
+            return Self::default();
+        }
+        let rest = Self::of(&self.ticks[at..]);
+        *self = Self::of(&self.ticks[..at]);
+        rest
+    }
+
+    /// Becomes `next`. An empty one fills the list there is, which took as long to grow as to fill.
+    fn go_on_as(&mut self, next: Self) {
+        let mut ticks = std::mem::replace(self, next).ticks;
+        if self.ticks.is_empty() {
+            ticks.clear();
+            self.ticks = ticks;
+        }
     }
 
     fn step(&self) -> u64 {
@@ -409,48 +436,20 @@ impl EdgeRun {
         }
     }
 
-    /// Whether an edge taken in could make the section larger than `limit`: each number it codes
-    /// takes at most 10 bytes, and a smaller step codes every interval again.
-    fn may_pass(&self, limit: usize) -> bool {
-        self.size().saturating_add(10) > limit
-            || self.ticks.len().saturating_add(2).saturating_mul(10) > limit
+    /// Whether `more` edges taken in could make the section larger than `limit`: each number it
+    /// codes takes at most 10 bytes, and no step makes more of the intervals than their own bytes.
+    fn may_pass(&self, more: usize, limit: usize) -> bool {
+        let numbers = more.saturating_add(2).saturating_mul(10);
+        self.whole.saturating_add(numbers) > limit
     }
 
-    /// The intervals' bytes over `step`, a divisor of each. An interval over `step` takes a byte,
-    /// and one more for each `step × 2^7j` it reaches. The intervals' bit lengths say which reach
-    /// each such bound, except where the bound falls inside a bit length some interval has: that
-    /// length's intervals are read.
-    fn coded(&self, step: u64) -> usize {
-        let mut bytes = self.ticks.len().saturating_sub(1);
-        let (mut read, mut reads) = ([0u64; 9], 0);
-        for j in 1..10 {
-            let Some(reach) = step.checked_mul(1 << (7 * j)) else {
-                break;
-            };
-            let b = bit_length(reach);
-            let longer: usize = self.lengths[b + 1..].iter().map(|&c| c as usize).sum();
-            if reach.is_power_of_two() {
-                bytes += longer + self.lengths[b] as usize;
-            } else if self.lengths[b] == 0 {
-                bytes += longer;
-            } else {
-                bytes += longer;
-                read[reads] = reach;
-                reads += 1;
-            }
+    /// The step once an interval of `interval` is in.
+    fn step_with(&self, interval: u64) -> u64 {
+        if self.step == 1 {
+            1
+        } else {
+            gcd(self.step, interval)
         }
-        if reads > 0 {
-            for w in self.ticks.windows(2) {
-                let interval = (w[1] - w[0]) as u64;
-                for &reach in &read[..reads] {
-                    // `reach` lies inside the length's span, so only that length's intervals
-                    // reach it without being counted above.
-                    bytes +=
-                        usize::from(interval >= reach && bit_length(interval) == bit_length(reach));
-                }
-            }
-        }
-        bytes
     }
 
     /// The section's size with an edge at `tick`, no earlier than the last, taken in.
@@ -460,11 +459,11 @@ impl EdgeRun {
         };
         let first = self.ticks[0];
         let interval = (tick - last) as u64;
-        let step = gcd(self.step, interval);
+        let step = self.step_with(interval);
         let intervals = if step == self.step {
             self.intervals + uleb_len(interval / self.step())
         } else {
-            self.coded(step.max(1)) + uleb_len(interval / step.max(1))
+            interval_bytes(&self.ticks, step.max(1)) + uleb_len(interval / step.max(1))
         };
         uleb_len(step.max(1)) + uleb_len(first as u64) + intervals
     }
@@ -473,14 +472,14 @@ impl EdgeRun {
     fn push(&mut self, tick: i64) -> usize {
         if let Some(&last) = self.ticks.last() {
             let interval = (tick - last) as u64;
-            let step = gcd(self.step, interval);
+            let step = self.step_with(interval);
             self.ticks.push(tick);
-            self.lengths[bit_length(interval)] += 1;
+            self.whole += uleb_len(interval);
             if step != self.step {
                 // A smaller step codes every interval again, at most 64 times a block: the step
                 // only shrinks, by a factor of 2 at least each time.
                 self.step = step;
-                self.intervals = self.coded(self.step());
+                self.intervals = interval_bytes(&self.ticks, self.step());
             } else {
                 self.intervals += uleb_len(interval / self.step());
             }
@@ -488,6 +487,50 @@ impl EdgeRun {
             self.ticks.push(tick);
         }
         self.size()
+    }
+
+    /// `push` for each of `ticks`, in order.
+    fn extend(&mut self, ticks: &[i64]) {
+        let mut rest = ticks;
+        while let Some(&next) = rest.first() {
+            let n = self.on_step(rest);
+            if n == 0 {
+                // It sets the step, or makes it smaller: at most 64 times a block.
+                self.push(next);
+                rest = &rest[1..];
+                continue;
+            }
+            let last = self.ticks.len() - 1;
+            self.ticks.extend_from_slice(&rest[..n]);
+            let whole = interval_bytes(&self.ticks[last..], 1);
+            self.whole += whole;
+            self.intervals += match self.step {
+                1 => whole,
+                step => interval_bytes(&self.ticks[last..], step),
+            };
+            rest = &rest[n..];
+        }
+    }
+
+    /// How many of `ticks`, from the first on, leave the step as it is.
+    fn on_step(&self, ticks: &[i64]) -> usize {
+        let mut before = match self.ticks.last() {
+            Some(&last) if self.step > 0 => last,
+            _ => return 0,
+        };
+        if self.step == 1 {
+            return ticks.len();
+        }
+        // The interval times the inverse of the step's odd part, turned right by its factors of 2,
+        // is the quotient where the step divides it, and past every quotient where it doesn't.
+        let shift = self.step.trailing_zeros();
+        let inverse = odd_inverse(self.step >> shift);
+        let most = u64::MAX / self.step;
+        let off = |&tick: &i64| {
+            let interval = (tick - std::mem::replace(&mut before, tick)) as u64;
+            interval.wrapping_mul(inverse).rotate_right(shift) > most
+        };
+        ticks.iter().position(off).unwrap_or(ticks.len())
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -501,8 +544,17 @@ impl EdgeRun {
         // factors of 2 and a product with the inverse of its odd part, modulo 2^64.
         let shift = step.trailing_zeros();
         let inverse = odd_inverse(step >> shift);
-        for w in self.ticks.windows(2) {
-            put_uleb(out, (((w[1] - w[0]) as u64) >> shift).wrapping_mul(inverse));
+        let over = |a: i64, b: i64| (((b - a) as u64) >> shift).wrapping_mul(inverse);
+        const RUN: usize = 64;
+        for from in (0..self.ticks.len() - 1).step_by(RUN) {
+            let run = &self.ticks[from..self.ticks.len().min(from + RUN + 1)];
+            let intervals = || run.iter().zip(&run[1..]).map(|(&a, &b)| over(a, b));
+            // A fast wire's intervals take a byte each, whole runs of them written at once.
+            if intervals().fold(0, |any, i| any | i) < 0x80 {
+                out.extend(intervals().map(|i| i as u8));
+            } else {
+                intervals().for_each(|i| put_uleb(out, i));
+            }
         }
     }
 }
@@ -1652,7 +1704,9 @@ impl Writer {
     fn size_with(&self, c: usize, edge: Option<i64>) -> usize {
         let ch = &self.chans[c];
         match (&ch.data, edge) {
-            (Data::Digital(d), Some(tick)) if d.open.may_pass(MAX_BLOCK) => d.open.size_with(tick),
+            (Data::Digital(d), Some(tick)) if d.open.may_pass(1, MAX_BLOCK) => {
+                d.open.size_with(tick)
+            }
             (Data::Digital(_), Some(_)) => 0,
             (Data::Analog(a), _) => ch.size + a.coding.sample_len(),
             (Data::Digital(_), None) => unreachable!("a digital channel's item is an edge"),
@@ -1856,6 +1910,79 @@ impl Writer {
         self.before_item(c, t, Some(tick))?;
         let size = self.take_edge::<true>(c, tick, t);
         self.after_item(c, t, size)
+    }
+
+    /// `edge` for each of `ticks`, in order: the file is the one those calls would write. A
+    /// recorder with many edges at hand gives them here, at a fraction of those calls' cost. Where
+    /// an edge is refused, those before it are in.
+    pub fn edges(&mut self, c: usize, ticks: &[i64]) -> Result<(), WriteError> {
+        ticks
+            .chunks(EDGES_AT_ONCE)
+            .try_for_each(|some| match self.lets_in(c, some) {
+                Some(span) => self.take_edges(c, some, span),
+                // One at a time, which says what is wrong with the one refused.
+                None => some.iter().try_for_each(|&tick| self.edge(c, tick)),
+            })
+    }
+
+    /// Takes edges of channel `c` that `lets_in` let in, from its first axis tick to its last.
+    fn take_edges(
+        &mut self,
+        c: usize,
+        ticks: &[i64],
+        (first, last): (i64, i64),
+    ) -> Result<(), WriteError> {
+        let ch = &mut self.chans[c];
+        let Data::Digital(d) = &mut ch.data else {
+            unreachable!("only a digital channel lets edges in")
+        };
+        d.open.extend(ticks);
+        d.last_edge = ticks[ticks.len() - 1];
+        d.edges += ticks.len() as u64;
+        ch.hasher.edges(ticks);
+        let ladder = self.ochans[c].ladder.as_mut();
+        let ladder = ladder.expect("a ladder until the finish");
+        if ch.map.is_identity() {
+            ladder.edges(ticks, ticks);
+        } else {
+            let axis: Vec<i64> = ticks.iter().map(|&k| ch.map.axis_saturating(k)).collect();
+            ladder.edges(ticks, &axis);
+        }
+        if ch.items == 0 {
+            ch.first_tick = first;
+        }
+        ch.items += ticks.len() as u32;
+        ch.size = d.open.size();
+        ch.last_tick = last;
+        self.mark_full(c)?;
+        if self.queue.is_empty() {
+            return Ok(());
+        }
+        // What the single calls would compress, so no more waits than after them.
+        self.compress(ticks.len() * SLICE)
+    }
+
+    /// The first and last axis tick of `ticks`, source ticks of digital channel `c`, where `edge`
+    /// would take every one of them and close no block between them.
+    fn lets_in(&self, c: usize, ticks: &[i64]) -> Option<(i64, i64)> {
+        let (&first, &last) = (ticks.first()?, ticks.last()?);
+        let ch = self.chans.get(c)?;
+        let Data::Digital(d) = &ch.data else {
+            return None;
+        };
+        let in_order = first >= d.start.max(d.last_edge)
+            && d.last_gap.is_none_or(|g| first > g.to)
+            && ticks.is_sorted();
+        if self.failed.is_some()
+            || self.options.promise_with_items
+            || !in_order
+            || d.open.may_pass(ticks.len(), MAX_BLOCK)
+        {
+            return None;
+        }
+        // The mapping keeps their order, so the rest lie between these two.
+        let (from, to) = (self.place(c, first).ok()?, self.place(c, last).ok()?);
+        (from >= self.promise_of(c).max(ch.start)).then_some((from, to))
     }
 
     /// Takes an edge of digital channel `c` at source tick `tick`, axis tick `t`, that the
@@ -2608,14 +2735,8 @@ impl Writer {
                     .open
                     .ticks
                     .partition_point(|&k| map.axis_saturating(k) < end);
-                let (closing, kept) = if split == d.open.ticks.len() {
-                    (std::mem::take(&mut d.open), EdgeRun::default())
-                } else {
-                    (
-                        EdgeRun::of(&d.open.ticks[..split]),
-                        EdgeRun::of(&d.open.ticks[split..]),
-                    )
-                };
+                let kept = d.open.split_off(split);
+                let closing = &d.open;
                 debug_assert!(copied.is_none() || kept.ticks.is_empty());
                 let raw = copied.unwrap_or_else(|| {
                     let mut raw = Vec::with_capacity(closing.size());
@@ -2636,7 +2757,7 @@ impl Writer {
                 listed = Placed::Gaps(c, gaps);
                 let n = closing.ticks.len();
                 let size = kept.size();
-                d.open = kept;
+                d.open.go_on_as(kept);
                 (raw, word, n as u32, size)
             }
             Data::Analog(a) => {
@@ -4014,7 +4135,7 @@ mod tests {
             unreachable!()
         };
         // A step byte, the first edge's byte and these: one more interval's byte passes 4 MiB.
-        d.open.intervals = MAX_BLOCK - 2;
+        (d.open.intervals, d.open.whole) = (MAX_BLOCK - 2, MAX_BLOCK - 2);
         assert!(matches!(
             w.sample(0, 2u64),
             Err(WriteError::BlockFull { tick: 1, .. })
@@ -4031,7 +4152,7 @@ mod tests {
         let Data::Digital(d) = &mut w.chans[1].data else {
             unreachable!()
         };
-        d.open.intervals = MAX_BLOCK - 2;
+        (d.open.intervals, d.open.whole) = (MAX_BLOCK - 2, MAX_BLOCK - 2);
         w.promise_channel(0, 2).unwrap();
         w.promise_channel(1, 8).unwrap();
         w.sample(0, 3u64).unwrap();
@@ -4122,9 +4243,13 @@ mod tests {
     /// integers, whatever the step: odd, even, a power of two, or 1.
     #[test]
     fn a_section_codes_each_interval_over_the_step() {
+        // Runs of a byte each, one with a 200 among them, and longer ones.
+        let bytes = (0..150).map(|k| 1 + k % 127);
+        let quotients: Vec<i64> = (bytes.clone().chain([200]).chain(bytes))
+            .chain([5, 5, 6, 12, 300, 301, 16_400, 1 << 20])
+            .collect();
         for step in [1u64, 2, 3, 96, 960, 1 << 20, 7 * 128, 3 << 40] {
-            let ticks: Vec<i64> = [5i64, 5, 6, 12, 300, 301, 16_400, 1 << 20]
-                .iter()
+            let ticks: Vec<i64> = (quotients.iter())
                 .scan(1_000i64, |t, &q| {
                     *t += q * step as i64;
                     Some(*t)
