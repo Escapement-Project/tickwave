@@ -12,15 +12,16 @@ mod seek;
 
 use crate::cursors;
 use crate::dialog::{Configured, Dialog, DialogState, Stack};
-use crate::graph::{
-    self as graphs, CitedLook, CitedMarker, DecodedPaint, Driven, EASE, Graph, Shown, View,
-};
+use crate::draw::DecodedPaint;
+use crate::graph::{self as graphs, EASE, Graph, Shown};
 use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
+use crate::layout::View;
+use crate::notes::{CitedLook, CitedMarker};
 use crate::palette::Palette;
 use crate::panel::{Analysis as PanelAnalysis, Panel, PanelState, Seat, Sought, Spans, menu_item};
-use crate::state::Window;
+use crate::state::{Step, Window};
 use crate::track::{self, Track, Under, decoder_roles, driver_paints, track_height};
 use crate::viewer::{Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_under};
 use egui::emath::TSTransform;
@@ -37,6 +38,7 @@ use escapement_tickwave_present::decoding::{Open, Read, ReadOf};
 use escapement_tickwave_present::{self as present, Kept};
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::roles::Driven;
 use escapement_tickwave_view::{self as view, Recording};
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -52,7 +54,7 @@ pub use escapement_tickwave_present::decoding::{
     AHEAD_AT_MOST, BindFailure, DecodeOptions, Reached, WINDOW_ITEMS_AT_MOST,
 };
 pub(crate) use escapement_tickwave_present::decoding::{
-    Asked, Change, Running, SpanFor, bring, shown_as, tab_added, why_none_shown,
+    Asked, Change, Running, SpanFor, bring, tab_added, why_none_shown,
 };
 #[cfg(test)]
 pub(crate) use escapement_tickwave_present::decoding::{Chain, Lane, Listing, Record, cite};
@@ -1194,29 +1196,6 @@ struct Seek {
     fresh: bool,
     /// The window it last looked in: the reader moving it ends the seek.
     seen: Range<i64>,
-}
-
-/// Which way `Decode::step` goes from the selected decoded item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Step {
-    Previous,
-    Next,
-}
-
-impl Step {
-    fn index(self) -> usize {
-        match self {
-            Step::Previous => 0,
-            Step::Next => 1,
-        }
-    }
-
-    fn word(self) -> &'static str {
-        match self {
-            Step::Previous => "previous",
-            Step::Next => "next",
-        }
-    }
 }
 
 /// The decoded item selected: its citation, its kind's name, its words, and its ticks on the axis.

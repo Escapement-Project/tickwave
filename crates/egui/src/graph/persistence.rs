@@ -19,13 +19,11 @@ use escapement_tickwave_view::readouts::{format_marks, widest_mark};
 use escapement_tickwave_view::roles::Dash;
 use escapement_tickwave_view::scale::{Rounded, ScaleLimits, ValueRange, edge_place};
 
-use super::{
-    AXIS_HEIGHT, Folded, FoldedAnchor, Graph, KEY_GAP, KEY_PAD, KEY_SWATCH, MARKS_GAP, Memory,
-    Shown, View, resolution, shown_name,
-};
+use super::{Folded, FoldedAnchor, Graph, Memory, Shown, resolution};
 use crate::cursors::paint_ticks;
 use crate::draw::{self, AXIS_GAP};
-use crate::palette::Palette;
+use crate::layout::{AXIS_HEIGHT, KEY_GAP, KEY_PAD, MARKS_GAP, View, shown_name};
+use crate::palette::{KEY_SWATCH, Palette};
 use crate::viewer::{Facts, FoldAsk, FoldState, Folding};
 
 /// Room over the first row, as the web's persistence plot's `ROWS_TOP`.

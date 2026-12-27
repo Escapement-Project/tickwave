@@ -7,7 +7,11 @@ use escapement_tickwave_view::format::annotations::Colour;
 use escapement_tickwave_view::overlay::{self, Overlay, TraceColour};
 use escapement_tickwave_view::roles::{Dash, Host, rgb};
 
-use crate::graph::KEY_SWATCH;
+/// An overlaid row's key's swatches are at least this long, as the web view's.
+pub(crate) const KEY_SWATCH: f32 = 18.0;
+/// A provisional window's dash and the gap after it, in points: a track's outlines of its items,
+/// and the decoded paint from them.
+pub(crate) const PROVISIONAL_DASH: [f32; 2] = [3.0, 2.0];
 
 /// Every colour, font, opacity and line weight the graph uses; it has none of its own. A host
 /// starts from `from_visuals` and sets what its own tokens give.

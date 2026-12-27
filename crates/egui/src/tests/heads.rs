@@ -11,7 +11,7 @@ use escapement_tickwave_view::shape::key_step;
 
 use super::shape::{PER, asked, landed_moved, pulsed, shape, shaped};
 use super::*;
-use crate::graph::HEAD;
+use crate::layout::HEAD;
 use crate::{ShapeChange, Window};
 
 const DIO0: usize = 3;

@@ -26,7 +26,7 @@ use escapement_tickwave_view::shade;
 
 use crate::graph::Shown;
 use crate::grip;
-use crate::palette::Palette;
+use crate::palette::{PROVISIONAL_DASH, Palette};
 
 pub use escapement_tickwave_present::{
     Density, Kept, Labels, closed_condition, condition, driver_paint as driver_paints,
@@ -35,8 +35,8 @@ pub use escapement_tickwave_present::{
 /// A row's height, as a lane's.
 pub const ROW: f32 = 24.0;
 /// A provisional item's dashed outline: its dashes and the gaps between them, in points.
-const DASH: f32 = crate::draw::PROVISIONAL_DASH[0];
-const GAP: f32 = crate::draw::PROVISIONAL_DASH[1];
+const DASH: f32 = PROVISIONAL_DASH[0];
+const GAP: f32 = PROVISIONAL_DASH[1];
 const PAD: f32 = 3.0;
 const HATCH: f32 = 6.0;
 /// Room in the gutter at either side of its names, and between a track's name and its rows'.

@@ -8,7 +8,7 @@ use egui::{Color32, Pos2, Shape, pos2, vec2};
 use escapement_tickwave_view::{Answer, Drawn, MarkerCursor};
 
 use super::*;
-use crate::graph::fitted;
+use crate::draw::fitted;
 use crate::{Window, Y};
 
 fn at(window: std::ops::Range<i64>) -> ViewState {
@@ -840,7 +840,7 @@ fn cursors_snap_on_the_clicked_lane_and_keep_the_drag_selection() {
     let ticks = |h: &Harness<'_, Host>| h.state().cursors.as_ref().unwrap().ticks();
     let edge = 5 * SECOND;
     let near = x_of(&h, edge) + 4.0;
-    let view = crate::graph::View::new(range, layout.traced());
+    let view = crate::layout::View::new(range, layout.traced());
     let unsnapped = view.tick(near).round() as i64;
     assert_ne!(unsnapped, edge);
 
@@ -1323,7 +1323,7 @@ fn spans_in(h: &Harness<'_, Host>, clip: Rect, colour: Color32) -> Vec<(f32, f32
 
 #[test]
 fn an_overlays_shown_traces_take_one_row_where_the_earliest_of_them_is() {
-    use crate::probe::Row;
+    use crate::rows::Row;
     let sidecar = overlaid_sidecar(RAILS);
     let all = [V5, V3, V1, LOAD, POWER];
     let mut h = overlaid(Some(&sidecar), &all, 0..OVERLAID_LENGTH);
@@ -1674,7 +1674,7 @@ fn an_overlaid_rows_names_column_holds_its_label_its_key_and_its_marks_apart() {
     assert_eq!(words(&key), ["Rails", "V5", "V3", "V1"]);
     assert!((key[0].1.left() - left).abs() < 0.5);
     for ((_, rect), swatch) in key[1..].iter().zip([18.0, 20.0, 18.0]) {
-        let at = left + swatch + crate::graph::KEY_GAP;
+        let at = left + swatch + crate::layout::KEY_GAP;
         assert!(
             (rect.left() - at).abs() < 0.5,
             "{rect:?} after a swatch {swatch} long"
@@ -1690,7 +1690,7 @@ fn an_overlaid_rows_names_column_holds_its_label_its_key_and_its_marks_apart() {
     assert!(
         marks
             .iter()
-            .all(|(_, m)| m.left() >= key_right + crate::graph::MARKS_GAP - 0.5)
+            .all(|(_, m)| m.left() >= key_right + crate::layout::MARKS_GAP - 0.5)
     );
     // Each its own: the load's two marks a trace, stacked from the row's top and foot, I's
     // outermost, a swatch before each.

@@ -20,6 +20,7 @@ mod graph;
 pub mod grip;
 mod keyboard;
 pub mod keys;
+mod layout;
 pub mod modal;
 mod notes;
 mod palette;
@@ -41,16 +42,18 @@ pub use cursors::Cursors;
 #[cfg(feature = "decode")]
 pub use decode::{
     AHEAD_AT_MOST, Aliased, BindFailure, Bound, Decode, DecodeOptions, DecodeState, DecodedGraph,
-    ItemMenu, Look, Place, Progress, Reached, RecordLine, SelectedItem, Settings, Step, UNDER,
+    ItemMenu, Look, Place, Progress, Reached, RecordLine, SelectedItem, Settings, UNDER,
     WINDOW_ITEMS_AT_MOST,
 };
+pub use draw::DecodedPaint;
 pub use escapement_tickwave_view as view;
-pub use graph::{
-    ClickedNote, DecodedPaint, Driven, Extras, Flag, Folded, FoldedAnchor, Graph, Notes,
-    ShapeChange, Shown, TraceState,
-};
+pub use escapement_tickwave_view::roles::Driven;
+pub use graph::{Extras, Folded, FoldedAnchor, Graph, Notes, ShapeChange, Shown, TraceState};
+pub use notes::ClickedNote;
 pub use palette::Palette;
-pub use probe::Reading;
+pub use probe::{Flag, Reading};
+#[cfg(feature = "decode")]
+pub use state::Step;
 pub use state::{ShapeState, ViewState, Window, Y};
 pub use strip::Strip;
 pub use viewer::{Viewer, ViewerOptions};

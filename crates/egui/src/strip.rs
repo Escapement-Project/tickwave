@@ -9,8 +9,8 @@ use egui::{
 };
 
 use crate::draw;
-use crate::graph::View;
 use crate::grip;
+use crate::layout::View;
 use crate::palette::Palette;
 use crate::state::{ViewState, Window};
 use crate::viewer::Viewer;

@@ -15,11 +15,12 @@ use escapement_tickwave_view::readouts::format_interval;
 use escapement_tickwave_view::shape::{held_keep, key_step, snap};
 use escapement_tickwave_view::{ChannelKind, Drawn};
 
-use super::{Graph, Head, Layout, Memory, ShapeChange, View, shown_name};
+use super::{Graph, Memory, ShapeChange};
 use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
-use crate::probe::Row;
+use crate::layout::{Head, Layout, View, shown_name};
+use crate::rows::Row;
 use crate::viewer::{Facts, Held};
 
 /// A grip's width, at the names column's left, as the web view's `GRIP_PX`.

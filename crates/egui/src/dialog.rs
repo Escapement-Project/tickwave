@@ -24,10 +24,9 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_present::decoding::settings::{self, Given, Typed, default_of, typed};
 use escapement_tickwave_present::decoding::{
-    Change, Running, held, not_bound, on_channels, preset_says, table_of,
+    Change, Running, held, not_bound, on_channels, preset_says, shown_as, table_of,
 };
 
-use crate::decode::shown_as;
 use crate::keys::{self, KEYS};
 use crate::modal::{self, Rows};
 use crate::palette::Palette;

@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use escapement_tickwave_view::format::annotations::{Colour, Included, Role};
@@ -20,15 +20,17 @@ use escapement_tickwave_view::readouts::finest_step;
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{
-    Answer, Bytes, Cache, ChannelInfo, Error, MarkerAnswer, MarkerQuery, Query, Recording, notes,
+    Answer, Bytes, Cache, ChannelInfo, Drawn, Error, MarkerAnswer, MarkerQuery, Query, Recording,
+    StripAnswer, notes,
 };
 
-use crate::cursors::{Found, PendingSeek, SEEKS, Seek};
-use crate::graph;
 use crate::state::Window;
 
+mod edge;
 mod fold;
 
+pub(crate) use edge::{Found, PendingSeek, Seek};
+use edge::{SeekJob, Seeks, seek_job};
 #[cfg(feature = "decode")]
 pub(crate) use fold::{Fed, FoldPost};
 pub(crate) use fold::{FoldAsk, FoldState, Folding};
@@ -125,8 +127,54 @@ pub(crate) struct Held {
     /// keep to one. The identity in a sketch, which reads nothing past the footer.
     pub maps: Arc<[Mapping]>,
     /// The values over the extent of each channel the request asks a strip or a fallback of
-    /// (`graph::wholes`), worked out once rather than at every frame.
+    /// (`wholes`), worked out once rather than at every frame.
     pub wholes: Arc<[(usize, Option<ValueRange>)]>,
+}
+
+/// The values over the extent of each channel `request` asks a strip or a fallback of, from its
+/// columns in `answer`: their least and greatest, as the web view's `Track.wholeRange` gives them
+/// before zero and rounding; None until they hold a value. The strip's channel first, then each
+/// fallback's: a channel takes its first. `Held` keeps them for `raw_whole`.
+pub(crate) fn wholes(request: &Request, answer: &Answer) -> Arc<[(usize, Option<ValueRange>)]> {
+    let strip = (request.strip).map(|(c, _)| (c, answer.strip.as_ref()));
+    let fallbacks =
+        (request.fallbacks.iter().enumerate()).map(|(i, &(c, _))| (c, answer.fallbacks.get(i)));
+    (strip.into_iter().chain(fallbacks))
+        .map(|(c, over)| (c, over.and_then(extremes)))
+        .collect()
+}
+
+/// An analog strip's least and greatest finite value, None where it holds none.
+fn extremes(over: &StripAnswer) -> Option<ValueRange> {
+    let Drawn::Analog { columns, .. } = &over.channel else {
+        return None;
+    };
+    let finite = |v: &&f64| v.is_finite();
+    let lo = columns
+        .min
+        .iter()
+        .filter(finite)
+        .fold(f64::INFINITY, |a, &b| a.min(b));
+    let hi = columns
+        .max
+        .iter()
+        .filter(finite)
+        .fold(f64::NEG_INFINITY, |a, &b| a.max(b));
+    (lo <= hi).then_some(ValueRange { lo, hi })
+}
+
+/// Channel `channel`'s values over the extent in the answer held (`wholes`), reaching zero with
+/// `include_zero`. None until they hold a value.
+pub(crate) fn raw_whole(held: &Held, channel: usize, include_zero: bool) -> Option<ValueRange> {
+    let (_, whole) = held.wholes.iter().find(|(c, _)| *c == channel)?;
+    let ValueRange { lo, hi } = (*whole)?;
+    Some(match include_zero {
+        true => ValueRange {
+            lo: lo.min(0.0),
+            hi: hi.max(0.0),
+        },
+        false => ValueRange { lo, hi },
+    })
 }
 
 /// A pulse a graph asks to have the edges it lacks found, once the pointer has rested in it. Its
@@ -234,28 +282,6 @@ struct Job {
     cancel: Arc<AtomicBool>,
     /// The answer held for the same request, which the job extends where it can.
     held: Option<Held>,
-}
-
-struct SeekJob {
-    seek: Seek,
-    cancel: Arc<AtomicBool>,
-    answer: Sender<Found>,
-}
-
-/// The edges the cursors look for.
-#[derive(Default)]
-struct Seeks {
-    pending: [Option<SeekJob>; SEEKS],
-    running: Option<Arc<AtomicBool>>,
-}
-
-impl Seeks {
-    fn cancel(&mut self) {
-        self.pending = Default::default();
-        if let Some(cancel) = &self.running {
-            cancel.store(true, Ordering::Relaxed);
-        }
-    }
 }
 
 struct Slot {
@@ -428,7 +454,7 @@ impl Slot {
                     self.fold.counts.landed_at.push(self.fold.counts.slices);
                 }
                 self.held = Some(Held {
-                    wholes: graph::wholes(&job.request, &answer),
+                    wholes: wholes(&job.request, &answer),
                     request: job.request,
                     moves: Arc::clone(&self.moves),
                     #[cfg(feature = "live")]
@@ -1403,35 +1429,6 @@ fn shape_job<'s>(
     slot
 }
 
-/// Finds the edge `job` looks for, unless it is cancelled, and sends it to the graph that asked.
-fn seek_job<'s>(
-    shared: &'s Shared,
-    mut slot: MutexGuard<'s, Slot>,
-    job: SeekJob,
-) -> MutexGuard<'s, Slot> {
-    if job.cancel.load(Ordering::Relaxed) {
-        return slot;
-    }
-    slot.seeks.running = Some(Arc::clone(&job.cancel));
-    drop(slot);
-    let found = catch_unwind(AssertUnwindSafe(|| {
-        job.seek.find(&shared.read(), &job.cancel)
-    }));
-    slot = shared.slot();
-    slot.seeks.running = None;
-    let found = match found {
-        _ if job.cancel.load(Ordering::Relaxed) => Found::Dropped,
-        Ok(Ok(Some((tick, channel)))) => Found::Edge(tick, channel),
-        Ok(Ok(None)) => Found::None,
-        Ok(Err(e)) => Found::Failed(e.to_string()),
-        Err(_) => Found::Failed("the search stopped on a fault".into()),
-    };
-    if job.answer.send(found).is_ok() {
-        shared.ctx.request_repaint();
-    }
-    slot
-}
-
 /// Measures the pulse `m` that ask `ask` wants measured, and lands it unless it is cancelled.
 fn measure_job<'s>(
     shared: &'s Shared,
@@ -1634,7 +1631,7 @@ fn sketch(shared: &Shared, job: &Job, live: bool) {
     }
     slot.sketch = Some(Held {
         maps: vec![Mapping::IDENTITY; job.request.channels.len()].into(),
-        wholes: graph::wholes(&job.request, &answer),
+        wholes: wholes(&job.request, &answer),
         request: Arc::clone(&job.request),
         moves: Arc::clone(&slot.moves),
         #[cfg(feature = "live")]
@@ -1756,7 +1753,7 @@ mod tests {
             moves: Arc::new([]),
             generation: 1,
             query: Arc::new(q.clone()),
-            wholes: crate::graph::wholes(&follow, &a),
+            wholes: super::wholes(&follow, &a),
             answer: Arc::new(a.clone()),
             maps: Arc::new([Mapping::IDENTITY]),
         };
@@ -1781,5 +1778,83 @@ mod tests {
         assert!(s.land(job, Ok(Ok((b, r, Arc::new([Mapping::IDENTITY]))))));
         assert_eq!(s.held.as_ref().map(|h| h.generation), Some(2));
         assert_eq!(s.landed, [(2, 2)]);
+    }
+}
+
+#[cfg(test)]
+mod wholes {
+    use std::sync::atomic::AtomicBool;
+
+    use escapement_tickwave_view::format::mapping::Mapping;
+    use escapement_tickwave_view::{Cache, Recording};
+
+    use super::*;
+    use crate::tests::{EN, OVERLAID, OVERLAID_LENGTH, POWER, V3, V5};
+
+    /// The whole range held for a channel is its strip's or fallback's columns' least and
+    /// greatest finite value, as the graph folded them at each frame, and reaches zero only where
+    /// the graph asks.
+    #[test]
+    fn the_whole_range_held_is_its_columns_least_and_greatest() {
+        let rec = Recording::open(Arc::new(OVERLAID.to_vec()), Cache::new(1 << 20)).unwrap();
+        let request = Request {
+            window: Window::At(0..OVERLAID_LENGTH),
+            now: None,
+            columns: 16,
+            channels: vec![V5],
+            flags: Vec::new(),
+            strip: Some((V5, 64)),
+            fallbacks: vec![(V3, 64), (POWER, 64)],
+            measures_window: true,
+            selection: None,
+            markers: MarkerQuery::default(),
+        };
+        let query = request.query(rec.extent().as_ref(), false);
+        let answer = rec.query(&query, &AtomicBool::new(false)).unwrap();
+        let held = Held {
+            wholes: wholes(&request, &answer),
+            request: Arc::new(request),
+            moves: Arc::new([]),
+            #[cfg(feature = "live")]
+            generation: 1,
+            query: Arc::new(query),
+            answer: Arc::new(answer.clone()),
+            maps: Arc::new([Mapping::IDENTITY; 3]),
+        };
+        let by_hand = |over: &StripAnswer| {
+            let Drawn::Analog { columns, .. } = &over.channel else {
+                panic!("not analog");
+            };
+            let finite = |v: &[f64]| {
+                v.iter()
+                    .copied()
+                    .filter(|v| v.is_finite())
+                    .collect::<Vec<_>>()
+            };
+            let lo = finite(&columns.min)
+                .into_iter()
+                .fold(f64::INFINITY, f64::min);
+            let hi = finite(&columns.max)
+                .into_iter()
+                .fold(f64::NEG_INFINITY, f64::max);
+            ValueRange { lo, hi }
+        };
+        let strips = [
+            (V5, answer.strip.as_ref().unwrap()),
+            (V3, &answer.fallbacks[0]),
+            (POWER, &answer.fallbacks[1]),
+        ];
+        for (c, over) in strips {
+            let want = by_hand(over);
+            assert_eq!(raw_whole(&held, c, false), Some(want), "channel {c}");
+            let zero = ValueRange {
+                lo: want.lo.min(0.0),
+                hi: want.hi.max(0.0),
+            };
+            assert_eq!(raw_whole(&held, c, true), Some(zero), "channel {c}");
+        }
+        // V5's values lie above zero: reaching zero moves its least.
+        assert_ne!(raw_whole(&held, V5, true), raw_whole(&held, V5, false));
+        assert_eq!(raw_whole(&held, EN, false), None, "asked of neither");
     }
 }

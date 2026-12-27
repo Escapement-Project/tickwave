@@ -10,27 +10,29 @@ use egui::{
     StrokeKind, Ui, Vec2, Widget, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_view::columns::Grid;
-use escapement_tickwave_view::format::annotations::{Annotation, OverlayScale, Role};
+use escapement_tickwave_view::format::annotations::{OverlayScale, Role};
 use escapement_tickwave_view::overlay::{self, Overlay, RowOf};
 use escapement_tickwave_view::readouts::{format_marks_said, widest_mark};
 use escapement_tickwave_view::scale::{
     Marks, Rounded, ScaleLimits, ValueRange, edge_place, range_marks, rounded, scale_limits,
 };
-use escapement_tickwave_view::{
-    Answer, ChannelKind, Drawn, MarkerCursor, MarkerQuery, NoteLane, Resolution, StripAnswer,
-};
+use escapement_tickwave_view::{ChannelKind, MarkerCursor, MarkerQuery, NoteLane, Resolution};
 
 use crate::cursors::{self, Cursors, Hold, Near, Span, Step, Stepped};
-use crate::draw::{self, Trace};
+use crate::draw::{self, Decoded, DecodedPaint, Trace, fitted};
 use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
-use crate::notes;
+use crate::layout::{
+    AXIS_HEIGHT, HEAD, Head, KEY_GAP, KEY_PAD, Layout, MARKS_GAP, Overlaid, Shifts, View,
+    row_label, shown_name,
+};
+use crate::notes::{self, ClickedNote, NOTE_LANES, notes_height};
 use crate::palette::Palette;
-use crate::probe::{self, Probed, REST, Reading, Row};
-use crate::rows::{self, Sized};
+use crate::probe::{self, Flag, Probed, REST, Reading};
+use crate::rows::{self, Row, Sized};
 use crate::state::{Kept, ShapeState, ViewState, Window, Y};
-use crate::viewer::{Facts, Held, Landed, Measured, Request, Viewer};
+use crate::viewer::{Facts, Held, Landed, Measured, Request, Viewer, raw_whole};
 
 mod persistence;
 mod shaping;
@@ -64,20 +66,7 @@ const NO_DIGITAL: &str = "No digital channel to step along";
 /// The closest zoom: this many points a tick.
 const MAX_POINTS_PER_TICK: f64 = 40.0;
 const MAX_TICKS: f64 = (1u64 << 62) as f64;
-pub(crate) const AXIS_HEIGHT: f32 = 24.0;
-/// The notes' lane holds this many sub-lanes, each a label's row and its bracket under it.
-pub(crate) const NOTE_LANES: usize = 3;
-/// Room above and below the key's labels.
-const KEY_PAD: f32 = 3.0;
-/// An overlaid row's names column: its key's swatches at least this long, then this far to each
-/// trace's name, and the label and key this far from the marks, as the web view's.
-pub(crate) const KEY_SWATCH: f32 = 18.0;
-pub(crate) const KEY_GAP: f32 = 4.0;
-pub(crate) const MARKS_GAP: f32 = 10.0;
 const MIN_TRACE: f32 = 40.0;
-/// A group's head band (`ShapeState::set_groups`): its name at the labels' size, with room above
-/// and below, as the web view's `HEAD_PX`.
-pub(crate) const HEAD: f32 = 22.0;
 const MIN_NAMED_TRACE: f32 = 112.0;
 /// A zoom step's ease, in seconds: a decode view's tracks slide and fade over it too.
 pub(crate) const EASE: f64 = 0.15;
@@ -108,26 +97,6 @@ pub enum Notes {
     Annotated,
     Always,
     Never,
-}
-
-/// A digital channel that marks some of a trace's samples, as an instrument's "under range" does.
-/// Where it is high at a single sample's tick, the sample draws pale.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Flag<'a> {
-    /// The trace whose samples it marks, by its channel.
-    pub trace: usize,
-    /// The digital channel, high at the samples it marks.
-    pub channel: usize,
-    /// What the probe says on a second line where it reads such a sample, "under range" say. It is
-    /// the host's, since nothing in a recording says what a flag means; None for no line.
-    pub word: Option<&'a str>,
-}
-
-impl<'a> Flag<'a> {
-    /// The one of `flags` that marks channel `trace`'s samples.
-    pub(crate) fn of(flags: &'a [Flag<'a>], trace: usize) -> Option<&'a Flag<'a>> {
-        flags.iter().find(|f| f.trace == trace)
-    }
 }
 
 /// One or more analog or derived traces and digital lanes on a shared time axis, the traces first
@@ -234,55 +203,6 @@ impl TraceState {
     pub fn new(channel: usize) -> Self {
         Self { channel, y: Y::Fit }
     }
-}
-
-pub use escapement_tickwave_view::roles::Driven;
-
-/// One analysis's paint from decoded output: its stretches, the channels they paint (empty: every
-/// one), and the roles their indices name, the analysis's own.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DecodedPaint<'a> {
-    pub paints: &'a [Driven],
-    pub channels: &'a [String],
-    pub roles: &'a [Role],
-    /// The paints come from a window decoded ahead of the forward pass, as a track's
-    /// `provisional` says of its items: they draw at the palette's `pale`, dashed where their
-    /// role's look has no dash of its own.
-    pub provisional: bool,
-}
-
-/// Paint from decoded output, an analysis's at a time; and the aliases a decode resolves from a
-/// sidecar's aliases of decoded items.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Decoded<'a> {
-    pub paints: &'a [DecodedPaint<'a>],
-    pub cited: &'a [CitedMarker],
-}
-
-/// A sidecar's alias of a decoded item as a decode resolves it (ANNOTATIONS.md, "Decoded items"):
-/// the annotation it stands for, resolved while current, else its own fields at its anchor; the
-/// anchor, where it takes its sub-lane and its label in every state; its place in sidecar order;
-/// how it looks; and what the pointer resting on it shows.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct CitedMarker {
-    pub annotation: Annotation,
-    pub anchor: i64,
-    pub arrival: u64,
-    pub look: CitedLook,
-    pub hover: String,
-}
-
-/// How a cited alias draws: current, as any note; pending, pale and dashed, as a provisional
-/// window's items; missing, dashed in the attention ink. Each keeps its place in the lane.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(feature = "decode"),
-    expect(dead_code, reason = "a decode resolves markers pending or missing")
-)]
-pub(crate) enum CitedLook {
-    Current,
-    Pending,
-    Missing,
 }
 
 impl<'a> Graph<'a> {
@@ -416,7 +336,7 @@ impl<'a> Graph<'a> {
     /// Markers a decode resolves from the sidecar's aliases of decoded items, drawn with the
     /// recording's own, their labels in the same rows, which the graph keeps room for.
     #[cfg(feature = "decode")]
-    pub(crate) fn cited(mut self, markers: &'a [CitedMarker]) -> Self {
+    pub(crate) fn cited(mut self, markers: &'a [notes::CitedMarker]) -> Self {
         self.decoded.cited = markers;
         self
     }
@@ -781,128 +701,6 @@ struct Frame<'f> {
     tracks: Option<Rect>,
 }
 
-/// Where the graph's parts sit, in points.
-#[derive(Clone, Debug)]
-pub(crate) struct Layout {
-    pub rect: Rect,
-    /// The names column left of the plot, beside every row: the value scales beside the traces,
-    /// the lanes' names, and the rows' handles.
-    pub gutter: Rect,
-    /// Right of the names column, from the graph's top or the cursors' strip to the time axis:
-    /// what shows of the rows, and above them of the lane of notes where that is drawn.
-    pub plot: Rect,
-    /// The rows, which run on under the strip and the time axis where those are held in sight
-    /// (`Graph::layout`): `on_rows` says whether a point is on what shows of them.
-    pub traces: Vec<Rect>,
-    pub lanes: Vec<Rect>,
-    /// The rows from the top: an overlaid row's is its first trace's.
-    pub order: Vec<Row>,
-    /// The overlaid rows, whose traces share the first's rect in `traces`.
-    pub overlaid: Vec<Overlaid>,
-    /// The head bands of a graph that shapes grouped channels, from the top.
-    pub heads: Vec<Head>,
-    /// The strip across the graph's top that the cursors' flags lie in, in a graph with cursors.
-    pub strip: Option<Rect>,
-    pub axis: Rect,
-    /// The height the rows share, in a graph of a fixed height.
-    pub room: Option<f32>,
-    /// A label's row, a sub-lane's label among them.
-    pub label_row: f32,
-    /// A value scale's figure's row, which an overlaid row's marks stack in.
-    pub figure_row: f32,
-    /// The lane of notes, across the plot right over the first row, where it shows.
-    pub notes: Option<Rect>,
-    /// The key of the recording's paint roles, under the time axis: kept whenever the recording
-    /// declares a role, so its height never changes as the reader moves.
-    pub key: Option<Rect>,
-}
-
-impl Layout {
-    /// What shows of the rows and of their names, between the strip and the time axis.
-    pub(crate) fn rows(&self) -> Rect {
-        Rect::from_x_y_ranges(self.rect.x_range(), self.plot.y_range())
-    }
-
-    /// Whether `p` is beside what shows of the rows.
-    pub(crate) fn on_rows(&self, p: Pos2) -> bool {
-        self.plot.y_range().contains(p.y)
-    }
-
-    pub(crate) fn row(&self, r: Row) -> Rect {
-        match r {
-            Row::Trace(i) => self.traces[i],
-            Row::Lane(k) => self.lanes[k],
-        }
-    }
-
-    /// The overlaid row trace `i` is drawn in, if it is.
-    pub(crate) fn overlaid_of(&self, i: usize) -> Option<&Overlaid> {
-        (self.overlaid.iter()).find(|o| o.traces.iter().any(|&(t, _)| t == i))
-    }
-
-    /// Whether trace `i` is a later trace of an overlaid row, which has no row of its own: its
-    /// first trace's stands for the row.
-    pub(crate) fn later(&self, i: usize) -> bool {
-        self.overlaid_of(i).is_some_and(|o| o.traces[0].0 != i)
-    }
-
-    /// The row trace `i` is drawn in, its own or its overlaid row's first trace's.
-    pub(crate) fn lead(&self, i: usize) -> usize {
-        self.overlaid_of(i).map_or(i, |o| o.traces[0].0)
-    }
-}
-
-/// A group's head band, above a row whose group differs from the row's above: the group, by its
-/// place in the host's `ShapeState`, the row it heads, by its place in the order, and the band,
-/// across the names column and the plot.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Head {
-    pub group: usize,
-    pub place: usize,
-    pub rect: Rect,
-}
-
-/// An overlaid row's name: the overlay's label, else its traces' channel names, `names`, joined.
-pub(crate) fn row_label<'n>(o: &Overlay, names: impl IntoIterator<Item = &'n str>) -> String {
-    match o.label() {
-        Some(label) => label.to_owned(),
-        None => names.into_iter().collect::<Vec<_>>().join(" / "),
-    }
-}
-
-impl Kept {
-    /// Where overlaid row `o`'s height is kept, `overlays` those the graph draws.
-    pub(crate) fn of(overlays: &[Overlay], o: &Overlaid) -> Self {
-        Self::Overlay(overlays[o.overlay].traces()[0].channel())
-    }
-}
-
-/// An overlay's row: the overlay, by its index in those the graph draws, whether its traces share
-/// one scale, and its traces shown, in its list's order, each by its index among the graph's traces
-/// and its place in the list. The first stands for the row: the rows' order names it.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Overlaid {
-    pub overlay: usize,
-    pub shared: bool,
-    pub traces: Vec<(usize, usize)>,
-}
-
-#[cfg(test)]
-impl Layout {
-    /// From the plot's top to the last trace's bottom, or with no trace to the first row's top:
-    /// the traces and the band over them where the traces come first.
-    pub(crate) fn traced(&self) -> Rect {
-        let bottom = match self.traces.iter().map(|r| r.bottom()).reduce(f32::max) {
-            Some(b) => b,
-            None => self
-                .order
-                .first()
-                .map_or(self.plot.bottom(), |&r| self.row(r).top()),
-        };
-        Rect::from_min_max(self.plot.min, pos2(self.plot.right(), bottom))
-    }
-}
-
 /// The rows a graph lays out: in order, the overlaid ones, how each is sized, the head bands as
 /// each headed row's place and its group, the band of the lane of notes over them, the key's
 /// height, the room the lanes grow into, what isn't the rows', the least height the graph takes,
@@ -921,99 +719,11 @@ struct Plan {
     natural: f32,
 }
 
-/// The window on screen, along the plot.
-#[derive(Clone, Debug)]
-pub(crate) struct View {
-    pub window: Range<i64>,
-    pub left: f32,
-    pub width: f32,
-    /// Ticks a point.
-    pub per: f64,
-}
-
-impl View {
-    pub(crate) fn new(window: Range<i64>, plot: Rect) -> Self {
-        let width = plot.width().max(1.0);
-        Self {
-            per: (window.end - window.start) as f64 / f64::from(width),
-            window,
-            left: plot.left(),
-            width,
-        }
-    }
-
-    pub fn x(&self, tick: f64) -> f32 {
-        self.left + ((tick - self.window.start as f64) / self.per) as f32
-    }
-
-    pub fn tick(&self, x: f32) -> f64 {
-        self.window.start as f64 + f64::from(x - self.left) * self.per
-    }
-
-    /// The view a row draws an answer through whose channel has moved `d` ticks since it was
-    /// read: the window `d` earlier.
-    pub(crate) fn shifted(&self, d: i64) -> Self {
-        let w = &self.window;
-        Self {
-            window: w.start.saturating_sub(d)..w.end.saturating_sub(d),
-            left: self.left,
-            width: self.width,
-            per: self.per,
-        }
-    }
-}
-
-/// Each channel whose row draws the answer held moved, by its move since that answer was read.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Shifts(Vec<(usize, i64)>);
-
-impl Shifts {
-    /// `live`'s move of each channel against `held`'s.
-    fn of_moves(live: &[(usize, i64)], held: &[(usize, i64)]) -> Self {
-        let at = |m: &[(usize, i64)], c: usize| m.iter().find(|x| x.0 == c).map_or(0, |x| x.1);
-        let mut shifts: Vec<(usize, i64)> = (live.iter().chain(held))
-            .map(|&(c, _)| (c, at(live, c).saturating_sub(at(held, c))))
-            .filter(|&(_, d)| d != 0)
-            .collect();
-        shifts.sort_unstable();
-        shifts.dedup();
-        Self(shifts)
-    }
-
-    /// Channel `c`'s.
-    pub(crate) fn of(&self, c: usize) -> i64 {
-        self.0.iter().find(|x| x.0 == c).map_or(0, |x| x.1)
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// An annotation's on `channels`, by name: its one channel's, as `Recording::moved` moves an
-    /// annotation on one channel and leaves one on none or several.
-    pub(crate) fn of_named(&self, channels: &[String], facts: &Facts) -> i64 {
-        match channels {
-            [one] if !self.is_empty() => (facts.channels.iter())
-                .position(|c| c.name == *one)
-                .map_or(0, |c| self.of(c)),
-            _ => 0,
-        }
-    }
-}
-
 /// Holds the shape's moves back from the viewer of the graph `id` names, as a grip's drag does,
 /// until it is called with `on` false.
 #[cfg(test)]
 pub(crate) fn hold_moves(ctx: &egui::Context, id: egui::Id, on: bool) {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Memory>(id).holding = on);
-}
-
-/// Channel `c`'s name as the rows show it: the one `names` gives it, else the recording's.
-pub(crate) fn shown_name<'n>(names: &[(usize, &'n str)], facts: &'n Facts, c: usize) -> &'n str {
-    match names.iter().find(|n| n.0 == c) {
-        Some(&(_, name)) => name,
-        None => facts.channels.get(c).map_or("", |i| i.name.as_str()),
-    }
 }
 
 /// What a grip, a bar or a key changed in a frame of a graph that shapes (`Graph::shaping`).
@@ -1201,19 +911,6 @@ pub struct FoldedAnchor {
     pub key: String,
 }
 
-/// The note the reader clicked in the lane of notes in a frame. The graph shows it, as the web
-/// view's label click does: the window `notes::around` it, eased, and `ViewState::note`.
-#[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
-pub struct ClickedNote {
-    /// A marker's annotation id, or an alias's a decode resolves.
-    pub id: String,
-    /// The marker's cursor; None for an alias a decode resolves, which has none.
-    pub cursor: Option<MarkerCursor>,
-    /// On the axis; a point's is `start..start`.
-    pub span: Range<i64>,
-}
-
 /// A zoom step under way: the window drawn eases from `from` to the window the graph set.
 #[derive(Clone, Debug)]
 struct Ease {
@@ -1360,24 +1057,6 @@ fn ordered((lo, hi): (f64, f64)) -> (f64, f64) {
     }
 }
 
-/// The fitted range from the values shown: zero where the graph includes it, and a twentieth
-/// either side.
-pub(crate) fn fitted((lo, hi): (f64, f64), include_zero: bool) -> (f64, f64) {
-    let (lo, hi) = if include_zero {
-        (lo.min(0.0), hi.max(0.0))
-    } else {
-        (lo, hi)
-    };
-    let margin = if hi > lo { (hi - lo) * 0.05 } else { 1.0 };
-    (lo - margin, hi + margin)
-}
-
-/// The height of the lane of notes: its sub-lanes, each a label's row and four points for its
-/// bracket, and two points over and under them.
-pub(crate) fn notes_height(label_row: f32) -> f32 {
-    NOTE_LANES as f32 * (label_row + 4.0) + 4.0
-}
-
 /// A trace row's value scale in a frame: where the row is, the range it shows, whether the reader
 /// or the host fixed that range, how far it may move and zoom, and the channel's whole range.
 #[derive(Clone, Copy)]
@@ -1514,52 +1193,6 @@ fn marks_of(
         }
         None => range_marks(r, resolution(facts, t.channel)),
     }
-}
-
-/// The values over the extent of each channel `request` asks a strip or a fallback of, from its
-/// columns in `answer`: their least and greatest, as the web view's `Track.wholeRange` gives them
-/// before zero and rounding; None until they hold a value. The strip's channel first, then each
-/// fallback's: a channel takes its first. `Held` keeps them for `raw_whole`.
-pub(crate) fn wholes(request: &Request, answer: &Answer) -> Arc<[(usize, Option<ValueRange>)]> {
-    let strip = (request.strip).map(|(c, _)| (c, answer.strip.as_ref()));
-    let fallbacks =
-        (request.fallbacks.iter().enumerate()).map(|(i, &(c, _))| (c, answer.fallbacks.get(i)));
-    (strip.into_iter().chain(fallbacks))
-        .map(|(c, over)| (c, over.and_then(extremes)))
-        .collect()
-}
-
-/// An analog strip's least and greatest finite value, None where it holds none.
-fn extremes(over: &StripAnswer) -> Option<ValueRange> {
-    let Drawn::Analog { columns, .. } = &over.channel else {
-        return None;
-    };
-    let finite = |v: &&f64| v.is_finite();
-    let lo = columns
-        .min
-        .iter()
-        .filter(finite)
-        .fold(f64::INFINITY, |a, &b| a.min(b));
-    let hi = columns
-        .max
-        .iter()
-        .filter(finite)
-        .fold(f64::NEG_INFINITY, |a, &b| a.max(b));
-    (lo <= hi).then_some(ValueRange { lo, hi })
-}
-
-/// Channel `channel`'s values over the extent in the answer held (`wholes`), reaching zero with
-/// `include_zero`. None until they hold a value.
-fn raw_whole(held: &Held, channel: usize, include_zero: bool) -> Option<ValueRange> {
-    let (_, whole) = held.wholes.iter().find(|(c, _)| *c == channel)?;
-    let ValueRange { lo, hi } = (*whole)?;
-    Some(match include_zero {
-        true => ValueRange {
-            lo: lo.min(0.0),
-            hi: hi.max(0.0),
-        },
-        false => ValueRange { lo, hi },
-    })
 }
 
 impl<'a> Graph<'a> {
@@ -3277,7 +2910,7 @@ impl Widget for Graph<'_> {
         });
         // An overlaid row's reading goes under the row's name, a line a trace after its swatch.
         if let Some(probed) = probed.as_mut()
-            && let probe::Row::Trace(i) = probed.row
+            && let Row::Trace(i) = probed.row
             && let Some(o) = layout.overlaid_of(i)
         {
             let p = self.palette;
@@ -3329,8 +2962,8 @@ impl Widget for Graph<'_> {
         });
         let tall = (probed.as_ref()).is_some_and(|probed| {
             let traces = match probed.row {
-                probe::Row::Trace(i) => layout.overlaid_of(i).map_or(1, |o| o.traces.len()),
-                probe::Row::Lane(_) => 1,
+                Row::Trace(i) => layout.overlaid_of(i).map_or(1, |o| o.traces.len()),
+                Row::Lane(_) => 1,
             };
             let word = Flag::of(self.flags, probed.reading.channel).and_then(|f| f.word);
             probe::tall(
@@ -3371,9 +3004,7 @@ impl Widget for Graph<'_> {
                     .map(|x| (x.under, &x.spots[..])),
                 mark: (probed.as_ref())
                     .and_then(|x| x.mark.map(|m| (x.rect, m)))
-                    .filter(|_| {
-                        matches!(probed.as_ref().map(|x| x.row), Some(probe::Row::Lane(_)))
-                    }),
+                    .filter(|_| matches!(probed.as_ref().map(|x| x.row), Some(Row::Lane(_)))),
                 notes: notes.as_ref().map(|laid| notes::Drawing {
                     laid,
                     lit,
@@ -3425,11 +3056,11 @@ impl Widget for Graph<'_> {
             // The ranges under a reading across [x0, x1] of the trace read, or of each an
             // overlaid row shows, as y spans.
             let read: Vec<&draw::TraceRow<'_>> = match probed.row {
-                probe::Row::Trace(i) => match layout.overlaid_of(i) {
+                Row::Trace(i) => match layout.overlaid_of(i) {
                     Some(o) => o.traces.iter().map(|&(t, _)| &traces[t]).collect(),
                     None => traces.get(i).into_iter().collect(),
                 },
-                probe::Row::Lane(_) => Vec::new(),
+                Row::Lane(_) => Vec::new(),
             };
             let band = |x0: f32, x1: f32| -> Vec<(f32, f32)> {
                 let (a, b) = (view.tick(x0).floor() as i64, view.tick(x1).ceil() as i64);
@@ -4093,82 +3724,4 @@ pub(crate) fn say(ctx: &egui::Context, id: egui::Id, text: &str, secs: f64) {
         d.get_temp_mut_or_default::<Memory>(id).hint = Some(Hint::said(text, time, secs));
     });
     ctx.request_repaint();
-}
-
-#[cfg(test)]
-mod wholes {
-    use std::sync::atomic::AtomicBool;
-
-    use escapement_tickwave_view::format::mapping::Mapping;
-    use escapement_tickwave_view::{Cache, Recording};
-
-    use super::*;
-    use crate::tests::{EN, OVERLAID, OVERLAID_LENGTH, POWER, V3, V5};
-
-    /// The whole range held for a channel is its strip's or fallback's columns' least and
-    /// greatest finite value, as the graph folded them at each frame, and reaches zero only where
-    /// the graph asks.
-    #[test]
-    fn the_whole_range_held_is_its_columns_least_and_greatest() {
-        let rec = Recording::open(Arc::new(OVERLAID.to_vec()), Cache::new(1 << 20)).unwrap();
-        let request = Request {
-            window: Window::At(0..OVERLAID_LENGTH),
-            now: None,
-            columns: 16,
-            channels: vec![V5],
-            flags: Vec::new(),
-            strip: Some((V5, 64)),
-            fallbacks: vec![(V3, 64), (POWER, 64)],
-            measures_window: true,
-            selection: None,
-            markers: MarkerQuery::default(),
-        };
-        let query = request.query(rec.extent().as_ref(), false);
-        let answer = rec.query(&query, &AtomicBool::new(false)).unwrap();
-        let held = Held {
-            wholes: wholes(&request, &answer),
-            request: Arc::new(request),
-            moves: Arc::new([]),
-            #[cfg(feature = "live")]
-            generation: 1,
-            query: Arc::new(query),
-            answer: Arc::new(answer.clone()),
-            maps: Arc::new([Mapping::IDENTITY; 3]),
-        };
-        let by_hand = |over: &StripAnswer| {
-            let Drawn::Analog { columns, .. } = &over.channel else {
-                panic!("not analog");
-            };
-            let finite = |v: &[f64]| {
-                v.iter()
-                    .copied()
-                    .filter(|v| v.is_finite())
-                    .collect::<Vec<_>>()
-            };
-            let lo = finite(&columns.min)
-                .into_iter()
-                .fold(f64::INFINITY, f64::min);
-            let hi = finite(&columns.max)
-                .into_iter()
-                .fold(f64::NEG_INFINITY, f64::max);
-            ValueRange { lo, hi }
-        };
-        let strips = [
-            (V5, answer.strip.as_ref().unwrap()),
-            (V3, &answer.fallbacks[0]),
-            (POWER, &answer.fallbacks[1]),
-        ];
-        for (c, over) in strips {
-            let want = by_hand(over);
-            assert_eq!(raw_whole(&held, c, false), Some(want), "channel {c}");
-            let zero = ValueRange {
-                lo: want.lo.min(0.0),
-                hi: want.hi.max(0.0),
-            };
-            assert_eq!(raw_whole(&held, c, true), Some(zero), "channel {c}");
-        }
-        // V5's values lie above zero: reaching zero moves its least.
-        assert_ne!(raw_whole(&held, V5, true), raw_whole(&held, V5, false));
-        assert_eq!(raw_whole(&held, EN, false), None, "asked of neither");
-    }
 }

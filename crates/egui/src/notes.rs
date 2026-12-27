@@ -13,16 +13,62 @@ use escapement_tickwave_view::notes::{self, NoteIn, NoteOut};
 use escapement_tickwave_view::readouts::{format_count, format_interval};
 use escapement_tickwave_view::{MarkerCursor, Page};
 
-use crate::draw::PROVISIONAL_DASH;
-use crate::graph::{CitedLook, CitedMarker, ClickedNote, NOTE_LANES, View};
-use crate::palette::Palette;
+use crate::layout::View;
+use crate::palette::{PROVISIONAL_DASH, Palette};
 
 /// Room kept between two labels in a sub-lane.
 const GAP: f64 = 8.0;
 /// How far past a note's extent the pointer still reads it, in points.
 const REACH: f32 = 3.0;
+/// The notes' lane holds this many sub-lanes, each a label's row and its bracket under it.
+pub(crate) const NOTE_LANES: usize = 3;
 /// What the pointer over the count of the notes left out says.
 pub(crate) const LEFT_OUT: &str = "Zoom in or use the list";
+
+/// A sidecar's alias of a decoded item as a decode resolves it (ANNOTATIONS.md, "Decoded items"):
+/// the annotation it stands for, resolved while current, else its own fields at its anchor; the
+/// anchor, where it takes its sub-lane and its label in every state; its place in sidecar order;
+/// how it looks; and what the pointer resting on it shows.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CitedMarker {
+    pub annotation: Annotation,
+    pub anchor: i64,
+    pub arrival: u64,
+    pub look: CitedLook,
+    pub hover: String,
+}
+
+/// How a cited alias draws: current, as any note; pending, pale and dashed, as a provisional
+/// window's items; missing, dashed in the attention ink. Each keeps its place in the lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(feature = "decode"),
+    expect(dead_code, reason = "a decode resolves markers pending or missing")
+)]
+pub(crate) enum CitedLook {
+    Current,
+    Pending,
+    Missing,
+}
+
+/// The note the reader clicked in the lane of notes in a frame. The graph shows it, as the web
+/// view's label click does: the window `notes::around` it, eased, and `ViewState::note`.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ClickedNote {
+    /// A marker's annotation id, or an alias's a decode resolves.
+    pub id: String,
+    /// The marker's cursor; None for an alias a decode resolves, which has none.
+    pub cursor: Option<MarkerCursor>,
+    /// On the axis; a point's is `start..start`.
+    pub span: Range<i64>,
+}
+
+/// The height of the lane of notes: its sub-lanes, each a label's row and four points for its
+/// bracket, and two points over and under them.
+pub(crate) fn notes_height(label_row: f32) -> f32 {
+    NOTE_LANES as f32 * (label_row + 4.0) + 4.0
+}
 
 /// An annotation the lane takes: a marker of the recording's, or an alias a decode resolves.
 pub(crate) struct Note<'a> {

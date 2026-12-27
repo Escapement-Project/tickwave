@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use escapement_tickwave_view::columns::{DigitalColumns, Edges, Grid, State};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -20,9 +20,10 @@ use escapement_tickwave_view::{
     AnalogColumns, ChannelInfo, Crowded, Drawn, Point, Resolution, SpanEdges,
 };
 
-use crate::draw::{Pen, TraceRow, swatch};
-use crate::graph::{Flag, KEY_GAP, Layout, Overlaid, Shifts, View, shown_name};
+use crate::draw::{Mark, Pen, SPOT, Spot, TraceRow, swatch};
+use crate::layout::{KEY_GAP, Layout, Overlaid, Shifts, View, shown_name};
 use crate::palette::Palette;
+use crate::rows::Row;
 use crate::viewer::{Facts, Held, Measure, Measured};
 
 /// A pulse whose edges lie past the answer is measured once the pointer has rested within it
@@ -41,14 +42,28 @@ const PAD: f32 = 4.0;
 /// The room a reading beside the pointer keeps from it on either side, in points: the pointer's
 /// arrow is as wide.
 const CURSOR: f32 = 12.0;
-/// A pulse's span marks: how far inside the lane's levels, as the web's sit, and their heads'
-/// length.
-const MARK_OFF: f32 = 3.0;
-const ARROW: f32 = 5.0;
-/// The spot's radius, a bar's width and its least half height. Under `GAP`, so a reading beside
-/// the pointer keeps clear of the spot at the pointer's x.
-const SPOT: f32 = 3.0;
+// A reading beside the pointer keeps clear of the spot at the pointer's x.
 const _: () = assert!(SPOT < GAP);
+
+/// A digital channel that marks some of a trace's samples, as an instrument's "under range" does.
+/// Where it is high at a single sample's tick, the sample draws pale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Flag<'a> {
+    /// The trace whose samples it marks, by its channel.
+    pub trace: usize,
+    /// The digital channel, high at the samples it marks.
+    pub channel: usize,
+    /// What the probe says on a second line where it reads such a sample, "under range" say. It is
+    /// the host's, since nothing in a recording says what a flag means; None for no line.
+    pub word: Option<&'a str>,
+}
+
+impl<'a> Flag<'a> {
+    /// The one of `flags` that marks channel `trace`'s samples.
+    pub(crate) fn of(flags: &'a [Flag<'a>], trace: usize) -> Option<&'a Flag<'a>> {
+        flags.iter().find(|f| f.trace == trace)
+    }
+}
 
 /// What the probe read under the pointer in the frame drawn, as `Graph::shown` gives it. A host
 /// builds none.
@@ -67,31 +82,6 @@ pub struct Reading {
     /// The pulse's edges are being found on the viewer's query thread: the lines give its level
     /// and "measuring…" meanwhile.
     pub measuring: bool,
-}
-
-/// A row by its position among the traces or digital lanes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Row {
-    Trace(usize),
-    Lane(usize),
-}
-
-/// The point an analog reading reads, marked on the trace at the pointer's x: one value, a dot;
-/// a column's least and greatest, a bar.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Spot {
-    Value(f64),
-    Range(f64, f64),
-}
-
-/// A pulse the reading measures, marked on its lane: a span along its level between its edges,
-/// and one along the other level over its period.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Mark {
-    pub level: bool,
-    pub start: i64,
-    pub end: i64,
-    pub next: Option<i64>,
 }
 
 /// What a frame read at the pointer.
@@ -991,74 +981,4 @@ pub(crate) fn paint(
     let label = format!("{name}: {}", lines.join(", "));
     ui.interact(rect.intersect(clip), id.with("reading"), Sense::hover())
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, label.clone()));
-}
-
-/// Paints a pulse's marks in `lane`, clipped to the plot's width: the width's span just inside
-/// its level, the period's just inside the other, each with heads that point at the edges where
-/// it is wide enough to show them.
-pub(crate) fn paint_mark(ui: &Ui, mark: &Mark, lane: Rect, view: &View, palette: &Palette) {
-    let clip = Rect::from_min_max(
-        pos2(view.left, lane.top()),
-        pos2(view.left + view.width, lane.bottom()),
-    );
-    let painter = ui.painter().with_clip_rect(clip);
-    let (high, low) = crate::draw::lane_levels(lane);
-    let (high, low) = (high + MARK_OFF, low - MARK_OFF);
-    let (near, far) = if mark.level { (high, low) } else { (low, high) };
-    let x = |t: i64| view.x(t as f64);
-    let stroke = Stroke::new(1.0, palette.ink);
-    let span = |a: f32, b: f32, y: f32| {
-        let off = ARROW + 2.0;
-        let (lo, hi) = (
-            (a + 1.0).max(clip.left() - off),
-            (b - 1.0).min(clip.right() + off),
-        );
-        if hi <= lo {
-            return;
-        }
-        painter.line_segment([pos2(lo, y), pos2(hi, y)], stroke);
-        if b - a >= 2.0 * ARROW + 6.0 {
-            for (tip, back) in [(lo, lo + ARROW), (hi, hi - ARROW)] {
-                painter.add(Shape::convex_polygon(
-                    vec![pos2(tip, y), pos2(back, y - 3.0), pos2(back, y + 3.0)],
-                    palette.ink,
-                    Stroke::NONE,
-                ));
-            }
-        }
-    };
-    span(x(mark.start), x(mark.end), near);
-    if let Some(next) = mark.next {
-        span(x(mark.start), x(next), far);
-    }
-}
-
-/// Paints the spot an analog reading reads at `x`, in ink, clipped to `plot`: a dot on one value,
-/// a bar over a column's least to greatest.
-pub(crate) fn paint_spot(
-    ui: &Ui,
-    spot: Spot,
-    x: f32,
-    y_at: impl Fn(f64) -> f32,
-    plot: Rect,
-    palette: &Palette,
-) {
-    let painter = ui.painter().with_clip_rect(plot);
-    match spot {
-        Spot::Value(v) => {
-            painter.circle_filled(pos2(x, y_at(v)), SPOT, palette.ink);
-        }
-        Spot::Range(lo, hi) => {
-            let (top, bottom) = (y_at(hi), y_at(lo));
-            let (mid, half) = ((top + bottom) / 2.0, ((bottom - top) / 2.0).max(SPOT));
-            painter.rect_filled(
-                Rect::from_min_max(
-                    pos2(x - SPOT / 2.0, mid - half),
-                    pos2(x + SPOT / 2.0, mid + half),
-                ),
-                0.0,
-                palette.ink,
-            );
-        }
-    }
 }

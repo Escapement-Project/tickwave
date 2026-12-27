@@ -12,15 +12,15 @@ use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::overlay::{self, Overlay};
 use escapement_tickwave_view::readouts::format_marks;
-use escapement_tickwave_view::roles::{self, Dash, LookColour, Stretch};
+use escapement_tickwave_view::roles::{self, Dash, Driven, LookColour, Stretch};
 use escapement_tickwave_view::scale::{Marks, ValueRange, mark_places};
 use escapement_tickwave_view::shade::{self, Look};
 use escapement_tickwave_view::{AnalogColumns, ChannelKind, Cut, Drawn, Paint, Point, StripAnswer};
 
-use crate::graph::{
-    Decoded, KEY_GAP, Layout, Overlaid, Shifts, View, fitted, row_label, shown_name,
-};
-use crate::palette::Palette;
+use crate::layout::{KEY_GAP, Layout, Overlaid, Shifts, View, row_label, shown_name};
+use crate::notes::{CitedMarker, Drawing};
+use crate::palette::{PROVISIONAL_DASH, Palette};
+use crate::rows::Row;
 use crate::viewer::{Facts, Held};
 
 /// A lane's high level sits this far under its top, and its low level this far over its foot.
@@ -44,6 +44,12 @@ const SWATCH_GAP: f32 = 5.0;
 const ROLE_GAP: f32 = 12.0;
 /// The opacity of the surface over the part of a channel a trim leaves out, as the web view's.
 const FADE: f32 = 0.7;
+/// A pulse's span marks: how far inside the lane's levels, as the web's sit, and their heads'
+/// length.
+const MARK_OFF: f32 = 3.0;
+const ARROW: f32 = 5.0;
+/// The probe's spot's radius, a bar's width and its least half height.
+pub(crate) const SPOT: f32 = 3.0;
 
 /// One column of a trace, or the part of one, in ticks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -247,6 +253,27 @@ fn part(c: &Columns, from: i64, to: i64, clip: bool, out: &mut Vec<Piece>) {
     }
 }
 
+/// One analysis's paint from decoded output: its stretches, the channels they paint (empty: every
+/// one), and the roles their indices name, the analysis's own.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DecodedPaint<'a> {
+    pub paints: &'a [Driven],
+    pub channels: &'a [String],
+    pub roles: &'a [Role],
+    /// The paints come from a window decoded ahead of the forward pass, as a track's
+    /// `provisional` says of its items: they draw at the palette's `pale`, dashed where their
+    /// role's look has no dash of its own.
+    pub provisional: bool,
+}
+
+/// Paint from decoded output, an analysis's at a time; and the aliases a decode resolves from a
+/// sidecar's aliases of decoded items.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Decoded<'a> {
+    pub paints: &'a [DecodedPaint<'a>],
+    pub cited: &'a [CitedMarker],
+}
+
 pub(crate) struct TraceRow<'a> {
     pub channel: usize,
     pub rect: Rect,
@@ -264,6 +291,24 @@ impl TraceRow<'_> {
         let (lo, hi) = self.y;
         self.rect.bottom() - ((value - lo) / (hi - lo)) as f32 * self.rect.height()
     }
+}
+
+/// The point an analog reading reads, marked on the trace at the pointer's x: one value, a dot;
+/// a column's least and greatest, a bar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Spot {
+    Value(f64),
+    Range(f64, f64),
+}
+
+/// A pulse the reading measures, marked on its lane: a span along its level between its edges,
+/// and one along the other level over its period.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Mark {
+    pub level: bool,
+    pub start: i64,
+    pub end: i64,
+    pub next: Option<i64>,
 }
 
 /// What a frame draws from.
@@ -292,15 +337,15 @@ pub(crate) struct Frame<'a> {
     /// Where the Live toggle sits, which the axis's labels keep clear of.
     pub live: Option<Rect>,
     /// The row the probe reads, a lane's name drawn in ink, washed across the plot where `wash`.
-    pub probed: Option<(crate::probe::Row, Rect)>,
+    pub probed: Option<(Row, Rect)>,
     /// Whether the row read is washed: not where the reading sits inside it.
     pub wash: bool,
     /// The spots an analog reading reads, at its x, each on its trace by its index.
-    pub spots: Option<(f32, &'a [(usize, crate::probe::Spot)])>,
+    pub spots: Option<(f32, &'a [(usize, Spot)])>,
     /// The pulse the probe measures, marked in the lane it is in.
-    pub mark: Option<(Rect, crate::probe::Mark)>,
+    pub mark: Option<(Rect, Mark)>,
     /// The lane of notes as the frame draws it, the rules for its notes under the rows.
-    pub notes: Option<crate::notes::Drawing<'a>>,
+    pub notes: Option<Drawing<'a>>,
     /// The overlays the layout's overlaid rows draw.
     pub overlays: &'a [Overlay],
     /// Each channel's move since the answer held was read: a lane draws it moved by it, and a
@@ -989,10 +1034,6 @@ fn role_pen(f: &Frame, name: &str) -> Option<Pen> {
     })
 }
 
-/// A provisional window's dash and the gap after it, in points: a track's outlines of its items,
-/// and the decoded paint from them.
-pub(crate) const PROVISIONAL_DASH: [f32; 2] = [3.0, 2.0];
-
 /// `top` over `under`, two cuts of the same columns: each column takes `top`'s role where it has
 /// one, else `under`'s, marked true where `under`'s role draws it. Neighbours alike are one
 /// stretch.
@@ -1189,6 +1230,18 @@ fn bands(
     }
 }
 
+/// The fitted range from the values shown: zero where the graph includes it, and a twentieth
+/// either side.
+pub(crate) fn fitted((lo, hi): (f64, f64), include_zero: bool) -> (f64, f64) {
+    let (lo, hi) = if include_zero {
+        (lo.min(0.0), hi.max(0.0))
+    } else {
+        (lo, hi)
+    };
+    let margin = if hi > lo { (hi - lo) * 0.05 } else { 1.0 };
+    (lo - margin, hi + margin)
+}
+
 /// `p` onto `line`, along a level stretch where the two points before it are already on one.
 fn step(line: &mut Vec<Pos2>, p: Pos2) {
     let n = line.len();
@@ -1262,12 +1315,12 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
         painter.rect_filled(rect, 0.0, p.wash);
     }
     if let Some((lane, mark)) = &f.mark {
-        crate::probe::paint_mark(ui, mark, *lane, f.view, p);
+        paint_mark(ui, mark, *lane, f.view, p);
     }
     if let Some((x, spots)) = &f.spots {
         for &(i, spot) in *spots {
             let row = &f.traces[i];
-            crate::probe::paint_spot(ui, spot, *x, |v| row.y_at(v), row.rect, p);
+            paint_spot(ui, spot, *x, |v| row.y_at(v), row.rect, p);
         }
     }
     if let Some(notes) = &f.notes {
@@ -1391,6 +1444,76 @@ pub(crate) fn swatch(painter: &egui::Painter, at: Pos2, length: f32, pen: &Pen) 
     }
 }
 
+/// Paints a pulse's marks in `lane`, clipped to the plot's width: the width's span just inside
+/// its level, the period's just inside the other, each with heads that point at the edges where
+/// it is wide enough to show them.
+pub(crate) fn paint_mark(ui: &Ui, mark: &Mark, lane: Rect, view: &View, palette: &Palette) {
+    let clip = Rect::from_min_max(
+        pos2(view.left, lane.top()),
+        pos2(view.left + view.width, lane.bottom()),
+    );
+    let painter = ui.painter().with_clip_rect(clip);
+    let (high, low) = lane_levels(lane);
+    let (high, low) = (high + MARK_OFF, low - MARK_OFF);
+    let (near, far) = if mark.level { (high, low) } else { (low, high) };
+    let x = |t: i64| view.x(t as f64);
+    let stroke = Stroke::new(1.0, palette.ink);
+    let span = |a: f32, b: f32, y: f32| {
+        let off = ARROW + 2.0;
+        let (lo, hi) = (
+            (a + 1.0).max(clip.left() - off),
+            (b - 1.0).min(clip.right() + off),
+        );
+        if hi <= lo {
+            return;
+        }
+        painter.line_segment([pos2(lo, y), pos2(hi, y)], stroke);
+        if b - a >= 2.0 * ARROW + 6.0 {
+            for (tip, back) in [(lo, lo + ARROW), (hi, hi - ARROW)] {
+                painter.add(Shape::convex_polygon(
+                    vec![pos2(tip, y), pos2(back, y - 3.0), pos2(back, y + 3.0)],
+                    palette.ink,
+                    Stroke::NONE,
+                ));
+            }
+        }
+    };
+    span(x(mark.start), x(mark.end), near);
+    if let Some(next) = mark.next {
+        span(x(mark.start), x(next), far);
+    }
+}
+
+/// Paints the spot an analog reading reads at `x`, in ink, clipped to `plot`: a dot on one value,
+/// a bar over a column's least to greatest.
+pub(crate) fn paint_spot(
+    ui: &Ui,
+    spot: Spot,
+    x: f32,
+    y_at: impl Fn(f64) -> f32,
+    plot: Rect,
+    palette: &Palette,
+) {
+    let painter = ui.painter().with_clip_rect(plot);
+    match spot {
+        Spot::Value(v) => {
+            painter.circle_filled(pos2(x, y_at(v)), SPOT, palette.ink);
+        }
+        Spot::Range(lo, hi) => {
+            let (top, bottom) = (y_at(hi), y_at(lo));
+            let (mid, half) = ((top + bottom) / 2.0, ((bottom - top) / 2.0).max(SPOT));
+            painter.rect_filled(
+                Rect::from_min_max(
+                    pos2(x - SPOT / 2.0, mid - half),
+                    pos2(x + SPOT / 2.0, mid + half),
+                ),
+                0.0,
+                palette.ink,
+            );
+        }
+    }
+}
+
 /// The key: every role the sidecar declares, in its order, right-aligned along `rect`, each a
 /// short line drawn as the role's lines are, then its label.
 fn key(painter: &egui::Painter, f: &Frame, rect: Rect) {
@@ -1482,7 +1605,7 @@ fn axes(ui: &Ui, f: &Frame, painter: &egui::Painter) -> Vec<Label> {
         }
         let info = f.facts.channels.get(row.channel);
         let right = l.gutter.right() - 6.0;
-        let read = matches!(f.probed, Some((crate::probe::Row::Trace(j), _)) if j == i);
+        let read = matches!(f.probed, Some((Row::Trace(j), _)) if j == i);
         let mut name = None;
         if let Some(o) = l.overlaid_of(i) {
             overlay_key(f, o, rect, read, painter, &mut labels);
@@ -1531,7 +1654,7 @@ fn axes(ui: &Ui, f: &Frame, painter: &egui::Painter) -> Vec<Label> {
     }
     for (i, (&c, rect)) in f.lanes.iter().zip(&l.lanes).enumerate() {
         if c < f.facts.channels.len() {
-            let read = matches!(f.probed, Some((crate::probe::Row::Lane(k), _)) if k == i);
+            let read = matches!(f.probed, Some((Row::Lane(k), _)) if k == i);
             labels.push((
                 f.name(c).to_owned(),
                 pos2(l.gutter.right() - 6.0, {

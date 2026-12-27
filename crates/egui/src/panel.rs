@@ -84,11 +84,11 @@ use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
 
-use crate::decode::Step;
 use crate::keys::{self, KEYS};
 use crate::modal::{button_height, words_font};
 use crate::palette::Palette;
 use crate::split::Split;
+use crate::state::Step;
 
 pub mod pick;
 

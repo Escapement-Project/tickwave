@@ -15,12 +15,14 @@ use escapement_tickwave_view::scale::{ScaleLimits, ValueRange, fit_range};
 
 use super::super::{
     AXIS_SELECTS, Graph, HINT_SHOWN, Hint, KEYS_SHOWN, MAX_POINTS_PER_TICK, SCALE_STEP, SCALE_ZOOM,
-    STEP_ZOOM, View, inside, panned, selected_by_drag, selected_by_drag_id, stepped,
+    STEP_ZOOM, inside, panned, selected_by_drag, selected_by_drag_id, stepped,
 };
-use super::{INSET, KEY_SWATCH, Laid, Table, shown_marks, shown_ranges};
+use super::{INSET, Laid, Table, shown_marks, shown_ranges};
 use crate::draw::{self, Pen};
 use crate::keyboard;
 use crate::keys::{self, KEYS};
+use crate::layout::View;
+use crate::palette::KEY_SWATCH;
 use crate::probe;
 use crate::viewer::Folding;
 
