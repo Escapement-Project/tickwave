@@ -133,8 +133,7 @@ pub struct Graph<'a> {
     viewer: &'a Viewer,
     state: &'a mut ViewState,
     palette: &'a Palette,
-    trace: Option<usize>,
-    traces: &'a mut [TraceState],
+    traces: Traces<'a>,
     flags: &'a [Flag<'a>],
     lanes: &'a [usize],
     include_zero: bool,
@@ -193,6 +192,14 @@ pub struct Graph<'a> {
     fed: bool,
 }
 
+/// The analog and derived rows.
+enum Traces<'a> {
+    /// One channel's (`Graph::new`): its scale is the view state's, and its host names it.
+    One(usize),
+    /// Each with its own scale and its name beside it.
+    Each(&'a mut [TraceState]),
+}
+
 /// An analog or derived row's channel index and value scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraceState {
@@ -218,8 +225,7 @@ impl<'a> Graph<'a> {
             viewer,
             state,
             palette,
-            trace: Some(trace),
-            traces: &mut [],
+            traces: Traces::One(trace),
             flags: &[],
             lanes: &[],
             include_zero: false,
@@ -264,10 +270,7 @@ impl<'a> Graph<'a> {
     /// what those take unless `height` gives one. A flag, with no samples to draw, does nothing,
     /// and there is no value scale.
     pub fn lanes_only(viewer: &'a Viewer, state: &'a mut ViewState, palette: &'a Palette) -> Self {
-        Self {
-            trace: None,
-            ..Self::new(viewer, state, palette, 0)
-        }
+        Self::traces(viewer, state, palette, &mut [])
     }
 
     /// Draw these analog or derived channels, in order, with an independent scale for each.
@@ -279,8 +282,8 @@ impl<'a> Graph<'a> {
         traces: &'a mut [TraceState],
     ) -> Self {
         Self {
-            traces,
-            ..Self::lanes_only(viewer, state, palette)
+            traces: Traces::Each(traces),
+            ..Self::new(viewer, state, palette, 0)
         }
     }
 
@@ -298,16 +301,22 @@ impl<'a> Graph<'a> {
     }
 
     fn trace_channels(&self) -> impl Iterator<Item = usize> + '_ {
-        self.trace
-            .into_iter()
-            .chain(self.traces.iter().map(|t| t.channel))
+        let (one, each) = match &self.traces {
+            Traces::One(channel) => (Some(*channel), &[][..]),
+            Traces::Each(traces) => (None, &**traces),
+        };
+        one.into_iter().chain(each.iter().map(|t| t.channel))
+    }
+
+    /// The rows of the traces show their channels' names.
+    fn names_traces(&self) -> bool {
+        matches!(self.traces, Traces::Each(_))
     }
 
     fn scale(&mut self, row: usize) -> &mut Y {
-        if self.trace.is_some() {
-            &mut self.state.y
-        } else {
-            &mut self.traces[row].y
+        match &mut self.traces {
+            Traces::One(_) => &mut self.state.y,
+            Traces::Each(traces) => &mut traces[row].y,
         }
     }
 
@@ -1232,7 +1241,7 @@ impl<'a> Graph<'a> {
         let name = |c: usize| shown_name(self.names, facts, c);
         for c in self.trace_channels() {
             gutter = gutter.max(marks(c));
-            if self.trace.is_none() && c < facts.channels.len() {
+            if self.names_traces() && c < facts.channels.len() {
                 gutter = gutter.max(measure(name(c), &p.labels));
             }
         }
@@ -1485,9 +1494,9 @@ impl<'a> Graph<'a> {
             true => 0.0,
             false => label_row + 2.0 * KEY_PAD,
         };
-        let least = match self.trace {
-            Some(_) => MIN_TRACE,
-            None => MIN_NAMED_TRACE,
+        let least = match self.names_traces() {
+            true => MIN_NAMED_TRACE,
+            false => MIN_TRACE,
         };
         let mut sized: Vec<Sized> = (order.iter())
             .map(|&r| {
@@ -1589,17 +1598,12 @@ impl<'a> Graph<'a> {
             None => raw(trace),
         }
         .map(|r| fitted((r.lo, r.hi), self.include_zero));
-        let previous = if self.trace.is_some() {
-            before.map(|s| s.y)
-        } else {
-            before.and_then(|shown| {
-                shown
-                    .traces
-                    .iter()
-                    .find(|(c, _)| *c == trace.channel)
-                    .map(|(_, y)| *y)
-            })
-        };
+        let previous = before.and_then(|shown| match &self.traces {
+            Traces::One(_) => Some(shown.y),
+            Traces::Each(_) => (shown.traces.iter())
+                .find(|(c, _)| *c == trace.channel)
+                .map(|(_, y)| *y),
+        });
         (self.range(self.row_y(layout, row), fit.or(previous)), fit)
     }
 
@@ -1641,10 +1645,9 @@ impl<'a> Graph<'a> {
     }
 
     fn y_of(&self, row: usize) -> Y {
-        if self.trace.is_some() {
-            self.state.y
-        } else {
-            self.traces[row].y
+        match &self.traces {
+            Traces::One(_) => self.state.y,
+            Traces::Each(traces) => traces[row].y,
         }
     }
 
@@ -2887,7 +2890,7 @@ impl Widget for Graph<'_> {
             layout: &layout,
             view: &view,
             traces: &traces,
-            named_traces: self.trace.is_none(),
+            named_traces: self.names_traces(),
             palette: self.palette,
             facts: &facts,
             held: held.as_ref(),
