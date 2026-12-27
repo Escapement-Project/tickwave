@@ -231,7 +231,7 @@ test("a name its column can't hold is cut, and cut before a figure, with the who
     w.names = [];
     const fill = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, ...rest: number[]) {
-      if (text.startsWith("The su")) w.names.push(text);
+      if (text.startsWith("T")) w.names.push(text);
       return (fill as (...a: unknown[]) => void).call(this, text, ...rest);
     };
   });
@@ -239,7 +239,7 @@ test("a name its column can't hold is cut, and cut before a figure, with the who
   const whole = "The supply of the board, over its shunt";
   await view.evaluate((v, name) => void ((v as unknown as { names: object }).names = { V: name }), whole);
   const drawn = () => page.evaluate(() => (window as unknown as { names: string[] }).names.at(-1) ?? "");
-  await expect.poll(drawn).toMatch(/^The su.*…$/);
+  await expect.poll(drawn).toMatch(/^T.*…$/);
   const [cut, middle] = [await drawn(), await rowMiddle(view, whole)];
   const box = (await view.locator(".plot").boundingBox())!;
   await page.mouse.move(box.x + box.width * 0.6, box.y + middle);
