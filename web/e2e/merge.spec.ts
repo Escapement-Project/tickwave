@@ -11,7 +11,7 @@ const state = (view: Locator) => view.evaluate((v) => ({ shape: (v as unknown as
 async function ready(page: Page, query = ""): Promise<Locator> {
   await page.goto(`/e2e/pages/merge.html${query}`);
   const view = page.locator("#v");
-  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
+  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
   return view;
 }
 

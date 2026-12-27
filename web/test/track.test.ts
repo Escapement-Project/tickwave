@@ -582,3 +582,37 @@ test("a row that lists nothing moves as it did, with nothing listed", async () =
   const samples = await movedTrack({ ...TRACE, paged: undefined }, 1, { samples: async () => answer });
   assert.equal(samples.tile.data, answer);
 });
+
+test("the channel whole comes from the overview fit for its columns, never from its edges, and the row's own tiles stay", async () => {
+  const levels = [4096, 65_536, 2 ** 20];
+  const asked: number[] = [];
+  const source = {
+    overview: async (_c: number, start: number, end: number, most: number) => {
+      asked.push(most);
+      const bucket = levels.filter((b) => b <= most).at(-1);
+      const n = bucket && Math.ceil((end - start) / bucket);
+      return bucket ? { kind: "digital", start, bucket, density: new Uint8Array(n!), duty: new Uint8Array(n!) } : null;
+    },
+    edges: () => assert.fail("it read edges"),
+  } as unknown as Source;
+  const track = new Track(source, 0, { kind: "digital", name: "CLK", end: LENGTH }, () => {}, (e) => assert.fail(String(e)));
+  assert.equal(track.whole(100_000), null, "nothing is in hand");
+  begun(track);
+  await arrive();
+  assert.equal(track.whole(100_000)?.data.bucket, 2 ** 20, "the base, meanwhile");
+  await arrive();
+  assert.equal(track.whole(100_000)?.data.bucket, 65_536);
+  assert.deepEqual(asked, [Infinity, 100_000]);
+  assert.deepEqual(track.layers().map((l) => (l.tile.kind === "digital-overview" ? l.tile.data.bucket : 0)), [2 ** 20], "the row draws its base");
+  track.need(0, LENGTH, 5000);
+  await arrive();
+  assert.equal(track.tile?.kind === "digital-overview" && track.tile.data.bucket, 4096);
+  assert.equal(track.whole(100_000)?.data.bucket, 65_536, "a finer one that the row reads changes nothing here");
+  asked.length = 0;
+  // No level is as fine as 1,000 ticks: the finest there is, asked for once.
+  track.whole(1000);
+  await arrive();
+  assert.equal(track.whole(1000)?.data.bucket, 4096);
+  await arrive();
+  assert.deepEqual(asked, [1000, 2000, 4000, 8000]);
+});

@@ -15,12 +15,14 @@ This is a debug probe connecting to a chip:
 
 ![identify-swd.tickwave with its sidecar, zoomed in on the probe attaching: the annotations' labels and spans above SWCLK and SWDIO, from "Attaching: line reset, select, line reset, then the first read" down to "request 0xA5" and "data", and on the toolbar the key, "probe drives" and "target drives", and the stepper on wait, "of 16"](img/viewer/annotations-day.webp)
 
+- **The strip** at the top is the whole capture, always. The raised piece of it is what you see under
+  it. [Drag it](#moving-and-zooming) to look elsewhere.
 - **The rows** are the channels, one for each wire, with their names at the left. They share one
   time axis, over them, which stays in sight while they scroll.
 - **The notes** are over the rows, each with a bracket over the stretch it's about. tickwave calls
   them annotations. Click a note's label to go to its stretch.
-- **The toolbar** has Panel, for what the decoders found, and ⋯ for everything else, such as zooming
-  back out or saving a picture. The ‹ and › at its end go from one note to the next.
+- **The toolbar** has Panel, for what the decoders found, and ⋯ for everything else, such as
+  decoders or saving a picture. The ‹ and › at its end go from one note to the next.
 - **Tracks** are the rows of a decoder, if there is one. They have [what the bus
   carried](#reading-the-tracks), in boxes, and the decoder's wires are in with them.
 - **The readout** shows at the bottom once you click in the plot. That's where you [read off a
@@ -39,10 +41,17 @@ pixels wide, as on a phone, the page scrolls instead.
 |---|---|---|---|
 | Zoom | turn the wheel, or pinch | pinch | ↑ ↓ |
 | Move along | drag, swipe sideways, or hold Shift and turn the wheel | swipe sideways | ← →, with Shift for bigger steps |
-| See the whole capture | Fit the whole capture, in the ⋯ menu | the same | Home |
+| Go somewhere else | drag the raised piece of the strip, or press beside it | the same | |
+| Go back to what you saw before | the arrow back, beside the strip | the same | Backspace |
+| See the whole capture | the last button beside the strip | the same | Home |
 
 In an article the wheel scrolls the page, so that you don't get stuck in a capture on your way past.
 Click in the plot first, or hold Ctrl (Cmd on a Mac), and it zooms.
+
+The strip shows where things happen: its columns are taller the more goes on in the digital channels,
+and the line over them is the first analog channel. Drag an end of the raised piece to see more or
+less of the capture. If you went too far, the arrow beside the strip takes you back, a place at a time,
+and the one after it forward again.
 
 To scroll the rows on the Open page, turn the wheel over a digital channel's name. On a touch
 screen, a finger moving up or down scrolls the page.
@@ -92,9 +101,9 @@ even with the whole hour on the screen.
 
 Click where you want to measure from, and again where you want to measure to. The first click places
 cursor A and the second cursor B, each on an edge if there's one near. A third click starts again.
-The readout then gives:
+Each has a flag over the plot with its time, and between the flags stands the time from one to the
+other. The readout has those too, and it gives:
 
-- the time of each, and Δt, the time between them;
 - each digital channel's periods from A to B: how many, the shortest, the median, the longest, and
   the clock they make;
 - each analog channel's value at A and at B. For a current you also get the charge between them, and
@@ -102,13 +111,14 @@ The readout then gives:
 
 You don't have to hit the right place at once:
 
-- **Move one.** Drag its line, or its flag on the time axis. On a touch screen, drag the flag.
+- **Move one.** Drag its line or its flag. On a touch screen, drag the flag. If it's out of sight, its
+  flag waits at that edge, and a press on it takes you there.
 - **Go from edge to edge.** Full stop takes A to the next edge and comma to the one before, however
   far away that is. `>` and `<` do the same for B. They follow the channel you last put a cursor on,
   and the plot says which. For another channel, press Tab until you reach the lower edge of its row,
   then press them there.
-- **Type a time.** Click a cursor's time in the readout, type another such as `12.4 ms`, and press
-  Enter.
+- **Type a time.** Click a cursor's flag, type another time such as `12.4 ms`, and press Enter. A
+  number alone is in the unit you see there.
 
 Clear, in the readout, takes them away, and so does Escape.
 
@@ -211,6 +221,7 @@ A box or a stretch can look different from the rest:
 
 | It looks | It means |
 |---|---|
+| red along its foot, on tickwave's own pages | something went wrong there, and its words say what, such as "No answer from 0x48" |
 | outlined in orange, on tickwave's own pages | the item was cut short, or holds something the decoder couldn't know. Select it to see which |
 | pale and dashed | the decoder hasn't come this far yet, so the item may still change |
 | hatched | nothing is decoded here yet |
@@ -519,11 +530,16 @@ the main ones for a few seconds. The browser keeps any key you press with Alt, C
 | The plot | ← → | move by an eighth of what's shown, or by half with Shift |
 | The plot | ↑ ↓, + − | zoom in, zoom out |
 | The plot | Home | show the whole capture, and all of every scale |
+| The plot | Backspace | go back to what you saw before, or forward again with Shift |
 | The plot | Enter | place cursors A and B in the middle. If there's a decoder, select the item at cursor A |
 | The plot | Shift+Enter | place cursor B in the middle, or A if there's none |
 | The plot | . , | take cursor A to the next edge, or the one before |
 | The plot | > < | take cursor B to the next edge, or the one before |
 | The plot | Escape | clear the cursors and the selection |
+| The strip | ← → | move by a tenth of what's shown, or by all of it with Shift |
+| The strip | Home, End | go to the start of the capture, the end |
+| The strip | + − | zoom in, zoom out |
+| A cursor's flag | Enter, Escape | go to the time typed; put the old one back |
 | A row's lower edge | ↑ ↓ | make the row shorter or taller, faster with Shift |
 | A row's lower edge | Home, End | the least height, the greatest |
 | A row's lower edge | Enter | the usual height |

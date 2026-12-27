@@ -195,7 +195,7 @@ async function drawPointer(page: Page): Promise<void> {
 /** The page x of tick `t`, from the view's own mapping. */
 function xOf(view: Locator, t: number): Promise<number> {
   return view.evaluate((v, t) => {
-    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
     const at = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(x);
     const [a, b] = [c.x + c.width * 0.4, c.x + c.width * 0.6];
     const [ta, tb] = [at(a), at(b)];
@@ -895,12 +895,9 @@ async function persistenceViews(page: Page, f: (name: string, ext?: string) => s
   const shared = new URL((await page.locator("#share a").getAttribute("href"))!).searchParams.get("persistence");
   if (shared !== id) fail(`the link to share names persistence ${shared}`);
 
-  // The whole window again, from the ⋯ menu, folded; the pointer on SWCLK's high level after its
+  // The whole window again, from the button beside the strip, folded; the pointer on SWCLK's high level after its
   // usual fall, where only the occurrences whose next fall comes late pass.
-  await view.locator('[part~="toolbar-menu-button"]').click();
-  const fit = view.getByRole("menuitem", { name: "Fit the window around each occurrence" });
-  await fit.waitFor();
-  await fit.click();
+  await view.getByRole("button", { name: "Fit the window around each occurrence" }).click();
   await complete();
   const said = await key.innerText();
   if (!/^share of [\d,]+ occurrences$/.test(said.trim())) fail(`the persistence view's key reads "${said}"`);

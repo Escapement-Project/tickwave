@@ -7,7 +7,7 @@ import { fromMenu } from "./menus.ts";
 const VIEW = "/e2e/pages/view.html?open&src=fixtures/swd50-cut.tickwave";
 
 async function ready(view: Locator): Promise<void> {
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
 }
 
@@ -78,7 +78,7 @@ test("Ctrl or Cmd with the wheel over a scale zooms its values about the pointer
   expect((at - bottom) / (top - bottom)).toBeGreaterThan(0.5);
   expect(await win(view)).toEqual(window);
   expect(await labels(swdio)).toEqual(other);
-  await fromMenu(view, "toolbar", /^Fit the whole capture/);
+  await view.getByRole("button", { name: "The whole capture" }).click();
   expect(await labels(swclk)).toEqual([-2, 6]);
 });
 
@@ -404,10 +404,10 @@ test('under values="fit", the wheel, a drag, a double click and the keys on a sc
   // on 2 mV steps, straight from the fit before; and again, with the whole capture shown. Never
   // the whole range's labels, 3.285 V to 3.305 V, between.
   const seen = await watchScale(view);
-  await fromMenu(view, "toolbar", /^Fit the whole capture/);
+  await view.getByRole("button", { name: "The whole capture" }).click();
   await expect.poll(() => labels(v)).toEqual([3.286, 3.302]);
   await settle(view);
-  await fromMenu(view, "toolbar", /^Fit the whole capture/);
+  await view.getByRole("button", { name: "The whole capture" }).click();
   await settle(view);
   expect(await labels(v)).toEqual([3.286, 3.302]);
   const { names } = await seen();

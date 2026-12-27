@@ -27,7 +27,7 @@ const replace = (tag: string) => fetch(`http://127.0.0.1:8124/__replace?tag=${ta
 /** Waits for view `#v` to draw and settle, with no notice. */
 async function drawn(page: Page): Promise<void> {
   const view = page.locator("#v");
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")?.style.height ?? ""), SOON).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")?.style.height ?? ""), SOON).not.toBe("");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   await expect(view.locator('[part="notice"]')).toBeHidden();
 }

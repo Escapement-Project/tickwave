@@ -25,6 +25,9 @@ export type Tile =
   | { readonly kind: "samples"; readonly start: number; readonly end: number; readonly data: Samples }
   | { readonly kind: "analog-overview"; readonly start: number; readonly end: number; readonly asked: number; readonly data: AnalogOverview };
 
+/** A tile of an overview's buckets. */
+export type Overviewed = Extract<Tile, { readonly asked: number }>;
+
 /** A row's tile of its finest overview level, where its edges or samples are too many to read, is
  * `dense`. */
 type Mode = "edges" | "overview" | "samples" | "dense";
@@ -118,7 +121,7 @@ export class Track {
   /** The finest tile yet that covers the whole channel. */
   #base: Tile | null = null;
   /** The finest overview that covers it: the base once the edges or samples there are too many. */
-  #level: Tile | null = null;
+  #level: Overviewed | null = null;
   #pending: Pending | null = null;
   #retryAt = 0;
   /** A request for buckets no larger than this came back null: there is no level that fine. */
@@ -132,6 +135,10 @@ export class Track {
   #finest = Infinity;
   /** The channel turned out to have no overview at all. */
   #noLevel = false;
+  /** A finer overview of all of it, which `whole` asked for and keeps to whatever the row reads, and
+   * the columns it last asked for. */
+  #over: Overviewed | null = null;
+  #overFor = Infinity;
   /** The last read whose edges the index counted: its span, the view's ticks a column then, and the
    * count. A view whose read lies inside it, at no more than twice as fine, is `dense` where that is
    * more than the row may read. */
@@ -172,7 +179,8 @@ export class Track {
     this.channel = channel;
     if (this.tile) this.tile = moved(this.tile, by);
     if (this.#base) this.#base = moved(this.#base, by);
-    if (this.#level) this.#level = moved(this.#level, by);
+    if (this.#level) this.#level = moved(this.#level, by) as Overviewed;
+    if (this.#over) this.#over = moved(this.#over, by) as Overviewed;
     this.#counted = null;
     this.#pending?.abort.abort();
     this.#pending = null;
@@ -194,6 +202,17 @@ export class Track {
     for (const v of maxes) if (v > hi) hi = v;
     this.#whole = { of: b, range: { lo, hi } };
     return this.#whole.range;
+  }
+
+  /** The channel whole, for columns of `per` ticks: an overview, never edges or samples. Where the
+   * one in hand is coarser than that, it asks for one that isn't. Null until the base lands. */
+  whole(per: number): Overviewed | null {
+    const level = this.#over ?? this.#level;
+    if (level && per < grain(level) && per < this.#overFor && performance.now() >= this.#retryAt) {
+      this.#overFor = per;
+      void this.#fetchWhole(per, grain(level));
+    }
+    return level;
   }
 
   get busy(): boolean {
@@ -334,7 +353,7 @@ export class Track {
 
   #offerBase(tile: Tile): void {
     if (!this.#covers(tile, channelStart(this.channel), this.channel.end)) return;
-    if (grain(tile) > 0 && !(this.#level && grain(this.#level) < grain(tile))) this.#level = tile;
+    if ("asked" in tile && !(this.#level && grain(this.#level) < grain(tile))) this.#level = tile;
     if (this.#base && grain(this.#base) < grain(tile)) return;
     this.#base = tile;
   }
@@ -388,6 +407,26 @@ export class Track {
       if (isAbort(e)) return;
       this.failed = true;
       this.#failed(e);
+    }
+  }
+
+  /** The coarsest level with buckets of `per` ticks or less, else the finest there is, where that
+   * is finer than `most`. */
+  async #fetchWhole(per: number, most: number): Promise<void> {
+    const { channel } = this;
+    const [start, end] = [channelStart(channel), channel.end];
+    try {
+      let ov: DigitalOverview | AnalogOverview | null = null;
+      for (let b = per; !ov && b < most; b *= 2) ov = await this.source.overview(this.index, start, end, b);
+      // Moved meanwhile, it is asked for where it now is.
+      if (this.channel !== channel) this.#overFor = Infinity;
+      if (!ov || this.channel !== channel) return;
+      this.#over = ov.kind === "digital" ? { kind: "digital-overview", start, end, asked: per, data: ov } : { kind: "analog-overview", start, end, asked: per, data: ov };
+      this.#changed();
+    } catch {
+      // The coarser level stands meanwhile, and what the row reads for itself says what failed.
+      this.#overFor = Infinity;
+      this.#retryAt = performance.now() + RETRY_MS;
     }
   }
 

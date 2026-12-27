@@ -13,7 +13,7 @@ const SIDECAR = readFileSync("fixtures/identify-swd.annotations.toml", "utf8");
 async function viewReady(page: Page): Promise<Locator> {
   const view = page.locator("tickwave-view");
   await view.evaluate(
-    (v) => new Promise<void>((resolve) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? resolve() : v.addEventListener("tickwave-ready", () => resolve(), { once: true }))),
+    (v) => new Promise<void>((resolve) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? resolve() : v.addEventListener("tickwave-ready", () => resolve(), { once: true }))),
   );
   return view;
 }

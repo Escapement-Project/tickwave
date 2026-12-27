@@ -8,7 +8,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 const VIEW = "/e2e/pages/view.html";
 
 async function settle(view: Locator, start?: number | string, end?: number | string): Promise<void> {
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   if (start !== undefined) await view.evaluate((v, [s, e]) => (v as HTMLElement & { setWindow(s: unknown, e: unknown): void }).setWindow(s, e), [start, end]);
   await view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
 }
@@ -368,18 +368,20 @@ test("in a tall row whose top has scrolled under the stuck toolbar, the label st
   const view = page.locator("#v");
   // The capture's pause, from 1,776,000 to 2,000,000 ticks, takes most of the plot's width.
   await settle(view, 1_700_000, 2_060_000);
-  // V, the first row, its top scrolled 100 px past the toolbar's foot, the toolbar stuck at the
-  // window's top over it.
+  // V, the first row, its top scrolled 100 px past the strip's foot, the toolbar and the strip stuck
+  // at the window's top over it.
   const plot = (await view.locator(".plot").boundingBox())!;
   const bar = (await view.locator(".toolbar").boundingBox())!;
-  await scrollPage(page, plot.y - bar.height + 100);
-  const stuck = (await view.locator(".toolbar").boundingBox())!;
-  expect(stuck.y).toBe(0);
-  // The pointer in V, just under the axis kept under the toolbar and just past the pause, which
+  const { height } = (await view.locator(".over").boundingBox())!;
+  await scrollPage(page, plot.y - bar.height - height + 100);
+  expect((await view.locator(".toolbar").boundingBox())!.y).toBe(0);
+  const foot = bar.height + height;
+  expect((await view.locator(".over").boundingBox())!.y + height).toBeCloseTo(foot, 0);
+  // The pointer in V, just under the axis kept under the strip and just past the pause, which
   // leaves room for the label at its height: that would reach up over the axis.
-  await page.mouse.move(await xOf(view, 2_006_000), stuck.height + 24 + 4);
+  await page.mouse.move(await xOf(view, 2_006_000), foot + 24 + 4);
   await expect(probe(view)).toBeVisible();
-  expect((await probe(view).boundingBox())!.y).toBeGreaterThanOrEqual(stuck.height + 24);
+  expect((await probe(view).boundingBox())!.y).toBeGreaterThanOrEqual(foot + 24);
 });
 
 test("a plot of one short row reads over the time axis, on one line", async ({ page }) => {
@@ -448,7 +450,7 @@ const INKED = (style = "") =>
 async function canvasIn(view: Locator, r: { x: number; y: number; width: number; height: number }) {
   return view.evaluate(async (v, r) => {
     await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
-    const c = v.shadowRoot!.querySelector("canvas")!;
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
     const b = c.getBoundingClientRect();
     const s = c.width / b.width;
     const [x0, y0] = [Math.max(0, Math.round((r.x - b.x) * s)), Math.max(0, Math.round((r.y - b.y) * s))];

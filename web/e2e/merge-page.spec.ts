@@ -35,7 +35,7 @@ function scratch(prefix: string): string {
 type Grouped = { groups: { name: string; channels: string[] }[]; aligns: Record<string, number> };
 
 async function drawn(view: Locator): Promise<void> {
-  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
+  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
 }
 
 /** identify-swd opened with its sidecar, and the energy fixture added to it. */

@@ -37,7 +37,7 @@ async function waitReady(page: Page, ids: string[]): Promise<void> {
           .map(async (id) => {
             const el = document.getElementById(id) as (HTMLElement & { settled?(): Promise<void> }) | null;
             const root = el?.shadowRoot;
-            const canvas = root?.querySelector("canvas");
+            const canvas = root?.querySelector<HTMLCanvasElement>(".drawing");
             const settles = el?.settled ? await Promise.race([el.settled().then(() => "yes"), new Promise((r) => setTimeout(() => r("no, in 1 s"), 1000))]) : "no settled()";
             return {
               id,
@@ -225,7 +225,7 @@ test("a read that fails says the data did not load, and is not asked again at on
   await expect(notice).toContainText("Data did not load: identify-jtag.tickwave: HTTP 503");
   // Hovering redraws, and every redraw asks for the data; the failed read waits before it is
   // asked again.
-  const box = (await view.locator("canvas").boundingBox())!;
+  const box = (await view.locator(".drawing").boundingBox())!;
   for (let i = 0; i < 10; i++) await page.mouse.move(box.x + 100 + i * 30, box.y + box.height / 2);
   await page.waitForTimeout(200);
   expect((await served(tag)).length).toBe(n + 1);
@@ -245,7 +245,7 @@ test("a failed read's notice goes once the read is asked again and lands", async
   await expect(notice).toContainText("Data did not load");
   // After the wait before asking again, a redraw asks, and the read lands.
   await page.waitForTimeout(3200);
-  const box = (await view.locator("canvas").boundingBox())!;
+  const box = (await view.locator(".drawing").boundingBox())!;
   await page.mouse.move(box.x + 300, box.y + box.height / 2);
   await page.mouse.move(box.x + 340, box.y + box.height / 2);
   await expect(notice).toBeHidden({ timeout: 10_000 });
@@ -286,7 +286,7 @@ test("analog through the WASM path: the footer's strip, the overview blocks, the
   expect(whole.slice(0, 2).map((e) => e.range)).toEqual(["bytes=-1024", `bytes=${footer}-${file.length - 1025}`]);
   expect(readsOf(ranges(whole.slice(2)), [...levelOf(file, 0, 1), ...levelOf(file, 1, 1), ...blocksOf(file, 2)], [...blocksOf(file, 0), ...blocksOf(file, 1)])).toBe(true);
   const drawn = await view.evaluate((v) => {
-    const canvas = v.shadowRoot!.querySelector("canvas")!;
+    const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
     const data = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, Math.round(canvas.height / 2)).data;
     let n = 0;
     for (let i = 3; i < data.length; i += 4) if (data[i] > 200) n++;
@@ -374,7 +374,7 @@ test("a bundled recording opened at a window draws from its footer while its sid
   // (roles.spec.ts).
   await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}&firstRead=256&window=${encodeURIComponent("0 523583100")}&tag=${tagged(info, "bundle-first")}`);
   const view = page.locator("#v");
-  const height = () => view.locator("canvas").evaluate((c) => (c as HTMLCanvasElement).style.height);
+  const height = () => view.locator(".drawing").evaluate((c) => (c as HTMLCanvasElement).style.height);
   await expect.poll(height, { timeout: 25_000 }).not.toBe("");
   const first = await height();
   expect(bundleRead).toBe(false);
@@ -654,7 +654,7 @@ test.describe("the identify view", () => {
     // (200 to 600) and clear of cursor B's flag (420 to about 436), almost no pixel is ink. A fill
     // behind them would make nearly every pixel ink.
     const inked = await view.evaluate((v) => {
-      const canvas = v.shadowRoot!.querySelector("canvas")!;
+      const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
       const dpr = canvas.width / canvas.clientWidth;
       const hex = getComputedStyle(document.documentElement).getPropertyValue("--ink").trim();
       const ink = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -781,7 +781,7 @@ test.describe("the identify view", () => {
     expect(window2.start).toBeGreaterThan(window1.start);
     expect(window2.end - window2.start).toBeCloseTo(window1.end - window1.start, 3);
     // Out and back in, the plain wheel scrolls the page and says how to zoom.
-    await page.mouse.move(x, box.y - 40);
+    await page.mouse.move(x, box.y - 140);
     await page.mouse.move(x, y);
     await page.mouse.wheel(0, 200);
     await page.waitForTimeout(200);
@@ -854,7 +854,7 @@ test.describe("at 390 on a touch screen", () => {
   test("a tap on the time axis says a drag there selects", async ({ page }) => {
     await page.goto("/e2e/pages/view.html?open");
     const view = page.locator("#v");
-    await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+    await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
     await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
     const box = (await view.locator(".plot").boundingBox())!;
     await page.touchscreen.tap(box.x + box.width / 2, box.y + 12);

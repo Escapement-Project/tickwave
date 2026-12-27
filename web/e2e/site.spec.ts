@@ -22,7 +22,7 @@ async function facts(page: Page): Promise<Record<string, string>> {
 
 async function viewReady(page: Page): Promise<void> {
   await page.locator("tickwave-view").evaluate(
-    (v) => new Promise<void>((resolve) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? resolve() : v.addEventListener("tickwave-ready", () => resolve(), { once: true }))),
+    (v) => new Promise<void>((resolve) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? resolve() : v.addEventListener("tickwave-ready", () => resolve(), { once: true }))),
   );
 }
 

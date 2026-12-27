@@ -31,8 +31,9 @@ The capture's channels are listed beside the view. Untick the ones you don't nee
 after what they were wired to. Decoders look for their channels by name, so that saves you work in
 the next step.
 
-Turn the wheel over the plot to zoom, and drag to move along. Fit the whole capture, in the ⋯ menu
-beside Panel, takes you back out. [Moving and zooming](viewer.md#moving-and-zooming) has the rest,
+Turn the wheel over the plot to zoom, and drag to move along. The strip over the plot has the whole
+capture, with what you see as a raised piece of it. The arrows beside it take you back to what you saw
+before, and the button after them back out to all of it. [Moving and zooming](viewer.md#moving-and-zooming) has the rest,
 for a trackpad, a phone and the keyboard.
 
 ## Read the bus

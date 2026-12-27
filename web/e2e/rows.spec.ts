@@ -5,7 +5,7 @@ import { test, expect, type Locator } from "@playwright/test";
 const VIEW = "/e2e/pages/view.html";
 
 async function ready(view: Locator): Promise<void> {
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
 }
 
 const height = (view: Locator) => view.evaluate((v) => (v as HTMLElement).offsetHeight);
@@ -76,7 +76,7 @@ test("a row dragged taller never leaves the canvas blank when the page paints", 
   await view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
   // An observer made after the view's runs after its layout, the last thing before the paint.
   await view.evaluate((v) => {
-    const canvas = v.shadowRoot!.querySelector("canvas")!;
+    const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
     const ctx = canvas.getContext("2d")!;
     const w = window as Window & { blank?: number; seen?: number };
     w.blank = 0;

@@ -127,7 +127,7 @@ async function clickRow(page: Page, view: Locator, name: string, t: number): Pro
   const middle = await rowMiddle(view, name);
   const at = await view.evaluate(
     (v, [t, middle]) => {
-      const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+      const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
       const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
       const [a, b] = [c.width * 0.4, c.width * 0.6];
       const [ta, tb] = [tickAt(a), tickAt(b)];

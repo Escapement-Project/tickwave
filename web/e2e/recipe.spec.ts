@@ -39,7 +39,7 @@ const setRecipe = (view: Locator, text: string) => view.evaluate((v, t) => void 
 const decoders = (view: Locator) => view.evaluate((v) => (v as unknown as { decoders: { id: string; from: string }[] }).decoders.map((d) => [d.id, d.from]));
 const selected = (view: Locator) => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation ?? null);
 const select = (view: Locator, citation: string) => view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), citation);
-const height = (view: Locator) => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect().height);
+const height = (view: Locator) => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect().height);
 
 test("recipe adds an analysis and leaves it out again, the tracks laid out for them; a refused one leaves the view as it was", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
@@ -161,7 +161,7 @@ test("a view draws the window a change decodes ahead of the pass pale and dashed
   await view.evaluate((v) => {
     const w = window as unknown as { frames: number[][]; sampling: boolean };
     [w.frames, w.sampling] = [[], true];
-    const c = v.shadowRoot!.querySelector("canvas")!;
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
     const ctx = c.getContext("2d")!;
     const s = c.width / c.getBoundingClientRect().width;
     const handle = v.shadowRoot!.querySelectorAll<HTMLElement>('[part="row-handle"]')[1];

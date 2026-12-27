@@ -123,7 +123,7 @@ test("an inset of a decoded item whose reads fail draws it once they are answere
   const tag = tagOf(info);
   const at = "/e2e/pages/inset.html?src=fixtures/swd-long-aliases.bundle.tickwave&annotation=late-read";
   const v = page.locator("#i");
-  const height = () => v.evaluate((v) => parseFloat(v.shadowRoot!.querySelector("canvas")!.style.height));
+  const height = () => v.evaluate((v) => parseFloat(v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!.style.height));
   await page.goto(at);
   await v.evaluate((v) => (v as View).settled());
   const whole = await height();
@@ -264,7 +264,7 @@ test(`an inset of one decoder's item draws while another's channel can't be read
   await page.route("**/fixtures/cited.annotations.toml", (r) => r.fulfill({ contentType: "text/plain", body: sidecar(tables + cited) }));
   await page.goto(`/e2e/pages/inset.html?src=${TWO}&annotations=fixtures/cited.annotations.toml&annotation=cited&tag=${tag}`);
   const v = page.locator("#i");
-  const height = () => v.evaluate((v) => parseFloat(v.shadowRoot!.querySelector("canvas")!.style.height));
+  const height = () => v.evaluate((v) => parseFloat(v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!.style.height));
   await expect.poll(height, AGAIN).toBeGreaterThan(0);
   const drawn = await height();
   await expect(notice(v)).toContainText("swd-long.tickwave: HTTP 503");

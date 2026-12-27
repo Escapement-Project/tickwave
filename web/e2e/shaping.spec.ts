@@ -7,7 +7,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { rowMiddle } from "./rows.ts";
-import { fromMenu, fromPageMenu, openTimes } from "./menus.ts";
+import { fromPageMenu, openTimes } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,7 +36,7 @@ const setShape = (view: Locator, s: Shape) => view.evaluate((v, s) => ((v as unk
 async function ready(page: Page, query = ""): Promise<Locator> {
   await page.goto(VIEW + query);
   const view = page.locator("#v");
-  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
+  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
   return view;
 }
 
@@ -175,7 +175,7 @@ test("a moved channel reads where it is drawn, and a channel moved before the ca
   expect(await readingAt(page, view, 1, 376_858_682)).toMatch(/^high 4\.494 µs/);
   // Moved 400 ms earlier, SWCLK's data starts before tick 0, and Fit shows it.
   await setShape(view, { SWCLK: { offset: -400_000_000, keep: null } });
-  await fromMenu(view, "toolbar", /^Fit the whole capture/);
+  await view.getByRole("button", { name: "The whole capture" }).click();
   expect((await view.evaluate((v) => (v as unknown as { window: { start: number } }).window)).start).toBe(-400_000_000);
 });
 
@@ -456,7 +456,7 @@ test("without shaping, the view has no grips or trim handles, its names column a
   // The names column's width, which each row's height handle spans, in a view that never shaped.
   await page.goto("/e2e/pages/view.html?open");
   const plain = page.locator("#v");
-  await plain.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
+  await plain.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
   const names = (v: Locator) => v.locator(".row-handle").first().evaluate((h) => (h as HTMLElement).style.width);
   const never = await names(plain);
   const view = await ready(page);
@@ -480,7 +480,7 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
   const view = page.locator("tickwave-view");
   await expect(view).toHaveAttribute("shaping", "");
-  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
+  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
   // A time typed in the table moves the channel in the view.
   const moved = page.getByLabel("Move digital_3_1 by");
   await openTimes(page, "digital_3_1");
@@ -717,7 +717,7 @@ test("on the Open page, a kept span typed, trimming to the selection, and the sp
   await page.locator("#folder").setInputFiles(join(DATA, "saleae/identify-swd"));
   await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
   const view = page.locator("tickwave-view");
-  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
+  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
   await settled(view);
   await setRecipe(view, SWD.replace('SWCLK = "SWCLK", SWDIO = "SWDIO"', 'SWCLK = "digital_3_0", SWDIO = "digital_3_1"'));
   await expect.poll(() => decoderIds(view)).toEqual(["swd"]);
@@ -784,7 +784,7 @@ test("on the Open page, a Time typed starts the decode again with the move once 
   await page.locator("#folder").setInputFiles(join(DATA, "saleae/identify-swd"));
   await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
   const view = page.locator("tickwave-view");
-  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
+  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
   await settled(view);
   const recipe = SWD.replace('SWCLK = "SWCLK", SWDIO = "SWDIO"', 'SWCLK = "digital_3_0", SWDIO = "digital_3_1"');
   await setRecipe(view, recipe);

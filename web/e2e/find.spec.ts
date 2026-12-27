@@ -30,7 +30,7 @@ async function list(page: Page, query: string, beside = false): Promise<Locator>
   await page.goto(`/e2e/pages/view.html?open&${query}`);
   const view = page.locator("#v");
   if (!beside) await view.evaluate((v) => (v as HTMLElement).style.setProperty("--tickwave-panel-beside", "none"));
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await settled(view);
   await view.locator(".toolbar button.panel-open").click();
   await view.locator("[role=tab][data-tab=list]").click();

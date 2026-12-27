@@ -106,7 +106,7 @@ test("a view back on the page once its decode has gone shows what it showed: the
   const shows = async () => ({
     recipe: await view.evaluate((v) => (v as Element).recipe),
     tracks: await view.locator(".track-name > button.name").evaluateAll((names) => names.map((n) => n.ariaLabel)),
-    drawn: await drawn(view, "canvas"),
+    drawn: await drawn(view, ".drawing"),
     selected: await selected(),
     note: await view.locator(".panel .tab-note").textContent(),
     listed: await listed(),
