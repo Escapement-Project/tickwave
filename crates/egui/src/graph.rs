@@ -2754,20 +2754,22 @@ impl Widget for Graph<'_> {
         let marks = memory.shown.as_ref().map(|s| s.marks);
         let extent = held.as_ref().and_then(|h| h.answer.extent.clone());
         let time = ui.input(|i| i.time);
+        let live = facts.live.then(|| self.live_rect(ui, &layout));
+        let frame = Frame {
+            layout: &layout,
+            facts: &facts,
+            held: held.as_ref(),
+            extent: extent.as_ref(),
+            response: &response,
+            drag: &drag,
+            toggle: live,
+            tracks,
+        };
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
         // After the handles, a row's grip then its bars, the order Tab takes them in; before the
         // moves are given, so a drag let go of gives them this frame.
         let (shape_change, controls) = clipped(ui, rows, |ui| {
-            self.shape_controls(
-                ui,
-                &response,
-                &layout,
-                &facts,
-                held.as_ref(),
-                &view,
-                extent.as_ref(),
-                &mut memory,
-            )
+            self.shape_controls(ui, &frame, &view, &mut memory)
         });
         let shifts = self.shape_moves(&facts, held.as_ref(), &mut memory);
         let mut traces: Vec<_> = (self.trace_channels().zip(&layout.traces))
@@ -2788,17 +2790,6 @@ impl Widget for Graph<'_> {
             self.state.window.resolve(extent.as_ref(), self.now),
             layout.plot,
         );
-        let live = facts.live.then(|| self.live_rect(ui, &layout));
-        let frame = Frame {
-            layout: &layout,
-            facts: &facts,
-            held: held.as_ref(),
-            extent: extent.as_ref(),
-            response: &response,
-            drag: &drag,
-            toggle: live,
-            tracks,
-        };
         let on_scale = self.values && scales.iter().any(|(_, s)| ui.rect_contains_pointer(s.rect));
         self.gestures(ui, &frame, &view, &target, on_scale, &mut memory);
         if self.values {

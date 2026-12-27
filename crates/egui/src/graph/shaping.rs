@@ -14,7 +14,7 @@ use escapement_tickwave_view::readouts::format_interval;
 use escapement_tickwave_view::shape::{held_keep, key_step, snap};
 use escapement_tickwave_view::{ChannelKind, Drawn};
 
-use super::{Graph, Memory, ShapeChange};
+use super::{Frame, Graph, Memory, ShapeChange};
 use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
@@ -90,15 +90,13 @@ pub(super) struct LastTrim {
     now: Option<Range<i64>>,
 }
 
-/// What a group's grip reads of the frame: the rows laid out, the recording's facts, the answer
-/// held, the view and the recording's extent, the rows' channels from the top, the pointer where
-/// it is and where it pressed, whether Alt is held, and whether the keys moved the focus last.
-struct HeadFrame<'f> {
-    layout: &'f Layout,
-    facts: &'f Facts,
-    held: Option<&'f Held>,
+/// What the grips and bars read of the frame: with the view, the rows' channels from the top,
+/// the pointer where it is and where it pressed, whether Alt is held, and whether the keys moved
+/// the focus last.
+struct ShapeFrame<'f> {
+    frame: &'f Frame<'f>,
+    id: Id,
     view: &'f View,
-    extent: Option<&'f Range<i64>>,
     channels: &'f [usize],
     pointer: Option<Pos2>,
     origin: Option<Pos2>,
@@ -106,23 +104,29 @@ struct HeadFrame<'f> {
     keyboard: bool,
 }
 
-/// What a group's grip made in a frame: the group's alignment where it changed, whether its drag
-/// holds it, what the grip draws as `Controls` has it, and its words beside the pointer.
-struct HeadMade {
-    align: Option<i64>,
+/// What the grips and bars made in a frame.
+#[derive(Default)]
+struct Made {
+    /// The changes to the host's shape, put in once every control has read it.
+    edits: Vec<Edit>,
+    reordered: Option<ShapeChange>,
+    /// Whether a drag holds a grip or a bar.
     dragging: bool,
-    grip: (Rect, bool, bool),
-    says: Option<(Pos2, String)>,
+    controls: Controls,
 }
 
-impl HeadMade {
-    fn at(rect: Rect) -> Self {
-        Self {
-            align: None,
-            dragging: false,
-            grip: (rect, false, false),
-            says: None,
-        }
+impl Made {
+    /// What changed: a row's place before its move, then its trim, then its group's alignment, and
+    /// the last edit of a kind.
+    fn change(&self) -> Option<ShapeChange> {
+        let edits = self.edits.iter().rev().map(|e| match *e {
+            Edit::Offset(channel, _) => (0, ShapeChange::Moved { channel }),
+            Edit::Keep(channel, _) => (1, ShapeChange::Trimmed { channel }),
+            Edit::Align(group, _) => (2, ShapeChange::Aligned { group }),
+        });
+        (self.reordered).or(edits
+            .min_by_key(|&(kind, _)| kind)
+            .map(|(_, change)| change))
     }
 }
 
@@ -198,6 +202,30 @@ fn aligned_by(aligned: i64, timebase: Ratio, step: Ratio, snapped: bool) -> Stri
         "Aligned by {}{on}",
         format_interval(aligned, timebase, step)
     )
+}
+
+/// A grip over `rect`, named `label`. Drags only, so egui gives the drag at the press, as the web's
+/// grip moves from the first pixel, rather than once the pointer leaves its click distance.
+fn grip_widget(ui: &Ui, rect: Rect, id: Id, label: impl Fn() -> String) -> Response {
+    let g = ui.interact(rect, id, Sense::drag());
+    g.widget_info(|| WidgetInfo::labeled(egui::Role::Group, true, label()));
+    ui.ctx()
+        .accesskit_node_builder(g.id, |node| node.set_role_description("move grip"));
+    g
+}
+
+/// Ends the frame of grip `g` over `rect`: a press takes the focus, as a browser gives it, so the
+/// keys work after a drag, and the pointer is a hand on it. How it draws, as `Controls` has it.
+fn end_grip(ui: &Ui, rect: Rect, g: &Response, keyboard: bool) -> (Rect, bool, bool) {
+    if g.drag_started() {
+        g.request_focus();
+    }
+    if g.dragged() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    } else if g.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grab);
+    }
+    (rect, g.hovered() || g.dragged(), g.has_focus() && keyboard)
 }
 
 impl Graph<'_> {
@@ -439,42 +467,25 @@ impl Graph<'_> {
         (held.and_then(|h| h.mapping(channel))).map_or(Ratio::ONE, |m| m.m())
     }
 
-    /// The frame's grips and bars, as the web view's shaping editor has them. A grip's drag
-    /// sideways moves its channel, an edge of it landing on another row's edge shown within
-    /// `SNAP` points unless Alt is held; up or down over another row moves its row there. With
-    /// its focus, ← → move the channel a point's worth of ticks (`key_step`), ten with Shift, and
-    /// ↑ ↓ its row. A bar's drag sets its end of the kept span, landing on the channel's own edge
-    /// shown within `SNAP` points; with its focus, ← → move that end, and Home a start bar and End
-    /// an end bar to the data's own. Escape there or on the `plot`, or pressed by the host, takes
-    /// back the trim just made: a drag, held still or let go of, or a run of keys. While a drag
-    /// holds a grip or a bar, the moves wait for its let-go (`Memory::holding`). Each group's grip, on its first head band, comes before its
-    /// rows' grips (`head_grip`). What changed, and what the controls draw once the graph is
-    /// drawn.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the frame's layout, facts, answer held, view and extent, and what it keeps"
-    )]
+    /// The frame's grips and bars, as the web view's shaping editor has them: each group's grip, on
+    /// its first head band (`head_grip`), before its rows', and each row's grip (`row_grip`) before
+    /// its bars (`row_bar`). Escape on a bar or on the plot, or pressed by the host, takes back the
+    /// trim just made: a drag, held still or let go of, or a run of keys. While a drag holds a grip
+    /// or a bar, the moves wait for its let-go (`Memory::holding`). What changed, and what the
+    /// controls draw once the graph is drawn.
     pub(super) fn shape_controls(
         &mut self,
         ui: &Ui,
-        plot: &Response,
-        layout: &Layout,
-        facts: &Facts,
-        held: Option<&Held>,
+        f: &Frame,
         view: &View,
-        extent: Option<&Range<i64>>,
         memory: &mut Memory,
     ) -> (Option<ShapeChange>, Controls) {
-        let id = plot.id;
-        let mut controls = Controls::default();
         let Some(shape) = self.shape.as_deref() else {
             memory.last_trim = None;
-            return (None, controls);
+            return (None, Controls::default());
         };
         (memory.last_trim).take_if(|t| shape.keep(t.channel) != t.now);
-        let mut left = plot.lost_focus();
-        let channels = self.row_channels(layout);
-        let rows = self.shaped_rows(layout, facts);
+        let channels = self.row_channels(f.layout);
         let (pointer, origin, alt) = ui.input(|i| {
             (
                 i.pointer.interact_pos(),
@@ -482,233 +493,53 @@ impl Graph<'_> {
                 i.modifiers.alt,
             )
         });
-        let keyboard = keyboard::keyboard_last(ui.ctx());
-        let mut edits = Vec::new();
-        let (mut moved, mut trimmed, mut reordered, mut aligned) = (None, None, None, None);
-        let mut dragging = false;
-        let mut heads = Self::first_heads(layout).into_iter().peekable();
-        let frame = HeadFrame {
-            layout,
-            facts,
-            held,
+        let f = ShapeFrame {
+            frame: f,
+            id: f.response.id,
             view,
-            extent,
             channels: &channels,
             pointer,
             origin,
             alt,
-            keyboard,
+            keyboard: keyboard::keyboard_last(ui.ctx()),
         };
-        for row in rows.iter().map(Some).chain([None]) {
-            // A group's grip before the first of its rows, and after the last row those left.
-            while let Some(head) = heads.next_if(|h| row.is_none_or(|r| h.place <= r.place)) {
-                let made = self.head_grip(ui, id, &head, &frame, memory);
-                if let Some(to) = made.align {
-                    edits.push(Edit::Align(head.group, to));
-                    aligned = Some(head.group);
-                }
-                dragging |= made.dragging;
-                controls.grips.push(made.grip);
-                controls.says = made.says.or(controls.says.take());
+        let mut made = Made::default();
+        let mut left = f.frame.response.lost_focus();
+        let mut heads = Self::first_heads(f.frame.layout).into_iter().peekable();
+        for row in self.shaped_rows(f.frame.layout, f.frame.facts) {
+            while let Some(head) = heads.next_if(|h| h.place <= row.place) {
+                self.head_grip(ui, &head, &f, memory, &mut made);
             }
-            let Some(row) = row else { break };
-            let c = row.channel;
-            let name = shown_name(self.names, facts, c);
-            let step = Self::step(held, c);
-            let offset = self.offset(c);
-
-            let grip = Self::grip_rect(layout, row.rect);
-            let gid = id.with(("grip", c));
-            // Drags only, so egui gives the drag at the press, as the web's grip moves from the
-            // first pixel, rather than once the pointer leaves its click distance.
-            let g = ui.interact(grip, gid, Sense::drag());
-            g.widget_info(|| {
-                let label = grip_label(name, offset, facts.timebase, step, false);
-                WidgetInfo::labeled(egui::Role::Group, true, label)
-            });
-            ui.ctx()
-                .accesskit_node_builder(g.id, |node| node.set_role_description("move grip"));
-            if g.has_focus() {
-                let mut now = offset;
-                for (key, shift) in KEYS.taken(ui.ctx(), keys::GRIP) {
-                    let by = key_step(view.per, shift, self.own_step(c));
-                    match key {
-                        Key::ArrowLeft | Key::ArrowRight => {
-                            let sign = if key == Key::ArrowLeft { -1 } else { 1 };
-                            now = self.landed(c, now.saturating_add(sign * by));
-                            edits.push(Edit::Offset(c, now));
-                            moved = Some(c);
-                        }
-                        Key::ArrowUp => {
-                            let to = row.place.checked_sub(1);
-                            reordered = to.and_then(|to| self.reordered(&channels, row.place, to));
-                        }
-                        Key::ArrowDown => {
-                            reordered = self.reordered(&channels, row.place, row.place + 1);
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            // A press takes the focus, as a browser gives it, so the keys work after a drag.
-            if g.drag_started() {
-                g.request_focus();
-            }
-            if g.drag_started_by(PointerButton::Primary)
-                && let Some(o) = origin
-            {
-                memory.shape_drag = Some(ShapeDrag::Grip {
-                    channel: c,
-                    from: o.x,
-                    offset,
-                });
-                memory.holding = true;
-            }
-            if g.dragged_by(PointerButton::Primary)
-                && let Some(ShapeDrag::Grip {
-                    channel,
-                    from,
-                    offset: then,
-                }) = memory.shape_drag
-                && channel == c
-                && let Some(p) = pointer
-            {
-                dragging = true;
-                let to = (then as f64 + f64::from(p.x - from) * view.per).round() as i64;
-                let to = match (alt, held) {
-                    (false, Some(h)) => {
-                        to.saturating_add(self.snap_move(h, &channels, c, to, view))
-                    }
-                    _ => to,
-                };
-                let to = self.landed(c, to);
-                if to != offset {
-                    edits.push(Edit::Offset(c, to));
-                    moved = Some(c);
-                }
-                let over = (layout.order.iter()).position(|&r| {
-                    let rect = layout.row(r);
-                    p.y >= rect.top() && p.y < rect.bottom()
-                });
-                if let Some(over) = over {
-                    reordered = self.reordered(&channels, row.place, over).or(reordered);
-                }
-            }
-            if g.dragged() {
-                ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-            } else if g.hovered() {
-                ui.ctx().set_cursor_icon(CursorIcon::Grab);
-            }
-            controls
-                .grips
-                .push((grip, g.hovered() || g.dragged(), g.has_focus() && keyboard));
-
-            let (span, bars) = self.bars(facts, c, row.rect, view).unwrap_or_default();
+            self.row_grip(ui, &row, &f, memory, &mut made);
+            let (span, bars) = self
+                .bars(f.frame.facts, row.channel, row.rect, view)
+                .unwrap_or_default();
             for bar in bars {
-                let bid = id.with(("trim", c, bar.end as u8));
-                let b = ui.interact(bar.rect, bid, Sense::drag());
-                let at = bar.own.saturating_add(self.whole_move(c));
-                b.widget_info(|| {
-                    let which = match bar.end {
-                        End::Start => "Start",
-                        End::End => "End",
-                    };
-                    WidgetInfo::slider(
-                        true,
-                        at as f64,
-                        format!("{which} of what is kept of {name}"),
-                    )
-                });
-                ui.ctx().accesskit_node_builder(b.id, |node| {
-                    node.set_value(format_interval(at, facts.timebase, step));
-                });
-                left |= b.lost_focus();
-                let mut to = None;
-                // What the channel kept before the change made now.
-                let mut was = (memory.last_trim.as_ref())
-                    .filter(|t| (t.channel, t.end) == (c, bar.end))
-                    .map_or_else(|| self.kept(c), |t| t.was.clone());
-                if b.has_focus() {
-                    for (key, shift) in KEYS.taken(ui.ctx(), keys::BAR) {
-                        let by = key_step(view.per, shift, Ratio::ONE);
-                        let now = to.unwrap_or(bar.own);
-                        to = match (key, bar.end) {
-                            (Key::ArrowLeft, _) => Some(now.saturating_sub(by)),
-                            (Key::ArrowRight, _) => Some(now.saturating_add(by)),
-                            (Key::Home, End::Start) => Some(span.start),
-                            (Key::End, End::End) => Some(span.end),
-                            _ => to,
-                        };
-                    }
-                }
-                // At its end too: a drag shorter than a click's reach lets go as a click, off the bar
-                // where the bar lies beside the pointer, which would take the focus.
-                if b.drag_started() || b.drag_stopped() {
-                    b.request_focus();
-                }
-                if b.drag_started_by(PointerButton::Primary) {
-                    memory.shape_drag = Some(ShapeDrag::Bar {
-                        channel: c,
-                        end: bar.end,
-                        was: self.kept(c).map(|k| (k.start, k.end)),
-                    });
-                    memory.holding = true;
-                }
-                if b.dragged_by(PointerButton::Primary)
-                    && let Some(ShapeDrag::Bar {
-                        channel,
-                        end,
-                        was: then,
-                    }) = memory.shape_drag
-                    && (channel, end) == (c, bar.end)
-                    && let Some(p) = pointer
-                {
-                    dragging = true;
-                    to = Some(self.bar_end(held, c, view.tick(p.x), view));
-                    was = then.map(|(from, to)| from..to);
-                }
-                if let Some(to) = to {
-                    let kept = self.kept(c).unwrap_or(span.clone());
-                    let keep = match bar.end {
-                        End::Start => to..kept.end,
-                        End::End => kept.start..to,
-                    };
-                    let keep = held_keep(keep, span.clone());
-                    if self.kept(c) != keep {
-                        memory.last_trim = (was != keep).then(|| LastTrim {
-                            channel: c,
-                            end: bar.end,
-                            was,
-                            now: keep.clone(),
-                        });
-                        edits.push(Edit::Keep(c, keep));
-                        trimmed = Some(c);
-                    }
-                }
-                if b.hovered() || b.dragged() {
-                    ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-                }
-                let lit = b.hovered() || b.dragged() || (b.has_focus() && keyboard);
-                controls.bars.push((bar.rect, bar.x, lit));
+                left |= self.row_bar(ui, row.channel, (&span, &bar), &f, memory, &mut made);
             }
         }
-        if moved.is_some() || aligned.is_some() {
+        // The groups under the last row a grip shapes.
+        for head in heads {
+            self.head_grip(ui, &head, &f, memory, &mut made);
+        }
+        let moved = |e: &Edit| matches!(e, Edit::Offset(..) | Edit::Align(..));
+        if made.edits.iter().any(moved) {
             memory.last_trim = None;
         }
         if memory.last_trim.is_some()
             && self.escaped(ui, left)
             && let Some(t) = memory.last_trim.take()
         {
-            edits.push(Edit::Keep(t.channel, t.was));
-            trimmed = Some(t.channel);
-            dragging = false;
+            made.edits.push(Edit::Keep(t.channel, t.was));
+            made.dragging = false;
         }
         // A drag that ended, or whose control is gone, holds the moves no longer.
-        if !dragging && memory.shape_drag.take().is_some() {
+        if !made.dragging && memory.shape_drag.take().is_some() {
             memory.holding = false;
         }
+        let change = made.change();
         if let Some(shape) = self.shape.as_deref_mut() {
-            for edit in edits {
+            for edit in made.edits {
                 match edit {
                     Edit::Offset(c, d) => shape.set_offset(c, d),
                     Edit::Keep(c, k) => shape.set_keep(c, k),
@@ -716,11 +547,202 @@ impl Graph<'_> {
                 }
             }
         }
-        let change = (reordered)
-            .or(moved.map(|channel| ShapeChange::Moved { channel }))
-            .or(trimmed.map(|channel| ShapeChange::Trimmed { channel }))
-            .or(aligned.map(|group| ShapeChange::Aligned { group }));
-        (change, controls)
+        (change, made.controls)
+    }
+
+    /// Row `row`'s grip. Its drag sideways moves its channel, an edge of it landing on another
+    /// row's edge shown within `SNAP` points unless Alt is held; up or down over another row moves
+    /// its row there. With its focus, ← → move the channel a point's worth of ticks (`key_step`),
+    /// ten with Shift, and ↑ ↓ its row.
+    fn row_grip(
+        &self,
+        ui: &Ui,
+        row: &Shaped,
+        f: &ShapeFrame<'_>,
+        memory: &mut Memory,
+        made: &mut Made,
+    ) {
+        let Frame {
+            layout,
+            facts,
+            held,
+            ..
+        } = *f.frame;
+        let c = row.channel;
+        let offset = self.offset(c);
+        let rect = Self::grip_rect(layout, row.rect);
+        let label = || {
+            let name = shown_name(self.names, facts, c);
+            grip_label(name, offset, facts.timebase, Self::step(held, c), false)
+        };
+        let g = grip_widget(ui, rect, f.id.with(("grip", c)), label);
+        if g.has_focus() {
+            let mut now = offset;
+            for (key, shift) in KEYS.taken(ui.ctx(), keys::GRIP) {
+                let by = key_step(f.view.per, shift, self.own_step(c));
+                match key {
+                    Key::ArrowLeft | Key::ArrowRight => {
+                        let sign = if key == Key::ArrowLeft { -1 } else { 1 };
+                        now = self.landed(c, now.saturating_add(sign * by));
+                        made.edits.push(Edit::Offset(c, now));
+                    }
+                    Key::ArrowUp => {
+                        let to = row.place.checked_sub(1);
+                        made.reordered =
+                            to.and_then(|to| self.reordered(f.channels, row.place, to));
+                    }
+                    Key::ArrowDown => {
+                        made.reordered = self.reordered(f.channels, row.place, row.place + 1);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if g.drag_started_by(PointerButton::Primary)
+            && let Some(o) = f.origin
+        {
+            memory.shape_drag = Some(ShapeDrag::Grip {
+                channel: c,
+                from: o.x,
+                offset,
+            });
+            memory.holding = true;
+        }
+        if g.dragged_by(PointerButton::Primary)
+            && let Some(ShapeDrag::Grip {
+                channel,
+                from,
+                offset: then,
+            }) = memory.shape_drag
+            && channel == c
+            && let Some(p) = f.pointer
+        {
+            made.dragging = true;
+            let to = (then as f64 + f64::from(p.x - from) * f.view.per).round() as i64;
+            let to = match (f.alt, held) {
+                (false, Some(h)) => to.saturating_add(self.snap_move(h, f.channels, c, to, f.view)),
+                _ => to,
+            };
+            let to = self.landed(c, to);
+            if to != offset {
+                made.edits.push(Edit::Offset(c, to));
+            }
+            let over = (layout.order.iter()).position(|&r| {
+                let rect = layout.row(r);
+                p.y >= rect.top() && p.y < rect.bottom()
+            });
+            if let Some(over) = over {
+                let reordered = self.reordered(f.channels, row.place, over);
+                made.reordered = reordered.or(made.reordered.take());
+            }
+        }
+        made.controls.grips.push(end_grip(ui, rect, &g, f.keyboard));
+    }
+
+    /// Bar `bar` of channel `c`, whose own data spans `span`. Its drag sets its end of the kept
+    /// span, landing on the channel's own edge shown within `SNAP` points; with its focus, ← → move
+    /// that end, and Home a start bar and End an end bar to the data's own. Whether it lost the
+    /// focus.
+    fn row_bar(
+        &self,
+        ui: &Ui,
+        c: usize,
+        (span, bar): (&Range<i64>, &Bar),
+        f: &ShapeFrame<'_>,
+        memory: &mut Memory,
+        made: &mut Made,
+    ) -> bool {
+        let Frame { facts, held, .. } = *f.frame;
+        let b = ui.interact(
+            bar.rect,
+            f.id.with(("trim", c, bar.end as u8)),
+            Sense::drag(),
+        );
+        let at = bar.own.saturating_add(self.whole_move(c));
+        b.widget_info(|| {
+            let which = match bar.end {
+                End::Start => "Start",
+                End::End => "End",
+            };
+            let name = shown_name(self.names, facts, c);
+            WidgetInfo::slider(
+                true,
+                at as f64,
+                format!("{which} of what is kept of {name}"),
+            )
+        });
+        ui.ctx().accesskit_node_builder(b.id, |node| {
+            node.set_value(format_interval(at, facts.timebase, Self::step(held, c)));
+        });
+        // Read before a let-go below takes the focus again: egui ends a drag on Escape.
+        let left = b.lost_focus();
+        let mut to = None;
+        // What the channel kept before the change made now.
+        let mut was = (memory.last_trim.as_ref())
+            .filter(|t| (t.channel, t.end) == (c, bar.end))
+            .map_or_else(|| self.kept(c), |t| t.was.clone());
+        if b.has_focus() {
+            for (key, shift) in KEYS.taken(ui.ctx(), keys::BAR) {
+                let by = key_step(f.view.per, shift, Ratio::ONE);
+                let now = to.unwrap_or(bar.own);
+                to = match (key, bar.end) {
+                    (Key::ArrowLeft, _) => Some(now.saturating_sub(by)),
+                    (Key::ArrowRight, _) => Some(now.saturating_add(by)),
+                    (Key::Home, End::Start) => Some(span.start),
+                    (Key::End, End::End) => Some(span.end),
+                    _ => to,
+                };
+            }
+        }
+        // At its end too: a drag shorter than a click's reach lets go as a click, off the bar
+        // where the bar lies beside the pointer, which would take the focus.
+        if b.drag_started() || b.drag_stopped() {
+            b.request_focus();
+        }
+        if b.drag_started_by(PointerButton::Primary) {
+            memory.shape_drag = Some(ShapeDrag::Bar {
+                channel: c,
+                end: bar.end,
+                was: self.kept(c).map(|k| (k.start, k.end)),
+            });
+            memory.holding = true;
+        }
+        if b.dragged_by(PointerButton::Primary)
+            && let Some(ShapeDrag::Bar {
+                channel,
+                end,
+                was: then,
+            }) = memory.shape_drag
+            && (channel, end) == (c, bar.end)
+            && let Some(p) = f.pointer
+        {
+            made.dragging = true;
+            to = Some(self.bar_end(held, c, f.view.tick(p.x), f.view));
+            was = then.map(|(from, to)| from..to);
+        }
+        if let Some(to) = to {
+            let kept = self.kept(c).unwrap_or(span.clone());
+            let keep = match bar.end {
+                End::Start => to..kept.end,
+                End::End => kept.start..to,
+            };
+            let keep = held_keep(keep, span.clone());
+            if self.kept(c) != keep {
+                memory.last_trim = (was != keep).then(|| LastTrim {
+                    channel: c,
+                    end: bar.end,
+                    was,
+                    now: keep.clone(),
+                });
+                made.edits.push(Edit::Keep(c, keep));
+            }
+        }
+        if b.hovered() || b.dragged() {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
+        let lit = b.hovered() || b.dragged() || (b.has_focus() && f.keyboard);
+        made.controls.bars.push((bar.rect, bar.x, lit));
+        left
     }
 
     /// What the shape keeps of `channel`'s own data; None for all of it.
@@ -798,31 +820,33 @@ impl Graph<'_> {
     /// held; beside the pointer it says the alignment. Held at the plot's edge, or past it, toward
     /// where it went, it scrolls the window that way a plot's width a second, and the alignment
     /// follows the tick under the pointer. With its focus, ← → move the group a point's worth of
-    /// ticks, ten with Shift. What it made.
+    /// ticks, ten with Shift.
     fn head_grip(
         &mut self,
         ui: &Ui,
-        id: Id,
         head: &Head,
-        f: &HeadFrame<'_>,
+        f: &ShapeFrame<'_>,
         memory: &mut Memory,
-    ) -> HeadMade {
-        let g = head.group;
-        let rect = Self::head_grip_rect(f.layout, head);
-        let r = ui.interact(rect, id.with(("head", g)), Sense::drag());
+        made: &mut Made,
+    ) {
         let Some(shape) = self.shape.as_deref() else {
-            return HeadMade::at(rect);
+            return;
         };
+        let Frame {
+            layout,
+            facts,
+            held,
+            extent,
+            ..
+        } = *f.frame;
+        let g = head.group;
         let now = shape.align(g);
         let name = shape.groups().get(g).map_or("", |(name, _)| name.as_str());
         let mine = (f.channels.iter().copied()).filter(|&c| shape.group_of(c) == Some(g));
-        let step = Self::coarsest(f.held, mine);
-        r.widget_info(|| {
-            let label = grip_label(name, now, f.facts.timebase, step, true);
-            WidgetInfo::labeled(egui::Role::Group, true, label)
-        });
-        ui.ctx()
-            .accesskit_node_builder(r.id, |node| node.set_role_description("move grip"));
+        let step = Self::coarsest(held, mine);
+        let rect = Self::head_grip_rect(layout, head);
+        let label = || grip_label(name, now, facts.timebase, step, true);
+        let r = grip_widget(ui, rect, f.id.with(("head", g)), label);
         let mut to = None;
         if r.has_focus() {
             for (key, shift) in KEYS.taken(ui.ctx(), keys::HEAD) {
@@ -833,9 +857,6 @@ impl Graph<'_> {
                     _ => at.saturating_add(by),
                 });
             }
-        }
-        if r.drag_started() {
-            r.request_focus();
         }
         if r.drag_started_by(PointerButton::Primary)
             && let Some(o) = f.origin
@@ -848,7 +869,6 @@ impl Graph<'_> {
             });
             memory.holding = true;
         }
-        let mut made = HeadMade::at(rect);
         if r.dragged_by(PointerButton::Primary)
             && let Some(ShapeDrag::Head {
                 group,
@@ -860,7 +880,7 @@ impl Graph<'_> {
             && let Some(p) = f.pointer
         {
             made.dragging = true;
-            let plot = f.layout.plot;
+            let plot = layout.plot;
             *been |= p.x > plot.left() + EDGE;
             let edge = match p.x {
                 _ if !*been => 0.0,
@@ -869,18 +889,18 @@ impl Graph<'_> {
                 _ => 0.0,
             };
             let free = (*align as f64 + f.view.tick(p.x) - *tick).round() as i64;
-            let landed = match (f.alt, f.held) {
+            let landed = match (f.alt, held) {
                 (false, Some(h)) => {
                     free.saturating_add(self.snap_group(h, f.channels, g, free, SNAP, f.view))
                 }
                 _ => free,
             };
             to = Some(landed);
-            let words = aligned_by(landed, f.facts.timebase, step, landed != free);
-            made.says = Some((p, words));
+            let words = aligned_by(landed, facts.timebase, step, landed != free);
+            made.controls.says = Some((p, words));
             if edge != 0.0 {
                 let dt = ui.input(|i| i.unstable_dt).min(EDGE_FRAME);
-                self.pan(f.view, -edge * plot.width() * dt, f.extent, memory);
+                self.pan(f.view, -edge * plot.width() * dt, extent, memory);
                 ui.ctx().request_repaint();
             }
         }
@@ -888,24 +908,16 @@ impl Graph<'_> {
         if r.drag_stopped()
             && matches!(memory.shape_drag, Some(ShapeDrag::Head { group, .. }) if group == g)
             && !f.alt
-            && let Some(h) = f.held
+            && let Some(h) = held
         {
             let landed =
                 now.saturating_add(self.snap_group(h, f.channels, g, now, RELEASE_SNAP, f.view));
             to = Some(landed);
         }
-        if r.dragged() {
-            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-        } else if r.hovered() {
-            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+        if let Some(to) = to.filter(|&t| t != now) {
+            made.edits.push(Edit::Align(g, to));
         }
-        made.align = to.filter(|&t| t != now);
-        made.grip = (
-            rect,
-            r.hovered() || r.dragged(),
-            r.has_focus() && f.keyboard,
-        );
-        made
+        made.controls.grips.push(end_grip(ui, rect, &r, f.keyboard));
     }
 
     /// Each head band's group name, at the labels' size in ink right of the grips' column, over a
