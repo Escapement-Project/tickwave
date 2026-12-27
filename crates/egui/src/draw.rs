@@ -859,7 +859,9 @@ fn band(run: &[Column], ink: Color32, width: f32, soft: f32, mesh: &mut Mesh) {
     let (Some(first), Some(last)) = (run.first(), run.last()) else {
         return;
     };
-    let (start, end) = (first.rect.left(), last.rect.right());
+    let start = first.rect.left();
+    // A run narrower than a pixel could miss every pixel's middle.
+    let end = last.rect.right().max(start + soft);
     let solid = ((width - soft) / 2.0).max(0.0);
     // The columns whose line's solid part reaches `x`, in column `k` or at its side; and how tall
     // they make the band there.
@@ -2573,6 +2575,51 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// A run of columns narrower than a pixel, as a window zoomed out shows until its answer is in,
+    /// covers a pixel's middle wherever it falls, and no more than two.
+    #[test]
+    fn a_run_narrower_than_a_pixel_shows() {
+        let palette = Palette::from_visuals(&egui::Visuals::light());
+        let pen = Pen {
+            colour: Color32::BLACK,
+            width: 1.5,
+            dash: None,
+        };
+        for ppp in [1.0f32, 1.5, 2.0] {
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(60.0, 60.0));
+            let view = View::new(0..6_000, rect);
+            for tenth in 0..10 {
+                let from = view.per * f64::from((20.0 + tenth as f32 / 10.0) / ppp);
+                let piece = Piece {
+                    from,
+                    to: from + view.per * f64::from(0.2 / ppp),
+                    min: 20.0,
+                    max: 40.0,
+                    joined: false,
+                    pale: false,
+                };
+                let ink = Ink::of(&[piece], &view, |v| v as f32, &palette);
+                let measured = Measured::of(&ink, &[(rect, &pen)], |_| true);
+                let shapes = frame(ppp, [60.0, 60.0], |ui| {
+                    let s = &mut Scratch::new(ui);
+                    paint(ui, s, &ink, &measured, &pen, rect, Draw::Whole);
+                });
+                let inked = (0..(60.0 * ppp) as u32).filter(|&x| {
+                    let middle = pos2((x as f32 + 0.5) / ppp, 30.0 + 0.01);
+                    (shapes.iter()).any(|s| match &s.shape {
+                        Shape::Mesh(mesh) => cover(mesh, middle) > 250.0,
+                        _ => false,
+                    })
+                });
+                let inked = inked.count();
+                assert!(
+                    (1..=2).contains(&inked),
+                    "{inked} at {tenth}, {ppp} a point"
+                );
             }
         }
     }
