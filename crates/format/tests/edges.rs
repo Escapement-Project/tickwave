@@ -52,6 +52,7 @@ struct Both {
     whole: Writer,
     each: Writer,
     files: [Vec<u8>; 2],
+    spread: bool,
 }
 
 impl Both {
@@ -61,6 +62,7 @@ impl Both {
             whole: writer(),
             each: writer(),
             files: [Vec::new(), Vec::new()],
+            spread: options.compression == Compression::Spread,
         }
     }
 
@@ -81,6 +83,10 @@ impl Both {
     fn take(&mut self) {
         self.files[0].extend(self.whole.take_output());
         self.files[1].extend(self.each.take_output());
+        // Or what waits would grow as long as a recorder runs.
+        let [whole, each] = &self.files;
+        let behind = self.spread && whole.len() < each.len();
+        assert!(!behind, "more waits after a batch than after single calls");
     }
 
     fn finish(mut self) {
@@ -189,7 +195,7 @@ fn a_block_as_full_as_one_can_be_takes_a_batch_as_far_as_its_edges_go() {
         let ticks: Vec<i64> = (1..=60_000).map(|k| t + 130 * k + k % 2).collect();
         t += 130 * 60_000;
         said = w.edges(0, &ticks);
-        assert!(t < 1 << 40, "nothing refused");
+        assert!(t < 130 * 60_000 * 50, "6 MB of edges in one block");
     }
     assert!(said.unwrap_err().contains("block"));
 }

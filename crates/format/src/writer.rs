@@ -260,8 +260,7 @@ const EDGES_AT_ONCE: usize = 1 << 14;
 #[non_exhaustive]
 pub enum Compression {
     /// On the caller's thread, a slice of at most 8 KiB of decoded bytes a call, so no call does
-    /// much work however large a block is. `Writer::edges` compresses as much as it brought in,
-    /// where that is more.
+    /// much work however large a block is. `Writer::edges` compresses a slice for each edge.
     #[default]
     Spread,
     /// On rayon's threads, channels in parallel, giving the bytes `Spread` gives. A call waits
@@ -1980,7 +1979,6 @@ impl Writer {
         let Data::Digital(d) = &mut ch.data else {
             unreachable!("only a digital channel lets edges in")
         };
-        let held = ch.size;
         d.open.extend(ticks);
         d.last_edge = ticks[ticks.len() - 1];
         d.edges += ticks.len() as u64;
@@ -1999,13 +1997,12 @@ impl Writer {
         ch.items += ticks.len() as u32;
         ch.size = d.open.size();
         ch.last_tick = last;
-        // As much compression as the call brought, so that what waits for it doesn't pile up.
-        let brought = ch.size.saturating_sub(held);
         self.mark_full(c)?;
         if self.queue.is_empty() {
             return Ok(());
         }
-        self.compress(brought.max(SLICE))
+        // What the single calls would compress, so no more waits than after them.
+        self.compress(ticks.len() * SLICE)
     }
 
     /// The first and last axis tick of `ticks`, source ticks of digital channel `c`, where `edge`
