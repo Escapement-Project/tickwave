@@ -17,12 +17,11 @@ use super::super::{
     AXIS_SELECTS, Graph, HINT_SHOWN, Hint, KEYS_SHOWN, MAX_POINTS_PER_TICK, SCALE_STEP, SCALE_ZOOM,
     STEP_ZOOM, inside, panned, selected_by_drag, selected_by_drag_id, stepped,
 };
-use super::{INSET, Laid, Table, shown_marks, shown_ranges};
+use super::{Laid, Table};
 use crate::draw::{self, Pen};
 use crate::keyboard;
 use crate::keys::{self, KEYS};
 use crate::layout::View;
-use crate::palette::KEY_SWATCH;
 use crate::probe;
 use crate::viewer::Folding;
 
@@ -86,11 +85,13 @@ enum Dragging {
     Scale(Vec<ValueRange>),
 }
 
-/// The view's parts: the graph's rect, the plot and the time axis.
+/// The view's parts: the graph's rect, the plot, the time axis, the key, and the table's rows.
 pub(super) struct Areas {
     pub rect: Rect,
     pub plot: Rect,
     pub axis: Rect,
+    pub key: Rect,
+    pub rows: Vec<Laid>,
 }
 
 impl Persist {
@@ -172,16 +173,11 @@ impl Graph<'_> {
         ui: &Ui,
         id: egui::Id,
         t: &Table<'_>,
-        laid: &[Laid],
-        rect: Rect,
-        plot: Rect,
+        a: &Areas,
     ) -> Option<(usize, Rect, Response)> {
-        let r = t.rows.iter().position(|(_, digital)| !digital)?;
-        let row = laid.get(r)?;
-        let at = Rect::from_min_max(
-            pos2(rect.left(), row.top),
-            pos2(plot.left(), row.top + row.height),
-        );
+        let r = t.rows.iter().position(|r| !r.digital)?;
+        let row = a.rows.get(r)?;
+        let at = Rect::from_x_y_ranges(a.rect.left()..=a.plot.left(), row.top..=row.bottom());
         let scale = self.scale_widget(ui, at, id.with((PERSIST, "scale")));
         Some((r, at, scale))
     }
@@ -201,7 +197,6 @@ impl Graph<'_> {
         response: &mut Response,
         scale: Option<&(usize, Rect, Response)>,
         t: &Table<'_>,
-        laid: &[Laid],
         folding: &Folding,
         a: &Areas,
         time: f64,
@@ -273,7 +268,7 @@ impl Graph<'_> {
         if let Some((r, _, scale)) = scale
             && self.values
         {
-            self.persist_scale(ui, s, scale, t, &laid[*r], *r, folding, time);
+            self.persist_scale(ui, s, scale, t, (*r, &a.rows[*r]), folding, time);
         }
 
         // The plot's keys, with its focus or pressed by the host.
@@ -333,24 +328,23 @@ impl Graph<'_> {
         s: &mut Persist,
         scale: &Response,
         t: &Table<'_>,
-        row: &Laid,
-        r: usize,
+        (r, row): (usize, &Laid),
         folding: &Folding,
         time: f64,
     ) {
-        let ks = &t.rows[r].0;
-        let n = t.wholes.len();
-        let shown = shown_ranges(t, s.set.as_deref());
+        let ks = &t.rows[r].traces;
+        let n = t.traces.len();
+        let shown = t.ranges(s.set.as_deref());
         let Some(now) = ks.iter().map(|&k| shown[k]).collect::<Option<Vec<_>>>() else {
             return;
         };
         let Some(limits) = (ks.iter())
-            .map(|&k| t.limits[k])
+            .map(|&k| t.traces[k].limits)
             .collect::<Option<Vec<ScaleLimits>>>()
         else {
             return;
         };
-        let (top, bottom) = (row.top + INSET, row.top + row.height - INSET);
+        let (top, bottom) = row.inside();
         let place_at = |y: f32| f64::from(((bottom - y) / (bottom - top).max(1.0)).clamp(0.0, 1.0));
         if scale.clicked() || scale.drag_started() {
             scale.request_focus();
@@ -484,10 +478,8 @@ impl Graph<'_> {
             let folded =
                 (traces.get(k)).map_or(0, |tr| at.folded.get(tr.anchor()).copied().unwrap_or(0));
             lines.push(reading_words(tick, timebase, step, count, folded));
-            let (colour, dash) = t.looks[k].clone();
-            let length =
-                overlay::swatch_length(&dash, f64::from(pal.line_weight), f64::from(KEY_SWATCH));
-            swatches.push((draw::pen(pal, colour, dash, ppp), length as f32));
+            let (colour, dash) = t.traces[k].look.clone();
+            swatches.push((draw::pen(pal, colour, dash, ppp), t.traces[k].swatch));
         }
         self.paint_reading(ui, id, (&t.label, &lines, &swatches), p, a);
         Some(lines)
@@ -580,19 +572,17 @@ impl Graph<'_> {
         });
     }
 
-    /// The scale's accessible name: the row's label, the range it shows, under a shared scale the
+    /// Row `r`'s scale's accessible name: the row's label, the range it shows, under a shared scale the
     /// row's and each trace's by its name otherwise, and its keys where it takes them.
     pub(super) fn name_persist_scale(
         &self,
         scale: &Response,
-        t: Option<&Table<'_>>,
+        t: &Table<'_>,
+        r: usize,
         s: &Persist,
         label: &dyn Fn() -> String,
     ) {
-        let Some(t) = t else { return };
-        let Some((ks, _)) = t.rows.iter().find(|(_, digital)| !digital) else {
-            return;
-        };
+        let ks = &t.rows[r].traces;
         let keys = match self.values {
             true => {
                 " Up and down move it, plus and minus zoom it, Enter fits it to what the fold \
@@ -601,14 +591,14 @@ impl Graph<'_> {
             false => "",
         };
         scale.widget_info(|| {
-            let marks = shown_marks(t, s.set.as_deref());
+            let marks = t.marks(s.set.as_deref());
             let said = |k: usize| {
-                (marks[k]).and_then(|m| format_marks_said(m.hi, m.lo, m.place, &t.units[k]))
+                (marks[k]).and_then(|m| format_marks_said(m.hi, m.lo, m.place, &t.traces[k].unit))
             };
-            let range = match t.table.scale() != Some(OverlayScale::Own) {
+            let range = match t.shared {
                 true => said(ks[0]).unwrap_or_default(),
                 false => (ks.iter())
-                    .filter_map(|&k| said(k).map(|r| format!("{} {r}", t.names[k])))
+                    .filter_map(|&k| said(k).map(|r| format!("{} {r}", t.traces[k].name)))
                     .collect::<Vec<_>>()
                     .join(", "),
             };

@@ -1269,11 +1269,7 @@ impl<'a> Graph<'a> {
             None => (0.0, 0.0),
         };
         let gutter = ((gutter + 12.0).ceil().max(40.0) + grip).max(self.gutter);
-        let height = match self.fixed() {
-            true => self.height.unwrap_or_else(|| ui.available_height()),
-            false => plan.natural,
-        }
-        .max(plan.least);
+        let height = self.height_of(ui, &plan);
         let width = ui.available_width().max(gutter + 40.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         // The strip and the time axis stay in sight where the graph is taller than what shows of
@@ -1351,6 +1347,15 @@ impl<'a> Graph<'a> {
             notes,
         };
         (layout, plan.heights)
+    }
+
+    /// The height a graph of the rows `plan` takes in `ui`.
+    fn height_of(&self, ui: &Ui, plan: &Plan) -> f32 {
+        match self.fixed() {
+            true => self.height.unwrap_or_else(|| ui.available_height()),
+            false => plan.natural,
+        }
+        .max(plan.least)
     }
 
     /// Whether the graph's height is fixed: given, or the space left that its traces take up.
