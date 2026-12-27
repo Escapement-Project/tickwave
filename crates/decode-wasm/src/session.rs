@@ -42,7 +42,7 @@ pub const CACHE: usize = 64 << 20;
 /// say (`Window::bit`).
 const BIT: f64 = 9.0;
 
-/// The most bytes a find's piece fetches (`BindWith::find_bytes`).
+/// The most bytes a piece of a find or of the errors fetches (`BindWith::find_bytes`).
 const FIND_BYTES: u64 = 1 << 20;
 
 /// What a shaped capture's view does to one channel, as the page gives it.
@@ -67,8 +67,8 @@ pub struct BindWith {
     pub ladders: bool,
     /// The most items a span the List decodes for itself may hold (`DecodeOptions::list_at_most`).
     pub list_at_most: u64,
-    /// The most bytes a find fetches for a piece, where it can read as little: its first matches
-    /// then come soon, and a window's fetch shares the line with little of it.
+    /// The most bytes a find or the errors fetch for a piece, where it can read as little: the
+    /// first of them then come soon, and a window's fetch shares the line with little of it.
     pub find_bytes: u64,
     /// The names of the sidecar's generators, beside its aliases: an analysis a reader adds takes
     /// none of them as its id (`tab_added`).
@@ -127,6 +127,8 @@ pub struct Session {
     /// begun, for it or for a change of the decode, so that the page tells one from the next.
     looking: Option<Looking>,
     looked: u64,
+    /// How many times the errors have begun, or some of them again for a change of the decode.
+    errors_begun: u64,
     /// The lanes each analysis's items took in the last answer the view drew, by the analysis's id.
     kept: BTreeMap<AnalysisId, Kept>,
     /// Whether the view draws the answer for the window last asked for (`Window::drawn`).
@@ -245,6 +247,7 @@ impl Session {
             listed: None,
             looking: None,
             looked: 0,
+            errors_begun: 0,
             kept: BTreeMap::new(),
             drawn: true,
             names: BTreeMap::new(),
@@ -605,6 +608,7 @@ impl Session {
     /// `watch` was given are watched again.
     fn afresh(&mut self, recipe: Recipe) -> Result<(), String> {
         let watched = self.running.watched();
+        let errors = self.running.errors().is_some();
         self.running = bound(
             &self.held,
             &self.with,
@@ -623,6 +627,9 @@ impl Session {
         self.listed = None;
         self.kept.clear();
         self.look();
+        if errors {
+            self.running.find_errors_fetched();
+        }
         self.ask_again();
         Ok(())
     }
@@ -799,8 +806,17 @@ impl Session {
     /// pages it needs instead, `ready` false, for the worker to fetch before it plans again.
     pub fn plan(&self, w: &Window) -> Result<Json, String> {
         let asked = self.asked_of(w);
+        self.to_fetch(|| self.running.plan(&asked))
+    }
+
+    /// What `plan` reads that isn't held yet, or the index pages it needs first, as `Session::plan`
+    /// gives them.
+    fn to_fetch(
+        &self,
+        plan: impl FnOnce() -> Result<Vec<(u64, u32)>, String>,
+    ) -> Result<Json, String> {
         self.held.planning();
-        let planned = self.running.plan(&asked);
+        let planned = plan();
         let missed = self.held.planned();
         match planned {
             Ok(ranges) => Ok(json!({"ready": true, "ranges": self.joined(ranges)})),
@@ -815,16 +831,7 @@ impl Session {
     /// hold yet, for the worker to fetch before its first step starts them, as `plan` gives a
     /// window's: `ready` false while it needs index pages first.
     pub fn plan_cites(&self) -> Result<Json, String> {
-        self.held.planning();
-        let planned = self.running.plan_cites();
-        let missed = self.held.planned();
-        match planned {
-            Ok(ranges) => Ok(json!({"ready": true, "ranges": self.joined(ranges)})),
-            Err(_) if !missed.is_empty() => {
-                Ok(json!({"ready": false, "ranges": self.joined(missed)}))
-            }
-            Err(why) => Err(why),
-        }
+        self.to_fetch(|| self.running.plan_cites())
     }
 
     /// `ranges` not held yet, in file order, those that touch or overlap as one.
@@ -926,16 +933,7 @@ impl Session {
     /// The bytes decoding `span` of analysis `a`'s chain for the List reads that the file doesn't
     /// hold yet, as `plan` gives a window's.
     pub fn list_plan(&self, a: usize, span: Range<i64>) -> Result<Json, String> {
-        self.held.planning();
-        let planned = self.running.plan_list(a, &span);
-        let missed = self.held.planned();
-        match planned {
-            Ok(ranges) => Ok(json!({"ready": true, "ranges": self.joined(ranges)})),
-            Err(_) if !missed.is_empty() => {
-                Ok(json!({"ready": false, "ranges": self.joined(missed)}))
-            }
-            Err(why) => Err(why),
-        }
+        self.to_fetch(|| self.running.plan_list(a, &span))
     }
 
     /// Has analysis `a`'s chain decode exactly `span` for the panel's tab `tab`
@@ -1022,21 +1020,17 @@ impl Session {
     /// The bytes the find's next piece reads that the file doesn't hold yet, as `plan` gives a
     /// window's, and where that piece ends, `to`, for `find_on`: null where no find waits.
     pub fn find_plan(&self) -> Result<Json, String> {
-        self.held.planning();
         let held = |o, l| self.held.holds(o, u64::from(l));
-        let planned = self.running.plan_find(self.with.find_bytes, held);
-        let missed = self.held.planned();
-        match planned {
-            Ok(piece) => {
-                let (to, ranges) = piece.unzip();
-                let ranges = self.joined(ranges.unwrap_or_default());
-                Ok(json!({"ready": true, "ranges": ranges, "to": to}))
-            }
-            Err(_) if !missed.is_empty() => {
-                Ok(json!({"ready": false, "ranges": self.joined(missed), "to": null}))
-            }
-            Err(why) => Err(why),
-        }
+        let mut to = None;
+        let mut plan = self.to_fetch(|| {
+            let piece = self.running.plan_find(self.with.find_bytes, held)?;
+            Ok(piece.map_or(vec![], |(end, ranges)| {
+                to = Some(end);
+                ranges
+            }))
+        })?;
+        plan["to"] = json!(to);
+        Ok(plan)
     }
 
     /// The worker has fetched the find's piece that ends at `to`: it reads that.
@@ -1089,6 +1083,83 @@ impl Session {
             "over": f.over(),
             "says": r.find_short(),
         });
+        joined(page, [("rows", Json::Array(out))])
+    }
+
+    /// Finds every error of the capture (`Running::find_errors_fetched`), behind the window, the
+    /// List and the find. It reads what the worker has fetched for it (`errors_plan`, `errors_on`),
+    /// a piece at a time, and goes on over any change of the decode.
+    pub fn find_errors(&mut self) {
+        self.errors_begun += 1;
+        self.running.find_errors_fetched();
+    }
+
+    /// Whether the errors wait for the bytes their next piece reads. Not while the window, the List
+    /// or the find reads, which the worker fetches for first.
+    pub fn errors_wait(&self) -> bool {
+        self.running.errors_wait()
+    }
+
+    /// The bytes the errors' next piece reads, as `find_plan` gives a find's, and `analysis`, the
+    /// place of the one whose chain that is, for `errors_on`: null with `to`.
+    pub fn errors_plan(&self) -> Result<Json, String> {
+        let held = |o, l| self.held.holds(o, u64::from(l));
+        let (mut to, mut analysis) = (None, None);
+        let mut plan = self.to_fetch(|| {
+            let piece = self.running.plan_errors(self.with.find_bytes, held)?;
+            Ok(piece.map_or(vec![], |p| {
+                (to, analysis) = (Some(p.to), Some(p.root));
+                p.ranges
+            }))
+        })?;
+        plan["to"] = json!(to);
+        plan["analysis"] = json!(analysis);
+        Ok(plan)
+    }
+
+    /// The worker has fetched the errors' piece of analysis `a`'s chain that ends at `to`: they read
+    /// that.
+    pub fn errors_on(&mut self, a: usize, to: i64) {
+        self.running.errors_on(a, to);
+    }
+
+    /// Where the errors stand, for the worker to tell the page as it changes: `{n, found, full, at,
+    /// over, says}`. `n` changes where some may start over, `full` says that it stopped at the most
+    /// it holds, `at` is how far on the axis every one is found, and `says` is why some may be
+    /// missing once it is `over`. Null where none were asked for.
+    pub fn errors(&self) -> Json {
+        let Some(e) = self.running.errors() else {
+            return Json::Null;
+        };
+        json!({
+            "n": self.errors_begun,
+            "found": e.found().len(),
+            "full": e.full(),
+            "at": e.through() as f64,
+            "over": e.over(),
+            "says": self.running.errors_short(),
+        })
+    }
+
+    /// Rows `rows` of the errors, in order of time, each as `list` gives an item, with the place of
+    /// its `analysis`. More may come between those from `at` on (`errors`). Null where none were
+    /// asked for.
+    pub fn error_rows(&self, rows: Range<usize>) -> Json {
+        let r = &self.running;
+        let Some(e) = r.errors() else {
+            return Json::Null;
+        };
+        let tb = r.recording.timebase();
+        let out: Vec<Json> = (e.found().iter().skip(rows.start).take(rows.len()))
+            .map(|e| {
+                let (lane, m) = (&r.lanes[e.lane], &e.item);
+                let row = m.row(&lane.schema, &lane.map, tb, true);
+                let mut row = row_json(m.id, &row, &lane.map, m.start, m.end);
+                row["analysis"] = json!(e.lane);
+                row
+            })
+            .collect();
+        let page = json!({"total": e.found().len(), "header": Row::header(true)});
         joined(page, [("rows", Json::Array(out))])
     }
 
@@ -1864,6 +1935,7 @@ impl Session {
     /// over with the decode it reads.
     fn ask_again(&mut self) {
         self.looked += 1;
+        self.errors_begun += 1;
         self.owed = true;
         let _ = self.ask_owed();
         self.keep_record();

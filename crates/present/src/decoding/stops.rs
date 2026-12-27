@@ -27,9 +27,11 @@ const STOP: Tick = WRONG - 99;
 
 const BEAT: KindId = KindId(0);
 const LONG: Id = Id::new(KindId(1), 50_000);
+/// Lies in the long item.
+const LATE: Id = Id::new(KindId(2), 65_000);
 
-/// Gives a beat every 100 ticks, and a long item from 50,000 to 70,000. One that `STOPS` ends the
-/// beat at `WRONG` before its start.
+/// Gives a beat every 100 ticks, and two errors, a long one from 50,000 to 70,000 and a short one in
+/// it. One that `STOPS` ends the beat at `WRONG` before its start.
 struct Beats<const STOPS: bool>;
 
 impl<const STOPS: bool> WireDecoder for Beats<STOPS> {
@@ -38,7 +40,11 @@ impl<const STOPS: bool> WireDecoder for Beats<STOPS> {
     type Frame<'a> = ();
 
     fn definition() -> Definition {
-        let schema = Schema::new(vec![KindDecl::new("beat"), KindDecl::new("long")]);
+        let schema = Schema::new(vec![
+            KindDecl::new("beat"),
+            KindDecl::error("long").with_row(1),
+            KindDecl::error("late").with_row(1),
+        ]);
         Definition::new(if STOPS { "stops" } else { "beats" }, 1, schema)
             .with_versions(1, 1)
             .with_ports(["line"])
@@ -65,6 +71,9 @@ impl<const STOPS: bool> WireDecoder for Beats<STOPS> {
         *next += 100;
         if t == LONG.anchor {
             out.item(LONG.kind, t);
+        }
+        if t == LATE.anchor && !STOPS {
+            out.item(LATE.kind, t).close(t + 40);
         }
         if t == 70_000 && !STOPS {
             out.again(LONG).close(t);
@@ -327,7 +336,7 @@ fn a_stop_is_said_on_every_line_that_says_how_far_a_pass_is() {
     // A stacked decoder's own stop leaves the one it reads as it was.
     let mut r = bound(&chain("a", "beats", "stops-notes"));
     settle(&mut r);
-    assert_eq!(r.pass_says(0), "decoded: 2,001 items");
+    assert_eq!(r.pass_says(0), "decoded: 2,002 items");
     let line = r.record_line_plainly();
     assert_eq!(line.as_deref(), Some("Notes a stopped at 59.901\u{a0}ms"));
 }
@@ -433,4 +442,51 @@ fn a_find_past_a_stop_says_how_far_it_looked() {
     assert!(short.unwrap().starts_with("A stopped at 59.901\u{a0}ms: "));
     let before = ("10 found in the span".to_owned(), None);
     assert_eq!(find(&mut r, 20_000..21_000), before);
+}
+
+/// The errors before a stop are found, one still open there too, and those of the other chain
+/// whole. A stop is said where errors may be missing for it: not one of a decoder that gives none.
+#[test]
+fn the_errors_up_to_a_stop_are_found_and_the_stop_is_said() {
+    for (wire, notes) in STOPPING {
+        let mut r = bound(&[chain("a", wire, notes), chain("b", "beats", "notes")].concat());
+        r.find_errors();
+        assert_eq!(r.errors_short(), None);
+        settle(&mut r);
+        assert!(r.errors().unwrap().over() && r.errors().unwrap().through() == LENGTH);
+        let (found, short) = match wire {
+            "stops" => {
+                let stop = r.host.stopped(r.lanes[0].id).unwrap();
+                (
+                    vec![(0, LONG), (2, LONG), (2, LATE)],
+                    Some(r.stop_says(0, stop)),
+                )
+            }
+            _ => (vec![(0, LONG), (2, LONG), (0, LATE), (2, LATE)], None),
+        };
+        assert_eq!(errors(&r), found, "{wire}");
+        assert_eq!(r.errors_short(), short, "{wire}");
+    }
+}
+
+/// Errors that run on past the piece they start in are found once, though the next piece holds them
+/// too.
+#[test]
+fn errors_open_at_a_pieces_end_are_found_once() {
+    let mut r = bound(&chain("b", "beats", "notes"));
+    settle(&mut r);
+    r.find_errors_fetched();
+    for to in [LONG.anchor + 1, LATE.anchor + 1] {
+        assert!(r.errors_wait(), "for a piece to {to}");
+        r.errors_on(0, to);
+        settle(&mut r);
+    }
+    assert!(r.errors().unwrap().over());
+    assert_eq!(errors(&r), [(0, LONG), (0, LATE)]);
+}
+
+/// The errors found, each by its lane and id.
+fn errors(r: &Running) -> Vec<(usize, Id)> {
+    let found = r.errors().unwrap().found().iter();
+    found.map(|e| (e.lane, e.item.id)).collect()
 }
