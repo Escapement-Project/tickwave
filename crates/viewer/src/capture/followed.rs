@@ -69,6 +69,15 @@ impl Followed {
         noted.into_iter().chain([self.following.copy().path()])
     }
 
+    /// The file of the sidecar the finished recording is read with, or where one would be.
+    pub fn sidecar(&self, source: &Source) -> Option<PathBuf> {
+        match &self.hand {
+            Some(Hand::Path(path)) => Some(path.clone()),
+            Some(Hand::Read(_) | Hand::Unread { .. }) => None,
+            None => source.beside(),
+        }
+    }
+
     /// A repair can write what there is of it.
     fn repairs(&self) -> bool {
         match self.stands {
@@ -293,6 +302,7 @@ impl Capture {
         self.folding = opened.folding;
         let was = std::mem::replace(&mut self.annotating, opened.annotating);
         self.annotating.editor_open = was.editor_open;
+        self.sidecar_from(was.address.map(|(url, _)| url));
         if was.editor_open || self.annotating.brought.is_some() {
             self.open_document(ctx, self.navigating.navigation.selected_id());
         }

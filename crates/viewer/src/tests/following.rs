@@ -9,6 +9,9 @@ use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::Progress;
 use escapement_tickwave_format::edit::{Fields, Op};
 
+use escapement_tickwave_viewing::open::Request;
+
+use super::handed::{listening, request, takes};
 use super::menus::{LEAST, WIDE, find, sent, tapped};
 use super::*;
 use crate::capture::{FOLLOWING, GROWING, QUIET, Saves, UNFINISHED};
@@ -716,6 +719,59 @@ fn a_note_in_the_form_keeps_the_finished_recording_waiting() {
     let nodes = w.frame(vec![]);
     find(&nodes, "New annotation");
     said(&nodes, "Changes not saved");
+}
+
+/// A second start on the file goes to the window that follows it, though it was written since, with
+/// the sidecar it was opened with or none named; not once something else took the file's place.
+#[test]
+fn a_second_start_goes_to_the_window_that_follows() {
+    let mut w = Window::new();
+    let (path, ctx) = (w.path(), w.ctx.clone());
+    let mine = w.dir.path().join("mine.toml");
+    std::fs::write(&mine, "").unwrap();
+    w.open(Some(mine.clone()));
+    let (_places, places) = listening(&ctx, &mut w.app);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    w.write(1_000);
+    let there = Request {
+        window: Some("500000..900000".into()),
+        ..request(&path)
+    };
+    assert!(takes(&mut w.app, &ctx, &places, there));
+    assert_eq!(w.seen(), 500_000..900_000);
+    let with = |sidecar: &Path| Request {
+        sidecar: Some(sidecar.to_str().unwrap().into()),
+        ..request(&path)
+    };
+    std::fs::write(&mine, " ").unwrap();
+    assert!(takes(&mut w.app, &ctx, &places, with(&mine)));
+    let other = w.dir.path().join("growing.annotations.toml");
+    std::fs::write(&other, "").unwrap();
+    assert!(!takes(&mut w.app, &ctx, &places, with(&other)));
+    assert!(capture(&w.app).follows().is_some());
+
+    let another = w.dir.path().join("other.tickwave");
+    drop(Recorder::new(another.clone()));
+    std::fs::rename(another, &path).unwrap();
+    w.until("the stop", |app| capture(app).failure().is_some());
+    assert!(!takes(&mut w.app, &ctx, &places, request(&path)));
+}
+
+/// So does one that names the address its sidecar was read at, and it does once it's finished.
+#[test]
+fn a_second_start_with_its_sidecars_address_goes_there_too() {
+    let mut w = Window::new();
+    let (path, ctx) = (w.path(), w.ctx.clone());
+    let url = "http://127.0.0.1:9/growing.annotations.toml";
+    w.capture().sidecar_from(Some(url.into()));
+    let (_places, places) = listening(&ctx, &mut w.app);
+    let there = || Request {
+        sidecar: Some(url.into()),
+        ..request(&path)
+    };
+    assert!(takes(&mut w.app, &ctx, &places, there()));
+    w.finish();
+    assert!(takes(&mut w.app, &ctx, &places, there()));
 }
 
 /// As the process ends, what it wrote for itself goes.

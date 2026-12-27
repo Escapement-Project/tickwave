@@ -13,7 +13,7 @@ use super::converting::{data, settled};
 use super::*;
 
 /// The app of `ctx` taking recordings in a folder of its own.
-fn listening(ctx: &Context, app: &mut App) -> (tempfile::TempDir, Places) {
+pub(super) fn listening(ctx: &Context, app: &mut App) -> (tempfile::TempDir, Places) {
     let dir = tempfile::tempdir().unwrap();
     // On Windows the last part of the path alone tells it from another test's.
     let name = dir.path().file_name().unwrap();
@@ -23,7 +23,7 @@ fn listening(ctx: &Context, app: &mut App) -> (tempfile::TempDir, Places) {
     (dir, places)
 }
 
-fn request(recording: impl AsRef<Path>) -> Request {
+pub(super) fn request(recording: impl AsRef<Path>) -> Request {
     Request {
         recording: recording.as_ref().to_str().unwrap().into(),
         ..Request::default()
@@ -32,7 +32,7 @@ fn request(recording: impl AsRef<Path>) -> Request {
 
 /// Whether the window took `request`, the app drawing frames meanwhile, and whether it came
 /// forward. A window that takes one comes forward, and no other does.
-fn takes(app: &mut App, ctx: &Context, places: &Places, request: Request) -> bool {
+pub(super) fn takes(app: &mut App, ctx: &Context, places: &Places, request: Request) -> bool {
     let places = places.clone();
     let handing = std::thread::spawn(move || hand_over_in(&places, &request));
     let began = Instant::now();
