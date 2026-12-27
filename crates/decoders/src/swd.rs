@@ -203,6 +203,25 @@ fn refusal(kind: KindDecl, head: &'static str) -> KindDecl {
         ])
 }
 
+/// An acknowledge that is none of the protocol's, with its bits.
+pub fn bad_ack() -> KindDecl {
+    let mut bad_ack = refusal(KindDecl::error("bad-ack"), "Invalid acknowledge");
+    (bad_ack.fields).push(field("ack", FieldType::Bits { max: 3 }).in_notation(Notation::Binary));
+    bad_ack.labels.insert(
+        0,
+        (Label::default()
+            .text("Invalid acknowledge ")
+            .field(ERROR_ACK))
+        .text(" to a ")
+        .field(ERROR_DIR)
+        .text(" ")
+        .field(ERROR_PORT)
+        .text(" ")
+        .field(ERROR_A),
+    );
+    bad_ack
+}
+
 fn error_fields(dir: Vec<escapement_tickwave_decode::Name>) -> Vec<FieldDecl> {
     vec![
         field("dir", FieldType::Name(dir)),
@@ -224,20 +243,6 @@ pub fn schema() -> Schema {
     let bit = || ElementType::Bit;
     let mut fields = transfer_fields();
     fields.push(field("idle", FieldType::Phase));
-    let mut bad_ack = refusal(KindDecl::error("bad-ack"), "Invalid acknowledge");
-    (bad_ack.fields).push(field("ack", FieldType::Bits { max: 3 }).in_notation(Notation::Binary));
-    bad_ack.labels.insert(
-        0,
-        (Label::default()
-            .text("Invalid acknowledge ")
-            .field(ERROR_ACK))
-        .text(" to a ")
-        .field(ERROR_DIR)
-        .text(" ")
-        .field(ERROR_PORT)
-        .text(" ")
-        .field(ERROR_A),
-    );
     let parity = KindDecl::error("parity")
         .with_parents(["transfer"])
         .with_row(3)
@@ -332,7 +337,7 @@ pub fn schema() -> Schema {
         refusal(KindDecl::new("wait"), "WAIT").with_links(vec![in_run()]),
         refusal(KindDecl::error("fault"), "FAULT"),
         refusal(KindDecl::error("no-ack"), "No acknowledge"),
-        bad_ack,
+        bad_ack(),
         parity,
         run,
     ])

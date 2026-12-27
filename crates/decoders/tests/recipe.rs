@@ -371,7 +371,8 @@ fn every_decoder_gives_its_versions_and_marks_its_summary_kinds() {
             "swd" => (6, 6),
             "clock" => (3, 3),
             "can" | "uart" | "i2c" | "smbus" | "spi" => (1, 1),
-            "jtag-dp" | "mem-ap" => (2, 2),
+            "mem-ap" => (2, 2),
+            "jtag-dp" => (3, 2),
             _ => (3, 2),
         };
         assert_eq!((d.output, d.state), versions, "{}", d.name);
@@ -411,6 +412,7 @@ fn every_decoder_marks_its_error_kinds() {
             "swd/no-ack",
             "swd/bad-ack",
             "swd/parity",
+            "jtag-dp/bad-ack",
             "uart/framing",
             "uart/parity",
             "i2c/no-answer",

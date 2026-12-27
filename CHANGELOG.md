@@ -1093,9 +1093,10 @@ on the command line, so do the samples a scope stored as whole numbers, and a pe
 analog channel drawn as a line.
 
 A decoder says which of its kinds are errors, with `KindDecl::error`: SWD's FAULT, missing or
-invalid acknowledge and wrong parity, I2C's address without an answer and refused byte, SMBus's
-wrong PEC and time-out, a UART's framing and parity errors, and CAN's faults. Nothing a healthy bus
-does is one, such as an SWD WAIT.
+invalid acknowledge and wrong parity, JTAG-DP's invalid acknowledge, I2C's address without an answer
+and refused byte, SMBus's wrong PEC and time-out, a UART's framing and parity errors, and CAN's
+faults. Nothing a healthy bus does is one, such as an SWD WAIT. JTAG-DP gave such an acknowledge no
+item of its own before; decode records that hold its items have to be written again.
 
 ## v0.3.0
 

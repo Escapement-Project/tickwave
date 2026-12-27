@@ -11,6 +11,8 @@
 //! So a transfer opens at its own scan, with the ack its scan captured; a write closes there, and
 //! a read when the next scan answering OK returns its result, so that each read carries its own
 //! data. An ABORT scan is a DP write to ABORT, and a 32-bit DR scan under IDCODE an `idcode` item.
+//! A scan answered with neither, as every one is where TDO is dead, has a `bad-ack` item under its
+//! transfer.
 
 use crate::{jtag, swd};
 use escapement_tickwave_decode::{
@@ -22,6 +24,8 @@ use serde::{Deserialize, Serialize};
 
 pub const TRANSFER: KindId = KindId(0);
 pub const IDCODE: KindId = KindId(1);
+/// An acknowledge that is neither OK nor WAIT, with SWD's fields for one.
+pub const BAD_ACK: KindId = KindId(2);
 /// `IDCODE`'s field.
 pub const IDCODE_VALUE: FieldId = FieldId(0);
 
@@ -56,12 +60,14 @@ pub fn schema() -> Schema {
                 Label::default().text("IDCODE ").field(IDCODE_VALUE),
                 Label::default().text("IDCODE"),
             ]),
+        swd::bad_ack().with_row(1),
     ])
     .with_reasons(["JTAG's TDO is not known, so no ACK or result is"])
     .with_causes([
         "a recording gap interrupts the read before its result",
         "the recording ends before the read's result",
     ])
+    .with_rows(["transfers", "errors"])
     .with_open_at_most(3)
 }
 
@@ -109,7 +115,7 @@ impl StackedDecoder for JtagDp {
 
     fn definition() -> Definition {
         Definition::new("jtag-dp", 1, schema())
-            .with_versions(2, 2)
+            .with_versions(3, 2)
             .with_inputs([UpstreamDecl::new("scans", Mode::Whole)
                 .from(["jtag"])
                 .with_kinds(["instruction", "data"])
@@ -213,15 +219,25 @@ fn access(s: &mut Dp, port: u16, part: &Got<'_>, whole: Span, out: &mut Out<'_>)
     }
     let read = tdi & 1 == 1;
     let dir = if read { swd::READ } else { swd::WRITE };
-    let ack = match tdo.map(|b| b & 7) {
+    let a = (tdi >> 1 & 3) << 2;
+    let answer = tdo.map(|b| b & 7);
+    let ack = match answer {
         Some(OK) => Val::Name(0),
         Some(WAIT) => Val::Name(1),
         Some(_) => Val::Name(4),
         None => NO_TDO.into(),
     };
-    let mut item = transfer(part, [port, dir], (tdi >> 1 & 3) << 2, ack, out);
+    let mut item = transfer(part, [port, dir], a, ack, out);
     if !read {
         item.part(swd::DATA, data(tdi), whole);
+    }
+    if let Some(bad) = answer.filter(|&b| b != OK && b != WAIT) {
+        let mut error = item.child(BAD_ACK, whole.start);
+        error.set(swd::ERROR_DIR, Val::Name(dir));
+        error.set(swd::ERROR_PORT, Val::Name(port));
+        error.set(swd::ERROR_A, Val::Word(a));
+        error.set(swd::ERROR_ACK, Val::Bits(&[bad as u8], 3));
+        error.close(whole.end);
     }
     match read && taken.is_some() {
         true => s.pending = Some(item.id()),

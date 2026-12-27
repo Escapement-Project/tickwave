@@ -133,7 +133,7 @@
   "crates/decoders/src/smbus.rs schema": 127,
   "crates/decoders/src/spi.rs schema": 106,
   "crates/decoders/src/swd.rs Swd::transfer": 140,
-  "crates/decoders/src/swd.rs schema": 128,
+  "crates/decoders/src/swd.rs schema": 114,
   "crates/decoders/src/uart.rs Uart::byte": 92,
   "crates/egui/src/decode.rs dialog": 110,
   "crates/egui/src/decode.rs panel": 88,
