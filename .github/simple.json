@@ -192,7 +192,7 @@
   "crates/format/src/edit.rs decode": 125,
   "crates/format/src/edit.rs edit": 139,
   "crates/format/src/edit.rs set_decode": 91,
-  "crates/format/src/encode.rs encode_to": 358,
+  "crates/format/src/encode.rs encode_to": 191,
   "crates/format/src/index.rs TableIndex::parse_rows": 119,
   "crates/format/src/reader.rs Reader::block": 125,
   "crates/format/src/reader.rs Reader::check_footer": 189,

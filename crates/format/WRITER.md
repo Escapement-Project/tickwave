@@ -23,9 +23,9 @@ samples come ahead of the pin edges that lie among them. Without a promise, a bl
 flush or the finish. Promises and flushes go forward: each is at or after the one before, so every
 block a writer closes before a flush ends at or before the flush's tick, which repair relies on. A
 promise to one channel can close its block ahead of the others, so the writer refuses a flush at a
-tick before the end of any block it has closed. The encoder, which takes items in axis order across
-channels, promises with each item, so its blocks close as they reach the target, and a sparse
-channel's one block at the finish.
+tick before the end of any block it has closed. The encoder holds some of each channel's items at a
+time. It gives the writer those before one tick, a channel after another, and promises that tick. So
+its blocks close a little past the target, and a sparse channel's one block at the finish.
 
 A recorder with many of a channel's edges at hand gives them to `edges(c, ticks)`. The file is the
 one `edge` would write for each of them in turn, and it refuses what `edge` refuses, with the edges
@@ -58,8 +58,8 @@ give. The open block closes at `span`'s start, and the copied block at its end. 
 the block that lists it, and a run before its first sample. So a block that lists a gap ending after
 its first edge, or holds a run starting after its first sample, has to go in as items: the writer
 refuses the first, and can't tell the second, whose samples would go on the run before. The encoder
-refuses both. It copies the blocks it is given for a channel, each at its start in axis order, and
-copies no item between them. A merge gives it a channel's blocks where the channel isn't cut,
+refuses both. It copies the blocks it is given for a channel as the ticks it promises come to them,
+and copies no item between them. A merge gives it a channel's blocks where the channel isn't cut,
 stretched or moved by part of one of its recording's ticks, holds no gap or break, and its
 recording's ticks are a whole number of the merged recording's.
 
