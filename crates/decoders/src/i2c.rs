@@ -210,8 +210,8 @@ pub fn schema() -> Schema {
             .with_measure(Measure::Rate, "SCL")
             .with_labels(acked(label().field(DATA)).to_vec())
             .with_text(DATA),
-        no_answer,
-        note(KindDecl::error("refused"), ["Byte refused", "Refused"]),
+        no_answer.with_read_as("address"),
+        note(KindDecl::error("refused"), ["Byte refused", "Refused"]).with_read_as("byte"),
         note(KindDecl::new("held"), ["SCL held low", "Held"]),
         note(KindDecl::new("short-pulses"), ["Short pulses ignored", "Ignored"]),
     ])

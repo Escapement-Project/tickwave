@@ -31,6 +31,7 @@ use escapement_tickwave_decode::{Closed, Item, Schema, Status, Value};
 // What a view calls for each item or column of a frame is `#[inline]`, with what it calls in turn:
 // a frame drawn in egui would otherwise call each out of line, across the crate boundary.
 
+pub mod cells;
 pub mod decoding;
 mod density;
 pub mod find;
