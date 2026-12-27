@@ -74,20 +74,20 @@ impl Stage {
                     Some(UNFINISHED)
                 }
             },
+            Stage::Shaped(list) if list.merged().is_some() => match offer {
+                Offer::Add | Offer::Picture => None,
+                Offer::SetUp => Some(NO_SETUP),
+                Offer::OpenNotes | Offer::Annotate | Offer::NewNote | Offer::CopyNotes => {
+                    Some(MERGE_UNEDITED)
+                }
+                Offer::Export | Offer::GoBack | Offer::Cite | Offer::Browse => Some(UNSAVED),
+            },
             Stage::Shaped(_) => match offer {
                 Offer::Add | Offer::SetUp | Offer::Annotate | Offer::NewNote | Offer::Picture => {
                     None
                 }
                 Offer::OpenNotes => Some(CAPTURE_SIDECAR),
                 Offer::CopyNotes => Some(HELD),
-                Offer::Export | Offer::GoBack | Offer::Cite | Offer::Browse => Some(UNSAVED),
-            },
-            Stage::Merge { .. } => match offer {
-                Offer::Add | Offer::Picture => None,
-                Offer::SetUp => Some(NO_SETUP),
-                Offer::OpenNotes | Offer::Annotate | Offer::NewNote | Offer::CopyNotes => {
-                    Some(MERGE_UNEDITED)
-                }
                 Offer::Export | Offer::GoBack | Offer::Cite | Offer::Browse => Some(UNSAVED),
             },
         }
@@ -128,7 +128,7 @@ impl Capture {
     pub fn to_save(&self) -> Result<Saves, &'static str> {
         match (&self.stage, self.annotating.editing.document()) {
             _ if self.saving() => Err(SAVING),
-            (Stage::Shaped(_) | Stage::Merge { .. }, _) => Ok(Saves::Capture),
+            (Stage::Shaped(_), _) => Ok(Saves::Capture),
             (Stage::Followed(_), _) if self.editing_changed() => Err(UNFINISHED),
             (_, Some(notes)) => notes.unsaved().map_or(Ok(Saves::Notes), Err),
             (_, None) => Err(NOTHING_TO_SAVE),

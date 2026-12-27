@@ -956,9 +956,9 @@ impl App {
             return self.start_save(ctx, to);
         }
         let destination = capture.save_destination();
-        let title = match capture.stage {
-            Stage::Merge { .. } => "Save the merge as a recording",
-            _ => "Save the capture as a recording",
+        let title = match capture.stage.merging() {
+            Some(_) => "Save the merge as a recording",
+            None => "Save the capture as a recording",
         };
         let mut dialog = (self.file_dialog(frame, title))
             .set_file_name(filename(&destination))

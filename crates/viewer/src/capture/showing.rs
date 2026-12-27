@@ -18,7 +18,7 @@ use escapement_tickwave_viewing::{
     Channel, Decoding, Item, Persistence, Shown, Times, Viewer, Viewing, decoding, stamp,
 };
 
-use super::{Capture, Stage};
+use super::Capture;
 use crate::sidecar::Sidecar;
 use crate::source::{At, Source};
 
@@ -120,17 +120,17 @@ impl Capture {
     /// The recording, or the capture or merge that Save would write one from: everything but its
     /// path, `id` a recording's own.
     fn shown_recording(&self, id: Option<String>) -> Shown {
-        let made_of: Vec<String> = match &self.stage {
-            Stage::Recording | Stage::Followed(_) | Stage::Saved(_) => vec![],
-            Stage::Shaped(shaping) => shaping.first().map_or_else(Vec::new, files_of),
-            Stage::Merge { merging, .. } => (merging.inputs.iter())
+        let shaping = self.stage.shaping();
+        let made_of: Vec<String> = match (shaping.and_then(|s| s.first()), self.stage.merging()) {
+            (Some(first), _) => files_of(first),
+            (_, Some(merging)) => (merging.inputs.iter())
                 .flat_map(|input| match &input.capture {
                     Some(first) => files_of(first),
                     None => named(&input.source).into_iter().collect(),
                 })
                 .collect(),
+            _ => vec![],
         };
-        let shaping = self.stage.shaping();
         Shown {
             name: shaping.map_or_else(|| self.source.name(), |s| s.name().to_owned()),
             path: None,

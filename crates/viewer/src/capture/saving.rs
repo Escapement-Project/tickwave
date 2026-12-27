@@ -8,7 +8,7 @@ use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::Window;
 use escapement_tickwave_egui::view::ChannelKind;
 
-use super::{Capture, Stage};
+use super::Capture;
 use crate::capture_list::Shaping;
 use crate::carry::{self, Axis, Carried, Opens};
 use crate::convert::{Converting, Progress};
@@ -58,13 +58,12 @@ impl Capture {
     /// Whether the shaped capture or merge can be saved as the list stands; where it can't, the
     /// row at the foot says why.
     pub fn save_check(&mut self) -> bool {
-        let (checked, shaping) = match &mut self.stage {
-            Stage::Merge { merging, shaping } => {
-                let settings = shaping.merge_settings(merging, String::new());
-                (settings.map(drop), shaping)
-            }
-            Stage::Shaped(shaping) => (shaping.chosen().map(drop), shaping),
-            Stage::Recording | Stage::Followed(_) | Stage::Saved(_) => return false,
+        let Some(shaping) = self.stage.shaping_mut() else {
+            return false;
+        };
+        let checked = match shaping.merged() {
+            Some(merging) => (shaping.merge_settings(merging, String::new())).map(drop),
+            None => shaping.chosen().map(drop),
         };
         match checked {
             Ok(()) => true,
@@ -108,39 +107,35 @@ impl Capture {
     /// merge's recordings are merged with the list's settings, the generator files it bundles named
     /// after `destination`, as `tickwave merge` names them after its output.
     fn plan(&self, destination: PathBuf) -> Option<Result<Plan, String>> {
-        match &self.stage {
-            Stage::Recording | Stage::Followed(_) | Stage::Saved(_) => None,
-            Stage::Merge { merging, shaping } => {
-                let stem = stem_of(&filename(&destination));
-                let settings = shaping.merge_settings(merging, stem);
-                Some(settings.map(|settings| {
-                    Plan::Merge(MergePlan {
-                        inputs: merging.inputs.clone(),
-                        settings,
-                        decoders: self.decoders_by_saved_name(),
-                        opens: self.opens(),
-                        destination,
-                    })
-                }))
-            }
-            Stage::Shaped(shaping) => {
-                let chosen = match shaping.chosen() {
-                    Ok(chosen) => chosen,
-                    Err(why) => return Some(Err(why)),
-                };
-                let carry = Carry {
-                    carrying: self.carried(),
-                    kept: shaping.kept(&chosen),
+        let shaping = self.stage.shaping()?;
+        if let Some(merging) = shaping.merged() {
+            let stem = stem_of(&filename(&destination));
+            let settings = shaping.merge_settings(merging, stem);
+            return Some(settings.map(|settings| {
+                Plan::Merge(MergePlan {
+                    inputs: merging.inputs.clone(),
+                    settings,
+                    decoders: self.decoders_by_saved_name(),
                     opens: self.opens(),
-                };
-                let converted = match &self.source {
-                    Source::Converted(c) => c.spool.reopen().ok(),
-                    _ => None,
-                };
-                let plan = shaping.plan(chosen, carry, converted, destination)?;
-                Some(Ok(Plan::Capture(plan)))
-            }
+                    destination,
+                })
+            }));
         }
+        let chosen = match shaping.chosen() {
+            Ok(chosen) => chosen,
+            Err(why) => return Some(Err(why)),
+        };
+        let carry = Carry {
+            carrying: self.carried(),
+            kept: shaping.kept(&chosen),
+            opens: self.opens(),
+        };
+        let converted = match &self.source {
+            Source::Converted(c) => c.spool.reopen().ok(),
+            _ => None,
+        };
+        let plan = shaping.plan(chosen, carry, converted, destination)?;
+        Some(Ok(Plan::Capture(plan)))
     }
 
     /// The recording a Save under way wrote, opened, and what the Save found, once it's done. Where
@@ -274,9 +269,9 @@ impl Capture {
     /// has no row, of two it takes. One of a capture that has no row was removed.
     pub(super) fn saves(&self, c: usize) -> bool {
         let row = |c| self.stage.shaping().and_then(|s| s.taken(c));
-        match (row(c), &self.channels[c].kind, &self.stage) {
+        match (row(c), &self.channels[c].kind, self.stage.merging()) {
             (Some(false), ..) => false,
-            (_, &ChannelKind::Derived { operands: (a, b) }, Stage::Merge { .. }) => {
+            (_, &ChannelKind::Derived { operands: (a, b) }, Some(_)) => {
                 row(a).unwrap_or(true) && row(b).unwrap_or(true)
             }
             (Some(true), ..) => true,

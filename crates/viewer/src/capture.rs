@@ -826,8 +826,8 @@ impl Capture {
         match &self.stage {
             Stage::Recording | Stage::Followed(_) => None,
             // The list says it itself.
-            Stage::Shaped(_) | Stage::Merge { .. } if self.tabs.open == Some(Tab::Channels) => None,
-            Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => shaping.found(),
+            Stage::Shaped(_) if self.tabs.open == Some(Tab::Channels) => None,
+            Stage::Shaped(shaping) => shaping.found(),
             Stage::Saved(saved) => saved.found(),
         }
     }
@@ -1008,7 +1008,7 @@ impl Capture {
         // every stored one.
         self.order_first(groups.iter().flat_map(|(_, cs)| cs.clone()).collect());
         let mut shaping = Shaping::merging(
-            &merging,
+            merging,
             self.source.name(),
             &self.channels,
             self.spans(),
@@ -1017,7 +1017,7 @@ impl Capture {
         );
         shaping.shape.set_groups(groups);
         shaping.shape.set_steps(self.steps.clone());
-        self.stage = Stage::Merge { merging, shaping };
+        self.stage = Stage::Shaped(Box::new(shaping));
         self.tabs.show(Tab::Channels);
         if let Some(fields) = fields {
             self.restore_fields(fields);
@@ -1078,7 +1078,7 @@ impl Capture {
         let shaping = Shaping::new(first, &self.channels, spans, self.timebase, begin_s);
         // One worked out from others stands under the first of them, as in the list.
         self.order_first(shaping.order());
-        self.stage = Stage::Shaped(shaping);
+        self.stage = Stage::Shaped(Box::new(shaping));
         self.tabs.show(Tab::Channels);
     }
 

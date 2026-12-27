@@ -812,20 +812,16 @@ fn save_takes_each_time_on_its_own_ticks() {
     let (dir, mut app) = merging(&ctx);
     let i = channel(&app, "I");
     let capture = app.capture.as_mut().unwrap();
-    let Stage::Merge {
-        merging,
-        shaping: list,
-    } = &mut capture.stage
-    else {
-        panic!("a merge")
-    };
+    let list = capture.stage.shaping_mut().unwrap();
     let (v, span) = list.channel_named("V").unwrap();
     list.shape.set_offset(i, 130);
     assert_eq!(list.shape.offset(i), 125, "landed on the source's tick");
     list.shape
         .set_keep(v, Some(span.start + 130..span.start + 260));
     list.shape.set_align(1, 7);
-    let settings = list.merge_settings(merging, "m".into()).unwrap();
+    let settings = list
+        .merge_settings(list.merged().unwrap(), "m".into())
+        .unwrap();
     let energy = escapement_tickwave_format::model::Ratio::integer(96_000_000).unwrap();
     let merged = escapement_tickwave_format::model::Ratio::integer(12_000_000_000).unwrap();
     let at = |t: &str, tb| ticks_of(t, tb).unwrap().unwrap();
@@ -852,7 +848,7 @@ fn save_takes_each_time_on_its_own_ticks() {
     let align = settings.inputs[1].align.as_deref().unwrap();
     assert_eq!(at(align, merged), 7, "{align}");
     let plan = crate::save::MergePlan {
-        inputs: merging.inputs.clone(),
+        inputs: list.merged().unwrap().inputs.clone(),
         settings,
         decoders: crate::carry::Carried::default(),
         opens: crate::carry::Opens::default(),

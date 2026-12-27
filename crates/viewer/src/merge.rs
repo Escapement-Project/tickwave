@@ -472,7 +472,6 @@ mod tests {
                 ticks % (u128::from(tb.den()) * u128::from(i.timebase.num())) == 0
             });
             assert_eq!(whole_multiple, multiple, "{what}: the axis's rate");
-            let merging = Merging { inputs, channels };
             let n = preview.channels().len();
             let known: Vec<_> = (0..n)
                 .map(|c| preview.known(c).ok().map(|k| k.start()..k.end()))
@@ -480,7 +479,11 @@ mod tests {
             let mappings: Vec<_> = (0..n).map(|c| preview.mapping(c).ok()).collect();
             let list = || {
                 let infos = preview.channels();
-                Shaping::merging(&merging, "m".into(), infos, known.clone(), &mappings, tb)
+                let merging = Merging {
+                    inputs: inputs.clone(),
+                    channels: channels.clone(),
+                };
+                Shaping::merging(merging, "m".into(), infos, known.clone(), &mappings, tb)
             };
             let (mut held, mut apart) = (0, 0);
             for _ in 0..60 {
@@ -493,9 +496,11 @@ mod tests {
                 }
                 let settings = merge::Settings {
                     level: 1,
-                    ..list.merge_settings(&merging, "m".into()).unwrap()
+                    ..list
+                        .merge_settings(list.merged().unwrap(), "m".into())
+                        .unwrap()
                 };
-                let saved = header(&merged(&merging.inputs, &settings).unwrap());
+                let saved = header(&merged(&inputs, &settings).unwrap());
                 let trims = |shape: &[ChannelShape]| -> Vec<_> {
                     let shaped = preview.shaped(shape).unwrap();
                     (0..n).map(|c| shaped.trim(c).unwrap()).collect()
