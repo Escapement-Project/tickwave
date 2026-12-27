@@ -205,7 +205,7 @@
   "crates/format/src/verify.rs Verify::block": 103,
   "crates/format/src/verify.rs Verify::declaration": 126,
   "crates/format/src/verify.rs Verify::finish": 125,
-  "crates/format/src/writer.rs Writer::close_with": 134,
+  "crates/format/src/writer.rs Writer::close_with": 128,
   "crates/format/src/writer.rs Writer::compress": 87,
   "crates/format/src/writer.rs Writer::copy_block": 175,
   "crates/format/src/writer.rs Writer::header": 87,

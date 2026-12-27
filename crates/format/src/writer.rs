@@ -405,6 +405,25 @@ impl EdgeRun {
         run
     }
 
+    /// Keeps the edges before the one at `at`, and returns the others.
+    fn split_off(&mut self, at: usize) -> Self {
+        if at == self.ticks.len() {
+            return Self::default();
+        }
+        let rest = Self::of(&self.ticks[at..]);
+        *self = Self::of(&self.ticks[..at]);
+        rest
+    }
+
+    /// Becomes `next`. An empty one fills the list there is, which took as long to grow as to fill.
+    fn go_on_as(&mut self, next: Self) {
+        let mut ticks = std::mem::replace(self, next).ticks;
+        if self.ticks.is_empty() {
+            ticks.clear();
+            self.ticks = ticks;
+        }
+    }
+
     fn step(&self) -> u64 {
         self.step.max(1)
     }
@@ -2716,14 +2735,8 @@ impl Writer {
                     .open
                     .ticks
                     .partition_point(|&k| map.axis_saturating(k) < end);
-                let (mut closing, mut kept) = if split == d.open.ticks.len() {
-                    (std::mem::take(&mut d.open), EdgeRun::default())
-                } else {
-                    (
-                        EdgeRun::of(&d.open.ticks[..split]),
-                        EdgeRun::of(&d.open.ticks[split..]),
-                    )
-                };
+                let kept = d.open.split_off(split);
+                let closing = &d.open;
                 debug_assert!(copied.is_none() || kept.ticks.is_empty());
                 let raw = copied.unwrap_or_else(|| {
                     let mut raw = Vec::with_capacity(closing.size());
@@ -2744,12 +2757,7 @@ impl Writer {
                 listed = Placed::Gaps(c, gaps);
                 let n = closing.ticks.len();
                 let size = kept.size();
-                if kept.ticks.is_empty() {
-                    // The next block fills the same list, which took as long to grow as to fill.
-                    closing.ticks.clear();
-                    kept.ticks = closing.ticks;
-                }
-                d.open = kept;
+                d.open.go_on_as(kept);
                 (raw, word, n as u32, size)
             }
             Data::Analog(a) => {
