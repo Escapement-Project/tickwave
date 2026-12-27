@@ -52,7 +52,7 @@ use self::right_click::RightClick;
 use self::saving::Saving;
 pub use self::showing::Showing;
 pub use self::stage::{Saved, Stage};
-use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed};
+use crate::annotation_edit::{self, Document, Editing, Elsewhere, FormOn, Landed};
 use crate::capture_list::{Shaping, TableFields, TakenSetup};
 use crate::convert::{Adding, First};
 use crate::explain::Failure;
@@ -1540,7 +1540,8 @@ impl Capture {
                         self.bring(ui.ctx(), Tab::Annotations);
                         // While editing, the form takes it, asking first where it has changes.
                         if self.annotating.editor_open {
-                            self.annotating.editing.pick_id(&note.id, false);
+                            let pick = FormOn::Pick(note.id.clone(), false);
+                            self.annotating.editing.form_on(pick);
                         }
                     }
                     #[cfg(feature = "figures")]

@@ -16,7 +16,7 @@ use escapement_tickwave_egui::{Graph, SelectedItem, Shown, Window, Y};
 
 use super::off::UNSAVED;
 use super::{Capture, Offer, analog, bundled_hand};
-use crate::annotation_edit::NewNote;
+use crate::annotation_edit::{FormOn, NewNote};
 use crate::browser::{self, At, Serve, Way};
 use crate::folders::filename;
 use crate::keys::{self, APP};
@@ -401,7 +401,7 @@ impl Capture {
             self.annotating.editor_open = true;
             self.tabs.show(Tab::Annotations);
             self.open_document(ui.ctx());
-            self.annotating.editing.note(note());
+            self.annotating.editing.form_on(FormOn::Note(note()));
         }
     }
 

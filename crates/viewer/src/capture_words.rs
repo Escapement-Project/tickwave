@@ -246,12 +246,22 @@ pub fn time_of(ticks: i64, timebase: Ratio) -> String {
     let Ok(whole) = i64::try_from(ticks.unsigned_abs()) else {
         return ticks.to_string();
     };
-    let text = format_interval(whole, timebase, Ratio::ONE).replace('\u{a0}', " ");
-    let back = parse_time(&text).and_then(|spec| to_ticks(&spec, timebase));
-    match back == Some(whole) {
-        true => format!("{sign}{text}"),
-        false => format!("{sign}{whole}"),
+    match exact_time(whole, timebase) {
+        Some(text) => format!("{sign}{text}"),
+        None => format!("{sign}{whole}"),
     }
+}
+
+/// `tick` as a time with its unit, where that reads back as the same tick.
+pub fn exact_time(tick: i64, timebase: Ratio) -> Option<String> {
+    let text = typed_time(tick, timebase);
+    let back = parse_time(&text).and_then(|spec| to_ticks(&spec, timebase));
+    (back == Some(tick)).then_some(text)
+}
+
+/// `tick` as a time with its unit, in characters a field takes: its no-break space a space.
+pub fn typed_time(tick: i64, timebase: Ratio) -> String {
+    format_interval(tick, timebase, Ratio::ONE).replace('\u{a0}', " ")
 }
 
 /// A Time field that reads as no time, by its channel's name in the capture.

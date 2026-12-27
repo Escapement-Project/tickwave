@@ -4,13 +4,13 @@
 
 use std::ops::Range;
 
-use escapement_tickwave_egui::view::readouts::format_interval;
-use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_format::annotations::{self, Analysis, Input};
 use escapement_tickwave_format::edit::{self, Fields, MeasureField, Op};
 use escapement_tickwave_format::header::{Header, SourceHeader};
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::times::Time;
+
+use crate::capture_words::exact_time;
 
 /// A hand-written note on the capture, with its ticks as the file holds them, unmoved.
 #[derive(Clone, Debug)]
@@ -217,12 +217,7 @@ pub fn rescale(t: i64, from: Ratio, to: Ratio) -> i64 {
 /// A time as the page's `timeText` writes it: a decimal with a unit where one reads back as the
 /// same tick, else the tick count.
 pub fn time_value(tick: i64, timebase: Ratio) -> Time {
-    let text = format_interval(tick, timebase, Ratio::ONE).replace('\u{a0}', " ");
-    let back = parse_time(&text).and_then(|spec| to_ticks(&spec, timebase));
-    match back == Some(tick) {
-        true => Time::Text(text),
-        false => Time::Ticks(tick),
-    }
+    exact_time(tick, timebase).map_or(Time::Ticks(tick), Time::Text)
 }
 
 /// `notes` and `tables` as the saved recording's sidecar holds them. A note on one channel moves

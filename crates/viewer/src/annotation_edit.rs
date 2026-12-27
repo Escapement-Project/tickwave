@@ -69,7 +69,7 @@ pub enum Editing {
     Loading {
         pending: Pending<Result<Document, String>>,
         recipe: Option<Result<String, String>>,
-        first: Option<First>,
+        form_on: Option<FormOn>,
     },
     Ready(Box<Document>),
     Failed(String),
@@ -135,10 +135,12 @@ pub struct NewNote {
     pub label: String,
 }
 
-/// What the form is to show once the document is read.
-pub enum First {
-    /// The annotation of this id, which the plot is to show where so.
+/// What the form is to show.
+pub enum FormOn {
+    /// The annotation of this id, which the plot is to show where so. The form asks first where it
+    /// has changes.
     Pick(String, bool),
+    /// A new one with these words, on this stretch.
     Note(NewNote),
     /// A new one where the plot has it.
     New(Plot),
@@ -194,19 +196,13 @@ pub struct Document {
 }
 
 enum Outcome {
-    Applied {
-        hand: String,
-        entries: Vec<Fields>,
-        list: List,
-        aliases: bool,
-    },
+    /// None where the edit left the text as it was: nothing for the viewer to read again.
+    Applied(Option<Applied>),
     Discarded {
         list: List,
         aliases: bool,
         tables: Vec<Analysis>,
     },
-    /// The edit left the text as it was: nothing for the viewer to read again.
-    Unchanged,
     /// The sidecar saved, where it is kept from now on, and what it says of how the recording opens.
     Saved {
         sidecar: Sidecar,
@@ -215,6 +211,13 @@ enum Outcome {
         tables: Vec<Analysis>,
     },
     Copied(PathBuf),
+}
+
+struct Applied {
+    hand: String,
+    entries: Vec<Fields>,
+    list: List,
+    aliases: bool,
 }
 
 /// What the form does once a change lands: show the hand-written annotation at a place, follow
@@ -263,12 +266,12 @@ impl Editing {
         mode: Mode,
     ) -> Self {
         match Pending::spawn(ctx, "load annotations", move || {
-            Document::open(capture, viewer, sidecar, channels, None, mode)
+            Document::open(capture, viewer, sidecar, channels, mode)
         }) {
             Ok(pending) => Self::Loading {
                 pending,
                 recipe: None,
-                first: None,
+                form_on: None,
             },
             Err(error) => Self::Failed(error.to_string()),
         }
@@ -278,16 +281,16 @@ impl Editing {
     pub fn poll(&mut self, ctx: &egui::Context) -> Option<Landed> {
         if let Self::Loading { pending, .. } = self {
             let read = pending.poll()?;
-            let Self::Loading { recipe, first, .. } = std::mem::take(self) else {
+            let Self::Loading {
+                recipe, form_on, ..
+            } = std::mem::take(self)
+            else {
                 unreachable!("loading")
             };
             *self = match read {
                 Ok(Ok(mut doc)) => {
-                    match first {
-                        Some(First::Pick(id, show)) => doc.pick_id(&id, show),
-                        Some(First::Note(note)) => doc.note(note),
-                        Some(First::New(plot)) => doc.new_draft(None, &plot),
-                        None => {}
+                    if let Some(what) = form_on {
+                        doc.form_on(what);
                     }
                     if let Some(recipe) = recipe {
                         doc.take_recipe(ctx, recipe);
@@ -329,30 +332,11 @@ impl Editing {
         }
     }
 
-    /// The annotation `id` picked: the form takes it, asking first where it has changes. Where it
-    /// is to `show`, the plot goes to it once the form has it.
-    pub fn pick_id(&mut self, id: &str, show: bool) {
+    /// The form on `what`, once the document is read.
+    pub fn form_on(&mut self, what: FormOn) {
         match self {
-            Self::Ready(doc) => doc.pick_id(id, show),
-            Self::Loading { first, .. } => *first = Some(First::Pick(id.to_owned(), show)),
-            Self::Idle | Self::Failed(_) => {}
-        }
-    }
-
-    /// The form on a new annotation where `plot` has it.
-    pub fn new_note(&mut self, plot: Plot) {
-        match self {
-            Self::Ready(doc) => doc.new_draft(None, &plot),
-            Self::Loading { first, .. } => *first = Some(First::New(plot)),
-            Self::Idle | Self::Failed(_) => {}
-        }
-    }
-
-    /// The form on a new annotation, as `note` has it.
-    pub fn note(&mut self, note: NewNote) {
-        match self {
-            Self::Ready(doc) => doc.note(note),
-            Self::Loading { first, .. } => *first = Some(First::Note(note)),
+            Self::Ready(doc) => doc.form_on(what),
+            Self::Loading { form_on, .. } => *form_on = Some(what),
             Self::Idle | Self::Failed(_) => {}
         }
     }
@@ -385,10 +369,7 @@ impl Editing {
 
     /// The annotation the plot is to show, now that the form has it.
     pub fn take_show(&mut self) -> Option<String> {
-        match self {
-            Self::Ready(doc) => doc.show.take(),
-            _ => None,
-        }
+        self.document_mut()?.show.take()
     }
 
     /// What waits on the reader's answer, over the window.
@@ -455,46 +436,18 @@ impl Document {
         viewer: Arc<Viewer>,
         sidecar: Option<Arc<Sidecar>>,
         channels: Vec<ChannelInfo>,
-        selected_id: Option<String>,
         mode: Mode,
     ) -> Result<Self, String> {
         let Mode { placed, held } = mode;
         let capture = capture.into();
         let bytes = capture.bytes().map_err(message)?;
         let header = Arc::new(annotation_bundle::footer(&*bytes).map_err(message)?.header);
-        let mut has = Has::Opened;
-        let own = sidecar.is_some();
-        let baseline = match sidecar {
-            Some(sidecar) => sidecar,
-            None => Arc::new(viewer.recording(|r| {
-                let path = sidecar::beside(&capture.path());
-                if let Some(bundled) = r.bundled_sidecar(MAX_BUNDLE).map_err(message)? {
-                    return Sidecar::from_bundle(path, bundled.files);
-                }
-                has = Has::Nothing;
-                let hand = edit::edit(
-                    "",
-                    &Op::Start {
-                        recording: capture.name(),
-                        recording_id: r
-                            .content_id()
-                            .ok_or("Finish the capture before editing annotations.")?
-                            .to_string(),
-                    },
-                )
-                .map_err(message)?;
-                Ok(Sidecar {
-                    path,
-                    hand,
-                    files: Vec::new(),
-                })
-            })?),
-        };
-        let home = match own {
-            true => Home::File { placed },
-            false => {
+        let (baseline, home) = match sidecar {
+            Some(sidecar) => (sidecar, Home::File { placed }),
+            None => {
+                let (sidecar, has) = in_recording(&capture, &viewer)?;
                 let at = capture.file().map(Path::to_owned);
-                Home::Recording { at, has }
+                (Arc::new(sidecar), Home::Recording { at, has })
             }
         };
         let hand = baseline.hand.clone();
@@ -502,7 +455,7 @@ impl Document {
         let included = baseline.included();
         let list = List::read(&entries, &hand, &included, &header);
         let (roles, _) = annotations::roles(&hand, &included);
-        let mut doc = Self {
+        Ok(Self {
             capture,
             viewer,
             header,
@@ -531,11 +484,7 @@ impl Document {
             then: None,
             show: None,
             left: None,
-        };
-        if let Some(id) = selected_id {
-            doc.pick_id(&id, false);
-        }
-        Ok(doc)
+        })
     }
 
     /// The text differs from the baseline's: changes not saved.
@@ -615,11 +564,10 @@ impl Document {
     /// The save state, in the web's words (`showState`). Where the decoders' last change didn't go
     /// into the sidecar, why, until the next change.
     pub fn state(&self) -> String {
-        if self.held && self.unwritten.is_none() {
-            return String::new();
-        }
         if let Some(why) = &self.unwritten {
             why.clone()
+        } else if self.held {
+            String::new()
         } else if self.changed() {
             match self.home {
                 Home::File { .. } => "Changes not saved".into(),
@@ -795,6 +743,14 @@ impl Document {
         }
         if let Some(act) = act {
             self.act(ui.ctx(), act, plot);
+        }
+    }
+
+    fn form_on(&mut self, what: FormOn) {
+        match what {
+            FormOn::Pick(id, show) => self.pick_id(&id, show),
+            FormOn::Note(note) => self.note(note),
+            FormOn::New(plot) => self.new_draft(None, &plot),
         }
     }
 
@@ -1120,7 +1076,7 @@ impl Document {
             };
             // The decoders' own tables coming back, or an Apply that changes nothing.
             if edited == hand {
-                return Ok(Outcome::Unchanged);
+                return Ok(Outcome::Applied(None));
             }
             let hand = edited;
             baseline.check_size(&hand)?;
@@ -1129,12 +1085,12 @@ impl Document {
             let entries = edit::fields(&hand).map_err(message)?;
             let list = List::build(&entries, checked.annotations);
             let aliases = preview(&viewer, Some((hand.as_str(), included.as_slice())))?;
-            Ok(Outcome::Applied {
+            Ok(Outcome::Applied(Some(Applied {
                 hand,
                 entries,
                 list,
                 aliases,
-            })
+            })))
         });
     }
 
@@ -1250,31 +1206,23 @@ impl Document {
             Ok(Ok(Outcome::Copied(path))) => {
                 self.notice = Some(format!("Saved {}", path.display()))
             }
-            Ok(Ok(Outcome::Unchanged)) => {
+            Ok(Ok(Outcome::Applied(applied))) => {
+                let shown = applied.map(|applied| {
+                    self.hand = applied.hand;
+                    self.entries = applied.entries;
+                    self.list = applied.list;
+                    self.done = None;
+                    Landed::Shown {
+                        aliases: applied.aliases,
+                    }
+                });
                 self.unwritten = None;
                 self.confirm_remove = false;
                 self.follow(after);
                 if let Some(next) = then {
                     self.go(next);
                 }
-            }
-            Ok(Ok(Outcome::Applied {
-                hand,
-                entries,
-                list,
-                aliases,
-            })) => {
-                self.hand = hand;
-                self.entries = entries;
-                self.list = list;
-                self.done = None;
-                self.unwritten = None;
-                self.confirm_remove = false;
-                self.follow(after);
-                if let Some(next) = then {
-                    self.go(next);
-                }
-                return Some(Landed::Shown { aliases });
+                return shown;
             }
             Ok(Ok(Outcome::Discarded {
                 list,
@@ -1293,6 +1241,27 @@ impl Document {
         }
         None
     }
+}
+
+/// The sidecar the recording at `capture` bundles, or one begun for it, and which of the two it is.
+fn in_recording(capture: &Source, viewer: &Viewer) -> Result<(Sidecar, Has), String> {
+    let path = sidecar::beside(&capture.path());
+    viewer.recording(|r| {
+        if let Some(bundled) = r.bundled_sidecar(MAX_BUNDLE).map_err(message)? {
+            return Ok((Sidecar::from_bundle(path, bundled.files)?, Has::Opened));
+        }
+        let id = (r.content_id()).ok_or("Finish the capture before editing annotations.")?;
+        let start = Op::Start {
+            recording: capture.name(),
+            recording_id: id.to_string(),
+        };
+        let begun = Sidecar {
+            path,
+            hand: edit::edit("", &start).map_err(message)?,
+            files: Vec::new(),
+        };
+        Ok((begun, Has::Nothing))
+    })
 }
 
 /// What the state line says where the decoders' change didn't go into the sidecar: the web's

@@ -6,7 +6,6 @@ use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::modal::Rows;
 use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::panel::pick::{self, Choice, Pick};
-use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
 use escapement_tickwave_format::annotations::{Annotation, MeasureKind, Time};
@@ -15,7 +14,8 @@ use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_present::rank;
 
 use super::Plot;
-use crate::capture_words::time_of;
+use crate::capture_words::{time_of, typed_time};
+use crate::carry;
 use crate::keys::{self, VIEWS};
 use crate::lines::named;
 use crate::look;
@@ -68,7 +68,7 @@ impl Draft {
         tb: Ratio,
         moved: i64,
     ) -> Self {
-        let words = |t: i64| read_only_time(t.saturating_add(moved), tb);
+        let words = |t: i64| typed_time(t.saturating_add(moved), tb);
         let named = named.map_or_else(Named::default, |a| Named {
             label: a.label.clone(),
             kind: a.kind.clone(),
@@ -598,12 +598,6 @@ fn pair(
     });
 }
 
-/// A time a form shows but can't change, to the recording's own tick, its no-break space a space, as
-/// the web's form writes one.
-fn read_only_time(tick: i64, tb: Ratio) -> String {
-    format_interval(tick, tb, Ratio::ONE).replace('\u{a0}', " ")
-}
-
 fn time_text(time: Option<&Time>) -> String {
     match time {
         Some(Time::Ticks(tick)) => tick.to_string(),
@@ -624,7 +618,7 @@ fn shifted(text: &str, by: i64, tb: Ratio) -> String {
         Err(_) => parse_time(t).and_then(|spec| to_ticks(&spec, tb)),
     };
     match tick {
-        Some(tick) => match crate::carry::time_value(tick.saturating_add(by), tb) {
+        Some(tick) => match carry::time_value(tick.saturating_add(by), tb) {
             Time::Ticks(tick) => tick.to_string(),
             Time::Text(text) => text,
         },

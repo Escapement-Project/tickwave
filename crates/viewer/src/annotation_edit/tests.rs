@@ -50,10 +50,10 @@ values = {{ evidence = "17" }}
         Arc::clone(&viewer),
         sidecar,
         Vec::new(),
-        Some("on-page".into()),
         placed(true),
     )
     .unwrap();
+    document.pick_id("on-page", false);
     assert_eq!(document.state(), "");
     let label = |viewer: &Viewer| {
         viewer.recording(|r| {
@@ -159,7 +159,6 @@ fn a_copy_of_the_capture_opens_as_the_view_stands() {
         Arc::clone(&viewer),
         sidecar,
         Vec::new(),
-        None,
         placed(true),
     )
     .unwrap();
@@ -247,7 +246,6 @@ fn a_bundled_sidecar_saved_beside_the_capture_saves_again() {
         Arc::clone(&viewer),
         None,
         Vec::new(),
-        None,
         placed(true),
     )
     .unwrap();
@@ -305,7 +303,6 @@ fn a_zipped_recording_bundles_and_saves_through_its_bytes() {
         Arc::clone(&viewer),
         sidecar,
         Vec::new(),
-        None,
         placed(true),
     )
     .unwrap();
@@ -360,15 +357,8 @@ fn the_first_save_of_a_sidecar_with_no_place_writes_it_new_where_it_is_pointed()
         hand: hand.clone(),
         files: vec![("more.jsonl".into(), generated.clone())],
     });
-    let mut document = Document::open(
-        capture,
-        viewer,
-        Some(sidecar),
-        Vec::new(),
-        None,
-        placed(false),
-    )
-    .unwrap();
+    let mut document =
+        Document::open(capture, viewer, Some(sidecar), Vec::new(), placed(false)).unwrap();
     assert_eq!(document.home, Home::File { placed: false });
     let fields = Fields {
         id: Some("added".into()),
@@ -434,7 +424,6 @@ fn a_file_picked_in_the_save_dialog_is_written_over() {
         viewer,
         Some(sidecar),
         Vec::new(),
-        None,
         placed(false),
     )
     .unwrap();
@@ -522,8 +511,7 @@ end = 376700000
     );
     fs::write(&path, &hand).unwrap();
     let sidecar = Some(Arc::new(Sidecar::load(path.clone()).unwrap().0));
-    let mut document =
-        Document::open(capture, viewer, sidecar, Vec::new(), None, placed(true)).unwrap();
+    let mut document = Document::open(capture, viewer, sidecar, Vec::new(), placed(true)).unwrap();
     let words = "annotation 1: no channel \"NOPE\"\nannotation 2: ends before it starts";
     let fields = Fields {
         id: Some("fine".into()),
@@ -567,8 +555,7 @@ fn a_change_clears_the_last_ones_problem_and_notice() {
     .unwrap();
     let ctx = egui::Context::default();
     let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
-    let mut document =
-        Document::open(capture, viewer, None, Vec::new(), None, placed(true)).unwrap();
+    let mut document = Document::open(capture, viewer, None, Vec::new(), placed(true)).unwrap();
     let here = |channel: &str| Fields {
         id: Some("here".into()),
         start: Some(Time::Ticks(377_100_000)),
@@ -609,8 +596,7 @@ fn a_note_on_a_derived_channel_is_saved() {
     .unwrap();
     let ctx = egui::Context::default();
     let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
-    let mut document =
-        Document::open(capture, viewer, None, Vec::new(), None, placed(true)).unwrap();
+    let mut document = Document::open(capture, viewer, None, Vec::new(), placed(true)).unwrap();
     let fields = Fields {
         id: Some("peak".into()),
         start: Some(Time::Ticks(1000)),
@@ -662,7 +648,6 @@ fn save_puts_the_notes_in_the_recording() {
         Arc::clone(&viewer),
         None,
         Vec::new(),
-        None,
         placed(true),
     )
     .unwrap();
@@ -763,15 +748,7 @@ fn a_save_and_a_programs_notes_are_both_kept() {
     let open = || {
         let sidecar = Sidecar::load(hand.clone()).unwrap().0;
         let (viewer, sidecar) = (Arc::clone(&viewer), Some(Arc::new(sidecar)));
-        Document::open(
-            capture.clone(),
-            viewer,
-            sidecar,
-            Vec::new(),
-            None,
-            placed(true),
-        )
-        .unwrap()
+        Document::open(capture.clone(), viewer, sidecar, Vec::new(), placed(true)).unwrap()
     };
     let insert = |document: &mut Document, fields: Fields| {
         document.apply(&ctx, Op::Insert { index: 0, fields });
@@ -847,15 +824,8 @@ fn notes_are_not_saved_in_a_recording_with_a_sidecar_beside_it_since() {
     fs::write(&capture, recorded).unwrap();
     let ctx = egui::Context::default();
     let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
-    let mut document = Document::open(
-        capture.clone(),
-        viewer,
-        None,
-        Vec::new(),
-        None,
-        placed(true),
-    )
-    .unwrap();
+    let mut document =
+        Document::open(capture.clone(), viewer, None, Vec::new(), placed(true)).unwrap();
     let fields = Fields {
         id: Some("mine".into()),
         start: Some(Time::Ticks(377_100_000)),
@@ -896,7 +866,6 @@ fn discarding_puts_the_baseline_back_in_the_viewer() {
         Arc::clone(&viewer),
         None,
         Vec::new(),
-        None,
         placed(true),
     )
     .unwrap();
@@ -965,8 +934,7 @@ fn a_held_document_shows_its_notes_moved_and_keeps_them_unmoved() {
         placed: true,
         held: true,
     };
-    let mut document =
-        Document::open(capture, viewer, Some(sidecar), Vec::new(), None, mode).unwrap();
+    let mut document = Document::open(capture, viewer, Some(sidecar), Vec::new(), mode).unwrap();
     assert_eq!(document.state(), "", "no save state");
     assert_eq!(document.notes(), 2);
     let tb = document.header.timebase;
@@ -1069,7 +1037,6 @@ fn a_reference_given_or_taken_out_changes_the_times_with_it() {
         viewer,
         sidecar.map(Arc::new),
         Vec::new(),
-        None,
         placed(true),
     )
     .unwrap();
