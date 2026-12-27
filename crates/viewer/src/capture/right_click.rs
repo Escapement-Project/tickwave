@@ -420,8 +420,8 @@ impl Capture {
     }
 
     fn channel_items(&mut self, ui: &mut Ui, channel: usize) {
+        let idle = !self.saving();
         if let Some(shaping) = self.stage.shaping_mut() {
-            let idle = !shaping.saving();
             if shaping.lists(channel) && menu_item(ui, idle, Button::new("Rename…")) {
                 shaping.rename(channel);
                 self.tabs.show(Tab::Channels);

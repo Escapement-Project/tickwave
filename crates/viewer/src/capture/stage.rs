@@ -2,6 +2,7 @@ use super::Capture;
 use super::followed::Followed;
 use crate::capture_list::{Shaping, said};
 use crate::merge::Merging;
+use crate::save::Written;
 
 /// What a capture shown is, which says what its bar and its list hold and what Save writes.
 pub enum Stage {
@@ -23,17 +24,18 @@ pub enum Stage {
 /// again, and what its conversion or merge found.
 pub struct Saved {
     pub again: Box<Capture>,
-    pub took: String,
-    pub stored: String,
-    /// What Save says of the notes and decoders it carried, where it carried any.
-    pub carried: Option<String>,
+    pub written: Written,
 }
 
 impl Saved {
     /// What the Save's conversion found, and what it carried.
     pub fn found(&self) -> Option<String> {
-        let carried = self.carried.as_deref().unwrap_or_default();
-        said([&self.took, &self.stored, carried])
+        let Written {
+            took,
+            stored,
+            carried,
+        } = &self.written;
+        said([took, stored, carried.as_deref().unwrap_or_default()])
     }
 }
 

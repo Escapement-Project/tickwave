@@ -8,7 +8,7 @@ use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::view::readouts::format_bytes;
 
 use crate::capture::{Capture, FOLLOWING, GROWING, QUIET, Stage};
-use crate::capture_list::{Pressed as OfCapture, Shaping};
+use crate::capture_list::Pressed as OfCapture;
 use crate::folders::filename;
 use crate::lines::text_width;
 use crate::menus::{NOTHING_OPEN, On, Pressed};
@@ -269,7 +269,7 @@ impl App {
             return End::Nothing;
         };
         match capture.stage.shaping() {
-            Some(shaping) if shaping.saving() => End::Cancel(&shaping.recording),
+            Some(shaping) if capture.saving() => End::Cancel(&shaping.recording),
             Some(shaping) => End::Capture(&shaping.recording),
             None if capture.notes_changed() => End::Notes(capture.to_save().err().or(self.asked())),
             None => End::Nothing,
@@ -384,11 +384,10 @@ impl App {
         if self.capture.as_ref().is_some_and(|c| c.stalled(now)) {
             return Some(Said::Live(STILL_LOADING.into()));
         }
-        let shaping = self.capture.as_ref().and_then(|c| c.stage.shaping());
-        if let Some(saves) = shaping.and_then(Shaping::saves) {
+        let capture = self.capture.as_ref()?;
+        if let Some(saves) = capture.save_line() {
             return Some(Said::Live(saves));
         }
-        let capture = self.capture.as_ref()?;
         let says = match capture.editing() {
             true => Said::Live,
             false => Said::Plain,

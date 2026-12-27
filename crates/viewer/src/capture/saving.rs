@@ -4,17 +4,55 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui;
+use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::Window;
 use escapement_tickwave_egui::view::ChannelKind;
 
 use super::{Capture, Stage};
 use crate::capture_list::Shaping;
 use crate::carry::{self, Axis, Carried, Opens};
-use crate::convert::Progress;
+use crate::convert::{Converting, Progress};
 use crate::folders::filename;
 use crate::merge::stem_of;
-use crate::save::{Carry, Carrying, MergePlan, Written};
+use crate::save::{Carry, Carrying, MergePlan, Plan, Written};
 use crate::source::Source;
+
+/// A Save under way.
+pub(super) struct Saving {
+    /// How far it has got; dropped, it stops.
+    converting: Converting,
+    copies: bool,
+    destination: PathBuf,
+    result: Pending<Result<(Capture, Written), String>>,
+}
+
+impl Saving {
+    /// Starts `plan` on a worker, which then opens what it wrote.
+    fn start(ctx: &egui::Context, plan: Plan) -> Result<Self, String> {
+        let progress = Progress::new(ctx);
+        let (copies, destination) = (plan.copies(), plan.destination().to_owned());
+        let (worker, worker_ctx) = (Arc::clone(&progress), ctx.clone());
+        let to = Source::File(destination.clone());
+        let started = Pending::cancellable(ctx, "tickwave save", move |cancelled| {
+            let written = plan.write(&worker, cancelled)?;
+            let capture = Capture::open_source(&worker_ctx, to, None).map_err(|f| f.words())?;
+            Ok((capture, written))
+        });
+        Ok(Self {
+            converting: Converting(progress),
+            copies,
+            destination,
+            result: started.map_err(|why| format!("Could not start the save: {why}"))?,
+        })
+    }
+
+    fn line(&self) -> String {
+        match self.copies {
+            true => format!("Saving {}", filename(&self.destination)),
+            false => self.converting.0.line(),
+        }
+    }
+}
 
 impl Capture {
     /// Whether the shaped capture or merge can be saved as the list stands; where it can't, the
@@ -46,63 +84,80 @@ impl Capture {
             .unwrap_or_else(|| self.path())
     }
 
-    /// Saves the shaped capture to `destination` on a worker, `progress` counting its passes, with
-    /// the notes and decoders on it, to open as the view stands: the list's settings, or, where
-    /// they are what the first conversion took, a copy of its recording. A merge's recordings are
-    /// merged with the list's settings, the generator files it bundles named after `destination`,
-    /// as `tickwave merge` names them after its output.
-    pub fn start_save(
-        &mut self,
-        ctx: &egui::Context,
-        destination: PathBuf,
-        progress: Arc<Progress>,
-    ) {
-        let opens = self.opens();
-        let decoders = self.decoders_by_saved_name();
-        if let Stage::Merge { merging, shaping } = &mut self.stage {
-            let stem = stem_of(&filename(&destination));
-            match shaping.merge_settings(merging, stem) {
-                Ok(settings) => {
-                    let plan = MergePlan {
-                        inputs: merging.inputs.clone(),
-                        settings,
-                        decoders,
-                        opens,
-                        destination,
-                    };
-                    shaping.save_merge(ctx, plan, progress);
-                }
-                Err(why) => shaping.problem = Some(why),
-            }
-            return;
-        }
-        let first = match &self.source {
-            Source::Converted(c) => c.spool.reopen().ok(),
-            _ => None,
-        };
-        let carried = self.carried();
-        let Stage::Shaped(shaping) = &mut self.stage else {
+    /// Saves the shaped capture or merge to `destination` on a worker; where the list can't be
+    /// saved, the row at the foot says why.
+    pub fn start_save(&mut self, ctx: &egui::Context, destination: PathBuf) {
+        let Some(plan) = self.plan(destination) else {
             return;
         };
-        match shaping.chosen() {
-            Ok(chosen) => {
-                let carry = Carry {
-                    carrying: carried,
-                    kept: shaping.kept(&chosen),
-                    opens,
-                };
-                shaping.save(ctx, chosen, carry, first, destination, progress)
+        let problem = match plan.and_then(|plan| Saving::start(ctx, plan)) {
+            Ok(saving) => {
+                self.saving = Some(saving);
+                None
             }
-            Err(why) => shaping.problem = Some(why),
+            Err(why) => Some(why),
+        };
+        if let Some(shaping) = self.stage.shaping_mut() {
+            shaping.problem = problem;
         }
     }
 
-    /// The recording a Save under way wrote, opened, once it has; a Save that failed says why on
-    /// the toolbar's line.
-    pub fn poll_save(&mut self) -> Option<Written> {
+    /// What a Save to `destination` writes, or what is wrong with the list; None for a recording. A
+    /// capture is converted with the list's settings and the notes and decoders on it, to open as
+    /// the view stands, or its recording copied where the settings are what that conversion took. A
+    /// merge's recordings are merged with the list's settings, the generator files it bundles named
+    /// after `destination`, as `tickwave merge` names them after its output.
+    fn plan(&self, destination: PathBuf) -> Option<Result<Plan, String>> {
+        match &self.stage {
+            Stage::Recording | Stage::Followed(_) | Stage::Saved(_) => None,
+            Stage::Merge { merging, shaping } => {
+                let stem = stem_of(&filename(&destination));
+                let settings = shaping.merge_settings(merging, stem);
+                Some(settings.map(|settings| {
+                    Plan::Merge(MergePlan {
+                        inputs: merging.inputs.clone(),
+                        settings,
+                        decoders: self.decoders_by_saved_name(),
+                        opens: self.opens(),
+                        destination,
+                    })
+                }))
+            }
+            Stage::Shaped(shaping) => {
+                let chosen = match shaping.chosen() {
+                    Ok(chosen) => chosen,
+                    Err(why) => return Some(Err(why)),
+                };
+                let carry = Carry {
+                    carrying: self.carried(),
+                    kept: shaping.kept(&chosen),
+                    opens: self.opens(),
+                };
+                let converted = match &self.source {
+                    Source::Converted(c) => c.spool.reopen().ok(),
+                    _ => None,
+                };
+                let plan = shaping.plan(chosen, carry, converted, destination)?;
+                Some(Ok(Plan::Capture(plan)))
+            }
+        }
+    }
+
+    /// The recording a Save under way wrote, opened, and what the Save found, once it's done. Where
+    /// it wrote is where the next Save offers. One that failed says why in the row at the foot.
+    pub fn poll_save(&mut self) -> Option<(Capture, Written)> {
+        let done = self.saving.as_ref()?.result.poll()?;
+        let destination = self.saving.take()?.destination;
         let shaping = self.stage.shaping_mut()?;
-        match shaping.poll_save()? {
-            Ok(written) => Some(written),
+        let stopped = |Stopped| {
+            let name = filename(&destination);
+            Err(format!("Could not save {name}: the save stopped"))
+        };
+        match done.unwrap_or_else(stopped) {
+            Ok(written) => {
+                shaping.last = Some(destination);
+                Some(written)
+            }
             Err(why) => {
                 shaping.problem = Some(why);
                 None
@@ -110,10 +165,27 @@ impl Capture {
         }
     }
 
-    /// Cancels a Save under way, its partial file gone once this returns, or a few seconds on.
+    /// How far a Save under way has got.
+    pub fn save_line(&self) -> Option<String> {
+        self.saving.as_ref().map(Saving::line)
+    }
+
+    /// A Save is under way.
+    pub fn saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
+    /// Cancel: a Save under way stops.
+    pub fn cancel_save(&mut self) {
+        self.saving = None;
+    }
+
+    /// Cancels a Save under way and waits, a few seconds at most, for its worker to stop, so its
+    /// partial file goes before the process does.
     pub fn stop_save(&mut self) {
-        if let Some(shaping) = self.stage.shaping_mut() {
-            shaping.stop_save();
+        if let Some(saving) = self.saving.take() {
+            saving.converting.0.cancel();
+            saving.result.stop();
         }
     }
 

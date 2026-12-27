@@ -3,7 +3,6 @@
 
 use super::{Capture, Stage};
 use crate::annotation_edit::{Document, Editing, HELD, NOTHING_TO_SAVE};
-use crate::capture_list::Shaping;
 use crate::source::Source;
 
 pub const UNFINISHED: &str = "The recording isn't finished";
@@ -101,10 +100,7 @@ impl Capture {
         let notes = self.annotating.editing.document();
         self.stage.off(offer).or_else(|| match offer {
             Offer::Add if matches!(self.source, Source::Url(_)) => Some(BY_ADDRESS),
-            Offer::Add => {
-                let saving = self.stage.shaping().is_some_and(Shaping::saving);
-                saving.then_some(SAVING)
-            }
+            Offer::Add => self.saving().then_some(SAVING),
             Offer::NewNote => notes.and_then(Document::occupied),
             Offer::CopyNotes => match (notes, &self.annotating.editing) {
                 (Some(notes), _) => notes.occupied(),
@@ -130,14 +126,12 @@ impl Capture {
 
     /// What Save writes now, or why it writes nothing.
     pub fn to_save(&self) -> Result<Saves, &'static str> {
-        match (self.stage.shaping(), self.annotating.editing.document()) {
-            (Some(shaping), _) if shaping.saving() => Err(SAVING),
-            (Some(_), _) => Ok(Saves::Capture),
-            (None, _) if self.stage.followed().is_some() && self.editing_changed() => {
-                Err(UNFINISHED)
-            }
-            (None, Some(notes)) => notes.unsaved().map_or(Ok(Saves::Notes), Err),
-            (None, None) => Err(NOTHING_TO_SAVE),
+        match (&self.stage, self.annotating.editing.document()) {
+            _ if self.saving() => Err(SAVING),
+            (Stage::Shaped(_) | Stage::Merge { .. }, _) => Ok(Saves::Capture),
+            (Stage::Followed(_), _) if self.editing_changed() => Err(UNFINISHED),
+            (_, Some(notes)) => notes.unsaved().map_or(Ok(Saves::Notes), Err),
+            (_, None) => Err(NOTHING_TO_SAVE),
         }
     }
 }

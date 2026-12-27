@@ -1,10 +1,10 @@
 //! A capture converted as it opens, as the Open page converts one at once: described, then every
-//! channel it offers taken under its own name with the converter's defaults, written into a spool
-//! file on a worker with each pass's progress, and opened from there. Cancel stops the pass at its
-//! next run of items, and the spool goes with the worker's end. A capture added to a merge is
-//! converted the same way.
+//! channel it offers taken under its own name with the converter's defaults, and written into a
+//! spool file on a worker with each pass's progress. Cancel stops the pass at its next run of
+//! items, and the spool goes with the worker's end. A capture added to a merge is converted the
+//! same way.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -17,7 +17,7 @@ use escapement_tickwave_import::derive::Derive;
 use escapement_tickwave_import::sigrok::Skipped;
 use tempfile::NamedTempFile;
 
-use crate::capture_words::{capture_name, pass_count, pass_label};
+use crate::capture_words::{capture_name, failed, left_out, no_channels, pass_count, pass_label};
 use crate::files::{CaptureFiles, Kind};
 use crate::source::{self, Item, Source};
 use crate::spool;
@@ -148,6 +148,20 @@ pub enum Unconverted {
     Failed(String),
 }
 
+impl Unconverted {
+    /// Why, of the capture `name`; `unread` words what its reader said.
+    pub fn words(self, name: &str, unread: impl FnOnce(&str) -> String) -> String {
+        match self {
+            Self::Unread(why) => unread(&why),
+            Self::Empty(skipped) => {
+                let words = [no_channels(name), left_out(&skipped)];
+                words.join(" ").trim_end().to_owned()
+            }
+            Self::Failed(why) => failed(&why, false),
+        }
+    }
+}
+
 /// The capture `chosen` names among `items`, converted into a spool file in `spools`: the
 /// recording's source, and what the capture offered and its conversion found. `cancelled` is the
 /// open's own flag, which Cancel sets too.
@@ -219,11 +233,37 @@ pub fn convert(
     Ok((Source::Converted(Arc::new(converted_source)), first))
 }
 
+/// The capture `first` was converted from, converted again into a spool file in `spools` with the
+/// channels `first.added` works out: the recording's source, whose name stands in the folder
+/// `beside`, and what this conversion found.
+pub fn again(
+    mut first: First,
+    beside: PathBuf,
+    spools: &Path,
+    progress: &Progress,
+) -> Result<(Source, First), String> {
+    let channels = first.described.as_named();
+    let settings = Settings {
+        units: first.added.units.clone(),
+        derived: first.added.derived.clone(),
+        ..Settings::default()
+    };
+    let captured = &first.origin.captured;
+    let (spool, found, header) = write(captured, &channels, &settings, spools, progress)?;
+    (first.found, first.header) = (found, Arc::new(header));
+    let source = Source::Converted(Arc::new(source::Converted {
+        spool,
+        name: first.recording.clone(),
+        beside,
+    }));
+    Ok((source, first))
+}
+
 /// `captured`'s `channels` converted with `settings` into a spool file in `spools`: the file; each
 /// analog channel's codes, the recording's size and the seconds it took; and the recording's
 /// header. Or why not.
 #[expect(clippy::type_complexity)]
-pub fn write(
+fn write(
     captured: &Captured,
     channels: &[(String, String)],
     settings: &Settings,

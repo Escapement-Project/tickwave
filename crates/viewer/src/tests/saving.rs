@@ -608,7 +608,7 @@ fn every_conversion_the_cli_makes_saves_alike() {
             })
             .collect();
         let saved = capture.stage.saved().unwrap();
-        assert_eq!(saved.stored, stored(&codes), "{name}: the codes");
+        assert_eq!(saved.written.stored, stored(&codes), "{name}: the codes");
     }
 }
 
@@ -674,7 +674,7 @@ fn a_save_cancelled_at_its_end_places_nothing() {
     };
     let chosen = crate::save::Chosen::plain(&captured.describe().unwrap());
     let to = dir.path().join("cancelled.tickwave");
-    let plan = crate::save::Plan {
+    let plan = crate::save::Plan::Capture(crate::save::CapturePlan {
         origin: Arc::new(crate::convert::Origin {
             captured,
             files: Vec::new(),
@@ -687,10 +687,10 @@ fn a_save_cancelled_at_its_end_places_nothing() {
         )),
         carry: crate::save::Carry::default(),
         destination: to.clone(),
-    };
+    });
     let progress = crate::convert::Progress::new(&ctx);
     let cancelled = std::sync::atomic::AtomicBool::new(true);
-    let saved = crate::save::save(&ctx, plan, &progress, &cancelled);
+    let saved = plan.write(&progress, &cancelled);
     assert_eq!(saved.err().as_deref(), Some("the conversion was stopped"));
     assert!(names(dir.path()).is_empty(), "{:?}", names(dir.path()));
 }

@@ -49,6 +49,7 @@ use self::navigating::Navigating;
 pub use self::off::{CAPTURE_SIDECAR, MERGE_UNEDITED, UNFINISHED, UNFINISHED_SIDECAR};
 pub use self::off::{NO_SETUP, Offer, Saves};
 use self::right_click::RightClick;
+use self::saving::Saving;
 pub use self::showing::Showing;
 pub use self::stage::{Saved, Stage};
 use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed};
@@ -90,6 +91,8 @@ pub struct Capture {
     read_at: SystemTime,
     /// Whether it is a recording, a capture being shaped, a merge being made, or what Save wrote.
     pub stage: Stage,
+    /// The Save of a capture shaped or a merge, while it's under way.
+    saving: Option<Saving>,
     viewer: Arc<Viewer>,
     state: ViewState,
     cursors: Cursors,
@@ -398,6 +401,7 @@ impl Capture {
             source: opened.source,
             read_at: opened.read_at,
             stage: Stage::Recording,
+            saving: None,
             busy_since: None,
             viewer: Arc::new(viewer),
             state,
@@ -815,18 +819,17 @@ impl Capture {
         }
     }
 
-    /// The status at the foot where no problem shows: how far a Save has got, what the navigation
-    /// is under way with, else where a copy of the notes went, or their save state while there are
-    /// changes not saved, why the decoders' change didn't go into the sidecar, or while the form is
-    /// open, that they are; else what reading the annotations left out, or what a conversion found.
+    /// The status at the foot where no problem shows: what the navigation is under way with, else
+    /// where a copy of the notes went, or their save state while there are changes not saved, why
+    /// the decoders' change didn't go into the sidecar, or while the form is open, that they are;
+    /// else what reading the annotations left out, or what a conversion found.
     pub fn status_line(&self) -> Option<String> {
-        let saving = || self.stage.shaping().and_then(Shaping::saves);
         let notes = self.annotating.editing.document().and_then(|d| {
             let says = d.changed() || d.unwritten().is_some() || self.annotating.editor_open;
             let state = Some(d.state()).filter(|state| says && !state.is_empty());
             d.notice().map(str::to_owned).or(state)
         });
-        (saving().or_else(|| self.navigating.status()))
+        (self.navigating.status())
             .or(notes)
             .or_else(|| self.navigating.left_out_line())
             .or_else(|| self.found())
@@ -1199,6 +1202,10 @@ impl Capture {
     /// A setup read, once it is: the rows in its order, those it hides hidden, and its decoders in
     /// place of the capture's, where it has any that read its channels.
     pub fn poll_setup(&mut self, ctx: &egui::Context) {
+        // A Save under way keeps the list as it was when pressed, so the setup waits for it.
+        if self.saving() {
+            return;
+        }
         let taken = self.stage.shaping_mut().and_then(Shaping::poll_setup);
         let Some(TakenSetup { rows, decoders }) = taken else {
             return;

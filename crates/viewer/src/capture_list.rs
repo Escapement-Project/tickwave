@@ -8,10 +8,9 @@
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use eframe::egui::{self, RichText, Ui};
-use escapement_tickwave_desktop::{Pending, Stopped};
+use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::view::ChannelInfo;
 use escapement_tickwave_egui::view::ChannelKind;
 use escapement_tickwave_egui::view::format::mapping::{Mapping, axis_ratio};
@@ -31,14 +30,13 @@ use crate::capture_words::{
     trimmed,
 };
 use crate::carry::Kept;
-use crate::convert::{Adding, Converting, First, Progress};
+use crate::convert::{Adding, First};
 use crate::derive_form;
-use crate::folders::filename;
 use crate::lines::{live, named, text_width};
 use crate::look;
 use crate::merge::Merging;
 use crate::merge_settings::{Landing, MergingInput, MergingRow, merge_settings};
-use crate::save::{Carry, Chosen, MergePlan, Written};
+use crate::save::{CapturePlan, Carry, Chosen};
 use crate::setup::{self, Setup};
 
 /// The width of a row's tick, and of its Unit field.
@@ -150,7 +148,6 @@ pub struct Shaping {
     of: Of,
     /// Where the last Save wrote, which the next offers.
     pub last: Option<PathBuf>,
-    saving: Option<Saving>,
     /// The form for a channel worked out from the capture's.
     deriving: derive_form::Form,
     /// The channel whose Name takes the focus as the list is next drawn.
@@ -265,16 +262,6 @@ struct RowFields {
     times: [String; 3],
 }
 
-/// A Save under way: how far its conversion has got, and what it gives.
-struct Saving {
-    /// Stops the conversion when Cancel drops it.
-    converting: Converting,
-    /// Save copies the first conversion's recording, which has no passes to count.
-    copying: bool,
-    destination: PathBuf,
-    result: Pending<Result<Written, String>>,
-}
-
 /// What was pressed of a capture's in the row at the foot: Save asks where; Cancel stops one; Shape
 /// again puts the saved recording away for the capture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -383,7 +370,6 @@ impl Shaping {
                 from: Box::new(first),
             },
             last: None,
-            saving: None,
             deriving: Default::default(),
             naming: None,
         }
@@ -489,7 +475,6 @@ impl Shaping {
             recording,
             of: Of::Merge { heads },
             last: None,
-            saving: None,
             deriving: Default::default(),
             naming: None,
         }
@@ -764,98 +749,28 @@ impl Shaping {
         kept
     }
 
-    /// Starts a Save of `chosen` to `destination` on a worker, counting its passes with
-    /// `progress`, with what `carry` carries: a copy of the first conversion's recording, read from
-    /// `first`, where `chosen` is what that conversion took.
-    pub fn save(
-        &mut self,
-        ctx: &egui::Context,
+    /// The Save of `chosen` to `destination` with what `carry` carries: a copy of the first
+    /// conversion's recording, read from `first`, where `chosen` is what that conversion took. None
+    /// where the list is a merge's.
+    pub fn plan(
+        &self,
         chosen: Chosen,
         carry: Carry,
         first: Option<std::fs::File>,
         destination: PathBuf,
-        progress: Arc<Progress>,
-    ) {
+    ) -> Option<CapturePlan> {
         let Of::Capture { from, first: took } = &self.of else {
-            return;
+            return None;
         };
         let first = (first.filter(|_| chosen == *took))
             .map(|f| (f, self.took.clone(), self.stored.clone()));
-        let copying = first.is_some();
-        let plan = crate::save::Plan {
+        Some(CapturePlan {
             origin: Arc::clone(&from.origin),
             chosen,
             first,
             carry,
-            destination: destination.clone(),
-        };
-        self.start(
-            ctx,
-            copying,
             destination,
-            progress,
-            move |ctx, progress, cancelled| crate::save::save(ctx, plan, progress, cancelled),
-        );
-    }
-
-    /// Starts a merge's Save, `plan`, on a worker, counting its passes with `progress`.
-    pub fn save_merge(&mut self, ctx: &egui::Context, plan: MergePlan, progress: Arc<Progress>) {
-        let destination = plan.destination.clone();
-        self.start(
-            ctx,
-            false,
-            destination,
-            progress,
-            move |ctx, progress, cancelled| crate::save::save_merge(ctx, plan, progress, cancelled),
-        );
-    }
-
-    /// Starts `job`, a Save to `destination` that copies a recording where `copying`, on a worker,
-    /// counting its passes with `progress`.
-    fn start(
-        &mut self,
-        ctx: &egui::Context,
-        copying: bool,
-        destination: PathBuf,
-        progress: Arc<Progress>,
-        job: impl FnOnce(&egui::Context, &Progress, &AtomicBool) -> Result<Written, String>
-        + Send
-        + 'static,
-    ) {
-        let (worker, worker_ctx) = (Arc::clone(&progress), ctx.clone());
-        let started = Pending::cancellable(ctx, "tickwave save", move |cancelled| {
-            job(&worker_ctx, &worker, cancelled)
-        });
-        match started {
-            Ok(result) => {
-                self.problem = None;
-                self.saving = Some(Saving {
-                    converting: Converting(progress),
-                    copying,
-                    destination,
-                    result,
-                });
-            }
-            Err(why) => self.problem = Some(format!("Could not start the save: {why}")),
-        }
-    }
-
-    /// What the Save under way gave, once it has: the recording it wrote, opened, or why not.
-    /// Where it wrote is where the next Save offers.
-    pub fn poll_save(&mut self) -> Option<Result<Written, String>> {
-        let done = self.saving.as_ref()?.result.poll()?;
-        let saving = self.saving.take()?;
-        match done {
-            Ok(Ok(written)) => {
-                self.last = Some(saving.destination);
-                Some(Ok(written))
-            }
-            Ok(Err(why)) => Some(Err(why)),
-            Err(Stopped) => Some(Err(format!(
-                "Could not save {}: the save stopped",
-                filename(&saving.destination)
-            ))),
-        }
+        })
     }
 
     /// Each channel under the name typed for it, where one is typed, as the view shows it.
@@ -902,12 +817,8 @@ impl Shaping {
         self.setup.is_some()
     }
 
-    /// A setup read, once it is, taken by the list, and what the view takes of it. A Save under way
-    /// keeps the list as it was when pressed, so the setup waits for it.
+    /// A setup read, once it is, taken by the list, and what the view takes of it.
     pub fn poll_setup(&mut self) -> Option<TakenSetup> {
-        if self.saving.is_some() {
-            return None;
-        }
         let read = self.setup.as_ref()?.poll()?;
         self.setup = None;
         let channels: Vec<setup::Channel> = (self.rows.iter())
@@ -1189,56 +1100,24 @@ impl Shaping {
         said([&took, &self.stored, ""])
     }
 
-    /// How far a Save has got.
-    pub fn saves(&self) -> Option<String> {
-        let saving = self.saving.as_ref()?;
-        Some(match saving.copying {
-            true => format!("Saving {}", filename(&saving.destination)),
-            false => saving.converting.0.line(),
-        })
-    }
-
-    /// Cancel: a Save under way stops.
-    pub fn cancel_save(&mut self) {
-        self.saving = None;
-    }
-
     /// The capture as the list's heading names it.
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    /// A Save is under way.
-    pub fn saving(&self) -> bool {
-        self.saving.is_some()
-    }
-
-    /// Cancels a Save under way and waits, a few seconds at most, for its worker to stop, so
-    /// its partial file goes before the process does.
-    pub fn stop_save(&mut self) {
-        let Some(saving) = self.saving.take() else {
-            return;
-        };
-        saving.converting.0.cancel();
-        saving.result.stop();
     }
 
     /// The list, in the Channels tab: under a head with the capture's name, Take none or Take all,
     /// and Trim to the view's `selection`, what the capture offers and what the reader left out, a
     /// row a channel, a merge's under a head row a recording, those of the `others`, the form for a
     /// channel worked out from a capture's, the rate where the capture records none, Title, and
-    /// Encoding; and at its foot what the conversion found. It takes nothing while `converting`, as
-    /// the capture is converted again.
+    /// Encoding; and at its foot what the conversion found. It takes nothing unless `idle`.
     pub fn list(
         &mut self,
         ui: &mut egui::Ui,
         palette: &Palette,
         (selection, others): (Option<Range<i64>>, Vec<Ticked>),
-        converting: bool,
+        idle: bool,
     ) -> Listed {
         let mut listed = Listed::default();
-        // While Save runs it converts what the list said when it was pressed.
-        let idle = self.saving.is_none() && !converting;
         let name = self.name.clone();
         look::head(ui, &name, None, |ui| {
             ui.add_enabled_ui(idle, |ui| {

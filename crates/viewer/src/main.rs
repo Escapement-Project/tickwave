@@ -62,7 +62,7 @@ use annotation_edit::{Elsewhere, NOTHING_TO_SAVE};
 use asked::Asking;
 use browser::Served;
 use capture::{Capture, Offer, Saved, Saves, Stage, made};
-use capture_list::{Listed, Pressed as BarPressed};
+use capture_list::{Listed, Pressed as BarPressed, TableFields};
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_decode::recipe::{Entry, Registry};
@@ -964,9 +964,9 @@ impl App {
             recordings,
             capture,
             items,
-            fields: shown.table_fields(),
         };
-        self.merge(ctx, adding);
+        let fields = shown.table_fields();
+        self.merge(ctx, adding, fields);
     }
 
     /// Takes recording `k` out of the merge shown, its list's fields kept: with two or more left,
@@ -989,9 +989,8 @@ impl App {
                 recordings: Vec::new(),
                 capture: None,
                 items: Vec::new(),
-                fields,
             };
-            return self.merge(ctx, adding);
+            return self.merge(ctx, adding, fields);
         }
         let Some(last) = inputs.pop() else { return };
         let (name, file) = (last.name.clone(), last.source.file().map(Path::to_path_buf));
@@ -1001,13 +1000,14 @@ impl App {
     }
 
     /// Merges what `adding` merges on a worker as the open under way, the toolbar saying how far
-    /// each pass has got; Cancel puts it away and leaves what is shown.
-    fn merge(&mut self, ctx: &Context, adding: merge::Adding) {
+    /// each pass has got; Cancel puts it away and leaves what is shown. The merge's list has
+    /// `fields`.
+    fn merge(&mut self, ctx: &Context, adding: merge::Adding, fields: Option<TableFields>) {
         let name = format!("{}.tickwave", adding.name());
         let progress = convert::Progress::new(ctx);
         let (spools, worker) = (self.spools.clone(), Arc::clone(&progress));
         self.begin(ctx, name, None, false, false, move |ctx, cancelled, _| {
-            made::merged(ctx, adding, &spools, &worker, cancelled)
+            made::merged(ctx, adding, fields, &spools, &worker, cancelled)
         });
         if let Some(opening) = &mut self.opening {
             opening.converting = Some(convert::Converting(progress));
@@ -1321,31 +1321,28 @@ impl App {
     /// Saves the shaped capture or merge to `destination`, the toolbar's line saying why where it
     /// can't.
     fn start_save(&mut self, ctx: &Context, destination: PathBuf) {
-        let progress = convert::Progress::new(ctx);
         if let Some(capture) = &mut self.capture {
-            capture.start_save(ctx, destination, progress);
+            capture.start_save(ctx, destination);
         }
     }
 
     /// Shows the recording Save wrote, once it has, with the capture or merge it came from kept for
     /// Shape again.
     fn poll_save(&mut self, ctx: &Context) {
-        let Some(written) = self.capture.as_mut().and_then(Capture::poll_save) else {
+        let done = self.capture.as_mut().and_then(Capture::poll_save);
+        let Some((mut saved, written)) = done else {
             return;
         };
         let Some(shaped) = self.capture.take() else {
             return;
         };
-        let mut saved = written.capture;
         let title = saved.title();
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} · {TITLE}")));
         saved.keep_fitted(self.settings.keep_values_fitted);
         saved.carry_view(&shaped);
         saved.stage = Stage::Saved(Saved {
             again: Box::new(shaped),
-            took: written.took,
-            stored: written.stored,
-            carried: written.carried,
+            written,
         });
         if let Some(place) = saved.source.file().and_then(recent::file) {
             self.kept(|recent| recent.add(&place));
@@ -2097,8 +2094,8 @@ impl eframe::App for App {
         match pressed.capture {
             Some(BarPressed::Save) if self.dialog.is_none() => self.save_capture(&ctx, frame),
             Some(BarPressed::Cancel) => {
-                if let Some(shaping) = self.capture.as_mut().and_then(|c| c.stage.shaping_mut()) {
-                    shaping.cancel_save();
+                if let Some(capture) = &mut self.capture {
+                    capture.cancel_save();
                 }
             }
             Some(BarPressed::ShapeAgain) => {

@@ -1,31 +1,36 @@
 //! Recordings merged as the reader adds them, as the Open page's Add merges them: the recording
-//! shown, or the merge shown, then each recording added in the set's order with its sidecar, then
-//! a capture added, converted whole first. Each is named in the merge as the page names it, and
-//! they are merged on one time axis into a spool file on a worker with each pass's progress, at
-//! zstd level 1 with no annotations, copying blocks where they can be copied; then opened from
-//! there, shaped, with the list's fields as they were. Cancel stops the merge at its next channel
-//! or run of items, and the spool goes with the worker's end. Remove merges what is left the same
-//! way, or opens the one left alone. Save merges them again with their sidecars and the list's
-//! settings (crate::save::save_merge).
+//! shown, or the merge shown, then each recording added in the set's order with its sidecar, then a
+//! capture added, converted whole first. Each is named in the merge as the page names it, and they
+//! are merged on one time axis into a spool file on a worker with each pass's progress, at zstd
+//! level 1 with no annotations, copying blocks where they can be copied. Cancel stops the merge at
+//! its next channel or run of items, and the spool goes with the worker's end. Remove merges what
+//! is left the same way. Save merges them again with their sidecars and the list's settings
+//! (crate::save::save_merge).
 
 use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_egui::view::format::header::Header;
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_import::merge;
 
-use crate::capture_list::TableFields;
-use crate::capture_words::{input_name, merged_name};
-use crate::convert::First;
+use crate::capture_words::{
+    added_unopened, capture_name, failed, input_name, merged_name, not_added, not_merged,
+    unread_to_add,
+};
+use crate::convert::{self, First, Progress};
 use crate::facts::finest;
-use crate::files::CaptureFiles;
+use crate::files::{CaptureFiles, beside_capture, sidecar};
 use crate::folders::filename;
-use crate::source::{Hand, Item, Source};
+use crate::source::{self, Hand, Item, Source};
+use crate::spool;
 
 /// The preview's zstd level: its encoding barely moves a merge's cost, and Save writes at the
 /// level the list gives.
-pub const PREVIEW_LEVEL: i32 = 1;
+const PREVIEW_LEVEL: i32 = 1;
 
 /// A recording a merge takes.
 #[derive(Clone)]
@@ -72,7 +77,7 @@ impl Input {
     }
 
     /// The recording, as the merge reads it, with no annotations.
-    pub fn read(&self) -> Result<merge::Input, merge::Error> {
+    fn read(&self) -> Result<merge::Input, merge::Error> {
         let mut input = self.carrying(None)?;
         input.bundled = None;
         Ok(input)
@@ -107,7 +112,7 @@ impl Input {
     }
 
     /// The recording read, its timebase and step taken from it.
-    pub fn check(&mut self) -> Result<merge::Input, merge::Error> {
+    fn check(&mut self) -> Result<merge::Input, merge::Error> {
         let read = self.read()?;
         let r = &read.recording;
         self.timebase = r.timebase;
@@ -163,7 +168,7 @@ impl Merging {
 /// channel's recording is the one whose run of sources holds its source, and each takes the next
 /// of that recording's channels, as the merge takes every channel of each in order; a derived
 /// one's is its first operand's.
-pub fn channels(read: &[merge::Input], header: &Header) -> Vec<Channel> {
+fn channels(read: &[merge::Input], header: &Header) -> Vec<Channel> {
     let firsts: Vec<usize> = (read.iter())
         .scan(0, |at, r| {
             let first = *at;
@@ -211,13 +216,12 @@ pub fn channels(read: &[merge::Input], header: &Header) -> Vec<Channel> {
 
 /// What an Add merges: the recordings merged so far, or the one shown; then the recordings added,
 /// by their places in `items`, in the set's order, each with its sidecar's files there; then the
-/// capture added, where there is one. The list's fields go on the merge's list as they were.
+/// capture added, where there is one.
 pub struct Adding {
     pub inputs: Vec<Input>,
     pub recordings: Vec<(usize, Vec<usize>)>,
     pub capture: Option<CaptureFiles>,
     pub items: Vec<Item>,
-    pub fields: Option<TableFields>,
 }
 
 impl Adding {
@@ -233,10 +237,77 @@ impl Adding {
     }
 }
 
+/// What `adding` merges, merged into a spool file in `spools`: the merge's source, and the
+/// recordings it merged; or why not, in the Open page's words. `cancelled` is the open's own flag,
+/// which Cancel sets too.
+pub fn add(
+    adding: Adding,
+    spools: &Path,
+    progress: &Progress,
+    cancelled: &AtomicBool,
+) -> Result<(Source, Merging), String> {
+    let name = adding.name();
+    let Adding {
+        mut inputs,
+        recordings,
+        capture,
+        items,
+    } = adding;
+    for (r, sidecar) in &recordings {
+        let item = &items[*r];
+        let Some(source) = item.source() else {
+            continue;
+        };
+        let jsonl: Vec<&Item> = sidecar.iter().skip(1).map(|&j| &items[j]).collect();
+        let hand = (sidecar.first()).and_then(|&h| source::hand(&items[h], &jsonl, &source.path()));
+        let input = Input::named(&item.name, stem_of(&item.name), source, hand, &inputs);
+        inputs.push(input);
+    }
+    // A recording that won't read isn't added, nor is the capture converted.
+    let mut read = Vec::with_capacity(inputs.len() + 1);
+    for input in &mut inputs {
+        read.push((input.check()).map_err(|e| not_added(&e.to_string()))?);
+    }
+    if let Some(chosen) = capture {
+        let first = chosen.files.first().map_or("", |&i| items[i].name.as_str());
+        let captured = capture_name(chosen.kind, &chosen.stem, first);
+        // A sidecar among the files goes with a recording there, not with the capture.
+        let names = items.iter().map(|i| &i.name).filter(|n| !sidecar(n));
+        let beside = beside_capture(&names.cloned().collect::<Vec<_>>());
+        let (source, first) =
+            convert::convert(&chosen, &items, beside, spools, progress, cancelled)
+                .map_err(|why| why.words(&captured, |why| unread_to_add(&captured, why)))?;
+        let mut input = Input::named(&captured, chosen.stem, source, None, &inputs);
+        input.capture = Some(first);
+        let checked = input.check();
+        read.push(checked.map_err(|e| added_unopened(&captured, &e.to_string()))?);
+        inputs.push(input);
+    }
+    let settings = merge::Settings {
+        level: PREVIEW_LEVEL,
+        stem: name.clone(),
+        ..merge::Settings::default()
+    };
+    let open = || inputs.iter().map(Input::read).collect();
+    let mut spool = spool::create(spools).map_err(|e| failed(&e.to_string(), true))?;
+    progress.merging();
+    let merged = merge::merge(&open, &settings, progress, spool.as_file_mut())
+        .map_err(|e| not_merged(&e.to_string()))?;
+    let beside = (inputs.first())
+        .and_then(|i| i.source.path().parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    let source = Source::Converted(Arc::new(source::Converted {
+        spool,
+        name: format!("{name}.tickwave"),
+        beside,
+    }));
+    let channels = channels(&read, &merged.header);
+    Ok((source, Merging { inputs, channels }))
+}
+
 #[cfg(test)]
 mod tests {
     use std::ops::Range;
-    use std::sync::Arc;
 
     use escapement_tickwave_egui::view::shape::ChannelShape;
     use escapement_tickwave_egui::view::{Cache, Recording};
