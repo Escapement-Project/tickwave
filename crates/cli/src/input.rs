@@ -78,9 +78,17 @@ impl Bytes for Data {
     }
 }
 
-/// The recording at `path`, its length and its footer. A capture there is converted in memory as
-/// `tickwave convert` does unasked, and a line says so.
+/// How hard zstd tries on a capture that is thrown away after its one command.
+const LEVEL: i32 = 1;
+
+/// The recording at `path`, its length and its footer. A capture there is converted in memory, to
+/// what `tickwave convert` makes of it unasked but for its size, and a line says so.
 pub fn open(path: &Path) -> Result<(Data, u64, Footer)> {
+    open_at(path, LEVEL)
+}
+
+/// `open`, a capture converted at zstd's level `level`.
+pub fn open_at(path: &Path, level: i32) -> Result<(Data, u64, Footer)> {
     if is_recording(path) {
         let (file, len, footer) = read_footer(path)?;
         return Ok((Data::File(file), len, footer));
@@ -94,7 +102,10 @@ pub fn open(path: &Path) -> Result<(Data, u64, Footer)> {
         _ => Vec::new(),
     };
     let mut out = Cursor::new(Vec::new());
-    let settings = Settings::default();
+    let settings = Settings {
+        level,
+        ..Settings::default()
+    };
     let converted = capture
         .convert(&channels, None, &settings, &Bars::default(), &mut out)
         .map_err(|e| match e {
