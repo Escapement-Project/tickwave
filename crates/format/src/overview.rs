@@ -1401,6 +1401,65 @@ impl Ladder {
         self.digital_event(tick, true, |level| !level);
     }
 
+    /// `edge` for each of `source`, at the axis tick in the same place of `axis`.
+    pub fn edges(&mut self, source: &[i64], axis: &[i64]) {
+        debug_assert_eq!(source.len(), axis.len());
+        let Intake::Digital { pending, .. } = &self.intake else {
+            unreachable!("an edge on a digital channel")
+        };
+        let last = source.last().copied().unwrap_or_default();
+        if pending.front().is_some_and(|(g, _)| g.to < last) {
+            // A gap ends among them.
+            for (&k, &t) in source.iter().zip(axis) {
+                self.edge(k, t);
+            }
+            return;
+        }
+        let mut rest = axis;
+        while let Some(&first) = rest.first() {
+            self.digital_event(first, true, |level| !level);
+            let end = ((first as u64 >> self.finest) + 1) << self.finest;
+            let inside = |t: &i64| (*t as u64) < end;
+            // Doubling from the first: a bucket holds one edge or thousands.
+            let mut most = 1;
+            while rest.get(most).is_some_and(inside) {
+                most *= 2;
+            }
+            let (from, to) = (most / 2, most.min(rest.len()));
+            let n = (from + rest[from..to].partition_point(inside)).max(1);
+            self.same_bucket(&rest[..n]);
+            rest = &rest[n..];
+        }
+    }
+
+    /// The edges after the first of `ticks`, which lie in one bucket, the first taken already.
+    fn same_bucket(&mut self, ticks: &[i64]) {
+        let Intake::Digital {
+            level,
+            events,
+            span,
+            ..
+        } = &mut self.intake
+        else {
+            unreachable!("an edge on a digital channel")
+        };
+        let (first, last) = (ticks[0], ticks[ticks.len() - 1]);
+        if first < span.0 || last > span.1 {
+            for &t in &ticks[1..] {
+                self.digital_event(t, true, |level| !level);
+            }
+            return;
+        }
+        let e = events.back_mut().expect("the first edge's bucket");
+        // High between every other pair of them, from the first where it rose there.
+        let (high, _) = ticks[usize::from(!*level)..].as_chunks();
+        e.high += high.iter().map(|[a, b]| (b - a) as u64).sum::<u64>();
+        e.upto = i128::from(last);
+        e.edges += ticks.len() as u64 - 1;
+        *level ^= ticks.len().is_multiple_of(2);
+        e.after = *level;
+    }
+
     /// A gap, in the channel's source's ticks, whose `to` lies at axis tick `to`: its end takes
     /// effect once the items pass it.
     pub fn gap(&mut self, gap: Gap, to: i64) {
@@ -2317,6 +2376,22 @@ mod tests {
         // No kept span: the last bucket, 64..70, counts 6 ticks.
         let end = ladder(None).finish(70);
         assert_eq!(digital(&end.strip)[4], (0, 14));
+    }
+
+    #[test]
+    fn a_batch_of_edges_counts_the_kept_span_alone() {
+        // Bursts that cross either end of the span inside a bucket, and one that lies past it.
+        let edges: Vec<i64> = (15..29).chain(44..60).chain([66, 68]).collect();
+        for initial in [false, true] {
+            let ladder = || Ladder::new(4, Column::Digital, Some(initial)).with_span(20, Some(50));
+            let (mut whole, mut each) = (ladder(), ladder());
+            whole.edges(&edges, &edges);
+            for &t in &edges {
+                each.edge(t, t);
+            }
+            let (whole, each) = (whole.finish(70), each.finish(70));
+            assert_eq!(digital(&whole.strip), digital(&each.strip));
+        }
     }
 
     #[test]

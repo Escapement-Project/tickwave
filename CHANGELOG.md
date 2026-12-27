@@ -1087,6 +1087,10 @@ long, and the file's size. No command's lines have the time, `INFO` and the prog
 and a line that warns starts with "Warning:". `-v` or `--verbose` puts them back, and adds the
 blocks, the content id and how long it took. Standard output is as it was.
 
+For Rust hosts, `Writer::edges` takes many of a channel's edges in one call and writes the file that
+`edge` writes for each of them. A recorder of fast wires keeps up on one thread where single calls
+fell behind: it takes about a quarter of their time.
+
 Long digital channels read faster, in both viewers and on the command line. In the native viewer and
 on the command line, so do the samples a scope stored as whole numbers, and a persistence view of an
 analog channel drawn as a line.

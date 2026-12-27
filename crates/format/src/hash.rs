@@ -193,6 +193,17 @@ impl ChannelHasher {
         self.put(&tick.to_le_bytes());
     }
 
+    /// `edge` for each of `ticks`.
+    pub fn edges(&mut self, ticks: &[i64]) {
+        let mut bytes = [[0; 8]; 64];
+        for some in ticks.chunks(bytes.len()) {
+            for (at, tick) in bytes.iter_mut().zip(some) {
+                *at = tick.to_le_bytes();
+            }
+            self.put(bytes[..some.len()].as_flattened());
+        }
+    }
+
     /// An f32 value's bits as u32, an f64's as u64, a code as an i64 or a u64.
     #[inline]
     pub fn sample(&mut self, sample: Sample) {
