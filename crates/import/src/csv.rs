@@ -699,6 +699,8 @@ struct About {
     at: usize,
     /// Whether it is the row's last cell, under no header.
     unnamed: bool,
+    /// Whether its unit is an analog one, so that a 0 or 1 in it is a number.
+    analog: bool,
 }
 
 impl Layout {
@@ -824,9 +826,11 @@ impl Layout {
                 }
                 numbered
             };
+            let unit = inner(unit);
             columns.push(About {
                 name,
-                unit: inner(unit).to_owned(),
+                analog: is_unit(unit),
+                unit: unit.to_owned(),
                 at,
                 unnamed,
             });
@@ -1142,9 +1146,7 @@ impl Survey {
             for ((kind, cell), about) in survey.kinds.iter_mut().zip(cells).zip(&layout.columns) {
                 match kind {
                     Kind::Unread(..) => {}
-                    Kind::Empty | Kind::Digital
-                        if level(cell).is_some() && !is_unit(&about.unit) =>
-                    {
+                    Kind::Empty | Kind::Digital if !about.analog && level(cell).is_some() => {
                         if !cell.is_empty() {
                             *kind = Kind::Digital;
                         }
