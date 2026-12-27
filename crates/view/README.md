@@ -101,9 +101,10 @@ marker that names it is left out.
 `Snapshot`. `Recording::update` takes each newer snapshot, reading only what the writer added since
 and decoding only the blocks it hasn't yet, and of the open block only what it gained since. Its
 cost follows those, not the recording's length. Its length is the later of where the writer's data
-ends and the writer's promise, so a heartbeat's promise moves it on with no new data, and the
-digital channels are known to it, as in the file cut there and repaired. A file cut off by a crash
-is `Error::Unfinished`; the format crate's Recutter repairs it.
+ends and the writer's promise, so a heartbeat's promise moves it on with no new data. A digital channel
+is known to its own promise or its last edge, whichever is later, as in the file cut there and repaired:
+one behind the others has no level past that. A file cut off by a crash is `Error::Unfinished`; the format
+crate's Recutter repairs it.
 
 Index pages, decoded blocks and overview blocks go in a `Cache`, which a recording's snapshots
 share. A query holds what it takes until it ends, so it decodes each block once, however many of

@@ -13,6 +13,7 @@ use escapement_tickwave_format::model::{Gap, Ratio};
 use escapement_tickwave_format::repair::repair;
 use escapement_tickwave_format::snapshot::Snapshot;
 use escapement_tickwave_format::writer::{Bundle, Compression, Finish, WriteOptions, Writer};
+use escapement_tickwave_view::spans::ChannelPlace;
 use escapement_tickwave_view::{Answer, Cache, Drawn, Query, Recording};
 
 /// What a recorder pushes, in order.
@@ -202,7 +203,14 @@ fn a_live_recording_reads_as_the_same_file_finished_where_it_ends() {
             }
             finished_file.extend(f.take_output());
             let finish = Finish::default().with_bundle(Some(Bundle::generated("rec".into())));
-            finished_file.extend(f.finish(length, &[length], finish).unwrap().tail);
+            let Ok(ChannelPlace::Digital { end, .. }) = live.known(2) else {
+                panic!("DIO0 is digital")
+            };
+            assert!(
+                (length - 1..=length).contains(&end),
+                "{at}: {end} of {length}"
+            );
+            finished_file.extend(f.finish(length, &[end], finish).unwrap().tail);
             let finished = Recording::open(Arc::new(finished_file), Cache::new(1 << 20)).unwrap();
             assert_eq!(finished.length(), length, "{at}");
 
@@ -916,6 +924,70 @@ fn a_heartbeat_moves_a_digital_recording_on_to_its_promise() {
         &lanes(lost.to + 1),
         "flushed after the loss",
     );
+}
+
+/// Each channel's blocks go as far as they go: with no flush, one behind the others is known to its
+/// own promise, as its file repaired has it, and not to the length at the level it had last.
+#[test]
+fn a_channel_behind_the_others_is_known_to_its_own_promise() {
+    let options = WriteOptions::default().with_level(3).with_block_bytes(1);
+    let mut w = Writer::new(dio(), options).unwrap();
+    let file = Arc::new(Growing(std::sync::Mutex::new(w.take_output())));
+    let cancel = AtomicBool::new(false);
+    let mut at = [0i64; 4];
+    let mut live: Option<Recording> = None;
+    let mut held: Option<(Query, Answer)> = None;
+    // In buckets of the finest level: inside one, the live view reads the edges and a finished file
+    // the bucket. DIO3 has nothing yet, then no edge.
+    let bucket = 1 << 16;
+    for (c, to) in [
+        (0, 610 * bucket),
+        (1, 229 * bucket),
+        (2, 595 * bucket),
+        (1, 427 * bucket),
+        (0, 1068 * bucket),
+        (1, 1068 * bucket),
+        (3, 763 * bucket),
+    ] {
+        let step = format!("DIO{c} to {to}");
+        // An odd count, so that the level held past them would be high.
+        for k in 1..=299 {
+            let edge = at[c] + (to - at[c]) * k / 300;
+            if c != 3 {
+                w.edge(c, edge).unwrap();
+            }
+        }
+        w.promise_channel(c, to).unwrap();
+        at[c] = to;
+        let snapshot = w.snapshot();
+        file.0.lock().unwrap().extend(w.take_output());
+        let live = match &mut live {
+            Some(live) => {
+                live.update(snapshot).unwrap();
+                live
+            }
+            none => {
+                none.insert(Recording::live(snapshot, file.clone(), Cache::new(1 << 20)).unwrap())
+            }
+        };
+        let bytes = file.0.lock().unwrap().clone();
+        let q = lanes(1068 * bucket);
+        if c != 3 {
+            as_repaired(live, &bytes, &q, &step);
+        }
+        let ends = [0, 1, 2, 3].map(|c| match live.known(c) {
+            Ok(ChannelPlace::Digital { end, .. }) => end,
+            _ => panic!("DIO{c} is digital"),
+        });
+        assert_eq!(ends, at, "{step}");
+        let fresh = live.query(&q, &cancel).unwrap();
+        if let Some((asked, held)) = &held {
+            let extended = live.extend(held, asked, &q, &cancel).unwrap();
+            let extended = extended.expect("the window hasn't moved");
+            extended_as(&extended, held, &fresh, &step);
+        }
+        held = Some((q, fresh));
+    }
 }
 
 #[test]
