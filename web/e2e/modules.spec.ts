@@ -42,7 +42,7 @@ async function load(page: Page, view: Locator, name: string, buffer: Buffer): Pr
 
 const recipe = (view: Locator) => view.evaluate((v) => (v as HTMLElement & { recipe: string | null }).recipe);
 /** The names of the decoded tracks. */
-const tracks = (view: Locator) => view.locator(".track-name .name");
+const tracks = (view: Locator) => view.locator(".track-name > button.name");
 
 test("a module's decoders lead the list, and one joins the view", async ({ page }) => {
   const view = await open(page);

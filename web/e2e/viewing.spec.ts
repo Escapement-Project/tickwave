@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 import type { Told } from "../../site/viewing.ts";
 import { fromPageMenu } from "./menus.ts";
+import { rowMiddle, unfold } from "./rows.ts";
 
 const UART = "fixtures/uart.tickwave";
 const UART_ID = "blake3:3c5eabd275573da6dcbef563a0bca6b27646466225b3f4127ee1a70193ae4c6c";
@@ -125,15 +126,16 @@ test("tells the span selected and the cursors placed, and none before", async ({
   const { server, view } = await served(page);
   const before = await server.shows();
   expect([before.selection, before.cursors, before.item]).toEqual([null, [null, null], null]);
-  // Its canvas ends with the time axis.
+  // Its canvas begins with the time axis.
   const box = (await view.locator(".plot canvas").boundingBox())!;
   const x = (part: number) => box.x + box.width * part;
-  await page.mouse.click(x(0.5), box.y + 30);
+  await unfold(view, "UART");
+  await page.mouse.click(x(0.5), box.y + (await rowMiddle(view, "TX")));
   await expect.poll(async () => (await server.shows()).cursors[0]).not.toBeNull();
   // Backwards along the axis: its start is still the earlier end.
-  await page.mouse.move(x(0.8), box.y + box.height - 10);
+  await page.mouse.move(x(0.8), box.y + 12);
   await page.mouse.down();
-  await page.mouse.move(x(0.6), box.y + box.height - 10, { steps: 6 });
+  await page.mouse.move(x(0.6), box.y + 12, { steps: 6 });
   await page.mouse.up();
   const after = await server.shows();
   const seen = await view.evaluate((v) => {

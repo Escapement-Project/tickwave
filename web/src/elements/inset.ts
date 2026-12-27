@@ -963,9 +963,10 @@ export class TickwaveInset extends TickwaveElement {
     if (say === null || !l) return;
     this.#note.firstElementChild!.textContent = say;
     this.#note.classList.toggle("missing", state!.look === "missing");
-    const rows = l.decoded;
-    const top = rows.length > 0 ? rows[0].top : 0;
-    const bottom = rows.length > 0 ? rows[rows.length - 1].top + rows[rows.length - 1].height : l.height;
+    const places = l.decoded.flatMap((r) => r.places);
+    const last = places.at(-1);
+    const top = places[0]?.top ?? 0;
+    const bottom = last ? last.top + last.height : l.height;
     this.#note.style.top = `${top}px`;
     this.#note.style.height = `${bottom - top}px`;
     this.#note.style.left = `${l.plotLeft}px`;

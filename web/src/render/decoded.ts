@@ -49,17 +49,24 @@ export interface TrackSpec {
   readonly roles: readonly string[];
 }
 
-/** A track laid out on the plot: the analysis it draws, by its place, and its spec. */
-export interface TrackRow {
-  readonly analysis: number;
-  readonly spec: TrackSpec;
+/** Where a plot draws one of a track's rows: its items from lane `lane` on, `lanes` of them, or
+ * where `bits` isn't null, that bits row. */
+export interface TrackPlace {
+  readonly lane: number;
+  readonly lanes: number;
+  readonly bits: number | null;
   readonly top: number;
   readonly height: number;
 }
 
-/** A track as a frame draws it: where it is on its way to its row, and how opaque. */
-export interface DrawnTrack extends TrackRow {
-  readonly alpha: number;
+/** A track laid out on the plot: the analysis it draws, by its place, its spec and the rows shown. */
+export interface TrackRow {
+  readonly analysis: number;
+  readonly spec: TrackSpec;
+  readonly places: readonly TrackPlace[];
+  /** Whether its rows are a view's, which names them itself. There items that overlap share their
+   * row's height, and a box too narrow for its words has them beside it. */
+  readonly listed: boolean;
 }
 
 /** What a track draws: the worker's answer for an analysis, with the columns it counted in. */
@@ -101,9 +108,6 @@ export interface Decoded {
   /** The places in `specs` in the order the tracks lay out, top down: each place once.
    * Null lays them out in their places' order. */
   readonly order: readonly number[] | null;
-  /** While the reader moves a track by its grip: the order the tracks lay out in meanwhile, in
-   * place of `order`, and the ids of those drawn faded, at the place they would land. */
-  readonly preview: { readonly order: readonly number[]; readonly faded: ReadonlySet<string> } | null;
   /** What each track draws, as the decode last answered for it. */
   readonly answers: readonly (TrackAnswer | null)[];
   /** What the tracks drew before the last answer, drawn under it outside its window while the
@@ -112,9 +116,12 @@ export interface Decoded {
   /** The channels a decode paints by who drives them, each with each analysis's paint, in the
    * decode's order: a later analysis's drawn over an earlier one's where both paint. */
   readonly paint: ReadonlyMap<string, readonly DecodedPaint[]>;
+  /** The channels whose items a decode only counts here, so nothing says who drives them: a view
+   * draws them in no driver's colour. */
+  readonly counted?: ReadonlySet<string>;
 }
 
-export const NOTHING_DECODED: Decoded = { specs: [], order: null, preview: null, answers: [], kept: null, paint: new Map() };
+export const NOTHING_DECODED: Decoded = { specs: [], order: null, answers: [], kept: null, paint: new Map() };
 
 /** A box drawn this frame, for the pointer to find. */
 export interface Box {
@@ -140,6 +147,18 @@ export interface Picked {
 
 export function trackHeight(spec: TrackSpec): number {
   return (spec.lanes + spec.bits.length) * LANE_PX;
+}
+
+/** `spec`'s rows and bits rows one under the other from `top`, each lane `LANE_PX` high. */
+export function stacked(spec: TrackSpec, top: number): TrackPlace[] {
+  const places: TrackPlace[] = [];
+  for (let lane = 0; lane < spec.lanes; ) {
+    const lanes = spec.spans.find(([first]) => first === lane)?.[1] ?? 1;
+    places.push({ lane, lanes, bits: null, top: top + lane * LANE_PX, height: lanes * LANE_PX });
+    lane += lanes;
+  }
+  spec.bits.forEach((_, bits) => places.push({ lane: spec.lanes + bits, lanes: 1, bits, top: top + (spec.lanes + bits) * LANE_PX, height: LANE_PX }));
+  return places;
 }
 
 /** A track laid out from one window's answer, as an inset lays out its track once: its spec, and
@@ -254,7 +273,7 @@ export function stoppedAt(answer: TrackAnswer | null, x: number, xAt: (tick: num
 export interface DrawTracks {
   readonly ctx: CanvasRenderingContext2D;
   readonly palette: Palette;
-  readonly rows: readonly DrawnTrack[];
+  readonly rows: readonly TrackRow[];
   readonly answers: readonly (TrackAnswer | null)[];
   /** The answer drawn before, where the view still shows what it drew outside the last's window. */
   readonly kept?: KeptAnswers | null;
@@ -273,21 +292,19 @@ export interface DrawTracks {
   /** A role's colour, by its name; null for none. */
   readonly roleColour: (name: string) => string | null;
   readonly selected: Picked | null;
-  /** Where a track's grip and ⋯ end while they show, by its analysis's id: its first row's name, which
-   * they lie over where it starts before that, is left off whole. */
-  readonly controls?: ReadonlyMap<string, number>;
 }
 
-/** Draws every track, each at its opacity; the boxes drawn, for the pointer. */
+/** Draws every track; the boxes drawn, for the pointer. */
 export function drawTracks(d: DrawTracks): Box[] {
   const boxes: Box[] = [];
-  for (const row of d.rows) {
-    d.ctx.save();
-    d.ctx.globalAlpha = row.alpha;
-    drawTrack(d, row.analysis, row, d.answers[row.analysis] ?? null, boxes);
-    d.ctx.restore();
-  }
+  for (const row of d.rows) drawTrack(d, row.analysis, row, d.answers[row.analysis] ?? null, boxes);
   return boxes;
+}
+
+/** A path over `places` from `x0` to `x1`, to clip or fill. */
+function across(ctx: CanvasRenderingContext2D, places: readonly TrackPlace[], x0: number, x1: number): void {
+  ctx.beginPath();
+  for (const p of places) ctx.rect(x0, p.top, x1 - x0, p.height);
 }
 
 /** The stretches of the view outside every window of `windows`. */
@@ -320,8 +337,7 @@ function keptTrack(d: DrawTracks, k: number, row: TrackRow, kept: KeptAnswers, a
       const x1 = Math.min(d.plotRight, d.xAt(view.end));
       const there = { ...d, view, plotLeft: x0, plotRight: x1 };
       ctx.save();
-      ctx.beginPath();
-      ctx.rect(x0, row.top, x1 - x0, row.height);
+      across(ctx, row.places, x0, x1);
       ctx.clip();
       if (lane.provisional) ctx.globalAlpha = alpha * PALE;
       if (lane.density) density(there, row, old);
@@ -331,7 +347,7 @@ function keptTrack(d: DrawTracks, k: number, row: TrackRow, kept: KeptAnswers, a
       for (const [from, to] of lane.lost) {
         const l = Math.max(x0, d.xAt(from));
         const r = Math.min(x1, d.xAt(to));
-        if (r > l) ctx.fillRect(l, row.top, Math.max(1, r - l), row.height);
+        if (r > l) for (const p of row.places) ctx.fillRect(l, p.top, Math.max(1, r - l), p.height);
       }
       ctx.restore();
     }
@@ -369,46 +385,45 @@ export function trackName(
 /** How far right of the names column's left a track's name starts. */
 export const NAME_LEFT = 6;
 
-function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer | null, boxes: Box[]): void {
-  const { ctx, palette: p, plotLeft, plotRight } = d;
-  const spec = row.spec;
-  const laneTop = (l: number) => row.top + l * LANE_PX;
-  // The analysis's name at the names column's left (`trackName`), and each named row's beside the
-  // plot.
+/** The names of a track that stands under a plot's channels, in its names column: the analysis's at
+ * the column's left (`trackName`), and each named row's beside the plot. */
+function names(d: DrawTracks, { spec, places }: TrackRow): void {
+  const { ctx, palette: p, plotLeft } = d;
+  const middle = (lane: number) => places[0].top + (lane + 0.5) * LANE_PX + 4;
   const labelFont = d.font(d.labelPx, 500);
   ctx.font = labelFont;
-  const measure = (s: string) => d.measure(s, labelFont);
-  const { label, room, rows } = trackName(spec, plotLeft, measure);
+  const { label, room, rows } = trackName(spec, plotLeft, (s) => d.measure(s, labelFont));
   ctx.textAlign = "left";
   ctx.fillStyle = p.ink;
-  if (label) ctx.fillText(label, NAME_LEFT, laneTop(0) + LANE_PX / 2 + 4, room);
+  if (label) ctx.fillText(label, NAME_LEFT, middle(0), room);
   ctx.textAlign = "right";
   ctx.fillStyle = p.ink2;
-  const controls = d.controls?.get(spec.id);
-  for (const [lane, name, width] of rows) {
-    if (!name) continue;
-    if (lane === 0 && controls !== undefined && controls > plotLeft - 6 - Math.min(measure(name), width)) continue;
-    ctx.fillText(name, plotLeft - 6, laneTop(lane) + LANE_PX / 2 + 4, width);
-  }
+  for (const [lane, name, width] of rows) if (name) ctx.fillText(name, plotLeft - 6, middle(lane), width);
   ctx.textAlign = "left";
   // A row of more than one lane bracketed down its lanes beside the plot, so a lane under its
   // name, or under the track's where the row has none, reads as the row's.
-  for (const [lane, lanes] of spec.spans) {
-    const [top, bottom] = [laneTop(lane) + PAD, laneTop(lane + lanes) - PAD];
+  for (const { lanes, top: y, height } of places) {
+    if (lanes < 2) continue;
+    const [top, bottom] = [y + PAD, y + height - PAD];
     ctx.fillRect(plotLeft - BRACKET, top, 1, bottom - top);
     ctx.fillRect(plotLeft - BRACKET, top, BRACKET - 1, 1);
     ctx.fillRect(plotLeft - BRACKET, bottom - 1, BRACKET - 1, 1);
   }
+}
 
+function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer | null, boxes: Box[]): void {
+  const { ctx, palette: p, plotLeft, plotRight } = d;
+  const { places } = row;
+  if (places.length === 0) return;
+  if (!row.listed) names(d, row);
   ctx.save();
-  ctx.beginPath();
-  ctx.rect(plotLeft, row.top, plotRight - plotLeft, row.height);
+  across(ctx, places, plotLeft, plotRight);
   ctx.clip();
   // Where its decoder stopped: past it nothing is still to come, so it's no input not decoded yet.
   const stop = answer?.lane.stopped ?? null;
   const stopX = stop === null ? plotRight : Math.min(plotRight, Math.max(plotLeft, d.xAt(stop.at)));
   const settledX = answer === null ? plotLeft : answer.lane.settled === null ? Infinity : Math.max(plotLeft, d.xAt(answer.lane.settled));
-  if (settledX < stopX) hatch(d, row, settledX, stopX);
+  if (settledX < stopX) for (const place of places) hatch(d, place, places[0].top, settledX, stopX);
   if (d.kept) keptTrack(d, k, row, d.kept, answer, boxes);
   if (answer) {
     const a = answer.lane;
@@ -423,45 +438,50 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
       const x = d.xAt(selected.start);
       if (x >= plotLeft && x <= plotRight) {
         ctx.fillStyle = p.ink;
-        ctx.fillRect(Math.round(x) - 1, laneTop(0), 2, LANE_PX);
+        ctx.fillRect(Math.round(x) - 1, places[0].top, 2, Math.min(places[0].height, LANE_PX));
       }
     }
     // Lost input, across every row, as a channel's lost time is shaded.
     ctx.fillStyle = p.wash;
+    const shade = (x0: number, w: number) => places.forEach((place) => ctx.fillRect(x0, place.top, w, place.height));
     for (const [from, to] of a.lost) {
       const x0 = Math.max(plotLeft, d.xAt(from));
       const x1 = Math.min(plotRight, d.xAt(to));
-      if (x1 > x0) ctx.fillRect(x0, row.top, Math.max(1, x1 - x0), row.height);
+      if (x1 > x0) shade(x0, Math.max(1, x1 - x0));
     }
     // From a stop on, as over lost input.
-    if (stopX < plotRight) ctx.fillRect(stopX, row.top, plotRight - stopX, row.height);
+    if (stopX < plotRight) shade(stopX, plotRight - stopX);
   }
   ctx.restore();
 }
 
 /** Not decoded yet, from `x0` to `x1`: a pale wash with hairlines across it, quiet and without
- * hue. */
-function hatch(d: DrawTracks, row: TrackRow, x0: number, x1: number): void {
+ * hue. The hairlines run on from row to row of the track, whose first row is at `first`. */
+function hatch(d: DrawTracks, { top, height }: TrackPlace, first: number, x0: number, x1: number): void {
   const { ctx, palette: p } = d;
   ctx.save();
   ctx.beginPath();
-  ctx.rect(d.plotLeft, row.top, x1 - d.plotLeft, row.height);
+  ctx.rect(d.plotLeft, top, x1 - d.plotLeft, height);
   ctx.clip();
   ctx.save();
   ctx.globalAlpha *= PALE * 0.25;
   ctx.fillStyle = p.ink2;
-  ctx.fillRect(x0, row.top, x1 - x0, row.height);
+  ctx.fillRect(x0, top, x1 - x0, height);
   ctx.restore();
   ctx.strokeStyle = p.hair;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (let x = x0 - row.height; x < x1; x += HATCH) {
-    ctx.moveTo(x, row.top + row.height);
-    ctx.lineTo(x + row.height, row.top);
+  for (let x = x0 - height - ((top - first) % HATCH); x < x1; x += HATCH) {
+    ctx.moveTo(x, top + height);
+    ctx.lineTo(x + height, top);
   }
   ctx.stroke();
   ctx.restore();
 }
+
+/** Where `row` draws the items of the row whose first lane is `lane`, and its bits row `bits`. */
+const placeOf = (row: TrackRow, lane: number): TrackPlace | undefined => row.places.find((p) => p.bits === null && p.lane === lane);
+const bitsPlace = (row: TrackRow, bits: number): TrackPlace | undefined => row.places.find((p) => p.bits === bits);
 
 /** Where each row's items start, in its lanes, as a crowded channel draws its edges: each column
  * where any does filled to the row's height, at the band's opacity for the rate they start at
@@ -485,31 +505,32 @@ function density(d: DrawTracks, row: TrackRow, answer: TrackAnswer): void {
     ctx.globalAlpha = alpha;
   };
   for (const r of answer.lane.density!.rows) {
-    const top = row.top + r.lane * LANE_PX;
+    const place = placeOf(row, r.lane);
     const bits: Float64Array | undefined = parts[bitsRow(row.spec, r.lane)];
     for (let i = 0; i < r.counts.length; i++) {
       const n = r.counts[i];
       const m = r.marked[i] ?? 0;
       if (bits && i < bits.length) bits[i] += n;
-      if (n === 0 && m === 0) continue;
+      if (!place || (n === 0 && m === 0)) continue;
       const x = span(i);
       if (x === null) continue;
-      if (n > 0) fill(n, x, top, r.lanes * LANE_PX);
+      if (n > 0) fill(n, x, place.top, place.height);
       if (m > 0) {
         ctx.fillStyle = p.attention;
-        ctx.fillRect(x[0], top, x[1] - x[0], PAD);
+        ctx.fillRect(x[0], place.top, x[1] - x[0], PAD);
       }
     }
   }
   for (const [k, counts] of parts.entries()) {
-    const top = row.top + (row.spec.lanes + k) * LANE_PX;
-    for (let i = 0; i < counts.length; i++) {
+    const place = bitsPlace(row, k);
+    for (let i = 0; place && i < counts.length; i++) {
       const x = counts[i] > 0 ? span(i) : null;
-      if (x !== null) fill(counts[i], x, top, LANE_PX);
+      if (x !== null) fill(counts[i], x, place.top, place.height);
     }
   }
   if (answer.lane.provisional) {
-    const y = row.top + LANE_PX - PAD / 2;
+    const { top, height } = row.places[0];
+    const y = top + (row.listed ? height : LANE_PX) - PAD / 2;
     ctx.strokeStyle = p.ink2;
     ctx.setLineDash([...DASH]);
     ctx.beginPath();
@@ -526,6 +547,49 @@ const LEAST_TEXT = 2;
 /** Text to draw once the shapes under it are. */
 type Text = readonly [font: string, colour: string, align: CanvasTextAlign, text: string, x: number, y: number];
 
+/** The tallest a box is drawn in a view's row, in CSS pixels, and the least height that holds a
+ * label clear of the selected item's outline. */
+const BOX_PX = 22;
+const TEXT_PX = 18;
+
+/** From where to where `place` draws lane `k` of the `of` its height is shared among. In a stacked
+ * track each lane has its own height. */
+function share({ listed }: TrackRow, place: TrackPlace, k: number, of: number): [number, number] {
+  if (!listed) return [place.top + k * LANE_PX + PAD, place.top + (k + 1) * LANE_PX - PAD];
+  const each = place.height / of;
+  const pad = Math.max(1, Math.min(PAD, (each - TEXT_PX) / 2), (each - BOX_PX) / 2);
+  return [Math.round(place.top + k * each + pad), Math.round(place.top + (k + 1) * each - pad)];
+}
+
+/** Of each item of an answer: how many lanes the items it overlaps take, with those they overlap
+ * in turn, which share one count; and where the next item of its row starts. */
+type Shared = ReadonlyMap<ItemAnswer, { readonly over: { readonly lanes: number }; readonly next: number }>;
+const sharedIn = new WeakMap<LaneAnswer, Shared>();
+
+function shared(a: LaneAnswer): Shared {
+  let out = sharedIn.get(a);
+  if (out) return out;
+  const rows = new Map<number, ItemAnswer[]>();
+  for (const item of a.items ?? []) {
+    const row = rows.get(item.row);
+    if (row) row.push(item);
+    else rows.set(item.row, [item]);
+  }
+  const all = new Map<ItemAnswer, { over: { lanes: number }; next: number }>();
+  for (const items of rows.values()) {
+    items.sort((p, q) => p.start - q.start);
+    let over = { lanes: 1, end: -Infinity };
+    items.forEach((item, i) => {
+      if (item.start >= over.end) over = { lanes: 1, end: item.end };
+      over.end = Math.max(over.end, item.end);
+      over.lanes = Math.max(over.lanes, (item.lane ?? item.row) - item.row + 1);
+      all.set(item, { over, next: items[i + 1]?.start ?? Infinity });
+    });
+  }
+  sharedIn.set(a, (out = all));
+  return out;
+}
+
 /** The items the window meets, as the worker laid them on lanes: boxes with the fullest label
  * that fits, a condition outlined in the attention ink, the selected one in ink; and in their bits
  * rows their spanned fields, filled in their drivers' colours, with their values or bits. Those
@@ -540,19 +604,28 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
   /** A provisional answer's boxes, by colour: a dash can't be drawn by the column. */
   const dashes = new Map<string, number[]>();
   const texts: Text[] = [];
+  const places = new Map(row.places.flatMap((place) => (place.bits === null ? [[place.lane, place] as const] : [])));
+  const near = row.listed ? shared(a) : null;
+  /** The rows the answer counts items in, which begin anywhere. */
+  const crowded = new Set(a.density?.rows.map((r) => r.lane));
   const [from, to] = [Math.floor(d.view.start), Math.ceil(d.view.end)];
   for (const item of a.items ?? []) {
     // The answer can be for another window than the view's, which has moved on from it.
     if (item.end < from || item.start >= to || drawn?.(item)) continue;
     const x0 = Math.max(plotLeft, d.xAt(item.start));
     const x1 = Math.max(x0 + 1, Math.min(plotRight, d.xAt(item.end)));
+    const place = places.get(item.row);
     if (item.lane === null) {
       // Every lane of its row holds an item it overlaps: an overflow mark over its first lane.
-      bands.fill(p.attention, Math.round(x0), row.top + item.row * LANE_PX, 1, PAD);
+      if (place) bands.fill(p.attention, Math.round(x0), place.top, 1, PAD);
       continue;
     }
-    const y0 = row.top + item.lane * LANE_PX + PAD;
-    const y1 = row.top + (item.lane + 1) * LANE_PX - PAD;
+    const bits = bitsRow(row.spec, item.row);
+    const under = bits < 0 ? undefined : bitsPlace(row, bits);
+    if (under) parts(d, under.top, item.parts, colours, figuresFont, bands, texts);
+    if (!place) continue;
+    const beside = near?.get(item);
+    const [y0, y1] = share(row, place, item.lane - item.row, beside?.over.lanes ?? 1);
     const picked = (s: Picked | null) => s !== null && s.analysis === k && sameKey(s.key, item.key);
     const selected = picked(d.selected);
     const colour = selected ? p.ink : item.condition ? p.attention : p.ink2;
@@ -586,13 +659,15 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
     } else {
       bands.outline(colour, width, x0, y0, x1 - x0, y1 - y0);
     }
-    if (room >= LEAST_TEXT) {
-      const shown = item.labels.find((text) => d.measure(text, labelFont) <= room);
-      if (shown) texts.push([labelFont, p.ink, "left", shown, x0 + PAD, (y0 + y1) / 2 + 4]);
+    const fits = y1 - y0 >= TEXT_PX;
+    const said = fits && room >= LEAST_TEXT ? item.labels.find((text) => d.measure(text, labelFont) <= room) : undefined;
+    if (said) texts.push([labelFont, p.ink, "left", said, x0 + PAD, (y0 + y1) / 2 + 4]);
+    else if (fits && beside && !crowded.has(item.row)) {
+      const past = Math.min(plotRight, d.xAt(beside.next)) - x1 - 2 * PAD;
+      const text = past >= LEAST_TEXT ? item.labels.find((text) => d.measure(text, labelFont) <= past) : undefined;
+      if (text) texts.push([labelFont, colour, "left", text, x1 + PAD, (y0 + y1) / 2 + 4]);
     }
     boxes.push({ analysis: k, key: item.key, start: item.start, end: item.end, x0, x1, y0, y1, hover: item.hover, label: item.labels[0] ?? "" });
-    const bits = bitsRow(row.spec, item.row);
-    if (bits >= 0) parts(d, row.top + (row.spec.lanes + bits) * LANE_PX, item.parts, colours, figuresFont, bands, texts);
   }
   bands.draw(ctx);
   ctx.lineWidth = 1;

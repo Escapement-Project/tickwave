@@ -7,6 +7,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { rowMiddle } from "./rows.ts";
 import { fours, saleaeAnalog } from "../test/saleae.ts";
 import { FONTS, addTall } from "./fonts.ts";
 
@@ -80,7 +81,7 @@ async function ready(page: Page, src?: string): Promise<Locator> {
 /** Drags along the time axis from `from` to `to`, as shares of the plot's width. */
 async function select(page: Page, view: Locator, from: number, to: number): Promise<void> {
   const box = (await view.locator(".plot").boundingBox())!;
-  const y = box.y + box.height - 10;
+  const y = box.y + 12;
   await page.mouse.move(box.x + box.width * from, y);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * to, y, { steps: 6 });
@@ -235,9 +236,7 @@ async function overtaken(page: Page, src: string | undefined, ops: string[], las
   const view = await ready(page, src);
   const readout = view.locator(".readout");
   const box = (await view.locator(".plot").boundingBox())!;
-  // The first row's middle, from the handle at its lower edge.
-  const handle = (await view.locator('[part="row-handle"]').first().boundingBox())!;
-  const y = (box.y + handle.y + handle.height / 2) / 2;
+  const y = box.y + (await rowMiddle(view, null));
   const click = (share: number) => page.mouse.click(box.x + box.width * share, y);
   await holdFirst(page, ops, 2000);
   await click(0.5);
@@ -291,20 +290,20 @@ test("over a span holding a gap, the readout says so beside the channel's edges,
   // throughout.
   const view = await ready(page, "fixtures/middle-gap.tickwave");
   const readout = view.locator(".readout");
-  await select(page, view, 0.1, 0.95);
+  await select(page, view, 0.3, 0.95);
   await expect(readout.locator(".line", { hasText: "Selection" })).toContainText(/Selection \d+\.\d+\sµs to 9\d\d\.\d+\sµs/);
   const counts = readout.locator(".line", { hasText: "edges" });
   await expect(counts).toHaveText(/^A [\d,]+\sedges, 1 gap in span B [\d,]+\sedges?$/);
   await expect(readout.locator(".line", { hasText: "Periods of" })).toHaveText(/ 1 gap in span$/);
   // A span short of the gap says nothing of it.
-  await select(page, view, 0.1, 0.5);
+  await select(page, view, 0.3, 0.62);
   await expect(readout.locator(".line", { hasText: "Selection" })).toContainText(/ to [1-5]\d\d\.\d+\sµs/);
   await expect(counts).toHaveText(/^A [\d,]+\sedges? B [\d,]+\sedges?$/);
   await expect(readout).not.toContainText("gap in span");
   // Cursors either side of the gap: A's periods from A to B say so, B's don't.
   const box = (await view.locator(".plot").boundingBox())!;
-  const row = box.y + box.height * 0.25;
-  await page.mouse.click(box.x + box.width * 0.1, row);
+  const row = box.y + (await rowMiddle(view, "A"));
+  await page.mouse.click(box.x + box.width * 0.3, row);
   await page.mouse.click(box.x + box.width * 0.95, row);
   await expect(readout.locator(".line", { hasText: "A from A to B" })).toHaveText(/ 1 gap in span$/);
   await expect(readout.locator(".line", { hasText: "B from A to B" })).not.toContainText("gap in span");
@@ -323,7 +322,7 @@ test("over a stretched recording, a selection's periods, its event's and a pulse
   await expect(readout.locator(".line", { hasText: "Periods of" })).toContainText(/min 10\.003\sµs median 10\.003\sµs max 10\.003\sµs/);
   expect(await selected).toMatchObject({ channel: "A", min: 10_003.3, median: 10_003.3, max: 10_003.3 });
   const box = (await view.locator(".plot").boundingBox())!;
-  await page.mouse.click(box.x + box.width * 0.45, box.y + box.height * 0.1);
+  await page.mouse.click(box.x + box.width * 0.55, box.y + (await rowMiddle(view, "A")));
   await expect(readout.locator(".line", { hasText: "1/width" }).first()).toHaveText(/^A (high|low) 5\.002\sµs 1\/width 199\.93\skHz period 10\.003\sµs 99\.967\skHz duty 50\.00\s%$/);
 });
 
@@ -492,7 +491,7 @@ for (const width of [1280, 320]) {
     const all = await seen(view);
     const filled = all.lines.filter((l) => l.length > 0).map((l) => l.slice(-1));
     expect(new Set(filled.map((l) => JSON.stringify(l))).size, JSON.stringify(all.lines)).toBe(1);
-    await select(page, view, 0.3, 0.5);
+    await select(page, view, 0.2, 0.5);
     await expect.poll(() => words(line), { timeout: 10_000 }).toMatch(/ mean 875\.0 mA max 2\.500 A charge \d+\.\d+ m?C$/);
     expect(fetched.length).toBeGreaterThan(0);
     const box = (await view.locator(".plot").boundingBox())!;

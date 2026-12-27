@@ -445,6 +445,12 @@ export class ViewDecode {
     return paint;
   }
 
+  /** The painted channels whose analysis only counts its items in the window last answered, where
+   * nothing says who drives them. */
+  get counted(): ReadonlySet<string> {
+    return new Set((this.#analyses?.painted ?? []).flatMap(([channel, k]) => (this.#answers[k]?.lane.density ? [channel] : [])));
+  }
+
   select(analysis: number, key: ItemKey): Promise<Selected | null> {
     return this.#decoding ? this.#decoding.select(analysis, key) : Promise.resolve(null);
   }
@@ -648,5 +654,7 @@ export function decodeTarget(src: URL): DecodeTarget | null {
 
 /** An analysis's track as the plot lays it out. */
 export function specOf(a: AnalysisInfo): TrackSpec {
-  return { id: a.id, label: a.label, lanes: a.lanes, bits: a.bits, rows: a.rows, spans: a.spans, roles: a.roles };
+  const rows = a.listed.flatMap(([lane, , name]) => (name === null ? [] : [[lane, name] as const]));
+  const spans = a.listed.flatMap(([lane, lanes]) => (lanes > 1 ? [[lane, lanes] as const] : []));
+  return { id: a.id, label: a.label, lanes: a.lanes, bits: a.bits, rows, spans, roles: a.roles };
 }

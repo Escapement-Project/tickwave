@@ -45,7 +45,7 @@ async function at(view: Locator, tick: number, on: "CLK" | "DAT" | "axis"): Prom
       const [a, b] = [t.tickAt(box.left + 200), t.tickAt(box.left + 400)];
       const rows = [...v.shadowRoot!.querySelectorAll(".row-handle")].map((h) => h.getBoundingClientRect());
       const foot = (i: number) => rows[i].top + rows[i].height / 2;
-      const y = on === "axis" ? foot(1) + 10 : foot(on === "CLK" ? 0 : 1) - 12;
+      const y = on === "axis" ? box.top + 12 : foot(on === "CLK" ? 0 : 1) - 12;
       return [box.left + 200 + ((tick - a) / (b - a)) * 200, y] as [number, number];
     },
     [tick, on] as const,

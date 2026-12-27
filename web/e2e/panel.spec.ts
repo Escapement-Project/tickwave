@@ -7,6 +7,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { answered, hold, holdable, letGo, waiting } from "./held-decode.ts";
+import { rowMiddle, traceMiddle } from "./rows.ts";
 import { fromMenu, menuButton, menuItems, pick, pickerButton, pickerField, pickerOptions } from "./menus.ts";
 import type { LaneAnswer } from "../src/decode/protocol.ts";
 
@@ -66,16 +67,15 @@ const active = (view: Locator) => view.evaluate((v) => {
   return a ? `${a.getAttribute("role") ?? a.className}:${a.textContent?.trim()}` : null;
 });
 
-/** Clicks the first track's first lane at tick `t`: the lane just under the channel rows. */
+/** Clicks SWD's row at tick `t`. */
 async function clickTrack(page: Page, view: Locator, t: number): Promise<void> {
-  const at = await view.evaluate((v, t) => {
+  const at = await view.evaluate((v, [t, y]) => {
     const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
     const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
     const [a, b] = [c.width * 0.4, c.width * 0.6];
     const [ta, tb] = [tickAt(a), tickAt(b)];
-    const handles = [...v.shadowRoot!.querySelectorAll<HTMLElement>('[part="row-handle"]')];
-    return { x: c.x + a + ((t - ta) / (tb - ta)) * (b - a), y: c.y + handles.at(-1)!.offsetTop + 16 };
-  }, t);
+    return { x: c.x + a + ((t - ta) / (tb - ta)) * (b - a), y: c.y + y };
+  }, [t, await traceMiddle(view, "SWD")]);
   await page.mouse.click(at.x, at.y);
 }
 
@@ -315,15 +315,14 @@ test.describe("on a phone", () => {
     const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin-top: 480px")}`);
     const scrolled = () => page.evaluate(() => window.scrollY);
     const before = await scrolled();
-    // The read's box in SWD's first lane: its track of five rows and the parts' row, 24 px each,
-    // last before the axis and the 2 px over it.
-    const at = await view.evaluate((v, t) => {
+    // The read's box in SWD's row.
+    const at = await view.evaluate((v, [t, y]) => {
       const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
       const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
       const [a, b] = [c.width * 0.4, c.width * 0.6];
       const [ta, tb] = [tickAt(a), tickAt(b)];
-      return { x: c.x + a + ((t - ta) / (tb - ta)) * (b - a), y: c.y + c.height - 26 - 6 * 24 + 12 };
-    }, 377_120_000);
+      return { x: c.x + a + ((t - ta) / (tb - ta)) * (b - a), y: c.y + y };
+    }, [377_120_000, await traceMiddle(view, "SWD")]);
     await page.touchscreen.tap(at.x, at.y);
     await expect.poll(async () => (await item(view))?.label).toBe(READ_LABEL);
     const panel = view.locator(".panel");
@@ -441,15 +440,15 @@ test("the tabs are a tablist the arrows move along; Tab reaches it after the plo
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
   await view.locator(".plot").focus();
-  // Past the plot's own controls, its rows' handles and its tracks' names, grips and ⋯, and before
-  // the readout.
+  // Past the plot's own controls, its rows' handles, grips, chevrons and names, and before the
+  // readout.
   const stops: (string | null)[] = [];
-  for (let k = 0; k < 20 && stops.at(-1) !== "tab:Selected"; k++) {
+  for (let k = 0; k < 24 && stops.at(-1) !== "tab:Selected"; k++) {
     await page.keyboard.press("Tab");
     stops.push(await active(view));
   }
   expect(stops.at(-1)).toBe("tab:Selected");
-  expect(stops.slice(0, -1).every((s) => s?.startsWith("separator:") || s?.startsWith("scale") || s === "name:" || s === "track-grip:⠿" || s === "menu-button:⋯")).toBe(true);
+  expect(stops.slice(0, -1).every((s) => s?.startsWith("separator:") || s?.startsWith("scale") || s === "name:" || s === "fold:" || s?.startsWith("row-grip"))).toBe(true);
   for (const [key, tab] of [["ArrowRight", "List"], ["ArrowRight", "Text"], ["ArrowRight", "Selected"], ["End", "Text"], ["ArrowLeft", "List"], ["Home", "Selected"]]) {
     await page.keyboard.press(key);
     expect(await active(view)).toBe(`tab:${tab}`);
@@ -741,7 +740,7 @@ test("without a record, a line between the toolbar and the plot says so with the
     return flat(v.shadowRoot!.querySelector(".stage")!).map((c) => c.className.split(" ")[0]);
   });
   expect(order.indexOf("record-line")).toBe(order.indexOf("toolbar") + 1);
-  expect(order.indexOf("plot")).toBe(order.indexOf("record-line") + 1);
+  expect(order.indexOf("scroll")).toBe(order.indexOf("record-line") + 1);
 });
 
 const setItem = (view: Locator, to: string | { citation: string } | null) =>
@@ -866,9 +865,9 @@ test.describe("a citation on a view about 240 px wide", () => {
     // The first answer's window, shown and decoded, then the same window again: no third.
     const cites = await page.evaluate(() => (window as unknown as { cites: (number | null)[] }).cites);
     expect(cites).toHaveLength(2);
-    // The plot's width, a little under the view's 374 px less its names column.
-    expect(cites[0]).toBeGreaterThan(200);
-    expect(cites[0]).toBeLessThan(300);
+    // The plot's width, the view's 374 px less its margins: its names stand over their rows.
+    expect(cites[0]).toBeGreaterThan(330);
+    expect(cites[0]).toBeLessThan(374);
   });
 });
 
@@ -1112,9 +1111,10 @@ for (const act of ["a drag", "Escape"])
     if (act === "Escape") await view.locator(".plot").press("Escape");
     else {
       const box = (await view.locator("canvas").first().boundingBox())!;
-      await page.mouse.move(box.x + 600, box.y + 20);
+      const y = box.y + (await rowMiddle(view, null));
+      await page.mouse.move(box.x + 600, y);
       await page.mouse.down();
-      await page.mouse.move(box.x + 400, box.y + 20, { steps: 4 });
+      await page.mouse.move(box.x + 400, y, { steps: 4 });
       await page.mouse.up();
     }
     const chosen = await win(view);
@@ -1380,7 +1380,7 @@ test("Shift-drag on the plot selects a span, as a drag on the time axis does, th
   const cursors = () => view.evaluate((v) => (v as unknown as { cursors: { a: number | null; b: number | null } }).cursors);
   const box = (await view.locator(".plot").boundingBox())!;
   const tickAt = (x: number) => view.evaluate((v, x) => (v as unknown as { tickAt(x: number): number }).tickAt(x), x);
-  const y = box.y + 20;
+  const y = box.y + (await rowMiddle(view, "SWCLK"));
   const [x0, x1] = [box.x + box.width * 0.4, box.x + box.width * 0.7];
   const w = await win(view);
   await page.keyboard.down("Shift");
@@ -1433,11 +1433,8 @@ test("every ⋯ menu opens from its button by the arrows, moves by them, takes a
     ["toolbar", null, "Fit the whole capture", "Add decoder…", "More for the view"],
     ["selected", "selected", "Copy the citation", "Zoom to it", "More for the selected item"],
     ["list", "list", "Copy the rows", "Download as wire.tsv", "More for the List"],
-    ["track", null, "Remove", "Remove", "More for SWD"],
   ] as const) {
     if (tab) await view.locator(`[role=tab][data-tab=${tab}]`).click();
-    // A track's ⋯ shows while its name has the focus.
-    if (place === "track") await view.locator(".track-name > button.name").first().focus();
     const button = menuButton(view, place);
     await expect(button).toHaveAccessibleName(name);
     await expect(button).toHaveAttribute("aria-haspopup", "menu");
@@ -1501,11 +1498,6 @@ test.describe("at 390, every menu and list", () => {
     await page.keyboard.press("Escape");
     await pickerButton(view, "list").click();
     await inside('[part~="list-picker"]');
-    await page.keyboard.press("Escape");
-    // A track's ⋯, beside its name in the names column.
-    await view.locator(".track-name > button.name").first().focus();
-    await menuButton(view, "track").first().click();
-    await inside('[part~="track-menu"]:not([hidden])');
     await page.keyboard.press("Escape");
   });
 });
