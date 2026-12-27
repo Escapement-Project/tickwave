@@ -18,7 +18,7 @@ use super::super::{
     STEP_ZOOM, inside, panned, selected_by_drag, selected_by_drag_id, stepped,
 };
 use super::{Laid, Table};
-use crate::draw::{self, Pen};
+use crate::draw::Swatch;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
 use crate::layout::View;
@@ -478,8 +478,7 @@ impl Graph<'_> {
             let folded =
                 (traces.get(k)).map_or(0, |tr| at.folded.get(tr.anchor()).copied().unwrap_or(0));
             lines.push(reading_words(tick, timebase, step, count, folded));
-            let (colour, dash) = t.traces[k].look.clone();
-            swatches.push((draw::pen(pal, colour, dash, ppp), t.traces[k].swatch));
+            swatches.push(t.traces[k].swatch(pal, ppp));
         }
         self.paint_reading(ui, id, (&t.label, &lines, &swatches), p, a);
         Some(lines)
@@ -491,7 +490,7 @@ impl Graph<'_> {
         &self,
         ui: &Ui,
         id: egui::Id,
-        said: (&str, &[String], &[(Pen, f32)]),
+        said: (&str, &[String], &[Swatch]),
         p: Pos2,
         a: &Areas,
     ) {

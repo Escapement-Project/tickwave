@@ -1220,19 +1220,15 @@ impl<'a> Graph<'a> {
     fn layout(&self, ui: &mut Ui, facts: &Facts, notes: bool) -> (Layout, Heights) {
         let _span = tracing::debug_span!("layout").entered();
         let p = self.palette;
-        let measure = |text: String, font: &egui::FontId| {
-            ui.painter()
-                .layout_no_wrap(text, font.clone(), p.ink_2)
-                .size()
-                .x
-        };
+        let measure =
+            |text: &str, font: &egui::FontId| draw::text_width(ui.painter(), p, text, font);
         let (label_row, figure_row) = p.line_heights(ui.ctx());
         let plan = self.plan((label_row, figure_row), facts, notes);
         // As wide as the widest value label a unit can take, so the plot stays where it is as
         // the labels change; with no trace, as wide as the lanes' names.
         let mut gutter: f32 = 0.0;
-        let marks = |c: usize| measure(widest_mark(facts.unit(c)), &p.figures);
-        let name = |c: usize| shown_name(self.names, facts, c).to_owned();
+        let marks = |c: usize| measure(&widest_mark(facts.unit(c)), &p.figures);
+        let name = |c: usize| shown_name(self.names, facts, c);
         for c in self.trace_channels() {
             gutter = gutter.max(marks(c));
             if self.trace.is_none() && c < facts.channels.len() {
@@ -1251,10 +1247,9 @@ impl<'a> Graph<'a> {
             let swatch = |place| p.swatch(overlay, place);
             let name = |i: usize| shown_name(self.names, facts, traces[i]);
             let label = row_label(overlay, o.traces.iter().map(|&(i, _)| name(i)));
-            let key = (o.traces.iter()).map(|&(i, place)| {
-                swatch(place) + KEY_GAP + measure(name(i).to_owned(), &p.labels)
-            });
-            let left = key.fold(measure(label, &p.labels), f32::max);
+            let key = (o.traces.iter())
+                .map(|&(i, place)| swatch(place) + KEY_GAP + measure(name(i), &p.labels));
+            let left = key.fold(measure(&label, &p.labels), f32::max);
             let right = match o.shared {
                 true => marks(traces[o.traces[0].0]),
                 false => (o.traces.iter())

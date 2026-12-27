@@ -19,7 +19,9 @@ use escapement_tickwave_view::readouts::format_value;
 use escapement_tickwave_view::spans::Tick;
 use escapement_tickwave_view::{ChannelInfo, Crowded, Drawn, Point, Resolution, SpanEdges};
 
-use crate::draw::{Frame, Mark, Pen, Read, SPOT, Spot, TraceRow, overlay_pen, swatch};
+use crate::draw::{
+    Frame, Mark, Read, SPOT, Spot, Swatch, TraceRow, overlay_pen, swatch, text_width,
+};
 use crate::layout::{KEY_GAP, Layout, Overlaid, View, row_label};
 use crate::palette::Palette;
 use crate::rows::Row;
@@ -96,7 +98,7 @@ pub(crate) struct Probed {
     /// Where each trace read is marked, by its index among the graph's traces.
     pub spots: Vec<(usize, Spot)>,
     /// An overlaid row's: each line's trace's pen and its swatch's length, which go before it.
-    pub swatches: Vec<(Pen, f32)>,
+    pub swatches: Vec<Swatch>,
     /// The middle of the pulse it measures, where it is marked, which its reading goes under;
     /// else the pointer's x, which the reading sits beside.
     pub under: f32,
@@ -841,12 +843,7 @@ pub(crate) fn lay_out(
     swatched: bool,
 ) -> Vec<Arc<Galley>> {
     let font = palette.figures.clone();
-    let width = |s: &str| {
-        ui.painter()
-            .layout_no_wrap(s.to_owned(), font.clone(), palette.ink)
-            .size()
-            .x
-    };
+    let width = |s: &str| text_width(ui.painter(), palette, s, &font);
     let job = |text: &str, colour| {
         let mut job = LayoutJob::default();
         let format = TextFormat::simple(font.clone(), colour);
@@ -889,7 +886,7 @@ pub(crate) fn lay_out(
 
 /// The reading's size, laid out as `galleys`, each after its swatch of `swatches` where it has
 /// them, on one line where `one`; its padding about it.
-pub(crate) fn size_of(galleys: &[Arc<Galley>], swatches: &[(Pen, f32)], one: bool) -> Vec2 {
+pub(crate) fn size_of(galleys: &[Arc<Galley>], swatches: &[Swatch], one: bool) -> Vec2 {
     let lead = |i: usize| swatches.get(i).map_or(0.0, |(_, length)| length + KEY_GAP);
     let widths = (galleys.iter().enumerate()).map(|(i, g)| lead(i) + g.size().x);
     let heights = galleys.iter().map(|g| g.size().y);
@@ -984,7 +981,7 @@ impl LaidOut {
 pub(crate) fn paint(
     ui: &Ui,
     id: egui::Id,
-    (name, lines, swatches): (&str, &[String], &[(Pen, f32)]),
+    (name, lines, swatches): (&str, &[String], &[Swatch]),
     galleys: Vec<Arc<Galley>>,
     one: bool,
     rect: Rect,

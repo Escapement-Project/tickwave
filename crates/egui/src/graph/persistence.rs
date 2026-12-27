@@ -8,9 +8,8 @@
 use std::ops::Range;
 
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Align2, Color32, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, Rangef, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use escapement_tickwave_view::ChannelKind;
-use escapement_tickwave_view::axis::time_axis;
 use escapement_tickwave_view::format::annotations::OverlayScale;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::overlay::{self, dash_columns};
@@ -24,7 +23,7 @@ use escapement_tickwave_view::scale::{Rounded, ScaleLimits, ValueRange, edge_pla
 
 use super::{Folded, FoldedAnchor, Graph, Memory, Shown, resolution};
 use crate::cursors::paint_ticks;
-use crate::draw::{self, AXIS_GAP};
+use crate::draw::{self, Pen, Swatch};
 use crate::layout::{AXIS_HEIGHT, KEY_GAP, KEY_PAD, MARKS_GAP, View, shown_name};
 use crate::palette::{KEY_SWATCH, Palette};
 use crate::viewer::{Facts, FoldAsk, FoldState, Folding};
@@ -83,6 +82,13 @@ struct TableTrace {
     /// What its marks are rounded by.
     resolution: Option<f64>,
     unit: String,
+}
+
+impl TableTrace {
+    fn swatch(&self, p: &Palette, ppp: f32) -> Swatch {
+        let (colour, dash) = self.look.clone();
+        (Pen::new(colour, p.line_weight, dash, ppp), self.swatch)
+    }
 }
 
 /// A row of the table: a digital trace's own, or the analog traces'.
@@ -235,7 +241,7 @@ impl<'a> Graph<'a> {
                 }
             }
             draw_names(&painter, p, t, &areas, &t.marks(view.set.as_deref()));
-            draw_axis(&painter, p, &areas, window.clone(), facts.timebase);
+            draw_axis(&painter, p, &areas, &window, facts.timebase);
             let strip = Rect::from_min_max(rect.min, pos2(rect.right(), plot.top()));
             let foot = areas.axis.top();
             paint_ticks(ui, view.cursors, &shown_view, strip, foot, None, p);
@@ -417,12 +423,8 @@ impl<'a> Graph<'a> {
     /// trace's unit can take, whatever the scale shows, as the timeline's do.
     fn table_gutter(&self, ui: &Ui, t: &Table<'_>) -> f32 {
         let p = self.palette;
-        let measure = |text: &str, font: &egui::FontId| {
-            ui.painter()
-                .layout_no_wrap(text.to_owned(), font.clone(), p.ink_2)
-                .size()
-                .x
-        };
+        let measure =
+            |text: &str, font: &egui::FontId| draw::text_width(ui.painter(), p, text, font);
         let mut gutter: f32 = 0.0;
         for row in &t.rows {
             let traces = || row.traces.iter().map(|&k| &t.traces[k]);
@@ -597,101 +599,42 @@ fn draw_names(
     a: &Areas,
     marks: &[Option<Rounded>],
 ) {
-    let (label_row, figure_row) = (t.label_row, t.figure_row);
     let right = a.plot.left() - 6.0;
     let ppp = painter.ctx().pixels_per_point();
-    let shared = t.shared;
-    for (
-        TraceRow {
-            traces: ks,
-            digital,
-        },
-        row,
-    ) in t.rows.iter().zip(&a.rows)
-    {
+    let own = |k: usize| t.traces[k].swatch(p, ppp);
+    let mut labels = Vec::new();
+    for (TraceRow { traces, digital }, row) in t.rows.iter().zip(&a.rows) {
+        let middle = row.top + row.height / 2.0;
         if *digital {
-            let at = pos2(right, row.top + row.height / 2.0);
-            painter.text(
-                at,
-                Align2::RIGHT_CENTER,
-                &t.traces[ks[0]].name,
-                p.labels.clone(),
-                p.ink_2,
-            );
+            let name = t.traces[traces[0]].name.clone();
+            let at = pos2(right, middle);
+            labels.push((name, at, Align2::RIGHT_CENTER, p.labels.clone(), p.ink_2));
             continue;
         }
-        let x = a.rect.left() + 6.0;
-        let top = row.top + row.height / 2.0 - (ks.len() + 1) as f32 * label_row / 2.0;
-        painter.text(
-            pos2(x, top + label_row / 2.0),
-            Align2::LEFT_CENTER,
-            &t.label,
-            p.labels.clone(),
-            p.ink_2,
+        draw::overlay_key(
+            painter,
+            p,
+            pos2(a.rect.left() + 6.0, middle),
+            t.label_row,
+            (t.label.clone(), p.ink_2),
+            traces.iter().map(|&k| (own(k), t.traces[k].name.as_str())),
+            &mut labels,
         );
-        for (i, &k) in ks.iter().enumerate() {
-            let y = top + (i as f32 + 1.5) * label_row;
-            let (colour, dash) = t.traces[k].look.clone();
-            let length = t.traces[k].swatch;
-            draw::swatch(
-                painter,
-                pos2(x, y),
-                length,
-                &draw::pen(p, colour, dash, ppp),
-            );
-            painter.text(
-                pos2(x + length + KEY_GAP, y),
-                Align2::LEFT_CENTER,
-                &t.traces[k].name,
-                p.labels.clone(),
-                p.ink_2,
-            );
-        }
-        let marked: Vec<(usize, (String, String))> = (ks.iter())
-            .take(if shared { 1 } else { ks.len() })
+        // On one scale, one pair of marks reads for every trace, with no swatch.
+        let marked: Vec<_> = (traces.iter())
+            .take(if t.shared { 1 } else { traces.len() })
             .filter_map(|&k| {
                 let w = marks[k]?;
-                Some((k, format_marks(w.hi, w.lo, w.place, &t.traces[k].unit)?))
+                let texts = format_marks(w.hi, w.lo, w.place, &t.traces[k].unit)?;
+                Some(((!t.shared).then(|| own(k)), texts))
             })
             .collect();
-        let width = |text: &str| {
-            (painter.layout_no_wrap(text.to_owned(), p.figures.clone(), p.ink_2))
-                .size()
-                .x
-        };
-        let widest = (marked.iter())
-            .flat_map(|(_, (hi, lo))| [width(hi), width(lo)])
-            .fold(0.0, f32::max);
-        for (line, (k, (hi, lo))) in marked.into_iter().enumerate() {
-            let (a, b) = (
-                row.inside().0 + line as f32 * figure_row,
-                row.inside().1 - line as f32 * figure_row,
-            );
-            // Under scales of their own, each mark after its trace's swatch, as the
-            // timeline's overlaid rows draw theirs.
-            if !shared {
-                let length = t.traces[k].swatch;
-                let (colour, dash) = t.traces[k].look.clone();
-                let pen = draw::pen(p, colour, dash, ppp);
-                let x = right - widest - KEY_GAP - length;
-                draw::swatch(painter, pos2(x, a + figure_row / 2.0), length, &pen);
-                draw::swatch(painter, pos2(x, b - figure_row / 2.0), length, &pen);
-            }
-            painter.text(
-                pos2(right, a),
-                Align2::RIGHT_TOP,
-                &hi,
-                p.figures.clone(),
-                p.ink_2,
-            );
-            painter.text(
-                pos2(right, b),
-                Align2::RIGHT_BOTTOM,
-                &lo,
-                p.figures.clone(),
-                p.ink_2,
-            );
-        }
+        let (top, foot) = row.inside();
+        let across = (right, Rangef::new(top, foot));
+        draw::stacked_marks(painter, p, across, t.figure_row, &marked, &mut labels);
+    }
+    for (text, at, align, font, ink) in labels {
+        painter.text(at, align, text, font, ink);
     }
 }
 
@@ -921,28 +864,14 @@ fn draw_axis(
     painter: &egui::Painter,
     p: &Palette,
     &Areas { plot, axis, .. }: &Areas,
-    window: Range<i64>,
+    window: &Range<i64>,
     timebase: Ratio,
 ) {
-    let measure = |s: &str| {
-        painter
-            .layout_no_wrap(s.to_owned(), p.figures.clone(), p.ink_2)
-            .size()
-            .x
-    };
-    let ticks = time_axis(
-        window.start as f64,
-        window.end as f64,
-        f64::from(plot.width()),
-        timebase,
-        measure,
-        AXIS_GAP,
-    );
     painter.line_segment(
         [axis.left_top(), axis.right_top()],
         Stroke::new(1.0, p.hair),
     );
-    for t in &ticks.ticks {
+    for t in draw::time_ticks(painter, p, window, plot.width(), timebase) {
         let x = plot.left() + t.x as f32;
         painter.line_segment(
             [pos2(x, axis.top()), pos2(x, axis.top() + 4.0)],
@@ -951,7 +880,7 @@ fn draw_axis(
         painter.text(
             pos2(x, axis.top() + 5.0),
             Align2::CENTER_TOP,
-            &t.label,
+            t.label,
             p.figures.clone(),
             p.ink_2,
         );
