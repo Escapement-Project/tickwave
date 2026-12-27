@@ -46,7 +46,8 @@ impl Capture {
         title: &str,
         kind: fn(ChannelKind) -> bool,
     ) {
-        let channels = self.ordered(kind);
+        let of_kind = |&c: &usize| kind(self.channels[c].kind);
+        let channels: Vec<usize> = (self.rows.order.iter().copied()).filter(of_kind).collect();
         if channels.is_empty() {
             return;
         }
@@ -60,7 +61,7 @@ impl Capture {
         let mut ticked = self.ticked(channel);
         let (changed, menu) = ticked.show(ui, palette);
         if changed {
-            self.set_shown(channel, ticked.shown);
+            self.rows.set(channel, ticked.shown);
         }
         if let Some(at) = menu {
             self.right_click.ask_row(at, channel);
@@ -80,7 +81,7 @@ impl Capture {
             channel,
             name: info.name.clone(),
             about,
-            shown: self.shows(channel),
+            shown: self.rows.shows(channel),
         }
     }
 
@@ -105,7 +106,7 @@ impl Capture {
             self.right_click.ask_row(at, channel);
         }
         for &(channel, shown) in listed.taken.iter().chain(&listed.shown) {
-            self.set_shown(channel, shown);
+            self.rows.set(channel, shown);
         }
         if !listed.taken.is_empty() {
             self.show_derived();

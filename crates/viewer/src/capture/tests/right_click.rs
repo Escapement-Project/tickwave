@@ -293,6 +293,7 @@ fn the_nearest_of_note_selection_and_row_has_the_menu() {
     scene.chosen(&menu, "Hide");
     assert!(
         !scene
+            .rows
             .lanes
             .iter()
             .any(|&c| scene.channels[c].name == "SWDIO")
@@ -398,7 +399,7 @@ fn a_page_is_given_what_is_saved() {
     );
     assert_eq!(scene.chosen(&menu, page), [note]);
     // A stretch, with the rows shown.
-    let lanes = std::mem::replace(&mut scene.lanes, vec![1]);
+    let lanes = std::mem::replace(&mut scene.rows.lanes, vec![1]);
     scene.quiet();
     let on = scene.on_row("SWDIO");
     scene.state.selection = Some(377_105_000..377_130_000);
@@ -407,7 +408,7 @@ fn a_page_is_given_what_is_saved() {
         "<tickwave-view {files} window=\"377105000 377130000\" channels=\"SWDIO\"></tickwave-view>"
     );
     assert_eq!(scene.chosen(&menu, page), [view]);
-    (scene.lanes, scene.state.selection) = (lanes, None);
+    (scene.rows.lanes, scene.state.selection) = (lanes, None);
     scene.quiet();
 
     let menu = item(&mut scene);

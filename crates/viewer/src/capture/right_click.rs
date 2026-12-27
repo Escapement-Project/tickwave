@@ -11,7 +11,6 @@ use eframe::egui::{
 use escapement_tickwave_decode::recipe::{Analysis, Input, Recipe};
 use escapement_tickwave_egui::panel::menu_item;
 use escapement_tickwave_egui::view::format::annotations::Citation;
-use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::{Graph, SelectedItem, Shown, Window, Y};
 
 use super::off::UNSAVED;
@@ -365,7 +364,7 @@ impl Capture {
         span: &Range<i64>,
         browser: Result<ToBrowser, &'static str>,
     ) {
-        let length = format_interval(span.end - span.start, self.timebase, self.cursor_step);
+        let length = self.time(span.end - span.start);
         heading(ui, &format!("Selection, {length}"));
         if entry(ui, "Zoom to it", None, None, None) {
             self.state.window = Window::At(navigation::around(span.clone(), self.length));
@@ -378,8 +377,9 @@ impl Capture {
         let off = self.off(Offer::Cite);
         let without = self.editing_changed().then_some(WITHOUT_UNSAVED);
         if entry(ui, "Copy for a page", None, without, off) {
-            let rows = self.order.iter().filter(|&&c| self.shows(c));
-            let names: Vec<_> = rows.map(|&c| self.channels[c].name.as_str()).collect();
+            let names: Vec<_> = (self.rows.shown())
+                .map(|c| self.channels[c].name.as_str())
+                .collect();
             let markup = self.files().view(span.clone(), &names);
             ui.ctx().copy_text(markup);
         }
@@ -433,7 +433,7 @@ impl Capture {
             }
         }
         if analog(self.channels[channel].kind) {
-            let trace = self.traces.iter_mut().find(|t| t.channel == channel);
+            let trace = self.rows.traces.iter_mut().find(|t| t.channel == channel);
             // Kept fitted, the rows take no scale of their own.
             let trace = trace.filter(|t| !self.fitted && t.y != Y::Fit);
             if menu_item(ui, trace.is_some(), Button::new("Fit its values"))
@@ -442,9 +442,9 @@ impl Capture {
                 trace.y = Y::Fit;
             }
         }
-        let shows = self.shows(channel);
+        let shows = self.rows.shows(channel);
         if menu_item(ui, true, Button::new(if shows { "Hide" } else { "Show" })) {
-            self.set_shown(channel, !shows);
+            self.rows.set(channel, !shows);
         }
     }
 }

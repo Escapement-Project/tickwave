@@ -27,6 +27,7 @@ end = 1920000
     assert_eq!(capture.state.window, Window::At(480000..1920000));
     assert_eq!(
         capture
+            .rows
             .traces
             .iter()
             .map(|t| capture.channels[t.channel].name.as_str())
@@ -35,6 +36,7 @@ end = 1920000
     );
     assert_eq!(
         capture
+            .rows
             .lanes
             .iter()
             .map(|&c| capture.channels[c].name.as_str())
@@ -102,7 +104,10 @@ fn unavailable_channels_are_lanes_the_channels_menu_lists() {
             .map(|&c| capture.channels[c].name.clone())
             .collect()
     };
-    assert_eq!(names(&capture, &capture.lanes), ["V", "D", "E", "P", "Q"]);
+    assert_eq!(
+        names(&capture, &capture.rows.lanes),
+        ["V", "D", "E", "P", "Q"]
+    );
     let nodes = capture.whole(vec![]);
     let (_, menu) = (nodes.iter())
         .find(|(l, _)| l == "Channels")
@@ -156,10 +161,10 @@ channels = ["P", "DIO0", "I", "under_range"]
             .map(|&c| capture.channels[c].name.clone())
             .collect()
     };
-    let traces = capture.traces.iter().map(|t| t.channel).collect();
+    let traces = capture.rows.traces.iter().map(|t| t.channel).collect();
     assert_eq!(names(&capture, traces), ["P", "I"]);
     assert_eq!(
-        names(&capture, capture.lanes.clone()),
+        names(&capture, capture.rows.lanes.clone()),
         ["DIO0", "under_range"]
     );
     let nodes = capture.whole(vec![]);
@@ -195,18 +200,18 @@ fn the_line_over_the_plot_counts_the_channels_hidden() {
     let plot = |nodes: &[(String, egui::Rect)]| at(nodes, "Height of I").top();
     let nodes = capture.whole(vec![]);
     assert_eq!(said(&nodes), None);
-    let (traces, lanes) = (capture.traces.clone(), capture.lanes.clone());
-    capture.lanes.remove(0);
+    let (traces, lanes) = (capture.rows.traces.clone(), capture.rows.lanes.clone());
+    capture.rows.lanes.remove(0);
     let one = capture.whole(vec![]);
     assert_eq!(said(&one).as_deref(), Some("1 channel hidden"));
     let i = (capture.channels.iter())
         .position(|c| c.name == "I")
         .unwrap();
-    capture.traces.retain(|t| t.channel == i);
+    capture.rows.traces.retain(|t| t.channel == i);
     let more = capture.whole(vec![]);
     let hidden = traces.len();
     assert_eq!(said(&more), Some(format!("{hidden} channels hidden")));
-    (capture.traces, capture.lanes) = (traces, lanes);
+    (capture.rows.traces, capture.rows.lanes) = (traces, lanes);
     let shown = capture.whole(vec![]);
     assert_eq!(said(&shown), None);
     assert!(plot(&shown) > plot(&nodes), "the line keeps its row");
@@ -249,12 +254,12 @@ fn home_fits_the_capture_unless_a_text_field_has_the_focus() {
     frame(&mut capture, true, true);
     frame(&mut capture, false, true);
     assert_eq!(capture.state.window, shown, "Home in a text field");
-    assert!(capture.traces.iter().all(|t| t.y == Y::Fit));
+    assert!(capture.rows.traces.iter().all(|t| t.y == Y::Fit));
     frame(&mut capture, false, false);
     frame(&mut capture, true, false);
     frame(&mut capture, false, false);
     assert_eq!(capture.state.window, ViewState::default().window);
-    let ys: Vec<Y> = capture.traces.iter().map(|t| t.y).collect();
+    let ys: Vec<Y> = capture.rows.traces.iter().map(|t| t.y).collect();
     assert!(
         ys.iter().all(|y| matches!(y, Y::Fixed { .. })),
         "each trace's whole range: {ys:?}"
@@ -280,6 +285,7 @@ fn the_view_menus_items_do_what_their_keys_do() {
     assert_eq!(capture.state.window, ViewState::default().window);
     assert!(
         capture
+            .rows
             .traces
             .iter()
             .all(|t| matches!(t.y, Y::Fixed { .. }))
@@ -478,15 +484,15 @@ fn the_details_figures_are_in_figures() {
 fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
     let mut capture = Scene::energy(egui::vec2(1000.0, 440.0));
     // One trace, so the rows run past the window and the wheel has them to scroll.
-    capture.traces.truncate(1);
-    capture.traces[0].y = Y::Fixed {
+    capture.rows.traces.truncate(1);
+    capture.rows.traces[0].y = Y::Fixed {
         low: 3.29,
         high: 3.30,
     };
-    let fitted = |capture: &Capture| capture.traces.iter().all(|t| t.y == Y::Fit);
+    let fitted = |capture: &Capture| capture.rows.traces.iter().all(|t| t.y == Y::Fit);
     capture.view_item("Keep values fitted");
     assert!(capture.fitted());
-    assert!(fitted(&capture), "{:?}", capture.traces);
+    assert!(fitted(&capture), "{:?}", capture.rows.traces);
     capture.view_item("Fit the whole capture");
     assert_eq!(capture.state.window, ViewState::default().window);
     assert!(fitted(&capture), "Fit the whole capture");
@@ -510,7 +516,7 @@ fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
     let on_scale = egui::pos2(scrolled.center().x, scrolled.top() + 20.0);
     let still = settle(&mut capture, wheel(on_scale, egui::vec2(0.0, -20.0)));
     assert_eq!(still.top(), scrolled.top());
-    assert!(matches!(capture.traces[0].y, Y::Fixed { .. }));
+    assert!(matches!(capture.rows.traces[0].y, Y::Fixed { .. }));
 }
 
 /// A right click on a value scale fits its trace, which had a range of its own, and there's nothing
@@ -522,7 +528,7 @@ fn a_right_click_on_a_scale_fits_its_trace() {
         low: 3.29,
         high: 3.30,
     };
-    capture.traces[0].y = range;
+    capture.rows.traces[0].y = range;
     let offered = |capture: &mut Scene| {
         let scales = scales(capture.whole(vec![]));
         let (_, first) = (scales.iter())
@@ -533,10 +539,10 @@ fn a_right_click_on_a_scale_fits_its_trace() {
     let (fit, off) = offered(&mut capture)["Fit its values"];
     assert!(!off);
     capture.click(fit.center());
-    assert_eq!(capture.traces[0].y, Y::Fit);
+    assert_eq!(capture.rows.traces[0].y, Y::Fit);
     assert!(offered(&mut capture)["Fit its values"].1);
     capture.whole(vec![pressed(egui::Key::Escape)]);
-    capture.traces[0].y = range;
+    capture.rows.traces[0].y = range;
     capture.fitted = true;
     assert!(offered(&mut capture)["Fit its values"].1);
 }
@@ -561,8 +567,9 @@ fn an_overlaid_rows_menu_is_by_channel() {
     let menu = capture.open_item(menu["V3"].0.center());
     capture.click(menu["Hide"].0.center());
     let shown = |capture: &Scene| -> Vec<String> {
-        let name = |t: &TraceState| capture.channels[t.channel].name.clone();
-        capture.traces.iter().map(name).collect()
+        let name =
+            |t: &escapement_tickwave_egui::TraceState| capture.channels[t.channel].name.clone();
+        capture.rows.traces.iter().map(name).collect()
     };
     assert_eq!(shown(&capture), ["V5", "V1", "I", "P"]);
     capture.whole(vec![]);
@@ -583,11 +590,11 @@ fn home_on_a_focused_value_scale_is_the_scales() {
     capture.whole(vec![pressed(egui::Key::Home)]);
     assert_eq!(capture.state.window, shown);
     assert!(
-        matches!(capture.traces[0].y, Y::Fixed { .. }),
+        matches!(capture.rows.traces[0].y, Y::Fixed { .. }),
         "{:?}",
-        capture.traces[0].y
+        capture.rows.traces[0].y
     );
-    assert!(capture.traces[1..].iter().all(|t| t.y == Y::Fit));
+    assert!(capture.rows.traces[1..].iter().all(|t| t.y == Y::Fit));
 }
 
 /// Rows taller than the window scroll by the wheel over a lane's name. Over a value scale the
@@ -599,7 +606,7 @@ fn the_wheel_over_a_lanes_name_scrolls_the_rows_and_over_a_scale_or_the_plot_zoo
     let mut capture = Scene::energy(size);
     // One trace, so the first lane's name is in sight under its scale, the rows still running
     // past the window.
-    capture.traces.truncate(1);
+    capture.rows.traces.truncate(1);
     let shown = capture.state.window.clone();
     capture.whole(vec![]);
     let scales = scales(capture.whole(vec![]));
@@ -618,13 +625,13 @@ fn the_wheel_over_a_lanes_name_scrolls_the_rows_and_over_a_scale_or_the_plot_zoo
     let on_scale = egui::pos2(scale.center().x, scale.top() + 20.0);
     let after = at(&capture.eased(wheel(on_scale, egui::vec2(0.0, -30.0))));
     assert_eq!(after, scale, "the wheel over the scale");
-    let zoomed = capture.traces[0].y;
+    let zoomed = capture.rows.traces[0].y;
     assert!(matches!(zoomed, Y::Fixed { .. }), "{zoomed:?}");
     // egui hands a swipe over a frame at a time, each axis eased apart, so one twice as far
     // sideways as up has a frame turned more up as its upward part runs out.
     let after = at(&capture.eased(wheel(on_scale, egui::vec2(200.0, -30.0))));
     assert_eq!(after, scale, "a swipe more sideways than up over the scale");
-    assert_eq!(capture.traces[0].y, zoomed);
+    assert_eq!(capture.rows.traces[0].y, zoomed);
     let lane = egui::pos2(scale.center().x, scale.bottom() + 8.0);
     let scrolled = at(&capture.eased(wheel(lane, egui::vec2(0.0, -20.0))));
     assert!(

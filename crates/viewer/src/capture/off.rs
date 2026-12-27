@@ -107,7 +107,7 @@ impl Capture {
                 (None, Editing::Failed(_)) => Some(UNREADABLE),
                 (None, _) => Some(UNREAD),
             },
-            Offer::Export => self.no_rows().then_some(NO_CHANNEL),
+            Offer::Export => self.rows.none().then_some(NO_CHANNEL),
             Offer::Picture => self.nothing_shown().then_some(NO_CHANNEL),
             Offer::GoBack => (self.unchanged() && self.before.is_none()).then_some(NOTHING_DIFFERS),
             Offer::SetUp | Offer::OpenNotes | Offer::Annotate | Offer::Cite | Offer::Browse => None,

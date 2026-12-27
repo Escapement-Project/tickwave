@@ -545,5 +545,5 @@ label = "First read"
             .unwrap()
             .contains("events.jsonl")
     );
-    assert!(!capture.lanes.is_empty());
+    assert!(!capture.rows.lanes.is_empty());
 }

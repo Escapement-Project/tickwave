@@ -199,7 +199,7 @@ impl Capture {
         });
         if start {
             self.decoding.problem = None;
-            self.start_decoding(ui.ctx(), Recipe::default());
+            self.decode(ui.ctx(), Recipe::default());
         }
         let Some((decode, state)) = &mut self.decoding.decode else {
             look::band(ui, |ui| ui.label(look::quiet(ui, "No decoders yet.")));
@@ -260,15 +260,11 @@ impl Capture {
     fn add_decoder(&mut self, ui: &mut Ui) {
         if self.decoding.decode.is_none() {
             self.decoding.problem = None;
-            self.start_decoding(ui.ctx(), Recipe::default());
+            self.decode(ui.ctx(), Recipe::default());
         }
         if let Some((_, state)) = &mut self.decoding.decode {
             state.add_decoder(ui);
         }
-    }
-
-    fn start_decoding(&mut self, ctx: &egui::Context, recipe: Recipe) {
-        (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
     }
 
     /// The recording's details, a label and a value a row, the last saying when a program `read`

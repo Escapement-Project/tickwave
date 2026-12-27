@@ -787,7 +787,7 @@ fn a_copy_saved_with_the_notes_opens_as_the_view_stands() {
     let (dir, recording) = identify_copy(false);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.annotations();
-    capture.lanes.remove(0);
+    capture.rows.lanes.remove(0);
     let window = Window::At(376_900_000..377_300_000);
     capture.state.window = window.clone();
     let to = dir.path().join("copy.tickwave");

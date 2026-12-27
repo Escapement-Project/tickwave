@@ -153,8 +153,7 @@ impl Capture {
             timebase: self.timebase,
             step: self.steps[c],
         };
-        (self.order.iter().copied())
-            .filter(|&c| self.shows(c))
+        (self.rows.shown())
             .map(|c| {
                 let name = &self.channels[c].name;
                 let typed = names.iter().find(|(t, typed)| *t == c && typed != name);

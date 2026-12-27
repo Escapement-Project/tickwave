@@ -233,8 +233,8 @@ impl Capture {
             Window::Follow { .. } => None,
         };
         Opens {
-            channels: (self.order.iter().copied())
-                .filter(|&c| self.shows(c) && self.saves(c))
+            channels: (self.rows.shown())
+                .filter(|&c| self.saves(c))
                 .map(|c| named[c].clone())
                 .collect(),
             window,

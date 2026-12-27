@@ -13,6 +13,7 @@ mod off;
 pub mod panel;
 mod readout;
 mod right_click;
+mod rows;
 mod saving;
 mod showing;
 mod stage;
@@ -32,8 +33,8 @@ use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Cursors, Graph, Notes, Palette, Place, ShapeChange, Shown, Strip, TraceState, ViewState,
-    Viewer, ViewerOptions, Window, Y,
+    Cursors, Graph, Notes, Palette, Place, ShapeChange, Shown, Strip, ViewState, Viewer,
+    ViewerOptions, Window, Y,
 };
 
 use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
@@ -49,6 +50,7 @@ use self::navigating::Navigating;
 pub use self::off::{CAPTURE_SIDECAR, MERGE_UNEDITED, UNFINISHED, UNFINISHED_SIDECAR};
 pub use self::off::{NO_SETUP, Offer, Saves};
 use self::right_click::RightClick;
+use self::rows::Rows;
 use self::saving::Saving;
 pub use self::showing::Showing;
 pub use self::stage::{Saved, Stage};
@@ -115,11 +117,7 @@ pub struct Capture {
     /// Each channel's reading step: the ticks one tick of its source spans.
     steps: Vec<Ratio>,
     channels: Vec<ChannelInfo>,
-    traces: Vec<TraceState>,
-    lanes: Vec<usize>,
-    /// Every channel, in the stored view's order and then the recording's: the graph's rows keep
-    /// it, analog and digital interleaved, and the Channels menu lists each kind in it.
-    order: Vec<usize>,
+    rows: Rows,
     /// When the viewer last went busy, in input time, while it stays so.
     busy_since: Option<f64>,
     annotating: Annotating,
@@ -129,9 +127,8 @@ pub struct Capture {
     /// How it opens as it was saved.
     stored: Stored,
     /// Where the file of where the reader left off has it, as this window last read or wrote that.
-    had: Left,
-    /// Nothing is kept of it.
-    forgotten: bool,
+    /// None once nothing is kept of it.
+    had: Option<Left>,
     /// How the reader had it before `go_back` put it back as it was saved.
     before: Option<Left>,
     length: i64,
@@ -207,12 +204,6 @@ fn bundled_hand(r: &Recording) -> Option<String> {
 
 fn analog(kind: ChannelKind) -> bool {
     matches!(kind, ChannelKind::Analog | ChannelKind::Derived { .. })
-}
-
-/// A channel the graph draws as a lane: a digital one, or one this version can't read, whose row
-/// holds its place and says so.
-fn lane(kind: ChannelKind) -> bool {
-    matches!(kind, ChannelKind::Digital | ChannelKind::Unavailable)
 }
 
 /// The wheel over the names column, left of the plot, scrolls the rows of the scroll area `ui` is
@@ -376,13 +367,7 @@ impl Capture {
         let visible = &stored.shown;
         let mut order = visible.clone();
         order.extend((0..channels.len()).filter(|index| !visible.contains(index)));
-        let traces = (visible.iter().copied())
-            .filter(|&index| analog(channels[index].kind))
-            .map(TraceState::new)
-            .collect();
-        let lanes = (visible.iter().copied())
-            .filter(|&index| lane(channels[index].kind))
-            .collect();
+        let rows = Rows::new(&channels, order, visible);
         let mut state = ViewState::default();
         state.window = stored.window();
 
@@ -420,16 +405,13 @@ impl Capture {
             cursor_step,
             steps,
             channels,
-            traces,
-            lanes,
-            order,
+            rows,
             annotating: Annotating::new(opened.sidecar, opened.placed, opened.problems),
             decoding: Decoding::new(tables, decode_problem),
             navigating: Navigating::default(),
             folding: Folding::default(),
             stored,
-            had: Left::default(),
-            forgotten: false,
+            had: Some(Left::default()),
             before: None,
             length,
             press: None,
@@ -451,7 +433,7 @@ impl Capture {
     /// persistence tables, and the catalog the stepper and the Annotations panel read.
     fn begin(&mut self, ctx: &egui::Context, recipe: Recipe) {
         if !recipe.analyses.is_empty() {
-            (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
+            self.decode(ctx, recipe);
         }
         (self.folding).read_tables(&self.viewer, &self.channels);
         (self.navigating.navigation).load(ctx, vec![Arc::clone(&self.viewer)]);
@@ -596,6 +578,11 @@ impl Capture {
         self.write_recipe(ctx, text);
     }
 
+    /// Decodes with `recipe` in place of the decoders running.
+    fn decode(&mut self, ctx: &egui::Context, recipe: Recipe) {
+        (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
+    }
+
     /// The decoders' tables' TOML into the document, or why they can't be written, which the
     /// state line then says: the sidecar read first where it isn't.
     fn write_recipe(&mut self, ctx: &egui::Context, text: Result<String, String>) {
@@ -710,21 +697,19 @@ impl Capture {
     /// The channels shown, in the order of their rows.
     #[cfg(test)]
     pub fn rows(&self) -> Vec<usize> {
-        (self.order.iter().copied())
-            .filter(|&c| self.shows(c))
-            .collect()
+        self.rows.shown().collect()
     }
 
     /// Every channel, in the order the graph's rows take them.
     #[cfg(test)]
     pub fn order(&self) -> &[usize] {
-        &self.order
+        &self.rows.order
     }
 
     /// The traces shown, in the order the graph takes them: the first supplies the overview.
     #[cfg(test)]
     pub fn trace_order(&self) -> Vec<usize> {
-        self.traces.iter().map(|t| t.channel).collect()
+        self.rows.traces.iter().map(|t| t.channel).collect()
     }
 
     /// Selects `span`, as a drag along the time axis does.
@@ -737,8 +722,7 @@ impl Capture {
     #[cfg(test)]
     pub fn decode_with(&mut self, ctx: &egui::Context, recipe: Recipe) {
         let written = self.decoding.recipe.clone();
-        self.decoding
-            .start(ctx, &self.source, &self.annotating.viewed, recipe);
+        self.decode(ctx, recipe);
         self.decoding.recipe = written;
     }
 
@@ -1040,18 +1024,12 @@ impl Capture {
         }
     }
 
-    /// Puts the rows of `first` first, in that order, the rest after them as they were.
+    /// Puts the rows of `first` first in a recording just opened, whose traces are all fitted.
     fn order_first(&mut self, first: Vec<usize>) {
-        let rest: Vec<usize> = (self.order.iter().copied())
-            .filter(|c| !first.contains(c))
-            .collect();
-        self.order = [first, rest].concat();
-        self.traces = (self.ordered(analog).into_iter())
-            .filter_map(|c| self.traces.iter().find(|t| t.channel == c).copied())
-            .collect();
-        self.lanes = (self.ordered(lane).into_iter())
-            .filter(|c| self.lanes.contains(c))
-            .collect();
+        let shown: Vec<usize> = self.rows.shown().collect();
+        self.rows.put_first(first);
+        let order = std::mem::take(&mut self.rows.order);
+        self.rows = Rows::new(&self.channels, order, &shown);
     }
 
     /// `fields`, kept from another list, on this one: each channel shown as its row is taken.
@@ -1060,7 +1038,7 @@ impl Capture {
             return;
         };
         for (channel, taken) in shaping.restore_fields(&fields) {
-            self.set_shown(channel, taken);
+            self.rows.set(channel, taken);
         }
         self.show_derived();
     }
@@ -1070,7 +1048,7 @@ impl Capture {
     fn show_derived(&mut self) {
         for channel in 0..self.channels.len() {
             if matches!(self.channels[channel].kind, ChannelKind::Derived { .. }) {
-                self.set_shown(channel, self.saves(channel));
+                self.rows.set(channel, self.saves(channel));
             }
         }
     }
@@ -1102,11 +1080,6 @@ impl Capture {
         self.order_first(shaping.order());
         self.stage = Stage::Shaped(shaping);
         self.tabs.show(Tab::Channels);
-    }
-
-    /// Whether channel `c` has its row in the view.
-    fn shows(&self, c: usize) -> bool {
-        self.lanes.contains(&c) || self.traces.iter().any(|t| t.channel == c)
     }
 
     /// `op` applied to the annotation document, once it is read: false while it isn't, or while a
@@ -1165,27 +1138,24 @@ impl Capture {
             let name = &shown.channels.get(c)?.name;
             self.channels.iter().position(|i| i.name == *name)
         };
-        self.order = taken.iter().map(|&(c, _)| c).collect();
         let rest = (0..self.channels.len()).filter(|c| !taken.iter().any(|(t, _)| t == c));
-        self.order.extend(rest);
-        let traces: Vec<TraceState> = (shown.traces.iter())
-            .filter_map(|t| {
-                Some(TraceState {
-                    channel: now(t.channel)?,
-                    y: t.y,
-                })
-            })
+        let order = taken.iter().map(|&(c, _)| c).chain(rest).collect();
+        let shows: Vec<usize> = (taken.iter())
+            .filter_map(|&(c, taken)| taken.then_some(c))
             .collect();
+        let mut rows = Rows::new(&self.channels, order, &shows);
+        for was in &shown.rows.traces {
+            let trace = (rows.traces.iter_mut()).find(|t| Some(t.channel) == now(was.channel));
+            if let Some(trace) = trace {
+                trace.y = was.y;
+            }
+        }
         let heights = (shown.state.heights.iter())
             .filter_map(|(&c, &h)| Some((now(c)?, h)))
             .collect();
         self.state = shown.state.clone();
         self.state.heights = heights;
-        self.traces = traces;
-        self.lanes.clear();
-        for c in 0..self.channels.len() {
-            self.set_shown(c, taken.contains(&(c, true)));
-        }
+        self.rows = rows;
         self.cursors = std::mem::take(&mut shown.cursors);
         self.tabs = shown.tabs;
         self.annotating.editor_open = shown.annotating.editor_open;
@@ -1212,20 +1182,16 @@ impl Capture {
         let Some(TakenSetup { rows, decoders }) = taken else {
             return;
         };
-        let rest: Vec<usize> = (self.order.iter().copied())
-            .filter(|c| !rows.iter().any(|(r, _)| r == c))
-            .collect();
-        self.order = rows.iter().map(|&(c, _)| c).chain(rest).collect();
+        self.rows.put_first(rows.iter().map(|&(c, _)| c).collect());
         for (channel, shown) in rows {
-            self.set_shown(channel, shown);
+            self.rows.set(channel, shown);
         }
         if decoders.is_empty() {
             return;
         }
         match Recipe::from_tables(&decoders) {
             Ok(recipe) => {
-                self.decoding
-                    .start(ctx, &self.source, &self.annotating.viewed, recipe);
+                self.decode(ctx, recipe);
                 self.write_recipe(ctx, annotations::recipe_text(&decoders));
             }
             Err(why) => self.decoding.problem = Some(why.to_string()),
@@ -1236,42 +1202,11 @@ impl Capture {
     /// in the order, and the list follows.
     fn follow_shape(&mut self, change: ShapeChange) {
         if let ShapeChange::Reordered { channel, before } = change {
-            self.order.retain(|&c| c != channel);
-            let at = before.and_then(|b| self.order.iter().position(|&c| c == b));
-            self.order.insert(at.unwrap_or(self.order.len()), channel);
+            self.rows.move_to(channel, before);
         }
         if let Some(shaping) = self.stage.shaping_mut() {
-            shaping.follow(change, &self.order);
+            shaping.follow(change, &self.rows.order);
         }
-    }
-
-    /// Shows or hides `channel`'s row, the rest as they are, in the order.
-    fn set_shown(&mut self, channel: usize, shown: bool) {
-        if analog(self.channels[channel].kind) {
-            self.traces = (self.ordered(analog).into_iter())
-                .filter_map(|c| {
-                    let now = self.traces.iter().find(|t| t.channel == c).copied();
-                    match c == channel {
-                        true => shown.then(|| now.unwrap_or_else(|| TraceState::new(c))),
-                        false => now,
-                    }
-                })
-                .collect();
-        } else {
-            self.lanes = (self.ordered(lane).into_iter())
-                .filter(|&c| match c == channel {
-                    true => shown,
-                    false => self.lanes.contains(&c),
-                })
-                .collect();
-        }
-    }
-
-    /// The channels `kind` takes, in the rows' order.
-    fn ordered(&self, kind: fn(ChannelKind) -> bool) -> Vec<usize> {
-        (self.order.iter().copied())
-            .filter(|&index| kind(self.channels[index].kind))
-            .collect()
     }
 
     /// This frame's line of the timing log: what the graph drew last, then the panel's reads.
@@ -1303,7 +1238,7 @@ impl Capture {
     pub fn keep_fitted(&mut self, on: bool) {
         self.fitted = on;
         if on {
-            for trace in &mut self.traces {
+            for trace in &mut self.rows.traces {
                 trace.y = Y::Fit;
             }
         }
@@ -1402,9 +1337,8 @@ impl Capture {
 
     /// Export…'s form for what the view shows, opened by `opener`.
     pub fn export_form(&self, opener: egui::Id) -> export_form::Form {
-        let shown: Vec<String> = (self.order.iter())
-            .filter(|&&c| self.lanes.contains(&c) || self.traces.iter().any(|t| t.channel == c))
-            .map(|&c| self.channels[c].name.clone())
+        let shown: Vec<String> = (self.rows.shown())
+            .map(|c| self.channels[c].name.clone())
             .collect();
         let hidden = self.channels.len() - shown.len();
         // A persistence view shows no one span of the recording.
@@ -1422,14 +1356,9 @@ impl Capture {
         )
     }
 
-    /// No channel has a row.
-    fn no_rows(&self) -> bool {
-        self.traces.is_empty() && self.lanes.is_empty()
-    }
-
     /// No plot is drawn. A persistence view shows its table's channels, whichever the reader chose.
     fn nothing_shown(&self) -> bool {
-        self.no_rows() && self.folding.persistence.is_none()
+        self.rows.none() && self.folding.persistence.is_none()
     }
 
     /// Draws the plot in `ui`, and gives the graph, where there is one. `tab` is the panel's, open
@@ -1455,12 +1384,12 @@ impl Capture {
         let hidden = match self.folding.persistence {
             Some(_) => 0,
             None => (0..self.channels.len())
-                .filter(|&c| self.saves(c) && !self.shows(c))
+                .filter(|&c| self.saves(c) && !self.rows.shows(c))
                 .count(),
         };
         let whole = ui.available_height();
         self.decoding.record_line(ui, palette, hidden);
-        let has_trace = !self.traces.is_empty();
+        let has_trace = !self.rows.traces.is_empty();
         let strip_space = if has_trace {
             STRIP_HEIGHT + ui.spacing().item_spacing.y
         } else {
@@ -1491,18 +1420,22 @@ impl Capture {
                 let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
                 let names: Vec<(usize, &str)> =
                     typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
-                let mut graph =
-                    Graph::traces(&self.viewer, &mut self.state, palette, &mut self.traces)
-                        .lanes(&self.lanes)
-                        .order(&self.order)
-                        .cursors(&mut self.cursors)
-                        .press(press)
-                        .motion(escapement_tickwave_desktop::motion(ui.ctx()))
-                        .window_statistics(false)
-                        .value_gestures(!self.fitted)
-                        .persistence(self.folding.persistence.as_deref())
-                        .grips(!self.picture.next())
-                        .follow_zoomed(false);
+                let mut graph = Graph::traces(
+                    &self.viewer,
+                    &mut self.state,
+                    palette,
+                    &mut self.rows.traces,
+                )
+                .lanes(&self.rows.lanes)
+                .order(&self.rows.order)
+                .cursors(&mut self.cursors)
+                .press(press)
+                .motion(escapement_tickwave_desktop::motion(ui.ctx()))
+                .window_statistics(false)
+                .value_gestures(!self.fitted)
+                .persistence(self.folding.persistence.as_deref())
+                .grips(!self.picture.next())
+                .follow_zoomed(false);
                 if let Some(shaping) = self.stage.shaping_mut() {
                     graph = graph.shaping(&mut shaping.shape).names(&names);
                 }
