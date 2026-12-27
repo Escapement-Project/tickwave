@@ -67,6 +67,18 @@ impl<R: Read> Text<R> {
         }
     }
 
+    /// What is read and not yet taken. It may end inside a token.
+    pub(crate) fn held(&self) -> &[u8] {
+        &self.buf[self.at..self.len]
+    }
+
+    /// Takes the first `n` bytes of `held`.
+    pub(crate) fn skip(&mut self, n: usize) {
+        let taken = &self.buf[self.at..self.at + n];
+        self.line += taken.iter().filter(|&&b| b == b'\n').count() as u64;
+        self.at += n;
+    }
+
     /// The next run of bytes with no blank in it.
     pub(crate) fn token(&mut self) -> io::Result<Token<'_>> {
         loop {
