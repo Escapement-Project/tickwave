@@ -196,6 +196,18 @@ pub struct Match {
 }
 
 impl Match {
+    /// `item` alone, which says `says`.
+    pub(crate) fn of(item: &Item, says: String) -> Self {
+        Self {
+            id: item.id,
+            start: item.start,
+            end: item.end,
+            marked: condition(item),
+            says,
+            shown: 1,
+        }
+    }
+
     /// Its row of the List: as an item's (`Row::of`), headed by what it says.
     pub fn row(&self, schema: &Schema, map: &Mapping, timebase: Ratio, kinds: bool) -> text::Row {
         text::Row {
@@ -279,14 +291,7 @@ impl Finder {
             m.shown < SHOWN_AT_MOST
         });
         row.begun.push(Begun {
-            of: Match {
-                id: item.id,
-                start: item.start,
-                end: None,
-                marked: false,
-                says: label.clone(),
-                shown: 1,
-            },
+            of: Match::of(item, label.clone()),
             taken: 1,
         });
         let newest = row.begun.len() - 1;

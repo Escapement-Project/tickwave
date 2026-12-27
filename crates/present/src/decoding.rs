@@ -1855,6 +1855,17 @@ impl Running {
         }
     }
 
+    /// Where a derive of wire analysis lane `root`'s chain from `start` begins to read: at the
+    /// latest checkpoint by then, of the record where the chain takes those and else of the pass,
+    /// or at the chain's start before the first.
+    fn derives_from(&self, root: usize, start: Tick) -> Tick {
+        let id = self.lanes[root].id;
+        match self.checkpoints(root) {
+            Some(reading) => (reading.latest_at(id, start)).map_or(Tick::MIN, |c| c.entry.consumed),
+            None => self.host.derive_start(id, start),
+        }
+    }
+
     /// Whether a derive of `span` of wire analysis lane `root`'s chain may read what it takes
     /// (`Blocks::fit`), for the window `visible` where it's for one. With `out`, the ranges, read
     /// at once.
@@ -1867,16 +1878,14 @@ impl Running {
         out: Option<&mut Vec<(u64, u32)>>,
     ) -> Result<bool, NotYet> {
         let lane = &self.lanes[root];
-        let mut from = self.host.derive_start(lane.id, span.start);
+        let from = self.derives_from(root, span.start);
         let mut frame = None;
-        if recorded && let Record::Read { place, reading, .. } = &self.record {
-            // From the chain's start, where a chain held is held, before the first.
-            from = Tick::MIN;
-            if let Some(at) = reading.latest_at(lane.id, span.start) {
-                frame = (reading.opened.frame_at(at.frame))
-                    .map(|(offset, len)| (place.offset.saturating_add(offset), len));
-                from = at.entry.consumed;
-            }
+        if recorded
+            && let Record::Read { place, reading, .. } = &self.record
+            && let Some(at) = reading.latest_at(lane.id, span.start)
+        {
+            frame = (reading.opened.frame_at(at.frame))
+                .map(|(offset, len)| (place.offset.saturating_add(offset), len));
         }
         // Twice as far past the span as the host reads at first: its frontier passes the span's end
         // there, or it reads as far again.
@@ -3234,13 +3243,11 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
     /// what each says it takes from it.
     fn said_of_a_record(change: impl Fn(&mut rec::Head), recipe: &str) -> Vec<(String, String)> {
         use escapement_tickwave_decode::record;
-        use escapement_tickwave_format::auxiliary;
-        use escapement_tickwave_format::decode::{DecodeError, Footer};
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../testdata/decoders/swd-wait-runs.tickwave"
         );
-        let mut file = std::fs::read(path).unwrap();
+        let file = std::fs::read(path).unwrap();
         let open = |file: &[u8]| {
             let cache = escapement_tickwave_view::Cache::new(1 << 20);
             Arc::new(Recording::open(Arc::new(file.to_vec()), cache).unwrap())
@@ -3252,17 +3259,7 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
         let mut w = record::write_with(&open(&file), &made_for, &registry, o).unwrap();
         change(&mut w.head);
         let (payload, _) = rec::payload(&w.head, &w.density, &w.chains).unwrap();
-        let footer = Footer::parse(&file, file.len() as u64).unwrap();
-        let at = footer.trailer.footer_offset as usize;
-        let footer_record = &file[at..at + footer.trailer.footer_len as usize];
-        let fetch = |at: u64, len: u32| -> Result<Vec<u8>, DecodeError> {
-            Ok(file[at as usize..][..len as usize].to_vec())
-        };
-        let record = rec::record(&payload);
-        let placed =
-            auxiliary::place_decode_record(footer_record, &footer, Some(&record), fetch).unwrap();
-        file.truncate(placed.keep as usize);
-        file.extend_from_slice(&placed.tail);
+        let file = walk::tests::placed(file, &rec::record(&payload));
         let options = DecodeOptions::default();
         let recipe = Recipe::parse(recipe).unwrap();
         let recording = open(&file);
