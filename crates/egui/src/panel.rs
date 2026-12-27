@@ -472,22 +472,31 @@ pub(crate) struct Spans<'a> {
     pub finding: Option<&'a Finding>,
     pub find_line: &'a dyn Fn(usize) -> Option<String>,
     pub find_short: Option<String>,
-    /// What the box asked of the decode this frame: to find that, or with none, to let its find go.
-    pub find: &'a mut Option<Option<Sought>>,
-    /// What a tab asked of the decode this frame: a span of an analysis's chain decoded for it, or
-    /// with none, the span decoded let go. A span the decode refuses puts the List back on the
-    /// window (`PanelState::span`).
-    pub ask: &'a mut Option<Option<(SpanFor, usize, Range<i64>)>>,
     /// Whether previous, then next, may look past the window from the selected item, where the
     /// window's items hold none that way (`Decode::can_step`).
     pub beyond: [bool; 2],
     /// Whether the selected item comes from a provisional window.
     pub selected_provisional: bool,
-    /// Previous or next pressed in the Selected tab this frame, which the decode view takes
-    /// (`Decode::step`) in place of the panel's own step among the window's items.
-    pub step: &'a mut Option<Step>,
     /// The plot, which Escape in the panel gives the focus.
     pub back: egui::Id,
+}
+
+/// What the reader asked for in the panel this frame, for its decode view to do.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Requests {
+    /// To find that for the Find box, or with none, to let its find go.
+    pub find: Option<Option<Sought>>,
+    /// A span of an analysis's chain decoded for a tab, or with none, the span decoded let go. A
+    /// span the decode refuses puts the List back on the window (`PanelState::span`).
+    pub span: Option<Option<(SpanFor, usize, Range<i64>)>>,
+    /// Previous or next, in place of the panel's own step among the window's items.
+    pub step: Option<Step>,
+    /// To zoom to the selected item.
+    pub frame: bool,
+    /// A menu on the selected item in the List: where, and what its row is of (`Rows::told`).
+    pub menu: Option<(Pos2, Told)>,
+    /// The item it went to (`Panel::went`) is a row of the List.
+    pub from_list: bool,
 }
 
 /// A region that scrolls, `role` named `name`: one Tab stop, which keeps the arrow keys while it has
@@ -605,8 +614,6 @@ pub struct PanelState {
     /// The list shows only items holding a condition.
     conditions: bool,
     list: ListView,
-    /// The item the panel selected this frame is a row of the list.
-    pub(crate) from_list: bool,
     /// The text's offset and its view's height, as it last drew.
     text_view: (f32, f32),
     /// The focus was in the panel as the last frame ended. egui lets go of the focus as Escape
@@ -632,11 +639,7 @@ pub struct PanelState {
     find_focused: bool,
     /// The window as decoded for the Text, while that tab shows and the tracks count its items.
     pub(crate) windowed: Option<Texted>,
-    /// The reader asked to zoom to the selected item; its host takes it.
-    pub(crate) frame: bool,
-    /// Where the reader asked for a menu on the selected item in the List this frame, and what its
-    /// row is of (`Rows::told`).
-    pub(crate) menu: Option<(Pos2, Told)>,
+    pub(crate) requests: Requests,
     export_enabled: bool,
     export: Option<Export>,
 }
@@ -739,7 +742,7 @@ pub struct Panel<'a> {
     /// The recording's length, in the axis's ticks: as wide as an item's time gets.
     length: i64,
     /// What the List can list besides the window.
-    spans: Option<Spans<'a>>,
+    spans: Option<&'a Spans<'a>>,
 }
 
 impl<'a> Panel<'a> {
@@ -782,7 +785,7 @@ impl<'a> Panel<'a> {
     }
 
     /// What the List can list besides the window, for its "Items over" dropdown.
-    pub(crate) fn spans(mut self, spans: Spans<'a>) -> Self {
+    pub(crate) fn spans(mut self, spans: &'a Spans<'a>) -> Self {
         self.spans = Some(spans);
         self
     }
@@ -837,11 +840,8 @@ impl<'a> Panel<'a> {
             if self.state.collapsed {
                 self.let_text_go();
             }
-            if self.state.collapsed
-                && self.state.span.take().is_some()
-                && let Some(spans) = self.spans.as_mut()
-            {
-                *spans.ask = Some(None);
+            if self.state.collapsed && self.state.span.take().is_some() {
+                self.state.requests.span = Some(None);
             }
         }
     }
@@ -1050,7 +1050,7 @@ impl<'a> Panel<'a> {
         let mut behind = self.state.indexes.iter().any(|i| !i.current());
         // A span decoded for the panel, once it is, with what the analyses left, a few ids at
         // least.
-        let decoded = (self.spans.as_ref())
+        let decoded = (self.spans)
             .filter(|s| s.listing == Some(Listing::Listed))
             .and_then(|s| Some((s.tab?, s.store?)));
         if let Some((tab, store)) = decoded {
@@ -1079,13 +1079,13 @@ impl<'a> Panel<'a> {
             return;
         };
         let stored = (self.analyses.get(a)).and_then(|an| an.store.items().get(&id));
-        let held = self.spans.as_ref().map_or(stored, |s| s.held);
+        let held = self.spans.map_or(stored, |s| s.held);
         if let Some(item) = held {
             let reads = self.analyses.iter().map(|a| a.reads);
             let found = Found::of(&self.state.indexes, reads, at);
             let mut sel = selected::selected(&self.panelled(), &found, a, item, self.timebase);
             let unknown = |s: &Spans| present::unknown_end(item, s.selected_provisional);
-            if self.spans.as_ref().is_some_and(unknown) {
+            if self.spans.is_some_and(unknown) {
                 sel.status = present::END_UNKNOWN.to_owned();
             }
             let item = item.clone();
@@ -1100,14 +1100,14 @@ impl<'a> Panel<'a> {
             .or(self.state.selected.map(|(a, _)| a))
             .unwrap_or(0)
             .min(self.analyses.len() - 1);
-        let mut spans = self.spans.take();
+        let spans = self.spans;
         // A span decoded for another analysis than the one listed now, or let go for the text's:
         // decoded again for this one.
-        if let (Some(span), Some(spans)) = (self.state.span.as_mut(), spans.as_mut())
+        if let (Some(span), Some(spans)) = (self.state.span.as_mut(), spans)
             && (span.lane != listed || spans.tab != Some(SpanFor::List))
         {
             (span.lane, span.index) = (listed, Index::default());
-            *spans.ask = Some(Some((SpanFor::List, listed, span.axis.clone())));
+            self.state.requests.span = Some(Some((SpanFor::List, listed, span.axis.clone())));
         }
         let analyses = |panel: &mut Self, ui: &mut Ui| {
             let names = panel.analyses.iter().map(|a| a.name);
@@ -1119,11 +1119,11 @@ impl<'a> Panel<'a> {
         let words = ["More for the List", "Copy the rows", "Save rows as TSV…"];
         let (output, found) = self.head(ui, words, analyses, |panel, ui| {
             ui.horizontal_wrapped(|ui| {
-                if let Some(spans) = spans.as_mut() {
+                if let Some(spans) = spans {
                     panel.span_dropdown(ui, listed, spans);
                 }
                 panel.kinds(ui, listed, panel.analyses[listed].schema);
-                let spans = spans.as_mut()?;
+                let spans = spans?;
                 if ui.available_size_before_wrap().x < FIND {
                     ui.end_row();
                 }
@@ -1133,8 +1133,7 @@ impl<'a> Panel<'a> {
         });
         let (list, item) = self.parts(ui, room);
         let ui = &mut Self::within(ui, list);
-        self.rows(ui, listed, (found, output), spans.as_ref(), pointed);
-        self.spans = spans;
+        self.rows(ui, listed, (found, output), pointed);
         item
     }
 
@@ -1145,7 +1144,6 @@ impl<'a> Panel<'a> {
         ui: &mut Ui,
         listed: usize,
         (found, output): (Option<Vec<&'a Match>>, Option<Output>),
-        spans: Option<&Spans<'a>>,
         pointed: &mut Pointed,
     ) {
         let schema = self.analyses[listed].schema;
@@ -1154,13 +1152,13 @@ impl<'a> Panel<'a> {
         let finding = found.is_some();
         let rows = match found {
             Some(found) => {
-                if let Some(spans) = spans {
+                if let Some(spans) = self.spans {
                     self.find_line(ui, spans, found.len());
                 }
-                let short = spans.and_then(|s| s.find_short.clone());
+                let short = self.spans.and_then(|s| s.find_short.clone());
                 Ok((Rows::Found(found), short))
             }
-            None => self.items_listed(listed, &hidden, spans),
+            None => self.items_listed(listed, &hidden),
         };
         let (rows, none) = match rows {
             Ok(read) => read,
@@ -1189,12 +1187,12 @@ impl<'a> Panel<'a> {
         }
         if let Some((list, menu)) = drawn {
             self.state.find_fresh &= !finding;
-            self.state.from_list = pointed.go.is_some();
+            self.state.requests.from_list = pointed.go.is_some();
             // A menu's item is selected where the window stands.
             if menu.is_some() {
                 self.state.selected = list.active;
             }
-            (self.state.list, self.state.menu) = (list, menu);
+            (self.state.list, self.state.requests.menu) = (list, menu);
         }
     }
 
@@ -1206,9 +1204,8 @@ impl<'a> Panel<'a> {
         &'s self,
         listed: usize,
         hidden: &'s [KindId],
-        spans: Option<&Spans<'a>>,
     ) -> Result<(Rows<'s>, Option<String>), Option<String>> {
-        let an = &self.analyses[listed];
+        let (an, spans) = (&self.analyses[listed], self.spans);
         let (index, store) = match (&self.state.span, spans) {
             (Some(span), Some(spans)) => {
                 // Its length to the analysis's times' resolution, as `Running::span_line` gives the
@@ -1381,7 +1378,7 @@ impl<'a> Panel<'a> {
         &mut self,
         ui: &mut Ui,
         listed: usize,
-        spans: &mut Spans<'a>,
+        spans: &Spans<'a>,
     ) -> Option<Vec<&'a Match>> {
         let id = ui.make_persistent_id("panel find");
         if self.state.find_focused
@@ -1413,7 +1410,7 @@ impl<'a> Panel<'a> {
             self.state.find_fresh = true;
             self.state.unsought = None;
             self.state.sought.clone_from(&want);
-            *spans.find = Some(want.clone());
+            self.state.requests.find = Some(want.clone());
             return want.map(|_| vec![]);
         }
         want?;
@@ -1448,7 +1445,7 @@ impl<'a> Panel<'a> {
     /// The List's "Items over" dropdown: the window, and each span there is to list besides it, the
     /// one listed while it is, whatever the marks do since. A span chosen is decoded for analysis
     /// `a`; the window chosen lets the span go.
-    fn span_dropdown(&mut self, ui: &mut Ui, a: usize, spans: &mut Spans<'_>) {
+    fn span_dropdown(&mut self, ui: &mut Ui, a: usize, spans: &Spans<'_>) {
         let now = self.state.span.as_ref();
         let over = now.map_or(Over::Window, |s| s.over);
         let item =
@@ -1496,7 +1493,7 @@ impl<'a> Panel<'a> {
             lane: a,
             index: Index::default(),
         });
-        *spans.ask = Some(at.map(|axis| (SpanFor::List, a, axis)));
+        self.state.requests.span = Some(at.map(|axis| (SpanFor::List, a, axis)));
     }
 
     /// The List's Kinds button: a list of analysis `a`'s kinds, filtered as typed, each ticked
@@ -1634,7 +1631,7 @@ impl<'a> Panel<'a> {
     /// the window's items: asked for once the window has stood for a frame, and again as it moves
     /// and as the decode starts again, which lets it go. Not where the decode refused it.
     fn window_text(&mut self, ctx: &egui::Context, a: usize) -> bool {
-        let Some(spans) = (self.spans.as_mut()).filter(|s| s.counted.get(a) == Some(&true)) else {
+        let Some(spans) = (self.spans).filter(|s| s.counted.get(a) == Some(&true)) else {
             self.let_text_go();
             return false;
         };
@@ -1645,8 +1642,7 @@ impl<'a> Panel<'a> {
         self.state.windowed = Some(match had {
             Some(t) if same(&t) && t.asked && held => t,
             Some(t) if same(&t) => {
-                *spans.ask = Some(Some((SpanFor::Text, a, t.axis.clone())));
-                spans.listing = None;
+                self.state.requests.span = Some(Some((SpanFor::Text, a, t.axis.clone())));
                 Texted {
                     asked: true,
                     index: Index::default(),
@@ -1678,10 +1674,9 @@ impl<'a> Panel<'a> {
     /// Lets go of the window decoded for the Text, where it was.
     fn let_text_go(&mut self) {
         if self.state.windowed.take().is_some_and(|t| t.asked)
-            && let Some(spans) = self.spans.as_mut()
-            && spans.tab == Some(SpanFor::Text)
+            && self.spans.is_some_and(|s| s.tab == Some(SpanFor::Text))
         {
-            *spans.ask = Some(None);
+            self.state.requests.span = Some(None);
         }
     }
 
@@ -1731,11 +1726,13 @@ impl<'a> Panel<'a> {
         pointed: &mut Pointed,
     ) {
         let windowed = self.window_text(ui.ctx(), chosen);
-        let index = match (&self.state.windowed, &self.spans) {
+        let index = match (&self.state.windowed, self.spans) {
             (Some(t), Some(spans)) if windowed => {
                 let ticks = t.axis.end - t.axis.start;
                 let length = format_interval(ticks, self.timebase, self.analyses[chosen].map.m());
-                let listing = spans.listing.filter(|_| t.asked);
+                // What stands is of the span before, where another was asked for just now.
+                let stands = t.asked && self.state.requests.span.is_none();
+                let listing = spans.listing.filter(|_| stands);
                 let (read, most) = (t.index.read(), spans.at_most);
                 let says = span_says(SpanFor::Text, listing, read, &length, most);
                 let refused = matches!(listing, Some(Listing::TooMany(_)));
@@ -1769,8 +1766,8 @@ impl<'a> Panel<'a> {
             output.write(ui.ctx(), &mut self.state.export, name, text);
         }
         if let Some(none) = text_empty(index.read(), index.lines(kind).len()) {
-            let stopped = (self.spans.as_ref().filter(|_| index.read()))
-                .and_then(|s| s.stopped.get(chosen)?.clone());
+            let stopped =
+                (self.spans.filter(|_| index.read())).and_then(|s| s.stopped.get(chosen)?.clone());
             self.note(ui, stopped.unwrap_or(none.into()));
             return;
         }
@@ -1901,7 +1898,7 @@ impl<'a> Panel<'a> {
             Some((k, cell))
         });
         // Of the window decoded for the Text, where the tracks only count it.
-        let decoded = (self.spans.as_ref())
+        let decoded = (self.spans)
             .filter(|s| s.tab == Some(SpanFor::Text))
             .and_then(|s| s.store);
         let held = |id| {
@@ -1954,8 +1951,8 @@ impl<'a> Panel<'a> {
         // step may look past the window, and goes through the view.
         let mut acts = Self::within(ui, foot.shrink2(vec2(sides, over)));
         let pressed = self.acts(&mut acts, a, sel);
-        match (pressed, self.spans.as_mut()) {
-            (Some((step, _)), Some(spans)) => *spans.step = Some(step),
+        match (pressed, self.spans) {
+            (Some((step, _)), Some(_)) => self.state.requests.step = Some(step),
             (Some((_, near)), None) => pointed.go = near.map(|id| (a, id)),
             (None, _) => {}
         }
@@ -1978,7 +1975,7 @@ impl<'a> Panel<'a> {
     /// Previous and next, joined, and the ⋯ menu of the item selected, of analysis `a`: which of
     /// the two was pressed, and the item of its kind it goes to among those the panel has read.
     fn acts(&mut self, ui: &mut Ui, a: usize, sel: &Selected) -> Option<(Step, Option<Id>)> {
-        let beyond = self.spans.as_ref().map_or([false; 2], |s| s.beyond);
+        let beyond = self.spans.map_or([false; 2], |s| s.beyond);
         let kind = &sel.kind;
         let ways = [
             (Step::Previous, sel.previous, format!("◂ previous {kind}")),
@@ -1997,7 +1994,7 @@ impl<'a> Panel<'a> {
                     let name = export_name(self.analyses[a].id, "-item.txt", "item.txt");
                     output.write(ui.ctx(), &mut self.state.export, name, sel.as_text());
                 }
-                self.state.frame |= menu_item(ui, true, Button::new("Zoom to it"));
+                self.state.requests.frame |= menu_item(ui, true, Button::new("Zoom to it"));
             });
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 joined(ui, |ui| {
@@ -2193,6 +2190,7 @@ impl<'a> Panel<'a> {
 
 impl Widget for Panel<'_> {
     fn ui(mut self, ui: &mut Ui) -> Response {
+        self.state.requests = Requests::default();
         self.read(ui.ctx());
         self.keep();
         if self.state.selected.is_some() {
@@ -2200,7 +2198,7 @@ impl Widget for Panel<'_> {
         }
         // A popup or menu open as the frame began takes this frame's Escape.
         let popup = Popup::is_any_open(ui.ctx());
-        let back = self.spans.as_ref().map(|s| s.back);
+        let back = self.spans.map(|s| s.back);
         let size = match self.seat {
             Seat::Under(h) => vec2(ui.available_width(), Self::reserved_height(self.state, h)),
             Seat::Beside(w) => vec2(Self::reserved(self.state, w), ui.available_height()),
@@ -2215,7 +2213,6 @@ impl Widget for Panel<'_> {
             self.collapse(&mut Self::within(ui, rect), control);
         }
         let mut pointed = Pointed::default();
-        self.state.from_list = false;
         if self.open() {
             if !self.state.text {
                 self.let_text_go();
