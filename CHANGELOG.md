@@ -210,6 +210,10 @@ value wraps inside the panel.
 A decoded item's bits are outlined as strongly as the item, in both viewers and in `tickwave render`'s
 figures. At night, the row all but vanished as you zoomed in.
 
+The native viewer draws a dense analog trace with about 40% less work, so it keeps up better on a
+large screen. Two marks in one place no longer add up: a flat stretch is as dark zoomed out as it is
+zoomed in, and a gap one pixel wide shows in it.
+
 A decoded row no longer goes empty for a moment in the native viewer while you zoom. Until the items of
 the new stretch are decoded, it shows how many there are.
 

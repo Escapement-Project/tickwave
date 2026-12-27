@@ -147,7 +147,7 @@
   "crates/egui/src/draw.rs axes": 107,
   "crates/egui/src/draw.rs lane": 124,
   "crates/egui/src/draw.rs lane_ink": 154,
-  "crates/egui/src/draw.rs paint": 110,
+  "crates/egui/src/draw.rs paint": 105,
   "crates/egui/src/graph.rs Graph::cursor_input": 93,
   "crates/egui/src/graph.rs Graph::handles": 138,
   "crates/egui/src/graph.rs Graph::layout": 117,
