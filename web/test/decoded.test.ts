@@ -271,6 +271,22 @@ test("two lines' words at once draw their bits a row each, and a track cut to on
   assert.deepEqual(cut([item(0, 0)]), [["MOSI bits", []]], "no word: a row for the bits all the same");
 });
 
+test("an item's bits are outlined as its box is, as zoomed out both rows are filled in the same ink", () => {
+  const spec: TrackSpec = { id: "swd", label: "", lanes: 1, bits: [["bits", [0]]], rows: [], spans: [], roles: [] };
+  const word: ItemAnswer = { ...item(0, 0, 10, 90), parts: [{ start: 10, end: 90, role: null, texts: ["", "", ""], elements: null }] };
+  const { ctx, strips } = recorder();
+  drawTracks({
+    ctx, palette, rows: [{ analysis: 0, spec, top: 0, height: 2 * LANE_PX, alpha: 1 }],
+    answers: [{ lane: answer([word]), columns: { x0: 0, per: 1, count: 100 } }],
+    plotLeft: 0, plotRight: 100, dpr: 1, view: { start: 0, end: 100 },
+    timebase: { num: 1_000_000_000, den: 1 }, xAt: (t) => t, measure,
+    font: () => "", labelPx: 12, openMark: true, roleColour: () => null, selected: null,
+  });
+  const picture = painted(strips, 2 * LANE_PX);
+  assert.ok(picture.slice(0, LANE_PX).some((line) => line !== ""), "the box is drawn");
+  assert.deepEqual(picture.slice(LANE_PX), picture.slice(0, LANE_PX));
+});
+
 test("a track's name and its first row's keep apart in a names column narrower than they are, the track's name shown wherever the column holds it", () => {
   const rounded = (d: Drawn | undefined) => d && { text: d.text, at: d.at.map((x) => Number(x.toFixed(2))), squeeze: Number(d.squeeze.toFixed(2)) };
   // "SWD sessions" is 84 px and "sessions" 56: with the 12 px between them and 14 of margin, they
