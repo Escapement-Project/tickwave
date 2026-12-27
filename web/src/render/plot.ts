@@ -50,6 +50,7 @@ import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
 import { drawMarks, flagsOf, heldAt, type Flag } from "./marks.ts";
 import { looks } from "./shade.ts";
+import { drawSheet, inkOf } from "./strips.ts";
 import { digitalTrace, FillPen, type Fills, type Pen } from "./trace.ts";
 import { EDGES_AT_MOST, grain, shareOf, Track, type Layer, type Tile } from "./track.ts";
 
@@ -283,9 +284,6 @@ const KEY_GAP = 4;
 const MARKS_GAP = 10;
 /** What the row of a channel this version can't read says. */
 export const UNAVAILABLE = "unavailable to this version";
-/** The fills strips a plot keeps: more than the pieces and colours a row's stretches take turns
- * at. */
-const STRIPS = 8;
 /** A zoom step's ease, in milliseconds, in a view and an inset. */
 export const EASE_MS = 150;
 /** Opacity of a track the reader is moving, at the place it would land. */
@@ -448,9 +446,6 @@ export class Plot {
    * head band with the group's name. Empty: no heads. */
   groups: ReadonlyMap<number, string> = new Map();
   #palette: Palette | null = null;
-  /** Where a row's fills are put before they are drawn (`#drawFills`): a few strips, each holding
-   * one piece's fills in one colour, the one used last first. */
-  #strips: { ctx: CanvasRenderingContext2D; holds: Fills | null; colour: string }[] = [];
   #layout: Layout | null = null;
   #view = { start: 0, end: 1 };
   /** A zoom step under way: the window drawn goes from `from` to `to` over `ms` from `t0`. */
@@ -1398,6 +1393,8 @@ export class Plot {
     // Rows, each group's under its head.
     this.#drawHeads();
     for (const r of l.rows) this.#drawRow(r, grid, revealX);
+    // Every box's ends go through this scale.
+    const [{ start }, per] = [this.view, this.perPx];
     this.#boxes =
       l.decoded.length > 0
         ? drawTracks({
@@ -1408,9 +1405,10 @@ export class Plot {
             kept: this.decoded.kept,
             plotLeft: l.plotLeft,
             plotRight: l.plotRight,
+            dpr,
             view: this.view,
             timebase: this.info!.timebase,
-            xAt: (t) => this.xAt(t),
+            xAt: (t) => l.plotLeft + (t - start) / per,
             measure: (text, font) => this.measure(text, font),
             font: (px, weight, family) => this.#font(px, weight, family),
             labelPx: this.config.labelPx,
@@ -1780,7 +1778,9 @@ export class Plot {
     // dash's phase from its own start.
     const decodedRow = this.decoded.paint.has(c.name);
     const groups = new Map<string, Stretch[]>();
-    for (const s of stretches) {
+    const weights = [...new Set(stretches.map((s) => s.weight))];
+    const inked = weights.some((weight) => piecesAt(width(weight)).some((piece) => piece.lines.length > 0 || piece.fill));
+    for (const s of inked ? stretches : []) {
       const key = s.dash || !decodedRow ? `${groups.size}` : `${s.colour}\n${s.weight}\n${s.alpha}`;
       const g = groups.get(key);
       if (g) g.push(s);
@@ -1792,7 +1792,7 @@ export class Plot {
       ctx.lineWidth = lw;
       // A dash is in line widths, the role's weight included.
       ctx.setLineDash(dash ? dash.map((d) => d * lw) : []);
-      for (const { px0, px1, lines, fill, fills, steep, coarse } of piecesAt(lw)) {
+      for (const { px0, px1, lines, fill, steep, coarse } of piecesAt(lw)) {
         const spans: [number, number][] = [];
         for (const s of group) {
           const a = Math.max(px0, s.px0);
@@ -1820,7 +1820,6 @@ export class Plot {
           for (const line of lines) if (spans.some(([a, b]) => line.x1 > a && line.x0 < b)) ctx.stroke(line.path);
         }
         ctx.fillStyle = colour;
-        if (fills) this.#drawFills(fills, colour);
         ctx.globalAlpha = (coarse ? UNRESOLVED_ALPHA : 1) * alpha;
         if (fill && dash && lines.length === 0) {
           // An analog trace drawn as columns' bands has no line to dash: its fill takes the dash
@@ -1835,6 +1834,10 @@ export class Plot {
         } else if (fill) ctx.fill(fill);
         ctx.restore();
       }
+    }
+    for (const weight of weights) {
+      const over = stretches.filter((s) => s.weight === weight);
+      for (const { fills } of piecesAt(width(weight))) if (fills) this.#drawFills(fills, over);
     }
     ctx.restore();
 
@@ -1887,10 +1890,12 @@ export class Plot {
     const decoded = this.decoded.paint.get(channel) ?? [];
     const mark = decoded.some((d) => d.provisional) ? PROVISIONAL : "";
     for (const d of decoded) {
-      const pale = d.provisional ? PROVISIONAL : "";
-      for (const [role, start, end] of d.spans) {
-        const name = d.roles[role];
-        if (name !== undefined) spans.push({ from: Math.round(this.xAt(start) * dpr), to: Math.round(this.xAt(end) * dpr), role: name + pale });
+      const names = d.provisional ? d.roles.map((name) => name + PROVISIONAL) : d.roles;
+      for (const paint of d.spans) {
+        for (let i = 0; i < paint.length; i += 3) {
+          const role = names[paint[i]];
+          if (role !== undefined) spans.push({ from: Math.round(this.xAt(paint[i + 1]) * dpr), to: Math.round(this.xAt(paint[i + 2]) * dpr), role });
+        }
       }
     }
     const declared = this.annotations?.declared.roles ?? [];
@@ -1957,45 +1962,20 @@ export class Plot {
     };
   }
 
-  /**
-   * A row's fills in `colour`: each layer a strip of one-pixel columns at their alphas, drawn
-   * stretched to the layer's depth. One image a piece, where a path of a rectangle a column cost a
-   * browser's rasteriser by the rectangle; and one a piece and colour, so the stretches that
-   * annotations split a row into share it. A piece and colour not on a strip takes the one used
-   * least lately.
-   */
-  #drawFills({ fills, left, layers }: Strips, colour: string): void {
-    const ctx = this.#ctx;
-    const n = fills.band.length;
-    const held = this.#strips.findIndex((s) => s.holds === fills && s.colour === colour);
-    let strip = held >= 0 ? this.#strips.splice(held, 1)[0] : this.#strips.length < STRIPS ? null : this.#strips.pop()!;
-    if (!strip || strip.ctx.canvas.width !== n) {
-      const canvas = Object.assign(document.createElement("canvas"), { width: n, height: layers.length });
-      strip = { ctx: canvas.getContext("2d")!, holds: null, colour };
-    }
-    this.#strips.unshift(strip);
-    if (strip.holds !== fills || strip.colour !== colour) {
-      const [r, g, b, a] = rgba(colour);
-      const image = new ImageData(n, layers.length);
-      const d = image.data;
-      [fills.band, fills.high, fills.low].forEach((alpha, row) => {
-        for (let c = 0, o = 4 * row * n; c < n; c++, o += 4) {
-          if (alpha[c] === 0) continue;
-          d[o] = r;
-          d[o + 1] = g;
-          d[o + 2] = b;
-          d[o + 3] = a * alpha[c];
-        }
+  /** A row's fills over `stretches`, each column in the look of the stretch it lies in: a row can
+   * have a thousand, a role a part of a decoded wire. */
+  #drawFills({ fills, left, layers }: Strips, stretches: readonly Stretch[]): void {
+    const columns = fills.band.length;
+    const pixels = new Uint32Array(columns * layers.length);
+    for (const { px0, px1, colour, alpha } of stretches) {
+      const paint = rgba(colour);
+      const ink = inkOf(paint);
+      const [from, to] = [Math.max(0, px0 - left), Math.min(columns, px1 - left)];
+      [fills.band, fills.high, fills.low].forEach((of, row) => {
+        for (let c = from; c < to; c++) if (of[c] > 0) pixels[row * columns + c] = ink | ((paint[3] * alpha * of[c] + 0.5) << 24);
       });
-      strip.ctx.putImageData(image, 0, 0);
-      [strip.holds, strip.colour] = [fills, colour];
     }
-    ctx.save();
-    ctx.imageSmoothingEnabled = false;
-    layers.forEach(([y, depth], row) => {
-      if (depth > 0) ctx.drawImage(strip.ctx.canvas, 0, row, n, 1, left, y, n, depth);
-    });
-    ctx.restore();
+    drawSheet(this.#ctx, pixels, columns, left, layers.map(([y, depth], row) => [row, y, depth]));
   }
 
   /** Draws one run of analog row `r`'s samples, ticks `from` to `to`, into `piece`. */

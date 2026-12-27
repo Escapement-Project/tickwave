@@ -824,3 +824,40 @@ for (const [decode, src] of [
     expect(failed).toEqual([]);
   });
 }
+
+test("on paper, the boxes are drawn as shapes, which print sharp, and look as they do on the screen", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  await page.addInitScript(() => {
+    const w = window as unknown as { images: number };
+    const P = CanvasRenderingContext2D.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
+    const { clearRect, drawImage } = P;
+    P.clearRect = function (...a) {
+      w.images = 0;
+      return clearRect.apply(this, a);
+    };
+    P.drawImage = function (...a) {
+      w.images++;
+      return drawImage.apply(this, a);
+    };
+  });
+  // Close enough that the channels' rows have lines alone.
+  await page.goto(`${VIEW}?open&src=${LONG}&window=25500us%2025530us`);
+  /** The images the last draw took, and how dark over white it left each pixel. */
+  const drawn = () =>
+    page.locator("#v").evaluate(async (v) => {
+      await (v as HTMLElement & { settled(): Promise<void> }).settled();
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const { images } = window as unknown as { images: number };
+      const canvas = v.shadowRoot!.querySelector("canvas")!;
+      const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+      return { images, dark: Array.from({ length: data.length / 4 }, (_, i) => ((255 - data[4 * i]) * data[4 * i + 3]) / 255) };
+    });
+  const screen = await drawn();
+  expect(screen.images).toBeGreaterThan(0);
+  await page.emulateMedia({ media: "print" });
+  const paper = await drawn();
+  expect(paper.images).toBe(0);
+  expect(paper.dark.length).toBe(screen.dark.length);
+  // But for how finely a browser counts a pixel's share.
+  expect(screen.dark.filter((d, i) => Math.abs(d - paper.dark[i]) > 8).length).toBe(0);
+});

@@ -55,7 +55,7 @@ const analyses = {
 
 /** What a window holds: an item over it, and its paint. */
 const lanes = (w: { start: number; end: number }): LaneAnswer[] =>
-  [{ analysis: 0, settled: null, lost: [], stopped: null, provisional: false, deriving: false, skipped: false, items: [{ key: { anchor: w.start, kind: 0, disc: 0 }, start: w.start, end: w.end }], paint: [[0, w.start, w.end]] }] as unknown as LaneAnswer[];
+  [{ analysis: 0, settled: null, lost: [], stopped: null, provisional: false, deriving: false, skipped: false, items: [{ key: { anchor: w.start, kind: 0, disc: 0 }, start: w.start, end: w.end }], paint: Float64Array.of(0, w.start, w.end) }] as unknown as LaneAnswer[];
 
 /** The i-th window of a pan: 100 ticks, 10 on from the last. */
 const at = (i: number) => ({ start: i * 10, end: i * 10 + 100 });
@@ -133,7 +133,7 @@ test("the answers drawn for other windows are kept newest first, four at most, e
 test("what an answer kept painted shows outside the windows of those newer than it, under them", async () => {
   const { d } = await bound();
   for (const i of [0, 1, 2]) await answered(d, at(i));
-  assert.deepEqual(d.paint.get("SWDIO")![0].spans, [
+  assert.deepEqual(d.paint.get("SWDIO")![0].spans.map((s) => Array.from(s)), [
     [0, 0, 10],
     [0, 10, 20],
     [0, 20, 120],
@@ -264,7 +264,7 @@ test("an answer posted for a window left behind, which nothing takes, still give
   const { d, key } = await bound();
   const packer = new Posted();
   /** The answers for windows `at(i)`, an item every 10 ticks, as the worker posts them. */
-  const packed = (i: number) => structuredClone(packer.pack(key, [{ ...lanes(at(i))[0], items: Array.from({ length: 10 }, (_, k) => lanes(at(i + k))[0].items![0]) }]));
+  const packed = (i: number) => structuredClone(packer.pack(key, [{ ...lanes(at(i))[0], paint: [], items: Array.from({ length: 10 }, (_, k) => lanes(at(i + k))[0].items![0]) }]));
   const first = ask(d, at(0));
   await answers(first, packed(0));
   const second = ask(d, at(1));

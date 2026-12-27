@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Posted } from "../src/decode/posted.ts";
-import { byKey, type ItemAnswer, type LaneAnswer, type PostedLane } from "../src/decode/protocol.ts";
+import { byKey, type ItemAnswer, type LaneAnswer, type PostedLane, type SessionLane } from "../src/decode/protocol.ts";
 
 /** An item from `start`, with a part and its bits. */
 const item = (start: number, more: Partial<ItemAnswer> = {}): ItemAnswer => ({
@@ -22,7 +22,7 @@ const item = (start: number, more: Partial<ItemAnswer> = {}): ItemAnswer => ({
   parts: [{ start, end: start + 4, role: 1, texts: ["0x1", "1", ""], elements: [[start, start + 1, "1"]] }],
   ...more,
 });
-const lane = (analysis: number, items?: ItemAnswer[]): LaneAnswer => ({
+const lane = (analysis: number, items?: ItemAnswer[]): Omit<LaneAnswer, "paint"> => ({
   analysis,
   settled: null,
   lost: [],
@@ -37,7 +37,7 @@ const lane = (analysis: number, items?: ItemAnswer[]): LaneAnswer => ({
 const over = (from: number, to: number): ItemAnswer[] => Array.from({ length: (to - from) / 10 }, (_, i) => item(from + i * 10));
 
 /** A worker and a page: what `lanes` comes out as, and what crossed. */
-function wire(): (lanes: LaneAnswer[]) => { out: LaneAnswer[]; crossed: PostedLane[] } {
+function wire(): (lanes: SessionLane[]) => { out: LaneAnswer[]; crossed: PostedLane[] } {
   const [worker, page] = [new Posted(), new Posted()];
   return (lanes) => {
     const crossed = structuredClone(worker.pack("a", lanes));
@@ -58,6 +58,12 @@ test("a panned window posts only the items it brings in; those it keeps are the 
   const back = post([lane(0, over(0, 100))]);
   assert.deepEqual(whole(back.crossed).map((i) => (i as ItemAnswer).start), [0, 10]);
   assert.deepEqual(back.out, [lane(0, over(0, 100))]);
+});
+
+test("an answer's paint comes as one array of numbers, span after span, beside its items or its counts", () => {
+  const post = wire();
+  const paint = [[0, 5, 9], [1, 9, 40]] as const;
+  for (const each of [lane(0, over(0, 100)), lane(1)]) assert.deepEqual(post([{ ...each, paint }]).out, [{ ...each, paint: Float64Array.of(0, 5, 9, 1, 9, 40) }]);
 });
 
 test("an item that changed since it was posted comes as it now is", () => {
@@ -85,7 +91,7 @@ test("answers of some analyses alone, crowded ones, and items gone and come back
   let seed = 1;
   const draw = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
   for (let n = 0; n < 300; n++) {
-    const lanes: LaneAnswer[] = [];
+    const lanes: SessionLane[] = [];
     for (let k = 0; k < 3; k++) {
       if (draw(4) === 0) continue;
       const from = draw(20) * 10;

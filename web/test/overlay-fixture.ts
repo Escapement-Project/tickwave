@@ -71,7 +71,7 @@ export async function drawn(
   s = source(),
 ): Promise<{ plot: Plot; d: Drawn; frame: () => boolean; s: MemorySource }> {
   const { frame } = browser(t);
-  const d: Drawn = { texts: [], strokes: [], rects: [], clips: [] };
+  const d: Drawn = { texts: [], strokes: [], rects: [], clips: [], strips: [] };
   const plot = new Plot({ getContext: () => context(d), style: {}, width: 0, height: 0, after: () => {} } as unknown as HTMLCanvasElement, {
     axis: false,
     lanes: 0,
@@ -95,6 +95,7 @@ export async function drawn(
   d.strokes.length = 0;
   d.rects!.length = 0;
   d.clips!.length = 0;
+  d.strips!.length = 0;
   plot.drawNow();
   return { plot, d, frame, s };
 }

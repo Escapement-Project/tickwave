@@ -302,6 +302,9 @@ export type DecodePush =
  * its place there (`posted.ts`). */
 export type PostedLane = Omit<LaneAnswer, "items"> & { readonly items?: readonly (ItemAnswer | number)[] };
 
+/** An analysis's answer as the session writes it, its paint a `[role, start, end]` a span. */
+export type SessionLane = Omit<LaneAnswer, "paint"> & { readonly paint?: readonly (readonly [number, number, number])[] };
+
 export type FromDecodeWorker = DecodeReply | Exclude<DecodePush, { push: "window" }> | { push: "window"; key: string; gen: number; lanes: PostedLane[] };
 
 /** The default for each read's timeout, ms: a read blocks the worker until it ends. */
@@ -630,8 +633,8 @@ export interface LaneAnswer {
   readonly waits: number | null;
   readonly density?: { readonly rows: readonly DensityRow[] };
   readonly items?: readonly ItemAnswer[];
-  /** [role, start, end] */
-  readonly paint?: readonly (readonly [number, number, number])[];
+  /** Who drives the wire, flat: a role, where it starts and where it ends, and so on. */
+  readonly paint?: Float64Array;
 }
 
 /** An item, by its analysis and key, and its span on the axis, where the store holds it. */

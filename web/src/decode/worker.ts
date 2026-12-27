@@ -29,7 +29,7 @@ import {
   type Finding,
   type FoundPage,
   type FromDecodeWorker,
-  type LaneAnswer,
+  type SessionLane,
   type PersistState,
   type ListPage,
   type Progress,
@@ -723,7 +723,7 @@ function push(o: Open, changed: boolean, now: boolean): void {
   }
   if ((changed || moved || o.refresh) && o.answered === o.gen && !o.session.deriving()) {
     o.refresh = false;
-    post({ push: "window", key: o.key, gen: o.gen, lanes: posted.pack(o.key, JSON.parse(o.session.answer()) as LaneAnswer[]) });
+    post({ push: "window", key: o.key, gen: o.gen, lanes: posted.pack(o.key, JSON.parse(o.session.answer()) as SessionLane[]) });
   } else if (changed) pushTaken(o);
 }
 
@@ -734,7 +734,7 @@ function pushTaken(o: Open): void {
   const taken = (JSON.parse(o.session.taken()) as number[]).filter((k) => !o.sent.has(k));
   if (taken.length === 0) return;
   for (const k of taken) o.sent.add(k);
-  post({ push: "window", key: o.key, gen: o.gen, lanes: posted.pack(o.key, JSON.parse(o.session.answerOf(JSON.stringify(taken))) as LaneAnswer[]) });
+  post({ push: "window", key: o.key, gen: o.gen, lanes: posted.pack(o.key, JSON.parse(o.session.answerOf(JSON.stringify(taken))) as SessionLane[]) });
 }
 
 /** Pushes the aliases that changed since the bind's answer or the last push, where any did. */
@@ -1123,7 +1123,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       o.answered = m.gen;
       // It may have needed nothing of what a window before it couldn't read.
       recovered(o);
-      const answer = JSON.parse(o.session.answer()) as LaneAnswer[];
+      const answer = JSON.parse(o.session.answer()) as SessionLane[];
       const t2 = performance.now();
       o.last = { fetchMs: t1 - t0, deriveMs: t2 - t1, ahead: { requests: o.store.counts.ahead.requests - requests, bytes: o.store.counts.ahead.bytes - bytes } };
       return answer;
@@ -1327,7 +1327,7 @@ async function run(m: DecodeRequest): Promise<void> {
   try {
     if (panic) throw failure(null);
     const value = await handle(m, controller.signal);
-    reply = m.op === "window" ? { id: m.id, ok: true, key: m.key, lanes: posted.pack(m.key, value as LaneAnswer[]) } : { id: m.id, ok: true, value };
+    reply = m.op === "window" ? { id: m.id, ok: true, key: m.key, lanes: posted.pack(m.key, value as SessionLane[]) } : { id: m.id, ok: true, value };
   } catch (err) {
     const e = controller.signal.aborted && !(err instanceof DOMException) ? aborted() : failure(err);
     reply = { id: m.id, ok: false, name: e.name, message: e.message };
