@@ -19,6 +19,7 @@
 //!   paints by who drives them (`driver_paint`).
 //! - `selected`: the side panel's Selected tab, as text.
 //! - `find`: items by what a reader types, in the order their words stand along a row.
+//! - `rows`: which rows a view has, its decoders' folded or not.
 //! - `rank`: a filtered list's choices ranked against what a reader typed.
 //!
 //! A view fits the text to its widths and draws it. Where a choice turns on a width, as whether a
@@ -36,6 +37,7 @@ mod index;
 mod layout;
 pub mod pass;
 mod rank;
+pub mod rows;
 pub mod selected;
 mod text;
 
