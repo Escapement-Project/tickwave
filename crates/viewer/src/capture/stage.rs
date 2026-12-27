@@ -1,5 +1,6 @@
+use super::Capture;
 use super::followed::Followed;
-use crate::capture_list::{Saved, Shaping};
+use crate::capture_list::{Shaping, said};
 use crate::merge::Merging;
 
 /// What a capture shown is, which says what its bar and its list hold and what Save writes.
@@ -16,6 +17,24 @@ pub enum Stage {
     Merge { merging: Merging, shaping: Shaping },
     /// A recording Save wrote from a shaped capture, which Shape again puts away for it.
     Saved(Saved),
+}
+
+/// A recording Save wrote from a capture or a merge, while what it came from waits to be shaped
+/// again, and what its conversion or merge found.
+pub struct Saved {
+    pub again: Box<Capture>,
+    pub took: String,
+    pub stored: String,
+    /// What Save says of the notes and decoders it carried, where it carried any.
+    pub carried: Option<String>,
+}
+
+impl Saved {
+    /// What the Save's conversion found, and what it carried.
+    pub fn found(&self) -> Option<String> {
+        let carried = self.carried.as_deref().unwrap_or_default();
+        said([&self.took, &self.stored, carried])
+    }
 }
 
 impl Stage {

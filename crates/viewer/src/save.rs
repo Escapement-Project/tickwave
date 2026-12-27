@@ -16,7 +16,7 @@ use escapement_tickwave_files::{Staged, same_file};
 use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::edit::{self, Op};
 use escapement_tickwave_format::header::Header;
-use escapement_tickwave_import::capture::{Capture as Captured, Described};
+use escapement_tickwave_import::capture::Described;
 use escapement_tickwave_import::convert::{Error, Keep, Settings};
 use escapement_tickwave_import::derive::Derive;
 use escapement_tickwave_import::merge;
@@ -27,19 +27,11 @@ use crate::annotation_bundle;
 use crate::capture::Capture;
 use crate::capture_words::{failed, merge_report, stored, took};
 use crate::carry::{self, Axis, Carried, Kept, Note, Opens, Saved};
-use crate::convert::Progress;
+use crate::convert::{Origin, Progress};
+use crate::folders::filename;
 use crate::merge::Input;
 use crate::sidecar::Sidecar;
 use crate::source::{Item, Source};
-
-/// The capture a recording was converted from, kept for Save to convert again: its reader, and
-/// the files it reads.
-pub struct Origin {
-    pub captured: Captured,
-    /// Its files. A zip's deflated file is the spool file `captured` maps, which goes with the last
-    /// item holding it.
-    pub files: Vec<Item>,
-}
 
 /// What Save converts the capture with: the list's settings and the view's moves and trims, as the
 /// Open page's Save sends them.
@@ -156,7 +148,7 @@ pub fn save(
         carry,
         destination,
     } = plan;
-    let name = crate::source::filename(&destination);
+    let name = filename(&destination);
     let could_not = |why: &dyn std::fmt::Display| format!("Could not save {name}: {why}");
     refuse_read(&destination, origin.files.iter().map(Item::read_from))?;
     let mut out = Staged::replacing(&destination).map_err(|e| could_not(&e))?;
@@ -196,7 +188,7 @@ pub fn save(
     let (sidecar, said) = carried_or_said(carry, &header, &name);
     match sidecar {
         Some(text) => {
-            let sidecar = crate::source::filename(&sidecar::beside(&destination));
+            let sidecar = filename(&sidecar::beside(&destination));
             let files = BTreeMap::from([(sidecar, text)]);
             let bundled = with_files(&written, &destination, &header, files)?;
             if cancelled.load(Ordering::Relaxed) {
@@ -229,7 +221,7 @@ fn with_files(
         .and_then(|out| annotation_bundle::bundled(written, out, header.content_id, files))
         .map(|(out, _)| out)
         .map_err(|e| {
-            let name = crate::source::filename(destination);
+            let name = filename(destination);
             format!("{name} couldn't be saved with what's on it: {e}")
         })
 }
@@ -243,7 +235,7 @@ fn refuse_read<'a>(
     match (reads.into_iter().flatten()).find(|read| same_file(read, destination)) {
         Some(read) => Err(format!(
             "Choose another file to save to: {} stays as it is.",
-            crate::source::filename(read)
+            filename(read)
         )),
         None => Ok(()),
     }
@@ -277,7 +269,7 @@ pub fn save_merge(
         opens,
         destination,
     } = plan;
-    let name = crate::source::filename(&destination);
+    let name = filename(&destination);
     let could_not = |why: &dyn std::fmt::Display| format!("Could not save {name}: {why}");
     let sidecars = (inputs.iter().map(Input::sidecar))
         .collect::<Result<Vec<_>, _>>()

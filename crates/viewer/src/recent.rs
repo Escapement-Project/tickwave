@@ -8,7 +8,8 @@ use escapement_tickwave_desktop::{self as desktop, Role, text};
 use serde::{Deserialize, Serialize};
 
 use crate::files::{self, CaptureFiles, Kind, SIDECAR_ALONE, Taken};
-use crate::source::{At, Item, filename};
+use crate::folders::filename;
+use crate::source::{At, Item};
 use crate::{EMPTY_WIDTH, HINT, http, is_address, keys, own_files, settings_problem};
 
 const MOST: usize = 10;

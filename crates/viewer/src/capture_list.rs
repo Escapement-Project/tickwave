@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use eframe::egui;
+use eframe::egui::{self, RichText, Ui};
 use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::ChannelInfo;
 use escapement_tickwave_egui::view::ChannelKind;
@@ -19,13 +19,11 @@ use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::shape::{ChannelShape, held_keep};
 use escapement_tickwave_egui::{Palette, ShapeChange, ShapeState};
 use escapement_tickwave_format::annotations::Analysis;
-use escapement_tickwave_format::header::Header;
 use escapement_tickwave_import::capture::Described;
-use escapement_tickwave_import::convert::{Found, Settings};
+use escapement_tickwave_import::convert::Settings;
 use escapement_tickwave_import::derive::{self, Derive};
 use escapement_tickwave_import::merge;
 
-use crate::capture::{Capture, Ticked};
 use crate::capture_words::{
     SELECT_FIRST, Trimmed, Unreadable, align_label, bad_time, beside_facts, capture_facts,
     channel_about, merging_facts, merging_heading, meta_of, not_merged, notes_in, recording_about,
@@ -33,16 +31,15 @@ use crate::capture_words::{
     trimmed,
 };
 use crate::carry::Kept;
-use crate::convert::{Converting, Progress};
+use crate::convert::{Adding, Converting, First, Progress};
 use crate::derive_form;
-use crate::files::Kind;
+use crate::folders::filename;
 use crate::lines::{live, named, text_width};
 use crate::look;
 use crate::merge::Merging;
 use crate::merge_settings::{Landing, MergingInput, MergingRow, merge_settings};
-use crate::save::{Carry, Chosen, MergePlan, Origin, Written};
+use crate::save::{Carry, Chosen, MergePlan, Written};
 use crate::setup::{self, Setup};
-use crate::source::filename;
 
 /// The width of a row's tick, and of its Unit field.
 const TICK_WIDTH: f32 = 24.0;
@@ -176,12 +173,36 @@ pub struct Listed {
     pub menu: Option<(usize, egui::Pos2)>,
 }
 
-/// What a capture is converted again with for its list to have a channel worked out from its own:
-/// every such channel, and the units typed, by the channels' names in the capture.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Adding {
-    pub units: Vec<(String, String)>,
-    pub derived: Vec<Derive>,
+/// A channel's row that says only whether it shows.
+pub struct Ticked {
+    pub channel: usize,
+    pub name: String,
+    pub about: String,
+    pub shown: bool,
+}
+
+impl Ticked {
+    /// The tick, what the channel is, and the button of its menu. Whether the tick changed, and
+    /// where the menu goes once it's asked for.
+    pub fn show(&mut self, ui: &mut Ui, palette: &Palette) -> (bool, Option<egui::Pos2>) {
+        let row = |ui: &mut Ui| {
+            let room = ui.available_width() - look::MORE - ui.spacing().item_spacing.x;
+            let from_right = egui::Layout::right_to_left(egui::Align::Center);
+            let from_left = egui::Layout::left_to_right(egui::Align::Center);
+            let ticked = |ui: &mut Ui| {
+                ui.label(look::quiet(ui, &self.about));
+                let tick = |ui: &mut Ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                    let words = RichText::new(&self.name).font(palette.labels.clone());
+                    ui.checkbox(&mut self.shown, words).changed()
+                };
+                ui.with_layout(from_left, tick).inner
+            };
+            let changed = look::cell(ui, room, |ui| ui.with_layout(from_right, ticked).inner);
+            (changed, look::more(ui, &self.name))
+        };
+        look::entry(ui, |ui| ui.horizontal(row).inner)
+    }
 }
 
 /// What the list shapes.
@@ -244,24 +265,6 @@ struct RowFields {
     times: [String; 3],
 }
 
-/// What a capture's first conversion gives its list.
-#[derive(Clone)]
-pub struct First {
-    pub kind: Kind,
-    /// The capture as the list's heading names it.
-    pub name: String,
-    /// The recording's name, `<stem>.tickwave`.
-    pub recording: String,
-    pub described: Described,
-    /// Each analog channel's codes, the recording's size and the seconds the conversion took.
-    pub found: (Found, u64, f64),
-    pub origin: Arc<Origin>,
-    /// The recording's header.
-    pub header: Arc<Header>,
-    /// The channels it worked out from the capture's, with the units typed for those.
-    pub added: Adding,
-}
-
 /// A Save under way: how far its conversion has got, and what it gives.
 struct Saving {
     /// Stops the conversion when Cancel drops it.
@@ -279,16 +282,6 @@ pub enum Pressed {
     Save,
     Cancel,
     ShapeAgain,
-}
-
-/// A recording Save wrote from a capture or a merge, while what it came from waits to be shaped
-/// again, and what its conversion or merge found.
-pub struct Saved {
-    pub again: Box<Capture>,
-    pub took: String,
-    pub stored: String,
-    /// What Save says of the notes and decoders it carried, where it carried any.
-    pub carried: Option<String>,
 }
 
 impl Shaping {
@@ -1538,16 +1531,8 @@ impl Shaping {
     }
 }
 
-impl Saved {
-    /// What the Save's conversion found, and what it carried.
-    pub fn found(&self) -> Option<String> {
-        let carried = self.carried.as_deref().unwrap_or_default();
-        said([&self.took, &self.stored, carried])
-    }
-}
-
 /// The `parts` there are, as one line.
-fn said(parts: [&str; 3]) -> Option<String> {
+pub fn said(parts: [&str; 3]) -> Option<String> {
     let said: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
     (!said.is_empty()).then(|| said.join("  "))
 }

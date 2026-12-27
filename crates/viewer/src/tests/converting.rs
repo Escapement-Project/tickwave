@@ -132,7 +132,7 @@ fn by_path(first: &First, source: &Path, dir: &Path) -> (PathBuf, Described, Cap
         )
     })
     .collect();
-    let name = source::filename(source);
+    let name = filename(source);
     let captured = match first.kind {
         files::Kind::Saleae => Captured::Saleae(inputs),
         files::Kind::Sigrok => Captured::Sigrok {
@@ -171,7 +171,7 @@ fn every_capture_converts_as_it_opens_as_the_cli_converts_it() {
         let fixture = data().join(&first.source);
         let source = match first.v0 {
             true => {
-                let copy = dir.path().join(source::filename(&fixture));
+                let copy = dir.path().join(filename(&fixture));
                 v0_copy(&fixture, &copy);
                 copy
             }
@@ -185,12 +185,8 @@ fn every_capture_converts_as_it_opens_as_the_cli_converts_it() {
         let converted = app.capture.as_ref().expect(name);
         assert!(converted.stage.shaping().is_some(), "{name}: the list");
         let stem = match first.kind {
-            files::Kind::Saleae => source::filename(&source),
-            _ => source::filename(&source)
-                .rsplit_once('.')
-                .unwrap()
-                .0
-                .to_owned(),
+            files::Kind::Saleae => filename(&source),
+            _ => filename(&source).rsplit_once('.').unwrap().0.to_owned(),
         };
         assert_eq!(
             converted.source.name(),
@@ -237,13 +233,13 @@ fn every_capture_converts_as_it_opens_as_the_cli_converts_it() {
         // Shaped as the converted capture is, so its plot lies where that one's does.
         let (path, described, captured, header) = by_path(&first, &source, dir.path());
         let mut opened = Capture::open(&ctx, path, None).unwrap();
-        opened.start_shaping(crate::capture_list::First {
+        opened.start_shaping(crate::convert::First {
             kind: first.kind,
             name: name.clone(),
             recording: format!("{stem}.tickwave"),
             described,
             found: (first.codes.clone(), 0, 0.0),
-            origin: Arc::new(crate::save::Origin {
+            origin: Arc::new(crate::convert::Origin {
                 captured,
                 files: Vec::new(),
             }),
@@ -739,7 +735,7 @@ fn a_stored_capture_converts_from_its_place_in_the_zip() {
         .map(|e| e.unwrap().path())
         .map(|p| {
             (
-                format!("identify-swd/{}", source::filename(&p)),
+                format!("identify-swd/{}", filename(&p)),
                 std::fs::read(p).unwrap(),
             )
         })
@@ -796,7 +792,7 @@ fn every_capture_lists_what_import_describes() {
         let fixture = data().join(case["source"].as_str().unwrap());
         let mut source = fixture.clone();
         if case["v0"] == true || case["add"].is_array() {
-            source = dir.path().join(source::filename(&fixture));
+            source = dir.path().join(filename(&fixture));
             match case["v0"] == true {
                 true => v0_copy(&fixture, &source),
                 false => {

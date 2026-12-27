@@ -9,10 +9,10 @@ use escapement_tickwave_egui::view::readouts::format_bytes;
 
 use crate::capture::{Capture, FOLLOWING, GROWING, QUIET, Stage};
 use crate::capture_list::{Pressed as OfCapture, Shaping};
+use crate::folders::filename;
 use crate::lines::text_width;
 use crate::menus::{NOTHING_OPEN, On, Pressed};
 use crate::row::drags;
-use crate::source::filename;
 use crate::{App, STALL, keys, lines, look};
 
 pub(crate) const STILL_LOADING: &str = "Still loading after 5 s.";

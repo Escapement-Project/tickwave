@@ -10,7 +10,7 @@ use escapement_tickwave_egui::view::format::{
 use escapement_tickwave_files::Staged;
 use escapement_tickwave_import::sidecar;
 
-use crate::source::filename;
+use crate::folders::filename;
 
 #[derive(Clone, Debug)]
 pub struct Sidecar {

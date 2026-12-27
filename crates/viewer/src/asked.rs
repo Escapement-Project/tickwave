@@ -12,8 +12,6 @@ use crate::capture::{Capture, Showing};
 
 /// What the toolbar's mark says on hover, before the time.
 pub const READ: &str = "A program on this computer has read what this viewer shows";
-/// The details' label for the same.
-pub const READ_BY: &str = "Read by programs";
 
 type Waiting = Mutex<Vec<SyncSender<Option<Box<Showing>>>>>;
 

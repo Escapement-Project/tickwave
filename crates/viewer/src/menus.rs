@@ -3,11 +3,9 @@
 use eframe::egui::containers::menu::{SubMenu, SubMenuButton};
 use eframe::egui::{
     self, Button, Checkbox, Context, Frame, Id, Key, OpenUrl, Popup, RadioButton, Response, Ui,
-    Widget,
 };
 use escapement_tickwave_desktop::{FaceChoice, KeptFace};
 use escapement_tickwave_egui::keys::Press;
-use escapement_tickwave_egui::panel::menu_item;
 
 use crate::annotation_edit::Elsewhere;
 use crate::capture::{AS_SAVED, Capture, NO_SETUP, Offer, VIEW};
@@ -17,7 +15,7 @@ use crate::keys::{self, APP};
 use crate::look;
 use crate::picture::Picture;
 use crate::recent::{Chosen, Recent};
-use crate::row::group;
+use crate::row::{entry, group, told};
 use crate::side::Tab;
 
 /// Each menu, and the letter that opens it with Alt.
@@ -208,36 +206,6 @@ fn asked_for(
     let moved = ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
     let over = |b: &Response| moved && b.hovered() && !b.clicked();
     buttons.iter().position(over).filter(|&k| k != open)
-}
-
-/// An entry of a menu: its words, the key that does the same, what it does where the words don't
-/// say, and why it is off, where it is. Whether it was chosen.
-pub fn entry(
-    ui: &mut Ui,
-    words: &str,
-    key: Option<Press>,
-    says: Option<&str>,
-    off: Option<&str>,
-) -> bool {
-    let mut button = Button::new(words);
-    if let Some(key) = key {
-        button = button.shortcut_text(key.text(ui.ctx()));
-    }
-    told(ui, button, says, off)
-}
-
-/// `entry`'s, whatever `item` draws it.
-fn told(ui: &mut Ui, item: impl Widget, says: Option<&str>, off: Option<&str>) -> bool {
-    menu_item(ui, off.is_none(), |ui: &mut Ui| {
-        let entry = ui.add(item);
-        if entry.gained_focus() {
-            entry.scroll_to_me(None);
-        }
-        match off.or(says) {
-            Some(words) => entry.on_hover_text(words).on_disabled_hover_text(words),
-            None => entry,
-        }
-    })
 }
 
 /// `button` is what opens the menu. Open recent's id, where it can be opened.

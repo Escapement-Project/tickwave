@@ -1,46 +1,14 @@
 //! The Channels tab: a recording's channels, each with a tick that shows its row and the menu that
 //! a right click on that opens; or the list that says what a converted capture's Save writes.
 
-use eframe::egui::{self, RichText, Ui};
+use eframe::egui::{self, Ui};
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::view::ChannelKind;
 
 use super::{Capture, analog};
-use crate::capture_list::Listed;
+use crate::capture_list::{Listed, Ticked};
 use crate::capture_words::recording_about;
 use crate::look;
-
-/// A channel's row that says only whether it shows.
-pub struct Ticked {
-    pub channel: usize,
-    name: String,
-    about: String,
-    pub shown: bool,
-}
-
-impl Ticked {
-    /// The tick, what the channel is, and the button of its menu. Whether the tick changed, and
-    /// where the menu goes once it's asked for.
-    pub fn show(&mut self, ui: &mut Ui, palette: &Palette) -> (bool, Option<egui::Pos2>) {
-        let row = |ui: &mut Ui| {
-            let room = ui.available_width() - look::MORE - ui.spacing().item_spacing.x;
-            let from_right = egui::Layout::right_to_left(egui::Align::Center);
-            let from_left = egui::Layout::left_to_right(egui::Align::Center);
-            let ticked = |ui: &mut Ui| {
-                ui.label(look::quiet(ui, &self.about));
-                let tick = |ui: &mut Ui| {
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                    let words = RichText::new(&self.name).font(palette.labels.clone());
-                    ui.checkbox(&mut self.shown, words).changed()
-                };
-                ui.with_layout(from_left, tick).inner
-            };
-            let changed = look::cell(ui, room, |ui| ui.with_layout(from_right, ticked).inner);
-            (changed, look::more(ui, &self.name))
-        };
-        look::entry(ui, |ui| ui.horizontal(row).inner)
-    }
-}
 
 impl Capture {
     pub(super) fn channels_tab(

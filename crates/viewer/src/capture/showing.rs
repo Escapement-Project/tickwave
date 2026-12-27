@@ -172,7 +172,7 @@ impl Capture {
 }
 
 /// The files the capture `first` converted is read from, a zip's file as its place in the zip.
-fn files_of(first: &crate::capture_list::First) -> Vec<String> {
+fn files_of(first: &crate::convert::First) -> Vec<String> {
     (first.origin.files.iter())
         .map(|item| match &item.at {
             At::Path(path) => absolute(path),

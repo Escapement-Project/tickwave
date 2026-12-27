@@ -10,12 +10,13 @@ use escapement_tickwave_egui::split::Split;
 use super::Capture;
 use super::right_click::On;
 use crate::annotation_edit::Document;
-use crate::asked::READ_BY;
 use crate::capture_list::Listed;
 use crate::keys::{self, APP};
 use crate::look;
 use crate::side::{MARGIN, Room, Seat, Size, Tab};
 
+/// The details' label for the same.
+pub const READ_BY: &str = "Read by programs";
 /// A decoder's row, and how many of them show at most: past that they scroll. A low panel shows
 /// fewer, as many as this share of it holds.
 const ROW: f32 = 34.0;

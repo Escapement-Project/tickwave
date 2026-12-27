@@ -24,7 +24,7 @@ use escapement_tickwave_egui::{Palette, Step, Viewer};
 use crate::keys;
 use crate::lines::{NONE, WAITING, live};
 use crate::look;
-use crate::measurements::{NAME, Read};
+use crate::read::Read;
 
 /// About how many edges are read between two looks at how far the reading is.
 const STRETCH: u64 = 1 << 20;
@@ -510,7 +510,9 @@ impl EveryPair {
                         for cell in run {
                             went = match cell {
                                 Cell::Words(name) => {
-                                    look::cell(ui, NAME, |ui| ui.label(look::quiet(ui, name)));
+                                    look::cell(ui, look::NAME, |ui| {
+                                        ui.label(look::quiet(ui, name))
+                                    });
                                     None
                                 }
                                 cell => self.cell(ui, palette, reads, cell),
@@ -634,7 +636,7 @@ impl EveryPair {
 
     /// The limit's box: a number alone is in the unit the shortest pair is shown in.
     fn limit(&mut self, ui: &mut egui::Ui, palette: &Palette, reads: &Reads) {
-        let label = look::cell(ui, NAME, |ui| ui.label(look::quiet(ui, "Limit")));
+        let label = look::cell(ui, look::NAME, |ui| ui.label(look::quiet(ui, "Limit")));
         let field = egui::TextEdit::singleline(&mut self.typed)
             .id_salt("limit of the pairs")
             .hint_text("none")

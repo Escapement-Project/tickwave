@@ -446,7 +446,7 @@ fn every_conversion_the_cli_makes_saves_alike() {
         let fixture = data().join(case["source"].as_str().unwrap());
         let source = match case["v0"] == true {
             true => {
-                let copy = dir.path().join(source::filename(&fixture));
+                let copy = dir.path().join(filename(&fixture));
                 super::converting::v0_copy(&fixture, &copy);
                 copy
             }
@@ -472,7 +472,7 @@ fn every_conversion_the_cli_makes_saves_alike() {
                 row.map_or(to.to_owned(), |(source, _)| source.clone())
             };
             let rows = derived.iter().map(|d| d.renamed(&d.name, of));
-            let adding = crate::capture_list::Adding {
+            let adding = crate::convert::Adding {
                 units: Vec::new(),
                 derived: rows.collect(),
             };
@@ -675,7 +675,7 @@ fn a_save_cancelled_at_its_end_places_nothing() {
     let chosen = crate::save::Chosen::plain(&captured.describe().unwrap());
     let to = dir.path().join("cancelled.tickwave");
     let plan = crate::save::Plan {
-        origin: Arc::new(crate::save::Origin {
+        origin: Arc::new(crate::convert::Origin {
             captured,
             files: Vec::new(),
         }),

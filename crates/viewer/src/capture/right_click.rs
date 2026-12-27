@@ -18,13 +18,14 @@ use super::off::UNSAVED;
 use super::{Capture, Offer, analog, bundled_hand};
 use crate::annotation_edit::NewNote;
 use crate::browser::{self, At, Serve, Way};
+use crate::folders::filename;
 use crate::keys::{self, APP};
 use crate::markup::Files;
-use crate::menus::entry;
 use crate::navigation;
+use crate::row::entry;
 use crate::side::Tab;
 use crate::sidecar::Sidecar;
-use crate::source::{Source, filename};
+use crate::source::Source;
 
 /// The most of a name that heads a menu, in characters: the rest is in its hover text.
 const HEADING: usize = 48;

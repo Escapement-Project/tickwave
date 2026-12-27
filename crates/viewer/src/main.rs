@@ -34,6 +34,7 @@ mod navigation;
 mod pairs;
 mod picture;
 mod question;
+mod read;
 mod recent;
 mod row;
 mod save;
@@ -60,7 +61,7 @@ use std::time::SystemTime;
 use annotation_edit::{Elsewhere, NOTHING_TO_SAVE};
 use asked::Asking;
 use browser::Served;
-use capture::{Capture, Offer, Saves, Stage};
+use capture::{Capture, Offer, Saved, Saves, Stage, made};
 use capture_list::{Listed, Pressed as BarPressed};
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
@@ -74,6 +75,7 @@ use escapement_tickwave_viewing::Places;
 use escapement_tickwave_viewing::open::hand_over;
 use explain::Failure;
 use files::{Added, SIDECAR_ALONE, Set, Taken};
+use folders::filename;
 use handed::Handed;
 use help::{Help, Page};
 use http::Http;
@@ -83,7 +85,7 @@ use menus::{Menus, NOTHING_OPEN, Pressed};
 use navigation::{OpenAt, parse_window};
 use recent::{Chosen, Recent};
 use settings::Settings;
-use source::{At, Hand, Item, Source, filename};
+use source::{At, Hand, Item, Source};
 
 #[cfg(not(test))]
 use escapement_tickwave_desktop::picker;
@@ -856,7 +858,7 @@ impl App {
         let progress = convert::Progress::new(ctx);
         let (spools, worker) = (self.spools.clone(), Arc::clone(&progress));
         self.begin(ctx, name, None, false, false, move |ctx, cancelled, _| {
-            convert::open(ctx, &chosen, &items, &spools, &worker, cancelled)
+            made::converted(ctx, &chosen, &items, &spools, &worker, cancelled)
         });
         self.opens(place);
         if let Some(opening) = &mut self.opening {
@@ -866,7 +868,7 @@ impl App {
 
     /// Converts the shown capture again with `adding`'s channels, worked out from its own, as the
     /// open under way; Cancel leaves what is shown.
-    fn add_channel(&mut self, ctx: &Context, adding: capture_list::Adding) {
+    fn add_channel(&mut self, ctx: &Context, adding: convert::Adding) {
         let Some(again) = self.capture.as_ref().and_then(|c| c.again(adding)) else {
             return;
         };
@@ -875,7 +877,7 @@ impl App {
         let progress = convert::Progress::new(ctx);
         let (spools, worker) = (self.spools.clone(), Arc::clone(&progress));
         self.begin(ctx, name, None, false, false, move |ctx, _, _| {
-            convert::again(ctx, again, &spools, &worker)
+            made::again(ctx, again, &spools, &worker)
         });
         if let Some(opening) = &mut self.opening {
             opening.converting = Some(convert::Converting(progress));
@@ -898,7 +900,7 @@ impl App {
             let (name, source) = (first.name.clone(), opened.source.clone());
             drop(opened);
             self.begin(ctx, name, None, false, false, move |ctx, _, _| {
-                convert::reopened(ctx, source, first, carrying)
+                made::reopened(ctx, source, first, carrying)
             });
             if let Some(opening) = &mut self.opening {
                 opening.again = Some(now);
@@ -994,7 +996,7 @@ impl App {
         let Some(last) = inputs.pop() else { return };
         let (name, file) = (last.name.clone(), last.source.file().map(Path::to_path_buf));
         self.begin(ctx, name, file, false, false, move |ctx, _, _| {
-            merge::alone(ctx, last, fields)
+            made::alone(ctx, last, fields)
         });
     }
 
@@ -1005,7 +1007,7 @@ impl App {
         let progress = convert::Progress::new(ctx);
         let (spools, worker) = (self.spools.clone(), Arc::clone(&progress));
         self.begin(ctx, name, None, false, false, move |ctx, cancelled, _| {
-            merge::add(ctx, adding, &spools, &worker, cancelled)
+            made::merged(ctx, adding, &spools, &worker, cancelled)
         });
         if let Some(opening) = &mut self.opening {
             opening.converting = Some(convert::Converting(progress));
@@ -1339,7 +1341,7 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} · {TITLE}")));
         saved.keep_fitted(self.settings.keep_values_fitted);
         saved.carry_view(&shaped);
-        saved.stage = Stage::Saved(capture_list::Saved {
+        saved.stage = Stage::Saved(Saved {
             again: Box::new(shaped),
             took: written.took,
             stored: written.stored,

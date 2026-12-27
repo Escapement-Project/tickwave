@@ -17,6 +17,7 @@ use super::annotating::Viewed;
 use crate::capture_list::Shaping;
 use crate::following::Copied;
 use crate::measurements;
+use crate::read;
 use crate::source::Source;
 use crate::stepper;
 
@@ -112,12 +113,12 @@ impl Decoding {
                 self.later = Some((later, began));
                 return;
             }
-            self.rested = Some(measurements::rest(began));
+            self.rested = Some(read::rest(began));
             if later.failure().is_none() {
                 decode.take_over(later, state);
             }
         }
-        if self.grown && read_all(decode) && !measurements::resting(ctx, self.rested) {
+        if self.grown && read_all(decode) && !read::resting(ctx, self.rested) {
             self.grown = false;
             self.later = Some((decode.again(), Instant::now()));
         }

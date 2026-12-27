@@ -1,8 +1,16 @@
-//! The user's folders, where each system keeps them.
+//! The user's folders, where each system keeps them, and what a file in one is called.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use etcetera::BaseStrategy;
+
+/// A file's name as the viewer says it: the last part of its path, lossily.
+pub fn filename(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
 
 /// Where the viewer's settings go, in a folder of its own: `~/.config` on Linux.
 pub fn config() -> Option<PathBuf> {

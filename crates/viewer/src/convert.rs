@@ -4,28 +4,22 @@
 //! next run of items, and the spool goes with the worker's end. A capture added to a merge is
 //! converted the same way.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use eframe::egui;
 use escapement_tickwave_format::header::Header;
-use escapement_tickwave_import::capture::Capture as Captured;
+use escapement_tickwave_import::capture::{Capture as Captured, Described};
 use escapement_tickwave_import::convert::{self, Found, Pass, Settings, Step};
+use escapement_tickwave_import::derive::Derive;
 use escapement_tickwave_import::sigrok::Skipped;
 use tempfile::NamedTempFile;
 
-use crate::capture::Capture;
-use crate::capture_list::{Adding, First};
-use crate::capture_words::{
-    capture_name, failed, left_out, no_channels, pass_count, pass_label, unread,
-};
-use crate::explain::Failure;
-use crate::files::{CaptureFiles, Kind, beside_capture};
-use crate::save::{Carrying, Origin};
-use crate::sidecar::Sidecar;
-use crate::source::{self, Hand, Item, Source};
+use crate::capture_words::{capture_name, pass_count, pass_label};
+use crate::files::{CaptureFiles, Kind};
+use crate::source::{self, Item, Source};
 use crate::spool;
 
 /// How far a conversion has got, which the toolbar's line says, and the flag Cancel sets.
@@ -107,6 +101,41 @@ impl Drop for Converting {
     fn drop(&mut self) {
         self.0.cancel();
     }
+}
+
+/// The capture a recording was converted from, kept for Save to convert again: its reader, and
+/// the files it reads.
+pub struct Origin {
+    pub captured: Captured,
+    /// Its files. A zip's deflated file is the spool file `captured` maps, which goes with the last
+    /// item holding it.
+    pub files: Vec<Item>,
+}
+
+/// What a capture is converted again with for its list to have a channel worked out from its own:
+/// every such channel, and the units typed, by the channels' names in the capture.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Adding {
+    pub units: Vec<(String, String)>,
+    pub derived: Vec<Derive>,
+}
+
+/// What a capture's first conversion gives its list.
+#[derive(Clone)]
+pub struct First {
+    pub kind: Kind,
+    /// The capture as the list's heading names it.
+    pub name: String,
+    /// The recording's name, `<stem>.tickwave`.
+    pub recording: String,
+    pub described: Described,
+    /// Each analog channel's codes, the recording's size and the seconds the conversion took.
+    pub found: (Found, u64, f64),
+    pub origin: Arc<Origin>,
+    /// The recording's header.
+    pub header: Arc<Header>,
+    /// The channels it worked out from the capture's, with the units typed for those.
+    pub added: Adding,
 }
 
 /// Why a capture wasn't converted, which the Open page and Add each say in their words.
@@ -194,7 +223,7 @@ pub fn convert(
 /// analog channel's codes, the recording's size and the seconds it took; and the recording's
 /// header. Or why not.
 #[expect(clippy::type_complexity)]
-fn write(
+pub fn write(
     captured: &Captured,
     channels: &[(String, String)],
     settings: &Settings,
@@ -209,104 +238,6 @@ fn write(
     let seconds = started.elapsed().as_secs_f64();
     let size = (spool.as_file().metadata()).map_or(0, |m| m.len());
     Ok((spool, (converted.codes, size, seconds), converted.header))
-}
-
-/// A capture converted again to add a channel worked out from its own.
-pub struct Again {
-    pub first: First,
-    /// The folder the capture is in.
-    pub beside: PathBuf,
-    /// The notes and decoders on it, held to the recording they were made on.
-    pub carrying: Option<Carrying>,
-}
-
-/// `again` converted into a spool file in `spools` and opened, with its notes and decoders, whose
-/// recording it now is.
-pub fn again(
-    ctx: &egui::Context,
-    again: Again,
-    spools: &Path,
-    progress: &Progress,
-) -> Result<Capture, Failure> {
-    let Again {
-        mut first,
-        beside,
-        carrying,
-    } = again;
-    let channels = first.described.as_named();
-    let settings = Settings {
-        units: first.added.units.clone(),
-        derived: first.added.derived.clone(),
-        ..Settings::default()
-    };
-    let (spool, found, header) = write(
-        &first.origin.captured,
-        &channels,
-        &settings,
-        spools,
-        progress,
-    )
-    .map_err(|why| Failure::Other {
-        message: failed(&why, false),
-    })?;
-    (first.found, first.header) = (found, Arc::new(header));
-    let source = Source::Converted(Arc::new(source::Converted {
-        spool,
-        name: first.recording.clone(),
-        beside,
-    }));
-    reopened(ctx, source, first, carrying)
-}
-
-/// `first`'s recording `source` opened to be shaped, with the notes and decoders `carrying`.
-pub fn reopened(
-    ctx: &egui::Context,
-    source: Source,
-    first: First,
-    carrying: Option<Carrying>,
-) -> Result<Capture, Failure> {
-    let id = |h: &Header| h.content_id.to_string();
-    let hand = carrying.map(|c| {
-        Hand::Read(Arc::new(Sidecar {
-            path: source.path(),
-            hand: c.hand.replace(&id(&c.header), &id(&first.header)),
-            files: Vec::new(),
-        }))
-    });
-    let mut capture = Capture::open_source(ctx, source, hand)?;
-    capture.start_shaping(first);
-    Ok(capture)
-}
-
-/// The capture `chosen` names among `items`, converted into a spool file in `spools` and opened,
-/// with what it offered and what its conversion found; or why not, in the Open page's words.
-/// `cancelled` is the open's own flag, which Cancel sets too.
-pub fn open(
-    ctx: &egui::Context,
-    chosen: &CaptureFiles,
-    items: &[Item],
-    spools: &Path,
-    progress: &Progress,
-    cancelled: &AtomicBool,
-) -> Result<Capture, Failure> {
-    let first = chosen.files.first().map_or("", |&i| items[i].name.as_str());
-    let name = capture_name(chosen.kind, &chosen.stem, first);
-    let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
-    let beside = beside_capture(&names);
-    let message = match convert(chosen, items, beside, spools, progress, cancelled) {
-        Ok((source, first)) => {
-            let mut capture = Capture::open_source(ctx, source, None)?;
-            capture.start_shaping(first);
-            return Ok(capture);
-        }
-        Err(Unconverted::Unread(why)) => unread(chosen.kind, first, &why),
-        Err(Unconverted::Empty(skipped)) => {
-            let words = [no_channels(&name), left_out(&skipped)];
-            words.join(" ").trim_end().to_owned()
-        }
-        Err(Unconverted::Failed(why)) => failed(&why, false),
-    };
-    Err(Failure::Other { message })
 }
 
 #[cfg(test)]
