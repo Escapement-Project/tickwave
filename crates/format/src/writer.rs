@@ -373,6 +373,9 @@ struct EdgeRun {
     intervals: usize,
     /// The intervals' own bytes, over a step of 1: the most any step makes of them.
     whole: usize,
+    /// The latest promise an edge came after, and the section's size before that edge: what the
+    /// edges before the promise come to.
+    promised: Option<(i64, usize)>,
 }
 
 /// The inverse of `a`, odd, modulo 2^64: `a × it` is 1. Each step of Newton's method doubles the
@@ -1565,6 +1568,10 @@ impl DigitalChannel<'_> {
         let Data::Digital(d) = &mut ch.data else {
             unreachable!("only a digital channel is lent")
         };
+        let promise = self.promise.max(ch.promise);
+        if ch.items == 0 || ch.last_tick < promise {
+            d.open.promised = Some((promise, d.open.size()));
+        }
         d.open.extend(ticks);
         d.last_edge = ticks[ticks.len() - 1];
         d.edges += ticks.len() as u64;
@@ -2083,11 +2090,18 @@ impl Writer {
         }
         match &ch.data {
             Data::Digital(d) => {
-                let n = d
-                    .open
-                    .ticks
-                    .partition_point(|&k| ch.map.axis_saturating(k) < p);
-                EdgeRun::of(&d.open.ticks[..n]).size()
+                let count = || {
+                    let ticks = &d.open.ticks;
+                    let n = ticks.partition_point(|&k| ch.map.axis_saturating(k) < p);
+                    EdgeRun::of(&ticks[..n]).size()
+                };
+                match d.open.promised {
+                    Some((promise, size)) if promise == p => {
+                        debug_assert_eq!(size, count(), "the size kept at {p}");
+                        size
+                    }
+                    _ => count(),
+                }
             }
             Data::Analog(a) => {
                 let len = a.coding.sample_len();

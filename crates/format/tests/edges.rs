@@ -115,7 +115,7 @@ impl Three {
 }
 
 /// Bursts on every channel, their intervals multiples of a step that changes from one to the
-/// next, with gaps, promises and refused edges between them.
+/// next, with gaps, promises, flushes and refused edges between them.
 fn bursts(seed: u64, options: &WriteOptions) {
     let mut draw = Draw(seed);
     let mut w = Three::new(options);
@@ -162,6 +162,14 @@ fn bursts(seed: u64, options: &WriteOptions) {
         promised = promised
             .max((0..3).map(|c| axis(c, last[c])).min().unwrap())
             .max(promised + draw.below(200_000) as i64);
+        // A channel's own promise can lie past a flush, which then closes part of what it covers.
+        let c = draw.below(9) as usize;
+        if c < 3 {
+            w.all(|w| w.promise_channel(c, axis(c, last[c])));
+        }
+        if draw.below(4) == 0 {
+            w.all(|w| w.flush(promised));
+        }
         w.all(|w| w.promise(promised));
         for (c, last) in last.iter_mut().enumerate() {
             while axis(c, *last) < promised {
