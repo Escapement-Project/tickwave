@@ -519,6 +519,9 @@ function density(d: DrawTracks, row: TrackRow, answer: TrackAnswer): void {
   }
 }
 
+/** Room that no text fits, in CSS pixels: thousands of boxes have less, and take no measuring. */
+const LEAST_TEXT = 2;
+
 /** Text to draw once the shapes under it are. */
 type Text = readonly [font: string, colour: string, align: CanvasTextAlign, text: string, x: number, y: number];
 
@@ -531,6 +534,7 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
   const labelFont = d.font(d.labelPx);
   const figuresFont = d.font(d.labelPx - 1, 400, p.fontFigures);
   const dashed = a.provisional;
+  const colours = row.spec.roles.map((name) => d.roleColour(name));
   const bands = new Bands(plotLeft, plotRight, d.dpr);
   /** A provisional answer's boxes, by colour: a dash can't be drawn by the column. */
   const dashes = new Map<string, number[]>();
@@ -581,13 +585,13 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
     } else {
       bands.outline(colour, width, x0, y0, x1 - x0, y1 - y0);
     }
-    if (room > 0) {
+    if (room >= LEAST_TEXT) {
       const shown = item.labels.find((text) => d.measure(text, labelFont) <= room);
       if (shown) texts.push([labelFont, p.ink, "left", shown, x0 + PAD, (y0 + y1) / 2 + 4]);
     }
     boxes.push({ analysis: k, key: item.key, start: item.start, end: item.end, x0, x1, y0, y1, hover: item.hover, label: item.labels[0] ?? "" });
     const bits = bitsRow(row.spec, item.row);
-    if (bits >= 0) parts(d, row, row.top + (row.spec.lanes + bits) * LANE_PX, item.parts, figuresFont, bands, texts);
+    if (bits >= 0) parts(d, row.top + (row.spec.lanes + bits) * LANE_PX, item.parts, colours, figuresFont, bands, texts);
   }
   bands.draw(ctx);
   ctx.lineWidth = 1;
@@ -608,7 +612,7 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
   ctx.textAlign = "left";
 }
 
-function parts(d: DrawTracks, row: TrackRow, top: number, list: NonNullable<LaneAnswer["items"]>[number]["parts"], font: string, bands: Bands, texts: Text[]): void {
+function parts(d: DrawTracks, top: number, list: NonNullable<LaneAnswer["items"]>[number]["parts"], colours: readonly (string | null)[], font: string, bands: Bands, texts: Text[]): void {
   const { palette: p, plotLeft, plotRight } = d;
   const y0 = top + PAD;
   const y1 = top + LANE_PX - PAD;
@@ -618,7 +622,7 @@ function parts(d: DrawTracks, row: TrackRow, top: number, list: NonNullable<Lane
     if (b < plotLeft || a > plotRight) continue;
     const x0 = Math.max(plotLeft, a);
     const x1 = Math.min(plotRight, b);
-    const colour = part.role === null ? null : d.roleColour(row.spec.roles[part.role] ?? "");
+    const colour = part.role === null ? null : colours[part.role];
     if (colour) bands.fill(colour, x0, y0, x1 - x0, y1 - y0, PART);
     bands.outline(p.hair, 1, x0, y0, x1 - x0, y1 - y0);
     if (part.elements) {
@@ -633,7 +637,7 @@ function parts(d: DrawTracks, row: TrackRow, top: number, list: NonNullable<Lane
       continue;
     }
     const room = x1 - x0 - 2 * PAD;
-    if (room <= 0) continue;
+    if (room < LEAST_TEXT) continue;
     const text = part.texts.find((t) => t !== "" && d.measure(t, font) <= room);
     if (text) texts.push([font, p.ink2, "left", text, x0 + PAD, (y0 + y1) / 2 + 4]);
   }

@@ -1393,6 +1393,8 @@ export class Plot {
     // Rows, each group's under its head.
     this.#drawHeads();
     for (const r of l.rows) this.#drawRow(r, grid, revealX);
+    // Every box's ends go through this scale.
+    const [{ start }, per] = [this.view, this.perPx];
     this.#boxes =
       l.decoded.length > 0
         ? drawTracks({
@@ -1406,7 +1408,7 @@ export class Plot {
             dpr,
             view: this.view,
             timebase: this.info!.timebase,
-            xAt: (t) => this.xAt(t),
+            xAt: (t) => l.plotLeft + (t - start) / per,
             measure: (text, font) => this.measure(text, font),
             font: (px, weight, family) => this.#font(px, weight, family),
             labelPx: this.config.labelPx,
