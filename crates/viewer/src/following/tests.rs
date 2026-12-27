@@ -349,7 +349,10 @@ fn a_file_that_cant_be_followed_any_more_says_why() {
     };
 
     let (cut, mut at) = started("cut.tickwave");
-    append(&cut).set_len(100).unwrap();
+    // Windows cuts no file opened only to append to.
+    let mut writing = OpenOptions::new();
+    let file = writing.write(true).open(&cut.path);
+    file.and_then(|f| f.set_len(100)).unwrap();
     let why = "Stopped: it was cut short.";
     assert_eq!(stopped(&mut at), (why.into(), false));
     assert_eq!(edges(&at.1), 500);
