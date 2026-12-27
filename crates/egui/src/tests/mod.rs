@@ -623,6 +623,8 @@ pub struct Host {
     pub height: Option<f32>,
     /// What `lanes_fill` gives the lanes to share.
     pub lanes_fill: Option<f32>,
+    /// The room `reaches` says the graph has, from its top.
+    pub reaches: Option<f32>,
     /// What `Graph::least_height` said in the last frame.
     pub least: f32,
     /// What `Graph::round_rows` said in it.
@@ -720,6 +722,7 @@ pub fn harness_sized(
         follow_zoomed: true,
         height: None,
         lanes_fill: None,
+        reaches: None,
         least: 0.0,
         round: 0.0,
         notes: None,
@@ -800,6 +803,9 @@ pub fn harness_sized(
             }
             if let Some(height) = host.lanes_fill {
                 graph = graph.lanes_fill(height);
+            }
+            if let Some(height) = host.reaches {
+                graph = graph.reaches(height);
             }
             if let Some(height) = host.height {
                 graph = graph.height(height);

@@ -165,6 +165,8 @@ pub struct Graph<'a> {
     wheel_after_press: bool,
     /// The height of a decode's tracks drawn under the graph, which take its wheel as it does.
     tracks: f32,
+    /// The host's room, from the graph's top (`reaches`).
+    reaches: f32,
     /// The rows' order, by channel.
     order: &'a [usize],
     /// The traces' value scales take their gestures and keys (`value_gestures`).
@@ -232,6 +234,7 @@ impl<'a> Graph<'a> {
             extras: Extras::default(),
             height: None,
             lanes_fill: None,
+            reaches: 0.0,
             now: None,
             follow_zoomed: true,
             id_salt: IdSalt::new("tickwave graph"),
@@ -516,6 +519,14 @@ impl<'a> Graph<'a> {
         self
     }
 
+    /// The room the host has for the graph, in points from its top. What the rows and a decode's
+    /// tracks leave of it works as the plot does: the wheel zooms, a drag moves along time or
+    /// selects, and a click places a cursor. Without it, the default, the plot ends with them.
+    pub fn reaches(mut self, height: f32) -> Self {
+        self.reaches = height;
+        self
+    }
+
     /// Whether each row has a handle on its lower edge, in the names column, that sets its height
     /// (`ViewState::heights`); on by default. In a graph of a fixed height, which `height` gives
     /// or the traces take from the space left, a trace's handle trades height with the row below
@@ -708,6 +719,7 @@ struct Frame<'f> {
     drag: &'f Response,
     toggle: Option<Rect>,
     tracks: Option<Rect>,
+    under: Option<&'f Response>,
 }
 
 /// How a graph's rows are sized, in their order, and the room the lanes grow into, if they do.
@@ -1871,12 +1883,12 @@ impl<'a> Graph<'a> {
             response,
             drag,
             toggle,
-            tracks,
             ..
         } = *frame;
         let (plot, live) = (layout.plot, toggle.is_some());
         let r = response.rect;
-        let area = Rect::from_min_max(r.min, pos2(r.right(), r.bottom() + self.tracks));
+        let foot = (r.bottom() + self.tracks).max(r.top() + self.reaches);
+        let area = Rect::from_min_max(r.min, pos2(r.right(), foot));
         let (zooms, sideways) = self.wheel(ui, area, plot.left(), on_scale, &mut memory.armed);
         for (x, factor) in zooms.into_iter().flatten() {
             self.zoom(target, x, factor, live, extent);
@@ -1904,7 +1916,7 @@ impl<'a> Graph<'a> {
                 {
                     cursors.take(hold, o, view);
                     Drag::Cursor
-                } else if self.selects_from(o, ui.input(|i| i.modifiers.shift), layout, tracks) {
+                } else if self.selects_from(o, ui.input(|i| i.modifiers.shift), frame) {
                     Drag::Select
                 } else {
                     Drag::Pan {
@@ -1989,17 +2001,14 @@ impl<'a> Graph<'a> {
         cursors.hold(ui, places, self.palette, at, finger)
     }
 
-    /// Whether a drag from `origin` selects: along the time axis, with Shift on the plot's rows or
-    /// a decode's `tracks`, or anywhere in `select_mode`.
-    fn selects_from(
-        &self,
-        origin: Pos2,
-        shift: bool,
-        layout: &Layout,
-        tracks: Option<Rect>,
-    ) -> bool {
-        let on_rows = layout.plot.contains(origin) || tracks.is_some_and(|t| t.contains(origin));
-        self.state.select_mode || layout.axis.contains(origin) || (shift && on_rows)
+    /// Whether a drag from `origin` selects: along the time axis, with Shift on the plot's rows, a
+    /// decode's tracks or the room under them, or anywhere in `select_mode`.
+    fn selects_from(&self, origin: Pos2, shift: bool, frame: &Frame) -> bool {
+        let layout = frame.layout;
+        let on = |r: Option<Rect>| r.is_some_and(|r| r.contains(origin));
+        let on_plot =
+            layout.plot.contains(origin) || on(frame.tracks) || on(frame.under.map(|u| u.rect));
+        self.state.select_mode || layout.axis.contains(origin) || (shift && on_plot)
     }
 
     /// Row `row`'s scale as drawn over `view`: its range, and how far it may move and zoom, within
@@ -2746,7 +2755,7 @@ impl Widget for Graph<'_> {
         // Where the rows show: what is on them neither draws nor takes the pointer past it.
         let whole = ui.clip_rect();
         let rows = whole.intersect(layout.rows());
-        let (mut response, drag, tracks) = self.interact(ui, id, &layout);
+        let (mut response, drag, tracks, under) = self.interact(ui, id, &layout);
         let scales = clipped(ui, rows, |ui| self.scale_widgets(ui, id, &layout));
         // After the scales, so a handle takes the press over a scale's edge.
         let handles = match self.handles {
@@ -2768,6 +2777,7 @@ impl Widget for Graph<'_> {
             drag: &drag,
             toggle: live,
             tracks,
+            under: under.as_ref(),
         };
         let view = View::new(self.drawn(&mut memory, extent.as_ref(), time), layout.plot);
         // After the handles, a row's grip then its bars, the order Tab takes them in; before the
@@ -2806,7 +2816,8 @@ impl Widget for Graph<'_> {
         // A press takes the focus, as a browser gives it, so the keys work after a click. A drag
         // from the tracks is the plot's too; a click there is the track's (`decode::tracked`).
         let from_live = matches!(memory.drag, Some(Drag::Live));
-        if response.clicked() || (drag.drag_started() && !from_live) {
+        let clicked = response.clicked() || under.as_ref().is_some_and(Response::clicked);
+        if clicked || (drag.drag_started() && !from_live) {
             response.request_focus();
         }
         let enter = self.plot_keys(ui, &frame, &traces, &mut memory);
@@ -3091,30 +3102,32 @@ impl Graph<'_> {
         )
     }
 
-    /// The plot's response, the drag's over it and over a decode's tracks, and the tracks' rect.
+    /// The plot's response; the drag's over it, over a decode's tracks and over the room under them;
+    /// the tracks' rect; and that room's response.
     fn interact(
         &self,
         ui: &Ui,
         id: egui::Id,
         layout: &Layout,
-    ) -> (Response, Response, Option<Rect>) {
+    ) -> (Response, Response, Option<Rect>, Option<Response>) {
         let response = ui.interact(layout.rect, id, Sense::click_and_drag());
         // A decode's tracks across the plot: a drag there is the plot's, a click the track's.
-        let tracks = (self.tracks > 0.0).then(|| {
-            let top = layout.rect.bottom();
-            Rect::from_min_max(
-                pos2(layout.plot.left(), top),
-                pos2(layout.plot.right(), top + self.tracks),
-            )
-        });
-        // The plot's drags and clicks reach over the tracks, but the plot is the Tab stop.
-        let drag = match tracks {
-            Some(r) => {
-                response.union(ui.interact(r, id.with("tracks"), Sense::CLICK | Sense::DRAG))
-            }
-            None => response.clone(),
+        let across = |top: f32, foot: f32| {
+            (foot > top).then(|| Rect::from_x_y_ranges(layout.plot.x_range(), top..=foot))
         };
-        (response, drag, tracks)
+        let top = layout.rect.bottom();
+        let foot = top + self.tracks;
+        let tracks = across(top, foot);
+        let room = across(foot, layout.rect.top() + self.reaches);
+        // The plot's drags and clicks reach over both, but the plot is the Tab stop.
+        let sense = Sense::CLICK | Sense::DRAG;
+        let under = room.map(|r| ui.interact(r, id.with("under"), sense));
+        let drag = [
+            tracks.map(|r| ui.interact(r, id.with("tracks"), sense)),
+            under.clone(),
+        ];
+        let drag = (drag.into_iter().flatten()).fold(response.clone(), |d, r| d.union(r));
+        (response, drag, tracks, under)
     }
 
     /// Each trace row's value scale's response, with the trace that stands for its row: beside it
@@ -3262,10 +3275,11 @@ impl Graph<'_> {
             if memory.drag != Some(Drag::Cursor) {
                 cursors.let_go();
             }
-        } else if response.clicked_by(PointerButton::Primary)
-            && !on_note
-            && let Some(p) = response.interact_pointer_pos()
-            && layout.plot.contains(p)
+        } else if !on_note
+            && let Some(p) = ([Some(response), frame.under].into_iter().flatten())
+                .find(|r| r.clicked_by(PointerButton::Primary))
+                .and_then(Response::interact_pointer_pos)
+            && (layout.plot.contains(p) || frame.under.is_some_and(|u| u.rect.contains(p)))
         {
             let lane = (layout.lanes.iter().position(|r| r.contains(p)))
                 .map(|i| self.lanes[i])
