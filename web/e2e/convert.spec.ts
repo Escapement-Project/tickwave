@@ -909,11 +909,12 @@ test("a decoder alone on a capture is asked about before another is opened or ad
   const view = page.locator("#stage tickwave-view");
   const decoders = () => view.evaluate((v) => ((v as unknown as { decoders?: { decoder: string }[] }).decoders ?? []).map((d) => d.decoder));
   // The worker that writes the decoder into the notes loads for the first one, and comes only once
-  // the page has asked and Save is pressed.
+  // the page has asked and Save is pressed. The one that reads what is chosen meanwhile comes at once.
   let come = () => {};
   const held = new Promise<void>((resolve) => (come = resolve));
+  let loads = 0;
   await page.route("**/tickwave-convert-worker.js", async (route) => {
-    await held;
+    if (loads++ === 0) await held;
     await route.continue();
   });
   const d = await addFrom(view, "clock", /^Clock$/);
@@ -922,6 +923,7 @@ test("a decoder alone on a capture is asked about before another is opened or ad
   await expect.poll(decoders).toEqual(["clock"]);
   await page.locator("#opener > summary").click();
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
+  await expect.poll(() => said).toHaveLength(1);
   await page.locator("#add-files").setInputFiles(join(REPO, "web/fixtures/energy.tickwave"));
   await expect.poll(() => said).toEqual([
     "The annotations have changes that aren't saved. Open another recording and lose them?",

@@ -4,6 +4,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { menuItems } from "./menus.ts";
 import { readFileSync } from "node:fs";
+import { crc32 } from "node:zlib";
 
 const SITE = "/dist/site/";
 const IDENTIFY_ID = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
@@ -23,6 +24,27 @@ async function viewReady(page: Page): Promise<void> {
   await page.locator("tickwave-view").evaluate(
     (v) => new Promise<void>((resolve) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? resolve() : v.addEventListener("tickwave-ready", () => resolve(), { once: true }))),
   );
+}
+
+/** A zip archive of one stored file. */
+function zipped(name: string, data: Buffer): Buffer {
+  // What a file's own header and its line in the directory both have, from the version needed on.
+  const about = Buffer.alloc(26);
+  about.writeUInt16LE(20, 0);
+  about.writeUInt32LE(crc32(data), 10);
+  about.writeUInt32LE(data.length, 14);
+  about.writeUInt32LE(data.length, 18);
+  about.writeUInt16LE(name.length, 22);
+  const file = Buffer.concat([Buffer.from("PK\x03\x04"), about, Buffer.from(name), data]);
+  // Made by version 2.0; no comment, disk 0, no attributes, and the file at 0.
+  const line = Buffer.concat([Buffer.from("PK\x01\x02\x14\0"), about, Buffer.alloc(14), Buffer.from(name)]);
+  const end = Buffer.alloc(22);
+  end.write("PK\x05\x06");
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(line.length, 12);
+  end.writeUInt32LE(file.length, 16);
+  return Buffer.concat([file, line, end]);
 }
 
 test.describe("the project's header", () => {
@@ -430,6 +452,69 @@ test.describe("the viewer", () => {
     await choice("energy.tickwave").check();
     await expect(name).toHaveText("A synthetic energy capture");
     await expect(page.locator("#problem")).toBeHidden();
+  });
+
+  test("a capture or a zip that doesn't open leaves the recording that is open, and its notes", async ({ page }) => {
+    const file = (name: string, buffer: Buffer) => ({ name, mimeType: "application/octet-stream", buffer });
+    await page.goto(`${SITE}open.html`);
+    await page.locator("#files").setInputFiles("fixtures/energy.tickwave");
+    await expect(page.locator("#shown-name")).toHaveText("A synthetic energy capture");
+    await page.locator("tickwave-view").evaluate((v) => ((v as HTMLElement).dataset.was = "open"));
+    let asked = 0;
+    page.on("dialog", (d) => (asked++, void d.accept()));
+    await page.locator("#edit").click();
+    await page.locator('tickwave-view [part="plot"]').press("Enter");
+    await page.locator("#note-new").click();
+    await page.locator("#note-id").fill("added");
+    await page.locator("#note-apply").click();
+    const vcd = readFileSync("../testdata/import/demo-logic.vcd");
+    const cases: [Parameters<ReturnType<typeof page.locator>["setInputFiles"]>[0], RegExp][] = [
+      [file("cut.vcd", vcd.subarray(0, 40)), /^cut\.vcd couldn't be read: /],
+      [[file("one.vcd", vcd), file("two.vcd", vcd)], /^Choose one capture at a time/],
+      [file("notes.zip", Buffer.from("not a zip")), /^notes\.zip couldn't be unzipped: /],
+      ["fixtures/zip/nothing.zip", /^nothing\.zip holds nothing to open or convert/],
+      [file("bad.zip", zipped("bad.tickwave", Buffer.from("not a recording"))), /^bad\.tickwave isn't a tickwave recording/],
+      [file("cut.zip", zipped("cut.vcd", vcd.subarray(0, 40))), /^cut\.vcd couldn't be read: /],
+    ];
+    for (const [files, says] of cases) {
+      await page.locator("#files").setInputFiles(files);
+      await expect(page.locator("#problem")).toHaveText(says);
+      await expect(page.locator('tickwave-view[data-was="open"]'), String(says)).toBeVisible();
+      await expect(page.locator("#notes .pick", { hasText: /^added/ })).toBeVisible();
+      await expect(page.locator("#settings")).toBeHidden();
+    }
+    expect(asked).toBe(0);
+    // One that opens takes its place, once the reader has said that the note may go.
+    await page.locator("#files").setInputFiles(file("demo-logic.vcd", vcd));
+    await expect(page.locator("#source")).toHaveText("demo-logic.vcd");
+    await expect(page.locator('tickwave-view[data-was="open"]')).toHaveCount(0);
+    await expect(page.locator("#problem")).toBeHidden();
+    expect(asked).toBe(1);
+  });
+
+  test("a capture that takes a while to read says so over the recording that is open, and Cancel lets go of it", async ({ page }) => {
+    let go = () => {};
+    const held = new Promise<void>((r) => (go = r));
+    await page.route("**/tickwave-convert-worker.js", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(`${SITE}open.html`);
+    await page.locator("#files").setInputFiles("fixtures/energy.tickwave");
+    await expect(page.locator("#shown-name")).toHaveText("A synthetic energy capture");
+    await page.locator("tickwave-view").evaluate((v) => ((v as HTMLElement).dataset.was = "open"));
+    await page.locator("#files").setInputFiles("../testdata/import/demo-logic.vcd");
+    await expect(page.locator("#pass")).toHaveText("Reading demo-logic.vcd");
+    await expect(page.locator('tickwave-view[data-was="open"]')).toBeVisible();
+    await page.locator("#cancel").click();
+    await expect(page.locator("#running")).toBeHidden();
+    go();
+    // The next is read after it, so an answer to the first would have come by now.
+    await page.locator("#files").setInputFiles({ name: "cut.vcd", mimeType: "text/plain", buffer: Buffer.from("$date") });
+    await expect(page.locator("#problem")).toHaveText(/^cut\.vcd couldn't be read: /);
+    await expect(page.locator("#running")).toBeHidden();
+    await expect(page.locator('tickwave-view[data-was="open"]')).toBeVisible();
+    await expect(page.locator("#source")).toBeEmpty();
   });
 
   test("explains a server that refuses a read from another site", async ({ page }) => {
