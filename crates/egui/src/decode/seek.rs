@@ -6,7 +6,7 @@
 //! window may fall between them, and the decode view rounds a window out to whole ticks as it sets
 //! it.
 
-use super::Step;
+use crate::Step;
 
 /// The most windows a seek moves the view through past its own.
 pub(crate) const SEEK_MOVES: u32 = 24;

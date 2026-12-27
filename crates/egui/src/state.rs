@@ -354,3 +354,28 @@ impl Window {
         }
     }
 }
+
+/// Which way `Decode::step` goes from the selected decoded item.
+#[cfg(feature = "decode")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Previous,
+    Next,
+}
+
+#[cfg(feature = "decode")]
+impl Step {
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Step::Previous => 0,
+            Step::Next => 1,
+        }
+    }
+
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Step::Previous => "previous",
+            Step::Next => "next",
+        }
+    }
+}

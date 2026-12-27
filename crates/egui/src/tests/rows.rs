@@ -9,7 +9,7 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 
 use super::*;
 use crate::draw::UNAVAILABLE;
-use crate::graph::AXIS_HEIGHT;
+use crate::layout::AXIS_HEIGHT;
 use crate::{Cursors, Window, grip};
 
 /// The DIO lanes' channels, from DIO0.

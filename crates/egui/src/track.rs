@@ -15,7 +15,9 @@
 //! stopped, where the pointer says why. Input not decoded yet is hatched, and decoded input with
 //! nothing in it is left bare, so the three differ without hue.
 
-use egui::{Align2, CursorIcon, Rect, Response, Sense, Shape, Stroke, Ui, Widget, pos2, vec2};
+use egui::{
+    Align2, CursorIcon, Rangef, Rect, Response, Sense, Shape, Stroke, Ui, Widget, pos2, vec2,
+};
 use escapement_tickwave_decode::{Element, ElementType, Id, Item, Schema, SeqId, Span, Tick};
 use escapement_tickwave_present as present;
 use escapement_tickwave_view::columns::Grid;
@@ -26,7 +28,7 @@ use escapement_tickwave_view::shade;
 
 use crate::graph::Shown;
 use crate::grip;
-use crate::palette::Palette;
+use crate::palette::{PROVISIONAL_DASH, Palette};
 
 pub use escapement_tickwave_present::{
     Density, Kept, Labels, closed_condition, condition, driver_paint as driver_paints,
@@ -35,8 +37,8 @@ pub use escapement_tickwave_present::{
 /// A row's height, as a lane's.
 pub const ROW: f32 = 24.0;
 /// A provisional item's dashed outline: its dashes and the gaps between them, in points.
-const DASH: f32 = crate::draw::PROVISIONAL_DASH[0];
-const GAP: f32 = crate::draw::PROVISIONAL_DASH[1];
+const DASH: f32 = PROVISIONAL_DASH[0];
+const GAP: f32 = PROVISIONAL_DASH[1];
 const PAD: f32 = 3.0;
 const HATCH: f32 = 6.0;
 /// Room in the gutter at either side of its names, and between a track's name and its rows'.
@@ -173,6 +175,22 @@ pub(crate) enum Under {
     Counted(i64),
 }
 
+/// What the reader did on a track this frame, and what lies under the x its host asked about: the
+/// host reads it off the track's response.
+#[derive(Clone, Copy, Debug, Default)]
+struct Answer {
+    clicked: Option<Id>,
+    double: bool,
+    zoomed: Option<i64>,
+    under: Option<Under>,
+}
+
+impl Answer {
+    fn of(response: &Response) -> Self {
+        (response.ctx.data(|d| d.get_temp(response.id))).unwrap_or_default()
+    }
+}
+
 impl<'a> Track<'a> {
     /// `items` are an analysis's, kept by its store, placed on the axis by `map` (its source's
     /// timeline mapping). `settled` is where decoding has reached; past it the track hatches.
@@ -222,10 +240,7 @@ impl<'a> Track<'a> {
 
     /// What lay under the x the track with `response` was asked about this frame (`Track::under`).
     pub(crate) fn found(response: &Response) -> Option<Under> {
-        response
-            .ctx
-            .data(|d| d.get_temp::<Option<Under>>(response.id.with("under")))
-            .flatten()
+        Answer::of(response).under
     }
 
     /// The lanes its items took when it was last drawn: an item still in the window keeps its
@@ -306,29 +321,21 @@ impl<'a> Track<'a> {
     /// The item a click on the track with `response` landed on this frame, if one did, with the
     /// secondary button too.
     pub fn clicked(response: &Response) -> Option<Id> {
-        response
-            .ctx
-            .data(|d| d.get_temp::<Option<Id>>(response.id))
-            .flatten()
+        Answer::of(response).clicked
     }
 
     /// The item a double click on the track with `response` landed on this frame, if one did:
     /// its second click, which `clicked` gives too.
     pub fn double_clicked(response: &Response) -> Option<Id> {
-        response
-            .ctx
-            .data(|d| d.get_temp::<Option<Id>>(response.id.with("double")))
-            .flatten()
+        let answer = Answer::of(response);
+        answer.clicked.filter(|_| answer.double)
     }
 
     /// Where a click on a column the crowded track with `response` counts landed this frame, if
     /// one did, on the axis: the middle of the column, which the host zooms in on until the track
     /// draws its items apart (`Running::window_apart`).
     pub fn zoomed(response: &Response) -> Option<i64> {
-        response
-            .ctx
-            .data(|d| d.get_temp::<Option<i64>>(response.id.with("zoomed")))
-            .flatten()
+        Answer::of(response).zoomed
     }
 
     /// Whether the items are a provisional window's, decoded from a local start without earlier
@@ -351,8 +358,14 @@ impl<'a> Track<'a> {
     }
 }
 
-/// The item under the pointer, and the store its label reads linked fields from.
-type Pointed<'s> = (&'s Item, &'s std::collections::BTreeMap<Id, Item>);
+/// Of the items a track drew: the one under a click this frame; the one under the pointer, and the
+/// store its label reads linked fields from; and the topmost one under the x the host asked about.
+#[derive(Default)]
+struct Hit<'s> {
+    clicked: Option<Id>,
+    pointed: Option<(&'s Item, &'s std::collections::BTreeMap<Id, Item>)>,
+    under: Option<Id>,
+}
 
 /// The window's axis ticks across the plot's x range.
 struct Scale {
@@ -366,6 +379,18 @@ impl Scale {
     fn x(&self, tick: f64) -> f32 {
         self.left + ((tick - self.from) / self.per) as f32
     }
+
+    /// What shows of ticks `a` to `b`, a point wide at least.
+    fn across(&self, a: f64, b: f64) -> Rangef {
+        let from = self.x(a).max(self.left);
+        Rangef::new(from, self.x(b).min(self.right).max(from + 1.0))
+    }
+}
+
+/// The row of a track, its plot at `plot`, `k` rows down.
+fn row(plot: Rect, k: usize) -> Rect {
+    let at = pos2(plot.left(), plot.top() + k as f32 * ROW);
+    Rect::from_min_size(at, vec2(plot.width(), ROW))
 }
 
 impl Widget for Track<'_> {
@@ -381,58 +406,18 @@ impl Widget for Track<'_> {
         let click = (response.clicked() || response.secondary_clicked())
             .then(|| response.interact_pointer_pos())
             .flatten();
-        let double = response.double_clicked();
-        let (mut clicked, mut pointed, mut zoomed) = (None, None, None);
-        let (mut found, mut counted) = (None, None);
-        let mut on_column = false;
-        if self.under.is_some() {
-            ui.data_mut(|d| d.insert_temp(response.id.with("under"), None::<Under>));
-        }
         let plot = Rect::from_min_max(
             pos2(self.shown.plot.start.max(rect.left()), rect.top()),
             pos2(self.shown.plot.end.min(rect.right()), rect.bottom()),
         );
-        let painter = ui.painter_at(rect);
-        let row = |k: usize| {
-            Rect::from_min_size(
-                pos2(plot.left(), rect.top() + k as f32 * ROW),
-                vec2(plot.width(), ROW),
-            )
+        self.names(ui, rect, plot);
+        let mut answer = Answer {
+            double: response.double_clicked(),
+            ..Answer::default()
         };
-        // The analysis's name at the gutter's left, and each named row's beside it, as a lane's.
-        painter.text(
-            name_rect(ui, p, rect, self.name).left_center(),
-            Align2::LEFT_CENTER,
-            self.name,
-            p.labels.clone(),
-            p.ink,
-        );
-        let bits = bits_rows(self.schema, self.parts);
-        let parts: Vec<Rect> = (0..bits.len()).map(|k| row(self.lanes + k)).collect();
-        let named = named_rows(self.schema, &self.rows).into_iter();
-        for (lane, name) in named.chain((self.lanes..).zip(bits)) {
-            painter.text(
-                row_name_at(plot.left(), row(lane).center().y),
-                Align2::RIGHT_CENTER,
-                name,
-                p.labels.clone(),
-                p.ink_2,
-            );
-        }
-        // A row of more than one lane bracketed down its lanes beside the plot, so a lane under
-        // its name, or under the track's where the row has none, reads as the row's.
-        let stroke = Stroke::new(1.0, p.ink_2);
-        for lanes in present::spans(&self.rows) {
-            let x = plot.left() - BRACKET + 0.5;
-            let top = row(lanes.start).top() + PAD + 0.5;
-            let bottom = row(lanes.end - 1).bottom() - PAD - 0.5;
-            let foot = x + BRACKET - 2.0;
-            painter.line_segment([pos2(x, top), pos2(x, bottom)], stroke);
-            painter.line_segment([pos2(x, top), pos2(foot, top)], stroke);
-            painter.line_segment([pos2(x, bottom), pos2(foot, bottom)], stroke);
-        }
         let w = &self.shown.window;
         if plot.width() < 1.0 || w.end <= w.start {
+            ui.data_mut(|d| d.insert_temp(response.id, answer));
             return response;
         }
         let s = Scale {
@@ -442,7 +427,6 @@ impl Widget for Track<'_> {
             right: plot.right(),
         };
         let axis = |t: Tick| self.map.axis_saturating(t);
-        let painter = ui.painter_at(plot);
         let mut shapes = Vec::new();
         // Past where its decoder stopped, nothing is still to come.
         let stop = self.stopped.as_ref().map(|(at, _)| axis(*at));
@@ -450,86 +434,58 @@ impl Widget for Track<'_> {
         // Not decoded yet: hatched, so it differs from decoded and quiet without hue.
         let settled = axis(self.settled);
         if settled < stop.unwrap_or(i64::MAX).min(w.end) {
-            let x0 = s.x(settled as f64).max(plot.left());
-            let x1 = stop_x.unwrap_or(plot.right());
-            let wash = p.ink_2.gamma_multiply(p.pale * 0.25);
-            shapes.push(Shape::rect_filled(
-                Rect::from_min_max(pos2(x0, plot.top()), pos2(x1, plot.bottom())),
-                0.0,
-                wash,
-            ));
-            let stroke = Stroke::new(1.0, p.hair);
-            let mut x = x0 - plot.height();
-            while x < x1 {
-                // Up to the right, and never over what is decoded.
-                let at = |to: f32| pos2(to, plot.bottom() - (to - x));
-                let ends = [at(x.max(x0)), at((x + plot.height()).min(x1))];
-                shapes.push(Shape::line_segment(ends, stroke));
-                x += HATCH;
-            }
+            let from = s.x(settled as f64).max(plot.left());
+            let to = stop_x.unwrap_or(plot.right());
+            hatched(plot, from, to, p, &mut shapes);
         }
         // Crowded where the longest item is a few points wide, or where the window holds more
         // items than its columns could show apart; and where it has no items to draw, the window
         // left to the counts.
         let crowded = self.to_counts || self.density.crowded(w, plot.width());
-        let lanes: Vec<Rect> = (0..self.lanes).map(row).collect();
-        let drawn = shapes.len();
+        let lanes: Vec<Rect> = (0..self.lanes).map(|k| row(plot, k)).collect();
+        let parts: Vec<Rect> = (self.lanes..self.strips()).map(|k| row(plot, k)).collect();
+        let grid = bin_columns(self.shown, &s, ui.pixels_per_point());
         let mut summary = present::SummaryRows::default();
-        if crowded {
+        let drawn = shapes.len();
+        // Crowded, it counts them, and draws the few items of its summary rows alone.
+        let items = if crowded {
             if let Some((items, reach)) = &self.summaries {
                 let (map, settled, width) = (&self.map, self.settled, plot.width());
                 summary = present::summary_rows(self.schema, items, reach, map, w, width, settled);
             }
-            let grid = bin_columns(self.shown, &s, ui.pixels_per_point());
             self.density_bins(&s, grid, &lanes, &parts, &summary.rows, &mut shapes);
-            if let Some((items, _)) = self.summaries.filter(|_| !summary.rows.is_empty()) {
-                let meeting = summary.items.iter().copied();
-                (clicked, pointed, found) = self.items(
-                    ui,
-                    &s,
-                    &lanes,
-                    &parts,
-                    click,
-                    meeting,
-                    items,
-                    kept,
-                    &mut shapes,
-                );
-            }
+            (self.summaries.filter(|_| !summary.rows.is_empty()))
+                .map(|(items, _)| (summary.items.clone(), items))
+        } else {
+            let meeting = self.density.meeting(self.items, &self.map, w, self.settled);
+            Some((meeting.collect(), self.items))
+        };
+        let hit = items.map_or_else(Hit::default, |of| {
+            self.items(ui, &s, (&lanes, &parts), click, of, kept, &mut shapes)
+        });
+        answer.clicked = hit.clicked;
+        answer.under = hit.under.map(Under::Item);
+        let mut on_column = false;
+        if crowded {
             // Off its items, the column it counts under the pointer is washed, and a click there
             // zooms in on it.
-            let hover = response.hover_pos().filter(|_| pointed.is_none());
             let column = |x: f32| self.counted_column(&s, &grid, &summary.rows, x);
+            let middle = |(a, b): (f64, f64)| ((a + b) / 2.0) as i64;
+            let hover = response.hover_pos().filter(|_| hit.pointed.is_none());
             if let Some((a, b)) = hover.and_then(|p| column(p.x)) {
                 on_column = true;
-                let x0 = s.x(a).max(plot.left());
-                let x1 = s.x(b).min(plot.right()).max(x0 + 1.0);
-                let band = Rect::from_min_max(pos2(x0, plot.top()), pos2(x1, plot.bottom()));
+                let band = Rect::from_x_y_ranges(s.across(a, b), plot.y_range());
                 shapes.push(Shape::rect_filled(band, 0.0, p.wash));
                 ui.ctx().set_cursor_icon(CursorIcon::ZoomIn);
             }
-            if let Some((a, b)) = click
-                .filter(|_| clicked.is_none() && response.clicked())
+            answer.zoomed = click
+                .filter(|_| hit.clicked.is_none() && response.clicked())
                 .and_then(|c| column(c.x))
-            {
-                zoomed = Some(((a + b) / 2.0) as i64);
+                .map(middle);
+            if answer.under.is_none() {
+                let counted = self.under.and_then(column);
+                answer.under = counted.map(|c| Under::Counted(middle(c)));
             }
-            counted = (self.under.filter(|_| found.is_none()))
-                .and_then(column)
-                .map(|(a, b)| ((a + b) / 2.0) as i64);
-        } else {
-            let meeting = self.density.meeting(self.items, &self.map, w, self.settled);
-            (clicked, pointed, found) = self.items(
-                ui,
-                &s,
-                &lanes,
-                &parts,
-                click,
-                meeting,
-                self.items,
-                kept,
-                &mut shapes,
-            );
         }
         if self.provisional {
             let decoded = shapes.split_off(drawn);
@@ -555,37 +511,24 @@ impl Widget for Track<'_> {
             if a >= w.end {
                 break;
             }
-            let x0 = s.x(a as f64).max(plot.left());
-            let x1 = s.x(b as f64).min(plot.right()).max(x0 + 1.0);
-            shapes.push(Shape::rect_filled(
-                Rect::from_min_max(pos2(x0, plot.top()), pos2(x1, plot.bottom())),
-                0.0,
-                lost,
-            ));
+            let band = Rect::from_x_y_ranges(s.across(a as f64, b as f64), plot.y_range());
+            shapes.push(Shape::rect_filled(band, 0.0, lost));
         }
         if let Some(x) = stop_x.filter(|&x| x < plot.right()) {
-            let past = Rect::from_min_max(pos2(x, plot.top()), plot.right_bottom());
-            shapes.push(Shape::rect_filled(past, 0.0, lost));
+            shapes.push(Shape::rect_filled(plot.with_min_x(x), 0.0, lost));
         }
         if let Some(l) = self.lit {
             let (a, b) = (axis(l.start), axis(l.end));
             if a < w.end && b >= w.start {
-                lit(&s, plot, a, b, p, &mut shapes);
+                let band = Rect::from_x_y_ranges(s.across(a as f64, b as f64), plot.y_range());
+                lit(band, p, &mut shapes);
             }
         }
-        painter.extend(shapes);
-        ui.data_mut(|d| {
-            d.insert_temp(response.id, clicked);
-            d.insert_temp(response.id.with("double"), clicked.filter(|_| double));
-            d.insert_temp(response.id.with("zoomed"), zoomed);
-            if self.under.is_some() {
-                let under = found.map(Under::Item).or(counted.map(Under::Counted));
-                d.insert_temp(response.id.with("under"), under);
-            }
-        });
+        ui.painter_at(plot).extend(shapes);
+        ui.data_mut(|d| d.insert_temp(response.id, answer));
         let past_stop =
             |at: egui::Pos2| !on_column && plot.contains(at) && stop_x.is_some_and(|x| at.x >= x);
-        let said = match (pointed, &self.stopped) {
+        let said = match (hit.pointed, &self.stopped) {
             (Some((item, store)), _) => self.hover(item, store),
             (None, Some((_, said))) if response.hover_pos().is_some_and(past_stop) => said.clone(),
             _ => return response,
@@ -594,17 +537,33 @@ impl Widget for Track<'_> {
     }
 }
 
-/// A lit span from axis tick `a` to `b`: the pointer's wash, edged with hairlines so it reads
-/// apart from a selection's.
-fn lit(s: &Scale, plot: Rect, a: i64, b: i64, p: &Palette, shapes: &mut Vec<Shape>) {
-    let x0 = s.x(a as f64).clamp(plot.left(), plot.right());
-    let x1 = s.x(b as f64).clamp(plot.left(), plot.right()).max(x0 + 1.0);
-    let band = Rect::from_min_max(pos2(x0, plot.top()), pos2(x1, plot.bottom()));
+/// What isn't decoded yet of `plot`, from `x0` to `x1` across: washed and hatched up to the right,
+/// never over what is decoded.
+fn hatched(plot: Rect, x0: f32, x1: f32, p: &Palette, shapes: &mut Vec<Shape>) {
+    let wash = p.ink_2.gamma_multiply(p.pale * 0.25);
+    shapes.push(Shape::rect_filled(
+        Rect::from_min_max(pos2(x0, plot.top()), pos2(x1, plot.bottom())),
+        0.0,
+        wash,
+    ));
+    let stroke = Stroke::new(1.0, p.hair);
+    let mut x = x0 - plot.height();
+    while x < x1 {
+        let at = |to: f32| pos2(to, plot.bottom() - (to - x));
+        let ends = [at(x.max(x0)), at((x + plot.height()).min(x1))];
+        shapes.push(Shape::line_segment(ends, stroke));
+        x += HATCH;
+    }
+}
+
+/// A lit span, `band` across the plot: the pointer's wash, edged with hairlines so it reads apart
+/// from a selection's.
+fn lit(band: Rect, p: &Palette, shapes: &mut Vec<Shape>) {
     shapes.push(Shape::rect_filled(band, 0.0, p.wash));
     let edge = Stroke::new(1.0, p.ink_2);
-    for x in [x0, x1] {
+    for x in [band.left(), band.right()] {
         shapes.push(Shape::line_segment(
-            [pos2(x, plot.top()), pos2(x, plot.bottom())],
+            [pos2(x, band.top()), pos2(x, band.bottom())],
             edge,
         ));
     }
@@ -631,6 +590,40 @@ fn bin_columns(shown: &Shown, s: &Scale, pixels_per_point: f32) -> Grid {
 }
 
 impl Track<'_> {
+    /// The analysis's name at the left of the gutter of the track at `rect`, and each named row's
+    /// beside `plot`, as a lane's. A row of more than one lane is bracketed down its lanes, so a
+    /// lane under its name, or under the track's where the row has none, reads as the row's.
+    fn names(&self, ui: &Ui, rect: Rect, plot: Rect) {
+        let (p, painter) = (self.palette, ui.painter_at(rect));
+        painter.text(
+            name_rect(ui, p, rect, self.name).left_center(),
+            Align2::LEFT_CENTER,
+            self.name,
+            p.labels.clone(),
+            p.ink,
+        );
+        let bits = (self.lanes..).zip(bits_rows(self.schema, self.parts));
+        for (lane, name) in (named_rows(self.schema, &self.rows).into_iter()).chain(bits) {
+            painter.text(
+                row_name_at(plot.left(), row(plot, lane).center().y),
+                Align2::RIGHT_CENTER,
+                name,
+                p.labels.clone(),
+                p.ink_2,
+            );
+        }
+        let stroke = Stroke::new(1.0, p.ink_2);
+        for lanes in present::spans(&self.rows) {
+            let x = plot.left() - BRACKET + 0.5;
+            let top = row(plot, lanes.start).top() + PAD + 0.5;
+            let bottom = row(plot, lanes.end - 1).bottom() - PAD - 0.5;
+            let foot = x + BRACKET - 2.0;
+            painter.line_segment([pos2(x, top), pos2(x, bottom)], stroke);
+            painter.line_segment([pos2(x, top), pos2(foot, top)], stroke);
+            painter.line_segment([pos2(x, bottom), pos2(foot, bottom)], stroke);
+        }
+    }
+
     /// Where each row's items start in each of `grid`'s columns, in the row's lanes, as a crowded
     /// lane draws its edges: a column where any does filled to the row's height, at the band's
     /// opacity for the rate they start at (`shade::band`), so a steady run reads as one band and
@@ -798,23 +791,21 @@ impl Track<'_> {
     /// The items of `meeting`, which meet the window, from `store`: boxes with the fullest label
     /// that fits, its linked fields read from `store`, conditions outlined in the attention ink,
     /// and in their bits rows their spanned fields and elements, each on the lane `kept` lays it on.
-    /// The item drawn under `click`, a point clicked this frame, if any; the one under the
-    /// pointer, with its store; and the topmost one whose box spans `self.under`.
+    /// What `click`, a point clicked this frame, the pointer and `self.under` hit of them.
     #[expect(clippy::too_many_arguments, reason = "each is the frame's own")]
     fn items<'s>(
         &self,
         ui: &Ui,
         s: &Scale,
-        lanes: &[Rect],
-        parts: &[Rect],
+        (lanes, parts): (&[Rect], &[Rect]),
         click: Option<egui::Pos2>,
-        meeting: impl Iterator<Item = &'s Item>,
-        store: &'s std::collections::BTreeMap<Id, Item>,
+        (meeting, store): (Vec<&'s Item>, &'s std::collections::BTreeMap<Id, Item>),
         kept: &mut Kept,
         shapes: &mut Vec<Shape>,
-    ) -> (Option<Id>, Option<Pointed<'s>>, Option<Id>) {
-        let (mut clicked, mut pointed) = (None, None);
-        let mut under: Option<(usize, Id)> = None;
+    ) -> Hit<'s> {
+        let mut hit = Hit::default();
+        // The lane of `hit.under`.
+        let mut above = usize::MAX;
         let p = self.palette;
         let axis = |t: Tick| self.map.axis_saturating(t) as f64;
         let pointer = ui.input(|i| i.pointer.hover_pos());
@@ -823,7 +814,6 @@ impl Track<'_> {
         let least = Least::new(ui);
         let mut laid = present::Lanes::new(lanes.len(), &self.rows);
         let ticks = |i: &Item| (axis(i.start), axis(i.end.unwrap_or(self.settled)));
-        let meeting: Vec<&Item> = meeting.collect();
         // Where a row has more than one lane, the items are laid through the lanes kept, ahead of
         // drawing them; otherwise each as it comes, as nothing is kept.
         let at = match self.rows.iter().any(|r| r.len() > 1) {
@@ -844,31 +834,28 @@ impl Track<'_> {
                 Some(at) => at[n],
                 None => laid.place(item.id.kind, start, end),
             };
-            let (x0, x1) = (s.x(start).max(s.left), s.x(end).min(s.right));
-            let x1 = x1.max(x0 + 1.0);
+            let x = s.across(start, end);
             let Some(lane) = lane else {
                 // Every lane of its row holds an item it overlaps: an overflow mark over the
                 // first lane instead of a box.
                 let top = lanes[laid.row(item.id.kind).start].top();
                 shapes.push(Shape::line_segment(
-                    [pos2(x0, top), pos2(x0, top + PAD)],
+                    [pos2(x.min, top), pos2(x.min, top + PAD)],
                     Stroke::new(1.0, p.attention_ink),
                 ));
                 continue;
             };
             let row = lanes[lane];
-            let r = Rect::from_min_max(pos2(x0, row.top() + PAD), pos2(x1, row.bottom() - PAD));
+            let r = Rect::from_x_y_ranges(x, row.top() + PAD..=row.bottom() - PAD);
             if pointer.is_some_and(|q| r.contains(q)) {
                 shapes.push(Shape::rect_filled(r, 2.0, p.wash));
-                pointed = Some((item, store));
+                hit.pointed = Some((item, store));
             }
             if click.is_some_and(|q| r.contains(q)) {
-                clicked = Some(item.id);
+                hit.clicked = Some(item.id);
             }
-            if self.under.is_some_and(|x| r.x_range().contains(x))
-                && under.is_none_or(|(above, _)| lane < above)
-            {
-                under = Some((lane, item.id));
+            if self.under.is_some_and(|at| x.contains(at)) && lane < above {
+                (above, hit.under) = (lane, Some(item.id));
             }
             let marked = condition(item);
             let stroke = match (self.selected == Some(item.id), marked) {
@@ -921,7 +908,7 @@ impl Track<'_> {
                 self.parts_of(ui, s, item, prow, &least, shapes);
             }
         }
-        (clicked, pointed, under.map(|(_, id)| id))
+        hit
     }
 
     /// An item's spanned fields, each its stretch with its value where it fits; where its

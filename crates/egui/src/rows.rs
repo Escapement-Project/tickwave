@@ -3,7 +3,12 @@
 
 use std::ops::RangeInclusive;
 
-use crate::probe::Row;
+/// A row by its position among the traces or digital lanes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Row {
+    Trace(usize),
+    Lane(usize),
+}
 
 /// The heights a reader can give a row, in points, as the web view's `ROW_LIMITS`: a digital or
 /// unavailable channel's lane, and an analog or derived channel's trace.

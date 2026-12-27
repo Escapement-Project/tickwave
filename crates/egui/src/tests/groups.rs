@@ -10,7 +10,7 @@ use super::shape::{
     EVERYWHERE, PER, asked, corners, inside, landed_moved, moved_by, pulsed, shape, shaped, x_of,
 };
 use super::*;
-use crate::graph::{HEAD, Head};
+use crate::layout::{HEAD, Head};
 use crate::{ShapeChange, ShapeState};
 
 const DIO0: usize = 3;

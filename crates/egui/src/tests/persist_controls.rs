@@ -55,7 +55,7 @@ fn axis_y(h: &Harness<'_, Host>) -> f32 {
     let (_, r) = (texts(h).into_iter())
         .find(|(t, _)| t.ends_with("ms"))
         .expect("the axis's labels");
-    r.top() - 5.0 + crate::graph::AXIS_HEIGHT / 2.0
+    r.top() - 5.0 + crate::layout::AXIS_HEIGHT / 2.0
 }
 
 fn generation(h: &Harness<'_, Host>) -> u64 {

@@ -20,14 +20,13 @@ use egui::{
 };
 use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Registry};
 use escapement_tickwave_decode::{
-    Bound, Definition, InputId, LinesDecl, PortDecl, Setting, SettingDecl, SettingType,
+    Bound, Definition, LinesDecl, PortDecl, Setting, SettingDecl, SettingType,
 };
 use escapement_tickwave_present::decoding::settings::{self, Given, Typed, default_of, typed};
 use escapement_tickwave_present::decoding::{
-    Change, Running, held, not_bound, on_channels, preset_says, table_of,
+    Change, Running, held, not_bound, on_channels, preset_says, shown_as, table_of,
 };
 
-use crate::decode::shown_as;
 use crate::keys::{self, KEYS};
 use crate::modal::{self, Rows};
 use crate::palette::Palette;
@@ -93,6 +92,81 @@ impl Stack<'_> {
     /// The name channel `c` shows under: the host's, else its own.
     fn name<'c>(&'c self, c: &'c str) -> &'c str {
         shown_as(self.shown, c)
+    }
+
+    /// The settings of `def` a form shows for `table`, one of the form's `tables`: those that apply
+    /// to the input it reads, every one where that isn't known.
+    fn settings<'d>(
+        &self,
+        def: &'d Definition,
+        table: &Planned,
+        tables: &[Planned],
+    ) -> Vec<&'d SettingDecl> {
+        let read = (table.inputs.iter()).find_map(|(_, i)| match i {
+            Input::Analysis(x) => Some(x.as_str()),
+            Input::Channel(_) => None,
+        });
+        let input = match read {
+            Some(x) => (tables.iter().chain(&self.recipe.analyses))
+                .find(|a| a.id == x)
+                .and_then(|a| def.upstream_input(&a.decoder))
+                .map(|(i, _)| i),
+            None => def.wire_input(),
+        };
+        (def.settings.iter())
+            .filter(|d| input.is_none_or(|i| d.applies_to(i)))
+            .collect()
+    }
+
+    /// The decoder `table` names, where the registry has it.
+    fn definition(&self, table: &Planned) -> Option<&Definition> {
+        let entry = self.registry.find(&table.decoder, table.version)?;
+        Some(entry.definition())
+    }
+
+    /// What the list offers: each decoder that reads wires, each that reads an analysis here, on
+    /// it, and each preset.
+    fn offers(&self) -> Vec<Offer> {
+        let registry = self.registry;
+        let started = |recipe: &Recipe| {
+            let edges = |c: &str| self.running.edges_of(c);
+            on_channels(recipe, registry, self.channels, |c| self.name(c), edges)
+        };
+        let alone = |table| Recipe {
+            analyses: vec![table],
+        };
+        let mut offers = vec![];
+        for entry in &registry.decoders {
+            let d = entry.definition();
+            if d.wire_input().is_some() {
+                offers.push(Offer {
+                    words: entry.label.clone(),
+                    hint: None,
+                    tables: started(&alone(table_of(d, vec![]))),
+                });
+            }
+        }
+        for (k, e, port) in self.running.fits(registry, self.recipe) {
+            let (a, entry) = (&self.analyses[k], &registry.decoders[e]);
+            let reads = vec![(port, Input::Analysis(a.id.to_owned()))];
+            offers.push(Offer {
+                words: format!("{} on {}", entry.label, a.label),
+                hint: None,
+                tables: alone(table_of(entry.definition(), reads)),
+            });
+        }
+        // A preset while it holds a decoder not here already, on the channels its form starts on.
+        for preset in &registry.presets {
+            let tables = started(&preset.recipe);
+            if not_bound(self.recipe, &tables, registry).is_ok() {
+                offers.push(Offer {
+                    words: preset.name.clone(),
+                    hint: Some(preset_says(&preset.recipe)),
+                    tables,
+                });
+            }
+        }
+        offers
     }
 }
 
@@ -176,6 +250,13 @@ impl DialogState {
         self.open
     }
 
+    /// Has the list offer `words` first, before what it took last.
+    fn lead_with(&mut self, words: Vec<String>) {
+        self.recent.retain(|w| !words.contains(w));
+        self.recent.splice(0..0, words);
+        self.recent.truncate(RECENT_AT_MOST);
+    }
+
     /// Put away; the focus goes back to what opened it once the dialog's layer is gone (`refocus`).
     fn close(&mut self) {
         self.open = false;
@@ -218,6 +299,25 @@ struct Form {
     saved: bool,
 }
 
+impl Form {
+    fn new(
+        edits: Option<String>,
+        title: String,
+        tables: Vec<Planned>,
+        values: BTreeMap<(usize, String), Typed>,
+    ) -> Self {
+        Self {
+            edits,
+            title,
+            tables,
+            lines: BTreeMap::new(),
+            values,
+            refused: None,
+            saved: false,
+        }
+    }
+}
+
 /// How many recent picks lead the list.
 const RECENT_AT_MOST: usize = 3;
 /// The dialog's widest, in points.
@@ -249,28 +349,43 @@ fn setting_of(decl: &SettingDecl, v: &Typed) -> Result<Setting, String> {
     settings::value(decl, &given)
 }
 
-/// The settings of `def` its form shows for a table reading `input`: those that apply to it, every
-/// one where the input isn't known.
-fn applying(def: &Definition, input: Option<InputId>) -> Vec<(usize, &SettingDecl)> {
-    (def.settings.iter().enumerate())
-        .filter(|(_, d)| input.is_none_or(|i| d.applies_to(i)))
-        .collect()
+/// The form of the analysis `id` names, as it is bound.
+fn edit_form(stack: &Stack<'_>, id: &str) -> Option<Form> {
+    let a = stack.analyses.iter().find(|a| a.id == id)?;
+    let table = (stack.recipe.analyses.iter()).find(|t| t.id == a.id)?;
+    let tables = vec![table.clone()];
+    let values = values(&tables, stack, Some(a));
+    let (id, label) = (a.id.to_owned(), a.label.to_owned());
+    Some(Form::new(Some(id), label, tables, values))
 }
 
-/// The input table `t` of `tables` reads: the wire, or the analysis it reads, among `tables` or
-/// those `recipe` holds.
-fn input_of(def: &Definition, t: &Planned, tables: &[Planned], recipe: &Recipe) -> Option<InputId> {
-    let read = (t.inputs.iter()).find_map(|(_, i)| match i {
-        Input::Analysis(x) => Some(x.as_str()),
-        Input::Channel(_) => None,
-    });
-    match read {
-        Some(x) => (tables.iter().chain(&recipe.analyses))
-            .find(|a| a.id == x)
-            .and_then(|a| def.upstream_input(&a.decoder))
-            .map(|(i, _)| i),
-        None => def.wire_input(),
+/// The values a form starts `tables` with: each setting that applies at the table's value,
+/// else at its default; for analysis `bound`, at the value it is bound with.
+fn values(
+    tables: &[Planned],
+    stack: &Stack<'_>,
+    bound: Option<&Configured<'_>>,
+) -> BTreeMap<(usize, String), Typed> {
+    let held = bound
+        .map(|b| held(b.definition, b.bound))
+        .unwrap_or_default();
+    let mut out = BTreeMap::new();
+    for (t, table) in tables.iter().enumerate() {
+        let Some(def) = stack.definition(table) else {
+            continue;
+        };
+        for decl in stack.settings(def, table, tables) {
+            let name = decl.name.to_string();
+            let given = (held.iter().chain(&table.settings))
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| v.clone())
+                .or_else(|| default_of(decl));
+            if let Some(v) = given {
+                out.insert((t, name), value_of(decl, &v));
+            }
+        }
     }
+    out
 }
 
 /// The analysis a citation names: its first part, `swd` of `swd/transfer/412093311`.
@@ -350,7 +465,7 @@ impl<'a> Dialog<'a> {
             }
         }
         if let Some(id) = self.state.asked.take() {
-            self.state.form = self.edit_form(stack, &id);
+            self.state.form = edit_form(stack, &id);
             // An analysis gone before its form showed: nothing to edit.
             if self.state.form.is_none() {
                 self.state.close();
@@ -396,77 +511,13 @@ impl<'a> Dialog<'a> {
         None
     }
 
-    /// The form of the analysis `id` names, as it is bound.
-    fn edit_form(&self, stack: &Stack<'_>, id: &str) -> Option<Form> {
-        let a = stack.analyses.iter().find(|a| a.id == id)?;
-        let table = (stack.recipe.analyses.iter()).find(|t| t.id == a.id)?;
-        let tables = vec![table.clone()];
-        Some(Form {
-            edits: Some(a.id.to_owned()),
-            title: a.label.to_owned(),
-            values: self.values(&tables, stack, Some(a)),
-            tables,
-            lines: BTreeMap::new(),
-            refused: None,
-            saved: false,
-        })
-    }
-
     /// The list of what can be added, filtered as typed, the recent picks first; under it, the
     /// citations of analyses the tables lack, which adding their decoder resolves; then the button
     /// that loads a module, where the host does, Cancel, and what came of the module.
     /// Taking one shows its form, its ports on the channels a form starts them on. It makes no
     /// change, so it has no refusal to say.
     fn add_page(&mut self, ui: &mut Ui, stack: &Stack<'_>, id: Id, opening: &mut bool) -> Act {
-        let registry = stack.registry;
-        let started = |recipe: &Recipe| {
-            on_channels(
-                recipe,
-                registry,
-                stack.channels,
-                |c| stack.name(c),
-                |c| stack.running.edges_of(c),
-            )
-        };
-        let mut offers: Vec<Offer> = vec![];
-        for entry in &registry.decoders {
-            let d = entry.definition();
-            if d.wire_input().is_some() {
-                let tables = started(&Recipe {
-                    analyses: vec![table_of(d, vec![])],
-                });
-                offers.push(Offer {
-                    words: entry.label.clone(),
-                    hint: None,
-                    tables,
-                });
-            }
-        }
-        for (k, e, port) in stack.running.fits(registry, stack.recipe) {
-            let (a, entry) = (&stack.analyses[k], &registry.decoders[e]);
-            let tables = Recipe {
-                analyses: vec![table_of(
-                    entry.definition(),
-                    vec![(port, Input::Analysis(a.id.to_owned()))],
-                )],
-            };
-            offers.push(Offer {
-                words: format!("{} on {}", entry.label, a.label),
-                hint: None,
-                tables,
-            });
-        }
-        // A preset while it holds a decoder not here already, on the channels its form starts on.
-        for preset in &registry.presets {
-            let tables = started(&preset.recipe);
-            if not_bound(stack.recipe, &tables, registry).is_ok() {
-                offers.push(Offer {
-                    words: preset.name.clone(),
-                    hint: Some(preset_says(&preset.recipe)),
-                    tables,
-                });
-            }
-        }
+        let offers = stack.offers();
         // What a module just loaded adds leads the list.
         let led = std::mem::take(&mut self.state.led);
         if !led.is_empty() {
@@ -480,10 +531,7 @@ impl<'a> Dialog<'a> {
                     _ => ". They read analyses that aren't here.",
                 };
             }
-            let recent = &mut self.state.recent;
-            recent.retain(|w| !words.contains(w));
-            recent.splice(0..0, words);
-            recent.truncate(RECENT_AT_MOST);
+            self.state.lead_with(words);
         }
         let choices: Vec<Choice<'_>> = (offers.iter())
             .map(|o| Choice {
@@ -513,20 +561,10 @@ impl<'a> Dialog<'a> {
         );
         if let Some(c) = taken {
             let o = &offers[c];
-            let recent = &mut self.state.recent;
-            recent.retain(|w| *w != o.words);
-            recent.insert(0, o.words.clone());
-            recent.truncate(RECENT_AT_MOST);
-            let values = self.values(&o.tables.analyses, stack, None);
-            self.state.form = Some(Form {
-                edits: None,
-                title: format!("Add {}", o.words),
-                tables: o.tables.analyses.clone(),
-                lines: BTreeMap::new(),
-                values,
-                refused: None,
-                saved: false,
-            });
+            self.state.lead_with(vec![o.words.clone()]);
+            let (title, tables) = (format!("Add {}", o.words), o.tables.analyses.clone());
+            let values = values(&tables, stack, None);
+            self.state.form = Some(Form::new(None, title, tables, values));
             // The form's first control takes the focus, as the field had it.
             self.state.opening = true;
             return Act::Keep;
@@ -580,48 +618,14 @@ impl<'a> Dialog<'a> {
         }
     }
 
-    /// The values a form starts `tables` with: each setting that applies at the table's value,
-    /// else at its default; for analysis `bound`, at the value it is bound with.
-    fn values(
-        &self,
-        tables: &[Planned],
-        stack: &Stack<'_>,
-        bound: Option<&Configured<'_>>,
-    ) -> BTreeMap<(usize, String), Typed> {
-        let mut out = BTreeMap::new();
-        for (t, table) in tables.iter().enumerate() {
-            let Some(entry) = stack.registry.find(&table.decoder, table.version) else {
-                continue;
-            };
-            let def = entry.definition();
-            let input = input_of(def, table, tables, stack.recipe);
-            let held = bound
-                .map(|b| held(b.definition, b.bound))
-                .unwrap_or_default();
-            for (_, decl) in applying(def, input) {
-                let name = decl.name.to_string();
-                let given = (held.iter().chain(&table.settings))
-                    .find(|(n, _)| *n == name)
-                    .map(|(_, v)| v.clone())
-                    .or_else(|| default_of(decl));
-                if let Some(v) = given {
-                    out.insert((t, name), value_of(decl, &v));
-                }
-            }
-        }
-        out
-    }
-
     /// The form: for an analysis's, what it is, where its result comes from and what it has
     /// decoded; for each table, its ports and its settings; for an analysis's, the citations of its
     /// items; then why Save was refused, and Reset, Cancel and Save. `opening` focuses its first
     /// control.
     fn form(&self, ui: &mut Ui, form: &mut Form, stack: &Stack<'_>, opening: &mut bool) -> Act {
-        let registry = stack.registry;
         let edited =
             (form.edits.as_deref()).and_then(|id| stack.analyses.iter().position(|a| a.id == id));
         modal::title(ui, self.palette, form.title.clone());
-        let tables = form.tables.clone();
         let refused = (form.refused.as_ref()).map(|(why, _)| self.text(format!("Not done: {why}")));
         let mut under = modal::buttons_height(ui);
         if let Some(why) = &refused {
@@ -648,12 +652,10 @@ impl<'a> Dialog<'a> {
                 first(opening, if ready { &save } else { &cancel });
                 if reset.clicked() {
                     for (t, table) in form.tables.iter().enumerate() {
-                        let Some(entry) = registry.find(&table.decoder, table.version) else {
+                        let Some(def) = stack.definition(table) else {
                             continue;
                         };
-                        let def = entry.definition();
-                        for (_, decl) in applying(def, input_of(def, table, &tables, stack.recipe))
-                        {
+                        for decl in stack.settings(def, table, &form.tables) {
                             if let Some(v) = default_of(decl) {
                                 form.values
                                     .insert((t, decl.name.to_string()), value_of(decl, &v));
@@ -738,14 +740,13 @@ impl<'a> Dialog<'a> {
             if !stacked && def.wire_input().is_some() {
                 ready &= self.ports(ui, &rows, (t, table), &mut form.lines, def, stack, opening);
             }
-            let input = input_of(def, table, &tables, stack.recipe);
             // Where the analysis as bound differs from the recording's tables, their value: what
             // the form holds as it is typed moves nothing under the pointer.
             let bound = edited.map(|k| &stack.analyses[k]);
             let held = bound
                 .map(|a| held(a.definition, a.bound))
                 .unwrap_or_default();
-            for (_, decl) in applying(def, input) {
+            for decl in stack.settings(def, table, &tables) {
                 let name = decl.name.as_ref();
                 let now = held
                     .iter()
@@ -898,15 +899,13 @@ impl<'a> Dialog<'a> {
     fn names(&self, form: &Form, stack: &Stack<'_>) -> Vec<String> {
         let mut names = vec![];
         for table in &form.tables {
-            let Some(entry) = stack.registry.find(&table.decoder, table.version) else {
+            let Some(def) = stack.definition(table) else {
                 continue;
             };
-            let def = entry.definition();
             names.extend(def.ports.iter().map(|p| p.called().to_string()));
             names.extend(def.lines.iter().map(|l| l.name.to_string()));
-            let input = input_of(def, table, &form.tables, stack.recipe);
-            let settings = applying(def, input).into_iter();
-            names.extend(settings.map(|(_, d)| settings::named(d).to_owned()));
+            let settings = stack.settings(def, table, &form.tables).into_iter();
+            names.extend(settings.map(|d| settings::named(d).to_owned()));
         }
         names
     }
@@ -1043,18 +1042,12 @@ impl<'a> Dialog<'a> {
         edited: Option<usize>,
         stack: &Stack<'_>,
     ) -> Result<Option<Change>, Refused> {
-        let registry = stack.registry;
-        let mut tables = form.tables.clone();
-        let all = form.tables.clone();
+        // Each table's settings; none for a table whose decoder isn't known.
         let mut given: Vec<Vec<(String, Setting)>> = vec![];
-        for (t, table) in tables.iter_mut().enumerate() {
-            let Some(entry) = registry.find(&table.decoder, table.version) else {
-                given.push(vec![]);
-                continue;
-            };
-            let def = entry.definition();
+        for (t, table) in form.tables.iter().enumerate() {
             let mut settings = vec![];
-            for (_, decl) in applying(def, input_of(def, table, &all, stack.recipe)) {
+            let def = stack.definition(table);
+            for decl in def.map_or(vec![], |d| stack.settings(d, table, &form.tables)) {
                 let key = (t, decl.name.to_string());
                 let Some(v) = form.values.get(&key) else {
                     continue;
@@ -1071,19 +1064,14 @@ impl<'a> Dialog<'a> {
                 // The ports the form moved, and every setting the analysis takes.
                 let mut inputs = vec![];
                 for p in &a.definition.ports {
-                    let was = a
-                        .inputs
-                        .iter()
-                        .find(|(n, _)| p.name == n.as_str())
-                        .map(|(_, i)| i);
-                    let now = tables[0]
-                        .inputs
-                        .iter()
-                        .find(|(n, _)| p.name == n.as_str())
-                        .map(|(_, i)| i);
-                    if was != now {
+                    let of = |inputs: &'_ [(String, Input)]| {
+                        let at = inputs.iter().position(|(n, _)| p.name == n.as_str())?;
+                        Some(inputs[at].1.clone())
+                    };
+                    let now = of(&form.tables[0].inputs);
+                    if of(a.inputs) != now {
                         let channel = now.and_then(|i| match i {
-                            Input::Channel(c) => Some(c.clone()),
+                            Input::Channel(c) => Some(c),
                             Input::Analysis(_) => None,
                         });
                         inputs.push((p.name.to_string(), channel));
@@ -1102,19 +1090,17 @@ impl<'a> Dialog<'a> {
             }
             None => {
                 // Each table with the settings the form gives that aren't its decoder's default.
+                let mut tables = form.tables.clone();
                 for (table, settings) in tables.iter_mut().zip(given) {
-                    let Some(entry) = registry.find(&table.decoder, table.version) else {
+                    let Some(def) = stack.definition(table) else {
                         continue;
                     };
+                    let default = |name: &str| {
+                        let decl = def.settings.iter().find(|d| d.name.as_ref() == name);
+                        decl.and_then(default_of)
+                    };
                     table.settings = (settings.into_iter())
-                        .filter(|(n, s)| {
-                            let decl = entry
-                                .definition()
-                                .settings
-                                .iter()
-                                .find(|d| d.name.as_ref() == n.as_str());
-                            decl.and_then(default_of).as_ref() != Some(s)
-                        })
+                        .filter(|(n, s)| default(n).as_ref() != Some(s))
                         .collect();
                 }
                 Ok(Some(Change::Add(Recipe { analyses: tables })))
