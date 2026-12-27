@@ -114,6 +114,26 @@ Open a recording from your file manager or a terminal, and it goes to the window
 already. With none, it goes to an empty window, and otherwise it gets a new one. It also gets a new
 one if the file or its notes have changed on your disk since that window read them.
 
+### A recording that's still being written
+
+Open a `.tickwave` file while a program is still recording into it. You see what there is so far, and the
+end moves along as more comes. The bottom row says "Following".
+
+- **Move or zoom, and the view stays where you put it.** Press End, or Live beside the time axis, to
+  follow the end again.
+- **You can write notes and add decoders,** and save them once the recording is finished. What the
+  recording program noted can be edited then too.
+- **Decoded rows lag behind,** and more so the longer the recording gets, because the decoders read it
+  from the start each time. What they haven't read yet is hatched.
+- **When it's finished, you have the finished recording.** It opens in place of the one you were
+  following, on the same stretch, with your cursors, notes and decoders.
+
+If nothing comes for ten seconds, the row says so. Whatever was writing it may have crashed. Press Repair
+a copy… beside that, and you get a finished recording of what there is, such as
+`capture-repaired.tickwave`. Yours stays as it is.
+
+The app only follows a file on your disk, not one at an address or in a zip.
+
 ### From the command line
 
 ```sh
@@ -173,8 +193,8 @@ If you know the Open page, this is where its controls are:
 | Save, and Shape again beside it | the right end of the bottom row |
 | the day and night switch | View. It follows your desktop until you choose Day or Night |
 
-[The keys](viewer.md#keys) are the same, except that Decoders has no tabs to go through, and Home also
-works if you haven't clicked in the plot. Press F1, and the app lists every key it has. Alt+F, Alt+V and Alt+H open the menus.
+[The keys](viewer.md#keys) are the same, except that Decoders has no tabs to go through, and that End
+follows a recording that's being written. Home and End also work if you haven't clicked in the plot. Press F1, and the app lists every key it has. Alt+F, Alt+V and Alt+H open the menus.
 
 ## Right-clicking
 
@@ -282,10 +302,10 @@ The reason is in red at the bottom. If it doesn't fit there, a box shows all of 
 recording won't open or convert](viewer.md#when-a-recording-wont-open-or-convert) says what to do
 about each one. These are the app's own:
 
-- **"… is a tickwave recording cut off before its end, or still being written."** If whatever was
-  writing it has stopped, press Repair a copy… beside it. That writes a new file, such as
-  `capture-repaired.tickwave`, and opens it. Yours stays as it is. If the recording is at an address
-  or in a zip, get it onto your disk first.
+- **"… is a tickwave recording cut off before its end, or still being written."** If it's at an address
+  or in a zip, get it onto your disk and open it there. The app then shows what there is, and
+  [follows it](#a-recording-thats-still-being-written) if there's more to come. If it's on your disk
+  already, there's nothing in it yet that the app could show.
 - **"Data did not load: …"** The app couldn't read a part of the recording, for example because it
   lost the server. It tries again every three seconds. If somebody has put another recording at that
   address, open it again.
@@ -316,8 +336,9 @@ Your settings have the list of what you opened last, and how you left the last h
 the list, at the end of Open recent, empties both. The second has no file names in it. The app knows a
 recording by what's in it, so a copy opens as you left the first one.
 
-The temporary files are a capture's recording until you save it, what the app unzipped, and a
-recording from a server that only sends it whole, which can be up to 1 GiB. They go when you open
+The temporary files are a capture's recording until you save it, what the app unzipped, a recording from a
+server that only sends it whole, which can be up to 1 GiB, and a copy of a recording that's still being
+written, which takes as much room as the recording. They go when you open
 something else or close the app. If it crashed, a later start removes them once they're a day old.
 
 ## Where next

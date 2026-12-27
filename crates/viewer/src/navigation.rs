@@ -229,13 +229,33 @@ struct Catalog {
 }
 
 impl Catalog {
-    fn read(viewer: &Viewer) -> Result<Self, String> {
+    /// The annotations that the recordings of the viewers `from` have, one's after another's.
+    fn read(from: &[Arc<Viewer>]) -> Result<Self, String> {
+        let mut catalog = Self::default();
+        let mut marks = vec![];
+        for viewer in from {
+            catalog.take(viewer, &mut marks)?;
+        }
+        marks.sort_by_key(|(place, _)| *place);
+        catalog.marks = marks.into_iter().map(|(_, m)| m).collect();
+        if !catalog.left_out.is_empty() {
+            catalog.ids = catalog.entries.iter().map(|e| e.id.clone()).collect();
+        }
+        catalog.reindex();
+        Ok(catalog)
+    }
+
+    /// Takes in the annotations of `viewer`'s recording after those it has, and each as the stepper
+    /// has it, by its place, into `marks`.
+    fn take(&mut self, viewer: &Viewer, marks: &mut Vec<(u64, Mark)>) -> Result<(), String> {
         #[cfg(test)]
         crate::annotation_edit::tests::gate(viewer, "catalog");
+        let catalog = self;
+        let before = catalog.entries.len();
+        let first = catalog.entries.iter().map(|e| e.place + 1).max();
+        let first = first.unwrap_or(0);
         viewer.recording(|r| {
             r.load_markers().map_err(|why| why.to_string())?;
-            let mut catalog = Self::default();
-            let mut marks = vec![];
             let mut named: HashMap<String, String> = HashMap::new();
             let mut after = None;
             loop {
@@ -243,7 +263,8 @@ impl Catalog {
                     .try_markers(i64::MIN..i64::MAX, after, 256)
                     .map_err(|why| why.to_string())?;
                 for marker in page.entries {
-                    marks.push((marker.cursor.arrival, Mark::from(&marker.annotation)));
+                    let place = first + marker.cursor.arrival;
+                    marks.push((place, Mark::from(&marker.annotation)));
                     let a = marker.annotation;
                     let title = a
                         .label
@@ -258,7 +279,7 @@ impl Catalog {
                         title,
                         id: a.id,
                         kind: a.kind,
-                        place: marker.cursor.arrival,
+                        place,
                         target: EntryTarget::Marker(a.start..a.end.unwrap_or(a.start)),
                         channels: a.channels,
                         moved: 0,
@@ -274,13 +295,11 @@ impl Catalog {
                     break;
                 }
             }
-            for entry in &mut catalog.entries {
+            for entry in &mut catalog.entries[before..] {
                 if let Some(id) = named.remove(&entry.id) {
                     entry.from.push(("Named", id));
                 }
             }
-            marks.sort_by_key(|(arrival, _)| *arrival);
-            catalog.marks = marks.into_iter().map(|(_, m)| m).collect();
             for (place, alias) in r.decoded_aliases().map_err(|why| why.to_string())? {
                 let kind = alias.kind.or_else(|| {
                     Citation::parse(&alias.citation)
@@ -299,7 +318,7 @@ impl Catalog {
                     title,
                     id: alias.id,
                     kind,
-                    place: place as u64,
+                    place: first + place as u64,
                     from: vec![("Names", alias.citation.clone())],
                     target: EntryTarget::Alias {
                         citation: alias.citation,
@@ -311,12 +330,8 @@ impl Catalog {
                     measure: None,
                 });
             }
-            catalog.left_out = r.markers_left_out().to_vec();
-            if !catalog.left_out.is_empty() {
-                catalog.ids = catalog.entries.iter().map(|e| e.id.clone()).collect();
-            }
-            catalog.reindex();
-            Ok(catalog)
+            catalog.left_out.extend_from_slice(r.markers_left_out());
+            Ok(())
         })
     }
 
@@ -463,15 +478,16 @@ impl Navigation {
         Some(entry.title())
     }
 
-    pub fn load(&mut self, ctx: &egui::Context, viewer: Arc<Viewer>) {
+    /// Reads the annotations that the recordings of the viewers `from` have, on a worker.
+    pub fn load(&mut self, ctx: &egui::Context, from: Vec<Arc<Viewer>>) {
         if !matches!(self.list, List::Idle) {
             return;
         }
-        self.list =
-            match Pending::spawn(ctx, "tickwave annotations", move || Catalog::read(&viewer)) {
-                Ok(pending) => List::Loading(pending),
-                Err(error) => List::Failed(error.to_string()),
-            };
+        self.list = match Pending::spawn(ctx, "tickwave annotations", move || Catalog::read(&from))
+        {
+            Ok(pending) => List::Loading(pending),
+            Err(error) => List::Failed(error.to_string()),
+        };
     }
 
     pub fn poll(&mut self) {
@@ -544,17 +560,16 @@ impl Navigation {
         }
     }
 
-    /// Reads the catalog again on a worker, the recording's annotations having changed. The
+    /// Reads the catalog again, as `load` does, the recording's annotations having changed. The
     /// panel and the stepper keep the one they have until it lands; the panel keeps its search,
     /// its kind and its selection, by id.
-    pub fn reload(&mut self, ctx: &egui::Context, viewer: Arc<Viewer>) {
+    pub fn reload(&mut self, ctx: &egui::Context, from: Vec<Arc<Viewer>>) {
         if matches!(self.list, List::Idle | List::Loading(_)) {
             self.list = List::Idle;
-            self.load(ctx, viewer);
+            self.load(ctx, from);
             return;
         }
-        self.next =
-            Pending::spawn(ctx, "tickwave annotations", move || Catalog::read(&viewer)).ok();
+        self.next = Pending::spawn(ctx, "tickwave annotations", move || Catalog::read(&from)).ok();
     }
 
     /// What changes when `marks` gives another list.

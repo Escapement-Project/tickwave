@@ -460,6 +460,8 @@ pub(crate) struct Spans<'a> {
     pub at_most: u64,
     /// Whether the window counts each analysis's items rather than holding them, by its place.
     pub counted: &'a [bool],
+    /// The recording has grown since it was decoded, and the window goes on past what was.
+    pub behind: bool,
     /// What the List and the Text say in place of nothing, of each analysis whose decoder stopped
     /// before the window's end, by its place, and of the span's before that ends
     /// (`Running::stopped_before`).
@@ -1153,7 +1155,8 @@ impl<'a> Panel<'a> {
                     let map = &self.analyses[listed].map;
                     shown = shown.within(index.meeting(store, map, &spans.window));
                 }
-                let none = list_empty(true, shown.len(), span, counted).map(|none| {
+                let read = span || !spans.is_some_and(|s| s.behind) || !shown.is_empty();
+                let none = list_empty(read, shown.len(), span, counted).map(|none| {
                     let stopped = spans.and_then(|s| match span {
                         true => s.span_stopped.clone(),
                         false => s.stopped.get(listed)?.clone(),

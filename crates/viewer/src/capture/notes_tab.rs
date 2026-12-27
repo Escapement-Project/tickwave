@@ -9,7 +9,7 @@ use escapement_tickwave_egui::split::Split;
 
 use super::Capture;
 use super::right_click::On;
-use crate::annotation_edit::{Document, Editing, Plot};
+use crate::annotation_edit::{Document, Plot};
 use crate::look;
 use crate::navigation::{Asked, READING};
 
@@ -35,10 +35,7 @@ pub(super) struct Together {
 
 impl Capture {
     pub(super) fn annotations_tab(&mut self, ui: &mut Ui, palette: &Palette, split: &mut Split) {
-        let editable = self.unnoted().is_none();
-        if editable && matches!(self.annotating.editing, Editing::Idle) {
-            self.open_document(ui.ctx(), None);
-        }
+        self.read_notes(ui.ctx());
         self.keep_together();
         let room = ui.available_rect_before_wrap();
         let form = self.annotating.editor_open;
@@ -168,7 +165,7 @@ impl Capture {
             return;
         };
         let (id, to) = (shown.id.to_owned(), shown.at.clone());
-        let off = self.unnoted();
+        let off = self.unedited(&id);
         let mut act = None;
         let left = at.with_min_y(ui.cursor().top());
         look::footed(
@@ -217,7 +214,7 @@ impl Capture {
     /// Opens the form on annotation `id`, asking first where it has changes to another.
     pub(super) fn edit_note(&mut self, ctx: &egui::Context, id: &str) {
         self.annotating.editor_open = true;
-        self.open_document(ctx, None);
+        self.open_document(ctx);
         self.annotating.editing.pick_id(id, false);
         self.shut_form();
     }
@@ -226,7 +223,7 @@ impl Capture {
     fn new_note(&mut self, ctx: &egui::Context) {
         let plot = self.plot();
         self.annotating.editor_open = true;
-        self.open_document(ctx, None);
+        self.open_document(ctx);
         self.annotating.editing.new_note(plot);
         self.shut_form();
     }

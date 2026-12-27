@@ -39,6 +39,8 @@ use crate::question;
 use crate::sidecar::Sidecar;
 use crate::source::{Source, filename};
 
+mod brought;
+
 /// What New… says where there is no span to take: the web's words.
 pub const NO_SPAN: &str =
     "Select a span first, by dragging along the time axis, or place cursor A with a click.";
@@ -282,6 +284,9 @@ enum After {
 #[derive(Clone, Debug, PartialEq)]
 enum Next {
     Pick(Picked),
+    /// To one that the list has and the document doesn't, a recorder's before the recording is
+    /// finished, which has no form. The plot goes to it where so.
+    Listed(String, bool),
     Close,
 }
 
@@ -327,11 +332,10 @@ impl Editing {
         viewer: Arc<Viewer>,
         sidecar: Option<Arc<Sidecar>>,
         channels: Vec<ChannelInfo>,
-        selected_id: Option<String>,
         mode: Mode,
     ) -> Self {
         match Pending::spawn(ctx, "load annotations", move || {
-            Document::open(capture, viewer, sidecar, channels, selected_id, mode)
+            Document::open(capture, viewer, sidecar, channels, None, mode)
         }) {
             Ok(pending) => Self::Loading {
                 pending,
@@ -518,7 +522,7 @@ impl Editing {
 }
 
 impl Document {
-    fn open(
+    pub fn open(
         capture: impl Into<Source>,
         viewer: Arc<Viewer>,
         sidecar: Option<Arc<Sidecar>>,
@@ -871,24 +875,25 @@ impl Document {
         }
     }
 
-    /// Takes annotation `id` into the form, asking first where that has changes. The one the form
-    /// shows keeps its changes. Where it is to `show`, the plot goes to it.
+    /// Takes annotation `id` into the form, or shuts it on one that has none, asking first where
+    /// that has changes. The one the form shows keeps its changes. Where it is to `show`, the plot
+    /// goes to it.
     fn pick_id(&mut self, id: &str, show: bool) {
-        let Some(&k) = self.list.by_id.get(id) else {
-            return;
-        };
-        let of = self.list.rows[k].of;
-        if (self.draft.as_ref()).is_some_and(|d| d.shows == of.shows()) {
+        let of = self.list.by_id.get(id).map(|&k| self.list.rows[k].of);
+        if of.is_some() && self.draft.as_ref().map(|d| d.shows) == of.map(Of::shows) {
             if show {
                 self.show = Some(id.to_owned());
             }
             return;
         }
-        let next = Next::Pick(Picked {
-            id: id.to_owned(),
-            generated: matches!(of, Of::Generated(_)),
-            show,
-        });
+        let next = match of {
+            Some(of) => Next::Pick(Picked {
+                id: id.to_owned(),
+                generated: matches!(of, Of::Generated(_)),
+                show,
+            }),
+            None => Next::Listed(id.to_owned(), show),
+        };
         match self.draft.as_ref().is_some_and(Draft::differs) {
             true => self.asking = Some(next),
             false => self.go(next),
@@ -898,10 +903,19 @@ impl Document {
     /// Goes on to `next`, the form's changes dropped.
     fn go(&mut self, next: Next) {
         self.problem = None;
-        let Next::Pick(picked) = next else {
-            self.left = self.form().flatten().map(str::to_owned);
-            self.draft = None;
-            return;
+        let picked = match next {
+            Next::Pick(picked) => picked,
+            Next::Listed(id, show) => {
+                self.draft = None;
+                self.show = show.then(|| id.clone());
+                self.left = Some(id);
+                return;
+            }
+            Next::Close => {
+                self.left = self.form().flatten().map(str::to_owned);
+                self.draft = None;
+                return;
+            }
         };
         if let Some(k) = self.list.find(&picked) {
             self.draft = Some(self.draft_of(self.list.rows[k].of));
@@ -1260,18 +1274,11 @@ impl Document {
                 } if !notes_changed && has_decoders(&baseline, recipe, &header) => {
                     baseline.hand.clone()
                 }
-                _ => {
-                    // The decoders' tables take the place of the file's, and one the viewer left
-                    // out isn't among them: it would be gone, and the file then check.
-                    if decoders {
-                        let included = baseline.included();
-                        let (_, problems) = annotations::analyses(&hand, &included, &header);
-                        if !problems.is_empty() {
-                            return Err(problems.join("; "));
-                        }
-                    }
-                    edit::edit(&hand, &op).map_err(message)?
-                }
+                Op::Decode {
+                    recipe: Some(recipe),
+                    ..
+                } => with_decoders(&hand, &baseline.included(), recipe, &header)?,
+                _ => edit::edit(&hand, &op).map_err(message)?,
             };
             // The decoders' own tables coming back, or an Apply that changes nothing.
             if edited == hand {
@@ -1537,6 +1544,26 @@ impl Document {
 /// words.
 fn unwritten(why: &str) -> String {
     format!("The decoders' change can't go into the sidecar: {why}")
+}
+
+/// `hand` with the decoders of `recipe`, their tables' TOML, in place of its own.
+fn with_decoders(
+    hand: &str,
+    included: &[Included<'_>],
+    recipe: &str,
+    header: &Header,
+) -> Result<String, String> {
+    // One of the file's that the viewer left out isn't among them: it would be gone, and the file
+    // then check.
+    let (_, problems) = annotations::analyses(hand, included, header);
+    if !problems.is_empty() {
+        return Err(problems.join("; "));
+    }
+    let op = Op::Decode {
+        recipe: Some(recipe.to_owned()),
+        tables: None,
+    };
+    edit::edit(hand, &op).map_err(message)
 }
 
 /// The viewer reads `sidecar`, or the recording's bundled annotations with None. It waits for the

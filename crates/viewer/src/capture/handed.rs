@@ -11,7 +11,8 @@ use crate::source::Source;
 impl Capture {
     /// Whether this is the recording `given` names, with the sidecar where it names one. It isn't
     /// where the recording or its sidecar was written since they were read: whoever wrote it would
-    /// be shown what it no longer says.
+    /// be shown what it no longer says. One followed shows what is written, and reads its sidecar
+    /// once it's finished.
     pub fn is(&self, given: &Given) -> bool {
         let read_from = self.source.read_from();
         let at = match &self.source {
@@ -19,20 +20,26 @@ impl Capture {
             _ => read_from.and_then(Place::file),
         };
         let sidecar = self.sidecar_file();
+        let followed = self.stage.followed();
+        let keeps_up = followed.is_some_and(|f| f.stopped().is_none());
         let has = |ours: Option<Place>, wanted: &Option<Place>| ours.is_some() && ours == *wanted;
         has(at, &given.at)
             && (given.sidecar_at.as_ref()).is_none_or(|wanted| {
                 let file = sidecar.as_deref().and_then(Place::file);
                 has(self.sidecar_address().or(file), wanted)
             })
-            && !(read_from.map(Path::to_path_buf).into_iter())
-                .chain(self.includes())
-                .chain(sidecar)
-                .any(|path| self.written_since(&path))
+            && (keeps_up
+                || !(read_from.map(Path::to_path_buf).into_iter())
+                    .chain(self.includes())
+                    .chain(sidecar)
+                    .any(|path| self.written_since(&path)))
     }
 
     /// The file of the sidecar shown, or refused for its problems, or where one would be.
     fn sidecar_file(&self) -> Option<PathBuf> {
+        if let Some(followed) = self.stage.followed() {
+            return followed.sidecar(&self.source);
+        }
         let annotating = &self.annotating;
         match (&annotating.sidecar, &annotating.problems) {
             (Some(sidecar), _) => annotating.placed.then(|| sidecar.path.clone()),

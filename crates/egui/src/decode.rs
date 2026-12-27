@@ -157,7 +157,7 @@ pub(crate) struct Inner {
     /// Why the last change the reader asked for was refused.
     refused: Option<String>,
     /// Counts the hosts the worker has run: a new one walks nothing a fold was fed from.
-    run: u64,
+    pub(crate) run: u64,
     /// Counts the times the recording was asked for again: a `reopen` that another call has
     /// overtaken gives way to it.
     opens: u64,
@@ -181,19 +181,31 @@ impl Decode {
         recipe: Recipe,
         open: impl Fn() -> Result<Arc<Recording>, BindFailure> + Send + Sync + 'static,
     ) -> Self {
+        let inner = Inner {
+            phase: Phase::Binding,
+            unread: None,
+            shown: None,
+            recorded: recipe.clone(),
+            recipe,
+            mine: None,
+            refused: None,
+            run: 0,
+            opens: 0,
+        };
+        Self::with(ctx, options, Arc::new(registry), inner, Arc::new(open))
+    }
+
+    /// Starts a worker on what `inner` asks for.
+    fn with(
+        ctx: &egui::Context,
+        options: DecodeOptions,
+        registry: Arc<Registry>,
+        inner: Inner,
+        open: Arc<Open>,
+    ) -> Self {
         let d = Self {
             shared: Arc::new(Shared {
-                inner: Mutex::new(Inner {
-                    phase: Phase::Binding,
-                    unread: None,
-                    shown: None,
-                    recorded: recipe.clone(),
-                    recipe,
-                    mine: None,
-                    refused: None,
-                    run: 0,
-                    opens: 0,
-                }),
+                inner: Mutex::new(inner),
                 wants: AtomicBool::new(false),
                 turn: AtomicU64::new(0),
                 asked: Mutex::new(None),
@@ -201,8 +213,8 @@ impl Decode {
                 #[cfg(test)]
                 feeds: AtomicU64::new(0),
             }),
-            open: Arc::new(open),
-            registry: Mutex::new(Arc::new(registry)),
+            open,
+            registry: Mutex::new(registry),
             ctx: ctx.clone(),
             options,
             workers: Mutex::new(vec![]),
@@ -305,6 +317,81 @@ impl Decode {
             state.reselect = Some(carried);
         }
         self.rebuild(self.recipe());
+    }
+
+    /// A second decode, of the recording as the opener gives it now, beside this one, which goes on
+    /// being drawn: for a recording that grows. It has this one's analyses, decoders and options,
+    /// and decodes the window this one was last asked for. `take_over` puts it in this one's place,
+    /// once it has decoded as much as the host wants to show, and draws as much (`matched_by`).
+    pub fn again(&self) -> Self {
+        let g = self.lock();
+        let inner = Inner {
+            phase: Phase::Binding,
+            unread: None,
+            shown: self.shared.asked().clone().or_else(|| g.shown.clone()),
+            recipe: g.recipe.clone(),
+            recorded: g.recorded.clone(),
+            mine: g.mine.clone(),
+            refused: None,
+            run: 0,
+            opens: 0,
+        };
+        drop(g);
+        let (registry, open) = (self.registry(), Arc::clone(&self.open));
+        Self::with(&self.ctx, self.options.clone(), registry, inner, open)
+    }
+
+    /// Asks `later`, which `again` made of this decode, for the window this one shows, which may
+    /// have moved since. Whether it draws items there wherever this one does, and not the counts it
+    /// draws until it has decoded a window. Ask every frame, as the graph asks this one.
+    pub fn matched_by(&self, later: &Self) -> bool {
+        let g = self.lock();
+        let asked = self.shared.asked().clone().or_else(|| g.shown.clone());
+        let (Phase::Running(now), Some(asked)) = (&g.phase, asked) else {
+            return true;
+        };
+        later.show(asked.window.clone(), asked.width, asked.per_second);
+        let l = later.lock();
+        let Phase::Running(then) = &l.phase else {
+            return matches!(l.phase, Phase::Refused(_));
+        };
+        if g.recipe != l.recipe || now.lanes.len() != then.lanes.len() {
+            return true;
+        }
+        // Taken in once its passes were over, and decoded: what it draws there is all it will.
+        let settled = l.shown.as_ref() == Some(&asked)
+            && (0..then.lanes.len())
+                .all(|k| then.waits_for(k).is_none() && !then.deriving(k, &asked.window));
+        let counted = |r: &Running, k| {
+            r.source(k, &asked.window)
+                .counted(&asked.window, asked.width)
+        };
+        settled || (0..now.lanes.len()).all(|k| counted(now, k) || !counted(then, k))
+    }
+
+    /// Puts `later`, which `again` made of this decode, in its place: the next frame draws from it.
+    /// What is selected is found again there, as `restart` finds it. False, and nothing changes,
+    /// where the reader has changed the analyses since.
+    pub fn take_over(&mut self, later: Self, state: &mut DecodeState) -> bool {
+        {
+            let g = self.lock();
+            if g.recipe != later.recipe() || !Arc::ptr_eq(&self.registry(), &later.registry()) {
+                return false;
+            }
+            if let Phase::Running(r) = &g.phase
+                && let Some(carried) = carry(r, &state.panel)
+            {
+                state.reselect = Some(carried);
+            }
+            let mut to = later.lock();
+            (to.recorded, to.mine) = (g.recorded.clone(), g.mine.clone());
+            // A fold fed from the run before is asked for again, from this one's start.
+            to.run = g.run + 1;
+            let fed = (self.shared.fold.lock().unwrap_or_else(|e| e.into_inner())).take();
+            *later.shared.fold.lock().unwrap_or_else(|e| e.into_inner()) = fed;
+        }
+        *self = later;
+        true
     }
 
     fn registry(&self) -> Arc<Registry> {
@@ -1465,11 +1552,13 @@ impl Widget for DecodedGraph<'_> {
             graph = graph.fed();
         }
         // What the panel's List can list besides the window, as the graph had them last frame.
-        let marks = Marks {
-            selection: graph.state_mut().selection.clone(),
-            cursors,
-        };
+        let selection = graph.state_mut().selection.clone();
         let (viewer, palette) = graph.borrows();
+        let marks = Marks {
+            selection,
+            cursors,
+            length: viewer.recording(|r| r.length()),
+        };
         let names = graph.shown_names();
         let place = match place {
             Place::Beside(w) if !Panel::fits_beside(ui.available_width(), w) => Place::Under(UNDER),
@@ -1574,6 +1663,7 @@ fn tracked(
     let (mut item, mut column) = (None, None);
     let tb = viewer.recording(|r| r.timebase());
     let per_second = tb.num() as f64 / tb.den() as f64;
+    let length = viewer.recording(|r| r.length());
     decode.show(
         shown.window.clone(),
         shown.plot.end - shown.plot.start,
@@ -1612,6 +1702,7 @@ fn tracked(
         let rows = Rows {
             r,
             shown: &shown,
+            length,
             stack: &stack,
             palette,
             tb,
@@ -2025,13 +2116,15 @@ fn stepped(r: &Running, state: &mut DecodeState, shown: &Shown, settled: bool) -
     None
 }
 
-/// What each track's row reads that the frame fixes: the decode, the window drawn, the stack's
-/// order, the palette and the recording's timebase; where the seek's tick sits on the plot, and the
-/// plot's response; the tracks' top on the screen, the time, and the slide and fades under way.
+/// What each track's row reads that the frame fixes: the decode, the window drawn, how long the
+/// recording is by now, the stack's order, the palette and the recording's timebase; where the
+/// seek's tick sits on the plot, and the plot's response; the tracks' top on the screen, the time,
+/// and the slide and fades under way.
 #[derive(Clone, Copy)]
 struct Rows<'f> {
     r: &'f Running,
     shown: &'f Shown,
+    length: i64,
     stack: &'f [usize],
     palette: &'f Palette,
     tb: Ratio,
@@ -2061,6 +2154,7 @@ fn track_row(
     let Rows {
         r,
         shown,
+        length,
         stack,
         palette,
         tb,
@@ -2077,6 +2171,8 @@ fn track_row(
     } = *rows;
     let (lane, id) = (&r.lanes[k], r.host.name(r.lanes[k].id));
     let src = r.source(k, &shown.window);
+    let settled =
+        read_to(r, length).map_or(src.settled, |to| src.settled.min(lane.map.first_at(to)));
     let selected = (state.panel.selected)
         .filter(|(s, _)| *s == k)
         .map(|(_, id)| id);
@@ -2090,7 +2186,7 @@ fn track_row(
         palette,
         lane.map,
     )
-    .settled(src.settled)
+    .settled(settled)
     .lost(src.lost)
     .stopped(src.stopped.map(|s| (s.at, r.stop_tip(k, s))))
     .parts(lane.reads.is_none())
@@ -2280,11 +2376,12 @@ fn zoomed(
 }
 
 /// The marks on the graph the panel's List can list the span of: the graph's selection, and the
-/// host's cursors, from A to B.
+/// host's cursors, from A to B. And how long the recording the graph draws is.
 #[derive(Clone, Debug, Default)]
 struct Marks {
     selection: Option<Range<i64>>,
     cursors: Option<Range<i64>>,
+    length: i64,
 }
 
 impl Marks {
@@ -2292,6 +2389,12 @@ impl Marks {
         self.cursors = self.cursors.or_else(|| shown?.cursor_span.clone());
         self
     }
+}
+
+/// Where what `r` decodes ends, of a recording that is `length` long by now: None where that is all
+/// of it. One that grows does so while its analyses are decoded (`Decode::again`).
+fn read_to(r: &Running, length: i64) -> Option<i64> {
+    Some(r.recording.length()).filter(|&to| to < length)
 }
 
 /// The side panel over what the tracks drew, in its `seat`, Escape in it giving the focus to the
@@ -2361,6 +2464,7 @@ fn panel(
         store: r.list_lane().and_then(|k| r.listed_store(k)),
         at_most: r.list_at_most(),
         counted: &counted,
+        behind: read_to(r, marks.length).is_some_and(|to| to < window.end),
         stopped: (0..r.lanes.len())
             .map(|k| r.stopped_before(k, &window))
             .collect(),

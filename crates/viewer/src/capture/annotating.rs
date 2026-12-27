@@ -47,7 +47,7 @@ pub(super) struct SidecarProblems {
 
 /// A measure to read: a digital channel's edges over a span.
 #[derive(Clone, PartialEq)]
-struct MeasureAsk {
+pub(super) struct MeasureAsk {
     channel: usize,
     span: Range<i64>,
     what: Measure,
@@ -93,7 +93,7 @@ pub(super) struct Annotating {
     /// recording's to show, without it (`sidecar` is then None).
     pub(super) problems: Option<SidecarProblems>,
     /// The measure reading of the annotation the Annotations tab shows.
-    measure: measurements::Read<MeasureAsk, Result<Option<Reading>, Error>>,
+    pub(super) measure: measurements::Read<MeasureAsk, Result<Option<Reading>, Error>>,
     /// The form is open in the Annotations tab, under the list.
     pub(super) editor_open: bool,
     /// The sidecar document the form edits, kept while it is closed.
@@ -124,6 +124,11 @@ impl Annotating {
             together: None,
             viewed: Arc::new(Mutex::new(sidecar)),
         }
+    }
+
+    /// The recording has grown: a measure is read again.
+    pub(super) fn grew(&mut self) {
+        self.measure.grew();
     }
 
     /// The sidecar as saved, where it is a file of its own rather than in the recording, and

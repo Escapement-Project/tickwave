@@ -154,16 +154,21 @@ fn a_followed_live_window_ends_at_now_once_now_is_past_the_data() {
     // No now: the window follows the extent.
     let a = followed(&mut h, 4 * SECOND);
     assert_eq!(a.extent, Some(0..4 * SECOND));
-    // Following a recording as it is written, it asks for every frame, with no answer landing.
+    // Nothing moves it until a snapshot is taken, so it asks for no frame.
     for _ in 0..5 {
         h.step();
     }
-    assert_eq!(repaint(&h), Duration::ZERO);
+    assert!(repaint(&h) > Duration::from_secs(60), "{:?}", repaint(&h));
     // Now past the data: the window ends there, drawn from the answer held, which covers it.
     let now = 4 * SECOND + 300 * MS;
     h.state_mut().now = Some(now);
     h.step();
     assert_eq!(drawn(&h).window, now - SECOND..now);
+    // It moves with now, so it asks for every frame, with no answer landing.
+    for _ in 0..5 {
+        h.step();
+    }
+    assert_eq!(repaint(&h), Duration::ZERO);
     // The strip washes the same window, cut at the extent's end.
     let band = crate::strip::shown(&h.ctx, h.state().strip_id.unwrap())
         .unwrap()
@@ -565,6 +570,35 @@ fn the_wheel_while_following_keeps_following_and_a_pan_stops() {
     h.step();
     drag(&mut h, p, egui::vec2(100.0, 0.0), 4);
     assert!(matches!(h.state().state.window, Window::At(_)));
+}
+
+/// Where the host has a zoom stop following, the wheel zooms about the pointer, as it does over a
+/// finished recording, and the window stays there as more is written.
+#[test]
+fn with_follow_zoomed_off_the_wheel_while_following_zooms_about_the_pointer_and_stops() {
+    let mut live = Live::new(Capture::new(1000, 10_000, noisy));
+    let snapshot = live.write(4000);
+    let mut h = harness(follow(i64::MAX));
+    h.state_mut().follow_zoomed = false;
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    stepped(&mut h, "an answer", |h| viewer(h).answer().is_some());
+    let all = plot(&h);
+    let p = all.center() - egui::vec2(all.width() / 4.0, 0.0);
+    wheel(&mut h, p, egui::vec2(0.0, 40.0), egui::Modifiers::NONE);
+    let Window::At(w) = h.state().state.window.clone() else {
+        panic!("following still: {:?}", h.state().state.window);
+    };
+    let by = (4 * SECOND) as f64 / (w.end - w.start) as f64;
+    assert!((by - 0.2f64.exp()).abs() < 1e-3, "in by {by}");
+    // A quarter of the way along both windows lies the tick at a quarter of the recording.
+    let quarter = w.start + (w.end - w.start) / 4;
+    assert!((quarter - SECOND).abs() < 10 * MS, "{w:?}");
+    let later = live.write(6000);
+    viewer(&h).update(later);
+    stepped(&mut h, "the recording longer", |h| {
+        viewer(h).recording(|r| r.length()) == 6 * SECOND
+    });
+    assert_eq!(h.state().state.window, Window::At(w));
 }
 
 /// While the recording is being written, the recording so far runs to the host's now where that

@@ -9,7 +9,7 @@ use escapement_tickwave_egui::view::format::annotations::{Analysis, View};
 use escapement_tickwave_egui::view::{ChannelInfo, Recording};
 use escapement_tickwave_egui::{TraceState, Window, Y};
 
-use super::{Capture, Stage, UNSAVED, analog, bundled_hand, lane};
+use super::{Capture, Stage, UNFINISHED, UNSAVED, analog, bundled_hand, lane};
 use crate::carry;
 use crate::left::{Changed, Leaving, Left};
 use crate::side::Tab;
@@ -112,7 +112,7 @@ pub(super) fn own_tab(saved: &Recipe) -> Option<Tab> {
 
 impl Capture {
     /// The recording as it stands, to be kept; none for a capture or a merge, which has no content
-    /// id until it's saved.
+    /// id until it's saved, or for one still being written.
     pub fn leaving(&self) -> Option<Leaving> {
         if self.forgotten || !self.recorded() {
             return None;
@@ -132,7 +132,8 @@ impl Capture {
     /// again, as the reader had them: its words, and why it's off.
     pub fn back_entry(&self) -> (&'static str, Option<&'static str>) {
         if !self.recorded() {
-            return (AS_SAVED, Some(UNSAVED));
+            let followed = self.stage.followed().map(|_| UNFINISHED);
+            return (AS_SAVED, Some(followed.unwrap_or(UNSAVED)));
         }
         match (self.changes() == Left::default(), &self.before) {
             (false, _) => (AS_SAVED, None),
@@ -291,8 +292,20 @@ impl Capture {
 
     /// Decodes with the decoders of `left`, else the sidecar's. The document takes them as it takes a
     /// change in the decoder dialog.
-    fn decode_as(&mut self, ctx: &egui::Context, left: &Left) {
-        let saved = self.decoding.saved_recipe();
+    pub(super) fn decode_as(&mut self, ctx: &egui::Context, left: &Left) {
+        let recipe = self.decoders_of(left);
+        if recipe != self.decoding.running() {
+            let written = self.decoding.recipe.clone();
+            (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
+            if let Some((decode, _)) = &self.decoding.decode {
+                decode.set_recorded(self.decoding.saved_recipe());
+            }
+            self.decoding.recipe = written;
+        }
+    }
+
+    /// The decoders of `left`, else the sidecar's.
+    pub(super) fn decoders_of(&self, left: &Left) -> Recipe {
         let left = left.decoders.as_ref().map(|left| {
             // With no sidecar, as beside a copy of the recording, nothing says otherwise.
             let bare =
@@ -305,15 +318,7 @@ impl Capture {
             carry::decoders(&tables, |channel| Some(channel.to_owned()))
         });
         let recipe = left.and_then(|tables| Recipe::from_tables(&tables).ok());
-        let recipe = recipe.unwrap_or_else(|| saved.clone());
-        if recipe != self.decoding.running() {
-            let written = self.decoding.recipe.clone();
-            (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
-            if let Some((decode, _)) = &self.decoding.decode {
-                decode.set_recorded(saved);
-            }
-            self.decoding.recipe = written;
-        }
+        recipe.unwrap_or_else(|| self.decoding.saved_recipe())
     }
 
     fn scale(&self, channel: usize, left: &Left) -> Y {

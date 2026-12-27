@@ -17,7 +17,7 @@ egui = { version = "0.37", default-features = false, features = ["experimental"]
 escapement-tickwave-decode = { version = "0.3.0", path = "../decode", default-features = false, features = ["recipe"] }
 escapement-tickwave-decoders = { version = "0.3.0", path = "../decoders", features = ["recipe"] }
 escapement-tickwave-desktop = { version = "0.3.0", path = "../desktop" }
-escapement-tickwave-egui = { path = "../egui", default-features = false, version = "0.3.0", features = ["decode", "face"] }
+escapement-tickwave-egui = { path = "../egui", default-features = false, version = "0.3.0", features = ["decode", "face", "live"] }
 escapement-tickwave-external = { version = "0.3.0", path = "../external" }
 escapement-tickwave-files = { version = "0.3.0", path = "../files" }
 escapement-tickwave-format = { version = "0.3.0", path = "../format", default-features = false, features = ["edit", "encode"] }
@@ -30,6 +30,7 @@ percent-encoding = "2.3.2"
 png = "0.18.1"
 rustix = { version = "1.1.6", default-features = false, features = ["time"], optional = true }
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+same-file = "1.0.6"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.156"
 tempfile = "3.27.0"
@@ -42,3 +43,6 @@ figures = ["dep:rustix"]
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 xdg-user = "0.3.0"
+
+[dev-dependencies]
+fastrand = "2.5.0"

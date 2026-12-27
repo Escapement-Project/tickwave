@@ -1,0 +1,807 @@
+//! Following a recording that another program is still writing: what the window shows as it grows,
+//! what the row at the foot says, and the finished recording in its place.
+
+use std::ops::Range;
+
+use egui::accesskit::Role;
+use egui::{Key, Modifiers};
+use escapement_tickwave_decode::recipe::Recipe;
+use escapement_tickwave_egui::Progress;
+use escapement_tickwave_format::edit::{Fields, Op};
+
+use escapement_tickwave_viewing::open::Request;
+
+use super::handed::{listening, request, takes};
+use super::menus::{LEAST, WIDE, drawn as drawn_in, find, sent, tapped};
+use super::*;
+use crate::capture::{FOLLOWING, GROWING, QUIET, Saves, UNFINISHED};
+use crate::testing::{HANGS, Node, Recorder, STEP};
+
+const REPAIR: &str = "Repair a copy…";
+/// CLK as a serial line: from its second edge on, a byte every ten.
+const UART: &str = r#"
+[[decode]]
+id = "uart"
+decoder = "uart"
+version = 1
+inputs = { line = "CLK" }
+settings = { baud = 1000000 }
+"#;
+
+/// A window on a recording being written, which its recorder has written 2 ms of.
+struct Window {
+    app: App,
+    ctx: Context,
+    recorder: Option<Recorder>,
+    dir: tempfile::TempDir,
+}
+
+/// The recorder's file in `dir`, with 2 ms in it.
+fn recorder(dir: &Path) -> Recorder {
+    let mut recorder = Recorder::new(dir.join("growing.tickwave"));
+    recorder.write(2_000);
+    recorder
+}
+
+impl Window {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let recorder = recorder(dir.path());
+        let mut window = Self {
+            app: app(None),
+            ctx: desktop_context(),
+            recorder: Some(recorder),
+            dir,
+        };
+        window.app.spools = window.dir.path().join("spools");
+        std::fs::create_dir(&window.app.spools).unwrap();
+        window.open(None);
+        window
+    }
+
+    fn path(&self) -> PathBuf {
+        self.dir.path().join("growing.tickwave")
+    }
+
+    fn open(&mut self, sidecar: Option<PathBuf>) {
+        let (path, ctx) = (self.path(), self.ctx.clone());
+        self.app.open(&ctx, path, sidecar, OpenAt::default());
+        self.until("the open", |app| app.opening.is_none());
+        let at = self.at();
+        self.until("what there is of it", |app| {
+            capture(app).length() == Some(at)
+        });
+    }
+
+    /// Where the recorder has written to.
+    fn at(&self) -> i64 {
+        self.recorder.as_ref().map_or(0, |r| r.at)
+    }
+
+    fn write(&mut self, n: i64) {
+        self.recorder.as_mut().unwrap().write(n);
+        let at = self.at();
+        self.until("more of it", |app| capture(app).length() == Some(at));
+    }
+
+    fn finish(&mut self) {
+        self.recorder.take().unwrap().finish();
+        self.until("the finish", |app| capture(app).follows().is_none());
+    }
+
+    /// Finishes it, a sidecar of `tables` beside it.
+    fn finish_with(&mut self, tables: &str) {
+        // What the recording is called once it's finished isn't known until then.
+        let copy = self.dir.path().join("copy.tickwave");
+        self.recorder.take().unwrap().finish();
+        std::fs::copy(self.path(), &copy).unwrap();
+        let id = Capture::open(&self.ctx, copy, None).unwrap().id();
+        let format = "format = \"tickwave-annotations/1.1\"";
+        let hand = format!("{format}\nrecording_id = \"{id}\"\n\n{tables}");
+        std::fs::write(self.dir.path().join("growing.annotations.toml"), hand).unwrap();
+        self.until("the finish", |app| capture(app).follows().is_none());
+    }
+
+    fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) -> Vec<Node> {
+        let t = std::time::Instant::now();
+        loop {
+            let nodes = self.frame(vec![]);
+            if done(&self.app) {
+                return nodes;
+            }
+            let has = (foot(&nodes, WIDE), drawn(&self.app));
+            assert!(t.elapsed() < HANGS, "{what}: {has:?}");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    /// Frames until the row at the foot says `words`.
+    fn says(&mut self, words: &str) -> Vec<Node> {
+        let t = std::time::Instant::now();
+        loop {
+            let nodes = self.frame(vec![]);
+            if foot(&nodes, WIDE).iter().any(|(said, _)| said == words) {
+                return nodes;
+            }
+            assert!(t.elapsed() < HANGS, "{words}: {:?}", foot(&nodes, WIDE));
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>) -> Vec<Node> {
+        sent(&mut self.app, &self.ctx, WIDE, events)
+    }
+
+    fn tap(&mut self, key: Key) {
+        self.frame(tapped(key, Modifiers::NONE));
+        self.frame(vec![]);
+    }
+
+    fn capture(&mut self) -> &mut Capture {
+        self.app.capture.as_mut().unwrap()
+    }
+
+    /// The stretch in view, once it's drawn.
+    fn seen(&mut self) -> Range<i64> {
+        self.frame(vec![]);
+        self.until("the view", |app| capture(app).seen().is_some());
+        capture(&self.app).seen().unwrap()
+    }
+
+    /// Whether the folder for scratch files has any.
+    fn spools(&self) -> usize {
+        std::fs::read_dir(&self.app.spools).unwrap().count()
+    }
+}
+
+fn capture(app: &App) -> &Capture {
+    app.capture.as_ref().expect("a recording open")
+}
+
+/// The words in the row at the foot, and where.
+fn foot(nodes: &[Node], size: egui::Vec2) -> Vec<(String, egui::Rect)> {
+    (nodes.iter())
+        .filter(|n| n.role == Role::Label && n.rect.top() > size.y - 80.0)
+        .map(|n| (n.value.clone(), n.rect))
+        .collect()
+}
+
+fn said(nodes: &[Node], words: &str) -> egui::Rect {
+    let foot = foot(nodes, WIDE);
+    let found = foot.iter().find(|(said, _)| said == words);
+    found.unwrap_or_else(|| panic!("{words} in {foot:?}")).1
+}
+
+/// The end moves in as it's written, the whole recording in view; a stretch the reader goes to
+/// holds still. End follows the end again, the stretch as wide, and Home the whole recording.
+#[test]
+fn the_end_moves_in_until_the_reader_moves_the_view() {
+    let mut w = Window::new();
+    w.says(FOLLOWING);
+    assert_eq!(w.seen(), 0..2_000 * STEP);
+    w.write(1_000);
+    assert_eq!(w.seen(), 0..3_000 * STEP);
+    let size = |w: &mut Window| {
+        let rows = w.capture().details().to_vec();
+        let of = |label: &str| rows.iter().find(|(l, _)| l == label).unwrap().1.clone();
+        (of("Length"), of("Size"))
+    };
+    let was = size(&mut w);
+    assert_eq!(was.0.replace('\u{a0}', " "), "3.000000 ms");
+    w.capture().set_window(500_000..900_000);
+    w.says(GROWING);
+    w.write(1_000);
+    assert_eq!(w.seen(), 500_000..900_000, "it holds still");
+    let now = size(&mut w);
+    assert_eq!(now.0.replace('\u{a0}', " "), "4.000000 ms");
+    assert_ne!(now.1, was.1);
+    w.tap(Key::End);
+    w.says(FOLLOWING);
+    assert_eq!(w.seen(), 3_600_000..4_000_000);
+    w.write(1_000);
+    assert_eq!(w.seen(), 4_600_000..5_000_000);
+    w.tap(Key::Home);
+    w.write(1_000);
+    assert_eq!(w.seen(), 0..6_000_000);
+}
+
+/// In a field, End is the caret's.
+#[test]
+fn end_in_a_field_leaves_the_view() {
+    let mut w = Window::new();
+    w.capture().set_window(500_000..900_000);
+    w.recorder.as_mut().unwrap().mark("sync", 7_000);
+    open_tab(&mut w.app, Tab::Annotations);
+    w.until("the list", |app| capture(app).annotations() == 1);
+    let nodes = w.frame(vec![]);
+    let field = (nodes.iter())
+        .find(|n| n.role == Role::SearchInput || n.role == Role::TextInput)
+        .expect("a field")
+        .rect;
+    for events in crate::testing::click(field.center()) {
+        w.frame(events);
+    }
+    w.tap(Key::End);
+    assert_eq!(w.seen(), 500_000..900_000);
+}
+
+/// Once its writer finishes it, the recording is one like any other, as the reader has it: the
+/// stretch, the cursors, the rows and the tab; and its copy goes. A followed stretch stays where it
+/// was as the end came.
+#[test]
+fn the_finished_recording_takes_its_place() {
+    let mut w = Window::new();
+    w.capture().place_cursors([100_000, 700_000]);
+    w.capture().set_window(500_000..900_000);
+    w.capture().set_selection(Some(600_000..650_000));
+    super::shaping::tick(&mut w.app, &w.ctx, &["V"]);
+    let rows = w.capture().rows();
+    assert_eq!(rows.len(), 1);
+    open_tab(&mut w.app, Tab::Recording);
+    assert_eq!(w.spools(), 1, "its copy");
+    w.tap(Key::End);
+    w.write(1_000);
+    assert_eq!(w.seen(), 2_600_000..3_000_000);
+    w.recorder.as_mut().unwrap().write(1_000);
+    w.finish();
+    assert_eq!(w.seen(), 3_600_000..4_000_000);
+    let capture = w.capture();
+    assert_eq!(capture.window(), Some(3_600_000..4_000_000));
+    assert_eq!(capture.placed(), [Some(100_000), Some(700_000)]);
+    assert_eq!(capture.selected(), Some(600_000..650_000));
+    assert_eq!(capture.rows(), rows);
+    assert_eq!(capture.tab(), Some(Tab::Recording));
+    assert!(matches!(capture.stage, Stage::Recording));
+    assert_eq!(capture.failure(), None);
+    let nodes = w.frame(vec![]);
+    let foot = foot(&nodes, WIDE);
+    assert!(foot.iter().all(|(said, _)| said != FOLLOWING), "{foot:?}");
+    w.until("its copy gone", |app| {
+        std::fs::read_dir(&app.spools).unwrap().count() == 0
+    });
+    let whole = Capture::open(&w.ctx, w.path(), None).unwrap();
+    assert_eq!(w.capture().details(), whole.details());
+}
+
+/// What a question on the screen is about stays: the finished recording waits for its answer.
+#[test]
+fn a_question_keeps_the_finished_recording_waiting() {
+    let mut w = Window::new();
+    w.app.leaving = Some(Leave::Close);
+    w.recorder.take().unwrap().finish();
+    let t = std::time::Instant::now();
+    while t.elapsed() < std::time::Duration::from_millis(400) {
+        w.frame(vec![]);
+        assert!(capture(&w.app).follows().is_some());
+    }
+    w.app.leaving = None;
+    w.until("the finish", |app| capture(app).follows().is_none());
+}
+
+/// What was drawn shows until the finished recording has been read: no frame between is empty.
+#[test]
+fn no_frame_is_empty_as_the_finished_recording_comes() {
+    let mut w = Window::new();
+    w.seen();
+    w.recorder.take().unwrap().finish();
+    let (ctx, t) = (w.ctx.clone(), std::time::Instant::now());
+    while !w.capture().keep_following(&ctx, false) {
+        assert!(t.elapsed() < HANGS, "the finish");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    // Nothing has asked the finished one yet.
+    assert!(w.capture().viewer().answer().is_some());
+}
+
+/// Ten seconds without a byte are said where Following was, in as much room, with the repair
+/// beside it; and it follows again where more comes.
+#[test]
+fn quiet_is_said_in_its_place_with_the_repair() {
+    let mut w = Window::new();
+    let nodes = w.says(FOLLOWING);
+    let at = said(&nodes, FOLLOWING);
+    let buttons = |nodes: &[Node]| nodes.iter().filter(|n| n.label == REPAIR).count();
+    assert_eq!(buttons(&nodes), 0);
+    let nodes = w.says(QUIET);
+    let quiet = said(&nodes, QUIET);
+    assert_eq!(quiet.left_top(), at.left_top());
+    let repair = find(&nodes, REPAIR);
+    assert!(!repair.off);
+    assert!(quiet.right() <= repair.rect.left(), "{quiet:?} {repair:?}");
+    w.recorder.as_mut().unwrap().write(1_000);
+    let nodes = w.says(FOLLOWING);
+    assert_eq!(said(&nodes, FOLLOWING).left_top(), at.left_top());
+    assert_eq!(buttons(&nodes), 0);
+    w.capture().set_window(500_000..900_000);
+    let nodes = w.says(GROWING);
+    assert_eq!(said(&nodes, GROWING).left_top(), at.left_top());
+}
+
+/// All of it is in the window from its least on, whole, with nothing over anything else, a note to
+/// save or none.
+#[test]
+fn it_fits_a_window_of_any_width() {
+    let mut w = Window::new();
+    for noted in [false, true] {
+        if noted {
+            note(&mut w, "mine", 1_000_000);
+        }
+        w.says(QUIET);
+        for width in (LEAST.x as usize..=WIDE.x as usize).step_by(20) {
+            let size = egui::vec2(width as f32, LEAST.y);
+            for _ in 0..2 {
+                sent(&mut w.app, &w.ctx, size, vec![]);
+            }
+            let out = drawn_in(&mut w.app, &w.ctx, size, vec![]);
+            let cut = out.shapes.iter().any(|s| match &s.shape {
+                egui::Shape::Text(t) => t.pos.y > size.y - 40.0 && t.galley.elided,
+                _ => false,
+            });
+            let nodes = crate::testing::nodes_of(&out);
+            out.drop_without_applying_deltas();
+            assert!(!cut, "{width}: words cut short");
+            let says = [QUIET, "Quiet for 10 s"];
+            let quiet = (foot(&nodes, size).into_iter()).find(|(said, _)| says.contains(&&**said));
+            let mut row = vec![find(&nodes, "Copy").rect, quiet.expect("the words").1];
+            let button = |of: [&str; 2]| (nodes.iter()).find(|n| of.contains(&&*n.label));
+            row.extend(button([REPAIR, "Repair…"]).map(|n| n.rect));
+            row.extend(button(["Discard changes…", "Discard…"]).map(|n| n.rect));
+            row.extend(button(["Save", "Save"]).map(|n| n.rect));
+            assert_eq!(row.len(), if noted { 5 } else { 3 }, "{width}");
+            let apart = row.windows(2).all(|two| two[0].right() <= two[1].left());
+            assert!(
+                apart && row.last().unwrap().right() <= size.x,
+                "{width}: {row:?}"
+            );
+        }
+    }
+}
+
+/// One whose writer stopped long ago opens on what it has, and a repaired copy of it opens in its
+/// place as it stands.
+#[test]
+fn a_crashed_one_opens_and_its_repaired_copy_takes_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut crashed = recorder(dir.path());
+    crashed.tear();
+    drop(crashed);
+    let ctx = desktop_context();
+    let mut app = app(None);
+    app.spools = dir.path().join("spools");
+    std::fs::create_dir(&app.spools).unwrap();
+    let mut w = Window {
+        app,
+        ctx,
+        recorder: None,
+        dir,
+    };
+    let (path, ctx) = (w.path(), w.ctx.clone());
+    w.app.open(&ctx, path.clone(), None, OpenAt::default());
+    w.until("the open", |app| app.opening.is_none());
+    assert_eq!(w.app.error, None);
+    w.says(QUIET);
+    assert_eq!(w.seen(), 0..2_000 * STEP);
+    w.capture().place_cursors([100_000, 700_000]);
+    let to = w.dir.path().join("growing-repaired.tickwave");
+    w.app.repair(&ctx, path, to.clone());
+    w.until("the copy on its way", |app| capture(app).finishing());
+    assert_eq!(capture(&w.app).repairable(), None);
+    let title = egui::ViewportCommand::Title(format!("growing-repaired.tickwave · {TITLE}"));
+    let t = std::time::Instant::now();
+    loop {
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            eframe::App::logic(&mut w.app, ui.ctx(), &mut eframe::Frame::_new_kittest())
+        });
+        let titled = commands(out).contains(&title);
+        if capture(&w.app).follows().is_none() {
+            assert!(titled);
+            break;
+        }
+        assert!(t.elapsed() < HANGS, "the copy");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(w.app.error, None);
+    let capture = w.capture();
+    assert_eq!(capture.path(), to);
+    assert_eq!(capture.title(), "growing-repaired.tickwave");
+    assert_eq!(capture.placed(), [Some(100_000), Some(700_000)]);
+}
+
+/// What ends it is said, what was drawn stays, and the repair is offered only of a file that can be
+/// repaired.
+#[test]
+fn a_file_that_goes_wrong_is_said_and_what_was_drawn_stays() {
+    type Wrong = fn(&mut Window);
+    let cases: [(&str, bool, Wrong); 4] = [
+        ("Stopped: it was cut short.", false, |w| {
+            let file = std::fs::OpenOptions::new().write(true).open(w.path());
+            file.unwrap().set_len(40).unwrap();
+        }),
+        ("Stopped: it isn't there any more.", false, |w| {
+            std::fs::remove_file(w.path()).unwrap();
+        }),
+        ("Stopped: another file took its place.", false, |w| {
+            let other = w.dir.path().join("other.tickwave");
+            drop(Recorder::new(other.clone()));
+            std::fs::rename(other, w.path()).unwrap();
+        }),
+        ("Stopped: it's damaged from byte", true, |w| {
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(w.path())
+                .unwrap();
+            std::io::Write::write_all(&mut file, &[0; 64]).unwrap();
+        }),
+    ];
+    for (words, repairs, wrong) in cases {
+        let mut w = Window::new();
+        w.write(1_000);
+        wrong(&mut w);
+        w.until(words, |app| {
+            capture(app)
+                .failure()
+                .is_some_and(|said| said.starts_with(words))
+        });
+        let nodes = w.frame(vec![]);
+        assert!(
+            foot(&nodes, WIDE)
+                .iter()
+                .any(|(said, _)| said.starts_with(words))
+        );
+        assert_eq!(nodes.iter().any(|n| n.label == REPAIR), repairs, "{words}");
+        assert_eq!(w.seen(), 0..3_000 * STEP, "{words}");
+        w.capture().set_window(500_000..900_000);
+        assert_eq!(w.seen(), 500_000..900_000, "{words}");
+    }
+}
+
+/// A finished recording put in place of one being written, which has other channels, isn't shown
+/// for it.
+#[test]
+fn another_recording_in_its_place_is_said() {
+    let mut w = Window::new();
+    let other = w.dir.path().join("other.tickwave");
+    std::fs::copy(crate::testing::fixture("energy.tickwave"), &other).unwrap();
+    std::fs::rename(other, w.path()).unwrap();
+    let words = "Could not open growing.tickwave: another recording took its place";
+    w.until(words, |app| {
+        capture(app).failure().as_deref() == Some(words)
+    });
+    assert_eq!(w.seen(), 0..2_000 * STEP);
+    assert_eq!(w.capture().rows().len(), 2);
+}
+
+/// What reads a finished recording is off, and says why: Save, a merge, its annotations, the
+/// browser. Where the reader left off isn't kept.
+#[test]
+fn what_needs_it_finished_says_so() {
+    let mut w = Window::new();
+    let capture = w.capture();
+    assert_eq!(capture.unmergeable(), Some(UNFINISHED));
+    assert_eq!(capture.uncopied(), Some(UNFINISHED));
+    assert!(capture.leaving().is_none());
+    assert_eq!(w.app.shown(), Shown::Unfinished);
+    let sidecar = w.dir.path().join("growing.annotations.toml");
+    let refused = w.app.refused(&[sidecar]);
+    assert_eq!(refused.as_deref(), Some(files::UNFINISHED_SIDECAR));
+    let nodes = w.frame(vec![]);
+    assert!(!nodes.iter().any(|n| n.label == "Save"));
+}
+
+/// What is read of it is read again as it grows: a selection past its end so far has more edges once
+/// more is written.
+#[test]
+fn measurements_are_read_again_as_it_grows() {
+    let mut w = Window::new();
+    open_tab(&mut w.app, Tab::Measure);
+    w.capture().set_selection(Some(0..10_000 * STEP));
+    let edges = |w: &mut Window, n: &str| {
+        let t = std::time::Instant::now();
+        loop {
+            let nodes = w.frame(vec![]);
+            if nodes
+                .iter()
+                .any(|x| x.value.contains(n) || x.label.contains(n))
+            {
+                return;
+            }
+            let said: Vec<&str> = nodes.iter().map(|n| &*n.value).collect();
+            assert!(t.elapsed() < HANGS, "{n} in {said:?}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    edges(&mut w, "2,000 edges");
+    w.write(2_000);
+    edges(&mut w, "4,000 edges");
+}
+
+/// How far the decoders shown have read.
+fn decoded(app: &App) -> Option<i64> {
+    let (decode, ..) = capture(app).decoding()?;
+    match decode.progress() {
+        Progress::Running(reached) => Some(reached[0].finished?),
+        _ => None,
+    }
+}
+
+/// Decoders read on as it grows, and in the finished recording, what the reader selected of them
+/// still selected; and go into its sidecar, to be saved.
+#[test]
+fn decoders_read_on_and_into_the_finished_recording() {
+    let mut w = Window::new();
+    let (ctx, recipe) = (w.ctx.clone(), Recipe::parse(UART).unwrap());
+    w.capture().decode_with(&ctx, recipe.clone());
+    w.until("the first", |app| decoded(app) == Some(2_000 * STEP));
+    let byte = "uart/byte/21000";
+    let t = std::time::Instant::now();
+    while w.capture().decoded_span(byte).unwrap().is_none() {
+        assert!(t.elapsed() < HANGS, "{byte}");
+        w.frame(vec![]);
+    }
+    w.write(2_000);
+    w.until("the rest", |app| decoded(app) == Some(4_000 * STEP));
+    let selected = |w: &mut Window| {
+        let (decode, state, _) = w.capture().decoding().unwrap();
+        decode.cited(state)
+    };
+    w.until("still selected", |app| {
+        let (decode, state, _) = capture(app).decoding().unwrap();
+        decode.cited(state).as_deref() == Some(byte)
+    });
+    assert_eq!(w.capture().to_save(), Err(UNFINISHED));
+    let nodes = w.frame(vec![]);
+    assert!(find(&nodes, "Save").off);
+    assert!(w.capture().unsaved(), "a close asks");
+    w.recorder.as_mut().unwrap().write(1_000);
+    w.finish();
+    w.until("the finished one", |app| decoded(app) == Some(5_000 * STEP));
+    w.frame(vec![]);
+    assert_eq!(selected(&mut w).as_deref(), Some(byte));
+    w.until("the sidecar", |app| {
+        capture(app).to_save() == Ok(Saves::Notes)
+    });
+    let text = w.capture().document().unwrap().text().to_owned();
+    assert!(text.contains("id = \"uart\""), "{text}");
+}
+
+/// Each time the decoders have read it again, what they read is drawn as what was: a row of boxes
+/// goes on as boxes, with no counts between, also over a window too long to decode ahead of a pass.
+#[test]
+fn rows_stay_boxes_as_the_decoders_read_it_again() {
+    let mut w = Window::new();
+    w.write(4_000);
+    let ctx = w.ctx.clone();
+    // Nine steps to a bit, of a line that turns every step: bytes wide enough to draw apart.
+    let slow = UART.replace("1000000", "111111");
+    w.capture().decode_with(&ctx, Recipe::parse(&slow).unwrap());
+    let tab = find(&w.frame(vec![]), "Decoders").rect.center();
+    for events in crate::testing::click(tab) {
+        w.frame(events);
+    }
+    // The list has the window's bytes where the row draws them, and none where it counts them.
+    let counted = |nodes: &[Node]| !nodes.iter().any(|n| n.label.contains("byte  0x55"));
+    let t = std::time::Instant::now();
+    while decoded(&w.app) != Some(6_000 * STEP) || counted(&w.frame(vec![])) {
+        assert!(t.elapsed() < HANGS, "the first");
+    }
+    for to in [6_500, 7_000] {
+        w.recorder.as_mut().unwrap().write(500);
+        let t = std::time::Instant::now();
+        while decoded(&w.app) != Some(to * STEP) {
+            let nodes = w.frame(vec![]);
+            assert!(!counted(&nodes), "counts at {:?}, to {to}", decoded(&w.app));
+            assert!(t.elapsed() < HANGS, "{to}");
+        }
+        assert!(!counted(&w.frame(vec![])), "counts once {to} is read");
+    }
+}
+
+/// Where the finished recording has decoders of its own, the reader's come beside them.
+#[test]
+fn decoders_go_beside_those_of_its_sidecar() {
+    let mut w = Window::new();
+    let ctx = w.ctx.clone();
+    w.capture().decode_with(&ctx, Recipe::parse(UART).unwrap());
+    w.finish_with(&UART.replace("\"uart\"\ndecoder", "\"theirs\"\ndecoder"));
+    w.until("both", |app| {
+        let running = capture(app)
+            .decoding()
+            .map(|(d, ..)| d.recipe().to_tables());
+        let ids: Vec<String> = (running.iter().flatten()).map(|a| a.id.clone()).collect();
+        ids == ["uart", "theirs"]
+    });
+}
+
+/// A note on the recording, put in as the editor's Add does.
+fn note(w: &mut Window, id: &str, start: i64) {
+    let ctx = w.ctx.clone();
+    let time = |ticks| Some(escapement_tickwave_format::annotations::Time::Ticks(ticks));
+    let fields = Fields {
+        id: Some(id.into()),
+        start: time(start),
+        end: time(start + 40_000),
+        label: Some(id.into()),
+        ..Fields::default()
+    };
+    let t = std::time::Instant::now();
+    loop {
+        let index = w.capture().document().map_or(0, |d| d.notes());
+        let op = Op::Insert {
+            index,
+            fields: fields.clone(),
+        };
+        if w.capture().edit(&ctx, op) {
+            break;
+        }
+        assert!(t.elapsed() < HANGS, "the document");
+        w.frame(vec![]);
+    }
+    w.until("the note", |app| {
+        (capture(app).document())
+            .is_some_and(|d| d.idle() && ids(d.text()).contains(&id.to_owned()))
+    });
+}
+
+/// The ids of the notes in a sidecar's `text`, in order.
+fn ids(text: &str) -> Vec<String> {
+    let notes = escapement_tickwave_format::edit::fields(text).unwrap();
+    notes.into_iter().filter_map(|n| n.id).collect()
+}
+
+/// The ids of the notes drawn.
+fn drawn(app: &App) -> Vec<String> {
+    let answer = (app.capture.as_ref()).and_then(|c| c.viewer().answer());
+    let markers = answer.map(|a| a.markers.clone()).unwrap_or_default();
+    let mut ids: Vec<String> = (markers.window.entries.iter())
+        .map(|m| m.annotation.id.clone())
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// The reader's notes show beside the recorder's own marks; they can't be saved until the recording
+/// is finished, and then can, into it: nothing is written before.
+#[test]
+fn notes_are_edited_and_carried_to_the_finished_recording() {
+    let mut w = Window::new();
+    w.recorder.as_mut().unwrap().mark("sync", 7_000);
+    w.until("the recorder's", |app| drawn(app) == ["recorder/sync"]);
+    note(&mut w, "mine", 1_000_000);
+    w.until("both", |app| drawn(app) == ["mine", "recorder/sync"]);
+    // The list is read by itself.
+    w.until("both listed", |app| capture(app).annotations() == 2);
+    assert_eq!(w.capture().to_save(), Err(UNFINISHED));
+    assert!(w.capture().unsaved(), "a close asks");
+    let nodes = w.frame(vec![]);
+    assert!(find(&nodes, "Save").off);
+    w.write(1_000);
+    assert_eq!(drawn(&w.app), ["mine", "recorder/sync"], "as it grows");
+    w.recorder.as_mut().unwrap().mark("late", 9_000);
+    w.finish();
+    w.until("all of them", |app| {
+        drawn(app) == ["mine", "recorder/late", "recorder/sync"]
+    });
+    w.until("the document", |app| capture(app).document().is_some());
+    assert_eq!(w.capture().to_save(), Ok(Saves::Notes));
+    assert!(w.capture().unsaved());
+    assert!(w.capture().editing_lost(true));
+    let beside = w.dir.path().join("growing.annotations.toml");
+    assert!(!beside.exists(), "nothing written unasked");
+    let nodes = w.frame(vec![]);
+    let foot = foot(&nodes, WIDE);
+    let unsaved = "Changes not saved: Save puts them in the recording";
+    assert!(foot.iter().any(|(said, _)| said == unsaved), "{foot:?}");
+}
+
+/// A note made while the finished recording is on its way goes with it.
+#[test]
+fn a_note_made_as_the_finished_recording_opens_goes_with_it() {
+    let mut w = Window::new();
+    note(&mut w, "first", 1_000_000);
+    w.recorder.take().unwrap().finish();
+    w.until("it opens", |app| capture(app).finishing());
+    note(&mut w, "second", 1_200_000);
+    w.until("the finish", |app| capture(app).follows().is_none());
+    w.until("the document", |app| capture(app).document().is_some());
+    let text = w.capture().document().unwrap().text().to_owned();
+    assert_eq!(ids(&text), ["first", "second"]);
+}
+
+/// Those of the sidecar it has are kept, and come first, one of the reader's with an id it has under
+/// another.
+#[test]
+fn notes_go_after_those_of_its_sidecar() {
+    let mut w = Window::new();
+    note(&mut w, "mine", 1_000_000);
+    note(&mut w, "kept", 1_200_000);
+    w.finish_with("# As it was.\n[[annotation]]\nid = \"kept\"\nstart = 5000\n");
+    w.until("the document", |app| capture(app).document().is_some());
+    let text = w.capture().document().unwrap().text().to_owned();
+    assert_eq!(ids(&text), ["kept", "mine", "kept-2"]);
+    assert!(text.contains("# As it was."), "{text}");
+}
+
+/// A second start on the file goes to the window that follows it, though it was written since, with
+/// the sidecar it was opened with or none named; not once something else took the file's place.
+#[test]
+fn a_second_start_goes_to_the_window_that_follows() {
+    let mut w = Window::new();
+    let (path, ctx) = (w.path(), w.ctx.clone());
+    let mine = w.dir.path().join("mine.toml");
+    std::fs::write(&mine, "").unwrap();
+    w.open(Some(mine.clone()));
+    let (_places, places) = listening(&ctx, &mut w.app);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    w.write(1_000);
+    let there = Request {
+        window: Some("500000..900000".into()),
+        ..request(&path)
+    };
+    assert!(takes(&mut w.app, &ctx, &places, there));
+    assert_eq!(w.seen(), 500_000..900_000);
+    let with = |sidecar: &Path| Request {
+        sidecar: Some(sidecar.to_str().unwrap().into()),
+        ..request(&path)
+    };
+    std::fs::write(&mine, " ").unwrap();
+    assert!(takes(&mut w.app, &ctx, &places, with(&mine)));
+    let other = w.dir.path().join("growing.annotations.toml");
+    std::fs::write(&other, "").unwrap();
+    assert!(!takes(&mut w.app, &ctx, &places, with(&other)));
+    assert!(capture(&w.app).follows().is_some());
+
+    let another = w.dir.path().join("other.tickwave");
+    drop(Recorder::new(another.clone()));
+    std::fs::rename(another, &path).unwrap();
+    w.until("the stop", |app| capture(app).failure().is_some());
+    assert!(!takes(&mut w.app, &ctx, &places, request(&path)));
+}
+
+/// So does one that names the address its sidecar was read at, and it does once it's finished.
+#[test]
+fn a_second_start_with_its_sidecars_address_goes_there_too() {
+    let mut w = Window::new();
+    let (path, ctx) = (w.path(), w.ctx.clone());
+    let url = "http://127.0.0.1:9/growing.annotations.toml";
+    w.capture().sidecar_from(Some(url.into()));
+    let (_places, places) = listening(&ctx, &mut w.app);
+    let there = || Request {
+        sidecar: Some(url.into()),
+        ..request(&path)
+    };
+    assert!(takes(&mut w.app, &ctx, &places, there()));
+    w.finish();
+    assert!(takes(&mut w.app, &ctx, &places, there()));
+}
+
+/// As the process ends, what it wrote for itself goes.
+#[test]
+fn its_copies_go_as_the_app_ends() {
+    let mut w = Window::new();
+    note(&mut w, "mine", 1_000_000);
+    assert_eq!(w.spools(), 2);
+    w.capture().remove_spools();
+    assert_eq!(w.spools(), 0);
+}
+
+/// A finished recording cut short in place while it's shown: it's said, and what was drawn stays.
+#[test]
+fn a_finished_one_cut_short_is_said() {
+    let mut w = Window::new();
+    for _ in 0..30 {
+        w.recorder.as_mut().unwrap().write(1_000);
+    }
+    w.finish();
+    assert_eq!(w.seen(), 0..32_000 * STEP);
+    let file = std::fs::OpenOptions::new().write(true).open(w.path());
+    file.unwrap().set_len(40).unwrap();
+    let drawn = w.capture().viewer().answer().unwrap();
+    w.capture().set_window(20_500_000..20_510_000);
+    w.until("what went wrong", |app| {
+        capture(app)
+            .failure()
+            .is_some_and(|said| said.starts_with("Data did not load"))
+    });
+    let still = w.capture().viewer().answer().unwrap();
+    assert_eq!(still.window, drawn.window);
+}

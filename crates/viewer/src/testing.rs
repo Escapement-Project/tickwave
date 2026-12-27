@@ -1,8 +1,16 @@
 //! What the viewer's tests read from a frame's output, and the events they send it.
 
+use std::io::Write as _;
+use std::path::PathBuf;
+
 use eframe::egui;
 use egui::accesskit;
-use std::path::PathBuf;
+use escapement_tickwave_format::header::{
+    AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
+    SourceHeader,
+};
+use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 
 /// Where no server answers. A port let go of again can be another test's server a moment later.
 pub const NOBODY: &str = "http://127.0.0.1:1";
@@ -259,4 +267,88 @@ pub fn set_save_to(ctx: &egui::Context, to: PathBuf) {
 /// Where a Save on `ctx` writes, where `set_save_to` said.
 pub fn save_to(ctx: &egui::Context) -> Option<PathBuf> {
     ctx.data(|d| d.get_temp::<PathBuf>(save_id()))
+}
+
+/// A recording being written, as a recorder writes one: CLK's edges 1 µs apart, and V at 1 MS/s.
+pub struct Recorder {
+    pub path: PathBuf,
+    file: std::fs::File,
+    writer: Writer,
+    /// Everything before this is written, in ticks of 1 ns.
+    pub at: i64,
+}
+
+/// How far apart the recorder's edges and samples are.
+pub const STEP: i64 = 1_000;
+
+impl Recorder {
+    /// Starts one at `path`, over what is there.
+    pub fn new(path: PathBuf) -> Self {
+        let timebase = Ratio::integer(1_000_000_000).unwrap();
+        let volts = AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000)));
+        let volts = DeclaredKind::analog("V".into(), Ratio::integer(STEP as u64).unwrap(), volts);
+        let channels = vec![
+            DeclaredChannel::new("CLK".into(), DeclaredKind::digital(false)),
+            DeclaredChannel::new("V".into(), volts),
+        ];
+        let source = SourceHeader::new(SourceFormat::Other("made".into()), timebase);
+        let declared = Declaration::new(timebase, channels, vec![source]);
+        let mut writer = Writer::new(declared, WriteOptions::default().with_level(1)).unwrap();
+        writer.run(1, 0, 0).unwrap();
+        let file = std::fs::File::create(&path).unwrap();
+        let mut recorder = Self {
+            path,
+            file,
+            writer,
+            at: 0,
+        };
+        recorder.put();
+        recorder
+    }
+
+    /// Writes `n` more edges and as many samples.
+    pub fn write(&mut self, n: i64) {
+        for k in 0..n {
+            self.writer.edge(0, self.at + k * STEP).unwrap();
+            self.writer.sample(1, (k % 100) as u64).unwrap();
+        }
+        self.at += n * STEP;
+        self.writer.flush(self.at).unwrap();
+        self.put();
+    }
+
+    /// Writes an annotation of the recorder's own, `id` at `tick`.
+    pub fn mark(&mut self, id: &str, tick: i64) {
+        let line = serde_json::json!({"id": id, "start": tick, "label": id});
+        let serde_json::Value::Object(line) = line else {
+            unreachable!()
+        };
+        self.writer.annotation("recorder", line).unwrap();
+        self.put();
+    }
+
+    /// Writes the start of a record alone, as a crash leaves one.
+    pub fn tear(&mut self) {
+        self.writer.edge(0, self.at).unwrap();
+        self.writer.flush(self.at + STEP).unwrap();
+        let mut out = Vec::new();
+        while self.writer.pending() {
+            out.extend(self.writer.take_output());
+        }
+        self.file.write_all(&out[..out.len() / 2]).unwrap();
+    }
+
+    /// Finishes it, and gives its path.
+    pub fn finish(mut self) -> PathBuf {
+        let done = (self.writer).finish(self.at, &[self.at], Finish::default());
+        self.file.write_all(&done.unwrap().tail).unwrap();
+        self.path
+    }
+
+    fn put(&mut self) {
+        while self.writer.pending() {
+            self.file.write_all(&self.writer.take_output()).unwrap();
+        }
+        self.file.write_all(&self.writer.take_output()).unwrap();
+    }
 }

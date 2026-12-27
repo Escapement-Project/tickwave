@@ -4,6 +4,7 @@
 mod annotations_panel;
 mod decoding;
 mod editing;
+mod following;
 mod grounds;
 mod navigating;
 mod opening;
@@ -186,7 +187,8 @@ impl Scene {
         scene
     }
 
-    /// A frame as the app draws one: the annotations' reading taken in, then the window.
+    /// A frame as the app draws one: what was written of a recording followed and the annotations'
+    /// reading taken in, then the window.
     fn whole_output(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
         let palette = Palette::from_visuals(&self.ctx.style_of(egui::Theme::Light).visuals);
         self.whole_in(&palette, events)
@@ -203,6 +205,7 @@ impl Scene {
         let panel = &mut self.panel;
         capture.picture.before(&mut input);
         annotation_edit::tests::as_frame(|| {
+            capture.keep_following(ctx, false);
             capture.poll_navigation();
             ctx.run_ui(input, |ui| {
                 window(menus, capture, panel, ui, palette);

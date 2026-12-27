@@ -110,6 +110,9 @@ fn channel_facts(c: &Channel, timebase: Ratio, step: Ratio) -> String {
     }
 }
 
+const LENGTH: &str = "Length";
+const SIZE: &str = "Size";
+
 /// The recording's details, a label and a value a row.
 pub fn rows(d: &Described) -> Vec<(String, String)> {
     let step = finest(
@@ -122,12 +125,12 @@ pub fn rows(d: &Described) -> Vec<(String, String)> {
         .collect();
     let mut rows = vec![
         ("Recording".into(), title.unwrap_or(&d.name).to_owned()),
-        ("Length".into(), format_interval(d.length, d.timebase, step)),
+        (LENGTH.into(), format_interval(d.length, d.timebase, step)),
         ("One tick".into(), format_tick(d.timebase, step)),
         ("Channels".into(), channels.join(", ")),
     ];
     if let Some(bytes) = d.bytes {
-        rows.push(("Size".into(), format_bytes(bytes)));
+        rows.push((SIZE.into(), format_bytes(bytes)));
     }
     let given = |s: &Option<String>| s.clone().filter(|s| !s.is_empty());
     for s in &d.sources {
@@ -170,6 +173,22 @@ pub fn rows(d: &Described) -> Vec<(String, String)> {
         rows.push(("Content id".into(), id.clone()));
     }
     rows
+}
+
+/// Puts in the `rows` of a recording that grows how long it is by now, in ticks of `timebase` read
+/// by `step`, and how many bytes.
+pub fn grown(
+    rows: &mut [(String, String)],
+    (timebase, step): (Ratio, Ratio),
+    (length, bytes): (i64, u64),
+) {
+    for (label, value) in rows {
+        match label.as_str() {
+            LENGTH => *value = format_interval(length, timebase, step),
+            SIZE => *value = format_bytes(bytes),
+            _ => {}
+        }
+    }
 }
 
 /// `r` as the details read it, `name` its file's or address's and `bytes` its size where known.

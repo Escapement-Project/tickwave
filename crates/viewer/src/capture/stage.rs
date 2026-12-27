@@ -1,3 +1,4 @@
+use super::followed::Followed;
 use crate::capture_list::{Saved, Shaping};
 use crate::merge::Merging;
 
@@ -5,6 +6,8 @@ use crate::merge::Merging;
 pub enum Stage {
     /// A recording, as it was opened.
     Recording,
+    /// A recording that another program is still writing.
+    Followed(Box<Followed>),
     /// A capture converted as it opened, while it is shaped: the list that describes it and what
     /// its conversion found.
     Shaped(Shaping),
@@ -20,14 +23,21 @@ impl Stage {
     pub fn shaping(&self) -> Option<&Shaping> {
         match self {
             Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => Some(shaping),
-            Stage::Recording | Stage::Saved(_) => None,
+            Stage::Recording | Stage::Followed(_) | Stage::Saved(_) => None,
+        }
+    }
+
+    pub fn followed(&self) -> Option<&Followed> {
+        match self {
+            Stage::Followed(followed) => Some(followed),
+            _ => None,
         }
     }
 
     pub fn shaping_mut(&mut self) -> Option<&mut Shaping> {
         match self {
             Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => Some(shaping),
-            Stage::Recording | Stage::Saved(_) => None,
+            Stage::Recording | Stage::Followed(_) | Stage::Saved(_) => None,
         }
     }
 

@@ -14,7 +14,7 @@ use escapement_tickwave_egui::view::format::annotations::Citation;
 use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::{Graph, SelectedItem, Shown, Window, Y};
 
-use super::{Capture, MERGE_UNEDITED, UNSAVED, analog, bundled_hand};
+use super::{Capture, MERGE_UNEDITED, UNFINISHED, UNSAVED, analog, bundled_hand};
 use crate::annotation_edit::NewNote;
 use crate::browser::{self, At, Serve, Way};
 use crate::keys::{self, APP};
@@ -247,7 +247,7 @@ impl Capture {
 
     fn note_items(&mut self, ui: &mut Ui, id: &str) {
         heading(ui, self.navigating.navigation.title(id).unwrap_or(id));
-        if entry(ui, "Edit…", None, None, self.unnoted()) {
+        if entry(ui, "Edit…", None, None, self.unedited(id)) {
             self.tabs.show(Tab::Annotations);
             self.edit_note(ui.ctx(), id);
         }
@@ -295,6 +295,9 @@ impl Capture {
     /// What the window shows, as a page can show it. It has the notes and the decoders as saved, so
     /// the selected item is left out where they'd give another.
     pub(super) fn to_browser(&self) -> Result<ToBrowser, &'static str> {
+        if self.stage.followed().is_some() {
+            return Err(UNFINISHED);
+        }
         let own = self.annotating.own_sidecar();
         // Whether the page reads what is saved here.
         let same = match &self.source {
@@ -395,6 +398,14 @@ impl Capture {
         (self.stage.merging().is_some()).then_some(MERGE_UNEDITED)
     }
 
+    /// Why the form can't have annotation `id`, where it can't: what a recording's writer wrote is in
+    /// the document once it's finished.
+    pub(super) fn unedited(&self, id: &str) -> Option<&'static str> {
+        let followed = self.stage.followed().is_some();
+        let document = (self.annotating.editing.document()).filter(|_| followed);
+        (self.unnoted()).or(document.filter(|d| !d.has(id)).map(|_| UNFINISHED))
+    }
+
     /// "Note this…", which opens the form with `note` in it.
     fn note_entry(&mut self, ui: &mut Ui, note: impl FnOnce() -> NewNote) {
         let off = (self.unnoted()).or_else(|| {
@@ -404,7 +415,7 @@ impl Capture {
         if entry(ui, "Note this…", None, None, off) {
             self.annotating.editor_open = true;
             self.tabs.show(Tab::Annotations);
-            self.open_document(ui.ctx(), None);
+            self.open_document(ui.ctx());
             self.annotating.editing.note(note());
         }
     }

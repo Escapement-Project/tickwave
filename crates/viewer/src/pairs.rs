@@ -138,6 +138,11 @@ impl EveryPair {
         self.ends.is_some()
     }
 
+    /// The recording has grown: the pairs are read again.
+    pub fn grew(&mut self) {
+        self.read.grew();
+    }
+
     /// Neither open nor asked for, with nothing still to be let go of.
     pub fn at_rest(&self) -> bool {
         self.wanted.is_none() && self.ends.is_none() && self.asked.is_none()

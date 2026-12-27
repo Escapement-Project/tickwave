@@ -591,7 +591,9 @@ From your computer:
 - **"… isn't a tickwave recording."** The name ends in `.tickwave`, but the file is something else.
   If it came from a link, you may have saved the web page in place of the file.
 - **"… is a tickwave recording cut off before its end, or still being written."** If it's still
-  being written, wait. Otherwise the program that wrote it stopped early, and [`tickwave
+  being written, wait, or open it in the [native
+  viewer](native-viewer.md#a-recording-thats-still-being-written), which shows it as it grows. Otherwise
+  the program that wrote it stopped early, and [`tickwave
   repair`](converter.md#repairing-a-recording) finishes it.
 - **"… couldn't be unzipped"** Two files in the zip have the same name, or it has a password, or
   it's compressed in an unusual way. The page says which. Zip the files again.

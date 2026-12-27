@@ -617,6 +617,8 @@ pub struct Host {
     pub grips: bool,
     /// Whether the value scales take their gestures (`Graph::value_gestures`).
     pub value_gestures: bool,
+    /// Whether a zoom of a followed window follows on (`Graph::follow_zoomed`).
+    pub follow_zoomed: bool,
     /// The graph's height, where the host gives one.
     pub height: Option<f32>,
     /// What `lanes_fill` gives the lanes to share.
@@ -715,6 +717,7 @@ pub fn harness_sized(
         handles: true,
         grips: true,
         value_gestures: true,
+        follow_zoomed: true,
         height: None,
         lanes_fill: None,
         least: 0.0,
@@ -788,6 +791,9 @@ pub fn harness_sized(
             }
             if !host.grips {
                 graph = graph.grips(false);
+            }
+            if !host.follow_zoomed {
+                graph = graph.follow_zoomed(false);
             }
             if !host.value_gestures {
                 graph = graph.value_gestures(false);

@@ -172,6 +172,8 @@ pub struct Graph<'a> {
     height: Option<f32>,
     lanes_fill: Option<f32>,
     now: Option<i64>,
+    /// A zoom of a followed window keeps it followed (`follow_zoomed`).
+    follow_zoomed: bool,
     id_salt: IdSalt,
     motion: bool,
     /// A gesture this frame zoomed the window.
@@ -304,6 +306,7 @@ impl<'a> Graph<'a> {
             height: None,
             lanes_fill: None,
             now: None,
+            follow_zoomed: true,
             id_salt: IdSalt::new("tickwave graph"),
             motion: true,
             zoomed: false,
@@ -500,10 +503,17 @@ impl<'a> Graph<'a> {
     }
 
     /// The host's now, in ticks, while the recording is being written: a followed window ends
-    /// there where it is past the data. None once the recording is finished, and for a finished
-    /// file.
+    /// there where it is past the data, and the graph asks for every frame. None once the recording
+    /// is finished, for a finished file, and where the window is to move only as data comes.
     pub fn now(mut self, now: Option<i64>) -> Self {
         self.now = now;
+        self
+    }
+
+    /// Whether a zoom keeps following a recording being written, about its end; on by default. Off,
+    /// it stops there, as a pan does, zoomed about the pointer or, by a key, the plot's middle.
+    pub fn follow_zoomed(mut self, on: bool) -> Self {
+        self.follow_zoomed = on;
         self
     }
 
@@ -1997,12 +2007,18 @@ impl<'a> Graph<'a> {
         }
     }
 
+    /// Whether a followed window of a recording being written moves every frame: with the host's now.
+    /// Without one it moves only as a snapshot is taken, which asks for its own frame.
+    fn moves_with_now(&self) -> bool {
+        self.now.is_some() && matches!(self.state.window, Window::Follow { .. })
+    }
+
     /// Zooms the window the view goes to, `target`, by `factor` about the tick under `at` there. A
     /// followed window of a recording being written keeps following, its span zoomed about its
-    /// end. A zoom out never narrows the window, and grows it no wider than `extent`, the
-    /// recording's, or the window where that is wider already: a host's window wider than the
-    /// recording stays as the host set it. A window it widens is held inside the extent where it
-    /// fits there.
+    /// end, unless `follow_zoomed` is off. A zoom out never narrows the window, and grows it no
+    /// wider than `extent`, the recording's, or the window where that is wider already: a host's
+    /// window wider than the recording stays as the host set it. A window it widens is held inside
+    /// the extent where it fits there.
     fn zoom(
         &mut self,
         target: &View,
@@ -2027,7 +2043,10 @@ impl<'a> Graph<'a> {
             }
         }
         self.zoomed = true;
-        if live && let Window::Follow { .. } = self.state.window {
+        if live
+            && self.follow_zoomed
+            && let Window::Follow { .. } = self.state.window
+        {
             self.state.window = Window::Follow { span: new as i64 };
             return;
         }
@@ -3519,8 +3538,7 @@ impl Widget for Graph<'_> {
         memory.costs.rotate_left(1);
         memory.costs[2] = cost(started);
         ui.data_mut(|d| d.insert_temp(id, memory));
-        // Following a recording as it is written, the window moves every frame; so does an ease.
-        if easing || (facts.live && matches!(self.state.window, Window::Follow { .. })) {
+        if easing || (facts.live && self.moves_with_now()) {
             ui.request_repaint();
         }
         let now = (self.state.window.clone(), self.state.selection.clone());

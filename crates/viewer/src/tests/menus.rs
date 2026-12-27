@@ -169,10 +169,13 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Night",
     ];
     let help = ["Keys F1", "The documentation", "About tickwave"];
+    let mut recording = recording;
+    recording.capture.as_mut().unwrap().read_notes(&ctx);
+    noted(&mut recording, &ctx);
     // How many of File's and of View's are off. Open recent is, but for the capture, which was dropped.
     let of = [
         (app(None), [11, 9], "nothing"),
-        (recording, [6, 0], "a recording"),
+        (recording, [4, 0], "a recording"),
         (shaped, [5, 0], "a capture"),
         (merge, [7, 0], "a merge"),
     ];
@@ -194,6 +197,33 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
             let said: Vec<_> = grey.iter().map(|n| (&n.label, &n.says)).collect();
             assert_eq!(grey.len(), off, "{menu} with {what} open: {said:#?}");
         }
+    }
+}
+
+/// Frames until the notes of the recording `app` shows are read.
+fn noted(app: &mut App, ctx: &Context) {
+    until(app, ctx, "the notes", |app| {
+        app.capture.as_ref().unwrap().document().is_some()
+    });
+}
+
+/// What the File menu saves of a recording's notes needs them read, and opening it has them read,
+/// whatever else is open: the entries come on in it.
+#[test]
+fn the_file_menu_has_the_notes_read() {
+    let ctx = desktop_context();
+    let mut app = showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
+    let saves = [
+        "Save the sidecar on its own…",
+        "Save a copy of the recording with the notes…",
+    ];
+    let capture = app.capture.as_ref().unwrap();
+    assert!(capture.document().is_none() && capture.uncopied().is_some());
+    after(&mut app, &ctx, WIDE, vec![alt(Key::F)]);
+    noted(&mut app, &ctx);
+    let nodes = after(&mut app, &ctx, WIDE, vec![]);
+    for save in saves {
+        assert!(!find(&nodes, save).off, "{save}");
     }
 }
 
@@ -479,7 +509,9 @@ fn every_key_is_listed_by_place() {
             assert!(window.right() <= size.x && window.bottom() <= size.y);
             let shown = nodes.iter().filter(|n| window.contains_rect(n.rect));
             seen.extend(shown.map(|n| n.value.clone()));
-            events = vec![tapped(Key::PageDown, Modifiers::NONE)];
+            // Up again by a line: one of two lines can be across the pages' edge.
+            let next = [Key::PageDown, Key::ArrowUp];
+            events = next.map(|key| tapped(key, Modifiers::NONE)).into();
         }
         seen
     };

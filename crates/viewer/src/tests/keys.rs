@@ -59,6 +59,23 @@ impl Scene {
         scene
     }
 
+    /// A recording that nothing more is written of, a stretch of it shown.
+    fn followed() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("growing.tickwave");
+        crate::testing::Recorder::new(path.clone()).write(2_000);
+        let (ctx, mut app) = (desktop_context(), app(None));
+        app.spools = dir.path().to_path_buf();
+        app.open(&ctx, path, None, OpenAt::default());
+        run_until(&mut app, &ctx, SIZE, "the last of it", |app| {
+            app.to_repair().is_some()
+        });
+        let mut scene = Self::new(ctx, app, Some(dir));
+        scene.capture().set_window(500_000..900_000);
+        scene.still();
+        scene
+    }
+
     fn capture(&mut self) -> &mut Capture {
         self.app.capture.as_mut().unwrap()
     }
@@ -301,6 +318,7 @@ fn scene(place: Place, press: Press) -> Scene {
             let (dir, ctx, app) = shown(true);
             Scene::new(ctx, app, Some(dir))
         }
+        ANYWHERE if press == crate::keys::FOLLOW => Scene::followed(),
         ANYWHERE => {
             let mut scene = swd();
             if press == Press::Command(Key::Num0) {

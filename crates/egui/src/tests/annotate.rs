@@ -6,6 +6,8 @@ use std::sync::atomic::AtomicU64;
 
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_view::Error;
+#[cfg(feature = "live")]
+use escapement_tickwave_view::{Cache, Recording};
 
 #[cfg(feature = "live")]
 use super::live::Live;
@@ -258,6 +260,69 @@ fn annotate_on_a_file_still_being_written_is_unfinished() {
     assert!(matches!(v.annotate(None), Err(Error::Unfinished)));
     assert_eq!(v.recording(|r| r.marker_count()), before);
     assert_eq!(before, 1);
+}
+
+/// A live viewer shows the annotations of a finished recording it is given beside those its writer
+/// writes, before and after, in their order; with None, or with one that has none, its writer's own
+/// alone.
+#[cfg(feature = "live")]
+#[test]
+fn a_live_viewer_shows_the_annotations_it_is_given_beside_the_writers() {
+    let mut live = Live::new(fixture());
+    let snapshot = live.write(3000);
+    let mut h = harness(ViewState {
+        window: Window::At(2 * SECOND..3 * SECOND),
+        ..ViewState::default()
+    });
+    h.state_mut().notes = Some(Notes::Always);
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    let said =
+        |label: &'static str| move |h: &Harness<'_, Host>| texts(h).iter().any(|(t, _)| t == label);
+    stepped(&mut h, "an answer", |h| viewer(h).answer().is_some());
+    assert!(!viewer(&h).facts().markers);
+    // Its channels with no data, longer than what is written so far, and the note.
+    let empty = {
+        let (w, mut out) = live.cap.writer();
+        let length = 100 * SECOND;
+        out.extend(
+            w.finish(length, &[length; 5], Default::default())
+                .unwrap()
+                .tail,
+        );
+        out
+    };
+    let last = ADDED.replace("added", "last").replace("500", "800");
+    let hand = hand(&empty, &format!("{last}{ADDED}"));
+    let empty: Arc<[u8]> = empty.into();
+    let given = || Recording::open(Arc::new(Arc::clone(&empty)), Cache::new(0)).unwrap();
+    viewer(&h).annotate_from(Some(given().with_sidecar(&hand, &[]).unwrap()));
+    stepped(&mut h, "the note", said("added"));
+    assert!(viewer(&h).facts().markers);
+    live.write(6000);
+    let later = live.mark(2_600_000, 1);
+    viewer(&h).update(later);
+    stepped(&mut h, "the recording longer", |h| {
+        viewer(h).recording(|r| r.length()) == 6 * SECOND && !viewer(h).busy()
+    });
+    stepped(&mut h, "the writer's marker", said("1 marker 1"));
+    let shown = |h: &Harness<'_, Host>| {
+        let markers = viewer(h).answer().unwrap().markers.clone();
+        assert_eq!(markers.notes_anywhere, Some(true));
+        let of = markers.window.entries.into_iter();
+        let ids: Vec<String> = of.map(|m| m.annotation.id).collect();
+        assert_eq!(markers.window.total, ids.len());
+        ids
+    };
+    let writers = shown(&h).remove(1);
+    assert_eq!(shown(&h), ["added", &writers, "last"]);
+    viewer(&h).annotate_from(None);
+    stepped(&mut h, "the writer's alone", |h| !said("added")(h));
+    assert_eq!(shown(&h), [&*writers]);
+    viewer(&h).annotate_from(Some(given()));
+    h.run_steps(2);
+    stepped(&mut h, "none beside them", |h| !viewer(h).busy());
+    assert!(viewer(&h).facts().markers);
+    assert_eq!(shown(&h), [writers]);
 }
 
 /// The lane of notes draws a note `annotate` adds.

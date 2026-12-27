@@ -223,8 +223,43 @@ fn a_live_recording_is_followed_and_a_reopen_keeps_the_view() {
     assert!(repaint(&h) > Duration::from_secs(1), "{:?}", repaint(&h));
 }
 
+/// The finished file's own viewer, put in place of the one that followed it, draws what that one
+/// drew from its first frame, and then what it reads itself.
 #[test]
-fn only_a_graph_following_a_live_recording_asks_for_every_frame() {
+fn a_viewer_that_takes_anothers_place_draws_its_answer_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("live.tickwave");
+    let cap = Capture::new(1000, 2000, noisy);
+    let (mut w, mut file) = cap.writer();
+    cap.items(&mut w, 0..cap.count);
+    w.flush(cap.length()).unwrap();
+    file.extend(w.take_output());
+    std::fs::write(&path, &file).unwrap();
+    let mut h = harness(ViewState {
+        window: Window::At(0..SECOND),
+        ..ViewState::default()
+    });
+    h.state_mut().viewer = Some(Viewer::live(&h.ctx, &path, w.snapshot()).unwrap());
+    let live = answered(&mut h, 0..SECOND);
+    file.extend(cap.finish(w));
+    std::fs::write(&path, &file).unwrap();
+    let finished = Viewer::open(&h.ctx, &path).unwrap();
+    finished.take_place_of(viewer(&h));
+    assert!(Arc::ptr_eq(&finished.answer().unwrap(), &live));
+    h.state_mut().viewer = Some(finished);
+    stepped(&mut h, "an answer of its own", |h| {
+        !Arc::ptr_eq(&viewer(h).answer().unwrap(), &live)
+    });
+    let own = viewer(&h).answer().unwrap();
+    assert_eq!(own.window, live.window);
+    // It has one of its own by now.
+    let other = Viewer::open(&h.ctx, &path).unwrap();
+    viewer(&h).take_place_of(&other);
+    assert!(Arc::ptr_eq(&viewer(&h).answer().unwrap(), &own));
+}
+
+#[test]
+fn only_a_graph_following_the_hosts_now_asks_for_every_frame() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("live.tickwave");
     let cap = Capture::new(1000, 2000, noisy);
@@ -241,6 +276,12 @@ fn only_a_graph_following_a_live_recording_asks_for_every_frame() {
     let mut h = harness(following.clone());
     h.state_mut().viewer = Some(Viewer::live(&h.ctx, &path, w.snapshot()).unwrap());
     followed(&mut h, 2 * SECOND);
+    for _ in 0..5 {
+        h.step();
+    }
+    assert!(repaint(&h) > Duration::from_secs(1), "{:?}", repaint(&h));
+    // It ends at the host's now, which moves.
+    h.state_mut().now = Some(2 * SECOND);
     for _ in 0..5 {
         h.step();
     }

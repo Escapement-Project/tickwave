@@ -2,11 +2,12 @@
 //! line.
 
 use escapement_tickwave_decode::Factory;
-use escapement_tickwave_decode::recipe::Entry;
+use escapement_tickwave_decode::recipe::{Entry, Recipe};
 use escapement_tickwave_egui::{Look, Progress};
 
 use super::*;
 use crate::capture::decoding::record_job;
+use crate::testing::Recorder;
 
 /// An alias of a decoded item added in the editor resolves: the decode binds again in place,
 /// as it binds a sidecar's aliases only as it starts, once, the item the panel shows still
@@ -643,4 +644,35 @@ fn a_table_a_modules_decoder_reads_decodes_once_the_window_has_it() {
     });
     assert_eq!(capture.failure(), None);
     assert_eq!(capture.save_state(), None, "nothing written");
+}
+
+/// The reader's decoders read on in a finished recording with the sidecar it has, which the one
+/// followed hadn't.
+#[test]
+fn decoders_read_a_finished_recording_with_its_sidecar() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("growing.tickwave");
+    let mut recorder = Recorder::new(path.clone());
+    recorder.write(2_000);
+    let ctx = egui::Context::default();
+    let source = Source::File(path.clone());
+    let mut capture = Capture::open_or_follow(&ctx, source, None, dir.path()).unwrap();
+    let uart = "[[decode]]\nid = \"uart\"\ndecoder = \"uart\"\nversion = 1\n\
+                inputs = { line = \"CLK\" }\nsettings = { baud = 1000000 }\n";
+    capture.decode_with(&ctx, Recipe::parse(uart).unwrap());
+    recorder.finish();
+    let copy = dir.path().join("copy.tickwave");
+    fs::copy(&path, &copy).unwrap();
+    let id = Capture::open(&ctx, copy, None).unwrap().id();
+    let hand =
+        format!("# Its own.\nformat = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n");
+    fs::write(dir.path().join("growing.annotations.toml"), &hand).unwrap();
+    let t = Instant::now();
+    let its_own =
+        |read: Option<Option<String>>| read.flatten().is_some_and(|s| s.contains("# Its"));
+    while !its_own(opened_with(&path).pop()) {
+        capture.keep_following(&ctx, false);
+        assert!(t.elapsed() < HANGS, "{:?}", opened_with(&path));
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
