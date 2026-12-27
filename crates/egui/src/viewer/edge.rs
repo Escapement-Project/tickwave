@@ -10,6 +10,7 @@ use escapement_tickwave_view::probe::find_edge;
 use escapement_tickwave_view::{Error, Recording};
 
 use super::{Shared, Slot};
+use crate::sync::cancel;
 
 /// The searches the query thread keeps one of each of: cursor A's and B's, by their index, the
 /// steps', and those of a dragged span's two ends.
@@ -129,9 +130,7 @@ pub(super) struct Seeks {
 impl Seeks {
     pub(super) fn cancel(&mut self) {
         self.pending = Default::default();
-        if let Some(cancel) = &self.running {
-            cancel.store(true, Ordering::Relaxed);
-        }
+        cancel(self.running.as_ref());
     }
 }
 

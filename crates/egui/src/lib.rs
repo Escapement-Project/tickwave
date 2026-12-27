@@ -31,6 +31,7 @@ mod rows;
 pub mod split;
 mod state;
 mod strip;
+mod sync;
 #[cfg(feature = "decode")]
 pub mod track;
 mod viewer;

@@ -20,11 +20,12 @@ use escapement_tickwave_view::readouts::finest_step;
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{
-    Answer, Bytes, Cache, ChannelInfo, Drawn, Error, MarkerAnswer, MarkerQuery, Query, Recording,
-    StripAnswer, notes,
+    AnalogColumns, Answer, Bytes, Cache, ChannelInfo, Drawn, Error, MarkerAnswer, MarkerQuery,
+    Query, Recording, StripAnswer, notes,
 };
 
 use crate::state::Window;
+use crate::sync::{cancel, unpoisoned};
 
 mod edge;
 mod fold;
@@ -165,15 +166,16 @@ fn extremes(over: &StripAnswer) -> Option<ValueRange> {
     let Drawn::Analog { columns, .. } = &over.channel else {
         return None;
     };
+    finite_range(columns)
+}
+
+/// The least and greatest finite value of `columns`; None where they hold none.
+fn finite_range(columns: &AnalogColumns) -> Option<ValueRange> {
     let finite = |v: &&f64| v.is_finite();
-    let lo = columns
-        .min
-        .iter()
+    let lo = (columns.min.iter())
         .filter(finite)
         .fold(f64::INFINITY, |a, &b| a.min(b));
-    let hi = columns
-        .max
-        .iter()
+    let hi = (columns.max.iter())
         .filter(finite)
         .fold(f64::NEG_INFINITY, |a, &b| a.max(b));
     (lo <= hi).then_some(ValueRange { lo, hi })
@@ -415,19 +417,28 @@ impl Slot {
     fn put(&mut self, recording: Recording) -> u64 {
         self.replaces += 1;
         self.replace = Some((self.replaces, recording));
-        self.seeks.cancel();
         #[cfg(feature = "live")]
         {
             self.finished_live |= self.facts.live;
             self.snapshot = None;
             self.notes = (None, false);
         }
-        if let Some(cancel) = &self.running {
-            cancel.store(true, Ordering::Relaxed);
-        }
-        self.fold.cancel();
+        self.cancel_reads();
         self.sent = None;
         self.replaces
+    }
+
+    /// Cancels what reads the file for a graph: the edge searches, the query and the fold.
+    fn cancel_reads(&mut self) {
+        self.seeks.cancel();
+        cancel(self.running.as_ref());
+        self.fold.cancel();
+    }
+
+    /// Drops the measurement not yet started and cancels the one under way.
+    fn cancel_measure(&mut self) {
+        self.measure = None;
+        cancel(self.measuring.as_ref().map(|(_, running)| running));
     }
 
     /// The recording given for its annotations, where one was.
@@ -509,16 +520,16 @@ impl Releasable {
 
     /// Drops the bytes once no read holds them.
     fn release(&self) {
-        *self.0.write().unwrap_or_else(|e| e.into_inner()) = None;
+        *unpoisoned(self.0.write()) = None;
     }
 
     /// Reads through `bytes` again, after `release`.
     fn take_back(&self, bytes: Arc<dyn Bytes>) {
-        *self.0.write().unwrap_or_else(|e| e.into_inner()) = Some(bytes);
+        *unpoisoned(self.0.write()) = Some(bytes);
     }
 
     fn with<R>(&self, read: impl FnOnce(&dyn Bytes) -> io::Result<R>) -> io::Result<R> {
-        match &*self.0.read().unwrap_or_else(|e| e.into_inner()) {
+        match &*unpoisoned(self.0.read()) {
             Some(bytes) => read(bytes.as_ref()),
             None => Err(io::Error::other("the viewer let go of the file")),
         }
@@ -557,15 +568,15 @@ struct Shared {
 impl Shared {
     fn slot(&self) -> MutexGuard<'_, Slot> {
         // Nothing that can panic runs under the lock: a query runs outside it, its panic caught.
-        self.slot.lock().unwrap_or_else(|e| e.into_inner())
+        unpoisoned(self.slot.lock())
     }
 
     fn read(&self) -> RwLockReadGuard<'_, Recording> {
-        self.recording.read().unwrap_or_else(|e| e.into_inner())
+        unpoisoned(self.recording.read())
     }
 
     fn write(&self) -> RwLockWriteGuard<'_, Recording> {
-        self.recording.write().unwrap_or_else(|e| e.into_inner())
+        unpoisoned(self.recording.write())
     }
 }
 
@@ -674,16 +685,25 @@ impl Viewer {
         snapshot: Snapshot,
         options: ViewerOptions,
     ) -> Result<Self, Error> {
-        let open = file(path);
+        Self::live_with_opener(ctx, file(path), snapshot, options.cache_bytes)
+    }
+
+    #[cfg(feature = "live")]
+    pub(crate) fn live_with_opener(
+        ctx: &egui::Context,
+        open: Opener,
+        snapshot: Snapshot,
+        cache_bytes: usize,
+    ) -> Result<Self, Error> {
         let bytes = Releasable::new(open()?);
-        let cache = Cache::new(options.cache_bytes);
+        let cache = Cache::new(cache_bytes);
         let recording = Recording::live(snapshot, bytes.clone(), cache.clone())?;
         Ok(Self::start(
             ctx,
             open,
             bytes,
             cache,
-            options.cache_bytes,
+            cache_bytes,
             recording,
             true,
         ))
@@ -816,7 +836,7 @@ impl Viewer {
     /// it, and carries on live. On another error the viewer keeps the recording it had, let go of
     /// where `release` let go of it.
     pub fn reopen(&self) -> Result<(), Error> {
-        let _turn = self.shared.turn.lock().unwrap_or_else(|e| e.into_inner());
+        let _turn = unpoisoned(self.shared.turn.lock());
         let opened = (self.open)()?;
         let bytes = Releasable::new(Arc::clone(&opened));
         let cache = Cache::new(self.shared.cache_bytes);
@@ -825,7 +845,7 @@ impl Viewer {
             Err(Error::Unfinished) => {
                 let mut slot = self.shared.slot();
                 if slot.facts.live && slot.released {
-                    let live = self.shared.bytes.lock().unwrap_or_else(|e| e.into_inner());
+                    let live = unpoisoned(self.shared.bytes.lock());
                     live.take_back(opened);
                     slot.released = false;
                     drop(live);
@@ -838,8 +858,8 @@ impl Viewer {
             Err(e) => return Err(e),
         };
         let mut slot = self.shared.slot();
-        *self.shared.bytes.lock().unwrap_or_else(|e| e.into_inner()) = bytes;
-        *self.shared.cache.lock().unwrap_or_else(|e| e.into_inner()) = cache;
+        *unpoisoned(self.shared.bytes.lock()) = bytes;
+        *unpoisoned(self.shared.cache.lock()) = cache;
         slot.released = false;
         slot.put(recording);
         drop(slot);
@@ -859,14 +879,9 @@ impl Viewer {
     /// `reopen`, the last to return is the one whose recording the viewer reads. `reopen` reads
     /// the bundled annotations again.
     pub fn annotate(&self, sidecar: Option<(&str, &[Included<'_>])>) -> Result<(), Error> {
-        let _turn = self.shared.turn.lock().unwrap_or_else(|e| e.into_inner());
-        let bytes = Arc::clone(&self.shared.bytes.lock().unwrap_or_else(|e| e.into_inner()));
-        let cache = self
-            .shared
-            .cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let _turn = unpoisoned(self.shared.turn.lock());
+        let bytes = Arc::clone(&*unpoisoned(self.shared.bytes.lock()));
+        let cache = unpoisoned(self.shared.cache.lock()).clone();
         let recording = Recording::open(bytes, cache)?;
         let recording = match sidecar {
             Some((hand, included)) => recording.with_sidecar(hand, included)?,
@@ -882,7 +897,7 @@ impl Viewer {
         }
         // The wait lets go of the slot: frames read it meanwhile.
         while slot.replaced < number && !slot.stopped {
-            slot = (self.shared.replaced.wait(slot)).unwrap_or_else(|e| e.into_inner());
+            slot = unpoisoned(self.shared.replaced.wait(slot));
         }
         Ok(())
     }
@@ -896,12 +911,8 @@ impl Viewer {
         let bytes = {
             let mut slot = self.shared.slot();
             slot.released = true;
-            slot.seeks.cancel();
-            if let Some(cancel) = &slot.running {
-                cancel.store(true, Ordering::Relaxed);
-            }
-            slot.fold.cancel();
-            Arc::clone(&self.shared.bytes.lock().unwrap_or_else(|e| e.into_inner()))
+            slot.cancel_reads();
+            Arc::clone(&*unpoisoned(self.shared.bytes.lock()))
         };
         // Waits for a read under way, then drops the opener's bytes: the file closes once
         // nothing else holds it.
@@ -958,9 +969,7 @@ impl Viewer {
     pub(crate) fn request(&self, request: Request) -> u64 {
         let mut slot = self.shared.slot();
         slot.issued += 1;
-        if let Some(cancel) = &slot.running {
-            cancel.store(true, Ordering::Relaxed);
-        }
+        cancel(slot.running.as_ref());
         let request = Arc::new(request);
         slot.sent = Some(Arc::clone(&request));
         // The failure stays until an answer lands: only its clock starts again.
@@ -987,13 +996,8 @@ impl Viewer {
         slot.asked = Some(Arc::clone(&moves));
         slot.moving = Some(moves);
         slot.seeks.cancel();
-        slot.measure = None;
-        if let Some((_, cancel)) = &slot.measuring {
-            cancel.store(true, Ordering::Relaxed);
-        }
-        if let Some(cancel) = &slot.running {
-            cancel.store(true, Ordering::Relaxed);
-        }
+        slot.cancel_measure();
+        cancel(slot.running.as_ref());
         slot.sent = None;
         drop(slot);
         self.shared.wake.notify_all();
@@ -1095,8 +1099,7 @@ impl Viewer {
 
     /// The answer held, or before the first lands, the sketch drawn meanwhile.
     pub(crate) fn held(&self) -> Option<Held> {
-        let slot = self.shared.slot();
-        slot.held.clone().or_else(|| slot.sketch.clone())
+        self.held_asking().0
     }
 
     /// Asks the query thread to find the edges `m`'s pulse lacks, replacing an ask not yet
@@ -1105,9 +1108,7 @@ impl Viewer {
     pub(crate) fn measure(&self, m: Measure) -> u64 {
         let mut slot = self.shared.slot();
         slot.measures += 1;
-        if let Some((_, cancel)) = &slot.measuring {
-            cancel.store(true, Ordering::Relaxed);
-        }
+        slot.cancel_measure();
         let ask = slot.measures;
         slot.measure = Some((ask, m));
         drop(slot);
@@ -1117,11 +1118,7 @@ impl Viewer {
 
     /// Drops the ask not yet started and cancels the one under way.
     pub(crate) fn cancel_measure(&self) {
-        let mut slot = self.shared.slot();
-        slot.measure = None;
-        if let Some((_, cancel)) = &slot.measuring {
-            cancel.store(true, Ordering::Relaxed);
-        }
+        self.shared.slot().cancel_measure();
     }
 
     /// Looks for an edge before any query, in the place of the last search `index` where that
@@ -1208,35 +1205,10 @@ impl Viewer {
         Self::opened(ctx, open, cache_bytes, Some((hand, &[])))
     }
 
-    #[cfg(all(test, feature = "live"))]
-    pub(crate) fn live_with_opener(
-        ctx: &egui::Context,
-        open: Opener,
-        snapshot: Snapshot,
-        cache_bytes: usize,
-    ) -> Result<Self, Error> {
-        let bytes = Releasable::new(open()?);
-        let cache = Cache::new(cache_bytes);
-        let recording = Recording::live(snapshot, bytes.clone(), cache.clone())?;
-        Ok(Self::start(
-            ctx,
-            open,
-            bytes,
-            cache,
-            cache_bytes,
-            recording,
-            true,
-        ))
-    }
-
     /// About the bytes the recording's cache holds.
     #[cfg(test)]
     pub(crate) fn cached(&self) -> usize {
-        self.shared
-            .cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .bytes()
+        unpoisoned(self.shared.cache.lock()).bytes()
     }
 
     #[cfg(test)]
@@ -1292,11 +1264,7 @@ impl Drop for Viewer {
     fn drop(&mut self) {
         let mut slot = self.shared.slot();
         slot.stopped = true;
-        slot.seeks.cancel();
-        if let Some(cancel) = &slot.running {
-            cancel.store(true, Ordering::Relaxed);
-        }
-        slot.fold.cancel();
+        slot.cancel_reads();
         drop(slot);
         self.shared.wake.notify_all();
     }
@@ -1320,7 +1288,7 @@ fn answer(shared: &Shared) {
                     {
                         slot.idle = true;
                     }
-                    slot = shared.wake.wait(slot).unwrap_or_else(|e| e.into_inner());
+                    slot = unpoisoned(shared.wake.wait(slot));
                     #[cfg(test)]
                     {
                         slot.idle = false;
@@ -1366,10 +1334,10 @@ fn answer(shared: &Shared) {
                     slot.idle = true;
                 }
                 slot = match slot.fold.due_in() {
-                    None => shared.wake.wait(slot).unwrap_or_else(|e| e.into_inner()),
+                    None => unpoisoned(shared.wake.wait(slot)),
                     Some(wait) => {
                         let woken = shared.wake.wait_timeout(slot, wait);
-                        woken.unwrap_or_else(|e| e.into_inner()).0
+                        unpoisoned(woken).0
                     }
                 };
                 #[cfg(test)]

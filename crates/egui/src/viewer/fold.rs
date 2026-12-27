@@ -19,7 +19,8 @@ use escapement_tickwave_view::persistence::{
 use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{ChannelKind, Drawn, Error, Oversample, Recording};
 
-use super::{RETRY, Shared, Slot, Viewer, replaced_under};
+use super::{RETRY, Shared, Slot, Viewer, finite_range, replaced_under};
+use crate::sync::cancel;
 
 /// Occurrences a slice folds at most, between the query thread's other jobs; it draws at most
 /// about `STEP_PIXELS` too. `Fold::step` bounds the blocks it reads and the occurrences it passes
@@ -236,9 +237,7 @@ enum Run {
 impl FoldSlot {
     /// Cancels the slice running, if one is.
     pub(super) fn cancel(&self) {
-        if let Some(cancel) = &self.running {
-            cancel.store(true, Ordering::Relaxed);
-        }
+        cancel(self.running.as_ref());
     }
 
     /// Whether the query thread has fold work: a new ask to start, or a slice of the one under way.
@@ -843,14 +842,7 @@ fn whole(rec: &Recording, c: usize, cancel: &AtomicBool) -> Result<Option<ValueR
         Err(e @ Error::Io(_)) => return Err(e),
         _ => return Ok(None),
     };
-    let finite = |v: &&f64| v.is_finite();
-    let lo = (columns.min.iter())
-        .filter(finite)
-        .fold(f64::INFINITY, |a, &b| a.min(b));
-    let hi = (columns.max.iter())
-        .filter(finite)
-        .fold(f64::NEG_INFINITY, |a, &b| a.max(b));
-    Ok((lo <= hi).then_some(ValueRange { lo, hi }))
+    Ok(finite_range(&columns))
 }
 
 #[cfg(test)]

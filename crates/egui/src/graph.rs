@@ -32,6 +32,7 @@ use crate::palette::Palette;
 use crate::probe::{self, Flag, Probed, REST, Reading};
 use crate::rows::{self, Row, Sized};
 use crate::state::{Kept, ShapeState, ViewState, Window, Y};
+use crate::sync::unpoisoned;
 use crate::viewer::{Facts, Held, Landed, Measure, Measured, Request, Viewer, raw_whole};
 
 mod persistence;
@@ -1798,7 +1799,7 @@ impl<'a> Graph<'a> {
         let Some(held) = memory.span.clone() else {
             return;
         };
-        let mut span = held.lock().unwrap_or_else(|e| e.into_inner());
+        let mut span = unpoisoned(held.lock());
         // Where it was let go too: its last move may come in the same frame.
         let ends = selecting || drag.drag_stopped();
         if ends && let Some(p) = drag.interact_pointer_pos() {

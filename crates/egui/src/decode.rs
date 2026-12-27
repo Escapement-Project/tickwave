@@ -22,6 +22,7 @@ use crate::panel::{
     Analysis as PanelAnalysis, Panel, PanelState, Requests, Seat, Sought, Spans, menu_item,
 };
 use crate::state::{Step, Window};
+use crate::sync::unpoisoned;
 use crate::track::{self, Track, Under, decoder_roles, driver_paints, track_height};
 use crate::viewer::{Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_under};
 use egui::{Button, CursorIcon, Id, Pos2, Rect, Response, Ui, Widget, vec2};
@@ -122,7 +123,11 @@ impl Shared {
     }
 
     fn asked(&self) -> MutexGuard<'_, Option<Asked>> {
-        self.asked.lock().unwrap_or_else(|e| e.into_inner())
+        unpoisoned(self.asked.lock())
+    }
+
+    fn fold(&self) -> MutexGuard<'_, Option<Feeding>> {
+        unpoisoned(self.fold.lock())
     }
 }
 
@@ -249,7 +254,7 @@ impl Decode {
     }
 
     fn lock_workers(&self) -> MutexGuard<'_, Vec<JoinHandle<()>>> {
-        self.workers.lock().unwrap_or_else(|e| e.into_inner())
+        unpoisoned(self.workers.lock())
     }
 
     /// Lets go of the file, as `Viewer::release` does: stops the worker after the step under way
@@ -386,15 +391,15 @@ impl Decode {
             (to.recorded, to.mine) = (g.recorded.clone(), g.mine.clone());
             // A fold fed from the run before is asked for again, from this one's start.
             to.run = g.run + 1;
-            let fed = (self.shared.fold.lock().unwrap_or_else(|e| e.into_inner())).take();
-            *later.shared.fold.lock().unwrap_or_else(|e| e.into_inner()) = fed;
+            let fed = self.shared.fold().take();
+            *later.shared.fold() = fed;
         }
         *self = later;
         true
     }
 
     fn registry(&self) -> Arc<Registry> {
-        Arc::clone(&self.registry.lock().unwrap_or_else(|e| e.into_inner()))
+        Arc::clone(&*unpoisoned(self.registry.lock()))
     }
 
     /// Has the analyses name the decoders of `registry` in place of those they could, such as those a
@@ -404,7 +409,7 @@ impl Decode {
         let registry = Arc::new(registry);
         let afresh = {
             let mut g = self.lock();
-            *self.registry.lock().unwrap_or_else(|e| e.into_inner()) = Arc::clone(&registry);
+            *unpoisoned(self.registry.lock()) = Arc::clone(&registry);
             let Inner { phase, recipe, .. } = &mut *g;
             match phase {
                 Phase::Running(r) => r.take_registry(&registry, recipe),
@@ -660,7 +665,7 @@ impl Decode {
     /// The analyses as the view draws them, the worker kept off them until the guard drops.
     pub(crate) fn lock(&self) -> InnerGuard<'_> {
         self.shared.wants.store(true, Ordering::Release);
-        let g = self.shared.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let g = lock(&self.shared);
         self.shared.wants.store(false, Ordering::Release);
         InnerGuard(g)
     }
@@ -904,7 +909,7 @@ fn work(
 /// asks for another fold. Whether it fed anything, or fed for the first time: either way the
 /// worker steps again before it parks.
 fn feed(shared: &Shared, r: &mut Running, run: u64) -> bool {
-    let mut fold = shared.fold.lock().unwrap_or_else(|e| e.into_inner());
+    let mut fold = shared.fold();
     let Some(f) = fold.as_mut().filter(|f| f.run == run) else {
         return false;
     };
@@ -928,7 +933,7 @@ fn feed(shared: &Shared, r: &mut Running, run: u64) -> bool {
 }
 
 fn lock(shared: &Shared) -> MutexGuard<'_, Inner> {
-    shared.inner.lock().unwrap_or_else(|e| e.into_inner())
+    unpoisoned(shared.inner.lock())
 }
 
 /// A decode view's state, which its host owns, as it owns a graph's `ViewState`.
@@ -1257,7 +1262,7 @@ impl Decode {
             return;
         };
         let run = self.lock().run;
-        let fold = self.shared.fold.lock().unwrap_or_else(|e| e.into_inner());
+        let fold = self.shared.fold();
         let same = (fold.as_ref())
             .filter(|f| f.post.feed == want.feed)
             .map(|f| f.run == run);
@@ -1265,7 +1270,7 @@ impl Decode {
         match same {
             Some(true) => {}
             Some(false) => {
-                *self.shared.fold.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                *self.shared.fold() = None;
                 viewer.refold(want.feed);
             }
             None => {
@@ -1275,7 +1280,7 @@ impl Decode {
                 let roles = (viewer.facts().roles.iter())
                     .map(|r| r.name.clone())
                     .collect();
-                *self.shared.fold.lock().unwrap_or_else(|e| e.into_inner()) = Some(Feeding {
+                *self.shared.fold() = Some(Feeding {
                     feed: Feed::new(table, want.span.clone(), roles),
                     post: viewer.fold_post(want.feed),
                     run,
@@ -1297,7 +1302,7 @@ impl Decode {
 
     /// Lets the fold's feed go, and the walk it started with it.
     fn stop_feeding(&self) {
-        let fed = (self.shared.fold.lock().unwrap_or_else(|e| e.into_inner())).take();
+        let fed = self.shared.fold().take();
         if fed.is_some()
             && let Phase::Running(r) = &mut self.lock().phase
         {
