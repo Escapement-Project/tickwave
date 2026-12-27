@@ -278,6 +278,9 @@ For Rust hosts, a graph that follows a recording being written asks for every fr
 `Viewer::annotate_from`, and `Decode::again`, `matched_by` and `take_over` are for a host that follows a file
 as the native viewer does.
 
+In a live recording, a digital channel is known to its own promise or its last edge, where it was drawn at its
+last level up to the end of the channel that had got furthest.
+
 The native viewer has menus: File, View and Help. What opens, adds, saves and exports is in File, so the
 toolbar is left with what you read a capture with. Open recent has the last ten things you opened, and
 so does the window while nothing's open. New window opens another beside it. Save is a button while your

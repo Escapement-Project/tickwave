@@ -798,20 +798,35 @@ impl Live {
     }
 }
 
-/// Each channel's end once the recording is `length` long: a digital channel's the length, an
-/// analog one's after its last sample (`data_end`).
+/// Each channel's end once the recording is `length` long: a digital channel's as far as it's known
+/// inside that, an analog one's after its last sample (`data_end`).
 #[cfg(feature = "live")]
-fn end_places(places: &mut [Place], length: i64) {
-    for place in places {
+fn end_places(places: &mut [Place], snapshot: &Snapshot, opens: &[Open], length: i64) {
+    for (c, place) in places.iter_mut().enumerate() {
         match place {
             // A writer writes no channel this version can't read.
             Place::Unavailable(_) => {}
             Place::Digital {
-                end, map, source, ..
+                start,
+                end,
+                leading,
+                gaps,
+                map,
+                source,
+                ..
             } => {
-                *end = length;
+                // One behind the others holds no level past what its writer gave of it. An edge and a
+                // gap's end say the level at their tick.
+                let promise = snapshot.channel(c).map_or(0, |ch| ch.promise);
+                let edge = match opens[c].data() {
+                    BlockChannel::Digital { edges, .. } => edges.last().map(|&t| t + 1),
+                    BlockChannel::Analog { .. } => None,
+                };
+                let gap = gaps.last().or(leading.as_ref()).map(|g| g.to + 1);
+                let known = promise.max(opens[c].start()).max(*start);
+                *end = known.max(edge.max(gap).unwrap_or(0)).min(length);
                 if let Some(s) = source {
-                    s.end = map.first_at(length);
+                    s.end = map.first_at(*end);
                 }
             }
             Place::Analog {
@@ -2203,7 +2218,7 @@ impl Recording {
         live.snapshot = snapshot;
         let stored = live.snapshot.declaration().channels.len();
         let mut changed = live.place_since(places, length, &opens, &gaps, &runs);
-        end_places(&mut places[..stored], *length);
+        end_places(&mut places[..stored], &live.snapshot, &opens, *length);
         derive_places(places, products, stored, &mut changed, *length);
         live.blocks_since(blocks, refs, unwritten, opens, *length);
         let moved = live.levels_since(levels, rows, overview, *length);
