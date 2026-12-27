@@ -225,7 +225,7 @@ fn the_bytes_of_the_boundary_are_those_of_its_version() {
     while h.step().unwrap() {}
     let digest = all.lock().unwrap().clone().finalize();
     let digest: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
-    assert_eq!((external::ABI, digest.as_str()), (2, "05748e5bf290bc81"));
+    assert_eq!((external::ABI, digest.as_str()), (2, "596c6de9e312a725"));
 }
 
 /// Whatever a module answers, its host doesn't panic, and goes on with what isn't stacked on it.

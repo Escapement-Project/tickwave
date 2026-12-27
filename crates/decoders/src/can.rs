@@ -181,6 +181,7 @@ pub fn schema() -> Schema {
             .with_text(VALUE),
         KindDecl::error("fault")
             .with_parents(["frame"])
+            .with_read_as("frame")
             .with_row(2)
             .with_fields(vec![FieldDecl::new(
                 "what",

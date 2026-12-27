@@ -327,6 +327,18 @@ const ROWS: [&str; 6] = [
     "TDO packets",
 ];
 
+fn frame() -> KindDecl {
+    let packets = field("packets", FieldType::Word { bits: 2 }).in_notation(Notation::Decimal);
+    KindDecl::new("frame")
+        .with_read_as("packet")
+        .with_row(4)
+        // A frame takes the rise the next one starts at, so two meet: a lane each.
+        .with_lanes(2)
+        .with_fields(vec![packets])
+        .with_labels(vec![Label::default().field(PACKETS).text(" packets")])
+        .with_measure(Measure::Duration, "TCKC")
+}
+
 pub fn schema() -> Schema {
     let bit = || ElementType::Bit;
     let text = |max| FieldType::Text { max };
@@ -487,15 +499,7 @@ pub fn schema() -> Schema {
                 Label::default().field(DIRECTIVE),
                 Label::default().text("SSD"),
             ]),
-        // A frame takes the rise the next one starts at, so two meet: a lane each.
-        KindDecl::new("frame")
-            .with_row(4)
-            .with_lanes(2)
-            .with_fields(vec![
-                field("packets", FieldType::Word { bits: 2 }).in_notation(Notation::Decimal),
-            ])
-            .with_labels(vec![Label::default().field(PACKETS).text(" packets")])
-            .with_measure(Measure::Duration, "TCKC"),
+        frame(),
         KindDecl::new("tdo")
             .with_row(5)
             .with_parents(["frame"])
