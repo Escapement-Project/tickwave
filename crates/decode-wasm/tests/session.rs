@@ -4724,8 +4724,14 @@ fn a_finds_rows_come_as_the_lists_do() {
     let kind = rows[0]["key"]["kind"].as_u64().unwrap() as u16;
     let hidden = s.found(&[kind], false, 0..10, None);
     assert_eq!(hidden["total"], 0);
-    assert_eq!(hidden["line"], "None found in the whole capture");
-    assert_eq!(s.found(&[], true, 0..10, None)["total"], 0, "none marked");
+    let line = "3 found, all hidden";
+    assert_eq!(hidden["line"], line);
+    let marked = s.found(&[], true, 0..10, None);
+    assert_eq!(
+        (&marked["total"], &marked["line"]),
+        (&json!(0), &json!(line)),
+        "none marked"
+    );
     s.find("wire", Some(MIDDLE), "read");
     find_over(&mut s, &held, &served.bytes);
     let page = s.found(&[], false, 0..1000, None);

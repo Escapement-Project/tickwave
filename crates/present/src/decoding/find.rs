@@ -256,34 +256,45 @@ impl Running {
         self.finding.as_ref()
     }
 
-    /// The line over the find's rows, `rows` of them: how many it has found, and how far it is
-    /// while it runs or then where it looked. None where there is no find.
+    /// The line over the find's rows, `rows` of them: how many it has found, how far it is while it
+    /// runs or then where it looked, and how many of them the rows leave out. None where there is
+    /// no find.
     pub fn find_line(&self, rows: usize) -> Option<String> {
         let f = self.finding.as_ref()?;
         let map = &self.lanes[f.lane].map;
         let time = |t| format_interval(t, self.recording.timebase(), map.m());
+        let count = f.found().len();
+        let hidden = match count.saturating_sub(rows) {
+            0 => String::new(),
+            n if n == count => ", all hidden".to_owned(),
+            n => format!(", {} hidden", grouped(n as u64)),
+        };
         if f.full() {
             let most = grouped(FOUND_AT_MOST as u64);
-            return Some(format!("The first {most}, up to {}", time(f.through())));
+            let to = time(f.through());
+            return Some(format!("The first {most}, up to {to}{hidden}"));
         }
-        let found = match rows {
+        let found = match count {
             0 => "None".to_owned(),
             n => grouped(n as u64),
         };
         let stop = self.find_stop(f).map(|s| map.axis_saturating(s.at));
         let short = stop.or(f.failed.as_ref().map(|_| f.through()));
-        Some(match short {
+        let line = match short {
             Some(at) => format!("{found} found, up to {}", time(at)),
             None if !f.over() => {
                 let done = f.through().saturating_sub(f.axis.start) as f64;
                 let all = f.axis.end.saturating_sub(f.axis.start).max(1) as f64;
                 format!("{found} found, {:.0} %", (done / all * 100.0).floor())
             }
+            // Short enough for the narrowest list.
+            None if !hidden.is_empty() => format!("{found} found"),
             None if f.axis == (0..self.recording.length()) => {
                 format!("{found} found in the whole capture")
             }
             None => format!("{found} found in the span"),
-        })
+        };
+        Some(line + &hidden)
     }
 
     /// Why the find looked no further than `find_line` says, where it fell short of its span's
@@ -584,8 +595,8 @@ mod tests {
         found(&mut r, |_| ());
     }
 
-    /// The line over the rows: how far it is while it runs, and then where it looked; and rows of a
-    /// kind the List hides are left out of both.
+    /// The line over the rows: how far it is while it runs, and then where it looked. Rows of a
+    /// kind the List hides are left out, and the line says how many were.
     #[test]
     fn a_find_says_how_far_it_is_and_where_it_looked() {
         let rec = opened(swd(400), None);
@@ -626,6 +637,9 @@ mod tests {
         let f = r.finding().unwrap();
         assert_eq!(f.rows(&[transfer], false), [] as [&Match; 0]);
         assert_eq!(f.rows(&[], true), [] as [&Match; 0]);
+        let line = |rows| r.find_line(rows).unwrap();
+        assert_eq!(line(0), "133 found, all hidden");
+        assert_eq!(line(100), "133 found, 33 hidden");
     }
 
     /// A find that holds as many matches as it may stops there and says up to where it looked.
@@ -641,10 +655,9 @@ mod tests {
         let last = r.lanes[0].map.axis_saturating(all.last().unwrap().start);
         assert!(last < rec.length() && f.through() == last);
         let last = format_interval(last, rec.timebase(), r.lanes[0].map.m());
-        assert_eq!(
-            r.find_line(0).unwrap(),
-            format!("The first 10,000, up to {last}")
-        );
+        let line = format!("The first 10,000, up to {last}");
+        assert_eq!(r.find_line(all.len()).unwrap(), line);
+        assert_eq!(r.find_line(0).unwrap(), line + ", all hidden");
     }
 
     /// A chain decoded again starts its find over, and finds what the new decode says.
