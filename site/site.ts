@@ -166,6 +166,8 @@ function openPage(): void {
 
   /** Counts the recordings asked for: one asked for later makes an earlier one's answer stale. */
   let opened = 0;
+  /** Counts what the reader chose or dropped, likewise: a recording is read before it opens. */
+  let asked = 0;
   let kind: SourceKind = "saleae";
   let files: File[] = [];
   /** The recording's name, without .tickwave: the export's folder, or the capture file's. */
@@ -505,13 +507,27 @@ function openPage(): void {
     attachedLink.focus();
   }
 
+  /** Why recording `r` doesn't open, or null. */
+  async function unopened(r: File): Promise<string | null> {
+    const src = registerFile(r, []);
+    try {
+      await recordingInfo(src);
+      return null;
+    } catch (e) {
+      return explain(e, src, r.name);
+    }
+  }
+
   /** What was chosen or dropped: a recording opens, a capture converts first, and a zip opens as
-   * its files would. Files that open as nothing, a sidecar's alone among them, say why and put
-   * nothing away: what the page shows stays, and nothing asks first. */
-  function take(list: File[], folder: string | null): void {
+   * its files would. Files that open as nothing, a sidecar's alone or a recording that doesn't read
+   * among them, say why and put nothing away: what the page shows stays, and nothing asks first. */
+  async function take(list: File[], folder: string | null): Promise<void> {
     const t = taken(list.map((f) => f.name));
-    if (t.take === "refuse") {
-      say(t.say);
+    const token = ++asked;
+    const why = t.take === "refuse" ? t.say : t.take === "open" ? await unopened(list[t.recording]) : null;
+    if (token !== asked) return;
+    if (why !== null) {
+      say(why);
       return;
     }
     if (!leaveEdits()) return;
@@ -572,7 +588,7 @@ function openPage(): void {
         return;
     }
     reset();
-    /** The choice shown, which stays chosen if the reader keeps unsaved annotations. */
+    /** The choice shown, which stays chosen where another doesn't open or the reader keeps unsaved annotations. */
     let shown: HTMLInputElement | null = null;
     byId("pick-title").textContent = pickTitle(t.members.length);
     pickList.replaceChildren(
@@ -580,9 +596,12 @@ function openPage(): void {
         const r = list[recording];
         const sidecar = hand === null ? [] : [hand, ...t.jsonl].map((i) => list[i]);
         const input = Object.assign(document.createElement("input"), { type: "radio", name: "pick" });
-        input.addEventListener("change", () => {
-          if (!input.checked) return;
-          if (!leaveEdits()) {
+        input.addEventListener("change", async () => {
+          const token = ++asked;
+          const why = await unopened(r);
+          if (token !== asked) return;
+          if (why !== null) say(why);
+          if (why !== null || !leaveEdits()) {
             if (shown) shown.checked = true;
             return;
           }
@@ -1871,14 +1890,14 @@ function openPage(): void {
   splitMenu("choose", "More ways to choose", () => [{ label: "Choose a folder", run: () => folderInput.click() }]);
   splitMenu("add", "More ways to add", () => [{ label: "Add an export's folder", run: () => addFolder.click() }]);
   filesInput.addEventListener("change", () => {
-    take([...(filesInput.files ?? [])], null);
+    void take([...(filesInput.files ?? [])], null);
     filesInput.value = "";
   });
   folderInput.addEventListener("change", () => {
     const list = [...(folderInput.files ?? [])];
     // Only the folder's own files: an export keeps none in folders of its own.
     const own = list.filter((f) => f.webkitRelativePath.split("/").length === 2);
-    take(own, own[0]?.webkitRelativePath.split("/")[0] ?? null);
+    void take(own, own[0]?.webkitRelativePath.split("/")[0] ?? null);
     folderInput.value = "";
   });
   addFiles.addEventListener("change", () => {
@@ -1905,7 +1924,7 @@ function openPage(): void {
     if (e.dataTransfer) void dropped(e.dataTransfer).then(({ files, folder }) => add(files, folder));
   });
   attachedFile.addEventListener("change", () => {
-    take([...(attachedFile.files ?? [])], null);
+    void take([...(attachedFile.files ?? [])], null);
     attachedFile.value = "";
   });
   for (const zone of [drop, attached]) {

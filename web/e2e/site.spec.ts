@@ -393,6 +393,45 @@ test.describe("the viewer", () => {
     await expect(page.locator("#settings")).toBeHidden();
   });
 
+  test("a recording that doesn't open leaves the one that is open, its notes and its place", async ({ page }) => {
+    const bad = { name: "notes.tickwave", mimeType: "application/octet-stream", buffer: Buffer.from("not a recording") };
+    await page.goto(`${SITE}open.html`);
+    await page.locator("#files").setInputFiles("fixtures/energy.tickwave");
+    // The bar names a recording by its title.
+    const name = page.locator("#shown-name");
+    await expect(name).toHaveText("A synthetic energy capture");
+    await page.locator("tickwave-view").evaluate((v) => ((v as HTMLElement).dataset.was = "open"));
+    // Nothing asks about what isn't saved: nothing would be lost.
+    let asked = 0;
+    page.on("dialog", (d) => (asked++, void d.accept()));
+    await page.locator("#edit").click();
+    await page.locator('tickwave-view [part="plot"]').press("Enter");
+    await page.locator("#note-new").click();
+    await page.locator("#note-id").fill("added");
+    await page.locator("#note-apply").click();
+    await page.locator("#files").setInputFiles(bad);
+    await expect(page.locator("#problem")).toHaveText(/^notes\.tickwave isn't a tickwave recording/);
+    await expect(page.locator('tickwave-view[data-was="open"]')).toBeVisible();
+    await expect(name).toHaveText("A synthetic energy capture");
+    await expect(page.locator("#notes .pick", { hasText: /^added/ })).toBeVisible();
+    expect(asked).toBe(0);
+    // Among several, the choice goes back to the one that is open.
+    const good = (of: string) => ({ ...bad, name: of, buffer: readFileSync(`fixtures/${of}`) });
+    await page.locator("#files").setInputFiles([bad, good("energy.tickwave"), good("identify-swd.tickwave")]);
+    const choice = (of: string) => page.locator("#pick").getByRole("radio", { name: of });
+    await choice("identify-swd.tickwave").check();
+    await expect(name).toHaveText("identify-swd.tickwave");
+    await choice("notes.tickwave").click();
+    await expect(page.locator("#problem")).toHaveText(/^notes\.tickwave isn't a tickwave recording/);
+    await expect(choice("identify-swd.tickwave")).toBeChecked();
+    await expect(name).toHaveText("identify-swd.tickwave");
+    await expect(page.locator("tickwave-view")).toBeVisible();
+    // One that opens takes the words away.
+    await choice("energy.tickwave").check();
+    await expect(name).toHaveText("A synthetic energy capture");
+    await expect(page.locator("#problem")).toBeHidden();
+  });
+
   test("explains a server that refuses a read from another site", async ({ page }) => {
     // Port 8125 is another origin, and sends no Access-Control-Allow-Origin.
     const src = "http://127.0.0.1:8125/dist/site/fixtures/identify-swd.tickwave";
