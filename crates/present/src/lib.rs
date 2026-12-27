@@ -11,7 +11,8 @@
 //!   List tab's rows, its text joined into lines, and the items that read an item.
 //! - `decoding`: a recipe's analyses bound over a recording as a view decodes them: the record,
 //!   the forward pass, the window chains a view derives, the sidecar's aliases of decoded items,
-//!   a persistence view's walk over a span, and a reader's changes. The host runs it on a thread
+//!   a persistence view's walk over a span, what a find and the errors' list found and group by,
+//!   and a reader's changes. The host runs it on a thread
 //!   or in a worker of its own.
 //! - `pass`: a recipe's analyses run over a recording once, each item handed on as it closes, as
 //!   `tickwave decode` writes them.
@@ -22,6 +23,7 @@
 //! - `rows`: which rows a view has, its decoders' folded or not.
 //! - `cells`: what a card reads an item by, each value at its stretch of time.
 //! - `moment`: what the other decoders found while an item lasted.
+//! - `stretch`: the stretch of time the small traces of a list share.
 //! - `trail`: where a view goes back and forward to.
 //! - `rank`: a filtered list's choices ranked against what a reader typed.
 //!
@@ -44,6 +46,7 @@ pub mod pass;
 mod rank;
 pub mod rows;
 pub mod selected;
+pub mod stretch;
 mod text;
 pub mod trail;
 pub mod wrong;

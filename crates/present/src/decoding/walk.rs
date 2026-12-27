@@ -60,6 +60,9 @@ pub(super) struct Pieces {
     pub at: i64,
     /// The chain deriving the piece from `at`, and where the piece ends on the axis.
     pub deriving: Option<(WindowId, i64)>,
+    /// Whether a piece ends sooner, where an item starts that its chain still holds open, for the
+    /// next to hand that over closed. One longer than a piece comes open.
+    pub closed: bool,
 }
 
 /// Where a chain's next piece ends on the axis, and the bytes it reads, each an offset and a length.
@@ -71,6 +74,7 @@ impl Pieces {
             root,
             at,
             deriving: None,
+            closed: false,
         }
     }
 }
@@ -282,13 +286,19 @@ impl Running {
             return;
         }
         self.close_summaries(id);
+        let runs = (self.lanes.iter().enumerate())
+            .filter(|(_, lane)| lane.root == root)
+            .filter_map(|(k, lane)| Some((k, lane, self.host.window_run(id, lane.id)?)));
+        let open = (runs.clone().filter(|_| p.closed))
+            .flat_map(|(_, lane, run)| {
+                let open = run.store().items().values().filter(|i| i.end.is_none());
+                open.map(|i| lane.map.axis_saturating(i.start))
+            })
+            .filter(|at| *at > p.at);
+        let end = open.min().map_or(end, |open| open.min(end));
         let piece = p.at..end;
-        for (k, lane) in self.lanes.iter().enumerate() {
-            if lane.root == root
-                && let Some(run) = self.host.window_run(id, lane.id)
-            {
-                take(k, lane, run.store().items(), &piece);
-            }
+        for (k, lane, run) in runs {
+            take(k, lane, run.store().items(), &piece);
         }
         self.host.retire(id);
         (p.at, p.deriving) = (end, None);
@@ -503,6 +513,47 @@ pub(super) mod tests {
 
     pub(in crate::decoding) const WIRE: &str = "[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
                         inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
+
+    pub(in crate::decoding) const CAN: &str = r#"
+[[decode]]
+id = "can"
+decoder = "can"
+version = 1
+inputs = { RX = "CAN" }
+"#;
+    pub(in crate::decoding) const SMBUS: &str = r#"
+[[decode]]
+id = "i2c"
+decoder = "i2c"
+version = 1
+inputs = { SCL = "SCL", SDA = "SDA" }
+
+[[decode]]
+id = "smbus"
+decoder = "smbus"
+version = 1
+inputs = { transfers = { analysis = "i2c" } }
+"#;
+    pub(in crate::decoding) const UARTS: &str = r#"
+[[decode]]
+id = "tx"
+decoder = "uart"
+version = 1
+inputs = { line = "TX" }
+
+[[decode]]
+id = "rx"
+decoder = "uart"
+version = 1
+inputs = { line = "RX" }
+settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true }
+"#;
+
+    /// The recording `name` of testdata/decoders.
+    pub(in crate::decoding) fn sample(name: &str) -> Vec<u8> {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/decoders");
+        std::fs::read(format!("{dir}/{name}.tickwave")).unwrap()
+    }
 
     /// An SWD transfer's bits, one turnaround cycle and an OK acknowledge, then two idle bits: 48
     /// in all, as crates/bench writes them.

@@ -6,7 +6,7 @@ use super::super::record::{self, JTAG, SPACING, decoded, swd_blocks};
 use super::*;
 use crate::decode::{Listing, SpanFor};
 use escapement_tickwave_decode::{Id, Item, citation};
-use escapement_tickwave_present::decoding::ReadOf;
+use escapement_tickwave_present::decoding::{ReadOf, Search, SearchFor};
 use escapement_tickwave_present::find::Query;
 use escapement_tickwave_view::Bytes;
 use std::collections::BTreeMap;
@@ -128,7 +128,7 @@ fn holds(r: &Running, window: &Range<i64>, cited: &str) -> (Vec<Items>, Vec<Item
     (
         lanes.clone().map(items).collect(),
         lanes.filter_map(listed).collect(),
-        r.finding().map_or(0, |f| f.found().len()),
+        r.search(SearchFor::Find).map_or(0, Search::count),
         format!("{:?}", r.citation_target(cited)),
     )
 }
@@ -169,11 +169,10 @@ fn a_decode_whose_host_makes_its_reads_makes_none_and_decodes_the_same_from_the_
         run(&mut r, &asked, &noted, apart);
         assert_eq!(r.listed(), Some(Listing::Listed));
         let query = Query::parse("read").unwrap();
-        r.find_matches(0, whole.clone(), query, r.lanes[0].labels.clone())
-            .unwrap();
+        r.find_matches(query, Some(0), whole.clone(), vec![]);
         asked.window = span(600, 604);
         run(&mut r, &asked, &noted, apart);
-        assert!(r.finding().unwrap().over());
+        assert!(r.search(SearchFor::Find).unwrap().over());
         seen.push(holds(&r, &asked.window, &cited));
         // A click that zooms in on a crowded column.
         asked.window = whole;
