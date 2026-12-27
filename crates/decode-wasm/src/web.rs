@@ -475,6 +475,43 @@ impl DecodeSession {
         Ok(page.to_string())
     }
 
+    /// Finds every error of the capture (`Session::find_errors`).
+    #[wasm_bindgen(js_name = findErrors)]
+    pub fn find_errors(&mut self) {
+        self.s.find_errors();
+    }
+
+    /// Whether the errors wait for the bytes their next piece reads (`Session::errors_wait`).
+    #[wasm_bindgen(js_name = errorsWait)]
+    pub fn errors_wait(&self) -> bool {
+        self.s.errors_wait()
+    }
+
+    /// The bytes the errors' next piece reads that the file doesn't hold yet, where that piece ends
+    /// and of which analysis's chain it is (`Session::errors_plan`).
+    #[wasm_bindgen(js_name = errorsPlan)]
+    pub fn errors_plan(&self) -> Result<String, JsError> {
+        Ok(self.s.errors_plan().map_err(err)?.to_string())
+    }
+
+    /// The errors read their piece of analysis `analysis`'s chain that ends at `to` on the axis,
+    /// now fetched (`Session::errors_on`).
+    #[wasm_bindgen(js_name = errorsOn)]
+    pub fn errors_on(&mut self, analysis: usize, to: f64) {
+        self.s.errors_on(analysis, to as i64);
+    }
+
+    /// Where the errors stand (`Session::errors`).
+    pub fn errors(&self) -> String {
+        self.s.errors().to_string()
+    }
+
+    /// Rows `from..to` of the errors (`Session::error_rows`).
+    #[wasm_bindgen(js_name = errorRows)]
+    pub fn error_rows(&self, from: usize, to: usize) -> String {
+        self.s.error_rows(from..to).to_string()
+    }
+
     pub fn text(
         &self,
         analysis: usize,
