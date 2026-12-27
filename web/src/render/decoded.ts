@@ -13,6 +13,7 @@ import { byKey, type Columns, type ItemAnswer, type ItemKey, type LaneAnswer } f
 import type { Ratio } from "../source.ts";
 import { fitName, leastRoom } from "./fit.ts";
 import { band, rate } from "./shade.ts";
+import { Bands } from "./strips.ts";
 
 /** A lane's height, as egui's track's. */
 export const LANE_PX = 24;
@@ -258,6 +259,8 @@ export interface DrawTracks {
   readonly kept?: KeptAnswers | null;
   readonly plotLeft: number;
   readonly plotRight: number;
+  /** Device pixels in a CSS pixel. */
+  readonly dpr: number;
   readonly view: { readonly start: number; readonly end: number };
   /** The axis's ticks a second. */
   readonly timebase: Ratio;
@@ -516,54 +519,6 @@ function density(d: DrawTracks, row: TrackRow, answer: TrackAnswer): void {
   }
 }
 
-/** Shapes of one look, drawn together: a frame's hundreds of boxes and parts take a few strokes
- * and one state change a fill colour, not one each. */
-class Batch {
-  readonly #looks: { rects: number[]; style: string; width: number; dash: boolean; fill: boolean; alpha: number }[] = [];
-
-  #rects(fill: boolean, style: string, width: number, dash: boolean, alpha: number): number[] {
-    let look = this.#looks.find((l) => l.style === style && l.fill === fill && l.width === width && l.dash === dash && l.alpha === alpha);
-    if (!look) this.#looks.push((look = { rects: [], style, width, dash, fill, alpha }));
-    return look.rects;
-  }
-
-  fill(style: string, x: number, y: number, w: number, h: number, alpha = 1): void {
-    this.#rects(true, style, 0, false, alpha).push(x, y, w, h);
-  }
-
-  /** A rect's outline `width` wide, inside it. */
-  stroke(style: string, width: number, x: number, y: number, w: number, h: number, dash = false): void {
-    const inset = width / 2;
-    this.#rects(false, style, width, dash, 1).push(x + inset, y + inset, Math.max(0, w - 2 * inset), Math.max(0, h - 2 * inset));
-  }
-
-  /** Fills first, then outlines, each look once. A fill is a rect at a time: a path of hundreds of
-   * them fills several times slower in Chromium. */
-  draw(ctx: CanvasRenderingContext2D): void {
-    const alpha = ctx.globalAlpha;
-    for (const fill of [true, false]) {
-      for (const look of this.#looks) {
-        if (look.fill !== fill) continue;
-        const r = look.rects;
-        ctx.globalAlpha = alpha * look.alpha;
-        if (fill) {
-          ctx.fillStyle = look.style;
-          for (let i = 0; i < r.length; i += 4) ctx.fillRect(r[i], r[i + 1], r[i + 2], r[i + 3]);
-        } else {
-          ctx.strokeStyle = look.style;
-          ctx.lineWidth = look.width;
-          ctx.setLineDash(look.dash ? [...DASH] : []);
-          ctx.beginPath();
-          for (let i = 0; i < r.length; i += 4) ctx.rect(r[i], r[i + 1], r[i + 2], r[i + 3]);
-          ctx.stroke();
-        }
-      }
-    }
-    ctx.globalAlpha = alpha;
-    ctx.setLineDash([]);
-  }
-}
-
 /** Text to draw once the shapes under it are. */
 type Text = readonly [font: string, colour: string, align: CanvasTextAlign, text: string, x: number, y: number];
 
@@ -576,7 +531,9 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
   const labelFont = d.font(d.labelPx);
   const figuresFont = d.font(d.labelPx - 1, 400, p.fontFigures);
   const dashed = a.provisional;
-  const batch = new Batch();
+  const bands = new Bands(plotLeft, plotRight, d.dpr);
+  /** A provisional answer's boxes, by colour: a dash can't be drawn by the column. */
+  const dashes = new Map<string, number[]>();
   const texts: Text[] = [];
   const [from, to] = [Math.floor(d.view.start), Math.ceil(d.view.end)];
   for (const item of a.items ?? []) {
@@ -586,7 +543,7 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
     const x1 = Math.max(x0 + 1, Math.min(plotRight, d.xAt(item.end)));
     if (item.lane === null) {
       // Every lane of its row holds an item it overlaps: an overflow mark over its first lane.
-      batch.fill(p.attention, Math.round(x0), row.top + item.row * LANE_PX, 1, PAD);
+      bands.fill(p.attention, Math.round(x0), row.top + item.row * LANE_PX, 1, PAD);
       continue;
     }
     const y0 = row.top + item.lane * LANE_PX + PAD;
@@ -616,8 +573,13 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
         texts.push([labelFont, p.ink, "right", symbol, x1 - PAD, mid + 4]);
         room -= mark + PAD;
       }
+    } else if (dashed && !selected) {
+      const rects = dashes.get(colour);
+      const rect = [x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1];
+      if (rects) rects.push(...rect);
+      else dashes.set(colour, rect);
     } else {
-      batch.stroke(colour, width, x0, y0, x1 - x0, y1 - y0, dashed && !selected);
+      bands.outline(colour, width, x0, y0, x1 - x0, y1 - y0);
     }
     if (room > 0) {
       const shown = item.labels.find((text) => d.measure(text, labelFont) <= room);
@@ -625,9 +587,18 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
     }
     boxes.push({ analysis: k, key: item.key, start: item.start, end: item.end, x0, x1, y0, y1, hover: item.hover, label: item.labels[0] ?? "" });
     const bits = bitsRow(row.spec, item.row);
-    if (bits >= 0) parts(d, row, row.top + (row.spec.lanes + bits) * LANE_PX, item.parts, figuresFont, batch, texts);
+    if (bits >= 0) parts(d, row, row.top + (row.spec.lanes + bits) * LANE_PX, item.parts, figuresFont, bands, texts);
   }
-  batch.draw(ctx);
+  bands.draw(ctx);
+  ctx.lineWidth = 1;
+  ctx.setLineDash([...DASH]);
+  for (const [colour, rects] of dashes) {
+    ctx.strokeStyle = colour;
+    ctx.beginPath();
+    for (let i = 0; i < rects.length; i += 4) ctx.rect(rects[i], rects[i + 1], rects[i + 2], rects[i + 3]);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
   for (const [font, colour, align, text, x, y] of texts) {
     ctx.font = font;
     ctx.fillStyle = colour;
@@ -637,7 +608,7 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
   ctx.textAlign = "left";
 }
 
-function parts(d: DrawTracks, row: TrackRow, top: number, list: NonNullable<LaneAnswer["items"]>[number]["parts"], font: string, batch: Batch, texts: Text[]): void {
+function parts(d: DrawTracks, row: TrackRow, top: number, list: NonNullable<LaneAnswer["items"]>[number]["parts"], font: string, bands: Bands, texts: Text[]): void {
   const { palette: p, plotLeft, plotRight } = d;
   const y0 = top + PAD;
   const y1 = top + LANE_PX - PAD;
@@ -648,15 +619,15 @@ function parts(d: DrawTracks, row: TrackRow, top: number, list: NonNullable<Lane
     const x0 = Math.max(plotLeft, a);
     const x1 = Math.min(plotRight, b);
     const colour = part.role === null ? null : d.roleColour(row.spec.roles[part.role] ?? "");
-    if (colour) batch.fill(colour, x0, y0, x1 - x0, y1 - y0, PART);
-    batch.stroke(p.hair, 1, x0, y0, x1 - x0, y1 - y0);
+    if (colour) bands.fill(colour, x0, y0, x1 - x0, y1 - y0, PART);
+    bands.outline(p.hair, 1, x0, y0, x1 - x0, y1 - y0);
     if (part.elements) {
       // Its bits: each cell's start ticked, its value in the cell's middle.
       for (const [s, e, value] of part.elements) {
         const ea = d.xAt(s);
         const eb = d.xAt(e);
         if (eb < plotLeft || ea > plotRight) continue;
-        batch.fill(p.ink, Math.round(ea), y1 - 4, 1, 4);
+        bands.fill(p.ink, Math.round(ea), y1 - 4, 1, 4);
         texts.push([font, p.ink, "center", value, (ea + eb) / 2, (y0 + y1) / 2 + 4]);
       }
       continue;

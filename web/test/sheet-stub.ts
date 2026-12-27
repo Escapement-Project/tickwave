@@ -23,6 +23,29 @@ export function stripOf([canvas, , row, columns, , x, y, , height]: readonly unk
   return { pixels, x: Number(x), y: Number(y), height: Number(height) };
 }
 
+/** The picture `strips` draw on white over `height` device-pixel rows, each over those before it: a
+ * line a row, as its runs of a colour, "from to: red green blue", white left out. */
+export function painted(strips: readonly Strip[], height: number): string[] {
+  const rows = Array.from({ length: height }, () => new Map<number, readonly number[]>());
+  for (const { pixels, x, y, height: h } of strips) {
+    for (const row of rows.slice(y, y + h)) {
+      pixels.forEach(([r, g, b, a], c) => {
+        const under = row.get(x + c) ?? [255, 255, 255];
+        if (a > 0) row.set(x + c, [r, g, b].map((v, k) => (v * a + under[k] * (255 - a)) / 255));
+      });
+    }
+  }
+  return rows.map((row) => {
+    const runs: { from: number; to: number; colour: string }[] = [];
+    for (const [c, p] of [...row].sort(([a], [b]) => a - b)) {
+      const [last, colour] = [runs.at(-1), p.map(Math.round).join(" ")];
+      if (last?.to === c && last.colour === colour) last.to++;
+      else runs.push({ from: c, to: c + 1, colour });
+    }
+    return runs.map((r) => `${r.from} ${r.to}: ${r.colour}`).join(", ");
+  });
+}
+
 /** Puts them in place for the test `t`. A colour reads back where it is written `#rgb` or
  * `#rrggbb`. */
 export function canvases(t: { after: (f: () => void) => void }): void {

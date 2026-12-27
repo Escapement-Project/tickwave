@@ -1403,6 +1403,7 @@ export class Plot {
             kept: this.decoded.kept,
             plotLeft: l.plotLeft,
             plotRight: l.plotRight,
+            dpr,
             view: this.view,
             timebase: this.info!.timebase,
             xAt: (t) => this.xAt(t),

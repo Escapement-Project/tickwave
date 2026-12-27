@@ -4,12 +4,15 @@
 // window, as an inset lays out its track: only the rows that window holds. And a view moved on from
 // the windows answered: it draws what a fresh one would.
 
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { boxAt, drawTracks, HIT_PX, laidOut, LANE_PX, PALE, stoppedAt, trackGutter, windowLayout, type Box, type DrawTracks, type TrackRow, type TrackSpec } from "../src/render/decoded.ts";
 import { squeezeFor } from "../src/render/fit.ts";
 import type { DensityRow, ItemAnswer, LaneAnswer } from "../src/decode/protocol.ts";
 import type { Palette } from "../src/palette.ts";
+import { canvases, painted, stripOf, type Strip } from "./sheet-stub.ts";
+
+canvases({ after });
 
 /** Each `fillRect` a draw made, with the fill and the opacity it was made at. */
 interface Fill {
@@ -29,10 +32,11 @@ interface Text {
   readonly maxWidth: number | undefined;
 }
 
-/** A 2D context that keeps its fills and texts, its state saved and restored as a canvas's is. */
-function recorder(): { ctx: CanvasRenderingContext2D; fills: Fill[]; texts: Text[] } {
+/** A 2D context that keeps its fills, texts and strips, its state saved and restored as a canvas's is. */
+function recorder(): { ctx: CanvasRenderingContext2D; fills: Fill[]; texts: Text[]; strips: Strip[] } {
   const fills: Fill[] = [];
   const texts: Text[] = [];
+  const strips: Strip[] = [];
   const state = { fillStyle: "", strokeStyle: "", globalAlpha: 1, font: "", textAlign: "left", lineWidth: 1 };
   const saved: (typeof state)[] = [];
   const ctx = new Proxy(state, {
@@ -43,6 +47,7 @@ function recorder(): { ctx: CanvasRenderingContext2D; fills: Fill[]; texts: Text
       if (key === "fillRect") {
         return (x: number, y: number, w: number, h: number) => fills.push({ x, y, w, h, style: target.fillStyle, alpha: target.globalAlpha });
       }
+      if (key === "drawImage") return (...args: unknown[]) => strips.push(stripOf(args));
       if (key === "fillText") {
         return (text: string, x: number, _y: number, maxWidth?: number) => texts.push({ text, x, align: target.textAlign, maxWidth });
       }
@@ -53,7 +58,7 @@ function recorder(): { ctx: CanvasRenderingContext2D; fills: Fill[]; texts: Text
       return true;
     },
   }) as unknown as CanvasRenderingContext2D;
-  return { ctx, fills, texts };
+  return { ctx, fills, texts, strips };
 }
 
 const palette = { ink: "#111", ink2: "#555", hair: "#999", rule: "#ccc", page: "#fff", wash: "#eee", attention: "#a00", trace: "#111", night: false } as unknown as Palette;
@@ -88,6 +93,7 @@ function drawn(rows: DensityRow[], lanes: number, parts: boolean, per: number, p
     answers: [{ lane, columns: { x0: 0, per, count } }],
     plotLeft: 0,
     plotRight: count,
+    dpr: 1,
     view: { start: 0, end: count * per },
     timebase: { num: 1_000_000_000, den: 1 },
     xAt: (t) => t / per,
@@ -189,6 +195,7 @@ function names(label: string, row: string, second: string, plotLeft: number): Ma
     answers: [null],
     plotLeft,
     plotRight: plotLeft + 200,
+    dpr: 1,
     view: { start: 0, end: 1000 },
     timebase: { num: 1_000_000_000, den: 1 },
     xAt: (t) => plotLeft + t / 5,
@@ -222,6 +229,7 @@ test("a wire analysis's bits row is named in the names column, in a lane of its 
     answers: [null],
     plotLeft: 200,
     plotRight: 400,
+    dpr: 1,
     view: { start: 0, end: 1000 },
     timebase: { num: 1_000_000_000, den: 1 },
     xAt: (t) => 200 + t / 5,
@@ -247,7 +255,7 @@ test("two lines' words at once draw their bits a row each, and a track cut to on
     drawTracks({
       ctx, palette, rows: [{ analysis: 0, spec, top: 0, height: 5 * LANE_PX, alpha: 1 }],
       answers: [{ lane, columns: { x0: 0, per: 1, count: 2 } }],
-      plotLeft: 200, plotRight: 300, view: { start: 0, end: 100 },
+      plotLeft: 200, plotRight: 300, dpr: 1, view: { start: 0, end: 100 },
       timebase: { num: 1_000_000_000, den: 1 }, xAt: (t) => 200 + xAt(t), measure,
       font: () => "", labelPx: 12, openMark: true, roleColour: () => null, selected: null,
     });
@@ -358,7 +366,7 @@ test("an unknown end breaks the visible right border and marks it only where the
     const boxes = drawTracks({
       ctx, palette, rows: [{ analysis: 0, spec: SESSIONS, top: 0, height: SESSIONS.lanes * LANE_PX, alpha: 1 }],
       answers: [{ lane, columns: { x0: 0, per: 1, count: 100 } }],
-      plotLeft: 0, plotRight: 100, view: { start: 0, end: 100 },
+      plotLeft: 0, plotRight: 100, dpr: 1, view: { start: 0, end: 100 },
       timebase: { num: 1_000_000_000, den: 1 }, xAt: (t) => t, measure,
       font: () => "", labelPx: 12, openMark, roleColour: () => null, selected: null,
     });
@@ -403,6 +411,7 @@ test("a row of more than one lane is bracketed beside the plot down its lanes, n
       answers: [null],
       plotLeft: 200,
       plotRight: 400,
+      dpr: 1,
       view: { start: 0, end: 1000 },
       timebase: { num: 1_000_000_000, den: 1 },
       xAt: (t) => 200 + t / 5,
@@ -467,6 +476,7 @@ test("a crowded track draws its summary rows' items as boxes beside its other ro
       answers: [{ lane, columns: { x0: 0, per: 25, count: 4 } }],
       plotLeft: 0,
       plotRight: 100,
+      dpr: 1,
       view: { start: 0, end: 100 },
       timebase: { num: 1_000_000_000, den: 1 },
       xAt: (t) => t,
@@ -518,7 +528,7 @@ function washes(lane: Partial<LaneAnswer>): { hatched: number[][]; lost: number[
   drawTracks({
     ctx, palette, rows: [{ analysis: 0, spec: SESSIONS, top: 0, height, alpha: 1 }],
     answers: [{ lane: { ...answer([item(0, 0, 0, 20)]), ...lane }, columns: { x0: 0, per: 1, count: 100 } }],
-    plotLeft: 0, plotRight: 100, view: { start: 0, end: 100 }, timebase: { num: 1_000_000_000, den: 1 },
+    plotLeft: 0, plotRight: 100, dpr: 1, view: { start: 0, end: 100 }, timebase: { num: 1_000_000_000, den: 1 },
     xAt: (t) => t, measure: () => 0, font: () => "", labelPx: 12, openMark: true, roleColour: () => null, selected: null,
   });
   const over = (style: string) => fills.filter((f) => f.style === style && f.h === height).map((f) => [f.x, f.w]);
@@ -557,9 +567,9 @@ const meeting = (start: number, end: number): ItemAnswer[] =>
 type Window = { start: number; end: number };
 
 /** What a track draws over `view` from the answers for `windows`, the last first: its items' boxes,
- * and everything it fills and writes, in no order. Those of `crowded` count their items instead. */
-function pictured(view: Window, windows: Window[], crowded: Window[] = []): { boxes: string[]; shapes: string[] } {
-  const { ctx, fills, texts } = recorder();
+ * everything it fills and writes, in no order, and the picture of its items' shapes. Those of `crowded` count their items instead. */
+function pictured(view: Window, windows: Window[], crowded: Window[] = []): { boxes: string[]; shapes: string[]; picture: string[] } {
+  const { ctx, fills, texts, strips } = recorder();
   const count = 100;
   const answered = windows.map((window) => {
     const lane: LaneAnswer = { analysis: 0, settled: null, lost: [], stopped: null, provisional: false, deriving: false, skipped: false, waits: null };
@@ -570,12 +580,13 @@ function pictured(view: Window, windows: Window[], crowded: Window[] = []): { bo
   const boxes = drawTracks({
     ctx, palette, rows: [{ analysis: 0, spec, top: 0, height: 2 * LANE_PX, alpha: 1 }],
     answers: last.answers, kept: layers.length > 0 ? { layers, under: last.window } : null,
-    plotLeft: 0, plotRight: (view.end - view.start) * 4, view, timebase: { num: 1_000_000_000, den: 1 },
+    plotLeft: 0, plotRight: (view.end - view.start) * 4, dpr: 1, view, timebase: { num: 1_000_000_000, den: 1 },
     xAt: (t) => (t - view.start) * 4, measure: () => 1, font: () => "", labelPx: 12, openMark: true, roleColour: () => null, selected: null,
   });
   return {
     boxes: boxes.map((b) => `${b.key.anchor}: ${b.x0} to ${b.x1}`).sort(),
     shapes: [...fills.map((f) => JSON.stringify(f)), ...texts.map((t) => JSON.stringify(t))].sort(),
+    picture: painted(strips, 2 * LANE_PX),
   };
 }
 
