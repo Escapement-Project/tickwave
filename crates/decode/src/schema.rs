@@ -1016,6 +1016,11 @@ pub struct KindDecl {
     /// as an SWD WAIT isn't, nor an item for an error that another item already stands for.
     #[cfg_attr(feature = "external", serde(default))]
     pub error: bool,
+    /// The kind whose item a view reads one of these by, instead of by its own fields and parts:
+    /// its parent where that is of the kind, else the item of the kind at its anchor. An SWD FAULT
+    /// reads as the transfer that met it.
+    #[cfg_attr(feature = "external", serde(default))]
+    pub read_as: Option<Name>,
 }
 
 /// What an analysis may emit.
@@ -1600,6 +1605,7 @@ impl KindDecl {
             measure: None,
             summary: false,
             error: false,
+            read_as: None,
         }
     }
 
@@ -1609,6 +1615,11 @@ impl KindDecl {
             error: true,
             ..Self::new(name)
         }
+    }
+
+    pub fn with_read_as(mut self, kind: impl Into<Name>) -> Self {
+        self.read_as = Some(kind.into());
+        self
     }
 
     /// A summary kind.
@@ -1764,6 +1775,8 @@ pub enum SchemaError {
     Duplicate { kind: Name, name: Name },
     #[error("kind {kind}: no kind {parent} to be its parent")]
     UnknownParent { kind: Name, parent: Name },
+    #[error("kind {kind}: no kind {other} for it to be read as")]
+    ReadAs { kind: Name, other: Name },
     #[error("kind {kind} is a summary kind, and its parent {parent} isn't")]
     SummaryParent { kind: Name, parent: Name },
     #[error("kind {kind}: {name} declares no names")]
@@ -2335,6 +2348,12 @@ impl Schema {
             }
         }
         Self::check_sequences(k)?;
+        if let Some(other) = k.read_as.as_ref().filter(|o| self.kind_id(o).is_none()) {
+            return Err(SchemaError::ReadAs {
+                kind: k.name.clone(),
+                other: other.clone(),
+            });
+        }
         let mut parents = vec![];
         for p in k.parents.iter() {
             let id = self.kind_id(p).ok_or_else(|| SchemaError::UnknownParent {

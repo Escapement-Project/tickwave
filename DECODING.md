@@ -153,6 +153,13 @@ citation names, such as an SWD transfer's request, is an item of its own kind, i
 sequence may name its elements by their place (`SeqDecl::with_names`), as an SWD request's eight
 bits are `start`, `APnDP` and so on, so a view can say what each one is.
 
+A view reads an item by its own spanned fields and by those of its parts that lie apart from them. A
+part that holds neither is read by its parent's sequence of its own name, as an SWD request is by its
+bits. Where another item says more, the kind names that one's kind (`KindDecl::with_read_as`): its
+parent, or else the item at its anchor. So a FAULT reads as its transfer, a cJTAG frame as its
+packet, and a UART's framing error as its byte. Overlap in time wouldn't find them: a frame runs from
+rise to rise and its packet from fall to fall, so the next packet begins inside it.
+
 A kind names the row of its analysis's track that its items draw in, and how many of them may
 overlap there, each in a lane of its own. An item takes the first lane of its row that holds no item
 it overlaps, and keeps that lane while it stays in the window. So as the view moves, only the items

@@ -191,10 +191,16 @@ pub fn transfer_labels() -> Vec<Label> {
     ]
 }
 
+/// `kind`, of what went wrong in a transfer.
+fn in_transfer(kind: KindDecl) -> KindDecl {
+    kind.with_parents(["transfer"])
+        .with_read_as("transfer")
+        .with_row(3)
+}
+
 /// `kind`, an acknowledge other than OK over its transfer's request: "WAIT to a read DP 0x0C".
 fn refusal(kind: KindDecl, head: &'static str) -> KindDecl {
-    kind.with_parents(["transfer"])
-        .with_row(3)
+    in_transfer(kind)
         .with_fields(error_fields(vec![name("read"), name("write")]))
         .with_labels(vec![
             (Label::default().text(head).text(" to a "))
@@ -247,9 +253,7 @@ pub fn schema() -> Schema {
     let bit = || ElementType::Bit;
     let mut fields = transfer_fields();
     fields.push(field("idle", FieldType::Phase));
-    let parity = KindDecl::error("parity")
-        .with_parents(["transfer"])
-        .with_row(3)
+    let parity = in_transfer(KindDecl::error("parity"))
         .with_fields(error_fields(vec![name("Read"), name("Write")]))
         .with_labels(vec![
             Label::default().field(ERROR_DIR).text(" data parity wrong"),
@@ -276,6 +280,7 @@ pub fn schema() -> Schema {
     ]);
     // A run's WAIT items lie inside it, so it draws in a row of its own.
     let run = KindDecl::new("wait-run")
+        .with_read_as("transfer")
         .with_row(4)
         .with_fields(run_fields)
         .with_links(vec![

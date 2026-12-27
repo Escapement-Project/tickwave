@@ -136,6 +136,7 @@ pub fn schema() -> Schema {
     let error = |kind: &'static str, label: &'static str, short: &'static str| {
         KindDecl::error(kind)
             .with_parents(["byte"])
+            .with_read_as("byte")
             .with_row(2)
             .with_labels([label, short].map(|t| Label::default().text(t)).to_vec())
     };
