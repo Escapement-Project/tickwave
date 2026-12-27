@@ -14,7 +14,7 @@ use escapement_tickwave_egui::view::format::annotations::Citation;
 use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::{Graph, SelectedItem, Shown, Window, Y};
 
-use super::{Capture, MERGE_UNEDITED, UNSAVED, analog, bundled_hand};
+use super::{Capture, MERGE_UNEDITED, UNFINISHED, UNSAVED, analog, bundled_hand};
 use crate::annotation_edit::NewNote;
 use crate::browser::{self, At, Serve, Way};
 use crate::keys::{self, APP};
@@ -283,6 +283,9 @@ impl Capture {
     /// What the window shows, as a page can show it. It has the notes and the decoders as saved, so
     /// the selected item is left out where they'd give another.
     pub(super) fn to_browser(&self) -> Result<ToBrowser, &'static str> {
+        if self.stage.followed().is_some() {
+            return Err(UNFINISHED);
+        }
         let own = self.annotating.own_sidecar();
         // Whether the page reads what is saved here.
         let same = match &self.source {

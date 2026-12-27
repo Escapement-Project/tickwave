@@ -29,6 +29,8 @@ pub const CLOSE: Press = Press::Command(Key::W);
 pub const EVERY: Press = Press::Key(Key::F1);
 /// Taken after the views have had their pick: a plot, a scale or a list with the focus has its own.
 pub const WHOLE: Press = Press::Key(Key::Home);
+/// As `WHOLE`.
+pub const FOLLOW: Press = Press::Key(Key::End);
 
 pub static APP: Table = Table(&[
     Keys {
@@ -70,6 +72,11 @@ pub static APP: Table = Table(&[
         place: ANYWHERE,
         presses: &[WHOLE],
         does: "show the whole capture",
+    },
+    Keys {
+        place: ANYWHERE,
+        presses: &[FOLLOW],
+        does: "follow the end of a recording that's being written",
     },
     Keys {
         place: ANYWHERE,

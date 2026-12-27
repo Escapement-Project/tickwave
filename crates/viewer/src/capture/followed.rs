@@ -1,0 +1,351 @@
+//! A recording that another program is still writing, shown as far as it goes: what came of it each
+//! frame, and the finished recording in its place once there is one.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+use escapement_tickwave_desktop::Pending;
+use escapement_tickwave_egui::{Viewer, Window};
+
+use super::{Capture, Opened, Stage};
+use crate::explain::Failure;
+use crate::facts;
+use crate::following::{Following, Stands, Started};
+use crate::keys;
+use crate::left::{Changed, Left};
+use crate::source::{Hand, Source};
+
+/// Why what reads a finished recording is off while one is followed.
+pub const UNFINISHED: &str = "The recording isn't finished";
+/// The row at the foot's words: while the view follows the end, while it holds still, and where
+/// nothing more comes.
+pub const FOLLOWING: &str = "Following";
+pub const GROWING: &str = "Being written";
+pub const QUIET: &str = "Nothing written for 10 s";
+/// How often, at most, the list takes in the annotations that come.
+const LIST: Duration = Duration::from_secs(1);
+
+pub struct Followed {
+    following: Following,
+    stands: Stands,
+    /// The sidecar it was opened with, which the finished recording is read with.
+    hand: Option<Hand>,
+    /// The viewer may still have to take in the last that came.
+    fresh: bool,
+    /// How many annotations it had the last two times the list was read, and when that was.
+    listed: [usize; 2],
+    listed_at: Instant,
+    /// Where the finished recording is: at its own path, or a repaired copy's.
+    finished: Option<Source>,
+    opening: Option<Pending<Result<Capture, Failure>>>,
+}
+
+impl Followed {
+    /// Why it isn't followed any more, where it isn't.
+    pub fn stopped(&self) -> Option<&str> {
+        match &self.stands {
+            Stands::Stopped { why, .. } => Some(why),
+            _ => None,
+        }
+    }
+
+    /// Its copy in the folder for scratch files.
+    pub fn spool(&self) -> &Path {
+        self.following.copy().path()
+    }
+
+    /// A repair can write what there is of it.
+    fn repairs(&self) -> bool {
+        match self.stands {
+            _ if self.finished.is_some() => false,
+            Stands::Quiet => true,
+            Stands::Stopped { damaged, .. } => damaged,
+            Stands::Growing | Stands::Finished => false,
+        }
+    }
+
+    fn stop(&mut self, why: String) {
+        self.finished = None;
+        self.opening = None;
+        self.stands = Stands::Stopped {
+            why,
+            damaged: false,
+        };
+    }
+}
+
+impl Capture {
+    /// As `open_source`, but a file that another program is still writing is followed, its copy in
+    /// `spools`.
+    pub fn open_or_follow(
+        ctx: &egui::Context,
+        source: Source,
+        hand: Option<Hand>,
+        spools: &Path,
+    ) -> Result<Self, Failure> {
+        let failure = match Self::open_source(ctx, source.clone(), hand.clone()) {
+            Err(failure @ Failure::Unfinished { .. }) => failure,
+            opened => return opened,
+        };
+        let Some(path) = source.file() else {
+            return Err(failure);
+        };
+        let (following, first) = match Following::start(ctx, path, spools) {
+            Ok(Started::Following(following, first)) => (following, first),
+            Ok(Started::Finished) => return Self::open_source(ctx, source, hand),
+            Ok(Started::Nothing) | Err(_) => return Err(failure),
+        };
+        let viewer = Viewer::live(ctx, following.copy().path(), *first)
+            .map_err(|error| Failure::of_open(&error, &source.name()))?;
+        let opened = Opened {
+            size: path.metadata().ok().map(|m| m.len()),
+            ..Opened::new(source, viewer)
+        };
+        let mut capture = Self::of(ctx, opened);
+        (capture.decoding).follow(Arc::clone(following.copy()));
+        capture.stage = Stage::Followed(Box::new(Followed {
+            following,
+            stands: Stands::Growing,
+            hand,
+            fresh: false,
+            listed: [0; 2],
+            listed_at: Instant::now(),
+            finished: None,
+            opening: None,
+        }));
+        Ok(capture)
+    }
+
+    /// The file followed, where one is.
+    pub fn follows(&self) -> Option<&Path> {
+        self.stage.followed().and_then(|_| self.source.file())
+    }
+
+    /// Whether its finished recording is being opened.
+    #[cfg(test)]
+    pub fn finishing(&self) -> bool {
+        (self.stage.followed()).is_some_and(|followed| followed.opening.is_some())
+    }
+
+    /// The file followed, where nothing more comes of it and a repair can write what there is.
+    pub fn repairable(&self) -> Option<PathBuf> {
+        let followed = self.stage.followed()?;
+        (followed.repairs()).then(|| self.source.file().map(Path::to_owned))?
+    }
+
+    /// Opens `copy`, a repaired one, as the finished recording.
+    pub fn finish_as(&mut self, copy: PathBuf) {
+        if let Stage::Followed(followed) = &mut self.stage {
+            followed.finished = Some(Source::File(copy));
+            followed.opening = None;
+        }
+    }
+
+    /// How the file followed stands, for the row at the foot, where it's followed.
+    pub fn following_says(&self) -> Option<&'static str> {
+        let followed = self.stage.followed()?;
+        let follows = matches!(self.state.window, Window::Follow { .. });
+        match followed.stands {
+            Stands::Quiet => Some(QUIET),
+            Stands::Stopped { .. } => None,
+            _ if follows => Some(FOLLOWING),
+            _ => Some(GROWING),
+        }
+    }
+
+    /// Takes in what came of a recording followed, called every frame, whether anything is drawn;
+    /// once it's finished, that takes its place, but not while `held`. Whether it just did.
+    pub fn keep_following(&mut self, ctx: &egui::Context, held: bool) -> bool {
+        self.take_news(ctx);
+        let finished = self.open_finished(ctx, held);
+        self.decoding.keep_up(ctx);
+        finished
+    }
+
+    fn take_news(&mut self, ctx: &egui::Context) {
+        let Stage::Followed(followed) = &mut self.stage else {
+            return;
+        };
+        let news = followed.following.take();
+        if followed.stopped().is_none() {
+            followed.stands = news.stands;
+            if followed.stands == Stands::Finished {
+                (followed.finished).get_or_insert_with(|| self.source.clone());
+            }
+        }
+        if let Some(snapshot) = news.snapshot {
+            self.viewer.update(snapshot);
+            self.length = news.length;
+            facts::grown(
+                &mut self.details,
+                (self.timebase, self.cursor_step),
+                (news.length, news.read),
+            );
+            followed.fresh = true;
+            // Now too: a viewer that is never done between two snapshots leaves them no other time.
+            self.measurements.grew();
+            self.annotating.grew();
+            self.decoding.grew();
+        }
+        // What was read before the viewer took it in is read again.
+        if followed.fresh && !self.viewer.busy() {
+            followed.fresh = false;
+            self.measurements.grew();
+            self.annotating.grew();
+        }
+        // The viewer takes a snapshot in its own time: the last of them are read a second time.
+        if followed.listed != [news.annotations; 2] {
+            let since = followed.listed_at.elapsed();
+            if since >= LIST {
+                followed.listed = [news.annotations, followed.listed[0]];
+                followed.listed_at = Instant::now();
+                (self.navigating.navigation).reload(ctx, self.viewer.clone());
+            }
+            ctx.request_repaint_after(LIST.saturating_sub(since));
+        }
+    }
+
+    /// Opens the finished recording, where there is one, and once it's open, takes it in.
+    fn open_finished(&mut self, ctx: &egui::Context, held: bool) -> bool {
+        let Stage::Followed(followed) = &mut self.stage else {
+            return false;
+        };
+        let Some(source) = followed.finished.clone().filter(|_| !held) else {
+            return false;
+        };
+        let name = source.name();
+        let stopped = |why: &dyn std::fmt::Display| format!("Could not open {name}: {why}");
+        let Some(opening) = &followed.opening else {
+            let hand = followed.hand.clone();
+            let job = {
+                let ctx = ctx.clone();
+                move || Self::open_source(&ctx, source, hand)
+            };
+            match Pending::spawn(ctx, "tickwave open", job) {
+                Ok(opening) => followed.opening = Some(opening),
+                Err(why) => followed.stop(stopped(&why)),
+            }
+            return false;
+        };
+        let opened = match opening.poll() {
+            None => return false,
+            Some(Ok(Ok(opened))) => opened,
+            Some(Ok(Err(failure))) => {
+                followed.stop(failure.words());
+                return false;
+            }
+            Some(Err(why)) => {
+                followed.stop(stopped(&why));
+                return false;
+            }
+        };
+        if opened.channels != self.channels || opened.timebase != self.timebase {
+            followed.stop(stopped(&"another recording took its place"));
+            return false;
+        }
+        self.become_finished(ctx, opened);
+        true
+    }
+
+    /// Takes in `opened`, what this one followed, finished: everything the reader set stays.
+    fn become_finished(&mut self, ctx: &egui::Context, opened: Self) {
+        self.length = opened.length;
+        if let Window::Follow { span } = self.state.window
+            && span < self.length
+        {
+            self.state.window = Window::At(self.length - span..self.length);
+        }
+        (self.source, self.read_at, self.stage) = (opened.source, opened.read_at, opened.stage);
+        opened.viewer.take_place_of(&self.viewer);
+        (self.viewer, self.busy_since) = (opened.viewer, None);
+        (self.stored, self.details) = (opened.stored, opened.details);
+        self.folding = opened.folding;
+        let was = std::mem::replace(&mut self.annotating, opened.annotating);
+        self.annotating.editor_open = was.editor_open;
+        let mine = self.decoding.running().to_tables();
+        let theirs = !opened.decoding.saved_recipe().analyses.is_empty();
+        if theirs || mine.is_empty() {
+            self.decoding = opened.decoding;
+        } else {
+            // The reader's go on where the recording has none.
+            self.decoding.finish(&self.source, opened.decoding);
+            self.annotating.viewed = was.viewed;
+            *self.annotating.viewed() = self.annotating.read_sidecar();
+        }
+        if theirs && !mine.is_empty() {
+            let saved = Vec::new();
+            let decoders = Some(Changed { saved, mine });
+            self.decode_as(
+                ctx,
+                &Left {
+                    decoders,
+                    ..Left::default()
+                },
+            );
+        }
+        self.measurements.grew();
+        (self.navigating.navigation).reload(ctx, self.viewer.clone());
+    }
+
+    /// End goes back to following, the window as wide as it is: called after the capture is drawn,
+    /// as `home` is.
+    pub fn end(&mut self, ctx: &egui::Context) {
+        if self.stage.followed().is_none() || ctx.text_edit_focused() {
+            return;
+        }
+        if keys::APP.take(ctx, keys::ANYWHERE, keys::FOLLOW)
+            && let Window::At(window) = &self.state.window
+        {
+            let whole = window.start <= 0 && window.end >= self.length;
+            let span = match whole {
+                true => i64::MAX,
+                false => window.end - window.start,
+            };
+            self.state.window = Window::Follow { span };
+            ctx.request_repaint();
+        }
+    }
+}
+
+#[cfg(test)]
+impl Capture {
+    pub fn details(&self) -> &[(String, String)] {
+        &self.details
+    }
+
+    /// How many annotations the list has.
+    pub fn annotations(&self) -> usize {
+        let marks = self.navigating.navigation.marks();
+        marks.map_or(0, |marks| marks.markers.len())
+    }
+
+    /// How long the recording is, once the viewer has drawn it.
+    pub fn length(&self) -> Option<i64> {
+        self.seen().map(|_| self.length)
+    }
+
+    /// The stretch in view, once the viewer has drawn it: to a column, by which one that follows
+    /// moves.
+    pub fn seen(&self) -> Option<std::ops::Range<i64>> {
+        let window = (self.state.window).resolve(Some(&(0..self.length)), None);
+        let drawn = self.viewer.answer()?.window.clone();
+        let column = (window.end - window.start) / 200;
+        let near = |a: i64, b: i64| (a - b).abs() <= column;
+        let there = near(drawn.start, window.start) && near(drawn.end, window.end);
+        (there && !self.viewer.busy()).then_some(window)
+    }
+
+    /// The recording's id.
+    pub fn id(&self) -> String {
+        self.viewer
+            .recording(|r| r.content_id())
+            .unwrap()
+            .to_string()
+    }
+
+    pub fn selected(&self) -> Option<std::ops::Range<i64>> {
+        self.state.selection.clone()
+    }
+}

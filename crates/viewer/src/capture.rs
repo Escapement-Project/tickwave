@@ -3,6 +3,7 @@ mod channels;
 mod cursor_time;
 mod decoding;
 mod folding;
+mod followed;
 mod handed;
 mod left;
 mod navigating;
@@ -21,7 +22,7 @@ use std::time::SystemTime;
 use eframe::egui;
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_egui::panel::Export;
-use escapement_tickwave_egui::view::format::annotations;
+use escapement_tickwave_egui::view::format::annotations::{self, Analysis};
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
@@ -36,6 +37,7 @@ pub use self::channels::Ticked;
 use self::cursor_time::Typing;
 use self::decoding::Decoding;
 use self::folding::Folding;
+pub use self::followed::{FOLLOWING, GROWING, QUIET, UNFINISHED};
 use self::left::Stored;
 use self::navigating::Navigating;
 use self::right_click::RightClick;
@@ -157,6 +159,47 @@ pub struct Capture {
     /// many it shows, for the timing log.
     #[cfg(feature = "figures")]
     reads: Option<(usize, usize)>,
+}
+
+/// A recording's viewer, just opened, and what it was opened with.
+struct Opened {
+    source: Source,
+    read_at: SystemTime,
+    viewer: Viewer,
+    sidecar: Option<Arc<Sidecar>>,
+    placed: bool,
+    problems: Option<SidecarProblems>,
+    size: Option<u64>,
+}
+
+impl Opened {
+    /// Of a recording with no sidecar of its own.
+    fn new(source: Source, viewer: Viewer) -> Self {
+        Self {
+            source,
+            read_at: SystemTime::now(),
+            viewer,
+            sidecar: None,
+            placed: false,
+            problems: None,
+            size: None,
+        }
+    }
+}
+
+/// The `[[decode]]` tables `r` is read with, the decoders they ask for, and why others aren't.
+fn decoders_of(r: &Recording) -> (Vec<Analysis>, Recipe, Option<String>) {
+    match r.analyses() {
+        Ok((tables, mut problems)) => {
+            let recipe = Recipe::from_tables(&tables).unwrap_or_else(|error| {
+                problems.push(error.to_string());
+                Recipe::default()
+            });
+            let problem = (!problems.is_empty()).then(|| problems.join("; "));
+            (tables, recipe, problem)
+        }
+        Err(error) => (Vec::new(), Recipe::default(), Some(error.to_string())),
+    }
 }
 
 /// The hand-written file of the sidecar `r` has bundled, where it has one.
@@ -315,6 +358,23 @@ impl Capture {
             }
             failure => failure,
         })?;
+        Ok(Self::of(
+            ctx,
+            Opened {
+                source,
+                read_at,
+                viewer,
+                sidecar,
+                placed,
+                problems: sidecar_problems,
+                size: Some(size),
+            },
+        ))
+    }
+
+    /// The recording `opened` as it was saved, its decoders and the list of its annotations started.
+    fn of(ctx: &egui::Context, opened: Opened) -> Self {
+        let viewer = opened.viewer;
         let (stored, channels) = viewer.recording(|recording| {
             let view = recording.stored_view().ok().flatten();
             let stored = Stored::of(recording, view.as_ref());
@@ -333,18 +393,9 @@ impl Capture {
         let mut state = ViewState::default();
         state.window = stored.window();
 
-        let (tables, recipe, decode_problem) = viewer.recording(|r| match r.analyses() {
-            Ok((tables, mut problems)) => {
-                let recipe = Recipe::from_tables(&tables).unwrap_or_else(|error| {
-                    problems.push(error.to_string());
-                    Recipe::default()
-                });
-                let problem = (!problems.is_empty()).then(|| problems.join("; "));
-                (tables, recipe, problem)
-            }
-            Err(error) => (Vec::new(), Recipe::default(), Some(error.to_string())),
-        });
-        let details = viewer.recording(|r| facts::rows(&facts::describe(r, &name, Some(size))));
+        let (tables, recipe, decode_problem) = viewer.recording(decoders_of);
+        let name = opened.source.name();
+        let details = viewer.recording(|r| facts::rows(&facts::describe(r, &name, opened.size)));
         let (length, timebase, cursor_step, steps) = viewer.recording(|r| {
             let timebase = r.timebase();
             let steps = (0..r.channels().len())
@@ -357,8 +408,8 @@ impl Capture {
             (r.length(), timebase, step, steps)
         });
         let mut capture = Self {
-            source,
-            read_at,
+            source: opened.source,
+            read_at: opened.read_at,
             stage: Stage::Recording,
             busy_since: None,
             viewer: Arc::new(viewer),
@@ -378,7 +429,7 @@ impl Capture {
             traces,
             lanes,
             order,
-            annotating: Annotating::new(sidecar, placed, sidecar_problems),
+            annotating: Annotating::new(opened.sidecar, opened.placed, opened.problems),
             decoding: Decoding::new(tables, decode_problem),
             navigating: Navigating::default(),
             folding: Folding::default(),
@@ -398,26 +449,23 @@ impl Capture {
             #[cfg(feature = "figures")]
             reads: None,
         };
+        capture.begin(ctx, recipe);
+        capture
+    }
+
+    /// Starts what is read of the recording from the first frame: the decoders of `recipe`, the
+    /// persistence tables, and the catalog the stepper and the Annotations panel read.
+    fn begin(&mut self, ctx: &egui::Context, recipe: Recipe) {
         if !recipe.analyses.is_empty() {
-            capture
-                .decoding
-                .start(ctx, &capture.source, &capture.annotating.viewed, recipe);
+            (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
         }
-        capture
-            .folding
-            .read_tables(&capture.viewer, &capture.channels);
-        // The catalog the stepper and the Annotations panel read, on a worker from the first
-        // frame.
-        capture
-            .navigating
-            .navigation
-            .load(ctx, Arc::clone(&capture.viewer));
+        (self.folding).read_tables(&self.viewer, &self.channels);
+        (self.navigating.navigation).load(ctx, Arc::clone(&self.viewer));
         // For the timing harness: the panel open from the first frame.
         #[cfg(feature = "figures")]
         if std::env::var_os("TICKWAVE_FIGURES_MEASUREMENTS").is_some() {
-            capture.tabs.show(Tab::Measure);
+            self.tabs.show(Tab::Measure);
         }
-        Ok(capture)
     }
 
     pub fn open_at(&mut self, target: OpenAt) {
@@ -520,6 +568,10 @@ impl Capture {
         let Some((decode, _)) = &self.decoding.decode else {
             return;
         };
+        // They go into the finished recording's.
+        if self.stage.followed().is_some() {
+            return;
+        }
         let recipe = decode.recipe();
         if recipe == self.decoding.recipe {
             return;
@@ -585,6 +637,9 @@ impl Capture {
     /// The annotation document has changes not saved: on a capture shaped, there are notes or
     /// decoders on it.
     pub fn editing_changed(&self) -> bool {
+        if self.stage.followed().is_some() {
+            return !self.decoding.running().analyses.is_empty();
+        }
         match self.annotating.editing.document() {
             Some(d) if d.held() => d.notes() > 0 || !self.decoding.recipe.analyses.is_empty(),
             Some(d) => d.changed(),
@@ -745,7 +800,9 @@ impl Capture {
     /// Notes when the viewer went busy, each frame, and asks for the frame that says it stalled.
     fn watch_busy(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
-        self.busy_since = match (self.viewer.busy(), self.busy_since) {
+        // The next of a recording followed can come before the last is drawn, and what was shows.
+        let shows = self.stage.followed().is_some() && self.viewer.answer().is_some();
+        self.busy_since = match (self.viewer.busy() && !shows, self.busy_since) {
             (false, _) => None,
             (true, Some(since)) => Some(since),
             (true, None) => Some(now),
@@ -777,7 +834,7 @@ impl Capture {
     /// What a conversion or a merge found.
     fn found(&self) -> Option<String> {
         match &self.stage {
-            Stage::Recording => None,
+            Stage::Recording | Stage::Followed(_) => None,
             // The list says it itself.
             Stage::Shaped(_) | Stage::Merge { .. } if self.tabs.open == Some(Tab::Channels) => None,
             Stage::Shaped(shaping) | Stage::Merge { shaping, .. } => shaping.found(),
@@ -873,6 +930,9 @@ impl Capture {
         if matches!(self.source, Source::Url(_)) {
             return Some(BY_ADDRESS);
         }
+        if self.stage.followed().is_some() {
+            return Some(UNFINISHED);
+        }
         (self.stage.shaping())
             .is_some_and(Shaping::saving)
             .then_some(SAVING)
@@ -881,7 +941,10 @@ impl Capture {
     /// The notes have changes that a Save of their own writes: a capture's go into the recording
     /// its own Save writes.
     pub fn notes_changed(&self) -> bool {
-        (self.annotating.editing.document()).is_some_and(|d| d.changed() && !d.held())
+        match self.stage.followed() {
+            Some(_) => self.editing_changed(),
+            None => (self.annotating.editing.document()).is_some_and(|d| d.changed() && !d.held()),
+        }
     }
 
     /// What Save writes now, or why it writes nothing.
@@ -889,6 +952,9 @@ impl Capture {
         match (self.stage.shaping(), self.annotating.editing.document()) {
             (Some(shaping), _) if shaping.saving() => Err(SAVING),
             (Some(_), _) => Ok(Saves::Capture),
+            (None, _) if self.stage.followed().is_some() && self.editing_changed() => {
+                Err(UNFINISHED)
+            }
             (None, Some(notes)) => notes.unsaved().map_or(Ok(Saves::Notes), Err),
             (None, None) => Err(annotation_edit::NOTHING_TO_SAVE),
         }
@@ -899,6 +965,7 @@ impl Capture {
         match (&self.stage, self.annotating.editing.document()) {
             (Stage::Merge { .. }, _) => Some(MERGE_UNEDITED),
             (Stage::Shaped(_), _) => Some(annotation_edit::HELD),
+            (Stage::Followed(_), _) => Some(UNFINISHED),
             (_, None) => Some(UNREAD),
             (_, Some(notes)) => notes.uncopied(),
         }
@@ -1050,7 +1117,7 @@ impl Capture {
                 (settings.map(drop), shaping)
             }
             Stage::Shaped(shaping) => (shaping.chosen().map(drop), shaping),
-            Stage::Recording | Stage::Saved(_) => return false,
+            Stage::Recording | Stage::Followed(_) | Stage::Saved(_) => return false,
         };
         match checked {
             Ok(()) => true,
@@ -1244,7 +1311,8 @@ impl Capture {
     pub fn remove_spools(&self) {
         let inputs = self.merged_so_far();
         let sources = inputs.iter().map(|i| &i.source).chain([&self.source]);
-        for spool in sources.filter_map(Source::spool) {
+        let followed = self.stage.followed().map(followed::Followed::spool);
+        for spool in sources.filter_map(Source::spool).chain(followed) {
             let _ = std::fs::remove_file(spool);
         }
         if let Stage::Saved(saved) = &self.stage {
@@ -1447,7 +1515,9 @@ impl Capture {
     }
 
     pub fn failure(&self) -> Option<String> {
+        let stopped = || self.stage.followed()?.stopped().map(str::to_owned);
         (self.stage.shaping().and_then(|s| s.problem.clone()))
+            .or_else(stopped)
             .or_else(|| {
                 self.viewer
                     .failure()
@@ -1534,6 +1604,8 @@ impl Capture {
     pub fn unexported(&self) -> Option<&'static str> {
         if self.stage.shaping().is_some() {
             Some(UNSAVED)
+        } else if self.stage.followed().is_some() {
+            Some(UNFINISHED)
         } else {
             (self.traces.is_empty() && self.lanes.is_empty()).then_some(NO_CHANNEL)
         }
@@ -1635,7 +1707,8 @@ impl Capture {
                         .window_statistics(false)
                         .value_gestures(!self.fitted)
                         .persistence(self.folding.persistence.as_deref())
-                        .grips(!self.picture.next());
+                        .grips(!self.picture.next())
+                        .follow_zoomed(false);
                 if let Some(shaping) = self.stage.shaping_mut() {
                     graph = graph.shaping(&mut shaping.shape).names(&names);
                 }

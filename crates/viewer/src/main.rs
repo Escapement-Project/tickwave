@@ -17,6 +17,7 @@ mod facts;
 mod figures;
 mod files;
 mod folders;
+mod following;
 mod handed;
 mod help;
 mod http;
@@ -527,9 +528,10 @@ impl App {
                 let file = source.file().map(Path::to_path_buf);
                 let place = file.as_deref().and_then(recent::file);
                 let left = self.left.file().map(Path::to_path_buf);
+                let spools = self.spools.clone();
                 self.begin(ctx, name, file, false, true, move |ctx, _, _| {
                     let hand = sidecar_at(&sidecar, &options);
-                    open_at(ctx, source, Some(hand), left, target)
+                    open_at(ctx, source, Some(hand), left, target, &spools)
                 });
                 self.opens(place);
             }
@@ -557,8 +559,9 @@ impl App {
         let file = source.file().map(Path::to_path_buf);
         let place = source.read_from().and_then(recent::file);
         let left = self.left.file().map(Path::to_path_buf);
+        let spools = self.spools.clone();
         self.begin(ctx, name, file, replace, false, move |ctx, _, _| {
-            open_at(ctx, source, hand, left, target)
+            open_at(ctx, source, hand, left, target, &spools)
         });
         self.opens(place);
     }
@@ -592,7 +595,8 @@ impl App {
                 let http = Http::open(&url, options.clone(), stop, &mut heard)
                     .map_err(|e| Failure::of_http(&e))?;
                 let hand = (sidecar.as_ref()).map(|sidecar| sidecar_at(sidecar, &options));
-                let mut capture = open_at(ctx, Source::Url(Arc::new(http)), hand, left, target)?;
+                let source = Source::Url(Arc::new(http));
+                let mut capture = open_at(ctx, source, hand, left, target, &options.spools)?;
                 capture.sidecar_from(sidecar.filter(|sidecar| is_address(sidecar)));
                 Ok(capture)
             },
@@ -684,6 +688,7 @@ impl App {
             Some(c) => match c.stage {
                 Stage::Merge { .. } => Shown::Merge,
                 Stage::Shaped(_) => Shown::Capture,
+                Stage::Followed(_) => Shown::Unfinished,
                 Stage::Recording | Stage::Saved(_) => Shown::Recording,
             },
         }
@@ -1467,8 +1472,6 @@ impl App {
     /// Shows `opened` in the shown capture's place: `over` where it is the same one, with another
     /// sidecar.
     fn place(&mut self, ctx: &Context, mut opened: Capture, over: bool) {
-        let title = opened.title();
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} · {TITLE}")));
         opened.keep_fitted(self.settings.keep_values_fitted);
         if let Some(shown) = &self.capture {
             // Another capture starts at the rows, with the tab it opens with; the same with another
@@ -1482,6 +1485,14 @@ impl App {
         }
         self.keep_left();
         self.capture = Some(opened);
+        self.name_window(ctx);
+    }
+
+    fn name_window(&self, ctx: &Context) {
+        if let Some(capture) = &self.capture {
+            let title = format!("{} · {TITLE}", capture.title());
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
     }
 
     /// Keeps where the reader left off in the recording open, for it to open so again. Whether the
@@ -1546,7 +1557,7 @@ impl App {
             Next::Folder => self.pick_folder(ctx, frame),
             Next::Annotations => self.pick_annotations(ctx, frame),
             Next::Repair => {
-                if let Some(from) = self.repairable.clone() {
+                if let Some(from) = self.to_repair() {
                     self.pick_repair(ctx, frame, from);
                 }
             }
@@ -1628,6 +1639,14 @@ impl App {
         Some(Next::Address { recording, sidecar })
     }
 
+    /// The file a repaired copy is offered of: one that didn't open for being cut off, or the one
+    /// followed once nothing more comes, while the row says that rather than something of another.
+    pub(crate) fn to_repair(&self) -> Option<PathBuf> {
+        let says = self.opening.is_none() && self.unzipping.is_none() && self.error.is_none();
+        let followed = self.capture.as_ref().filter(|_| says);
+        (self.repairable.clone()).or_else(|| followed?.repairable())
+    }
+
     /// Asks where to write a repaired copy of the recording at `from`: beside it by default, as
     /// `<stem>-repaired.tickwave`.
     fn pick_repair(&mut self, ctx: &Context, frame: &eframe::Frame, from: PathBuf) {
@@ -1644,7 +1663,8 @@ impl App {
         self.ask(picked.map(|picked| Dialog::Repair { from, picked }));
     }
 
-    /// Writes a repaired copy of the recording at `from` to `to` on a worker, then opens the copy.
+    /// Writes a repaired copy of the recording at `from` to `to` on a worker, then opens the copy;
+    /// of one followed, as its finished recording.
     /// `from` is only read: a `to` that names it is refused.
     fn repair(&mut self, ctx: &Context, from: PathBuf, to: PathBuf) {
         let name = filename(&from);
@@ -1735,7 +1755,7 @@ impl App {
         }
         // The copy opens in place of what is shown: the ask comes at the press, as for every
         // other open, so a declined repair writes nothing.
-        if pressed.repair && self.repairable.is_some() {
+        if pressed.repair && self.to_repair().is_some() {
             return Some(Next::Repair);
         }
         addressed
@@ -1766,7 +1786,18 @@ impl App {
         match done {
             Ok(Ok(())) => {
                 self.repairable = None;
-                self.open(ctx, repairing.to, None, OpenAt::default());
+                let followed =
+                    (self.capture.as_mut()).filter(|c| c.follows() == Some(&*repairing.from));
+                match followed {
+                    Some(capture) => {
+                        let place = recent::file(&repairing.to);
+                        capture.finish_as(repairing.to);
+                        if let Some(place) = place {
+                            self.kept(|recent| recent.add(&place));
+                        }
+                    }
+                    None => self.open(ctx, repairing.to, None, OpenAt::default()),
+                }
             }
             Ok(Err(words)) => self.error = Some(words),
             Err(Stopped) => {
@@ -1834,15 +1865,16 @@ fn sidecar_at(given: &str, options: &http::Options) -> Hand {
 }
 
 /// The recording `source` holds, with the sidecar `hand`, opened as the file `left` has it, where it
-/// does, and at `target`.
+/// does, and at `target`; one still being written, followed, its copy in `spools`.
 fn open_at(
     ctx: &Context,
     source: Source,
     hand: Option<Hand>,
     left: Option<PathBuf>,
     target: OpenAt,
+    spools: &Path,
 ) -> Result<Capture, Failure> {
-    Capture::open_source(ctx, source, hand).map(|mut capture| {
+    Capture::open_or_follow(ctx, source, hand, spools).map(|mut capture| {
         let left = left.zip(capture.leaving());
         if let Some(left) = left.and_then(|(file, open)| left::open(&file, &open.id)) {
             capture.open_as(ctx, left);
@@ -1955,8 +1987,13 @@ impl eframe::App for App {
         self.poll_save(ctx);
         self.poll_served();
         self.keep_up(ctx);
+        // Its finished recording takes its place once nothing asks about the one shown.
+        let held = self.leaving.is_some() || self.exporting();
         if let Some(capture) = &mut self.capture {
             capture.poll_setup(ctx);
+            if capture.keep_following(ctx, held) {
+                self.name_window(ctx);
+            }
         }
         // One that opens while an ask waits keeps until it is answered, and while the export form is
         // open until it closes: they are about the capture shown.
@@ -2185,6 +2222,7 @@ impl App {
             capture.take_registry(&self.registry);
             let body = capture.body(ui, &palette, &mut self.size, foot, (&read, converting));
             capture.home(ui.ctx());
+            capture.end(ui.ctx());
             if body.resized {
                 self.settings.panel_width = self.size.width as u32;
                 self.keep_settings();
@@ -3869,9 +3907,9 @@ mod tests {
         }
     }
 
-    /// An open that finds a local file cut off offers Repair a copy… with what it says,
-    /// leaving the toolbar and the plot where they were; another failure offers nothing. The copy
-    /// written opens, and the file repaired keeps its bytes.
+    /// A local file cut off opens on what it has, and Repair a copy… is offered of it, leaving the
+    /// toolbar and the plot where they were; another failure offers nothing. The copy written opens,
+    /// and the file repaired keeps its bytes.
     #[test]
     fn a_cut_off_file_offers_a_repaired_copy_that_opens() {
         let fixtures = crate::testing::fixtures();
@@ -3892,11 +3930,18 @@ mod tests {
                 .find(|(l, _)| l.starts_with(label))
                 .map(|(_, r)| *r)
         };
-        let before = run_until(&mut app, &ctx, size, "drawn", |_| true);
+        run_until(&mut app, &ctx, size, "drawn", |_| true);
         app.open(&ctx, cut.clone(), None, OpenAt::default());
         run_until(&mut app, &ctx, size, "the open", |app| {
             app.opening.is_none()
         });
+        let before = run_until(&mut app, &ctx, size, "drawn", |_| true);
+        assert_eq!(at(&before, "Repair a copy…"), None);
+        run_until(&mut app, &ctx, size, "the offer", |app| {
+            app.to_repair().is_some()
+        });
+        assert_eq!(app.to_repair().as_ref(), Some(&cut));
+        assert_eq!(app.error, None);
         let offered = run_until(&mut app, &ctx, size, "drawn", |_| true);
         let button = at(&offered, "Repair a copy…").expect("offered");
         assert!(button.right() <= size.x, "whole in the window: {button:?}");
@@ -3922,7 +3967,7 @@ mod tests {
             &ctx,
             size,
             "the repair and the copy's open",
-            |app| app.repairing.is_none() && app.opening.is_none(),
+            |app| (app.capture.as_ref()).is_some_and(|c| c.follows().is_none()),
         );
         assert_eq!(app.error, None);
         let title = app.capture.as_ref().map(|c| c.title().to_owned());
@@ -4255,6 +4300,7 @@ mod tests {
     mod converting;
     mod deriving;
     mod exporting;
+    mod following;
     mod foot;
     mod handed;
     mod keys;

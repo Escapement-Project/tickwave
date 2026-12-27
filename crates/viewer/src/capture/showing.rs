@@ -121,7 +121,7 @@ impl Capture {
     /// path, `id` a recording's own.
     fn shown_recording(&self, id: Option<String>) -> Shown {
         let made_of: Vec<String> = match &self.stage {
-            Stage::Recording | Stage::Saved(_) => vec![],
+            Stage::Recording | Stage::Followed(_) | Stage::Saved(_) => vec![],
             Stage::Shaped(shaping) => shaping.first().map_or_else(Vec::new, files_of),
             Stage::Merge { merging, .. } => (merging.inputs.iter())
                 .flat_map(|input| match &input.capture {

@@ -7,7 +7,7 @@ use eframe::egui::{self, Align, Context, Layout, Rect, Response, Ui, UiBuilder, 
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::view::readouts::format_bytes;
 
-use crate::capture::{Capture, Stage};
+use crate::capture::{Capture, FOLLOWING, GROWING, QUIET, Stage};
 use crate::capture_list::{Pressed as OfCapture, Shaping};
 use crate::lines::text_width;
 use crate::menus::{NOTHING_OPEN, On, Pressed};
@@ -93,7 +93,7 @@ impl App {
     /// times and the rest on one.
     pub(crate) fn foot_height(&self, ui: &Ui) -> f32 {
         let times = Capture::times_least(GAP) + buttons(ui, &["Clear", "Copy"]) + 2.0 * GAP;
-        let rest = SAID + GAP + self.end_width(ui) + 2.0 * SIDE;
+        let rest = self.said_least(ui) + GAP + self.end_width(ui) + 2.0 * SIDE;
         match self.capture.is_some() && times + rest > ui.available_width() {
             true => FOOT + SECOND,
             false => FOOT,
@@ -119,11 +119,12 @@ impl App {
         let mut row = inside.with_max_y(at.top() + FOOT);
         let from_left = Layout::left_to_right(Align::Center);
         let end = self.end_width(ui);
+        let said_least = self.said_least(ui);
         if let Some(capture) = &mut self.capture {
             let marks = buttons(ui, &["Clear", "Copy"]);
             let room = match two {
                 true => row.width(),
-                false => row.width() - marks - end - SAID - 3.0 * GAP,
+                false => row.width() - marks - end - said_least - 3.0 * GAP,
             };
             let build = UiBuilder::new().id_salt("times").max_rect(row);
             let took = ui.scope_builder(build.layout(from_left), |ui| {
@@ -145,9 +146,11 @@ impl App {
         let said = self.foot_says(now);
         let ways = self.ways();
         let words: Vec<&str> = ways.iter().map(|(words, _)| *words).collect();
-        let took = match ways.is_empty() {
-            true => 0.0,
-            false => buttons(ui, &words) + 8.0,
+        let took = match (&said, ways.is_empty()) {
+            // Its words stay where they are as the button comes and goes.
+            (Some(Said::Following(_)), _) => repair_room(ui),
+            (_, true) => 0.0,
+            (_, false) => buttons(ui, &words) + 8.0,
         };
         let mut line = row;
         line.max.x -= end + GAP;
@@ -174,6 +177,14 @@ impl App {
         let at = row.with_min_x(row.right() - end);
         let build = UiBuilder::new().id_salt("save").max_rect(at);
         ui.scope_builder(build.layout(from_left), |ui| self.end(ui, pressed));
+    }
+
+    /// The least that what is under way has on the row; without it, the row is two.
+    fn said_least(&self, ui: &Ui) -> f32 {
+        match self.capture.as_ref().and_then(Capture::follows) {
+            Some(_) => SAID.max(following_width(ui) + repair_room(ui)),
+            None => SAID,
+        }
     }
 
     /// The problem the row at the foot, `foot`, cuts short, whole, in a box over what is above it,
@@ -210,7 +221,7 @@ impl App {
             return vec![("Stop repair", Way::StopRepair)];
         }
         let mut ways = Vec::new();
-        if self.repairable.is_some() {
+        if self.to_repair().is_some() {
             ways.push((REPAIR, Way::Repair));
         }
         let stops = (self.opening.as_ref()).filter(|o| o.address || o.converting.is_some());
@@ -320,7 +331,8 @@ impl App {
 
     /// What the row at the foot says at input time `now`, the first of: a repair's progress, an
     /// unzip, an open (what has come of a file sent whole, or that it is still loading after
-    /// `STALL`), a problem, the plot's data still loading, the capture's status.
+    /// `STALL`), a problem, the plot's data still loading, how a file followed stands, the
+    /// capture's status.
     pub(crate) fn foot_says(&self, now: f64) -> Option<Said> {
         if let Some(repairing) = &self.repairing {
             let read = repairing.read.load(Ordering::Relaxed);
@@ -360,9 +372,9 @@ impl App {
         if let Some(saves) = shaping.and_then(Shaping::saves) {
             return Some(Said::Live(saves));
         }
-        (self.capture.as_ref())
-            .and_then(Capture::status_line)
-            .map(Said::Plain)
+        let capture = self.capture.as_ref()?;
+        (capture.following_says().map(Said::Following))
+            .or_else(|| capture.status_line().map(Said::Plain))
     }
 }
 
@@ -380,6 +392,32 @@ fn said_width(ui: &Ui, words: &str) -> f32 {
     text_width(ui, words, &font)
 }
 
+/// How a file followed stands, from the left of a box as wide as the longest of what it can say.
+fn following(ui: &mut Ui, words: &str) {
+    let size = vec2(following_width(ui), ui.available_height());
+    let layout = Layout::left_to_right(Align::Center);
+    ui.allocate_ui_with_layout(size, layout, |ui| {
+        ui.set_min_width(size.x);
+        let text = look::quiet(ui, words);
+        let mut said = ui.add(egui::Label::new(text).truncate());
+        if words == GROWING {
+            said = said.on_hover_text("End follows it again");
+        }
+        lines::live(ui, said.id);
+    });
+}
+
+/// The width of the words for a file followed, whichever they are.
+fn following_width(ui: &Ui) -> f32 {
+    let widths = [FOLLOWING, GROWING, QUIET].map(|words| said_width(ui, words));
+    widths.into_iter().fold(0.0, f32::max).ceil()
+}
+
+/// The room Repair a copy… takes beside them.
+fn repair_room(ui: &Ui) -> f32 {
+    buttons(ui, &[REPAIR]) + 8.0
+}
+
 /// What the row at the foot says, and how.
 pub(crate) enum Said {
     Plain(String),
@@ -387,6 +425,8 @@ pub(crate) enum Said {
     Live(String),
     /// A problem: in the error's colour, read out, and in full on hover.
     Problem(String),
+    /// How a file followed stands: as `Live`, in one place whichever it says.
+    Following(&'static str),
 }
 
 impl Said {
@@ -395,6 +435,7 @@ impl Said {
         let (text, live) = match &self {
             Said::Plain(text) => (look::quiet(ui, text), false),
             Said::Live(text) => (look::quiet(ui, text), true),
+            Said::Following(text) => return following(ui, text),
             Said::Problem(text) => {
                 let color = ui.visuals().error_fg_color;
                 (look::quiet(ui, text).color(color), true)

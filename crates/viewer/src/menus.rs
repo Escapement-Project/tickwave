@@ -12,7 +12,7 @@ use escapement_tickwave_egui::panel::menu_item;
 use crate::annotation_edit::Elsewhere;
 use crate::capture::{Capture, MERGE_UNEDITED, VIEW};
 use crate::capture_list::Pressed as OfCapture;
-use crate::files::{CAPTURE_SIDECAR, Shown};
+use crate::files::{CAPTURE_SIDECAR, Shown, UNFINISHED_SIDECAR};
 use crate::help::{DOCUMENTATION, Page};
 use crate::keys::{self, APP};
 use crate::look;
@@ -245,6 +245,7 @@ fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Pressed) -> Opti
     let annotations = match on.shown {
         Shown::Capture => Some(CAPTURE_SIDECAR),
         Shown::Merge => Some(MERGE_UNEDITED),
+        Shown::Unfinished => Some(UNFINISHED_SIDECAR),
         _ => nothing.or(busy),
     };
     pressed.annotations = entry(ui, "Open annotations…", None, None, annotations);

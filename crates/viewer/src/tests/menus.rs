@@ -474,7 +474,9 @@ fn every_key_is_listed_by_place() {
             assert!(window.right() <= size.x && window.bottom() <= size.y);
             let shown = nodes.iter().filter(|n| window.contains_rect(n.rect));
             seen.extend(shown.map(|n| n.value.clone()));
-            events = vec![tapped(Key::PageDown, Modifiers::NONE)];
+            // Up again by a line: one of two lines can be across the pages' edge.
+            let next = [Key::PageDown, Key::ArrowUp];
+            events = next.map(|key| tapped(key, Modifiers::NONE)).into();
         }
         seen
     };

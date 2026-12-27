@@ -1,6 +1,7 @@
 //! A capture's decode: the decoders bound to it, what their opener reads and the record line.
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use eframe::egui;
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
@@ -8,10 +9,13 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::view::format::annotations::Analysis;
 use escapement_tickwave_egui::view::shape::ChannelShape;
 use escapement_tickwave_egui::view::{Cache, Recording};
-use escapement_tickwave_egui::{Decode, DecodeOptions, DecodeState, Palette, Step};
+use escapement_tickwave_egui::{
+    Decode, DecodeOptions, DecodeState, Palette, Progress, Reached, Step,
+};
 
 use super::annotating::Viewed;
 use crate::capture_list::Shaping;
+use crate::following::Copied;
 use crate::measurements;
 use crate::source::Source;
 use crate::stepper;
@@ -24,6 +28,24 @@ const SHAPING_KEYS: [egui::Key; 4] = [
     egui::Key::Home,
     egui::Key::End,
 ];
+
+/// What the decode's opener reads in place of the file it started with.
+#[derive(Clone)]
+enum Instead {
+    /// What there is by now of a recording followed.
+    Copy(Arc<Copied>),
+    /// The finished recording of one followed.
+    Finished(Source),
+}
+
+/// `decode` has read all of the recording it opened, or can't.
+fn read_all(decode: &Decode) -> bool {
+    match decode.progress() {
+        Progress::Running(reached) => reached.iter().all(Reached::over) && !decode.busy(),
+        Progress::Refused(_) => true,
+        _ => false,
+    }
+}
 
 /// The decode of the capture's recording, where it has decoders.
 #[derive(Default)]
@@ -44,6 +66,13 @@ pub(super) struct Decoding {
     /// index: the shaped capture's, once it settles (`take_shape`). A name typed in the list
     /// renames nothing in the recording, so a channel keeps its shape.
     shape: Arc<Mutex<Vec<ChannelShape>>>,
+    instead: Arc<Mutex<Option<Instead>>>,
+    /// The recording has grown since the decoders last read it.
+    grown: bool,
+    /// They read it again here, beside the decode shown, since then.
+    later: Option<(Decode, Instant)>,
+    /// When they may read it again.
+    rested: Option<Instant>,
     /// How many decodes have started, or started again in place.
     #[cfg(test)]
     pub(super) starts: usize,
@@ -58,6 +87,54 @@ impl Decoding {
             registry: Arc::new(registry()),
             ..Self::default()
         }
+    }
+
+    /// The decoders read what there is by now of a recording followed, whose copy is `copy`.
+    pub(super) fn follow(&self, copy: Arc<Copied>) {
+        self.read_instead(Instead::Copy(copy));
+    }
+
+    /// The recording has grown: the decoders read it again.
+    pub(super) fn grew(&mut self) {
+        self.grown = true;
+    }
+
+    /// Has the decoders read a recording that has grown, called every frame: once they have, what
+    /// they read takes the place of what is shown.
+    pub(super) fn keep_up(&mut self, ctx: &egui::Context) {
+        let Some((decode, state)) = &mut self.decode else {
+            self.later = None;
+            return;
+        };
+        if let Some((later, began)) = self.later.take() {
+            if !read_all(&later) {
+                self.later = Some((later, began));
+                return;
+            }
+            self.rested = Some(measurements::rest(began));
+            if later.failure().is_none() {
+                decode.take_over(later, state);
+            }
+        }
+        if self.grown && read_all(decode) && !measurements::resting(ctx, self.rested) {
+            self.grown = false;
+            self.later = Some((decode.again(), Instant::now()));
+        }
+    }
+
+    /// The recording followed is `source` now, finished, which `opened` was opened with, and has no
+    /// decoders of its own: these read on in it.
+    pub(super) fn finish(&mut self, source: &Source, opened: Self) {
+        self.read_instead(Instead::Finished(source.clone()));
+        (self.problem, self.saved, self.recipe) = (opened.problem, opened.saved, opened.recipe);
+        if let Some((decode, _)) = &self.decode {
+            decode.set_recorded(self.saved_recipe());
+        }
+        (self.grown, self.later, self.rested) = (true, None, None);
+    }
+
+    fn read_instead(&self, instead: Instead) {
+        *self.instead.lock().unwrap_or_else(|e| e.into_inner()) = Some(instead);
     }
 
     /// The decoders as they are, none where nothing decodes.
@@ -95,6 +172,7 @@ impl Decoding {
         let path = source.path();
         let viewed = Arc::clone(viewed);
         let shape = Arc::clone(&self.shape);
+        let instead = Arc::clone(&self.instead);
         self.recipe = recipe.clone();
         #[cfg(test)]
         {
@@ -106,7 +184,13 @@ impl Decoding {
             (*self.registry).clone(),
             recipe,
             move || {
-                let recording = Recording::open(source.bytes()?, Cache::new(DECODE_CACHE_BYTES))?;
+                let instead = instead.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let bytes = match instead {
+                    None => source.bytes()?,
+                    Some(Instead::Copy(copy)) => copy.finished()?,
+                    Some(Instead::Finished(source)) => source.bytes()?,
+                };
+                let recording = Recording::open(bytes, Cache::new(DECODE_CACHE_BYTES))?;
                 // The sidecar the viewer reads as the decode opens, not as it started.
                 let sidecar = viewed.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 #[cfg(test)]

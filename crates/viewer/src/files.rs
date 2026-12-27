@@ -30,11 +30,17 @@ pub const SIDECAR_ALONE: &str =
 pub const CAPTURE_SIDECAR: &str = "A capture takes no sidecar: notes on it go in the editor, and \
                                    Save carries them into the recording.";
 
+/// Why a recording that another program is still writing takes none, for the same two.
+pub const UNFINISHED_SIDECAR: &str =
+    "The recording isn't finished: open its annotations once it is.";
+
 /// What is shown as a set is taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown {
     Nothing,
     Recording,
+    /// One that another program is still writing, which takes no sidecar.
+    Unfinished,
     /// A capture shaped, which takes no sidecar.
     Capture,
     /// A merge being made, which has no annotations to edit.
@@ -140,6 +146,7 @@ pub fn taken(names: &[String], shown: Shown) -> Taken {
         return match (shown, tomls.as_slice()) {
             (Shown::Capture, _) => Taken::Refuse(CAPTURE_SIDECAR.into()),
             (Shown::Merge, _) => Taken::Refuse(MERGE_UNEDITED.into()),
+            (Shown::Unfinished, _) => Taken::Refuse(UNFINISHED_SIDECAR.into()),
             (Shown::Recording, &[hand]) => Taken::Annotate { hand },
             _ => Taken::Refuse(SIDECAR_ALONE.into()),
         };

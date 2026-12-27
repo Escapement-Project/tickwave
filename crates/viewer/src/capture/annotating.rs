@@ -117,6 +117,11 @@ impl Annotating {
         }
     }
 
+    /// The recording has grown: a measure is read again.
+    pub(super) fn grew(&mut self) {
+        self.measure.grew();
+    }
+
     /// The sidecar as saved, where it is a file of its own rather than in the recording, and
     /// whether that is on disk at its path.
     pub(super) fn own_sidecar(&self) -> Option<(&Sidecar, bool)> {
