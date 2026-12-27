@@ -278,6 +278,12 @@ impl Laid<'_> {
             .map(|(row, rect)| (row, *rect))
     }
 
+    /// Whether what the reader moves as `block` has rows for its wires.
+    fn wired(&self, block: usize) -> bool {
+        (self.listed.rows.iter().zip(&self.listed.listing.rows))
+            .any(|(row, listed)| listed.block == block && matches!(row, Row::Wire(_)))
+    }
+
     /// Where the rows and lanes of analysis `k`, of `schema`, lie across the plot.
     pub(super) fn places(&self, schema: &Schema, k: usize) -> Places {
         let mut places = Places {
@@ -399,10 +405,13 @@ pub(super) fn names(
         let Some(k) = analysis(row) else { continue };
         let lane = &r.lanes[k];
         let decoder = matches!(row, Row::Decoder { .. });
-        let quiet = if decoder {
-            beside(of, k)
-        } else {
-            String::new()
+        let quiet = match *row {
+            Row::Decoder { row, .. } => {
+                let id = r.host.name(lane.id);
+                let is_open = !naming.folds || open.iter().any(|o| o == id);
+                beside(of, k, is_open.then_some(row), laid.wired(listed.block))
+            }
+            _ => String::new(),
         };
         let (name, reads) = match *row {
             Row::Decoder { row, .. } => (lane.name.as_str(), Some(row)),
@@ -446,11 +455,17 @@ pub(super) fn names(
     }
 }
 
-/// What stands after the name of decoder `k`: the wires it reads, or the decoder.
-fn beside(of: &Of<'_>, k: usize) -> String {
-    match of.r.lanes[k].reads {
-        Some(u) => format!("on {}", of.r.lanes[u].name),
-        None => {
+/// What stands after the name of decoder `k`: the name of its row there, `opened`, among its others;
+/// else the decoder it reads, or its wires, unless they are `wired`, with rows of their own.
+fn beside(of: &Of<'_>, k: usize, opened: Option<usize>, wired: bool) -> String {
+    let lane = &of.r.lanes[k];
+    match (opened, lane.reads) {
+        (Some(row), _) => {
+            (lane.schema.rows.get(row)).map_or(String::new(), |name| name.to_string())
+        }
+        (None, Some(u)) => format!("on {}", of.r.lanes[u].name),
+        (None, None) if wired => String::new(),
+        (None, None) => {
             let wires = of.wires(k);
             let names: Vec<&str> = wires.iter().map(|&c| of.name(c)).collect();
             names.join(" ")

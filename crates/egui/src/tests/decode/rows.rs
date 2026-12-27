@@ -213,7 +213,7 @@ impl egui::Plugin for Expanded {
 }
 
 /// Shut, a decoder is one row in its wires' place, named before them. Its chevron opens its wires
-/// and its other rows under it, and shuts them again.
+/// and its other rows under it, and shuts them again; open, it has its own row's name after it.
 #[test]
 fn a_chevron_opens_a_decoders_rows_and_shuts_them_again() {
     let mut h = arranged(SWD_TABLE);
@@ -245,6 +245,7 @@ fn a_chevron_opens_a_decoders_rows_and_shuts_them_again() {
     ];
     assert_eq!(state(&h), is(&open, true));
     assert_eq!(h.state().decoded.opened(), ["swd"]);
+    assert_eq!(said(&h, "SWD"), ["transfers"]);
     h.get_by_label("SWD's rows").click();
     h.run_steps(2);
     assert_eq!(state(&h), is(&shut, false));
@@ -267,6 +268,7 @@ fn decoders_that_share_wires_are_a_tree_under_them() {
     ];
     assert_eq!(names(&h), tree);
     assert_eq!(said(&h, "SWD sessions"), ["on SWD"]);
+    assert_eq!(said(&h, "SWD"), [""; 0], "its wires are over it");
     // Down from the wires and from SWD, and where each ends.
     let lines = |h: &Harness<'_, Arranged>| -> Vec<[Pos2; 2]> {
         let rule = palette().rule;

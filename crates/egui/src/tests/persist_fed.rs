@@ -171,11 +171,11 @@ fn a_decoded_anchor_folds_from_the_walk_and_the_tracks_keep_their_room() {
     assert_eq!(f.anchors[0].key, NO_DECODE);
 }
 
-/// Whether the decoder's row is drawn: its name, and its wires' after it.
+/// Whether the open decoder's row is drawn: its name, and the row's own after it.
 fn texts_of_tracks(h: &Harness<'static, Fed>) -> bool {
     let shapes = h.output().shapes.clone();
     let texts = super::texts_of(&shapes);
-    ["SWD", "SWCLK SWDIO"]
+    ["SWD", "transfers"]
         .iter()
         .all(|n| texts.iter().any(|t| t == n))
 }
