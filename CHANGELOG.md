@@ -337,10 +337,11 @@ takes the place of `Graph::flag` and `Graph::flag_word`, which marked every trac
 In both viewers, the List finds decoded items. Type what they say in its Find box, and it shows each
 place that says so in the whole capture, or in the span it lists, while the decoder reads on.
 `0x1A 0x20` finds a 0x1A with a 0x20 right after it on the same row, and `"login"` the five bytes
-that spell it. A click on a row goes there, and zooms in where the view only counted its items. A row
-you click in a find or a span stays where it is, where the native viewer moved it to the middle of
-the List. For Rust hosts, `present::find` has the rule, and `Running::find_matches` looks through a
-decode with it.
+that spell it. Where the kinds you left out, or "marked only", hide some of them, the line over the
+rows says how many. A click on a row goes there, and zooms in where the view only counted its items.
+A row you click in a find or a span stays where it is, where the native viewer moved it to the
+middle of the List. For Rust hosts, `present::find` has the rule, and `Running::find_matches` looks
+through a decode with it.
 
 `tickwave info`, `decode` and `render` take a capture without converting it first: a sigrok session, a
 VCD file, a CSV table or the folder of a Saleae export. They write nothing, and give the `convert` line that keeps

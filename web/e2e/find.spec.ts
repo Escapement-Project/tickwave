@@ -247,8 +247,7 @@ test("Kinds narrows the rows found, and Copy the rows takes those shown", async 
   expect(kinds.size, [...kinds].join()).toBeGreaterThan(1);
   await pick(view, "list", "transfer", /^transfer$/);
   await page.keyboard.press("Escape");
-  await expect(line(view)).not.toHaveText(all!);
-  await expect(line(view)).toHaveText(/^4,003 found in the whole capture$/);
+  await expect(line(view)).toHaveText(all!.replace(" in the whole capture", ", 4,003 hidden"));
   expect(await rows(view).locator(".kind").allTextContents()).not.toContain("transfer");
   await box(view).fill("write");
   await pick(view, "list", "transfer", /^transfer$/);
