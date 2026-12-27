@@ -525,8 +525,17 @@ impl EdgeRun {
         // factors of 2 and a product with the inverse of its odd part, modulo 2^64.
         let shift = step.trailing_zeros();
         let inverse = odd_inverse(step >> shift);
-        for w in self.ticks.windows(2) {
-            put_uleb(out, (((w[1] - w[0]) as u64) >> shift).wrapping_mul(inverse));
+        let over = |a: i64, b: i64| (((b - a) as u64) >> shift).wrapping_mul(inverse);
+        const RUN: usize = 64;
+        for from in (0..self.ticks.len() - 1).step_by(RUN) {
+            let run = &self.ticks[from..self.ticks.len().min(from + RUN + 1)];
+            let intervals = || run.iter().zip(&run[1..]).map(|(&a, &b)| over(a, b));
+            // A fast wire's intervals take a byte each, whole runs of them written at once.
+            if intervals().fold(0, |any, i| any | i) < 0x80 {
+                out.extend(intervals().map(|i| i as u8));
+            } else {
+                intervals().for_each(|i| put_uleb(out, i));
+            }
         }
     }
 }
@@ -4221,9 +4230,13 @@ mod tests {
     /// integers, whatever the step: odd, even, a power of two, or 1.
     #[test]
     fn a_section_codes_each_interval_over_the_step() {
+        // Runs of a byte each, one with a 200 among them, and longer ones.
+        let bytes = (0..150).map(|k| 1 + k % 127);
+        let quotients: Vec<i64> = (bytes.clone().chain([200]).chain(bytes))
+            .chain([5, 5, 6, 12, 300, 301, 16_400, 1 << 20])
+            .collect();
         for step in [1u64, 2, 3, 96, 960, 1 << 20, 7 * 128, 3 << 40] {
-            let ticks: Vec<i64> = [5i64, 5, 6, 12, 300, 301, 16_400, 1 << 20]
-                .iter()
+            let ticks: Vec<i64> = (quotients.iter())
                 .scan(1_000i64, |t, &q| {
                     *t += q * step as i64;
                     Some(*t)
