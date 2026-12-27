@@ -11,7 +11,7 @@ import { githubAttachment } from "./attachment.ts";
 import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, besideFacts, captureFacts, captureName, channelAbout, failed, inputName, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, notesIn, passCount, passLabel, recordingAbout, removeLabel, settingTime, skippedIn, stored, takenProblem, ticksOf, timeOf, took, trimmed, unread, unreadToAdd } from "./capture.ts";
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
-import { NOTHING_HERE, RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles } from "./files.ts";
+import { RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles, type Member } from "./files.ts";
 import { linkQuery, stretch, type Linked } from "./link.ts";
 import { mergeSettings as mergeChoice, type MergingRow } from "./merge-settings.ts";
 import type { Analysis } from "../web/src/annotations.ts";
@@ -483,6 +483,7 @@ function openPage(): void {
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     if (!leaveEdits()) return;
+    letGo();
     const src = srcField.value.trim();
     const annotations = sidecarField.value.trim() || null;
     pick.hidden = true;
@@ -518,83 +519,129 @@ function openPage(): void {
     }
   }
 
+  /** Why a set of files shows nothing, in words, with a line for each part of it. */
+  interface Refusal {
+    say: string;
+    lines?: string[];
+  }
+
   /** What was chosen or dropped: a recording opens, a capture converts first, and a zip opens as
-   * its files would. Files that open as nothing, a sidecar's alone or a recording that doesn't read
-   * among them, say why and put nothing away: what the page shows stays, and nothing asks first. */
+   * its files would. It is read before anything is put away: files that open as nothing say why, and
+   * what the page shows stays, with nothing asked first. */
   async function take(list: File[], folder: string | null): Promise<void> {
-    const t = taken(list.map((f) => f.name));
-    const token = ++asked;
-    const why = t.take === "refuse" ? t.say : t.take === "open" ? await unopened(list[t.recording]) : null;
+    letGo();
+    const token = asked;
+    const got = await readied(list, folder);
     if (token !== asked) return;
-    if (why !== null) {
-      say(why);
+    if (typeof got !== "function") {
+      say(got.say, got.lines);
       return;
     }
     if (!leaveEdits()) return;
     pick.hidden = true;
     inputs = [];
     merged = null;
-    if (t.take === "unzip") unpack(t.zips.map((i) => list[i]), t.rest.map((i) => list[i]), folder);
-    else takeFiles(list, folder);
+    got();
   }
 
-  /** The zips' files, out of their folders, unzipped one zip at a time, then taken with `rest`, by
-   * `then`. A Saleae export's files take the zip's name if no folder gives one. */
-  function unpack(zips: File[], rest: File[], folder: string | null, then: (files: File[], folder: string | null) => void = takeFiles): void {
-    if (then === takeFiles) reset();
-    const [zip, ...more] = zips;
-    job({ op: "unzip", file: zip, ends: OPENED }, (m) => {
-      if (m.op === "failed") {
-        end();
-        say(`${zip.name} couldn't be unzipped: ${m.message}.`);
-      } else if (m.op === "unzipped") {
-        end();
-        if (m.files.length === 0) {
-          say(`${zip.name} holds nothing to open or convert: no .tickwave recording, and no capture (a Saleae export's .bin files, a sigrok .sr file, or a .vcd or .csv file).`);
-          return;
-        }
-        const files = [...rest, ...m.files];
-        const name = folder ?? zip.name.replace(ZIP, "");
-        if (more.length > 0) unpack(more, files, name, then);
-        else then(files, name);
-      }
-    });
-  }
-
-  /** What a set of files opens as, by `taken`: a recording with its sidecar's files, a list of
-   * recordings to open one at a time, a capture to convert, or words saying there's nothing. */
-  function takeFiles(list: File[], folder: string | null): void {
+  /** What a set of files opens as, by `taken`, read as far as shows whether it opens: what shows it,
+   * or why nothing does. A Saleae export's files take their zip's name if no folder gives one. */
+  async function readied(list: File[], folder: string | null): Promise<(() => void) | Refusal> {
     const t = taken(list.map((f) => f.name));
-    const openOne = (r: File, sidecar: File[]) => {
-      // Another recording: what Save saved last is not this one.
-      result = null;
-      onStage = { name: r.name, file: r, sidecar, from: null };
-      void open(registerFile(r, sidecar), null, r.name, false, undefined, null, null, sidecar[0] ?? null);
-    };
     switch (t.take) {
-      case "open":
-        openOne(list[t.recording], t.sidecar.map((i) => list[i]));
-        return;
-      case "pick":
-        break;
-      case "convert":
-        choose(list, folder);
-        return;
       case "refuse":
-      case "unzip":
-        // A zip's files hold no zip: `take` has unzipped every one, and refused a set handed to it.
-        reset();
-        say(t.take === "refuse" ? t.say : NOTHING_HERE);
-        return;
+        return t;
+      case "open": {
+        const r = list[t.recording];
+        const why = await unopened(r);
+        return why === null ? () => openOne(r, t.sidecar.map((i) => list[i])) : { say: why };
+      }
+      case "pick":
+        return () => choices(t.members, t.jsonl, list);
+      case "convert":
+        return described(list, folder);
+      case "unzip": {
+        const got = await unzipped(t, list, folder);
+        return "say" in got ? got : readied(got.files, got.folder);
+      }
     }
+  }
+
+  /** The files of the zips among `list`, out of their folders, after the rest of it. A Saleae
+   * export's files take the first zip's name if no folder gives one. */
+  async function unzipped(of: { zips: readonly number[]; rest: readonly number[] }, list: File[], folder: string | null): Promise<{ files: File[]; folder: string } | Refusal> {
+    const zips = of.zips.map((i) => list[i]);
+    const files = of.rest.map((i) => list[i]);
+    for (const zip of zips) {
+      const m = await read({ op: "unzip", file: zip, ends: OPENED }, zip.name);
+      if (m.op !== "unzipped") return { say: `${zip.name} couldn't be unzipped: ${failure(m)}.` };
+      if (m.files.length === 0) {
+        return { say: `${zip.name} holds nothing to open or convert: no .tickwave recording, and no capture (a Saleae export's .bin files, a sigrok .sr file, or a .vcd or .csv file).` };
+      }
+      files.push(...m.files);
+    }
+    return { files, folder: folder ?? zips[0].name.replace(ZIP, "") };
+  }
+
+  /** What went wrong, of an answer that isn't the one asked for. */
+  const failure = (m: FromWorker) => (m.op === "failed" ? m.message : "the converter gave no answer");
+
+  /** The worker reading what was chosen last, beside any job under way, which goes on. */
+  let reader: Worker | null = null;
+  /** Lets go of what was chosen before and is still being read. */
+  const letGo = () => {
+    asked++;
+    reader?.terminate();
+    reader = null;
+    if (!worker) idle();
+  };
+  /** The converter's answer to `message`, about the file or folder `name`, which the page says it is
+   * reading once that takes a while. No answer once `letGo` has let go of it. */
+  const read = (message: ToWorker, name: string) =>
+    new Promise<FromWorker>((answer) => {
+      const w = new Worker(new URL("./tickwave-convert-worker.js", import.meta.url), { type: "module", name: "tickwave reader" });
+      reader = w;
+      const slow = setTimeout(() => {
+        if (reader !== w || worker) return;
+        clear();
+        byId("pass").textContent = `Reading ${name}`;
+        byId("count").textContent = "";
+        bar.removeAttribute("value");
+        running.hidden = false;
+      }, 400);
+      const done = (m: FromWorker) => {
+        clearTimeout(slow);
+        if (reader !== w) return;
+        w.terminate();
+        reader = null;
+        if (!worker) idle();
+        answer(m);
+      };
+      w.onmessage = (e: MessageEvent<FromWorker>) => done(e.data);
+      w.onerror = (e) => {
+        e.preventDefault();
+        done({ op: "failed", message: e.message || "its worker failed to start" });
+      };
+      w.postMessage(message);
+    });
+
+  function openOne(r: File, sidecar: File[]): void {
+    // Another recording: what Save saved last is not this one.
+    result = null;
+    onStage = { name: r.name, file: r, sidecar, from: null };
+    void open(registerFile(r, sidecar), null, r.name, false, undefined, null, null, sidecar[0] ?? null);
+  }
+
+  /** Several recordings of `list`, listed to open one at a time, each with its own sidecar. */
+  function choices(members: readonly Member[], jsonl: readonly number[], list: File[]): void {
     reset();
     /** The choice shown, which stays chosen where another doesn't open or the reader keeps unsaved annotations. */
     let shown: HTMLInputElement | null = null;
-    byId("pick-title").textContent = pickTitle(t.members.length);
+    byId("pick-title").textContent = pickTitle(members.length);
     pickList.replaceChildren(
-      ...t.members.map(({ recording, hand }) => {
+      ...members.map(({ recording, hand }) => {
         const r = list[recording];
-        const sidecar = hand === null ? [] : [hand, ...t.jsonl].map((i) => list[i]);
+        const sidecar = hand === null ? [] : [hand, ...jsonl].map((i) => list[i]);
         const input = Object.assign(document.createElement("input"), { type: "radio", name: "pick" });
         input.addEventListener("change", async () => {
           const token = ++asked;
@@ -642,32 +689,29 @@ function openPage(): void {
     w.postMessage(message);
   };
 
-  /** A capture: what it holds, read in a worker, then the settings to convert it with. */
-  function choose(list: File[], folder: string | null): void {
-    reset();
-    capture = null;
-    captureNotes = null;
+  /** A capture, as far as what it holds: what converts it, or why nothing does. */
+  async function described(list: File[], folder: string | null): Promise<(() => void) | Refusal> {
     const chosen = captureFiles(list.map((f) => f.name), folder);
-    if ("refuse" in chosen) {
-      say(chosen.refuse);
-      return;
-    }
-    kind = chosen.kind;
-    files = chosen.files.map((i) => list[i]);
-    stem = chosen.stem;
+    if ("refuse" in chosen) return { say: chosen.refuse };
+    const from = chosen.files.map((i) => list[i]);
+    const name = captureName(chosen.kind, chosen.stem, from[0].name);
+    const m = await read({ op: "describe", kind: chosen.kind, files: from }, name);
+    if (m.op !== "described") return { say: unread(chosen.kind, from[0].name, failure(m)) };
     const beside = besideCapture(list.map((f) => f.name)).map(([name, reason]) => ({ name, reason }));
-    job({ op: "describe", kind, files }, (m) => {
-      if (m.op === "described") {
-        end();
-        // Every channel at once, as the capture names them: the view shows the result, and the
-        // table under it shapes the next conversion.
-        lastDescribed = { ...m.described, skipped: [...m.described.skipped, ...beside] };
-        if (show(lastDescribed)) run(settings() as Settings);
-      } else if (m.op === "failed") {
-        end();
-        say(unread(kind, files[0].name, m.message));
-      }
-    });
+    const holds: Described = { ...m.described, skipped: [...m.described.skipped, ...beside] };
+    if (holds.channels.length === 0) return { say: noChannels(name), lines: holds.skipped.map((s) => `${s.name}: ${s.reason}`) };
+    return () => {
+      reset();
+      capture = null;
+      captureNotes = null;
+      ({ kind, stem } = chosen);
+      files = from;
+      lastDescribed = holds;
+      // Every channel at once, as the capture names them: the view shows the result, and the table
+      // beside it shapes the next conversion.
+      show(holds);
+      run(settings() as Settings);
+    };
   }
 
   function sayBeside(skipped: (readonly [string, string])[], notes: string[]): void {
@@ -675,8 +719,8 @@ function openPage(): void {
     skippedBox.hidden = skippedBox.textContent === "";
   }
 
-  /** The capture's channels in the table. False when it has none to take. */
-  function show(described: Described): boolean {
+  /** The capture's channels in the table. */
+  function show(described: Described): void {
     channels = described.channels;
     setupHides = new Set();
     saySetup("");
@@ -686,16 +730,11 @@ function openPage(): void {
     const unitless = channels.filter((c) => c.analog && !c.unit).map((c) => c.name);
     byId("source-facts").textContent = captureFacts(kind, channels.length, unitless);
     const skipped = described.skipped.map((s) => [s.name, s.reason] as const);
-    if (channels.length === 0) {
-      say(noChannels(name), skipped.map(([n, why]) => `${n}: ${why}`));
-      return false;
-    }
     rows.replaceChildren(...channels.flatMap((c) => withTimes(channelRow(c.name, c.name, c.analog, c.unit, channelAbout(c.analog, c.count)))));
     sayBeside(skipped, described.notes);
     rateRow.hidden = !described.rateMissing;
     rateField.value = "";
     settled = JSON.stringify(settings());
-    return true;
   }
 
   const field = (cls: string, label: string, value = "", size?: number) => {
@@ -1469,13 +1508,18 @@ function openPage(): void {
   /** Files added to merge with what the stage shows: a recording joins as it is, with its
    * sidecar's files, and a capture converts whole first. */
   async function add(list: File[], folder: string | null): Promise<void> {
-    if (!leaveEdits("Add another recording")) return;
-    clear();
+    letGo();
     const a = added(list.map((f) => f.name), folder);
     if (a.add === "unzip") {
-      unpack(a.zips.map((i) => list[i]), a.rest.map((i) => list[i]), folder, (files, name) => void add(files, name));
+      const token = asked;
+      const got = await unzipped(a, list, folder);
+      if (token !== asked) return;
+      if ("say" in got) say(got.say);
+      else void add(got.files, got.folder);
       return;
     }
+    if (!leaveEdits("Add another recording")) return;
+    clear();
     const saved = tableFields();
     const before = inputs;
     const giveUp = (lead: string) => {
@@ -1884,6 +1928,7 @@ function openPage(): void {
     editor?.shaped();
   }
   byId("cancel").addEventListener("click", () => {
+    letGo();
     end();
     idle();
   });

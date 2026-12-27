@@ -44,8 +44,9 @@ after them, and a capture you add to a merge says what was left out of it too.
 Drop a DSView `.dsl` file on either viewer, or give it to a command, and it says how to export one
 that tickwave reads, or what to ask whoever sent it for.
 
-On the Open page, a recording that can't be opened leaves the one you have open as it is, with your
-notes and your place in it. The page says why above it.
+On the Open page, a file that can't be opened leaves the recording you have open as it is, with your
+notes and your place in it: a recording, a capture or a `.zip`. The page says why above it. A large
+one says that it's being read, and Cancel stops that.
 
 On the Open page, a recording takes the whole window once it's open, under one bar: Open…, Add…,
 Save, its name, Edit annotations, Details and Share. A capture's channels and the notes' editor open

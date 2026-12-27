@@ -35,7 +35,11 @@ test("a zip opens as its files would, its files stored or deflated", async ({ pa
   await page.goto(PAGE);
   for (const zip of ["stored.zip", "deflated.zip"]) {
     if (await page.locator("#opener").evaluate((d: HTMLDetailsElement) => !d.open)) await page.locator("#opener > summary").click();
+    // The one before stays until the next has been read, and both hold the same.
+    const was = page.locator("tickwave-view[data-was]");
+    await page.evaluate(() => document.querySelector("tickwave-view")?.setAttribute("data-was", ""));
     await page.locator("#files").setInputFiles(join(ZIPS, zip));
+    await expect(was).toHaveCount(0);
     const f = await facts(page);
     expect(f, zip).toMatchObject({ Recording: "identify-swd.tickwave", "Content id": IDENTIFY_ID });
     // The sidecar beside it in the zip, with its one annotation.
@@ -75,6 +79,33 @@ test("a capture in a zip converts", async ({ page }) => {
   await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("#source")).toHaveText("demo-logic.vcd");
   await expect(page.locator("#channels tr[data-source]")).toHaveCount(8);
+});
+
+test("a zip added to a recording with a note that isn't saved asks about it once, and one that can't be unzipped doesn't ask", async ({ page }) => {
+  const asked: string[] = [];
+  page.on("dialog", (d) => {
+    asked.push(d.message());
+    void d.accept();
+  });
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles("fixtures/energy.tickwave");
+  await page.locator("#edit").click();
+  // Cursor A, once the view has drawn and takes the key.
+  const view = page.locator("tickwave-view");
+  await expect(async () => {
+    await view.locator('[part="plot"]').press("Enter");
+    expect(await view.evaluate((v) => (v as unknown as { cursors: { a: number | null } }).cursors.a)).not.toBeNull();
+  }).toPass();
+  await page.locator("#note-new").click();
+  await page.locator("#note-id").fill("added");
+  await page.locator("#note-apply").click();
+  await expect(page.locator("#notes li", { hasText: "added" })).toBeVisible();
+  await page.locator("#add-files").setInputFiles(join(ZIPS, "encrypted.zip"));
+  await expect(page.locator("#problem")).toHaveText("encrypted.zip couldn't be unzipped: identify-swd.tickwave is encrypted.");
+  expect(asked).toEqual([]);
+  await page.locator("#add-files").setInputFiles(join(ZIPS, "stored.zip"));
+  await expect(page.locator("#channels tr.input")).toHaveCount(2);
+  expect(asked).toEqual(["The annotations have changes that aren't saved. Add another recording and lose them?"]);
 });
 
 test("a zip it can't open says why", async ({ page }) => {
