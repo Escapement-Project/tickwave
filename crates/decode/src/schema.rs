@@ -919,6 +919,10 @@ impl Label {
 pub struct SeqDecl {
     pub name: Name,
     pub element: ElementType,
+    /// What each element is, by its place: the eight bits of an SWD request are `start`, `APnDP`
+    /// and so on. One past them has no name of its own.
+    #[cfg_attr(feature = "external", serde(default))]
+    pub names: Vec<Name>,
 }
 
 /// A kind a link may point to, by name: one of this analysis's, or of the analysis it is stacked
@@ -1040,6 +1044,10 @@ pub struct Schema {
     /// none.
     #[cfg_attr(feature = "external", serde(default))]
     pub rows: Vec<Name>,
+    /// The row that stands for the analysis where a view has room for one: what somebody would call
+    /// its content, as a UART's bytes are rather than its rate.
+    #[cfg_attr(feature = "external", serde(default))]
+    pub lead: usize,
     /// The rows a view of a wire analysis draws its items' parts and bits in, under its own rows.
     /// None is one row, [`BITS_ROW`], for every item's.
     #[cfg_attr(feature = "external", serde(default))]
@@ -1521,6 +1529,7 @@ impl Schema {
             causes: vec![],
             open_at_most: 1,
             rows: vec![],
+            lead: 0,
             bits: vec![],
         }
     }
@@ -1552,6 +1561,11 @@ impl Schema {
 
     pub fn with_rows<N: Into<Name>>(mut self, rows: impl IntoIterator<Item = N>) -> Self {
         self.rows = names(rows);
+        self
+    }
+
+    pub fn with_lead(mut self, row: usize) -> Self {
+        self.lead = row;
         self
     }
 
@@ -1685,7 +1699,14 @@ impl SeqDecl {
         Self {
             name: name.into(),
             element,
+            names: vec![],
         }
+    }
+
+    /// Its elements' names, the first's first.
+    pub fn with_names<N: Into<Name>>(mut self, list: impl IntoIterator<Item = N>) -> Self {
+        self.names = names(list);
+        self
     }
 }
 
@@ -1714,6 +1735,7 @@ pub const fn seq(name: &'static str, element: ElementType) -> SeqDecl {
     SeqDecl {
         name: Cow::Borrowed(name),
         element,
+        names: Vec::new(),
     }
 }
 
@@ -1764,6 +1786,8 @@ pub enum SchemaError {
     Row { kind: Name, row: usize },
     #[error("bits row {name}: row {row} is not below {MAX_LANES}, or a bits row draws it already")]
     BitsRow { name: Name, row: usize },
+    #[error("no kind draws in row {0}, which is to stand for it")]
+    Lead(usize),
     #[error("its rows take {0} lanes together, more than {MAX_LANES}")]
     RowLanes(usize),
     #[error("role {0} is declared twice")]
@@ -2241,6 +2265,9 @@ impl Schema {
                 });
             }
         }
+        if self.lead > 0 && self.kinds.iter().all(|k| k.row != self.lead) {
+            return Err(SchemaError::Lead(self.lead));
+        }
         let (lanes, _) = self.layout();
         if lanes > MAX_LANES {
             return Err(SchemaError::RowLanes(lanes));
@@ -2252,6 +2279,35 @@ impl Schema {
             out.links.push(links);
         }
         Ok(out)
+    }
+
+    fn check_sequences(k: &KindDecl) -> Result<(), SchemaError> {
+        // A sequence may share its name with a field: a part and its bits.
+        let mut seqs = HashSet::new();
+        for s in k.sequences.iter() {
+            named(&s.name)?;
+            if !seqs.insert(&s.name) {
+                return Err(SchemaError::Duplicate {
+                    kind: k.name.clone(),
+                    name: s.name.clone(),
+                });
+            }
+            if let ElementType::Name(list) = &s.element {
+                name_list(list, MAX_LIST, &k.name, &s.name)?;
+            }
+            at_most(s.names.len(), MAX_LIST, "names of a sequence's elements")?;
+            s.names.iter().try_for_each(named)?;
+            if let ElementType::Lines(lines) = s.element
+                && !(1..=ElementType::LINES_AT_MOST).contains(&lines)
+            {
+                return Err(SchemaError::ElementLines {
+                    kind: k.name.clone(),
+                    sequence: s.name.clone(),
+                    lines,
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Checks kind `k` on its own: its bounds, fields, labels, text field and sequences, and its
@@ -2278,26 +2334,7 @@ impl Schema {
                 _ => return Err(SchemaError::TextField(k.name.clone())),
             }
         }
-        // A sequence may share its name with a field: a part and its bits.
-        let mut seqs = HashSet::new();
-        for s in k.sequences.iter() {
-            named(&s.name)?;
-            if !seqs.insert(&s.name) {
-                return Err(dup(&s.name));
-            }
-            if let ElementType::Name(list) = &s.element {
-                name_list(list, MAX_LIST, &k.name, &s.name)?;
-            }
-            if let ElementType::Lines(lines) = s.element
-                && !(1..=ElementType::LINES_AT_MOST).contains(&lines)
-            {
-                return Err(SchemaError::ElementLines {
-                    kind: k.name.clone(),
-                    sequence: s.name.clone(),
-                    lines,
-                });
-            }
-        }
+        Self::check_sequences(k)?;
         let mut parents = vec![];
         for p in k.parents.iter() {
             let id = self.kind_id(p).ok_or_else(|| SchemaError::UnknownParent {

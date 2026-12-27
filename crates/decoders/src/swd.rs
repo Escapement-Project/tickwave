@@ -140,6 +140,10 @@ pub const WRITE: u16 = 1;
 pub const PARITY_OK: u16 = 0;
 pub const PARITY_BAD: u16 = 1;
 /// `ACK`'s names, in this order.
+/// The eight bits of a request, as the probe sends them.
+pub const REQUEST_NAMES: [&str; 8] = [
+    "start", "APnDP", "RnW", "A2", "A3", "parity", "stop", "park",
+];
 pub const ACKS: [&str; 5] = ["OK", "WAIT", "FAULT", "no response", "invalid"];
 /// `THEN`'s names: the acknowledge of the retry that ended a run, or another request after it.
 pub const THENS: [&str; 5] = ["OK", "FAULT", "no response", "invalid", "not retried"];
@@ -309,7 +313,7 @@ pub fn schema() -> Schema {
         KindDecl::new("transfer")
             .with_fields(fields)
             .with_sequences(vec![
-                seq("request", bit()),
+                seq("request", bit()).with_names(REQUEST_NAMES),
                 seq("ack", bit()),
                 seq("data", bit()),
                 seq("parity", bit()),

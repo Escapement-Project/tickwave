@@ -1098,6 +1098,10 @@ and refused byte, SMBus's wrong PEC and time-out, a UART's framing and parity er
 faults. Nothing a healthy bus does is one, such as an SWD WAIT. JTAG-DP gave such an acknowledge no
 item of its own before; decode records that hold its items have to be written again.
 
+A decoder also says which row stands for it where a view has room for one, with `Schema::with_lead`,
+and what each element of a sequence is, with `SeqDecl::with_names`: the eight bits of an SWD request
+are `start`, `APnDP` and so on.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a

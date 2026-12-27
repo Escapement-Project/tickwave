@@ -149,7 +149,9 @@ spanned field may name the role that drives the line through it. A sequence hold
 item is made of, such as the bits of a scan, each with the tick it was sampled at. An element is a
 bit, a name from a list, or what up to 8 lines held at one clock, which a view writes in hex
 (`ElementType::Lines`). On a wider bus each clock is a word, so give each an item. A part that a
-citation names, such as an SWD transfer's request, is an item of its own kind, inside its parent.
+citation names, such as an SWD transfer's request, is an item of its own kind, inside its parent. A
+sequence may name its elements by their place (`SeqDecl::with_names`), as an SWD request's eight
+bits are `start`, `APnDP` and so on, so a view can say what each one is.
 
 A kind names the row of its analysis's track that its items draw in, and how many of them may
 overlap there, each in a lane of its own. An item takes the first lane of its row that holds no item
@@ -157,6 +159,9 @@ it overlaps, and keeps that lane while it stays in the window. So as the view mo
 new to the window take a lane, fitting around those that stay. Where the window's answer turns from
 provisional to exact, or back, its items are laid out afresh, as the track redraws them pale or
 solid. A track stacks its rows in order, and a part's kind goes in a row under its parent's.
+
+Where a view has room for one row of an analysis, it shows the one its schema says stands for it
+(`Schema::with_lead`), else the first: a UART's bytes rather than its rate, and cJTAG's frames.
 
 Under a wire analysis's rows, its track draws the spanned fields and sequences of its items in a bits
 row. A schema whose items lie on several lines at once names a bits row for each line and the rows

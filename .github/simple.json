@@ -122,7 +122,7 @@
   "crates/decoders/src/can.rs Reading::emit": 116,
   "crates/decoders/src/cjtag.rs Cjtag::event": 215,
   "crates/decoders/src/cjtag.rs Cjtag::packet": 95,
-  "crates/decoders/src/cjtag.rs schema": 201,
+  "crates/decoders/src/cjtag.rs schema": 195,
   "crates/decoders/src/cjtag/tap7.rs Tap7::command": 117,
   "crates/decoders/src/cjtag/tap7.rs Tap7::frame": 84,
   "crates/decoders/src/cjtag/tap7.rs Tap7::phase": 82,

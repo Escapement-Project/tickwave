@@ -208,6 +208,7 @@ pub fn schema() -> Schema {
         "the recording ends before its stop bit is sampled",
     ])
     .with_rows(["rate", "bytes", "errors"])
+    .with_lead(1)
     // The rate, and a byte and its error.
     .with_open_at_most(3)
 }

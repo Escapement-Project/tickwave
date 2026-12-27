@@ -237,6 +237,13 @@ fn a_schema_and_its_inputs_are_checked_when_added() {
             ]),
             SchemaError::RowLanes(9),
         ),
+        (toy_schema().with_lead(1), SchemaError::Lead(1)),
+        (
+            schema(vec![kind("k", vec![], vec![], vec![]).with_sequences(
+                vec![seq("bits", ElementType::Bit).with_names(["a", ""])],
+            )]),
+            SchemaError::BadName,
+        ),
         (
             (toy_schema().with_bits_row("a", [0, 1])).with_bits_row("b", [1]),
             SchemaError::BitsRow {

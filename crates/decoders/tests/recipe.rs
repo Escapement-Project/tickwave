@@ -424,6 +424,42 @@ fn every_decoder_marks_its_error_kinds() {
     );
 }
 
+/// The row that stands for each decoder where there is room for one, by its name, or by its kinds'
+/// where its schema names none.
+#[test]
+fn every_decoder_says_which_row_stands_for_it() {
+    let r = registry();
+    let mut leads = vec![];
+    for d in r.decoders.iter().map(|e| e.definition()) {
+        let s = &d.schema;
+        let kinds = s.kinds.iter().filter(|k| k.row == s.lead);
+        let kinds: Vec<_> = kinds.map(|k| k.name.as_ref()).collect();
+        let row = s
+            .rows
+            .get(s.lead)
+            .map_or(kinds.join(", "), |r| r.to_string());
+        leads.push(format!("{}: {row}", d.name));
+    }
+    assert_eq!(
+        leads,
+        [
+            "swd: transfers",
+            "jtag: scans",
+            "cjtag: frames",
+            "jtag-dp: transfers",
+            "adiv5: context, dp-read, dp-write, ap-write, ap-read",
+            "mem-ap: context, mem-read, mem-write",
+            "swd-sessions: sessions",
+            "uart: bytes",
+            "i2c: transfers",
+            "smbus: messages",
+            "can: frames",
+            "spi: transactions",
+            "clock: sessions",
+        ]
+    );
+}
+
 /// A form names each setting by its label: every registered decoder labels every one, in words of
 /// its own, not its key.
 #[test]
