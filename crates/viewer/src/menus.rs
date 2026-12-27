@@ -10,9 +10,8 @@ use escapement_tickwave_egui::keys::Press;
 use escapement_tickwave_egui::panel::menu_item;
 
 use crate::annotation_edit::Elsewhere;
-use crate::capture::{Capture, MERGE_UNEDITED, VIEW};
+use crate::capture::{AS_SAVED, Capture, NO_SETUP, Offer, VIEW};
 use crate::capture_list::Pressed as OfCapture;
-use crate::files::{CAPTURE_SIDECAR, Shown, UNFINISHED_SIDECAR};
 use crate::help::{DOCUMENTATION, Page};
 use crate::keys::{self, APP};
 use crate::look;
@@ -26,10 +25,9 @@ const MENUS: [(&str, Key); 3] = [("File", Key::F), ("View", Key::V), ("Help", Ke
 
 /// What Add a recording… does.
 const ADD: &str = "Add a capture or recording to merge with this one";
-/// What Use the setup of a recording… does, and when it does nothing.
+/// What Use the setup of a recording… does.
 const SETUP: &str =
     "Take the channels' names and order, and the decoders, of a recording you saved";
-const NO_SETUP: &str = "A capture you've just opened takes one, before you save it";
 /// What As it was saved puts back, and As I had it.
 const BACK: &str = "The stretch, the channels and the decoders. The notes stay";
 /// Why an entry is off with nothing open, and while something opens.
@@ -68,7 +66,6 @@ pub(crate) struct Pressed {
 /// What the menus act on, and why some of it can't be done now.
 pub struct On<'a> {
     pub capture: Option<&'a mut Capture>,
-    pub shown: Shown,
     pub face: &'a mut KeptFace,
     pub recent: &'a mut Recent,
     /// Why nothing can be asked now, where a dialog waits for its answer.
@@ -76,6 +73,13 @@ pub struct On<'a> {
     /// Why nothing can be opened now, where nothing can.
     pub busy: Option<&'static str>,
     pub opening: bool,
+}
+
+impl On<'_> {
+    /// Why `offer` can't be done now, where it can't.
+    fn off(&self, offer: Offer) -> Option<&'static str> {
+        (self.capture.as_ref()).map_or(Some(NOTHING_OPEN), |c| c.off(offer))
+    }
 }
 
 /// The menus from frame to frame.
@@ -238,38 +242,28 @@ fn told(ui: &mut Ui, item: impl Widget, says: Option<&str>, off: Option<&str>) -
 
 /// `button` is what opens the menu. Open recent's id, where it can be opened.
 fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Pressed) -> Option<Id> {
-    let nothing = on.capture.is_none().then_some(NOTHING_OPEN);
-    let busy = on.busy;
+    let (asked, busy) = (on.asked, on.busy);
     pressed.pick |= entry(ui, "Open…", Some(keys::OPEN), None, busy);
     let recent = recent(ui, on.recent, busy, pressed);
     pressed.folder = entry(ui, "Open a folder…", None, None, busy);
     pressed.address |= entry(ui, "Open an address…", Some(keys::ADDRESS), None, busy);
-    let annotations = match on.shown {
-        Shown::Capture => Some(CAPTURE_SIDECAR),
-        Shown::Merge => Some(MERGE_UNEDITED),
-        Shown::Unfinished => Some(UNFINISHED_SIDECAR),
-        _ => nothing.or(busy),
-    };
+    let annotations = on.off(Offer::OpenNotes).or(busy);
     pressed.annotations = entry(ui, "Open annotations…", None, None, annotations);
     ui.separator();
-    let alone = on.capture.as_ref().and_then(|c| c.unmergeable());
     let opening = on.opening.then_some(OPENING);
-    let add = nothing.or(alone).or(busy).or(opening);
+    let add = on.off(Offer::Add).or(busy).or(opening);
     pressed.add = entry(ui, "Add a recording…", None, Some(ADD), add);
     pressed.add_folder = entry(ui, "Add an export's folder…", None, None, add);
-    let shaped = matches!(on.shown, Shown::Capture);
-    let setup = (!shaped).then_some(NO_SETUP).or(busy);
+    let setup = (on.capture.as_ref()).map_or(Some(NO_SETUP), |c| c.off(Offer::SetUp));
     let words = "Use the setup of a recording…";
-    pressed.setup = entry(ui, words, None, Some(SETUP), setup);
+    pressed.setup = entry(ui, words, None, Some(SETUP), setup.or(busy));
     ui.separator();
-    let saves = on.capture.as_mut().map(|capture| {
+    if let Some(capture) = &mut on.capture {
         capture.read_notes(ui.ctx());
-        (capture.to_save().err(), capture.uncopied())
-    });
-    let (save, copy) = saves.map_or((nothing, nothing), |(save, copy)| {
-        (save.or(on.asked), copy.or(on.asked))
-    });
-    pressed.save |= entry(ui, "Save", Some(keys::SAVE), None, save);
+    }
+    let save = (on.capture.as_ref()).map_or(Some(NOTHING_OPEN), |c| c.to_save().err());
+    pressed.save |= entry(ui, "Save", Some(keys::SAVE), None, save.or(asked));
+    let copy = on.off(Offer::CopyNotes).or(asked);
     if entry(ui, "Save the sidecar on its own…", None, None, copy) {
         pressed.save_to = Some(Elsewhere::Sidecar);
     }
@@ -277,22 +271,19 @@ fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Pressed) -> Opti
     if entry(ui, words, None, None, copy) {
         pressed.save_to = Some(Elsewhere::Copy);
     }
-    let picture = on.capture.as_ref().and_then(|c| c.unpictured());
-    if entry(ui, "Save a picture…", None, None, nothing.or(picture))
+    if entry(ui, "Save a picture…", None, None, on.off(Offer::Picture))
         && let Some(capture) = &mut on.capture
     {
         capture.picture = Picture::Asked;
     }
-    let export = on.capture.as_ref().and_then(|c| c.unexported());
-    if entry(ui, "Export…", None, None, nothing.or(export))
+    if entry(ui, "Export…", None, None, on.off(Offer::Export))
         && let Some(capture) = &mut on.capture
     {
         capture.exporting = Some(capture.export_form(button));
     }
     ui.separator();
-    let back = on.capture.as_ref().map(|c| c.back_entry());
-    let (words, off) = back.unwrap_or(("As it was saved", nothing));
-    if entry(ui, words, None, Some(BACK), off)
+    let words = (on.capture.as_ref()).map_or(AS_SAVED, |c| c.back_words());
+    if entry(ui, words, None, Some(BACK), on.off(Offer::GoBack))
         && let Some(capture) = &mut on.capture
     {
         capture.go_back(ui.ctx());

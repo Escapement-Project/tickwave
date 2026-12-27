@@ -707,12 +707,7 @@ impl Document {
         self.unwritten.as_deref()
     }
 
-    /// Why the notes can't be saved elsewhere now, where they can't.
-    pub fn uncopied(&self) -> Option<&'static str> {
-        self.held.then_some(HELD).or_else(|| self.occupied())
-    }
-
-    /// Why the form can't be given another note now, where it can't.
+    /// Why the form can't be given another note now, nor the notes saved, where they can't.
     pub fn occupied(&self) -> Option<&'static str> {
         if !self.idle() {
             Some(UNDER_WAY)
@@ -724,7 +719,7 @@ impl Document {
 
     /// Why Save writes nothing now, where it doesn't.
     pub fn unsaved(&self) -> Option<&'static str> {
-        (self.uncopied()).or((!self.changed()).then_some(NOTHING_TO_SAVE))
+        (self.occupied()).or((!self.changed()).then_some(NOTHING_TO_SAVE))
     }
 
     /// What the last change that wrote a copy says of it.

@@ -9,12 +9,12 @@ use escapement_tickwave_egui::view::format::annotations::{Analysis, View};
 use escapement_tickwave_egui::view::{ChannelInfo, Recording};
 use escapement_tickwave_egui::{TraceState, Window, Y};
 
-use super::{Capture, Stage, UNFINISHED, UNSAVED, analog, bundled_hand, lane};
+use super::{Capture, Stage, analog, bundled_hand, lane};
 use crate::carry;
 use crate::left::{Changed, Leaving, Left};
 use crate::side::Tab;
 
-const AS_SAVED: &str = "As it was saved";
+pub const AS_SAVED: &str = "As it was saved";
 
 /// What the recording's stored view says of the rows and the stretch, by the recording it is of.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -128,18 +128,18 @@ impl Capture {
         matches!(self.stage, Stage::Recording | Stage::Saved(_))
     }
 
-    /// The File menu's entry that puts the view and the decoders back as they were saved, and pressed
-    /// again, as the reader had them: its words, and why it's off.
-    pub fn back_entry(&self) -> (&'static str, Option<&'static str>) {
-        if !self.recorded() {
-            let followed = self.stage.followed().map(|_| UNFINISHED);
-            return (AS_SAVED, Some(followed.unwrap_or(UNSAVED)));
+    /// The words of the File menu's entry that puts the view and the decoders back as they were
+    /// saved, and pressed again, as the reader had them.
+    pub fn back_words(&self) -> &'static str {
+        match self.before.is_some() && self.unchanged() {
+            true => "As I had it",
+            false => AS_SAVED,
         }
-        match (self.changes() == Left::default(), &self.before) {
-            (false, _) => (AS_SAVED, None),
-            (true, Some(_)) => ("As I had it", None),
-            (true, None) => (AS_SAVED, Some("Nothing differs from how it was saved")),
-        }
+    }
+
+    /// The view and the decoders are as they were saved.
+    pub(super) fn unchanged(&self) -> bool {
+        self.changes() == Left::default()
     }
 
     /// What that entry does. The notes, the cursors and the panel stay.

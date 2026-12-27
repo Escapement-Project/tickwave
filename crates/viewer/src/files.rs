@@ -5,7 +5,6 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
-use crate::capture::MERGE_UNEDITED;
 use crate::source::{self, Hand, Item, Source};
 
 pub const NOTHING_HERE: &str = "There's nothing here to open or convert. Open a .tickwave \
@@ -25,27 +24,6 @@ fn dsview_own(name: &str) -> String {
 }
 pub const SIDECAR_ALONE: &str =
     "Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.";
-/// Why a shaped capture takes no sidecar: Open annotations…'s words while it is off, and a sidecar
-/// dropped over the capture's.
-pub const CAPTURE_SIDECAR: &str = "A capture takes no sidecar: notes on it go in the editor, and \
-                                   Save carries them into the recording.";
-
-/// Why a recording that another program is still writing takes none, for the same two.
-pub const UNFINISHED_SIDECAR: &str =
-    "The recording isn't finished: open its annotations once it is.";
-
-/// What is shown as a set is taken.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shown {
-    Nothing,
-    Recording,
-    /// One that another program is still writing, which takes no sidecar.
-    Unfinished,
-    /// A capture shaped, which takes no sidecar.
-    Capture,
-    /// A merge being made, which has no annotations to edit.
-    Merge,
-}
 
 /// What a set takes, its files by their places in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,14 +103,15 @@ fn zipped(names: &[String]) -> Option<(Vec<usize>, Vec<usize>)> {
     (!zips.is_empty()).then(|| (zips, places(names, &|n| !ends(n, ZIP))))
 }
 
-/// What the files named `names` open as, with `shown` shown already.
-pub fn taken(names: &[String], shown: Shown) -> Taken {
+/// What the files named `names` open as. `alone` is whether what's shown takes a sidecar chosen
+/// alone, or why not.
+pub fn taken(names: &[String], alone: Result<(), &'static str>) -> Taken {
     if let Some((zips, rest)) = zipped(names) {
         return Taken::Unzip { zips, rest };
     }
     let sidecars = places(names, &sidecar);
-    let alone = !names.is_empty() && sidecars.len() == names.len();
-    if !(names.iter().any(|n| recording(n)) || alone) {
+    let only_sidecars = !names.is_empty() && sidecars.len() == names.len();
+    if !(names.iter().any(|n| recording(n)) || only_sidecars) {
         if names.iter().any(|n| ends(n, CAPTURE)) {
             return Taken::Convert;
         }
@@ -143,12 +122,10 @@ pub fn taken(names: &[String], shown: Shown) -> Taken {
         .filter(|&i| toml(&names[i]))
         .collect();
     if recordings.is_empty() {
-        return match (shown, tomls.as_slice()) {
-            (Shown::Capture, _) => Taken::Refuse(CAPTURE_SIDECAR.into()),
-            (Shown::Merge, _) => Taken::Refuse(MERGE_UNEDITED.into()),
-            (Shown::Unfinished, _) => Taken::Refuse(UNFINISHED_SIDECAR.into()),
-            (Shown::Recording, &[hand]) => Taken::Annotate { hand },
-            _ => Taken::Refuse(SIDECAR_ALONE.into()),
+        return match (alone, tomls.as_slice()) {
+            (Ok(()), &[hand]) => Taken::Annotate { hand },
+            (Ok(()), _) => Taken::Refuse(SIDECAR_ALONE.into()),
+            (Err(why), _) => Taken::Refuse(why.into()),
         };
     }
     let jsonl: Vec<usize> = (sidecars.iter().copied())
@@ -429,6 +406,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::capture::{CAPTURE_SIDECAR, MERGE_UNEDITED};
 
     /// `t` with each place given as the name there, as files.json names them.
     fn named(t: &Taken, names: &[String]) -> Value {
@@ -481,13 +459,13 @@ mod tests {
                 let names: Vec<String> = (a["names"].as_array().unwrap().iter())
                     .map(|n| n.as_str().unwrap().to_owned())
                     .collect();
-                let shown = match (a["shaped"].as_str(), a["shown"].as_bool()) {
-                    (Some("capture"), _) => Shown::Capture,
-                    (Some("merge"), _) => Shown::Merge,
-                    (_, Some(true)) => Shown::Recording,
-                    _ => Shown::Nothing,
+                let alone = match (a["shaped"].as_str(), a["shown"].as_bool()) {
+                    (Some("capture"), _) => Err(CAPTURE_SIDECAR),
+                    (Some("merge"), _) => Err(MERGE_UNEDITED),
+                    (_, Some(true)) => Ok(()),
+                    _ => Err(SIDECAR_ALONE),
                 };
-                let t = taken(&names, shown);
+                let t = taken(&names, alone);
                 let all =
                     |is: &[usize]| Value::Array(is.iter().map(|&i| json!(names[i])).collect());
                 let got = match row["fn"].as_str().unwrap() {

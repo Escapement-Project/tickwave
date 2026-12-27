@@ -8,6 +8,7 @@ mod handed;
 mod left;
 mod navigating;
 mod notes_tab;
+mod off;
 mod panel;
 mod readout;
 mod right_click;
@@ -38,9 +39,13 @@ pub use self::channels::Ticked;
 use self::cursor_time::Typing;
 use self::decoding::Decoding;
 use self::folding::Folding;
-pub use self::followed::{FOLLOWING, GROWING, QUIET, UNFINISHED};
+pub use self::followed::{FOLLOWING, GROWING, QUIET};
+pub use self::left::AS_SAVED;
 use self::left::Stored;
 use self::navigating::Navigating;
+#[cfg(test)]
+pub use self::off::{CAPTURE_SIDECAR, MERGE_UNEDITED, UNFINISHED, UNFINISHED_SIDECAR};
+pub use self::off::{NO_SETUP, Offer, Saves};
 use self::right_click::RightClick;
 pub use self::showing::Showing;
 pub use self::stage::Stage;
@@ -77,23 +82,6 @@ pub const VIEW: [(&str, egui::Key); 3] = [
 ];
 /// The Fit entry's words while a persistence view shows: the web view's.
 const FIT_AROUND: &str = "Fit the window around each occurrence";
-/// Why an entry of the menus is off.
-const UNSAVED: &str = "Save it as a recording first";
-const NO_CHANNEL: &str = "Choose a channel to display first";
-const SAVING: &str = "It's being saved";
-const BY_ADDRESS: &str =
-    "A recording opened by its address can't be merged: download it, then open the file";
-const UNREAD: &str = "The notes are being read";
-const UNREADABLE: &str = "The notes couldn't be read: New… in Annotations says why";
-
-/// What Save writes.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Saves {
-    /// The notes, where they are kept.
-    Notes,
-    /// A capture, or a merge, as a recording.
-    Capture,
-}
 
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
@@ -241,9 +229,6 @@ fn scroll_names(ui: &egui::Ui, shown: &Shown) {
 /// The lane's words while editing where no annotation lies on a channel shown: the web's
 /// `EMPTY_LANE`.
 const EMPTY_LANE: &str = "No annotations on the channels shown";
-/// Why Edit is off on a merge being made, which the page hides its editor's control for.
-pub const MERGE_UNEDITED: &str =
-    "A merge being made has no annotations to edit: Save it, then edit the recording Save writes.";
 
 impl Capture {
     /// The recording at `path`, with the sidecar `annotations` or the one beside it; or why it
@@ -946,19 +931,6 @@ impl Capture {
         })
     }
 
-    /// Why no other recording can be added to merge with this one, where none can.
-    pub fn unmergeable(&self) -> Option<&'static str> {
-        if matches!(self.source, Source::Url(_)) {
-            return Some(BY_ADDRESS);
-        }
-        if self.stage.followed().is_some() {
-            return Some(UNFINISHED);
-        }
-        (self.stage.shaping())
-            .is_some_and(Shaping::saving)
-            .then_some(SAVING)
-    }
-
     /// The notes have changes that a Save of their own writes: a capture's go into the recording
     /// its own Save writes.
     pub fn notes_changed(&self) -> bool {
@@ -983,37 +955,10 @@ impl Capture {
         }
     }
 
-    /// What Save writes now, or why it writes nothing.
-    pub fn to_save(&self) -> Result<Saves, &'static str> {
-        match (self.stage.shaping(), self.annotating.editing.document()) {
-            (Some(shaping), _) if shaping.saving() => Err(SAVING),
-            (Some(_), _) => Ok(Saves::Capture),
-            (None, _) if self.stage.followed().is_some() && self.editing_changed() => {
-                Err(UNFINISHED)
-            }
-            (None, Some(notes)) => notes.unsaved().map_or(Ok(Saves::Notes), Err),
-            (None, None) => Err(annotation_edit::NOTHING_TO_SAVE),
-        }
-    }
-
     /// Has the notes read, where nothing has: the File menu, which saves them elsewhere.
     pub fn read_notes(&mut self, ctx: &egui::Context) {
-        if self.unnoted().is_none() && matches!(self.annotating.editing, Editing::Idle) {
+        if self.off(Offer::Annotate).is_none() && matches!(self.annotating.editing, Editing::Idle) {
             self.open_document(ctx);
-        }
-    }
-
-    /// Why the notes can't be saved elsewhere now, where they can't.
-    pub fn uncopied(&self) -> Option<&'static str> {
-        match (&self.stage, self.annotating.editing.document()) {
-            (Stage::Merge { .. }, _) => Some(MERGE_UNEDITED),
-            (Stage::Shaped(_), _) => Some(annotation_edit::HELD),
-            (Stage::Followed(_), _) => Some(UNFINISHED),
-            (_, None) => Some(match self.annotating.editing {
-                Editing::Failed(_) => UNREADABLE,
-                _ => UNREAD,
-            }),
-            (_, Some(notes)) => notes.uncopied(),
         }
     }
 
@@ -1642,22 +1587,6 @@ impl Capture {
         self.decoding.decode.as_mut()?.1.panel.take_export()
     }
 
-    /// Why there's nothing to take a picture of, where there isn't.
-    pub fn unpictured(&self) -> Option<&'static str> {
-        self.nothing_shown().then_some(NO_CHANNEL)
-    }
-
-    /// Why Export… has nothing to write, where it hasn't.
-    pub fn unexported(&self) -> Option<&'static str> {
-        if self.stage.shaping().is_some() {
-            Some(UNSAVED)
-        } else if self.stage.followed().is_some() {
-            Some(UNFINISHED)
-        } else {
-            (self.traces.is_empty() && self.lanes.is_empty()).then_some(NO_CHANNEL)
-        }
-    }
-
     /// Export…'s form for what the view shows, opened by `opener`.
     pub fn export_form(&self, opener: egui::Id) -> export_form::Form {
         let shown: Vec<String> = (self.order.iter())
@@ -1680,9 +1609,14 @@ impl Capture {
         )
     }
 
+    /// No channel has a row.
+    fn no_rows(&self) -> bool {
+        self.traces.is_empty() && self.lanes.is_empty()
+    }
+
     /// No plot is drawn. A persistence view shows its table's channels, whichever the reader chose.
     fn nothing_shown(&self) -> bool {
-        self.traces.is_empty() && self.lanes.is_empty() && self.folding.persistence.is_none()
+        self.no_rows() && self.folding.persistence.is_none()
     }
 
     /// Draws the plot in `ui`, and gives the graph, where there is one. `tab` is the panel's, open

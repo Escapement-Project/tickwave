@@ -7,8 +7,8 @@ use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::panel::{back_to, menu_item};
 use escapement_tickwave_egui::split::Split;
 
-use super::Capture;
 use super::right_click::On;
+use super::{Capture, Offer};
 use crate::annotation_edit::{Document, Plot};
 use crate::look;
 use crate::navigation::{Asked, READING};
@@ -45,8 +45,7 @@ impl Capture {
             return;
         }
         look::head(ui, "Annotations", None, |ui| {
-            let document = self.annotating.editing.document();
-            let off = (self.unnoted()).or_else(|| document.and_then(Document::occupied));
+            let off = self.off(Offer::NewNote);
             let new = ui.add_enabled(off.is_none(), Button::new("New…"));
             if (new.on_disabled_hover_text(off.unwrap_or_default())).clicked() {
                 self.new_note(ui.ctx());
@@ -157,7 +156,7 @@ impl Capture {
             let says = if navigation.reading() {
                 READING
             } else if navigation.is_empty() {
-                self.unnoted().unwrap_or(NONE_YET)
+                self.off(Offer::Annotate).unwrap_or(NONE_YET)
             } else {
                 NONE_CHOSEN
             };

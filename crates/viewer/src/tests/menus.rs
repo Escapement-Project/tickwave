@@ -218,7 +218,7 @@ fn the_file_menu_has_the_notes_read() {
         "Save a copy of the recording with the notes…",
     ];
     let capture = app.capture.as_ref().unwrap();
-    assert!(capture.document().is_none() && capture.uncopied().is_some());
+    assert!(capture.document().is_none() && capture.off(Offer::CopyNotes).is_some());
     after(&mut app, &ctx, WIDE, vec![alt(Key::F)]);
     noted(&mut app, &ctx);
     let nodes = after(&mut app, &ctx, WIDE, vec![]);

@@ -60,7 +60,7 @@ use std::time::SystemTime;
 use annotation_edit::{Elsewhere, NOTHING_TO_SAVE};
 use asked::Asking;
 use browser::Served;
-use capture::{Capture, Saves, Stage};
+use capture::{Capture, Offer, Saves, Stage};
 use capture_list::{Listed, Pressed as BarPressed};
 use clap::Parser;
 use eframe::egui::{self, Context, Ui};
@@ -73,7 +73,7 @@ use escapement_tickwave_import::repair;
 use escapement_tickwave_viewing::Places;
 use escapement_tickwave_viewing::open::hand_over;
 use explain::Failure;
-use files::{Added, Set, Shown, Taken};
+use files::{Added, SIDECAR_ALONE, Set, Taken};
 use handed::Handed;
 use help::{Help, Page};
 use http::Http;
@@ -511,7 +511,7 @@ impl App {
                 }
                 return;
             }
-            let taken = files::taken(&[filename(&capture)], Shown::Nothing);
+            let taken = files::taken(&[filename(&capture)], Err(SIDECAR_ALONE));
             match taken {
                 Taken::Convert | Taken::Unzip { .. } => return self.take(ctx, vec![capture], None),
                 _ => {
@@ -684,23 +684,16 @@ impl App {
         }
     }
 
-    /// What is shown, as a set of files is taken over it.
-    fn shown(&self) -> Shown {
-        match &self.capture {
-            None => Shown::Nothing,
-            Some(c) => match c.stage {
-                Stage::Merge { .. } => Shown::Merge,
-                Stage::Shaped(_) => Shown::Capture,
-                Stage::Followed(_) => Shown::Unfinished,
-                Stage::Recording | Stage::Saved(_) => Shown::Recording,
-            },
-        }
+    /// What the files named `names` open as, over what's shown.
+    fn taken(&self, names: &[String]) -> Taken {
+        let off = (self.capture.as_ref()).map_or(Some(SIDECAR_ALONE), |c| c.off(Offer::OpenNotes));
+        files::taken(names, off.map_or(Ok(()), Err))
     }
 
     /// Why the files at `paths`, dropped, can't be opened over what is shown, where they can't.
     fn refused(&self, paths: &[PathBuf]) -> Option<Cow<'static, str>> {
         let names: Vec<String> = paths.iter().map(|p| filename(p)).collect();
-        match files::taken(&names, self.shown()) {
+        match self.taken(&names) {
             Taken::Refuse(say) => Some(say),
             _ => None,
         }
@@ -758,7 +751,7 @@ impl App {
     fn take_items(&mut self, ctx: &Context, items: Vec<Item>, folder: Option<String>) {
         self.set = None;
         let names: Vec<String> = items.iter().map(|i| i.name.clone()).collect();
-        let taken = files::taken(&names, self.shown());
+        let taken = self.taken(&names);
         let shown = self.capture.as_ref().map(|c| c.source.clone());
         match taken {
             Taken::Open { recording, sidecar } => {
@@ -1278,7 +1271,7 @@ impl App {
             return;
         };
         let saves = match to {
-            Some(_) => capture.uncopied().map_or(Ok(Saves::Notes), Err),
+            Some(_) => capture.off(Offer::CopyNotes).map_or(Ok(Saves::Notes), Err),
             None => capture.to_save(),
         };
         match asked.map_or(saves, Err) {

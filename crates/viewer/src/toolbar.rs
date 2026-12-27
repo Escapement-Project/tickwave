@@ -66,10 +66,9 @@ impl App {
             .show(ui, |ui| {
                 self.asking.mark(ui, 12.0);
                 ui.horizontal_wrapped(|ui| {
-                    let (asked, busy, shown) = (self.asked(), self.busy(), self.shown());
+                    let (asked, busy) = (self.asked(), self.busy());
                     let on = On {
                         capture: self.capture.as_mut(),
-                        shown,
                         face: &mut self.face,
                         recent: &mut self.recent,
                         asked,

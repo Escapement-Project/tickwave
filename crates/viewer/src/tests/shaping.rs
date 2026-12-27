@@ -465,7 +465,8 @@ fn trim_to_the_selection_trims_every_channel() {
 /// for files that can't open at all.
 #[test]
 fn a_shaped_capture_takes_no_sidecar() {
-    use crate::files::{CAPTURE_SIDECAR, NOTHING_HERE};
+    use crate::capture::CAPTURE_SIDECAR;
+    use crate::files::NOTHING_HERE;
     let (ctx, mut app) = shaped();
     let clk = channel(&app, "digital_4_0");
     let shaping = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();

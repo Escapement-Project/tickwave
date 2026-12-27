@@ -7,7 +7,7 @@ use eframe::egui::{Align, Button, Label, Layout, RichText, ScrollArea, TextStyle
 use escapement_tickwave_desktop::{self as desktop, Role, text};
 use serde::{Deserialize, Serialize};
 
-use crate::files::{self, CaptureFiles, Kind, Shown, Taken};
+use crate::files::{self, CaptureFiles, Kind, SIDECAR_ALONE, Taken};
 use crate::source::{At, Item, filename};
 use crate::{EMPTY_WIDTH, HINT, http, is_address, keys, own_files, settings_problem};
 
@@ -260,7 +260,7 @@ pub fn capture(chosen: &CaptureFiles, items: &[Item]) -> Option<String> {
         && let Ok(own) = own_files(folder)
     {
         let names: Vec<String> = own.iter().map(|p| filename(p)).collect();
-        let all = matches!(files::taken(&names, Shown::Nothing), Taken::Convert)
+        let all = matches!(files::taken(&names, Err(SIDECAR_ALONE)), Taken::Convert)
             && files::capture(&names, None).is_ok_and(|c| c.files.len() == of.len());
         if all {
             return file(folder);

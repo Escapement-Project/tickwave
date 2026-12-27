@@ -26,7 +26,6 @@ use escapement_tickwave_desktop::KeptFace;
 use escapement_tickwave_import::sidecar;
 
 use super::*;
-use crate::files::Shown;
 use crate::lines::WAITING;
 use crate::menus::{Menus, On, Pressed};
 use crate::side::Size;
@@ -93,7 +92,6 @@ fn window(
     ui.horizontal_wrapped(|ui| {
         let on = On {
             capture: Some(&mut *capture),
-            shown: Shown::Recording,
             face: &mut KeptFace::load(None),
             recent: &mut crate::recent::Recent::default(),
             asked: None,
