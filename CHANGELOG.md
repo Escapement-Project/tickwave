@@ -77,7 +77,8 @@ the plot took it before. A cursor that's out of sight leaves its flag at that ed
 brings the cursor into view.
 
 In the web viewer, a decoder's row shows its errors, whose own rows are shut away at first. The transfer
-that nobody answered is marked in red and says "No answer from 0x48".
+that nobody answered is marked in red and says "No answer from 0x48". The strip marks every error of
+the capture along its foot, wherever you are in it.
 
 For pages that style the parts, `strip` and `cursor-flag` are new, and `cursor-time` is the time on a
 flag. `--fault-ink` and `--fault-fill` colour an error's words and its marks, `--attention-ink` unless

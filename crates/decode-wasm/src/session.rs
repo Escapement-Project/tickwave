@@ -1146,6 +1146,15 @@ impl Session {
         })
     }
 
+    /// Where each error of analysis `a` starts on the axis, in order of time: what a view marks.
+    pub fn error_ticks(&self, a: usize) -> Vec<f64> {
+        let r = &self.running;
+        let found = r.errors().map_or(&[][..], |e| e.found());
+        (found.iter().filter(|e| e.lane == a))
+            .map(|e| r.lanes[a].map.axis_saturating(e.item.start) as f64)
+            .collect()
+    }
+
     /// Rows `rows` of the errors, in order of time, each as `list` gives an item, with the place of
     /// its `analysis`. More may come between those from `at` on (`errors`). Null where none were
     /// asked for.

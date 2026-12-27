@@ -107,6 +107,9 @@ export interface BindOptions {
   readonly generators?: readonly string[];
   /** The channels the recording is read moved or trimmed: none unless given. */
   readonly shape?: Shape;
+  /** Finds every error of the capture, behind the windows asked for: the progress pushes say where
+   * that stands (`Errors`). */
+  readonly errors?: boolean;
   readonly signal?: AbortSignal;
 }
 

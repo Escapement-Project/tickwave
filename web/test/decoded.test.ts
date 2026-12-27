@@ -502,6 +502,24 @@ test("an error that happened to nothing in the decoder's row is an item there, o
   assert.deepEqual(viewed([{ ...held, wrong: ERROR(false) }]).boxes, []);
 });
 
+test("a decoder's row that only counts its items has a mark at its foot at each error the capture's search found", () => {
+  const counts = (lanes: number[]) => answer(null, lanes.map((lane) => ({ lane, lanes: 1, counts: [1, 0], marked: [0, 0] })));
+  const marks = (lane: LaneAnswer, listed = true): number[][] => {
+    const { ctx, fills } = recorder();
+    drawTracks({
+      ctx, palette, rows: [{ analysis: 0, spec: I2C, places: [{ lane: 0, lanes: 1, bits: null, top: 0, height: 28 }], listed }],
+      answers: [{ lane, columns: { x0: 0, per: 50, count: 2 } }], errors: [[-40, 10, 10.2, 60, 400]],
+      plotLeft: 0, plotRight: 100, dpr: 1, view: { start: 0, end: 100 }, timebase: { num: 1_000_000_000, den: 1 },
+      xAt: (t) => t, measure, font: () => "", labelPx: 12, openMark: true, roleColour: () => null, selected: null,
+    });
+    return fills.filter((f) => f.style === palette.faultFill).map((f) => [f.x, f.y, f.w, f.h]);
+  };
+  assert.deepEqual(marks(counts([0])), [[9, 24, 3, 4], [59, 24, 3, 4]]);
+  // Where it draws its items, they say so themselves, and an inset has no such row.
+  assert.deepEqual(marks(counts([2])), []);
+  assert.deepEqual(marks(counts([0]), false), []);
+});
+
 test("a track laid out from a window keeps only the rows it holds an item in, each as many lanes high as its items take", () => {
   // An SWD request's window: its transfer and the request, none after the acknowledge, no error.
   const swd = windowLayout(SWD, answer([item(0, 0), item(1, 1)]));

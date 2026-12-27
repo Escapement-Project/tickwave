@@ -889,7 +889,7 @@ browser's own colours for any that your page doesn't set:
 | `--hair`, `--rule` | dividers; the outlines of controls |
 | `--wash` | what the pointer is on |
 | `--attention-ink` | a line that says something's wrong |
-| `--fault-ink`, `--fault-fill` | an error in a decoder's row: its words, and its marks. `--attention-ink` unless you set them |
+| `--fault-ink`, `--fault-fill` | an error in a decoder's row and on the strip: its words, and its marks. `--attention-ink` unless you set them |
 | `--series-<name>` | the traces, with `series="<name>"`, and a trace in a shared row whose sidecar names that series |
 | `--font-text`, `--font-figures` | labels; the readouts' figures |
 | `--tickwave-line-weight` | how thick the traces are, in pixels, 1.5 unless you set it. The chart doesn't read it |
@@ -1237,7 +1237,8 @@ as one with several edges in the pixel, says nothing. An overlaid row leaves it 
 A decoder's row marks what went wrong with what it shows, whose own rows are shut away at first. The
 item has the fault colour along its foot, and its words say the error with its own, as "Write 0x48,
 0 bytes: No answer from 0x48", or the error's alone where both don't fit. The names column says the
-error first too. An error with no item at its time is drawn in the row itself.
+error first too. An error with no item at its time is drawn in the row itself. Where the row only
+counts its items, it has a mark at its foot at each error the strip shows.
 
 The dots before a name move its row among the others, a decoder with its wires and all that stands on
 it. Drag them, or focus them and press the up and down arrows. Escape puts back what is being
@@ -1366,7 +1367,10 @@ all of it with Shift. Home and End go to the start and the end of the recording,
 zoom.
 
 It marks the cursors with dashed lines, and the selection and the item selected in a decoder's row
-with bars along its top.
+with bars along its top. Along its foot is every error of the capture, a mark each, or one for all
+those within a pixel. The view looks for them once the window's decoded, and the foot is hatched
+where it hasn't yet. With a decode record it reads only the blocks around them. It keeps the first
+10,000, and past those the foot stays hatched.
 
 Beside the strip are three buttons: back to the window before, forward again, and the whole capture.
 In a view under 640 pixels wide they're on the toolbar. Back goes to where the view last rested for

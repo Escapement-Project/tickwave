@@ -279,3 +279,44 @@ test("a bus's activity stays in the strip when a decoder folds its wires away", 
   await page.waitForTimeout(300);
   expect(await active()).toBe(before);
 });
+
+test("every error of the capture stands at the strip's foot, over its decoder's row at the whole recording and wherever the window is", async ({ page }) => {
+  await page.goto(`${VIEW}?open&src=fixtures/i2c.tickwave&wheel=zoom&style=${encodeURIComponent("--fault-fill: rgb(255, 0, 254)")}`);
+  const view = page.locator("#v");
+  await settled(view);
+  /** The stretches of `canvas` with the fault colour in them, CSS px along it. */
+  const marked = (canvas: string) =>
+    view.evaluate((v, canvas) => {
+      const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(canvas)!;
+      const s = c.width / c.getBoundingClientRect().width;
+      const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+      const columns = new Set<number>();
+      for (let i = 0; i < d.length; i += 4) if (d[i] === 255 && d[i + 1] === 0 && d[i + 2] === 254) columns.add((i / 4) % c.width);
+      const runs: [number, number][] = [];
+      for (const x of [...columns].sort((a, b) => a - b)) {
+        const last = runs.at(-1);
+        if (last && x <= last[1] + 1) last[1] = x;
+        else runs.push([x, x]);
+      }
+      return runs.map(([a, b]) => [a / s, (b + 1) / s]);
+    }, canvas);
+  expect(await marked(".strip canvas")).toEqual([]);
+  await view.evaluate((v) => void ((v as unknown as { recipe: string }).recipe = '[[decode]]\nid = "i2c"\ndecoder = "i2c"\nversion = 1\ninputs = { SCL = "SCL", SDA = "SDA" }\n'));
+  await expect.poll(async () => (await marked(".strip canvas")).length).toBe(2);
+  await settled(view);
+  const errors = await marked(".strip canvas");
+  // The row's come with the window's answer, along each transfer it happened to; the strip's from the
+  // search, where the error starts.
+  const left = await view.evaluate((v) => v.shadowRoot!.querySelector(".strip")!.getBoundingClientRect().x - v.shadowRoot!.querySelector(".drawing")!.getBoundingClientRect().x);
+  const own = await marked(".drawing");
+  expect(own).toHaveLength(2);
+  for (const [i, [a, b]] of errors.entries()) {
+    expect(left + b).toBeGreaterThan(own[i][0]);
+    expect(left + a).toBeLessThan(own[i][1]);
+  }
+  const { end } = await shown(view);
+  await view.evaluate((v, end) => (v as View).setWindow(0, end / 10), end);
+  await settled(view);
+  expect(await marked(".drawing")).toEqual([]);
+  expect(await marked(".strip canvas")).toEqual(errors);
+});

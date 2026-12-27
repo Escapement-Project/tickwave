@@ -122,6 +122,8 @@ export interface Decoded {
   /** The channels whose items a decode only counts here, so nothing says who drives them: a view
    * draws them in no driver's colour. */
   readonly counted?: ReadonlySet<string>;
+  /** Where each track's errors start, as far as a search of the whole capture has found them. */
+  readonly errors?: readonly ArrayLike<number>[];
 }
 
 export const NOTHING_DECODED: Decoded = { specs: [], order: null, answers: [], kept: null, paint: new Map() };
@@ -280,6 +282,7 @@ export interface DrawTracks {
   readonly answers: readonly (TrackAnswer | null)[];
   /** The answer drawn before, where the view still shows what it drew outside the last's window. */
   readonly kept?: KeptAnswers | null;
+  readonly errors?: readonly ArrayLike<number>[];
   readonly plotLeft: number;
   readonly plotRight: number;
   /** Device pixels in a CSS pixel. */
@@ -433,6 +436,7 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
     ctx.save();
     if (a.provisional) ctx.globalAlpha *= PALE;
     if (a.density) density(d, row, answer);
+    if (a.density && row.listed) errorMarks(d, row, a.density, d.errors?.[k] ?? []);
     // A crowded track's rows of summary kinds, beside the others' counts.
     if (a.items) items(d, k, row, a, boxes);
     ctx.restore();
@@ -541,6 +545,23 @@ function density(d: DrawTracks, row: TrackRow, answer: TrackAnswer): void {
     ctx.lineTo(d.plotRight, y);
     ctx.stroke();
     ctx.setLineDash([]);
+  }
+}
+
+/** Marks the foot of the row that stands for a decoder at each error, where it only counts its
+ * items, so none says it. */
+function errorMarks(d: DrawTracks, row: TrackRow, counts: NonNullable<LaneAnswer["density"]>, errors: ArrayLike<number>): void {
+  const lead = row.spec.lead ?? 0;
+  const place = placeOf(row, lead);
+  if (!place || !counts.rows.some((r) => r.lane === lead)) return;
+  d.ctx.fillStyle = d.palette.faultFill;
+  let last = -Infinity;
+  for (let i = 0; i < errors.length; i++) {
+    const x = Math.round(d.xAt(errors[i]));
+    if (x > d.plotRight) break;
+    if (x < d.plotLeft || x === last) continue;
+    d.ctx.fillRect(x - 1, place.top + place.height - FOOT - 1, FOOT, FOOT + 1);
+    last = x;
   }
 }
 

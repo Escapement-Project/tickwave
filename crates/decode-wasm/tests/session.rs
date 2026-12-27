@@ -5680,3 +5680,24 @@ fn turnaround_of(s: &Session) -> Value {
     let settings = settings.as_array().unwrap();
     settings.iter().find(|x| x["name"] == "turnaround").unwrap()["value"].clone()
 }
+
+/// What a view marks along the recording: where each of an analysis's errors starts, and none of
+/// another's.
+#[test]
+fn the_errors_say_where_each_analysis_has_its_own() {
+    let recipe = twice();
+    let (served, held, mut s) =
+        errors_of(&faulted(2_000, &[500, 1_500]), &recipe, BindWith::default());
+    assert_eq!(s.error_ticks(0), Vec::<f64>::new(), "none found yet");
+    errors_over(&mut s, &held, &served.bytes);
+    let page = s.error_rows(0..100);
+    let rows = page["rows"].as_array().unwrap();
+    for a in 0..s.analyses()["analyses"].as_array().unwrap().len() {
+        let own: Vec<f64> = (rows.iter().filter(|r| r["analysis"] == a))
+            .map(|r| r["start"].as_f64().unwrap())
+            .collect();
+        assert_eq!(s.error_ticks(a), own, "analysis {a}");
+    }
+    assert_eq!(rows.len(), 4);
+    assert_eq!(s.error_ticks(9), Vec::<f64>::new());
+}

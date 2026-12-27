@@ -1512,6 +1512,7 @@ export class Plot {
             rows: l.decoded,
             answers: this.decoded.answers,
             kept: this.decoded.kept,
+            errors: this.decoded.errors,
             plotLeft: l.plotLeft,
             plotRight: l.plotRight,
             dpr,

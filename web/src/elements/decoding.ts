@@ -310,6 +310,9 @@ export class Decoding {
         this.#panel.refresh();
         this.#panel.progressed();
         this.#dialog.refresh();
+        if (decode.errors?.ticks === plot.decoded.errors) return;
+        plot.decoded = { ...plot.decoded, errors: decode.errors?.ticks };
+        plot.invalidate();
       },
       decoders: (changed) => {
         if (this.#decode === decode) this.#decodersChanged(decode, changed);
@@ -326,7 +329,7 @@ export class Decoding {
         this.#host.layout(true);
       },
       recovered: (message) => this.#host.recovered(message),
-    }, { generators: d.generators, shape });
+    }, { generators: d.generators, shape, errors: true });
     this.#decode = decode;
     void decode.ready.then(async (bound) => {
       if (this.#decode !== decode) return;
@@ -478,6 +481,13 @@ export class Decoding {
     const out = indexAnnotations(list, r.errors, r.partial, r.declared, r.notes, r.decode);
     this.#merged = { from: r, aliases, out };
     return out;
+  }
+
+  /** How far along the recording every error is found: null once it is searched whole, or where
+   * nothing searches it. */
+  get searched(): number | null {
+    const errors = this.#decode?.errors;
+    return errors && (!errors.over || errors.full) ? errors.at : null;
   }
 
   /** Each alias among the annotations, by id: its anchor and its look. */

@@ -614,8 +614,8 @@ export class TickwaveView extends TickwaveElement {
       info: () => this.#loaded?.info ?? null,
       whole: () => ({ start: this.#start(), end: this.#extent() }),
       marks: () => ({
-        errors: NO_ERRORS,
-        searched: null,
+        errors: this.#plot.decoded.errors ?? NO_ERRORS,
+        searched: this.#decoding.searched,
         picked: middleOf(this.#decoding.selectedFull ?? this.#noteAt(this.#plot.focus)),
         selection: this.#plot.selection,
         cursors: this.#plot.cursors,
