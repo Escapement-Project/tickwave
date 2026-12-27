@@ -1949,6 +1949,7 @@ name = "escapement-tickwave-format"
 version = "0.3.0"
 dependencies = [
  "blake3",
+ "fastrand",
  "postcard",
  "rayon",
  "serde",

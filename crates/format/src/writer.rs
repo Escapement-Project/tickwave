@@ -258,6 +258,10 @@ const EDGES_AT_ONCE: usize = 1 << 14;
 /// The most samples `Writer::samples` takes in one step.
 const SAMPLES_AT_ONCE: usize = 1 << 12;
 
+/// The edges that are worth another thread: waking one takes some microseconds, as long as some
+/// thousands of edges do.
+const EDGES_A_THREAD: usize = 1 << 14;
+
 /// Where frames are compressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1521,13 +1525,12 @@ impl DigitalChannel<'_> {
     /// `Writer::edges` for this channel. It can't close a block, so it refuses an edge past what
     /// one holds, 4 MiB, until the writer has a promise that lets the block close.
     pub fn edges(&mut self, ticks: &[i64]) -> Result<(), WriteError> {
-        for some in ticks.chunks(EDGES_AT_ONCE) {
-            if let Some(span) = self.lets_in(some) {
-                self.take(some, span);
-                continue;
-            }
+        let mut ticks = ticks;
+        while !ticks.is_empty() {
+            self.fill(&mut ticks);
             // One at a time, which says what is wrong with the one refused.
-            for &tick in some {
+            let some = ticks.split_off(..ticks.len().min(EDGES_AT_ONCE));
+            for &tick in some.unwrap_or_default() {
                 let t = self.ch.place_edge(tick, || self.name.to_owned())?;
                 self.ch
                     .is_open_at(t, self.promise, || self.name.to_owned())?;
@@ -1539,6 +1542,17 @@ impl DigitalChannel<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Takes `ticks` from the first on, up to a step of them that doesn't go in whole, and leaves
+    /// the rest.
+    fn fill(&mut self, ticks: &mut &[i64]) {
+        while let Some((some, rest)) = ticks.split_at_checked(ticks.len().min(EDGES_AT_ONCE))
+            && let Some(span) = self.lets_in(some)
+        {
+            self.take(some, span);
+            *ticks = rest;
+        }
     }
 
     /// The first and last axis tick of `ticks`, where each of them can go in and none needs a
@@ -1580,6 +1594,56 @@ impl DigitalChannel<'_> {
         ch.size = d.open.size;
         ch.last_tick = last;
     }
+}
+
+/// One channel to fill, and the slices of its ticks, each with the channel's index.
+type Work<'c, 't> = (DigitalChannel<'c>, &'c mut [(usize, &'t [i64])]);
+
+/// Fills each channel with its ticks, slice after slice, and leaves those it doesn't let in. With
+/// `threads`, on rayon's: the busiest channel on this one, and the others shared out so that no
+/// thread has much more to do.
+fn fill_all<'c, 't: 'c>(work: impl Iterator<Item = Work<'c, 't>>, threads: bool) {
+    let count = |(channel, slices): Work<'c, 't>| {
+        let edges: usize = slices.iter().map(|(_, ticks)| ticks.len()).sum();
+        (edges, (channel, slices))
+    };
+    let mut work: Vec<_> = work.map(count).collect();
+    work.sort_by_key(|&(edges, _)| std::cmp::Reverse(edges));
+    let most = match work.first() {
+        Some(&(busiest, _)) if threads => busiest + EDGES_A_THREAD,
+        _ => usize::MAX,
+    };
+    let mut shares: Vec<(usize, Vec<_>)> = Vec::new();
+    for (edges, work) in work {
+        match shares.iter_mut().find(|(held, _)| held + edges <= most) {
+            Some((held, share)) => {
+                *held += edges;
+                share.push(work);
+            }
+            None => shares.push((edges, vec![work])),
+        }
+    }
+    let fill = |share: Vec<Work>| {
+        for (mut channel, slices) in share {
+            for (_, ticks) in slices {
+                channel.fill(ticks);
+                if !ticks.is_empty() {
+                    break;
+                }
+            }
+        }
+    };
+    let mut shares = shares.into_iter().map(|(_, share)| share);
+    let Some(here) = shares.next() else { return };
+    if shares.len() == 0 {
+        return fill(here);
+    }
+    rayon::in_place_scope(|scope| {
+        for share in shares {
+            scope.spawn(move |_| fill(share));
+        }
+        fill(here);
+    });
 }
 
 /// Writes one recording (see the module's documentation).
@@ -2133,6 +2197,38 @@ impl Writer {
         Ok(())
     }
 
+    /// `edges` for many channels at once, each with its ticks, on rayon's threads where the writer
+    /// uses them and there are enough edges to pay for waking one. The file is the one `edges`
+    /// writes, called for each channel in turn, in the declaration's order. A channel can come more
+    /// than once, its ticks going on from those before. Where an edge is refused, its channel's
+    /// before it are in, and other channels' may be.
+    pub fn edges_all<'a>(
+        &mut self,
+        edges: impl IntoIterator<Item = (usize, &'a [i64])>,
+    ) -> Result<(), WriteError> {
+        let mut edges: Vec<_> = edges.into_iter().filter(|(_, t)| !t.is_empty()).collect();
+        // Its slices stay in their order.
+        edges.sort_by_key(|&(c, _)| c);
+        if let Some(&(last, _)) = edges.last() {
+            self.check_channel(last)?;
+        }
+        // Where each edge promises its own tick, they all wait for `edges`.
+        if !self.options.promise_with_items {
+            // With a frame for each thread already, a fill would wait behind their compression.
+            let threads = self.options.compression == Compression::Offload
+                && self.offloaded < rayon::current_num_threads();
+            let mut lent = self.lend()?;
+            let work = edges.chunk_by_mut(|a, b| a.0 == b.0).map(move |slices| {
+                let channel = lent.find(|channel| channel.index == slices[0].0);
+                (channel.expect("a channel checked above"), slices)
+            });
+            fill_all(work, threads);
+            self.take_back()?;
+        }
+        // What a channel couldn't take while the others filled, `edges` takes or refuses.
+        (edges.into_iter()).try_for_each(|(c, ticks)| self.edges(c, ticks))
+    }
+
     /// Lends out the digital channels, in the declaration's order, for a recorder to fill side by
     /// side on threads of its own. Then `promise` closes the blocks they filled: the file is the
     /// one `edges` would write, called for each channel in turn. `promise_with_items` doesn't
@@ -2140,21 +2236,28 @@ impl Writer {
     ///
     /// Waking a thread takes some microseconds, so this pays with thousands of edges a channel.
     pub fn channels(&mut self) -> Result<Vec<DigitalChannel<'_>>, WriteError> {
+        let digital = |lent: &DigitalChannel| matches!(lent.ch.data, Data::Digital(_));
+        Ok(self.lend()?.filter(digital).collect())
+    }
+
+    /// Every channel, as `channels` lends the digital ones: an analog one refuses edges.
+    fn lend(&mut self) -> Result<impl Iterator<Item = DigitalChannel<'_>>, WriteError> {
         self.check_failed()?;
         self.take_back()?;
         self.lent = Some(self.edges_taken());
         let promise = self.promise;
         let states = self.chans.iter_mut().zip(&mut self.ochans);
-        Ok((self.declaration.channels.iter().zip(states).enumerate())
-            .filter(|(_, (_, (ch, _)))| matches!(ch.data, Data::Digital(_)))
-            .map(|(index, (channel, (ch, o)))| DigitalChannel {
-                index,
-                name: &channel.name,
-                ch,
-                ladder: o.ladder.as_mut().expect("a ladder until the finish"),
-                promise,
-            })
-            .collect())
+        Ok(
+            (self.declaration.channels.iter().zip(states).enumerate()).map(
+                move |(index, (channel, (ch, o)))| DigitalChannel {
+                    index,
+                    name: &channel.name,
+                    ch,
+                    ladder: o.ladder.as_mut().expect("a ladder until the finish"),
+                    promise,
+                },
+            ),
+        )
     }
 
     /// Channel `c`, as `channels` lends a digital one: it refuses an analog one's edges.

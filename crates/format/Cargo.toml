@@ -42,4 +42,5 @@ name = "edit"
 required-features = ["edit"]
 
 [dev-dependencies]
+fastrand = "2.5.0"
 zstd = { version = "0.14.3", default-features = false, features = ["zdict_builder"] }
