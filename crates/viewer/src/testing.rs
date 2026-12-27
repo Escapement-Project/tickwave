@@ -24,12 +24,7 @@ pub const HANGS: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// web/fixtures.
 pub fn fixtures() -> PathBuf {
-    whole(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"))
-}
-
-/// `path` as the viewer keeps it: on Windows, without its `..`.
-pub fn whole(path: &str) -> PathBuf {
-    std::path::absolute(path).unwrap()
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/fixtures"))
 }
 
 /// `name` in web/fixtures.

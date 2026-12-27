@@ -60,6 +60,10 @@ analog rows up to 320 px. Drag a row's edge, and the rows over it stay as they a
 view fills the height too. Under the rows, a click places a cursor and a drag moves along time, as
 on them.
 
+In the native viewer, the empty part of the plot under the rows works as the rows do: the wheel zooms,
+a drag moves along time, and a click places a cursor. For Rust hosts, `Graph::reaches` says how much
+room there is.
+
 In the native viewer, digital rows share the height that's left over, up to 84 px each, and a row's
 wave grows with it, where it stayed small in a tall row. For Rust hosts, `Graph::lanes_fill` gives
 the lanes a height to grow into.

@@ -23,8 +23,10 @@ fn listing(dir: &Path, places: &[String]) -> App {
     app
 }
 
+/// `path` as the list keeps it: on Windows, without its `..` and with one kind of slash.
 fn text(path: &Path) -> String {
-    path.to_str().unwrap().to_owned()
+    let whole = std::path::absolute(path).unwrap();
+    whole.to_str().unwrap().to_owned()
 }
 
 /// The list as another window would read it.

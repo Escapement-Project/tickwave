@@ -1230,3 +1230,48 @@ fn the_plot_keeps_its_left_edge_as_the_scales_marks_change() {
     );
     assert!(seen.iter().all(|(_, l)| *l == left), "{seen:?}");
 }
+
+/// In the room under the rows that a host says is the graph's (`Graph::reaches`), the wheel zooms,
+/// a drag pans and with Shift selects, and a click places a cursor, as on the rows. Past that room,
+/// and with none said, nothing does.
+#[test]
+fn the_room_under_the_rows_works_as_the_plot() {
+    let (mut h, _gate) = showing(fixture().write(), at(SHOWN), true);
+    let host = h.state_mut();
+    host.cursors = Some(crate::Cursors::default());
+    host.height = Some(200.0);
+    wait(&mut h);
+    let rect = drawn(&h).layout.rect;
+    let under = pos2(plot(&h).center().x, rect.bottom() + 60.0);
+    let notch = vec2(0.0, 120.0);
+    let still = |h: &mut Harness<'_, Host>, at: Pos2| {
+        wheel(h, at, notch, Modifiers::NONE);
+        drag(h, at, vec2(-80.0, 0.0), 4);
+        double_click(h, at);
+        assert_eq!(window(h), SHOWN, "at {at}");
+        assert_eq!(h.state().cursors.as_ref().unwrap().ticks(), [None, None]);
+    };
+    still(&mut h, under);
+
+    h.state_mut().reaches = Some(rect.height() + 100.0);
+    wait(&mut h);
+    still(&mut h, under + vec2(0.0, 50.0));
+    let pointed = tick_at(&h, &SHOWN, under.x);
+    wheel(&mut h, under, notch, Modifiers::NONE);
+    let zoomed = window(&h);
+    assert!(zoomed.end - zoomed.start < SHOWN.end - SHOWN.start);
+    let tick = tick_at(&h, &zoomed, under.x);
+    assert!(close(tick, pointed, 1e4), "{tick} under it, not {pointed}");
+    drag(&mut h, under, vec2(-80.0, 0.0), 4);
+    let moved = window(&h);
+    assert!(moved.start > zoomed.start, "{moved:?} from {zoomed:?}");
+    super::select::shift_drag(&mut h, under, vec2(-80.0, 0.0));
+    assert_eq!(window(&h), moved, "Shift selects");
+    assert!(h.state().state.selection.is_some());
+    button(&mut h, under, true);
+    button(&mut h, under, false);
+    h.step();
+    let a = h.state().cursors.as_ref().unwrap().ticks()[0].expect("a cursor");
+    let pointed = tick_at(&h, &moved, under.x);
+    assert!(close(a as f64, pointed, 1e6), "{a}, not {pointed}");
+}

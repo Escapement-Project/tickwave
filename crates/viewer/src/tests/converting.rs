@@ -25,7 +25,7 @@ impl Progress for Quiet {
 
 /// testdata, where the capture fixtures are.
 pub(super) fn data() -> PathBuf {
-    crate::testing::whole(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata"))
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata"))
 }
 
 #[path = "../../../import/tests/common/saleae_v0.rs"]
