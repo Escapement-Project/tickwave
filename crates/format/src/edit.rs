@@ -493,6 +493,9 @@ fn view(
             .unwrap_or(layout.end)
     };
     let (was, key) = (parsed.as_table().get("view"), "view");
+    // Where the file has only tables under it, it has none of its own yet.
+    let under = |t: &Table| t.is_implicit() && !t.is_dotted();
+    let was = was.filter(|v| !v.as_table().is_some_and(under));
     if was.is_none() {
         if given.is_empty() {
             return Ok(text.to_owned());
@@ -529,6 +532,11 @@ fn view(
     let key = doc.as_table().key(key).expect("found above").clone();
     let table = doc["view"].as_table_mut().expect("found above");
     set(table, &KEYS, given, goes);
+    // A table under it stays where it stands in the file.
+    table.retain(|_, item| match item {
+        Item::Table(under) => under.is_dotted(),
+        item => !item.is_array_of_tables(),
+    });
     let region = match table.is_empty() {
         true => String::new(),
         false => rendered(text, start, header_end, &key, Item::Table(table.clone())),

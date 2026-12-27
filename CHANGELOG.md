@@ -945,6 +945,9 @@ Where such an annotation has channels of its own, the form shows those.
 A note's text over several lines, written into a sidecar with Windows line ends, reads as you typed
 it, with no carriage returns in it. The rest of such a file keeps its line ends.
 
+Saving the view in a sidecar that has a table under `[view]`, as a later version may write, wrote
+that table twice. The file couldn't be read after that. The table stays as it is.
+
 A page reads a sidecar's included files whatever their names hold. One with `#`, `?`, `%` or `:` in
 its name was looked for elsewhere, and the page showed no annotations. A name with a folder in it is
 refused, as `tickwave annotations check` refuses it, and nothing is fetched for it.

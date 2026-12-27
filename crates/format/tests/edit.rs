@@ -1063,6 +1063,21 @@ fn view_changes_the_table_the_file_has() {
     assert_eq!(viewed(&plain, r#"{"op": "view"}"#), with(""));
 }
 
+/// A table under `[view]`, as a later version may write, stays where it stands, and stays the only
+/// one of its name.
+#[test]
+fn view_leaves_the_tables_under_it_alone() {
+    const MORE: &str = "\n[view.more]  # by a later version\nrows = 3\n\n[[view.marks]]\nat = 1\n";
+    let with = |view: &str| [HEAD, view, MORE, A, B, C, TAIL].concat();
+    let five = r#"{"op": "view", "start": 5}"#;
+    let view = "\n[view]\nstart = 3\nmore_of.this = 1\n";
+    let text = with(view);
+    assert_eq!(viewed(&text, five), with(&view.replace('3', "5")));
+    let nothing = with("\n[view]\nstart = 3\n");
+    assert_eq!(viewed(&nothing, r#"{"op": "view"}"#), with(""));
+    assert_eq!(viewed(&with(""), five), with("\n[view]\nstart = 5\n"));
+}
+
 /// A view written inline or as dotted keys becomes a table where the edit changes it, and what
 /// isn't a table is refused.
 #[test]
