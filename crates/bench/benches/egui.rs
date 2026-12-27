@@ -23,6 +23,11 @@
 //! lanes within 6 points of one of its own, says the alignment beside the pointer, and draws its
 //! lanes moved from the answer held.
 //!
+//! And `dense_frame`, the traces V, I and P over a second, 26 samples of noise to a column, in a
+//! window 3,840 pixels wide at two a point, with what egui does after: its shapes cut into the
+//! triangles a GPU takes. As recorded (`plain`), and with I painted in two roles, the second dashed
+//! (`painted`).
+//!
 //! And `decoded_frame`, a frame of the graph with its decode on the bench's swd-long capture
 //! (`Capture::SwdLong`), drawn as egui's `frame_times` test draws a decode: SWCLK and SWDIO in
 //! lanes under SWD, ADIv5 and MEM-AP's tracks and the side panel, 1,920 points wide, the pass
@@ -88,6 +93,8 @@ const SECOND: i64 = CLOCK_HZ as i64;
 /// rests, if it does.
 struct Host {
     ctx: egui::Context,
+    /// The window's size in points.
+    size: egui::Vec2,
     viewer: Viewer,
     state: ViewState,
     palette: Palette,
@@ -107,6 +114,7 @@ struct Host {
 fn frame(host: &mut Host) -> egui::FullOutput {
     let Host {
         ctx,
+        size,
         viewer,
         state,
         palette,
@@ -124,7 +132,7 @@ fn frame(host: &mut Host) -> egui::FullOutput {
         modifiers: egui::Modifiers::NONE,
     });
     let input = RawInput {
-        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(2000.0, 900.0))),
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, *size)),
         events: (pointer.iter())
             .map(|&p| egui::Event::PointerMoved(p))
             .chain(pressed)
@@ -176,6 +184,7 @@ fn landed(capture: Capture) -> Host {
     let mut host = Host {
         palette: Palette::from_visuals(&egui::Visuals::default()),
         ctx,
+        size: vec2(2000.0, 900.0),
         viewer,
         state,
         rect: Rect::NOTHING,
@@ -357,6 +366,27 @@ fn graph_frame(mut host: Host) -> Host {
     host
 }
 
+/// V, I and P of `capture` over 4 s to 5 s, a second in which I's level holds, in 3,840 pixels at
+/// two a point, their answer landed.
+fn dense(capture: Capture) -> Host {
+    let mut host = landed(capture);
+    host.ctx.set_pixels_per_point(2.0);
+    host.size = vec2(1920.0, 1080.0);
+    host.traces = Some([0, 1, 8].map(TraceState::new).to_vec());
+    host.state.window = Window::At(4 * SECOND..5 * SECOND);
+    settle(&mut host);
+    host
+}
+
+#[library_benchmark]
+#[bench::plain(args = (Capture::Verge,), setup = dense)]
+#[bench::painted(args = (Capture::Painted,), setup = dense)]
+fn dense_frame(mut host: Host) -> Host {
+    let out = frame(&mut host);
+    black_box(host.ctx.tessellate(out.shapes, out.pixels_per_point));
+    host
+}
+
 const SWD: &str = r#"
 [[decode]]
 id = "swd"
@@ -472,6 +502,7 @@ fn decoded_landed((painted, pointed): (bool, bool)) -> Decoded {
         host: Host {
             palette: Palette::from_visuals(&egui::Visuals::dark()),
             ctx,
+            size: vec2(1920.0, 600.0),
             viewer,
             state,
             rect: Rect::NOTHING,
@@ -980,6 +1011,7 @@ library_benchmark_group!(
     name = egui_graph,
     benchmarks = [
         graph_frame,
+        dense_frame,
         decoded_frame,
         decoded_roles,
         rows_frame,

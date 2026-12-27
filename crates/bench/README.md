@@ -34,6 +34,8 @@ covers one pattern that has cost a round of measurement on full-size captures:
 - the same frame with AccessKit on, so each row's height handle and value scale gives its node;
   three traces, each on its own scale, with the pointer resting on one; and the traces and lanes
   interleaved, some with heights set;
+- a frame of three analog traces with samples in every one of 3,840 pixels, and the triangles egui
+  makes of its shapes, as recorded and with one trace painted in two roles;
 - the probe's reading with the pointer resting or moved;
 - a frame of the graph over a second that holds 1,000 of a recording's 36,000 markers, its lane of
   notes crowded, and over all of them;
