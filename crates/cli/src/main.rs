@@ -508,7 +508,7 @@ struct MergeArgs {
     /// Keep only part of each input, as `<from>..<to>`, or of an output channel, as
     /// `<name>=<from>..<to>`, in the input's own time, before any alignment or --offset moves it.
     /// Both times take a unit, or neither. A channel named takes its own in place of the other.
-    #[arg(long = "keep", value_name = "[NAME=]FROM..TO", value_parser = keep)]
+    #[arg(long = "keep", value_name = "[NAME=]FROM..TO", value_parser = keep, allow_hyphen_values = true)]
     keeps: Vec<(Option<String>, KeepAll)>,
     /// An analog output channel's unit, as `<name>=<unit>`.
     #[arg(long = "unit", value_name = "NAME=UNIT", value_parser = named)]
@@ -574,11 +574,11 @@ struct DecodeArgs {
     kinds: Vec<String>,
     /// Only items that end after this time on the recording's axis: a whole number of its
     /// ticks, or a decimal with a unit, such as 1.5ms.
-    #[arg(long, value_name = "TIME")]
+    #[arg(long, value_name = "TIME", allow_hyphen_values = true)]
     from: Option<String>,
     /// Only items that start before this time. The decoders stop once each of those has
     /// closed.
-    #[arg(long, value_name = "TIME")]
+    #[arg(long, value_name = "TIME", allow_hyphen_values = true)]
     to: Option<String>,
     /// Write one JSON object a line for each item, each analysis's in the order they close: its
     /// citation, kind, span in axis ticks, label, fields, links, who drives the line, and
@@ -768,7 +768,7 @@ struct OpenArgs {
     #[arg(long, value_name = "ID")]
     at: Option<String>,
     /// Open over START..END, both in ticks or both with time units, such as 377ms..378ms.
-    #[arg(long, value_name = "START..END", value_parser = parse_window)]
+    #[arg(long, value_name = "START..END", value_parser = parse_window, allow_hyphen_values = true)]
     window: Option<(String, String)>,
     /// Open on the persistence view the sidecar's `[[persistence]]` table of this ID gives, in
     /// place of the plot.
@@ -1076,7 +1076,7 @@ struct Common {
     /// place of the other. Either end may be left open, as in `1.2ms..`. Both take a unit, or
     /// neither. The times are the source's own, before any --offset moves a channel, and round to
     /// the nearest tick.
-    #[arg(long = "keep", value_name = "[NAME=]FROM..TO", value_parser = keep)]
+    #[arg(long = "keep", value_name = "[NAME=]FROM..TO", value_parser = keep, allow_hyphen_values = true)]
     keeps: Vec<(Option<String>, KeepAll)>,
     /// Add what a sensor measures, worked out from the channel that records its output, as
     /// `<name>=<channel>:<output>=<reading>`: `I=VSENSE:100mV=1mA` for a current sensor that gives

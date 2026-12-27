@@ -156,3 +156,50 @@ fn a_channel_that_is_not_there_exits_with_5_in_every_command() {
         assert!(!err.contains("exit status"), "{command:?} {with:?}: {err}");
     }
 }
+
+/// A time before the start is an option's value as another word too, not an option of its own.
+#[test]
+fn a_time_with_a_minus_needs_no_equals_sign() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.tickwave");
+    let out = out.to_str().unwrap();
+    let dump = repo().join("testdata/import/demo-logic.vcd");
+    let dump = dump.to_str().unwrap();
+    let made = dir.path().join("made.tickwave");
+    let made = made.to_str().unwrap();
+    let swd = repo().join("web/fixtures/identify-swd.tickwave");
+    let swd = swd.to_str().unwrap();
+    let run = |args: &[&str]| tickwave(&args.iter().map(OsString::from).collect::<Vec<_>>());
+    assert_eq!(run(&["convert", "vcd", dump, "-o", made]).0, 0);
+    let gone = dir.path().join("gone.tickwave");
+    let gone = gone.to_str().unwrap();
+    for (args, name, span, code) in [
+        (
+            &["convert", "vcd", dump, "-o", out][..],
+            "--keep",
+            "-1ms..1ms",
+            0,
+        ),
+        (&["merge", made, swd, "-o", out], "--keep", "-1ms..1ms", 0),
+        (
+            &["decode", made, "-d", "uart:line=D0,baud=9600"],
+            "--from",
+            "-1ms",
+            0,
+        ),
+        (
+            &["decode", made, "-d", "uart:line=D0,baud=9600"],
+            "--to",
+            "-1ms",
+            1,
+        ),
+        // Read before it finds no file.
+        (&["open", gone], "--window", "-1ms..1ms", 1),
+    ] {
+        let _ = std::fs::remove_file(out);
+        let joined = run(&[args, &[&format!("{name}={span}")]].concat());
+        assert_eq!(joined.0, code, "{args:?} {}", joined.1);
+        let _ = std::fs::remove_file(out);
+        assert_eq!(run(&[args, &[name, span]].concat()), joined, "{args:?}");
+    }
+}

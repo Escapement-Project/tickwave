@@ -19,6 +19,9 @@ Both viewers open CSV files. Choose or drop one, and it converts first, as a VCD
 that can't be read says which row and column stopped it, and the list of channels names each column
 left out, with why.
 
+A time before the start can be written as `--from -1ms` in every command. `decode`, `open`, and the
+`--keep` of `convert` and `merge` took it with an equals sign only.
+
 Every command exits with status 5 if the recording has no channel by a name you gave, so a script can
 tell a wrong name from a broken file. `render`, `decode`, `convert` and `merge` exited with 1. For
 Rust hosts, `no_channel` on the errors of `import::convert` and `import::merge` says the same.
