@@ -12,13 +12,16 @@ use escapement_tickwave_format::header::{
 use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::{Break, Gap};
 use escapement_tickwave_format::samples::coding_name;
+use escapement_tickwave_import::convert::Settings;
 use escapement_tickwave_import::drift;
 
 use crate::words::{describe_drift, number_of, origins, seconds, source_seconds};
 
 /// Describes the recording at `file` on standard output.
 pub fn run(file: &Path, json: bool, drift: bool) -> Result<()> {
-    let (data, len, head) = crate::input::open(file)?;
+    // It tells the sizes of the blocks that `tickwave convert` would write.
+    let level = Settings::default().level;
+    let (data, len, head) = crate::input::open_at(file, level)?;
     write_info(
         &mut std::io::stdout().lock(),
         head,
