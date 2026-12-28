@@ -16,7 +16,7 @@ export { previewMerge } from "./merge-preview.ts";
 export type { MergedSource } from "./merged-source.ts";
 export type { Annotation, Declared, RawAnnotation, Measure, Sidecar, StoredView } from "./annotations.ts";
 export type * from "./source.ts";
-export type { PeriodStats } from "./readouts.ts";
+export type { Cycles, CyclesAsk, PeriodStats } from "./readouts.ts";
 export { TickwaveInset, TickwaveRef, TickwaveView };
 export type { ChannelGroup, ChannelShape, Summary } from "./elements/view.ts";
 

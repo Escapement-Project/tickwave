@@ -83,11 +83,20 @@ capture, or take A and B away. M and E do the first two. A right click there zoo
 note, or copies it for a page. "Trim every channel to the selection" is gone from the menu beside Save,
 as the scissors between the flags do it, and put it back when pressed again.
 
+In the web viewer, Measure lists what every channel does from A to B, with its trace there at the end
+of its row. The figures are those the readout under the plot had, and a digital channel's rises too.
+Press the least, the greatest, the shortest or the longest to see where it is, and "rises" to count
+from fall to fall instead. Copy and Download take the table with its units in the heads. With one
+cursor, the list has every channel's value there and the pulse it's in.
+
+While you trim a channel in the web viewer, the end you drag says what the channel keeps, as "1.200 ms
+to 3.400 ms".
+
 For pages that embed a view, `selection` is what's from A to B, and can be set. `tickwave-select` fires
 where a drag or `selection` sets both. A drag along the time axis moves cursors that were there, and
 fires `tickwave-cursor` as it goes. The `channel` of a `tickwave-shape` is null where every channel was
-trimmed at once. `cursor-tools`, `cursor-tool` and `pairs-readout` are new parts, and `pairs-button` is
-gone.
+trimmed at once. `cursor-tools`, `cursor-tool`, `measure` and `pairs-readout` are new parts, and
+`pairs-button` is gone, as are `readout` and `clear-button` but in a persistence view.
 
 In the web viewer, a decoder's row shows its errors, whose own rows are shut away at first. The transfer
 that nobody answered is marked in red and says "No answer from 0x48". The strip marks every error of
@@ -115,9 +124,9 @@ In the web viewer, press `/` to find something. It looks through every decoder's
 the channels' names at once, and takes a time such as "260.3 ms". N and P go to the next row of the open
 list and the one before.
 
-What the web viewer measured under the rows is in the line at the foot too, as "A to B" while a cursor
-is set, so the rows have that room. What you select opens beside the list, or in its place on a phone.
-+ Row, under the last row's name, adds a decoder or brings back a hidden channel.
+What the web viewer measured under the rows opens over the foot too, so the rows have that room. What
+you select opens beside the list, or in its place on a phone. + Row, under the last row's name, adds a
+decoder or brings back a hidden channel.
 
 In the web viewer, what you select opens as a card. Its parts are laid out in order, joined to their
 place on the plot, and beside them is what the wires, the analog channels and the other decoders did at

@@ -11,6 +11,7 @@ import { mergeAxis, MergedSource, mergedTimebase, type MergeInput } from "../src
 import { channelSampleTick, channelStart, readingStep, sourceEdges, type Channel, type DigitalChannel, type RecordingInfo, type Source, type SourceHeader } from "../src/source.ts";
 import { openTickwave } from "../scripts/node-wasm.ts";
 import { formatInterval, periodStats } from "../src/readouts.ts";
+import { periodsOf } from "./sorted-periods.ts";
 
 /** An analyser at 500 MHz: CLK rises at 100 and falls at 200, its ticks. */
 const analyser = {
@@ -199,7 +200,7 @@ test("a merge counts a span's edges from its input's count, and gives its period
           const ticks = all.filter((_, k) => on[k] >= a && on[k] < b);
           const own = { level: (first & 1) as 0 | 1, ticks, gapEnds: [], m: s.ratios[c] };
           assert.equal(await s.edgeCount(c, a, b), ticks.length, at);
-          assert.deepEqual(await s.periods(c, a, b), periodStats(own), at);
+          assert.deepEqual(await periodsOf(s, c, a, b), periodStats(own), at);
           // And the merged channel's edges work back to the same.
           const read = await sourceEdges(s, c, mc, Math.ceil(a), Math.ceil(b));
           assert.deepEqual({ ...read, ticks: Array.from(read.ticks) }, { ...own, ticks: Array.from(ticks) }, at);
@@ -227,11 +228,11 @@ test("a merged channel's periods end their run at its input's gaps, the level fr
     { source: other, info: await other.info(), stem: "B" },
   ]);
   const q = 24;
-  assert.deepEqual(await s.periods(0, 0, length * q), { count: 28, sourceMedian: 10, sourceMin: 10, sourceMax: 10, used: 28, runs: 2, sourceSpan: 280 });
+  assert.deepEqual(await periodsOf(s, 0, 0, length * q), { count: 28, sourceMedian: 10, sourceMin: 10, sourceMax: 10, used: 28, runs: 2, sourceSpan: 280 });
   // The merged channel states the gap, scaled, and its edges with that gap's end give the same.
   const mc = s.mergedInfo.channels[0];
   assert.deepEqual(mc.kind === "digital" && mc.gaps, [{ from: 200 * q, to: 300 * q, level: 1 }]);
-  assert.deepEqual(await s.periods(0, 0, length * q), periodStats(await sourceEdges(s, 0, mc, 0, length * q)));
+  assert.deepEqual(await periodsOf(s, 0, 0, length * q), periodStats(await sourceEdges(s, 0, mc, 0, length * q)));
 });
 
 test("a merged channel's periods, where its input works out none, end their run at its gaps", async () => {
@@ -256,7 +257,7 @@ test("a merged channel's periods, where its input works out none, end their run 
     { source: other, info: await other.info(), stem: "B" },
   ]);
   const q = 24;
-  assert.deepEqual(await s.periods(0, 0, length * q), { count: 28, sourceMedian: 10, sourceMin: 10, sourceMax: 10, used: 28, runs: 2, sourceSpan: 280 });
+  assert.deepEqual(await periodsOf(s, 0, 0, length * q), { count: 28, sourceMedian: 10, sourceMin: 10, sourceMax: 10, used: 28, runs: 2, sourceSpan: 280 });
 });
 
 test("a merged channel's periods start where its input channel's level is first known", async () => {
@@ -274,8 +275,8 @@ test("a merged channel's periods start where its input channel's level is first 
   };
   const s = new MergedSource([{ source, info: l.info, stem: "leading-gap" }]);
   assert.deepEqual(s.ratios, [{ num: 1, den: 1 }]);
-  assert.equal(await s.periods(0, 0, 412_000), null);
-  assert.equal((await s.periods(0, 0, 422_000))?.count, 1);
+  assert.equal(await periodsOf(s, 0, 0, 412_000), null);
+  assert.equal((await periodsOf(s, 0, 0, 422_000))?.count, 1);
 });
 
 /** An input as testdata/import/merge.json gives it. */

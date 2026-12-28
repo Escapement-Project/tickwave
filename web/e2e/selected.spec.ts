@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { answered, holdable } from "./held-decode.ts";
 import { rowMiddle, traceMiddle } from "./rows.ts";
 import { fromItemMenu, itemMenu, menuButton, menuItems } from "./menus.ts";
-import { details, entry, inHead, openList, risen, rows, shelf } from "./shelf.ts";
+import { details, inHead, openList, risen, rows, shelf } from "./shelf.ts";
 import type { LaneAnswer } from "../src/decode/protocol.ts";
 
 const VIEW = "/e2e/pages/view.html";
@@ -1011,7 +1011,6 @@ test("Shift-drag on the plot sets A and B, as a drag on the time axis does, the 
   expect(Math.abs(s.start - (await tickAt(x0)))).toBeLessThan(2_000);
   expect(Math.abs(s.end - (await tickAt(x1)))).toBeLessThan(2_000);
   expect(await win(view)).toEqual(w);
-  await expect(entry(view, "marks")).toHaveText("A to B");
   // Under a drag's few pixels, a click: cursor A.
   await page.keyboard.press("Escape");
   await view.locator(".plot").focus();

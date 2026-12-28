@@ -5,7 +5,7 @@
 
 import type { Pairs, Recording as WasmRecording } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
 import type { PairsAsk, PairsPast, PairsRead } from "../pairs.ts";
-import { DISTINCT_AT_MOST, PIECE_EDGES, type PeriodStats } from "../readouts.ts";
+import { DISTINCT_AT_MOST, PIECE_EDGES, type Cycles, type CyclesAsk } from "../readouts.ts";
 import {
   aborted,
   axisTick,
@@ -708,36 +708,35 @@ export class Opened implements Tenant {
   }
 
   /**
-   * `periodStats` of digital channel `channel`'s edges in `[start, end)`, read as `edges` reads
+   * `cyclesOf` digital channel `channel`'s edges in `[start, closing)`, read as `edges` reads
    * them, every block the span meets, but never joined: the module counts them in one pass, then in
    * a second, over the same blocks again, where it wants one. The blocks go in groups of at most
    * `groupEdges` edges by their first edges' places (a block alone may hold more), a group's reads
    * out together, as `edges` sends a span's; the next group's go out while one is counted.
    * `limits` are for a test.
    */
-  async periods(
+  async cycles(
     channel: number,
-    start: number,
-    end: number,
+    { from, start, end, closing }: CyclesAsk,
     signal?: AbortSignal,
     limits: { distinctAtMost?: number; groupEdges?: number } = {},
-  ): Promise<PeriodStats | null> {
+  ): Promise<Cycles> {
     const { distinctAtMost = DISTINCT_AT_MOST, groupEdges = PIECE_EDGES } = limits;
     this.#digital(channel);
     return this.#reading(async () => {
       // Freed with the collector where a read fails: the next group's may still be on its way to it.
-      const [periods, mine] = await this.#ask((rec) => {
-        const periods = rec.periods(channel, start, end, groupEdges, distinctAtMost);
-        return periods && ([periods, rec] as const);
+      const [cycles, mine] = await this.#ask((rec) => {
+        const cycles = rec.cycles(channel, start, end, closing, from === "fall", groupEdges, distinctAtMost);
+        return cycles && ([cycles, rec] as const);
       }, signal);
       /** `f`, in the instance that counts: what is counted goes with it, where another request's fault
        * ends it. */
       const counting = <T>(f: () => T) => (rec: WasmRecording): T => {
-        if (rec !== mine) throw fault(this.#name, "while it counted periods");
+        if (rec !== mine) throw fault(this.#name, "while it counted cycles");
         return f();
       };
-      const read = (g: number) => this.#ask(counting(() => mine.readPeriods(periods, g)), signal);
-      const { groups } = periods;
+      const read = (g: number) => this.#ask(counting(() => mine.readCycles(cycles, g)), signal);
+      const { groups } = cycles;
       do {
         let next = groups > 0 ? read(0) : null;
         for (let g = 0; g < groups; g++) {
@@ -747,11 +746,11 @@ export class Opened implements Tenant {
             // Awaited with the next group; a throw before then would leave it unhandled.
             next.catch(() => {});
           }
-          this.#in(counting(() => periods.count()));
+          this.#in(counting(() => cycles.count()));
         }
-      } while (this.#in(counting(() => periods.passed())));
-      const stats = this.#in(counting(() => periods.stats()));
-      periods.free();
+      } while (this.#in(counting(() => cycles.passed())));
+      const stats = this.#in(counting(() => cycles.stats()));
+      cycles.free();
       return stats;
     });
   }
