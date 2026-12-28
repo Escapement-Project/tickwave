@@ -144,7 +144,8 @@ fn left(dir: &Path, left: &[&str]) {
 }
 
 /// Each format and time writes its own file, and the form says what the file lacks. It opens on the
-/// selection where there is one, else on the whole recording. Only a session file has a rate.
+/// stretch from A to B where there is one, else on the whole recording. Only a session file has a
+/// rate.
 #[test]
 fn each_choice_writes_its_file() {
     let (dir, ctx, mut app) = opened("energy.tickwave");
@@ -177,10 +178,10 @@ fn each_choice_writes_its_file() {
 
     press(&mut app, &ctx, "Close");
     quiet(&mut app, &ctx);
-    capture(&mut app).set_selection(Some(300_001..500_002));
+    capture(&mut app).place_cursors([300_001, 500_002]);
     open_form(&mut app, &ctx);
     let (nodes, _) = drawn(&mut app, &ctx);
-    assert_eq!(node(&nodes, "Time").value, "The selection");
+    assert_eq!(node(&nodes, "Time").value, "A to B");
     choose(&mut app, &ctx, "Format", SR);
     enter_rate(&mut app, &ctx, "12.5k");
     answer(&mut app, &ctx);

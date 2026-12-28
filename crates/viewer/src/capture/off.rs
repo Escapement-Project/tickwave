@@ -16,8 +16,8 @@ pub const MERGE_UNEDITED: &str =
     "A merge being made has no annotations to edit: Save it, then edit the recording Save writes.";
 pub const NO_SETUP: &str = "A capture you've just opened takes one, before you save it";
 const NOTHING_DIFFERS: &str = "Nothing differs from how it was saved";
-const TRIM_FIRST: &str = "Trim to the selection, in Channels, does this before you save";
-const SELECT_A_STRETCH: &str = "Press Select, then drag over the stretch first";
+const TRIM_FIRST: &str = "Before you save it, the scissors beside A and B do this";
+const SET_A_AND_B: &str = "Set A and B first: drag along the time axis";
 const FROM_ITS_FILE: &str =
     "A stretch is saved from a recording's file: download this one, then open it";
 const NO_CHANNEL: &str = "Choose a channel to display first";
@@ -25,7 +25,7 @@ const SAVING: &str = "It's being saved";
 const BY_ADDRESS: &str =
     "A recording opened by its address can't be merged: download it, then open the file";
 pub(super) const WRITING: &str = "Add the note you're writing first, or drop it";
-const UNREAD: &str = "The notes are being read";
+pub(super) const UNREAD: &str = "The notes are being read";
 const UNREADABLE: &str = "The notes couldn't be read: a new note says why";
 
 /// What the window offers to do with a capture.
@@ -43,7 +43,7 @@ pub enum Offer {
     NewNote,
     /// Save the notes elsewhere.
     CopyNotes,
-    /// Save the stretch selected as a recording.
+    /// Save the stretch from A to B as a recording.
     Trim,
     /// Write it in another format.
     Export,
@@ -117,7 +117,7 @@ impl Capture {
             Offer::NewNote if self.saving() => Some(SAVING),
             Offer::NewNote => notes.and_then(Document::occupied),
             Offer::Trim if matches!(self.source, Source::Url(_)) => Some(FROM_ITS_FILE),
-            Offer::Trim if self.stretch().is_none() => Some(SELECT_A_STRETCH),
+            Offer::Trim if self.stretch().is_none() => Some(SET_A_AND_B),
             Offer::CopyNotes | Offer::Trim if self.unfinished() => Some(WRITING),
             Offer::CopyNotes | Offer::Trim => match (notes, &self.annotating.editing) {
                 (Some(notes), _) => notes.occupied(),

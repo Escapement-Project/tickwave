@@ -2,6 +2,7 @@
 // computed from I and V.
 
 import { test, expect } from "@playwright/test";
+import { noted } from "./shelf.ts";
 
 const SIDECAR = `format = "tickwave-annotations/1"
 recording_id = "blake3:d9a38a24d16a4cdb984ed2a901f89973b02a8c44d80cf3a5deed33b489148326"
@@ -38,7 +39,7 @@ test("a note on a derived channel shows where that channel does, and paints its 
     await page.goto(`/e2e/pages/view.html?open&src=fixtures/energy.tickwave&annotations=fixtures/energy.annotations.toml&channels=${encodeURIComponent(channels)}`);
     const view = page.locator("#v");
     await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
-    await expect(view.locator(".steps .count"), channels).toHaveText("– of 2");
+    await expect(noted(view), channels).toHaveText("2");
     await expect(view.locator(".notice"), channels).toBeHidden();
     const painted = await view.evaluate((v) => {
       const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;

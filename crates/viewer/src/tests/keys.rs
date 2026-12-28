@@ -415,6 +415,14 @@ fn scene(place: Place, press: Press) -> Scene {
         }
         places::NAME => Scene::decoding().at(a(Role::Button, "first")),
         places::ROW => Scene::recording("energy.tickwave", None).at(any("Move I")),
+        // What stands beside the cursors.
+        places::VIEW if matches!(press, Press::Key(Key::M | Key::E)) => {
+            let mut scene = swd().at(any("Plot."));
+            scene.press_key(Key::Enter);
+            scene.press_key(Key::ArrowRight);
+            scene.send(held(Key::Enter, Modifiers::SHIFT));
+            scene
+        }
         places::VIEW => swd(),
         places::SHELF_ANY => {
             let mut scene = Scene::listing("swd").at(a(Role::Button, "File"));

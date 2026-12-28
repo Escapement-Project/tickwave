@@ -1598,6 +1598,7 @@ fn settings_change_latency() {
                     },
                     decode: real.start(&ctx),
                     decoded: DecodeState::default(),
+                    cursors: crate::Cursors::default(),
                     shelf: ShelfState::default(),
                     lanes: real.lanes.clone(),
                     drawn: None,
@@ -1712,6 +1713,7 @@ fn step_latency() {
                     },
                     decode: real.start(&ctx),
                     decoded: DecodeState::default(),
+                    cursors: crate::Cursors::default(),
                     shelf: ShelfState::default(),
                     lanes: real.lanes.clone(),
                     drawn: None,
@@ -1974,6 +1976,7 @@ struct Stepped {
     state: ViewState,
     decode: Decode,
     decoded: DecodeState,
+    cursors: crate::Cursors,
     shelf: ShelfState,
     lanes: Vec<usize>,
     drawn: Option<(crate::Shown, f32)>,
@@ -1995,6 +1998,7 @@ fn stepping(rec: &Recording, window: Range<i64>) -> Harness<'static, Stepped> {
                     Graph::lanes_only(&v.viewer, &mut v.state, &palette)
                         .lanes(&v.lanes)
                         .motion(false)
+                        .cursors(&mut v.cursors)
                         .decoded(&v.decode, &mut v.decoded)
                         .shelf(&mut v.shelf),
                 );
@@ -2010,6 +2014,7 @@ fn stepping(rec: &Recording, window: Range<i64>) -> Harness<'static, Stepped> {
                     },
                     decode: decoding(&ctx, SWD),
                     decoded: opened(SWD),
+                    cursors: crate::Cursors::default(),
                     shelf: ShelfState::default(),
                     lanes,
                     drawn: None,
@@ -2257,9 +2262,9 @@ fn a_double_click_on_a_scale_or_a_handle_zooms_to_no_item() {
 }
 
 /// A drag on the decoded tracks is the plot's, as in the web view, whose tracks are in its plot:
-/// with Shift it selects the span it crosses and leaves the window, and without it, it pans.
+/// with Shift it sets both cursors and leaves the window, and without it, it pans.
 #[test]
-fn a_shift_drag_on_the_tracks_selects_and_a_plain_drag_pans() {
+fn a_shift_drag_on_the_tracks_sets_both_and_a_plain_drag_pans() {
     let rec = open();
     let window = 2_000_000..2_100_000;
     let mut h = stepping(&rec, window.clone());
@@ -2272,25 +2277,24 @@ fn a_shift_drag_on_the_tracks_selects_and_a_plain_drag_pans() {
     h.step();
     assert_eq!(h.state().state.window, Window::At(window.clone()), "panned");
     let span = window.end - window.start;
-    let selection = h.state().state.selection.clone();
+    let set = |h: &Harness<'_, Stepped>| crate::cursors::apart(h.state().cursors.ticks());
+    let was = set(&h);
     assert!(
-        selection.as_ref().is_some_and(|s| {
+        was.as_ref().is_some_and(|s| {
             (s.start - (window.start + span / 4)).abs() <= 1
                 && (s.end - (window.start + span * 3 / 4)).abs() <= 1
         }),
-        "{selection:?}"
+        "{was:?}"
     );
+    // Beside A's line, which a press would take.
+    let from = from + egui::vec2(40.0, 0.0);
     super::drag(&mut h, from, egui::vec2(width / 2.0, 0.0), 4);
     let Window::At(panned) = h.state().state.window.clone() else {
         panic!("a window of its own");
     };
     assert!(panned.start < window.start, "{panned:?}");
     assert_eq!(panned.end - panned.start, span);
-    assert_eq!(
-        h.state().state.selection,
-        selection,
-        "a plain drag selects nothing"
-    );
+    assert_eq!(set(&h), was, "a plain drag sets nothing");
 }
 
 /// Previous and next in the shelf move the window to an item it does not show whole, keeping its
@@ -2446,9 +2450,9 @@ fn a_list_row_asks_for_its_items_menu_where_the_window_stands() {
     let mut h = configuring(SWD, 0..length);
     stepped(&mut h, "decoded", finished);
     let ends = |k: usize| (transfers[k].1.start, transfers[k].1.end);
-    h.state_mut().state.selection = Some(ends(0).0 - 10..ends(3).1 + 10);
+    h.state_mut().cursors = Some((ends(0).0 - 10, ends(3).1 + 10));
     list(&mut h, "swd");
-    keep_to(&mut h, "in the selection");
+    keep_to(&mut h, "from A to B");
     assert_eq!(rows(&h).len(), 4, "{:?}", rows(&h));
     let place = |id| transfers.iter().position(|t| t.0 == id).unwrap();
     let row = |h: &Harness<'_, Configuring>, k: usize| rows(h)[k].0;
@@ -2542,6 +2546,40 @@ fn select(h: &mut Harness<'static, Stepped>, id: escapement_tickwave_decode::Id)
         v.decode.selected(&v.decoded).is_some()
     });
     h.run_steps(2);
+}
+
+/// An item that is A to B is washed once, no darker than without the cursors; they and it are where
+/// B lies past its end.
+#[test]
+fn an_item_that_is_a_to_b_is_washed_once() {
+    let rec = open();
+    let all = kept();
+    let transfer = (all.store(all.index("swd").unwrap()).items().values())
+        .find(|i| i.id.kind == escapement_tickwave_decoders::swd::TRANSFER)
+        .unwrap();
+    let (start, end) = (transfer.start, transfer.end.unwrap());
+    let mut h = stepping(&rec, start - 50_000..end + 50_000);
+    select(&mut h, transfer.id);
+    let washes = |h: &Harness<'_, Stepped>| {
+        let (shown, top) = h.state().drawn.clone().unwrap();
+        let row = egui::pos2((shown.plot.start + shown.plot.end) / 2.0, top + 2.0);
+        (super::flat(&h.output().shapes).iter())
+            .filter(|s| match &s.shape {
+                egui::Shape::Rect(r) => {
+                    r.fill == palette().wash && r.rect.intersect(s.clip_rect).contains(row)
+                }
+                _ => false,
+            })
+            .count()
+    };
+    assert_eq!(washes(&h), 1, "the item's alone");
+    h.state_mut().cursors.place_a_at(start);
+    h.state_mut().cursors.place_b_at(end);
+    h.run_steps(2);
+    assert_eq!(washes(&h), 1);
+    h.state_mut().cursors.place_b_at(end + 10_000);
+    h.run_steps(2);
+    assert_eq!(washes(&h), 2);
 }
 
 /// Draws frames until `done` holds, the decode's worker given time between them.
@@ -2852,6 +2890,7 @@ fn a_click_on_a_crowded_column_zooms_in_until_its_items_draw_apart() {
                     },
                     decode: decoding(&ctx, SWD),
                     decoded: opened(SWD),
+                    cursors: crate::Cursors::default(),
                     shelf: ShelfState::default(),
                     lanes,
                     drawn: None,
@@ -2980,6 +3019,7 @@ fn zoomed_out_the_sessions_track_draws_the_session_from_the_pass_and_a_click_sel
                     },
                     decode: decoding(&ctx, SESSIONS),
                     decoded: opened(SESSIONS),
+                    cursors: crate::Cursors::default(),
                     shelf: ShelfState::default(),
                     lanes,
                     drawn: None,
@@ -4117,12 +4157,7 @@ fn spans(h: &mut Harness<'_, Configuring>) -> Vec<&'static str> {
     }
     h.get_by_label_contains("Other spans").click();
     h.run_steps(2);
-    let words = [
-        "in the selection",
-        "from A to B",
-        "in the session",
-        "in the transfer",
-    ];
+    let words = ["from A to B", "in the session", "in the transfer"];
     let shown = (words.into_iter())
         .filter(|w| h.query_by_label(w).is_some())
         .collect();
@@ -4155,9 +4190,9 @@ fn transfers_over(span: &Range<i64>) -> usize {
         .count()
 }
 
-/// Whatever the window shows of them, a decoder's list has all its items, and keeps to the
-/// selection, or to what lies from A to B, where the reader says so and there is one. With none of
-/// it left it is of all of them again.
+/// Whatever the window shows of them, a decoder's list has all its items, and keeps to what lies
+/// from A to B where the reader says so and there is any. With none of it left it is of all of them
+/// again.
 #[test]
 fn a_list_has_all_there_is_and_keeps_to_the_span_the_reader_says() {
     let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
@@ -4175,20 +4210,16 @@ fn a_list_has_all_there_is_and_keeps_to_the_span_the_reader_says() {
     let of = escapement_tickwave_decode::grouped(transfers.len() as u64);
     count(&h, &of);
     assert_eq!(spans(&mut h), [""; 0], "nothing else to keep it to yet");
-    let selection = first - 1_000..first + 200_000;
     let marked = first + 100_000..first + 600_000;
-    h.state_mut().state.selection = Some(selection.clone());
     h.state_mut().cursors = Some((marked.end, marked.start));
     h.run_steps(2);
-    assert_eq!(spans(&mut h), ["in the selection", "from A to B"]);
-    for (words, span) in [("in the selection", selection), ("from A to B", marked)] {
-        keep_to(&mut h, words);
-        let n = transfers_over(&span);
-        assert!(n > 0 && n < transfers.len(), "{words}: {n}");
-        assert_eq!(rows(&h).len(), n, "{words}");
-        count(&h, &format!("{n} of {of}"));
-    }
-    // Nothing was decoded for either: the list has it.
+    assert_eq!(spans(&mut h), ["from A to B"]);
+    keep_to(&mut h, "from A to B");
+    let n = transfers_over(&marked);
+    assert!(n > 0 && n < transfers.len(), "{n}");
+    assert_eq!(rows(&h).len(), n);
+    count(&h, &format!("{n} of {of}"));
+    // Nothing was decoded for it: the list has it.
     assert_eq!(listed(&h.state().decode, 0).unwrap(), all);
     h.state_mut().cursors = None;
     h.run_steps(3);
@@ -4528,20 +4559,21 @@ fn a_text_too_long_to_hold_goes_by_its_lines() {
     assert_eq!((&got.filename, &got.text), (&want.filename, &want.text));
 }
 
-/// Where there are more than a list holds, a selection of few enough is decoded for the list alone.
+/// Where there are more than a list holds, a stretch from A to B of few enough is decoded for the
+/// list alone.
 #[test]
-fn a_selection_of_more_than_a_list_holds_is_decoded_for_it_alone() {
+fn a_to_b_of_more_than_a_list_holds_is_decoded_for_it_alone() {
     let first = of_kind(escapement_tickwave_decoders::swd::TRANSFER)[0]
         .1
         .start;
     let mut h = too_many(400);
-    let selection = first - 1_000..first + 200_000;
-    h.state_mut().state.selection = Some(selection.clone());
+    let marked = first - 1_000..first + 200_000;
+    h.state_mut().cursors = Some((marked.start, marked.end));
     h.run_steps(2);
-    keep_to(&mut h, "in the selection");
-    assert_eq!(part_of(&mut h), selection);
-    assert_eq!(listed(&h.state().decode, 0).unwrap(), meeting(&selection));
-    assert_eq!(rows(&h).len(), transfers_over(&selection));
+    keep_to(&mut h, "from A to B");
+    assert_eq!(part_of(&mut h), marked);
+    assert_eq!(listed(&h.state().decode, 0).unwrap(), meeting(&marked));
+    assert_eq!(rows(&h).len(), transfers_over(&marked));
     // Shut, it lets that go.
     h.get_by_label("Shut the list").click();
     h.run_steps(3);
@@ -5704,6 +5736,7 @@ fn rebind_latency() {
                     },
                     decode: real.start(&ctx),
                     decoded: DecodeState::default(),
+                    cursors: crate::Cursors::default(),
                     shelf: ShelfState::default(),
                     lanes: real.lanes.clone(),
                     drawn: None,

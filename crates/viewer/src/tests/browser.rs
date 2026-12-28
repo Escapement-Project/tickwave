@@ -36,9 +36,10 @@ fn on(app: &mut App, ctx: &Context, starts: &str) -> egui::Pos2 {
     egui::pos2(named("Plot.").center().x, named(starts).center().y)
 }
 
-/// Open in the browser in the selection's menu, over the row `lane`: where it is and whether it's off.
+/// Open in the browser in the menu between the cursors, over the row `lane`: where it is and
+/// whether it's off.
 fn offered(app: &mut App, ctx: &Context, lane: &str) -> (egui::Rect, bool) {
-    (app.capture.as_mut().unwrap()).select(377_105_000..377_130_000);
+    (app.capture.as_mut().unwrap()).place_cursors([377_105_000, 377_130_000]);
     // Shut, a decoder stands for its wires.
     let height = format!("Height of {lane}");
     if !quiet(app, ctx).iter().any(|(l, _)| *l == height) {

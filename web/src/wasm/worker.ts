@@ -80,6 +80,8 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
       return (await recording(m.key)).pairsOn(m.pairs, signal);
     case "pairsPast":
       return (await recording(m.key)).pairsPast(m.pairs, m.floor, m.ceil);
+    case "pairsUnder":
+      return (await recording(m.key)).pairsUnder(m.pairs, m.times);
     case "pairsClose":
       return (await recording(m.key)).pairsClose(m.pairs);
     case "statistics":

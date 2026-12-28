@@ -248,9 +248,9 @@ fn a_card_names_the_notes_on_its_item() {
 }
 
 /// Note this… on a decoded item reads the sidecar, then opens the form on a new note over the item,
-/// on the channels its decoder reads. On a selection it is over that, on every channel.
+/// on the channels its decoder reads. Between the cursors it is from A to B, on every channel.
 #[test]
-fn a_note_starts_from_a_decoded_item_or_the_selection() {
+fn a_note_starts_from_a_decoded_item_or_from_a_to_b() {
     let (_dir, mut scene) = decoded();
     let on = scene.on_track("SWD");
     let menu = scene.right_clicked(on);
@@ -277,7 +277,7 @@ fn a_note_starts_from_a_decoded_item_or_the_selection() {
     }
     scene.shuts();
     scene.state.window = Window::At(377_100_000..377_135_000);
-    scene.state.selection = Some(377_120_000..377_130_000);
+    scene.place_cursors([377_120_000, 377_130_000]);
     let on = scene.on_row("SWDIO") + egui::vec2(300.0, 0.0);
     let menu = scene.right_clicked(on);
     scene.chosen(&menu, "Note this…");
@@ -316,25 +316,25 @@ fn a_note_starts_over_a_form_with_changes_once_they_are_dropped() {
     assert_eq!(scene.written(HERE).value, "");
 }
 
-/// Inside the selection a right click has its menu, then the row's under it by the channel's name;
+/// Between the cursors a right click has its menu, then the row's under it by the channel's name;
 /// off it, the row's alone. On a note in it, the note's, whose place in the file is known by then:
-/// the selection's menu had the notes read.
+/// the menu between them had the notes read.
 #[test]
-fn the_nearest_of_note_selection_and_row_has_the_menu() {
+fn the_nearest_of_note_stretch_and_row_has_the_menu() {
     let (_dir, mut scene) = decoded();
     let on = scene.on_row("SWDIO");
     assert_eq!(words(&scene.right_clicked(on)), ["SWDIO", "Hide"]);
     scene.whole(vec![pressed(egui::Key::Escape)]);
-    scene.state.selection = Some(377_105_000..377_130_000);
+    scene.place_cursors([377_105_000, 377_130_000]);
     let menu = scene.right_clicked(on);
     assert_eq!(
         words(&menu),
         [
-            "Selection, 25.000 µs",
+            "A to B, 25.000 µs",
             "Zoom to it",
             "Note this…",
-            "Save it as a recording…",
             "Copy for a page",
+            "Save A to B as a recording…",
             "Open in the browser",
             "SWDIO",
             "Hide"
@@ -342,11 +342,11 @@ fn the_nearest_of_note_selection_and_row_has_the_menu() {
     );
     scene.whole(vec![pressed(egui::Key::Escape)]);
     // The middle is at 377.1175 ms.
-    scene.state.selection = Some(377_120_000..377_130_000);
+    scene.place_cursors([377_120_000, 377_130_000]);
     let menu = scene.right_clicked(on);
     assert_eq!(words(&menu), ["SWDIO", "Hide"]);
     scene.whole(vec![pressed(egui::Key::Escape)]);
-    scene.state.selection = Some(377_105_000..377_130_000);
+    scene.place_cursors([377_105_000, 377_130_000]);
     let note = scene.drawn("The <ack>");
     let menu = scene.right_clicked(note);
     assert_eq!(
@@ -464,13 +464,14 @@ fn a_page_is_given_what_is_saved() {
     let lanes = std::mem::replace(&mut scene.rows.lanes, vec![1]);
     scene.quiet();
     let on = scene.on_row("SWDIO");
-    scene.state.selection = Some(377_105_000..377_130_000);
+    scene.place_cursors([377_105_000, 377_130_000]);
     let menu = scene.right_clicked(on);
     let view = format!(
         "<tickwave-view {files} window=\"377105000 377130000\" channels=\"SWDIO\"></tickwave-view>"
     );
     assert_eq!(scene.chosen(&menu, page), [view]);
-    (scene.rows.lanes, scene.state.selection) = (lanes, None);
+    scene.rows.lanes = lanes;
+    scene.cursors.clear();
     scene.quiet();
 
     let menu = item(&mut scene);
@@ -545,7 +546,7 @@ fn the_browser_is_given_the_file_and_what_is_shown() {
     let hint = "The page won't have the changes you haven't saved to a file";
     // What it starts, and whether it says the page is without the changes.
     let started = |s: &mut Scene| {
-        s.state.selection = Some(377_105_000..377_130_000);
+        s.place_cursors([377_105_000, 377_130_000]);
         let menu = s.right_clicked(lane);
         let (_, rect, off) = *menu.iter().find(|(l, ..)| l == open).unwrap();
         assert!(!off);
@@ -645,7 +646,7 @@ fn the_browser_is_off_where_nothing_opens_there() {
     let (dir, mut scene) = decoded();
     let on = scene.on_row("SWDIO");
     let off = |s: &mut Scene, why: &str| {
-        s.state.selection = Some(377_105_000..377_130_000);
+        s.place_cursors([377_105_000, 377_130_000]);
         let menu = s.right_clicked(on);
         let (_, rect, off) = *(menu.iter())
             .find(|(l, ..)| l == "Open in the browser")

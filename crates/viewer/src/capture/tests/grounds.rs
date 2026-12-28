@@ -177,35 +177,3 @@ fn the_panels_edge_shows_its_grip() {
         assert!(long(lit) > long(at), "{panel}: longer");
     }
 }
-
-/// Move and Select are one choice of what a drag does: the one that holds is pressed in, and Select
-/// pressed again is Move.
-#[test]
-fn a_drag_moves_or_selects() {
-    let size = egui::vec2(1440.0, 900.0);
-    let mut scene = Scene::open(fixture("energy.tickwave"), None, size);
-    scene.settled();
-    assert!(!scene.state.select_mode);
-    for (press, selects) in [
-        ("Move", false),
-        ("Select", true),
-        ("Move", false),
-        ("Select", true),
-        ("Select", false),
-    ] {
-        scene.press(press);
-        // Off the button, whose ground the pointer washes.
-        let off = vec![egui::Event::PointerGone];
-        scene.whole_output(off).drop_without_applying_deltas();
-        assert_eq!(scene.state.select_mode, selects, "after {press}");
-        let day = day(&mut scene, vec![]);
-        for (words, on) in [("Move", !selects), ("Select", selects)] {
-            let ground = if on { DAY.ink } else { DAY.raised };
-            assert_eq!(
-                day.under(day.beside(words)),
-                ground,
-                "{words} after {press}"
-            );
-        }
-    }
-}

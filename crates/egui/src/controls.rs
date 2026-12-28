@@ -37,27 +37,6 @@ pub fn end(ui: &Ui, first: bool) -> CornerRadius {
     }
 }
 
-/// Two joined buttons, one of them on: the second where `second` says so, else the first. The
-/// second pressed again goes back to the first. Both are off where `second` says why.
-pub fn either(ui: &mut Ui, words: [&str; 2], second: Result<&mut bool, &str>) {
-    let on = second.as_deref().copied();
-    let pressed = joined(ui, |ui| {
-        [false, true].map(|this| {
-            let button = Button::selectable(on == Ok(this), words[usize::from(this)])
-                .frame_when_inactive(true)
-                .corner_radius(end(ui, !this));
-            let button = ui.add_enabled(on.is_ok(), button);
-            match on {
-                Ok(_) => button.clicked(),
-                Err(why) => button.on_disabled_hover_text(*why).clicked(),
-            }
-        })
-    });
-    if let Ok(second) = second {
-        *second = !pressed[0] && (*second ^ pressed[1]);
-    }
-}
-
 /// `words` with one of the signs ⋯, ◂, ▸ and ▾, which not every host's own font has: in monospace
 /// where it lacks one, so that no box is drawn.
 pub(crate) fn signed(ui: &Ui, words: impl Into<String>) -> WidgetText {

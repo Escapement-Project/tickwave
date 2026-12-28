@@ -8,7 +8,7 @@ import { readingStep, type RecordingInfo } from "../source.ts";
 import { toTicks, typedTime, type TimeSpec } from "../time.ts";
 import { el } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
-import { Menu } from "./menu.ts";
+import { Menu, type MenuItem } from "./menu.ts";
 
 type Which = "a" | "b";
 const BOTH = ["a", "b"] as const;
@@ -119,6 +119,11 @@ export interface FlagTool {
   press(): void;
 }
 
+/** `t` as an entry of a menu. */
+export function entryOf(t: FlagTool): MenuItem {
+  return { label: t.on?.is ? t.on.undoes : t.title, keys: t.keys, run: () => t.press() };
+}
+
 /** What the flags ask of their view. */
 export interface FlagsHost {
   readonly plot: Plot;
@@ -167,7 +172,7 @@ export class Flags {
     this.#menu = new Menu(
       "cursor-tools",
       "From A to B",
-      () => this.#tools.map((t) => ({ label: t.on?.is ? t.on.undoes : t.title, keys: t.keys, run: () => t.press() })),
+      () => this.#tools.map(entryOf),
       () => host.boundary(),
       () => (this.#lasts.hidden ? BOTH.filter((w) => this.#flags[w].tick !== null).map((w) => `${w.toUpperCase()}, ${this.#flags[w].shown}`).join() : `A to B, ${this.#lasts.textContent!.slice(2)}`),
     );

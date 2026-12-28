@@ -2,6 +2,8 @@
 //! digital channels, its first trace over that, and what is marked in it. The window is a raised
 //! piece of it, the lens, and two curves run from the lens's ends down to the plot's.
 
+use std::sync::Arc;
+
 use egui::epaint::CubicBezierShape;
 use egui::{Color32, EventFilter, Mesh, Rangef, Shape};
 use escapement_tickwave_view::{Answer, Drawn, StripAnswer};
@@ -62,6 +64,11 @@ const BACK: &str = "Back to what was shown before";
 const FORWARD: &str = "Forward again";
 const WHOLE: &str = "The whole capture";
 const SHOW_WHOLE: &str = "Show the whole capture";
+
+/// Where the `k`th of them starts, or for 3, where the room past them does.
+pub(super) fn button_left(layout: &Layout, k: usize) -> f32 {
+    layout.gutter.left() + 7.0 + k as f32 * (BUTTON.x + 2.0)
+}
 
 /// What `Graph::overview` shows besides the recording. A host builds one with `default` and sets its
 /// fields.
@@ -491,7 +498,7 @@ impl<'a> Graph<'a> {
         ];
         let mut pressed = None;
         for (k, (name, on, icon)) in each.into_iter().enumerate() {
-            let left = layout.gutter.left() + 7.0 + k as f32 * (BUTTON.x + 2.0);
+            let left = button_left(layout, k);
             let at = pos2(left, lane.center().y - BUTTON.y / 2.0);
             let rect = Rect::from_min_size(at, BUTTON);
             let sense = if on { Sense::click() } else { Sense::hover() };

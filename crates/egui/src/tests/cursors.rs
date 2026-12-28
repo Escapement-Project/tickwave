@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use egui::{CursorIcon, Event, Key, Pos2, vec2};
+use egui::{CursorIcon, Event, Key, Modifiers, Pos2, vec2};
 use egui_kittest::kittest::Queryable as _;
 
 use super::*;
@@ -94,8 +94,7 @@ fn click(h: &mut Harness<'_, Host>, p: Pos2) {
 fn rest(h: &mut Harness<'_, Host>) {
     h.step();
     stepped(h, "the edge searches", |h| {
-        let id = h.state().id.expect("a graph");
-        h.state().cursors.as_ref().unwrap().idle() && !crate::graph::span_lands(&h.ctx, id)
+        h.state().cursors.as_ref().unwrap().idle()
     });
     h.run_steps(2);
 }
@@ -160,7 +159,6 @@ fn a_cursor_dragged_by_its_line_snaps_to_the_row_under_the_pointer_and_pans_noth
     assert_eq!(ticks(&h), [Some(free), Some(WIDE.start)]);
     assert!(h.state().changed);
     assert_eq!(window(&h), WIDE);
-    assert_eq!(h.state().state.selection, None);
 }
 
 /// Held by its flag, 6 points from its line, a cursor snaps to CLK's edge though the flag is over
@@ -215,7 +213,7 @@ fn two_flags_that_would_meet_stand_side_by_side() {
 }
 
 #[test]
-fn b_is_taken_where_both_are_at_one_tick_and_shift_selects_over_a_cursor() {
+fn b_is_taken_where_both_are_at_one_tick_and_shift_sets_both_anew_from_a_cursor() {
     let (mut h, _opens) = open(WIDE);
     let host = h.state_mut().cursors.as_mut().unwrap();
     host.place_at(1500);
@@ -226,21 +224,25 @@ fn b_is_taken_where_both_are_at_one_tick_and_shift_selects_over_a_cursor() {
     let [a, b] = ticks(&h);
     assert_eq!(a, Some(1500));
     assert!((1698..=1702).contains(&b.unwrap()), "{b:?}");
-    let before = ticks(&h);
-    super::select::shift_drag(&mut h, from, to - from);
-    assert!(h.state().state.selection.is_some());
-    assert_eq!(ticks(&h), before);
+    super::stretch::shift_drag(&mut h, to, from - to);
+    rest(&mut h);
+    let [a, b] = ticks(&h).map(Option::unwrap);
+    assert!(
+        (1698..=1702).contains(&a) && (1498..=1502).contains(&b),
+        "{a} {b}"
+    );
 }
 
-/// Each end of a dragged span goes to an edge near it, of the row it is on, or along the axis of
-/// any, or to a cursor; and it lands there where it was let go before the edge was found.
+/// A drag that sets both puts each on an edge near it, of the row it is on, or along the axis of
+/// any, and on no other cursor's place; and each lands there where it was let go before the edge
+/// was found.
 #[test]
-fn a_dragged_span_goes_to_edges_and_cursors() {
+fn a_drag_that_sets_both_puts_each_on_an_edge() {
     let (mut h, _opens) = open(WIDE);
-    let select = |h: &mut Harness<'_, Host>, from: Pos2, to: Pos2| {
-        super::select::shift_drag(h, from, to - from);
+    let set = |h: &mut Harness<'_, Host>, from: Pos2, to: Pos2| {
+        super::stretch::shift_drag(h, from, to - from);
         rest(h);
-        h.state().state.selection.clone().expect("a selection")
+        ticks(h).map(Option::unwrap)
     };
     let off = |p: Pos2, x: f32| p + vec2(x, 0.0);
     let along = |h: &Harness<'_, Host>, tick: i64| {
@@ -248,23 +250,96 @@ fn a_dragged_span_goes_to_edges_and_cursors() {
         egui::pos2(on(h, tick, 0).x, axis.center().y)
     };
     let (from, to) = (off(on(&h, 1000, 0), -3.0), off(on(&h, 1020, 0), 3.0));
-    assert_eq!(select(&mut h, from, to), 1000..1020, "CLK's edges");
+    assert_eq!(set(&mut h, from, to), [1000, 1020], "CLK's edges");
+    assert_eq!(on_channels(&h), [Some(0), Some(0)]);
     let (from, to) = (off(along(&h, 1010), -2.0), off(along(&h, 1200), 4.0));
-    assert_eq!(select(&mut h, from, to), 1010..1200, "CLK's and DAT's");
+    assert_eq!(set(&mut h, from, to), [1010, 1200], "CLK's and DAT's");
+    assert_eq!(on_channels(&h), [Some(0), Some(1)]);
     // Right to left, DAT's edge being none of CLK's row.
     let (from, to) = (on(&h, 1200, 0), on(&h, 1100, 0));
-    let free = select(&mut h, off(from, 3.0), to);
-    assert!((1099..=1101).contains(&free.start), "{free:?}");
-    assert!((1202..=1204).contains(&free.end), "{free:?}");
-    // Both ends by one edge: the one that moves goes with the pointer.
+    let [a, b] = set(&mut h, off(from, 3.0), to);
+    assert!((1202..=1204).contains(&a), "{a}");
+    assert!((1099..=1101).contains(&b), "{b}");
+    assert_eq!(on_channels(&h), [None, None]);
+    // Both by one edge: the one that goes with the pointer goes on with it.
     let edge = on(&h, 1200, 1);
-    let short = select(&mut h, off(edge, -4.0), off(edge, 5.0));
-    assert_eq!(short.start, 1200);
-    assert!((1204..=1206).contains(&short.end), "{short:?}");
-    h.state_mut().cursors.as_mut().unwrap().place_at(1500);
-    h.step();
-    let (from, to) = (on(&h, 1200, 1), off(on(&h, 1500, 1), -5.0));
-    assert_eq!(select(&mut h, from, to), 1200..1500, "cursor A");
+    let [a, b] = set(&mut h, off(edge, -4.0), off(edge, 5.0));
+    assert_eq!(a, 1200);
+    assert!((1204..=1206).contains(&b), "{b}");
+}
+
+/// Escape, a second finger, or the pointer come back to where the press was put back the cursors
+/// there were, with the channels whose edges they were on; and the window stays.
+#[test]
+fn a_drag_that_sets_both_puts_back_what_there_was() {
+    let (mut h, _opens) = open(WIDE);
+    let (a, b) = (on(&h, 1010, 0), on(&h, 1200, 1));
+    click(&mut h, a);
+    click(&mut h, b);
+    let was = (ticks(&h), on_channels(&h));
+    assert_eq!(was, ([Some(1010), Some(1200)], [Some(0), Some(1)]));
+    let shift = |h: &mut Harness<'_, Host>, on: bool| {
+        let held = if on {
+            Modifiers::SHIFT
+        } else {
+            Modifiers::NONE
+        };
+        h.event(Event::ModifiersChanged(held));
+    };
+    let from = on(&h, 1500, 0);
+    let there = |h: &Harness<'_, Host>| (ticks(h), on_channels(h));
+
+    shift(&mut h, true);
+    drag_with(&mut h, from, vec2(200.0, 0.0), 8, |h| {
+        assert_ne!(there(h).0, was.0, "it sets them");
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+        assert_eq!(there(h), was, "Escape");
+    });
+    rest(&mut h);
+    assert_eq!(there(&h), was, "and as the button is let go");
+
+    drag_with(&mut h, from, vec2(200.0, 0.0), 8, |h| {
+        assert_ne!(there(h).0, was.0);
+        for x in [150.0, 80.0, 3.0] {
+            h.event(Event::PointerMoved(from + vec2(x, 0.0)));
+            h.step();
+        }
+        button(h, from + vec2(3.0, 0.0), false);
+    });
+    rest(&mut h);
+    assert_eq!(there(&h), was, "back about where it began");
+    assert_eq!(window(&h), WIDE);
+
+    let touch = |h: &mut Harness<'_, Host>, id: u64, pos: Pos2, phase| {
+        h.event(Event::Touch {
+            device_id: egui::TouchDeviceId(1),
+            id: egui::TouchId(id),
+            phase,
+            pos,
+            force: None,
+        });
+    };
+    touch(&mut h, 1, from, egui::TouchPhase::Start);
+    h.event(Event::PointerMoved(from));
+    button(&mut h, from, true);
+    for x in [40.0, 90.0, 140.0] {
+        touch(&mut h, 1, from + vec2(x, 0.0), egui::TouchPhase::Move);
+        h.event(Event::PointerMoved(from + vec2(x, 0.0)));
+        h.step();
+    }
+    assert_ne!(there(&h).0, was.0);
+    touch(&mut h, 2, from - vec2(50.0, 0.0), egui::TouchPhase::Start);
+    h.run_steps(3);
+    assert_eq!(there(&h), was, "a second finger");
+    // What the two do from then on is the plot's.
+    for x in [160.0, 200.0, 240.0] {
+        touch(&mut h, 1, from + vec2(x, 0.0), egui::TouchPhase::Move);
+        h.event(Event::PointerMoved(from + vec2(x, 0.0)));
+        h.step();
+    }
+    assert_eq!(there(&h), was);
+    assert_ne!(window(&h), WIDE, "it pans and zooms");
 }
 
 #[test]

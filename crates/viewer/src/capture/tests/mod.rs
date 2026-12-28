@@ -186,15 +186,13 @@ impl Scene {
         scene
     }
 
-    /// Fixture `name` with the Measure tab open, A and B placed at `cursors` and
-    /// `selected` selected.
-    fn measured(name: &str, cursors: [i64; 2], selected: Range<i64>, size: egui::Vec2) -> Self {
+    /// Fixture `name` with the Measure tab open, A and B placed at `cursors`.
+    fn measured(name: &str, cursors: [i64; 2], size: egui::Vec2) -> Self {
         let mut scene = Self::open(fixture(name), None, size);
         scene.tabs.show(Tab::Measure);
         for tick in cursors {
             scene.cursors.place_at(tick);
         }
-        scene.state.selection = Some(selected);
         scene
     }
 

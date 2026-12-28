@@ -21,6 +21,11 @@ mod dialog;
 mod draw;
 mod graph;
 pub mod grip;
+#[cfg_attr(
+    not(feature = "decode"),
+    expect(dead_code, reason = "most are the shelf's and the foot's")
+)]
+mod icons;
 mod keyboard;
 pub mod keys;
 mod layout;
@@ -54,8 +59,8 @@ pub use draw::DecodedPaint;
 pub use escapement_tickwave_view as view;
 pub use escapement_tickwave_view::roles::Driven;
 pub use graph::{
-    Extras, Folded, FoldedAnchor, Goes, Graph, Notes, Overview, RowsMoved, ShapeChange, Shown,
-    TraceState, typed_tick,
+    CursorTool, CursorTools, Extras, Folded, FoldedAnchor, Goes, Graph, Notes, Overview, RowsMoved,
+    ShapeChange, Shown, TraceState, typed_tick,
 };
 pub use notes::{ClickedNote, WrittenNote};
 pub use palette::Palette;

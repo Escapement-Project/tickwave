@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tickwaveCommand } from "../test/cli.ts";
 import { flag, openMeasure, row } from "./measures.ts";
-import { details, tool } from "./shelf.ts";
+import { details, noted, tool } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html?open&shaping";
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -637,7 +637,7 @@ test("a sidecar's text and a shape set together, either first, both hold: its de
     await expect.poll(() => decoderIds(view), first).toEqual(["swd"]);
     expect((await shape(view)).SWDIO.offset).toBe(1000);
     await expect(view.locator(".track-name")).toHaveCount(1);
-    await expect(view.locator(".steps")).toBeVisible();
+    await expect(noted(view)).toHaveText("1");
   }
 });
 

@@ -67,7 +67,7 @@ fn a_resolved_alias_stays_resolved_through_a_reload() {
     let resolved = |scene: &Scene| scene.note_at("first-read").is_some();
     capture.until("first-read resolved", resolved);
     capture.annotations();
-    capture.state.selection = Some(377_200_000..377_300_000);
+    capture.place_cursors([377_200_000, 377_300_000]);
     capture.add_note("Mine");
     capture.catalog_holds("mine");
     for _ in 0..10 {
@@ -311,7 +311,7 @@ fn a_decoder_change_during_another_goes_in_after_it() {
     let mut capture = Scene::open(recording, None, egui::vec2(1400.0, 900.0));
     capture.annotations();
     let held = crate::testing::hold(&capture.viewer);
-    capture.state.selection = Some(377_000_000..377_100_000);
+    capture.place_cursors([377_000_000, 377_100_000]);
     capture.press("New…");
     capture.begun();
     capture.write_in_field(HERE, "Mine");
@@ -405,7 +405,7 @@ fn the_decodes_opener_reads_the_documents_text_as_it_opens() {
     fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
     let mut capture = Scene::open(recording.clone(), None, egui::vec2(1600.0, 900.0));
     capture.annotations();
-    capture.state.selection = Some(377_200_000..377_300_000);
+    capture.place_cursors([377_200_000, 377_300_000]);
     capture.add_note("Mine");
     let opens = opened_with(&recording).len();
     let (decode, _) = capture.decoding.decode.as_ref().unwrap();

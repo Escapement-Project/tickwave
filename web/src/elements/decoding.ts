@@ -4,7 +4,7 @@
 // and the washes over what the pointer is on. It asks the view for what label.ts, readout.ts and
 // shaping.ts ask; the view's stepper asks it for the item selected.
 
-import { citesItem, fromCore, indexAnnotations, namedIndex, type Annotation, type Resolved } from "../annotations.ts";
+import { citesItem, fromCore, indexAnnotations, type Analysis, type Resolved } from "../annotations.ts";
 import { reducedMotion } from "../face.ts";
 import { EASE_MS, type Plot } from "../render/plot.ts";
 import { isAbort, named } from "../source.ts";
@@ -73,13 +73,10 @@ export interface DecodingHost {
   placeCursorAt(tick: number): void;
   /** The analyses were bound again, by a change or by the worker's word that they changed. */
   decodersChanged(): void;
-  /** The stepper's kinds and steps drawn again. */
-  renderKinds(): void;
-  renderSteps(): void;
   /** Another item is selected, or none, and the plot stays as it is drawn. */
   reselected(): void;
-  /** An item was selected: the stepper goes on from it. */
-  picked(): void;
+  /** The pair of edges selected. */
+  pair(): { readonly start: number; readonly end: number } | null;
   say(text: string): void;
   emit(name: string, detail: unknown): void;
   fail(e: unknown): void;
@@ -106,15 +103,12 @@ const same = (a: GroupKey, b: GroupKey) => JSON.stringify(a) === JSON.stringify(
  * steps through many. */
 const REST_MS = 150;
 
+/** A step to the item before or after the one selected, in its row. */
 type Which = "previous" | "next";
-
-/** A step to the item before or after the one selected, of its kind or in its row. */
-const stepping = (which: Which, inRow: boolean): string => `${which} ${inRow ? "in its row" : "of its kind"}`;
 
 /** A look past the window for an item (`#seek`). */
 interface Look {
-  /** The step it is for (`stepping`). */
-  readonly for: string;
+  readonly for: Which;
   /** The window it began from. */
   readonly from: { readonly start: number; readonly end: number };
   /** Whether it goes on: the view stands where it last put it, with the same item selected. */
@@ -201,10 +195,10 @@ export class Decoding {
   #bareFor: string | null = null;
   /** The item selected on a track. */
   #selectedItem: SelectedItem | null = null;
-  /** The selected item in full, as the shelf shows it: what the stepper steps from. */
+  /** The selected item in full, as the shelf shows it. */
   #selectedFull: Selected | null = null;
-  /** The steps the stepper looked past the window for and found nothing, for the item selected. */
-  #seekedNone = new Set<string>();
+  /** The steps looked past the window for and found nothing, for the item selected. */
+  #seekedNone = new Set<Which>();
   /** The look past the window under way (`#seek`). */
   #look: Look | null = null;
   #selectSeq = 0;
@@ -265,13 +259,12 @@ export class Decoding {
     return this.#selectedFull;
   }
 
-  /** Whether there may be an item to step to from the one selected: one of its kind, or with
-   * `inRow`, one of its row. */
-  canStep(which: Which, inRow = false): boolean {
+  /** Whether there may be an item to step to in the row of the one selected. */
+  canStep(which: Which): boolean {
     const s = this.#selectedFull;
     // Where the window's items hold no other, the step looks past the window, if the decode's tally
     // of the whole recording says its row has one there.
-    return !!s && ((inRow ? s.inRow : s)[which] !== null || (s.beyond[which] && !this.#seekedNone.has(stepping(which, inRow))));
+    return !!s && (s.inRow[which] !== null || (s.beyond[which] && !this.#seekedNone.has(which)));
   }
 
   /**
@@ -421,7 +414,6 @@ export class Decoding {
     void this.#reselect(decode);
     this.noted.stale();
     this.#dialog.refresh();
-    this.#host.renderKinds();
     this.#host.emit("tickwave-decode", this.decoders);
     this.#host.decodersChanged();
     for (const w of this.#watchers) w();
@@ -542,7 +534,7 @@ export class Decoding {
     return new Map(aliases.map((a) => [a.annotation.id, { anchor: a.anchor, look: a.look }]));
   }
 
-  /** An alias's state changed: the lane, the stepper and a reference listening take it in. */
+  /** An alias's state changed: the lane, the card and a reference listening take it in. */
   aliased(): void {
     const l = this.#host.loaded();
     if (l) {
@@ -551,8 +543,7 @@ export class Decoding {
       this.#plot.annotate(shown, this.aliasNotes());
       if (others) this.#shelf.notesChanged();
       this.#plot.invalidate();
-      this.#host.renderKinds();
-      this.#host.renderSteps();
+      this.#shelf.stepsChanged();
     }
     this.#dialog.refresh();
     for (const w of this.#watchers) w();
@@ -569,6 +560,14 @@ export class Decoding {
     const l = this.#host.current();
     if (l && !this.#decode) this.#bareDecode(l);
     void this.#applyRecipe();
+  }
+
+  /** The view's `recipe`, or the one it is to take, where a change of it isn't in `tables`, a
+   * sidecar's; else null. */
+  changedRecipe(tables: readonly Analysis[]): string | null {
+    if (this.#pendingRecipe !== null) return this.#pendingRecipe;
+    const own = this.#decode?.analyses;
+    return own?.differs && ordered(own.tables) !== ordered(tables) ? own.recipe : null;
   }
 
   /** Another recording is asked for: the recipe and the item that waited were for the last one. */
@@ -592,7 +591,9 @@ export class Decoding {
     if (text === null || !decode?.bound || !this.#host.current()) return false;
     this.#pendingRecipe = null;
     try {
-      await decode.setRecipe(text);
+      const taken = decode.setRecipe(text);
+      void this.#underWay(taken.catch(() => {}));
+      await taken;
       return true;
     } catch (e) {
       if (this.#decode === decode && !isAbort(e)) this.#host.fail(named("TickwaveRecipeError", e instanceof Error ? e.message : String(e)));
@@ -814,7 +815,6 @@ export class Decoding {
       this.#selectedFull = null;
       this.#reachItem();
       this.#seekedNone.clear();
-      this.#host.renderKinds();
     }
     if (was || always) this.#host.emit("tickwave-item", null);
   }
@@ -962,7 +962,6 @@ export class Decoding {
     this.#selectedItem = { citation: s.citation, analysis: info.id, kind: s.kind, start: s.start, end: s.end, label: s.heading };
     if (this.#selectedFull?.citation !== s.citation) this.#seekedNone.clear();
     this.#selectedFull = s;
-    if (emit || learned || previous?.citation !== s.citation) this.#host.picked();
     const lane = previous?.citation === s.citation ? undefined : this.#laneOf(info.id, s.kind);
     const reach = () => lane !== undefined && this.#host.reach(info.id, lane);
     // The row is to stand over the shelf: once that has its room, or before anything is written
@@ -975,18 +974,17 @@ export class Decoding {
     if (emit || learned) this.#host.emit("tickwave-item", this.#selectedItem);
   }
 
-  /** The selected item's previous or next of its kind, or with `inRow` of its row, where the
-   * window's items hold none, as at a narrow window. The view jumps, at its own width, to the
-   * nearest stretch past it where the row's counts (the record's overview, or the pass's tally)
-   * say items start, and lists them, halving the width where the track counts its items there
-   * rather than drawing them. Where none is of the kind, it goes on past. Within a stretch wider
-   * than the window, as counts a bucket coarser than the view give, and past where the pass has
-   * come, which its tally can't say, each window is twice as wide as the last. `SEEK_MOVES`
-   * moves at most. The one found is selected, at the view's width; where none turns up, the view
-   * goes back and the plot says so. A window or an item the reader chooses meanwhile ends the
-   * look where it is. The same step pressed again leaves it going, and the other one looks from
-   * where it began. */
-  async #seek(which: Which, inRow: boolean): Promise<boolean> {
+  /** The previous or next in the selected item's row, where the window's items hold none, as at a
+   * narrow window. The view jumps, at its own width, to the nearest stretch past it where the
+   * row's counts (the record's overview, or the pass's tally) say items start, and lists them,
+   * halving the width where the track counts its items there rather than drawing them. Within a
+   * stretch wider than the window, as counts a bucket coarser than the view give, and past where
+   * the pass has come, which its tally can't say, each window is twice as wide as the last.
+   * `SEEK_MOVES` moves at most. The one found is selected, at the view's width; where none turns
+   * up, the view goes back and the plot says so. A window or an item the reader chooses meanwhile
+   * ends the look where it is. The same step pressed again leaves it going, and the other one looks
+   * from where it began. */
+  async #seek(which: Which): Promise<boolean> {
     const sel = this.#selectedItem;
     const picked = this.#plot.selectedItem;
     const decode = this.#decode;
@@ -995,15 +993,15 @@ export class Decoding {
     const k = picked.analysis;
     const { kinds = [], kindLanes = [] } = decode.analyses?.analyses[k] ?? {};
     const kind = kinds.indexOf(sel.kind);
-    const hidden = [...kinds.keys()].filter((i) => (inRow ? kindLanes[i] !== kindLanes[kind] : i !== kind));
+    const hidden = [...kinds.keys()].filter((i) => kindLanes[i] !== kindLanes[kind]);
     const what = kinds.length - hidden.length > 1 ? "item" : sel.kind;
     const next = which === "next";
     const going = this.#look;
-    if (going?.for === stepping(which, inRow) && going.on()) return true;
+    if (going?.for === which && going.on()) return true;
     let shown = this.#plot.target;
     const from = going?.on() ? going.from : shown;
     const look: Look = {
-      for: stepping(which, inRow),
+      for: which,
       from,
       on: () => {
         const at = this.#plot.target;
@@ -1211,13 +1209,12 @@ export class Decoding {
   /** The step on its way to a neighbour, and the one asked for meanwhile. */
   #step: { readonly seq: number; then: Which | null } | null = null;
 
-  /** The selected item's previous or next of its kind, or with `inRow` of its row: among the
-   * window's items, else looked for past the window (`#seek`). Where that finds none, the step is
-   * disabled for this item. */
-  async stepItem(which: Which, inRow = false): Promise<void> {
+  /** The previous or next in the selected item's row: among the window's items, else looked for
+   * past the window (`#seek`). Where that finds none, the step is disabled for this item. */
+  async stepItem(which: Which): Promise<void> {
     const s = this.#selectedFull;
     if (!s) return;
-    const at = (inRow ? s.inRow : s)[which];
+    const at = s.inRow[which];
     if (at) {
       // A held key asks faster than a slow machine shows: asked again, the step on its way would
       // begin anew. One more waits for it.
@@ -1228,25 +1225,19 @@ export class Decoding {
       const step: { seq: number; then: Which | null } = (this.#step = { seq: this.#selectSeq + 1, then: null });
       await this.select(at, true);
       if (this.#step === step) this.#step = null;
-      if (step.then !== null && step.seq === this.#selectSeq) await this.stepItem(step.then, inRow);
+      if (step.then !== null && step.seq === this.#selectSeq) await this.stepItem(step.then);
       return;
     }
-    if (!s.beyond[which] || this.#seekedNone.has(stepping(which, inRow))) return;
-    const found = await this.#seek(which, inRow);
+    if (!s.beyond[which] || this.#seekedNone.has(which)) return;
+    const found = await this.#seek(which);
     if (found || this.#selectedFull?.citation !== s.citation) return;
-    this.#seekedNone.add(stepping(which, inRow));
-    this.#host.renderSteps();
+    this.#seekedNone.add(which);
+    this.#shelf.stepsChanged();
   }
 
   /** Ends the look past the window under way, where it is. */
   stopLook(): void {
     this.#look = null;
-  }
-
-  /** The place in `list` of the annotation that names the selected decoded item, else -1. */
-  namedSelection(list: readonly Annotation[]): number {
-    const sel = this.#selectedItem;
-    return sel ? namedIndex(list, sel) : -1;
   }
 
   /** The item under the pointer, if any. */
@@ -1295,16 +1286,18 @@ export class Decoding {
     this.placeSelected();
   }
 
-  /** The washes over the item selected, the stretch of its cell and a figure's place, where the
-   * plot draws them now. An item longer than the window has none: it would tell nothing apart. */
+  /** The washes over the item or the pair selected, the stretch of its cell and a figure's place,
+   * where the plot draws them now. An item longer than the window has none: it would tell nothing
+   * apart. */
   placeSelected(): void {
-    const s = this.#shelf.noted ? null : this.#selectedFull;
+    const [s, p] = [this.#shelf.noted ? null : this.#selectedFull, this.#host.pair()];
+    const on: readonly [number, number] | null = p ? [p.start, p.end] : s && [s.start, s.frameEnd];
     const l = this.#plot.layout;
     const { start, end } = this.#plot.view;
-    const whole = s && s.start <= start && s.frameEnd >= end;
+    const whole = on && on[0] <= start && on[1] >= end;
     const height = l ? l.height - l.rowsTop : 0;
-    this.#itemWash.place(s && !whole ? [s.start, s.frameEnd] : null, l?.rowsTop ?? 0, height);
-    this.#cellWash.place(s ? this.#cellAt : null, l?.rowsTop ?? 0, height);
+    this.#itemWash.place(whole ? null : on, l?.rowsTop ?? 0, height, p ? POINT_PX : 1);
+    this.#cellWash.place(on ? this.#cellAt : null, l?.rowsTop ?? 0, height);
     this.#figureWash.place(this.#figureAt, l?.rowsTop ?? 0, height, POINT_PX);
     this.#placeOutline();
   }

@@ -1,7 +1,7 @@
 //! A converted capture shaped from its list and from its view, which edit one shape: a channel's
 //! Time fields take its move and trim and show those the view's grips and bars make, a row moved
 //! in the view moves in the list, Take shows and hides a channel, a name typed shows in the view,
-//! and Trim to the selection trims every channel.
+//! and the scissors beside the cursors trim every channel.
 //!
 //! swd50-cut ticks a nanosecond. Its analog channels hold 50,000 samples from tick 0, and
 //! digital_4_0 is known to 11,031,886 (`tickwave info`). The list's first rows and their Time
@@ -13,6 +13,9 @@ use escapement_tickwave_egui::Progress;
 use super::converting::{data, settled};
 use super::*;
 use crate::capture_words::ticks_of;
+
+/// The scissors beside the cursors, in a capture being shaped.
+const SCISSORS: &str = "Keep only A to B of every channel";
 
 /// swd50-cut dropped on the window and converted.
 fn shaped() -> (Context, App) {
@@ -425,23 +428,18 @@ fn measurements_take_the_names_the_rows_show() {
     assert_eq!(said[..2], ["analog_1", "VDD"], "{said:?}");
 }
 
-/// Trim to the selection with nothing selected says to select a span first; with a span
-/// selected, every channel keeps the span where the view draws it, a moved channel's moved with
-/// it, and the Time fields show it.
+/// The scissors beside the cursors have every channel keep A to B where the view draws it, a moved
+/// channel's moved with it, and the Time fields show it.
 #[test]
-fn trim_to_the_selection_trims_every_channel() {
+fn the_scissors_trim_every_channel_to_a_to_b() {
     let (ctx, mut app) = shaped();
-    press(&mut app, &ctx, "Trim to the selection");
-    let first = "Select a span first: drag along the view's time axis.";
-    assert!(says(&mut app, &ctx, first));
-    assert_eq!(shape(&app).keep(0), None);
-
     press(&mut app, &ctx, "Time of analog_1");
     type_into(&mut app, &ctx, "Move analog_1 by", "-40");
-    let span = Some(10_000..20_000);
-    app.capture.as_mut().unwrap().set_selection(span);
-    press(&mut app, &ctx, "Trim to the selection");
-    assert!(!says(&mut app, &ctx, first));
+    app.capture
+        .as_mut()
+        .unwrap()
+        .place_cursors([20_000, 10_000]);
+    press(&mut app, &ctx, SCISSORS);
     let [a0, a1, d] = ["analog_0", "analog_1", "digital_4_0"].map(|c| channel(&app, c));
     assert_eq!(shape(&app).keep(a0), Some(10_000..20_000));
     assert_eq!(shape(&app).keep(a1), Some(10_040..20_040), "moved with it");
@@ -457,12 +455,33 @@ fn trim_to_the_selection_trims_every_channel() {
     let of = beside(&seen).expect("how much Save writes");
     assert!(of.starts_with("Save writes 10.000 µs of "), "{of}");
 
+    // The menu between the cursors has the same entry.
+    for (words, kept) in [
+        ("Put back what each channel kept", None),
+        (SCISSORS, Some(10_000..20_000)),
+    ] {
+        let seen = quiet(&mut app, &ctx);
+        let on = |name: &str| (seen.iter()).find(|(l, _)| l.starts_with(name)).unwrap().1;
+        let across = f32::midpoint(on("Cursor A").center().x, on("Cursor B").center().x);
+        for events in crate::testing::right_click(egui::pos2(across, on("Plot.").center().y)) {
+            frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
+        }
+        let entries = quiet(&mut app, &ctx);
+        // Beside the button of the same name.
+        let entry = (entries.iter())
+            .find(|(l, r)| l == words && r.center().distance(on(words).center()) > 1.0)
+            .unwrap_or_else(|| panic!("{words} in {entries:?}"));
+        click(&mut app, &ctx, entry.1.center());
+        quiet(&mut app, &ctx);
+        assert_eq!(shape(&app).keep(d), kept, "{words}");
+    }
+
     // Past the analog channels' 50,000 samples: their last tick.
     app.capture
         .as_mut()
         .unwrap()
-        .set_selection(Some(2_000_000..3_000_000));
-    press(&mut app, &ctx, "Trim to the selection");
+        .place_cursors([2_000_000, 3_000_000]);
+    press(&mut app, &ctx, SCISSORS);
     assert_eq!(shape(&app).keep(a0), Some(49_999..50_000));
     assert_eq!(shape(&app).keep(a1), Some(49_999..50_000));
     assert_eq!(shape(&app).keep(d), Some(2_000_000..3_000_000));
@@ -824,7 +843,7 @@ fn gone(app: &mut App, ctx: &Context) {
 /// Decoders on a shaped capture read each channel over what its trim keeps, as
 /// testdata/view/decode-moved.json holds them to Save's recording: SWCLK kept from inside the first
 /// transfers, typed as its Time, the first item is the one at 377,230,978, and the transfer selected
-/// before it goes; the Time emptied, it is back; and every channel trimmed to a selection from there
+/// before it goes; the Time emptied, it is back; and every channel trimmed to A to B from there
 /// on, gone again. Each starts the decode once.
 #[test]
 fn decoders_read_the_capture_trimmed_as_save_writes_it() {
@@ -846,8 +865,8 @@ fn decoders_read_the_capture_trimmed_as_save_writes_it() {
     started(&mut app, &ctx, n + 2);
     assert!(decoded(&mut app, &ctx, first).is_ok());
     let capture = app.capture.as_mut().unwrap();
-    capture.set_selection(Some(377_145_057..400_000_000));
-    press(&mut app, &ctx, "Trim to the selection");
+    capture.place_cursors([377_145_057, 400_000_000]);
+    press(&mut app, &ctx, SCISSORS);
     started(&mut app, &ctx, n + 3);
     gone(&mut app, &ctx);
     assert!(decoded(&mut app, &ctx, kept).is_ok());

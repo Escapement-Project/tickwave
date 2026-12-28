@@ -1,6 +1,6 @@
 //! The menu a right click opens on what is under it, or a menu's key on what has the focus: a row,
-//! a decoded item, a note, or the selection. A second way to what the window does for it elsewhere,
-//! and a way out of it.
+//! a decoded item, a note, or the stretch from A to B. A second way to what the window does for it
+//! elsewhere, and a way out of it.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use eframe::egui::{
 use escapement_tickwave_decode::recipe::{Analysis, Input, Recipe};
 use escapement_tickwave_egui::controls::menu_item;
 use escapement_tickwave_egui::view::format::annotations::Citation;
-use escapement_tickwave_egui::{Expected, Graph, SelectedItem, Shown, Window, Y};
+use escapement_tickwave_egui::{Expected, Graph, SelectedItem, ShapeChange, Shown, Window, Y};
 
 use super::off::UNSAVED;
 use super::writing::About;
@@ -50,7 +50,8 @@ pub(super) enum On {
     Item(SelectedItem, Option<Expected>),
     /// By its id.
     Note(String),
-    Selection(Range<i64>),
+    /// From A to B.
+    Stretch(Range<i64>),
     /// What reading the notes left out.
     LeftOut,
 }
@@ -80,11 +81,13 @@ pub(super) struct RightClick {
     serve: Option<Serve>,
     /// The stretch to save as a recording, for the app to take.
     stretch: Option<Elsewhere>,
+    /// The graph is to press its scissors.
+    pub(super) cuts: bool,
 }
 
 struct Open {
     of: Asked,
-    /// A selection's way to the browser, or why it has none, looked up as the menu opens.
+    /// A stretch's way to the browser, or why it has none, looked up as the menu opens.
     browser: Result<ToBrowser, &'static str>,
     /// What had the focus, which gets it back.
     back: Option<Id>,
@@ -116,8 +119,8 @@ impl RightClick {
 
 impl Capture {
     /// Asks for the menu of what this frame's right click was on in the rows that
-    /// `response` is of: the decoded item, else the note, else the selection, else
-    /// the row.
+    /// `response` is of: the decoded item, else the note, else the stretch from
+    /// A to B, else the row.
     pub(super) fn right_clicked(&mut self, response: &egui::Response) {
         let item = (self.decoding.decode.as_mut()).and_then(|(_, state)| state.take_menu());
         if let Some(menu) = item {
@@ -134,9 +137,9 @@ impl Capture {
         let on = match &shown.menu_note {
             Some(note) => Some(On::Note(note.id.clone())),
             None => (response.secondary_clicked())
-                .then(|| self.selection_under(&shown, at))
+                .then(|| self.stretch_under(&shown, at))
                 .flatten()
-                .map(On::Selection),
+                .map(On::Stretch),
         };
         let row = shown.menu_row.unwrap_or_default();
         if on.is_some() || !row.is_empty() {
@@ -144,11 +147,11 @@ impl Capture {
         }
     }
 
-    /// The selection, where `at` is inside it as `shown` has it drawn: not in a persistence view.
-    fn selection_under(&self, shown: &Shown, at: Pos2) -> Option<Range<i64>> {
+    /// From A to B, where `at` is inside that as `shown` has it drawn.
+    fn stretch_under(&self, shown: &Shown, at: Pos2) -> Option<Range<i64>> {
         let (plot, w) = (&shown.plot, &shown.window);
-        let on = shown.persistence.is_none() && shown.picture.contains(at) && plot.contains(&at.x);
-        let span = self.state.selection.clone().filter(|_| on)?;
+        let on = shown.picture.contains(at) && plot.contains(&at.x);
+        let span = self.stretch().filter(|_| on)?;
         let across = f64::from(at.x - plot.start) / f64::from(plot.end - plot.start);
         let tick = w.start as f64 + across * (w.end - w.start) as f64;
         (span.start as f64..=span.end as f64)
@@ -171,7 +174,7 @@ impl Capture {
             let keyed = !ctx.input(|i| i.pointer.any_click());
             let at = None;
             let browser = match of.on {
-                Some(On::Selection(_)) => self.to_browser(),
+                Some(On::Stretch(_)) => self.to_browser(),
                 _ => Err(""),
             };
             self.right_click.open = Some(Open {
@@ -211,7 +214,7 @@ impl Capture {
                     }
                 }
                 Some(On::Note(id)) => self.note_items(ui, id),
-                Some(On::Selection(span)) => self.selection_items(ui, span, browser),
+                Some(On::Stretch(span)) => self.stretch_items(ui, span, browser),
                 Some(On::LeftOut) => self.left_out_items(ui),
                 None => {}
             }
@@ -411,9 +414,15 @@ impl Capture {
         })
     }
 
-    /// The stretch that Save it as a recording… asked to save since the last call.
+    /// The stretch the reader asked to save as a recording since the last call.
     pub fn take_stretch(&mut self) -> Option<Elsewhere> {
         self.right_click.stretch.take()
+    }
+
+    /// Has the app save `span` as a recording.
+    pub(super) fn save_stretch(&mut self, span: Range<i64>) {
+        let (from, to) = (span.start, span.end);
+        self.right_click.stretch = Some(Elsewhere::Stretch { from, to });
     }
 
     /// What Open in the browser asked to start since the last call.
@@ -421,29 +430,19 @@ impl Capture {
         self.right_click.serve.take()
     }
 
-    fn selection_items(
+    fn stretch_items(
         &mut self,
         ui: &mut Ui,
         span: &Range<i64>,
         browser: Result<ToBrowser, &'static str>,
     ) {
         let length = self.time(span.end - span.start);
-        heading(ui, &format!("Selection, {length}"));
+        heading(ui, &format!("A to B, {length}"));
         if entry(ui, "Zoom to it", None, None, None) {
             self.state.window = Window::At(navigation::around(span.clone(), self.length));
         }
         self.note_entry(ui, || About::Stretch(span.clone()));
         self.read_notes(ui.ctx());
-        if entry(
-            ui,
-            "Save it as a recording…",
-            None,
-            None,
-            self.off(Offer::Trim),
-        ) {
-            let (from, to) = (span.start, span.end);
-            self.right_click.stretch = Some(Elsewhere::Stretch { from, to });
-        }
         let off = self.off(Offer::Cite);
         let without = self.editing_changed().then_some(WITHOUT_UNSAVED);
         if entry(ui, "Copy for a page", None, without, off) {
@@ -452,6 +451,19 @@ impl Capture {
                 .collect();
             let markup = self.files().view(span.clone(), &names);
             ui.ctx().copy_text(markup);
+        }
+        // What the scissors beside A and B do.
+        if self.stage.shaping().is_some() {
+            let words = match self.last_trim {
+                Some(ShapeChange::TrimmedAll) => "Put back what each channel kept",
+                _ => "Keep only A to B of every channel",
+            };
+            self.right_click.cuts |= entry(ui, words, None, None, None);
+        } else {
+            let words = "Save A to B as a recording…";
+            if entry(ui, words, None, None, self.off(Offer::Trim)) {
+                self.save_stretch(span.clone());
+            }
         }
         let without = browser.as_ref().ok().and_then(|to| to.without);
         let off = browser.as_ref().err().copied();

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { hold, holdable, letGo } from "./held-decode.ts";
 import { fromMenu, menuItems } from "./menus.ts";
 import { rowMiddle } from "./rows.ts";
-import { count, details, entry, inHead, list, openList, risen, rows, shelf } from "./shelf.ts";
+import { count, details, entry, inHead, list, noted, openList, risen, rows, shelf } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
 /** The SWD capture with its sidecar's table, and a record of it. */
@@ -182,10 +182,6 @@ test("a decoder the reader added stays, with the shelf and the selection, when a
   await view.evaluate(() => new Promise((r) => setTimeout(r, 500)));
   await settled(view);
   expect(await ids()).toEqual(["wire", "adiv5"]);
-  // The alias of a decoded transfer ends the hand-written file, after the clock note: its kind
-  // comes next in the kinds a view steps through, which keep the sidecar's order.
-  const kinds = await view.locator("select.kind option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
-  expect(kinds.indexOf("transfer"), kinds.join(" ")).toBe(kinds.indexOf("clock") + 1);
   await expect(details(view)).toBeVisible();
   expect(await selected(view)).toEqual(item);
 });
@@ -1119,12 +1115,12 @@ test("on the Open page a recording that bundles its sidecar: the editor starts f
   const errors = () => page.evaluate(() => (window as unknown as { errors: string[] }).errors);
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_000_000, 377_150_000));
   await settled(view);
-  // The bundle's annotations: the 16 WAITs its included file gives to step through, every part
-  // read once a step asks.
-  const waits = view.locator(".steps .count");
-  await view.locator(".kind").selectOption("wait");
-  await view.locator(".steps .next").click();
-  await expect(waits).toHaveText("1 of 16");
+  // The bundle's annotations: the 16 WAITs its included file gives, and the note on one of them;
+  // every part is read once the list of them opens.
+  const waits = list(view).locator(".chips").getByRole("button", { name: /^wait/ });
+  await openList(view, "notes");
+  await expect(waits).toHaveText("wait17");
+  await entry(view, "notes").click();
   await settled(view);
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_000_000, 377_150_000));
   await settled(view);
@@ -1147,10 +1143,9 @@ test("on the Open page a recording that bundles its sidecar: the editor starts f
   await view.locator('[part~="toolbar-menu-button"]').click();
   await expect(menuItems(view, "toolbar").filter({ hasText: /^Use / })).not.toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
-  // The annotations and the alias stay: the stepper, on the selected transfer's kind since it was
-  // selected, back on the WAITs.
-  await view.locator(".kind").selectOption("wait");
-  await expect(waits).toHaveText(/ of 16$/);
+  // The annotations and the alias stay.
+  await openList(view, "notes");
+  await expect(waits).toHaveText("wait17");
   await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("first-read"));
   expect(await errors()).toEqual([]);
   // The sidecar downloaded: the bundle's annotations, its include and alias, with the change.
@@ -1162,9 +1157,9 @@ test("on the Open page a recording that bundles its sidecar: the editor starts f
 /** The SWD table as OPEN_SIDECAR writes it. */
 const WIRE_TABLE = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';
 
-/** `text` with an annotation of a kind of its own after it, so the view's kinds say when it has
- * read `text`: the same pass of the view compares its tables with the decode's. */
-const marked = (text: string, kind: string) => `${text}\n[[annotation]]\nid = "${kind}"\nstart = "377.12 ms"\nkind = "${kind}"\n`;
+/** `text` with `n` notes after it, so the foot's count says when the view has read `text`: the same
+ * pass of the view compares its tables with the decode's. */
+const marked = (text: string, n: number) => text + Array.from({ length: n }, (_, i) => `\n[[annotation]]\nid = "more-${i}"\nstart = "377.12 ms"\nkind = "mark"\n`).join("");
 
 test("a view handed the tables of a reader's change binds nothing while the reader has made a later one no text has named; once a text has, or the view has bound other tables, it binds them", async ({ page }) => {
   await page.route("**/fixtures/c6b.annotations.toml", (route) => route.fulfill({ status: 200, contentType: "text/plain", body: OPEN_SIDECAR }));
@@ -1177,9 +1172,11 @@ test("a view handed the tables of a reader's change binds nothing while the read
     await expect.poll(() => settings(view)).toMatchObject({ turnaround: n });
   };
   const turned = (n: number) => OPEN_SIDECAR.replace(WIRE_TABLE, `${WIRE_TABLE}settings = { turnaround = ${n} }\n`);
-  const hand = async (text: string, kind: string) => {
-    await view.evaluate((v, t) => void ((v as unknown as { annotationsText: string }).annotationsText = t), marked(text, kind));
-    await expect(view.locator(`select.kind option[value=${kind}]`)).toHaveCount(1);
+  const own = Number(await noted(view).textContent());
+  let more = 0;
+  const hand = async (text: string) => {
+    await view.evaluate((v, t) => void ((v as unknown as { annotationsText: string }).annotationsText = t), marked(text, ++more));
+    await expect(noted(view)).toHaveText(String(own + more));
     await settled(view);
   };
   // Three changes, the third back to the first's tables, and their texts read after all three:
@@ -1187,26 +1184,22 @@ test("a view handed the tables of a reader's change binds nothing while the read
   await step(2);
   await step(3);
   await step(2);
-  for (const [n, kind] of [
-    [2, "first"],
-    [3, "second"],
-    [2, "third"],
-  ] as const) {
-    await hand(turned(n), kind);
+  for (const n of [2, 3, 2]) {
+    await hand(turned(n));
     expect(await binds()).toBe(1);
     expect(await settings(view)).toMatchObject({ turnaround: 2 });
   }
   // The page has caught up: the second's tables are the page's to ask for.
-  await hand(turned(3), "again");
+  await hand(turned(3));
   await expect.poll(() => settings(view)).toMatchObject({ turnaround: 3 });
   expect(await binds()).toBe(2);
   // A change no text names, then other tables bound: the change's tables bind too.
   await selecting(view);
   await step(4);
-  await hand(turned(2), "other");
+  await hand(turned(2));
   await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
   expect(await binds()).toBe(3);
-  await hand(turned(4), "after");
+  await hand(turned(4));
   await expect.poll(() => settings(view)).toMatchObject({ turnaround: 4 });
   expect(await binds()).toBe(4);
 });
@@ -1227,9 +1220,10 @@ test("a view binds again for another recording with the same tables, and for an 
   await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
   await settled(view);
   const before = await binds();
+  const own = Number(await noted(view).textContent());
   const aliased = `${OPEN_SIDECAR}\n[[annotation]]\nid = "the-read"\nref = "${TRANSFER}"\nlabel = "The read"\n`;
-  await view.evaluate((v, t) => void ((v as unknown as { annotationsText: string }).annotationsText = t), marked(aliased, "aliased"));
-  await expect(view.locator("select.kind option[value=aliased]")).toHaveCount(1);
+  await view.evaluate((v, t) => void ((v as unknown as { annotationsText: string }).annotationsText = t), marked(aliased, 1));
+  await expect(noted(view)).toHaveText(String(own + 2));
   await expect.poll(binds).toBe(before + 1);
 });
 

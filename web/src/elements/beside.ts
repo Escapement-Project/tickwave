@@ -34,6 +34,10 @@ export const BESIDE_CSS = `
 .narrow .list .beside .figures { display: none; }
 `;
 
+/** In place of a channel's index: every wire the rows are of, and none. */
+const ALL = -1;
+const NOTHING = -2;
+
 /** What a value the recording can't give reads as. */
 const NONE = "\u2013";
 
@@ -45,9 +49,12 @@ export class BesideRows {
   readonly #fail: (e: unknown) => void;
   readonly #changed: () => void;
   #of: Beside | null = null;
-  /** The channel the reader chose, by its recorded name. */
+  /** The channel the reader chose, by its recorded name; and beside rows of several wires. */
   #chosen: string | null = null;
-  #index = -1;
+  #chosenOf: string | null = null;
+  #index = NOTHING;
+  /** The wires the rows are of, all of which are drawn while `#index` is `ALL`. */
+  #wires: readonly number[] = [];
   /** What each row's channel read, once that was asked for. */
   readonly #values = new Map<string, string>();
 
@@ -57,28 +64,36 @@ export class BesideRows {
     this.#select.dataset.key = "beside";
     this.#select.setAttribute("aria-label", "Channel drawn beside each row");
     this.#select.addEventListener("change", () => {
-      this.#chosen = this.#of?.info.channels[Number(this.#select.value)]?.name ?? null;
+      const name = this.#of?.info.channels[Number(this.#select.value)]?.name ?? null;
+      if (this.#wires.length > 0) this.#chosenOf = name;
+      else this.#chosen = name;
       changed();
     });
     this.el.append(this.#select, this.#scale);
   }
 
-  /** Draws from `of` from here on: the channel chosen, else the first analog one, else `wire`, which
-   * a decoder reads. Whether there is one to draw. */
-  take(of: Beside | null, wire: string | null): boolean {
+  /** Draws from `of` from here on: the channel chosen, else all of `wires`, which the rows are of,
+   * else the first analog one, else `wire`, which a decoder reads. Whether there is one to draw. */
+  take(of: Beside | null, wire: string | null, wires: readonly number[] = []): boolean {
     const channels = of?.info.channels ?? [];
     const find = (is: (c: (typeof channels)[number]) => boolean) => channels.findIndex((c) => c.kind !== "unavailable" && is(c));
-    const index = [find((c) => c.name === this.#chosen), find((c) => c.kind === "analog"), find((c) => c.name === wire), find(() => true)].find((i) => i >= 0) ?? -1;
+    const named = (name: string | null) => find((c) => c.name === name);
+    const index = wires.length > 0
+      ? (named(this.#chosenOf) + 1 || (wires.length > 1 ? 0 : wires[0] + 1)) - 1
+      : ([named(this.#chosen), find((c) => c.kind === "analog"), named(wire), find(() => true)].find((i) => i >= 0) ?? NOTHING);
     if (index !== this.#index || of?.source !== this.#of?.source || of?.info !== this.#of?.info) this.#values.clear();
-    [this.#of, this.#index] = [of, index];
-    this.#traces.take(of, index);
-    const options = JSON.stringify(channels.map((c, i) => [c.kind, of!.name(i)]));
+    [this.#of, this.#index, this.#wires] = [of, index, wires];
+    const on = of !== null && index !== NOTHING;
+    this.#traces.take(of, !on ? [] : index === ALL ? wires : [index]);
+    const both = wires.length > 1;
+    const options = JSON.stringify([both, channels.map((c, i) => [c.kind, of!.name(i)])]);
     if (this.#select.dataset.says !== options) {
       this.#select.dataset.says = options;
-      this.#select.replaceChildren(...channels.flatMap((c, i) => (c.kind === "unavailable" ? [] : [new Option(of!.name(i), String(i))])));
+      const each = channels.flatMap((c, i) => (c.kind === "unavailable" ? [] : [new Option(of!.name(i), String(i))]));
+      this.#select.replaceChildren(...(both ? [new Option("both wires", String(ALL))] : []), ...each);
     }
     this.#select.value = String(index);
-    return index >= 0;
+    return on;
   }
 
   /** The rows' keys stand for others now. */
@@ -96,7 +111,7 @@ export class BesideRows {
   get widest(): readonly string[] {
     const c = this.#analog;
     const s = this.#traces.scale;
-    return !c ? ["high"] : s ? [this.#says(c, s.lo), this.#says(c, s.hi)] : [];
+    return this.#index === ALL ? [] : !c ? ["high"] : s ? [this.#says(c, s.lo), this.#says(c, s.hi)] : [];
   }
 
   #says(c: AnalogChannel, v: number | null): string {
@@ -113,9 +128,9 @@ export class BesideRows {
     const [value, unit] = hi.split("\u00a0");
     const scale = lo === "" ? "" : `${unit !== undefined && lo.endsWith(`\u00a0${unit}`) ? lo.slice(0, -unit.length - 1) : lo}\u2013${value}${unit === undefined ? "" : `\u00a0${unit}`}`;
     if (this.#scale.textContent !== scale) this.#scale.textContent = scale;
-    this.el.title = `Beside each row, ${time(stretch[1])} of ${of.name(this.#index)}${scale ? `, ${scale}` : ""}`;
+    this.el.title = `Beside each row, ${time(stretch[1])} of ${this.#index === ALL ? "both wires" : of.name(this.#index)}${scale ? `, ${scale}` : ""}`;
     for (const r of rows) {
-      const says = this.#value(r) ?? "";
+      const says = this.#index === ALL ? "" : (this.#value(r) ?? "");
       if (r.value.textContent !== says) r.value.textContent = says;
     }
   }

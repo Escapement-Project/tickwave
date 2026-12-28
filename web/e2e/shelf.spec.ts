@@ -80,28 +80,56 @@ const picked = (view: Locator) => list(view).locator("[role=option][aria-selecte
 
 // The foot ----------------------------------------------------------------------------------------
 
-test("the foot says what the recording holds: find, the errors, each decoder in the recipe's order, then the notes, one that reads text without a number", async ({ page }) => {
+test("the foot says what the recording holds: find, the errors, each decoder in the recipe's order, then the notes and the time between two wires, one that reads text without a number", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&style=${encodeURIComponent("--fault-ink: rgb(200, 0, 0)")}`);
-  await expect.poll(() => entries(view)).toEqual(["find", "0 errors", "175 SWD", "696 notes"]);
+  await expect.poll(() => entries(view)).toEqual(["find", "0 errors", "175 SWD", "696 notes", "time between two wires"]);
   await view.evaluate((v) => v.setAttribute("src", "../../fixtures/uart.tickwave"));
   await settled(view);
-  await expect.poll(() => entries(view)).toEqual(["find"]);
+  await expect.poll(() => entries(view)).toEqual(["find", "time between two wires"]);
   await decode(view, `${uart("second", "RX", "data = 8")}\n${FAULTY}`);
-  await expect.poll(() => entries(view), { timeout: 20_000 }).toEqual(["find", "21 errors", "UART", "UART"]);
+  await expect.poll(() => entries(view), { timeout: 20_000 }).toEqual(["find", "21 errors", "UART", "UART", "time between two wires"]);
   // Its mark is in the fault's colour only where there is one.
   const fault = (key: string) => entry(view, key).evaluate((b) => getComputedStyle(b.querySelector("b, svg")!).color);
   expect(await fault("errors")).toBe("rgb(200, 0, 0)");
   expect(await fault("find")).not.toBe("rgb(200, 0, 0)");
   await decode(view, uart("tx", "TX", "data = 8"));
-  await expect.poll(() => entries(view), { timeout: 20_000 }).toEqual(["find", "0 errors", "UART"]);
+  await expect.poll(() => entries(view), { timeout: 20_000 }).toEqual(["find", "0 errors", "UART", "time between two wires"]);
   expect(await fault("errors")).toBe(await fault("find"));
+});
+
+test("the foot stands closer, then leaves its names off, and then scrolls, fading where there is more, an entry just opened whole in sight", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 900 });
+  const view = await open(page, "src=fixtures/uart.tickwave");
+  const foot = view.locator('[part="foot"]');
+  const stands = async (n: number) => {
+    await decode(view, Array.from({ length: n }, (_, i) => uart(`d${i}`, i % 2 ? "RX" : "TX", "data = 8")).join("\n"));
+    await expect(entry(view, `d${n - 1}`)).toBeAttached();
+    await settled(view);
+    return foot.evaluate((f) => ({
+      hint: f.querySelector("kbd")!.getClientRects().length > 0,
+      names: f.querySelector(".name")!.getClientRects().length > 0,
+      scrolls: f.scrollWidth > f.clientWidth,
+      fades: ["before", "after"].filter((c) => f.classList.contains(c)),
+    }));
+  };
+  const seen = [];
+  for (const n of [1, 6, 7, 8, 12, 20, 40]) seen.push(JSON.stringify(await stands(n)));
+  const say = (hint: boolean, names: boolean, scrolls: boolean) => JSON.stringify({ hint, names, scrolls, fades: scrolls ? ["after"] : [] });
+  expect([...new Set(seen)]).toEqual([say(true, true, false), say(false, true, false), say(false, false, false), say(false, false, true)]);
+  // The last of them, reached by the keyboard.
+  await entry(view, "pairs").press("Enter");
+  await expect(entry(view, "pairs")).toHaveAttribute("aria-expanded", "true");
+  const [box, line] = [(await entry(view, "pairs").boundingBox())!, (await foot.boundingBox())!];
+  expect(box.x + box.width).toBeLessThanOrEqual(line.x + line.width + 0.5);
+  await expect(foot).toHaveClass(/\bbefore\b/);
+  await expect(foot).not.toHaveClass(/\bafter\b/);
 });
 
 test("a press on an entry opens its list, another entry's takes its place, and a second press shuts it: the rows, the toolbar and the foot's buttons stay where they are", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   // Low on the page, so there is room above the view for what it grows by.
   const view = await open(page, `src=${RECORD}&${READ}&style=${encodeURIComponent("margin: 400px 0")}`);
-  await expect.poll(() => entries(view)).toHaveLength(4);
+  await expect.poll(() => entries(view)).toHaveLength(5);
   const [canvas, ...controls] = await places(view);
   const pressed = await entry(view, "wire").boundingBox();
   await expect(shelf(view)).toBeHidden();
@@ -132,7 +160,7 @@ test("a press on an entry opens its list, another entry's takes its place, and a
 test("a view at the window's top grows down for the shelf: its rows stay on screen where they are, and shutting it leaves the page where it was", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const view = await open(page, `src=${RECORD}&${READ}`);
-  await expect.poll(() => entries(view)).toHaveLength(4);
+  await expect.poll(() => entries(view)).toHaveLength(5);
   const canvas = () => view.locator(".drawing").boundingBox();
   const [stood, y] = [await canvas(), await page.evaluate(() => scrollY)];
   const top = async () => (await view.locator('[part~="viewer"]').boundingBox())!.y;
@@ -188,11 +216,11 @@ test("only an open view has a foot: a closed one, an inset and a view through pe
   await expect(shelf(view)).toBeHidden();
 });
 
-test("over a recording with nothing to decode the foot has the find alone, and no decode loads until + Row adds a decoder", async ({ page }) => {
+test("over a recording with nothing to decode the foot has the find and the time between two wires, and no decode loads until + Row adds a decoder", async ({ page }) => {
   const asked: string[] = [];
   page.on("request", (r) => asked.push(r.url()));
   const view = await open(page, `src=${PLAIN}`);
-  expect(await entries(view)).toEqual(["find"]);
+  expect(await entries(view)).toEqual(["find", "time between two wires"]);
   expect(asked.filter((u) => u.includes("tickwave-decode"))).toEqual([]);
   const add = view.locator('[part~="add-row"]');
   // Under the last row's name.
@@ -206,7 +234,7 @@ test("over a recording with nothing to decode the foot has the find alone, and n
   await d.getByRole("button", { name: "Save", exact: true }).click();
   await expect(d).toBeHidden();
   await expect.poll(() => view.evaluate((v) => (v as unknown as Viewer).decoders.map((d) => d.decoder))).toEqual(["swd"]);
-  await expect.poll(() => entries(view), { timeout: 20_000 }).toEqual(["find", "0 errors", "175 SWD"]);
+  await expect.poll(() => entries(view), { timeout: 20_000 }).toEqual(["find", "0 errors", "175 SWD", "time between two wires"]);
 });
 
 test("+ Row brings back a hidden channel, named before the decoders", async ({ page }) => {
@@ -1007,7 +1035,7 @@ test("another recording shuts the shelf", async ({ page }) => {
   await view.evaluate((v) => v.setAttribute("src", "../../fixtures/identify-jtag.tickwave"));
   await settled(view);
   await expect(shelf(view)).toBeHidden();
-  await expect.poll(() => entries(view)).toEqual(["find"]);
+  await expect.poll(() => entries(view)).toEqual(["find", "time between two wires"]);
 });
 
 test("a list of a decoder left out shuts, and one of a decoder that stays doesn't", async ({ page }) => {

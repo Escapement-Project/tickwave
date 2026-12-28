@@ -1,7 +1,7 @@
-// The card of the item or the note selected, in the shelf over a view's foot: at its left what it
-// is, when, and what can be done with it, and beside that its cells (cells.ts), joined to the
-// stretch of the plot they were read from, its figures, and what else happened then (moment.ts).
-// The words come from the decode worker's answer.
+// The card of the item, the note or the pair of edges selected, in the shelf over a view's foot: at
+// its left what it is, when, and what can be done with it, and beside that its cells (cells.ts),
+// joined to the stretch of the plot they were read from, its figures, and what else happened then
+// (moment.ts). An item's words come from the decode worker's answer, a pair's from its list.
 
 import type { GroupKey, ItemAt, MomentAnswer, Selected } from "../decode/protocol.ts";
 import { Ask } from "./ask.ts";
@@ -14,6 +14,7 @@ import { asksForMenu, placeAt, type Point } from "./menu.ts";
 import { Moment, MOMENT_CSS, type MomentHost } from "./moment.ts";
 import { NOTE_FORM_CSS, type NoteForm } from "./note-form.ts";
 import type { NoteSpan } from "./note-moment.ts";
+import type { PairShown } from "./pair-list.ts";
 
 /** An annotation as its card shows it: its label, or its id where it has none, when it starts and
  * how long it lasts, and its text. */
@@ -69,7 +70,7 @@ export interface CardHost extends MomentHost, Omit<CellsHost, "go" | "lit" | "re
   openNote(id: string): void;
   /** Whether a reader can write notes. */
   mayWrite(): boolean;
-  /** Begins a note about note `id`, or with null about the item selected. */
+  /** Begins a note about note `id`, or with null about the item or the pair selected. */
   writeNote(id: string | null): void;
   editNote(id: string): void;
   removeNote(id: string): void;
@@ -248,9 +249,11 @@ export class Card {
   #selected: Selected | null = null;
   /** The note shown since an item was last selected, which stands in the item's place. */
   #noted: NoteShown | null = null;
+  /** The pair selected, in place of either. */
+  #pair: PairShown | null = null;
   /** The form of the note being written, which stands in place of what is selected. */
   #form: NoteForm | null = null;
-  /** What happened while the note lasted, as far as that has been said. */
+  /** What happened while the note or the pair lasted, as far as that has been said. */
   #meanwhile: MomentAnswer | null = null;
   /** Why nothing is selected, where a selection asked for found nothing: Rust's words. */
   #why: string | null = null;
@@ -277,8 +280,9 @@ export class Card {
     this.#heading.tabIndex = 0;
     this.#heading.setAttribute("aria-haspopup", "menu");
     asksForMenu(this.#title, (at) => {
-      if (!this.#selected || this.#noted) return false;
-      host.menu(itemOf(this.#selected), at ?? placeAt(this.#heading), () => this.#heading.focus({ preventScroll: true }));
+      const s = this.selected;
+      if (!s) return false;
+      host.menu(itemOf(s), at ?? placeAt(this.#heading), () => this.#heading.focus({ preventScroll: true }));
       return true;
     });
     this.#title.append(this.#heading);
@@ -356,11 +360,15 @@ export class Card {
 
   /** Whether anything stands on it. */
   get full(): boolean {
-    return this.#selected !== null || this.#noted !== null || this.#why !== null;
+    return this.#selected !== null || this.#noted !== null || this.#pair !== null || this.#why !== null;
   }
 
   get selected(): Selected | null {
-    return this.#noted ? null : this.#selected;
+    return this.#noted || this.#pair ? null : this.#selected;
+  }
+
+  get pair(): PairShown | null {
+    return this.#pair;
   }
 
   /** The citation of the item selected, if any. */
@@ -373,9 +381,9 @@ export class Card {
     return this.#noted !== null;
   }
 
-  /** When the note it shows lies, if it shows one. */
+  /** When the note or the pair it shows lies, if it shows one. */
   get span(): NoteSpan | null {
-    return this.#noted?.span ?? null;
+    return (this.#noted ?? this.#pair)?.span ?? null;
   }
 
   shows(id: string): boolean {
@@ -420,6 +428,7 @@ export class Card {
     this.#why = s ? null : why;
     // Why an item asked for isn't there is said over a note, too.
     if (this.#why !== null) this.#noted = null;
+    if (s !== null || this.#why !== null) this.#pair = null;
     if (JSON.stringify([s, this.#why]) !== this.#shown) this.render();
     else this.steps();
   }
@@ -429,12 +438,25 @@ export class Card {
     if (JSON.stringify(n) === JSON.stringify(this.#noted)) return;
     if (this.#noted?.id !== n?.id) this.#ask.shut();
     [this.#noted, this.#meanwhile] = [n, null];
+    if (n) this.#pair = null;
+    this.render();
+  }
+
+  /** The pair selected, or none. The same one, said otherwise, keeps what happened meanwhile. */
+  setPair(p: PairShown | null): void {
+    if (JSON.stringify(p) === JSON.stringify(this.#pair)) return;
+    if (p) {
+      this.#ask.shut();
+      this.#noted = this.#why = null;
+    }
+    if (p?.start !== this.#pair?.start || p?.end !== this.#pair?.end) this.#meanwhile = null;
+    this.#pair = p;
     this.render();
   }
 
   setMoment(m: MomentAnswer | null): void {
     this.#meanwhile = m;
-    if (!this.#noted) return;
+    if (!this.#noted && !this.#pair) return;
     this.#sayMoment();
     this.#moment.drawn();
   }
@@ -448,7 +470,7 @@ export class Card {
 
   empty(): void {
     this.#ask.shut();
-    this.#selected = this.#noted = this.#why = null;
+    this.#selected = this.#noted = this.#pair = this.#why = null;
     this.#shown = "";
     this.render();
   }
@@ -482,8 +504,9 @@ export class Card {
 
   /** The ends of what it shows, where that lasts. */
   get #ends(): readonly [number, number] | null {
-    const [s, n] = [this.selected, this.#noted];
-    if (n) return n.span.end > n.span.start ? [n.span.start, n.span.end] : null;
+    const s = this.selected;
+    const { span } = this;
+    if (span) return span.end > span.start ? [span.start, span.end] : null;
     return s && [s.start, s.frameEnd];
   }
 
@@ -499,15 +522,15 @@ export class Card {
 
   /** What stands on it, drawn again: the control the focus is on keeps it, by its name. */
   render(): void {
-    const n = this.#noted;
+    const [n, p] = [this.#noted, this.#pair];
     const s = this.selected;
     const active = (this.el.getRootNode() as ShadowRoot | Document).activeElement as HTMLElement | null;
     const focused = active && this.el.contains(active) ? (active.dataset.key ?? null) : null;
     this.#shown = JSON.stringify([s, this.#why]);
     this.el.classList.toggle("of-note", n !== null);
     const wrong = s?.error != null && !s.error.expected;
-    const mark: IconName = n ? "notes" : wrong ? "errors" : s ? this.#host.analysis(s.analysis).icon : "find";
-    const heading = n?.heading ?? s?.heading ?? "Not here";
+    const mark: IconName = n ? "notes" : p ? "pairs" : wrong ? "errors" : s ? this.#host.analysis(s.analysis).icon : "find";
+    const heading = (n ?? p ?? s)?.heading ?? "Not here";
     if (this.#title.dataset.mark !== mark) {
       this.#title.dataset.mark = mark;
       // The heading stays where it is: moved, it would drop the focus.
@@ -522,11 +545,11 @@ export class Card {
       this.#heading.before(this.#expects);
     } else this.#expects.remove();
     this.#title.classList.toggle("is-expected", expected !== null);
-    const [start, long] = n?.when ?? timesOf(s?.when ?? "");
+    const [start, long] = (n ?? p)?.when ?? timesOf(s?.when ?? "");
     write(this.#start, start);
     write(this.#long, long ?? "");
     const writes = this.#host.mayWrite();
-    const [notes, changes] = [writes && (s !== null || n?.own === false), writes && n?.own === true];
+    const [notes, changes] = [writes && (s !== null || p !== null || n?.own === false), writes && n?.own === true];
     this.el.classList.toggle("takes-note", notes || changes);
     const about = n ? "Write one of your own about it: its program writes this one again each time it runs" : "Write a note about it";
     if (this.#note.title !== about) this.#note.title = about;
@@ -535,14 +558,14 @@ export class Card {
     }
     this.#put(this.#parent, s?.parent?.says, () => (s?.parent ? [icon("up"), el("span", null, s.parent.says)] : []));
     if (s?.parent) this.#parent.title = `Part of ${s.parent.says}`;
-    this.#body(s, n);
+    this.#body(s, n, p);
     this.steps();
     // What it holds is drawn for the room it had: where that changes, its observer says so before
     // the frame is painted.
     this.#moment.drawn();
     this.follow();
     clearTimeout(this.#telling);
-    const tell = n || s || this.#why !== null ? [heading, ...(expected ? ["expected"] : [])].join(", ") : "";
+    const tell = n || p || s || this.#why !== null ? [heading, ...(expected ? ["expected"] : [])].join(", ") : "";
     this.#telling = setTimeout(() => this.#told.textContent !== tell && (this.#told.textContent = tell), TOLD_AFTER);
     // One that isn't here any more gives the focus to the card, not to the page.
     if (focused === null) return;
@@ -552,11 +575,11 @@ export class Card {
     (again ?? this.el).focus({ preventScroll: true });
   }
 
-  #body(s: Selected | null, n: NoteShown | null): void {
+  #body(s: Selected | null, n: NoteShown | null, p: PairShown | null): void {
     // A cell that says only what the heading does gives way to the figures.
-    const cells = s !== null && !(saysItself(s) && s.fields.length > 0);
-    this.#cells.el.hidden = !cells;
-    if (cells) this.#cells.show(s);
+    const cells = p ? { citation: "", cells: p.cells, moreCells: 0, after: null, start: p.start, frameEnd: p.end } : s && !(saysItself(s) && s.fields.length > 0) ? s : null;
+    this.#cells.el.hidden = cells === null;
+    if (cells) this.#cells.show(cells);
     const fields = s?.fields ?? n?.about ?? [];
     this.#figures.hidden = fields.length === 0;
     this.#put(this.#figures, fields, () => (fields.length > 0 ? [figuresOf(fields)] : []));
@@ -573,7 +596,7 @@ export class Card {
     const words: [cls: string | null, text: string][] = [];
     if (n && n.measures !== null) words.push(["reads", n.measures]);
     if (n?.text) words.push(["text", n.text]);
-    if (!s && !n && this.#why !== null) words.push(["why", this.#why]);
+    if (this.#why !== null) words.push(["why", this.#why]);
     if (s) {
       if (s.cut) words.push(["status", CUT_WORDS[s.cut]]);
       else if (s.status !== "complete") words.push(["status", s.status]);
@@ -592,9 +615,9 @@ export class Card {
   }
 
   #sayMoment(): void {
-    const [s, n] = [this.selected, this.#noted];
-    const m = n ? this.#meanwhile : (s?.moment ?? null);
-    const span: readonly [number, number] = n ? [n.span.start, n.span.end] : s ? [s.start, s.frameEnd] : [0, 0];
+    const [s, on] = [this.selected, this.span];
+    const m = on ? this.#meanwhile : (s?.moment ?? null);
+    const span: readonly [number, number] = on ? [on.start, on.end] : s ? [s.start, s.frameEnd] : [0, 0];
     const wrong = s?.error != null;
     if (this.#differs(this.#moment.el, [m, span, wrong])) this.#moment.show(m, span, wrong);
   }
@@ -689,7 +712,7 @@ export class Card {
 
   /** The colours, the fonts, the rows' scales or the channels shown changed. */
   recoloured(): void {
-    if (this.selected) this.#cells.recoloured();
+    if (this.selected || this.#pair) this.#cells.recoloured();
     else if (!this.#noted) return;
     this.#moment.redraw();
   }
@@ -697,7 +720,7 @@ export class Card {
   #light(i: number | null): void {
     if (i === this.#lit) return;
     this.#lit = i;
-    const c = i === null ? undefined : this.selected?.cells[i];
+    const c = i === null ? undefined : (this.selected ?? this.#pair)?.cells[i];
     this.#host.light(c ? [c.start, c.end] : null);
     this.follow();
   }
@@ -705,7 +728,7 @@ export class Card {
   /** The plot drew: the lines from the item's ends to the cells follow it. */
   follow(): void {
     if (this.#box && this.#names() !== this.#column) return this.#fit();
-    const ends = this.#form?.ends ?? (this.selected && this.#ends);
+    const ends = this.#form?.ends ?? (this.#noted ? null : this.#ends);
     const box = this.#box;
     const [spread, one] = ends && box ? this.#lines(ends, box) : ["", ""];
     const says = `${spread}|${one}`;

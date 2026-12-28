@@ -88,11 +88,11 @@ fn the_window_is_the_one_on_screen() {
 }
 
 #[test]
-fn a_span_selected_is_given_and_none_is_none() {
+fn a_to_b_is_given_as_the_selection_and_none_is_none() {
     let (_dir, mut scene) = uart();
     let shown = viewing(&scene);
     assert_eq!((shown.selection.as_ref(), shown.selected()), (None, false));
-    scene.state.selection = Some(1_000..3_500);
+    scene.place_cursors([1_000, 3_500]);
     let shown = viewing(&scene);
     assert!(shown.selected());
     let selection = shown.selection.unwrap();
@@ -287,13 +287,13 @@ fn the_notes_not_saved_are_counted() {
 }
 
 /// A persistence view is given with its own window, span and cursors, which count from the anchor.
-/// The timeline's own span is out of sight, so it's no selection while the view shows.
+/// The timeline's own cursors are out of sight, so A to B is no selection while the view shows.
 #[test]
 fn a_persistence_view_is_given_with_its_own_marks() {
     let dir = tempfile::tempdir().unwrap();
     let mut scene = super::persistence::tabled(dir.path());
     assert_eq!(viewing(&scene).persistence, None);
-    scene.state.selection = Some(0..100);
+    scene.place_cursors([0, 100]);
     assert!(viewing(&scene).selected());
     scene.folding.show_table(Some("rails".into()));
     let folded = super::persistence::folded_whole(&mut scene);

@@ -1457,8 +1457,6 @@ impl Widget for DecodedGraph<'_> {
         if persisting {
             graph = graph.fed();
         }
-        // As the graph had it last frame.
-        let selection = graph.state_mut().selection.clone();
         let (viewer, palette) = graph.borrows();
         let names = graph.shown_names();
         let response = match shelf {
@@ -1477,7 +1475,7 @@ impl Widget for DecodedGraph<'_> {
                     let asks = Shelf::new(palette, shelf, viewer, &shown, response.id)
                         .decoded(decode, state)
                         .names(names)
-                        .marked(selection, cursors)
+                        .marked(cursors)
                         .show(ui, room);
                     state.jump = asks.time.or(state.jump.take());
                 }

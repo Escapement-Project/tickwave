@@ -50,6 +50,8 @@ export interface Row {
   readonly words: string | (() => Node);
   /** Marked on its track. */
   readonly marked: boolean;
+  /** Its mark in the colour of an error, where that isn't an error's. */
+  readonly fault?: boolean;
   /** The row as assistive tech says it. */
   readonly said: string;
   readonly start: number;
@@ -63,22 +65,44 @@ export interface Row {
 export interface Chip {
   readonly says: string;
   readonly count: number;
+  /** What stands in place of the count on one that goes to a row and narrows nothing, and whether
+   * it is still to change. */
+  readonly figure?: string;
+  readonly holds?: boolean;
   readonly on: boolean;
   press(): void;
   /** On a group of errors, whether the reader expects them, and has them expected or no more. */
   readonly expects?: { readonly on: boolean; press(): void };
 }
 
+/** How many rows a list has, in words: `n` between `lead` and `tail`; and, where they are only some
+ * of its rows, what lists all again. */
+export interface Tally {
+  readonly lead: string;
+  readonly n: number;
+  readonly tail: string;
+  readonly narrowed: (() => void) | null;
+}
+
 /** What a list lists. Its answers may come late: the list drops those of another source. */
 export interface ListSource {
   readonly icon: IconName;
   readonly name: string;
+  /** What stands in place of its name, what stands between its head and its chips, as wide as a row
+   * is before its trace, and what stands under them: the same elements for good. */
+  readonly head: HTMLElement | null;
+  readonly over: HTMLElement | null;
+  readonly below: HTMLElement | null;
   /** What stands beside its name, which its source writes in. */
   readonly quiet: HTMLElement | null;
   /** The field its rows are looked for with, the same element for good. */
   readonly field: HTMLInputElement | null;
   /** The kinds it can list, the one it does among them. */
   readonly kinds: { readonly options: readonly (readonly [string, string])[]; readonly value: string; take(value: string): void } | null;
+  /** The orders its rows can be in, `usual` among them, and whether the one they are in is that of
+   * time. */
+  readonly order: { readonly options: readonly (readonly [string, string])[]; readonly value: string; readonly usual: string; take(value: string): void } | null;
+  readonly inTime: boolean;
   /** Whether it shows its rows as text, where it can. */
   readonly asText: { readonly on: boolean; toggle(): void } | null;
   /** What a file of its rows is called; null where it has none to copy. */
@@ -93,10 +117,16 @@ export interface ListSource {
    * window's; and how much of the recording it has looked at, null once that is all of it. */
   readonly count: number | null;
   readonly done: number | null;
+  /** How many it has, where it says that itself. */
+  readonly tally: Tally | null;
+  /** What stops its reading or has it go on, while that isn't over. */
+  readonly halt: { readonly stopped: boolean; press(): void } | null;
   /** What else it says of its rows. */
   readonly says: string;
   /** The first wire its decoder reads, by its name. */
   readonly wire: string | null;
+  /** The channels its rows are of, by index, where a trace of them all stands beside each. */
+  readonly wires: readonly number[];
   /** What stands in place of the rows, or where it lists none. */
   readonly stand: HTMLElement | null;
   readonly empty: string;
@@ -165,6 +195,11 @@ export const LIST_CSS = `
 .list .l2 { flex: none; display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); align-items: center; gap: 0 14px; min-height: 32px; padding: 0 10px 0 14px; font-size: 13px; }
 .list .left { display: flex; align-items: center; gap: 6px 10px; min-width: 0; flex-wrap: wrap; padding: 3px 0; }
 .list .chips { display: flex; gap: 5px; min-width: 0; flex-wrap: wrap; }
+.list .order { position: relative; overflow: hidden; }
+.list .order select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0; opacity: 0; cursor: pointer; }
+.list .order:has(:focus-visible) { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: -2px; }
+.list .order.on { background: var(--ink, CanvasText); color: var(--page, Canvas); }
+.list .order.on:has(:focus-visible) { outline-color: var(--page, Canvas); outline-offset: -4px; }
 .list .chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; min-height: 0; padding: 0 9px; border: 1px solid var(--rule, GrayText); border-radius: 12px;
   background: var(--surface, Canvas); font-size: 12.5px; max-width: 24em; }
 .list .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -199,7 +234,7 @@ export const LIST_CSS = `
 .list.traced .l2 { grid-template-columns: minmax(var(--beside), auto) minmax(min-content, 1fr); gap: 0; }
 .list .row:hover, .list .row.active { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .list .row .ic { width: 14px; height: 14px; color: var(--ink-2, GrayText); }
-.list .row.fault .ic { color: var(--fault-ink, var(--attention-ink, CanvasText)); }
+.list .row.fault > .ic { color: var(--fault-ink, var(--attention-ink, CanvasText)); }
 .list .row .time { color: var(--ink-2, GrayText); font-size: 12.5px; }
 .list .row .words { overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
 .list .row .kind { color: var(--ink-2, GrayText); margin-right: 8px; }
@@ -272,6 +307,11 @@ export class List {
   readonly #what = el("div", "what");
   readonly #field = el("div", "field");
   readonly #kinds = el("select", "kinds");
+  /** The order of the rows, chosen on a mark. */
+  readonly #order = el("label", "sq order");
+  readonly #orders = el("select", null);
+  readonly #over = el("div", "atop");
+  readonly #below = el("div", "below");
   readonly #asText: HTMLButtonElement;
   readonly #seg = el("div", "seg");
   readonly #setUp: HTMLButtonElement;
@@ -283,6 +323,7 @@ export class List {
   readonly #chips = el("div", "chips");
   readonly #count = el("div", "count");
   readonly #more = el("button", "link", "Show all");
+  readonly #halt = el("button", "link");
   readonly #said = el("span", "said");
   readonly #scroll = el("div", "rows");
   readonly #spacer = el("div", "spacer");
@@ -337,6 +378,10 @@ export class List {
       this.#source?.kinds?.take(this.#kinds.value);
       this.reload(true);
     });
+    this.#orders.dataset.key = "order";
+    this.#orders.setAttribute("aria-label", "Order of the rows");
+    this.#orders.addEventListener("change", () => this.#source?.order?.take(this.#orders.value));
+    this.#order.append(icon("order"), this.#orders);
     this.#asText = plain("text", "As text", "as-text", () => {
       this.#source?.asText?.toggle();
       this.#wrap();
@@ -355,12 +400,15 @@ export class List {
     this.#setUp = plain("sliders", "Set up", "set-up", () => this.#source?.setUp?.(() => (this.#setUp.isConnected ? this.#setUp : null)));
     this.#copy = iconButton("copy", "Copy the rows", "copy", () => void this.#copyRows());
     this.#save = iconButton("save", "Download the rows", "save", () => void this.#saveRows());
-    this.#l1.append(this.#what, this.#field, this.#kinds, this.#asText, el("span", "gap"), this.#seg, this.#setUp, this.#copy, this.#save, iconButton("close", "Shut the list", "shut", () => host.shut()));
+    this.#l1.append(this.#what, this.#field, this.#kinds, this.#asText, el("span", "gap"), this.#seg, this.#order, this.#setUp, this.#copy, this.#save, iconButton("close", "Shut the list", "shut", () => host.shut()));
     const left = this.#left;
     this.#said.setAttribute("role", "status");
     this.#more.type = "button";
     this.#more.dataset.key = "show-all";
     this.#more.addEventListener("click", () => this.#showAll());
+    this.#halt.type = "button";
+    this.#halt.dataset.key = "halt";
+    this.#halt.addEventListener("click", () => this.#source?.halt?.press());
     left.append(this.#chips, this.#count, this.#said);
     this.#beside = new BesideRows(() => this.#later(), (e) => host.fail(e));
     this.#l2.append(left, this.#beside.el);
@@ -372,11 +420,11 @@ export class List {
     asksForMenu(this.#scroll, (at, e) => this.#menuOf(at, e));
     for (const from of [this.#scroll, this.#field]) from.addEventListener("keydown", (e) => this.#key(e));
     this.#none.setAttribute("role", "status");
-    this.el.append(this.#l1, this.#l2, this.#none, this.#scroll, this.#stand);
+    this.el.append(this.#l1, this.#over, this.#l2, this.#below, this.#none, this.#scroll, this.#stand);
     this.el.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
-      host.back();
+      if (!this.halt()) host.back();
     });
     // Rows are drawn for the height there is, which is none while the page hides the view.
     new ResizeObserver(() => {
@@ -390,10 +438,21 @@ export class List {
 
   /** Where its rows start, for the marks over the recording. */
   get starts(): Float64Array | null {
-    return this.#source && this.#spans.length > 0 && !this.#source.stand ? this.#starts : null;
+    if (!this.#source || this.#spans.length === 0 || this.#source.stand) return null;
+    return this.#source.inTime ? this.#starts : (this.#sorted ??= this.#starts.slice().sort());
   }
 
   #starts: Float64Array = NONE;
+  /** They in order of time, where the rows are in another, once that is asked for. */
+  #sorted: Float64Array | null = null;
+
+  /** Stops what its source reads, if it does: whether that was reading. */
+  halt(): boolean {
+    const halt = this.#source?.halt;
+    if (!halt || halt.stopped) return false;
+    halt.press();
+    return true;
+  }
 
   /** Shows `source`'s rows, or nothing. */
   open(source: ListSource | null): void {
@@ -438,6 +497,7 @@ export class List {
     const [into, before] = this.#narrow && !this.#source?.stand ? [this.#l2, null] : [this.#l1, this.#l1.lastElementChild];
     if (this.#setUp.parentElement === into) return;
     into.insertBefore(this.#setUp, before);
+    this.#setUp.before(this.#order);
     this.#setUp.after(this.#copy, this.#save);
   }
 
@@ -456,6 +516,27 @@ export class List {
     if (wait > 0) this.#timer = window.setTimeout(() => ((this.#timer = 0), void this.#load()), wait);
     else void this.#load();
     if (now) this.render();
+  }
+
+  /** What it takes to show what stands over its rows and a few of them, CSS pixels. */
+  get least(): number {
+    if (this.el.hidden || this.#scroll.hidden) return 0;
+    const over = [this.#l1, this.#over, this.#l2, this.#below].reduce((h, e) => h + e.offsetHeight, 0);
+    return over + (this.#narrow ? 2 : 3) * this.#height;
+  }
+
+  /** Its rows are others, or in another order: it stands as one just opened does. */
+  restart(): void {
+    this.#answered = false;
+    this.#aim = null;
+    this.reload(true);
+  }
+
+  /** The rows are the same, and say something else. */
+  resaid(): void {
+    this.#gen++;
+    this.#asked.clear();
+    this.render();
   }
 
   /** What the rows say changed with the decode: all are read again, wherever they stand. */
@@ -477,6 +558,8 @@ export class List {
       return;
     }
     if (source !== this.#source || seq !== this.#seq) return;
+    // It had nothing to say yet: the first it says shows at once.
+    if (spans === null) this.#refreshedAt = -REFRESH_MS;
     const now = spans ?? NONE;
     const grew = this.#answered && seq < this.#afresh && grewFrom(this.#spans, now);
     if (seq >= this.#afresh) this.#afresh = Infinity;
@@ -507,6 +590,7 @@ export class List {
   #hold(spans: Float64Array): void {
     this.#spans = spans;
     this.#starts = spans.subarray(0, spans.length / 2);
+    this.#sorted = null;
     this.#slice();
   }
 
@@ -561,6 +645,8 @@ export class List {
   #top(): { readonly start: number; readonly off: number } | null {
     const h = this.#height;
     const p = Math.floor(this.#scroll.scrollTop / h);
+    // In another order than that of time a row is known by its place alone.
+    if (this.#source?.inTime === false) return { start: p, off: this.#scroll.scrollTop - p * h };
     const start = this.#starts[this.#index(p)];
     return p < (this.#source?.fixed.length ?? 0) || start === undefined ? null : { start, off: this.#scroll.scrollTop - p * h };
   }
@@ -599,8 +685,10 @@ export class List {
    * is selected, else at the first that starts in the window, the one before it over it. */
   #toAim(): void {
     const aim = this.#aim;
-    if (aim) this.#scroll.scrollTop = this.#place(lowerBound(this.#starts, aim.start)) * this.#height + aim.off;
+    const inTime = this.#source?.inTime !== false;
+    if (aim) this.#scroll.scrollTop = (inTime ? this.#place(lowerBound(this.#starts, aim.start)) : aim.start) * this.#height + aim.off;
     else if (this.#selected !== null) this.#scrollTo(this.#place(this.#selected), true);
+    else if (!inTime) this.#scroll.scrollTop = 0;
     else {
       const first = lowerBound(this.#starts, this.#host.window()[0]);
       this.#scroll.scrollTop = Math.max(0, this.#place(first) - 1) * this.#height;
@@ -625,6 +713,25 @@ export class List {
       if (this.#source?.asText?.on) this.#clearRows();
       this.#draw();
     });
+  }
+
+  /** Brings the row of what is selected into sight, and gives what puts the list back where it
+   * stood, unless it was scrolled since. */
+  toSelected(): () => void {
+    const s = this.#scroll;
+    const was = s.scrollTop;
+    let put: number | null = null;
+    void this.#select().then(() => {
+      if (this.#selected === null || s.clientHeight === 0) return;
+      this.#scrollTo(this.#place(this.#selected), false);
+      put = s.scrollTop;
+      this.#draw();
+    });
+    return () => {
+      if (s.scrollTop !== put) return;
+      s.scrollTop = was;
+      this.#draw();
+    };
   }
 
   #clearRows(): void {
@@ -675,12 +782,27 @@ export class List {
   }
 
   #renderHead(s: ListSource): void {
-    if (this.#what.dataset.says !== `${s.icon} ${s.name}`) {
+    if (s.head) {
+      if (this.#what.firstChild !== s.head) this.#what.replaceChildren(s.head);
+      this.#what.dataset.says = "";
+    } else if (this.#what.dataset.says !== `${s.icon} ${s.name}`) {
       this.#what.dataset.says = `${s.icon} ${s.name}`;
       this.#what.replaceChildren(icon(s.icon), el("span", "names"));
       const names = this.#what.lastElementChild!;
       names.append(el("b", null, s.name));
       if (s.quiet) names.append(" ", s.quiet);
+    }
+    for (const [box, of] of [[this.#over, s.over], [this.#below, s.below]] as const) {
+      if (box.firstChild !== of) box.replaceChildren(...(of ? [of] : []));
+      box.hidden = of === null;
+    }
+    this.#order.hidden = s.order === null;
+    if (s.order) {
+      const { options, value, usual } = s.order;
+      if (this.#orders.options.length !== options.length) this.#orders.replaceChildren(...options.map(([v, words]) => new Option(words, v)));
+      this.#orders.value = value;
+      this.#order.classList.toggle("on", value !== usual);
+      this.#order.title = options.find(([v]) => v === value)![1];
     }
     this.#placeTools();
     // It says what it copied in its second line, or in its first where that is all it has.
@@ -708,7 +830,7 @@ export class List {
     this.#copy.disabled = this.#save.disabled = this.#total === 0 && s.stand === null;
     const chips = s.chips;
     this.#l2.hidden = (!s.windowed || s.stand !== null) && chips.length === 0;
-    const says = JSON.stringify(chips.map((c) => [c.says, c.expects?.on]));
+    const says = JSON.stringify(chips.map((c) => [c.says, c.expects?.on, c.figure !== undefined]));
     if (this.#chips.dataset.says !== says) {
       this.#chips.dataset.says = says;
       const focused = (this.el.getRootNode() as ShadowRoot).activeElement as HTMLElement | null;
@@ -723,8 +845,15 @@ export class List {
       const narrows = chip.matches("button") ? chip : chip.querySelector("button.narrows");
       narrows?.setAttribute("aria-pressed", String(c.on));
       const b = chip.querySelector("b")!;
-      const count = c.count.toLocaleString("en-US");
-      if (b.textContent !== count) b.textContent = count;
+      const count = c.figure ?? c.count.toLocaleString("en-US");
+      if (b.textContent === count) return;
+      b.textContent = count;
+      if (c.figure === undefined) return;
+      const { style, dataset, offsetWidth: width } = chip as HTMLElement;
+      const widest = c.holds ? Math.max(Number(dataset.widest ?? 0), width) : width;
+      // Room for a figure still to change lies beside the chip, which is as wide as what it says.
+      style.marginRight = widest > width ? `${widest - width}px` : "";
+      dataset.widest = String(widest);
     });
     this.#chips.hidden = chips.length === 0;
     this.#renderCount(s);
@@ -744,7 +873,7 @@ export class List {
     const narrows = (cls: string) =>
       press(cls, "narrows", c.says, words, () => {
         this.#source?.chips[i]?.press();
-        this.reload(true);
+        if (c.figure === undefined) this.reload(true);
       });
     if (!c.expects) return narrows("chip");
     const on = c.expects.on;
@@ -766,14 +895,19 @@ export class List {
   #renderCount(s: ListSource): void {
     const n = (v: number) => v.toLocaleString("en-US");
     const all = Math.max(s.count ?? 0, this.#starts.length);
-    const narrowed = s.chips.some((c) => c.on);
+    const { tally, halt } = s;
+    const narrowed = tally ? tally.narrowed !== null : s.chips.some((c) => c.on && c.figure === undefined);
     const shown = this.#to - this.#from;
-    const says = JSON.stringify([this.#windowed, narrowed, all, shown, s.done, s.says, s.stand === null, s.fixed.length > 0, this.#answered]);
+    const says = JSON.stringify([this.#windowed, narrowed, all, shown, s.done, s.says, s.stand === null, s.fixed.length > 0, this.#answered, tally, halt?.stopped]);
     if (this.#count.dataset.says === says) return;
     this.#count.dataset.says = says;
     const parts: (Node | string)[] = [];
-    // Where only a time or a channel was found, those rows say it all.
-    if (s.stand === null && (this.#answered || (s.count !== null && !this.#windowed)) && !(all === 0 && s.fixed.length > 0)) {
+    if (tally) {
+      const { lead, n: count, tail } = tally;
+      parts.push(lead, el("b", null, n(count)), el("span", s.done === null ? null : "so-far", `${tail} `));
+      if (narrowed) parts.push(this.#more);
+      // Where only a time or a channel was found, those rows say it all.
+    } else if (s.stand === null && (this.#answered || (s.count !== null && !this.#windowed)) && !(all === 0 && s.fixed.length > 0)) {
       if (this.#windowed) {
         const b = el("b", null);
         b.append(held(n(shown), [n(all)]));
@@ -788,24 +922,31 @@ export class List {
     if (s.done !== null) {
       const meter = el("span", "meter");
       meter.style.setProperty("--done", `${s.done * 100}%`);
-      parts.push(meter, `${Math.floor(s.done * 100)} %`);
+      parts.push(meter, `${halt?.stopped ? "stopped at " : ""}${Math.floor(s.done * 100)} %`);
+    }
+    if (halt) {
+      const press = halt.stopped ? "Read on" : "Stop";
+      if (this.#halt.textContent !== press) this.#halt.textContent = press;
+      parts.push(this.#halt);
     }
     if (s.says) parts.push(el("span", "said", s.says));
     // What a find comes to is read out as it ends, not at each count on the way.
     this.#count.setAttribute("aria-live", s.field && s.done === null && !this.#windowed ? "polite" : "off");
-    // "Show all" stays in place as the count grows, as it may be being pressed.
-    if (parts.includes(this.#more) && this.#more.isConnected) {
-      while (this.#more.previousSibling) this.#more.previousSibling.remove();
-      while (this.#more.nextSibling) this.#more.nextSibling.remove();
-      const at = parts.indexOf(this.#more);
-      this.#more.before(...parts.slice(0, at));
-      this.#more.after(...parts.slice(at + 1));
+    // What can be pressed in it stays in place as the count grows, as it may be being pressed.
+    const stays = [this.#more, this.#halt].find((b) => parts.includes(b) && b.isConnected);
+    if (stays) {
+      while (stays.previousSibling) stays.previousSibling.remove();
+      while (stays.nextSibling) stays.nextSibling.remove();
+      const at = parts.indexOf(stays);
+      stays.before(...parts.slice(0, at));
+      stays.after(...parts.slice(at + 1));
     } else this.#count.replaceChildren(...parts);
   }
 
   #showAll(): void {
     const s = this.#source;
-    for (const c of s?.chips ?? []) if (c.on) c.press();
+    s?.tally?.narrowed?.();
+    for (const c of s?.chips ?? []) if (c.on && c.figure === undefined) c.press();
     this.#windowed = false;
     this.#scroll.focus({ preventScroll: true });
     this.reload(true);
@@ -874,7 +1015,7 @@ export class List {
   #drawBeside(): void {
     const s = this.#source;
     const of = this.#host.beside();
-    const on = s !== null && s.stand === null && !this.#scroll.hidden && !s.asText?.on && this.#beside.take(of, s.wire);
+    const on = s !== null && s.stand === null && !this.#scroll.hidden && !s.asText?.on && this.#beside.take(of, s.wire, s.wires);
     this.#palette = of?.palette ?? null;
     this.#beside.el.hidden = !on;
     if (this.el.classList.toggle("traced", on)) this.#widths();
@@ -916,7 +1057,7 @@ export class List {
   }
 
   #made(row: Row, key: string): HTMLElement {
-    const e = el("div", row.icon === "errors" ? "row fault" : "row");
+    const e = el("div", row.icon === "errors" || row.fault ? "row fault" : "row");
     e.id = `list-row-${key}`;
     e.setAttribute("role", "option");
     e.setAttribute("aria-label", row.said);
@@ -1098,6 +1239,7 @@ export class List {
     const { scrollTop, clientHeight } = this.#scroll;
     const top = Math.min(this.#total - 1, Math.ceil(scrollTop / this.#height));
     if (top < (this.#source?.fixed.length ?? 0)) return top;
+    if (this.#source?.inTime === false) return top;
     const p = this.#place(lowerBound(this.#starts, this.#host.window()[0]));
     return p < this.#total && p * this.#height < scrollTop + clientHeight ? Math.max(top, p) : top;
   }
@@ -1107,7 +1249,8 @@ export class List {
   async step(by: 1 | -1, at: number | null = null): Promise<boolean> {
     const source = this.#source;
     if (!source || source.stand || this.#starts.length === 0) return false;
-    const from = this.#selected ?? lowerBound(this.#starts, at ?? this.#host.window()[0]) - (by > 0 ? 1 : 0);
+    const first = () => (source.inTime ? lowerBound(this.#starts, at ?? this.#host.window()[0]) : 0);
+    const from = this.#selected ?? first() - (by > 0 ? 1 : 0);
     const i = from + by;
     if (i < 0 || i >= this.#starts.length) return true;
     const page = this.#rows.get(i) ? null : await source.rows(i, i + 1);

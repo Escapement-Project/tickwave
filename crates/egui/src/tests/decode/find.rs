@@ -242,14 +242,14 @@ fn a_finds_rows_are_the_last_texts_and_a_chip_narrows_them() {
 
 /// A find looks in the whole capture and keeps to a span where the reader says so.
 #[test]
-fn a_find_keeps_to_the_selection() {
+fn a_find_keeps_to_the_stretch_from_a_to_b() {
     let mut h = whole();
     let all = transfers();
     let some = &all[10..20];
-    h.state_mut().state.selection = Some(some[0].0.start..some[9].0.end.unwrap());
+    h.state_mut().cursors = Some((some[0].0.start, some[9].0.end.unwrap()));
     typed(&mut h, "ok");
     found(&mut h);
-    keep_to(&mut h, "in the selection");
+    keep_to(&mut h, "from A to B");
     let want: Vec<&String> = some.iter().map(|(_, r)| r).collect();
     let swd: Vec<(Rect, String)> = (rows(&h).into_iter())
         .filter(|(_, r)| want.iter().any(|w| r.starts_with(*w)))

@@ -88,7 +88,6 @@ impl Capture {
     /// The list of the capture as it is shaped. A channel taken shows in the plot, one not taken
     /// doesn't.
     fn shaped_channels(&mut self, ui: &mut Ui, palette: &Palette, converting: bool) -> Listed {
-        let selection = self.state.selection.clone();
         let (merge, saving) = (self.stage.merging().is_some(), self.saving());
         // A merge's derived channels have no row of its own.
         let others: Vec<Ticked> = (0..self.channels.len())
@@ -101,7 +100,7 @@ impl Capture {
         // Save writes what the list said when it was pressed, and a capture converted again takes
         // the list as it stands once it's done.
         let idle = !saving && !converting;
-        let listed = shaping.list(ui, palette, (selection, others), idle);
+        let listed = shaping.list(ui, palette, others, idle);
         if let Some((channel, at)) = listed.menu {
             self.right_click.ask_row(at, channel);
         }

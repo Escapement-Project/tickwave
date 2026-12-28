@@ -1,16 +1,16 @@
 // What is selected in a decoded view, on e2e/pages/view.html: SWD over the fixtures
 // scripts/generate.ts writes, with a decode record (decoding.record.tickwave) and without
-// (decoding.bundle.tickwave); an item in full in the shelf, the moves its links and the stepper
+// (decoding.bundle.tickwave); an item in full in the shelf, the moves its links and its arrows
 // make, `selectedItem` set by citation, `decoders` and `tickwave-decode`, the toolbar as the page
 // scrolls, and the line on the decode record.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { answered, holdable } from "./held-decode.ts";
 import { rowMiddle, traceMiddle } from "./rows.ts";
 import { fromItemMenu, itemMenu, menuButton, menuItems } from "./menus.ts";
-import { details, inHead, openList, risen, rows, shelf } from "./shelf.ts";
+import { arrow, details, openList, risen, shelf } from "./shelf.ts";
 import type { LaneAnswer } from "../src/decode/protocol.ts";
 
 const VIEW = "/e2e/pages/view.html";
@@ -61,11 +61,6 @@ async function closedItem(view: Locator) {
   if (!selected || selected.end === null) throw new Error("expected a closed item");
   return { ...selected, end: selected.end };
 }
-
-const active = (view: Locator) => view.evaluate((v) => {
-  const a = v.shadowRoot!.activeElement as HTMLElement | null;
-  return a ? `${a.getAttribute("role") ?? a.className}:${a.textContent?.trim()}` : null;
-});
 
 /** Clicks SWD's row at tick `t`. */
 async function clickTrack(page: Page, view: Locator, t: number): Promise<void> {
@@ -237,13 +232,13 @@ for (const [width, under] of [
   });
 }
 
-test("the stepper's › and ‹ step through the selected item's kind, moving the plot to an item off screen; a click on a track never moves it", async ({ page }) => {
+test("the card's arrows step through the row of the selected item, moving the plot to an item off screen; a click on a track never moves it", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
   const first = await picked(view);
   expect(await win(view)).toEqual(READ);
-  await expect(view.locator(".steps .kind option:checked")).toHaveText("transfer");
-  const next = view.locator(".steps .next");
+  await risen(view);
+  const next = arrow(view, "Next");
   const place = await next.boundingBox();
   await next.click();
   await expect.poll(async () => (await item(view))?.start).toBeGreaterThan(READ.end);
@@ -253,7 +248,7 @@ test("the stepper's › and ‹ step through the selected item's kind, moving th
   expect((second.start + second.end) / 2).toBeCloseTo((w.start + w.end) / 2, -1);
   // ‹ and › stay where they were pressed.
   expect(await next.boundingBox()).toEqual(place);
-  await view.locator(".steps .prev").click();
+  await arrow(view, "Previous").click();
   await expect.poll(async () => (await item(view))?.citation).toBe(first.citation);
   expect((await win(view)).start).toBeLessThanOrEqual(first.start);
   // A click on a box the window cuts off, as a list's row would bring into view, moves nothing.
@@ -351,7 +346,7 @@ test("an item picked ahead of the pass names the write that chose its bank once 
 
 test("an item panned off screen stays in the details, and previous and next go on from it, not from the window", async ({ page }) => {
   // The WAITs before and after one, whose window's decode holds neither.
-  for (const [button, to] of [["prev", "wire/wait/380384379"], ["next", "wire/wait/380861972"]]) {
+  for (const [which, to] of [["Previous", "wire/wait/380384379"], ["Next", "wire/wait/380861972"]] as const) {
     await page.goto("about:blank");
     const view = await open(page, `src=${RECORD}&window=380561000%20380576000`);
     await view.evaluate((v) => void ((v as unknown as { selectedItem: string }).selectedItem = "wire/wait/380563955"));
@@ -360,7 +355,7 @@ test("an item panned off screen stays in the details, and previous and next go o
     await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(388_000_000, 388_015_000));
     await settled(view);
     await expect(details(view).locator(".heading")).toHaveText(heading!);
-    await view.locator(`.steps .${button}`).click();
+    await arrow(view, which).click();
     await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000 }).not.toBe("wire/wait/380563955");
     expect((await item(view))?.citation).toBe(to);
   }
@@ -369,10 +364,10 @@ test("an item panned off screen stays in the details, and previous and next go o
 test("selectedItem set to a citation selects it, moving the plot there; one naming nothing, or nothing at its anchor, leaves it null, tells the page, and the shelf says why", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
-  await view.locator(".steps .next").click();
+  await arrow(view, "Next").click();
   await expect.poll(async () => (await item(view))?.start).toBeGreaterThan(READ.end);
   const second = await closedItem(view);
-  await view.locator(".steps .prev").click();
+  await arrow(view, "Previous").click();
   await expect.poll(async () => (await item(view))?.citation).not.toBe(second.citation);
   await settled(view);
   const items = (await seen(page, "items")).length;
@@ -603,7 +598,7 @@ test("selectedItem takes another view's selectedItem, and keeps its value while 
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
   const first = await picked(view);
-  await view.locator(".steps .next").click();
+  await arrow(view, "Next").click();
   await expect.poll(async () => (await item(view))?.citation).not.toBe(first.citation);
   const second = await closedItem(view);
   // The previous one back, as the object the getter gave: until it is found, the getter gives the
@@ -621,23 +616,23 @@ test("Enter on ‹ back to the first item, and again there, where it looks past 
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
   const first = await picked(view);
-  await view.locator(".steps .next").click();
+  await arrow(view, "Next").click();
   await expect.poll(async () => (await item(view))?.citation).not.toBe(first.citation);
   const there = await win(view);
-  await view.locator(".steps .prev").focus();
+  await arrow(view, "Previous").focus();
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await item(view))?.citation).toBe(first.citation);
   await settled(view);
   // Its row holds a line reset and a select before it, so previous may find one.
-  await expect(view.locator(".steps .prev")).toBeEnabled();
+  await expect(arrow(view, "Previous")).toBeEnabled();
   const back = await win(view);
   await page.keyboard.press("Enter");
-  await expect(view.locator(".steps .prev")).toBeDisabled({ timeout: 20_000 });
+  await expect(arrow(view, "Previous")).toBeDisabled({ timeout: 20_000 });
   await expect(view.locator(".hint")).toHaveText("No previous transfer found past this one");
   expect(await win(view)).toEqual(back);
   expect(there).not.toEqual(back);
   expect((await item(view))?.citation).toBe(first.citation);
-  await expect(view.locator(".steps .kind")).toBeFocused();
+  await expect(arrow(view, "Next")).toBeFocused();
 });
 
 test.describe("at 390", () => {
@@ -665,26 +660,6 @@ test.describe("at 390", () => {
   });
 });
 
-test("the stepper goes on from the selected item where an annotation of its kind names it: with the second of three selected, › goes to the third", async ({ page }) => {
-  const reads = ["wire/transfer/377095057", "wire/transfer/377230978", "wire/transfer/377278181"];
-  const text =
-    '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n' +
-    reads.map((r, i) => `\n[[annotation]]\nid = "read-${i + 1}"\nref = "${r}"\nkind = "read"\nlabel = "Read ${i + 1}"\n`).join("");
-  // identify-swd's own sidecar's head, at the version that holds decode tables.
-  const head = readFileSync("fixtures/identify-swd.annotations.toml", "utf8").split("\n").slice(0, 3).join("\n").replace('"tickwave-annotations/1"', '"tickwave-annotations/1.1"');
-  const view = await open(page, "src=fixtures/identify-swd.tickwave");
-  await view.evaluate((v, t) => void ((v as unknown as { annotationsText: string }).annotationsText = t), `${head}\n\n${text}`);
-  await expect(view.locator("select.kind")).toHaveValue("read");
-  await settled(view);
-  await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), reads[1]);
-  await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation)).toBe(reads[1]);
-  await expect(view.locator(".steps .count")).toHaveText("2 of 3");
-  await view.locator(".steps .next").click();
-  await expect(view.locator(".steps .count")).toHaveText("3 of 3");
-  const w = await view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
-  expect(w.start <= 377_277_681 && 377_323_683 <= w.end, JSON.stringify(w)).toBe(true);
-});
-
 test("previous and next reach past a narrow window's items: next finds the following WAIT, previous comes back", async ({ page }) => {
   // The first WAIT, the window round it no wider than it, so the window's items hold no other.
   const wait = { citation: "wire/wait/379057159", start: 379_057_159, end: 379_068_160 };
@@ -692,13 +667,13 @@ test("previous and next reach past a narrow window's items: next finds the follo
   const selected = () => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string; kind: string; start: number } | null }).selectedItem);
   await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), wait.citation);
   await expect.poll(async () => (await selected())?.citation).toBe(wait.citation);
-  const next = view.locator(".steps .next");
+  const next = arrow(view, "Next");
   await expect(next).toBeEnabled();
   await next.click();
   await expect.poll(async () => (await selected())?.start ?? 0, { timeout: 20_000 }).toBeGreaterThan(wait.start);
   expect((await selected())?.kind).toBe("wait");
   await settled(view);
-  const previous = view.locator(".steps .prev");
+  const previous = arrow(view, "Previous");
   await expect(previous).toBeEnabled();
   await previous.click();
   await expect.poll(async () => (await selected())?.citation, { timeout: 20_000 }).toBe(wait.citation);
@@ -735,21 +710,21 @@ async function seekMoves(page: Page, src: string): Promise<Record<string, number
   };
   const counts: Record<string, number> = {};
   let { view, moves } = await at(`${READ.start}%20${READ.end}`, "wire/transfer/377095057");
-  await view.locator(".steps .next").click();
+  await arrow(view, "Next").click();
   await expect.poll(() => selected(view)).toBe("wire/transfer/377230978");
   counts.held = await moves();
   ({ view, moves } = await at("380382000%20380397000", "wire/wait/380384379"));
-  await view.locator(".steps .next").click();
+  await arrow(view, "Next").click();
   await expect.poll(() => selected(view), { timeout: 20_000 }).toBe("wire/wait/380563955");
   counts.neighbour = await moves();
   ({ view, moves } = await at("384291000%20384306000", "wire/wait/384293088"));
-  await view.locator(".steps .next").click();
+  await arrow(view, "Next").click();
   await expect.poll(() => selected(view), { timeout: 20_000 }).toBe("wire/wait/387544040");
   counts.wait = await moves();
   ({ view, moves } = await at(`${READ.start}%20${READ.end}`, "wire/transfer/377095057"));
   const back = await win(view);
-  await view.locator(".steps .prev").click();
-  await expect(view.locator(".steps .prev")).toBeDisabled({ timeout: 20_000 });
+  await arrow(view, "Previous").click();
+  await expect(arrow(view, "Previous")).toBeDisabled({ timeout: 20_000 });
   await expect(view.locator(".hint")).toHaveText("No previous transfer found past this one");
   expect(await win(view)).toEqual(back);
   counts.first = await moves();
@@ -785,16 +760,19 @@ async function looking(page: Page, window: string, citation: string) {
 for (const act of ["a drag", "Escape"])
   test(`${act} while › looks past the window ends the look: the view stays there with the same item selected, and › looks again from it`, async ({ page }) => {
     const { view, moves, go } = await looking(page, WAITS.window, WAITS.citation);
-    await view.locator(".steps .next").click();
+    await arrow(view, "Next").click();
     await expect.poll(moves).toBe(1);
     if (act === "Escape") await view.locator(".plot").press("Escape");
     else {
+      const looked = await win(view);
+      await view.locator(".plot").scrollIntoViewIfNeeded();
       const box = (await view.locator(".drawing").boundingBox())!;
       const y = box.y + (await rowMiddle(view, "SWD"));
       await page.mouse.move(box.x + 600, y);
       await page.mouse.down();
       await page.mouse.move(box.x + 400, y, { steps: 4 });
       await page.mouse.up();
+      await expect.poll(() => win(view)).not.toEqual(looked);
     }
     const chosen = await win(view);
     await go();
@@ -802,17 +780,17 @@ for (const act of ["a drag", "Escape"])
     await answered(page);
     expect(await win(view)).toEqual(chosen);
     expect((await item(view))?.citation).toBe(WAITS.citation);
-    await view.locator(".steps .next").click();
+    await arrow(view, "Next").click();
     await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000 }).not.toBe(WAITS.citation);
     expect((await item(view))?.citation).toBe(WAITS.next);
   });
 
 test("‹ pressed while › looks past the window looks from the window › was pressed at, and goes back to it where it finds none", async ({ page }) => {
   const { view, back, moves, go } = await looking(page, "377090000%20377100000", "wire/transfer/377095057");
-  await view.locator(".steps .next").click();
+  await arrow(view, "Next").click();
   await expect.poll(moves).toBe(1);
   expect(await win(view)).not.toEqual(back);
-  await view.locator(".steps .prev").click();
+  await arrow(view, "Previous").click();
   await expect(view.locator(".hint")).toHaveText("No previous transfer found past this one");
   expect(await win(view)).toEqual(back);
   await go();
@@ -820,9 +798,9 @@ test("‹ pressed while › looks past the window looks from the window › was 
 
 test("› pressed again while it looks past the window leaves the look going", async ({ page }) => {
   const { view, moves, go } = await looking(page, WAITS.window, WAITS.citation);
-  await view.locator(".steps .next").click();
+  await arrow(view, "Next").click();
   await expect.poll(moves).toBe(1);
-  await view.locator(".steps .next").click();
+  await arrow(view, "Next").click();
   await go();
   await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000 }).toBe(WAITS.next);
   expect(await moves()).toBe(2);
@@ -852,7 +830,7 @@ test("Enter on the plot selects the decoded item under cursor A, placing A at th
   await page.keyboard.press("Shift+Enter");
   await expect.poll(() => cursorsOf(view)).toEqual({ a: 377_120_000, b: 377_120_000 });
   expect((await item(view))?.label).toBe(READ_LABEL);
-  await view.locator(".steps .next").click();
+  await arrow(view, "Next").click();
   await expect.poll(async () => (await item(view))?.start).toBeGreaterThan(first.start);
   // The whole capture: cursor A at its middle, where nothing is decoded.
   await page.goto("about:blank");
@@ -894,13 +872,13 @@ test("Enter on next steps item to item, the focus staying on next; an answer equ
   const view = await open(page, `src=fixtures/swd-long.record.tickwave&window=20000000%2020060000`);
   await clickTrack(page, view, 20_030_000);
   const starts = [(await picked(view)).start];
-  await view.locator(".steps .next").focus();
+  await arrow(view, "Next").focus();
   for (let k = 0; k < 3; k++) {
     await page.keyboard.press("Enter");
     await expect.poll(async () => (await item(view))?.start).toBeGreaterThan(starts.at(-1)!);
     starts.push((await item(view))!.start);
     await settled(view);
-    expect(await active(view)).toMatch(/^next:/);
+    await expect(arrow(view, "Next")).toBeFocused();
   }
   // The same item again: its answer equal, the card stays as it is, the sequence opened open.
   const card = details(view);
@@ -924,7 +902,7 @@ test("an item longer than the window is fitted with a quarter of its length eith
   const short = Math.round((first.end - first.start) / 10);
   await view.evaluate((v, [a, b]) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(a, b), [first.start, first.start + short]);
   await settled(view);
-  await view.locator(".steps .next").click();
+  await arrow(view, "Next").click();
   await expect.poll(async () => (await item(view))?.citation).not.toBe(first.citation);
   const next = await closedItem(view);
   const quarter = (next.end - next.start) / 4;
@@ -1130,32 +1108,6 @@ test("a span dragged over a decoded track starts on the channels' edge near it",
   await page.mouse.up();
   await page.keyboard.up("Shift");
   await expect.poll(() => view.evaluate((v) => (v as unknown as { selection: { start: number } | null }).selection?.start)).toBe(start);
-});
-
-test("on a view with no annotations, the stepper comes with a selection and holds its width as the selected item's kind changes", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  const view = await open(page, `src=fixtures/identify-swd.tickwave&window=${READ.start}%20${READ.end}`);
-  const swd = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n';
-  await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), swd);
-  await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(1);
-  await settled(view);
-  await expect(view.locator(".steps")).toBeHidden();
-  await clickTrack(page, view, 377_120_000);
-  await expect.poll(async () => (await item(view))?.kind).toBe("transfer");
-  await expect(view.locator(".steps .kind option:checked")).toHaveText("transfer");
-  await expect(view.locator(".steps .count")).toHaveText("–");
-  const boxes = () => Promise.all([".steps .kind", ".steps .prev", ".steps .next"].map((s) => view.locator(s).boundingBox()));
-  const transfer = await boxes();
-  // A kind of a shorter name, from the decoder's list: the stepper as wide as it was.
-  await openList(view, "wire");
-  await inHead(view, "kinds").selectOption({ label: "ack" });
-  await rows(view).first().click();
-  await expect.poll(async () => (await item(view))?.kind).toBe("ack");
-  await expect(view.locator(".steps .kind option:checked")).toHaveText("ack");
-  expect(await boxes()).toEqual(transfer);
-  // No selection: no kind to step, and the stepper goes.
-  await view.evaluate((v) => void ((v as unknown as { selectedItem: string | null }).selectedItem = null));
-  await expect(view.locator(".steps")).toBeHidden();
 });
 
 test("a recipe the page sets that the record no longer gives whole has its line on the record in place once the view settles, and nothing moves after", async ({ page }) => {

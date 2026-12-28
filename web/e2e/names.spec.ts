@@ -5,6 +5,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { fromPageMenu } from "./menus.ts";
+import { noted, openList, rows } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html?open";
 const ID = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
@@ -48,7 +49,7 @@ test("an included file is asked for by its name, whatever is in it, and download
   await page.goto(`${VIEW}&download&annotations=${encodeURIComponent("fixtures/run%232.annotations.toml")}`);
   const view = page.locator("#v");
   await settled(view);
-  await expect(view.locator(".steps .count")).toHaveText("– of 4");
+  await expect(noted(view)).toHaveText("4");
   await expect(view.locator(".notice")).toBeHidden();
   await view.locator(".download.annotations").click();
   const links = view.locator(".files a");
@@ -147,7 +148,8 @@ test("a window that doesn't read, or starts past the end, is said until another 
   // The Open page's own, beside the annotation it opens at.
   await page.goto(`/dist/site/open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&annotation=attach&window=${encodeURIComponent(".377s .378s")}`);
   await expect(page.locator("#problem")).toContainText('window=".377s .378s" isn\'t read');
-  await expect(page.locator("tickwave-view .steps .count")).toHaveText(/^\d+ of \d+$/);
+  await openList(page.locator("tickwave-view"), "notes");
+  await expect(rows(page.locator("tickwave-view")).and(page.locator("[aria-selected=true]"))).toContainText(/^.*Attaching/);
 });
 
 test("a pad that doesn't read is said, and the inset takes the room it takes without one", async ({ page }) => {

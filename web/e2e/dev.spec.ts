@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { rowMiddle } from "./rows.ts";
 import { blockRows, layout, leaves, levelRows, partRows, range } from "../test/layout.ts";
 import { flag, measure, openMeasure, quiet, row as rowOf, saidOf } from "./measures.ts";
+import { entry, noted, openList } from "./shelf.ts";
 
 /** Records every tickwave-ready by element id, from before the page's own scripts run. */
 async function recordReady(page: Page): Promise<void> {
@@ -387,7 +388,6 @@ test("a bundled recording opened at a window draws from its footer while its sid
   await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("first-wait"));
   // first-wait names swd/wait/379065159, a 3000-tick acknowledge: shown with a quarter either side.
   expect(await view.evaluate((v) => (v as unknown as { window: unknown }).window)).toEqual({ start: 379064409, end: 379068909 });
-  await expect(view.locator(".steps .count")).toHaveText("1 of 16");
   await expect(view.locator(".notice")).toBeHidden();
   expect(await height()).toBe(first);
 });
@@ -436,9 +436,9 @@ test("a read of more annotation parts that fails keeps those read, and says so",
   await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}&firstRead=256&window=${encodeURIComponent("377ms 378ms")}&tag=${tagged(info, "parts-fail")}`);
   const view = page.locator("#v");
   await waitReady(page, ["v"]);
-  const count = view.locator(".steps .count");
+  const count = noted(view);
   const before = await count.textContent();
-  expect(before).not.toBe("– of 0");
+  expect(before).toMatch(/^[1-9]\d*\+$/);
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(388_000_000, 389_000_000));
   await expect(view.locator(".notice")).toContainText("HTTP 503");
   expect(await count.textContent()).toBe(before);
@@ -481,7 +481,7 @@ test("an inset of a bundled recording reads the parts its annotation's span meet
   await expect(page.locator("#i .notice")).toBeHidden();
 });
 
-test("while some of a bundled recording's annotations are still to read, the steps' count says there may be more", async ({ page }) => {
+test("while some of a bundled recording's annotations are still to read, the foot's count says there may be more, and their list reads them all", async ({ page }) => {
   const BUNDLE = "fixtures/identify-swd.bundle.tickwave";
   test.skip(!existsSync(BUNDLE), "needs target/release/tickwave: scripts/generate.ts bundles with it");
   await recordReady(page);
@@ -489,26 +489,14 @@ test("while some of a bundled recording's annotations are still to read, the ste
   await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}&firstRead=256&window=${encodeURIComponent("377ms 378ms")}`);
   await waitReady(page, ["v"]);
   const view = page.locator("#v");
-  const count = view.locator(".steps .count");
-  const more = () => count.evaluate((c) => getComputedStyle(c, "::after").visibility);
-  // The "+" keeps its room either way, so the count doesn't move when it goes.
-  expect(await more()).toBe("visible");
-  // The words' own place, which .count's least width would hide a move of.
-  const place = () =>
-    count.evaluate((c) => {
-      const r = document.createRange();
-      r.selectNodeContents(c);
-      const [b, at] = [c.getBoundingClientRect(), r.getBoundingClientRect()];
-      return { middle: at.x + at.width / 2 - b.x, width: b.width };
-    });
-  const before = await place();
-  // A step reads every part first, and then the count is whole.
-  await view.locator(".steps .next").click();
-  await expect.poll(more).toBe("hidden");
-  await expect(count).toHaveText(/^\d+ of \d+$/);
-  const after = await place();
-  expect(after.middle).toBeCloseTo(before.middle, 1);
-  expect(after.width).toBe(before.width);
+  await expect(noted(view)).toHaveText(/^\d+\+$/);
+  const some = parseInt((await noted(view).textContent())!);
+  const next = await entry(view, "notes").evaluate((b) => b.parentElement!.nextElementSibling!.getBoundingClientRect().x);
+  await openList(view, "notes");
+  await expect(noted(view)).toHaveText(/^\d+$/);
+  expect(Number(await noted(view).textContent())).toBeGreaterThan(some);
+  // The "+" keeps its room, so what stands after the count doesn't move when it goes.
+  expect(await entry(view, "notes").evaluate((b) => b.parentElement!.nextElementSibling!.getBoundingClientRect().x)).toBe(next);
 });
 
 test("a reference to a bundled recording prefetches its bundle alone, and reads the parts once the reader opens it", async ({ page }, info) => {
@@ -773,18 +761,6 @@ test.describe("the identify view", () => {
     expect(await win()).toEqual(window2);
     await expect(view.locator(".hint")).toHaveText(/^Click the plot and scroll to zoom, or (Ctrl|Cmd) \+ scroll$/);
   });
-
-  test("stepping through one kind reads n of N", async ({ page }) => {
-    const view = page.locator("#identify");
-    // Opened at no annotation, stepping takes the first annotation's kind: the TOML lists
-    // first-wait first.
-    await expect(view.locator(".kind")).toHaveValue("wait");
-    await view.locator(".next").click();
-    // The decode found 16 WAIT acknowledges.
-    await expect(view.locator(".steps .count")).toHaveText("1 of 16");
-    await view.locator(".next").click();
-    await expect(view.locator(".steps .count")).toHaveText("2 of 16");
-  });
 });
 
 test("the inset's measure reads the rate from the edges", async ({ page }) => {
@@ -882,8 +858,6 @@ test.describe("a reference", () => {
     await page.keyboard.press("Enter");
     const view = page.locator("#identify");
     await expect(view).toHaveAttribute("open", "");
-    // Stepping takes the kind of the annotation the view opened at.
-    await expect(view.locator(".kind")).toHaveValue("ack");
     await expect(ref.locator(".pop")).toBeHidden();
     // ack/377103058 runs to 377106058; the view shows it with room either side.
     const w = await view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);

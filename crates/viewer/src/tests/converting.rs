@@ -992,7 +992,7 @@ fn the_picker_comes_and_goes_moving_nothing() {
         sidecar("tabled.annotations.toml", tables),
     );
     let last = |nodes: &[(String, egui::Rect)]| {
-        (nodes.iter().find(|(l, _)| l == "Select"))
+        (nodes.iter().find(|(l, _)| l == "Help"))
             .map(|(_, r)| *r)
             .expect("the control before it")
     };

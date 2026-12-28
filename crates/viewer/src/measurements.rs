@@ -1,5 +1,4 @@
-//! The Measurements tab: what the window, the selection and the cursors hold of each channel, read
-//! on workers.
+//! The Measurements tab: what each channel does from cursor A to B, or reads at A, read on workers.
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -36,12 +35,14 @@ pub struct Measurements {
     totals: Read<TotalsAsk, TotalsRead>,
     /// The cursor rows hold their last figures until the next are in.
     following: bool,
-    selection: Read<SelectionAsk, SelectionRead>,
-    /// The digital channel whose periods the selection's lines give, where it is shown; else the
+    stretch: Read<StretchAsk, StretchRead>,
+    /// The digital channel whose periods the stretch's lines give, where it is shown; else the
     /// first digital row shown.
     chosen: Option<usize>,
     /// Every pair of edges like the cursors'.
     pub pairs: EveryPair,
+    /// Their card is brought into sight once they show.
+    pub to_pairs: bool,
 }
 
 /// The cursors' readings: each channel shown at A and B, and where B is placed, each digital
@@ -69,16 +70,16 @@ struct TotalsAsk {
 
 type TotalsRead = Vec<Result<ChannelStatistics, Error>>;
 
-/// The selection's readings: each digital row's edges in it, and the chosen one's periods.
+/// From one cursor to the other: each digital row's edges there, and the chosen one's periods.
 #[derive(Clone, PartialEq)]
-struct SelectionAsk {
+struct StretchAsk {
     span: Range<i64>,
     digital: Vec<usize>,
     chosen: Option<usize>,
 }
 
-struct SelectionRead {
-    /// Each digital row's edges, and how many of its gaps meet the selection.
+struct StretchRead {
+    /// Each digital row's edges, and how many of its gaps meet the stretch.
     counts: Vec<Result<(u64, usize), Error>>,
     periods: Option<Result<Periods, Error>>,
 }
@@ -97,7 +98,7 @@ pub struct Shown<'a> {
     pub channels: Cow<'a, [ChannelInfo]>,
     /// Each channel's reading step, the ticks one tick of its source spans.
     pub steps: &'a [Ratio],
-    /// The cursors' and the selection's reading step: the finest source's tick, as the web's
+    /// The cursors' reading step: the finest source's tick, as the web's
     /// `readingStep` gives it for no channel.
     pub free: Ratio,
     pub timebase: Ratio,
@@ -109,9 +110,11 @@ pub struct Shown<'a> {
     pub placed: bool,
     /// Whether the reader is dragging one (`Cursors::moving`).
     pub moving: bool,
-    pub selection: Option<Range<i64>>,
-    /// The selection's statistics, once the viewer's answer holds them.
-    pub statistics: Option<&'a [Option<ChannelStatistics>]>,
+    /// From one cursor to the other (`Cursors::stretch`).
+    pub stretch: Option<Range<i64>>,
+    /// The statistics of a stretch between the cursors that the viewer's answer holds, and whether
+    /// it is this one.
+    pub statistics: Option<(bool, &'a [Option<ChannelStatistics>])>,
     /// What the capture's shaping does to its channels, as Save would.
     pub shape: Vec<ChannelShape>,
 }
@@ -122,7 +125,6 @@ impl Shown<'_> {
         with(&Reads {
             names: &|c| self.channels[c].name.clone(),
             timebase: self.timebase,
-            selection: self.selection.clone(),
             shape: &self.shape,
         })
     }
@@ -172,7 +174,8 @@ impl Measurements {
         // it until those of where it ended are in.
         let rows = |ask: &CursorAsk| (ask.channels.clone(), ask.digital.clone());
         let read = &self.cursor;
-        let landing = read.job.is_some() || read.asked != cursor;
+        let late = shown.statistics.is_some_and(|(this, _)| !this);
+        let landing = read.job.is_some() || read.asked != cursor || late;
         self.following = (shown.moving || (self.following && landing))
             && read.asked.as_ref().map(rows) == cursor.as_ref().map(rows);
         let name = "tickwave cursor measurements";
@@ -188,16 +191,20 @@ impl Measurements {
         self.totals
             .ask(ctx, viewer, (totals, false), name, read_totals);
         let chosen = self.chosen(&digital);
-        let selection = (shown.selection.clone())
+        let stretch = (shown.stretch.clone())
             .filter(|_| open)
-            .map(|span| SelectionAsk {
+            .map(|span| StretchAsk {
                 span,
                 digital,
                 chosen,
             });
-        let name = "tickwave selection measurements";
-        self.selection
-            .ask(ctx, viewer, (selection, false), name, read_selection);
+        // Held with the cursors' rows, and like them only over the same ones.
+        let rows = |ask: &StretchAsk| (ask.digital.clone(), ask.chosen);
+        let held =
+            self.following && self.stretch.asked.as_ref().map(rows) == stretch.as_ref().map(rows);
+        let name = "tickwave stretch measurements";
+        self.stretch
+            .ask(ctx, viewer, (stretch, held), name, read_stretch);
         shown.pairs(|reads| self.pairs.update(ctx, viewer, reads))
     }
 
@@ -205,7 +212,7 @@ impl Measurements {
     pub fn grew(&mut self) {
         self.cursor.grew();
         self.totals.grew();
-        self.selection.grew();
+        self.stretch.grew();
         self.pairs.grew();
     }
 
@@ -213,7 +220,7 @@ impl Measurements {
     pub fn at_rest(&self) -> bool {
         self.cursor.asked.is_none()
             && self.totals.asked.is_none()
-            && self.selection.asked.is_none()
+            && self.stretch.asked.is_none()
             && self.pairs.at_rest()
     }
 
@@ -223,7 +230,7 @@ impl Measurements {
         shown.pairs(|reads| self.pairs.text(reads))
     }
 
-    /// The channel the selection's periods are of: the chosen one where shown, else the first
+    /// The channel the stretch's periods are of: the chosen one where shown, else the first
     /// digital row shown, as the web's `measureFirstDigital`.
     fn chosen(&self, digital: &[usize]) -> Option<usize> {
         (self.chosen)
@@ -236,9 +243,7 @@ impl Measurements {
         match (&self.cursor.problem, &self.cursor.asked) {
             (Some(problem), _) => Some(problem.clone()),
             (None, None) if shown.placed => Some("Reading cursor…".into()),
-            (None, None) if shown.selection.is_none() => {
-                Some("Place cursor A to measure channels.".into())
-            }
+            (None, None) => Some("Place cursor A to measure channels.".into()),
             (None, Some(asked)) if asked.channels.is_empty() => {
                 Some("Choose a channel to display.".into())
             }
@@ -257,16 +262,16 @@ impl Measurements {
         periods_parts(read, shown.timebase, shown.step(channel))
     }
 
-    /// The selection's periods, of the channel chosen for them.
-    fn selected(&self, shown: &Shown, chosen: usize) -> Vec<Part> {
-        let read = self.selection.answer.as_ref();
+    /// The stretch's periods, of the channel chosen for them.
+    fn chosen_periods(&self, shown: &Shown, chosen: usize) -> Vec<Part> {
+        let read = self.stretch.answer.as_ref();
         let periods = read.and_then(|r| r.periods.as_ref());
         periods_parts(periods, shown.timebase, shown.step(chosen))
     }
 
-    /// How many edges the selection holds of the `i`th digital channel.
+    /// How many edges the stretch holds of the `i`th digital channel.
     fn edges(&self, i: usize) -> Part {
-        let read = self.selection.answer.as_ref();
+        let read = self.stretch.answer.as_ref();
         match read.and_then(|r| r.counts.get(i)) {
             None => figures(WAITING),
             Some(Ok((n, gaps))) => {
@@ -282,20 +287,21 @@ impl Measurements {
         }
     }
 
-    /// Where the selection lies, and its length.
+    /// Where the stretch lies, and its length.
     fn spans(shown: &Shown, span: &Range<i64>) -> [String; 2] {
         let at = |ticks| format_interval(ticks, shown.timebase, shown.free);
         let between = format!("{} to {}", at(span.start), at(span.end));
         [between, at(span.end - span.start)]
     }
 
-    fn statistics(shown: &Shown, channel: usize) -> Line {
-        let read = (shown.statistics).map(|s| s.get(channel).and_then(Option::as_ref));
+    fn statistics(&self, shown: &Shown, channel: usize) -> Line {
+        let read = (shown.statistics.filter(|(this, _)| *this || self.following))
+            .map(|(_, s)| s.get(channel).and_then(Option::as_ref));
         statistics_line(&shown.channels[channel], read, shown.timebase)
     }
 
     /// What the tab shows as plain text, a line each in the web's words: the pairs, the cursors'
-    /// readings, the periods between them, and the selection's.
+    /// readings, the periods between them, and what the stretch holds.
     pub fn text(&self, shown: &Shown) -> Vec<String> {
         let mut out = shown.pairs(|reads| self.pairs.text(reads));
         let mut say = |line: Line| out.push(line.text());
@@ -319,13 +325,13 @@ impl Measurements {
                 say(Line(line));
             }
         }
-        let Some(span) = &shown.selection else {
+        let Some(span) = &shown.stretch else {
             return out;
         };
         let [between, long] = Self::spans(shown, span);
-        let mut selection = Vec::from(item("Selection", between));
-        selection.extend(item("Δt", long));
-        say(Line(selection));
+        let mut stretch = Vec::from(item("A to B", between));
+        stretch.extend(item("Δt", long));
+        say(Line(stretch));
         let digital = shown.digital();
         if let Some(chosen) = self.chosen(&digital) {
             let counts = digital.iter().enumerate();
@@ -335,17 +341,17 @@ impl Measurements {
                     .collect(),
             ));
             let mut line = vec![words(format!("Periods of {}", name(chosen)))];
-            line.extend(self.selected(shown, chosen));
+            line.extend(self.chosen_periods(shown, chosen));
             say(Line(line));
         }
         for &c in &shown.traces {
-            say(Self::statistics(shown, c));
+            say(self.statistics(shown, c));
         }
         out
     }
 
     /// Draws the tab under its head: a card a channel with its readings at the cursors, one of the
-    /// selection, and one of the pairs, whose button is off where `can_pair` isn't.
+    /// pairs, whose button is off where `can_pair` isn't, and one of what lies between the cursors.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -375,12 +381,19 @@ impl Measurements {
                         });
                     }
                 }
-                if let Some(span) = &shown.selection {
-                    card(ui, &mut |ui| self.selection_card(ui, palette, shown, span));
-                }
+                // Over what lies from A to B, which comes and goes with B: the button stays where
+                // it is.
+                let top = ui.cursor().min;
                 card(ui, &mut |ui| {
                     did = self.pairs_card(ui, palette, shown, can_pair)
                 });
+                if self.pairs.shows() && std::mem::take(&mut self.to_pairs) {
+                    let card = egui::Rect::from_two_pos(top, ui.cursor().min);
+                    ui.scroll_to_rect(card, Some(egui::Align::Min));
+                }
+                if let Some(span) = &shown.stretch {
+                    card(ui, &mut |ui| self.stretch_card(ui, palette, shown, span));
+                }
                 ui.add_space(12.0);
             });
         did
@@ -427,7 +440,7 @@ impl Measurements {
         }
     }
 
-    fn selection_card(
+    fn stretch_card(
         &mut self,
         ui: &mut egui::Ui,
         palette: &Palette,
@@ -435,14 +448,14 @@ impl Measurements {
         span: &Range<i64>,
     ) {
         let [between, long] = Self::spans(shown, span);
-        look::titled(ui, palette, "Selection", &between, |_| {});
+        look::titled(ui, palette, "A to B", &between, |_| {});
         let mut named = vec![("Δt".to_owned(), long)];
         let digital = shown.digital();
         let name = |c: usize| shown.channels[c].name.clone();
         let counts = digital.iter().enumerate();
         named.extend(counts.map(|(i, &c)| (name(c), self.edges(i).text().to_owned())));
         grid(ui, palette, &named);
-        if let Some(problem) = &self.selection.problem {
+        if let Some(problem) = &self.stretch.problem {
             said(ui, problem);
         }
         if let Some(chosen) = self.chosen(&digital) {
@@ -458,14 +471,14 @@ impl Measurements {
                     });
                 crate::lines::named(ui, &menu.response, "Channel for periods");
             });
-            periods(ui, palette, self.selected(shown, chosen));
+            periods(ui, palette, self.chosen_periods(shown, chosen));
             if pick != chosen {
                 self.chosen = Some(pick);
                 ui.request_repaint();
             }
         }
         for &c in &shown.traces {
-            let mut parts = Self::statistics(shown, c).0.into_iter();
+            let mut parts = self.statistics(shown, c).0.into_iter();
             let name = parts.next();
             ui.label(look::quiet(ui, name.as_ref().map_or("", Part::text)));
             grid(ui, palette, &by_name(parts).0);
@@ -670,9 +683,9 @@ fn periods_parts(read: Option<&Result<Periods, Error>>, timebase: Ratio, step: R
     }
 }
 
-/// An analog or derived row's statistics over the selection: how many samples, the least, the
+/// An analog or derived row's statistics over the stretch: how many samples, the least, the
 /// mean, the greatest, and the integral over time.
-/// `None` until the viewer's answer holds the selection's; a channel it holds none for reads "–".
+/// `None` until the viewer's answer holds the stretch's; a channel it holds none for reads "–".
 fn statistics_line(
     channel: &ChannelInfo,
     statistics: Option<Option<&ChannelStatistics>>,
@@ -779,7 +792,7 @@ fn read_totals(recording: &Recording, ask: &TotalsAsk, cancel: &AtomicBool) -> T
         .collect()
 }
 
-fn read_selection(recording: &Recording, ask: &SelectionAsk, cancel: &AtomicBool) -> SelectionRead {
+fn read_stretch(recording: &Recording, ask: &StretchAsk, cancel: &AtomicBool) -> StretchRead {
     let span = &ask.span;
     let count = |c: usize| -> Result<(u64, usize), Error> {
         let edges = recording.edge_count(c, span.start, span.end, cancel)?;
@@ -791,7 +804,7 @@ fn read_selection(recording: &Recording, ask: &SelectionAsk, cancel: &AtomicBool
         };
         Ok((edges, gaps))
     };
-    SelectionRead {
+    StretchRead {
         counts: ask.digital.iter().map(|&c| count(c)).collect(),
         // A period that ends as the span does is in it, and a gap that starts there isn't.
         periods: ask.chosen.map(|c| {
@@ -838,7 +851,7 @@ mod tests {
         }
     }
 
-    /// Until the viewer's answer holds the selection's statistics each figure waits as "…"; where
+    /// Until the viewer's answer holds the stretch's statistics each figure waits as "…"; where
     /// it holds none for a channel, each is "–". The integral is charge from amps, energy from
     /// watts, and otherwise the unit times seconds.
     #[test]

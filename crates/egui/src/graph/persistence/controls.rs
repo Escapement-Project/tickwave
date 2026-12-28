@@ -14,8 +14,8 @@ use escapement_tickwave_view::readouts::format_marks_said;
 use escapement_tickwave_view::scale::{ScaleLimits, ValueRange, fit_range};
 
 use super::super::{
-    AXIS_SELECTS, Graph, HINT_SHOWN, Hint, KEYS_SHOWN, MAX_POINTS_PER_TICK, SCALE_STEP, SCALE_ZOOM,
-    STEP_ZOOM, inside, panned, selected_by_drag, selected_by_drag_id, stepped,
+    Graph, HINT_SHOWN, Hint, KEYS_SHOWN, MAX_POINTS_PER_TICK, SCALE_STEP, SCALE_ZOOM, STEP_ZOOM,
+    axis_dragged, axis_dragged_id, inside, panned, stepped,
 };
 use super::{Laid, Table};
 use crate::draw::Swatch;
@@ -25,6 +25,8 @@ use crate::layout::View;
 use crate::probe;
 use crate::viewer::Folding;
 
+/// What its time axis says, as `super::super::AXIS_SETS` for the rows'.
+const AXIS_SELECTS: &str = "Drag along the time axis, or Shift-drag on the plot, to select a span";
 /// The view's state under its graph's id.
 pub(super) const PERSIST: &str = "persistence view";
 /// How long the view stays still after a wheel or key step before it folds again (Q4), seconds.
@@ -225,8 +227,7 @@ impl Graph<'_> {
             let (origin, shift) = ui.input(|i| (i.pointer.press_origin(), i.modifiers.shift));
             s.drag = origin.map(|o| {
                 let on_rows = a.plot.contains(o);
-                let selects = self.cursors.is_some()
-                    && (self.state.select_mode || a.axis.contains(o) || (shift && on_rows));
+                let selects = self.cursors.is_some() && (a.axis.contains(o) || (shift && on_rows));
                 match selects {
                     true => Dragging::Select(tick(s, o.x).round() as i64),
                     false => Dragging::Pan,
@@ -240,7 +241,7 @@ impl Graph<'_> {
                         let to = tick(s, p.x).round() as i64;
                         if from != to {
                             s.selection = Some(from.min(to)..from.max(to));
-                            ui.data_mut(|d| d.insert_temp(selected_by_drag_id(), true));
+                            ui.data_mut(|d| d.insert_temp(axis_dragged_id(), true));
                         }
                     }
                 }
@@ -531,7 +532,7 @@ impl Graph<'_> {
         label: &dyn Fn() -> String,
         time: f64,
     ) {
-        let selects = self.cursors.is_some() && !selected_by_drag(ui.ctx());
+        let selects = self.cursors.is_some() && !axis_dragged(ui.ctx());
         let clicked = response.clicked_by(PointerButton::Primary)
             && response
                 .interact_pointer_pos()

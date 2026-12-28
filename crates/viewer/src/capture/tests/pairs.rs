@@ -381,25 +381,15 @@ fn a_limit_parts_the_pairs() {
     assert!(lines[1].ends_with("max 300 µs"), "{lines:?}");
 }
 
-/// Another kind of edge, or a selection, has the pairs read again.
+/// Another kind of edge has the pairs read again, and the list of those before isn't walked yet.
 #[test]
-fn a_selection_and_another_kind_read_the_pairs_again() {
+fn another_kind_reads_the_pairs_again() {
     let dir = tempfile::tempdir().unwrap();
     let mut scene = placed(&dir, [1000, 1010], SIZE);
     scene.press(BUTTON);
     answer(&mut scene);
     press_figure(&mut scene, "300 µs");
     assert!(steps(&mut scene).is_some());
-    scene.state.selection = Some(10_000..20_500);
-    let lines = answer(&mut scene);
-    assert_eq!(
-        steps(&mut scene),
-        None,
-        "another answer's list isn't walked yet"
-    );
-    assert!(lines[0].ends_with("in the selection"), "{lines:?}");
-    assert_eq!(lines[1], "count 11 min 10 µs median 10 µs max 300 µs");
-    scene.state.selection = None;
     let next = "Which edges of ACK";
     let shut = scene.whole(vec![]);
     scene.click(at(&shut, next).center());
@@ -456,4 +446,177 @@ fn the_button_fits_a_narrow_window() {
         let (button, strip) = (at(&nodes, BUTTON), at(&nodes, "Measure"));
         assert!(button.right() < strip.left(), "{button:?} in {width}");
     }
+}
+
+const MEASURE: &str = "What each channel does from A to B";
+const EVERY: &str = "Every pair of edges like these two";
+
+/// Beside the cursors' flags, Measure shows what each channel does, in the panel, and Every pair
+/// the pairs under it; pressed again, each puts away what it opened, and the panel shows what it
+/// did before.
+#[test]
+fn measure_and_every_pair_put_back_the_panel_they_found() {
+    let dir = tempfile::tempdir().unwrap();
+    for before in [None, Some(Tab::Channels)] {
+        let mut scene = placed(&dir, [1000, 1010], SIZE);
+        match before {
+            Some(tab) => scene.tabs.show(tab),
+            None => scene.tabs.close(),
+        }
+        let pairs = |scene: &Scene| !scene.measurements.pairs.at_rest();
+        scene.press(MEASURE);
+        assert_eq!(
+            (scene.tabs.open, pairs(&scene)),
+            (Some(Tab::Measure), false)
+        );
+        scene.press(EVERY);
+        assert!(answer(&mut scene)[1].starts_with("count 38 min 3 µs"));
+        scene.press(EVERY);
+        assert_eq!(
+            (scene.tabs.open, pairs(&scene)),
+            (Some(Tab::Measure), false)
+        );
+        scene.press(MEASURE);
+        assert_eq!(scene.tabs.open, before);
+
+        scene.press(EVERY);
+        assert_eq!(scene.tabs.open, Some(Tab::Measure));
+        assert!(answer(&mut scene)[1].starts_with("count 38 min 3 µs"));
+        scene.press(EVERY);
+        assert_eq!((scene.tabs.open, pairs(&scene)), (before, false));
+        assert_eq!(scene.cursors.ticks(), [Some(1000), Some(1010)]);
+
+        // The reader has opened the tab since: Measure puts it away, and goes back to nothing.
+        scene.press(MEASURE);
+        scene.press_tab(Tab::Measure);
+        scene.press_tab(Tab::Measure);
+        scene.press(MEASURE);
+        assert_eq!(scene.tabs.open, None);
+    }
+}
+
+/// Where `label` lies, and the foot of what shows of the tab in a window 420 high.
+fn lies(scene: &mut Scene, label: &str) -> (egui::Rect, f32) {
+    let nodes = scene.whole(vec![]);
+    (*at(&nodes, label), at(&nodes, "Height of ACK").bottom())
+}
+
+/// The same once it is still through half a second of egui's time, longer than any scroll of its.
+fn rests(scene: &mut Scene, label: &str) -> (egui::Rect, f32) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let time = |scene: &Scene| scene.ctx.input(|i| i.time);
+    let (mut at, mut since) = (lies(scene, label).0, time(scene));
+    loop {
+        let (now, foot) = lies(scene, label);
+        if now != at {
+            (at, since) = (now, time(scene));
+        } else if time(scene) > since + 0.5 {
+            return (now, foot);
+        }
+        assert!(Instant::now() < deadline, "{label} never rests: {now:?}");
+    }
+}
+
+/// Turns the wheel by `points` over the tab.
+fn wheel(scene: &mut Scene, points: f32) {
+    let over = egui::pos2(lies(scene, BUTTON).0.center().x, 200.0);
+    scene.whole(vec![egui::Event::PointerMoved(over)]);
+    scene.whole(vec![egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, points),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+}
+
+/// Presses Every pair with B off an edge, which finds none and says so, then puts B on one.
+fn asked_off_an_edge(dir: &tempfile::TempDir) -> Scene {
+    let mut scene = placed(dir, [1000, 1013], egui::vec2(1400.0, 420.0));
+    scene.press(EVERY);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !(scene.seen().1.iter()).any(|(t, _)| t == "Put cursor B on an edge first") {
+        assert!(Instant::now() < deadline, "nothing says why");
+    }
+    scene.cursors.clear();
+    scene.cursors.place_at(1000);
+    scene.cursors.place_at(1010);
+    scene.settled();
+    scene
+}
+
+/// Under many cards, or in a low window, the pairs come into sight as they are found, and not
+/// before. They do once: the reader scrolls back up to the channels and stays there.
+#[test]
+fn every_pair_brings_its_card_into_sight() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = asked_off_an_edge(&dir);
+    let (was, foot) = rests(&mut scene, BUTTON);
+    assert!(was.top() > foot, "{was:?} is out of sight, under {foot}");
+    scene.press(EVERY);
+    answer(&mut scene);
+    let (walk, foot) = rests(&mut scene, BEFORE);
+    assert!(walk.top() > 40.0 && walk.bottom() < foot, "{walk:?} {foot}");
+    wheel(&mut scene, 5000.0);
+    assert_eq!(rests(&mut scene, BUTTON).0.top(), was.top());
+}
+
+/// The tab's own button is in sight, and stays where it was pressed as the pairs come.
+#[test]
+fn the_tabs_button_stays_where_it_is_pressed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = asked_off_an_edge(&dir);
+    wheel(&mut scene, -400.0);
+    let (was, foot) = rests(&mut scene, BUTTON);
+    assert!(was.top() > 150.0 && was.bottom() < foot, "{was:?} {foot}");
+    scene.press(BUTTON);
+    answer(&mut scene);
+    assert_eq!(rests(&mut scene, BUTTON).0, was);
+}
+
+/// E in the frame that lets go of a drag, before the edges it lands on are found, reads the pairs
+/// of those edges.
+#[test]
+fn every_pair_waits_for_the_cursors_to_land() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = Scene::open(requests(&dir, 40), None, SIZE);
+    scene.state.window = Window::At(900..1100);
+    // With the tab open, the frame E is pressed in reads the cursors too.
+    scene.tabs.show(Tab::Measure);
+    scene.settled();
+    let nodes = scene.whole(vec![]);
+    let across = at(&nodes, "The whole capture").x_range();
+    let on = |row: &str, tick: f32| {
+        let y = at(&nodes, &format!("Height of {row}")).top() - 6.0;
+        egui::pos2(across.min + (tick - 900.0) / 200.0 * across.span(), y)
+    };
+    // Near the edges, each on a tick of its own that has none.
+    let (from, to) = (on("REQ", 1001.0), on("ACK", 1009.0));
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::SHIFT,
+    };
+    let shift = |on: bool| {
+        let held = if on {
+            egui::Modifiers::SHIFT
+        } else {
+            egui::Modifiers::NONE
+        };
+        egui::Event::ModifiersChanged(held)
+    };
+    scene.whole(vec![shift(true), egui::Event::PointerMoved(from)]);
+    scene.whole(vec![button(from, true)]);
+    scene.whole(vec![egui::Event::PointerMoved(from.lerp(to, 0.5))]);
+    scene.whole(vec![
+        egui::Event::PointerMoved(to),
+        button(to, false),
+        shift(false),
+        pressed(egui::Key::E),
+    ]);
+    let lines = answer(&mut scene);
+    assert_eq!(scene.cursors.ticks(), [Some(1000), Some(1010)]);
+    let of = "From each rise of REQ to the next rise of ACK in the whole capture";
+    assert_eq!(lines[0], of);
 }

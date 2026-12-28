@@ -2,11 +2,12 @@
 // itself on the plot as it is so far, and its way into the page's file (writing.ts).
 
 import type { Annotation, PendingAlias, Resolved } from "../annotations.ts";
-import { stepKinds } from "../annotations.ts";
+import { kindsIn } from "../annotations.ts";
 import type { Selected } from "../decode/protocol.ts";
 import type { Look } from "../roles.ts";
 import type { Loaded } from "./base.ts";
 import { NoteForm, type Named } from "./note-form.ts";
+import type { NoteSpan } from "./note-moment.ts";
 import type { Shelf } from "./shelf.ts";
 import type { NoteWriter, NoteWriting, WrittenNote } from "./writing.ts";
 
@@ -23,6 +24,8 @@ export interface WriterHost {
   /** The note `id`, one that can't be drawn too. */
   note(id: string): Annotation | null;
   selected(): Selected | null;
+  /** Where the pair of edges selected lies. */
+  pair(): NoteSpan | null;
   /** The channels analysis `k` reads, itself or through another. */
   wiresOf(k: number): readonly string[];
   shelf(): Shelf;
@@ -94,6 +97,12 @@ export class Writer implements NoteWriting {
     return this.#form?.unfinished === true;
   }
 
+  /** What of the note being written isn't in the page's file; null where there is nothing. */
+  get unwritten(): string | null {
+    if (!this.unfinished) return null;
+    return this.#begun!.fresh ? "The note you're writing isn't in it: add it first" : "Your change to the note isn't in it: make it first";
+  }
+
   /** Begins a note from A to B, or at A alone, else about the item selected, else in the window's
    * middle. */
   write(): void {
@@ -102,6 +111,8 @@ export class Writer implements NoteWriting {
       const s = this.#host.selected();
       const on = s && a === s.start && b === s.frameEnd;
       if (s && (a === null || on)) return this.#onItem(s);
+      const p = this.#host.pair();
+      if (p && a === null) return this.#onPair(p);
       const [from, to] = this.#host.window();
       const at = (part: number) => Math.round(from + (to - from) * part);
       const [start, end] = a === null ? [at(0.42), at(0.58)] : b === null ? [a, null] : [Math.min(a, b), Math.max(a, b)];
@@ -113,8 +124,8 @@ export class Writer implements NoteWriting {
   about(id: string | null): void {
     this.#begin(() => {
       if (id === null) {
-        const s = this.#host.selected();
-        return s && this.#onItem(s);
+        const [s, p] = [this.#host.selected(), this.#host.pair()];
+        return s ? this.#onItem(s) : p && this.#onPair(p);
       }
       const names = this.#named(id);
       return names && { note: { ...BLANK, ...names, label: "", kind: "", text: "", ref: names.ref }, fresh: true, names, onItem: false };
@@ -194,6 +205,10 @@ export class Writer implements NoteWriting {
     return { note: { ...BLANK, start, end, channels }, fresh: true, names, onItem: true };
   }
 
+  #onPair({ start, end, channels }: NoteSpan): Begun {
+    return { note: { ...BLANK, start, end: end > start ? end : null, channels }, fresh: true, names: null, onItem: false };
+  }
+
   /** What an alias takes of the annotation `id`. */
   #named(id: string): Named | null {
     const a = this.#host.notes()?.byId.get(id);
@@ -235,7 +250,7 @@ export class Writer implements NoteWriting {
         channels: () => l.info.channels.map((c) => ({ name: c.name, says: this.#host.shownName(c.name), digital: c.kind === "digital" })),
         roles: () => l.annotations.declared.roles,
         look: (role) => this.#host.look(role),
-        kinds: () => stepKinds(notes?.list ?? [], null),
+        kinds: () => kindsIn(notes?.list ?? []),
         taken: () => new Set([...(notes?.list ?? []), ...(l.annotations.unread ?? [])].flatMap((a) => (a.id === note.id ? [] : [a.id]))),
         ends: () => {
           const { a, b } = this.#host.marks();

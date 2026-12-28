@@ -89,7 +89,6 @@ fn a_picture_is_the_plot_alone_once_the_menu_has_closed() {
     let mut scene = Scene::measured(
         "identify-swd.tickwave",
         [100_000_000, 200_000_000],
-        100_000_000..200_000_000,
         egui::vec2(1200.0, 700.0),
     );
     scene.settled();

@@ -13,7 +13,7 @@ use super::*;
 use crate::Window;
 use crate::viewer::Request;
 
-fn request(window: Range<i64>, selection: Option<Range<i64>>) -> Request {
+fn request(window: Range<i64>, stretch: Option<Range<i64>>) -> Request {
     Request {
         window: Window::At(window),
         now: None,
@@ -23,7 +23,7 @@ fn request(window: Range<i64>, selection: Option<Range<i64>>) -> Request {
         strip: None,
         fallbacks: Vec::new(),
         measures_window: true,
-        selection,
+        stretch,
         markers: MarkerQuery::default(),
     }
 }
@@ -40,7 +40,7 @@ fn started(v: &Viewer) {
 }
 
 #[test]
-fn superseded_queries_cannot_replace_a_new_selection() {
+fn superseded_queries_cannot_replace_a_new_stretch() {
     let ctx = egui::Context::default();
     let gate = Arc::new(Gate::default());
     let v = gated(&ctx, fixture().write(), &gate, false);
@@ -48,13 +48,13 @@ fn superseded_queries_cannot_replace_a_new_selection() {
     v.no_sketch();
     // After the viewer, so it opens the gate before the viewer waits for its thread.
     let _opens = Opens(Arc::clone(&gate));
-    let selection = |g: i64| Some(g * SECOND / 10..(g + 1) * SECOND / 10);
+    let stretch = |g: i64| Some(g * SECOND / 10..(g + 1) * SECOND / 10);
     gate.close();
     // The first is under way, held at its first read; the rest arrive while it waits.
-    v.request(request(12 * SECOND..14 * SECOND, selection(1)));
+    v.request(request(12 * SECOND..14 * SECOND, stretch(1)));
     started(&v);
     for g in 2..=20 {
-        v.request(request(12 * SECOND..14 * SECOND, selection(g)));
+        v.request(request(12 * SECOND..14 * SECOND, stretch(g)));
     }
     // The first's read goes through, and it stops at its next block, cancelled; the last starts
     // and is held at its first read.
@@ -73,17 +73,17 @@ fn superseded_queries_cannot_replace_a_new_selection() {
     let mut seen = Vec::new();
     for _ in 0..400 {
         if let Some(held) = v.held() {
-            seen.push(held.request.selection.clone());
-            if held.request.selection == selection(20) {
+            seen.push(held.request.stretch.clone());
+            if held.request.stretch == stretch(20) {
                 break;
             }
         }
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(!seen.is_empty(), "no answer");
-    assert!(seen.iter().all(|s| *s == selection(20)), "{seen:?}");
+    assert!(seen.iter().all(|s| *s == stretch(20)), "{seen:?}");
     let s = &v.answer().unwrap().statistics[1];
-    assert_eq!(s.interval, selection(20).unwrap());
+    assert_eq!(s.interval, stretch(20).unwrap());
     // The first, cancelled, and the last: the ones between were replaced before they started.
     assert_eq!(v.runs(), 2);
 }

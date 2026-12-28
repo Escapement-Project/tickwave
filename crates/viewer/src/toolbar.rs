@@ -7,9 +7,8 @@ use escapement_tickwave_egui::Palette;
 use crate::capture::{Capture, FOLLOWING, GROWING, QUIET, QUIET_SHORT, Stage};
 use crate::command::{Command, Next};
 use crate::lines::text_width;
-use crate::menus::{NOTHING_OPEN, On};
+use crate::menus::On;
 use crate::opening::STILL_LOADING;
-use crate::row::drags;
 use crate::{App, keys, lines, look};
 
 const REPAIR: &str = "Repair a copy…";
@@ -69,10 +68,8 @@ impl App {
                         opening: self.opening.is_some(),
                     };
                     self.menus.show(ui, on, pressed);
-                    ui.separator();
                     let Some(capture) = &mut self.capture else {
-                        // As it stands with a recording open, so opening one doesn't move it.
-                        return drags(ui, Err(NOTHING_OPEN));
+                        return;
                     };
                     capture.controls(ui);
                     let fitted = capture.fitted();
