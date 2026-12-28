@@ -31,7 +31,7 @@ pub enum Wants {
     Export(Contents),
     /// Where to write a repaired copy of the recording here.
     Repair(PathBuf),
-    /// Where Export…'s form writes.
+    /// Where the export's form writes.
     ExportForm,
     /// Where Save writes the shaped capture.
     Save,

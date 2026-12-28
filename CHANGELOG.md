@@ -296,8 +296,12 @@ notes have changes, and Ctrl+S saves at any time. F1 lists every key, and About 
 licences.
 
 The native viewer opens a recording as you left it: the stretch, the channels, the cursors, and the
-decoders you added, saved or not. As it was saved, in the File menu, goes back to how its author left
-it. It no longer asks about a decoder when you close the window, only about notes.
+decoders you added, saved or not. Reset the view to how it was saved, in the View menu, goes back to
+how its author left it. It no longer asks about a decoder when you close the window, only about
+notes.
+
+In the native viewer, Add an export's folder… is now Add a Logic 2 export to this one…, and other
+entries of its menus say more of what they do too.
 
 Open a recording from your file manager or a terminal, and the native viewer's window that has it open
 comes to the front, or an empty window takes it, where each used to get a window of its own. With

@@ -43,7 +43,7 @@ pub enum Taken {
         jsonl: Vec<usize>,
     },
     Convert,
-    /// Read the hand-written file `hand` over the recording shown, as Open annotations… does: a
+    /// Read the hand-written file `hand` over the recording shown, as Open annotations from a file… does: a
     /// sidecar dropped alone while one is shown, but for a shaped capture or a merge being made.
     /// The Open page has no recording shown to read it over, and refuses it.
     Annotate {
