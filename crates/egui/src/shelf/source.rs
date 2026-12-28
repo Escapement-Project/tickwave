@@ -208,6 +208,7 @@ fn wants(
         }
         let long = Long {
             exact: of == whole && !text && r.rows_exact(&rows),
+            apart: r.rows_apart(&rows),
             rows: rows.clone(),
             total: r.rows_held(&rows, &of),
             of,

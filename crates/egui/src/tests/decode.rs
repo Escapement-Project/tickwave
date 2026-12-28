@@ -4336,6 +4336,27 @@ fn a_list_too_long_to_hold_is_scrolled_from_end_to_end() {
     );
 }
 
+/// A list too long to hold says how many rows it has where its kinds are counted apart from those it
+/// leaves out, and else no figure: the count is of those too.
+#[test]
+fn a_long_list_says_no_count_that_is_of_hidden_kinds_too() {
+    // After those of the foot.
+    let figure = |h: &mut Harness<'_, Configuring>| {
+        part_of(h);
+        let mut drawn = super::texts_of(&h.output().shapes);
+        drawn.retain(|says| says.chars().all(|c| c.is_ascii_digit()) && !says.is_empty());
+        assert_eq!(drawn[..2], ["175", "144"], "{drawn:?}");
+        drawn.split_off(2)
+    };
+    let mut h = too_many(MOST);
+    kinds(&mut h, "all kinds");
+    assert_eq!(figure(&mut h), ["875"]);
+    kinds(&mut h, "transfer");
+    assert_eq!(figure(&mut h), ["700"]);
+    kinds(&mut h, "ack");
+    assert_eq!(figure(&mut h), [""; 0], "counted with the requests");
+}
+
 /// The rows in sight stay where they are as others are decoded around them.
 #[test]
 fn the_rows_in_sight_stand_as_others_come() {

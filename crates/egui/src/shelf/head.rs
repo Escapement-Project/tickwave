@@ -765,12 +765,14 @@ impl Head<'_> {
             text::legend(ui, self.scene, counts);
         }
         let (n, of) = (self.body.shows(), self.body.of);
-        let bytes = self.body.long.as_ref().is_some_and(|(long, _)| long.text);
+        let long = self.body.long.as_ref().map(|(long, _)| *long);
+        let bytes = long.is_some_and(|long| long.text);
         let figure = |n: usize| match bytes {
             true => format!("{} bytes", grouped(n as u64)),
             false => grouped(n as u64),
         };
-        let says = match self.body.rows.is_some() {
+        let known = long.is_none_or(|long| long.text || long.apart);
+        let says = match self.body.rows.is_some() && known {
             false => String::new(),
             true if n < of => format!("{} of {}", figure(n), figure(of)),
             true if self.body.groups.is_empty() && of > 0 => figure(of),
