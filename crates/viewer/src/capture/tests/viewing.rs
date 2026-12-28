@@ -471,7 +471,7 @@ fn the_details_figures_are_in_figures() {
     }
 }
 
-/// View → Keep values fitted fits every trace to the values in view and keeps it so: Fit the
+/// View → Keep analog scales fitted to the window fits every trace to the values in view and keeps it so: Fit the
 /// whole capture and Home show the whole capture and leave the traces fitted, and the wheel
 /// over a scale scrolls the rows, as over a lane's name. Turned off, each trace stays fitted
 /// until the reader moves it, and the wheel over a scale zooms its values again.
@@ -485,7 +485,7 @@ fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
         high: 3.30,
     };
     let fitted = |capture: &Capture| capture.rows.traces.iter().all(|t| t.y == Y::Fit);
-    capture.view_item("Keep values fitted");
+    capture.view_item("Keep analog scales fitted to the window");
     assert!(capture.fitted());
     assert!(fitted(&capture), "{:?}", capture.rows.traces);
     capture.view_item("Fit the whole capture");
@@ -505,7 +505,7 @@ fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
         "{scale:?} to {scrolled:?}"
     );
     assert!(fitted(&capture), "the wheel over a scale");
-    capture.view_item("Keep values fitted");
+    capture.view_item("Keep analog scales fitted to the window");
     assert!(!capture.fitted());
     assert!(fitted(&capture), "turned off");
     let on_scale = egui::pos2(scrolled.center().x, scrolled.top() + 20.0);

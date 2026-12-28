@@ -523,19 +523,46 @@ impl AnalogCursor {
             if taken >= budget.items {
                 break at;
             }
-            let value = self.value(rec, &mut p, axis, budget, cancel)?;
+            self.value(rec, &mut p, axis, budget, cancel)?;
+            // This sample, and those after it that its block holds of the run.
+            let end = (p.breaks.get(p.brk)).map_or(f.count, |b| b.index.min(f.count));
+            let most = end.min(p.next.saturating_add((budget.items - taken) as u64));
+            let n = self.held(&p, run, most, |a, s| until.key(a, s, offset) < limit, out);
+            taken += n;
+            p.next += n as u64;
+        };
+        self.pos = p;
+        Ok(Batch { taken, reached })
+    }
+
+    /// Gives `out` the samples of `run` from `p.next` to `end` that the block `p` holds has and that
+    /// are `within` by their axis and source ticks, and says how many.
+    fn held(
+        &self,
+        p: &AnalogPos,
+        run: Break,
+        end: u64,
+        within: impl Fn(i64, i64) -> bool,
+        out: &mut Vec<Seen>,
+    ) -> usize {
+        let had = out.len();
+        for index in p.next..end {
+            let place = self.grid.place(run, index);
+            let source_tick = self.grid.floor(place);
+            let axis = axis_of(&self.unmoved, self.grid, place);
+            let value = p.held.as_ref().and_then(|h| value_in(h, index));
+            let Some(value) = value.filter(|_| within(axis, source_tick)) else {
+                break;
+            };
             out.push(Seen::Sample(Sampled {
-                index: p.next,
+                index,
                 place,
                 source_tick,
                 axis,
                 value,
             }));
-            taken += 1;
-            p.next += 1;
-        };
-        self.pos = p;
-        Ok(Batch { taken, reached })
+        }
+        out.len() - had
     }
 
     /// Sample `p.next`'s value, moving `p` to its block; `axis` is its axis tick.

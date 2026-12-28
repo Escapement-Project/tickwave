@@ -34,7 +34,12 @@ async function saved(page: Page, view: Locator, canvas: string): Promise<{ png: 
       const want = pixels((ctx) => {
         ctx.fillStyle = getComputedStyle(v.shadowRoot!.querySelector(".viewer")!).backgroundColor;
         ctx.fillRect(0, 0, plot.width, plot.height);
-        ctx.drawImage(plot, img.naturalWidth - plot.width, img.naturalHeight - plot.height);
+        const x = img.naturalWidth - plot.width;
+        ctx.drawImage(plot, x, img.naturalHeight - plot.height);
+        // The time axis over the lane, which a picture may leave out.
+        const axis = (24 * plot.width) / plot.getBoundingClientRect().width;
+        ctx.fillRect(0, 0, plot.width, axis);
+        ctx.drawImage(plot, 0, 0, plot.width, axis, x, 0, plot.width, axis);
       });
       return {
         size: [img.naturalWidth - plot.width, img.naturalHeight - plot.height] as [number, number],

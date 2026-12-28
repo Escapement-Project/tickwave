@@ -9,7 +9,7 @@ use anyhow::{Context as _, Result, anyhow};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::model::RateOrigin;
 use escapement_tickwave_import::capture::Capture;
-use escapement_tickwave_import::convert::{self, Settings};
+use escapement_tickwave_import::convert::{self, Converted, Settings};
 use escapement_tickwave_import::input::{Input, map};
 use escapement_tickwave_import::merge::Note;
 use escapement_tickwave_import::saleae::{self, SampleRate};
@@ -51,8 +51,11 @@ pub fn run(from: Source) -> Result<()> {
             check(&output, [file.as_path()])?;
             let (name, input) = capture_file(&file)?;
             let capture = Capture::Sigrok { name, input };
-            report_skipped(&capture.describe().map_err(about(&file))?.skipped);
-            convert(&capture, &channels, None, &output, &common)?;
+            let opened = (capture.open(channels.is_empty())).map_err(about(&file))?;
+            report_skipped(&opened.described.skipped);
+            convert_by(&output, &common, |settings, bars, out| {
+                opened.convert(&channels, None, settings, bars, out)
+            })?;
             and_open.serve(viewer, &output)
         }
         Source::Vcd {
@@ -66,8 +69,11 @@ pub fn run(from: Source) -> Result<()> {
             check(&output, [file.as_path()])?;
             let (name, input) = capture_file(&file)?;
             let capture = Capture::Vcd { name, input };
-            report_skipped(&capture.describe().map_err(about(&file))?.skipped);
-            convert(&capture, &channels, None, &output, &common)?;
+            let opened = (capture.open(channels.is_empty())).map_err(about(&file))?;
+            report_skipped(&opened.described.skipped);
+            convert_by(&output, &common, |settings, bars, out| {
+                opened.convert(&channels, None, settings, bars, out)
+            })?;
             and_open.serve(viewer, &output)
         }
         Source::Csv {
@@ -81,10 +87,12 @@ pub fn run(from: Source) -> Result<()> {
             check(&output, [file.as_path()])?;
             let (name, input) = capture_file(&file)?;
             let capture = Capture::Csv { name, input };
-            let described = capture.describe().map_err(about(&file))?;
-            report_skipped(&described.skipped);
-            convert(&capture, &channels, None, &output, &common)?;
-            report_notes(&capture.notes(&described, &channels));
+            let opened = (capture.open(channels.is_empty())).map_err(about(&file))?;
+            report_skipped(&opened.described.skipped);
+            convert_by(&output, &common, |settings, bars, out| {
+                opened.convert(&channels, None, settings, bars, out)
+            })?;
+            report_notes(&capture.notes(&opened.described, &channels));
             and_open.serve(viewer, &output)
         }
     }
@@ -170,10 +178,21 @@ pub fn convert(
     output: &Path,
     common: &Common,
 ) -> Result<()> {
+    convert_by(output, common, |settings, bars, out| {
+        capture.convert(channels, rate, settings, bars, out)
+    })
+}
+
+/// Writes what `converted` converts, with the settings `common` gives, to `output`.
+fn convert_by(
+    output: &Path,
+    common: &Common,
+    convert: impl FnOnce(&Settings, &Bars, &mut fs::File) -> Result<Converted, convert::Error>,
+) -> Result<()> {
     let started = Instant::now();
     let settings = common.settings()?;
     let converted = write_atomically(output, |file| {
-        let converted = capture.convert(channels, rate, &settings, &Bars::default(), file);
+        let converted = convert(&settings, &Bars::default(), file);
         converted.map_err(|e| match e {
             convert::Error::Saleae(saleae::Error::NoRate(_)) => anyhow!("{e}, with --rate"),
             e => e.into(),

@@ -1,0 +1,166 @@
+// What a view's rows are made of: those rows.ts gives for its channels and analyses, each with its
+// name, what stands after the name and whether it folds, and what a reader moves whole.
+
+import type { Analyses, AnalysisInfo } from "../decode/protocol.ts";
+import type { ListRow, RowList } from "../render/listed.ts";
+import { rowsOf, topsOf, wiresOf, type OpenRows, type RowAnalysis, type Top, type ViewRow } from "../rows.ts";
+import type { RecordingInfo } from "../source.ts";
+
+/** The names column's width beside the rows, in a wide view and in a narrower one; under
+ * `BESIDE_AT` the names stand over their rows, in a line `BAND` high. */
+const WIDE = { at: 860, column: 232 } as const;
+const BESIDE_AT = 640;
+const COLUMN = 176;
+const BAND = 22;
+const OVER_COLUMN = 10;
+
+/** What the rows are made from. Channels are by their place in the recording. */
+export interface Listing {
+  /** The channels with a row, in order, and what the row is named: an overlaid row's is its first
+   * trace's. */
+  readonly channels: ReadonlyMap<number, string>;
+  /** Every name in the recording, by place, and what a channel shows under. */
+  readonly info: Pick<RecordingInfo, "channels">;
+  readonly shown: (channel: number) => string;
+  /** The group each channel is of, where the view shapes a merge. */
+  readonly groups: ReadonlyMap<number, string>;
+  readonly analyses: Analyses | null;
+  /** The channels in the order the reader moved them to, by name. */
+  readonly order: readonly string[] | null;
+  /** The analyses open, by id. */
+  readonly open: ReadonlySet<string>;
+  /** The item a page cites, by its analysis's id and its row's first lane; `all` once the reader
+   * has asked for the rest of its rows. */
+  readonly cited: { readonly analysis: string; readonly lane: number; readonly all: boolean } | null;
+  readonly wires: boolean;
+  /** The plot's width, and the view's: the panel opening beside the plot takes from the plot's, and
+   * leaves the names column as wide as it was. */
+  readonly width: number;
+  readonly view: number;
+}
+
+/** A thing the reader moves whole: the channels it holds, its shown ones and the others. */
+export interface Block {
+  readonly channels: readonly number[];
+  readonly group: string | undefined;
+}
+
+export interface Listed {
+  readonly list: RowList;
+  readonly blocks: readonly Block[];
+}
+
+/** `analysis`'s wires among the recording's channels, in its decoder's ports' order. */
+function wiresIn(a: AnalysisInfo, { decoders }: Analyses, channelAt: (name: string) => number): number[] {
+  const ports = decoders.find((d) => d.name === a.decoder)?.ports.map((p) => p.name) ?? [];
+  const wires = a.inputs.flatMap(([port, on]) => (typeof on === "string" ? [{ at: ports.indexOf(port), channel: channelAt(on) }] : []));
+  return wires.sort((p, q) => p.at - q.at).flatMap(({ channel }) => (channel < 0 ? [] : [channel]));
+}
+
+/** The rows a view shows of `from`, and what its reader moves among them. */
+export function listOf(from: Listing): Listed {
+  const { info, analyses, cited } = from;
+  const decoders = analyses?.analyses ?? [];
+  // Those that share wires stand in their tables' order, each under the one it reads.
+  const turn = analyses?.order ?? [];
+  const names = info.channels.map((c) => c.name);
+  const wires = decoders.map((a) => (a.reads === null ? wiresIn(a, analyses!, (name) => names.indexOf(name)) : []));
+  // A wire without a row of its own still holds its decoder's place.
+  const channels = [...new Set([...from.channels.keys(), ...wires.flat()])];
+  const { order } = from;
+  if (order) {
+    const at = (c: number) => (order.includes(names[c]) ? order.indexOf(names[c]) : order.length);
+    channels.sort((a, b) => at(a) - at(b));
+  }
+  const placeOf = new Map(channels.map((c, i) => [c, i]));
+  const table = turn.map((k): RowAnalysis => {
+    const a = decoders[k];
+    return { over: a.reads === null ? null : turn.indexOf(a.reads), wires: wires[k].map((w) => placeOf.get(w)!), bits: a.listed.map(([, , , bits]) => bits), lead: a.lead };
+  });
+  const tops = topsOf(channels.length, table);
+  const citedAt = cited ? turn.findIndex((k) => decoders[k].id === cited.analysis) : -1;
+  const row = citedAt < 0 ? -1 : decoders[turn[citedAt]].listed.findIndex(([lane]) => lane === cited!.lane);
+  const hidden = new Set(channels.flatMap((c, i) => (from.channels.has(c) ? [] : [i])));
+  const open: OpenRows = {
+    analyses: new Set(turn.flatMap((k, i) => (from.open.has(decoders[k].id) || (cited?.all && i === citedAt) ? [i] : []))),
+    hidden,
+    wires: from.wires,
+    cited: row >= 0 && !cited!.all ? { analysis: citedAt, row } : null,
+  };
+  const rowsIn = (top: Top, open: OpenRows) => rowsOf(top, table, open).map((r) => named(r, channels, turn));
+  const rows = tops.flatMap((top, of): ListRow[] => {
+    const own = rowsIn(top, open);
+    const citing = "group" in top && top.group.includes(citedAt) && row >= 0;
+    if (citing && cited!.all) own.push({ kind: "more", analyses: [], wires: [] });
+    return own.map((r) => listed(from, r, { of, top, own, reads: wires, citing: citing ? turn[citedAt] : -1, flat: open.cited !== null && citing }));
+  });
+  const wide = from.width >= BESIDE_AT;
+  const groupOf = (top: Top) => from.groups.get(channels[wiresOf(top, table)[0]]);
+  const heads = tops.flatMap((top, of) => {
+    const group = groupOf(top);
+    const first = wiresOf(top, table)[0];
+    return group === undefined || (of > 0 && groupOf(tops[of - 1]) === group) ? [] : [[of, { group, index: channels[first] }] as const];
+  });
+  return {
+    list: {
+      rows,
+      folded: tops.flatMap((top) => rowsIn(top, { ...open, analyses: new Set() })),
+      heads: new Map(heads),
+      column: !wide ? OVER_COLUMN : from.view >= WIDE.at ? WIDE.column : COLUMN,
+      band: wide ? 0 : BAND,
+      moving: null,
+    },
+    blocks: tops.map((top) => ({ channels: wiresOf(top, table).map((w) => channels[w]), group: groupOf(top) })),
+  };
+}
+
+/** `row` with its channels by their place in the recording, and its analyses by theirs. */
+function named(row: ViewRow, channels: readonly number[], turn: readonly number[]): ViewRow {
+  if (row.kind === "channel" || row.kind === "wire") return { kind: row.kind, channel: channels[row.channel] };
+  if (row.kind === "more") return { ...row, analyses: row.analyses.map((k) => turn[k]), wires: row.wires.map((w) => channels[w]) };
+  return { ...row, analysis: turn[row.analysis] };
+}
+
+/** The rows a row is shown with. */
+interface Among {
+  readonly of: number;
+  readonly top: Top;
+  readonly own: readonly ViewRow[];
+  /** The wires each analysis reads itself, by the analysis. */
+  readonly reads: readonly (readonly number[])[];
+  /** The analysis whose item a page cites among them, or -1; `flat` while only that one shows. */
+  readonly citing: number;
+  readonly flat: boolean;
+}
+
+/** What `row`'s name says, and what stands beside it. */
+function listed(from: Listing, row: ViewRow, { of, top, own, reads, citing, flat }: Among): ListRow {
+  const decoders = from.analyses?.analyses ?? [];
+  const inTree = own.length > 1 && "group" in top;
+  const base = { row, of, beside: "", depth: inTree ? 0 : null, folds: false, place: null };
+  if (row.kind === "channel" || row.kind === "wire") return { ...base, name: from.channels.get(row.channel)! };
+  if (row.kind === "more") {
+    if (row.analyses.length === 0) return { ...base, name: "Fewer", folds: true };
+    const count = row.analyses.length + row.wires.length;
+    return { ...base, name: `${count} more`, beside: [...row.wires.map(from.shown), ...row.analyses.map((k) => decoders[k].label)].join(", "), folds: true };
+  }
+  const a = decoders[row.analysis];
+  const depth = inTree ? depthOf(decoders, row.analysis, flat) : null;
+  if (row.kind === "bits") return { ...base, depth, name: a.bits[row.bits][0], place: { lane: a.lanes + row.bits, lanes: 1, bits: row.bits } };
+  const [lane, lanes, name] = a.listed[row.row];
+  const place = { lane, lanes, bits: null };
+  if (row.kind === "track") return { ...base, depth, name: name ?? a.label, place };
+  const lone = "group" in top && top.group.length === 1;
+  const inside = a.listed.length > 1 || a.listed.some(([, , , bits]) => bits !== null);
+  const wiresShow = own.some((r) => r.kind === "wire");
+  const shut = !from.open.has(a.id) && row.analysis !== citing;
+  const under = a.reads === null ? (wiresShow ? "" : reads[row.analysis].map(from.shown).join(" ")) : `on ${decoders[a.reads].label}`;
+  return { ...base, depth, name: a.label, beside: shut ? under : (name ?? ""), folds: row.analysis !== citing && (inside || (lone && !from.wires)), place };
+}
+
+/** How many analyses `a` stands on, or none where they are left out of its rows. */
+function depthOf(analyses: readonly AnalysisInfo[], a: number, flat: boolean): number {
+  let depth = 0;
+  for (let under = analyses[a].reads; !flat && under !== null; under = analyses[under].reads) depth++;
+  return depth;
+}

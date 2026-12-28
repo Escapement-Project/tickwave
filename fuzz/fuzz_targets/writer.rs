@@ -21,7 +21,7 @@ use escapement_tickwave_format::header::{
 use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::{Break, Gap, Grid, Ratio, Sample};
 use escapement_tickwave_format::reader::{Ending, Reader};
-use escapement_tickwave_format::writer::{Bundle, Compression, Finish, WriteOptions, Writer};
+use escapement_tickwave_format::writer::{Bundle, Threads, Finish, WriteOptions, Writer};
 use escapement_tickwave_view::{Bytes, Cache, Query, Recording};
 use libfuzzer_sys::fuzz_target;
 
@@ -362,10 +362,10 @@ fuzz_target!(|p: Plan| {
         .with_level(1)
         .with_block_bytes(usize::from(p.block_bytes))
         .with_promise_with_items(p.writing & 1 != 0)
-        .with_compression(if p.writing & 2 != 0 {
-            Compression::Offload
+        .with_threads(if p.writing & 2 != 0 {
+            Threads::Pool
         } else {
-            Compression::Spread
+            Threads::Caller
         });
     let Ok(mut w) = Writer::new(d, options) else {
         return;

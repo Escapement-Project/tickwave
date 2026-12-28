@@ -41,14 +41,15 @@ import {
   type AnalogColumns,
   type Grid,
 } from "./columns.ts";
-import { boxAt, DASH, drawTracks, PALE, sameKey, trackGutter, trackHeight, trackName, NOTHING_DECODED, type Box, type Decoded, type DrawnTrack, type Picked, type TrackRow, type TrackSpec } from "./decoded.ts";
+import { boxAt, DASH, drawTracks, LANE_PX, PALE, sameKey, stacked, trackGutter, trackHeight, NOTHING_DECODED, type Box, type Decoded, type Picked, type TrackPlace, type TrackRow } from "./decoded.ts";
 import { reducedMotion } from "../face.ts";
 import { LONGEST_SIDE, canvasRatio, clear, onColours, tallestCanvas } from "./canvas.ts";
 import { fitName } from "./fit.ts";
 import { grown, GROWS_TO } from "./heights.ts";
 import type { Columns } from "../decode/protocol.ts";
 import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
-import { drawMarks, flagsOf, heldAt, type Flag } from "./marks.ts";
+import { NAME_PX, drawNames, NAME_X, placed, type ListLine, type RowList, type Sized } from "./listed.ts";
+import { AXIS_HEIGHT, drawMarks, flagsOf, heldAt, type Flag } from "./marks.ts";
 import { looks } from "./shade.ts";
 import { drawSheet, inkOf } from "./strips.ts";
 import { digitalTrace, FillPen, type Fills, type Pen } from "./trace.ts";
@@ -207,6 +208,8 @@ export interface Row {
   readonly range?: RowRange;
   /** An overlaid row's overlay and the traces it draws. */
   readonly overlay?: OverlayRow;
+  /** The line of the view's list it is drawn in, with the line its name stands in. */
+  readonly line?: ListLine;
 }
 
 /** The overlay an overlaid row draws (ANNOTATIONS.md, "Overlays"): its index in `Plot.overlays`,
@@ -249,14 +252,18 @@ export interface Layout {
   readonly rows: readonly Row[];
   readonly of: number;
   readonly heads: readonly Head[];
-  /** A decode's tracks, one an analysis, under the rows. */
+  /** A decode's tracks, one an analysis: under the rows, or where the view's list has them. */
   readonly decoded: readonly TrackRow[];
+  /** Every row of the view's list from top to bottom; none where the plot isn't given one. */
+  readonly lines: readonly ListLine[];
+  /** The axis's band: under everything, or over it where the plot is given a list. */
   readonly axisTop: number;
+  /** Where the rows begin: over it are the axis and the lane, which a view keeps in sight. */
+  readonly rowsTop: number;
 }
 
 const AXIS_PX = 11;
 const LANE_ROW = 18;
-const AXIS_HEIGHT = 24;
 /** A group's head band: its name at the labels' size, with room above and below. */
 const HEAD_PX = 22;
 /** The selection's bar along the top of the axis band, clear of the labels below it. */
@@ -286,8 +293,13 @@ const MARKS_GAP = 10;
 export const UNAVAILABLE = "unavailable to this version";
 /** A zoom step's ease, in milliseconds, in a view and an inset. */
 export const EASE_MS = 150;
-/** Opacity of a track the reader is moving, at the place it would land. */
+/** Opacity of what the reader is moving, at the place it would land. */
 const MOVING_ALPHA = 0.4;
+/** The height of a decoder's row, and of one whose items may overlap, which holds the words of two
+ * over each other; and the most either takes of a plot's spare height. */
+const DECODER_PX = 32;
+const OVERLAPPING_PX = 40;
+const DECODER_MOST = 56;
 /** A frame at 60 Hz, in milliseconds: a view whose draws take longer can't ease a step at 60 fps. */
 export const FRAME_MS = 1000 / 60;
 /** How long a read may run before the element says it is still loading. */
@@ -429,9 +441,11 @@ export class Plot {
   #aliasNotes: AliasNotes = new Map();
   /** The annotation lane shows even with nothing in it, as while a page edits the annotations. */
   keepLane = false;
-  /** Where each decoded track's grip and ⋯ end, CSS px from the canvas's left, by its analysis's id,
-   * while they show: its first row's name under them is left off. */
-  trackControls: ReadonlyMap<string, number> = new Map();
+  /** The view's rows, in the order they stand, with the axis and the lane over them. Null draws
+   * the channels, the tracks under them and the axis last, as an inset has them. */
+  list: RowList | null = null;
+  /** The room each row's reading takes in the names column, by the row's id (`rowId`). */
+  readings: ReadonlyMap<string, number> = new Map();
   /** Said in a kept lane where no annotation falls on a shown channel, anywhere in the recording.
    * Null while the annotations are read, or where the sidecar failed and the notice speaks. */
   emptyLane: string | null = null;
@@ -465,17 +479,13 @@ export class Plot {
   #pointEls: HTMLElement[] = [];
   /** What the decode draws. */
   decoded: Decoded = NOTHING_DECODED;
-  /** The tracks' ids in the order the last layout gave them. */
-  #trackSequence: string | null = null;
-  /** Each track's top as the last frame drew it, by its id. */
-  #trackDrawn = new Map<string, number>();
-  /** Tracks sliding to the rows a new order gave them: since when, and how far each was from its
-   * row as it began, by id. */
-  #trackSlide: { readonly t0: number; readonly from: ReadonlyMap<string, number> } | null = null;
-  /** Tracks fading to an opacity: from what, to what and since when, by id. One at 1 has none. */
-  readonly #trackFade = new Map<string, { readonly from: number; readonly to: number; readonly t0: number }>();
-  /** Whether the last frame drew a track on its way to its row or its opacity. */
-  #tracksMoving = false;
+  /** The list's rows' ids in the order the last layout gave them. */
+  #sequence: readonly string[] = [];
+  /** Each of the list's rows' top as the last frame drew it, by its id. */
+  #lineDrawn = new Map<string, number>();
+  /** Rows sliding to the places a new order gave them: since when, and how far each was from its
+   * place as it began, by id. */
+  #slide: { readonly t0: number; readonly from: ReadonlyMap<string, number> } | null = null;
   /** Set once, by what decodes for the plot. */
   trackSource: TrackSource | null = null;
   /** A decode is binding: the layout holds, as for an analog row's base, so the first frame has
@@ -639,15 +649,6 @@ export class Plot {
     let widths = this.#measured.get(font);
     if (!widths) this.#measured.set(font, (widths = new Map()));
     return widths;
-  }
-
-  /** How wide a decoded track's name draws in the names column, CSS px, as much of it as fits. */
-  trackNameWidth(spec: TrackSpec): number {
-    const l = this.layout;
-    if (!l) return 0;
-    const font = this.#font(this.config.labelPx, 500);
-    const { label, room } = trackName(spec, l.plotLeft, (s) => this.measure(s, font));
-    return label ? Math.min(this.measure(label, font), room) : 0;
   }
 
   /** The least width, CSS px, a sequence's cell in a bits row takes for its value to show: the
@@ -971,9 +972,13 @@ export class Plot {
     return i > 0 && plans[i].track.channel.kind === "analog" ? 8 : 0;
   }
 
+  #laneHeight(): number {
+    return this.config.lanes > 0 && (this.keepLane || this.laneNotes().length > 0) ? this.config.lanes * LANE_ROW + 4 : 0;
+  }
+
   /** The lane, the rows at their own heights and the axis: what the plot stacks, with no height given. */
   #stack(plans: readonly Planned[]): { laneHeight: number; top: number; natural: number[]; fixed: number } {
-    const laneHeight = this.config.lanes > 0 && (this.keepLane || this.laneNotes().length > 0) ? this.config.lanes * LANE_ROW + 4 : 0;
+    const laneHeight = this.#laneHeight();
     const top = 2 + laneHeight + (laneHeight > 0 ? 2 : 4);
     const natural = plans.map((p) => this.#height(p));
     const gaps = plans.reduce((sum, _, i) => sum + this.#above(plans, i), 0);
@@ -999,16 +1004,81 @@ export class Plot {
   /** Lays the plot out at `width` CSS pixels; `height` above the natural one goes to the rows. Where
    * the rows take more than a canvas holds, it lays out the first that fit. */
   resize(width: number, height: number | null): Layout {
+    return this.#laid(this.list ? this.#listed(this.list, width, height) : this.#stacked(width, height));
+  }
+
+  /** The view's list laid out: the axis and the lane, then its rows, each a trace or a row of a
+   * track with its name beside it, or over it. */
+  #listed(list: RowList, width: number, height: number | null): Layout {
+    const plans = new Map(this.#planned().map((p) => [p.track.index, p]));
+    const tallest = tallestCanvas(width);
+    const laneTop = this.config.axis ? AXIS_HEIGHT : 0;
+    const laneHeight = this.#laneHeight();
+    const rowsTop = laneTop + laneHeight + 2;
+    const overlapping = new Set(list.rows.flatMap(({ row, place }) => (row.kind === "decoder" && place!.lanes > 1 ? [row.analysis] : [])));
+    const sized = (row: ListLine["row"]): Sized => {
+      if (row.kind === "decoder") return { height: overlapping.has(row.analysis) ? OVERLAPPING_PX : DECODER_PX, most: DECODER_MOST };
+      const plan = "channel" in row ? plans.get(row.channel) : undefined;
+      if (!plan) return { height: LANE_PX, most: 0 };
+      // One the reader set stays as it is.
+      return { height: this.#height(plan), most: this.#own(plan) === undefined ? GROWS_TO[plan.track.channel.kind] : 0 };
+    };
+    // The layout ends a pixel under its last row.
+    const room = height === null ? null : Math.min(height, tallest) - rowsTop - 1;
+    const lines = placed(list, rowsTop, room, tallest, sized, (of) => (list.heads.has(of) ? HEAD_PX : 0));
+    const heads = lines.flatMap((line, i): Head[] => {
+      const head = lines[i - 1]?.of === line.of ? undefined : list.heads.get(line.of);
+      return head ? [{ ...head, top: line.top - HEAD_PX, height: HEAD_PX }] : [];
+    });
+    const rows = lines.flatMap((line) => {
+      const plan = "channel" in line.row ? plans.get(line.row.channel) : undefined;
+      return plan ? [{ ...this.#rowOf(plan, line.top + list.band, line.height - list.band), line }] : [];
+    });
+    const tracks = new Map<number, TrackPlace[]>();
+    for (const { row, place, top, height } of lines) {
+      if (!place || !("analysis" in row)) continue;
+      const places = tracks.get(row.analysis) ?? [];
+      tracks.set(row.analysis, [...places, { ...place, top: top + list.band, height: height - list.band }]);
+    }
+    const last = lines[lines.length - 1];
+    this.#slides(lines);
+    return {
+      width,
+      height: Math.ceil(last ? last.top + last.height : rowsTop) + 1,
+      plotLeft: Math.min(list.column, width - RIGHT_PAD - 1),
+      plotRight: width - RIGHT_PAD,
+      laneTop,
+      laneHeight,
+      rows,
+      of: rows.length + list.rows.length - lines.length,
+      heads,
+      decoded: Array.from(tracks, ([analysis, places]) => ({ analysis, spec: this.decoded.specs[analysis], places, listed: true })),
+      lines,
+      axisTop: 0,
+      rowsTop,
+    };
+  }
+
+  /** `plan`'s row at `top`, with its traces' ranges. */
+  #rowOf({ track, overlay }: Planned, top: number, height: number): Row {
+    if (!overlay) {
+      const range = this.#rowRange(track);
+      return { track, top, height, ...(range && { range }) };
+    }
+    const own = this.overlays[overlay.index];
+    const ranges = this.#overlayRanges(overlay, own.scale === "shared");
+    const traces = overlay.traces.map((t, k) => ({ ...t, ...(ranges[k] && { range: ranges[k] }) }));
+    return { track, top, height, ...(ranges[0] && { range: ranges[0] }), overlay: { index: overlay.index, overlay: own, traces } };
+  }
+
+  /** The channels' rows, a decode's tracks under them and the axis last. */
+  #stacked(width: number, height: number | null): Layout {
     const font = this.#font(this.config.labelPx, 500);
     const axisFont = this.#font(AXIS_PX);
     let gutter = 0;
     const planned = this.#planned();
     const tallest = tallestCanvas(width);
     const plans = this.#fitting(planned, tallest);
-    const traceRanges = plans.map((p) =>
-      p.overlay ? this.#overlayRanges(p.overlay, this.overlays[p.overlay.index].scale === "shared") : [this.#rowRange(p.track)],
-    );
-    const ranges = traceRanges.map((r) => r[0]);
     /** The labels an analog trace's marks take room for in the names column: the widest its unit
      * can take, whatever its range, so a zoom or a move of its scale leaves the plot where it is,
      * as egui's graph keeps it. */
@@ -1033,40 +1103,26 @@ export class Plot {
     const heights = grown(natural, most, extra);
     const heads: Head[] = [];
     const rows: Row[] = plans.map((plan, i) => {
-      const track = plan.track;
       // An analog row's scale labels sit at its top and bottom edges; keep them off the row above.
       // A head band does that too.
       const above = this.#above(plans, i);
-      if (this.#headed(plans, i)) heads.push({ group: this.groups.get(track.index)!, index: track.index, top, height: above });
-      top += above;
-      const h = heights[i];
-      const o = plan.overlay;
-      const overlay: OverlayRow | undefined = o && {
-        index: o.index,
-        overlay: this.overlays[o.index],
-        traces: o.traces.map((t, k) => ({ ...t, ...(traceRanges[i][k] && { range: traceRanges[i][k] }) })),
-      };
-      const row: Row = { track, top, height: h, ...(ranges[i] && { range: ranges[i] }), ...(overlay && { overlay }) };
-      top += h;
+      const { index } = plan.track;
+      if (this.#headed(plans, i)) heads.push({ group: this.groups.get(index)!, index, top, height: above });
+      const row = this.#rowOf(plan, top + above, heights[i]);
+      top += above + heights[i];
       return row;
     });
-    this.#draws(rows, plans === planned);
-    this.#rangeless = rows.some((r) => r.track.channel.kind === "analog" && !r.range);
-    // A layout made outside a frame, as an annotation file landing makes, holds on: the frame
-    // sizes the canvas and draws it, once, rather than a task before it.
-    this.#held = !this.#ready() || (this.#held && !this.#inFrame);
     if (this.decoded.specs.length > 0) top += TRACKS_GAP;
-    const order = this.decoded.preview?.order ?? this.decoded.order ?? this.decoded.specs.map((_, k) => k);
-    const decoded = order.flatMap((analysis) => {
+    const order = this.decoded.order ?? this.decoded.specs.map((_, k) => k);
+    const decoded = order.flatMap((analysis): TrackRow[] => {
       const spec = this.decoded.specs[analysis];
       if (!spec) return [];
-      const row: TrackRow = { analysis, spec, top, height: trackHeight(spec) };
-      top += row.height;
-      return [row];
+      const places = stacked(spec, top);
+      top += trackHeight(spec);
+      return [{ analysis, spec, places, listed: false }];
     });
-    this.#slideTracks(decoded);
     const axisTop = top + 2;
-    this.#layout = {
+    return {
       width,
       height: Math.ceil(this.config.axis ? axisTop + AXIS_HEIGHT : top + 4),
       plotLeft,
@@ -1077,8 +1133,21 @@ export class Plot {
       of: planned.length,
       heads,
       decoded,
+      lines: [],
       axisTop,
+      rowsTop,
     };
+  }
+
+  /** Takes `layout`, sizing the canvas to it, or holding it until it can be drawn. */
+  #laid(layout: Layout): Layout {
+    const { width, rows } = layout;
+    this.#layout = layout;
+    this.#draws(rows, rows.length === layout.of && this.list === null);
+    this.#rangeless = rows.some((r) => r.track.channel.kind === "analog" && !r.range);
+    // A layout made outside a frame, as an annotation file landing makes, holds on: the frame
+    // sizes the canvas and draws it, once, rather than a task before it.
+    this.#held = !this.#ready() || (this.#held && !this.#inFrame);
     this.#dpr = canvasRatio(width, this.#layout.height);
     if (this.#held) {
       this.invalidate();
@@ -1137,11 +1206,13 @@ export class Plot {
       const note = this.notes.find((n) => n.lane === lane && x >= n.left - 3 && x <= n.right + 3) ?? null;
       return { area: "lane", note };
     }
-    const row = l.rows.findIndex((r) => y >= r.top && y < r.top + r.height);
+    if (this.config.axis && y >= l.axisTop - 2 && y < l.axisTop + AXIS_HEIGHT) return { area: "axis" };
+    const within = (r: { readonly top: number; readonly height: number }) => y >= r.top && y < r.top + r.height;
+    const row = l.rows.findIndex((r) => within(r.line ?? r));
     if (row >= 0) return { area: "row", row };
-    const track = l.decoded.find((r) => y >= r.top && y < r.top + r.height);
-    if (track) return { area: "track", analysis: track.analysis, box: x >= l.plotLeft && x <= l.plotRight ? boxAt(this.#boxes, x, y) : null };
-    if (this.config.axis && y >= l.axisTop - 2 && y < l.height) return { area: "axis" };
+    const line = l.lines.find(within);
+    const analysis = line ? ("analysis" in line.row ? line.row.analysis : undefined) : l.decoded.find((r) => r.places.some(within))?.analysis;
+    if (analysis !== undefined) return { area: "track", analysis, box: x >= l.plotLeft && x <= l.plotRight ? boxAt(this.#boxes, x, y) : null };
     return { area: "none" };
   }
 
@@ -1201,62 +1272,78 @@ export class Plot {
     this.invalidate();
   }
 
-  /** Where a layout puts the tracks in another order, each slides from where the last frame drew
-   * it to its row over EASE_MS, so the reader sees where each went (`#tracksNow`). */
-  #slideTracks(rows: readonly TrackRow[]): void {
-    const sequence = rows.map((r) => r.spec.id).join("\n");
-    const was = this.#trackSequence;
-    this.#trackSequence = sequence;
-    if (was === null || was === sequence) return;
+  /** Where a layout puts rows both it and the last one have in another order, each slides from
+   * where the last frame drew it to its place over EASE_MS, so the reader sees where each went. */
+  #slides(lines: readonly ListLine[]): void {
+    const ids = lines.map((l) => l.id);
+    const [was, now] = [this.#sequence.filter((id) => ids.includes(id)), ids.filter((id) => this.#sequence.includes(id))];
+    this.#sequence = ids;
+    if (was.join() === now.join()) return;
     const from = new Map<string, number>();
-    for (const r of rows) {
-      const drawn = this.#trackDrawn.get(r.spec.id);
-      if (drawn !== undefined && drawn !== r.top) from.set(r.spec.id, drawn - r.top);
+    for (const { id, top } of lines) {
+      const drawn = this.#lineDrawn.get(id);
+      if (drawn !== undefined && drawn !== top) from.set(id, drawn - top);
     }
-    this.#trackSlide = from.size > 0 ? { t0: performance.now(), from } : null;
+    this.#slide = from.size > 0 ? { t0: performance.now(), from } : null;
   }
 
-  /** The tracks as this frame draws them: each on its way to its row, quick at first, and to its
-   * opacity, faded where the reader is moving it. One under way asks for the next frame. Each is
-   * where it is going at once where the page asks for less motion, and while the draws are `slow`,
-   * as an ease ends. */
-  #tracksNow(rows: readonly TrackRow[]): DrawnTrack[] {
-    const now = performance.now();
-    const done = (t0: number) => now - t0 >= EASE_MS || this.slow || reducedMotion();
-    const eased = (t0: number) => 1 - (1 - Math.min(1, (now - t0) / EASE_MS)) ** 3;
-    const slide = this.#trackSlide && !done(this.#trackSlide.t0) ? this.#trackSlide : null;
-    this.#trackSlide = slide;
-    const faded = this.decoded.preview?.faded;
-    const drawn = new Map<string, number>();
-    let moving = slide !== null;
-    const out = rows.map((r) => {
-      const id = r.spec.id;
-      const top = r.top + (slide?.from.get(id) ?? 0) * (1 - (slide ? eased(slide.t0) : 1));
-      drawn.set(id, top);
-      const to = faded?.has(id) ? MOVING_ALPHA : 1;
-      let fade = this.#trackFade.get(id);
-      const at = fade ? fade.from + (fade.to - fade.from) * eased(fade.t0) : 1;
-      if ((fade?.to ?? 1) !== to) {
-        fade = { from: at, to, t0: now };
-        this.#trackFade.set(id, fade);
-      }
-      let alpha = to;
-      if (fade && !done(fade.t0)) {
-        alpha = fade.from + (fade.to - fade.from) * eased(fade.t0);
-        moving = true;
-      } else if (to === 1) this.#trackFade.delete(id);
-      return { ...r, top, alpha };
-    });
-    for (const id of this.#trackFade.keys()) if (!drawn.has(id)) this.#trackFade.delete(id);
-    this.#trackDrawn = drawn;
-    this.#tracksMoving = moving;
-    if (moving) this.invalidate();
-    return out;
+  /** The width row `r`'s scale labels can take, whatever range they give. */
+  scaleWidth(r: Row): number {
+    const traces = r.overlay?.traces ?? [{ track: r.track, place: null }];
+    const analog = traces.flatMap(({ track: { channel }, place }) => (channel.kind === "analog" ? [{ unit: channel.unit, place }] : []));
+    const labels = Math.max(0, ...analog.map(({ unit }) => this.measure(widestMark(unit), this.#font(AXIS_PX))));
+    const own = r.overlay && r.overlay.overlay.scale !== "shared" ? r.overlay.overlay : null;
+    const swatches = own ? analog.map(({ place }) => swatchLength(this.traceLook(own, place!).dash, this.palette!.lineWeight, KEY_SWATCH) + KEY_GAP) : [0];
+    return Math.ceil(labels + Math.max(0, ...swatches));
   }
 
-  /** Where the last frame drew track `id`'s top: on its way to its row while it slides. */
-  drawnTrackTop(id: string): number | undefined {
-    return this.#trackDrawn.get(id);
+  /** What analysis `k`'s rows take of the plot, from the first to the last. */
+  trackAt(k: number): { readonly top: number; readonly height: number } | null {
+    const places = this.#layout?.decoded.find((r) => r.analysis === k)?.places ?? [];
+    const last = places.at(-1);
+    return last ? { top: places[0].top, height: last.top + last.height - places[0].top } : null;
+  }
+
+  /** Where the last frame drew the list's row `id`: on its way to its place while it slides. */
+  drawnTop(id: string): number | undefined {
+    return this.#lineDrawn.get(id);
+  }
+
+  /** How wide a view's row draws its name `text`. */
+  nameWidth(text: string): number {
+    return this.measure(text, this.#font(NAME_PX, 600));
+  }
+
+  /** The channels that have a row, in the tracks' order, each with the name it shows under: an
+   * overlaid row's is its first trace's, under the row's label. */
+  rowChannels(): Map<number, string> {
+    return new Map(this.#planned().map((p) => [p.track.index, p.overlay ? this.#overlayLabel(p.overlay) : this.shownName(p.track.channel)]));
+  }
+
+  /** The layout as this frame draws it: each row on its way to its place, quick at first. One under
+   * way asks for the next frame. Each is there at once where the page asks for less motion, and
+   * while the draws are `slow`, as an ease ends. */
+  #sliding(): Layout {
+    const l = this.#layout!;
+    const slide = this.#slide;
+    const k = slide ? (performance.now() - slide.t0) / EASE_MS : 1;
+    if (!slide || k >= 1 || this.slow || reducedMotion()) {
+      this.#slide = null;
+      this.#lineDrawn = new Map(l.lines.map((line) => [line.id, line.top]));
+      return l;
+    }
+    this.invalidate();
+    const moved = <T extends { readonly top: number }>(at: T, id: string): T => ({ ...at, top: at.top + (slide.from.get(id) ?? 0) * (1 - k) ** 3 });
+    const lines = l.lines.map((line) => moved(line, line.id));
+    this.#lineDrawn = new Map(lines.map((line) => [line.id, line.top]));
+    const idAt = new Map(l.lines.map((line) => [line.top + (this.list?.band ?? 0), line.id]));
+    return {
+      ...l,
+      lines,
+      rows: l.rows.map((r) => moved(r, r.line!.id)),
+      heads: l.heads.map((h) => moved(h, idAt.get(h.top + h.height + (this.list?.band ?? 0))!)),
+      decoded: l.decoded.map((t) => ({ ...t, places: t.places.map((place) => moved(place, idAt.get(place.top)!)) })),
+    };
   }
 
   // Frames -------------------------------------------------------------------------------------
@@ -1307,7 +1394,7 @@ export class Plot {
 
   /** Whether the view is where it is going, and every row has the data it wants there. */
   get settled(): boolean {
-    if (this.#ease || this.#trackSlide || this.#tracksMoving) return false;
+    if (this.#ease || this.#slide) return false;
     const per = this.#perColumn();
     return this.drawn.every((t) => t.settled(this.view.start, this.view.end, per, this.#most)) && (this.trackSource?.settled() ?? true);
   }
@@ -1329,13 +1416,13 @@ export class Plot {
   /** The plot as it stands over `colours` (`onColours`), without what the pointer adds to it, the
    * room kept for the view's grips, and a lane that shows no note. */
   picture(colours: readonly string[]): HTMLCanvasElement {
-    const { hoverRow, hoverNote, pulseMark, trackControls } = this;
-    Object.assign(this, { hoverRow: null, hoverNote: null, pulseMark: null, trackControls: new Map() });
+    const { hoverRow, hoverNote, pulseMark, readings } = this;
+    Object.assign(this, { hoverRow: null, hoverNote: null, pulseMark: null, readings: new Map() });
     this.drawNow();
     const l = this.layout;
-    const bare = l && l.laneHeight > 0 && this.#notes.length === 0 ? l.laneTop + l.laneHeight : 0;
-    const picture = onColours(this.canvas, colours, Math.round(this.grip * this.#dpr), Math.round(bare * this.#dpr));
-    Object.assign(this, { hoverRow, hoverNote, pulseMark, trackControls });
+    const bare = l && l.laneHeight > 0 && this.#notes.length === 0 ? [l.laneTop, l.laneTop + l.laneHeight] : [0, 0];
+    const picture = onColours(this.canvas, colours, Math.round(this.grip * this.#dpr), bare.map((y) => Math.round(y * this.#dpr)));
+    Object.assign(this, { hoverRow, hoverNote, pulseMark, readings });
     this.drawNow();
     return picture;
   }
@@ -1351,6 +1438,24 @@ export class Plot {
     }
     const began = performance.now();
     this.#eased();
+    this.#layout = this.#sliding();
+    try {
+      this.#draw(this.#layout, p);
+    } finally {
+      this.#layout = l;
+    }
+    this.#drawn = [performance.now() - began, this.#drawn[0], this.#drawn[1]];
+
+    this.#host.onDraw();
+    this.#watchStall();
+    if (this.#settledWaiters.length > 0 && this.settled) {
+      const waiters = this.#settledWaiters;
+      this.#settledWaiters = [];
+      for (const w of waiters) w();
+    }
+  }
+
+  #draw(l: Layout, p: Palette): void {
     const ctx = this.#ctx;
     const dpr = this.#dpr;
     clear(ctx);
@@ -1371,7 +1476,7 @@ export class Plot {
 
     // The row under the pointer, but one tall enough for the reading inside it.
     if (this.hoverRow !== null && this.hoverRow !== this.tallRow && l.rows[this.hoverRow]) {
-      const r = l.rows[this.hoverRow];
+      const r = l.rows[this.hoverRow].line ?? l.rows[this.hoverRow];
       ctx.fillStyle = p.wash;
       ctx.fillRect(0, r.top, l.width, r.height);
     }
@@ -1392,6 +1497,7 @@ export class Plot {
     if (this.decoded.kept && this.trackSource) this.decoded = { ...this.decoded, ...this.trackSource.prune(this.view) };
     // Rows, each group's under its head.
     this.#drawHeads();
+    if (this.list) this.#drawNames(this.list, l);
     for (const r of l.rows) this.#drawRow(r, grid, revealX);
     // Every box's ends go through this scale.
     const [{ start }, per] = [this.view, this.perPx];
@@ -1400,7 +1506,7 @@ export class Plot {
         ? drawTracks({
             ctx,
             palette: p,
-            rows: this.#tracksNow(l.decoded),
+            rows: l.decoded,
             answers: this.decoded.answers,
             kept: this.decoded.kept,
             plotLeft: l.plotLeft,
@@ -1415,24 +1521,22 @@ export class Plot {
             openMark: this.config.openMark,
             roleColour: (name) => this.#decodedLook(name)?.colour ?? null,
             selected: this.selectedItem,
-            controls: this.trackControls,
           })
         : [];
+    // What the reader is moving, faded under the page's colour as a trim's rest is.
+    for (const line of this.list?.moving == null ? [] : l.lines) {
+      if (line.of !== this.list!.moving) continue;
+      ctx.globalAlpha = 1 - MOVING_ALPHA;
+      ctx.fillStyle = p.page;
+      ctx.fillRect(0, line.top, l.width, line.height);
+      ctx.globalAlpha = 1;
+    }
 
     this.#drawPulseMark();
     this.#placePointMarks();
     this.#drawLane(revealX);
     if (this.config.axis) this.#drawAxis();
     this.#drawMarks();
-    this.#drawn = [performance.now() - began, this.#drawn[0], this.#drawn[1]];
-
-    this.#host.onDraw();
-    this.#watchStall();
-    if (this.#settledWaiters.length > 0 && this.settled) {
-      const waiters = this.#settledWaiters;
-      this.#settledWaiters = [];
-      for (const w of waiters) w();
-    }
   }
 
   #watchStall(): void {
@@ -1480,6 +1584,55 @@ export class Plot {
     }
   }
 
+  /** The names column's, beside or over the rows of the view's `list`. */
+  #drawNames(list: RowList, l: Layout): void {
+    const p = this.palette!;
+    const rowOf = new Map(l.rows.map((r) => [r.line!.id, r]));
+    drawNames({
+      ctx: this.#ctx,
+      palette: p,
+      list,
+      lines: l.lines,
+      width: l.width,
+      measure: (text, font) => this.measure(text, font),
+      font: (px, weight) => this.#font(px, weight),
+      readings: this.readings,
+      scale: ({ id }) => {
+        const r = rowOf.get(id);
+        return r?.range ? this.scaleWidth(r) + 4 : 0;
+      },
+      key: ({ id }) => {
+        const r = rowOf.get(id);
+        if (r?.overlay) return r.overlay.traces.map((t) => ({ name: this.shownName(t.track.channel), ...this.traceLook(r.overlay!.overlay, t.place), weight: p.lineWeight }));
+        return r ? this.#drivers(r.track.channel.name) : [];
+      },
+      named: ({ id }) => list.band === 0 && !!rowOf.get(id)?.overlay,
+    });
+  }
+
+  /** Who a decode has shown driving `channel`, each in the look its paint has: once one has, it
+   * stays, so the names after it hold their places. */
+  #drivers(channel: string): { name: string; label: string; colour: string; dash: readonly number[] | null; weight: number }[] {
+    const { specs, paint } = this.decoded;
+    if (this.#painted.specs !== specs) this.#painted = { specs, by: new Map() };
+    let names = this.#painted.by.get(channel);
+    if (!names) this.#painted.by.set(channel, (names = new Set()));
+    for (const { roles, spans } of paint.get(channel) ?? []) {
+      for (const span of spans) for (let i = 0; i < span.length; i += 3) if (roles[span[i]] !== undefined) names.add(roles[span[i]]);
+    }
+    if (names.size === 0) return [];
+    const parts = this.#rolesWithDecoded().flatMap(({ name, label }) => {
+      const look = names.has(name) ? this.#decodedLook(name) : null;
+      return look ? [{ name, label, colour: look.colour, dash: look.dash, weight: this.palette!.lineWeight + look.weight }] : [];
+    });
+    // Roles that draw alike have nothing to tell apart.
+    const looks = new Set(parts.map((k) => `${k.colour} ${k.weight} ${k.dash?.join(" ")}`));
+    return parts.length > 1 && looks.size === 1 ? [] : parts;
+  }
+
+  /** The roles `#drivers` has seen paint each channel, and the tracks they were seen for. */
+  #painted: { specs: Decoded["specs"]; by: Map<string, Set<string>> } = { specs: [], by: new Map() };
+
   #drawRow(r: Row, grid: Grid, revealX: number): void {
     if (r.overlay) {
       this.#drawOverlay(r, r.overlay, grid, revealX);
@@ -1490,16 +1643,20 @@ export class Plot {
     const ctx = this.#ctx;
     const c = r.track.channel;
 
-    // The name, and an analog row's scale.
-    ctx.fillStyle = this.hoverRow !== null && l.rows[this.hoverRow] === r ? p.ink : p.ink2;
+    // The name, and an analog row's scale. A view's list names its rows itself (`#drawNames`).
+    const over = this.list !== null && this.list.band > 0;
     const nameFont = this.#font(this.config.labelPx, 500);
-    const room = l.plotLeft - 10 - this.grip;
-    const name = fitName(this.shownName(c), room, (s) => this.measure(s, nameFont));
     ctx.font = nameFont;
     ctx.textAlign = "left";
-    if (name) ctx.fillText(name, 6 + this.grip, r.top + r.height / 2 + 4, room);
+    if (!this.list) {
+      ctx.fillStyle = this.hoverRow !== null && l.rows[this.hoverRow] === r ? p.ink : p.ink2;
+      const room = l.plotLeft - 10 - this.grip;
+      const name = fitName(this.shownName(c), room, (s) => this.measure(s, nameFont));
+      if (name) ctx.fillText(name, 6 + this.grip, r.top + r.height / 2 + 4, room);
+    }
+    const scale = () => r.range?.marks && c.kind === "analog" && this.#drawScaleMarks(r, r.range, r.range.marks, c.unit);
     if (r.range && c.kind === "analog") {
-      if (r.range.marks) this.#drawScaleMarks(r, r.range, r.range.marks, c.unit);
+      if (!over) scale();
       this.#shown.delete(r.track.index);
     }
     // An analog row before its base lands has no whole range to place a value by: its name alone,
@@ -1508,11 +1665,29 @@ export class Plot {
     // A channel this version can't read holds its place, and says so (FORMAT.md, "Unavailable
     // channels").
     if (c.kind === "unavailable") {
+      ctx.font = nameFont;
       ctx.fillStyle = p.ink2;
       ctx.fillText(UNAVAILABLE, l.plotLeft + 6, r.top + r.height / 2 + 4, l.plotRight - l.plotLeft - 12);
       return;
     }
     this.#drawTrace(r, r.track, r.range, null, grid, revealX);
+    // Names over the rows leave the scale no column: its labels stand on the trace.
+    if (over) scale();
+  }
+
+  /** A scale's label at the right of the names column, or, with names over the rows, at the plot's
+   * right on the page's colour. */
+  #scaleLabel(text: string, y: number): void {
+    const ctx = this.#ctx;
+    const { plotLeft, plotRight } = this.layout!;
+    ctx.textAlign = "right";
+    if (this.list && this.list.band > 0) {
+      ctx.strokeStyle = this.palette!.page;
+      ctx.lineWidth = 3;
+      ctx.lineJoin = "round";
+      ctx.strokeText(text, plotRight - 2, y);
+      ctx.fillText(text, plotRight - 2, y);
+    } else ctx.fillText(text, plotLeft - 6, y);
   }
 
   /** Row `r`'s marks `m` over `range` in `unit`: each label at its value in the names column, on
@@ -1527,9 +1702,11 @@ export class Plot {
     ctx.fillStyle = p.ink2;
     const [topLabel, bottomLabel] = formatMarks(m.top, m.bottom, m.place, unit);
     const rules: number[] = [];
+    // On the trace a label stands clear of its rule; beside it, it runs into the rule's end.
+    const clear = this.list && this.list.band > 0 ? 4 : 0;
     for (const [value, under] of markPlaces(range, m)) {
       const y = this.valueY(r, value);
-      ctx.fillText(under ? topLabel : bottomLabel, l.plotLeft - 6, under ? y + 7 : y + 2);
+      this.#scaleLabel(under ? topLabel : bottomLabel, under ? y + 7 + clear : y + 2 - clear);
       rules.push(under ? Math.round(y + 0.5) + 0.5 : Math.round(y - 0.5) + 0.5);
     }
     ctx.strokeStyle = p.hair;
@@ -1567,6 +1744,9 @@ export class Plot {
       ctx.restore();
     };
 
+    const over = this.list !== null && this.list.band > 0;
+    if (over) for (const [k, t] of o.traces.entries()) if (t.range) this.#drawTrace(r, t.track, t.range, looks[k], grid, revealX);
+
     // The marks, at the right of the names column: under a shared scale as a channel's row has
     // them, at their values; each its own, each trace's two stacked in the traces' order, the first
     // trace's outermost, its swatch before each.
@@ -1589,11 +1769,11 @@ export class Plot {
       const widest = Math.max(...marked.flatMap((m) => m.labels.map((t) => this.measure(t, axisFont))));
       const step = AXIS_PX + 2;
       marked.forEach(({ k, labels }, line) => {
-        const top = r.top + 13 + line * step;
-        const bottom = r.top + r.height - 4 - line * step;
-        ctx.fillText(labels[0], l.plotLeft - 6, top);
-        ctx.fillText(labels[1], l.plotLeft - 6, bottom);
-        const x = l.plotLeft - 6 - widest - KEY_GAP - swatches[k];
+        const top = r.top + (over ? 17 : 13) + line * step;
+        const bottom = r.top + r.height - (over ? 10 : 4) - line * step;
+        this.#scaleLabel(labels[0], top);
+        this.#scaleLabel(labels[1], bottom);
+        const x = (over ? l.plotRight - 2 : l.plotLeft - 6) - widest - KEY_GAP - swatches[k];
         swatch(k, x, top - 4);
         swatch(k, x, bottom - 4);
       });
@@ -1611,29 +1791,9 @@ export class Plot {
       ctx.stroke();
     }
 
-    // The label and the key, at the left, in the middle of the row.
-    const room = l.plotLeft - 10 - this.grip - (marksWidth > 0 ? marksWidth + MARKS_GAP : 0);
-    const lineH = this.config.labelPx + 3;
-    const y0 = r.top + (r.height - (o.traces.length + 1) * lineH) / 2;
-    const x = 6 + this.grip;
-    const nameFont = this.#font(this.config.labelPx, 500);
-    const keyFont = this.#font(this.config.labelPx);
-    ctx.textAlign = "left";
-    ctx.fillStyle = this.hoverRow !== null && l.rows[this.hoverRow] === r ? p.ink : p.ink2;
-    ctx.font = nameFont;
-    const label = fitName(this.#overlayLabel(o), room, (t) => this.measure(t, nameFont));
-    if (label) ctx.fillText(label, x, y0 + lineH - 3, room);
-    ctx.font = keyFont;
-    o.traces.forEach((t, k) => {
-      const base = y0 + (k + 2) * lineH - 3;
-      swatch(k, x, base - 4);
-      const nameRoom = room - swatches[k] - KEY_GAP;
-      const name = fitName(this.shownName(t.track.channel), nameRoom, (s) => this.measure(s, keyFont));
-      ctx.fillStyle = p.ink2;
-      if (name) ctx.fillText(name, x + swatches[k] + KEY_GAP, base, nameRoom);
-    });
+    if (!over) this.#drawOverlayKey(r, o, swatch, swatches, marksWidth);
 
-    for (const [k, t] of o.traces.entries()) if (t.range) this.#drawTrace(r, t.track, t.range, looks[k], grid, revealX);
+    if (!over) for (const [k, t] of o.traces.entries()) if (t.range) this.#drawTrace(r, t.track, t.range, looks[k], grid, revealX);
 
     // Where any trace lost data, once: the spans meet, so no shade lies over another.
     const spans: [number, number][] = [];
@@ -1650,6 +1810,34 @@ export class Plot {
     }
     spans.sort((a, b) => a[0] - b[0]);
     this.#shadeLost(r, spans);
+  }
+
+  /** Overlaid row `r`'s label and its key, at the names column's left in the middle of the row, clear
+   * of the marks' `marksWidth`. */
+  #drawOverlayKey(r: Row, o: OverlayRow, swatch: (k: number, x: number, y: number) => void, swatches: readonly number[], marksWidth: number): void {
+    const l = this.layout!;
+    const p = this.palette!;
+    const ctx = this.#ctx;
+    const x = this.list ? NAME_X : 6 + this.grip;
+    const room = l.plotLeft - 4 - x - (marksWidth > 0 ? marksWidth + MARKS_GAP : 0);
+    const lineH = this.config.labelPx + 3;
+    const y0 = r.top + (r.height - (o.traces.length + 1) * lineH) / 2;
+    const nameFont = this.list ? this.#font(NAME_PX, 600) : this.#font(this.config.labelPx, 500);
+    const keyFont = this.#font(this.config.labelPx);
+    ctx.textAlign = "left";
+    ctx.fillStyle = this.list || (this.hoverRow !== null && l.rows[this.hoverRow] === r) ? p.ink : p.ink2;
+    ctx.font = nameFont;
+    const label = fitName(this.#overlayLabel(o), room, (t) => this.measure(t, nameFont));
+    if (label) ctx.fillText(label, x, y0 + lineH - 3, room);
+    ctx.font = keyFont;
+    o.traces.forEach((t, k) => {
+      const base = y0 + (k + 2) * lineH - 3;
+      swatch(k, x, base - 4);
+      const nameRoom = room - swatches[k] - KEY_GAP;
+      const name = fitName(this.shownName(t.track.channel), nameRoom, (s) => this.measure(s, keyFont));
+      ctx.fillStyle = p.ink2;
+      if (name) ctx.fillText(name, x + swatches[k] + KEY_GAP, base, nameRoom);
+    });
   }
 
   /** Shades row `r` over `spans`, in order by where they start. Those less than a device pixel apart
@@ -1906,12 +2094,14 @@ export class Plot {
       }
     }
     const roles = this.#rolesWithDecoded();
+    // The trace's own colour is the first driver's too: where nothing says who drives, neither has it.
+    const plain = this.decoded.counted?.has(channel) ? p.ink2 : p.trace;
     // Each role a second time where the decode's paint is provisional, so the cut keeps where it
     // draws and the sidecar's over it doesn't.
     const cut = mark ? [...roles, ...roles.map((r) => ({ ...r, name: r.name + mark }))] : roles;
     const lookOf = new Map<string, Look>();
     return paintStretches(spans, cut, px0, px1).map(({ px0, px1, role }) => {
-      if (role === null) return { px0, px1, colour: own?.colour ?? p.trace, weight: p.lineWeight, dash: own?.dash ?? null, alpha: 1 };
+      if (role === null) return { px0, px1, colour: own?.colour ?? plain, weight: p.lineWeight, dash: own?.dash ?? null, alpha: 1 };
       const provisional = mark !== "" && role.endsWith(mark);
       const name = provisional ? role.slice(0, -mark.length) : role;
       let look = lookOf.get(name);
@@ -2362,7 +2552,8 @@ export class Plot {
     const ctx = this.#ctx;
     const shown = this.config.noteRules ? lane : lane.filter((a) => a.id === this.focus || a.id === this.hoverNote);
     if (shown.length === 0) return;
-    const bottom = l.rows.length > 0 ? l.rows[l.rows.length - 1].top + l.rows[l.rows.length - 1].height : l.laneTop + l.laneHeight;
+    const last = l.lines.at(-1) ?? l.rows.at(-1);
+    const bottom = last ? last.top + last.height : l.laneTop + l.laneHeight;
     const xs = new Set<number>();
     for (const a of shown) {
       xs.add(Math.round(this.xAt(a.start)));
@@ -2447,7 +2638,10 @@ export class Plot {
     const font = this.#font(AXIS_PX);
     const width = l.plotRight - l.plotLeft;
     const axis = timeAxis(this.view.start, this.view.end, width, this.info!.timebase, (s) => this.measure(s, font));
-    const y = l.axisTop + 0.5;
+    // Its line and ticks are on the rows' side.
+    const over = this.list !== null;
+    const edge = (y: number, height: number) => (over ? l.axisTop + AXIS_HEIGHT - y - height : l.axisTop + y);
+    const y = edge(0, 1) + 0.5;
     ctx.strokeStyle = p.hair;
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -2460,7 +2654,7 @@ export class Plot {
     if (sel && sx1 > sx0) {
       // The selection: an ink bar along the axis, above the labels, which stay as they are.
       ctx.fillStyle = p.ink;
-      ctx.fillRect(sx0, l.axisTop, Math.max(1, sx1 - sx0), SELECTION_BAR);
+      ctx.fillRect(sx0, edge(0, SELECTION_BAR), Math.max(1, sx1 - sx0), SELECTION_BAR);
     }
     // Cursor flags sit in the axis band; a label they would cover is left out.
     const flags = this.#flags();
@@ -2473,13 +2667,13 @@ export class Plot {
     ctx.beginPath();
     for (const t of ticks) {
       const x = Math.round(l.plotLeft + t.x) + 0.5;
-      ctx.moveTo(x, l.axisTop);
-      ctx.lineTo(x, l.axisTop + 4);
+      ctx.moveTo(x, edge(0, 0));
+      ctx.lineTo(x, edge(4, 0));
     }
     ctx.strokeStyle = p.ink2;
     ctx.stroke();
     ctx.fillStyle = p.ink2;
-    for (const t of ticks) ctx.fillText(t.label, l.plotLeft + t.x - t.width / 2, l.axisTop + 16);
+    for (const t of ticks) ctx.fillText(t.label, l.plotLeft + t.x - t.width / 2, l.axisTop + (over ? 14 : 16));
   }
 
   /** Where the cursor flags go: an ink fill with page text, in the axis band. */
@@ -2495,7 +2689,9 @@ export class Plot {
   #drawMarks(): void {
     const l = this.layout!;
     const flags = this.config.axis ? { flags: this.#flags(), font: this.#font(AXIS_PX, 600) } : null;
-    drawMarks(this.#ctx, this.palette!, this, l, l.laneTop + l.laneHeight, this.config.axis ? l.axisTop : l.height, flags);
+    // From the flags, wherever the axis is, across the rows.
+    const [top, bottom] = this.list ? [l.axisTop + AXIS_HEIGHT - SELECTION_BAR, l.height] : [l.laneTop + l.laneHeight, this.config.axis ? l.axisTop : l.height];
+    drawMarks(this.#ctx, this.palette!, this, l, top, bottom, flags);
   }
 }
 

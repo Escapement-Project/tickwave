@@ -138,11 +138,11 @@ pub struct Capture {
     /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
     pub press: Option<egui::Key>,
     pub picture: Picture,
-    /// Export…'s form, while it is open.
+    /// The export's form, while it is open.
     pub exporting: Option<export_form::Form>,
     /// The channel whose trim Clear takes back: the one trimmed last, as the graph drew last.
     last_trim: Option<usize>,
-    /// View → Keep values fitted: every trace fits the values in view, and no scale takes a
+    /// View → Keep analog scales fitted to the window: every trace fits the values in view, and no scale takes a
     /// gesture.
     fitted: bool,
     /// The recording's details, a label and a value a row, worked out as it opened.
@@ -472,7 +472,7 @@ impl Capture {
         self.folding.persistence.as_deref()
     }
 
-    /// Shows the persistence view `shown` shows, for Open annotations…: a sidecar opened over the
+    /// Shows the persistence view `shown` shows, for Open annotations from a file…: a sidecar opened over the
     /// capture keeps the table where it still declares it.
     pub fn carry_table(&mut self, shown: &Capture) {
         self.folding.show_table(shown.folding.persistence.clone());
@@ -1235,7 +1235,7 @@ impl Capture {
         (self.details.first()).map_or("", |(_, title)| title.as_str())
     }
 
-    /// Whether every trace keeps its values fitted (View → Keep values fitted).
+    /// Whether every trace keeps its values fitted (View → Keep analog scales fitted to the window).
     pub fn fitted(&self) -> bool {
         self.fitted
     }
@@ -1343,7 +1343,7 @@ impl Capture {
         self.decoding.decode.as_mut()?.1.panel.take_export()
     }
 
-    /// Export…'s form for what the view shows, opened by `opener`.
+    /// The export's form for what the view shows, opened by `opener`.
     pub fn export_form(&self, opener: egui::Id) -> export_form::Form {
         let shown: Vec<String> = (self.rows.shown())
             .map(|c| self.channels[c].name.clone())

@@ -16,13 +16,13 @@ This is a debug probe connecting to a chip:
 ![identify-swd.tickwave with its sidecar, zoomed in on the probe attaching: the annotations' labels and spans above SWCLK and SWDIO, from "Attaching: line reset, select, line reset, then the first read" down to "request 0xA5" and "data", and on the toolbar the key, "probe drives" and "target drives", and the stepper on wait, "of 16"](img/viewer/annotations-day.webp)
 
 - **The rows** are the channels, one for each wire, with their names at the left. They share one
-  time axis, at the foot.
+  time axis, over them, which stays in sight while they scroll.
 - **The notes** are over the rows, each with a bracket over the stretch it's about. tickwave calls
   them annotations. Click a note's label to go to its stretch.
 - **The toolbar** has Panel, for what the decoders found, and ⋯ for everything else, such as zooming
   back out or saving a picture. The ‹ and › at its end go from one note to the next.
-- **Tracks** show under the rows if there's a decoder. They have [what the bus
-  carried](#reading-the-tracks), in boxes.
+- **Tracks** are the rows of a decoder, if there is one. They have [what the bus
+  carried](#reading-the-tracks), in boxes, and the decoder's wires are in with them.
 - **The readout** shows at the bottom once you click in the plot. That's where you [read off a
   measurement](#measuring).
 
@@ -46,6 +46,8 @@ Click in the plot first, or hold Ctrl (Cmd on a Mac), and it zooms.
 
 To scroll the rows on the Open page, turn the wheel over a digital channel's name. On a touch
 screen, a finger moving up or down scrolls the page.
+
+To put a row somewhere else, drag it by the dots before its name.
 
 A recording can open on one stretch, or with some of its channels hidden, because [whoever made it
 set it up that way](../../ANNOTATIONS.md#the-stored-view). Home shows the rest of the time. For the
@@ -193,7 +195,9 @@ built](decoders.md#a-decoder-somebody-else-built).
 
 ### Reading the tracks
 
-Each decoder has a track under the channels. This is SWD's, on the same recording:
+Each decoder has a track among the channels, where its wires would be. It starts as one row, which
+shows the items that sum up the rest. Press the chevron before its name to open its other rows and
+its wires, and press it again to shut them. This is SWD's open, on the same recording:
 
 ![The SWD track under SWCLK and SWDIO, zoomed in on the debug port's first read. The transfers row holds "Read DP 0x00: OK, 0x6BA02477", the parts row Request, OK and "Data and parity", and the bits row the request as 0xA5, then the data's bits. SWDIO is drawn thin where the probe drives it and heavier where the target does, as the key on the toolbar shows](img/viewer/tracks-day.webp)
 
@@ -271,13 +275,11 @@ Click the decoder's name, at the left of its track, to open its form:
 Each setting has its default and what it does beside it. Change what you need and press Save, and
 the capture is decoded again. Reset puts the defaults back.
 
+Remove, in the same form, takes the decoder away, with any that read it.
+
 Your changes last until you reload the page. To keep them, [save the recording or its
 sidecar](#keeping-your-notes). Use the recording's settings, in the ⋯ menu beside Panel, goes back
 to what the recording came with, and Use my settings brings yours back after that.
-
-To move or remove a track, point at its name, or tap it on a touch screen. Drag the ⠿ to move it
-among the tracks that read the same thing, or choose Move up, Move down or Remove from its ⋯ menu.
-Any decoders on top of it move and go with it.
 
 ### Citing a decoded item
 
@@ -529,7 +531,7 @@ the main ones for a few seconds. The browser keeps any key you press with Alt, C
 | An analog scale | ↑ ↓, + − | move the values, faster with Shift; zoom them |
 | An analog scale | Enter, Home | fit what's in view; show the whole range |
 | A decoder's name | Enter | open its settings |
-| A track's ⠿ | ↑ ↓ | move the track |
+| The dots before a row's name | ↑ ↓ | move the row |
 | The panel's tabs | ← → | go to the next tab |
 | The List | ↑ ↓, Enter | go through the lines; select the item |
 | The Find box | Escape | empty it, then go back to the plot |

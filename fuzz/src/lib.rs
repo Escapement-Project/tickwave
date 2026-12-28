@@ -687,7 +687,7 @@ pub fn look_at(file: std::sync::Arc<[u8]>) {
         return;
     };
     let (span, cancel) = (0..rec.length(), std::sync::atomic::AtomicBool::new(false));
-    let Ok(told) = look(&rec, &span, &cancel) else {
+    let Ok(told) = look(&rec, &[], &span, &cancel) else {
         return;
     };
     let places = |c: &Channel| match c {

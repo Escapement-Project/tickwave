@@ -15,7 +15,7 @@ use crate::carry;
 use crate::left::{Changed, Leaving, Left};
 use crate::side::Tab;
 
-pub const AS_SAVED: &str = "As it was saved";
+pub const AS_SAVED: &str = "Reset the view to how it was saved";
 
 /// What the recording's stored view says of the rows and the stretch, by the recording it is of.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -127,11 +127,11 @@ impl Capture {
         matches!(self.stage, Stage::Recording | Stage::Saved(_))
     }
 
-    /// The words of the File menu's entry that puts the view and the decoders back as they were
+    /// The words of the View menu's entry that puts the view and the decoders back as they were
     /// saved, and pressed again, as the reader had them.
     pub fn back_words(&self) -> &'static str {
         match self.before.is_some() && self.unchanged() {
-            true => "As I had it",
+            true => "Go back to how I had the view",
             false => AS_SAVED,
         }
     }

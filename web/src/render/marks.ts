@@ -3,6 +3,9 @@
 
 import type { Palette } from "../palette.ts";
 
+/** The height of a plot's axis band, in CSS pixels. */
+export const AXIS_HEIGHT = 24;
+
 /** A plot that holds cursors A and B, in ticks, and a selection; none placed where null. */
 export interface Marked {
   readonly cursors: { readonly a: number | null; readonly b: number | null };
@@ -46,11 +49,12 @@ const FINGER_PX = 14;
 /** The cursor a press at (x, y) takes hold of: the nearest whose rule or flag is within a few
  * pixels, B where both are as near. A finger takes a flag alone, as it pans over the rows. */
 export function heldAt(m: Marked, l: MarksLayout, flags: readonly Flag[], x: number, y: number, finger: boolean): "a" | "b" | null {
-  if (x < l.plotLeft - FINGER_PX || (finger && y < l.axisTop)) return null;
+  const banded = y >= l.axisTop && y < l.axisTop + AXIS_HEIGHT;
+  if (x < l.plotLeft - FINGER_PX || (finger && !banded)) return null;
   const away = (f: Flag): number => {
     const which = f.name === "A" ? m.cursors.a : m.cursors.b;
     const rule = which === null ? Infinity : Math.abs(m.xAt(which) - x);
-    return y < l.axisTop ? rule : Math.min(rule, Math.max(0, f.x - x, x - f.x - f.w));
+    return !banded ? rule : Math.min(rule, Math.max(0, f.x - x, x - f.x - f.w));
   };
   let held: "a" | "b" | null = null;
   let least = finger ? FINGER_PX : HOLD_PX;

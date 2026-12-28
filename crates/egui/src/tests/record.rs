@@ -535,6 +535,8 @@ fn a_view_draws_from_the_record_what_it_draws_from_the_pass() {
         for h in [&mut a, &mut b] {
             h.state_mut().decoded.panel.collapsed = derived.0 != derived.1;
             h.run_steps(3);
+            // The plot takes the panel's room, and asks again for columns of its new width.
+            stepped(h, "drawn beside the panel", settled);
         }
         let (x, y) = (shapes(&a), shapes(&b));
         assert!(

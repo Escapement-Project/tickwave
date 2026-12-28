@@ -14,7 +14,7 @@ use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::recut::{RecutError, Recutter};
 use escapement_tickwave_format::repair::{RepairError, Repairer};
 use escapement_tickwave_format::writer::{
-    Bundle, Compression, WriteOptions, generator_file, generator_file_name,
+    Bundle, Threads, WriteOptions, generator_file, generator_file_name,
 };
 
 /// What `repair_file` wrote.
@@ -159,7 +159,7 @@ pub fn repair_file(
             };
             let options = WriteOptions::default()
                 .with_level(level)
-                .with_compression(Compression::Offload);
+                .with_threads(Threads::Pool);
             let mut copy = staged(output)?;
             let recut = recut_into(file, copy.file(), output, options, progress)?;
             let (generated, replaced) = place_with_generated(copy, output)?;

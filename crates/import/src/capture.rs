@@ -11,7 +11,7 @@ use escapement_tickwave_format::model::{ChannelData, Recording};
 
 use crate::convert::{self, Converted, Progress, Settings, select};
 use crate::csv;
-use crate::input::{self, Input, Open, in_order, read_all};
+use crate::input::{self, Input, Open, in_order};
 use crate::merge::Note;
 use crate::saleae::{self, SampleRate};
 use crate::sigrok::{self, Skipped};
@@ -90,7 +90,72 @@ pub struct Offered {
     pub unit: Option<String>,
 }
 
+/// A capture as it is described, for a conversion that comes next.
+pub struct Opened<'a> {
+    pub described: Described,
+    capture: &'a Capture,
+    /// None where the conversion reads the file itself.
+    every: Option<Box<Every>>,
+}
+
+/// Every channel, afresh each time, as `convert::convert` takes them.
+type Every = dyn Fn() -> Result<Recording, convert::Error>;
+
+impl Opened<'_> {
+    /// `Capture::convert`.
+    pub fn convert<F: Write + Seek>(
+        &self,
+        channels: &[(String, String)],
+        rate: Option<SampleRate>,
+        settings: &Settings,
+        progress: &dyn Progress,
+        out: &mut F,
+    ) -> Result<Converted, convert::Error> {
+        match &self.every {
+            Some(every) if channels.is_empty() => {
+                convert::convert(&**every, settings, progress, out)
+            }
+            _ => (self.capture).convert(channels, rate, settings, progress, out),
+        }
+    }
+}
+
 impl Described {
+    fn of_session(session: &sigrok::Session) -> Self {
+        Self {
+            channels: offered(&session.recording()),
+            skipped: session.skipped().to_vec(),
+            notes: Vec::new(),
+            rate_missing: false,
+        }
+    }
+
+    fn of_dump(dump: &vcd::Dump) -> Self {
+        let channels = (dump.channels())
+            .map(|(name, count)| Offered {
+                name: name.to_owned(),
+                analog: false,
+                count: Some(count),
+                unit: None,
+            })
+            .collect();
+        Self {
+            channels,
+            skipped: dump.skipped().to_vec(),
+            notes: Vec::new(),
+            rate_missing: false,
+        }
+    }
+
+    fn of_sheet(sheet: &csv::Sheet) -> Self {
+        Self {
+            channels: sheet.channels().collect(),
+            skipped: sheet.skipped().to_vec(),
+            notes: sheet.ended().map(ends_early).collect(),
+            rate_missing: false,
+        }
+    }
+
     /// Every channel under its own name, as `Capture::convert` takes them.
     pub fn as_named(&self) -> Vec<(String, String)> {
         (self.channels.iter())
@@ -205,40 +270,44 @@ impl Capture {
                 described
             }
             Self::Sigrok { name, input } => {
-                let session = sigrok::Session::read(read_all(&**input), name)?;
-                Described {
-                    channels: offered(&session.recording()),
-                    skipped: session.skipped().to_vec(),
-                    notes: Vec::new(),
-                    rate_missing: false,
-                }
+                Described::of_session(&sigrok::Session::read(Arc::clone(input), name)?)
             }
             Self::Vcd { name, input } => {
-                let dump = vcd::Dump::read(in_order(&**input), name, vcd::Take::Counts)?;
-                let channels = (dump.channels())
-                    .map(|(name, count)| Offered {
-                        name: name.to_owned(),
-                        analog: false,
-                        count: Some(count),
-                        unit: None,
-                    })
-                    .collect();
-                Described {
-                    channels,
-                    skipped: dump.skipped().to_vec(),
-                    notes: Vec::new(),
-                    rate_missing: false,
-                }
+                let take = vcd::Take::Counts;
+                Described::of_dump(&vcd::Dump::read(in_order(&**input), name, take)?)
+            }
+            Self::Csv { name, input } => {
+                Described::of_sheet(&csv::Sheet::read(&**input, name, None)?)
+            }
+        })
+    }
+
+    /// `describe` for a caller that converts it next. Where that takes `all` its channels, the file
+    /// isn't read again; where it names some, it is, so that the others are never held.
+    pub fn open(&self, all: bool) -> Result<Opened<'_>, convert::Error> {
+        let (described, every): (_, Option<Box<Every>>) = match self {
+            _ if !all => (self.describe()?, None),
+            Self::Saleae(_) => (self.describe()?, None),
+            Self::Sigrok { name, input } => {
+                let session = sigrok::Session::read(Arc::clone(input), name)?;
+                let described = Described::of_session(&session);
+                (described, Some(Box::new(move || Ok(session.recording()))))
+            }
+            Self::Vcd { name, input } => {
+                let dump = vcd::Dump::read(in_order(&**input), name, vcd::Take::Every)?;
+                let described = Described::of_dump(&dump);
+                (described, Some(Box::new(move || Ok(dump.recording()))))
             }
             Self::Csv { name, input } => {
                 let sheet = csv::Sheet::read(&**input, name, None)?;
-                Described {
-                    channels: sheet.channels().collect(),
-                    skipped: sheet.skipped().to_vec(),
-                    notes: sheet.ended().map(ends_early).collect(),
-                    rate_missing: false,
-                }
+                let described = Described::of_sheet(&sheet);
+                (described, Some(Box::new(move || Ok(sheet.recording()))))
             }
+        };
+        Ok(Opened {
+            described,
+            capture: self,
+            every,
         })
     }
 
@@ -324,7 +393,7 @@ impl Capture {
                 Box::new(move || Ok(export.recording()))
             }
             Self::Sigrok { name, input } => {
-                let session = sigrok::Session::read(read_all(&**input), name)?;
+                let session = sigrok::Session::read(Arc::clone(input), name)?;
                 Box::new(move || select(session.recording(), channels))
             }
             Self::Vcd { name, input } => {

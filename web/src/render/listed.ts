@@ -1,0 +1,253 @@
+// A view's rows as one list (rows.ts), laid out from the top and named in the names column: each
+// row's height, the lines of the tree beside decoders that share wires, and the names. The plot
+// draws the traces and the items in the places this gives.
+
+import type { ViewRow } from "../rows.ts";
+import type { Palette } from "../palette.ts";
+import { grown } from "./heights.ts";
+import { elide } from "./fit.ts";
+
+/** A row of a view's list, with what its names column says. A channel is its place in the recording,
+ * an overlaid row its first trace's. */
+export interface ListRow {
+  readonly row: ViewRow;
+  /** The place, among what the reader moves as a whole, of what it belongs to. */
+  readonly of: number;
+  readonly name: string;
+  /** After its name in quiet ink while it has the room: a decoder's wires, or what it stands on. */
+  readonly beside: string;
+  /** How far in the tree under one set of wires it stands; null outside one. */
+  readonly depth: number | null;
+  /** Whether a control before its name folds it. */
+  readonly folds: boolean;
+  /** For a row of a track, which of the track's rows it is (decoded.ts's `TrackPlace`). */
+  readonly place: { readonly lane: number; readonly lanes: number; readonly bits: number | null } | null;
+}
+
+export interface RowList {
+  readonly rows: readonly ListRow[];
+  /** The rows there would be with every decoder folded: the plot's height is shared among these, so
+   * opening one moves nothing above it. */
+  readonly folded: readonly ViewRow[];
+  /** The group of channels named in a band over what stands at a place, with its first channel. */
+  readonly heads: ReadonlyMap<number, { readonly group: string; readonly index: number }>;
+  /** The names column's width. Where names stand over their rows, the plot's margin. */
+  readonly column: number;
+  /** The height of the line over each row that its name stands in; 0 for names beside the rows. */
+  readonly band: number;
+  /** What the reader is moving, by its place (`ListRow.of`), drawn faded. */
+  readonly moving: number | null;
+}
+
+/** A row of the list where the layout puts it, the line its name stands in included. */
+export interface ListLine extends ListRow {
+  readonly id: string;
+  readonly top: number;
+  readonly height: number;
+}
+
+/** What tells a row from every other of its list, whatever is open. */
+export function rowId(row: ViewRow): string {
+  if (row.kind === "channel" || row.kind === "wire") return `c${row.channel}`;
+  if (row.kind === "bits") return `b${row.analysis}.${row.bits}`;
+  if (row.kind === "more") return `m${row.analyses.join(".")}`;
+  return `t${row.analysis}.${row.row}`;
+}
+
+/** What a row takes, and with room to spare, the most it takes. */
+export interface Sized {
+  readonly height: number;
+  readonly most: number;
+}
+
+/** `list`'s rows from `top` on, each as high as `sized` says or, for those of the folded list,
+ * with its share of `spare`; `above` gives the room over the first row of what stands at a place.
+ * Only the first that end by `tallest`, one at least. */
+export function placed(list: RowList, top: number, room: number | null, tallest: number, sized: (row: ViewRow) => Sized, above: (of: number) => number): ListLine[] {
+  const folded = list.folded.map(sized);
+  const heads = list.rows.reduce((sum, r, i) => sum + (list.rows[i - 1]?.of === r.of ? 0 : above(r.of)), 0);
+  const taken = folded.reduce((sum, s) => sum + s.height + list.band, heads);
+  const shared = grown(folded.map((s) => s.height), folded.map((s) => s.most), room === null ? 0 : Math.max(0, room - taken));
+  const heights = new Map(list.folded.map((row, i) => [rowId(row), shared[i]]));
+  const lines: ListLine[] = [];
+  for (const [i, r] of list.rows.entries()) {
+    if (list.rows[i - 1]?.of !== r.of) top += above(r.of);
+    const id = rowId(r.row);
+    const height = list.band + (heights.get(id) ?? sized(r.row).height);
+    if (lines.length > 0 && top + height > tallest) break;
+    lines.push({ ...r, id, top, height });
+    top += height;
+  }
+  return lines;
+}
+
+/** The names column's places, in CSS pixels from the left: a row's grip, the control that folds it,
+ * and its name, further in after such a control, and by `STEP` for each decoder it stands on. */
+export const GRIP_X = 4;
+export const FOLD_X = 18;
+export const NAME_X = 25;
+const NAME_IN = 45;
+const STEP = 9;
+/** Where the tree's lines run, under the grip. */
+const TREE_X = 9;
+export const NAME_PX = 13;
+const BESIDE_PX = 11.5;
+/** The height of a line of text a name stands in, and of the key's under it. */
+const LINE_PX = 17;
+const GAP = 8;
+
+/** Where `line`'s name starts. */
+export function nameX(line: ListRow): number {
+  const channel = line.row.kind === "channel" || (line.row.kind === "wire" && line.depth === null);
+  return (channel ? NAME_X : NAME_IN) + (line.depth ?? 0) * STEP;
+}
+
+/** The middle of the text `line`'s name stands in, down from its top; `keyed` with a key under it. */
+export function nameMiddle(line: ListLine, band: number, keyed: boolean): number {
+  if (band > 0) return band / 2;
+  return line.height / 2 - (keyed ? LINE_PX / 2 : 0);
+}
+
+/** A part of a row's key: a line as the trace draws it, and what it is, shorter by `name`. */
+export interface KeyPart {
+  readonly name: string;
+  readonly label?: string;
+  readonly colour: string;
+  readonly dash: readonly number[] | null;
+  readonly weight: number;
+}
+
+export interface DrawNames {
+  readonly ctx: CanvasRenderingContext2D;
+  readonly palette: Palette;
+  readonly list: RowList;
+  readonly lines: readonly ListLine[];
+  readonly width: number;
+  readonly measure: (text: string, font: string) => number;
+  readonly font: (px: number, weight?: number) => string;
+  /** The room at the names column's right that a row's reading takes, by its id. */
+  readonly readings: ReadonlyMap<string, number>;
+  /** The room an analog row's scale takes there. */
+  readonly scale: (line: ListLine) => number;
+  /** Who drives a wire, or an overlaid row's traces, each with the line it draws in. */
+  readonly key: (line: ListLine) => readonly KeyPart[];
+  /** Whether the row names itself: an overlaid row, beside its key. */
+  readonly named: (line: ListLine) => boolean;
+}
+
+/** How far right a row's name may go. */
+export function nameEnd(line: ListLine, list: RowList, width: number, scale: number): number {
+  return (list.band > 0 ? width - 10 : list.column - 8) - (line.row.kind === "channel" || line.row.kind === "wire" ? scale : 0);
+}
+
+const SWATCH_PX = 14;
+
+/** Draws each row's name, its key, and the tree's lines, on the ground its kind stands on. */
+export function drawNames(d: DrawNames): void {
+  const { ctx, palette: p, list, lines } = d;
+  const right = list.band > 0 ? d.width : list.column;
+  const nameFont = d.font(NAME_PX, 600);
+  const quietFont = d.font(BESIDE_PX);
+  ctx.textAlign = "left";
+  for (const line of lines) {
+    const height = list.band || line.height;
+    const inner = line.row.kind !== "channel" && line.row.kind !== "decoder";
+    if (inner) {
+      ctx.fillStyle = p.wash;
+      ctx.globalAlpha = 0.5;
+      ctx.fillRect(0, line.top, right, height);
+      ctx.globalAlpha = 1;
+    }
+    ctx.fillStyle = p.hair;
+    ctx.fillRect(0, Math.round(line.top + line.height) - 1, right, 1);
+    if (d.named(line)) continue;
+    const key = d.key(line);
+    const under = key.length > 0 && list.band === 0 && line.height >= 2 * LINE_PX;
+    const base = line.top + nameMiddle(line, list.band, under) + 4.5;
+    const x = nameX(line);
+    const reading = d.readings.get(line.id) ?? 0;
+    const end = nameEnd(line, list, d.width, d.scale(line)) - (reading > 0 ? reading + GAP : 0);
+    ctx.font = nameFont;
+    const measure = (s: string) => d.measure(s, nameFont);
+    const name = elide(line.name, end - x, measure, 1);
+    const plain = line.row.kind === "decoder" || line.row.kind === "channel" || line.row.kind === "wire";
+    ctx.fillStyle = plain ? p.ink : p.ink2;
+    if (name) ctx.fillText(name, x, base);
+    let at = x + (name ? measure(name) : 0) + GAP;
+    // Beside a reading, what stands after the name shows whole or not at all, so that it stays as it
+    // is while the figures come and go.
+    const quiet = (s: string) => d.measure(s, quietFont);
+    if (line.beside && (reading === 0 || quiet(line.beside) <= end - at)) {
+      ctx.font = quietFont;
+      ctx.fillStyle = p.ink2;
+      const beside = elide(line.beside, end - at, quiet, 2);
+      if (beside) {
+        ctx.fillText(beside, at, base);
+        at += quiet(beside) + GAP;
+      }
+    }
+    if (key.length === 0) continue;
+    const [from, to] = under ? [x, nameEnd(line, list, d.width, 0)] : [at, end];
+    drawKey(d, key, quietFont, from, base + (under ? LINE_PX : 0), to, !under && reading > 0);
+  }
+  drawTree(d);
+}
+
+/** `key` from `x` to `end` on the line `y`: in full where that holds it, else by its names, as many
+ * as it holds, or with `whole`, all or none. */
+function drawKey({ ctx, palette: p, measure }: DrawNames, key: readonly KeyPart[], font: string, x: number, y: number, end: number, whole: boolean): void {
+  const wide = (text: string) => SWATCH_PX + 3 + measure(text, font);
+  const full = key.map((k) => k.label ?? k.name);
+  const fits = (texts: string[]) => texts.reduce((sum, text) => sum + wide(text) + GAP, x - GAP) <= end;
+  const texts = fits(full) ? full : key.map((k) => k.name);
+  if (whole && !fits(texts)) return;
+  ctx.font = font;
+  for (const [i, { colour, dash, weight }] of key.entries()) {
+    if (x + wide(texts[i]) > end) return;
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = weight;
+    ctx.setLineDash(dash ? dash.map((d) => d * weight) : []);
+    ctx.beginPath();
+    ctx.moveTo(x, y - 4);
+    ctx.lineTo(x + SWATCH_PX, y - 4);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = p.ink2;
+    ctx.fillText(texts[i], x + SWATCH_PX + 3, y);
+    x += wide(texts[i]) + GAP;
+  }
+}
+
+/** The lines that join the rows under one set of wires: from the first down, a branch to each, and
+ * to a decoder that stands on another from that one. */
+function drawTree({ ctx, palette: p, list, lines }: DrawNames): void {
+  ctx.strokeStyle = p.ink2;
+  ctx.globalAlpha = 0.6;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  const middle = (line: ListLine) => Math.round(line.top + nameMiddle(line, list.band, false)) + 0.5;
+  lines.forEach((line, i) => {
+    if (line.depth === null) return;
+    const branch = line.row.kind === "wire" || line.row.kind === "decoder";
+    if (!branch) return;
+    const depth = line.row.kind === "wire" ? 0 : line.depth;
+    // Names over their rows leave the lines only the margin.
+    const x = Math.round(TREE_X + (list.band > 0 ? 0 : depth * STEP)) + 0.5;
+    // Up to the row it hangs from: the branch before it at its depth, or what it stands on. The
+    // first of its group holds the grip, and the line starts under that.
+    let from = i - 1;
+    for (; from >= 0 && lines[from].of === line.of; from--) {
+      const l = lines[from];
+      if (l.row.kind === "wire" ? depth === 0 : l.row.kind === "decoder" && l.depth !== null && l.depth <= depth) break;
+    }
+    const over = from >= 0 && lines[from].of === line.of ? lines[from] : null;
+    if (!over) return;
+    const first = lines[from - 1]?.of !== line.of;
+    const y = middle(line);
+    ctx.moveTo(x, middle(over) + (first || over.depth !== depth ? 9 : 0));
+    ctx.lineTo(x, y);
+    ctx.lineTo(x + 5, y);
+  });
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}

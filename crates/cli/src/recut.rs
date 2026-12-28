@@ -58,8 +58,12 @@ pub fn recut_file(input: &Path, output: &Path, options: WriteOptions) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use escapement_tickwave_format::model::{Recording, SourceFormat};
+    use escapement_tickwave_format::header::{
+        AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceHeader,
+    };
+    use escapement_tickwave_format::model::{Ratio, SourceFormat};
     use escapement_tickwave_format::recut::Recutter;
+    use escapement_tickwave_format::writer::{Finish, Writer};
 
     use super::*;
     use crate::recording::read_footer;
@@ -68,62 +72,36 @@ mod tests {
     /// the copy holds them once and reads back.
     #[test]
     fn a_recut_writes_what_its_last_feed_left_waiting_once() {
-        use escapement_tickwave_format::model::{Analog, Channel, ChannelData, Ratio, Samples};
         let dir = tempfile::tempdir().unwrap();
-        let mut x = 0x2545_f491_4f6c_dd1du64;
-        // Blocks of 1,024 samples in and out: each output block one slice, so the one the last
-        // input block's promise closes is still to compress when the last feed ends.
-        let n = 200 * 1024u64;
-        let samples: Vec<f32> = (0..n)
-            .map(|_| {
-                x ^= x << 13;
-                x ^= x >> 7;
-                x ^= x << 17;
-                (x % 4096) as f32
-            })
-            .collect();
-        let tb = escapement_tickwave_format::model::Ratio::integer(1_000_000).unwrap();
-        let bytes = escapement_tickwave_format::encode::encode(
-            Recording {
-                timebase: tb,
-                length: n as i64,
-                channels: vec![Channel {
-                    name: "A".into(),
-                    source_name: "a".into(),
-                    source: 0,
-                    data: ChannelData::Analog(Analog {
-                        unit: "V".into(),
-                        first: 0,
-                        period: Ratio::ONE,
-                        count: n,
-                        breaks: Vec::new(),
-                        significant: None,
-                        samples: Samples::F32(Box::new(samples.into_iter())),
-                        lost_before: 0,
-                        lost_after: 0,
-                        phase: None,
-                    }),
-                    shaping: Default::default(),
-                }],
-                derived: Vec::new(),
-                sources: vec![escapement_tickwave_format::model::Source::new(
-                    SourceFormat::Other("probe".into()),
-                    tb,
-                )],
-            },
-            &{
-                let mut o = escapement_tickwave_format::encode::Options::default();
-                o.level = 1;
-                o.block_bytes = 4 << 10;
-                o
-            },
-        )
-        .unwrap();
-        let input = dir.path().join("in.tickwave");
-        fs::write(&input, &bytes).unwrap();
+        let rate = Ratio::integer(1_000_000).unwrap();
+        let kind = DeclaredKind::analog("V".into(), Ratio::ONE, AnalogCoding::F32);
+        let declaration = Declaration::new(
+            rate,
+            vec![DeclaredChannel::new("A".into(), kind)],
+            vec![SourceHeader::new(SourceFormat::Other("probe".into()), rate)],
+        );
         let options = WriteOptions::default()
             .with_level(1)
             .with_block_bytes(4 << 10);
+        // Blocks of 1,024 samples in and out: each output block one slice, so the one the last
+        // input block's promise closes is still to compress when the last feed ends.
+        let mut w = Writer::new(declaration, options.clone()).unwrap();
+        w.run(0, 0, 0).unwrap();
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let n = 200 * 1024;
+        for i in 1..=n {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            w.sample(0, (x % 4096) as f32).unwrap();
+            if i % 1024 == 0 {
+                w.promise(i).unwrap();
+            }
+        }
+        let mut bytes = w.take_output();
+        bytes.extend(w.finish(n, &[], Finish::default()).unwrap().tail);
+        let input = dir.path().join("in.tickwave");
+        fs::write(&input, &bytes).unwrap();
         // The case: recut_file's loop, as its reads come, leaves bytes waiting.
         let mut r = Recutter::new(options.clone());
         for chunk in bytes.chunks(1 << 20) {

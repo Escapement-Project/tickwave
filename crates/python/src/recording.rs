@@ -4,9 +4,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use escapement_tickwave_look::Lengths;
+use escapement_tickwave_look::{Lengths, pieces};
 use escapement_tickwave_view::cursor::{AnalogCursor, DigitalCursor};
-use escapement_tickwave_view::pairs::{EdgeKind, PairEnd, PairReader};
 use escapement_tickwave_view::{ChannelInfo, ChannelKind, Error, Recording as View, time};
 use numpy::{IntoPyArray, PyArrayMethods, PyUntypedArrayMethods};
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
@@ -410,9 +409,8 @@ impl Recording {
         let (stats, m, high, mixed) = self.held.read(py, |view| {
             let through = span.start..span.end.saturating_add(1);
             let read = view.periods(c, through.clone(), &NEVER)?;
-            let from_rise = |to| lengths(view, c, to, &through);
-            let mixed = from_rise(EdgeKind::Rise)?.mixed(1.0);
-            let high = from_rise(EdgeKind::Fall)?.figures();
+            let [periods, high] = lengths(view, c, &through)?;
+            let (high, mixed) = (high.figures(), periods.mixed(1.0));
             Ok((read.stats, view.mapping(c)?.m(), high, mixed))
         })?;
         // The core counts in the channel's source's ticks, each `m` of the recording's.
@@ -483,13 +481,22 @@ impl Recording {
     }
 }
 
-/// How long after each rise of channel `c` its next edge of kind `to` comes, in its source's ticks.
-fn lengths(view: &View, c: usize, to: EdgeKind, span: &Range<i64>) -> Result<Lengths, Error> {
-    let ends = [EdgeKind::Rise, to].map(|kind| PairEnd { channel: c, kind });
-    let mut lengths = Lengths::default();
-    let mut pairs = PairReader::new(view, ends, span.clone(), &NEVER)?;
-    pairs.read_each(view, i64::MAX, &NEVER, &mut |p| {
-        lengths.add(p.ticks, p.from)
+/// How long channel `c`'s periods last, from a rise to the next, and how long it's high in each, in its
+/// source's ticks.
+fn lengths(view: &View, c: usize, span: &Range<i64>) -> Result<[Lengths; 2], Error> {
+    let [mut periods, mut high] = [Lengths::default(), Lengths::default()];
+    let mut rise = None;
+    pieces(view, c, span, &NEVER, |p| match (p.is_pulse(), p.level) {
+        (true, true) => {
+            high.add(p.length(), p.from.axis);
+            rise = Some(p.from);
+        }
+        (true, false) => {
+            if let Some(from) = rise.take() {
+                periods.add(p.to.source.saturating_sub(from.source), from.axis);
+            }
+        }
+        (false, _) => rise = None,
     })?;
-    Ok(lengths)
+    Ok([periods, high])
 }
