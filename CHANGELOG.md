@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+In an article, an open view is for reading. It has the rows of what the page cites on a time axis, and
+when you press an item or a note, a card under them says what it was. The view is as tall as those two,
+where it was up to 540 px. If a decoder found errors, their count stands at the left of the axis, and a
+press on it goes to the first. The lists, the find, Measure, notes of your own and the settings are on
+the Open page: press **Open in tickwave** beside the recording's name, and the same stretch opens there
+in a new tab, with the same item selected.
+
+For pages that embed a view, `shaping` brings all of the Open page's tools. `errors-button` and
+`open-page-button` are new parts, and a view without `shaping` has no `strip`, `foot`, `list`, `add-row`,
+`row-grip` or `row-handle`. `wheel="zoom"` only says what the wheel does now, and `download` only adds
+Download. A cited note opens its card, as an item does.
+
+A link to the Open page with both `window` and `annotation` opens on that window. It went to the item's
+own.
+
+In the web viewer, press a part on an item's card, and its bits hang from that part. On a phone, the
+last part goes with the others as you scroll them, and an edge that has more behind it fades. So does
+Measure's table. At the foot, names that don't fit beside their counts stand under them, where all of
+them went at once.
+
 Send on the Open page gives a link to the stretch on screen, or the file to download, and says what
 goes along with each. Share gave the address the page was opened with.
 
@@ -35,13 +55,11 @@ rate that has a sample at every edge, or the one you give with `--rate`, and say
 two samples. For Rust hosts, `import::export_sr` writes one.
 
 Both viewers export too: Export… in the web view's ⋯ menu and in the native viewer's File menu. Choose
-the format, and the whole recording, what's on screen or what's from A to B. On a page, it's there where
-the view has `download`.
+the format, and the whole recording, what's on screen or what's from A to B.
 
 The web viewer saves a part of a recording as a recording of its own, as `tickwave trim` does. Put
 cursors A and B on its ends and press the scissors between their flags. It has the notes and decoders
-from A to B, even those you haven't saved, and the form says how many notes came along. On a page, it's
-there where the view has `download`.
+from A to B, even those you haven't saved, and the form says how many notes came along.
 
 In both viewers, what was left out of a capture shows above its list of channels, where it came
 after them, and a capture you add to a merge says what was left out of it too.
@@ -95,9 +113,9 @@ bar, a row, or the shortest, the median or the longest goes to that pair, and th
 they are. "Time between two wires" at the foot opens the same list without cursors, on any two wires
 or on one, for a clock's periods. Copy and Download take the table.
 
-An open view has no toolbar. The corner at its upper left has the way back, the whole recording and
-Note. In an article, a ⋯ there has the picture, the export and the keys. What the decode record gives
-of a decoder shows as you point at the decoder's name.
+An open view has no toolbar. The corner at its upper left has the way back and the whole recording, and
+on the Open page Note. What the decode record gives of a decoder shows as you point at the decoder's
+name.
 
 For pages that style the element, the parts `toolbar`, `toolbar-menu-button`, `toolbar-menu` and
 `record-line` are gone, and `corner`, `corner-menu-button`, `corner-menu`, `note-button` and
@@ -133,9 +151,8 @@ a page sets them.
 An analog row's scale in the web viewer holds still, with the greatest and the least of the whole
 recording at the row's edge. Press it to fit the row to what's on screen, and again to go back.
 
-In an article, an open view is at most 540 px tall, and its rows scroll. A view that a page opens on a
-decoded item shows that item's row, its bits and the wires its decoder reads, with one line that opens
-the rest.
+A view that a page opens on a decoded item shows that item's row, its bits and the wires its decoder
+reads, with one line that opens the rest.
 
 In the web viewer, a line at the foot says what the recording holds: how many errors, what each
 decoder found, and how many notes. Press one, and its list opens over the foot at the time you're
@@ -154,9 +171,9 @@ you select opens beside the list, or in its place on a phone. + Row, under the l
 decoder or brings back a hidden channel.
 
 In the web viewer, what you select opens as a card. Its parts are laid out in order, joined to their
-place on the plot, and beside them is what the wires, the analog channels and the other decoders did at
-the same moment. From the card you step to the next item, put A and B on its ends, or pin it beside the
-one you select next. A right click on an item copies its value, its citation or a phrase for a page.
+place on the plot. On the Open page, what the wires, the analog channels and the other decoders did at
+the same moment is under them, and from the card you step to the next item, put A and B on its ends, or
+pin it beside the one you select next. A right click on an item copies its value, its citation or a phrase for a page.
 
 On the Open page, you write a note on that card, under the plot. Press Note on what you've selected, and
 the note starts with its stretch and its wires. Cursors A and B are the note's ends while you write, so
@@ -164,7 +181,7 @@ you drag them to move it, and it shows over the plot as you type. The pencil on 
 and the bin takes it out. The form beside the plot is gone, and its list of the notes stays under Edit
 annotations.
 
-A short note's card in the web viewer shows what its wires, the analog channels and the decoders did at
+On the Open page, a short note's card shows what its wires, the analog channels and the decoders did at
 the same moment, as an item's does.
 
 In the web viewer, say which errors you expect, such as the NAKs of a bus scan, with the crossed-out

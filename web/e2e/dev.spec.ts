@@ -5,7 +5,7 @@ import { test, expect, type Page, type Locator } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { rowMiddle } from "./rows.ts";
 import { blockRows, layout, leaves, levelRows, partRows, range } from "../test/layout.ts";
-import { flag, measure, openMeasure, quiet, row as rowOf, saidOf } from "./measures.ts";
+import { flag, openMeasure, row as rowOf, saidOf } from "./measures.ts";
 import { entry, noted, openList } from "./shelf.ts";
 
 /** Records every tickwave-ready by element id, from before the page's own scripts run. */
@@ -278,7 +278,7 @@ test("analog through the WASM path: the footer's strip, the overview blocks, the
   const file = new Uint8Array(readFileSync("fixtures/swd50-cut.tickwave"));
   const { footer } = layout(file);
   expect(file.length - footer).toBeGreaterThan(1024);
-  await page.goto(`/e2e/pages/view.html?open&src=fixtures/swd50-cut.tickwave&firstRead=1024&tag=${tag}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=fixtures/swd50-cut.tickwave&firstRead=1024&tag=${tag}`);
   await waitReady(page, ["v"]);
   const view = page.locator("#v");
   // At the whole capture a column is some 10,000 ticks: each analog row draws from its 2^10
@@ -375,7 +375,7 @@ test("a bundled recording opened at a window draws from its footer while its sid
   await recordReady(page);
   // A window from the page: with nothing said, the view reads the bundle first for a stored view
   // (roles.spec.ts).
-  await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}&firstRead=256&window=${encodeURIComponent("0 523583100")}&tag=${tagged(info, "bundle-first")}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=${BUNDLE}&firstRead=256&window=${encodeURIComponent("0 523583100")}&tag=${tagged(info, "bundle-first")}`);
   const view = page.locator("#v");
   const height = () => view.locator(".drawing").evaluate((c) => (c as HTMLCanvasElement).style.height);
   await expect.poll(height, { timeout: 25_000 }).not.toBe("");
@@ -433,7 +433,7 @@ test("a read of more annotation parts that fails keeps those read, and says so",
     return r && Number(r[1]) < second.to && second.from <= Number(r[2]) ? route.fulfill({ status: 503 }) : route.continue();
   });
   await recordReady(page);
-  await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}&firstRead=256&window=${encodeURIComponent("377ms 378ms")}&tag=${tagged(info, "parts-fail")}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=${BUNDLE}&firstRead=256&window=${encodeURIComponent("377ms 378ms")}&tag=${tagged(info, "parts-fail")}`);
   const view = page.locator("#v");
   await waitReady(page, ["v"]);
   const count = noted(view);
@@ -486,7 +486,7 @@ test("while some of a bundled recording's annotations are still to read, the foo
   test.skip(!existsSync(BUNDLE), "needs target/release/tickwave: scripts/generate.ts bundles with it");
   await recordReady(page);
   // 377 to 378 ms, with a view's width either side, meets the first of the two parts alone.
-  await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}&firstRead=256&window=${encodeURIComponent("377ms 378ms")}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=${BUNDLE}&firstRead=256&window=${encodeURIComponent("377ms 378ms")}`);
   await waitReady(page, ["v"]);
   const view = page.locator("#v");
   await expect(noted(view)).toHaveText(/^\d+\+$/);
@@ -555,24 +555,21 @@ test.describe("the identify view", () => {
     await view.scrollIntoViewIfNeeded();
   });
 
-  test("two clicks place cursors A and B, whose list gives the interval and each digital channel's edges and periods in it; Escape clears them", async ({ page }) => {
+  test("two clicks place cursors A and B, with the time between them; Escape clears them", async ({ page }) => {
     const view = page.locator("#identify");
     const box = (await plotOf(view).boundingBox())!;
     // A row's middle: every edge is between them, as in the drag below.
     const row = box.y + (await rowMiddle(view, "SWDIO"));
     const [left, right] = [box.x + PLOT, box.x + box.width - 12];
     await page.mouse.click(left, row);
+    await expect(flag(view, "a")).toBeVisible();
     await page.mouse.click(right, row);
-    await openMeasure(view);
-    await expect(quiet(view)).toHaveText(/^[\d.]+\sms, [\d.]+\sHz$/);
-    // 7643 rising SWCLK edges, so 7642 periods.
-    await expect.poll(saidOf(view, "SWCLK")).toMatch(/^15,286 \| 7,643 \| /);
-    await expect(rowOf(view, "SWCLK").locator("td.figures").last()).toHaveAttribute("title", /of 7,642 periods$/);
-    for (const name of ["SWCLK", "SWDIO"]) await expect.poll(saidOf(view, name)).toMatch(/^[\d,]+ \| [\d,]+( \| [\d.]+ [mµn]s){3} \| [\d.]+ [kM]?Hz$/);
+    await expect(flag(view, "b")).toBeVisible();
+    await expect(view.locator(".apart")).toHaveText(/^Δ [\d.]+\sms$/);
     await plotOf(view).focus();
     await page.keyboard.press("Escape");
-    await expect(measure(view)).toBeHidden();
     await expect(flag(view, "a")).toBeHidden();
+    await expect(flag(view, "b")).toBeHidden();
   });
 
   test("coming onto the time axis, the plot says a drag there sets A and B, until the reader has made one", async ({ page }) => {
@@ -611,9 +608,6 @@ test.describe("the identify view", () => {
     expect(detail.edges).toEqual({ SWCLK: 15286, SWDIO: 1874 });
     // 7643 rising SWCLK edges, so 7642 periods.
     expect(detail.periods.count).toBe(7642);
-    await openMeasure(view);
-    await expect.poll(saidOf(view, "SWCLK")).toMatch(/^15,286 \| /);
-    await expect.poll(saidOf(view, "SWDIO")).toMatch(/^1,874 \| /);
     // For reading by eye: zoomed to the DPIDR read, A and B, and the pointer on SWDIO's row.
     await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377090000, 377145000));
     await settle(view);

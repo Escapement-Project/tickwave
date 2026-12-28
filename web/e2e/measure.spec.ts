@@ -77,7 +77,7 @@ async function noteAsked(page: Page): Promise<(op: string) => Promise<number>> {
 
 async function ready(page: Page, src?: string): Promise<Locator> {
   await addTall(page);
-  await page.goto(`/e2e/pages/view.html?open&style=${encodeURIComponent(FONTS)}${src ? `&src=${src}` : ""}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&style=${encodeURIComponent(FONTS)}${src ? `&src=${src}` : ""}`);
   const view = page.locator("#v");
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
@@ -287,6 +287,28 @@ test("each channel says its values, the change from A, its extremes, its mean an
   await expect(measure(view).locator("tbody.analog .heads")).toHaveText("at Aat Bleastgreatestmeancharge, energy");
 });
 
+test("where its columns are more than fit, the table fades at its right until it is scrolled there, and never over the names", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const view = await ready(page, "fixtures/energy.tickwave");
+  await set(view, 48_000, 96_000);
+  await openMeasure(view);
+  await expect.poll(saidOf(view, "I")).toContain("625.3 nC");
+  /** How wide the table fades at its left and its right, px; none where it doesn't. */
+  const fades = () =>
+    measure(view).evaluate((m) => {
+      const { maskImage } = getComputedStyle(m);
+      return maskImage === "none" ? null : [...maskImage.matchAll(/rgb\(0, 0, 0\) ([\d.]+)px/g)].map(([, px]) => Number(px));
+    });
+  expect(await fades()).toEqual([0, 32]);
+  await measure(view).evaluate((m) => m.scrollBy(80, 0));
+  await expect.poll(() => measure(view).evaluate((m) => m.classList.contains("before"))).toBe(true);
+  expect(await fades()).toEqual([0, 32]);
+  await measure(view).evaluate((m) => m.scrollTo(m.scrollWidth, 0));
+  await expect.poll(fades).toEqual([0, 0]);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect.poll(fades).toBeNull();
+});
+
 test("with one cursor, the list gives every channel's value at it and the pulse it lies in, and beside its flag stand Measure and what takes it away", async ({ page }) => {
   // DIO0 has two edges at tick 0, and is low from the second to tick 100,000.
   const view = await ready(page, "fixtures/energy.tickwave");
@@ -357,7 +379,7 @@ test("a press on a figure goes to where it is and lights it, and pressed again g
 test("a pressed figure's row scrolls into sight over the shelf, and pressed again the rows stand where they stood", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await addTall(page);
-  await page.goto(`/e2e/pages/view.html?open&style=${encodeURIComponent(`${FONTS};height: 420px`)}&src=fixtures/spi.tickwave`);
+  await page.goto(`/e2e/pages/view.html?open&editor&style=${encodeURIComponent(`${FONTS};height: 420px`)}&src=fixtures/spi.tickwave`);
   const view = page.locator("#v");
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
@@ -476,7 +498,7 @@ test("Copy gives the table as text with its units in its heads, and Download the
 test("a wire folded away under its decoder has its row in the list, whose figures bring the decoder's into sight", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   // Outside an article, whose wires have rows with their decoder shut.
-  await page.goto(`/e2e/pages/view.html?open&wheel=zoom&style=${encodeURIComponent(`${FONTS};height: 430px`)}&src=fixtures/spi.tickwave`);
+  await page.goto(`/e2e/pages/view.html?open&editor&wheel=zoom&style=${encodeURIComponent(`${FONTS};height: 430px`)}&src=fixtures/spi.tickwave`);
   const view = page.locator("#v");
   await view.evaluate(async (v) => {
     const e = v as unknown as { recipe: string; settled(): Promise<void> };

@@ -43,7 +43,7 @@ async function settling(v: Locator): Promise<() => Promise<boolean>> {
 
 const notice = (v: Locator) => v.locator("[part=notice]");
 /** What the names of the view's decoders say on hover of the decode record and their passes. */
-const said = (v: Locator) => v.locator(".track-name > button.name").evaluateAll((all) => all.map((b) => (b as HTMLElement).title.split("\n").slice(1).join(" ")).join("; "));
+const said = (v: Locator) => v.locator(".track-name > .name:not([hidden])").evaluateAll((all) => all.map((b) => (b as HTMLElement).title.split("\n").slice(1).join(" ")).join("; "));
 
 /** Waits until reads have failed at least twice more, a retry among them, `settled()` pending all
  * the while, then has them answered. */
@@ -56,7 +56,7 @@ async function outage(tag: string, settled: () => Promise<boolean>): Promise<voi
 test("a pass goes on by itself once a read of it that fails is answered, the view saying why until then", async ({ page }, info) => {
   const tag = tagOf(info);
   // Past the bind's reads and the window's, within the pass's.
-  await page.goto(`/e2e/pages/view.html?open&src=fixtures/swd-long.bundle.tickwave&tag=${tag}&by=decode&after=60&fail=503`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=fixtures/swd-long.bundle.tickwave&tag=${tag}&by=decode&after=60&fail=503`);
   const v = page.locator("#v");
   await expect(notice(v)).toContainText("swd-long.bundle.tickwave: HTTP 503");
   await expect.poll(() => said(v)).toMatch(/ [1-9]\d* %/);

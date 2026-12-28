@@ -32,7 +32,7 @@ function scratch(): string {
 }
 
 async function shown(page: Page, query: string, stretch: [number, number] | null): Promise<Locator> {
-  await page.goto(`/e2e/pages/view.html?open&${query}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&${query}`);
   return cut(page.locator("#v"), stretch);
 }
 
@@ -347,7 +347,7 @@ test("the scissors stand beside A and B where the view offers its file, and the 
   await expect(await askOfStretch(view)).toHaveCount(0);
 
   // A page's own loader reads this one.
-  await page.goto("/e2e/pages/memory.html");
+  await page.goto("/e2e/pages/memory.html?editor");
   view = await cut(page.locator("#v"), [100_000_000, 400_000_000]);
   await view.evaluate((v) => v.setAttribute("download", ""));
   const refused = await askOfStretch(view);

@@ -1,6 +1,6 @@
 // A view's rows as one list: a decoder folded over its wires, the grips that move the rows, what
 // each reads, an analog row's scale, the time axis kept in sight, and what an article shows of a
-// cited item. On e2e/pages/view.html, whose view stands in an article unless its wheel zooms.
+// cited item. On e2e/pages/view.html, whose view is one for reading unless it's told `editor`.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
@@ -29,7 +29,7 @@ async function open(page: Page, query: string): Promise<Locator> {
 }
 
 /** The SPI bus decoded, and a clock found on IO3; what the view tells of its decoders counted. */
-async function openBus(page: Page, query = "wheel=zoom"): Promise<Locator> {
+async function openBus(page: Page, query = "editor"): Promise<Locator> {
   const view = await open(page, `src=${SPI}&${query}`);
   await view.evaluate((v) => {
     const spi = '[[decode]]\nid = "spi"\ndecoder = "spi"\nversion = 1\ninputs = { SCK = "SCK", CS = "CS", MOSI = "IO0", MISO = "IO1" }\n';
@@ -153,7 +153,7 @@ test("a grip the browser gives no focus when pressed, as Safari doesn't a button
 });
 
 test("a grip with nothing to move among is not there", async ({ page }) => {
-  const view = await open(page, `src=${SESSIONS}&wheel=zoom&window=${READ.start}%20${READ.end}`);
+  const view = await open(page, `src=${SESSIONS}&editor&window=${READ.start}%20${READ.end}`);
   await expect(grip(view, "SWCLK")).toBeHidden();
 });
 
@@ -205,7 +205,7 @@ test("rows slide to a new order over a few frames, quick at first; at once where
 });
 
 test("each row reads at the pointer, a channel its level and a decoder its item, and at the selected item while the pointer is elsewhere", async ({ page }) => {
-  const view = await open(page, `src=${RECORD}&wheel=zoom&window=${READ.start}%20${READ.end}`);
+  const view = await open(page, `src=${RECORD}&editor&window=${READ.start}%20${READ.end}`);
   await unfold(view, "SWD");
   await settled(view);
   const all = async () => Promise.all(["SWCLK", "SWDIO", "SWD"].map((n) => readingOf(view, n)));
@@ -237,7 +237,7 @@ test("a name its column can't hold is cut, clear of a figure beside it, with the
       return (fill as (...a: unknown[]) => void).call(this, text, ...rest);
     };
   });
-  const view = await open(page, "src=fixtures/identify-swd.tickwave&wheel=zoom");
+  const view = await open(page, "src=fixtures/identify-swd.tickwave&editor");
   const whole = "The clock of the debug port, from the probe";
   await view.evaluate((v, name) => void ((v as unknown as { names: object }).names = { SWCLK: name }), whole);
   const drawn = () => page.evaluate(() => (window as unknown as { names: { text: string; end: number }[] }).names.at(-1) ?? { text: "", end: 0 });
@@ -254,7 +254,7 @@ test("a name its column can't hold is cut, clear of a figure beside it, with the
 });
 
 test("a press on an analog row's scale fits the row to the window, and the next goes back; the view moving leaves the scale as it is", async ({ page }) => {
-  const view = await open(page, "src=fixtures/energy.tickwave&wheel=zoom");
+  const view = await open(page, "src=fixtures/energy.tickwave&editor");
   const scale = view.locator(".scale").first();
   // Its name gives the two values it labels.
   const labels = async () => /, (.+? to .+?)\.(?: |$)/.exec((await scale.getAttribute("aria-label"))!)![1];
@@ -268,7 +268,7 @@ test("a press on an analog row's scale fits the row to the window, and the next 
   await expect.poll(labels).toBe(whole);
 });
 
-test.describe("of more rows than it is high", () => {
+test.describe("of more rows than the window is high", () => {
   /** A canvas's ink in its first `height` CSS pixels, and where the canvas begins on screen. */
   const head = (view: Locator) =>
     view.evaluate((v) => {
@@ -279,41 +279,22 @@ test.describe("of more rows than it is high", () => {
       for (let i = 3; i < d.length; i += 4) if (d[i] > 100) ink++;
       return { top: c.getBoundingClientRect().top, ink };
     });
-  const box = (view: Locator) => view.evaluate((v) => {
-    const s = v.shadowRoot!.querySelector(".scroll")!;
-    return { top: s.getBoundingClientRect().top, high: s.scrollHeight - s.clientHeight, open: v.shadowRoot!.querySelector<HTMLElement>(".viewer")!.offsetHeight };
-  });
+  const hidden = (view: Locator) => view.locator(".scroll").evaluate((s) => s.scrollHeight - s.clientHeight);
 
-  test("an article's view is 540 px high and scrolls its rows, the time axis staying over them", async ({ page }) => {
-    const view = await open(page, "src=fixtures/octal.tickwave");
-    // Rows the reader makes taller than the view.
-    for (let i = 0; i < 4; i++) {
-      await view.locator(".row-handle").nth(i).focus();
-      await page.keyboard.press("End");
-    }
-    await settled(view);
-    const { high, open: tall } = await box(view);
-    expect(high).toBeGreaterThan(50);
-    expect(tall).toBeGreaterThan(520);
-    expect(tall).toBeLessThanOrEqual(540);
-    const page0 = await page.evaluate(() => scrollY);
-    await view.evaluate((v) => (v.shadowRoot!.querySelector(".scroll")!.scrollTop = 50));
-    await expect.poll(async () => (await head(view))?.ink ?? 0).toBeGreaterThan(100);
-    expect((await head(view))!.top).toBeCloseTo((await box(view)).top, 0);
-    expect(await page.evaluate(() => scrollY)).toBe(page0);
-  });
-
-  test("one whose wheel zooms is as high as its rows, and its axis stays in sight as the page scrolls", async ({ page }) => {
-    await page.setViewportSize({ width: 1000, height: 420 });
-    const view = await open(page, "src=fixtures/octal.tickwave&wheel=zoom");
-    expect((await box(view)).high).toBe(0);
-    await page.evaluate((y) => scrollTo(0, scrollY + y), (await plotTop(view)) + 60);
-    await expect.poll(async () => (await head(view))?.ink ?? 0).toBeGreaterThan(100);
-    // The strip and the axis under each other, from the window's top.
-    const over = (await view.locator(".over").boundingBox())!;
-    expect(over.y).toBe(0);
-    expect((await head(view))!.top).toBeCloseTo(over.y + over.height, 0);
-  });
+  for (const [name, query] of [["one with the full tools", "&editor"], ["one for reading", ""]] as const) {
+    test(`${name} is as high as its rows, and its axis stays in sight as the page scrolls`, async ({ page }) => {
+      await page.setViewportSize({ width: 1000, height: 420 });
+      const view = await open(page, `src=fixtures/octal.tickwave${query}`);
+      expect(await hidden(view)).toBe(0);
+      await page.evaluate((y) => scrollTo(0, scrollY + y), (await plotTop(view)) + 60);
+      await expect.poll(async () => (await head(view))?.ink ?? 0).toBeGreaterThan(100);
+      // From the window's top, the strip where it has one, then the axis.
+      const over = view.locator(".over");
+      const strip = query ? (await over.boundingBox())! : { y: 0, height: 0 };
+      expect(strip.y).toBe(0);
+      expect((await head(view))!.top).toBeCloseTo(strip.height, 0);
+    });
+  }
 });
 
 test.describe("a cited item", () => {
@@ -358,8 +339,8 @@ test.describe("a cited item", () => {
     await expect.poll(at).toBeCloseTo(on, 0);
   });
 
-  test("where the wheel zooms leaves the rows as they are", async ({ page }) => {
-    const view = await open(page, `src=${SESSIONS}&wheel=zoom`);
+  test("with the full tools leaves the rows as they are", async ({ page }) => {
+    const view = await open(page, `src=${SESSIONS}&editor`);
     const before = await rowNames(view);
     await reveal(view, TRANSFER);
     await settled(view);
@@ -389,7 +370,7 @@ test("under 640 px a name stands over its row, and the trace takes the width", a
 });
 
 test("a bus that nobody answered says so in its shut row and beside its name, and nothing does where all went well", async ({ page }) => {
-  const view = await open(page, `src=${I2C}&wheel=zoom&style=${encodeURIComponent("--fault-fill: rgb(255, 0, 254)")}`);
+  const view = await open(page, `src=${I2C}&editor&style=${encodeURIComponent("--fault-fill: rgb(255, 0, 254)")}`);
   await view.evaluate((v) => void ((v as unknown as { recipe: string }).recipe = '[[decode]]\nid = "i2c"\ndecoder = "i2c"\nversion = 1\ninputs = { SCL = "SCL", SDA = "SDA" }\n'));
   await expect.poll(() => rowNames(view)).toEqual(["I2C, SCL SDA"]);
   await settled(view);

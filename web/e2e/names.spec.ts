@@ -47,7 +47,7 @@ test("an included file is asked for by its name, whatever is in it, and download
     "c:d.jsonl": generated("drive"),
   };
   await holding(page, files);
-  await page.goto(`${VIEW}&download&annotations=${encodeURIComponent("fixtures/run%232.annotations.toml")}`);
+  await page.goto(`${VIEW}&editor&download&annotations=${encodeURIComponent("fixtures/run%232.annotations.toml")}`);
   const view = page.locator("#v");
   await settled(view);
   await expect(noted(view)).toHaveText("4");

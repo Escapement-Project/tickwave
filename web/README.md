@@ -597,9 +597,15 @@ A recording on a third site needs that one in `connect-src` too.
 
 ### `<tickwave-view>`
 
-The whole recording. Closed, it has a title, a line of facts and an Open button. Open, it's the
-viewer that [the Open page](https://escapement-project.github.io/tickwave/open.html) has, and [The
-viewer](../site/docs/viewer.md) says what a reader can do with it.
+The whole recording. Closed, it has a title, a line of facts and an Open button. Open, your readers
+can look around in it, read it at the pointer, time it from A to B, and press an item or a note for
+what it was. For the rest, such as the lists, the find and writing notes, Open in tickwave opens the
+same stretch, with the same item selected, on [the Open
+page](https://escapement-project.github.io/tickwave/open.html). [The
+viewer](../site/docs/viewer.md#in-an-article) says which is where.
+
+Open in tickwave is only there if that page can read your recording. It has to be on `https`, and on
+a server that [lets other sites read it](#recordings-on-another-site), as GitHub Pages does.
 
 | Attribute | What it sets |
 |---|---|
@@ -609,11 +615,11 @@ viewer](../site/docs/viewer.md) says what a reader can do with it.
 | `window` | what an open view shows first: two times (`"317.8 ms 318.0 ms"`), a note's id, or a decoded item's citation. Without it, the span the sidecar gives, or else everything |
 | `channels` | the channels to show, in order: `"SWCLK SWDIO"`. If a name has a space in it, or starts with `[`, write a JSON list: `'["CLK", "I (verge)"]'`. Without it, those the sidecar gives, or else all of them |
 | `series` | a colour for the traces, by name: with `series="bus"` they take your page's `--series-bus`. A name has lower-case letters, digits, `_` and `-`, and starts with a letter |
-| `download` | adds a Download control beside Open, Export as VCD or sigrok… to the ⋯ menu, and the scissors between cursors A and B |
+| `download` | adds a Download control beside Open |
 | `values` | `fit` keeps each analog row scaled to what's in view. The reader then can't scale it by hand |
 | `wheel` | `zoom` lets the wheel zoom at once. Without it, the wheel scrolls the page until the reader has clicked in the plot, so nobody gets stuck on a view while scrolling past. Set it on a page that people open for the view itself |
 | `persistence` | the id of one of the sidecar's persistence views, to show in place of the timeline |
-| `shaping` | the reader can move, trim and reorder the channels, as on the Open page |
+| `shaping` | the reader can move, trim and reorder the channels, and has everything else the Open page's viewer has |
 
 A time is a number with a unit (`s`, `ms`, `us`, `ns` or `ps`), or a whole number of ticks. A tick is
 the recording's own unit of time, such as 1 ns.
@@ -645,26 +651,22 @@ With `download`, a reader can save the recording. If the view names a sidecar, t
 of the recording and the sidecar's files. If the recording is on another site, the browser saves it
 under the name that server gives, or opens it in the tab.
 
-It also puts Export as VCD or sigrok… in an open view's ⋯ menu. And between cursors A and B it puts
-the scissors, which save that stretch as a recording of its own, with its notes and decoders. Both
-need `tickwave-convert-worker.js` and `tickwave-convert.wasm` beside `tickwave.js`. Your readers
-only load them if they press Export or Save.
-
 #### Its size
 
-A view is as wide as the text around it. Open, it's as tall as its rows need, but no more than 540
-px, the foot and what opens over it included: rows that need more scroll inside it, under the time
-axis. A view with `open` grows to that height as it loads. If the page under it mustn't move, give
-it a `min-height` in your CSS. Give it a `height` and it keeps to that, however many rows it has.
+A view is as wide as the text around it. Open, it's as tall as its rows, and the card of what's
+selected comes under them. If you cite an item, those are only the rows it's about, with a line that
+opens the others, so a view on an item is a small one. For a recording with many channels, name the
+ones your text is about in `channels`.
 
-With `wheel="zoom"`, for a view that is the page rather than a figure in one, there is no such limit.
+A view with `open` grows to that height as it loads. If the page under it mustn't move, give it a
+`min-height` in your CSS. Give it a `height` and it keeps to that, and the rows scroll inside it,
+under the time axis.
 
 A view draws some 800 analog rows or 2,300 digital ones at most. With more than that it says how many
 it shows, and `channels` picks others.
 
-Where the page scrolls a view's rows, the strip and the time axis under it stay at the window's top
-while the rows go by. If your page has a sticky header, set `--tickwave-toolbar-top` to that header's
-height.
+Where the page scrolls a view's rows, its time axis stays at the window's top while the rows go by.
+If your page has a sticky header, set `--tickwave-toolbar-top` to that header's height.
 
 ### `<tickwave-inset>`
 
@@ -894,7 +896,7 @@ browser's own colours for any that your page doesn't set:
 | `--series-<name>` | the traces, with `series="<name>"`, and a trace in a shared row whose sidecar names that series |
 | `--font-text`, `--font-figures` | labels; the readouts' figures |
 | `--tickwave-line-weight` | how thick the traces are, in pixels, 1.5 unless you set it. The chart doesn't read it |
-| `--tickwave-toolbar-top` | how far under the window's top a view's strip stops as the page scrolls: any CSS length, 0 unless you set it. `none` is 0 too |
+| `--tickwave-toolbar-top` | how far under the window's top a view's time axis stops as the page scrolls: any CSS length, 0 unless you set it. `none` is 0 too |
 
 If your page doesn't set a series' colour, the trace takes the one its recording has stored, and ink
 if it has none. The elements follow your page when it goes from light to dark, whether that's the
@@ -941,16 +943,17 @@ give it.
 
 - **A closed view**: `summary`, `title`, `facts` (each fact in it is a `fact`, and also
   `fact-length`, `fact-channels` or `fact-size`, with a `fact-separator` between two),
-  `open-button`, `download-button`, `download-menu-button`, `download-menu`, `download-link` and
-  `download-note`.
-- **An open view**: `viewer`, `corner` (the buttons at the strip's left), `strip` (the whole
-  recording, over the time axis), `cursor-flag` and in it `cursor-time` (the field with its time),
-  `cursor-tools` (what's between the flags) and each `cursor-tool` in it, `plot`, `hint`, `reading`
-  (the label at the pointer), `row-name` (what stands before a row's trace, with its `row-grip`,
-  `fold-button` and `row-reading`), `row-handle`, `add-row` (the button under the rows),
-  `rows-below` (what says that rows are left under the shelf), `keys-dialog` (the list of the keys)
-  and `notice`.
-- **A view's foot and shelf**: `foot`, each `foot-button` in it, `shelf`, in it `list`, with
+  `open-button`, `open-page-button` (Open in tickwave, on an open one), `download-button`,
+  `download-menu-button`, `download-menu`, `download-link` and `download-note`.
+- **An open view**: `viewer`, `corner` (the buttons at the time axis's left) and in it
+  `errors-button`, `cursor-flag` and in it `cursor-time` (the field with its time), `cursor-tools`
+  (what's between the flags) and each `cursor-tool` in it, `plot`, `hint`, `reading` (the label at
+  the pointer), `row-name` (what stands before a row's trace, with its `fold-button` and
+  `row-reading`), `rows-below` (what says that rows are left under what's in sight), `shelf` and in
+  it `details`, the card of what's selected, and `notice`.
+- **A view with `shaping`**: `strip` (the whole recording, over the time axis), `row-grip`,
+  `row-handle`, `add-row` (the button under the rows), `keys-dialog` (the list of the keys), and its
+  foot and shelf: `foot`, each `foot-button` in it, `shelf`, in it `list`, with
   `list-kinds`, `list-find` and `list-rows`, and `details`, the card of what's selected (the one
   kept beside it is a `details` too, and also `kept`); and what's measured: `measure`, what each
   channel does from A to B; and over the list of the time between two wires `spread`, its bars, with
@@ -1009,7 +1012,7 @@ in these tables:
 
 | Method or property | Does |
 |---|---|
-| `show(id, span?)` | opens the view at an annotation or a decoded item's citation, over `span` (`{start, end}` in ticks) if one is given. Resolves once it has drawn |
+| `show(id, span?)` | opens the view at an annotation or a decoded item's citation, with its card, over `span` (`{start, end}` in ticks) if one is given. Resolves once it has drawn |
 | `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its shelf, brings it into sight as far as the screen holds it, from its top, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
@@ -1027,7 +1030,7 @@ in these tables:
 | `groups` | channels that belong together, such as the recordings of a merge: `[{name, channels}]`, the channels by name. Each group's rows sit under a head row with its name. While the view shapes, a channel's grip moves its row only among its own group's rows |
 | `aligns` | each group's alignment, by its name: the ticks all its channels are moved by, later when positive, on top of each channel's own offset. Setting it moves the groups it names |
 | `names` | the name each channel shows under, by its recorded name: `{recorded: shown}`, as the Open page sets it while a reader types a new name. The names column, the summary's facts, what's measured from A to B, the controls' accessible names and the decoder dialog's channel choices give it. Everything else keeps the recorded name: the recording, `shape`, `groups`, `channels`, the sidecar's annotations and the events, but for `tickwave-summary`, which gives the facts as shown, and `tickwave-persistences`, whose labels name channels as shown. A name left empty, or the recorded one, shows the recorded name. Setting `shape` leaves it |
-| `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads; with no `annotations`, the includes are the recording's bundled files. The view redraws the annotations and keeps its place and its cursors. Its `[[decode]]` tables bind the decode again where they differ from those it decodes; a page can write each `tickwave-recipe` back into the text as it fires, and a change's tables bind nothing, even where the text comes after the reader's next change. While it is set, the annotation lane shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
+| `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads; with no `annotations`, the includes are the recording's bundled files. The view redraws the annotations and keeps its place and its cursors. Its `[[decode]]` tables bind the decode again where they differ from those it decodes; a page can write each `tickwave-recipe` back into the text as it fires, and a change's tables bind nothing, even where the text comes after the reader's next change. With `shaping`, the annotation lane then shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
 | `summary` | the recording's own `title` and `facts`, the facts as one line, and `matches`: whether the text the page wrote matches them. Null until the view has read what they need. The title is whole here, where the view shows its first 1,000 characters |
 | `selectedItem` | the item selected on a track, `{citation, analysis, kind, start, end, label}`: its citation, its analysis's id, its kind, its start and end in ticks and its fullest label. The property is null when nothing is selected. An open item has an `end` key with value null. It stays null if a gap or the recording's end cuts the item short. Check for null before using `end` as a tick. JavaScript treats null as zero in arithmetic. Setting it to a citation, or to another view's `selectedItem`, selects that item and moves the plot to it, as a row of a list does, first to a window narrow enough for the decode to hold it at the view's width where the view is zoomed out; until the decode has found it, it reads as it did. A citation the decode can't find there leaves it null, and the shelf says why. Set before the decode binds, it applies once it has. Null clears the selection |
 | `recipe` | the view's `[[decode]]` tables as TOML, with the reader's changes, or null where the view decodes nothing. Setting it takes what the tables given say: each analysis's settings, analyses added, and analyses left out or given another decoder, version or inputs under the same id; the tracks are laid out for them, and the selection stays unless its analysis is left out. It is read again once the change has decoded its analysis over a window that holds it: where the change leaves no such item, it goes, and the shelf says why. Every table is checked before any of it is taken, so tables with any the decoders refuse, such as a decoder this tickwave hasn't, a channel the recording hasn't, a setting out of its range, or an id a generator of the sidecar has as its name, leave the decode as it was: the view's notice says why, as a `tickwave-error`. Setting it fires no `tickwave-recipe`. Set before the decode binds, it applies once it has |
@@ -1137,12 +1140,13 @@ The CSS variables are read as follows:
   role's weight adds to it. Rules, axes and markers stay a pixel wide.
 - `--tickwave-role-<name>-dash` has to add up to at least 1.
 - The overlaid traces' dashes scale with the line's width.
-- `--tickwave-toolbar-top` is for a view whose rows go with the page. In one whose rows scroll in it,
-  the strip stands over them, and it all goes with the page. Past the plot's foot the strip goes with
-  the plot, so it hides none of the rows. The strip and the axis under it have the viewer's
-  background, which `::part(viewer)` sets, and a hairline in `--hair` under them, which takes no
-  height and shows only while rows can pass under it. With the names over their rows, the corner's
-  line over the strip goes with the page.
+- `--tickwave-toolbar-top` is for a view whose rows go with the page. In one whose rows scroll in
+  it, the time axis stands over them, and it all goes with the page. Past the plot's foot the axis
+  goes with the plot, so it hides none of the rows. With `shaping` the strip is over the axis, and
+  they go together. The strip and the axis under it have the viewer's background, which
+  `::part(viewer)` sets, and a hairline in `--hair` under them, which takes no height and shows only
+  while rows can pass under it. With the names over their rows, the corner's line over the strip
+  goes with the page.
 
 Each field of a role's look comes from the page's property where it sets one, then from the role's
 declaration. A colour neither gives comes from the role's place in the order of declarations: the
@@ -1164,9 +1168,9 @@ three significant figures, its channels and its size, with an Open button beside
 some of the channels names those out of the recording's, as "2 of 3 channels: TCKC, TMSC", and gives
 the length they span. Once it scrolls into view, it fetches the recording's footer and, where the
 page names no channels, the stored view a sidecar or a bundle may give, and nothing else. Open, all
-of that stays, and the button reads Close. Below it come a strip with the whole recording (The
-strip, below), the time axis, the annotations, the rows (The rows, below), and the foot (The foot
-and the shelf, below). The button keeps the focus, and names its recording to a screen reader.
+of that stays, and the button reads Close. Below it come the time axis, the annotations and the rows
+(The rows, below), which rise into place as the first of them is drawn. The button keeps the focus,
+and names its recording to a screen reader.
 
 A page can write the title and the facts itself, as spans with `slot="title"` and `slot="facts"`
 (The title and the facts, above), and the view shows the page's text in place of its own. Once the footer is in, it
@@ -1177,6 +1181,29 @@ facts, compares, and sends its summary. A sidecar that doesn't read leaves the f
 channel. The view shows the first 1,000 characters of a longer title. `summary` gives it whole.
 `summary` and the `tickwave-summary` event say that the view has compared, so a page's check can
 tell a match from a view whose footer never came.
+
+### A view in a page
+
+A view in a page is for reading. The rest of this part describes the view the Open page has, with
+all its tools, and a view with `shaping` is the same. One in a page has these of them:
+
+- **Beside its name**, Open in tickwave while it's open. The link takes the recording and its
+  sidecar to the Open page, with the span on screen, the item or the note selected and the
+  persistence view shown, as they are when it's pressed or takes the focus. It isn't there for a
+  file of the reader's own, nor for an address the Open page can't read.
+- **At the time axis's left**, back, forward and the whole recording, and how many errors its
+  decoders found, which goes to the first of them. In a view under 640 px wide they're a line over
+  the axis, which comes with the first of them that has anywhere to go. If that's as the window
+  moves, the page scrolls by its height, so the rows stay where they are.
+- **The rows**, whole, and no strip over them. A decoder's name is text. The annotations take one
+  line or two, as many as overlap anywhere in the recording, and no room where none is on a channel
+  shown.
+- **Cursors A and B**, with the time between them and the ×.
+- **The card** of the item or the note selected, with its cells, its figures and its text, and a ×
+  to put it away. The rows stay where they are as it comes and goes.
+
+It has no foot, lists, find, ⋯ or form, and no key for them. None of those is made and hidden, and
+nothing is counted or decoded for them.
 
 ### How a view starts
 
@@ -1239,9 +1266,9 @@ Alt with an arrow to go back or forward.
 Each channel has a row, and so does each decoder the recording comes with. A decoder's row stands
 where the first of its wires would, and takes its wires in: it shows what the decoder reads there,
 with the wires' names after its own. The chevron before its name opens it on its wires, its other
-rows and its bits, and shuts it again. Decoders that share a wire, or read one another's items, are a
-tree under one set of wires, joined by lines at the left. In a page's article, which is any view
-without `wheel="zoom"`, a decoder's wires always have rows, and the chevron opens the rest.
+rows and its bits, and shuts it again. Decoders that share a wire, or read one another's items, are
+a tree under one set of wires, joined by lines at the left. In a page, a decoder's wires always have
+rows, and the chevron opens the rest.
 
 The names column is 232 px wide where the view has 860 px or more, and 176 px down to 640. Under
 that, each name stands on a line of its own over its row. A name that doesn't fit is cut, and shows
@@ -1266,7 +1293,7 @@ other `channels`, and an open or shut decoder keeps its place.
 The time axis and the annotations stay in sight while the rows scroll, in the view or with the page.
 
 Where a page cites a decoded item (`reveal()`, `show()`, or `window` with the item's citation or an
-alias of it), a view in an article shows the wires that item's decoder reads, the item's row and its
+alias of it), a view in a page shows the wires that item's decoder reads, the item's row and its
 bits, and one line for the rest, such as "5 more", which opens it all. Fewer shuts it again.
 
 ### An analog row's scale
@@ -1377,9 +1404,9 @@ chart have no strip.
 What the view shows is a raised piece of the strip, at least 10 pixels wide, with a curve from each
 of its ends to that end of the plot. Drag the piece to move along the capture, or an end of it to
 change where the view starts or ends. A press beside it brings the view there, and goes on as a
-drag. The wheel over the strip does what it does over the plot, about the time under the pointer: in
-an article it scrolls the page until the reader has pressed in the view. A finger takes the piece
-and its ends too, and one that starts beside it and moves up or down scrolls the page.
+drag. The wheel over the strip does what it does over the plot, about the time under the pointer:
+without `wheel="zoom"`, it scrolls the page until the reader has pressed in the view. A finger takes
+the piece and its ends too, and one that starts beside it and moves up or down scrolls the page.
 
 The strip is one Tab stop, a slider to a screen reader, whose value reads "259.900 ms to 260.700 ms
 of 1.250 s". With the focus on it, the left and right arrows move by a tenth of what's shown, or by
@@ -1644,7 +1671,7 @@ and a name. A decoder's count is of the items in the row that stands for it, and
 characters, such as a UART, gives a count only where there are none. The counts come from the decode
 record, or from the pass as it goes, and one still going has a line under it that fills. A decoder
 that broke a rule and was stopped has a mark for that. Nothing is decoded for the foot alone. Where
-there isn't the room, the names go before the counts, and then the line scrolls sideways.
+there isn't the room, the names go under the counts, and then the line scrolls sideways.
 
 A press on an entry opens its list in a shelf over the foot, and a second press shuts it. The rows
 stay where they stood, and a line at their foot says how many are left under the shelf and scrolls
@@ -1653,11 +1680,10 @@ the shelf puts them back. A view with few rows grows for the shelf, and the page
 entry pressed stays under the pointer, but no further than keeps the view's top on screen.
 
 The shelf is as tall as what's in it, up to a bit under half the view, or less where that would
-leave the rows under 100 px, and up to 200 px in an article's view. Find, A to B and a list
-still being decoded take all of that at once, as they grow. Drag its upper edge to give it another
-height, or use the arrow keys on it, and a double click gives it back its own. An item or a note
-selected stands in full at the shelf's right, or in place of the list in a view under 900 px wide.
-An inset and a closed view have no foot.
+leave the rows under 100 px. Find, A to B and a list still being decoded take all of that at once,
+as they grow. Drag its upper edge to give it another height, or use the arrow keys on it, and a
+double click gives it back its own. An item or a note selected stands in full at the shelf's right,
+or in place of the list in a view under 900 px wide. An inset and a closed view have no foot.
 
 #### A list
 
@@ -1721,11 +1747,12 @@ something is typed, nothing is fetched or decoded for it.
 #### What's selected
 
 What's selected has a card. An item's parts are cells on it, in their order, joined to the item on
-the plot by two lines. A cell has the part's value and, under it, its name, with a line along its top
-that shows who drives the wire then. It's as wide as its time, but no narrower than its words, and
-cells that don't fit scroll sideways. A part with an error has the cross, and says what went wrong.
-The pointer on a cell lights its stretch of the plot. A press selects the part, or brings the stretch
-into view, and opens a sequence, such as a transaction's bytes, element by element.
+the plot by two lines. A cell has the part's value and, under it, its name, with a line along its
+top that shows who drives the wire then. It's as wide as its time, but no narrower than its words,
+and cells that don't fit scroll sideways. A part with an error has the cross, and says what went
+wrong. The pointer on a cell lights its stretch of the plot. A press selects the part, or brings the
+stretch into view, and opens a sequence, such as a transaction's bytes, element by element, in a row
+that hangs from the cell.
 
 Under the cells are the item's figures, the notes on it with what they measure, the values it
 couldn't know and why, the items it names and those that read it. **At the same moment** draws what

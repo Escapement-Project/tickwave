@@ -86,7 +86,7 @@ const lane = (view: Locator) =>
 test("a page that only shows a recording has no way to write: no Note on an item, nor a mark that changes a note or takes it out", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.route("**/fixtures/uart.annotations.toml", (route) => route.fulfill({ body: SIDECAR, contentType: "application/toml" }));
-  await page.goto(`/e2e/pages/view.html?open&src=${UART}&annotations=fixtures/uart.annotations.toml`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=${UART}&annotations=fixtures/uart.annotations.toml`);
   const view = page.locator("#v");
   for (const from of ["tx", "notes"]) {
     await openList(view, from);
@@ -409,9 +409,7 @@ test("a note with nothing in it isn't added, and says so on the card", async ({ 
 
 test("a note a program wrote takes one of the reader's own beside it, which names it and shows its words where it has none", async ({ page }) => {
   const view = await open(page, SWD);
-  await openList(view, "notes");
   await view.evaluate((v) => (v as unknown as Viewer).show("swd/read/377094557"));
-  await rows(view).and(view.locator('[aria-selected="true"]')).click();
   const says = (await heading(view).textContent())!;
   for (const name of ["Change the note", "Remove the note"]) await expect(mark(view, name)).toBeHidden();
   await mark(view, "Note").click();

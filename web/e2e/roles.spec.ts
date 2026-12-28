@@ -54,7 +54,7 @@ test("a sidecar's stored view sets the channels, the span and the trace's colour
 test("the channels a stored view hides show from the menu, under its own, and hide again, the window staying where it is", async ({ page }) => {
   const toml = `${readFileSync("fixtures/identify-swd.annotations.toml", "utf8")}\n[view]\nchannels = ["SWDIO"]\nstart = "377.09 ms"\nend = "377.25 ms"\n`;
   await page.route("**/fixtures/stored.annotations.toml", (route) => route.fulfill({ contentType: "text/plain", body: toml }));
-  await page.goto("/e2e/pages/view.html?open&annotations=fixtures/stored.annotations.toml");
+  await page.goto("/e2e/pages/view.html?open&editor&annotations=fixtures/stored.annotations.toml");
   const view = page.locator("#v");
   await ready(view);
   await expect.poll(() => window_(view)).toEqual({ start: 377_090_000, end: 377_250_000 });
@@ -78,7 +78,7 @@ test("a wire's roles stand under its name, or beside it on a phone and in an art
   await watchKeys(page);
   const names = ["probe", "target", "neither"];
   const labelled = names.map((n) => `${n} drives`);
-  for (const [width, query, words] of [[1280, "", names], [1280, "&style=max-width:%20700px", names], [640, "", labelled], [390, "", names], [320, "", names]] as const) {
+  for (const [width, query, words] of [[1280, "", names], [1280, "&style=max-width:%20700px", names], [640, "", labelled], [350, "", names], [320, "", names]] as const) {
     await page.setViewportSize({ width, height: 800 });
     await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}${query}`);
     const view = page.locator("#v");
@@ -126,7 +126,7 @@ function runsOf(page: Page, rgb: [number, number, number]): Promise<number> {
     let runs = 0;
     let inRun = false;
     // Past the names, by whose wire stands its key.
-    const column = parseFloat(v.shadowRoot!.querySelector<HTMLElement>(".corner")!.style.getPropertyValue("--column"));
+    const column = parseFloat(getComputedStyle(v.shadowRoot!.querySelector(".corner")!).getPropertyValue("--column"));
     for (let x = Math.ceil((column * width) / canvas.clientWidth); x < width; x++) {
       let hit = false;
       for (let y = 0; y < height && !hit; y++) {

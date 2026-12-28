@@ -230,13 +230,13 @@ main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px va
 html:not(.js) .needs-script { display: none; }
 tickwave-view { margin: 12px 0; }
 /* An open view the page holds the room of, so nothing below it moves as it loads: its summary from
-   the slotted title and facts, and under it, room for the strip, the axis, the rows, the button
-   under them and the foot, as SWCLK and SWDIO lay out, their names beside them or, in a view under
-   640 px wide, over them. Before tickwave.js defines it, a margin holds that room; once it is
-   defined, a floor under its viewer does, until it has first drawn (site.ts adds .laid), as a floor
-   left in place would stretch a row the reader shortens. */
-.held { --held: 310px; }
-@media (max-width: 696px) { .held { --held: 398px; } }
+   the slotted title and facts, and under it, room for the axis and the rows, as SWCLK and SWDIO lay
+   out, their names beside them or, in a view under 640 px wide, over them. Before tickwave.js
+   defines it, a margin holds that room; once it is defined, a floor under its viewer does, until it
+   has first drawn (site.ts adds .laid), as a floor left in place would stretch a row the reader
+   shortens. */
+.held { --held: 178px; }
+@media (max-width: 697px) { .held { --held: 222px; } }
 .js tickwave-view.held:not(:defined) { margin-bottom: calc(12px + var(--held)); }
 .js tickwave-view.held:not(.laid)::part(viewer) { min-height: var(--held); }
 /* The overview cites a capture whose probe it does not name: probe-driven lines in secondary ink,

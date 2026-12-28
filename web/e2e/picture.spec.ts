@@ -56,7 +56,7 @@ async function saved(page: Page, view: Locator, canvas: string): Promise<{ png: 
 }
 
 test("the plot is saved as it stands on the viewer's background, without the pointer's row lit", async ({ page }) => {
-  await page.goto("/e2e/pages/view.html?open&src=fixtures/identify-swd.4k.tickwave");
+  await page.goto("/e2e/pages/view.html?open&editor&src=fixtures/identify-swd.4k.tickwave");
   await page.addStyleTag({ content: "#v { --surface: rgb(20, 40, 60); }" });
   const view = page.locator("#v");
   await settled(view);
@@ -86,7 +86,7 @@ test("the plot is saved as it stands on the viewer's background, without the poi
 });
 
 test("a persistence view is saved as its fold stands", async ({ page }) => {
-  await page.goto("/e2e/pages/view.html?open&src=fixtures/persistence-analog.bundle.tickwave&persistence=rails");
+  await page.goto("/e2e/pages/view.html?open&editor&src=fixtures/persistence-analog.bundle.tickwave&persistence=rails");
   const view = page.locator("#v");
   await settled(view);
   expect(await saved(page, view, ".persistence > canvas")).toMatchObject({ name: "persistence-analog.bundle.png", size: [0, 0], axis: 0, differ: 0 });

@@ -5,7 +5,8 @@
 <title>Aliases of decoded items: a view, a reference and insets of one recording</title>
 <!--
   ?src=  the recording, relative to web/ (default fixtures/swd-long-aliases.record.tickwave)
-  ?view  a view of it, #v, open; ?view=closed, closed; ?window= its window attribute
+  ?view  a view of it, #v, open; ?view=closed, closed; ?window= its window attribute;
+         ?editor  with the full tools, as on the Open page
   ?ref=ID  a reference to annotation ID, #r, for #v where there is one
   ?inset=ID  an inset of annotation ID, #i0, #i1, ... for each
   ?details=ID  an inset of annotation ID, #d0, in a closed <details>, #d
@@ -26,6 +27,7 @@ const make = (name, attributes) => {
 const body = document.body;
 if (q.has("view")) {
   const view = make("tickwave-view", { id: "v", src });
+  view.editor = q.has("editor");
   if (q.get("view") !== "closed") view.setAttribute("open", "");
   if (q.get("window")) view.setAttribute("window", q.get("window"));
   body.append(view);

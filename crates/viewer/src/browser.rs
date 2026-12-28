@@ -1,5 +1,5 @@
 //! What is on the screen, in the reader's browser: a recording read by its address on tickwave's
-//! Open page, by the link that page's Share makes (site/link.ts, held to testdata/view/link.json
+//! Open page, by the link that page's Share makes (web/src/link.ts, held to testdata/view/link.json
 //! too), and a file by the `tickwave open` command, which serves it until it is stopped.
 
 use std::ffi::{OsStr, OsString};

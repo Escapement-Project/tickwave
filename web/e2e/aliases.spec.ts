@@ -195,7 +195,7 @@ test.describe("a view", () => {
   });
 
   test("steps through aliases with the annotations, and window= and show() bring one into view", async ({ page }) => {
-    await open(page, `view&window=late-read`);
+    await open(page, `view&editor&window=late-read`);
     const view = page.locator("#v");
     await settled(view);
     // Opened while the pass was behind it, at its anchor, which its item holds.

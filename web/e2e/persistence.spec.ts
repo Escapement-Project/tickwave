@@ -11,6 +11,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { rowNames } from "./rows.ts";
 
 const BUNDLE = "fixtures/persistence.bundle.tickwave";
 
@@ -34,8 +35,8 @@ interface Seen {
   cursors: number;
 }
 
-async function open(page: Page): Promise<Locator> {
-  await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}`);
+async function open(page: Page, query = ""): Promise<Locator> {
+  await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}${query}`);
   const view = page.locator("#v");
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await view.evaluate((v) => (v as View).settled());
@@ -114,7 +115,7 @@ test("the plot's name says where a fold stands as it starts and as it ends, whil
 });
 
 test("a view shows a persistence table in its plot's place, its key counting in place as the fold grows, and the timeline back as it was once the attribute goes", async ({ page }) => {
-  const view = await open(page);
+  const view = await open(page, "&editor");
   const before = await heights(view);
   const window = await view.evaluate((v) => (v as View).window);
   const plot = view.locator('[part="plot"]');
@@ -174,7 +175,7 @@ test("a view shows a persistence table in its plot's place, its key counting in 
   expect((await seen(page)).errors).toEqual([]);
 });
 
-test("a persistence view keeps its height while the page changes the timeline under it, and the timeline takes it back", async ({ page }) => {
+test("a persistence view keeps its height while the page changes the timeline under it, and the timeline is as high as its rows once it goes", async ({ page }) => {
   const view = await open(page);
   await view.evaluate((v) => v.setAttribute("persistence", "data"));
   await view.evaluate((v) => (v as View).settled());
@@ -186,8 +187,10 @@ test("a persistence view keeps its height while the page changes the timeline un
   expect(await heights(view)).toEqual(held);
   await view.evaluate((v) => v.removeAttribute("persistence"));
   await view.evaluate((v) => (v as View).settled());
-  expect(await heights(view)).toEqual(held);
-  expect(await view.evaluate((v) => v.shadowRoot!.querySelectorAll('[part="row-handle"]').length)).toBe(1);
+  const [whole, plot] = await heights(view);
+  expect(whole).toBeLessThan(held[0] - 40);
+  expect(plot).toBe(await view.locator(".drawing").evaluate((c) => c.getBoundingClientRect().height));
+  expect(await rowNames(view)).toEqual(["SWCLK", "SWD"]);
 });
 
 test("in a view the page gives a height, a persistence view fills it, and follows it", async ({ page }) => {
@@ -622,7 +625,7 @@ test("a face turn shades the fold again in the new face's colours, with no refol
 });
 
 test("a table's analog traces share a row on their scale, its digital one a row of its own, and an annotation's kind anchors a fold", async ({ page }) => {
-  await page.goto("/e2e/pages/view.html?open&src=fixtures/persistence-analog.bundle.tickwave");
+  await page.goto("/e2e/pages/view.html?open&editor&src=fixtures/persistence-analog.bundle.tickwave");
   const view = page.locator("#v");
   await expect.poll(() => view.evaluate((v) => (v as View).persistences), { timeout: 20_000 }).toEqual([
     { id: "rails", label: "V5 / V3 / EN / V1" },

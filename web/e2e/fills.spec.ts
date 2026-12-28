@@ -6,7 +6,7 @@
 import { test, expect } from "@playwright/test";
 import { rowMiddle } from "./rows.ts";
 
-const VIEW = "/e2e/pages/view.html?open&src=fixtures/identify-jtag.tickwave";
+const VIEW = "/e2e/pages/view.html?open&editor&src=fixtures/identify-jtag.tickwave";
 
 /** A row's pixel columns right of its words, each as its alphas from under the rule at the row's top
  * to its bottom. */
@@ -76,7 +76,7 @@ test("a crowded row its notes split into stretches puts and draws each line widt
   // 40 ms of identify-swd: SWCLK and SWDIO crowd, and the sidecar paints the probe's and the
   // target's turns, the target's heavier, so each row's stretches take turns at a line width's
   // fills and another's.
-  await page.goto(`/e2e/pages/view.html?open&src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&window=${encodeURIComponent("357ms 397ms")}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&window=${encodeURIComponent("357ms 397ms")}`);
   const view = page.locator("#v");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
