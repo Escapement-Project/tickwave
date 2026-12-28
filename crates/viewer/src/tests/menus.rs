@@ -496,8 +496,8 @@ fn a_selected_stretch_is_saved_as_a_recording() {
     );
 
     let capture = app.capture.as_mut().unwrap();
-    // Around the note, which is in the middle of the row with its name.
-    capture.set_selection(Some(200_000_000..262_000_000));
+    // The note is somewhere about the middle, as the plot lies in the window.
+    capture.set_selection(Some(100_000_000..400_000_000));
     let to = dir.path().join("part.tickwave");
     crate::testing::set_save_to(&ctx, to.clone());
     from_menu(&mut app, &ctx, "File", words);
@@ -512,7 +512,7 @@ fn a_selected_stretch_is_saved_as_a_recording() {
     assert_eq!(shown, dir.path().join("identify-swd.tickwave"));
     let part = std::fs::File::open(to).unwrap();
     let part = crate::annotation_bundle::footer(&part).unwrap();
-    assert_eq!(part.header.length, 62_000_000);
+    assert_eq!(part.header.length, 300_000_000);
 }
 
 /// Ctrl+N and New window each start one, however long the key is held.
