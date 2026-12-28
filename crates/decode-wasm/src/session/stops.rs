@@ -119,6 +119,7 @@ fn answered(s: &mut Session, start: i64, end: i64) -> Value {
         columns: None,
         bit: None,
         drawn: true,
+        around: None,
     })
     .unwrap();
     settle(s);
@@ -201,6 +202,7 @@ fn an_answer_ahead_of_the_pass_says_nothing_of_a_stop() {
         columns: None,
         bit: None,
         drawn: true,
+        around: None,
     })
     .unwrap();
     while s.deriving() {

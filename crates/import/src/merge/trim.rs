@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 
 use escapement_tickwave_format::annotations::{self, Analysis, Citation, Included, exact_ticks};
@@ -26,6 +26,26 @@ use super::{
 };
 use crate::convert::Progress;
 
+/// Where `trim` writes: a file, or bytes in memory. Bundling the sidecar replaces the end of what
+/// was written before it.
+pub trait Output: Read + Write + Seek {
+    /// Takes away what lies past `size`.
+    fn cut_to(&mut self, size: u64) -> io::Result<()>;
+}
+
+impl Output for fs::File {
+    fn cut_to(&mut self, size: u64) -> io::Result<()> {
+        self.set_len(size)
+    }
+}
+
+impl Output for io::Cursor<Vec<u8>> {
+    fn cut_to(&mut self, size: u64) -> io::Result<()> {
+        self.get_mut().truncate(size as usize);
+        Ok(())
+    }
+}
+
 /// What `trim` wrote.
 pub struct Trimmed {
     pub header: Header,
@@ -36,16 +56,16 @@ pub struct Trimmed {
     pub notes: Vec<Note>,
 }
 
-/// Writes the ticks `stretch` of the recording `open` gives into `out`, an empty file, with what of
+/// Writes the ticks `stretch` of the recording `open` gives into `out`, which is empty, with what of
 /// its sidecar lies there bundled in it. `name` is what the file is to be called. `open` is called
 /// twice where the stretch cuts a digital channel. As in `merge`, `progress` may stop it, and `out`
 /// then holds nothing to keep.
-pub fn trim(
+pub fn trim<F: Output>(
     open: &dyn Fn() -> Result<Input, Error>,
     stretch: Range<i64>,
     name: &str,
     progress: &dyn Progress,
-    out: &mut fs::File,
+    out: &mut F,
 ) -> Result<Trimmed, Error> {
     let input = open()?;
     let stem = name.strip_suffix(".tickwave").unwrap_or(name).to_owned();
@@ -404,7 +424,11 @@ fn time_text(tick: i64, timebase: Ratio) -> Option<String> {
 }
 
 /// Bundles `files` in the recording `file` holds, which bundles nothing yet.
-fn bundle(file: &mut fs::File, files: BTreeMap<String, String>, level: i32) -> Result<(), Error> {
+fn bundle(
+    file: &mut impl Output,
+    files: BTreeMap<String, String>,
+    level: i32,
+) -> Result<(), Error> {
     let io = |e| Error::Io("the new recording".into(), e);
     let size = file.seek(SeekFrom::End(0)).map_err(io)?;
     let from = size.saturating_sub(FIRST_READ as u64);
@@ -422,12 +446,12 @@ fn bundle(file: &mut fs::File, files: BTreeMap<String, String>, level: i32) -> R
     let Tail::Append { keep, tail } = tail else {
         unreachable!("a file with no annotations has no parts among its data");
     };
-    file.set_len(keep).map_err(io)?;
+    file.cut_to(keep).map_err(io)?;
     file.seek(SeekFrom::Start(keep)).map_err(io)?;
     file.write_all(&tail).map_err(io)
 }
 
-fn read(file: &mut fs::File, at: u64, length: u64) -> Result<Vec<u8>, Error> {
+fn read(file: &mut impl Output, at: u64, length: u64) -> Result<Vec<u8>, Error> {
     let mut bytes = vec![0; length as usize];
     let sought = file.seek(SeekFrom::Start(at));
     let read = sought.and_then(|_| file.read_exact(&mut bytes));

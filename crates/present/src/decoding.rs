@@ -30,14 +30,16 @@ pub mod settings;
 #[cfg(test)]
 mod stops;
 mod walk;
+mod wrongs;
 
 pub use foot::{Count, Entry, Opens, foot};
 pub use offers::{Adds, Offer};
 pub use reads::{Own, Read, ReadOf, Unread};
 pub use search::{Common, Group, Hit, Search, SearchFor, SearchPlan};
 pub use walk::Walked;
+pub use wrongs::Wrongs;
 
-use crate::{Density, Labels, Reach, condition, time};
+use crate::{Density, Labels, Reach, condition, driver_paint, time};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
 use escapement_tickwave_decode::record::{HOST_VERSION, Reading};
 use escapement_tickwave_decode::{
@@ -201,6 +203,21 @@ pub struct Asked {
     pub per_second: f64,
 }
 
+impl Asked {
+    /// A window that reaches over `around` too, its items as crowded as in this one: for what a
+    /// card says of an item that is shown (`moment::reach`), where that `derives`.
+    pub fn reaching(&self, around: &Range<i64>) -> Self {
+        let long = |w: &Range<i64>| w.end.saturating_sub(w.start).max(1) as f64;
+        let window = self.window.start.min(around.start)..self.window.end.max(around.end);
+        let width = f64::from(self.width) * long(&window) / long(&self.window);
+        Self {
+            window,
+            width: width as f32,
+            ..self.clone()
+        }
+    }
+}
+
 /// How a decode runs. `Default`: a 64 MiB checkpoint budget, a repaint at most every 100 ms while
 /// the pass runs, and `LIST_ITEMS_AT_MOST` items in a span the List decodes.
 #[derive(Clone, Debug)]
@@ -355,6 +372,8 @@ pub struct Running {
     /// What a reader typed finds (`find_matches`) and the capture's errors (`find_errors`), by `SearchFor`,
     /// where its host asked for them.
     searches: [Option<Search>; 2],
+    /// The errors a reader expects (`expect`): each group in the order it was named.
+    expected: Vec<Common>,
     /// Whether its host fetches the recording's bytes ahead (`DecodeOptions::fetches`).
     fetches: bool,
     /// The analyses as bound, and the registry they bind through: what an alias's channels and
@@ -601,6 +620,7 @@ impl Running {
             listing: None,
             walk: None,
             searches: [None, None],
+            expected: vec![],
             fetches: options.fetches,
             recipe: recipe.clone(),
             registry: registry.clone(),
@@ -1259,6 +1279,24 @@ impl Running {
         crate::painted((self.lanes.iter()).map(|l| (self.host.definition(l.id), tables(l.id))))
     }
 
+    /// The channel that lane `k` paints (`painted`), and who drove it over `span` of the axis,
+    /// stretch after stretch, by their roles' names. None where it paints none, or the items that
+    /// `window` holds don't say.
+    pub fn drivers(
+        &self,
+        k: usize,
+        window: &Range<i64>,
+        span: &Range<i64>,
+    ) -> Option<(String, Vec<&str>)> {
+        let (channel, _) = self.painted().into_iter().find(|&(_, lane)| lane == k)?;
+        let (lane, drawn) = (&self.lanes[k], self.source(k, window));
+        let (items, counts, schema) = (drawn.items, drawn.density, &lane.schema);
+        let mut by = driver_paint(schema, items, counts, &lane.map, span, f32::INFINITY);
+        by.sort_by_key(|d| d.span.start);
+        let names = by.iter().map(|d| &*schema.roles[usize::from(d.role)]);
+        (!by.is_empty()).then(|| (channel, names.collect()))
+    }
+
     /// Whether lane `k`'s chain is held, the record giving it whole.
     pub fn held(&self, k: usize) -> bool {
         self.host.held(self.lanes[self.lanes[k].root].id)
@@ -1628,6 +1666,15 @@ impl Running {
             Ok(()) => Ok(true),
             Err(NotYet::Unread) => Ok(false),
             Err(NotYet::Failed(why)) => Err(why),
+        }
+    }
+
+    /// Whether `take_in` would leave none of the analyses to its counts over `asked`.
+    pub fn derives(&self, asked: &Asked) -> bool {
+        match self.wanted(asked, None) {
+            Ok(wants) => wants.iter().all(|w| w.skipped.is_none()),
+            Err(NotYet::Unread) => true,
+            Err(NotYet::Failed(_)) => false,
         }
     }
 
@@ -2516,26 +2563,52 @@ impl Running {
         })
     }
 
-    /// What lane `k` draws over `window`: the chain it draws (`Chains::of`) where that meets the
-    /// window, else its summaries and its counts.
-    pub fn source(&self, k: usize, window: &Range<i64>) -> Source<'_> {
-        let lane = &self.lanes[k];
-        let chains = &self.chains[lane.root];
-        let left = chains.to_counts && self.skipped[lane.root].as_ref() == Some(window);
-        let stopped = self.host.stopped(lane.id);
-        let chain = (chains.of(k))
+    /// The stretch of the axis, about `window`, that the items `source` gives of lane `k` were
+    /// derived over: none where it draws its summaries and its counts.
+    pub fn derived_over(&self, k: usize, window: &Range<i64>) -> Option<&Range<i64>> {
+        self.chain_over(k, window).map(|c| &c.axis)
+    }
+
+    /// The part of `reach`, around an item of lane `k`, over which the items about `window` of every
+    /// lane on other wires were derived: empty where one draws its counts, and all of it where
+    /// there is none.
+    pub fn derived_beside(&self, k: usize, reach: &Range<i64>, window: &Range<i64>) -> Range<i64> {
+        let own = self.lanes[k].root;
+        let mut others = (0..self.lanes.len()).filter(|&k| self.lanes[k].root != own);
+        let all = others.try_fold(reach.clone(), |held, k| {
+            match self.derived_over(k, window) {
+                Some(at) => Some(held.start.max(at.start)..held.end.min(at.end)),
+                None => (!self.source(k, window).to_counts).then_some(held),
+            }
+        });
+        all.filter(|held| !held.is_empty())
+            .unwrap_or(reach.start..reach.start)
+    }
+
+    fn chain_over(&self, k: usize, window: &Range<i64>) -> Option<&Chain> {
+        let root = self.lanes[k].root;
+        let chains = &self.chains[root];
+        let left = chains.to_counts && self.skipped[root].as_ref() == Some(window);
+        (chains.of(k))
             .filter(|c| c.axis.start < window.end && window.start < c.axis.end)
             .filter(|c| {
                 !chains.to_counts || (c.axis.start <= window.start && window.end <= c.axis.end)
             })
             .filter(|_| !left)
-            .and_then(|c| {
-                Some((
-                    c,
-                    self.host.window_run(c.id, lane.id)?,
-                    c.densities.get(k)?.as_ref()?,
-                ))
-            });
+    }
+
+    /// What lane `k` draws over `window`: the chain it draws (`Chains::of`) where that meets the
+    /// window, else its summaries and its counts.
+    pub fn source(&self, k: usize, window: &Range<i64>) -> Source<'_> {
+        let lane = &self.lanes[k];
+        let stopped = self.host.stopped(lane.id);
+        let chain = self.chain_over(k, window).and_then(|c| {
+            Some((
+                c,
+                self.host.window_run(c.id, lane.id)?,
+                c.densities.get(k)?.as_ref()?,
+            ))
+        });
         match chain {
             Some((c, run, density)) => {
                 // The chain can come to where its decoder stops before the pass does.

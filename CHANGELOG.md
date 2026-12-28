@@ -106,10 +106,19 @@ What the web viewer measured under the rows is in the line at the foot too, as "
 is set, so the rows have that room. What you select opens beside the list, or in its place on a phone.
 + Row, under the last row's name, adds a decoder or brings back a hidden channel.
 
+In the web viewer, what you select opens as a card. Its parts are laid out in order, joined to their
+place on the plot, and beside them is what the wires, the analog channels and the other decoders did at
+the same moment. From the card you step to the next item, put A and B on its ends, or pin it beside the
+one you select next. A right click on an item copies its value, its citation or a phrase for a page.
+
+In the web viewer, say which errors you expect, such as the NAKs of a bus scan, with the crossed-out
+cross at their group's end or with a right click on one. They don't count as errors then, so the ones
+that matter stand out. That lasts until you reload the page.
+
 For pages that style the parts, `foot`, `foot-button`, `shelf`, `list`, `list-kinds`, `list-rows`,
-`details`, `add-row` and `rows-below` are new. `panel`, `panel-bar`, `panel-body`,
-`list-picker-button`, `list-picker`, and the `list-` and `text-` menus with their buttons are gone,
-and so are `--tickwave-panel-lines` and `--tickwave-panel-beside`.
+`details`, `kept`, `context-menu`, `add-row` and `rows-below` are new. `panel`, `panel-bar`,
+`panel-body`, `list-picker-button`, `list-picker`, and the `list-`, `text-` and `selected-` menus with
+their buttons are gone, and so are `--tickwave-panel-lines` and `--tickwave-panel-beside`.
 
 A decoder is removed in its own dialog, where its track's ⋯ menu did it. For pages that style the
 parts, `track-menu-button` and `track-menu` are gone, and `row-name`, `row-grip`, `fold-button` and

@@ -276,6 +276,7 @@ pub(super) fn sort(kinds: &mut (u64, Vec<Group>), notes: super::Notes<'_>) {
         .map(|(kind, count)| Group {
             of: Common::Words(kind.to_owned()),
             count,
+            expected: false,
         })
         .collect();
     groups.sort_by_key(|g| Reverse(g.count));

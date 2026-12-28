@@ -24,6 +24,12 @@ const PATHS = {
   right: "M6.2 4 10 8l-3.8 4",
   down: "M4 6.2 8 10l4-3.8",
   plus: "M8 3v10M3 8h10",
+  up: "M8 13V3.4M4 7.2 8 3.2l4 4",
+  pin: "M5 2.2h6M6 2.2v4.6L4 9.6h8l-2-2.8V2.2M8 9.6v4.2",
+  addnote: "M2.5 3h11v7.5H8.2L5 13.4v-2.9H2.5zM8 4.8v3.9M6 6.75h4",
+  edit: "M3 13l.8-3.2L10.6 3 13 5.4l-6.8 6.8zM9.3 4.3l2.4 2.4",
+  bin: "M3 4.5h10M6.4 4.5V2.9h3.2v1.6M4.4 4.5l.6 9h6l.6-9",
+  expected: "M4.8 4.8l6.4 6.4M11.2 4.8l-6.4 6.4M1.8 8h12.4",
 } as const;
 
 export type IconName = keyof typeof PATHS;

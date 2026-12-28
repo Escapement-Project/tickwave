@@ -8,7 +8,7 @@ import { reducedMotion } from "../face.ts";
 import { viewCame } from "../host.ts";
 import { fileNameOf } from "../names.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
-import { formatInterval, formatMarksSaid, plainMs } from "../readouts.ts";
+import { formatInterval, formatMarksSaid, measureReading, plainMs } from "../readouts.ts";
 import { findEdge, knownSpan } from "../probe.ts";
 import { Prober } from "../prober.ts";
 import { lowerBound } from "../search.ts";
@@ -16,7 +16,7 @@ import { channelIndex, channelIndices, EASE_MS, Plot, type Hit, type Row, type R
 import type { Track } from "../render/track.ts";
 import type { ValueRange } from "../render/scale.ts";
 import { moveEach, overlaysIn } from "../render/overlay.ts";
-import { named, readingStep, type RecordingInfo } from "../source.ts";
+import { isAbort, named, readingStep, sourceEdges, type RecordingInfo } from "../source.ts";
 import { parseTime, toTicks, type TimeSpec } from "../time.ts";
 import { DRAG_PX, printCss, readingCss, SCALE_CSS, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { browserKey } from "../keys.ts";
@@ -25,10 +25,10 @@ import { isMergePreview } from "../merge-preview.ts";
 import { isRegistered, registeredName, registeredSidecar, WasmSource } from "../wasm/client.ts";
 import { sameKey, type Box, type Picked } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
-import type { AliasState } from "../decode/protocol.ts";
+import type { AliasState, ItemAt, Selected } from "../decode/protocol.ts";
 import { loadDecoders, rank } from "../decode/client.ts";
 import { CHANGING } from "./changing.ts";
-import type { NoteShown } from "./details.ts";
+import type { NoteOf, NoteShown } from "./card.ts";
 import { DecoderDialog, DIALOG_CSS } from "./decoders.ts";
 import { Decoding, DECODING_CSS } from "./decoding.ts";
 import { deepActiveElement, download, el, scroller } from "./dom.ts";
@@ -42,7 +42,8 @@ import { ROWS_CSS, RowsList } from "./rows-list.ts";
 import { Shelf, SHELF_CSS } from "./shelf.ts";
 import { SHOWING, wholeMarks, wholeTicks, type Showing } from "./showing.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
-import { Menu, MENU_CSS, type MenuItem } from "./menu.ts";
+import { itemOf, ItemMenu } from "./item-menu.ts";
+import { asksForMenu, Menu, MENU_CSS, placeAt, type MenuItem, type Point } from "./menu.ts";
 import { roleLook, swatch, type Colour } from "../roles.ts";
 import type { Palette } from "../palette.ts";
 import { Trail, type Window } from "../trail.ts";
@@ -211,7 +212,7 @@ const HTML = `
   </div>
   <div class="record-line" part="record-line" hidden></div>
   ${OVER_HTML}
-  <div class="scroll"><div class="plot" part="plot" tabindex="0" role="group" aria-roledescription="capture"><canvas class="drawing" aria-hidden="true"></canvas><div class="kept-axis" aria-hidden="true" hidden></div><div class="column-wash" aria-hidden="true" hidden></div><div class="box-wash" aria-hidden="true" hidden></div><div class="hint" part="hint" aria-hidden="true"></div><div class="reading" part="reading" aria-hidden="true" hidden></div></div><button type="button" class="add-row" part="button add-row" aria-haspopup="dialog">Row</button></div>
+  <div class="scroll"><div class="plot" part="plot" tabindex="0" role="group" aria-roledescription="capture"><canvas class="drawing" aria-hidden="true"></canvas><div class="kept-axis" aria-hidden="true" hidden></div><div class="item-wash" aria-hidden="true" hidden></div><div class="cell-wash" aria-hidden="true" hidden></div><div class="column-wash" aria-hidden="true" hidden></div><div class="box-wash" aria-hidden="true" hidden></div><div class="outline" aria-hidden="true" hidden></div><div class="hint" part="hint" aria-hidden="true"></div><div class="reading" part="reading" aria-hidden="true" hidden></div></div><button type="button" class="add-row" part="button add-row" aria-haspopup="dialog">Row</button></div>
   </div>
   <div class="further" hidden><button type="button" part="button rows-below"></button></div>
 </div>
@@ -443,6 +444,7 @@ export class TickwaveView extends TickwaveElement {
   /** The track under the pointer, past where its decoder stopped, and what a tip says of it. */
   #hoverStop: { readonly analysis: number; readonly said: string } | null = null;
   readonly #shelf: Shelf;
+  readonly #itemMenu: ItemMenu;
   readonly #decoding: Decoding;
   /** The table `persistence` names, drawn over the timeline. */
   readonly #persistence: PersistenceView;
@@ -519,6 +521,15 @@ export class TickwaveView extends TickwaveElement {
     readout.setAttribute("aria-live", "polite");
     this.#shelf = this.#makeShelf(readout);
     this.#further.after(this.#shelf.el, this.#shelf.foot.el);
+    this.#itemMenu = new ItemMenu({
+      boundary: () => this.#viewer,
+      copy: (text) => this.#copy(text),
+      frame: (at) => at.start !== null && void this.#decoding.select(at, false).then(() => this.#decoding.frame(at.start!, at.frameEnd ?? at.start!)),
+      expect: (of, expects) => void this.#decoding.expect(of, expects),
+      files: () => this.#filesNamed(),
+      inSidecar: (id) => this.#loaded?.annotations.decode.analyses.some((a) => a.id === id) === true,
+    });
+    this.root.append(this.#itemMenu.list);
     this.#dialog = new DecoderDialog({
       decoding: () => ({ analyses: this.#decoding.decode?.analyses ?? null, aliases: this.#decoding.decode?.aliases ?? null, progress: this.#decoding.decode?.progress ?? [] }),
       change: (c) => this.#decoding.readerChange((d) => d.change(c)),
@@ -550,6 +561,7 @@ export class TickwaveView extends TickwaveElement {
         this.#flags.follow();
         this.#rows.follow();
         this.#shelf.follow();
+        this.#decoding.placeSelected();
         this.#drawHead();
         this.#drawn();
         this.#rehover();
@@ -584,6 +596,7 @@ export class TickwaveView extends TickwaveElement {
       decodersChanged: () => this.#persistence.decodeChanged(),
       renderKinds: () => this.#renderKinds(),
       renderSteps: () => this.#renderSteps(),
+      reselected: () => this.#rehover(),
       picked: () => this.#stepFromItem(),
       say: (text) => this.#say(text),
       emit: (name, detail) => this.emit(name, detail),
@@ -663,8 +676,11 @@ export class TickwaveView extends TickwaveElement {
         const a = l && this.#noteAt(this.#plot.hoverNote);
         // What the shelf says already isn't said again over the rows.
         if (!a || this.#shelf.showsNote(a.id)) return null;
-        const { heading, when, text } = this.#noteShown(a);
-        return { top: l.laneTop + this.#headAt(), height: l.laneHeight, said: noteText(a) ? `${when} · ${heading}` : when, text };
+        const info = this.#loaded!.info;
+        const time = (t: number) => formatInterval(t, info.timebase, readingStep(info));
+        const when = a.end !== null && a.end > a.start ? `${time(a.start)} to ${time(a.end)}` : time(a.start);
+        const words = noteText(a);
+        return { top: l.laneTop + this.#headAt(), height: l.laneHeight, said: words ? `${when} · ${words}` : when, text: a.text?.trim() || null };
       },
     });
     this.#prober = new Prober(
@@ -1783,6 +1799,7 @@ export class TickwaveView extends TickwaveElement {
     this.#placeScales();
     this.#editor.place();
     this.#clampView();
+    this.#shelf.recoloured();
     this.#plot.invalidate();
   }
 
@@ -2235,12 +2252,27 @@ export class TickwaveView extends TickwaveElement {
     return (id !== null && this.#loaded && this.#decoding.annotationsOf(this.#loaded).byId.get(id)) || null;
   }
 
-  /** A note in words: its label or id, its time and its text. */
+  /** A note in words, as its card shows it. */
   #noteShown(a: Annotation): NoteShown {
     const info = this.#loaded!.info;
     const time = (t: number) => formatInterval(t, info.timebase, readingStep(info));
-    const when = a.end !== null && a.end > a.start ? `${time(a.start)} to ${time(a.end)}` : time(a.start);
-    return { id: a.id, heading: noteText(a) || a.id, when, text: a.text?.trim() || null };
+    const heading = noteText(a) || a.id;
+    const about = (
+      [
+        ["id", a.id === heading ? null : a.id],
+        ["kind", a.kind],
+        ["channels", a.channels?.join(", ")],
+        ["written by", a.source],
+      ] as const
+    ).flatMap(([name, value]) => (value ? [[name, value] as const] : []));
+    return {
+      id: a.id,
+      heading,
+      when: [time(a.start), a.end !== null && a.end > a.start ? time(a.end - a.start) : null],
+      text: a.text?.trim() || null,
+      about,
+      measures: this.#measures(a),
+    };
   }
 
   /** A span about `start` to `end`, a quarter of its length either side; a point's, a few of its
@@ -2464,14 +2496,16 @@ export class TickwaveView extends TickwaveElement {
     queueMicrotask(() => this.emit("tickwave-ready", { height: this.offsetHeight }));
   }
 
-  /** Resolves after the next frame drawn with every row's data and the annotations, and while a
-   * persistence view shows, once its fold can go no further. */
+  /** Resolves after the next frame drawn with every row's data and the annotations, once the card
+   * of what is selected has all it shows, and while a persistence view shows, once its fold can go
+   * no further. */
   async settled(): Promise<void> {
     // What the page set in this task is taken up in a microtask queued before this one.
     await Promise.resolve();
     await this.#loading;
     await this.#annotating;
     await this.#plot.whenSettled();
+    await this.#decoding.whole;
     await this.#persistence.settled();
   }
 
@@ -2589,12 +2623,36 @@ export class TickwaveView extends TickwaveElement {
       // The answer on every pair stays open without the cursors it began with.
       marksName: () => (this.#plot.cursors.a !== null ? "A to B" : this.#plot.selection ? "Selection" : this.#editor.trimmed ? "Trim" : this.#readout.pairs.open ? "A to B" : null),
       follow: (citation) => (this.#decoding.selectedItem = citation),
-      frame: () => this.#decoding.frameSelected(),
-      boundary: () => this.#viewer,
+      frame: () => (this.#shelf.noted ? void this.show(this.#plot.focus!) : this.#decoding.frameSelected()),
+      bring: (start, end) => void this.#decoding.bringIntoView(start, end),
+      light: (stretch) => this.#decoding.light(stretch),
+      plot: () => this.#plot,
+      loaded: () => this.#loaded,
+      plotAt: () => this.#plotBox.getBoundingClientRect().left,
+      column: () => this.#plot.layout?.plotLeft ?? 0,
+      measure: (start, end) => {
+        if (this.#ends(start, end)) return this.#clearMarks();
+        this.#setCursors(start, end);
+        this.#nextCursor = "a";
+        this.#plot.invalidate();
+        void this.#readout.render();
+      },
+      measured: (start, end) => this.#ends(start, end),
+      expect: (of, expects) => void this.#decoding.expect(of, expects),
+      notesOn: (s) => this.#notesOn(s),
+      readsOf: (id) => this.#readsOf(id),
+      openNote: (id) => this.#openNote(id),
+      menu: (of, at, back) => this.#itemMenu.open(of, at, back),
+      menuAt: (item, at, back) => void this.#menuAt(item, at, back),
       back: () => this.#plotBox.focus({ preventScroll: true }),
-      copy: (text) => void navigator.clipboard?.writeText(text).catch(() => {}),
+      copy: (text) => this.#copy(text),
       step: (which) => (this.#shelf.noted ? this.#step(which === "next" ? 1 : -1) : void this.#decoding.stepItem(which)),
       canStep: (which) => (this.#shelf.noted ? this.#canStepNote(which === "next" ? 1 : -1) : this.#decoding.canStep(which)),
+      notePlace: () => {
+        const list = this.#ofKind();
+        const at = list.findIndex((a) => a.id === this.#plot.focus);
+        return at < 0 ? null : [at + 1, list.length];
+      },
       letGo: () => {
         this.#decoding.selectItem(null);
         this.#shelf.setNote(null);
@@ -2617,6 +2675,63 @@ export class TickwaveView extends TickwaveElement {
       this.#shelf.openDetails();
     }
     void this.show(id);
+  }
+
+  #copy(text: string): void {
+    void navigator.clipboard?.writeText(text).catch(() => {});
+  }
+
+  /** Whether A and B stand on ticks `start` and `end`. */
+  #ends(start: number, end: number): boolean {
+    const { a, b } = this.#plot.cursors;
+    return a === start && b === end;
+  }
+
+  /** The notes that start and end within item `s`, those that name it first. */
+  #notesOn(s: Selected): readonly NoteOf[] {
+    const l = this.#loaded;
+    if (!l) return [];
+    const within = this.#decoding.annotationsOf(l).list.filter((a) => a.start >= s.start && (a.end ?? a.start) <= s.frameEnd);
+    const names = (a: Annotation) => a.ref === s.citation;
+    const on = [...within.filter(names), ...within.filter((a) => !names(a))];
+    return on.map((a) => ({ id: a.id, words: noteText(a) || a.text?.trim() || a.id, measures: this.#measures(a) }));
+  }
+
+  /** What `#readsOf` measures for note `a`, and where: null where that is nothing. */
+  #measures(a: Annotation): string | null {
+    return a.measure !== null && a.end !== null ? JSON.stringify([a.measure, a.start, a.end]) : null;
+  }
+
+  /** What note `id` measures, in words, as a reference's preview states it. */
+  async #readsOf(id: string): Promise<string | null> {
+    const l = this.#loaded;
+    const a = this.#noteAt(id);
+    if (!l || !a?.measure || a.end === null) return null;
+    const { channel, what } = a.measure;
+    const at = l.info.channels.findIndex((c) => c.name === channel);
+    if (l.info.channels[at]?.kind !== "digital") return null;
+    const r = measureReading(what, await sourceEdges(l.source, at, l.info.channels[at], a.start, a.end), l.info.timebase);
+    return r && `${channel} ${r.value} ${r.note}`;
+  }
+
+  /** Opens the menu of an item known by its place alone, once the decode has said what it is. */
+  async #menuAt(item: Pick<ItemAt, "analysis" | "key">, at: Point, back: () => void): Promise<void> {
+    try {
+      const s = await this.#decoding.decode?.select(item.analysis, item.key);
+      if (s) this.#itemMenu.open(itemOf(s), at, back);
+    } catch (e) {
+      if (!isAbort(e)) this.fail(e);
+    }
+  }
+
+  /** The recording, and its sidecar where that isn't in it, as another page can name them: by their
+   * addresses, and a file opened here by its name. */
+  #filesNamed(): { readonly src: string; readonly annotations: string | null } {
+    const src = this.#loaded!.src;
+    const annotations = this.getAttribute("annotations");
+    if (src.protocol !== "blob:") return { src: src.href, annotations: annotations === null ? null : absolute(annotations).href };
+    const beside = registeredSidecar(src).find((f) => f.name.endsWith(".toml"));
+    return { src: registeredName(src) ?? "", annotations: beside?.name ?? null };
   }
 
   /** Whether the note shown has another of its kind after it, or with -1, before it. */
@@ -2661,8 +2776,24 @@ export class TickwaveView extends TickwaveElement {
     this.#shelf.find();
   };
 
+  /** The menu of the item whose box is at a point on screen, or for a key of the one selected. */
+  #menuOnPlot(at: Point | null): boolean {
+    const box = this.#plotBox;
+    const from = box.getBoundingClientRect();
+    const hit = at && this.#plot.layout ? this.#plot.hit(at.x - from.left, at.y - from.top) : null;
+    const item = at ? (hit?.area === "track" ? hit.box : null) : this.#shelf.noted ? null : this.#plot.selectedItem;
+    if (!item) return false;
+    // A finger that rested for it selects nothing as it leaves.
+    this.#drag = null;
+    box.classList.remove("panning");
+    const drawn = at ? null : this.#plot.boxOf(item);
+    void this.#menuAt(item, at ?? (drawn ? { x: from.left + Math.max(0, drawn.x0), y: from.top + drawn.y1 } : placeAt(box)), () => box.focus({ preventScroll: true }));
+    return true;
+  }
+
   #listen(): void {
     const box = this.#plotBox;
+    asksForMenu(box, (at) => this.#menuOnPlot(at));
     // In the capture phase: a press on a scale or a handle counts as one in the plot.
     const pressed = (e: PointerEvent) => {
       this.#wheelZooms ||= e.pointerType !== "touch";

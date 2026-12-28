@@ -238,10 +238,16 @@ notes and decoders beside a recording.
 
 ### What an item was
 
-Click a box to select its item, and what it was opens under the rows. Double-click, and the view
-zooms to it as well. You get all there is to know: when it was, its fields, and its parts down to
-the bits. Under those are the items of other decoders it belongs to. For an SWD transfer that's
-ADIv5's register access, and a click takes you there.
+Click a box to select its item, and a card with what it was opens under the rows. Double-click, and
+the view zooms to it as well. The item's parts are laid out along the card, each with its value and
+its name, and a click on one goes there. Under them are the item's figures, and the items of other
+decoders that read it. For an SWD transfer that's ADIv5's register access.
+
+**At the same moment** shows what else went on just then: what each wire did, the analog channels'
+values, and what your other decoders found. That's often where the cause of an error is.
+
+Measure puts the cursors on the item's ends. To compare two items, press the pin and select the
+second one: the first card stays beside it.
 
 ### The lists
 
@@ -257,6 +263,10 @@ just then. Choose the channel in the list's head.
 **This window** keeps the list to what you see in the plot, and it follows as you move. A decoder's
 list has a dropdown with the kinds of items it finds. An ! marks an item that's outlined in orange.
 The errors stand in groups, by what went wrong. Press a group to see only its own.
+
+Some errors aren't: many buses end a read with a NAK, and a probe may ask for chips that aren't
+there. Press the crossed-out cross at such a group's end, and you won't be shown those as errors
+again until you press it once more or reload the page. What's left is what you want to look at.
 
 The two sheets in the head copy the rows. The arrow into a tray downloads them as tab-separated
 text, for a spreadsheet or a script.
@@ -309,12 +319,12 @@ to what the recording came with, and Use my settings brings yours back after tha
 ### Citing a decoded item
 
 Each item has a citation, such as `swd/transfer/377095057`: the decoder, the kind of item, and the
-tick its first bit was read at. A tick is the recording's own unit of time, here 1 ns. You see it
-under the item's time once you select it, and the ⋯ there copies it. The same capture always gives
-the same one, so you can use it in a page or a script:
+tick its first bit was read at. A tick is the recording's own unit of time, here 1 ns. To copy
+it, right-click the item, on its track, in a list or on its card. The same capture always gives the
+same one, so you can use it in a page or a script:
 
 - **In a page**, write it where you'd write a note's id
-  ([Elements](../../web/README.md#the-elements)). The recording has to come with the decoder in it,
+  ([Elements](../../web/README.md#the-elements)), or take Copy for a page from the same menu. The recording has to come with the decoder in it,
   which it does if you save it with one added.
 - **In a link** to the Open page, give it as [`annotation`](#the-open-pages-address).
 - **For a name of your own**, add an alias to the sidecar ([Decoded
@@ -566,6 +576,7 @@ the main ones for a few seconds. The browser keeps any key you press with Alt, C
 | Anywhere in the view | N, P | go to the next row of the open list, or the one before. Without a list, to the next item of the kind selected |
 | A list | ↑ ↓, Page Up, Page Down, Home, End | go through the rows |
 | A list | Enter | go to the row in the plot |
+| An item's card | ← →, Home, End | go through its parts |
 | The find's box | Escape | empty it, then go back to the plot |
 | The shelf's upper edge | ↑ ↓, Enter | make it taller or shorter; its usual height |
 | A menu | ↑ ↓, Home, End, Enter | go through it; choose |

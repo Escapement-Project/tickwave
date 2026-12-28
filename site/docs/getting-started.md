@@ -72,9 +72,9 @@ at 377.09 ms:
 
 ![The first transfer outlined in the transfers row, and the panel's Selected tab under the plot: the heading "Read DP 0x00: OK, 0x6BA02477", its time, status, citation, fields and parts, and the line "read as DP read DPIDR 0x6BA02477 (ADIv5, its transfer)"](img/getting-started/selected-day.webp)
 
-The probe read register 0x00 of the debug port, and the chip answered OK with 0x6BA02477. The last
-line is ADIv5's reading of the same transfer. It knows that register as DPIDR, the debug port's ID,
-and a click on the line takes you there.
+The probe read register 0x00 of the debug port, and the chip answered OK with 0x6BA02477. "DPIDR
+read 0x6BA02477" is ADIv5's reading of the same transfer. It knows that register as DPIDR, the debug
+port's ID, and a click on it takes you there.
 
 If you know what you're looking for, press / and type it. In the example, `0x6BA02477` turns up
 three transfers in the whole capture.
@@ -109,9 +109,9 @@ beside your page, and this in it:
   annotation="swd/transfer/377095057">first read</tickwave-ref> asks for the debug port's ID.</p>
 ```
 
-The `annotation` is what the phrase is about. It can be a note's id, or a transfer's citation, the
-line under its status when you select it, which you can copy from the ⋯ beside it. Point at "first
-read", and the transfer opens beside the text:
+The `annotation` is what the phrase is about. It can be a note's id, or a transfer's citation, which
+you copy with a right click on its box. Point at "first read", and the transfer opens beside the
+text:
 
 [![A page's sentence "The probe's first read asks for the debug port's ID." with the pointer on "first read" and an inset under it: the transfer's SWCLK and SWDIO, its SWD rows, and SWCLK's rate](img/getting-started/inset-day.webp)](img/getting-started/inset-day.mp4)
 

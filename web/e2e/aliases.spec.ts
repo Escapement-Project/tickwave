@@ -941,7 +941,7 @@ test.describe("a decoded item cited directly", () => {
     await open(page, `view&window=${NONE}`);
     const view = page.locator("#v");
     await settled(view);
-    await expect(details(view).locator(".note")).toHaveText(new RegExp(`^${NONE}: missing, `));
+    await expect(details(view).locator(".why")).toHaveText(new RegExp(`^${NONE}: missing, `));
     expect(await selected(view)).toBeNull();
     expect(await page.evaluate(() => (window as unknown as { errors: string[] }).errors)).toEqual([]);
   });

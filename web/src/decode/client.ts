@@ -16,10 +16,12 @@ import type {
   DecodePush,
   DecodeRequest,
   DecodeWindow,
+  Expected,
   Fetched,
   FootEntry,
   FoundPage,
   FromDecodeWorker,
+  GroupKey,
   ItemKey,
   LaneAnswer,
   ListPage,
@@ -116,6 +118,8 @@ export interface BindOptions {
   /** Finds every error of the capture, behind the windows asked for: the progress pushes say where
    * that stands (`Errors`). */
   readonly errors?: boolean;
+  /** The errors a reader expects, as `expect` gave them. */
+  readonly expected?: Expected;
   readonly signal?: AbortSignal;
 }
 
@@ -255,6 +259,11 @@ export class Decoding {
    * search. */
   found(errors: boolean, narrowed: Narrowed, rows: readonly [number, number], item: PlacedKey | null = null, signal?: AbortSignal): Promise<FoundPage | null> {
     return call({ op: "found", key: this.key, errors, narrowed, rows, item }, signal);
+  }
+
+  /** A reader `expects` the errors of group `of`, or does no longer: all they expect now. */
+  expect(of: GroupKey, expects: boolean): Promise<Expected> {
+    return call({ op: "expect", key: this.key, of, expects });
   }
 
   /** Where each row of the list `of` starts, in their order, and then where each ends. */

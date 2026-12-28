@@ -46,6 +46,7 @@ pub mod pass;
 mod rank;
 pub mod rows;
 pub mod selected;
+pub mod spread;
 pub mod stretch;
 mod text;
 pub mod trail;

@@ -271,7 +271,7 @@ it waiting for the first:
 
 - **transfers** has a box from each START to its STOP or the next START, so reading a register takes
   two. The controller writes the register's number, here 0x00, then sends another START and reads.
-  Select the first box, and it says "ended by repeated START".
+  Select the first box, and the last cell on its card says "repeated START".
 - **bytes** gives the address, then each data byte with its acknowledge, ACK or NACK.
 - **notes** says where something went wrong, or may have.
 

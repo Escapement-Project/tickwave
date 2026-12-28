@@ -1,12 +1,12 @@
 // The converter's worker: the WASM converter, reading the files the page posts a slice at a time.
-// It does one job, describing, converting, exporting, bundling or unzipping, and the page then ends it: a read
+// It does one job, such as converting or exporting, and the page then ends it: a read
 // that fails throws through the module, which is not fit to run again after that. A worker the
 // page keeps for editing a sidecar's hand-written file takes only edits and rankings, which read
 // no files.
 
-import init, { bundle, convert, derive, describe, editAnnotations, exportAs, merge, rank, unzip } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import init, { bundle, convert, derive, describe, editAnnotations, exportAs, merge, rank, trim, unzip } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import { handJson } from "../wasm/hand.ts";
-import { request, type Exported, type FromWorker, type HandAnnotation, type Pass, type ToWorker } from "./protocol.ts";
+import { request, type Exported, type FromWorker, type HandAnnotation, type Pass, type ToWorker, type Trimmed } from "./protocol.ts";
 
 // A worker's own globals, which the page's DOM types leave out.
 declare const FileReaderSync: { new (): { readAsArrayBuffer(blob: Blob): ArrayBuffer; readAsText(blob: Blob): string } };
@@ -119,6 +119,16 @@ async function answer(m: ToWorker): Promise<void> {
       out.free();
       const buffer = file.buffer as ArrayBuffer;
       post({ op: "merged", file: buffer, report, seconds: (performance.now() - started) / 1000 }, [buffer]);
+      return;
+    }
+    if (m.op === "trim") {
+      files = [m.file];
+      const out = trim(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, ...m.ask }));
+      const file = out.file;
+      const trimmed = JSON.parse(out.report) as Trimmed;
+      out.free();
+      const buffer = file.buffer as ArrayBuffer;
+      post({ op: "trimmed", file: buffer, trimmed }, [buffer]);
       return;
     }
     files = m.files;

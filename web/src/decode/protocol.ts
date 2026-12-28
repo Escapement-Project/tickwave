@@ -25,6 +25,9 @@ export interface DecodeWindow {
   /** Whether the page draws the answer, true where not given. One it won't, asked only to find
    * an item, is laid without the lanes the last drawn answer took, and leaves them as they were. */
   readonly drawn?: boolean;
+  /** More to decode with it, where that is no more than a window may hold: what lies around an item
+   * that a card shows (`MomentAnswer.lacks`). */
+  readonly around?: readonly [number, number] | null;
 }
 
 /** An item, by its id. */
@@ -138,7 +141,8 @@ export type DecodeRequest =
    * its finest level alone, without the ladder of coarser levels: for a view that shows a few
    * items, as an inset does. `generators`, the sidecar's generators' names, are names an analysis
    * a reader adds doesn't take. `shape` reads the recording with channels moved and trimmed, as
-   * the `shape` request sets them. Answers `Bound`. */
+   * the `shape` request sets them. `expected` are the errors a reader expects, as an `expect`
+   * answered them. Answers `Bound`. */
   | {
       id: number;
       op: "bind";
@@ -154,6 +158,7 @@ export type DecodeRequest =
       generators?: readonly string[];
       shape?: Shape;
       errors?: boolean;
+      expected?: Expected;
     }
   /** The window a view shows, numbered `gen`: a higher one replaces it. Answers `LaneAnswer[]`
    * once its chains have derived it, or an AbortError where a higher one came first. */
@@ -198,6 +203,9 @@ export type DecodeRequest =
   /** Rows [a, b) of what the find has found so far, or of the errors, as `narrowed` leaves them, and
    * the row of `item` where it is one: `FoundPage`, or null where there is no such search. */
   | { id: number; op: "found"; key: string; errors: boolean; narrowed: Narrowed; rows: readonly [number, number]; item: PlacedKey | null }
+  /** A reader `expects` the errors of group `of`, or does no longer: they are among the errors no
+   * more, and nothing marks them. Answers `Expected`, all a reader expects now. */
+  | { id: number; op: "expect"; key: string; of: GroupKey; expects: boolean }
   /** Where each row of the list `of` starts, in their order, and then where each ends, or starts where
    * its end isn't known: a `Float64Array`. */
   | { id: number; op: "spans"; key: string; of: RowsOf }
@@ -471,6 +479,8 @@ export interface Errors {
   /** Changes where some of it starts over. */
   readonly n: number;
   readonly found: number;
+  /** How many more came by that a reader expects. */
+  readonly expected: number;
   /** It holds as many as it takes, and looks for no more. */
   readonly full: boolean;
   /** How far on the axis every one is found. */
@@ -701,6 +711,54 @@ export interface ItemAt {
   readonly frameEnd: number | null;
 }
 
+/** A cell of a card: a value the item holds, at the stretch of time it was read from. */
+export interface CellAnswer {
+  readonly name: string;
+  /** Its value, fullest first. */
+  readonly texts: readonly string[];
+  readonly start: number;
+  readonly end: number;
+  /** The role that drives the wire there. */
+  readonly driver: string | null;
+  /** The part it stands for, where it stands for one. */
+  readonly part: ItemAt | null;
+  /** Which of the card's lines it is on. */
+  readonly line: number;
+  /** Whether the part is an error that no reader expects. */
+  readonly error: boolean;
+  /** The sequence its field holds: [index, value, offset from the cell's start]. */
+  readonly elements: readonly (readonly [number, string, string])[];
+  readonly moreElements: number;
+}
+
+/** What happened while an item lasted. */
+export interface MomentAnswer {
+  /** How many points wide it is drawn: what would crowd there comes as counts. */
+  readonly wide: number;
+  /** The stretch of the axis to draw, and how long that is, in words. */
+  readonly stretch: readonly [number, number];
+  readonly says: string;
+  /** All that it may say something of, where the window's decode doesn't hold the whole of that
+   * (`DecodeWindow.around`). */
+  readonly lacks: readonly [number, number] | null;
+  /** Each wire the item's decoder reads, the one it paints first: what it did meanwhile, null
+   * where the worker doesn't hold the bytes that say it, and where the item's decoder paints it,
+   * who drives it over the stretch: `spans` as `LaneAnswer.paint`, by the roles of analysis `by`. */
+  readonly wires: readonly { readonly channel: string; readonly did: string | null; readonly paint: { readonly by: number; readonly spans: readonly number[] } | null }[];
+  /** What each other decoder found: its row's items over the stretch, the one it says, null where
+   * nothing is near, that one's words, the fullest first, and when that is. */
+  readonly beside: readonly { readonly lane: LaneAnswer; readonly analysis: number; readonly at: ItemAt | null; readonly error: boolean; readonly texts: readonly string[]; readonly when: string }[];
+}
+
+/** An error by its group, as a reader may expect it, and what that group is called. */
+export interface ErrorOf {
+  readonly of: GroupKey;
+  readonly says: string;
+  readonly expected: boolean;
+  /** Whether the item is the error itself, not one that it happened to. */
+  readonly own: boolean;
+}
+
 export interface Selected {
   readonly cut: Cut | null;
   readonly analysis: number;
@@ -720,14 +778,19 @@ export interface Selected {
   readonly marked: string | null;
   readonly citation: string;
   readonly fields: readonly (readonly [string, string])[];
-  readonly parts: readonly {
-    readonly title: string;
-    readonly when: string | null;
-    readonly driver: string | null;
-    /** [index, value, offset from the part's start] */
-    readonly elements: readonly (readonly [number, string, string])[];
-    readonly more: number;
-  }[];
+  readonly cells: readonly CellAnswer[];
+  /** How many more cells it has than are given, and the first part among them. */
+  readonly moreCells: number;
+  readonly after: ItemAt | null;
+  /** The item it is part of, and that one's heading. */
+  readonly parent: { readonly at: ItemAt; readonly says: string } | null;
+  /** Which of its row it is, from 1, and how many the row holds so far; null where neither is
+   * known. */
+  readonly nth: readonly [number, number] | null;
+  /** What went wrong with it. */
+  readonly error: ErrorOf | null;
+  /** Null where it doesn't lie on the axis. */
+  readonly moment: MomentAnswer | null;
   readonly unknowns: readonly string[];
   /** Each link: its role, its item's citation and, where the decode holds that item, its name in
    * words, as "the SWD transfer Read AP 0x0C: OK". */
@@ -757,6 +820,10 @@ export interface PlacedKey extends ItemKey {
 /** What the rows of a search have in common that a view may narrow it to: errors that say the same,
  * what a find found of one kind of an analysis, or its notes. */
 export type GroupKey = "notes" | { readonly words: string } | { readonly kind: { readonly analysis: number; readonly kind: number } };
+
+/** The errors a reader expects, by names that hold for the next bind too: a page keeps them as they
+ * come. */
+export type Expected = readonly ({ readonly words: string } | { readonly kind: { readonly analysis: string; readonly kind: string } })[];
 
 /** What narrows a search's rows. */
 export interface Narrowed {
@@ -789,6 +856,8 @@ export interface FootEntry {
   readonly opens: "find" | "errors" | "decoder" | "notes";
   readonly analysis: number | null;
   readonly name: string;
+  /** What a single one is called, where that is another word. */
+  readonly one: string | null;
   readonly count: { readonly says: string; readonly widest: string; readonly grows: boolean } | null;
   /** Whether its list is of lines of text. */
   readonly text: boolean;
@@ -831,6 +900,9 @@ export interface ListPage {
   }[];
 }
 
+/** A row that is an item, with the citation that names it and, among errors, the group it is of. */
+export type FoundRow = ListRow & { readonly analysis: number; readonly citation: string; readonly error: ErrorOf | null };
+
 /** Rows of a search, each an item with the place of its analysis, or a note by its place among those
  * the find was given: `says` is why it looked no further, where it fell short. */
 export interface FoundPage extends Omit<ListPage, "rows"> {
@@ -838,9 +910,10 @@ export interface FoundPage extends Omit<ListPage, "rows"> {
   readonly line: string | null;
   /** Whether it looks no further: the line then stays as it is. */
   readonly over: boolean;
-  /** What its rows may be narrowed to, the largest first, each with how many it has of them all. */
-  readonly groups: readonly { readonly of: GroupKey; readonly count: number }[];
-  readonly rows: readonly ((ListRow & { readonly analysis: number }) | { readonly note: number })[];
+  /** What its rows may be narrowed to, the largest first, each with how many it has of them all.
+   * Then the errors a reader expects, which have no rows. */
+  readonly groups: readonly { readonly of: GroupKey; readonly count: number; readonly expected: boolean }[];
+  readonly rows: readonly (FoundRow | { readonly note: number })[];
 }
 
 export interface TextPage {

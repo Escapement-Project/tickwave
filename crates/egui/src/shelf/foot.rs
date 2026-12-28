@@ -68,10 +68,10 @@ fn counted(e: &Entry) -> Option<&Count> {
 }
 
 /// An entry's words as laid out: its count, in the room of the widest it may come to say, and its
-/// name.
+/// name, in the room of the one that more of them have.
 struct Laid {
     count: Option<(Arc<Galley>, f32)>,
-    name: Arc<Galley>,
+    name: (Arc<Galley>, f32),
 }
 
 impl Laid {
@@ -89,7 +89,7 @@ impl Laid {
                 None if most > 0.0 => Some((lay("", &p.figures), most)),
                 None => None,
             },
-            name: lay(&e.name, &p.labels),
+            name: (lay(e.named(), &p.labels), lay(&e.name, &p.labels).size().x),
         }
     }
 
@@ -101,12 +101,21 @@ impl Laid {
     fn wide(&self, opens: Opens, names: bool) -> f32 {
         let count = self.count.as_ref().map_or(0.0, |(_, wide)| wide + GAP);
         let name = if self.named(names) {
-            self.name.size().x + GAP
+            self.name.1 + GAP
         } else {
             0.0
         };
         let key = if opens == Opens::Find { KEY + GAP } else { 0.0 };
         2.0 * PAD + icons::ROOM + count + name + key
+    }
+
+    /// The room kept for wider words than those it says.
+    fn slack(&self, names: bool) -> f32 {
+        let count = self.count.as_ref();
+        let name = self
+            .named(names)
+            .then(|| self.name.1 - self.name.0.size().x);
+        count.map_or(0.0, |(count, wide)| wide - count.size().x) + name.unwrap_or(0.0)
     }
 }
 
@@ -184,18 +193,15 @@ fn entry(
         _ => None,
     };
     let said = match counted(e) {
-        Some(c) => format!("{} {}", c.says, e.name),
+        Some(c) => format!("{} {}", c.says, e.named()),
         None => e.name.clone(),
     };
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &said));
     let painter = ui.painter_at(rect);
     let ground = ui.visuals().panel_fill;
     let fault = e.opens == Opens::Errors && e.count.as_ref().is_some_and(|c| c.says != "0");
-    // The mark stays by the figure: what room that has to grow into is before both.
-    let slack = laid
-        .count
-        .as_ref()
-        .map_or(0.0, |(count, wide)| wide - count.size().x);
+    // The mark stays by the words: what room those have to grow into is before them all.
+    let slack = laid.slack(names);
     let filled = rect.with_min_x(rect.left() + slack);
     if on {
         painter.rect_filled(filled, 4.0, p.ink);
@@ -216,21 +222,22 @@ fn entry(
     };
     icons::draw(&painter, mark, pos2(x + slack + icons::ROOM / 2.0, y), ink);
     let left = x;
-    x += icons::ROOM + GAP;
+    x += slack + icons::ROOM + GAP;
     if e.count.as_ref().is_some_and(|c| c.grows) {
         let (top, bottom) = (rect.bottom() - 4.0, rect.bottom() - 1.0);
         let room = Rect::from_min_max(pos2(left + slack, top), pos2(rect.right() - PAD, bottom));
         growing(&painter, room, share(e.opens, r), p, words);
     }
-    if let Some((count, wide)) = &laid.count {
+    if let Some((count, _)) = &laid.count {
         let top = y - count.size().y / 2.0;
-        painter.galley(pos2(x + wide - count.size().x, top), count.clone(), words);
-        x += wide + GAP;
+        painter.galley(pos2(x, top), count.clone(), words);
+        x += count.size().x + GAP;
     }
     if laid.named(names) {
-        let top = y - laid.name.size().y / 2.0;
-        painter.galley(pos2(x, top), laid.name.clone(), quiet);
-        x += laid.name.size().x + GAP;
+        let name = &laid.name.0;
+        let top = y - name.size().y / 2.0;
+        painter.galley(pos2(x, top), name.clone(), quiet);
+        x += name.size().x + GAP;
     }
     if e.opens == Opens::Find {
         let key = Rect::from_center_size(pos2(x + KEY / 2.0, y), vec2(KEY, KEY));

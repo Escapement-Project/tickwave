@@ -1,0 +1,18 @@
+{
+  "about": "How the times between pairs of edges spread. The scale for times from `shortest` to `longest` ticks, `rate` of them a second, and for the `limit` where there is one: `bars` at most, by the tick each starts at; `marks` at most, what each says and where along the scale it stands, 0 to 1; and the limit that a drag to each of the places in `drags` sets.",
+  "tests": [
+    {
+      "name": "spread: how times between edges spread",
+      "rows": [
+        {"fn": "spread", "args": {"shortest": 36, "longest": 1791, "rate": 1000000, "bars": 20, "marks": 8, "drags": [0, 0.5, 1]}, "expect": {"bars": [21, 26, 34, 43, 56, 72, 92, 119, 153, 197, 254, 328, 422, 544, 702, 904, 1166, 1503, 1937, 2497], "marks": ["50 µs", "100 µs", "200 µs", "500 µs", "1 ms", "2 ms"], "at": [0.1801, 0.3165, 0.453, 0.6334, 0.7699, 0.9063], "limits": ["20 µs", "250 µs", "3.2 ms"]}, "note": "Each doubling is as wide, with some room at both ends."},
+        {"fn": "spread", "args": {"shortest": 998, "longest": 1002, "rate": 1000000, "bars": 20, "marks": 8, "drags": [0.5, 0.9]}, "expect": {"bars": [979, 981, 983, 985, 988, 990, 992, 994, 996, 998, 1000, 1003, 1005, 1007, 1009, 1011, 1014, 1016, 1018, 1020], "marks": ["980 µs", "990 µs", "1 ms", "1.01 ms", "1.02 ms"], "at": [0.0367, 0.2696, 0.5, 0.7282, 0.9542], "limits": ["1 ms", "1.0176 ms"]}, "note": "A clock's jitter has a scale of its own, marked in even steps, and a limit there is as fine."},
+        {"fn": "spread", "args": {"shortest": 48, "longest": 48, "rate": 1000000, "bars": 8, "marks": 4, "drags": [0.9]}, "expect": {"bars": [32, 36, 40, 44, 48, 54, 59, 66], "marks": ["40 µs", "50 µs", "60 µs", "70 µs"], "at": [0.2752, 0.5503, 0.7752, 0.9653], "limits": ["66.4 µs"]}, "note": "All as long: room for a limit on both sides."},
+        {"fn": "spread", "args": {"shortest": 36, "longest": 60, "limit": 200, "rate": 1000000, "bars": 10, "marks": 8, "drags": [0.5]}, "expect": {"bars": [34, 41, 49, 59, 71, 85, 103, 124, 149, 180], "marks": ["50 µs", "100 µs", "200 µs"], "at": [0.2169, 0.5879, 0.959], "limits": ["85 µs"]}, "note": "The scale reaches the limit."},
+        {"fn": "spread", "args": {"shortest": 0, "longest": 3, "rate": 1000000, "bars": 40, "marks": 8, "drags": [0.5]}, "expect": {"bars": [0, 2, 3], "marks": ["1 µs", "2 µs"], "at": [0.1154, 0.6007], "limits": ["1.73 µs"]}, "note": "No bar is narrower than a tick and no mark finer; two edges at one tick stand at the start."},
+        {"fn": "spread", "args": {"shortest": 10, "longest": 9000000, "rate": 1000000, "bars": 10, "marks": 8, "drags": [0.25, 0.5]}, "expect": {"bars": [2, 8, 46, 269, 1597, 9487, 56387, 335139, 1991939, 11839337], "marks": ["10 µs", "100 µs", "1 ms", "10 ms", "100 ms", "1 s", "10 s"], "at": [0.1154, 0.2446, 0.3738, 0.503, 0.6321, 0.7613, 0.8905], "limits": ["110 µs", "9 ms"]}, "note": "Too many for 1, 2 and 5: the tens alone,"},
+        {"fn": "spread", "args": {"shortest": 1, "longest": 1000000000000, "rate": 1000000000, "bars": 6, "marks": 4, "drags": []}, "expect": {"bars": [0, 7, 2512, 1000000, 398107171, 158489319247], "marks": ["1 ns", "10 µs", "100 ms", "1000 s"], "at": [0.1154, 0.3718, 0.6282, 0.8846], "limits": []}, "note": "and not each of those. None is finer than a tick."},
+        {"fn": "spread", "args": {"shortest": 150, "longest": 3000, "rate": 150000000, "bars": 6, "marks": 8, "drags": [0.5]}, "expect": {"bars": [96, 184, 351, 671, 1284, 2457], "marks": ["1 µs", "2 µs", "5 µs", "10 µs", "20 µs"], "at": [0.1154, 0.2934, 0.5286, 0.7066, 0.8846], "limits": ["4.5 µs"]}, "note": "At 150 MHz a tick is no round time, and the marks are still."}
+      ]
+    }
+  ]
+}

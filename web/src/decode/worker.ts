@@ -27,6 +27,7 @@ import {
   type DecodeRequest,
   type Fetched,
   type Errors,
+  type Expected,
   type Finding,
   type FootEntry,
   type FoundPage,
@@ -649,7 +650,7 @@ async function bind(m: Extract<DecodeRequest, { op: "bind" }>, signal: AbortSign
   const o = await over(r, m, signal, async (store, shared) => {
     late.length = 0;
     const make = () =>
-      DecodeSession.bind(store.file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? []), loadedDecoders());
+      DecodeSession.bind(store.file, JSON.stringify(m.tables), JSON.stringify(m.aliases), m.ladders ?? true, JSON.stringify(m.generators ?? []), JSON.stringify(m.shape ?? []), loadedDecoders(), JSON.stringify(m.expected ?? []));
     const session = await called(r, store, make, signal);
     try {
       // The aliases' derives start at the first step: their plan comes first, a round for each
@@ -1222,6 +1223,15 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     case "found": {
       const o = await opened(m.key);
       return JSON.parse(o.session.found(m.errors, JSON.stringify(m.narrowed), m.rows[0], m.rows[1], JSON.stringify(m.item))) as FoundPage | null;
+    }
+    case "expect": {
+      const o = await opened(m.key);
+      o.session.expect(JSON.stringify(m.of), m.expects);
+      // The window's items wear the mark of an error no more, or again.
+      o.refresh = true;
+      push(o, false, true);
+      step(o);
+      return JSON.parse(o.session.expected()) as Expected;
     }
     case "spans": {
       const o = await opened(m.key);

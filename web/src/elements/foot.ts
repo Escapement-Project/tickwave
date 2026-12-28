@@ -9,6 +9,8 @@ export interface Entry {
   readonly key: string;
   readonly icon: IconName;
   readonly name: string;
+  /** What a single one is called, where that is another word. */
+  readonly one?: string | null;
   /** How many there are, and the widest that may come to say. */
   readonly count: { readonly says: string; readonly widest: string; readonly grows: boolean } | null;
   /** Whether there are any errors in it, which its mark and its count then say in their colour. */
@@ -17,6 +19,8 @@ export interface Entry {
   readonly done: number | null;
   /** Where its decoder stopped and why, where it did. */
   readonly stopped?: string | null;
+  /** Said of it on hover, besides its count and its name. */
+  readonly more?: string | null;
 }
 
 export const FOOT_CSS = `
@@ -128,14 +132,15 @@ export class Foot {
     if (b.style.getPropertyValue("--done") !== done) b.style.setProperty("--done", done);
     if (e.count?.grows) this.#grew.add(e.key);
     const room = e.count && (e.key === "notes" || this.#grew.has(e.key)) ? e.count.widest : null;
-    const says = [e.icon, e.name, e.count?.says, e.stopped, room].join("\n");
+    const says = [e.icon, e.name, e.count?.says, e.stopped, e.more, room].join("\n");
     if (b.dataset.says === says) return;
     b.dataset.says = says;
-    const parts = (count: string | undefined): Node[] => {
+    const name = e.count?.says === "1" ? (e.one ?? e.name) : e.name;
+    const parts = (count: string | undefined, name: string): Node[] => {
       const mark = icon(e.icon);
       const counted = count === undefined ? null : el("b", null, count);
       counted?.prepend(mark);
-      const all: Element[] = [counted ?? mark, el("span", "name", e.name)];
+      const all: Element[] = [counted ?? mark, el("span", "name", name)];
       if (e.key === "find") all.push(el("kbd", null, "/"));
       if (e.stopped) {
         const halt = el("span", "halt");
@@ -144,15 +149,15 @@ export class Foot {
       }
       return all;
     };
-    b.replaceChildren(...parts(e.count?.says));
+    b.replaceChildren(...parts(e.count?.says, name));
     b.nextSibling?.remove();
     if (room !== null) {
       const held = el("span", "room");
       held.setAttribute("aria-hidden", "true");
-      held.append(...parts(room));
+      held.append(...parts(room, e.name));
       b.after(held);
     }
-    const named = `${e.count ? `${e.count.says} ` : ""}${e.name}${e.stopped ? `: ${e.stopped}` : ""}`;
+    const named = `${e.count ? `${e.count.says} ` : ""}${name}${e.stopped ? `: ${e.stopped}` : ""}${e.more ? `, ${e.more}` : ""}`;
     b.setAttribute("aria-label", named);
     b.title = e.key === "find" ? "Find in the recording (/)" : named;
   }

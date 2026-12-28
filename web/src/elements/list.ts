@@ -10,6 +10,7 @@ import { isAbort } from "../source.ts";
 import { BESIDE_CSS, BesideRows, type Beside, type BesideRow } from "./beside.ts";
 import { download, el, held } from "./dom.ts";
 import { icon, iconButton, type IconName } from "./icons.ts";
+import { asksForMenu, placeAt, type Point } from "./menu.ts";
 
 /** A row's height, CSS pixels, and on a phone, where its trace stands under its words. */
 const ROW = 27;
@@ -53,6 +54,8 @@ export interface Row {
   readonly start: number;
   readonly end: number;
   pick(): void;
+  /** Opens the menu of what it is, where that has one. */
+  readonly menu?: (at: Point, back: () => void) => void;
 }
 
 /** What a list may be narrowed to, and how many rows it has of that. */
@@ -61,6 +64,8 @@ export interface Chip {
   readonly count: number;
   readonly on: boolean;
   press(): void;
+  /** On a group of errors, whether the reader expects them, and has them expected or no more. */
+  readonly expects?: { readonly on: boolean; press(): void };
 }
 
 /** What a list lists. Its answers may come late: the list drops those of another source. */
@@ -122,6 +127,8 @@ export interface ListHost {
   copy(text: string): void;
   /** Where its rows start changed. */
   marked(): void;
+  /** What is selected is at another of its rows, or in none. */
+  placed(): void;
   fail(e: unknown): void;
 }
 
@@ -158,6 +165,18 @@ export const LIST_CSS = `
 .list .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list .chip:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .list .chip[aria-pressed=true] { background: var(--ink, CanvasText); color: var(--page, Canvas); }
+/* A group of errors, with what has them expected at its end. */
+.list span.chip { padding: 0; gap: 0; overflow: hidden; }
+.list span.chip:hover { background: var(--surface, Canvas); }
+.list span.chip button { display: inline-flex; align-items: center; gap: 6px; height: 100%; min-height: 0; min-width: 0; border: 0; border-radius: 0; background: none; padding: 0 5px 0 9px; font-size: inherit; }
+.list span.chip button:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+.list span.chip .expects { flex: none; padding: 0 8px 0 5px; }
+.list span.chip .expects .ic { width: 14px; height: 14px; color: var(--ink-2, GrayText); }
+.list span.chip .expects:hover .ic { color: inherit; }
+.list span.chip button[aria-pressed=true], .list span.chip button[aria-pressed=true]:hover { background: var(--ink, CanvasText); color: var(--page, Canvas); }
+.list span.chip button[aria-pressed=true] .ic { color: inherit; }
+.list span.chip.quiet { background: none; border-color: var(--hair, GrayText); color: var(--ink-2, GrayText); }
+.list span.chip.quiet .says { display: inline-flex; align-items: center; gap: 6px; padding: 0 5px 0 9px; }
 .list .count { display: flex; align-items: baseline; gap: 6px; color: var(--ink-2, GrayText); white-space: nowrap; }
 .list .count b, .list .chip b { font: 500 12.5px var(--font-figures, inherit); font-variant-numeric: tabular-nums; }
 .list .count b { color: var(--ink, CanvasText); }
@@ -210,6 +229,7 @@ export const LIST_CSS = `
 .narrow .list .meter { flex: 0 1 72px; width: auto; min-width: 0; }
 .narrow .list .said { flex: none; }
 .narrow .list .chip { flex: none; height: 34px; border-radius: 17px; }
+.narrow .list span.chip .expects { min-width: 38px; justify-content: center; }
 .narrow .list .seg button, .narrow .shelf .plain { height: 36px; }
 .narrow .list .plain > span { display: none; }
 .narrow .list .l2 .plain { height: 40px; border-color: transparent; }
@@ -287,6 +307,8 @@ export class List {
   #active: number | null = null;
   #selected: number | null = null;
   #selecting = 0;
+  /** A row was picked, and its item is not the one selected yet. */
+  #picking = false;
   #narrow = false;
   #refreshedAt = -Infinity;
   #timer = 0;
@@ -341,6 +363,7 @@ export class List {
     this.#scroll.setAttribute("part", "list-rows");
     this.#scroll.append(this.#spacer);
     this.#scroll.addEventListener("scroll", () => this.#draw(), { passive: true });
+    asksForMenu(this.#scroll, (at, e) => this.#menuOf(at, e));
     for (const from of [this.#scroll, this.#field]) from.addEventListener("keydown", (e) => this.#key(e));
     this.#none.setAttribute("role", "status");
     this.el.append(this.#l1, this.#l2, this.#none, this.#scroll, this.#stand);
@@ -543,6 +566,23 @@ export class List {
     return (this.#source?.fixed.length ?? 0) + this.#to - this.#from;
   }
 
+  /** The place of what is selected among its rows, and how many they are. */
+  get place(): readonly [number, number] | null {
+    return this.#selected === null || this.#starts.length === 0 ? null : [this.#selected + 1, this.#starts.length];
+  }
+
+  /** Another item is selected, by no row of this list: it has no place until it is found here. */
+  leaves(): void {
+    if (this.#picking) this.#picking = false;
+    else this.#selected = null;
+  }
+
+  /** Stands at the first row that starts at `tick` or after it. */
+  aim(tick: number): void {
+    [this.#aim, this.#aimedUntil] = [{ start: tick, off: 0 }, performance.now() + AIMED_MS];
+    this.#toAim();
+  }
+
   /** Puts the list where it stood, or as it opens, at the time one is looking at: at the row of what
    * is selected, else at the first that starts in the window, the one before it over it. */
   #toAim(): void {
@@ -593,7 +633,9 @@ export class List {
     const seq = ++this.#selecting;
     try {
       const row = await source.selected();
-      if (source === this.#source && seq === this.#selecting) this.#selected = row;
+      if (source !== this.#source || seq !== this.#selecting) return;
+      this.#selected = row;
+      this.#host.placed();
     } catch (e) {
       if (!isAbort(e)) this.#host.fail(e);
     }
@@ -648,34 +690,58 @@ export class List {
     this.#copy.disabled = this.#save.disabled = this.#total === 0 || s.stand !== null;
     const chips = s.chips;
     this.#l2.hidden = (!s.windowed || s.stand !== null) && chips.length === 0;
-    const says = JSON.stringify(chips.map((c) => c.says));
+    const says = JSON.stringify(chips.map((c) => [c.says, c.expects?.on]));
     if (this.#chips.dataset.says !== says) {
       this.#chips.dataset.says = says;
-      const focused = [...this.#chips.children].indexOf((this.el.getRootNode() as ShadowRoot).activeElement as Element);
+      const focused = (this.el.getRootNode() as ShadowRoot).activeElement as HTMLElement | null;
+      const key = focused && this.#chips.contains(focused) ? focused.dataset.key : undefined;
       this.#chips.replaceChildren(...chips.map((c, i) => this.#chip(c, i)));
-      (this.#chips.children[focused] as HTMLElement | undefined)?.focus({ preventScroll: true });
+      // One that moved behind the others, or back, keeps the focus.
+      if (key !== undefined) [...this.#chips.querySelectorAll<HTMLElement>("button")].find((b) => b.dataset.key === key)?.focus({ preventScroll: true });
     }
     // A count that grows leaves its chip in place, which may be being pressed.
     chips.forEach((c, i) => {
-      const b = this.#chips.children[i];
-      b.setAttribute("aria-pressed", String(c.on));
+      const chip = this.#chips.children[i];
+      const narrows = chip.matches("button") ? chip : chip.querySelector("button.narrows");
+      narrows?.setAttribute("aria-pressed", String(c.on));
+      const b = chip.querySelector("b")!;
       const count = c.count.toLocaleString("en-US");
-      if (b.lastElementChild!.textContent !== count) b.lastElementChild!.textContent = count;
+      if (b.textContent !== count) b.textContent = count;
     });
     this.#chips.hidden = chips.length === 0;
     this.#renderCount(s);
   }
 
   #chip(c: Chip, i: number): HTMLElement {
-    const b = el("button", "chip");
-    b.type = "button";
-    b.title = c.says;
-    b.append(el("span", null, c.says), el("b", null));
-    b.addEventListener("click", () => {
-      this.#source?.chips[i]?.press();
-      this.reload(true);
-    });
-    return b;
+    const words = [el("span", null, c.says), el("b", null)];
+    const press = (cls: string, key: string, title: string, parts: Node[], run: () => void) => {
+      const b = el("button", cls);
+      b.type = "button";
+      b.dataset.key = `${key} ${c.says}`;
+      b.title = title;
+      b.append(...parts);
+      b.addEventListener("click", run);
+      return b;
+    };
+    const narrows = (cls: string) =>
+      press(cls, "narrows", c.says, words, () => {
+        this.#source?.chips[i]?.press();
+        this.reload(true);
+      });
+    if (!c.expects) return narrows("chip");
+    const on = c.expects.on;
+    const chip = el("span", on ? "chip quiet" : "chip");
+    const title = on ? `You expect these: ${c.says}. Press to count them as errors again.` : `Expect these: ${c.says}. They are no errors then.`;
+    const expects = press("expects", "expects", title, [icon("expected")], () => this.#source?.chips[i]?.expects?.press());
+    expects.setAttribute("aria-label", `Expect these: ${c.says}`);
+    expects.setAttribute("aria-pressed", String(on));
+    if (on) {
+      const says = el("span", "says");
+      says.title = c.says;
+      says.append(...words);
+      chip.append(says, expects);
+    } else chip.append(narrows("narrows"), expects);
+    return chip;
   }
 
   /** How many rows it lists, of how many. */
@@ -857,9 +923,20 @@ export class List {
     return key.startsWith("f") ? Number(key.slice(1)) : this.#place(Number(key));
   }
 
+  /** Opens the menu of the row under a press, or for the menu's key of the one the keys are at. */
+  #menuOf(at: Point | null, e: Event): boolean {
+    const back = () => this.#scroll.focus({ preventScroll: true });
+    const taken = this.#active ?? (this.#selected === null ? null : this.#place(this.#selected));
+    const under = at ? e.composedPath() : [];
+    const d = at ? [...this.#drawn.values()].find((one) => under.includes(one.el)) : taken === null ? undefined : this.#drawn.get(this.#keyAt(taken));
+    if (!d?.row.menu) return false;
+    d.row.menu(at ?? placeAt(d.el), back);
+    return true;
+  }
+
   /** Takes the plot to `row`, which is then the one selected. */
   #pick(row: Row, key: string): void {
-    if (!key.startsWith("f")) this.#selected = Number(key);
+    if (!key.startsWith("f")) [this.#selected, this.#picking] = [Number(key), true];
     this.#draw();
     row.pick();
   }
@@ -1005,12 +1082,12 @@ export class List {
     return p < this.#total && p * this.#height < scrollTop + clientHeight ? Math.max(top, p) : top;
   }
 
-  /** Picks the row after, or before, the one selected; with none selected, the first in the window or
-   * the last before it. Whether there is one. */
-  async step(by: 1 | -1): Promise<boolean> {
+  /** Picks the row after, or before, the one selected; with none selected, the first from tick `at`
+   * or from the window's start on, or the last before it. Whether there is one. */
+  async step(by: 1 | -1, at: number | null = null): Promise<boolean> {
     const source = this.#source;
     if (!source || source.stand || this.#starts.length === 0) return false;
-    const from = this.#selected ?? lowerBound(this.#starts, this.#host.window()[0]) - (by > 0 ? 1 : 0);
+    const from = this.#selected ?? lowerBound(this.#starts, at ?? this.#host.window()[0]) - (by > 0 ? 1 : 0);
     const i = from + by;
     if (i < 0 || i >= this.#starts.length) return true;
     const page = this.#rows.get(i) ? null : await source.rows(i, i + 1);

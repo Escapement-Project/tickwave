@@ -163,8 +163,12 @@ fn element(decl: &SeqDecl, n: usize, e: &Element) -> Cell {
     }
 }
 
-/// The item its kind is read as (`KindDecl::read_as`).
-fn read_as<'a>(schema: &Schema, items: &'a BTreeMap<Id, Item>, item: &Item) -> Option<&'a Item> {
+/// The item its kind is read as (`KindDecl::read_as`), whose cells and sequences a card shows.
+pub fn read_as<'a>(
+    schema: &Schema,
+    items: &'a BTreeMap<Id, Item>,
+    item: &Item,
+) -> Option<&'a Item> {
     let kind = |k: &KindDecl| schema.kind_id(k.read_as.as_ref()?);
     let kind = kind(schema.kind(item.id.kind)?)?;
     let parent = item.parent.filter(|p| p.kind == kind);
