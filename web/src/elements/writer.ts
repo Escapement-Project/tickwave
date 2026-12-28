@@ -10,11 +10,10 @@ import { NoteForm, type Named } from "./note-form.ts";
 import type { Shelf } from "./shelf.ts";
 import type { NoteWriter, NoteWriting, WrittenNote } from "./writing.ts";
 
-/** Where the cursors and the selection stand. */
+/** Where the cursors stand. */
 export interface Marks {
   readonly a: number | null;
   readonly b: number | null;
-  readonly selection: { readonly start: number; readonly end: number } | null;
 }
 
 export interface WriterHost {
@@ -95,17 +94,17 @@ export class Writer implements NoteWriting {
     return this.#form?.unfinished === true;
   }
 
-  /** Begins a note over the selection or from A to B, else about the item selected, else in the
-   * window's middle. */
+  /** Begins a note from A to B, or at A alone, else about the item selected, else in the window's
+   * middle. */
   write(): void {
     this.#begin(() => {
-      const { a, b, selection } = this.#host.marks();
+      const { a, b } = this.#host.marks();
       const s = this.#host.selected();
       const on = s && a === s.start && b === s.frameEnd;
-      if (s && !selection && (a === null || on)) return this.#onItem(s);
+      if (s && (a === null || on)) return this.#onItem(s);
       const [from, to] = this.#host.window();
       const at = (part: number) => Math.round(from + (to - from) * part);
-      const [start, end] = selection ? [selection.start, selection.end] : a === null ? [at(0.42), at(0.58)] : b === null ? [a, null] : [Math.min(a, b), Math.max(a, b)];
+      const [start, end] = a === null ? [at(0.42), at(0.58)] : b === null ? [a, null] : [Math.min(a, b), Math.max(a, b)];
       return { note: { ...BLANK, start, end: end === start ? null : end, channels: [] }, fresh: true, names: null, onItem: false };
     });
   }
@@ -183,7 +182,7 @@ export class Writer implements NoteWriting {
     const d = by - this.#moved;
     this.#moved = by;
     const { a, b } = this.#host.marks();
-    if (d !== 0 && a !== null) this.#host.setMarks({ a: a + d, b: b === null ? null : b + d, selection: null });
+    if (d !== 0 && a !== null) this.#host.setMarks({ a: a + d, b: b === null ? null : b + d });
   }
 
   // How it goes -----------------------------------------------------------------------------------
@@ -228,7 +227,7 @@ export class Writer implements NoteWriting {
     this.#before = this.#host.marks();
     this.#moved = this.#host.movedBy(note.channels);
     this.#host.see(note.start, note.end ?? note.start);
-    this.#host.setMarks({ a: note.start, b: note.end, selection: null });
+    this.#host.setMarks({ a: note.start, b: note.end });
     const notes = this.#host.notes();
     this.#form = new NoteForm(
       {
@@ -243,7 +242,7 @@ export class Writer implements NoteWriting {
           if (a === null) return [note.start, note.end];
           return b === null || a === b ? [a, null] : [Math.min(a, b), Math.max(a, b)];
         },
-        setEnds: (a, b) => this.#host.setMarks({ a, b, selection: null }),
+        setEnds: (a, b) => this.#host.setMarks({ a, b }),
         figure: (m, start, end) => this.#host.figure(m, start, end),
         changed: () => this.#changed(),
         put: () => void this.#put(),

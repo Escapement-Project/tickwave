@@ -1,20 +1,16 @@
 // A view's readout, in the shelf's list for what stands from A to B: the cursors' times, each
-// channel's value or pulse at them and each digital channel's periods between them, and the
-// selection's span, edge counts and the periods of the channel it measures, and where a span holds
-// gaps, how many. Each line is read from the recording; one overtaken by the next says nothing
-// more.
+// channel's value or pulse at them, and between them each channel's edges, periods or statistics,
+// and where that holds gaps, how many. Each line is read from the recording; one overtaken by the
+// next says nothing more.
 
 import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatDifference, formatInterval, formatRate, formatSourceInterval, formatValue, periodStats, type PeriodStats } from "../readouts.ts";
-import { isMergePreview } from "../merge-preview.ts";
 import { completePulse, knownSpan, pulseFigures, pulseFromEdges, type PulseFigures } from "../probe.ts";
 import type { Plot } from "../render/plot.ts";
 import type { Track } from "../render/track.ts";
 import { channelM, channelSampleTick, gapsMeeting, inChannel, isAbort, readingStep, sampleHolding, sourceEdges, spanned, type AnalogChannel, type Ratio, type RecordingInfo, type SpanStatistics } from "../source.ts";
 import type { Loaded } from "./base.ts";
 import { held, lineOf } from "./dom.ts";
-import { PairReadout, type PairsHost } from "./pair-readout.ts";
 import type { Trimmed } from "./shaping.ts";
-import type { PairEnd } from "../pairs.ts";
 
 /** An analog channel's line where the recording gives its values no unit. */
 export const NO_UNIT = "no unit";
@@ -22,7 +18,7 @@ export const NO_UNIT = "no unit";
 /** Said once a tap has placed cursor A, which places nothing else: the next tap places B. */
 export const TAP_AGAIN = "Tap again to place B";
 
-/** The most samples a selection's readout reads for the analog channels it measures, all of them
+/** The most samples the readout reads for the analog channels it measures, all of them
  * together: a channel whose overview keeps no sums needs every sample of the span. */
 const SAMPLES_AT_MOST = 4_000_000;
 
@@ -30,7 +26,7 @@ const SAMPLES_AT_MOST = 4_000_000;
 export interface ReadoutHost {
   readonly plot: Plot;
   loaded(): Loaded | null;
-  /** Takes back the trim just made (`trimmed`), else removes both cursors and the selection. */
+  /** Takes back the trim just made (`trimmed`), else removes both cursors. */
   clearMarks(): void;
   /** The trim just made, where the view shapes and one was. */
   trimmed(): Trimmed | null;
@@ -38,16 +34,8 @@ export interface ReadoutHost {
   back(): void;
   /** Whether the reader sees it. */
   shown(): boolean;
-  /** The answer on every pair closed, with no cursor placed. */
-  pairsClosed(): void;
-  /** Says `text` over the plot. */
-  say(text: string): void;
   emit(name: string, detail: unknown): void;
   fail(e: unknown): void;
-  /** What the view does to the channels it shapes, and where a pair of edges is shown. */
-  readonly pairs: Pick<PairsHost, "shape" | "goToPair" | "stepsChanged">;
-  /** The channel each cursor was last placed on, by its index; -1 for none. */
-  cursorsOn(): { a: number; b: number };
 }
 
 function fig(text: string | Node): HTMLElement {
@@ -157,10 +145,6 @@ function statisticsItems(t: Track, atMost: number, s: SpanStatistics | null): (s
   ];
 }
 
-/** What a readout names an integral over time that is a quantity of its own: a line between the
- * cursors gives it, where volt-seconds would say nothing. */
-const TOTALS: ReadonlySet<string> = new Set(["charge", "energy"]);
-
 /** A span's analog channels being measured, or measured. */
 interface Measured {
   readonly info: RecordingInfo;
@@ -169,7 +153,7 @@ interface Measured {
   /** The most samples read for each. */
   readonly atMost: number;
   readonly figures: readonly Promise<SpanStatistics>[];
-  /** Them all, by channel name; null where the selection went first, or a read failed. */
+  /** Them all, by channel name; null where the span went first, or a read failed. */
   readonly all: Promise<Record<string, SpanStatistics> | null>;
   readonly stop: AbortController;
 }
@@ -214,46 +198,23 @@ class Measuring {
 export class Readout {
   readonly el: HTMLElement;
   readonly #host: ReadoutHost;
-  /** The track whose periods the selection's readout gives; -1 for none. */
-  #periodChannel = -1;
   /** The latest readout's number: one overtaken by a later one says nothing more. */
   #seq = 0;
-  readonly #selected = new Measuring();
-  readonly #between = new Measuring();
+  readonly #measuring = new Measuring();
   /** A cursor is being dragged: whether it has moved since the lines now being read were asked for,
    * or null where none are. */
   #moved: boolean | null = null;
-  /** Every pair like the cursors', shown after `#head` while it is open. */
-  readonly pairs: PairReadout;
-  /** The line of the cursors, or one of its own for the pairs' button where they aren't placed. */
-  #head: HTMLElement | null = null;
 
   constructor(el: HTMLElement, host: ReadoutHost) {
     this.el = el;
     this.#host = host;
-    this.pairs = new PairReadout({
-      ...host.pairs,
-      loaded: () => host.loaded(),
-      name: (i) => host.plot.shownName(host.loaded()!.info.channels[i]),
-      selection: () => host.plot.selection,
-      say: (text) => host.say(text),
-      fail: (e) => host.fail(e),
-    });
-  }
-
-  /** The periods are the first digital row's, as a recording's rows are first laid out. */
-  measureFirstDigital(): void {
-    this.#periodChannel = this.#host.plot.drawn.findIndex((t) => t.channel.kind === "digital");
   }
 
   /** Empties it, and stops any readout under way. */
   clear(): void {
     this.#seq++;
-    this.#selected.stop();
-    this.#between.stop();
-    this.pairs.close();
-    this.#head = null;
-    this.#set([]);
+    this.#measuring.stop();
+    this.el.replaceChildren();
   }
 
   /** The lines while a cursor is dragged: read again for where it is each time the last ones are
@@ -274,30 +235,28 @@ export class Readout {
     })();
   }
 
-  /** The dragged cursor is let go. */
-  rest(): void {
+  /** The dragged cursor is let go, or with `announce` the stretch a drag set. */
+  rest(announce = false): void {
     this.el.removeAttribute("aria-busy");
-    void this.render();
+    void this.render(announce);
   }
 
-  /** The lines for the cursors and the selection, read from the recording where the reader sees them;
-   * with `announce`, `tickwave-select` once the selection's figures are in, seen or not. */
+  /** The lines for the cursors, read from the recording where the reader sees them; with
+   * `announce`, `tickwave-select` once the figures from A to B are in, seen or not. */
   async render(announce = false): Promise<void> {
     const seq = ++this.#seq;
     const l = this.#host.loaded();
     if (!l) return;
-    if (!announce && !this.#host.shown()) {
-      this.#selected.stop();
-      this.#between.stop();
-      this.pairs.refresh();
-      this.#set([]);
+    const shown = this.#host.shown();
+    if (!announce && !shown) {
+      this.#measuring.stop();
+      this.el.replaceChildren();
       return;
     }
     // A readout another has replaced says nothing of its failures: they may be the last recording's.
     const failed = (e: unknown) => {
       if (seq === this.#seq && !isAbort(e)) this.#host.fail(e);
     };
-    this.pairs.refresh();
     const lines: HTMLElement[] = [];
     const line: Line = (...parts) => {
       const div = lineOf(parts);
@@ -311,25 +270,19 @@ export class Readout {
       line(item(`${trim.name} kept`, `${from} to ${to}`));
     }
     const { a, b } = this.#host.plot.cursors;
-    const at = lines.length;
-    if (a !== null && !(await this.#cursorLines(seq, l, { a, b }, line, failed))) return;
-    if (a === null && this.pairs.open) line();
-    const head = lines[at] ?? null;
-    if (this.pairs.open || (b !== null && this.#host.plot.drawn.some((t) => t.channel.kind === "digital"))) head.append(" ", this.#everyPair());
-    const sel = this.#host.plot.selection;
-    if (!sel) this.#selected.stop();
-    if (b === null) this.#between.stop();
+    if (shown && a !== null && !(await this.#cursorLines(seq, l, { a, b }, line, failed))) return;
     let detail: Record<string, unknown> | null = null;
-    if (sel) {
-      const read = await this.#selectionLines(seq, l, sel, line, () => this.#set(lines, head), failed);
+    if (a === null || b === null || a === b) this.#measuring.stop();
+    else {
+      const read = await this.#betweenLines(seq, l, { start: Math.min(a, b), end: Math.max(a, b) }, line, () => this.el.replaceChildren(...lines), failed);
       if (read === false) return;
       detail = read;
     }
     if (seq !== this.#seq) return;
-    if (trim || a !== null || sel) {
+    if (trim || a !== null) {
       const clear = Object.assign(document.createElement("button"), { type: "button", className: "clear", textContent: "Clear" });
       clear.setAttribute("part", "clear-button");
-      clear.setAttribute("aria-label", trim ? `Clear the trim of ${trim.name}` : "Clear the cursors and the selection");
+      clear.setAttribute("aria-label", trim ? `Clear the trim of ${trim.name}` : "Clear the cursors");
       clear.addEventListener("click", () => {
         this.#host.clearMarks();
         // The button goes with what it cleared.
@@ -337,15 +290,15 @@ export class Readout {
       });
       lines[0].append(" ", clear);
     }
-    this.#set(lines, head);
-    if (!announce || !detail || !sel) return;
-    const statistics = await this.#selected.last?.all;
+    this.el.replaceChildren(...lines);
+    if (!announce || !detail) return;
+    const statistics = await this.#measuring.last?.all;
     if (statistics) this.#host.emit("tickwave-select", { ...detail, statistics });
   }
 
   /** Cursor A's time, and B's and the time between where B is placed; then each analog channel's
-   * value at them, each digital channel's pulse at A, and where B is placed, each digital channel's
-   * periods between them. False where a later readout overtook this one, or a read failed. */
+   * value at them and each digital channel's pulse at A. False where a later readout overtook this
+   * one, or a read failed. */
   async #cursorLines(
     seq: number,
     l: Loaded,
@@ -364,7 +317,6 @@ export class Readout {
       parts.push(item("Δt", formatInterval(dt, tb, free) + (rate ? ` (${rate})` : "")));
     }
     line(...parts);
-    const totals = b === null ? null : this.#totals(l, Math.min(a, b), Math.max(a, b), failed);
     // Each analog channel's value at the cursors, to the digit of one code step.
     for (const t of this.#host.plot.drawn) {
       const c = t.channel;
@@ -386,8 +338,6 @@ export class Readout {
         parts.push(item("B", figure(values[1])));
         const [x, y] = values;
         if (x !== null && y !== null) parts.push(item("Δ", Number.isFinite(x) && Number.isFinite(y) ? formatDifference(x, y, c.resolution, c.unit, c.significant) : "–"));
-        const total = totals?.places.get(t);
-        if (total) parts.push(total);
       }
       // Where the recording gives its values no unit, its line says so rather than leave it out.
       if (c.unit === "") parts.push(NO_UNIT);
@@ -415,210 +365,66 @@ export class Readout {
       if (f.period) parts.push(item("period", f.period), fig(f.frequency ?? "–"), item("duty", f.duty ?? "–"));
       line(...parts);
     }
-    if (b === null) return true;
-    // Each digital channel's periods between the cursors, as the selection's readout gives one's, but
-    // for a period that ends on the later cursor, which a selection's end leaves out.
-    const digital = this.#host.plot.drawn.filter((t) => t.channel.kind === "digital");
-    const [from, to] = a <= b ? [a, b] : [b, a];
-    let stats: (PeriodStats | null)[];
-    let gaps: number[];
-    try {
-      [stats, gaps] = await Promise.all([Promise.all(digital.map((t) => periodsOf(l, t.index, from, to + 1))), Promise.all(digital.map((t) => gapsIn(l, t.index, from, to)))]);
-    } catch (e) {
-      failed(e);
-      return false;
-    }
-    if (seq !== this.#seq) return false;
-    digital.forEach((t, i) => {
-      const s = stats[i];
-      line(`${this.#host.plot.shownName(t.channel)} from A to B`, ...(s ? periodItems(s, tb, channelM(t.channel)) : ["fewer than two rising edges"]), ...gapNote(gaps[i]));
-    });
-    totals?.read();
     return true;
   }
 
-  /** Where the charge or the energy between the cursors goes, for each current or power drawn: a "…"
-   * until `read`, which goes through every sample, so it is asked for after the line's other figures,
-   * and not while a cursor is dragged. */
-  #totals(l: Loaded, start: number, end: number, failed: (e: unknown) => void): { places: Map<Track, Node>; read: () => void } {
-    const summed = this.#host.plot.drawn.filter((t) => t.channel.kind === "analog" && TOTALS.has(t.channel.statistics?.names[4] ?? "") && l.source.statistics);
-    const show = (t: Track, s: SpanStatistics | null) => {
-      const c = t.channel as AnalogChannel;
-      const { names, unit } = c.statistics!;
-      const text = s === null ? "…" : s.integral === null ? "too many samples" : s.samples === 0 ? "–" : formatValue(s.integral, null, unit, c.significant);
-      return item(names[4], held(text, [widestValue(c, t.wholeRange(), null, unit)]));
-    };
-    const places = new Map(
-      summed.map((t) => {
-        const place = document.createElement("span");
-        place.append(show(t, null));
-        return [t, place];
-      }),
-    );
-    const read = () => {
-      if (this.el.hasAttribute("aria-busy")) return;
-      const { figures } = this.#between.of(l, { start, end }, summed);
-      summed.forEach((t, i) => void figures[i].then((s) => places.get(t)!.replaceChildren(show(t, s)), failed));
-    };
-    return { places, read };
-  }
-
-  /** The selection's span, then its edge counts by channel and the periods of the one chosen, and
-   * each analog channel's statistics, each waiting where its figures go, shown by `show`, until
-   * they are read: an analog channel's come in their own time. What `tickwave-select` gives but for
-   * those; false where a later readout overtook this one, or a read failed. */
-  async #selectionLines(
+  /** From A to B, each digital channel's edges and periods and each analog channel's statistics,
+   * each line waiting where its figures go, shown by `show`, until they are read: an analog
+   * channel's come in their own time, which may take every sample, so not while a cursor is
+   * dragged. What `tickwave-select` gives but for those; false where a later readout overtook this
+   * one, or a read failed. */
+  async #betweenLines(
     seq: number,
     l: Loaded,
-    sel: { start: number; end: number },
+    { start, end }: { start: number; end: number },
     line: Line,
     show: () => void,
     failed: (e: unknown) => void,
   ): Promise<Record<string, unknown> | false> {
     const tb = l.info.timebase;
-    // The selection is tied to no channel: the finest source's tick.
-    const free = readingStep(l.info);
-    line(item("Selection", `${formatInterval(sel.start, tb, free)} to ${formatInterval(sel.end, tb, free)}`), item("Δt", formatInterval(sel.end - sel.start, tb, free)));
+    const name = (t: Track) => this.#host.plot.shownName(t.channel);
     const digital = this.#host.plot.drawn.filter((t) => t.channel.kind === "digital");
-    const chosen = Math.max(0, digital.indexOf(this.#host.plot.drawn[this.#periodChannel]));
-    // Each line as it will be, a "…" in the figures' font where a figure goes, so neither grows
-    // as the figures come: the counts by channel, and the periods with their menu.
-    const counts = digital.length > 0 ? line(...digital.map((t) => item(this.#host.plot.shownName(t.channel), "…"))) : null;
-    const select = document.createElement("select");
-    select.setAttribute("aria-label", "Channel for periods");
-    for (const t of digital) select.append(new Option(this.#host.plot.shownName(t.channel), String(t.index)));
-    select.selectedIndex = chosen;
-    select.addEventListener("change", () => {
-      this.#periodChannel = this.#host.plot.drawn.findIndex((t) => t.index === Number(select.value));
-      void this.render();
-    });
-    const label = document.createElement("label");
-    label.append("Periods of", select);
-    const waiting = fig("…");
-    const periods = digital.length > 0 ? line(label, waiting) : null;
+    const waiting = digital.map((t) => line(`${name(t)} from A to B`, fig("…")));
     const analog = this.#host.plot.drawn.filter((t) => t.channel.kind === "analog" && t.channel.statistics && l.source.statistics);
-    const measured = this.#selected.of(l, sel, analog);
+    const measured = this.el.hasAttribute("aria-busy") ? null : this.#measuring.of(l, { start, end }, analog);
     analog.forEach((t, i) => {
-      const items = (s: SpanStatistics | null) => [this.#host.plot.shownName(t.channel), ...statisticsItems(t, measured.atMost, s)];
+      const items = (s: SpanStatistics | null) => [name(t), ...statisticsItems(t, measured?.atMost ?? 0, s)];
       const div = line(...items(null));
-      measured.figures[i].then((s) => {
+      measured?.figures[i].then((s) => {
         // Fewer words than the figures it waited for: as tall as it was.
         if (s.integral === null) div.style.minHeight = `${div.getBoundingClientRect().height}px`;
         div.replaceChildren(...lineOf(items(s)).childNodes);
       }, failed);
     });
     show();
+    // The event gives the first's periods, all that is read of them where the reader sees none.
+    const timed = this.#host.shown() ? digital : digital.slice(0, 1);
     try {
-      // Each channel's count from the source's index where it keeps one, and the periods of
-      // the channel the readout measures worked out where its edges are read, where the source
-      // can: no edge comes to the page then. A period that ends as the span does is in it.
-      const measured = digital[chosen]?.index;
-      const [ns, gaps, stats] = await Promise.all([
-        Promise.all(
-          digital.map((t) =>
-            l.source.edgeCount ? l.source.edgeCount(t.index, sel.start, sel.end) : l.source.edges(t.index, sel.start, sel.end).then((e) => countEdges(e.ticks, sel.start, sel.end)),
-          ),
-        ),
-        Promise.all(digital.map((t) => gapsIn(l, t.index, sel.start, sel.end))),
-        measured === undefined ? Promise.resolve(null) : periodsOf(l, measured, sel.start, sel.end + 1),
+      // Counted from the source's index where it keeps one, and the periods worked out where the
+      // edges are read, where the source can: no edge comes to the page then. A period that ends
+      // on the later cursor is in it.
+      const [counts, gaps, periods] = await Promise.all([
+        Promise.all(digital.map((t) => l.source.edgeCount?.(t.index, start, end) ?? l.source.edges(t.index, start, end).then((e) => countEdges(e.ticks, start, end)))),
+        Promise.all(digital.map((t) => gapsIn(l, t.index, start, end))),
+        Promise.all(timed.map((t) => periodsOf(l, t.index, start, end + 1))),
       ]);
       if (seq !== this.#seq) return false;
-      const edgeCounts: Record<string, number> = {};
-      counts?.replaceChildren();
       digital.forEach((t, i) => {
-        const n = ns[i];
-        edgeCounts[t.channel.name] = n;
-        if (i > 0) counts!.append(" ");
-        counts!.append(item(this.#host.plot.shownName(t.channel), [`${formatCount(n)} edge${n === 1 ? "" : "s"}`, ...gapNote(gaps[i])].join(", ")));
+        const stats = periods[i];
+        const times = stats ? periodItems(stats, tb, channelM(t.channel)) : ["fewer than two rising edges"];
+        waiting[i].replaceChildren(...lineOf([`${name(t)} from A to B`, fig(`${formatCount(counts[i])} edge${counts[i] === 1 ? "" : "s"}`), ...times, ...gapNote(gaps[i])]).childNodes);
       });
-      waiting.remove();
-      let periodDetail: Record<string, unknown> | null = null;
-      if (stats) {
-        const m = channelM(digital[chosen].channel);
-        const rate = formatClockRate(stats, tb, m);
-        const period = formatClockPeriod(stats, tb, m);
-        // A space before each, as a line has between its parts, for the live region.
-        periods!.append(...periodItems(stats, tb, m).flatMap((p) => [" ", p]));
-        periodDetail = { channel: digital[chosen].channel.name, ...selectedPeriods(stats, m), rate, period };
-      } else periods?.append("fewer than two rising edges");
-      periods?.append(...gapNote(gaps[chosen] ?? 0).flatMap((p) => [" ", p]));
-      return { start: sel.start, end: sel.end, duration: formatInterval(sel.end - sel.start, tb, free), edges: edgeCounts, periods: periodDetail };
+      const [first, stats] = [digital[0]?.channel, periods[0]];
+      return {
+        start,
+        end,
+        duration: formatInterval(end - start, tb, readingStep(l.info)),
+        edges: Object.fromEntries(digital.map((t, i) => [t.channel.name, counts[i]])),
+        periods: stats ? { channel: first.name, ...selectedPeriods(stats, channelM(first)), rate: formatClockRate(stats, tb, channelM(first)), period: formatClockPeriod(stats, tb, channelM(first)) } : null,
+      };
     } catch (e) {
       failed(e);
       return false;
     }
-  }
-
-  /** Puts `lines` in place of those there, with the pairs' answer after `head` while it is open: that
-   * stays where it is, as the focus may be in it. */
-  #set(lines: HTMLElement[], head: HTMLElement | null = null): void {
-    this.#head = head;
-    const pairs = this.pairs.el;
-    if (this.pairs.open && head) {
-      if (pairs.parentElement !== this.el) this.el.append(pairs);
-      for (const c of [...this.el.children]) if (c !== pairs) c.remove();
-      const after = lines.indexOf(head) + 1;
-      pairs.before(...lines.slice(0, after));
-      pairs.after(...lines.slice(after));
-    } else this.el.replaceChildren(...lines);
-  }
-
-  /** The button that finds every pair of edges like the two the cursors are on, and pressed again,
-   * closes the answer. */
-  #everyPair(): HTMLElement {
-    const button = Object.assign(document.createElement("button"), { type: "button", className: "every", textContent: "Every pair like this" });
-    button.setAttribute("part", "button pairs-button");
-    button.setAttribute("aria-pressed", String(this.pairs.open));
-    const press = async () => {
-      if (this.pairs.open) {
-        this.pairs.close();
-        // Without cursors its line had the button alone.
-        if (this.#host.plot.cursors.a === null) {
-          this.#host.pairsClosed();
-          this.#host.back();
-          return void this.render();
-        }
-      } else {
-        const ends = await this.#cursorEnds();
-        if (!ends || this.pairs.open || !button.isConnected) return;
-        this.pairs.ask(ends);
-        this.#head!.after(this.pairs.el);
-      }
-      button.setAttribute("aria-pressed", String(this.pairs.open));
-    };
-    button.addEventListener("click", () => void press().catch((e: unknown) => this.#host.fail(e)));
-    return button;
-  }
-
-  /** The edges the cursors are on, the earlier first; null, having said why, where they aren't both
-   * on one or the recording's can't be paired. */
-  async #cursorEnds(): Promise<[PairEnd, PairEnd] | null> {
-    const l = this.#host.loaded();
-    const { a, b } = this.#host.plot.cursors;
-    if (!l || a === null || b === null) return null;
-    if (!l.source.pairs) {
-      this.#host.say(isMergePreview(l.src) ? "Save the merge first, then pair its edges" : "This recording's edges can't be paired here");
-      return null;
-    }
-    const on = this.#host.cursorsOn();
-    const digital = this.#host.plot.drawn.filter((t) => t.channel.kind === "digital").map((t) => t.index);
-    const ends: PairEnd[] = [];
-    for (const which of a <= b ? (["a", "b"] as const) : (["b", "a"] as const)) {
-      const at = which === "a" ? a : b;
-      let end: PairEnd | null = null;
-      for (const channel of new Set([...digital.filter((i) => i === on[which]), ...digital])) {
-        const { level, ticks } = await l.source.edges(channel, at, at + 1);
-        if (ticks.length > 0) {
-          end = { channel, kind: level === 0 ? "rise" : "fall" };
-          break;
-        }
-      }
-      if (!end) {
-        this.#host.say(`Put cursor ${which.toUpperCase()} on an edge first`);
-        return null;
-      }
-      ends.push(end);
-    }
-    return this.#host.loaded() === l ? [ends[0], ends[1]] : null;
   }
 }

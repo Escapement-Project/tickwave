@@ -123,7 +123,7 @@ test("tells the recording's id, its clock, and the window as the reader moves it
   expect((await server.shows()).window).toEqual([100_000, 400_001]);
 });
 
-test("tells the span selected and the cursors placed, and none before", async ({ page }) => {
+test("tells the cursors placed and what is from A to B, and none before", async ({ page }) => {
   const { server, view } = await served(page);
   const before = await server.shows();
   expect([before.selection, before.cursors, before.item]).toEqual([null, [null, null], null]);

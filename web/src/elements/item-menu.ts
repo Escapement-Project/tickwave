@@ -3,6 +3,7 @@
 // text or for a page, zooming to it, and on an error, whether the reader expects it.
 
 import type { ErrorOf, GroupKey, ItemAt, Selected } from "../decode/protocol.ts";
+import { channelsText } from "../attributes.ts";
 import { escapeHtml } from "../escape.ts";
 import { ContextMenu, type MenuItem, type Point } from "./menu.ts";
 
@@ -43,11 +44,24 @@ export interface ItemMenuHost {
   inSidecar(id: string): boolean;
 }
 
+type Files = ReturnType<ItemMenuHost["files"]>;
+
+const attr = (name: string, value: string) => ` ${name}="${escapeHtml(value)}"`;
+const attributes = (files: Files) => attr("src", files.src) + (files.annotations === null ? "" : attr("annotations", files.annotations));
+
 /** `words` as a phrase of a page that shows the item `citation` names. */
-export function forPage(files: ReturnType<ItemMenuHost["files"]>, citation: string, words: string): string {
-  const attr = (name: string, value: string) => ` ${name}="${escapeHtml(value)}"`;
-  const annotations = files.annotations === null ? "" : attr("annotations", files.annotations);
-  return `<tickwave-ref${attr("src", files.src)}${annotations}${attr("annotation", citation)}>${escapeHtml(words)}</tickwave-ref>`;
+export function forPage(files: Files, citation: string, words: string): string {
+  return `<tickwave-ref${attributes(files)}${attr("annotation", citation)}>${escapeHtml(words)}</tickwave-ref>`;
+}
+
+/** A view of the recording that opens on `window`, in ticks, with the rows of `channels`. */
+export function viewForPage(files: Files, [start, end]: readonly [number, number], channels: readonly string[]): string {
+  return `<tickwave-view${attributes(files)}${attr("window", `${start} ${end}`)}${attr("channels", channelsText(channels))}></tickwave-view>`;
+}
+
+/** A file's name as an address of one beside the page: "#", "?" and "%" are characters of it. */
+export function addressOf(name: string): string {
+  return encodeURIComponent(name).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
 export class ItemMenu {

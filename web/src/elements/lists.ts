@@ -810,23 +810,23 @@ export class NotesList extends Lists {
   }
 }
 
-/** What the readout says of the cursors, the selection and the trims, in the list's place. */
-export class MarksList extends Lists {
-  readonly icon = "marks";
-  name = "A to B";
-  readonly #readout: HTMLElement;
+/** What says no rows, as the readout of the cursors and the trims, in the list's place. */
+export class Standing extends Lists {
+  readonly icon: IconName;
+  name: string;
+  readonly #stand: HTMLElement;
 
-  constructor(host: ListsHost, readout: HTMLElement) {
+  constructor(host: ListsHost, icon: IconName, name: string, stand: HTMLElement) {
     super(host);
-    this.#readout = readout;
+    [this.icon, this.name, this.#stand] = [icon, name, stand];
+  }
+
+  override get stand(): HTMLElement {
+    return this.#stand;
   }
 
   override get windowed(): boolean {
     return false;
-  }
-
-  override get stand(): HTMLElement {
-    return this.#readout;
   }
 
   read(): Promise<null> {

@@ -137,9 +137,8 @@ export interface Marks {
   readonly searched: number | null;
   /** Where the rows of the list open in the shelf start, in order; null while none is. */
   readonly listed: ArrayLike<number> | null;
-  /** What is selected: an item or a note, and a span. */
+  /** Where the item or the note selected starts. */
   readonly picked: number | null;
-  readonly selection: Window | null;
   readonly cursors: { readonly a: number | null; readonly b: number | null };
 }
 
@@ -159,7 +158,6 @@ export function drawStripMarks(ctx: CanvasRenderingContext2D, p: Palette, m: Mar
   for (const x of columnsOf(m.errors, whole, w)) ctx.fillRect(x - 1, h - 6, 3, 6);
   ctx.fillStyle = p.ink;
   if (m.listed) for (const x of columnsOf([m.listed], whole, w)) ctx.fillRect(x - 1, 0, 3, 6);
-  if (m.selection) ctx.fillRect(at(m.selection.start), 0, Math.max(1, at(m.selection.end) - at(m.selection.start)), 3);
   if (m.picked !== null) ctx.fillRect(at(m.picked) - 1.5, 0, 3, 13);
   for (const t of [m.cursors.a, m.cursors.b]) if (t !== null) for (let y = 0; y < h; y += 5) ctx.fillRect(at(t) - 0.5, y, 1, 3);
 }

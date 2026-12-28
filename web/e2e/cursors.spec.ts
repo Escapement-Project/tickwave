@@ -4,12 +4,14 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
-import { openList } from "./shelf.ts";
+import { fromMenu, menuButton, menuItems } from "./menus.ts";
+import { beside, openList, tool } from "./shelf.ts";
 
 type View = HTMLElement & {
   settled(): Promise<void>;
   setWindow(a: number | string, b: number | string): void;
   cursors: { a: number | null; b: number | null };
+  selection: { start: number; end: number } | null;
   window: { start: number; end: number };
 };
 
@@ -105,44 +107,213 @@ test("a cursor is dragged by its rule to an edge of the row under the pointer, a
   await drag(page, [x, y], far);
   expect((await cursors(view)).a).toBe(1200);
   expect(Math.abs((await cursors(view)).b! - 1500)).toBeLessThanOrEqual(1);
-  // None of it panned the view or selected a span. Shift and a drag from a cursor do select.
+  // None of it panned the view. Shift and a drag from a cursor set both, that cursor or not.
   expect(await shown(view)).toEqual(window);
-  await expect(view.locator(".readout")).not.toContainText("Selection");
-  const before = await cursors(view);
   await page.keyboard.down("Shift");
-  await drag(page, [x, y], far);
+  await drag(page, far, await at(view, 1700, "CLK"));
   await page.keyboard.up("Shift");
-  await expect(view.locator(".readout")).toContainText("Selection");
-  expect(await cursors(view)).toEqual(before);
+  const { a: first, b: last } = await cursors(view);
+  expect([Math.round(first! / 10), Math.round(last! / 10)]).toEqual([150, 170]);
 });
 
-test("each end of a dragged span goes to an edge near it, of the row it's on or on the axis of any, or to a cursor", async ({ page }, info) => {
+test("a drag along the axis sets A where it began and B where it goes, each on an edge near it, of any row's there and with Shift of the row it's on", async ({ page }, info) => {
   const { view } = await open(page, info, [900, 1900]);
-  const readout = view.locator(".readout");
   const near = async (tick: number, on: "CLK" | "DAT" | "axis", px: number): Promise<[number, number]> => {
     const [x, y] = await at(view, tick, on);
     return [x + px, y];
   };
-  await drag(page, await near(1010, "axis", -2), await near(1200, "axis", 4));
-  await openList(view, "marks");
-  await expect(readout).toContainText(/Selection 1\.010\sms to 1\.200\sms/);
-  // A period from its first edge to its last is whole.
+  // Away from the flags of the drag before, which one that starts on a flag moves.
+  const again = async (from: [number, number], to: [number, number]) => {
+    await view.evaluate((v) => ((v as View).selection = null));
+    await drag(page, from, to);
+    return cursors(view);
+  };
+  expect(await again(await near(1010, "axis", -2), await near(1200, "axis", 4))).toEqual({ a: 1010, b: 1200 });
+  // Backwards, A is still where it began.
+  expect(await again(await near(1200, "axis", 4), await near(1010, "axis", -2))).toEqual({ a: 1200, b: 1010 });
+  expect(await view.evaluate((v) => (v as View).selection)).toEqual({ start: 1010, end: 1200 });
   await page.keyboard.down("Shift");
-  await drag(page, await near(1000, "CLK", -3), await near(1020, "CLK", 3));
-  await expect(readout).toContainText(/Selection 1\.000\sms to 1\.020\sms/);
-  await expect(readout).toContainText(/Periods of.*count 1 /);
-  // DAT's edge is no edge of CLK's row, and an edge at the start makes no span of a short drag.
-  await drag(page, await near(1200, "CLK", 0), await near(1196, "CLK", 0));
-  await expect(readout).toContainText(/Selection 1\.19[56]\sms to 1\.200\sms/);
-  await drag(page, await near(1200, "DAT", 0), await near(1200, "DAT", 5));
-  await expect(readout).toContainText(/Selection 1\.200\sms to 1\.20[456]\sms/);
+  expect(await again(await near(1000, "CLK", -3), await near(1020, "CLK", 3))).toEqual({ a: 1000, b: 1020 });
+  // DAT's edge is no edge of CLK's row, and an edge at the start makes no stretch of a short drag.
+  const near1200 = await again(await near(1200, "CLK", 0), await near(1196, "CLK", 0));
+  expect(Math.abs(near1200.a! - 1200)).toBeLessThanOrEqual(1);
+  expect(Math.abs(near1200.b! - 1196)).toBeLessThanOrEqual(1);
+  const short = await again(await near(1200, "DAT", 0), await near(1200, "DAT", 5));
+  expect(short.a).toBe(1200);
+  expect(Math.abs(short.b! - 1205)).toBeLessThanOrEqual(1);
   await page.keyboard.up("Shift");
+});
+
+test("a drag along the axis shows as it goes, and Escape or coming back to where it began puts back what was there", async ({ page }, info) => {
+  const { view } = await open(page, info, [900, 1900]);
   await page.mouse.click(...(await at(view, 1500, "CLK")));
-  const a = (await cursors(view)).a!;
-  await drag(page, await near(1200, "axis", 0), await near(a, "axis", -20));
-  await drag(page, await near(1200, "axis", 0), await near(a, "axis", -5));
-  await expect(readout).toContainText(new RegExp(`Selection 1\\.200\\sms to ${(a / 1000).toFixed(3).replace(".", "\\.")}\\sms`));
-  expect((await cursors(view)).a).toBe(a);
+  await page.mouse.click(...(await at(view, 1600, "CLK")));
+  const before = await cursors(view);
+  await view.evaluate((v) => {
+    const w = window as unknown as { selects: unknown[]; moves: unknown[] };
+    [w.selects, w.moves] = [[], []];
+    v.addEventListener("tickwave-select", (e) => w.selects.push((e as CustomEvent<{ start: number }>).detail.start));
+    v.addEventListener("tickwave-cursor", (e) => w.moves.push((e as CustomEvent).detail));
+  });
+  const heard = () => page.evaluate(() => { const w = window as unknown as { selects: unknown[]; moves: unknown[] }; return [w.selects.length, w.moves.length > 1]; });
+  const [from, to] = [await at(view, 1010, "axis"), await at(view, 1200, "axis")];
+  await drag(page, from, to, false);
+  expect(await cursors(view)).toEqual({ a: 1010, b: 1200 });
+  await expect(view.locator('[part="cursor-tools"]')).toContainText("Δ");
+  expect(await heard()).toEqual([0, true]);
+  await page.keyboard.press("Escape");
+  expect(await cursors(view)).toEqual(before);
+  // The rest of the drag moves nothing.
+  await page.mouse.move(to[0] + 40, to[1]);
+  await page.mouse.up();
+  expect(await cursors(view)).toEqual(before);
+  await drag(page, from, to, false);
+  await page.mouse.move(...from, { steps: 4 });
+  await page.mouse.up();
+  expect(await cursors(view)).toEqual(before);
+  expect((await heard())[0]).toBe(0);
+  await drag(page, from, to);
+  expect(await cursors(view)).toEqual({ a: 1010, b: 1200 });
+  await expect.poll(async () => (await heard())[0]).toBe(1);
+});
+
+test("a second finger puts back what a drag along the axis replaced, and the two zoom", async ({ browser, browserName }, info) => {
+  test.skip(browserName !== "chromium", "touches are sent through Chromium's own protocol");
+  const context = await browser.newContext({ hasTouch: true, viewport: { width: 1000, height: 700 } });
+  const page = await context.newPage();
+  const { view } = await open(page, info, [900, 1900]);
+  await view.evaluate((v) => ((v as View).selection = { start: 1500, end: 1600 }));
+  const [[x0, y], [x1]] = [await at(view, 1010, "axis"), await at(view, 1200, "axis")];
+  const cdp = await context.newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", ...xs: number[]) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: xs.map((x, id) => ({ x, y, id })) });
+  await touch("touchStart", x0);
+  for (let i = 1; i <= 4; i++) await touch("touchMove", x0 + ((x1 - x0) * i) / 4);
+  await expect.poll(() => cursors(view)).toEqual({ a: 1010, b: 1200 });
+  await touch("touchStart", x1, x1 + 60);
+  await expect.poll(() => cursors(view)).toEqual({ a: 1500, b: 1600 });
+  const before = await shown(view);
+  for (let i = 1; i <= 4; i++) await touch("touchMove", x1 - 20 * i, x1 + 60 + 20 * i);
+  await touch("touchEnd");
+  await expect.poll(async () => { const w = await shown(view); return w.end - w.start; }).toBeLessThan(before.end - before.start);
+  expect(await cursors(view)).toEqual({ a: 1500, b: 1600 });
+  await context.close();
+});
+
+test("a page sets A and B by selection, held to the capture, before the recording is in as after, and hears each stretch once", async ({ page }, info) => {
+  const { view } = await open(page, info);
+  await view.evaluate((v) => {
+    const w = window as unknown as { selects: { start: number; end: number }[] };
+    w.selects = [];
+    v.addEventListener("tickwave-select", (e) => {
+      const { start, end } = (e as CustomEvent<{ start: number; end: number }>).detail;
+      w.selects.push({ start, end });
+    });
+  });
+  const heard = () => page.evaluate(() => (window as unknown as { selects: unknown[] }).selects);
+  const set = (s: { start: number; end: number } | null) => view.evaluate((v, s) => ((v as View).selection = s), s);
+  const held = () => view.evaluate((v) => [(v as View).cursors, (v as View).selection]);
+  await set({ start: 1200, end: 1010 });
+  expect(await held()).toEqual([{ a: 1010, b: 1200 }, { start: 1010, end: 1200 }]);
+  await expect.poll(heard).toEqual([{ start: 1010, end: 1200 }]);
+  await set({ start: -50, end: 2 * END });
+  expect(await held()).toEqual([{ a: 0, b: END }, { start: 0, end: END }]);
+  await expect.poll(heard).toHaveLength(2);
+  // With neither a span nor a length there is none, and the page isn't told of it.
+  for (const none of [null, { start: 1010, end: 1010 }]) {
+    await set({ start: 1000, end: 1010 });
+    await set(none);
+    expect(await held()).toEqual([{ a: null, b: null }, null]);
+  }
+  expect(await view.evaluate((v) => { try { (v as View).selection = { start: NaN, end: 5 }; return null; } catch (e) { return (e as Error).name; } })).toBe("TypeError");
+  // One press sets A alone: no stretch yet.
+  await page.mouse.click(...(await at(view, 1010, "CLK")));
+  expect(await held()).toEqual([{ a: 1010, b: null }, null]);
+  // On a view whose recording is still to come.
+  await view.evaluate((v) => {
+    const next = document.createElement("tickwave-view");
+    next.id = "v";
+    next.setAttribute("open", "");
+    next.setAttribute("src", v.getAttribute("src")!);
+    (next as unknown as View).selection = { start: 1020, end: 1030 };
+    v.replaceWith(next);
+  });
+  await settled(view);
+  await expect.poll(held).toEqual([{ a: 1020, b: 1030 }, { start: 1020, end: 1030 }]);
+});
+
+test("the tools between the flags give up their words, then all but their menu, as the room goes, and each undoes itself", async ({ page }, info) => {
+  const { view } = await open(page, info, [900, 1900]);
+  await view.evaluate((v) => ((v as View).selection = { start: 1000, end: 1200 }));
+  const widen = async (from: number, to: number) => {
+    await view.evaluate((v, w) => (v as View).setWindow(...w), [from, to] as [number, number]);
+    await settled(view);
+  };
+  const [measure, words, more] = [tool(view, "measure"), beside(view).getByText("Measure"), menuButton(view, "cursor-tools")];
+  const seen = () => Promise.all([measure, words, more].map((e) => e.isVisible()));
+  /** They keep off both flags. */
+  const between = async () => {
+    const [a, b, tools] = await Promise.all([view.locator("[data-cursor=a]"), view.locator("[data-cursor=b]"), beside(view)].map((e) => e.boundingBox()));
+    return a!.x + a!.width <= tools!.x && tools!.x + tools!.width <= b!.x;
+  };
+  await widen(980, 1220);
+  await expect.poll(seen).toEqual([true, true, false]);
+  expect(await between()).toBe(true);
+  await expect(beside(view).locator(".apart")).toHaveText(/^Δ 200\sµs$/);
+  await measure.click();
+  await expect(measure).toHaveAttribute("aria-pressed", "true");
+  await expect(view.locator(".readout")).toBeVisible();
+  await measure.click();
+  await expect(measure).toHaveAttribute("aria-pressed", "false");
+  await expect(view.locator(".readout")).toBeHidden();
+  await view.locator(".plot").press("m");
+  await expect(measure).toHaveAttribute("aria-pressed", "true");
+  await view.locator(".plot").press("m");
+  await expect(measure).toHaveAttribute("aria-pressed", "false");
+  await widen(700, 1500);
+  await expect.poll(seen).toEqual([true, false, false]);
+  expect(await between()).toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await widen(700, 1500);
+  await expect.poll(seen).toEqual([false, false, true]);
+  // Behind the one the same tools, under what they are about.
+  await more.click();
+  await expect(menuItems(view, "cursor-tools")).toContainText(["What each channel does from A to B", "Every pair of edges like these two", "Take A and B away"]);
+  await expect(view.locator('[part~="cursor-tools-menu"] .of')).toHaveText(/^A to B, 200\sµs$/);
+  await page.keyboard.press("Escape");
+  await fromMenu(view, "cursor-tools", "Take A and B away");
+  expect(await cursors(view)).toEqual({ a: null, b: null });
+  await expect(beside(view)).toBeHidden();
+});
+
+test("a right click between A and B has a menu of the stretch, which writes a page's markup for it", async ({ page, browserName }, info) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { copied: string[] };
+    w.copied = [];
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t: string) => void w.copied.push(t) } });
+  });
+  const { view } = await open(page, info, [900, 1900]);
+  await view.evaluate((v) => ((v as View).selection = { start: 1200, end: 1600 }));
+  const menu = view.getByRole("menu");
+  const ask = async (tick: number) => page.mouse.click(...(await at(view, tick, "CLK")), { button: "right" });
+  // Beside the stretch the plot has no menu of its own.
+  await ask(1100);
+  await expect(menu).toBeHidden();
+  await ask(1400);
+  await expect(menu.locator(".of")).toHaveText(/^A to B, 400\sµs$/);
+  await menu.getByRole("menuitem", { name: "Copy for a page" }).click();
+  expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual([`<tickwave-view src="${new URL("/fixtures/bursts.tickwave", page.url()).href}" window="1200 1600" channels="CLK DAT"></tickwave-view>`]);
+  await ask(1400);
+  await menu.getByRole("menuitem", { name: "Zoom to it" }).click();
+  await settled(view);
+  await expect.poll(() => shown(view)).toEqual({ start: 1100, end: 1700 });
+  expect(await cursors(view)).toEqual({ a: 1200, b: 1600 });
+  // By key too, where nothing else is selected.
+  const plot = view.locator(".plot");
+  await plot.focus();
+  // Playwright's Firefox sends the key alone, not the event the browser makes of it.
+  if (browserName === "firefox") await plot.dispatchEvent("contextmenu", { button: 0 });
+  else await page.keyboard.press("ContextMenu");
+  await expect(menu.locator(".of")).toHaveText(/^A to B/);
 });
 
 test("Escape puts a cursor being dragged back, and a drag beside a cursor pans as before", async ({ page }, info) => {
@@ -329,7 +500,7 @@ test("a cursor out of sight leaves its flag at that edge, which a press brings i
   const { view } = await open(page, info, [900, 1900]);
   await page.mouse.click(...(await at(view, 1000, "CLK")));
   await page.mouse.click(...(await at(view, 1800, "CLK")));
-  await expect(view.locator(".between")).toHaveText(/^Δ \d{3}\sµs$/);
+  await expect(view.locator('[part="cursor-tools"] .apart')).toHaveText(/^Δ \d{3}\sµs$/);
   await view.evaluate((v) => (v as View).setWindow(1100, 2100));
   await settled(view);
   const [flag, strip] = [(await view.locator("[data-cursor=a]").boundingBox())!, (await view.locator(".strip").boundingBox())!];

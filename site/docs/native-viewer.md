@@ -188,7 +188,7 @@ If you know the Open page, this is where its controls are:
 | Edit annotations | Annotations: New… for a new one, or click a note and press Edit |
 | Details | Recording |
 | Persistence view | Persistence, at the end of the toolbar. It's only there if the recording comes with one |
-| Trim every channel to the selection, beside Save | Channels, then Trim to the selection |
+| the scissors between the cursors' flags | Channels, then Trim to the selection |
 | Use the setup of a recording…, beside Save | File, then Take names and decoders from a recording… |
 | Save, and Shape again beside it | the right end of the bottom row |
 | the day and night switch | View. It follows your desktop until you choose Day or Night |

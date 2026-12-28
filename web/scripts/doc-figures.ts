@@ -444,7 +444,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
   if (traces.join() !== "V5,V3,V1") fail(`the rails' row reads ${JSON.stringify(traces)}, not V5, V3 and V1 a line each`);
   await still(page, page.locator("#view"), f("overlaid"), 0, true);
 
-  // A span dragged along the time axis, and what the shelf then lists of it.
+  // A and B set by a drag along the time axis, and what stands between their flags.
   view = await openPage(page, "src=fixtures/identify-swd.tickwave");
   await setWindow(view, 377_100_000, 377_140_000);
   await settled(view);
@@ -463,7 +463,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
     await page.mouse.move(from, axisY, { steps: 12 });
     await page.waitForTimeout(900);
     const hint = await view.locator('[part="hint"]').innerText();
-    if (hint !== "Drag along the time axis, or Shift-drag on the plot, to select a span") fail(`the time axis says "${hint}"`);
+    if (hint !== "Drag along the time axis, or Shift-drag on the plot, to set A and B") fail(`the time axis says "${hint}"`);
     await page.mouse.down();
     await page.mouse.move(to, axisY, { steps: 24 });
     await page.mouse.up();
@@ -471,10 +471,8 @@ async function viewer(page: Page, face: Face): Promise<void> {
     await page.mouse.move(10, axisY + 60, { steps: 6 });
     await page.waitForTimeout(800);
   });
-  await entry(view, "marks").click();
-  await view.locator('[part~="readout"]').getByText("clock").first().waitFor();
-  const readout = await view.locator('[part~="readout"]').innerText();
-  for (const word of ["Selection", "SWCLK", "edges", "count", "median", "clock", "mean of"]) if (!readout.includes(word)) fail(`a span's readout reads "${readout}", without "${word}"`);
+  const beside = await view.locator('[part="cursor-tools"]').innerText();
+  for (const word of ["Δ", "µs", "Measure", "Every pair"]) if (!beside.includes(word)) fail(`between the flags stands "${beside}", without "${word}"`);
 
   // The SWD example with its sidecar: annotations over the probe attaching, SWDIO in who drives it,
   // the roles' key and the stepper.
@@ -490,7 +488,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await roleKey();
   await still(page, page.locator("#view"), f("annotations"));
 
-  // The card of a new annotation over a selected span, its id following its label.
+  // The card of a new annotation from A to B, its id following its label.
   await page.getByRole("button", { name: "Edit annotations" }).click();
   await page.locator("#note-new").waitFor();
   await setWindow(view, 377_090_000, 377_150_000);
@@ -512,7 +510,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
   const id = await form.getByLabel("id, for a link to it").getAttribute("placeholder");
   if (id !== "the-first-read") fail(`a new annotation labelled "The first read" takes the id "${id}"`);
   const [ends, fields] = [await form.locator(".ends").innerText(), await form.last().innerText()];
-  if (!/^377\.09\d+\sms to 377\.14\d+\sms$/.test(ends)) fail(`a new annotation over a selection goes from ${ends}`);
+  if (!/^377\.09\d+\sms to 377\.14\d+\sms$/.test(ends)) fail(`a new annotation from A to B goes from ${ends}`);
   for (const field of ["SWDIO", "who drives the wires", "a figure it measures"]) if (!fields.includes(field)) fail(`the annotation's form has no "${field}"`);
   await more.click();
   await still(page, page.locator("#view"), f("editor"));

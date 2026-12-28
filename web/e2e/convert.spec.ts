@@ -642,7 +642,7 @@ test("Save without the channel that began first keeps the trim and the notes whe
   expect(saved.equals(bundle), "the ten edges, which lie from 100 µs of the digital channel's own time").toBe(true);
 });
 
-test("the Open page's split controls: Choose files offers a folder in its menu, the stage's ⋯ Trim and Shape again, each by the arrows, Escape giving the focus back", async ({ page }) => {
+test("the Open page's split controls: Choose files offers a folder in its menu, the stage's ⋯ Shape again and more, each by the arrows, Escape giving the focus back", async ({ page }) => {
   const body = page.locator("body");
   await page.goto(PAGE);
   // Choose files' ▾: a folder, which opens the folder chooser.
@@ -661,7 +661,7 @@ test("the Open page's split controls: Choose files offers a folder in its menu, 
   await converted(page);
   await menuButton(body, "stage").focus();
   await page.keyboard.press("ArrowDown");
-  await expect(menuItems(body, "stage")).toHaveText(["Shape again", "Trim every channel to the selection", "Use the setup of a recording…", "Download the sidecar"]);
+  await expect(menuItems(body, "stage")).toHaveText(["Shape again", "Use the setup of a recording…", "Download the sidecar"]);
   // Shaping: Shape again doesn't apply, and the arrows skip it.
   await expect(menuItems(body, "stage").first()).toHaveAttribute("aria-disabled", "true");
   await expect(menuItems(body, "stage").nth(1)).toBeFocused();

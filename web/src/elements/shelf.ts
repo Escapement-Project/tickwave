@@ -14,7 +14,7 @@ import { decoderIcon, ICON_CSS } from "./icons.ts";
 import { List, LIST_CSS } from "./list.ts";
 import type { NoteSpan } from "./note-moment.ts";
 import type { NoteForm } from "./note-form.ts";
-import { DecoderList, ErrorsList, FindList, MarksList, NotesList, type AnyList, type ListsHost } from "./lists.ts";
+import { DecoderList, ErrorsList, FindList, NotesList, Standing, type AnyList, type ListsHost } from "./lists.ts";
 import { MANY_CSS } from "./many.ts";
 import { halted } from "./pass-line.ts";
 
@@ -40,6 +40,8 @@ export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "a
   notePlace(): readonly [number, number] | null;
   /** The entry for the readout, by what is set: null while nothing is. */
   marksName(): string | null;
+  /** Whether every pair like the cursors' was asked for, and is kept. */
+  pairing(): boolean;
   /** Runs `then` once the note being written is let go, asking first where that loses words. */
   leaving(then: () => void): void;
   /** Whether more notes than those read may be in the recording. */
@@ -56,9 +58,17 @@ export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "a
   sized(): void;
   /** What its list lists changed: the marks over the recording follow. */
   marked(): void;
-  /** The readout came into sight. */
-  readoutShown(): void;
+  /** The reader opened list `key`, or shut it. */
+  listed(key: string, open: boolean): void;
 }
+
+/** What stands in a list's place with no rows of its own, by its key. */
+export interface Stands {
+  readonly marks: HTMLElement;
+  readonly pairs: HTMLElement;
+}
+
+const isStand = (key: string | null): key is keyof Stands => key === "marks" || key === "pairs";
 
 export const SHELF_CSS = `
 .shelf { position: relative; flex: none; display: flex; box-sizing: border-box; min-width: 0; background: var(--page, Canvas); color: var(--ink, CanvasText);
@@ -97,7 +107,7 @@ export class Shelf {
   #listedItem: string | null = null;
   readonly #pull = el("div", "pull");
   readonly #lists: ListsHost;
-  readonly #readout: HTMLElement;
+  readonly #stands: Stands;
   /** What each list lists, kept as the reader left it while the recording is shown. */
   readonly #sources = new Map<string, AnyList>();
   /** The list open, by its entry in the foot. */
@@ -128,9 +138,9 @@ export class Shelf {
   /** Whether only a part of the notes was read when the foot first counted them. */
   #parted = false;
 
-  constructor(host: ShelfHost, readout: HTMLElement) {
+  constructor(host: ShelfHost, stands: Stands) {
     this.#host = host;
-    this.#readout = readout;
+    this.#stands = stands;
     this.#lists = {
       ...host,
       go: (at) => this.#go(at),
@@ -247,11 +257,16 @@ export class Shelf {
     return this.#detailed && !this.#card.el.hidden && this.#card.shows(id);
   }
 
-  /** An entry of the foot was pressed: its list opens, or shuts where it is the one in sight. */
-  press(key: string): void {
-    const inSight = this.#open === key && !this.#list.el.hidden;
-    if (inSight) this.shutList(this.foot.button(key));
-    else this.openList(key, this.foot.button(key));
+  /** Whether list `key` is open, with no card before it. */
+  inSight(key: string): boolean {
+    return this.#open === key && !this.#list.el.hidden;
+  }
+
+  /** An entry of the foot was pressed, or what else opens its list: that opens, or shuts where it
+   * is the one in sight. */
+  press(key: string, pressed: HTMLElement | null = this.foot.button(key)): void {
+    if (this.inSight(key)) this.shutList(pressed);
+    else this.openList(key, pressed);
   }
 
   openList(key: string, pressed: HTMLElement | null = null): void {
@@ -260,7 +275,7 @@ export class Shelf {
     this.#open = key;
     this.#front = "list";
     this.#stand(pressed, () => this.#list.open(source));
-    if (key === "marks") this.#host.readoutShown();
+    this.#host.listed(key, true);
     if (key === "find") this.#list.focus();
     this.foots();
   }
@@ -273,6 +288,7 @@ export class Shelf {
     this.#front = "details";
     this.#stand(pressed, () => this.#list.open(null));
     this.#card.steps();
+    this.#host.listed(key, false);
     this.foots();
     if (focused) (this.foot.button(key) ?? this.foot.el.querySelector("button"))?.focus({ preventScroll: true });
   }
@@ -292,7 +308,8 @@ export class Shelf {
     const made = key === "find" ? new FindList(h)
       : key === "errors" ? new ErrorsList(h)
       : key === "notes" ? new NotesList(h)
-      : key === "marks" ? new MarksList(h, this.#readout)
+      : key === "marks" ? new Standing(h, "marks", "A to B", this.#stands.marks)
+      : key === "pairs" ? new Standing(h, "pairs", "Every pair", this.#stands.pairs)
       : id !== undefined ? new DecoderList(h, id)
       : null;
     if (made) this.#sources.set(key, made);
@@ -449,7 +466,7 @@ export class Shelf {
     const both = this.#wide && listed && cards;
     const list = listed && (both || !cards || (!this.#wide && this.#front === "list"));
     const details = cards && (both || !list);
-    const now = [list, details, detailed, pinned, listed, this.#open === "marks"].join();
+    const now = [list, details, detailed, pinned, listed, isStand(this.#open)].join();
     if (now === this.el.dataset.as) {
       make();
       return;
@@ -463,7 +480,7 @@ export class Shelf {
       this.#card.el.classList.toggle("beside-kept", pinned);
       this.#card.behind = listed && !both;
       this.el.classList.toggle("both", both);
-      this.el.classList.toggle("marks", this.#open === "marks");
+      this.el.classList.toggle("marks", isStand(this.#open));
       this.el.hidden = !list && !details;
       if (this.el.hidden) this.#tall = 0;
       make();
@@ -525,6 +542,7 @@ export class Shelf {
     const noted: Entry[] = notes > 0 || h.mayWrite() ? [{ key: "notes", icon: "notes", name: "notes", one: "note", count: { says: partial ? `${n}+` : n, widest: this.#parted ? `${n}+` : n, grows: false }, ...own }] : [];
     const name = h.marksName();
     const marks: Entry[] = name === null ? [] : [{ key: "marks", icon: "marks", name, count: null, ...own }];
+    if (h.pairing()) marks.push({ key: "pairs", icon: "pairs", name: "every pair", count: null, ...own });
     const foot = d?.foot;
     // The decoders stand before the notes: neither is shown until both are known.
     if (d && !foot && (d.binding || d.bound)) return [find, ...marks];
@@ -589,11 +607,11 @@ export class Shelf {
     this.foots();
   }
 
-  /** The cursors, the selection or the trims changed: the foot has an entry while there are any. */
+  /** The cursors or the trims changed: the foot has an entry while there are any. */
   marksChanged(): void {
     const name = this.#host.marksName();
     if (name === null && this.#open === "marks") this.shutList();
-    const s = this.#sources.get("marks") as MarksList | undefined;
+    const s = this.#sources.get("marks") as Standing | undefined;
     if (s && name !== null && s.name !== name) {
       s.name = name;
       if (this.#open === "marks") this.#list.render();
@@ -675,7 +693,7 @@ export class Shelf {
     // A list that gets shorter as it is narrowed leaves what is under the pointer where it is, and
     // one that grows, as it is used or as the decode goes on, has its room at once; so has a card,
     // whose arrows stay where they are from one item to the next.
-    const grows = !this.#card.el.hidden || !this.#kept.el.hidden || this.#open === "find" || this.#open === "marks" || (this.#open !== null && this.#list.source?.done !== null);
+    const grows = !this.#card.el.hidden || !this.#kept.el.hidden || this.#open === "find" || isStand(this.#open) || (this.#open !== null && this.#list.source?.done !== null);
     const least = grows ? most : this.#tall;
     style.minHeight = set === null ? `${Math.min(least, most)}px` : "";
     const height = this.el.offsetHeight;

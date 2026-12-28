@@ -35,8 +35,8 @@ rate that has a sample at every edge, or the one you give with `--rate`, and say
 two samples. For Rust hosts, `import::export_sr` writes one.
 
 Both viewers export too: Export… in the web view's ⋯ menu and in the native viewer's File menu. Choose
-the format, and the whole recording, what's on screen or your selection. On a page, it's there where
-the view has `download`.
+the format, and the whole recording, what's on screen or, in the web viewer, what's from A to B, which
+is your selection in the native one. On a page, it's there where the view has `download`.
 
 In both viewers, what was left out of a capture shows above its list of channels, where it came
 after them, and a capture you add to a merge says what was left out of it too.
@@ -65,7 +65,7 @@ The time axis and the notes are over the rows, and stay in sight while the rows 
 In the web viewer, a strip over the time axis has the whole recording, with what's on screen as a
 raised piece of it. Drag that piece to move, drag an end of it to zoom, or press elsewhere on the strip
 to go there. It shows how much happens on the digital channels, with the first analog channel above
-them, and marks your cursors, the selection and the item selected.
+them, and marks your cursors and the item selected.
 
 Beside the strip, two arrows go back to what was on screen before and forward again, as Backspace and
 Shift+Backspace do. The button after them shows the whole capture, and Fit the whole capture is gone
@@ -75,6 +75,19 @@ In the web viewer, the flags of cursors A and B have their times on them, and th
 stands between the two. Press a flag and type another time, such as "5.2 ms", where the readout under
 the plot took it before. A cursor that's out of sight leaves its flag at that edge, and a press on it
 brings the cursor into view.
+
+In the web viewer, a drag along the time axis sets cursors A and B, where it made a selection beside
+them. What took the selection takes A to B: a note, an export, a trim. Beside the flags is what
+you can do with it: measure it, find every pair of edges like its two, keep only that much of a
+capture, or take A and B away. M and E do the first two. A right click there zooms to it, starts a
+note, or copies it for a page. "Trim every channel to the selection" is gone from the menu beside Save,
+as the scissors between the flags do it, and put it back when pressed again.
+
+For pages that embed a view, `selection` is what's from A to B, and can be set. `tickwave-select` fires
+where a drag or `selection` sets both. A drag along the time axis moves cursors that were there, and
+fires `tickwave-cursor` as it goes. The `channel` of a `tickwave-shape` is null where every channel was
+trimmed at once. `cursor-tools`, `cursor-tool` and `pairs-readout` are new parts, and `pairs-button` is
+gone.
 
 In the web viewer, a decoder's row shows its errors, whose own rows are shut away at first. The transfer
 that nobody answered is marked in red and says "No answer from 0x48". The strip marks every error of
@@ -246,9 +259,9 @@ cursor's flag moves the cursor, where it selected a span. For Rust hosts, `Graph
 the drags and the keys, `Cursors` has `place_a_at`, `place_b_at`, `bring_into_view` and `moving`,
 and `Graph::say` shows a line over the plot.
 
-A span you drag starts and ends on the edges near where you press and let go, or on a cursor there. A
-period that ends just as the span does is counted, so a span from one rising edge to the tenth after
-it gives ten periods, as two cursors do.
+A span you drag starts and ends on the edges near where you press and let go, or, in the native
+viewer, on a cursor there. A period that ends just as the span does is counted, so a span from one
+rising edge to the tenth after it gives ten periods, as two cursors do.
 
 With both cursors placed, a channel in amps gives the charge between them, and one in watts the
 energy. For Rust hosts, the view crate's `total_name` says which units have such a total.

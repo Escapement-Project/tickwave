@@ -1,9 +1,8 @@
-// A view's readout, open in the shelf from the foot's entry for what the cursors and the selection
-// mark, keeps its lines' heights as they fill (AGENTS.md, "Nothing moves under the
-// reader"): the selection's counts, a "…" until the edges are counted, and its periods, nothing
-// until they are worked out, then a menu and figures. The figures are in a font of their own,
-// here one whose line is taller than the text's, so a line that held only the text's font would
-// grow when they came. The worker's counts are held back, so the lines are seen waiting.
+// A view's readout, open in the shelf from the foot's entry "A to B", keeps its lines' heights as
+// they fill (AGENTS.md, "Nothing moves under the reader"): from A to B, a "…" until each channel's
+// edges, periods and statistics are worked out. The figures are in a font of their own, here one
+// whose line is taller than the text's, so a line that held only the text's font would grow when
+// they came. The worker's counts are held back, so the lines are seen waiting.
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -13,8 +12,8 @@ import { entry, openList, shelf } from "./shelf.ts";
 import { fours, saleaeAnalog } from "../test/saleae.ts";
 import { FONTS, addTall } from "./fonts.ts";
 
-/** Holds each count, period and analog statistic read back, so the readout waits for them, until the
- * function returned is called. */
+/** Holds each count, period and analog statistic from A to B, so the readout waits for them, until
+ * the function returned is called. */
 async function holdCounts(page: Page): Promise<() => Promise<void>> {
   await page.evaluate(() => {
     const post = Worker.prototype.postMessage;
@@ -24,7 +23,7 @@ async function holdCounts(page: Page): Promise<() => Promise<void>> {
       const msg = m as { op?: string; requests?: { op?: string }[] };
       const ops = msg?.op === "batch" ? (msg.requests ?? []).map((r) => r?.op) : [msg?.op];
       const send = () => (post as (...a: unknown[]) => void).call(this, m, ...rest);
-      if (ops.some((op) => op === "edgeCount" || op === "periods" || op === "edges" || op === "statistics")) void w.counts.then(send);
+      if (ops.some((op) => op === "edgeCount" || op === "periods" || op === "statistics")) void w.counts.then(send);
       else send();
     };
   });
@@ -75,6 +74,21 @@ async function holdFirst(page: Page, ops: string[], ms: number): Promise<void> {
   );
 }
 
+/** Notes what is asked of the workers from here on: how many times it was `op`. */
+async function noteAsked(page: Page): Promise<(op: string) => Promise<number>> {
+  await page.evaluate(() => {
+    const post = Worker.prototype.postMessage;
+    const w = window as unknown as { asked: (string | undefined)[] };
+    w.asked = [];
+    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
+      const msg = m as { op?: string; requests?: { op?: string }[] };
+      w.asked.push(...(msg?.op === "batch" ? (msg.requests ?? []).map((r) => r?.op) : [msg?.op]));
+      (post as (...a: unknown[]) => void).call(this, m, ...rest);
+    };
+  });
+  return (op) => page.evaluate((op) => (window as unknown as { asked: (string | undefined)[] }).asked.filter((o) => o === op).length, op);
+}
+
 async function ready(page: Page, src?: string): Promise<Locator> {
   await addTall(page);
   await page.goto(`/e2e/pages/view.html?open&style=${encodeURIComponent(FONTS)}${src ? `&src=${src}` : ""}`);
@@ -85,47 +99,47 @@ async function ready(page: Page, src?: string): Promise<Locator> {
   return view;
 }
 
-/** Drags along the time axis from `from` to `to`, as shares of the plot's width. */
+/** Sets A and B by a Shift-drag along the first row from `from` to `to`, as shares of the plot's
+ * width: one along the axis from a cursor's flag moves that cursor. */
 async function select(page: Page, view: Locator, from: number, to: number): Promise<void> {
-  const box = (await view.locator(".plot").boundingBox())!;
-  const y = box.y + 12;
-  await page.mouse.move(box.x + box.width * from, y);
+  const [box, times] = [(await view.locator(".plot").boundingBox())!, (await view.locator(".strip").boundingBox())!];
+  const y = box.y + 60;
+  await page.keyboard.down("Shift");
+  await page.mouse.move(Math.max(times.x + 1, box.x + box.width * from), y);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * to, y, { steps: 6 });
   await page.mouse.up();
+  await page.keyboard.up("Shift");
 }
 
-test("a selection's readout keeps each line's height from the first it shows, while its counts and periods are worked out and once they are", async ({ page }) => {
+test("the readout from A to B keeps each line's height from the first it shows, while its counts and periods are worked out and once they are", async ({ page }) => {
   const view = await ready(page);
   const letGo = await holdCounts(page);
   await select(page, view, 0.45, 0.8);
   await openList(view, "marks");
   await watch(view);
-  await expect(view.locator(".readout .line")).toHaveCount(3);
-  await expect.poll(async () => (await seen(view)).lines[0]?.length).toBe(3);
+  // The cursors, SWCLK's pulse and SWDIO's at A, and each from A to B.
+  await expect(view.locator(".readout .line")).toHaveCount(5);
+  await expect.poll(async () => (await seen(view)).lines.at(-1)?.length).toBe(5);
   await letGo();
-  await expect(view.locator(".readout select")).toHaveCount(1, { timeout: 10_000 });
-  await expect(view.locator(".readout")).toContainText("median");
+  await expect(view.locator(".readout")).toContainText("median", { timeout: 10_000 });
   const all = await seen(view);
-  // From its first lines, which wait, to filled ones, three lines throughout, each as tall as it
+  // From its first lines, which wait, to filled ones, five lines throughout, each as tall as it
   // was, and the readout too.
-  const { readout, lines } = all;
+  const lines = all.lines.filter((l) => l.length > 0);
   expect(all.waited, "the lines were seen waiting").toBe(true);
   expect(new Set(lines.map((l) => JSON.stringify(l))).size, JSON.stringify(all.lines)).toBe(1);
-  expect(lines[0].length).toBe(3);
-  expect(new Set(readout).size, JSON.stringify(all.readout)).toBe(1);
+  expect(lines[0].length).toBe(5);
+  expect(new Set(all.readout.filter((h) => h > 0)).size, JSON.stringify(all.readout)).toBe(1);
 });
 
-test("Clear, at the end of the readout's first line, removes the cursors and the selection as Escape does, and gives the focus to the plot", async ({ page }) => {
+test("Clear, at the end of the readout's first line, removes the cursors as Escape does, and gives the focus to the plot", async ({ page }) => {
   const view = await ready(page);
   const readout = view.locator(".readout");
   const clear = readout.locator(".clear");
   await expect(clear).toHaveCount(0);
-  const box = (await view.locator(".plot").boundingBox())!;
-  await page.mouse.click(box.x + box.width * 0.5, box.y + 60);
   await select(page, view, 0.45, 0.8);
   await openList(view, "marks");
-  await expect(readout).toContainText("Selection");
   await expect(readout.locator(":scope > .line").first().locator(".clear")).toHaveCount(1);
   await expect(clear).toHaveCount(1);
   await clear.click();
@@ -190,6 +204,7 @@ async function overtaken(page: Page, src: string | undefined, ops: string[], las
   await openList(view, "marks");
   await click(0.6);
   await expect(readout.locator(":scope > .line").last()).toContainText(last, { timeout: 10_000 });
+  await expect(readout).not.toContainText("…");
   const shown = await readout.textContent();
   expect(shown).toContain("B ");
   // Past the hold: A's readout has its reading, and goes no further.
@@ -206,60 +221,42 @@ test("a readout overtaken while a digital channel's pulse at a cursor is read le
   await overtaken(page, undefined, ["edges"], "from A to B");
 });
 
-test("a readout overtaken while a selection's edges are counted leaves the next one's lines", async ({ page }) => {
+test("a readout overtaken while the edges from A to B are counted leaves the next one's lines", async ({ page }) => {
   const view = await ready(page);
   const readout = view.locator(".readout");
   await holdFirst(page, ["edgeCount", "periods", "edges"], 1500);
   await select(page, view, 0.2, 0.4);
   await openList(view, "marks");
+  const selected = view.evaluate((v) => new Promise<number>((done) => v.addEventListener("tickwave-select", (e) => done((e as CustomEvent<{ end: number }>).detail.end), { once: true })));
   await select(page, view, 0.5, 0.9);
+  expect(await selected).toBe(await view.evaluate((v) => (v as unknown as { selection: { end: number } }).selection.end));
   await expect(readout).toContainText("median", { timeout: 10_000 });
   const shown = await readout.textContent();
-  // Past the hold: the first selection's readout has its counts, and goes no further.
+  // Past the hold: the first stretch's readout has its counts, and goes no further.
   await page.waitForTimeout(2000);
   expect(await readout.textContent()).toBe(shown);
 });
 
-test("the channel chosen for periods stays chosen as the readout shows its periods", async ({ page }) => {
-  const view = await ready(page);
-  const readout = view.locator(".readout");
-  await select(page, view, 0.45, 0.8);
-  await openList(view, "marks");
-  await expect(readout).toContainText("median", { timeout: 10_000 });
-  const menu = readout.locator("select");
-  const first = await readout.textContent();
-  await menu.selectOption({ label: "SWDIO" });
-  await expect.poll(() => readout.textContent(), { timeout: 10_000 }).not.toBe(first);
-  await expect(readout).toContainText("median");
-  await expect(readout.locator("select")).toHaveValue(await menu.locator("option", { hasText: "SWDIO" }).getAttribute("value") ?? "");
-});
-
-test("over a span holding a gap, the readout says so beside the channel's edges, its periods and its periods from A to B", async ({ page }) => {
+test("over a gap, the readout says so beside the channel's edges and periods from A to B", async ({ page }) => {
   // crates/format/examples/gaps.rs: middle-gap's A is not known from 600 to 700 µs; B is known
   // throughout.
   const view = await ready(page, "fixtures/middle-gap.tickwave");
   const readout = view.locator(".readout");
+  const [a, b] = ["A", "B"].map((name) => readout.locator(".line", { hasText: new RegExp(`^${name} from A to B`) }));
   await select(page, view, 0.3, 0.95);
   await openList(view, "marks");
-  await expect(readout.locator(".line", { hasText: "Selection" })).toContainText(/Selection \d+\.\d+\sµs to 9\d\d\.\d+\sµs/);
-  const counts = readout.locator(".line", { hasText: "edges" });
-  await expect(counts).toHaveText(/^A [\d,]+\sedges, 1 gap in span B [\d,]+\sedges?$/);
-  await expect(readout.locator(".line", { hasText: "Periods of" })).toHaveText(/ 1 gap in span$/);
-  // A span short of the gap says nothing of it.
+  await expect(readout.locator(".line").first()).toContainText(/ B 9\d\d\.\d+\sµs /);
+  await expect(a).toHaveText(/^A from A to B [\d,]+\sedges count .* 1 gap in span$/);
+  await expect(b).toHaveText(/^B from A to B [\d,]+\sedges? /);
+  await expect(b).not.toContainText("gap in span");
+  // A stretch short of the gap says nothing of it.
   await select(page, view, 0.3, 0.62);
-  await expect(readout.locator(".line", { hasText: "Selection" })).toContainText(/ to [1-5]\d\d\.\d+\sµs/);
-  await expect(counts).toHaveText(/^A [\d,]+\sedges? B [\d,]+\sedges?$/);
+  await expect(readout.locator(".line").first()).toContainText(/ B [1-5]\d\d\.\d+\sµs /);
+  await expect(a).toHaveText(/^A from A to B [\d,]+\sedges count /);
   await expect(readout).not.toContainText("gap in span");
-  // Cursors either side of the gap: A's periods from A to B say so, B's don't.
-  const box = (await view.locator(".plot").boundingBox())!;
-  const row = box.y + (await rowMiddle(view, "A"));
-  await page.mouse.click(box.x + box.width * 0.3, row);
-  await page.mouse.click(box.x + box.width * 0.95, row);
-  await expect(readout.locator(".line", { hasText: "A from A to B" })).toHaveText(/ 1 gap in span$/);
-  await expect(readout.locator(".line", { hasText: "B from A to B" })).not.toContainText("gap in span");
 });
 
-test("over a stretched recording, a selection's periods, its event's and a pulse at a cursor count the source's ticks", async ({ page }, info) => {
+test("over a stretched recording, the periods from A to B, tickwave-select's and a pulse at a cursor count the source's ticks", async ({ page }, info) => {
   // middle-gap's A, a 10 µs clock of 10,000 of its source's ticks, each lengthened by 330 ppm:
   // every period lasts 10,003.3 of the recording's, though its edges lie 10,003 or 10,004 apart.
   const file = info.outputPath("stretched.tickwave");
@@ -270,7 +267,7 @@ test("over a stretched recording, a selection's periods, its event's and a pulse
   await select(page, view, 0.41, 0.58);
   await openList(view, "marks");
   const readout = view.locator(".readout");
-  await expect(readout.locator(".line", { hasText: "Periods of" })).toContainText(/min 10\.003\sµs median 10\.003\sµs max 10\.003\sµs/);
+  await expect(readout.locator(".line", { hasText: /^A from A to B/ })).toContainText(/min 10\.003\sµs median 10\.003\sµs max 10\.003\sµs/);
   expect(await selected).toMatchObject({ channel: "A", min: 10_003.3, median: 10_003.3, max: 10_003.3 });
   const box = (await view.locator(".plot").boundingBox())!;
   await page.mouse.click(box.x + box.width * 0.55, box.y + (await rowMiddle(view, "A")));
@@ -299,11 +296,11 @@ test("a period that ends on the later cursor counts between them, and a gap that
   const view = await ready(page, "fixtures/middle-gap.tickwave");
   const between = view.locator(".readout .line", { hasText: "A from A to B" });
   await cursorsAt(page, view, 410_000, 510_000);
-  await expect(between).toHaveText(/^A from A to B count 10 .* mean of 10 periods$/);
+  await expect(between).toHaveText(/^A from A to B 20\sedges count 10 .* mean of 10 periods$/);
   await cursorsAt(page, view, 510_000, 410_000);
-  await expect(between).toHaveText(/^A from A to B count 10 .* mean of 10 periods$/);
+  await expect(between).toHaveText(/^A from A to B 20\sedges count 10 .* mean of 10 periods$/);
   await cursorsAt(page, view, 500_000, 600_000);
-  await expect(between).toHaveText(/^A from A to B count 9 .* mean of 9 periods$/);
+  await expect(between).toHaveText(/^A from A to B 20\sedges count 9 .* mean of 9 periods$/);
 });
 
 test("cursors give a value's difference to its readings' last digit, and the first pulse of a channel that starts on an edge its edges", async ({ page }) => {
@@ -312,8 +309,11 @@ test("cursors give a value's difference to its readings' last digit, and the fir
   const view = await ready(page, "fixtures/energy.tickwave");
   await cursorsAt(page, view, 48_000, 96_000);
   const line = (name: string) => view.locator(".readout .line", { hasText: new RegExp(`^${name} (A|low|high) `) });
-  await expect.poll(() => words(line("I"))).toBe("I A 1.251 mA B 1.501 mA Δ 250 µA charge 625.3 nC");
-  await expect.poll(() => words(line("P"))).toBe("P A 4.124 mW B 4.939 mW Δ 815 µW energy 2.061 µJ");
+  await expect.poll(() => words(line("I"))).toBe("I A 1.251 mA B 1.501 mA Δ 250 µA");
+  await expect.poll(() => words(line("P"))).toBe("P A 4.124 mW B 4.939 mW Δ 815 µW");
+  const total = (name: string) => view.locator(".readout .line", { hasText: new RegExp(`^${name} samples`) });
+  await expect.poll(() => words(total("I"))).toMatch(/ charge 625\.3 nC$/);
+  await expect.poll(() => words(total("P"))).toMatch(/ energy 2\.061 µJ$/);
   await expect(line("DIO0")).toHaveText(/^DIO0 low 1\.04167\sms 1\/width 960\.000\sHz period 2\.08333\sms 480\.000\sHz duty 50\.0000\s%$/);
 });
 
@@ -332,7 +332,7 @@ const places = (view: Locator) =>
   );
 
 for (const width of [1280, 390]) {
-  test(`at ${width}, a selection reads each analog channel's statistics on a line of its own, which keeps its height and its figures' places as they come and as the selection changes`, async ({ page }) => {
+  test(`at ${width}, each analog channel's statistics from A to B are on a line of their own, which keeps its height and its figures' places as they come and as the cursors move`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1200 });
     const view = await ready(page, "fixtures/energy.tickwave");
     const letGo = await holdCounts(page);
@@ -350,44 +350,54 @@ for (const width of [1280, 390]) {
     expect(await places(view), "filled").toEqual(waiting);
     await select(page, view, 0.45, 0.99);
     await expect.poll(() => words(lines.nth(1)), { timeout: 10_000 }).toMatch(/ charge \d\d\.\d+ µC$/);
-    expect(await places(view), "another selection").toEqual(waiting);
+    expect(await places(view), "another stretch").toEqual(waiting);
     const all = await seen(view);
     const filled = all.lines.filter((l) => l.length > 0).map((l) => l.slice(-3));
     expect(new Set(filled.map((l) => JSON.stringify(l))).size, JSON.stringify(all.lines)).toBe(1);
   });
 }
 
-test("the cursors' line gives the charge and the energy between them, as a span from one to the other does, and waits in place", async ({ page }) => {
-  const view = await ready(page, "fixtures/energy.tickwave&channels=V%20I%20P");
-  const plot = view.locator(".plot");
-  const box = (await plot.boundingBox())!;
-  const line = (name: string) => view.locator(".readout .line", { hasText: new RegExp(`^${name} A `) });
-  await holdFirst(page, ["statistics"], 1500);
-  for (const f of [0.8, 0.3]) await plot.click({ position: { x: box.width * f, y: 60 } });
+test("statistics from A to B wait while a cursor is dragged, its value following, and are read once it's let go", async ({ page }) => {
+  const view = await ready(page, "fixtures/energy.tickwave");
+  await select(page, view, 0.45, 0.6);
   await openList(view, "marks");
-  await expect.poll(() => words(line("I"))).toContain("charge …");
-  const waiting = (await line("I").locator(".held").boundingBox())!;
-  await expect.poll(() => words(line("I")), { timeout: 10_000 }).toMatch(/ charge \d+\.\d+ µC$/);
-  expect(await line("I").locator(".held").boundingBox()).toEqual(waiting);
-  await expect.poll(() => words(line("P")), { timeout: 10_000 }).toMatch(/ energy \d+\.\d+ µJ$/);
-  // Volts make no such figure.
-  expect(await words(line("V"))).not.toContain("integral");
-  const [charge, energy] = [(await words(line("I"))).match(/charge .*/)![0], (await words(line("P"))).match(/energy .*/)![0]];
-  // The span dragged from one to the other, a few pixels off each. Shift, as a drag by itself takes a
-  // cursor along.
-  const { x, y, width } = (await plot.boundingBox())!;
-  await page.keyboard.down("Shift");
-  await page.mouse.move(x + width * 0.3 + 3, y + 60);
+  const charge = view.locator(".readout .line", { hasText: "charge" });
+  await expect.poll(() => words(charge), { timeout: 10_000 }).toMatch(/ charge \d+\.\d+ µC$/);
+  const was = await words(charge);
+  const asked = await noteAsked(page);
+  const flag = (await view.locator("[data-cursor=b]").boundingBox())!;
+  const [x, y] = [flag.x + 8, flag.y + flag.height / 2];
+  await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(x + width * 0.8 - 3, y + 60, { steps: 6 });
+  // The first line gives B's time, and follows it.
+  const first = view.locator(".readout .line").first();
+  for (const dx of [40, 80, 120]) {
+    const time = await words(first);
+    await page.mouse.move(x + dx, y, { steps: 3 });
+    await expect.poll(() => words(first)).not.toBe(time);
+    await expect.poll(() => words(charge)).toContain("charge …");
+  }
+  expect(await asked("statistics")).toBe(0);
   await page.mouse.up();
-  await page.keyboard.up("Shift");
-  const spans = view.locator(".readout .line", { hasText: "samples" });
-  await expect.poll(() => words(spans.nth(1)), { timeout: 10_000 }).toContain(charge);
-  await expect.poll(() => words(spans.nth(2)), { timeout: 10_000 }).toContain(energy);
+  await expect.poll(() => words(charge), { timeout: 10_000 }).toMatch(/ charge \d+\.\d+ µC$/);
+  expect(await words(charge)).not.toBe(was);
+  expect(await asked("statistics")).toBeGreaterThan(0);
 });
 
-test("a selection overtaken while its statistics are read leaves the next one's figures, and tickwave-select gives those alone", async ({ page }) => {
+test("a stretch set with no list open reads the periods of the one channel the page hears of, and the list every channel's", async ({ page }) => {
+  const view = await ready(page);
+  const asked = await noteAsked(page);
+  const heard = view.evaluate((v) => new Promise<{ periods: { channel: string } | null; edges: Record<string, number> }>((done) => v.addEventListener("tickwave-select", (e) => done((e as CustomEvent).detail), { once: true })));
+  await select(page, view, 0.3, 0.8);
+  const { periods, edges } = await heard;
+  expect([periods?.channel, Object.keys(edges)]).toEqual(["SWCLK", ["SWCLK", "SWDIO"]]);
+  expect(await asked("periods")).toBe(1);
+  await openList(view, "marks");
+  await expect(view.locator(".readout .line", { hasText: "from A to B" })).toContainText(["SWCLK", "SWDIO"]);
+  await expect.poll(() => asked("periods")).toBeGreaterThan(1);
+});
+
+test("a stretch overtaken while its statistics are read leaves the next one's figures, and tickwave-select gives those alone", async ({ page }) => {
   // Its analog rows alone: the first readout has nothing else to wait for.
   const view = await ready(page, "fixtures/energy.tickwave&channels=V%20I%20P");
   await view.evaluate((v) => {
@@ -411,7 +421,7 @@ test("a selection overtaken while its statistics are read leaves the next one's 
   const { samples, integral } = selects[0].statistics.I;
   await expect.poll(() => words(charge), { timeout: 10_000 }).toContain(`samples ${samples.toLocaleString("en-US")} `);
   await expect.poll(() => words(charge), { timeout: 10_000 }).toContain(`charge ${(integral * 1e6).toPrecision(4)}`);
-  // A selection whose recording gives way to another while its statistics are read says nothing.
+  // A stretch whose recording gives way to another while its statistics are read says nothing.
   await holdFirst(page, ["statistics"], 1500);
   await select(page, view, 0.05, 0.2);
   await view.evaluate((v) => v.setAttribute("src", "../../fixtures/identify-swd.tickwave"));
@@ -421,8 +431,8 @@ test("a selection overtaken while its statistics are read leaves the next one's 
 });
 
 for (const width of [1280, 320]) {
-  test(`at ${width}, a span of too many samples to read says so in the room its figures had, with nothing fetched; a shorter one is read, once for as long as it is selected`, async ({ page }, info) => {
-    // 4,200,000 floats, whose overview keeps no sums, past the 4,000,000 a selection reads.
+  test(`at ${width}, a stretch of too many samples to read says so in the room its figures had, with none fetched for them; a shorter one is read, once for as long as the cursors stay`, async ({ page }, info) => {
+    // 4,200,000 floats, whose overview keeps no sums, past the 4,000,000 the readout reads.
     const folder = info.outputPath("export");
     mkdirSync(folder, { recursive: true });
     writeFileSync(`${folder}/analog_0.bin`, saleaeAnalog(1_000_000, fours(4_200_000)));
@@ -440,31 +450,30 @@ for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 1200 });
     const view = await ready(page, "fixtures/long.tickwave");
     fetched.length = 0;
+    await view.evaluate((v) => v.addEventListener("tickwave-select", () => (window as unknown as { heard: number }).heard++));
+    const heard = () => page.evaluate(() => ((window as unknown as { heard?: number }).heard ??= 0));
+    await heard();
     const line = view.locator(".readout .line", { hasText: "samples" });
     await select(page, view, 0.001, 0.999);
+    await expect.poll(() => heard()).toBe(1);
+    expect(fetched).toEqual([]);
     await openList(view, "marks");
     await watch(view);
     await expect.poll(() => words(line), { timeout: 10_000 }).toMatch(/^load samples 4,[12]\d\d,\d\d\d too many to read: select at most 4,000,000$/);
-    expect(fetched).toEqual([]);
+    // Its value at each cursor, from the block that has it.
+    const read = fetched.reduce((n, [from, to]) => n + to - from, 0);
+    expect(read).toBeLessThan(bytes.length / 2);
     const all = await seen(view);
     const filled = all.lines.filter((l) => l.length > 0).map((l) => l.slice(-1));
     expect(new Set(filled.map((l) => JSON.stringify(l))).size, JSON.stringify(all.lines)).toBe(1);
+    fetched.length = 0;
     await select(page, view, 0.2, 0.5);
     await expect.poll(() => words(line), { timeout: 10_000 }).toMatch(/ mean 875\.0 mA max 2\.500 A charge \d+\.\d+ m?C$/);
     expect(fetched.length).toBeGreaterThan(0);
-    const box = (await view.locator(".plot").boundingBox())!;
-    await page.evaluate(() => {
-      const post = Worker.prototype.postMessage;
-      const w = window as unknown as { asked: string[] };
-      w.asked = [];
-      Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
-        w.asked.push(JSON.stringify(m));
-        (post as (...a: unknown[]) => void).call(this, m, ...rest);
-      };
-    });
-    await page.mouse.click(box.x + box.width * 0.4, box.y + 40);
-    await expect.poll(() => words(view.locator(".readout")), { timeout: 10_000 }).toContain("A ");
-    await expect.poll(() => words(line), { timeout: 10_000 }).toContain("mean 875.0");
-    expect((await page.evaluate(() => (window as unknown as { asked: string[] }).asked)).filter((m) => m.includes('"statistics"'))).toEqual([]);
+    const asked = await noteAsked(page);
+    // Another name has the readout written anew, over the same stretch.
+    await view.evaluate((v) => ((v as unknown as { names: Record<string, string> }).names = { load: "the load" }));
+    await expect.poll(() => words(line), { timeout: 10_000 }).toMatch(/^the load samples .* mean 875\.0 /);
+    expect(await asked("statistics")).toBe(0);
   });
 }
