@@ -2383,8 +2383,14 @@ fn escape_in_the_shelf_gives_the_plot_the_focus() {
     assert!(!plot(&h));
     escape(&mut h);
     assert!(plot(&h), "from a button");
-    let row = h.get_all_by_role(Role::ListBoxOption).next().unwrap();
-    row.click();
+    let row = || by().role(Role::ListBoxOption);
+    let t = Instant::now();
+    while h.query_all(row()).next().is_none() {
+        assert!(t.elapsed() < Duration::from_secs(20), "never listed");
+        h.step();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    h.get_all(row()).next().unwrap().click();
     h.run_steps(2);
     let focused = h.query(by().predicate(|n| n.is_focused()));
     assert_eq!(
