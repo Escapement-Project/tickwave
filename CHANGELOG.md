@@ -205,9 +205,11 @@ which, and what's unlike the rest, with the channels whose edges are beside it. 
 UART, SWD, I2C or CAN, it gives the command that decodes it. `--json` gives the same to a script, and
 ANSWERS.md says what each key is, for `edges` and `measure` too.
 
-`tickwave look works.vcd --against fails.vcd` says what differs between two captures, such as those
-of a board that works and one that doesn't: how long one edge comes after another, what a bus
-answers, how fast a clock runs, and what one channel does in only one of them.
+`tickwave look works.vcd --against fails.vcd` says what differs between two captures, such as those of a
+board that works and one that doesn't: how long one edge comes after another, what a bus answers, how
+fast a clock runs, and what one channel does in only one of them. On I2C it says whether a repeated START
+or a STOP ends a transfer, and of a clock how long it waits between two bytes. The bytes themselves
+aren't compared, and it gives the commands that read them.
 
 `tickwave edges` lists the edges of the channels you name, each with its time and how long the channel
 had been still before it. Lost samples are in the list too, and no time is given across them. It lists

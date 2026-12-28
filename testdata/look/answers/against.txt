@@ -14,6 +14,7 @@ What differs
 The same to within 1.3 %: top.SCL first falls 5 us and 5.065 us after top.SDA first falls; top.SDA 1 us and 1.013 us after top.SCL falls; top.PG rises 1.885 ms and 1.901 ms after top.VDD rises; top.SDA first falls 798.9 us and 798.3 us after top.nRST rises; 2 more, as near or nearer
 
 What wasn't compared
+  What is said over I2C on top.SCL and top.SDA, and over UART on top.LOG
   Edges at other times, as other data would have them: top.SDA (708 and 24) and top.LOG (674 and 678)
   Protocols other than UART, SWD, I2C and CAN
 
@@ -21,6 +22,9 @@ Next
   each by itself, with what wasn't looked at in it:
     tickwave look DIR/good.vcd
     tickwave look DIR/bad.vcd
+  what is said over I2C in each:
+    tickwave decode DIR/good.vcd -d i2c:scl=top.SCL,sda=top.SDA --list
+    tickwave decode DIR/bad.vcd -d i2c:scl=top.SCL,sda=top.SDA --list
   a picture of the same stretch of both, where the first of these differs:
     tickwave render DIR/good.vcd --window 6.7ms..9.2ms -o look-1.png
     tickwave render DIR/bad.vcd --window 9.9ms..12.4ms -o look-2.png
