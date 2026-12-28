@@ -5,7 +5,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { fromMenu, menuButton, menuItems } from "./menus.ts";
-import { beside, openList, tool } from "./shelf.ts";
+import { measure as measures, openMeasure, quiet } from "./measures.ts";
+import { beside, tool } from "./shelf.ts";
 
 type View = HTMLElement & {
   settled(): Promise<void>;
@@ -77,7 +78,7 @@ test("a cursor is dragged by its rule to an edge of the row under the pointer, a
   await page.mouse.click(...(await at(view, 1010, "CLK")));
   await page.mouse.click(...(await at(view, 1020, "CLK")));
   expect(await cursors(view)).toEqual({ a: 1010, b: 1020 });
-  await openList(view, "marks");
+  await openMeasure(view);
   const window = await shown(view);
   // A's rule, held 2 px beside it, taken onto DAT near its edge at 1200: past B, which stays.
   const a = await at(view, 1010, "CLK");
@@ -86,7 +87,7 @@ test("a cursor is dragged by its rule to an edge of the row under the pointer, a
   const dat = await at(view, 1200, "DAT");
   await drag(page, [a[0] - 2, a[1]], [dat[0] + 3, dat[1]]);
   expect(await cursors(view)).toEqual({ a: 1200, b: 1020 });
-  await expect(view.locator(".readout .line").first()).toContainText(/^A 1\.200\sms B 1\.020\sms Δt −180\sµs/);
+  await expect(quiet(view)).toHaveText(/^180\sµs, 5\.\d+\skHz$/);
   // On CLK's row no edge of CLK's is near that place: a cursor goes where it's put.
   const [x, y] = await at(view, 1200, "CLK");
   await drag(page, dat, [x + 4, y]);
@@ -261,10 +262,10 @@ test("the tools between the flags give up their words, then all but their menu, 
   await expect(beside(view).locator(".apart")).toHaveText(/^Δ 200\sµs$/);
   await measure.click();
   await expect(measure).toHaveAttribute("aria-pressed", "true");
-  await expect(view.locator(".readout")).toBeVisible();
+  await expect(measures(view)).toBeVisible();
   await measure.click();
   await expect(measure).toHaveAttribute("aria-pressed", "false");
-  await expect(view.locator(".readout")).toBeHidden();
+  await expect(measures(view)).toBeHidden();
   await view.locator(".plot").press("m");
   await expect(measure).toHaveAttribute("aria-pressed", "true");
   await view.locator(".plot").press("m");
@@ -319,7 +320,7 @@ test("a right click between A and B has a menu of the stretch, which writes a pa
 test("Escape puts a cursor being dragged back, and a drag beside a cursor pans as before", async ({ page }, info) => {
   const { view } = await open(page, info);
   await page.mouse.click(...(await at(view, 1010, "CLK")));
-  await openList(view, "marks");
+  await openMeasure(view);
   const [a, to] = [await at(view, 1010, "CLK"), await at(view, 1030, "CLK")];
   await drag(page, a, to, false);
   expect((await cursors(view)).a).toBe(1030);
@@ -327,7 +328,7 @@ test("Escape puts a cursor being dragged back, and a drag beside a cursor pans a
   expect((await cursors(view)).a).toBe(1010);
   await page.mouse.up();
   expect(await cursors(view)).toEqual({ a: 1010, b: null });
-  await expect(view.locator(".readout .line").first()).toContainText(/^A 1\.010\sms/);
+  await expect(quiet(view)).toHaveText(/^1\.010\sms$/);
   const before = await shown(view);
   await drag(page, [a[0] + 20, a[1]], [a[0] + 80, a[1]]);
   expect((await cursors(view)).a).toBe(1010);

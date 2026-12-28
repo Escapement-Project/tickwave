@@ -10,13 +10,14 @@ import { MemoryBytes } from "../src/wasm/bytes.ts";
 import { Budget, levelOf, type Module, type Tenant } from "../src/wasm/instances.ts";
 import { Opened } from "../src/wasm/opened.ts";
 import { wasm } from "../scripts/node-wasm.ts";
+import { periodsOf } from "./sorted-periods.ts";
 
 const at = (p: string) => new URL(`../${p}`, import.meta.url);
 const ONE = new Uint8Array(readFileSync(at("fixtures/identify-swd.4k.tickwave")));
 const BUNDLE = at("fixtures/identify-swd.bundle.tickwave");
 const NO_BUNDLE = !existsSync(BUNDLE) && "needs target/release/tickwave: scripts/generate.ts bundles with it";
 
-type Method = "edges" | "readPeriods" | "annotations";
+type Method = "edges" | "readCycles" | "annotations";
 
 /** A file whose reads wait until `go` while `hold` is set. */
 class HeldBytes extends MemoryBytes {
@@ -39,12 +40,12 @@ class HeldBytes extends MemoryBytes {
  * traps, and the next annotations are refused where `refused` says why. */
 function counted() {
   const real = wasm();
-  const made = { instances: 0, answers: { edges: 0, readPeriods: 0, annotations: 0 }, trap: null as Method | null, refused: null as string | null };
+  const made = { instances: 0, answers: { edges: 0, readCycles: 0, annotations: 0 }, trap: null as Method | null, refused: null as string | null };
   const module: Module = () => {
     made.instances++;
     const api = real();
     class Recording extends api.Recording {}
-    for (const method of ["edges", "readPeriods", "annotations"] as const) {
+    for (const method of ["edges", "readCycles", "annotations"] as const) {
       const was = api.Recording.prototype[method] as (...a: unknown[]) => unknown;
       Object.defineProperty(Recording.prototype, method, {
         value(this: unknown, ...a: unknown[]) {
@@ -95,7 +96,7 @@ test("what a closed recording held is let go of", async () => {
   };
   const r = await Opened.open(module, new MemoryBytes(ONE, "one"));
   await r.edges(0, 0, r.info.length);
-  await r.periods(0, 0, r.info.length);
+  await periodsOf(r, 0, 0, r.info.length);
   r.close();
   // Each in a task of its own: a WeakRef made or read holds its object until the task ends.
   for (let i = 0; i < 10; i++) {
@@ -148,7 +149,7 @@ test("a count of periods whose instance a trap ended fails, rather than go on in
   const bytes = new HeldBytes(ONE, "one");
   const r = await Opened.open(module, bytes, 2048);
   bytes.hold = true;
-  const counting = r.periods(0, 0, r.info.length);
+  const counting = periodsOf(r, 0, 0, r.info.length);
   // Past the channel's table, whose read comes before anything is counted, to its blocks.
   await bytes.waits();
   bytes.go();
@@ -157,9 +158,9 @@ test("a count of periods whose instance a trap ended fails, rather than go on in
   await assert.rejects(r.edges(1, 0, r.info.length), { name: "TickwaveFault" });
   bytes.hold = false;
   bytes.go();
-  await assert.rejects(counting, { name: "TickwaveFault", message: "one: the decoder stopped on it (while it counted periods)" });
-  const whole = await (await Opened.open(module, new MemoryBytes(ONE, "again"))).periods(0, 0, r.info.length);
-  assert.deepEqual(await r.periods(0, 0, r.info.length), whole);
+  await assert.rejects(counting, { name: "TickwaveFault", message: "one: the decoder stopped on it (while it counted cycles)" });
+  const whole = await periodsOf(await Opened.open(module, new MemoryBytes(ONE, "again")), 0, 0, r.info.length);
+  assert.deepEqual(await periodsOf(r, 0, 0, r.info.length), whole);
 });
 
 test("annotations read before a recording closed are in the answers after it opens again", { skip: NO_BUNDLE }, async () => {

@@ -18,6 +18,7 @@ import { measureReading } from "../src/readouts.ts";
 import { ShapedSource } from "../src/shaped-source.ts";
 import { axisTick, inChannel, mapOf, sourceEdges, spanned, type DigitalChannel, type RecordingInfo, type Source } from "../src/source.ts";
 import { tickwaveCommand } from "./cli.ts";
+import { periodsOf } from "./sorted-periods.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
 const OUT = mkdtempSync(join(tmpdir(), "tickwave-source-ticks-"));
@@ -43,7 +44,7 @@ const asSource = (r: Opened): Source => ({
   info: async () => r.info,
   edges: (c, s, e, signal) => r.edges(c, s, e, signal),
   edgeCount: (c, s, e, signal) => r.edgeCount(c, s, e, signal),
-  periods: (c, s, e, signal) => r.periods(c, s, e, signal),
+  cycles: (c, ask, signal) => r.cycles(c, ask, signal),
   overview: (c, s, e, b, signal) => r.overview(c, s, e, b, signal),
   samples: (c, s, e, signal) => r.samples(c, s, e, signal),
   prefetch: async () => {},
@@ -118,7 +119,7 @@ for (const fixture of ["identify-swd.4k", "middle-gap", "leading-gap", "paged-ga
             }
             const now = await sourceEdges(source, index, info.channels[index], on(k), on(to));
             assert.deepEqual([now.level, Array.from(now.ticks), now.gapEnds], [edges.level, Array.from(edges.ticks), edges.gapEnds], where);
-            assert.deepEqual(await source.periods!(index, on(k), on(to)), await before.periods!(c, k, to), where);
+            assert.deepEqual(await periodsOf(source, index, on(k), on(to)), await periodsOf(before, c, k, to), where);
             for (const what of ["rate", "period", "duration"] as const) assert.deepEqual(measureReading(what, now, info.timebase), measureReading(what, { ...edges, m }, merged.info.timebase), where);
           }
         }

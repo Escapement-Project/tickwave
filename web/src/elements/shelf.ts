@@ -2,7 +2,7 @@
 // selected at its right, side by side where the view is wide enough and else one at a time. It
 // stands in the view's own column, so the rows give it their room and stay where they stood.
 
-import type { ItemAt, MomentAnswer, Selected } from "../decode/protocol.ts";
+import type { GroupKey, ItemAt, MomentAnswer, Selected } from "../decode/protocol.ts";
 import type { ViewDecode } from "../decode/tracks.ts";
 import { sameKey } from "../render/decoded.ts";
 import { DRAG_PX } from "./base.ts";
@@ -14,8 +14,9 @@ import { decoderIcon, ICON_CSS } from "./icons.ts";
 import { List, LIST_CSS } from "./list.ts";
 import type { NoteSpan } from "./note-moment.ts";
 import type { NoteForm } from "./note-form.ts";
-import { DecoderList, ErrorsList, FindList, NotesList, Standing, type AnyList, type ListsHost } from "./lists.ts";
+import { DecoderList, ErrorsList, FindList, Measures, NotesList, Standing, type AnyList, type ListsHost } from "./lists.ts";
 import { MANY_CSS } from "./many.ts";
+import { MEASURE_CSS, type MeasureList } from "./measure-list.ts";
 import { halted } from "./pass-line.ts";
 
 /** The view's width from which the list and what is selected stand side by side, CSS pixels. */
@@ -38,7 +39,7 @@ export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "a
   step(which: "previous" | "next"): void;
   canStep(which: "previous" | "next"): boolean;
   notePlace(): readonly [number, number] | null;
-  /** The entry for the readout, by what is set: null while nothing is. */
+  /** The name of the list of what each channel does at the cursors; null while none is set. */
   marksName(): string | null;
   /** Whether every pair like the cursors' was asked for, and is kept. */
   pairing(): boolean;
@@ -62,9 +63,9 @@ export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "a
   listed(key: string, open: boolean): void;
 }
 
-/** What stands in a list's place with no rows of its own, by its key. */
+/** What stands in a list's place, by its key. */
 export interface Stands {
-  readonly marks: HTMLElement;
+  readonly marks: MeasureList;
   readonly pairs: HTMLElement;
 }
 
@@ -91,7 +92,7 @@ export const SHELF_CSS = `
 .narrow > .shelf > .pull { top: 0; height: 24px; width: 140px; margin-left: -70px; }
 .narrow > .shelf > .pull::after { left: 48px; right: 48px; top: 6px; height: 4px; }
 @media print { .shelf { display: none; } }
-${FOOT_CSS}${ICON_CSS}${LIST_CSS}${CARD_CSS}${MANY_CSS}`;
+${FOOT_CSS}${ICON_CSS}${LIST_CSS}${CARD_CSS}${MANY_CSS}${MEASURE_CSS}`;
 
 export class Shelf {
   readonly el = el("div", "shelf");
@@ -290,7 +291,9 @@ export class Shelf {
     this.#card.steps();
     this.#host.listed(key, false);
     this.foots();
-    if (focused) (this.foot.button(key) ?? this.foot.el.querySelector("button"))?.focus({ preventScroll: true });
+    if (!focused) return;
+    if (key === "marks") this.#host.back();
+    else (this.foot.button(key) ?? this.foot.el.querySelector("button"))?.focus({ preventScroll: true });
   }
 
   /** Opens `/`: the find, the caret in its field. */
@@ -308,7 +311,7 @@ export class Shelf {
     const made = key === "find" ? new FindList(h)
       : key === "errors" ? new ErrorsList(h)
       : key === "notes" ? new NotesList(h)
-      : key === "marks" ? new Standing(h, "marks", "A to B", this.#stands.marks)
+      : key === "marks" ? new Measures(h, this.#host.marksName() ?? "", this.#stands.marks)
       : key === "pairs" ? new Standing(h, "pairs", "Every pair", this.#stands.pairs)
       : id !== undefined ? new DecoderList(h, id)
       : null;
@@ -520,9 +523,10 @@ export class Shelf {
   #showFoot(): void {
     const entries = this.#entries();
     this.foot.show(entries, this.#list.el.hidden ? null : this.#open);
-    // What the open list lists is gone: its decoder, or the last one that finds errors.
+    // What the open list lists is gone: its decoder, or the last one that finds errors. What each
+    // channel does at the cursors has its entry beside them.
     const d = this.#host.decode();
-    if (this.#open !== null && (!d || (d.foot && d.footStands && !d.binding)) && !entries.some((e) => e.key === this.#open)) this.shutList();
+    if (this.#open !== null && this.#open !== "marks" && (!d || (d.foot && d.footStands && !d.binding)) && !entries.some((e) => e.key === this.#open)) this.shutList();
   }
 
   #entries(): readonly Entry[] {
@@ -540,13 +544,11 @@ export class Shelf {
     const own = { fault: false, done: null };
     const find: Entry = { key: "find", icon: "find", name: "find", count: null, ...own };
     const noted: Entry[] = notes > 0 || h.mayWrite() ? [{ key: "notes", icon: "notes", name: "notes", one: "note", count: { says: partial ? `${n}+` : n, widest: this.#parted ? `${n}+` : n, grows: false }, ...own }] : [];
-    const name = h.marksName();
-    const marks: Entry[] = name === null ? [] : [{ key: "marks", icon: "marks", name, count: null, ...own }];
-    if (h.pairing()) marks.push({ key: "pairs", icon: "pairs", name: "every pair", count: null, ...own });
+    const pairs: Entry[] = h.pairing() ? [{ key: "pairs", icon: "pairs", name: "every pair", count: null, ...own }] : [];
     const foot = d?.foot;
     // The decoders stand before the notes: neither is shown until both are known.
-    if (d && !foot && (d.binding || d.bound)) return [find, ...marks];
-    if (!d || !foot) return [find, ...noted, ...marks];
+    if (d && !foot && (d.binding || d.bound)) return [find, ...pairs];
+    if (!d || !foot) return [find, ...noted, ...pairs];
     const errors = d.errors;
     const analyses = d.analyses?.analyses ?? [];
     return [
@@ -564,7 +566,7 @@ export class Shelf {
         const p = d.progress[f.analysis!];
         return a ? [{ key: `decoder ${a.id}`, icon: decoderIcon(a.decoder, a.reads !== null), name: f.name, count, fault: false, done: p?.done ?? null, stopped: halted(p) }] : [];
       }),
-      ...marks,
+      ...pairs,
     ];
   }
 
@@ -596,6 +598,12 @@ export class Shelf {
     this.foots();
   }
 
+  /** The reader is having the errors of group `of` expected, or no more. */
+  expected(of: GroupKey, expects: boolean): void {
+    (this.#sources.get("errors") as ErrorsList | undefined)?.expected(of, expects);
+    if (this.#open === "errors") this.#list.render();
+  }
+
   /** The notes read, or their words, are others. */
   notesChanged(): void {
     this.#card.render();
@@ -607,24 +615,23 @@ export class Shelf {
     this.foots();
   }
 
-  /** The cursors or the trims changed: the foot has an entry while there are any. */
+  /** The cursors changed: the list of what each channel does there is shut with the last one. */
   marksChanged(): void {
     const name = this.#host.marksName();
     if (name === null && this.#open === "marks") this.shutList();
-    const s = this.#sources.get("marks") as Standing | undefined;
-    if (s && name !== null && s.name !== name) {
-      s.name = name;
-      if (this.#open === "marks") this.#list.render();
+    if (this.#sources.get("marks")?.name !== name) {
+      this.#sources.delete("marks");
+      if (this.#open === "marks") this.#list.open(this.#sourceOf("marks"));
     }
     this.#card.marksChanged();
     this.#kept.marksChanged();
-    this.#showFoot();
   }
 
   /** The colours, the rows' scales or the channels shown changed. */
   recoloured(): void {
     this.#card.recoloured();
     this.#kept.recoloured();
+    this.#stands.marks.recoloured();
   }
 
   /** What steps from the item or the note selected can do changed. */
@@ -669,7 +676,7 @@ export class Shelf {
   /** The view is `width` wide, `height` high where its page says so, and as narrow as a phone where
    * `narrow`. */
   fit(width: number, height: number | null, narrow: boolean): void {
-    this.#list.narrow = this.#narrow = narrow;
+    this.#list.narrow = this.#stands.marks.narrow = this.#narrow = narrow;
     if (width !== this.#view[0] || height !== this.#view[1]) this.#tall = 0;
     this.#view = [width, height];
     const wide = width >= WIDE;

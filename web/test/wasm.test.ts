@@ -17,12 +17,12 @@ import type { Analysis, Waiting } from "../src/annotations.ts";
 import { FIRST_READ } from "../src/wasm/protocol.ts";
 import { readFixture } from "../src/fixture-file.ts";
 import { formatLevels, MemorySource } from "../src/memory-source.ts";
-import { isAbort, sourceEdges, sourceGapEnds, type Source } from "../src/source.ts";
+import { cyclesIn, isAbort, sourceEdges, sourceGapEnds, type Source } from "../src/source.ts";
 import { formatInterval, formatValue, measureReading, ONE as STEP_ONE, periodStats } from "../src/readouts.ts";
 import { openTickwave, wasm } from "../scripts/node-wasm.ts";
 import { tickwaveCommand } from "./cli.ts";
 import { blockRows, layout as tables, leaves, levelRows, range } from "./layout.ts";
-import { sortedStats } from "./sorted-periods.ts";
+import { countedCycles, periodsOf, sortedStats } from "./sorted-periods.ts";
 
 const at = (p: string) => new URL(`../${p}`, import.meta.url);
 const ONE = readFileSync(at("fixtures/identify-swd.tickwave"));
@@ -238,7 +238,7 @@ test("a span's periods are worked out beside its edges, as periodStats gives the
       if (e <= s) continue;
       for (const c of [0, 1]) {
         const want = await m.edges(c, s, e);
-        assert.deepEqual(await r.periods(c, s, e), periodStats({ level: want.level, ticks: want.ticks, gapEnds: [], m: STEP_ONE }), `channel ${c}, [${s}, ${e})`);
+        assert.deepEqual(await periodsOf(r, c, s, e), periodStats({ level: want.level, ticks: want.ticks, gapEnds: [], m: STEP_ONE }), `channel ${c}, [${s}, ${e})`);
       }
       spans++;
     }
@@ -246,8 +246,8 @@ test("a span's periods are worked out beside its edges, as periodStats gives the
   assert.equal(spans, (16 * 15) / 2);
   // Not vacuous: the whole capture's 7,643 rising SWCLK edges give 7,642 periods, the export's
   // count; a span with no edge gives none.
-  assert.equal((await r.periods(0, 0, 523583100))?.count, 7642);
-  assert.equal(await r.periods(0, 0, 1), null);
+  assert.equal((await periodsOf(r, 0, 0, 523583100))?.count, 7642);
+  assert.equal(await periodsOf(r, 0, 0, 1), null);
 });
 
 test("a span's periods, a group of blocks at a time, are the sorted figures of its edges joined, over random spans", async () => {
@@ -260,7 +260,7 @@ test("a span's periods, a group of blocks at a time, are the sorted figures of i
     const e = s + Math.floor(next() * next() * 300_000_000);
     for (const c of [0, 1]) {
       const joined = await r.edges(c, s, e);
-      assert.deepEqual(await r.periods(c, s, e), sortedStats(joined.level, joined.ticks, []), `channel ${c}, [${s}, ${e})`);
+      assert.deepEqual(await periodsOf(r, c, s, e), sortedStats(joined.level, joined.ticks, []), `channel ${c}, [${s}, ${e})`);
     }
     blocks += Number(e - s > 40_000_000);
   }
@@ -281,7 +281,7 @@ test("a span's periods read its blocks a group at a time, each group's in one re
     const bytes = new MemoryBytes(NINE, "identify-swd.4k.tickwave");
     const r = await Opened.open(wasm(), bytes, NINE.length - footer);
     const before = bytes.reads.length;
-    assert.deepEqual(await r.periods(0, 0, 523583100, undefined, { groupEdges }), want);
+    assert.deepEqual(await periodsOf(r, 0, 0, 523583100, { groupEdges }), want);
     return bytes.reads.slice(before).filter(([a, b]) => a < 3165 && b > 524);
   };
   // All of them one group: a read a pass.
@@ -315,7 +315,7 @@ test("the burst's 10 million periods, a few distinct values, are counted exactly
   for (let t = Math.ceil((at + 2 * burst) / (10 * hz)) * 10 * hz; t < length; t += 10 * hz) all[n++] = t;
   const want = sortedStats(0, all.subarray(0, n), [])!;
   const r = await openTickwave("fixtures/burst.tickwave");
-  assert.deepEqual(await r.periods(0, 0, length), want);
+  assert.deepEqual(await periodsOf(r, 0, 0, length), want);
   // Not vacuous: more periods than the distinct ones counted at most, and the burst's period the
   // median.
   assert.ok(want.count > 2 ** 21 && want.sourceMedian === 4, JSON.stringify(want));
@@ -325,7 +325,7 @@ test("past the distinct periods a span counts, here 8, its count, least, most an
   const r = await openTickwave("fixtures/identify-swd.4k.tickwave");
   const joined = await r.edges(0, 0, 523583100);
   const want = sortedStats(joined.level, joined.ticks, [])!;
-  const got = await r.periods(0, 0, 523583100, undefined, { distinctAtMost: 8 });
+  const got = await periodsOf(r, 0, 0, 523583100, { distinctAtMost: 8 });
   // SWCLK's periods are rising edge to rising edge: their ends, the first and the last.
   const rising = Array.from(joined.ticks).filter((_, i) => (joined.level ^ (i & 1)) === 0);
   assert.deepEqual(got, { count: want.count, sourceMedian: null, sourceMin: want.sourceMin, sourceMax: want.sourceMax, used: want.count, runs: 1, sourceSpan: rising[rising.length - 1] - rising[0] });
@@ -1199,14 +1199,14 @@ test("a crafted recording is refused with an error, and the module goes on decod
   assert.equal(r.edges(1, 0, 1), undefined);
   assert.deepEqual([...r.missing()], page);
   const { ticks } = read(() => r.edges(0, 0, 523583100));
-  const periods = read(() => r.periods(0, 0, 523583100, 1, 1));
+  const cycles = read(() => r.cycles(0, 0, 523583100, 523583100, false, 1, 1));
   for (const [what, f] of Object.entries({
     "a channel past the last": () => r.edges(2, 0, 1),
     "a count past the last channel": () => r.edgeCount(2, 0, 1),
-    "periods past the last channel": () => r.periods(2, 0, 1, 1, 1),
+    "cycles past the last channel": () => r.cycles(2, 0, 1, 1, false, 1, 1),
     "a level past the last channel": () => r.overview(2, 0, 1, Infinity),
     "samples of a digital channel": () => r.samples(0, 0, 1),
-    "a group it lacks": () => r.readPeriods(periods, 1),
+    "a group it lacks": () => r.readCycles(cycles, 1),
     "a page's bytes changed": () => {
       const bad = Uint8Array.from(ONE.subarray(page[0], page[1]));
       bad[bad.length - 9] ^= 0x40;
@@ -1267,7 +1267,7 @@ test("a span's periods end their run at a gap, its end setting the level, the ga
   // rising at 580 and 590 µs, then falling at 705 and rising at 710 and 720 µs. Joined, 705 and
   // 715 µs would rise and a 115 µs period would span the gap.
   const m = await openTickwave("fixtures/middle-gap.tickwave");
-  assert.deepEqual(await m.periods(0, 580_000, 730_000), { count: 2, sourceMedian: 10_000, sourceMin: 10_000, sourceMax: 10_000, used: 2, runs: 2, sourceSpan: 20_000 });
+  assert.deepEqual(await periodsOf(m, 0, 580_000, 730_000), { count: 2, sourceMedian: 10_000, sourceMin: 10_000, sourceMax: 10_000, used: 2, runs: 2, sourceSpan: 20_000 });
   // Over spans either side of the gap's ends, the sorted figures of the edges with the gap's end.
   const ma = m.info.channels[0];
   assert.ok(ma.kind === "digital");
@@ -1275,7 +1275,7 @@ test("a span's periods end their run at a gap, its end setting the level, the ga
   for (const s of ticks) {
     for (const e of ticks.filter((e) => e > s)) {
       const joined = await m.edges(0, s, e);
-      assert.deepEqual(await m.periods(0, s, e), sortedStats(joined.level, joined.ticks, sourceGapEnds(ma, s, e)), `[${s}, ${e})`);
+      assert.deepEqual(await periodsOf(m, 0, s, e), sortedStats(joined.level, joined.ticks, sourceGapEnds(ma, s, e)), `[${s}, ${e})`);
     }
   }
   // As the inset and a readout read them, through a source's edges: the same.
@@ -1287,13 +1287,49 @@ test("a span's periods end their run at a gap, its end setting the level, the ga
   // and rising at 405 and 415 µs. From the recording's start, one rising edge by 412 µs, one
   // period by 422 µs.
   const l = await openTickwave("fixtures/leading-gap.tickwave");
-  assert.equal(await l.periods(0, 0, 412_000), null);
-  assert.equal((await l.periods(0, 0, 422_000))?.count, 1);
+  assert.equal(await periodsOf(l, 0, 0, 412_000), null);
+  assert.equal((await periodsOf(l, 0, 0, 422_000))?.count, 1);
   // A source's edges give no level inside that gap, so a reader starts where the level is known.
   const fromStart = { edges: (c: number, s: number, e: number) => l.edges(c, s, e) } as Source;
   const got = await sourceEdges(fromStart, 0, l.info.channels[0], 0, 422_000);
   assert.deepEqual([got.level, Array.from(got.ticks), got.gapEnds], [1, [400_000, 405_000, 410_000, 415_000, 420_000], []]);
   assert.equal(periodStats(got)?.count, 1);
+});
+
+test("a span's cycles start at its rises or its falls, those past its end closing a period alone, across gaps and groups of blocks", async () => {
+  const held = async (file: string, channel: number, places: readonly number[], groupEdges?: number) => {
+    const r = await openTickwave(`fixtures/${file}.tickwave`);
+    const c = r.info.channels[channel];
+    assert.ok(c.kind === "digital");
+    const alone = { edges: (i: number, s: number, e: number) => r.edges(i, s, e) } as Source;
+    let [starts, periods] = [0, 0];
+    for (const start of places) {
+      for (const end of places.filter((e) => e > start)) {
+        for (const closing of [end, end + 1]) {
+          for (const from of ["rise", "fall"] as const) {
+            const ask = { from, start, end, closing };
+            const at = `${file} ${JSON.stringify(ask)}`;
+            const { level, ticks, gapEnds } = await sourceEdges(alone, channel, c, start, closing);
+            const want = countedCycles(level, Array.from(ticks), gapEnds, ask);
+            const { periods: counted, ...got } = await r.cycles(channel, ask, undefined, { groupEdges });
+            assert.deepEqual(got, want, at);
+            // Read by a source that only gives edges, the same, the periods' figures too.
+            assert.deepEqual(await cyclesIn(alone, channel, c, ask), { ...want, periods: counted }, at);
+            starts += got.starts;
+            periods += counted?.count ?? 0;
+          }
+        }
+      }
+    }
+    return [starts, periods];
+  };
+  // Places on a rise, on a fall, between two edges, and at the gap's ends.
+  const gap = await held("middle-gap", 0, [0, 580_000, 585_000, 590_000, 599_000, 601_000, 700_000, 705_000, 710_000, 720_000, 732_000]);
+  const leading = await held("leading-gap", 0, [0, 300_000, 400_000, 405_000, 412_000, 422_000]);
+  // SWCLK's first ticks, one block a group.
+  const { ticks } = await (await openTickwave("fixtures/identify-swd.4k.tickwave")).edges(0, 0, 523583100);
+  const grouped = await held("identify-swd.4k", 0, [0, ticks[3], ticks[700], ticks[701], ticks[2001] + 1], 1);
+  for (const [starts, periods] of [gap, leading, grouped]) assert.ok(starts > 0 && periods > 0);
 });
 
 test("a gap that ends where a block starts sets the level there, read from inside that block", async (t) => {

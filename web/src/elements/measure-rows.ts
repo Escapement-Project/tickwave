@@ -1,0 +1,252 @@
+// What the rows of the list A to B say, column by column, from what was read of each channel
+// (measured.ts), and the table they make copied. Each figure is worked out here and nowhere else: a
+// copy moves the point of the one shown.
+
+import { formatDuty, type PulseFigures } from "../probe.ts";
+import { clockNote, formatClockRate, formatCount, formatDifference, formatSourceInterval, formatValue, NBSP, plainFigure, prefixedUnits, RATE_UNITS, TIME_UNITS, type CyclesAsk, type Unit } from "../readouts.ts";
+import { channelM, type AnalogChannel, type DigitalChannel, type Ratio, type SpanStatistics } from "../source.ts";
+import type { Between } from "./measured.ts";
+
+/** What of a row has a place on the plot. */
+export type Goes = "least" | "greatest" | "shortest" | "longest";
+
+export interface Cell {
+  readonly says: string;
+  /** How many columns it takes, where words stand in place of figures. */
+  readonly wide?: number;
+  readonly title?: string;
+  /** What a press on it goes to. */
+  readonly goes?: Goes;
+}
+
+/** How many columns a row has beside its name and its trace. */
+export const COLUMNS = 6;
+
+/** A figure still to come, and one there is none of. */
+const WAITS: Cell = { says: "\u2026" };
+const NONE: Cell = { says: "\u2013" };
+const BLANK: Cell = { says: "" };
+
+const some = (cell: Cell, n: number): Cell[] => Array.from({ length: n }, () => cell);
+
+/** Whether the unit of `c`'s values has a total of its own over time, as a current has a charge. */
+const totalled = (c: AnalogChannel): boolean => c.statistics !== undefined && c.statistics.names[4] !== "integral";
+
+/** The heads over analog channels `of`, at both cursors or at A alone. */
+export function analogHeads(of: readonly AnalogChannel[], both: boolean): string[] {
+  const totals = [...new Set(of.filter(totalled).map((c) => c.statistics!.names[4]))];
+  return both ? ["at A", "at B", "least", "greatest", "mean", totals.join(", ")] : ["at A"];
+}
+
+export function digitalHeads(from: CyclesAsk["from"]): string[] {
+  return ["edges", from === "rise" ? "rises" : "falls", "shortest", "median", "longest", "clock"];
+}
+
+export const PULSE_HEADS: readonly string[] = ["level", "width", "1/width", "period", "frequency", "duty"];
+
+/** What an analog channel reads: at A, at B where that is placed, and between them; each undefined
+ * while it is still to come. */
+export interface AnalogRead {
+  readonly at: readonly (number | null | undefined)[];
+  /** Null where its source works out none. */
+  readonly statistics: SpanStatistics | null | undefined;
+}
+
+const known = (v: number | null | undefined): v is number => v !== null && v !== undefined && Number.isFinite(v);
+
+/** An analog channel's cells. Over a span of more samples than `atMost`, which are too many to
+ * read, it says so in place of its statistics. */
+export function analogCells(c: AnalogChannel, { at, statistics: s }: AnalogRead, atMost: number): Cell[] {
+  // A recording stores NaN samples as the source had them; no figure says that better than "–".
+  const value = (v: number | null | undefined, resolution = c.resolution, unit = c.unit): Cell =>
+    // Without a unit nothing stands after the figure, a space least of all: it ends its column.
+    v === undefined ? WAITS : known(v) ? { says: formatValue(v, resolution, unit, c.significant).trimEnd() } : NONE;
+  const [a, b] = at;
+  const ends = at.map((v) => value(v));
+  if (at.length === 1) return ends;
+  if (known(a) && known(b)) ends[1] = { ...ends[1], title: `\u0394 ${formatDifference(a, b, c.resolution, c.unit, c.significant)} from A` };
+  if (!c.statistics || s === null) return [...ends, ...some(BLANK, 4)];
+  if (s?.integral === null) return [...ends, { says: `too many to read: select at most ${formatCount(atMost)}`, title: `${formatCount(s.samples)} samples`, wide: 4 }];
+  const placed = (cell: Cell, goes: Goes): Cell => (cell === WAITS || cell === NONE ? cell : { ...cell, goes });
+  const mean = value(s && s.mean);
+  return [
+    ...ends,
+    placed(value(s && s.min), "least"),
+    placed(value(s && s.max), "greatest"),
+    s ? { ...mean, title: `of ${formatCount(s.samples)} ${s.samples === 1 ? "sample" : "samples"}` } : mean,
+    // A code step is no integral's resolution: its significant figures alone.
+    totalled(c) ? value(s && s.integral, null, c.statistics.unit) : BLANK,
+  ];
+}
+
+/** A digital channel's cells from A to B, its cycles counted from its rises or its falls. */
+export function digitalCells(c: DigitalChannel, read: Between | undefined, from: CyclesAsk["from"], timebase: Ratio): Cell[] {
+  if (!read) return some(WAITS, COLUMNS);
+  if (read.stays !== null) return [{ says: `stays ${read.stays ? "high" : "low"}`, wide: COLUMNS }];
+  const { starts, periods } = read.cycles;
+  const counts = [{ says: formatCount(read.edges) }, { says: formatCount(starts) }];
+  if (!periods) return [...counts, { says: `fewer than two ${from === "rise" ? "rising" : "falling"} edges`, wide: 4 }];
+  const m = channelM(c);
+  const interval = (ticks: number) => formatSourceInterval(ticks, timebase, m);
+  const note = clockNote(periods);
+  return [
+    ...counts,
+    { says: interval(periods.sourceMin), goes: "shortest" },
+    periods.sourceMedian === null ? { ...NONE, title: note } : { says: interval(periods.sourceMedian) },
+    { says: interval(periods.sourceMax), goes: "longest" },
+    { says: formatClockRate(periods, timebase, m), title: note },
+  ];
+}
+
+/** The cells of the pulse a cursor lies in: null where the channel records nothing there. */
+export function pulseCells(p: PulseFigures | null | undefined): Cell[] {
+  if (p === undefined) return some(WAITS, COLUMNS);
+  if (p === null) return [{ says: "not recorded here", wide: COLUMNS }];
+  if (p.inverseWidth === null) return [{ says: p.level }, { says: p.width, wide: COLUMNS - 1 }];
+  const figures = [p.level, p.width, p.inverseWidth, ...(p.period === null ? ["", "", ""] : [p.period, p.frequency ?? NONE.says, p.duty ?? NONE.says])];
+  return figures.map((says) => ({ says }));
+}
+
+/** What a row says beneath its name: that its unit isn't known, or how many of its gaps the span
+ * meets, so neither its edges nor its periods read as whole. */
+export function noteOf(c: AnalogChannel | DigitalChannel, gaps: number): string {
+  if (c.kind === "analog") return c.unit === "" ? "no unit" : "";
+  return gaps > 0 ? `${formatCount(gaps)} gap${gaps === 1 ? "" : "s"} in span` : "";
+}
+
+/** Whether a row may come to say something there, which its height then has the room for. */
+export const mayNote = (c: AnalogChannel | DigitalChannel, both: boolean): boolean =>
+  c.kind === "analog" ? c.unit === "" : both && (c.paged === true || (c.gaps?.length ?? 0) > 0);
+
+/** The widest a figure of so many digits gets, with the widest prefix of its unit, whichever of its
+ * digits the point stands after. */
+const widest = (digits: number, unit: string): string => `${"8".repeat(Math.max(3, digits))}.\u00a0${unit}`;
+
+const digitsOf = (figure: string): number => figure.replace(/\D/g, "").length;
+
+/** The widest a figure of analog channel `c` gets, whose values lie in `range`: the digits of the
+ * value furthest from 0, or its significant figures before the range is in, and a prefix. */
+function widestValue(c: AnalogChannel, range: { lo: number; hi: number } | null, resolution: number | null, unit: string): string {
+  const furthest = range && Math.max(Math.abs(range.lo), Math.abs(range.hi));
+  const digits = furthest && Number.isFinite(furthest) ? digitsOf(formatValue(furthest, resolution, "", c.significant)) : (c.significant ?? 4);
+  return `${range && range.lo >= 0 ? "" : "\u2212"}${widest(digits, `m${unit}`)}`;
+}
+
+/** The widest each column of an analog channel gets, at both cursors or at A alone. */
+export function widestAnalog(c: AnalogChannel, range: { lo: number; hi: number } | null, both: boolean): string[] {
+  const value = widestValue(c, range, c.resolution, c.unit);
+  if (!both) return [value];
+  return [value, value, value, value, value, totalled(c) ? widestValue(c, null, null, c.statistics!.unit) : ""];
+}
+
+/** The widest a time, a rate and a duty of a digital channel get over at most `long` ticks. */
+function widestTimes(c: DigitalChannel, long: number, timebase: Ratio): readonly [period: string, rate: string, duty: string] {
+  const m = channelM(c);
+  const own = Math.max(1, Math.floor((long * m.den) / m.num));
+  return [
+    widest(digitsOf(formatSourceInterval(own, timebase, m)), "ms"),
+    // Its last digit is sure to a tick of those it is worked out over: it may have one more than
+    // their number has.
+    widest(String(own).length + 1, "MHz"),
+    formatDuty(Math.max(1, own - 1), Math.max(2, own)),
+  ];
+}
+
+/** The widest each column of a digital channel gets from A to B, but for counts past a million, and
+ * of the pulse a cursor lies in. */
+export function widestDigital(c: DigitalChannel, long: number, timebase: Ratio): string[] {
+  const [period, rate] = widestTimes(c, long, timebase);
+  return ["888,888", "888,888", period, period, period, rate];
+}
+
+export function widestPulse(c: DigitalChannel, long: number, timebase: Ratio): string[] {
+  const [period, rate, duty] = widestTimes(c, long, timebase);
+  return ["high", period, rate, period, rate, duty];
+}
+
+/** A row of the table to copy. */
+export interface Copied {
+  readonly name: string;
+  readonly channel: AnalogChannel | DigitalChannel;
+  readonly cells: readonly Cell[];
+  /** What else is said of its figures. */
+  readonly note: string;
+  /** How many samples or periods they are of. */
+  readonly of: number | null;
+}
+
+/** A column of a copied block: its head, and for figures with a unit, the units they may be shown
+ * in and the one all of them are given in. */
+interface Column {
+  readonly head: string;
+  readonly units: readonly Unit[] | null;
+  readonly to: string;
+}
+
+const MS = { units: TIME_UNITS, to: "ms" } as const;
+const HZ = { units: RATE_UNITS, to: "Hz" } as const;
+const PLAIN = { units: null, to: "" } as const;
+
+/** The largest of the units column `k` of `rows` shows, for all its figures. */
+function largest(units: readonly Unit[], rows: readonly Copied[], ks: readonly number[]): string {
+  const shown = new Set(rows.flatMap((r) => ks.map((k) => r.cells[k]?.says.split(NBSP)[1])));
+  return (units.find((u) => shown.has(u.name)) ?? units.find((u) => u.exp <= 0) ?? units[0]).name;
+}
+
+/** What a cell of column `c` says as a plain figure, and the words beside it: "at least 1.2 ms" is
+ * 1.2, at least. */
+function plain(says: string, { units, to }: Pick<Column, "units" | "to">): [figure: string, words: string] {
+  const [, words, figure] = /^(?:(.*?),? )?(\S+\u00a0\S*)$/.exec(says) ?? [];
+  if (figure === undefined) return /\d/.test(says) && !/[a-z]/.test(says) ? [says.replaceAll(",", ""), ""] : ["", says === NONE.says ? "" : says];
+  return [units ? plainFigure(figure, units, to) : figure.split(NBSP)[0], words ?? ""];
+}
+
+const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
+
+function block(first: string, columns: readonly Column[], last: string, rows: readonly Copied[]): string[] {
+  const heads = columns.map((c) => (c.to === "" ? c.head : `${c.head} (${c.to})`));
+  const lines = rows.map((r) => {
+    const figures: string[] = [];
+    const notes: string[] = [];
+    for (const cell of r.cells) {
+      const c = columns[figures.length];
+      if (!c) break;
+      // A level is a word in a column of its own.
+      const [figure, words] = c.head === "level" && !cell.wide ? [cell.says, ""] : plain(cell.says, c);
+      figures.push(figure, ...Array<string>((cell.wide ?? 1) - 1).fill(""));
+      if (words) notes.push(words);
+    }
+    if (r.note) notes.push(r.note);
+    return [oneLine(r.name), ...figures.slice(0, columns.length), ...(last ? [String(r.of ?? "")] : []), notes.join("; ")].join("\t");
+  });
+  return [[first, ...heads, ...(last ? [last] : []), "note"].join("\t"), ...lines];
+}
+
+/** The table as text, a tab between its columns, with the units in its heads: first the cursors at
+ * `ends` and what is between them, each as it is shown, then a block of the analog channels of each
+ * unit, then one of the digital ones. */
+export function copiedTable(ends: { readonly a: string; readonly b: string | null; readonly long: string | null; readonly rate: string | null }, rows: readonly Copied[], from: CyclesAsk["from"]): string {
+  const both = ends.b !== null;
+  const times = [["A", ends.a, MS], ["B", ends.b, MS], ["length", ends.long, MS], ["rate", ends.rate, HZ]] as const;
+  const there = times.filter(([, says]) => says !== null);
+  const blocks = [[there.map(([head, , { to }]) => `${head} (${to})`).join("\t"), there.map(([, says, unit]) => plain(says!, unit)[0]).join("\t")]];
+  const analog = new Map<string, Copied[]>();
+  for (const r of rows) if (r.channel.kind === "analog") analog.set(r.channel.unit, [...(analog.get(r.channel.unit) ?? []), r]);
+  for (const [unit, of] of analog) {
+    const c = of[0].channel as AnalogChannel;
+    const units = prefixedUnits(unit);
+    const value = { units, to: largest(units, of, [0, 1, 2, 3, 4]) };
+    const total = totalled(c) && both ? prefixedUnits(c.statistics!.unit) : null;
+    const heads = analogHeads([c], both);
+    const columns = heads.slice(0, 5).map((head) => ({ head, ...value }));
+    blocks.push(block("channel", total ? [...columns, { head: heads[5], units: total, to: largest(total, of, [5]) }] : columns, both ? "samples" : "", of));
+  }
+  const digital = rows.filter((r) => r.channel.kind === "digital");
+  if (digital.length > 0) {
+    const heads = both ? digitalHeads(from) : PULSE_HEADS;
+    const units = both ? [PLAIN, PLAIN, MS, MS, MS, HZ] : [PLAIN, MS, HZ, MS, HZ, PLAIN];
+    const columns = heads.map((head, i) => ({ head: head === "duty" ? "duty (%)" : head, ...units[i] }));
+    blocks.push(block("channel", columns, both ? "periods" : "", digital));
+  }
+  return blocks.map((lines) => lines.join("\n") + "\n").join("\n");
+}

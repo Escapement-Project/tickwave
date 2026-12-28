@@ -5,7 +5,7 @@
 // to, the tick at or before it.
 
 import { test, expect, type Locator } from "@playwright/test";
-import { openList } from "./shelf.ts";
+import { filled, openMeasure } from "./measures.ts";
 
 const VIEW = "/e2e/pages/view.html?open&src=fixtures/phased.tickwave";
 
@@ -23,15 +23,9 @@ async function at(view: Locator, tick: number): Promise<Record<string, string>> 
   await plot.focus();
   await plot.press("Escape");
   await plot.press("Enter");
-  await openList(view, "marks");
-  const lines = view.locator(".readout .line");
-  await expect(lines.first()).toContainText("A ");
-  const out: Record<string, string> = {};
-  for (const t of await lines.allTextContents()) {
-    const m = /^(\S+) A (.+)$/.exec(t.replace(/ /g, " "));
-    if (m) out[m[1]] = m[2];
-  }
-  return out;
+  await openMeasure(view);
+  const { A, B } = await filled(view);
+  return { A, B };
 }
 
 test("a sample whose place falls between ticks holds from the tick its place maps to, a break's own phase included", async ({ page }) => {

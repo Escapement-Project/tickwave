@@ -159,6 +159,19 @@ export function formatScaled(scaled: bigint, p: number, units: readonly Unit[], 
   return digitsAt(scaled, p, unit ?? unitFor(scaled, p, units));
 }
 
+/** A figure as it is shown, "43.17 mA", as a plain number of the unit named `to` in ASCII: the
+ * digits shown, their point moved. Both units are among `units`. */
+export function plainFigure(shown: string, units: readonly Unit[], to: string): string {
+  const [digits, name] = shown.split(NBSP);
+  const [from, into] = [name, to].map((n) => units.find((u) => u.name === n)!);
+  const [, sign, whole, part = ""] = /^(\D?)(\d+)(?:\.(\d+))?$/.exec(digits)!;
+  const places = part.length - (from.exp - into.exp);
+  const all = (whole + part + "0".repeat(Math.max(0, -places))).padStart(places + 1, "0");
+  const point = all.length - Math.max(0, places);
+  const n = all.slice(0, point).replace(/^0+(?=\d)/, "");
+  return `${sign ? "-" : ""}${n}${places > 0 ? `.${all.slice(point)}` : ""}`;
+}
+
 /** One tick of the recording's: a reading of one source's own rate. */
 export const ONE: Ratio = { num: 1, den: 1 };
 
@@ -377,6 +390,26 @@ export interface PeriodStats {
   readonly used: number;
   readonly runs: number;
   readonly sourceSpan: number;
+}
+
+/** Which of a digital channel's cycles are asked for: from rise to rise or from fall to fall, those
+ * that start in [start, end), and the periods of those that close before `closing`. */
+export interface CyclesAsk {
+  readonly from: "rise" | "fall";
+  readonly start: number;
+  readonly end: number;
+  readonly closing: number;
+}
+
+export interface Cycles {
+  /** How many of the edges a cycle starts at lie in the span. */
+  readonly starts: number;
+  /** Null where fewer than two such edges come with no gap between them. */
+  readonly periods: PeriodStats | null;
+  /** Where the first of the shortest periods starts, and the first of the longest, in the channel's
+   * source's ticks. */
+  readonly shortestAt: number | null;
+  readonly longestAt: number | null;
 }
 
 /** A gap's end: the source tick where the level is known again, and the level from there. */
@@ -616,9 +649,37 @@ export function periodStats({ level, ticks, gapEnds }: SourceEdges, distinctAtMo
   return counter.stats();
 }
 
+/** The cycles of a span's edges, from rise to rise or from fall to fall; an edge at or past source
+ * tick `past` only closes one. */
+export function cyclesOf(edges: SourceEdges, from: CyclesAsk["from"], past: number): Cycles {
+  // Counted from fall to fall, a channel is one the other way up.
+  const turned = (level: 0 | 1) => (from === "fall" ? (1 - level) as 0 | 1 : level);
+  const e = { ...edges, level: turned(edges.level), gapEnds: edges.gapEnds.map(([t, level]) => [t, turned(level)] as const) };
+  const periods = periodStats(e);
+  let starts = 0;
+  let shortestAt: number | null = null;
+  let longestAt: number | null = null;
+  let last = NaN;
+  let next = e.level === 0;
+  const gap = (level: 0 | 1) => {
+    last = NaN;
+    next = level === 0;
+  };
+  feed({ gap }, e.ticks, e.gapEnds, (t) => {
+    if (next) {
+      if (t - last === periods?.sourceMin) shortestAt ??= last;
+      if (t - last === periods?.sourceMax) longestAt ??= last;
+      last = t;
+      if (t < past) starts++;
+    }
+    next = !next;
+  });
+  return { starts, periods, shortestAt, longestAt };
+}
+
 /** `ticks` to `counter` through `pass`, each of `gapEnds` to its `gap` before the first edge past
  * it, and those after the last edge after it. */
-function feed(counter: PeriodCounter, ticks: ArrayLike<number>, gapEnds: readonly GapEnd[], pass: (tick: number) => void): void {
+function feed(counter: { gap(level: 0 | 1): void }, ticks: ArrayLike<number>, gapEnds: readonly GapEnd[], pass: (tick: number) => void): void {
   let next = 0;
   for (let i = 0; i < ticks.length; i++) {
     for (; next < gapEnds.length && gapEnds[next][0] <= ticks[i]; next++) counter.gap(gapEnds[next][1]);

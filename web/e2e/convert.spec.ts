@@ -14,7 +14,8 @@ import { tickwaveCommand } from "../test/cli.ts";
 import { v0Copy } from "../test/saleae-v0.ts";
 import { timeText } from "../../site/editor-fields.ts";
 import { SIDECAR_ALONE } from "../../site/files.ts";
-import { details, openList } from "./shelf.ts";
+import { openMeasure, saidOf } from "./measures.ts";
+import { details } from "./shelf.ts";
 
 const PAGE = "/dist/site/open.html";
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -367,21 +368,19 @@ test("the block size takes up to 2048 KiB, as --block-kib does: 2049 is refused 
   expect(saved.equals(cli(["vcd", vcd, "--block-kib", "2048"])), "the saved recording is the CLI's").toBe(true);
 });
 
-test("a capture whose analog channels have no unit says so over the table, pointing at Unit, and the readout says so; how each is stored is said in words", async ({ page }) => {
+test("a capture whose analog channels have no unit says so over the table, pointing at Unit, and the list at A says so; how each is stored is said in words", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
   await converted(page);
   await expect(page.locator("#source-facts")).toHaveText("a sigrok session, with 14 channels tickwave can take. A0 and A1 have no unit in the capture: type one under Unit to give their values one.");
   await expect(page.locator("#found")).toHaveText("A0 (1 bit) is stored exactly, as whole-number codes. A1 is stored as 32-bit floating point, to about 7 significant digits.");
-  // Cursor A on the plot: each analog channel's line says it has no unit.
+  // Cursor A on the plot: each analog channel's row says it has no unit.
   const view = page.locator("#stage tickwave-view");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
-  await openList(view, "marks");
-  const lines = view.locator(".readout > .line");
-  await expect(lines.filter({ hasText: /^A0 / })).toHaveText(/ no unit$/);
-  await expect(lines.filter({ hasText: /^A1 / })).toHaveText(/ no unit$/);
+  await openMeasure(view);
+  for (const name of ["A0", "A1"]) await expect.poll(saidOf(view, name)).toMatch(/^−?[\d.]+( [a-zµ])? \(no unit\)$/);
 });
 
 test("a channel renamed in the table shows under its new name in the view as it is typed, with no new shape; Take none and Take all switch every row", async ({ page }) => {

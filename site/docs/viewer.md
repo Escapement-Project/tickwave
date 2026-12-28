@@ -66,9 +66,8 @@ back only one, press + Row under the last row's name and choose it.
 
 ## Reading a channel
 
-Point at a row to read it. On a touch screen, tap it, and press A to B at the foot for the same
-figures. Here the
-pointer is on a pulse of SWCLK:
+Point at a row to read it. On a touch screen, tap it, and press Measure beside the cursor's flag for
+the same figures. Here the pointer is on a pulse of SWCLK:
 
 ![12 µs of identify-swd.tickwave with the pointer on a high pulse of SWCLK: two spans mark the pulse's width and its period, and the label under the rows reads "high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz"](img/viewer/pulse-day.webp)
 
@@ -115,13 +114,25 @@ and what you can do with it:
 Where the flags are close together, you get the marks without their names, or a ⋯ that has them all.
 Press Measure, Every pair or the scissors again, and what they did goes.
 
-In Measure's list you find:
+Measure's list has a row for each channel, with its trace from A to B at the end:
 
-- each digital channel's edges from A to B, and its periods: how many, the shortest, the median, the
-  longest, and the clock they make. The clock leaves out the pauses, so a bus that stops between
-  transfers still reads as fast as it ran;
-- each analog channel's value at A and at B, its least, mean and greatest value between them, and what
-  it adds up to over time: the charge of a current, the energy of a power.
+- an analog channel has its value at A and at B, the least, greatest and mean between them, and the
+  charge of a current or the energy of a power;
+- a digital channel has its edges, how many of those are rises, its shortest, median and longest
+  period, and the clock they make. The clock leaves out the pauses, so a bus that stops between
+  transfers still reads as fast as it ran. A line that doesn't change says "stays high" or "stays
+  low".
+
+You can do more with the list:
+
+- **Go to a figure.** Press the least, the greatest, the shortest or the longest, and the plot shows
+  where that is. Press it again to go back.
+- **Count from fall to fall.** Periods run from one rise to the next. Press "rises" over them for a
+  signal whose falls are the ones to time.
+- **Take it with you.** Copy puts the table on the clipboard, with its units in the heads, so a
+  spreadsheet takes the numbers as they are. Download saves the same as a `.tsv` file.
+
+With only cursor A placed, Measure gives every channel's value there, and the pulse it's in.
 
 If the instrument lost edges in there, the list says so, as in "1 gap in span", because the counts
 leave them out. A capture from Logic 2 with more than 4,000,000 analog samples from A to B asks you to
@@ -592,7 +603,7 @@ the main ones for a few seconds. The browser keeps any key you press with Alt, C
 | An analog scale | Enter, Home | fit what's in view; show the whole range |
 | A decoder's name | Enter | open its settings |
 | The dots before a row's name | ↑ ↓ | move the row |
-| Anywhere in the view | M | show what each channel does from A to B, or put it away |
+| Anywhere in the view | M | show what each channel does from A to B, or reads at A alone, or put the list away |
 | Anywhere in the view | E | show every pair of edges like A and B's, or put them away |
 | Anywhere in the view | / | open the find |
 | Anywhere in the view | N, P | go to the next row of the open list, or the one before. Without a list, to the next item of the kind selected |
@@ -617,7 +628,8 @@ exact than it looks, or comes with a condition:
   they come from a summary of the recording. That has the count to within about 19%, and the time
   high to a fourteenth. Zoom in, and both are exact.
 - **A clock's rate over a stretch** is the mean of its periods, with the pauses left out. If a
-  stretch has more than 2,097,152 different periods, the pauses count too, and the readout says so.
+  stretch has more than 2,097,152 different periods, the pauses count too, and the clock's tip says
+  so.
 - **An analog value** reads to one step of the instrument that measured it. If the capture doesn't
   say what a step is, it reads to four figures ([Analog channels](converter.md#analog-channels)).
 - **A merged recording.** Two instruments' clocks drift apart, so their channels only line up as

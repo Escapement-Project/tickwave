@@ -8,10 +8,15 @@ import { placeFlags } from "../src/elements/flags.ts";
 const place = (a: number | null, b: number | null, room = 1000) => placeFlags(a, b, room, 130, [80]);
 const lefts = (p: ReturnType<typeof place>) => [p.a?.left ?? null, p.b?.left ?? null, p.beside?.left ?? null];
 
-test("a flag alone stands after its rule, and before it where it has no room there", () => {
-  assert.deepEqual(lefts(place(300, null)), [300, null, null]);
-  assert.deepEqual(lefts(place(870, null)), [870, null, null]);
-  assert.deepEqual(lefts(place(871, null)), [742, null, null]);
+test("a flag alone stands after its rule, and before it where it has no room there, with what goes beside it after it, or else before", () => {
+  assert.deepEqual(lefts(place(300, null)), [300, null, 300 + 130 + 8]);
+  assert.deepEqual(lefts(place(782, null)), [782, null, 782 + 130 + 8]);
+  assert.deepEqual(lefts(place(783, null)), [783, null, 783 - 8 - 80]);
+  assert.deepEqual(lefts(place(870, null)), [870, null, 870 - 8 - 80]);
+  assert.deepEqual(lefts(place(871, null)), [742, null, 742 + 130 + 8]);
+  assert.deepEqual(lefts(place(null, 300)), [null, 300, 300 + 130 + 8]);
+  assert.equal(placeFlags(60, null, 230, 130, [80, 20]).beside?.form, 1, "a smaller form of it, where the whole has room on neither side");
+  assert.deepEqual(lefts(place(null, null)), [null, null, null]);
 });
 
 test("two stand outside what lies between them, with what goes beside them in the middle, whichever comes first", () => {

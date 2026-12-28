@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { fromMenu } from "./menus.ts";
-import { entry, openList } from "./shelf.ts";
+import { filled, flag, measure, openMeasure } from "./measures.ts";
 
 const VIEW = "/e2e/pages/view.html";
 const SIDECAR = "../../fixtures/identify-swd.annotations.toml";
@@ -16,7 +16,6 @@ async function drawn(view: Locator): Promise<number> {
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
   return view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!.getBoundingClientRect().height);
 }
-const readout = (view: Locator) => view.locator(".readout");
 const notice = (view: Locator) => view.locator('[part="notice"]');
 
 /** How many reads a view of `src` makes to draw its whole capture, counted on a load of its own:
@@ -99,20 +98,21 @@ test("from no place among the annotations, next goes to the first that starts in
   await expect(count(page.locator("#v"))).toHaveText("1 of 16");
 });
 
-test("a new recording starts without the last one's cursors or their entry in the foot", async ({ page }) => {
+test("a new recording starts without the last one's cursors or their list", async ({ page }) => {
   await page.goto(`${VIEW}?open`);
   const view = page.locator("#v");
   await drawn(view);
   await clickRow(page, view, 300);
-  await openList(view, "marks");
-  await expect(readout(view)).toContainText("A ");
+  await openMeasure(view);
+  await filled(view);
   const cursors = () => view.evaluate((v) => (v as unknown as { cursors: { a: number | null; b: number | null } }).cursors);
   expect((await cursors()).a).not.toBeNull();
   await view.evaluate((v) => v.setAttribute("src", "../../fixtures/identify-jtag.tickwave"));
   await expect(view.locator(".summary .title")).not.toHaveText(/swd/i, { timeout: 20_000 });
   // The title is the new recording's before it has loaded.
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
-  await expect(entry(view, "marks")).toHaveCount(0);
+  await expect(measure(view)).toBeHidden();
+  await expect(flag(view, "a")).toBeHidden();
   expect(await cursors()).toEqual({ a: null, b: null });
 });
 
@@ -123,7 +123,7 @@ test("a click on a channel's name places no cursor", async ({ page }) => {
   // In the first row, clear of the handle at its lower edge, which takes a press itself.
   await clickRow(page, view, 8, 20);
   await page.waitForTimeout(200);
-  await expect(entry(view, "marks")).toHaveCount(0);
+  await expect(flag(view, "a")).toBeHidden();
 });
 
 test("setWindow before the footer arrives shows that window once it has", async ({ page }) => {
@@ -265,13 +265,13 @@ test("a read the old recording's readout had out, failing after a new recording,
   const title = (await view.locator(".summary .title").textContent())!;
   const log = async () => (await (await fetch(`http://127.0.0.1:8124/__log?tag=${tag}`)).json()) as { status: number }[];
   const before = (await log()).length;
-  // Cursor A's readout at tick 25,000, inside the first 50 µs where the analog samples lie, reads
+  // Cursor A's list at tick 25,000, inside the first 50 µs where the analog samples lie, reads
   // each analog channel's value there, from its block.
   const box = (await view.locator(".plot").boundingBox())!;
   const tickAt = (x: number) => view.evaluate((v, x) => (v as unknown as { tickAt(x: number): number }).tickAt(x), x);
   const [t0, t1] = [await tickAt(box.x + 100), await tickAt(box.x + 400)];
   await page.mouse.click(box.x + 100 + ((25_000 - t0) * 300) / (t1 - t0), box.y + 60);
-  await openList(view, "marks");
+  await openMeasure(view);
   await expect.poll(async () => (await log()).length).toBeGreaterThan(before);
   await view.evaluate((v) => v.setAttribute("src", "../../fixtures/identify-swd.tickwave"));
   await expect(view.locator(".summary .title")).not.toHaveText(title, { timeout: 20_000 });
@@ -351,8 +351,8 @@ test("with the page giving the view its height, the shelf opening keeps the plot
   await expect.poll(() => drawn(view)).toBeGreaterThan(280);
   const tall = await drawn(view);
   await clickRow(page, view, 300);
-  await openList(view, "marks");
-  await expect(readout(view)).toContainText("A ");
+  await openMeasure(view);
+  await filled(view);
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   // The shelf covers rows, and the plot does not fall back to its own height.
   expect(await drawn(view)).toBe(tall);

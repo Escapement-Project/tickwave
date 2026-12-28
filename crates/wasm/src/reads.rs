@@ -527,24 +527,30 @@ impl Recording {
         ]))
     }
 
-    /// Starts working out digital channel `channel`'s periods in `[start, end)`: its blocks, in
-    /// groups of at most `group_edges` edges by their first edges' places (a block alone may hold
-    /// more), and the ends of its gaps. Past `distinct_at_most` distinct periods it keeps no counts.
-    pub fn periods(
+    /// Starts working out digital channel `channel`'s cycles from rise to rise, or with `falls`
+    /// from fall to fall: how many of those edges lie in `[start, end)`, and the periods between
+    /// those in `[start, closing)`. Its blocks go in groups of at most `group_edges` edges by their
+    /// first edges' places (a block alone may hold more), with the ends of its gaps. Past
+    /// `distinct_at_most` distinct periods it keeps no counts.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cycles(
         &self,
         channel: usize,
         start: f64,
         end: f64,
+        closing: f64,
+        falls: bool,
         group_edges: f64,
         distinct_at_most: usize,
-    ) -> Result<Option<Periods>, JsError> {
+    ) -> Result<Option<Cycles>, JsError> {
         let edges = match self.footer.header.channels.get(channel).map(|c| &c.data) {
             Some(HeaderKind::Digital { edges, .. }) => *edges,
             _ => 0,
         };
         let got = self.ask(|v| {
-            let ends = v.source_gap_ends(channel, start.ceil() as i64..end.ceil() as i64, &NEVER);
-            both(blocks_over(v, channel, within(v, start, end)), ends)
+            let ends =
+                v.source_gap_ends(channel, start.ceil() as i64..closing.ceil() as i64, &NEVER);
+            both(blocks_over(v, channel, within(v, start, closing)), ends)
         })?;
         Ok(got.map(|(blocks, ends)| {
             let mut groups: Vec<Range<f64>> = Vec::new();
@@ -567,58 +573,110 @@ impl Recording {
                 g.start = start;
             }
             if let Some(g) = groups.last_mut() {
-                g.end = end;
+                g.end = closing;
             }
-            Periods {
+            Cycles {
                 channel,
+                end,
+                falls,
                 groups,
                 ends,
                 distinct_at_most,
                 ready: VecDeque::new(),
                 counter: None,
+                starts: Starts::default(),
                 ended: 0,
                 again: false,
             }
         }))
     }
 
-    /// Reads group `group` of `periods`' blocks, for `count` to take after those read before it.
-    #[wasm_bindgen(js_name = readPeriods)]
-    pub fn read_periods(
-        &self,
-        periods: &mut Periods,
-        group: usize,
-    ) -> Result<Option<bool>, JsError> {
-        let Range { start, end } = (periods.groups.get(group).cloned())
+    /// Reads group `group` of `cycles`' blocks, for `count` to take after those read before it.
+    #[wasm_bindgen(js_name = readCycles)]
+    pub fn read_cycles(&self, cycles: &mut Cycles, group: usize) -> Result<Option<bool>, JsError> {
+        let Range { start, end } = (cycles.groups.get(group).cloned())
             .ok_or_else(|| JsError::new(&format!("no group {group}")))?;
-        let got = self.ask(|v| edges(v, periods.channel, start, end, ITEMS_AT_MOST, true))?;
+        let got = self.ask(|v| edges(v, cycles.channel, start, end, ITEMS_AT_MOST, true))?;
         Ok(got.map(|(level, ticks, source)| {
-            periods.ready.push_back((level, source.unwrap_or(ticks)));
+            let within = ticks.partition_point(|&t| (t as f64) < cycles.end);
+            let ticks = source.unwrap_or(ticks);
+            cycles.ready.push_back(Group {
+                level,
+                past: ticks.get(within).copied(),
+                ticks,
+            });
             true
         }))
     }
 }
 
-/// A digital channel's periods over a span as they are worked out, its edges never joined: each
-/// group read (`Recording.readPeriods`), then counted, in order; `passed` once every one is; and
+/// A group of a channel's blocks: the level it starts at, its edges, and the first of them that
+/// only closes a period.
+struct Group {
+    level: bool,
+    ticks: Vec<i64>,
+    past: Option<i64>,
+}
+
+/// The edges that cycles start at, as the first pass meets them: how many, and where the first of
+/// the shortest periods starts and the first of the longest, each after how long it is.
+#[derive(Default)]
+struct Starts {
+    next: bool,
+    last: Option<i64>,
+    count: u64,
+    shortest: Option<(i64, i64)>,
+    longest: Option<(i64, i64)>,
+}
+
+impl Starts {
+    /// The level is `level` from here on, and no period reaches across.
+    fn from(&mut self, level: bool) {
+        (self.next, self.last) = (!level, None);
+    }
+
+    /// The next edge, which with `starts` false only closes a period.
+    #[inline]
+    fn edge(&mut self, tick: i64, starts: bool) {
+        if self.next {
+            if let Some(last) = self.last {
+                let p = tick - last;
+                if self.shortest.is_none_or(|(least, _)| p < least) {
+                    self.shortest = Some((p, last));
+                }
+                if self.longest.is_none_or(|(most, _)| p > most) {
+                    self.longest = Some((p, last));
+                }
+            }
+            self.last = Some(tick);
+            self.count += u64::from(starts);
+        }
+        self.next = !self.next;
+    }
+}
+
+/// A digital channel's cycles over a span as they are worked out, its edges never joined: each
+/// group read (`Recording.readCycles`), then counted, in order; `passed` once every one is; and
 /// where that asks for it, each again.
 #[wasm_bindgen]
-pub struct Periods {
+pub struct Cycles {
     channel: usize,
+    end: f64,
+    falls: bool,
     groups: Vec<Range<f64>>,
     ends: Vec<(i64, bool)>,
     distinct_at_most: usize,
-    /// The groups read and not counted yet: the level each starts at, and its edges, in the
-    /// channel's source's ticks, as `ends` are.
-    ready: VecDeque<(bool, Vec<i64>)>,
+    /// The groups read and not counted yet, in the channel's source's ticks, as `ends` are.
+    ready: VecDeque<Group>,
     counter: Option<PeriodCounter>,
+    starts: Starts,
     /// How many of `ends` this pass has counted.
     ended: usize,
     again: bool,
 }
 
 #[wasm_bindgen]
-impl Periods {
+impl Cycles {
     #[wasm_bindgen(getter)]
     pub fn groups(&self) -> usize {
         self.groups.len()
@@ -626,24 +684,35 @@ impl Periods {
 
     /// Counts the first group read and not counted.
     pub fn count(&mut self) {
-        let Some((level, ticks)) = self.ready.pop_front() else {
+        let Some(Group { level, ticks, past }) = self.ready.pop_front() else {
             return;
         };
+        // Counted from fall to fall, a channel is one the other way up.
+        let turned = |level: bool| level != self.falls;
         let distinct = self.distinct_at_most;
-        let counter = (self.counter).get_or_insert_with(|| PeriodCounter::new(level, distinct));
-        let pass = match self.again {
-            true => PeriodCounter::again,
-            false => PeriodCounter::edge,
-        };
+        let starts = &mut self.starts;
+        let counter = (self.counter).get_or_insert_with(|| {
+            starts.from(turned(level));
+            PeriodCounter::new(turned(level), distinct)
+        });
+        let past = past.unwrap_or(i64::MAX);
         let mut rest = &ticks[..];
         while let Some(&last) = rest.last() {
             // The edges up to the next gap's end, then that end.
             let gap = self.ends.get(self.ended).filter(|g| g.0 <= last);
             let (before, after) =
                 rest.split_at(gap.map_or(rest.len(), |g| rest.partition_point(|&t| t < g.0)));
-            before.iter().for_each(|&t| pass(counter, t));
+            if self.again {
+                before.iter().for_each(|&t| counter.again(t));
+            } else {
+                for &t in before {
+                    counter.edge(t);
+                    starts.edge(t, t < past);
+                }
+            }
             if let Some(&(_, level)) = gap {
-                counter.gap(level);
+                counter.gap(turned(level));
+                starts.from(turned(level));
                 self.ended += 1;
             }
             rest = after;
@@ -656,20 +725,21 @@ impl Periods {
             return false;
         };
         for &(_, level) in &self.ends[self.ended..] {
-            counter.gap(level);
+            counter.gap(level != self.falls);
         }
         self.ended = 0;
         self.again = !self.again && counter.fences();
         self.again
     }
 
-    /// The figures, once `passed` wants no more; null where the span holds no period.
+    /// The figures, once `passed` wants no more: `periods` null where the span holds none.
     #[wasm_bindgen(
-        unchecked_return_type = "{ count: number; sourceMedian: number | null; sourceMin: number; sourceMax: number; used: number; runs: number; sourceSpan: number } | null"
+        unchecked_return_type = "{ starts: number; shortestAt: number | null; longestAt: number | null; periods: { count: number; sourceMedian: number | null; sourceMin: number; sourceMax: number; used: number; runs: number; sourceSpan: number } | null }"
     )]
     pub fn stats(&self) -> JsValue {
+        let at = |p: Option<(i64, i64)>| p.map_or(JsValue::NULL, |(_, at)| (at as f64).into());
         let stats = self.counter.as_ref().and_then(PeriodCounter::stats);
-        stats.map_or(JsValue::NULL, |s: PeriodStats| {
+        let periods = stats.map_or(JsValue::NULL, |s: PeriodStats| {
             let median = s.source_median.map_or(JsValue::NULL, |m| (m as f64).into());
             object([
                 ("count", (s.count as f64).into()),
@@ -680,7 +750,13 @@ impl Periods {
                 ("runs", (s.runs as f64).into()),
                 ("sourceSpan", (s.source_span as f64).into()),
             ])
-        })
+        });
+        object([
+            ("starts", (self.starts.count as f64).into()),
+            ("shortestAt", at(self.starts.shortest)),
+            ("longestAt", at(self.starts.longest)),
+            ("periods", periods),
+        ])
     }
 }
 

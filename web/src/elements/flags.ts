@@ -1,6 +1,6 @@
 // The flags of a view's cursors, on their rules over the time axis: each carries its time in a
-// field, to drag along or to type over, and beside the two stands how long it is from one to the
-// other, with what can be done with that stretch.
+// field, to drag along or to type over. Beside the two stands how long it is from one to the other,
+// with what can be done with that stretch, and beside one alone what can be done there.
 
 import { formatInterval } from "../readouts.ts";
 import type { Plot } from "../render/plot.ts";
@@ -66,8 +66,8 @@ export interface FlagPlace {
 /** Where the flags of cursors `a` and `b` stand, their rules at those places on a plot `room`
  * wide, each flag `width` wide: of two, outside what lies between them, and one alone after its
  * rule, or before it where it has no room there. A cursor out of sight leaves its flag at that
- * edge, and neither covers the other. `beside` is where what goes with the two stands: between
- * them, else after them, else before them, as the first of its forms, `gaps` wide each, that has
+ * edge, and neither covers the other. `beside` is where what goes with them stands: between the
+ * two, else after them, else before them, as the first of its forms, `gaps` wide each, that has
  * the room; null where none has. */
 export function placeFlags(a: number | null, b: number | null, room: number, width: number, gaps: readonly number[]): { a: FlagPlace | null; b: FlagPlace | null; beside: { readonly left: number; readonly form: number } | null } {
   const of = (x: number, before: boolean) => {
@@ -76,20 +76,27 @@ export function placeFlags(a: number | null, b: number | null, room: number, wid
     return { left: Math.max(0, Math.min(room - w, before ? x + 1 - w : x)), width: w, past };
   };
   if (a === null || b === null) {
-    const alone = (x: number | null) => (x === null ? null : of(x, x + width > room && x <= room));
-    return { a: alone(a), b: alone(b), beside: null };
+    const x = a ?? b;
+    if (x === null) return { a: null, b: null, beside: null };
+    const alone = of(x, x + width > room && x <= room);
+    return { a: a === null ? null : alone, b: b === null ? null : alone, beside: stood(alone, alone, room, gaps) };
   }
   const [first, last] = [of(Math.min(a, b), true), of(Math.max(a, b), false)];
   if (first.left + first.width + 2 > last.left) {
     last.left = Math.min(first.left + first.width + 2, room - last.width);
     first.left = Math.min(first.left, last.left - first.width - 2);
   }
+  const beside = stood(first, last, room, gaps);
+  return a <= b ? { a: first, b: last, beside } : { a: last, b: first, beside };
+}
+
+/** Where what goes with flags `first` to `last` stands. */
+function stood(first: FlagPlace, last: FlagPlace, room: number, gaps: readonly number[]): { readonly left: number; readonly form: number } | null {
   const [end, start] = [first.left + first.width, last.left + last.width];
   const fits = (gap: number) =>
     last.left - end >= gap + 2 * GAP ? (end + last.left - gap) / 2 : start + GAP + gap <= room ? start + GAP : first.left - GAP - gap >= 0 ? first.left - GAP - gap : null;
   const form = gaps.findIndex((gap) => fits(gap) !== null);
-  const beside = form < 0 ? null : { left: fits(gaps[form])!, form };
-  return a <= b ? { a: first, b: last, beside } : { a: last, b: first, beside };
+  return form < 0 ? null : { left: fits(gaps[form])!, form };
 }
 
 /** The tick typed in place of the time `shown`: a time, a number alone in the unit shown, or
@@ -99,7 +106,7 @@ function typed(text: string, shown: string): number | TimeSpec | null {
   return ticks ? Number(ticks[1]) : typedTime(text, shown);
 }
 
-/** What can be done with the stretch from A to B. */
+/** What can be done with the stretch from A to B, or at the one cursor there is. */
 export interface FlagTool {
   readonly key: string;
   readonly icon: IconName;
@@ -162,7 +169,7 @@ export class Flags {
       "From A to B",
       () => this.#tools.map((t) => ({ label: t.on?.is ? t.on.undoes : t.title, keys: t.keys, run: () => t.press() })),
       () => host.boundary(),
-      () => `A to B, ${this.#lasts.textContent!.slice(2)}`,
+      () => (this.#lasts.hidden ? BOTH.filter((w) => this.#flags[w].tick !== null).map((w) => `${w.toUpperCase()}, ${this.#flags[w].shown}`).join() : `A to B, ${this.#lasts.textContent!.slice(2)}`),
     );
     this.#beside.append(this.#menu.button);
     root.append(this.#menu.list);
@@ -193,8 +200,9 @@ export class Flags {
     this.#say("b", b, info);
     const at = (t: number | null) => (t === null ? null : Math.round(plot.xAt(t)) - l.plotLeft);
     this.#sayApart(a, b, info);
-    if (a !== null && b !== null) this.tooled();
-    const lasts = this.#apart.width;
+    this.#lasts.hidden = a === null || b === null;
+    if (a !== null || b !== null) this.tooled();
+    const lasts = this.#lasts.hidden ? 0 : this.#apart.width;
     const gaps = this.#widths.map((w, i) => (FORMS[i] === "alone" ? w : w + lasts));
     const placed = placeFlags(at(a), at(b), this.#room, this.#width, gaps);
     for (const which of BOTH) {
@@ -239,12 +247,16 @@ export class Flags {
   /** The tools as the view is now. */
   tooled(): void {
     this.#tools = this.#host.tools();
-    const keys = this.#tools.map((t) => t.key).join();
+    const keys = this.#tools.map((t) => `${t.key} ${t.title}`).join();
     if (keys !== this.#toolKeys) {
       this.#toolKeys = keys;
+      const of = this.#lasts.hidden ? "At the cursor" : "From A to B";
+      for (const e of [this.#beside, this.#menu.button, this.#menu.list]) e.setAttribute("aria-label", of);
+      const focused = this.#focused?.dataset.key;
       for (const b of this.#beside.querySelectorAll(".tool")) b.remove();
       this.#menu.button.before(...this.#tools.map((t) => this.#made(t)));
       this.#measureTools();
+      if (focused) this.tool(focused)?.focus({ preventScroll: true });
     }
     for (const { key, on } of this.#tools) {
       const b = on && this.tool(key);
@@ -255,6 +267,12 @@ export class Flags {
   /** The button of tool `key`, where it stands. */
   tool(key: string): HTMLButtonElement | null {
     return this.#beside.querySelector(`[data-key=${key}]`);
+  }
+
+  /** What beside the flags has the focus. */
+  get #focused(): HTMLElement | null {
+    const on = (this.el.getRootNode() as ShadowRoot).activeElement as HTMLElement | null;
+    return on && this.#beside.contains(on) ? on : null;
   }
 
   #made(t: FlagTool): HTMLButtonElement {
@@ -288,11 +306,11 @@ export class Flags {
     const form = to?.form ?? -1;
     if (form !== this.#form) {
       this.#form = form;
-      const focused = (this.el.getRootNode() as ShadowRoot).activeElement as HTMLElement | null;
+      const focused = this.#focused;
       if (form < 2) this.#menu.close(false);
       this.#beside.hidden = to === null;
       if (to) this.#beside.className = `beside ${FORMS[form]}`;
-      if (focused && this.#beside.contains(focused) && focused.offsetWidth === 0) this.#host.back();
+      if (focused?.offsetWidth === 0) this.#host.back();
     }
     if (to) this.#beside.style.transform = `translateX(${to.left}px)`;
   }

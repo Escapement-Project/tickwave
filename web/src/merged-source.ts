@@ -5,8 +5,8 @@
 // multiple. Every input starts at tick 0; a view shaping the preview moves each one by its
 // alignment. Nothing is resampled: every edge and sample keeps its tick, mapped.
 
-import { periodStats, type PeriodStats } from "./readouts.ts";
-import { channelStart, cut, firstAt, listedOnAxis, mapOf, mulDivFloor, sourceEdges, tickOf, type Channel, type DigitalChannel, type Edges, type Gap, type Overview, type Ratio, type RecordingInfo, type Samples, type Source, type SpanStatistics } from "./source.ts";
+import type { Cycles, CyclesAsk } from "./readouts.ts";
+import { channelStart, cut, cyclesIn, firstAt, listedOnAxis, mapOf, mulDivFloor, tickOf, type Channel, type DigitalChannel, type Edges, type Gap, type Overview, type Ratio, type RecordingInfo, type Samples, type Source, type SpanStatistics } from "./source.ts";
 
 export interface MergeInput {
   readonly source: Source;
@@ -244,7 +244,7 @@ export class MergedSource implements Source {
   /**
    * The input's count over the same edges: merged ticks are whole, so [start, end) holds those at
    * [⌈start⌉, ⌈end⌉), which come from the input's ticks at or past `inputAtOrAfter` of each.
-   * Where the input can't count, the edges are read. `periods` reads the span alike.
+   * Where the input can't count, the edges are read. `cycles` reads the span alike.
    */
   async edgeCount(channel: number, start: number, end: number, signal?: AbortSignal): Promise<number> {
     const { input, c, s, e } = this.#span(channel, Math.ceil(start), Math.ceil(end));
@@ -252,12 +252,12 @@ export class MergedSource implements Source {
     return input.source.edgeCount(c, s, e, signal);
   }
 
-  /** The input's periods over the same edges, which `edgeCount` counts: they are in the source's
-   * ticks, which a merge leaves as they are. */
-  async periods(channel: number, start: number, end: number, signal?: AbortSignal): Promise<PeriodStats | null> {
-    const { input, c, s, e } = this.#span(channel, Math.ceil(start), Math.ceil(end));
-    if (input.source.periods) return input.source.periods(c, s, e, signal);
-    return periodStats(await sourceEdges(input.source, c, input.info.channels[c], s, e, signal));
+  /** The input's over the same edges, which `edgeCount` counts: they are in the source's ticks,
+   * which a merge leaves as they are. */
+  cycles(channel: number, ask: CyclesAsk, signal?: AbortSignal): Promise<Cycles> {
+    const { input, c, s: start, e: end } = this.#span(channel, Math.ceil(ask.start), Math.ceil(ask.end));
+    const { e: closing } = this.#span(channel, Math.ceil(ask.start), Math.ceil(ask.closing));
+    return cyclesIn(input.source, c, input.info.channels[c], { ...ask, start, end, closing }, signal);
   }
 
   /** The input's over the same time, each end to within one of the input's ticks. Only a channel

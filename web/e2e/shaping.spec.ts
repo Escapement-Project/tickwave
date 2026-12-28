@@ -13,7 +13,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tickwaveCommand } from "../test/cli.ts";
-import { details, entry, openList, tool } from "./shelf.ts";
+import { flag, openMeasure, row } from "./measures.ts";
+import { details, tool } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html?open&shaping";
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -75,7 +76,7 @@ async function drag(page: Page, el: Locator, dx: number, dy = 0): Promise<void> 
   await page.mouse.up();
 }
 
-test("names shows a channel under the page's name in the names column, the readout and its controls' names, without a new shape; every key, the shape's and the events', stays on the recorded name, and a shape set keeps the names", async ({ page }) => {
+test("names shows a channel under the page's name in the names column, the list A to B and its controls' names, without a new shape; every key, the shape's and the events', stays on the recorded name, and a shape set keeps the names", async ({ page }) => {
   // The names the frames draw in the names column, at its left past the grip, in the order drawn.
   await page.addInitScript(() => {
     const w = window as unknown as { drawn: string[]; shapes: number; selects: { edges: Record<string, number>; periods: { channel: string } }[] };
@@ -105,14 +106,14 @@ test("names shows a channel under the page's name in the names column, the reado
   const after = await drawn();
   expect(after.slice(after.indexOf("the clock"))).not.toContain("SWCLK");
   expect((await view.evaluate((v) => (v as unknown as { summary: { facts: string } }).summary)).facts).toContain("2 channels: the clock, SWDIO");
-  // The readout, and the grip's and the handle's names.
+  // The list A to B, and the grip's and the handle's names.
   const box = (await view.locator(".plot").boundingBox())!;
   await page.mouse.move(box.x + box.width * 0.45, box.y + 12);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.8, box.y + 12, { steps: 6 });
   await page.mouse.up();
-  await openList(view, "marks");
-  await expect(view.locator(".readout")).toContainText("the clock from A to B");
+  await openMeasure(view);
+  await expect(row(view, "the clock")).toBeVisible();
   await expect(view.locator(".grip").first()).toHaveAttribute("aria-label", /^Move the clock,/);
   await expect(view.locator(".trim").nth(0)).toHaveAccessibleName("Start of what is kept of the clock");
   await expect(view.locator(".trim").nth(1)).toHaveAccessibleName("End of what is kept of the clock");
@@ -225,6 +226,38 @@ test("the first and last pixels of a row's data are the plot's: a click there pl
   expect((await shape(view)).SWCLK.keep).toBeNull();
 });
 
+test("a trim handle held or with the focus says beside it what its channel keeps, clear of that, and nothing once it's let go", async ({ page }) => {
+  const view = await ready(page);
+  await show(view, 376_715_000, 376_725_000);
+  await setShape(view, { SWCLK: { offset: 0, keep: { from: 376_719_000, to: 376_721_000 } } });
+  const says = view.locator(".align-says");
+  await expect(view.locator(".trim").nth(0)).toBeVisible();
+  await expect(says).toHaveCount(0);
+  // Each end's stands on its own side of what is kept.
+  for (const [i, side] of [[0, "before"], [1, "after"]] as const) {
+    const handle = view.locator(".trim").nth(i);
+    const b = (await handle.boundingBox())!;
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await expect(says).toHaveText(/^376\.719000\sms to 376\.721000\sms$/);
+    await page.mouse.move(x - 40, y, { steps: 4 });
+    const { from, to } = (await shape(view)).SWCLK.keep!;
+    const ms = (t: number) => `${(t / 1e6).toFixed(6)}\u00a0ms`;
+    await expect(says).toHaveText(`${ms(from)} to ${ms(to)}`);
+    const [label, at] = [(await says.boundingBox())!, (await handle.boundingBox())!];
+    if (side === "before") expect(label.x + label.width).toBeLessThanOrEqual(at.x);
+    else expect(label.x).toBeGreaterThanOrEqual(at.x + at.width);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    // By key: the focus alone has it say so, and leaving takes it away.
+    await handle.focus();
+    await expect(says).toHaveText(/^376\.719000\sms to 376\.721000\sms$/);
+    await view.locator(".plot").focus();
+    await expect(says).toHaveCount(0);
+  }
+});
+
 test("under a finger, the bar at the plot's right end stays on the page, its line on the data's end, and trims", async ({ browser }) => {
   const context = await browser.newContext({ hasTouch: true, viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
@@ -256,25 +289,19 @@ test("under a finger, the bar at the plot's right end stays on the page, its lin
   await context.close();
 });
 
-test("Escape or Clear takes back the trim just made, by a drag let go of or still held or a run of keys, and a trim before it stays; once a cursor is placed they clear the marks instead", async ({ page }) => {
+test("Escape takes back the trim just made, by a drag let go of or still held or a run of keys, and a trim before it stays; once a cursor is placed it clears the marks instead", async ({ page }) => {
   const view = await ready(page);
   await show(view, 376_715_000, 376_725_000);
   const before = { from: 376_716_000, to: 376_724_000 };
   await setShape(view, { SWCLK: { offset: 0, keep: before } });
   const start = view.locator(".trim").nth(0);
-  const readout = view.locator(".readout");
   const keep = async () => (await shape(view)).SWCLK.keep;
-  const clear = readout.getByRole("button", { name: "Clear the trim of SWCLK" });
-  await expect(entry(view, "marks")).toHaveCount(0);
-  // A drag, and Clear beside what the channel keeps.
+  // A drag, and Escape on the plot.
   await drag(page, start, 150);
-  const kept = (await keep())!;
-  expect(kept.from).toBeGreaterThan(before.from);
-  await openList(view, "marks");
-  await expect(readout).toContainText(/SWCLK kept\s376\.71\d+\sms to 376\.724000\sms/);
-  await clear.click();
+  expect((await keep())!.from).toBeGreaterThan(before.from);
+  await view.locator(".plot").focus();
+  await page.keyboard.press("Escape");
   expect(await keep()).toEqual(before);
-  await expect(entry(view, "marks")).toHaveCount(0);
   // A run of keys, and Escape on the handle.
   await start.focus();
   for (const key of ["ArrowRight", "ArrowRight", "ArrowRight"]) await page.keyboard.press(key);
@@ -291,13 +318,14 @@ test("Escape or Clear takes back the trim just made, by a drag let go of or stil
   await page.mouse.move(b.x + 200, b.y + b.height / 2, { steps: 4 });
   await page.mouse.up();
   expect(await keep()).toEqual(before);
-  // A cursor placed after a trim: Clear is the cursor's, and the trim stays.
+  // A cursor placed after a trim: Escape is the cursor's, and the trim stays.
   await drag(page, start, 150);
   await page.mouse.click(b.x + 400, b.y + b.height / 2);
-  await openList(view, "marks");
-  await readout.getByRole("button", { name: "Clear the cursors" }).click();
+  await expect(flag(view, "a")).toBeVisible();
+  await expect(view.locator('[part~="foot"]')).not.toContainText(/Trim|A to B|At A/);
+  await page.keyboard.press("Escape");
   expect((await keep())!.from).toBeGreaterThan(before.from);
-  await expect(entry(view, "marks")).toHaveCount(0);
+  await expect(flag(view, "a")).toBeHidden();
 });
 
 test("a grip dragged slowly over seven rows takes its row to the last place, and the Tab order follows", async ({ page }) => {

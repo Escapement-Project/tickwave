@@ -15,7 +15,7 @@ import { isAbort, type AnalogChannel, type SpanStatistics } from "../source.ts";
 import type { Loaded } from "./base.ts";
 import { el } from "./dom.ts";
 import { icon } from "./icons.ts";
-import { valueAt } from "./readout.ts";
+import { valueAt } from "./measured.ts";
 
 /** A row's height, CSS pixels: at least, at most, and on a phone. */
 const LEAST = 24;

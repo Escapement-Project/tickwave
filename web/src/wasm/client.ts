@@ -5,7 +5,7 @@ import { declaredFromCore, fromCore, NONE_DECLARED, type Analysis, type CoreAnno
 import { fileNameOf } from "../names.ts";
 import type { Role } from "../roles.ts";
 import type { PairsAsk, PairsPast, PairsRead, PairsReading } from "../pairs.ts";
-import type { PeriodStats } from "../readouts.ts";
+import type { Cycles, CyclesAsk } from "../readouts.ts";
 import type { BundledRead, Loader } from "../registry.ts";
 import { aborted, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics } from "../source.ts";
 import type { Version } from "./bytes.ts";
@@ -166,9 +166,9 @@ export class WasmSource implements Source {
     return call<number>({ op: "edgeCount", key: this.#key, channel, start, end }, signal);
   }
 
-  async periods(channel: number, start: number, end: number, signal?: AbortSignal): Promise<PeriodStats | null> {
+  async cycles(channel: number, ask: CyclesAsk, signal?: AbortSignal): Promise<Cycles> {
     await this.#open();
-    return call<PeriodStats | null>({ op: "periods", key: this.#key, channel, start, end }, signal);
+    return call<Cycles>({ op: "cycles", key: this.#key, channel, ask }, signal);
   }
 
   async pairs(ask: PairsAsk): Promise<PairsReading> {

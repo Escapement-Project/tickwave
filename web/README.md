@@ -939,8 +939,9 @@ give it.
 
 - **A closed view**: `summary`, `title`, `facts` (each fact in it is a `fact`, and also `fact-length`, `fact-channels` or `fact-size`, with a `fact-separator` between two), `open-button`, `download-button`, `download-menu-button`, `download-menu`, `download-link` and `download-note`.
 - **An open view**: `viewer`, `toolbar`, `key`, `steps`, `record-line`, `strip` (the whole recording, over the time axis), `cursor-flag` and in it `cursor-time` (the field with its time), `cursor-tools` (what's between the flags) and each `cursor-tool` in it, `plot`, `hint`, `reading` (the label at the pointer), `row-name` (what stands before a row's trace, with its `row-grip`, `fold-button` and `row-reading`), `row-handle`, `add-row` (the button under the rows), `rows-below` (what says that rows are left under the shelf) and `notice`.
-- **A view's foot and shelf**: `foot`, each `foot-button` in it, `shelf`, in it `list`, with `list-kinds`, `list-find` and `list-rows`, and `details`, the card of what's selected (the one kept beside it is a `details` too, and also `kept`); and what's set and measured: `readout` with its `clear-button`, and `pairs-readout` with its `pairs`.
+- **A view's foot and shelf**: `foot`, each `foot-button` in it, `shelf`, in it `list`, with `list-kinds`, `list-find` and `list-rows`, and `details`, the card of what's selected (the one kept beside it is a `details` too, and also `kept`); and what's measured: `measure`, what each channel does from A to B, and `pairs-readout` with its `pairs`.
 - **A view's decoders**: `track-name`, a decoder's `row-name`, with its `track-grip` and `track-name-button`; `decoder-dialog`, `decoder-dialog-find` and `decoder-dialog-options`.
+- **A persistence view**: `readout`, its figures under the plot, with its `clear-button`.
 - **Buttons and menus**: every button is a `button`, and every ⋯ a `menu-button` and its list a `menu`. A ⋯ and its list also have a name for their place: `toolbar-menu-button` and `toolbar-menu`, or `cursor-tools-menu-button` and `cursor-tools-menu`. The menu that a right click opens is the `context-menu`.
 - **An inset**: `inset`, `label`, `text`, `frame`, `canvas`, `plot`, `opens-at` (its "Opens here"), `foot`, `measure`, `reading`, `open`, `key`, `notice` and `decoded-note`.
 - **A reference**: `popover`, and `differs`, the line on the view's settings.
@@ -1003,7 +1004,7 @@ in these tables:
 | `shape` | each channel's shape, by its name: `offset`, the ticks it is moved by, and `keep`, the part of its own data kept (`{from, to}` in its ticks before the move), or null for all of it. A group's alignment is not in the offset. Setting it moves and trims the channels it names, each move landing on whole ticks of the channel's source as a grip's does (`shaping`). Nothing changes the recording |
 | `groups` | channels that belong together, such as the recordings of a merge: `[{name, channels}]`, the channels by name. Each group's rows sit under a head row with its name. While the view shapes, a channel's grip moves its row only among its own group's rows |
 | `aligns` | each group's alignment, by its name: the ticks all its channels are moved by, later when positive, on top of each channel's own offset. Setting it moves the groups it names |
-| `names` | the name each channel shows under, by its recorded name: `{recorded: shown}`, as the Open page sets it while a reader types a new name. The names column, the summary's facts, the readout, the controls' accessible names and the decoder dialog's channel choices give it. Everything else keeps the recorded name: the recording, `shape`, `groups`, `channels`, the sidecar's annotations and the events, but for `tickwave-summary`, which gives the facts as shown, and `tickwave-persistences`, whose labels name channels as shown. A name left empty, or the recorded one, shows the recorded name. Setting `shape` leaves it |
+| `names` | the name each channel shows under, by its recorded name: `{recorded: shown}`, as the Open page sets it while a reader types a new name. The names column, the summary's facts, what's measured from A to B, the controls' accessible names and the decoder dialog's channel choices give it. Everything else keeps the recorded name: the recording, `shape`, `groups`, `channels`, the sidecar's annotations and the events, but for `tickwave-summary`, which gives the facts as shown, and `tickwave-persistences`, whose labels name channels as shown. A name left empty, or the recorded one, shows the recorded name. Setting `shape` leaves it |
 | `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads; with no `annotations`, the includes are the recording's bundled files. The view redraws the annotations and keeps its place and its cursors. Its `[[decode]]` tables bind the decode again where they differ from those it decodes; a page can write each `tickwave-recipe` back into the text as it fires, and a change's tables bind nothing, even where the text comes after the reader's next change. While it is set, the annotation lane shows even with nothing in it, so the first annotation added moves nothing. Null goes back to the file |
 | `summary` | the recording's own `title` and `facts`, the facts as one line, and `matches`: whether the text the page wrote matches them. Null until the view has read what they need. The title is whole here, where the view shows its first 1,000 characters |
 | `selectedItem` | the item selected on a track, `{citation, analysis, kind, start, end, label}`: its citation, its analysis's id, its kind, its start and end in ticks and its fullest label. The property is null when nothing is selected. An open item has an `end` key with value null. It stays null if a gap or the recording's end cuts the item short. Check for null before using `end` as a tick. JavaScript treats null as zero in arithmetic. Setting it to a citation, or to another view's `selectedItem`, selects that item and moves the plot to it, as a row of a list does, first to a window narrow enough for the decode to hold it at the view's width where the view is zoomed out; until the decode has found it, it reads as it did. A citation the decode can't find there leaves it null, and the shelf says why. Set before the decode binds, it applies once it has. Null clears the selection |
@@ -1016,7 +1017,7 @@ in these tables:
 |---|---|
 | `tickwave-open` | the view opens: `{src}` |
 | `tickwave-window` | the span shown changes: `{start, end}` |
-| `tickwave-select` | A and B are set together, by a drag along the time axis once it's let go, or by `selection`, and not where one of them is placed or moved alone: the stretch's `start`, `end`, `duration`, `edges` by channel, and `periods` for the first digital channel shown, in ticks that need not be whole, and `statistics` by analog channel: `samples`, `min`, `mean`, `max` and `integral`, in the channel's unit, the integral times seconds. The last four are null where the span holds too many samples to read, and the three before the integral where it holds none. It fires once they are all read |
+| `tickwave-select` | A and B are set together, by a drag along the time axis once it's let go, or by `selection`, and not where one of them is placed or moved alone: the stretch's `start`, `end`, `duration`, `edges` by channel, and `periods` for the first digital channel shown, in ticks that need not be whole, and `statistics` by analog channel: `samples`, `min`, `mean`, `max` and `integral`, in the channel's unit, the integral times seconds. The last four are null where the span holds too many samples to read, and the three before the integral where it holds none. It fires once for the stretch, when they are all read, and not at all where a cursor has moved by then |
 | `tickwave-cursor` | a cursor is placed, moved or cleared, and all along as one is dragged or a stretch is: `{a, b}` in ticks, and `{aTime, bTime}`, each a time at the recording's resolution as text; null where a cursor is not placed |
 | `tickwave-annotation` | an annotation's label is clicked: `{id}`. Cancel it where the page shows the note itself: the view's shelf then stays shut, where it would open on the note |
 | `tickwave-persistence` | a persistence view's fold starts, with none folded, once the annotations and the decode it waits for are in; its first fold is complete; or the view goes back to the timeline: `{id, folded, total, complete}`, the table's id, or null on the timeline, and for each anchor, in the key's order, the occurrences folded and how many there are, null until that's known. A fold that a move or a resize starts fires no event |
@@ -1192,9 +1193,9 @@ arrow by an eighth of the span shown, or half of it with Shift. With the view fo
 down arrows, or plus and minus, zoom in and out. Home shows the whole capture, or all of the
 channels the view shows, with each analog channel's whole range, and so does the last of the buttons
 beside the strip. The toolbar's ⋯ menu has Zoom in and Zoom out, each naming its key. Escape clears
-the cursors, and so do the × beside their flags and Clear, beside their times in the shelf. Where the
-keyboard brings the focus to the plot, the plot shows these keys over itself for a few seconds, or
-until a key is pressed there, and its accessible name gives them too.
+the cursors, and so does the × beside their flags. Where the keyboard brings the focus to the plot,
+the plot shows these keys over itself for a few seconds, or until a key is pressed there, and its
+accessible name gives them too.
 
 A zoom step, and an arrow key's move, eases into place over about 150 ms, and the rows read for
 where it goes at once. The decoded tracks, and the decode's paint on the wire, ask for where it goes
@@ -1400,7 +1401,7 @@ Between the flags (`::part(cursor-tools)`), or beside them where they're too clo
 A to B, and what can be done with it, each a `::part(cursor-tool)`. Where the names don't fit, their
 marks stand alone, and in less room than those take, a ⋯ has them.
 
-- **Measure**, or M in the view, opens A to B in the shelf (below).
+- **Measure**, or M in the view, lists what each channel does from A to B (below).
 - **Every pair**, or E, opens a list of every pair of edges like A and B's (below). A view that shows
   no digital channel hasn't got it.
 - **The scissors** keep only A to B of every channel, while a capture is shaped (Shaping a recording,
@@ -1430,42 +1431,65 @@ flag goes to it. Enter takes a time such as `12.4 ms`, a number alone in the uni
 moves nothing: the field keeps it, with `aria-invalid`, and the flag says why. Escape puts the
 cursor's time back.
 
-While a cursor is placed, the foot has an entry, "A to B", and while only a channel is trimmed,
-"Trim". A press on it opens the readout in the shelf, and a second press shuts it. The readout
-follows a cursor as it's dragged, and is read out only once it's let go.
+While there's a cursor and no B, Measure and the × stand beside its flag, by themselves.
 
-The readout gives both cursors' times, the interval between them, and each analog channel's value at
-each. That value is the sample whose time holds the cursor, to the digit one code step carries.
-Where samples were lost or the instrument paused there is none, and the readout shows a dash. Where
-the recording gives the channel no unit, its line says "no unit". The readout also gives each
-digital channel's pulse at cursor A, with the figures the pointer gives. With B placed, it gives how
-far each analog channel's value at B lies from its value at A, to the coarser of the two readings'
-last digits, and each digital channel's edges and periods between the cursors. A period that ends on
-the later cursor counts. While it's open, the readout keeps the most lines it has had, so nothing in
-it moves as the cursors do.
+#### What each channel does
 
-Of a channel's periods, the readout gives the count, minimum, median and maximum, and the running
-clock. The running clock is the mean of the periods inside Tukey's fences, as the sidecar's measures
+Measure lists what each channel does from A to B in the shelf (`::part(measure)`): the analog
+channels, then the digital ones, those folded away under a decoder too. Over them stand how long A
+to B is and the rate that is. Each channel of an overlaid row has a row of its own. At a row's end
+is its trace from A to B and a little on either side, over the same time in every row. Its figures
+follow a cursor as it's dragged, and are read out only once it's let go. No row and no figure moves
+as they come: a column is as wide as its widest figure over the whole recording, or where that
+leaves the traces no room, over as many digits as A to B has. The cross in the list's head shuts it,
+and the cursors stay.
+
+An analog channel has its value at each cursor, which is the sample whose time holds the cursor, to
+the digit one code step carries. Where samples were lost or the instrument paused there is none, and
+the list shows a dash. How far B's value is from A's, to the coarser of the two readings' last
+digits, is on hover. Then come the least, the greatest and the mean between the cursors, with how
+many samples there are on the mean's hover, and for a channel in A its charge, or in W its energy.
+Where the recording gives the channel no unit, "no unit" stands under its name.
+
+A digital channel has its edges from A to B, its rises, the shortest, median and longest of its
+periods, and the running clock, with how many periods that's of on hover. A period that ends on the
+later cursor counts. A press on "rises" counts the falls and the periods from fall to fall, and
+another counts from rise to rise again. A channel with no edge says "stays high" or "stays low", and
+one with fewer than two rises says so. "1 gap in span" under a name says that the instrument lost
+edges in there.
+
+A press on a least or a greatest value goes to the first sample that has it, and one on the shortest
+or the longest period to the first period that long, and lights it on the plot. The channel's row
+scrolls into sight over the shelf, or its decoder's where it's folded away under one. Pressed again,
+the figure gives back the window and the rows there were, unless the reader has moved them since.
+
+With one cursor, the list is what each channel reads at it: an analog channel's value, and the pulse
+a digital channel is in, with the figures the pointer gives.
+
+Copy takes the list as text, its columns tab-separated: first the cursors' times, how long A to B is
+and its rate, then a table of the analog channels of each unit and one of the digital ones. The
+units are in the heads, so a cell holds a number alone, and what's said in words is in the last
+column. Download saves the same as `a-to-b.tsv`, or `at-a.tsv` at one cursor.
+
+The running clock is the mean of the periods inside Tukey's fences, as the sidecar's measures
 define it, so it keeps a clock's jitter and quantisation, and drops pauses. The figures come from a
 count of each distinct period, so their memory grows with how many different periods the stretch
 holds, not with how many periods it holds. Past 2,097,152 distinct periods, far more than a clock's,
-the count, minimum and maximum stay exact. But the median is null (the readout shows a dash in its
-place), and the running clock is the mean of every period, the pauses included, and the note says
-so. `tickwave-select`'s `periods` carries the same figures. Its `min`, `median`, `max` and `span`
-are in the recording's ticks, and need not be whole: a period is a whole number of its source's
-ticks, and in a merged or stretched recording one of those may not last a whole number of the
-recording's.
+the count, shortest and longest stay exact. But the median is null (the list shows a dash in its
+place), and the running clock is the mean of every period, the pauses included, and says so on
+hover. `tickwave-select`'s `periods` carries the same figures, always from rise to rise. Its `min`,
+`median`, `max` and `span` are in the recording's ticks, and need not be whole: a period is a whole
+number of its source's ticks, and in a merged or stretched recording one of those may not last a
+whole number of the recording's.
 
-Each analog channel has a line of its own: how many samples there are from A to B, their minimum, mean
-and maximum, and their integral over time, which is the charge of a channel in A and the energy of
-one in W. A sample counts for as long as it lasts between the cursors, and time the recording lost or
-the instrument paused counts in neither the mean nor the integral. A channel stored as whole numbers,
+A sample counts for as long as it lasts between the cursors, and time the recording lost or the
+instrument paused counts in neither the mean nor the charge. A channel stored as whole numbers,
 or a product of two, keeps sums in its overview, so a stretch of any length takes few reads. Any
 other, which is what most captures convert to, takes every sample of the stretch, so these figures
 wait until a cursor that's being dragged is let go. The view reads at most 4,000,000 samples for a
-stretch, shared evenly between the analog channels shown. Past that the line gives how many it holds,
-and says how many to select at most, and nothing is fetched for it. In a preview of a merge, each end
-of the stretch is taken to the tick of the channel's own recording.
+stretch, shared evenly between the analog channels shown. Past that the row says how many to select
+at most, and nothing is fetched for it. In a preview of a merge, each end of the stretch is taken to
+the tick of the channel's own recording.
 
 ### Every pair
 
@@ -1585,7 +1609,7 @@ the shelf puts them back. A view with few rows grows for the shelf, and the page
 entry pressed stays under the pointer, but no further than keeps the view's top on screen.
 
 The shelf is as tall as what's in it, up to a bit under half the view, or less where that would
-leave the rows under 100 px, and up to 200 px in an article's view. Find, the readout and a list
+leave the rows under 100 px, and up to 200 px in an article's view. Find, A to B and a list
 still being decoded take all of that at once, as they grow. Drag its upper edge to give it another
 height, or use the arrow keys on it, and a double click gives it back its own. An item or a note
 selected stands in full at the shelf's right, or in place of the list in a view under 900 px wide.
@@ -1612,12 +1636,12 @@ on a group lists that one alone.
 
 Some errors are only how a protocol works, such as the NAK that ends a read. Press the crossed-out
 cross at a group's end to say that you expect those, and press it again to take that back. The group
-then moves behind the others, and its items aren't errors anywhere: the list leaves them out, the
-plot and the strip don't mark them, N and P pass them by, and the foot counts only the rest, with
-how many are expected on hover. "Expect these" in the menu of an error does the same. A group is one
-kind of a decoder's items, or all errors with the same words, so it takes in those still to be
-decoded. The view keeps the groups for as long as the page is open, and writes them neither to the
-recording nor to its sidecar.
+then moves behind the others at once, before the errors are counted again, and its items aren't
+errors anywhere: the list leaves them out, the plot and the strip don't mark them, N and P pass them
+by, and the foot counts only the rest, with how many are expected on hover. "Expect these" in the
+menu of an error does the same. A group is one kind of a decoder's items, or all errors with the
+same words, so it takes in those still to be decoded. The view keeps the groups for as long as the
+page is open, and writes them neither to the recording nor to its sidecar.
 
 **A decoder's list** starts with the items of the row that stands for it. A dropdown takes one of
 its other kinds, or all of them, and Set up opens its dialog. A decoder that reads text lists its
@@ -1907,8 +1931,9 @@ ends, not each count between, and the keys.
 
 With `shaping`, the view shapes the recording as the Open page's converter does. A grip at each
 row's name moves its channel in time (sideways) or among the rows (up or down), and bars at its
-data's ends trim it. A move up or down rewrites `channels`. A derived channel has no grip or bars:
-it moves and trims with its first operand.
+data's ends trim it. A bar held or with the focus says beside it what the channel keeps, as "1.200
+ms to 3.400 ms", and Escape takes the trim back. A move up or down rewrites `channels`. A derived
+channel has no grip or bars: it moves and trims with its first operand.
 
 A group's head has a grip that moves the whole group in time (see `groups`). An edge of it lands on
 another group's within 6 pixels as it moves and within 24 when it is let go, unless Alt is held. It
@@ -2121,10 +2146,10 @@ that open the decode fail, the rows draw without their tracks, which join them o
 
 Nothing moves under the reader. A readout's figures are tabular, and an inset's reading sets a
 pulse's level as wide as "high" either way, so what follows it holds still as the pointer crosses
-edges. A line of a readout, or of an inset's foot, is as tall from the first as once its figures
-come, so the counts, periods and analog figures from A to B show "…" in the figures' font while
-they're worked out. The analog figures keep their places too. The label at a view's pointer keeps
-off the row it reads, and stays beside it, on screen. An inset takes its final height once its
-footer and sidecar are in, so the data arriving moves nothing below it. A control stays where the
-reader pressed it. One that opens or switches something undoes it when pressed again, so a view's
-Open button reads Close while the view is open, and it's as wide either way.
+edges. A line of an inset's foot is as tall from the first as once its figures come. So is a row of
+the list A to B, whose columns are as wide too, and show "…" while they're worked out. The label at
+a view's pointer keeps off the row it reads, and stays beside it, on screen. An inset takes its
+final height once its footer and sidecar are in, so the data arriving moves nothing below it. A
+control stays where the reader pressed it. One that opens or switches something undoes it when
+pressed again, so a view's Open button reads Close while the view is open, and it's as wide either
+way.

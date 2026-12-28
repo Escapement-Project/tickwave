@@ -1,6 +1,7 @@
 // The messages between the page and the decoder's worker.
 
 import type { PairsAsk } from "../pairs.ts";
+import type { CyclesAsk } from "../readouts.ts";
 
 /** The first read of a recording's head, unless the page configures another (FORMAT.md). */
 export const FIRST_READ = 32 * 1024;
@@ -12,7 +13,8 @@ export const MAX_DECODED = 64 << 20;
 export type Request =
   | { id: number; op: "open"; key: string; url?: string; file?: File; firstRead?: number; maxDecoded?: number; cacheBytes?: number }
   | { id: number; op: "close"; key: string }
-  | { id: number; op: "edges" | "samples" | "edgeCount" | "periods"; key: string; channel: number; start: number; end: number }
+  | { id: number; op: "edges" | "samples" | "edgeCount"; key: string; channel: number; start: number; end: number }
+  | { id: number; op: "cycles"; key: string; channel: number; ask: CyclesAsk }
   /** Starts reading pairs of edges, and gives the number the next three take. */
   | { id: number; op: "pairs"; key: string; ask: PairsAsk }
   /** Reads further and gives a `PairsRead`; what a limit parts the pairs into; lets them go. */

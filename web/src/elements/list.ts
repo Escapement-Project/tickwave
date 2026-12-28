@@ -1,5 +1,6 @@
-// The list in the shelf over a view's foot: one for errors, a decoder's items, its text, the notes,
-// what a find found and what stands between A and B, told what its rows are by a source (lists.ts).
+// The list in the shelf over a view's foot: one for errors, a decoder's items, its text, the notes
+// and what a find found, told what its rows are by a source (lists.ts), and the place of what lists
+// its rows itself, as A to B does (measure-list.ts).
 // It holds where every row starts and ends, and reads the rows themselves only as they come on
 // screen: the window's own rows are a slice of the whole list's, so following the window asks the
 // decode nothing.
@@ -72,6 +73,8 @@ export interface Chip {
 export interface ListSource {
   readonly icon: IconName;
   readonly name: string;
+  /** What stands beside its name, which its source writes in. */
+  readonly quiet: HTMLElement | null;
   /** The field its rows are looked for with, the same element for good. */
   readonly field: HTMLInputElement | null;
   /** The kinds it can list, the one it does among them. */
@@ -276,6 +279,7 @@ export class List {
   readonly #save: HTMLButtonElement;
   readonly #l1 = el("div", "l1");
   readonly #l2 = el("div", "l2");
+  readonly #left = el("div", "left");
   readonly #chips = el("div", "chips");
   readonly #count = el("div", "count");
   readonly #more = el("button", "link", "Show all");
@@ -352,7 +356,7 @@ export class List {
     this.#copy = iconButton("copy", "Copy the rows", "copy", () => void this.#copyRows());
     this.#save = iconButton("save", "Download the rows", "save", () => void this.#saveRows());
     this.#l1.append(this.#what, this.#field, this.#kinds, this.#asText, el("span", "gap"), this.#seg, this.#setUp, this.#copy, this.#save, iconButton("close", "Shut the list", "shut", () => host.shut()));
-    const left = el("div", "left");
+    const left = this.#left;
     this.#said.setAttribute("role", "status");
     this.#more.type = "button";
     this.#more.dataset.key = "show-all";
@@ -424,11 +428,17 @@ export class List {
     this.#narrow = on;
     const [, more] = this.#seg.children;
     more.textContent = on ? "window" : "this window";
-    // A phone's first line holds no more than what the list is of.
-    (on ? this.#l2 : this.#l1).insertBefore(this.#setUp, on ? null : this.#l1.lastElementChild);
-    this.#setUp.after(this.#copy, this.#save);
+    this.#placeTools();
     this.#clearRows();
     this.#fit();
+  }
+
+  /** A phone's first line holds no more than what the list is of, but where it has no second. */
+  #placeTools(): void {
+    const [into, before] = this.#narrow && !this.#source?.stand ? [this.#l2, null] : [this.#l1, this.#l1.lastElementChild];
+    if (this.#setUp.parentElement === into) return;
+    into.insertBefore(this.#setUp, before);
+    this.#setUp.after(this.#copy, this.#save);
   }
 
   get #height(): number {
@@ -667,8 +677,14 @@ export class List {
   #renderHead(s: ListSource): void {
     if (this.#what.dataset.says !== `${s.icon} ${s.name}`) {
       this.#what.dataset.says = `${s.icon} ${s.name}`;
-      this.#what.replaceChildren(icon(s.icon), el("b", null, s.name));
+      this.#what.replaceChildren(icon(s.icon), el("span", "names"));
+      const names = this.#what.lastElementChild!;
+      names.append(el("b", null, s.name));
+      if (s.quiet) names.append(" ", s.quiet);
     }
+    this.#placeTools();
+    // It says what it copied in its second line, or in its first where that is all it has.
+    if (s.stand ? this.#said.parentElement !== this.#l1 : this.#said.parentElement !== this.#left) (s.stand ? this.#what.after(this.#said) : this.#left.append(this.#said));
     // A field is its list's name. A phone has no room for a name beside kinds; the foot says it.
     this.#what.hidden = s.field !== null || (this.#narrow && s.kinds !== null);
     if ((this.#field.lastChild ?? null) !== s.field) this.#field.replaceChildren(...(s.field ? [icon("find"), s.field] : []));
@@ -689,7 +705,7 @@ export class List {
     this.#setUp.hidden = s.setUp === null;
     const none = s.file === null;
     this.#copy.hidden = this.#save.hidden = none;
-    this.#copy.disabled = this.#save.disabled = this.#total === 0 || s.stand !== null;
+    this.#copy.disabled = this.#save.disabled = this.#total === 0 && s.stand === null;
     const chips = s.chips;
     this.#l2.hidden = (!s.windowed || s.stand !== null) && chips.length === 0;
     const says = JSON.stringify(chips.map((c) => [c.says, c.expects?.on]));

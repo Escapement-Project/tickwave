@@ -168,6 +168,9 @@ function said(v: unknown): string {
 
 const num = (x: number | string | null) => (x === "Infinity" ? Infinity : (x as number));
 
+/** The periods from rise to rise that close before `end`. */
+const periods = async (r: Opened, channel: number, start: number, end: number) => (await r.cycles(channel, { from: "rise", start, end, closing: end })).periods;
+
 async function answer(r: Opened, [method, ...args]: Ask): Promise<string> {
   try {
     const n = args.map(num);
@@ -181,6 +184,8 @@ async function answer(r: Opened, [method, ...args]: Ask): Promise<string> {
       case "bundle":
       case "bundleHand":
         return said(await r[method]());
+      case "periods":
+        return said(await periods(r, n[0], n[1], n[2]));
       default:
         return said(await r[method](n[0], n[1], n[2]));
     }
@@ -485,6 +490,7 @@ if (mode === "record") {
           const t0 = performance.now();
           for (const [, c, s, e, m] of asks) {
             if (method === "overview") await r.overview(num(c), num(s), num(e), num(m)).catch(() => null);
+            else if (method === "periods") await periods(r, num(c), num(s), num(e)).catch(() => null);
             else await r[method](num(c), num(s), num(e)).catch(() => null);
           }
           const key = `${method} ${pass}`;

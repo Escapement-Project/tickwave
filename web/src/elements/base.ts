@@ -54,6 +54,9 @@ export const SCALE_CSS = `.scale { position: absolute; left: 0; cursor: grab; to
 /** A press that moves this far, in CSS pixels, is a drag rather than a click. */
 export const DRAG_PX = 4;
 
+/** Said once a tap has placed cursor A, which places nothing else: the next tap places B. */
+export const TAP_AGAIN = "Tap again to place B";
+
 /** The key that turns the wheel into a zoom: Cmd on Apple's systems, Ctrl elsewhere. */
 export function zoomKey(): "Cmd" | "Ctrl" {
   const nav = navigator as Navigator & { userAgentData?: { platform?: string } };

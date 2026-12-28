@@ -1,10 +1,10 @@
 // An open view's foot and the shelf over it, as a reader presses and reads them: an entry of the
-// foot by its key (find, errors, notes, marks, pairs, or a decoder's id), the list it opens, and
+// foot by its key (find, errors, notes, pairs, or a decoder's id), the list it opens, and
 // what is selected.
 
 import { expect, type Locator } from "@playwright/test";
 
-const OWN = ["find", "errors", "notes", "marks", "pairs"];
+const OWN = ["find", "errors", "notes", "pairs"];
 
 export const entry = (view: Locator, key: string) => view.locator(`[part~="foot-button"][data-key="${OWN.includes(key) ? key : `decoder ${key}`}"]`);
 export const shelf = (view: Locator) => view.locator('[part~="shelf"]');

@@ -19,7 +19,7 @@ import type { ValueRange } from "../render/scale.ts";
 import { moveEach, overlaysIn } from "../render/overlay.ts";
 import { isAbort, named, readingStep, sourceEdges, type RecordingInfo } from "../source.ts";
 import { parseTime, toTicks, type TimeSpec } from "../time.ts";
-import { DRAG_PX, printCss, readingCss, SCALE_CSS, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
+import { DRAG_PX, printCss, readingCss, SCALE_CSS, TAP_AGAIN, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { browserKey } from "../keys.ts";
 import { GRIP_PX, SNAP_PX, ShapingEditor, type ChannelGroup, type ChannelShape } from "./shaping.ts";
 import { isMergePreview } from "../merge-preview.ts";
@@ -37,8 +37,8 @@ import { EXPORT_CSS, openExport } from "./export.ts";
 import { icon, type IconName } from "./icons.ts";
 import { PointerLabel } from "./label.ts";
 import { Flags, type FlagTool } from "./flags.ts";
+import { MeasureList } from "./measure-list.ts";
 import { PAIRS_CSS, PairReadout } from "./pair-readout.ts";
-import { Readout, TAP_AGAIN } from "./readout.ts";
 import { ROWS_CSS, RowsList } from "./rows-list.ts";
 import { Shelf, SHELF_CSS, type Stands } from "./shelf.ts";
 import { SHOWING, wholeMarks, wholeTicks, type Showing } from "./showing.ts";
@@ -215,7 +215,7 @@ const HTML = `
   </div>
   <div class="record-line" part="record-line" hidden></div>
   ${OVER_HTML}
-  <div class="scroll"><div class="plot" part="plot" tabindex="0" role="group" aria-roledescription="capture"><canvas class="drawing" aria-hidden="true"></canvas><div class="kept-axis" aria-hidden="true" hidden></div><div class="item-wash" aria-hidden="true" hidden></div><div class="cell-wash" aria-hidden="true" hidden></div><div class="column-wash" aria-hidden="true" hidden></div><div class="box-wash" aria-hidden="true" hidden></div><div class="outline" aria-hidden="true" hidden></div><div class="hint" part="hint" aria-hidden="true"></div><div class="reading" part="reading" aria-hidden="true" hidden></div></div><button type="button" class="add-row" part="button add-row" aria-haspopup="dialog">Row</button></div>
+  <div class="scroll"><div class="plot" part="plot" tabindex="0" role="group" aria-roledescription="capture"><canvas class="drawing" aria-hidden="true"></canvas><div class="kept-axis" aria-hidden="true" hidden></div><div class="item-wash" aria-hidden="true" hidden></div><div class="cell-wash" aria-hidden="true" hidden></div><div class="figure-wash" aria-hidden="true" hidden></div><div class="column-wash" aria-hidden="true" hidden></div><div class="box-wash" aria-hidden="true" hidden></div><div class="outline" aria-hidden="true" hidden></div><div class="hint" part="hint" aria-hidden="true"></div><div class="reading" part="reading" aria-hidden="true" hidden></div></div><button type="button" class="add-row" part="button add-row" aria-haspopup="dialog">Row</button></div>
   </div>
   <div class="further" hidden><button type="button" part="button rows-below"></button></div>
 </div>
@@ -378,7 +378,7 @@ export class TickwaveView extends TickwaveElement {
   /** Where the view has been in this recording. */
   #trail = new Trail();
   readonly #label: PointerLabel;
-  readonly #readout: Readout;
+  readonly #measureList: MeasureList;
   readonly #pairs: PairReadout;
   readonly #stretchMenu: ContextMenu;
   readonly #steps: HTMLElement;
@@ -539,12 +539,18 @@ export class TickwaveView extends TickwaveElement {
     this.#kind = this.root.querySelector(".kind")!;
     this.#further = this.root.querySelector(".further")!;
     this.#addRow = this.root.querySelector(".add-row")!;
-    const readout = el("div", "readout");
-    readout.setAttribute("part", "readout");
-    readout.setAttribute("aria-live", "polite");
+    this.#measureList = new MeasureList({
+      plot: () => this.#plot,
+      loaded: () => this.#loaded,
+      shown: () => this.#shelf.listed === "marks",
+      see: (stretch, channel) => this.#seeFigure(stretch, channel),
+      light: (s) => this.#decoding.lightFigure(s && [s.start, s.end]),
+      emit: (name, detail) => this.emit(name, detail),
+      fail: (e) => this.fail(e),
+    });
     const pairs = el("div", "readout");
     pairs.setAttribute("part", "pairs-readout");
-    this.#shelf = this.#makeShelf({ marks: readout, pairs });
+    this.#shelf = this.#makeShelf({ marks: this.#measureList, pairs });
     this.#further.after(this.#shelf.el, this.#shelf.foot.el);
     this.#itemMenu = new ItemMenu({
       boundary: () => this.#viewer,
@@ -608,11 +614,7 @@ export class TickwaveView extends TickwaveElement {
       hoverColumn: () => this.#hoverColumn,
       layout: (force) => this.#layout(force),
       cite: (id, lane) => this.#rows.cite(id, lane),
-      reach: (id, lane) => {
-        const was = this.#scroll.scrollTop;
-        this.#rows.reach(id, lane);
-        if (this.#stood?.put === was) this.#stood.put = this.#scroll.scrollTop;
-      },
+      reach: (id, lane) => this.#scrolling(() => this.#rows.reach(id, lane)),
       viewChanged: () => this.#viewChanged(),
       clamped: (w) => this.#clamped(w),
       around: (start, end, length) => this.#around(start, end, length),
@@ -741,21 +743,10 @@ export class TickwaveView extends TickwaveElement {
       shapeSettled: () => {
         this.#decoding.shapeSettled();
         this.#persistence.shapeSettled();
-        this.#shelf.marksChanged();
         this.#flags.follow();
         this.#pairs.refresh();
-        void this.#readout.render();
+        void this.#measureList.render();
       },
-      emit: (name, detail) => this.emit(name, detail),
-      fail: (e) => this.fail(e),
-    });
-    this.#readout = new Readout(readout, {
-      plot: this.#plot,
-      loaded: () => this.#loaded,
-      clearMarks: () => this.#clearMarks(),
-      trimmed: () => this.#editor.trimmed,
-      back: () => this.#plotBox.focus(),
-      shown: () => this.#shelf.listed === "marks",
       emit: (name, detail) => this.emit(name, detail),
       fail: (e) => this.fail(e),
     });
@@ -1060,7 +1051,7 @@ export class TickwaveView extends TickwaveElement {
     this.#layout(true);
     this.#plot.invalidate();
     this.#shelf.notesChanged();
-    void this.#readout.render();
+    void this.#measureList.render();
   }
 
   /**
@@ -1701,7 +1692,7 @@ export class TickwaveView extends TickwaveElement {
     this.#plot.ranges.clear();
     this.#nextCursor = "a";
     this.#stepIndex = -1;
-    this.#readout.clear();
+    this.#measureList.clear();
     this.#pairs.close();
     this.#stood = null;
   }
@@ -2690,21 +2681,14 @@ export class TickwaveView extends TickwaveElement {
       noted: () => (this.#shelf.noted ? this.#plot.focus : null),
       go: (at) => void this.#decoding.select(at, true),
       goToNote: (id) => this.#openNote(id),
-      goToTime: (tick) => {
-        // In the middle: a window too wide for that closes in on it, as far as a fiftieth of the
-        // recording.
-        const { start, end } = this.#plot.target;
-        const [first, last] = [this.#start(), this.#extent()];
-        const half = Math.min((end - start) / 2, Math.max(tick - first < last - tick ? tick - first : last - tick, (last - first) / 100));
-        this.#go({ start: tick - half, end: tick + half }, true);
-      },
+      goToTime: (tick) => this.#goToTime(tick),
       goToChannel: (channel) => {
         const { name } = info()!.channels[channel];
         if (this.#hidden().includes(name)) this.#bringBack(name);
         else this.#rows.show(channel);
       },
       setUp: (analysis, back) => this.#dialog.openEdit(analysis, back),
-      marksName: () => (this.#plot.cursors.a !== null ? "A to B" : this.#editor.trimmed ? "Trim" : null),
+      marksName: () => (this.selection ? "A to B" : this.#plot.cursors.a !== null ? "At A" : null),
       pairing: () => this.#pairs.open,
       follow: (citation) => (this.#decoding.selectedItem = citation),
       frame: () => (this.#shelf.noted ? void this.show(this.#plot.focus!) : this.#decoding.frameSelected()),
@@ -2744,7 +2728,7 @@ export class TickwaveView extends TickwaveElement {
       sized: () => this.#sized(),
       marked: () => this.#strip.follow(),
       listed: (key, open) => {
-        if (key === "marks" && open) void this.#readout.render();
+        if (key === "marks") void this.#measureList.render();
         if (key === "pairs" && !open) this.#pairs.close();
         this.#flags.follow();
       },
@@ -2924,6 +2908,39 @@ export class TickwaveView extends TickwaveElement {
     return { x, y: onHead ? y - head : y };
   }
 
+  /** Has `tick` in the middle: a window too wide for that closes in on it, as far as a fiftieth of
+   * the recording. */
+  #goToTime(tick: number): void {
+    const { start, end } = this.#plot.target;
+    const [first, last] = [this.#start(), this.#extent()];
+    const half = Math.min((end - start) / 2, Math.max(tick - first < last - tick ? tick - first : last - tick, (last - first) / 100));
+    this.#go({ start: tick - half, end: tick + half }, true);
+  }
+
+  /** Shows where a figure of `channel` is, a period or one sample; what it gives goes back from
+   * there, where the reader hasn't gone on. */
+  #seeFigure({ start, end }: { readonly start: number; readonly end: number }, channel: number): () => void {
+    const was = { ...this.#plot.target };
+    const stood = this.#scroll.scrollTop;
+    this.#scrolling(() => this.#rows.bringChannel(channel));
+    const put = this.#scroll.scrollTop;
+    if (end > start) this.#go(this.#around(start, end, this.#loaded!.info.length), true);
+    else this.#goToTime(start);
+    const there = { ...this.#plot.target };
+    return () => {
+      const now = this.#plot.target;
+      if (now.start === there.start && now.end === there.end) this.#go(was, true);
+      if (this.#scroll.scrollTop === put) this.#scrolling(() => (this.#scroll.scrollTop = stood));
+    };
+  }
+
+  /** Has `scroll` scroll the rows for the reader, who hasn't: shut, the shelf puts them back. */
+  #scrolling(scroll: () => void): void {
+    const was = this.#scroll.scrollTop;
+    scroll();
+    if (this.#stood?.put === was) this.#stood.put = this.#scroll.scrollTop;
+  }
+
   /** The keys that work anywhere in the open view but in a field. */
   #viewerKey(e: KeyboardEvent): void {
     const typing = (e.target as Element).closest("input, textarea, select, [contenteditable]");
@@ -2997,15 +3014,18 @@ export class TickwaveView extends TickwaveElement {
 
   /** What stands beside the cursors' flags. */
   #flagTools(): readonly FlagTool[] {
-    const [measuring, pairing] = [this.#shelf.inSight("marks"), this.#shelf.inSight("pairs")];
+    const [measuring, pairing, both] = [this.#shelf.inSight("marks"), this.#shelf.inSight("pairs"), this.selection !== null];
+    const measure = () => this.#shelf.press("marks", this.#flags.tool("measure"));
     const list = (key: "measure" | "pairs", icon: IconName, words: string, title: string, keys: string, is: boolean, undoes: string, press: () => void): FlagTool =>
       ({ key, icon, words, title, keys, on: { is, undoes }, press });
     return [
-      list("measure", "marks", "Measure", "What each channel does from A to B", "M", measuring, "Put away what each channel does", () => this.#shelf.press("marks", this.#flags.tool("measure"))),
-      ...(this.#digital.length > 0
+      both
+        ? list("measure", "marks", "Measure", "What each channel does from A to B", "M", measuring, "Put away what each channel does", measure)
+        : list("measure", "marks", "Measure", "What each channel reads at A", "M", measuring, "Put away what each channel reads", measure),
+      ...(both && this.#digital.length > 0
         ? [list("pairs", "pairs", "Every pair", "Every pair of edges like these two", "E", pairing, "Put away every pair", () => this.#pressPairs())]
         : []),
-      ...(this.shaping ? [{
+      ...(both && this.shaping ? [{
         key: "trim",
         icon: "cut",
         words: null,
@@ -3013,7 +3033,7 @@ export class TickwaveView extends TickwaveElement {
         on: { is: this.#editor.toStretch, undoes: "Put back what each channel kept" },
         press: () => this.#pressTrim(),
       } as const] : []),
-      { key: "clear", icon: "close", words: null, title: "Take A and B away", on: null, press: () => this.#takeMarksAway() },
+      { key: "clear", icon: "close", words: null, title: this.#plot.cursors.b === null ? "Take A away" : "Take A and B away", on: null, press: () => this.#takeMarksAway() },
     ];
   }
 
@@ -3149,7 +3169,7 @@ export class TickwaveView extends TickwaveElement {
         else if (d.area === "axis" || d.sets) {
           axisDragged = true;
           // One that came back to where it began sets nothing.
-          if (this.selection) this.#readout.rest(true);
+          if (this.selection) this.#measureList.rest(true);
           else this.#putStretchBack(d);
         } else if (d.view.start === this.#plot.view.start && d.view.end === this.#plot.view.end && !d.values) {
           // A drag that couldn't pan, the whole capture shown, may have meant to set A and B.
@@ -3434,14 +3454,14 @@ export class TickwaveView extends TickwaveElement {
     this.#on = { a: from.on ?? this.#along, b: to.on ?? this.#along };
     this.#nextCursor = "a";
     this.#plot.invalidate();
-    this.#readout.follow();
+    this.#measureList.follow();
   }
 
   /** The marks as they were before drag `d` set a stretch, where it did. */
   #putStretchBack(d: Drag | null): void {
     if (!d?.stretch) return;
     const { was, on } = d.stretch;
-    this.#readout.rest();
+    this.#measureList.rest();
     this.#setMarks(was);
     this.#on = on;
   }
@@ -3485,13 +3505,13 @@ export class TickwaveView extends TickwaveElement {
     const under = hit.area === "row" ? this.#plot.trackOf(hit.row) : undefined;
     const { tick, on } = this.#snapped(this.#inside(x), hit.area === "axis" ? this.#plot.drawn : [under]);
     this.#along = on ?? (under?.channel.kind === "digital" ? under.index : this.#along);
-    if (this.#moveCursor(which, tick)) this.#readout.follow();
+    if (this.#moveCursor(which, tick)) this.#measureList.follow();
   }
 
   /** Ends a cursor's drag, putting back the cursor `back` gives where it was. */
   #letCursorGo(back?: { readonly which: "a" | "b"; readonly was: number }): void {
     if (back) this.#moveCursor(back.which, back.was);
-    this.#readout.rest();
+    this.#measureList.rest();
   }
 
   /** Moves cursor `which` to `tick`, the other where it is. Whether that moved it. */
@@ -3513,7 +3533,7 @@ export class TickwaveView extends TickwaveElement {
       const time = (t: number) => formatInterval(t, info.timebase, readingStep(info));
       return `The capture goes from ${time(start)} to ${time(end)}`;
     }
-    if (this.#moveCursor(which, tick)) void this.#readout.render();
+    if (this.#moveCursor(which, tick)) void this.#measureList.render();
     this.#reveal(tick);
     return null;
   }
@@ -3569,7 +3589,7 @@ export class TickwaveView extends TickwaveElement {
     this.#along = on.index;
     this.#moveCursor(to, edge.axis);
     this.#reveal(edge.axis);
-    await this.#readout.render();
+    await this.#measureList.render();
   }
 
   /** Puts A on an edge of channel `a` at `from` and B on its partner of `b`'s at `to`, or takes B
@@ -3581,7 +3601,7 @@ export class TickwaveView extends TickwaveElement {
     const half = to === null ? 0 : (to - from) / 2;
     this.#plot.view = this.#around(from - half, (to ?? from) + half, this.#loaded!.info.length);
     this.#viewChanged();
-    void this.#readout.render();
+    void this.#measureList.render();
   }
 
   /** Takes back the trim just made, where one was, else removes both cursors. */
@@ -3601,14 +3621,14 @@ export class TickwaveView extends TickwaveElement {
     const held = (tick: number | null) => (tick === null ? null : Math.max(this.#start(), Math.min(this.#extent(), tick)));
     const [from, to] = [held(a), held(b)];
     this.#setMarks(from === to ? { a: null, b: null } : { a: from, b: to });
-    if (this.selection) void this.#readout.render(true);
+    if (this.selection) void this.#measureList.render(true);
   }
 
   #setMarks({ a, b }: Marks): void {
     this.#setCursors(a, b);
     this.#nextCursor = a !== null && b === null ? "b" : "a";
     this.#plot.invalidate();
-    void this.#readout.render();
+    void this.#measureList.render();
     this.#shelf.marksChanged();
   }
 
@@ -3625,7 +3645,7 @@ export class TickwaveView extends TickwaveElement {
       this.#nextCursor = "a";
     }
     this.#plot.invalidate();
-    void this.#readout.render();
+    void this.#measureList.render();
   }
 
   /** Moves the cursors, and tells the page with `tickwave-cursor` when they change: each cursor's

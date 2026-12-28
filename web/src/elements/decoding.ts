@@ -28,7 +28,7 @@ const DETAILS_BELOW = "The item's details are below";
 const GONE = "The change leaves no such item here.";
 
 /** The view's CSS for what the decoding draws over and beside the plot. */
-export const DECODING_CSS = `.column-wash, .item-wash, .cell-wash { position: absolute; left: 0; top: 0; width: 1px; pointer-events: none; transform-origin: 0 0; will-change: transform; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
+export const DECODING_CSS = `.column-wash, .item-wash, .cell-wash, .figure-wash { position: absolute; left: 0; top: 0; width: 1px; pointer-events: none; transform-origin: 0 0; will-change: transform; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
 .box-wash { position: absolute; left: 0; top: 0; pointer-events: none; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
 .outline { position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; will-change: transform; border: 2px solid var(--ink, CanvasText); }
 .outline.open { border-right: 0; }
@@ -121,6 +121,9 @@ interface Look {
   on(): boolean;
 }
 
+/** How wide the light over a figure is that is of one sample, CSS pixels. */
+const POINT_PX = 9;
+
 /** A wash over a stretch of the plot: an element over it, so that moving it draws no plot. It is a
  * pixel wide, placed and stretched by its transform alone, so it lays nothing out and paints
  * nothing. */
@@ -135,12 +138,14 @@ class Wash {
     [this.#el, this.#plot] = [el, plot];
   }
 
-  /** Over ticks `stretch` as the plot draws them now, or none, from `top` on, `height` high. */
-  place(stretch: readonly [number, number] | null, top: number, height: number): void {
+  /** Over ticks `stretch` as the plot draws them now, or none, from `top` on, `height` high, and
+   * about its middle where it is narrower than `least`. */
+  place(stretch: readonly [number, number] | null, top: number, height: number, least = 1): void {
     const el = this.#el;
     const l = this.#plot.layout;
-    const x0 = stretch && l ? this.#plot.xAt(stretch[0]) : 0;
-    const x1 = stretch && l ? Math.max(this.#plot.xAt(stretch[1]), x0 + 1) : 0;
+    const [a, b] = stretch && l ? stretch.map((t) => this.#plot.xAt(t)) : [0, 0];
+    const x0 = a - Math.floor(Math.max(0, least - (b - a)) / 2);
+    const x1 = stretch && l ? Math.max(b, x0 + least) : 0;
     const [from, to] = l ? [Math.max(l.plotLeft, x0), Math.min(l.plotRight, x1)] : [0, 0];
     if (to <= from) {
       if (!el.hidden) el.hidden = true;
@@ -166,6 +171,9 @@ export class Decoding {
    * from. */
   readonly #itemWash: Wash;
   readonly #cellWash: Wash;
+  /** The wash over where a figure pressed in the list A to B is. */
+  readonly #figureWash: Wash;
+  #figureAt: readonly [number, number] | null = null;
   #cellAt: readonly [number, number] | null = null;
   /** The wash over the box under the pointer, an element over the plot as the column's is, so
    * moving onto a box draws no plot. */
@@ -230,7 +238,7 @@ export class Decoding {
     this.#shelf = host.shelf;
     this.#dialog = host.dialog;
     const wash = (of: string) => new Wash(this.#root.querySelector(of)!, this.#plot);
-    [this.#columnWash, this.#itemWash, this.#cellWash] = [wash(".column-wash"), wash(".item-wash"), wash(".cell-wash")];
+    [this.#columnWash, this.#itemWash, this.#cellWash, this.#figureWash] = [wash(".column-wash"), wash(".item-wash"), wash(".cell-wash"), wash(".figure-wash")];
     this.#boxWash = this.#root.querySelector(".box-wash")!;
     this.#outline = this.#root.querySelector(".outline")!;
     this.#recordLine = this.#root.querySelector(".record-line")!;
@@ -865,6 +873,7 @@ export class Decoding {
       return { ...s, error: { ...s.error, expected: expects }, cells: s.cells.map((c) => ({ ...c, error: c.error && !expects })), provisional: true };
     };
     try {
+      this.#shelf.expected(of, expects);
       const all = await decode.expect(of, expects);
       if (this.#decode !== decode || !all) return;
       this.#expected.set(this.#decoded, all);
@@ -1280,8 +1289,14 @@ export class Decoding {
     this.placeSelected();
   }
 
-  /** The washes over the item selected and the stretch of its cell, where the plot draws them now.
-   * An item longer than the window has none: it would tell nothing apart. */
+  /** Lights where a figure is, a stretch or one tick, or nothing. */
+  lightFigure(stretch: readonly [number, number] | null): void {
+    this.#figureAt = stretch;
+    this.placeSelected();
+  }
+
+  /** The washes over the item selected, the stretch of its cell and a figure's place, where the
+   * plot draws them now. An item longer than the window has none: it would tell nothing apart. */
   placeSelected(): void {
     const s = this.#shelf.noted ? null : this.#selectedFull;
     const l = this.#plot.layout;
@@ -1290,6 +1305,7 @@ export class Decoding {
     const height = l ? l.height - l.rowsTop : 0;
     this.#itemWash.place(s && !whole ? [s.start, s.frameEnd] : null, l?.rowsTop ?? 0, height);
     this.#cellWash.place(s ? this.#cellAt : null, l?.rowsTop ?? 0, height);
+    this.#figureWash.place(this.#figureAt, l?.rowsTop ?? 0, height, POINT_PX);
     this.#placeOutline();
   }
 

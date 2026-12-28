@@ -5,7 +5,7 @@ import { test, expect, type Page, type Locator } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { rowMiddle } from "./rows.ts";
 import { blockRows, layout, leaves, levelRows, partRows, range } from "../test/layout.ts";
-import { entry, openList } from "./shelf.ts";
+import { flag, measure, openMeasure, quiet, row as rowOf, saidOf } from "./measures.ts";
 
 /** Records every tickwave-ready by element id, from before the page's own scripts run. */
 async function recordReady(page: Page): Promise<void> {
@@ -316,12 +316,12 @@ test("analog through the WASM path: the footer's strip, the overview blocks, the
   await page.mouse.click(xOf(1020), box.y + 40);
   await page.mouse.click(xOf(1060), box.y + 40);
   // From the export's own f32 volts, rounded to the millivolt: one code step is 2.49 mV.
-  await openList(view, "marks");
-  const readout = view.locator(".readout");
-  await expect(readout.locator(".line").first().locator(":scope > span").first()).toHaveText("A 1.020\u00a0\u00b5s");
-  const values = (name: string) => readout.locator(".line", { hasText: new RegExp(`^${name} A `) }).locator(":scope > span");
-  await expect(values("SWCLK")).toHaveText(["A 3.269\u00a0V", "B 3.267\u00a0V", "\u0394 \u22122\u00a0mV"]);
-  await expect(values("SWDIO")).toHaveText(["A 3.289\u00a0V", "B 3.284\u00a0V", "\u0394 \u22125\u00a0mV"]);
+  await openMeasure(view);
+  await expect(flag(view, "a").locator("input")).toHaveValue("1.020\u00a0\u00b5s");
+  for (const [name, a, b, change] of [["SWCLK", "3.269", "3.267", "\u22122"], ["SWDIO", "3.289", "3.284", "\u22125"]]) {
+    await expect.poll(saidOf(view, name)).toMatch(new RegExp(`^${a} V \\| ${b} V( |$)`));
+    await expect(rowOf(view, name).locator("td.figures").nth(1)).toHaveAttribute("title", `\u0394 ${change}\u00a0mV from A`);
+  }
   mkdirSync("screenshots", { recursive: true });
   await view.screenshot({ path: `screenshots/${info.project.name}-analog-samples.png` });
   await win(0, 50000);
@@ -567,24 +567,24 @@ test.describe("the identify view", () => {
     await view.scrollIntoViewIfNeeded();
   });
 
-  test("two clicks place cursors A and B, whose readout gives the interval and each digital channel's edges and periods in it; Escape clears them", async ({ page }) => {
+  test("two clicks place cursors A and B, whose list gives the interval and each digital channel's edges and periods in it; Escape clears them", async ({ page }) => {
     const view = page.locator("#identify");
     const box = (await plotOf(view).boundingBox())!;
-    const readout = view.locator(".readout");
     // A row's middle: every edge is between them, as in the drag below.
     const row = box.y + (await rowMiddle(view, "SWDIO"));
     const [left, right] = [box.x + PLOT, box.x + box.width - 12];
     await page.mouse.click(left, row);
     await page.mouse.click(right, row);
-    await openList(view, "marks");
-    for (const word of ["A ", "B ", "Δt "]) await expect(readout).toContainText(word);
-    const between = (name: string) => readout.locator(".line", { hasText: `${name} from A to B` });
-    // 7643 rising SWCLK edges, so 7642 periods; SWDIO's too.
-    await expect(between("SWCLK")).toContainText("count 7,642");
-    for (const name of ["SWCLK", "SWDIO"]) for (const word of ["edges", "count", "min", "median", "max", "clock"]) await expect(between(name)).toContainText(word);
+    await openMeasure(view);
+    await expect(quiet(view)).toHaveText(/^[\d.]+\sms, [\d.]+\sHz$/);
+    // 7643 rising SWCLK edges, so 7642 periods.
+    await expect.poll(saidOf(view, "SWCLK")).toMatch(/^15,286 \| 7,643 \| /);
+    await expect(rowOf(view, "SWCLK").locator("td.figures").last()).toHaveAttribute("title", /of 7,642 periods$/);
+    for (const name of ["SWCLK", "SWDIO"]) await expect.poll(saidOf(view, name)).toMatch(/^[\d,]+ \| [\d,]+( \| [\d.]+ [mµn]s){3} \| [\d.]+ [kM]?Hz$/);
     await plotOf(view).focus();
     await page.keyboard.press("Escape");
-    await expect(entry(view, "marks")).toHaveCount(0);
+    await expect(measure(view)).toBeHidden();
+    await expect(flag(view, "a")).toBeHidden();
   });
 
   test("coming onto the time axis, the plot says a drag there sets A and B, until the reader has made one", async ({ page }) => {
@@ -623,9 +623,9 @@ test.describe("the identify view", () => {
     expect(detail.edges).toEqual({ SWCLK: 15286, SWDIO: 1874 });
     // 7643 rising SWCLK edges, so 7642 periods.
     expect(detail.periods.count).toBe(7642);
-    await openList(view, "marks");
-    await expect(view.locator(".readout")).toContainText("15,286 edges");
-    await expect(view.locator(".readout")).toContainText("1,874 edges");
+    await openMeasure(view);
+    await expect.poll(saidOf(view, "SWCLK")).toMatch(/^15,286 \| /);
+    await expect.poll(saidOf(view, "SWDIO")).toMatch(/^1,874 \| /);
     // For reading by eye: zoomed to the DPIDR read, A and B, and the pointer on SWDIO's row.
     await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377090000, 377145000));
     await settle(view);
@@ -654,7 +654,7 @@ test.describe("the identify view", () => {
   });
 
   test("the periods tickwave-select gives are worked out in the worker, and the channel's edges stay there", async ({ page }) => {
-    type Posted = { op: string; channel?: number; start?: number; end?: number };
+    type Posted = { op: string; channel?: number; start?: number; end?: number; ask?: { from: string; start: number; end: number; closing: number } };
     const view = page.locator("#identify");
     const box = (await plotOf(view).boundingBox())!;
     // Every request the page posts to the decoder's worker from here on.
@@ -664,7 +664,7 @@ test.describe("the identify view", () => {
       const post = Worker.prototype.postMessage;
       Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
         const msg = m as { op?: string; requests?: Posted[] };
-        for (const r of msg?.op === "batch" ? msg.requests! : [msg as Posted]) if (r?.op) w.posted.push({ op: r.op, channel: r.channel, start: r.start, end: r.end });
+        for (const r of msg?.op === "batch" ? msg.requests! : [msg as Posted]) if (r?.op) w.posted.push({ op: r.op, channel: r.channel, start: r.start, end: r.end, ...r.ask });
         return (post as (...a: unknown[]) => void).call(this, m, ...rest);
       };
     });
@@ -680,7 +680,7 @@ test.describe("the identify view", () => {
     const over = posted.filter((r) => r.start === detail.start && r.end! >= detail.end && r.end! <= detail.end + 1);
     // With the shelf shut, SWCLK's alone, the first row's: a period that ends on the later cursor
     // among them, and no channel's edges.
-    expect(over.filter((r) => r.op === "periods")).toEqual([{ op: "periods", channel: 0, start: detail.start, end: detail.end + 1 }]);
+    expect(over.filter((r) => r.op === "cycles")).toEqual([{ op: "cycles", channel: 0, from: "rise", start: detail.start, end: detail.end, closing: detail.end + 1 }]);
     expect(over.filter((r) => r.op === "edges")).toEqual([]);
   });
 
