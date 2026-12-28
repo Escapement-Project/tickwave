@@ -2,11 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use egui::{Context, Id, Theme, ThemePreference};
+use egui::{Color32, Context, Id, Response, Role, Sense, Theme, ThemePreference, Ui, WidgetInfo};
 use serde::{Deserialize, Serialize};
 
-use crate::motion;
-use crate::turn::{turn, turning};
+use crate::turn::{Turn, turn, turning};
+use crate::{motion, style, switch};
 
 /// Which face the window wears: the desktop's, or one the user keeps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,6 +187,73 @@ impl KeptFace {
         if !(turns && turn(ctx, preference, theme)) {
             ctx.set_theme(preference);
         }
+    }
+
+    /// The day and night switch of the project's pages, on a bar of the colour `ground`. Pressed,
+    /// it turns the window to the other face. Where the desktop wears that one, the window follows
+    /// the desktop from then on, and a small screen beside the switch shows that it does. The
+    /// other is the user's own choice. Its tooltip says which.
+    pub fn switch(&mut self, ui: &mut Ui, ground: Color32) -> Response {
+        let (rect, response) = ui.allocate_exact_size(switch::SIZE, Sense::click());
+        let ctx = ui.ctx();
+        let desktop = desktop_face(ctx).or_else(|| ctx.system_theme());
+        let now = ctx.input(|i| i.time);
+        let turned = (ctx.with_plugin(|turn: &mut Turn| turn.turned(now))).flatten();
+        if response.clicked() && turned.is_none() {
+            self.choose(other(ctx.theme(), desktop));
+            ctx.request_repaint();
+        }
+        let choice = self.choice();
+        let night = match choice {
+            FaceChoice::Day => false,
+            FaceChoice::Night => true,
+            FaceChoice::Desktop => desktop.unwrap_or(ctx.theme()) == Theme::Dark,
+        };
+        let follows = choice == FaceChoice::Desktop && desktop.is_some();
+        let screen = match motion(ctx) {
+            true => ctx.animate_bool_with_time(response.id, follows, 0.2),
+            false => f32::from(u8::from(follows)),
+        };
+        let face = style::face(ctx);
+        let inside = match response.hovered() {
+            true => face.washed(ground),
+            false => ground,
+        };
+        let at = turned.unwrap_or(f32::from(u8::from(ctx.theme() == Theme::Dark)));
+        switch::draw(ui.painter(), rect, (face, inside), (at, screen));
+        let shown = switch::Shown {
+            rect,
+            ground,
+            screen,
+            ringed: response.has_focus() && style::rings(ctx),
+        };
+        ctx.with_plugin(|turn: &mut Turn| turn.switch = Some(shown));
+        response.widget_info(|| WidgetInfo::selected(Role::Switch, true, night, "Night"));
+        response.on_hover_text(says(night, choice, desktop))
+    }
+}
+
+/// What a press chooses in a window that wears `now`: the other face, as the desktop's where that
+/// is what it wears.
+fn other(now: Theme, desktop: Option<Theme>) -> FaceChoice {
+    match now {
+        Theme::Light if desktop == Some(Theme::Dark) => FaceChoice::Desktop,
+        Theme::Dark if desktop == Some(Theme::Light) => FaceChoice::Desktop,
+        Theme::Light => FaceChoice::Night,
+        Theme::Dark => FaceChoice::Day,
+    }
+}
+
+fn says(night: bool, choice: FaceChoice, desktop: Option<Theme>) -> String {
+    let now = if night { "Night" } else { "Day" };
+    match (choice, desktop) {
+        (FaceChoice::Desktop, Some(_)) => format!("{now}, as the desktop has it"),
+        (FaceChoice::Desktop, None) => now.to_owned(),
+        (_, Some(theme)) if (theme == Theme::Dark) != night => {
+            let has = if night { "day" } else { "night" };
+            format!("{now}, your own choice. Press for {has}, as the desktop has it")
+        }
+        _ => format!("{now}, your own choice"),
     }
 }
 

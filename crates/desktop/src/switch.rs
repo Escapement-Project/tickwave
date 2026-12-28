@@ -1,17 +1,12 @@
-//! The day and night switch of the project's pages, for a window's bar.
+//! The day and night switch of the project's pages, drawn.
 
 use std::f32::consts::PI;
 
 use egui::emath::Rot2;
-use egui::{
-    Color32, Painter, Rect, Response, Role, Sense, Stroke, StrokeKind, Theme, Ui, Vec2, WidgetInfo,
-    pos2, vec2,
-};
+use egui::{Color32, Painter, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
 
 use crate::style::ring;
 use crate::tokens::Face;
-use crate::turn::Turn;
-use crate::{FaceChoice, KeptFace, desktop_face, face, motion};
 
 /// The track, its edge and the thumb in it, as the pages have them (site/base.css, `.switch`): a
 /// browser draws the edge's 1.5 px as 1.
@@ -35,7 +30,8 @@ const RAYS: [[f32; 4]; 8] = [
 /// The small screen, and the room between it and the track.
 const SCREEN: f32 = 16.0;
 const GAP: f32 = 9.0;
-const TALL: f32 = 28.0;
+
+pub(crate) const SIZE: Vec2 = vec2(SCREEN + GAP + TRACK.x, 28.0);
 
 /// The switch as this frame has it, for the turn to draw again over its cover.
 pub(crate) struct Shown {
@@ -46,76 +42,6 @@ pub(crate) struct Shown {
     pub screen: f32,
     /// It has the focus ring.
     pub ringed: bool,
-}
-
-impl KeptFace {
-    /// The day and night switch of the project's pages, on a bar of the colour `ground`. Pressed,
-    /// it turns the window to the other face. Where the desktop wears that one, the window follows
-    /// the desktop from then on, and a small screen beside the switch shows that it does. The
-    /// other is the user's own choice. Its tooltip says which.
-    pub fn switch(&mut self, ui: &mut Ui, ground: Color32) -> Response {
-        let size = vec2(SCREEN + GAP + TRACK.x, TALL);
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        let ctx = ui.ctx();
-        let desktop = desktop_face(ctx).or_else(|| ctx.system_theme());
-        let now = ctx.input(|i| i.time);
-        let turned = (ctx.with_plugin(|turn: &mut Turn| turn.turned(now))).flatten();
-        if response.clicked() && turned.is_none() {
-            self.choose(other(ctx.theme(), desktop));
-            ctx.request_repaint();
-        }
-        let choice = self.choice();
-        let night = match choice {
-            FaceChoice::Day => false,
-            FaceChoice::Night => true,
-            FaceChoice::Desktop => desktop.unwrap_or(ctx.theme()) == Theme::Dark,
-        };
-        let follows = choice == FaceChoice::Desktop && desktop.is_some();
-        let screen = match motion(ctx) {
-            true => ctx.animate_bool_with_time(response.id, follows, 0.2),
-            false => f32::from(u8::from(follows)),
-        };
-        let face = face(ctx);
-        let inside = match response.hovered() {
-            true => face.washed(ground),
-            false => ground,
-        };
-        let at = turned.unwrap_or(f32::from(u8::from(ctx.theme() == Theme::Dark)));
-        draw(ui.painter(), rect, (face, inside), (at, screen));
-        let shown = Shown {
-            rect,
-            ground,
-            screen,
-            ringed: response.has_focus() && crate::style::rings(ctx),
-        };
-        ctx.with_plugin(|turn: &mut Turn| turn.switch = Some(shown));
-        response.widget_info(|| WidgetInfo::selected(Role::Switch, true, night, "Night"));
-        response.on_hover_text(says(night, choice, desktop))
-    }
-}
-
-/// What a press chooses in a window that wears `now`: the other face, as the desktop's where that
-/// is what it wears.
-fn other(now: Theme, desktop: Option<Theme>) -> FaceChoice {
-    match now {
-        Theme::Light if desktop == Some(Theme::Dark) => FaceChoice::Desktop,
-        Theme::Dark if desktop == Some(Theme::Light) => FaceChoice::Desktop,
-        Theme::Light => FaceChoice::Night,
-        Theme::Dark => FaceChoice::Day,
-    }
-}
-
-fn says(night: bool, choice: FaceChoice, desktop: Option<Theme>) -> String {
-    let now = if night { "Night" } else { "Day" };
-    match (choice, desktop) {
-        (FaceChoice::Desktop, Some(_)) => format!("{now}, as the desktop has it"),
-        (FaceChoice::Desktop, None) => now.to_owned(),
-        (_, Some(theme)) if (theme == Theme::Dark) != night => {
-            let has = if night { "day" } else { "night" };
-            format!("{now}, your own choice. Press for {has}, as the desktop has it")
-        }
-        _ => format!("{now}, your own choice"),
-    }
 }
 
 /// Draws the switch in `rect` and in `face`, its track filled with `inside`: the thumb `at` of the

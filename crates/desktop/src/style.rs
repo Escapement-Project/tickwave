@@ -249,12 +249,10 @@ fn fonts() -> FontDefinitions {
     fonts
 }
 
-/// Fonts, text styles and both faces' visuals for the window. The theme picks the face:
-/// `Theme::Light` wears the day, `Theme::Dark` the night.
-pub fn install(ctx: &Context) {
+/// `crate::install`, but for the turn between the faces.
+pub(crate) fn install(ctx: &Context) {
     ctx.set_fonts(fonts());
     ctx.add_plugin(LastInput::default());
-    ctx.add_plugin(crate::turn::Turn::default());
     for (theme, face) in [(Theme::Light, &DAY), (Theme::Dark, &NIGHT)] {
         ctx.style_mut_of(theme, |style| {
             for role in Role::ALL {
