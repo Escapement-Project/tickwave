@@ -747,3 +747,33 @@ fn each_analysis_s_decoded_paint_is_provisional_by_its_own_window() {
         "DIO3's whole, at full strength: {magenta:?}"
     );
 }
+
+/// With the names' column, the key of who drives stands in the row of a wire the sidecar paints,
+/// under its name, and in no other's.
+#[test]
+fn the_names_column_has_the_key_in_the_row_that_is_painted() {
+    let body = format!("{ROLES}{}", paint("a", 2.0, 4.0, "DIO1", "probe"));
+    let mut h = shown(&body, |_| {});
+    h.state_mut().column = true;
+    // The other rows leave it no height but what it asks for.
+    let others = (0..=DIO3).filter(|&c| c != LANES[1]);
+    h.state_mut().state.heights = others.map(|c| (c, 200.0)).collect();
+    h.run_steps(4);
+    let l = drawn(&h).layout;
+    let whole = |s: &ClippedShape| match &s.shape {
+        Shape::Text(t) => (!t.galley.elided).then(|| (t.galley.text().to_owned(), t.pos)),
+        _ => None,
+    };
+    let said = |row: Rect| -> Vec<String> {
+        (shapes(&h).iter().filter_map(whole))
+            .filter(|(_, at)| at.x < l.plot.left() && row.y_range().contains(at.y))
+            .map(|(words, _)| words)
+            .collect()
+    };
+    assert_eq!(said(l.lanes[0]), ["DIO0"]);
+    assert_eq!(
+        said(l.lanes[1]),
+        ["DIO1", "probe", "neither", "target drives"],
+        "each whole, in a row as tall as they need"
+    );
+}

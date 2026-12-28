@@ -361,15 +361,19 @@ export interface AnalysisInfo {
   readonly version: number;
   /** The analysis it reads, by its place; null for one that reads the wire. */
   readonly reads: number | null;
-  /** The lanes its track lays its items on, and the first lane of each named row. */
+  /** The lanes its track lays its items on. */
   readonly lanes: number;
-  readonly rows: readonly (readonly [number, string])[];
-  /** Each row of more than one lane, named or not, by its first lane and its lanes. */
-  readonly spans: readonly (readonly [number, number])[];
+  /** Its rows as a view lists them, in their order: each one's first lane, its lanes, its name where
+   * it has one, and the row of `bits` that draws its items' parts, null for none. */
+  readonly listed: readonly (readonly [lane: number, lanes: number, name: string | null, bits: number | null])[];
+  /** The one of them that stands for it. */
+  readonly lead: number;
   /** The rows under them that draw its items' parts and bits, on the wire: each one's name, and the
    * rows whose items' it draws, by their first lanes. None for one that reads another analysis. */
   readonly bits: readonly (readonly [string, readonly number[]])[];
   readonly kinds: readonly string[];
+  /** The first lane of the row each kind draws in. */
+  readonly kindLanes: readonly number[];
   readonly roles: readonly string[];
   /** Its kinds that read as text, by their place in `kinds`, and what the Text tab calls each. */
   readonly texts: readonly (readonly [number, string])[];

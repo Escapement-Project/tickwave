@@ -9,6 +9,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { squeezeFor } from "../src/render/fit.ts";
+import { rowMiddle, unfold } from "./rows.ts";
 
 const PAGE = "/e2e/pages/aliases.html";
 const RECORD = "fixtures/swd-long-aliases.record.tickwave";
@@ -37,13 +38,10 @@ const AROUND = encodeURIComponent("47990000 48050000");
 const STYLE = encodeURIComponent("--ink-2: rgb(0, 0, 230); --attention-ink: rgb(230, 0, 0)");
 const BLUE = [0, 0, 230];
 const RED = [230, 0, 0];
-/** SWD's track: its five rows and its parts row, 24 px each, under the rows with a 4 px gap; the
- * axis under it, and the 2 px above that. */
-const TRACK = 4 + 6 * 24;
-const AXIS = 24 + 2;
-const ERRORS = 3;
+/** The time axis, over the annotation lane. */
+const AXIS = 24;
 /** The first lane's labels, above its brackets. */
-const LABELS = { top: 4, height: 12 };
+const LABELS = { top: AXIS + 4, height: 12 };
 
 const tags = { n: 0 };
 const tag = () => `aliases-${process.pid}-${Date.now()}-${tags.n++}`;
@@ -73,20 +71,21 @@ interface Band {
   blueLeft: number | null;
 }
 
-/** What the canvas draws in the annotation lane, above its first channel row, or in the plot's
- * part of SWD's track row `row`. Counted in the page: a band's pixels are too many to send. */
-function band(view: Locator, row: "lane" | number | { top: number; height: number }): Promise<Band> {
+/** What the canvas draws in the annotation lane, over its first row, or in the plot's part of the
+ * open decoder's row `row`. Counted in the page: a band's pixels are too many to send. */
+async function band(view: Locator, row: "lane" | "errors" | { top: number; height: number }): Promise<Band> {
+  const middle = typeof row === "string" ? await rowMiddle(view, row === "lane" ? null : row) : 0;
   return view.evaluate(
-    (v, [row, colours, track, axis]) => {
+    (v, [row, colours, middle, axis]) => {
       const c = v.shadowRoot!.querySelector("canvas")!;
       const r = c.getBoundingClientRect();
       const s = c.width / r.width;
       const [top, height, left] =
         row === "lane"
-          ? [0, v.shadowRoot!.querySelector<HTMLElement>('[part="row-handle"]')!.offsetTop - 28, 0]
-          : typeof row === "number"
-            ? // A row's name sits in the gutter, left of the plot.
-              [r.height - axis - track + 4 + row * 24, 24, 120]
+          ? [axis, middle - 16 - axis, 0]
+          : typeof row === "string"
+            ? // A row's name sits in the names column, left of the plot.
+              [middle - 11, 22, 234]
             : [row.top, row.height, 0];
       const x0 = Math.round(left * s);
       const d = c.getContext("2d")!.getImageData(x0, Math.round(top * s), c.width - x0, Math.max(1, Math.round(height * s))).data;
@@ -106,7 +105,7 @@ function band(view: Locator, row: "lane" | number | { top: number; height: numbe
       }
       return out;
     },
-    [row, [BLUE, RED], TRACK, AXIS] as const,
+    [row, [BLUE, RED], middle, AXIS] as const,
   );
 }
 
@@ -155,13 +154,14 @@ test.describe("a view", () => {
     expect(Math.abs((await band(view, LABELS)).blueLeft! - ((await xOf(view, LATE_ANCHOR)) + 4))).toBeLessThan(3);
     const red = current.red;
     expect(red).toBeGreaterThan(0);
-    expect((await band(view, ERRORS)).inked).toBe(0);
+    await unfold(view, "SWD");
+    expect((await band(view, "errors")).inked).toBe(0);
     const text = (await recipe(view))!;
     expect(text).toContain('id = "wire"');
     // A turnaround of 2 decodes the window again, with faults, and loses the cited transfer.
     await setRecipe(view, withTurnaround(text, 2));
     await expect.poll(() => turnaround(view)).toEqual([[2, "pass"]]);
-    await expect.poll(async () => (await band(view, ERRORS)).inked).toBeGreaterThan(0);
+    await expect.poll(async () => (await band(view, "errors")).inked).toBeGreaterThan(0);
     await expect
       .poll(async () => {
         // The pass reaches late-read near the recording's end.
@@ -178,7 +178,7 @@ test.describe("a view", () => {
         return [b.blue > 20, b.red];
       })
       .toEqual([true, red]);
-    await expect.poll(async () => (await band(view, ERRORS)).inked).toBe(0);
+    await expect.poll(async () => (await band(view, "errors")).inked).toBe(0);
   });
 
   test("draws an alias pale while the pass is behind it, then current", async ({ page }) => {
@@ -539,10 +539,10 @@ test("an alias's inset whose span the decode skips keeps every row", async ({ pa
   expect((await height(skipped)) - fitted, "the errors and WAIT runs rows too").toBe(2 * 24);
 });
 
-test("no name in a names column is squeezed past its share of its width, down to a 100 px page", async ({ page }) => {
+test("no name in an inset's names column is squeezed past its share of its width, down to a 100 px page", async ({ page }) => {
   // Each text drawn with a maxWidth, checked against its own width in its own font: a name squeezed
   // further is cut or left off (fitName). The sessions' inset holds a track's name and its rows';
-  // energy's view a channel's, under_range, that a narrow column can't hold.
+  // energy's a channel's, under_range, that a narrow column can't hold.
   test.skip(!existsSync(SESSIONS), "needs target/release/tickwave: scripts/generate.ts writes the fixture with it");
   await page.addInitScript(() => {
     const drawn: [string, number, string][] = [];
@@ -554,15 +554,18 @@ test("no name in a names column is squeezed past its share of its width, down to
       return fill.call(this, text, x, y, maxWidth);
     };
   });
+  const id = /blake3:[0-9a-f]{64}/.exec(execFileSync(CLI, ["info", "fixtures/energy.tickwave"], { encoding: "utf8" }))![0];
+  const sidecar = `format = "tickwave-annotations/1.1"\nrecording_id = "${id}"\n\n[[annotation]]\nid = "over"\nstart = "10 ms"\nend = "11 ms"\nchannels = ["under_range"]\nlabel = "Over"\n`;
+  await page.route("**/fixtures/energy-over.annotations.toml", (r) => r.fulfill({ status: 200, contentType: "text/plain", body: sidecar }));
   const pages = [
-    { url: `/e2e/pages/inset.html?src=${SESSIONS}&annotation=member`, id: "#i", wide: ["SWCLK", "SWDIO", "sessions"] },
-    { url: "/e2e/pages/view.html?open&src=fixtures/energy.tickwave", id: "#v", wide: ["under_range"] },
+    { url: `/e2e/pages/inset.html?src=${SESSIONS}&annotation=member`, wide: ["SWCLK", "SWDIO", "sessions"] },
+    { url: "/e2e/pages/inset.html?src=fixtures/energy.tickwave&annotations=fixtures/energy-over.annotations.toml&annotation=over", wide: ["under_range"] },
   ];
-  for (const { url, id, wide } of pages) {
+  for (const { url, wide } of pages) {
     for (const width of [100, 160, 288]) {
       await page.setViewportSize({ width, height: 600 });
       await page.goto(url);
-      await settled(page.locator(id));
+      await settled(page.locator("#i"));
       // Each name drawn, its room, and its own width in its font.
       const drawn = await page.evaluate(() => {
         const ctx = document.createElement("canvas").getContext("2d")!;
@@ -1097,6 +1100,7 @@ test("an item that runs past an inset's window has a break in its edge and no qu
 
   await page.goto(`/e2e/pages/view.html?open&${source}&window=12500%2013300`);
   await settled(page.locator("#v"));
+  await unfold(page.locator("#v"), "cJTAG");
   await expect.poll(texts).toContainEqual(format);
   expect(await texts()).toContain("?");
 });

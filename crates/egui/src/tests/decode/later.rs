@@ -185,7 +185,7 @@ fn what_a_recording_has_grown_by_is_hatched_until_it_is_decoded() {
             }
             _ => None,
         };
-        (h.output().shapes.iter())
+        (crate::tests::flat(&h.output().shapes).iter())
             .filter_map(slant)
             .reduce(f32::min)
     };

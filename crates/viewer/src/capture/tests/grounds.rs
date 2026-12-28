@@ -97,10 +97,9 @@ fn the_sheet_stands_off_the_panel_and_the_foot() {
     let size = egui::vec2(1600.0, 900.0);
     let mut scene = Scene::open(fixture("decoding.bundle.tickwave"), None, size);
     scene.until("the decode", |s| {
-        s.decoding
-            .decode
-            .as_ref()
-            .is_some_and(|(d, _)| d.tracks_height() > 0.0)
+        s.decoding.decode.as_ref().is_some_and(|(d, _)| {
+            matches!(d.progress(), escapement_tickwave_egui::Progress::Running(_))
+        })
     });
     let day = day(&mut scene, vec![]);
     for (on, ground) in [

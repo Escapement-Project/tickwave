@@ -13,7 +13,7 @@ async function inked(view: Locator, i: number): Promise<number> {
     const canvas = root.querySelector("canvas")!;
     const handles = [...root.querySelectorAll<HTMLElement>('[part="row-handle"]')];
     const dpr = canvas.width / canvas.getBoundingClientRect().width;
-    const top = i === 0 ? handles[0].offsetTop - 28 : handles[i - 1].offsetTop;
+    const top = i === 0 ? handles[0].offsetTop - Number(handles[0].ariaValueNow) : handles[i - 1].offsetTop;
     const bottom = handles[i].offsetTop;
     const left = handles[i].offsetWidth + 200;
     const ctx = canvas.getContext("2d")!;

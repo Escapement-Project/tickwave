@@ -1,0 +1,530 @@
+// The rows of a view: which it has, in what order, and what stands before each one's trace, the
+// grip that moves it, the control that folds it, its name and its reading. listing.ts says what they
+// are, the plot draws them (render/listed.ts); this holds what the reader has open and moved.
+
+import { channelsText } from "../attributes.ts";
+import { browserKey } from "../keys.ts";
+import { readAt } from "../prober.ts";
+import { sameKey } from "../render/decoded.ts";
+import { FOLD_X, GRIP_X, nameEnd, nameMiddle, nameX, type ListLine, type RowList } from "../render/listed.ts";
+import type { Plot } from "../render/plot.ts";
+import type { RecordingInfo } from "../source.ts";
+import type { Analyses, ItemKey } from "../decode/protocol.ts";
+import { DRAG_PX } from "./base.ts";
+import { el, scroller } from "./dom.ts";
+import { listOf, type Listed } from "./listing.ts";
+
+/** The least height of a row whose edge has room for a range's two ends between its scale's. */
+const TWO_AT = 56;
+/** How near the edge of what scrolls a drag scrolls it, and by how much a move. */
+const EDGE_PX = 28;
+
+export const ROWS_CSS = `.row-name { position: absolute; left: 0; width: 100%; height: 0; pointer-events: none; }
+.row-name > * { position: absolute; box-sizing: border-box; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; background: none; pointer-events: auto; }
+.row-name > button { border-radius: 4px; }
+.row-name > .row-grip { left: ${GRIP_X}px; width: 14px; height: 24px; margin-top: -12px; cursor: grab; touch-action: none; opacity: .6;
+  background: radial-gradient(circle, var(--ink-2, GrayText) 1.1px, transparent 1.4px) 0 0 / 5px 5px content-box; padding: 4.5px 2px; }
+.row-name > .row-grip:hover, .row-name > .row-grip:focus-visible, .row-name > .row-grip.dragging { opacity: 1; }
+.row-name > .row-grip.dragging { cursor: grabbing; }
+.row-name > .row-grip[aria-disabled=true] { visibility: hidden; }
+.row-name > .fold { width: 20px; height: 22px; margin-top: -11px; cursor: pointer; color: var(--ink, CanvasText); display: grid; place-items: center; }
+.row-name > .fold svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.row-name > .fold[aria-expanded=true] svg { transform: rotate(90deg); }
+.row-name > .name { height: 20px; margin-top: -10px; }
+.row-name > button.name { cursor: pointer; }
+.row-name > .fold:hover, .row-name > button.name:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+.row-name > .row-reading { height: 18px; margin-top: -9px; line-height: 18px; color: var(--ink, CanvasText); text-align: right; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; pointer-events: none; contain: strict; }
+.row-name > .row-reading.two { height: 32px; margin-top: -16px; line-height: 16px; white-space: pre; }
+.row-name > button:focus-visible { outline-offset: -2px; }
+@media (pointer: coarse) { .row-name > .row-grip { width: 18px; left: 0; padding: 4.5px 4px; } }
+@media print { .row-name { display: none; } }
+`;
+
+/** What the rows ask of their view. */
+export interface RowsHost {
+  readonly plot: Plot;
+  readonly plotBox: HTMLElement;
+  readonly root: ShadowRoot;
+  info(): RecordingInfo | null;
+  analyses(): Analyses | null;
+  /** Whether the view stands in a page's article, where wires always show. */
+  article(): boolean;
+  /** Whether the reader shapes the recording: then `channels` holds the order, and the editor's own
+   * grips move the channels. */
+  shaping(): boolean;
+  /** The element's `channels`, and setting it. */
+  channels(): string | null;
+  setChannels(names: string): void;
+  /** The reader moved what holds channel `channel`, where the view shapes. */
+  ordered(channel: number): void;
+  /** Opens the decoder dialog on analysis `k`, the focus going to `back` once it closes. */
+  edit(k: number, back: () => HTMLElement | null): void;
+  /** The mouse or pen over the plot, in its coordinates. */
+  pointer(): { readonly x: number; readonly y: number } | null;
+  layout(): void;
+}
+
+/** A row's controls and its reading. */
+interface Cell {
+  readonly box: HTMLElement;
+  readonly grip: HTMLButtonElement;
+  readonly fold: HTMLButtonElement;
+  readonly button: HTMLButtonElement;
+  readonly name: HTMLElement;
+  readonly reading: HTMLElement;
+  line: ListLine;
+}
+
+export class RowsList {
+  readonly #host: RowsHost;
+  readonly #cells = new Map<string, Cell>();
+  #listed: Listed | null = null;
+  /** The analyses the reader opened, by id. */
+  readonly #open = new Set<string>();
+  #order: readonly string[] | null = null;
+  #cited: { readonly analysis: string; readonly lane: number; all: boolean } | null = null;
+  /** The row the reader is moving: the first channel it holds, and the order it would leave. */
+  #moving: { readonly channel: number; order: readonly string[] } | null = null;
+
+  constructor(host: RowsHost) {
+    this.#host = host;
+  }
+
+  /** Another recording: nothing open, moved or cited. */
+  forget(): void {
+    this.#open.clear();
+    this.#order = null;
+    this.#cited = null;
+    this.#moving = null;
+  }
+
+  /** The page gives `channels` anew, whose order is the rows'. */
+  reordered(): void {
+    this.#order = null;
+  }
+
+  /** The rows for a plot `width` wide in a view of `view`, before it lays them out. */
+  list(width: number, view: number): RowList | null {
+    const info = this.#host.info();
+    if (!info) return null;
+    const { plot } = this.#host;
+    const listed = listOf({
+      channels: plot.rowChannels(),
+      info,
+      shown: (c) => plot.shownName(info.channels[c]),
+      groups: plot.groups,
+      analyses: this.#host.analyses(),
+      order: this.#moving?.order ?? this.#order,
+      open: this.#open,
+      cited: this.#cited,
+      wires: this.#host.article(),
+      width,
+      view,
+    });
+    this.#listed = listed;
+    const moving = this.#moving ? this.#blockOf(this.#moving.channel) : -1;
+    return { ...listed.list, moving: moving < 0 ? null : moving };
+  }
+
+  /** Shows the group of analysis `id` as a page that cites an item of its row at `lane` has it. */
+  cite(id: string, lane: number): void {
+    if (!this.#host.article()) return this.reach(id, lane);
+    this.#cited = { analysis: id, lane, all: false };
+    this.#host.layout();
+    this.#bring(id, lane);
+  }
+
+  /** The page shows something other than an item: no rows are left out for one. */
+  uncite(): void {
+    if (!this.#cited) return;
+    this.#cited = null;
+    this.#host.layout();
+  }
+
+  /** Opens analysis `id` where its row at `lane` isn't shown: an item there was selected. */
+  reach(id: string, lane: number): void {
+    if (!this.#host.plot.layout || !this.#host.analyses()?.analyses.some((a) => a.id === id)) return;
+    if (!this.#lineOf(id, lane)) {
+      if (this.#cited) this.#cited.all = true;
+      this.#open.add(id);
+      this.#host.layout();
+    }
+    this.#bring(id, lane);
+  }
+
+  /** Where analysis `id`'s row at `lane` is, or undefined while it is folded away. */
+  #lineOf(id: string, lane: number): ListLine | undefined {
+    const analyses = this.#host.analyses()?.analyses ?? [];
+    return this.#host.plot.layout?.lines.find(({ row, place }) => "analysis" in row && analyses[row.analysis]?.id === id && place?.bits === null && place.lane === lane);
+  }
+
+  /** Scrolls the rows, not the page, as far as shows the middle of analysis `id`'s row at `lane`. */
+  #bring(id: string, lane: number): void {
+    const box = this.#host.plotBox.parentElement!;
+    const line = this.#lineOf(id, lane);
+    if (!line) return;
+    const [top, bottom] = [line.top - this.#host.plot.layout!.rowsTop, line.top + line.height - box.clientHeight];
+    const middle = line.height / 2;
+    if (box.scrollTop > top + middle) box.scrollTop = top;
+    else if (box.scrollTop < bottom - middle) box.scrollTop = bottom;
+  }
+
+  // Order ----------------------------------------------------------------------------------------
+
+  #blockOf(channel: number): number {
+    return this.#listed?.blocks.findIndex((b) => b.channels.includes(channel)) ?? -1;
+  }
+
+  /** The recording's channels, by name, with the block at `from` at place `to` among the others: a
+   * grouped one stays among its group's. Null where that moves nothing. */
+  #moved(from: number, to: number): string[] | null {
+    const blocks = this.#listed!.blocks;
+    const { group } = blocks[from];
+    const mates = blocks.flatMap((b, i) => (b.group === group ? [i] : []));
+    const at = Math.max(mates[0], Math.min(mates[mates.length - 1], to));
+    if (at === from) return null;
+    const order = blocks.filter((_, i) => i !== from);
+    order.splice(at, 0, blocks[from]);
+    const { channels } = this.#host.info()!;
+    return order.flatMap((b) => b.channels.map((c) => channels[c].name));
+  }
+
+  /** Whether what holds `channel` has anywhere to go. */
+  #movable(of: number): boolean {
+    const blocks = this.#listed!.blocks;
+    return blocks.some((b, i) => i !== of && b.group === blocks[of].group);
+  }
+
+  #take(order: readonly string[], channel: number): void {
+    if (!this.#host.shaping()) {
+      this.#order = order;
+      this.#host.layout();
+      return;
+    }
+    const { plot } = this.#host;
+    const shown = plot.tracks.map((t) => t.channel.name);
+    // An overlaid row's other traces go with its first.
+    const rows = [...plot.rowChannels().keys()].map((c) => this.#host.info()!.channels[c].name);
+    const others = shown.filter((name) => !rows.includes(name));
+    const text = channelsText([...order.filter((name) => rows.includes(name)), ...others]);
+    // The view lays its rows out by it at the next update, and a drag may ask for it again first.
+    if (text === this.#host.channels()) return;
+    this.#host.setChannels(text);
+    this.#host.ordered(channel);
+  }
+
+  /** Moves what holds `channel` by `by` places. */
+  moveBy(channel: number, by: number): boolean {
+    const from = this.#blockOf(channel);
+    const order = from < 0 ? null : this.#moved(from, from + by);
+    if (order) this.#take(order, channel);
+    return order !== null;
+  }
+
+  /** Moves what holds `channel` to where `y` is among the others, by their middles; whether that
+   * is another place. */
+  moveTo(channel: number, y: number): boolean {
+    const from = this.#blockOf(channel);
+    const order = from < 0 ? null : this.#moved(from, this.#placeAt(from, y));
+    if (order) this.#take(order, channel);
+    return order !== null;
+  }
+
+  /** How many of the blocks other than `from` have their middle over `y`. The pointer has passed one
+   * it's within a pixel of, as Firefox gives its place in whole ones. */
+  #placeAt(from: number, y: number): number {
+    const spans = new Map<number, [number, number]>();
+    for (const { of, top, height } of this.#host.plot.layout?.lines ?? []) spans.set(of, [spans.get(of)?.[0] ?? top, top + height]);
+    return [...spans].filter(([of, [top, bottom]]) => of !== from && (top + bottom) / 2 < y + (of < from ? -1 : 1)).length;
+  }
+
+  // Controls -------------------------------------------------------------------------------------
+
+  /** Each row's controls where the layout puts it. */
+  place(): void {
+    this.#widths.clear();
+    const { plot, plotBox, root } = this.#host;
+    const l = plot.layout;
+    const list = plot.list;
+    if (!l || !list) return;
+    const cells = l.lines.map((line, i) => {
+      let cell = this.#cells.get(line.id);
+      if (!cell) this.#cells.set(line.id, (cell = this.#cell(line)));
+      cell.line = line;
+      this.#fill(cell, l.lines[i - 1]?.of !== line.of, list, l.width);
+      return cell;
+    });
+    for (const [id, { box }] of this.#cells) {
+      if (l.lines.some((line) => line.id === id)) continue;
+      box.remove();
+      this.#cells.delete(id);
+    }
+    // The keys go from row to row in the rows' order. The one with the pointer stays in the page:
+    // out of it, it would lose the pointer.
+    const boxes = cells.map((c) => c.box);
+    if (boxes.some((box, i) => box.parentNode !== plotBox || (i > 0 && box.previousSibling !== boxes[i - 1]))) {
+      const focused = root.activeElement as HTMLElement | null;
+      const held = Math.max(0, boxes.findIndex((box) => box.contains(focused)));
+      if (boxes[held].parentNode !== plotBox) plotBox.append(boxes[held]);
+      boxes[held].before(...boxes.slice(0, held));
+      boxes[held].after(...boxes.slice(held + 1));
+      if (focused && root.activeElement !== focused) focused.focus({ preventScroll: true });
+    }
+    this.follow();
+    this.read();
+  }
+
+  #fill(cell: Cell, first: boolean, list: RowList, width: number): void {
+    const { box, grip, fold, button, name, reading, line } = cell;
+    const { row } = line;
+    const part = row.kind === "decoder" ? "row-name track-name" : "row-name";
+    if (box.className !== part) {
+      box.setAttribute("part", (box.className = part));
+      grip.setAttribute("part", row.kind === "decoder" ? "button row-grip track-grip" : "button row-grip");
+    }
+    const own = row.kind === "channel" || row.kind === "wire";
+    grip.hidden = !first || (own && this.#host.shaping());
+    if (this.#movable(line.of)) grip.removeAttribute("aria-disabled");
+    else grip.setAttribute("aria-disabled", "true");
+    grip.setAttribute("aria-label", `Move ${line.name}`);
+    grip.title = "Drag to move the row, or press ↑ or ↓";
+    const x = nameX(line);
+    fold.hidden = !line.folds;
+    fold.style.left = `${x - (line.depth === null || row.kind === "more" ? FOLD_X + 9 : 20)}px`;
+    const open = row.kind === "more" ? row.analyses.length === 0 : "analysis" in row && this.#open.has(this.#host.analyses()!.analyses[row.analysis].id);
+    fold.setAttribute("aria-expanded", String(open));
+    const what = row.kind === "more" ? "Every row" : `The rows of ${line.name}`;
+    fold.setAttribute("aria-label", what);
+    fold.title = open ? "Fold into one row" : row.kind === "more" ? "Show them all" : "Show its wires and rows";
+    const end = nameEnd(line, list, width, 0);
+    // Over a row, only as wide as its words: a finger on the trace under it would press it.
+    const wide = list.band > 0 ? Math.min(end - x, this.#host.plot.nameWidth(line.name) + 8) : end - x;
+    const names = row.kind === "decoder" || row.kind === "more";
+    button.hidden = !names;
+    name.hidden = names;
+    const over = names ? button : name;
+    Object.assign(over.style, { left: `${x - 4}px`, width: `${Math.max(0, wide)}px` });
+    const whole = line.beside ? `${line.name}, ${line.beside}` : line.name;
+    over.title = row.kind === "decoder" ? `${whole}: its ports and settings` : whole;
+    if (names) button.setAttribute("aria-label", line.name);
+    reading.style.right = `${width - end}px`;
+  }
+
+  #cell(line: ListLine): Cell {
+    const box = el("div", "");
+    const control = (cls: string, part: string) => {
+      const b = el("button", cls);
+      b.type = "button";
+      b.setAttribute("part", `button ${part}`);
+      return b;
+    };
+    const grip = control("row-grip", "row-grip");
+    const fold = control("fold", "fold-button");
+    fold.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
+    const button = control("name", "track-name-button");
+    const name = el("span", "name");
+    name.setAttribute("aria-hidden", "true");
+    const reading = el("span", "row-reading figures");
+    reading.setAttribute("aria-hidden", "true");
+    reading.append("");
+    reading.setAttribute("part", "row-reading");
+    box.append(grip, fold, button, name, reading);
+    const cell: Cell = { box, grip, fold, button, name, reading, line };
+    const { plotBox } = this.#host;
+    // The plot's own handlers pan, measure and zoom: none of that on a row's controls.
+    for (const b of [grip, fold, button]) {
+      b.addEventListener("pointerdown", (e) => e.stopPropagation());
+      b.addEventListener("dblclick", (e) => e.stopPropagation());
+    }
+    // Taken here, so that a page's own handlers see the key as one a control acted on.
+    for (const b of [fold, button]) {
+      b.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" || browserKey(e)) return;
+        e.preventDefault();
+        b.click();
+      });
+    }
+    fold.addEventListener("click", () => this.#fold(cell.line));
+    button.addEventListener("click", () => {
+      const { row } = cell.line;
+      if (row.kind === "more") this.#fold(cell.line);
+      else if (row.kind === "decoder") this.#host.edit(row.analysis, () => this.#cells.get(cell.line.id)?.button ?? plotBox);
+    });
+    this.#drags(cell);
+    return cell;
+  }
+
+  /** Opens or shuts what `line` stands for. Its row stays where it is on screen, and where that is
+   * a cited item's rest, the item's row. */
+  #fold({ row, id }: ListLine): void {
+    const cited = this.#cited;
+    const { plot, plotBox } = this.#host;
+    const box = plotBox.parentElement!;
+    const top = (e: Element) => e.getBoundingClientRect().top;
+    const y = () => top(plotBox) + ((row.kind === "more" ? cited && this.#lineOf(cited.analysis, cited.lane) : plot.layout?.lines.find((l) => l.id === id))?.top ?? 0);
+    const scrolls = () => box.scrollHeight > box.clientHeight;
+    const was = { box: top(box), row: y(), scrolls: scrolls() };
+    if (row.kind === "more") cited!.all = row.analyses.length > 0;
+    else if (row.kind === "decoder") {
+      const of = this.#host.analyses()!.analyses[row.analysis].id;
+      if (!this.#open.delete(of)) this.#open.add(of);
+    }
+    this.#host.layout();
+    // Once laid out, and before it is drawn: the browser may have scrolled the page to hold what
+    // stands under the view.
+    const held = new ResizeObserver(() => {
+      held.disconnect();
+      const page = scroller(box);
+      page?.scrollBy(0, top(box) - was.box);
+      const by = y() - was.row;
+      if (was.scrolls || scrolls()) box.scrollTop += by;
+      else page?.scrollBy(0, by);
+    });
+    held.observe(plotBox);
+  }
+
+  /** `cell`'s grip: a drag up or down shows what it moves, faded, at the place it would land, the
+   * rows between sliding aside; let go, it stays there. Escape puts it back. */
+  #drags(cell: Cell): void {
+    const { grip } = cell;
+    const { plotBox } = this.#host;
+    let drag: { readonly pointer: number; readonly y: number; readonly channel: number; moved: boolean } | null = null;
+    const channel = () => this.#listed!.blocks[cell.line.of].channels[0];
+    const stop = () => {
+      drag = null;
+      grip.classList.remove("dragging");
+      this.#moving = null;
+    };
+    grip.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || !this.#movable(cell.line.of)) return;
+      drag = { pointer: e.pointerId, y: e.clientY, channel: channel(), moved: false };
+      grip.setPointerCapture(e.pointerId);
+      // Escape reaches the grip only with the focus, which Safari doesn't give a pressed button.
+      grip.focus({ preventScroll: true });
+      grip.classList.add("dragging");
+    });
+    grip.addEventListener("pointermove", (e) => {
+      if (drag?.pointer !== e.pointerId) return;
+      if (!drag.moved && Math.abs(e.clientY - drag.y) < DRAG_PX) return;
+      const page = scroller(plotBox);
+      const seen = page && page !== document.scrollingElement ? page.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+      if (e.clientY < seen.top + EDGE_PX) page?.scrollBy(0, -EDGE_PX / 2);
+      else if (e.clientY > seen.bottom - EDGE_PX) page?.scrollBy(0, EDGE_PX / 2);
+      const names = this.#host.info()!.channels;
+      const from = this.#blockOf(drag.channel);
+      const order = this.#moved(from, this.#placeAt(from, e.clientY - plotBox.getBoundingClientRect().top));
+      if (drag.moved && !order) return;
+      drag.moved = true;
+      this.#moving = { channel: drag.channel, order: order ?? this.#listed!.blocks.flatMap((b) => b.channels.map((c) => names[c].name)) };
+      this.#host.layout();
+    });
+    const end = (e: PointerEvent) => {
+      if (drag?.pointer !== e.pointerId) return;
+      const { moved, channel } = drag;
+      const order = this.#moving?.order;
+      stop();
+      if (!moved) return;
+      if (e.type === "pointerup" && order) this.#take(order, channel);
+      else this.#host.layout();
+    };
+    grip.addEventListener("pointerup", end);
+    grip.addEventListener("pointercancel", end);
+    grip.addEventListener("keydown", (e) => {
+      if (browserKey(e)) return;
+      if (e.key === "Escape" && drag) {
+        grip.releasePointerCapture(drag.pointer);
+        stop();
+        this.#host.layout();
+      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") this.moveBy(channel(), e.key === "ArrowUp" ? -1 : 1);
+      else return;
+      e.preventDefault();
+    });
+  }
+
+  /** The controls where the frame drew their rows, on their way to their places. */
+  follow(): void {
+    const { plot } = this.#host;
+    for (const { box, line } of this.#cells.values()) {
+      const top = `${(plot.drawnTop(line.id) ?? line.top) + nameMiddle(line, plot.list?.band ?? 0, false)}px`;
+      if (box.style.top !== top) box.style.top = top;
+    }
+  }
+
+  // Readings ------------------------------------------------------------------------------------
+
+  /** What each row reads at the pointer, else where the selected item starts. */
+  read(): void {
+    const { plot } = this.#host;
+    const l = plot.layout;
+    const list = plot.list;
+    if (!l || !list) return;
+    const p = this.#host.pointer();
+    const inside = p !== null && p.x >= l.plotLeft && p.x < l.plotRight;
+    const item = plot.selectedItem;
+    const tick = inside ? plot.tickAt(p.x) : item ? item.start : null;
+    const taken = new Map<string, number>();
+    for (const cell of this.#cells.values()) {
+      const said = tick === null ? null : this.#says(cell.line, tick, inside ? null : (item?.key ?? null));
+      const { reading, line } = cell;
+      // The text alone is changed, in a box of its own: as the view pans, every frame reads anew.
+      const words = reading.firstChild as Text;
+      if (words.data !== (said ?? "")) {
+        words.data = said ?? "";
+        reading.classList.toggle("two", said?.includes("\n") ?? false);
+      }
+      // What it takes only grows while there is one, so a figure's row moves nothing as it changes.
+      const had = tick === null ? 0 : (plot.readings.get(line.id) ?? 0);
+      const named = line.row.kind !== "channel" && line.row.kind !== "wire";
+      const across = nameEnd(line, list, l.width, 0) - nameX(line);
+      const room = named ? across - 8 - Math.min(plot.nameWidth(line.name), across / 2) : across;
+      const width = said === null ? had : Math.max(had, Math.min(room, this.#wide(said === "low" ? "high" : said)));
+      if (width === 0) continue;
+      taken.set(line.id, width);
+      if (reading.style.width !== `${width}px`) reading.style.width = `${width}px`;
+    }
+    if (taken.size === plot.readings.size && [...taken].every(([id, w]) => plot.readings.get(id) === w)) return;
+    plot.readings = taken;
+    plot.invalidate();
+  }
+
+  /** The widths readings take, by their text with every digit a 0: figures are tabular. */
+  readonly #widths = new Map<string, number>();
+
+  #wide(text: string): number {
+    // A range's two ends have as many figures, but for a sign.
+    const key = text.split("\n").reduce((a, b) => (b.length > a.length ? b : a)).replace(/\d/g, "0");
+    let width = this.#widths.get(key);
+    if (width === undefined) {
+      const probe = el("span", "row-reading figures", key);
+      Object.assign(probe.style, { visibility: "hidden", contain: "none" });
+      const box = el("div", "row-name");
+      box.append(probe);
+      this.#host.plotBox.append(box);
+      this.#widths.set(key, (width = Math.ceil(probe.getBoundingClientRect().width)));
+      box.remove();
+    }
+    return width;
+  }
+
+  /** What `line` reads at `tick`, or of the item `key` in its own row, a range's greatest over its
+   * least; null where it can't say. */
+  #says({ row, place, height }: ListLine, tick: number, key: ItemKey | null): string | null {
+    const { plot } = this.#host;
+    if (row.kind === "channel" || row.kind === "wire") {
+      const r = plot.layout!.rows.find((r) => r.track.index === row.channel);
+      const reads = r && !r.overlay ? readAt(r.track, tick, plot.perPx) : null;
+      if (!reads || reads.length === 1) return reads?.[0] ?? null;
+      return plot.list!.band > 0 ? reads.join(" to ") : height >= TWO_AT ? `${reads[1]}\n${reads[0]}` : null;
+    }
+    if (row.kind === "more") return null;
+    const items = plot.decoded.answers[row.analysis]?.lane.items ?? [];
+    if (row.kind === "bits") {
+      for (const item of items) for (const part of item.start <= tick && tick < item.end ? item.parts : []) if (part.start <= tick && tick < part.end) return part.texts[0] || null;
+      return null;
+    }
+    const mine = items.filter((i) => i.row === place!.lane);
+    const at = (key && mine.find((i) => sameKey(i.key, key))) ?? mine.find((i) => i.start <= tick && tick < i.end);
+    return at?.labels[0] ?? null;
+  }
+}

@@ -647,8 +647,8 @@ async function laneInk(view: Locator, f0 = 0, f1 = 1): Promise<{ ink: [number, n
     (v, [f0, f1, words]) => {
       const canvas = v.shadowRoot!.querySelector("canvas")!;
       const dpr = canvas.width / canvas.getBoundingClientRect().width;
-      // The lane sits 2 px below the canvas's top, its first sub-lane 2 px below that, 18 px tall.
-      const y0 = Math.round(4 * dpr);
+      // The lane sits 2 px below the 24 px axis, its first sub-lane 2 px below that, 18 px tall.
+      const y0 = Math.round(28 * dpr);
       const h = Math.round(18 * dpr);
       const x0 = Math.round(canvas.width * f0);
       const w = Math.round(canvas.width * (f1 - f0));

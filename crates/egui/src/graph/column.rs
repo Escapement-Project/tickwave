@@ -1,0 +1,580 @@
+//! A graph whose names stand in a column with their readings (`Graph::names_column`): the time
+//! axis and the lane of notes over the rows, the rows a decode lists among the graph's own, the
+//! grips that move them, and the slide from one order to the next.
+
+use egui::layers::ShapeIdx;
+use egui::{EventFilter, Rangef};
+
+use super::*;
+use crate::cells;
+use crate::column::{self, Block, Column, ListedRow, Listing, Moment, Placed, grip_rect, landed};
+
+/// Rows the reader moved by their grip (`Graph::names_column`): the host puts `channels`, in this
+/// order, before channel `before` in its order of channels, or last where that is None. They are
+/// one channel, an overlaid row's, or every channel the decoders of one row read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RowsMoved {
+    pub channels: Vec<usize>,
+    pub before: Option<usize>,
+}
+
+/// Where a decode draws the rows it listed: each row's rect across the graph, in the listing's
+/// order, `Rect::NOTHING` for a channel that has none; where the plot starts; what shows of the
+/// rows; the tick the names read at; and the shape the graph kept for the plots, under its cursors.
+#[derive(Clone, Debug)]
+#[cfg_attr(
+    not(feature = "decode"),
+    expect(dead_code, reason = "a decode draws in them")
+)]
+pub(crate) struct HeldRows {
+    /// Where each row lies: a channel's, the line of its name.
+    pub rows: Vec<Rect>,
+    pub plot: f32,
+    pub clip: Rect,
+    pub at: Option<i64>,
+    pub plots: ShapeIdx,
+}
+
+/// What a row is from frame to frame: a channel's, or a decode's by its key.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Same {
+    Channel(usize),
+    Held(egui::Id),
+}
+
+/// A grip held: the channel that stands for its block, and the one the block stood before when the
+/// drag began.
+#[derive(Clone, Copy, Debug)]
+struct Holding {
+    channel: usize,
+    before: Option<usize>,
+}
+
+/// Rows sliding to where another order put them: since when, and how far each was from there.
+#[derive(Clone, Debug)]
+struct Slide {
+    since: f64,
+    from: Vec<(Same, f32)>,
+}
+
+/// What the column keeps from frame to frame: each row's top from the graph's as drawn last, the
+/// slide and the grip's drag under way, and the channels the sidecar has painted in an answer.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Kept {
+    tops: Vec<(Same, f32)>,
+    slide: Option<Slide>,
+    holding: Option<Holding>,
+    pub painted: Vec<usize>,
+}
+
+/// Where a graph's parts lie down it: its strip, its time axis, its lane of notes, what shows of
+/// its rows, where they start, and the height they share.
+pub(super) struct Down {
+    pub strip: f32,
+    pub axis: f32,
+    pub notes: f32,
+    pub plot: Rangef,
+    pub from: f32,
+    pub room: f32,
+}
+
+impl<'a> Graph<'a> {
+    /// Arranges the graph as tickwave's own viewer has it. The time axis and the lane of notes lie
+    /// over the rows and stay in sight while those scroll. The names stand in a column as wide for
+    /// every recording, cut before a figure is and shown whole under the pointer, each after a grip
+    /// that moves its row (`Shown::rows_moved`), by a drag or its keys (`keys::ROW`). Each row reads
+    /// there what its channel does at the pointer. A press on an analog row's scale fits it to what
+    /// the window shows, or where it fits already goes back to the whole recording's (`Y::Whole`),
+    /// which Home sets too. The key of who drives a wire stands under the wire's name.
+    ///
+    /// Off, the default, the time axis lies under the rows and the names column holds only names
+    /// and scales.
+    pub fn names_column(mut self, on: bool) -> Self {
+        self.column = on.then(Column::default);
+        self
+    }
+
+    /// The channels it draws as a decode lists its rows: its traces, its lanes and the host's order.
+    #[cfg(feature = "decode")]
+    pub(crate) fn channels(&self) -> (Vec<usize>, &'a [usize], &'a [usize]) {
+        (self.trace_channels().collect(), self.lanes, self.order)
+    }
+
+    /// Whether the rows are being shaped, each channel by its own.
+    #[cfg(feature = "decode")]
+    pub(crate) fn is_shaping(&self) -> bool {
+        self.shape.is_some()
+    }
+
+    /// The column with the rows a decode lists, those of the graph's `lanes` that have one, the
+    /// channels it paints with their roles, and what the rows read at while the pointer is on none.
+    #[cfg(feature = "decode")]
+    pub(crate) fn listed(
+        mut self,
+        listing: &'a Listing,
+        lanes: &'a [usize],
+        keyed: &'a [(usize, Vec<Role>)],
+        at: Option<Moment>,
+    ) -> Self {
+        self.lanes = lanes;
+        self.column = Some(Column {
+            listing: Some(listing),
+            keyed,
+            at,
+        });
+        self
+    }
+
+    pub(super) fn listing(&self) -> Option<&'a Listing> {
+        self.column.as_ref()?.listing
+    }
+
+    /// The first wire of the rows that move with the decode's `k`th, where that is the first of them:
+    /// `block` is the last such rows met.
+    pub(super) fn wire_under(&self, k: usize, block: &mut Option<usize>) -> Option<usize> {
+        let listing = self.listing()?;
+        let of = listing.held(k)?.0.block;
+        let first = listing.rows.iter().find(|r| r.block == of)?;
+        let starts = !matches!(first.row, ListedRow::Channel(_)) && block.replace(of) != Some(of);
+        let wires = &listing.blocks[of].1;
+        wires.first().copied().filter(|_| starts)
+    }
+
+    /// Where the parts lie down a graph at `rect`, of which `shown` is in sight, the rows' head
+    /// bands `banded` tall in all.
+    pub(super) fn down(&self, rect: Rect, shown: Rect, plan: &Plan, banded: f32) -> Down {
+        if self.column.is_some() {
+            let over = plan.strip + AXIS_HEIGHT + plan.band;
+            let strip = rect.top().max(shown.top()).min(rect.bottom() - over);
+            let axis = strip + plan.strip;
+            let top = strip + over;
+            return Down {
+                strip,
+                axis,
+                notes: axis + AXIS_HEIGHT,
+                plot: Rangef::new(top, rect.bottom().min(shown.bottom()).max(top)),
+                from: rect.top() + over,
+                room: rect.height() - over - banded,
+            };
+        }
+        // The strip and the time axis stay in sight where the graph is taller than what shows of
+        // it, the rows scrolling between them.
+        let foot = rect.bottom() - plan.key - AXIS_HEIGHT;
+        let strip = rect.top().max(shown.top()).min(foot - plan.strip);
+        let top = strip + plan.strip;
+        let axis = foot.min(shown.bottom() - AXIS_HEIGHT).max(top);
+        let notes = rect.top() + plan.strip;
+        Down {
+            strip,
+            axis,
+            notes,
+            plot: Rangef::new(top, axis),
+            from: notes + plan.band,
+            room: foot - notes - plan.band - banded,
+        }
+    }
+
+    /// The graph laid out for this frame at `time`, its rows on their way to an order they have only
+    /// just taken, and how they were sized.
+    pub(super) fn placed(
+        &self,
+        ui: &mut Ui,
+        facts: &Facts,
+        held: Option<&Held>,
+        notes: bool,
+        (memory, time): (&mut Memory, f64),
+    ) -> (Layout, Heights) {
+        self.see_painted(facts, held, memory);
+        let (mut layout, heights) = self.layout(ui, facts, notes, &memory.column.painted);
+        self.slide(ui, &mut layout, memory, time);
+        (layout, heights)
+    }
+
+    /// The column over the rows of `layout`.
+    pub(super) fn columned(&self, layout: &Layout, facts: &Facts) -> Option<Placed> {
+        self.column.as_ref()?;
+        let listing = self.listing();
+        let traces: Vec<usize> = self.trace_channels().collect();
+        let mut blocks: Vec<(Option<usize>, Block)> = Vec::new();
+        let mut insets = Vec::new();
+        for (place, &r) in layout.order.iter().enumerate() {
+            let channels: Vec<usize> = match r {
+                Row::Trace(i) => layout.row_traces(i).map(|t| traces[t]).collect(),
+                Row::Lane(k) => vec![self.lanes[k]],
+                Row::Held(_) => Vec::new(),
+            };
+            let listed = listing.and_then(|l| match r {
+                Row::Held(k) => l.held(k).map(|h| h.0),
+                _ => l.channel(channels[0]),
+            });
+            insets.push(listed.map_or(0.0, |l| l.inset));
+            let span = layout.row(r).y_range();
+            let of = listed.map(|l| l.block);
+            if let Some((was, b)) = blocks.last_mut()
+                && of.is_some()
+                && *was == of
+            {
+                (b.rows.end, b.span.max) = (place + 1, span.max);
+                continue;
+            }
+            let (name, mut all) = match listing.zip(of) {
+                Some((l, b)) => l.blocks[b].clone(),
+                None => (self.row_name(layout, facts, r), Vec::new()),
+            };
+            all.extend(channels);
+            let at = |c: &usize| self.order.iter().position(|o| o == c);
+            all.sort_by_key(|c| (at(c).is_none(), at(c), *c));
+            all.dedup();
+            let rows = place..place + 1;
+            blocks.push((
+                of,
+                Block {
+                    rows,
+                    span,
+                    channels: all,
+                    name,
+                },
+            ));
+        }
+        let gutter = layout.gutter;
+        let over = Rangef::new(
+            layout.plot.top() - layout.label_row - 10.0,
+            layout.plot.top(),
+        );
+        Some(Placed {
+            marks: gutter.right() - column::MARKS,
+            corner: Rect::from_x_y_ranges(gutter.x_range(), over),
+            blocks: blocks.into_iter().map(|(_, b)| b).collect(),
+            insets,
+        })
+    }
+
+    /// Slides the rows of `layout` from where the last frame drew them to where they lie now, where
+    /// their order is another, unless the graph's motion is off.
+    fn slide(&self, ui: &Ui, layout: &mut Layout, memory: &mut Memory, time: f64) {
+        if layout.column.is_none() {
+            return;
+        }
+        let top = layout.rect.top();
+        let traces: Vec<usize> = self.trace_channels().collect();
+        let now: Vec<(Same, f32)> = (layout.order.iter())
+            .map(|&r| {
+                let same = match r {
+                    Row::Trace(i) => Same::Channel(traces[i]),
+                    Row::Lane(k) => Same::Channel(self.lanes[k]),
+                    Row::Held(k) => (self.listing().and_then(|l| l.held(k)))
+                        .map_or(Same::Channel(usize::MAX), |h| Same::Held(h.2)),
+                };
+                (same, layout.row(r).top() - top)
+            })
+            .collect();
+        let kept = &mut memory.column;
+        let same = |a: &[(Same, f32)]| a.iter().map(|x| x.0).eq(now.iter().map(|x| x.0));
+        if !kept.tops.is_empty() && !same(&kept.tops) {
+            let was = |s: Same| kept.tops.iter().find(|t| t.0 == s).map(|t| t.1);
+            let from = (now.iter())
+                .filter_map(|&(s, y)| Some((s, was(s)? - y)))
+                .filter(|(_, d)| *d != 0.0)
+                .collect();
+            kept.slide = Some(Slide { since: time, from });
+        }
+        let left = (kept.slide.as_ref())
+            .map(|s| 1.0 - ((time - s.since) / EASE).clamp(0.0, 1.0) as f32)
+            .filter(|&k| k > 0.0 && self.motion && memory.costs.iter().any(|&c| c <= FRAME));
+        kept.tops = now;
+        let Some(left) = left else {
+            kept.slide = None;
+            return;
+        };
+        for (place, (same, y)) in kept.tops.iter_mut().enumerate() {
+            let from = kept.slide.iter().flat_map(|s| &s.from);
+            if let Some(&(_, d)) = from.into_iter().find(|(s, _)| s == same) {
+                // Quick at first, settling into place, as a zoom step eases.
+                let d = d * left.powi(3);
+                layout.move_row(layout.order[place], d);
+                *y += d;
+            }
+        }
+        ui.ctx().request_repaint();
+    }
+
+    /// The grip of each block of rows, on its first row's cell: a drag moves the block past each
+    /// neighbour whose middle the pointer passes, and with the focus ↑ and ↓ move it one place.
+    /// Escape while one drags puts it back. What moved, and each grip's rect, whether it is lit,
+    /// and whether the keys gave it the focus.
+    pub(super) fn row_grips(
+        &self,
+        ui: &Ui,
+        id: egui::Id,
+        layout: &Layout,
+        memory: &mut Memory,
+    ) -> (Option<RowsMoved>, Vec<(Rect, bool, bool)>) {
+        let (mut moved, mut grips) = (None, Vec::new());
+        // While the rows are shaped each has a grip of its own, which moves its row too.
+        let Some(placed) = layout.column.as_ref().filter(|_| self.shape.is_none()) else {
+            return (moved, grips);
+        };
+        let blocks = &placed.blocks;
+        let keyboard = keyboard::keyboard_last(ui.ctx());
+        let mut held = false;
+        for (at, b) in blocks.iter().enumerate() {
+            let row = layout.row(layout.order[b.rows.start]);
+            let rect = grip_rect(Rect::from_x_y_ranges(
+                layout.gutter.x_range(),
+                row.y_range(),
+            ));
+            let g = ui.interact(rect, id.with(("row grip", b.channels[0])), Sense::drag());
+            g.widget_info(|| {
+                WidgetInfo::labeled(egui::Role::Group, true, format!("Move {}", b.name))
+            });
+            (ui.ctx()).accesskit_node_builder(g.id, |n| n.set_role_description("move grip"));
+            if g.drag_started() {
+                g.request_focus();
+            }
+            if g.has_focus() {
+                // The arrows are the grip's, not egui's move of the focus.
+                let filter = EventFilter {
+                    vertical_arrows: true,
+                    ..EventFilter::default()
+                };
+                ui.memory_mut(|m| m.set_focus_lock_filter(g.id, filter));
+                for (key, _) in KEYS.taken(ui.ctx(), keys::ROW) {
+                    let to = match key {
+                        Key::ArrowUp => at.checked_sub(1),
+                        _ => Some(at + 1).filter(|&to| to < blocks.len()),
+                    };
+                    moved = to.map(|to| moved_to(blocks, at, to)).or(moved);
+                }
+            }
+            if g.dragged_by(PointerButton::Primary) {
+                held = true;
+                moved = self.dragged_to(ui, blocks, at, memory).or(moved);
+            }
+            let lit = g.hovered() || g.dragged();
+            grips.push((rect, lit, g.has_focus() && keyboard));
+            g.on_hover_and_drag_cursor(match held {
+                true => CursorIcon::Grabbing,
+                false => CursorIcon::Grab,
+            })
+            .on_hover_ui(|ui| grip_said(ui, &b.name));
+        }
+        // egui ends a drag on Escape itself.
+        if !held
+            && let Some(was) = memory.column.holding.take()
+            && KEYS.take(ui.ctx(), keys::DRAG, Key::Escape)
+            && let Some(at) = blocks.iter().position(|b| b.channels[0] == was.channel)
+        {
+            moved = (next_to(blocks, at) != was.before).then(|| RowsMoved {
+                channels: blocks[at].channels.clone(),
+                before: was.before,
+            });
+        }
+        (moved, grips)
+    }
+
+    /// Where the grip of block `at` of `blocks`, held by the pointer, moves it this frame.
+    fn dragged_to(
+        &self,
+        ui: &Ui,
+        blocks: &[Block],
+        at: usize,
+        memory: &mut Memory,
+    ) -> Option<RowsMoved> {
+        let b = &blocks[at];
+        let holding = memory.column.holding.get_or_insert(Holding {
+            channel: b.channels[0],
+            before: next_to(blocks, at),
+        });
+        if holding.channel != b.channels[0] {
+            return None;
+        }
+        let y = ui.input(|i| i.pointer.interact_pos())?.y;
+        let heights: Vec<f32> = blocks.iter().map(|b| b.span.span()).collect();
+        let to = landed(&heights, blocks[0].span.min, at, y);
+        (to != at).then(|| moved_to(blocks, at, to))
+    }
+
+    /// The grips' dots, where they are drawn, and what a grip lit or focused has round it.
+    fn paint_grips(&self, ui: &Ui, grips: &[(Rect, bool, bool)]) {
+        let p = self.palette;
+        let painter = ui.painter();
+        for &(rect, lit, ring) in grips.iter().filter(|_| self.grips) {
+            grip::dots(p, painter, rect.center(), lit || ring);
+            if ring {
+                painter.rect_stroke(rect, 4.0, Stroke::new(1.5, p.ink), StrokeKind::Inside);
+            }
+        }
+    }
+
+    /// The names with what they read at `moment`, their grips, and where a decode draws the
+    /// rows it listed, over the graph's own and under its cursors.
+    fn paint_column(
+        &self,
+        ui: &Ui,
+        f: &draw::Frame<'_>,
+        moment: Option<&Moment>,
+        grips: &[(Rect, bool, bool)],
+    ) -> Option<HeldRows> {
+        let (column, layout) = (self.column.as_ref()?, f.layout);
+        let placed = layout.column.as_ref()?;
+        let lines = cells::rows(ui, f, placed, column, moment);
+        self.paint_grips(ui, grips);
+        let listing = column.listing?;
+        let traces: Vec<usize> = self.trace_channels().collect();
+        let across = |y: Rangef| Rect::from_x_y_ranges(layout.rect.x_range(), y);
+        let mut held = 0;
+        let rows = listing.rows.iter().map(|r| match r.row {
+            ListedRow::Channel(c) => (layout.order.iter())
+                .position(|r| match *r {
+                    Row::Trace(i) => traces[i] == c,
+                    Row::Lane(k) => self.lanes[k] == c,
+                    Row::Held(_) => false,
+                })
+                .map_or(Rect::NOTHING, |place| across(Rangef::point(lines[place]))),
+            ListedRow::Held { .. } => {
+                held += 1;
+                across(layout.held[held - 1].y_range())
+            }
+        });
+        Some(HeldRows {
+            rows: rows.collect(),
+            plot: layout.plot.left(),
+            clip: ui.clip_rect(),
+            at: moment.map(|m| m.tick),
+            plots: ui.painter().add(egui::Shape::Noop),
+        })
+    }
+
+    /// The rows in `clip`, with their heads, and with the column what the names read and when, the
+    /// lane of notes over them, and where a decode draws the rows it listed.
+    pub(super) fn paint_rows(
+        &self,
+        ui: &mut Ui,
+        clip: Rect,
+        f: &draw::Frame<'_>,
+        hover: Option<Pos2>,
+        grips: &[(Rect, bool, bool)],
+    ) -> Option<HeldRows> {
+        let moment = self.moment(f, hover);
+        let held = clipped(ui, clip, |ui| {
+            draw::graph(ui, f);
+            self.paint_heads(ui, f.layout);
+            self.paint_column(ui, f, moment.as_ref(), grips)
+        });
+        if let Some(placed) = &f.layout.column {
+            clipped(ui, f.visible, |ui| {
+                if let Some(notes) = &f.notes {
+                    notes.lane(ui, self.palette);
+                }
+                if let Some(moment) = &moment {
+                    cells::corner(ui.painter(), self.palette, placed.corner, moment);
+                }
+            });
+        }
+        held
+    }
+
+    /// The channels shown, by name, which the lane of notes takes annotations on.
+    pub(super) fn noted(&self, facts: &Facts) -> Vec<String> {
+        let folded = self.listing().map_or(&[][..], |l| &l.folded);
+        (self.trace_channels())
+            .chain(self.lanes.iter().chain(folded).copied())
+            .filter_map(|c| facts.channels.get(c).map(|c| c.name.clone()))
+            .collect()
+    }
+
+    /// What the names read at: the pointer's tick where `hover` is on the plot, else what the decode
+    /// has them read at.
+    fn moment(&self, f: &draw::Frame<'_>, hover: Option<Pos2>) -> Option<Moment> {
+        let column = self.column.as_ref()?;
+        let Some(p) = hover.filter(|p| f.layout.plot.x_range().contains(p.x)) else {
+            return column.at.clone();
+        };
+        let tick = f.view.tick(p.x).floor() as i64;
+        Some(Moment {
+            tick,
+            span: None,
+            time: format_interval(tick, f.facts.timebase, f.facts.step),
+            long: None,
+            marked: false,
+        })
+    }
+
+    /// The channels the sidecar paints in the answer held, added to those it has been seen to.
+    fn see_painted(&self, facts: &Facts, held: Option<&Held>, memory: &mut Memory) {
+        if self.column.is_none() || facts.roles.is_empty() {
+            return;
+        }
+        let seen = &mut memory.column.painted;
+        for paint in held.iter().flat_map(|h| &h.answer.markers.paints) {
+            for c in &paint.channels {
+                let at = facts.channels.iter().position(|i| i.name == *c);
+                if let Some(c) = at.filter(|c| !seen.contains(c)) {
+                    seen.push(c);
+                }
+            }
+        }
+    }
+
+    /// How many lines the key of who drives a channel takes in its row, for each channel that has
+    /// one: those of `painted`, which the sidecar paints, and those the decode does.
+    pub(super) fn role_lines(
+        &self,
+        ui: &Ui,
+        facts: &Facts,
+        painted: &[usize],
+    ) -> Vec<(usize, usize)> {
+        let Some(column) = &self.column else {
+            return Vec::new();
+        };
+        let across = Rangef::new(0.0, names::width(ui.available_width(), self.gutter));
+        let declared = |c: usize| match painted.contains(&c) {
+            true => &facts.roles[..],
+            false => &[],
+        };
+        let lines = |c: usize, decoded: &[Role]| {
+            let theirs = (decoded.iter()).filter(|r| declared(c).iter().all(|d| d.name != r.name));
+            let labels = declared(c).iter().chain(theirs).map(|r| r.label.as_str());
+            let inset = self
+                .listing()
+                .and_then(|l| l.channel(c))
+                .map_or(0.0, |l| l.inset);
+            let width = cells::reads_to(across) - cells::NAME_AT - inset;
+            (
+                c,
+                cells::key_lines(ui.painter(), self.palette, labels, width),
+            )
+        };
+        let only = |c: &&usize| column.keyed.iter().all(|(k, _)| k != *c);
+        (column.keyed.iter().map(|(c, roles)| lines(*c, roles)))
+            .chain(painted.iter().filter(only).map(|&c| lines(c, &[])))
+            .collect()
+    }
+}
+
+/// The channel that stands for the block after `at` in `blocks`.
+fn next_to(blocks: &[Block], at: usize) -> Option<usize> {
+    blocks.get(at + 1).map(|b| b.channels[0])
+}
+
+/// Block `at` of `blocks` moved to place `to` among them.
+fn moved_to(blocks: &[Block], at: usize, to: usize) -> RowsMoved {
+    let next = if to > at { to + 1 } else { to };
+    RowsMoved {
+        channels: blocks[at].channels.clone(),
+        before: blocks.get(next).map(|b| b.channels[0]),
+    }
+}
+
+/// The tooltip of the grip of the rows named `name`: its keys drawn where the font has them.
+fn grip_said(ui: &mut Ui, name: &str) {
+    // As `on_hover_text` lays a tooltip out, in the font its words take.
+    ui.set_max_width(ui.spacing().tooltip_width);
+    let font = egui::FontSelection::Default.resolve(ui.style());
+    let keys = match keyboard::draws_arrows(ui, &font) {
+        true => "\u{2191} or \u{2193}",
+        false => "the up or down arrow",
+    };
+    ui.label(format!("Move {name}: drag it up or down, or press {keys}"));
+}

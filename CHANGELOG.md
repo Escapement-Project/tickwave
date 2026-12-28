@@ -56,6 +56,23 @@ elsewhere, or Escape, and what a button of the bar dropped down goes.
 On a phone, a page with an unsaved capture no longer slides sideways: the bar that trims a channel's
 end stays on the screen.
 
+In the web viewer, a decoder's track stands among the channels and takes its wires in, where it was
+under all of them. It starts as one row, and the chevron before its name opens its other rows and its
+wires. Drag any row by the dots before its name, or press the arrow keys on them, to put it elsewhere.
+Each row says at the right of its name what it reads at the pointer, or at the item you've selected.
+The time axis and the notes are over the rows, and stay in sight while the rows scroll.
+
+An analog row's scale in the web viewer holds still, with the greatest and the least of the whole
+recording at the row's edge. Press it to fit the row to what's on screen, and again to go back.
+
+In an article, an open view is at most 540 px tall, and its rows scroll. A view that a page opens on a
+decoded item shows that item's row, its bits and the wires its decoder reads, with one line that opens
+the rest.
+
+A decoder is removed in its own dialog, where its track's ⋯ menu did it. For pages that style the
+parts, `track-menu-button` and `track-menu` are gone, and `row-name`, `row-grip`, `fold-button` and
+`row-reading` are new.
+
 In a page that gives a view a height, digital rows share what is left over, up to 84 px each, and
 analog rows up to 320 px. Drag a row's edge, and the rows over it stay as they are. A persistence
 view fills the height too. Under the rows, a click places a cursor and a drag moves along time, as
@@ -193,6 +210,21 @@ label. Where the rows don't all fit, the time axis stays in sight as they scroll
 For Rust hosts, the graph draws the grips, and `Graph::grips(false)` leaves them out. `Palette` has
 `grip` and `raised`, `Shown::ground` is where the capture is drawn, and the `grip` module draws one on an
 edge of your own.
+
+In the native viewer, a decoder has one row among the channels, where the wires it reads were, with
+their names after its own. The arrow before its name opens its wires and its other rows. Decoders on
+the same wires stand under them as a tree. Every row has a grip: drag it, or press the up or down
+arrow on it, and the row moves, a decoder with everything on it. A decoder's name opens its settings,
+which can remove it too.
+
+The names have a column of their own there, where each row says what its channel or decoder reads
+under the pointer. The time axis and the lane of notes are over the rows and stay in sight. An
+analog row keeps the scale of the whole recording while you zoom. Press its scale to fit what's in
+view, and again to go back.
+
+For Rust hosts, `Graph::names_column` arranges a graph like that, and `Graph::decoded` always does.
+`Shown::rows_moved` says which rows moved, `DecodeState::opened` which decoders are open, and
+`Y::Whole` keeps a trace on its whole range. `Decode::tracks_height` and `keys::TRACK` are gone.
 
 In the native viewer, five tabs down the right edge open one panel beside the plot: Channels, Decoders,
 Annotations, Measure and Recording. They have what was in the toolbar's menus and in panels under and

@@ -40,8 +40,12 @@ pub(crate) const AXIS_GAP: f64 = 16.0;
 pub(crate) const UNAVAILABLE: &str = "unavailable to this version";
 /// A key's entry: its line this long, then this far to its label, and entries this far apart.
 const SWATCH: f32 = 18.0;
-const SWATCH_GAP: f32 = 5.0;
+pub(crate) const SWATCH_GAP: f32 = 5.0;
 const ROLE_GAP: f32 = 12.0;
+/// How much smaller than the readings a scale's figures are beside a name with its reading.
+const SMALLER: f32 = 1.5;
+/// How far a handle's focus ring reaches into a row.
+const HANDLE_CLEAR: f32 = 4.0;
 /// The opacity of the surface over the part of a channel a trim leaves out, as the web view's.
 const FADE: f32 = 0.7;
 /// A pulse's span marks: how far inside the lane's levels, as the web's sit, and their heads'
@@ -263,6 +267,10 @@ pub struct DecodedPaint<'a> {
     /// `provisional` says of its items: they draw at the palette's `pale`, dashed where their
     /// role's look has no dash of its own.
     pub provisional: bool,
+    /// The analysis only counts its items over the window: what none of `paints` covers of its
+    /// channels, it doesn't say who drives, and draws in grey rather than in the trace's colour,
+    /// which is a role's too.
+    pub counted: bool,
 }
 
 /// Paint from decoded output, an analysis's at a time; and the aliases a decode resolves from a
@@ -360,6 +368,11 @@ pub(crate) struct Frame<'a> {
     pub fades: &'a [(usize, Range<i64>)],
     /// The names the rows show channels under (`Graph::names`).
     pub names: &'a [(usize, &'a str)],
+    /// The channels the sidecar has been seen to paint, whose names have the key under them where
+    /// the layout has a column (`Graph::names_column`).
+    pub painted: &'a [usize],
+    /// The span of the item selected, which the column reads at, washed as a selection is.
+    pub item: Option<&'a Range<i64>>,
 }
 
 impl Frame<'_> {
@@ -1136,7 +1149,7 @@ fn fills_cut(ui: &Ui, ink: &Ink, measured: &Measured, pen: &Pen, bands: &[(f32, 
 
 /// Role `name`'s pen: its look (`roles::look`), the host's over the declaration's, in the trace's
 /// line weight with the role's added.
-fn role_pen(f: &Frame, name: &str) -> Option<Pen> {
+pub(crate) fn role_pen(f: &Frame, name: &str) -> Option<Pen> {
     let p = f.palette;
     let host = p.roles.get(name).cloned().unwrap_or_default();
     let look = roles::look(f.roles, name, host, p.dark)?;
@@ -1184,6 +1197,8 @@ fn over(top: &[Stretch], under: &[Stretch]) -> Vec<(Stretch, bool)> {
 /// itself and as it paints from a provisional window, pale and dashed where its look has no dash.
 struct Pens {
     plain: Pen,
+    /// Where a decode only counts who drives a wire.
+    counted: Pen,
     roles: Vec<(Pen, Pen)>,
 }
 
@@ -1204,7 +1219,15 @@ impl Pens {
                 (pen, pale)
             })
             .collect();
-        Self { plain, roles }
+        let counted = Pen {
+            colour: p.ink_2,
+            ..plain.clone()
+        };
+        Self {
+            plain,
+            counted,
+            roles,
+        }
     }
 }
 
@@ -1226,14 +1249,19 @@ fn stretches<'p>(
     };
     let ppp = f.pixels_per_point;
     let column = |t: i64| ((f.view.x(t as f64) - rect.left()) * ppp).round() as i64;
+    let paints =
+        |set: &&DecodedPaint<'_>| set.channels.is_empty() || set.channels.iter().any(|n| n == name);
+    let counted = |set: &DecodedPaint<'_>| set.counted;
+    let plain = match f.decoded.paints.iter().filter(paints).any(counted) {
+        true => &pens.counted,
+        false => plain,
+    };
     // Each role by its place, and as it paints from a provisional window by its place after them
     // all, so the cut keeps which analysis's paint draws each column and whether its window is
     // provisional.
     let n = f.roles.len();
     let mut decoded: Vec<(i64, i64, usize)> = Vec::new();
-    for set in (f.decoded.paints.iter())
-        .filter(|set| set.channels.is_empty() || set.channels.iter().any(|n| n == name))
-    {
+    for set in f.decoded.paints.iter().filter(paints) {
         let twin = if set.provisional { n } else { 0 };
         let places: Vec<Option<usize>> = (set.roles.iter())
             .map(|role| f.roles.iter().position(|r| r.name == role.name))
@@ -1311,7 +1339,7 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
         (time_labels(f, field, &under), axes(ui, f, painter))
     };
     if let Some(notes) = &f.notes {
-        let foot = (l.traces.iter().chain(&l.lanes)).map(|r| r.bottom());
+        let foot = (l.traces.iter().chain(&l.lanes).chain(&l.held)).map(|r| r.bottom());
         notes.under_rows(ui, p, foot.fold(f32::MIN, f32::max));
     }
     let pens = Pens::of(f);
@@ -1330,10 +1358,10 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
             _ => lane(ui, f, &pens, c, *rect, px),
         }
     }
-    if let Some(s) = f.selection
-        && let Some((a, b)) = f.across(s.start as f64, s.end as f64, px)
-    {
-        painter.rect_filled(Rect::from_x_y_ranges(a..=b, field.y_range()), 0.0, p.wash);
+    for s in f.selection.into_iter().chain(f.item) {
+        if let Some((a, b)) = f.across(s.start as f64, s.end as f64, px) {
+            painter.rect_filled(Rect::from_x_y_ranges(a..=b, field.y_range()), 0.0, p.wash);
+        }
     }
     if let Some(s) = f.lit
         && let Some((a, b)) = f.across(s.start as f64, s.end as f64, px)
@@ -1356,7 +1384,8 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
             paint_spot(ui, spot, read.x, |v| row.y_at(v), row.rect, p);
         }
     }
-    if let Some(notes) = &f.notes {
+    // Over the rows, where the layout has a column: the graph draws it past their clip.
+    if let Some(notes) = f.notes.as_ref().filter(|_| l.column.is_none()) {
         let _span = tracing::debug_span!("notes").entered();
         notes.lane(ui, p);
     }
@@ -1584,7 +1613,11 @@ fn time_labels(f: &Frame, field: Rect, painter: &egui::Painter) -> Vec<Label> {
     let p = f.palette;
     let hair = Stroke::new(1.0, p.hair);
     let ticks = time_ticks(painter, p, &f.view.window, l.plot.width(), f.facts.timebase);
-    painter.line_segment([l.gutter.left_bottom(), l.axis.right_top()], hair);
+    let line = match l.column {
+        Some(_) => [l.gutter.left_top(), l.plot.right_top()],
+        None => [l.gutter.left_bottom(), l.axis.right_top()],
+    };
+    painter.line_segment(line, hair);
     (ticks.into_iter())
         .map(|t| {
             let x = l.plot.left() + t.x as f32;
@@ -1628,78 +1661,11 @@ fn axes(ui: &Ui, f: &Frame, painter: &egui::Painter) -> Vec<Label> {
         {
             continue;
         }
-        let info = f.facts.channels.get(row.channel);
-        let right = l.gutter.right() - 6.0;
-        let read = (f.read.as_ref()).is_some_and(|r| r.row == Row::Trace(i));
-        let mut name = None;
-        if let Some(o) = l.overlaid_of(i) {
-            let overlay = &f.overlays[o.overlay];
-            let own = |place| {
-                let pen = overlay_pen(p, overlay, place, f.ink, f.pixels_per_point);
-                (pen, p.swatch(overlay, place))
-            };
-            let name = |t: usize| f.name(f.traces[t].channel);
-            let label = row_label(overlay, o.traces.iter().map(|&(t, _)| name(t)));
-            overlay_key(
-                painter,
-                p,
-                pos2(l.gutter.left() + 6.0, rect.center().y),
-                l.label_row,
-                (label, if read { p.ink } else { p.ink_2 }),
-                (o.traces.iter()).map(|&(t, place)| (own(place), name(t))),
-                &mut labels,
-            );
-            if !o.shared {
-                let marked = (o.traces.iter()).filter_map(|&(t, place)| {
-                    let (row, unit) = (&f.traces[t], f.facts.unit(f.traces[t].channel));
-                    let m = row.marks?;
-                    let texts = format_marks(m.top, m.bottom, m.place, unit)?;
-                    Some((Some(own(place)), texts))
-                });
-                let marked: Vec<_> = marked.collect();
-                let across = (right, rect.y_range().shrink(1.0));
-                stacked_marks(painter, p, across, l.figure_row, &marked, &mut labels);
-                continue;
-            }
-        } else if f.named_traces && info.is_some() {
-            let half = painter.fonts_mut(|f| f.row_height(&p.labels)) / 2.0;
-            name = Some(Rangef::new(rect.center().y - half, rect.center().y + half));
-            labels.push((
-                f.name(row.channel).to_owned(),
-                pos2(right, rect.center().y),
-                Align2::RIGHT_CENTER,
-                p.labels.clone(),
-                if read { p.ink } else { p.ink_2 },
-            ));
-        }
-        let Some(m) = row.marks else {
-            continue;
-        };
-        let texts = format_marks(m.top, m.bottom, m.place, f.facts.unit(row.channel));
-        let range = ValueRange {
-            lo: row.y.0,
-            hi: row.y.1,
-        };
-        // The top one's label under its rule, the bottom one's over it; one where they meet, on
-        // the side that keeps it in the row.
-        for (value, under) in mark_places(range, &m) {
-            let y = row.y_at(value);
-            painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], hair);
-            let text = texts.as_ref().map(|t| if under { &t.0 } else { &t.1 });
-            let height = painter.fonts_mut(|f| f.row_height(&p.figures));
-            let top = if under { y + 1.0 } else { y - 1.0 - height };
-            if let (Some(text), Some(top)) = (text, clear_of(name, top, height, rect.y_range())) {
-                labels.push((
-                    text.clone(),
-                    pos2(right, top),
-                    Align2::RIGHT_TOP,
-                    p.figures.clone(),
-                    p.ink_2,
-                ));
-            }
-        }
+        scale_labels(f, painter, i, &mut labels);
     }
-    for (i, (&c, rect)) in f.lanes.iter().zip(&l.lanes).enumerate() {
+    // A column has each name beside what its row reads (`cells::rows`).
+    let lanes = f.lanes.iter().zip(&l.lanes).enumerate();
+    for (i, (&c, rect)) in lanes.filter(|_| l.column.is_none()) {
         if c < f.facts.channels.len() {
             let read = (f.read.as_ref()).is_some_and(|r| r.row == Row::Lane(i));
             labels.push((
@@ -1715,6 +1681,99 @@ fn axes(ui: &Ui, f: &Frame, painter: &egui::Painter) -> Vec<Label> {
         }
     }
     labels
+}
+
+/// The label of overlaid row `o`.
+pub(crate) fn overlaid_label(f: &Frame, o: &Overlaid) -> String {
+    let names = o.traces.iter().map(|&(t, _)| f.name(f.traces[t].channel));
+    row_label(&f.overlays[o.overlay], names)
+}
+
+/// The swatch of overlaid row `o`'s trace `place`.
+pub(crate) fn overlay_swatch(f: &Frame, o: &Overlaid, place: usize) -> Swatch {
+    let overlay = &f.overlays[o.overlay];
+    let pen = overlay_pen(f.palette, overlay, place, f.ink, f.pixels_per_point);
+    (pen, f.palette.swatch(overlay, place))
+}
+
+/// The value rules of trace `i`'s row, and in `labels` its scale's figures, with the names it shows
+/// beside them.
+fn scale_labels(f: &Frame, painter: &egui::Painter, i: usize, labels: &mut Vec<Label>) {
+    let (l, p, row) = (f.layout, f.palette, &f.traces[i]);
+    let hair = Stroke::new(1.0, p.hair);
+    let rect = row.rect;
+    let right = l.gutter.right() - 6.0;
+    let read = (f.read.as_ref()).is_some_and(|r| r.row == Row::Trace(i));
+    let ink = if read { p.ink } else { p.ink_2 };
+    let mut name = None;
+    let mut figures = p.figures.clone();
+    if l.column.is_some() {
+        figures.size -= SMALLER;
+    }
+    if let Some(o) = l.overlaid_of(i) {
+        if l.column.is_none() {
+            overlay_key(
+                painter,
+                p,
+                pos2(l.gutter.left() + 6.0, rect.center().y),
+                l.label_row,
+                (overlaid_label(f, o), ink),
+                (o.traces.iter())
+                    .map(|&(t, place)| (overlay_swatch(f, o, place), f.name(f.traces[t].channel))),
+                labels,
+            );
+        }
+        if !o.shared {
+            let marked = (o.traces.iter()).filter_map(|&(t, place)| {
+                let (row, unit) = (&f.traces[t], f.facts.unit(f.traces[t].channel));
+                let m = row.marks?;
+                let texts = format_marks(m.top, m.bottom, m.place, unit)?;
+                Some((Some(overlay_swatch(f, o, place)), texts))
+            });
+            let marked: Vec<_> = marked.collect();
+            let across = (right, rect.y_range().shrink(1.0));
+            return stacked_marks(painter, p, across, l.figure_row, &marked, labels);
+        }
+    } else if l.column.is_none() && f.named_traces && f.facts.channels.get(row.channel).is_some() {
+        let half = painter.fonts_mut(|f| f.row_height(&p.labels)) / 2.0;
+        name = Some(Rangef::new(rect.center().y - half, rect.center().y + half));
+        labels.push((
+            f.name(row.channel).to_owned(),
+            pos2(right, rect.center().y),
+            Align2::RIGHT_CENTER,
+            p.labels.clone(),
+            ink,
+        ));
+    }
+    let Some(m) = row.marks else { return };
+    let texts = format_marks(m.top, m.bottom, m.place, f.facts.unit(row.channel));
+    let range = ValueRange {
+        lo: row.y.0,
+        hi: row.y.1,
+    };
+    // The top one's label under its rule, the bottom one's over it; one where they meet, on
+    // the side that keeps it in the row.
+    for (value, under) in mark_places(range, &m) {
+        let y = row.y_at(value);
+        painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], hair);
+        let text = texts.as_ref().map(|t| if under { &t.0 } else { &t.1 });
+        let height = painter.fonts_mut(|f| f.row_height(&figures));
+        let mut top = if under { y + 1.0 } else { y - 1.0 - height };
+        if l.column.is_some() {
+            // Clear of the focus ring round the handle on either edge.
+            let edges = rect.y_range().shrink(HANDLE_CLEAR);
+            top = top.min(edges.max - height).max(edges.min);
+        }
+        if let (Some(text), Some(top)) = (text, clear_of(name, top, height, rect.y_range())) {
+            labels.push((
+                text.clone(),
+                pos2(right, top),
+                Align2::RIGHT_TOP,
+                figures.clone(),
+                p.ink_2,
+            ));
+        }
+    }
 }
 
 /// The top of a label `height` tall, wanted at `top`, moved to the nearer side of the `name` it

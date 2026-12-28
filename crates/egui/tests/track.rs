@@ -419,6 +419,7 @@ fn draw(ui: &mut egui::Ui, host: &mut Host2) {
         channels: &host.painted,
         roles: &roles,
         provisional: host.provisional,
+        counted: false,
     }];
     let lit = (host.panel.lit)
         .map(|l| host.map.axis_saturating(l.start)..host.map.axis_saturating(l.end));
@@ -813,6 +814,7 @@ fn graph_frame_times() {
                     channels: &painted,
                     roles: &roles,
                     provisional: false,
+                    counted: false,
                 }];
                 let response = ui.add(
                     Graph::lanes_only(&viewer, state, &face.palette)

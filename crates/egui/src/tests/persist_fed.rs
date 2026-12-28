@@ -32,8 +32,8 @@ struct Fed {
     persistence: Option<&'static str>,
     plain: bool,
     folded: Option<Folded>,
-    /// How much of the frame's height lies under the graph: the decode's tracks' room.
-    under: f32,
+    /// How tall the graph is, the decoder's rows among its own.
+    height: f32,
 }
 
 fn sidecar(bytes: &[u8], body: &str) -> String {
@@ -75,7 +75,7 @@ fn fed_held(body: &str, open: Arc<(Mutex<bool>, Condvar)>) -> Harness<'static, F
                     false => ui.add(graph.decoded(&v.decode, &mut v.decoded)),
                 };
                 v.folded = Graph::shown(&r).and_then(|s| s.persistence);
-                v.under = ui.min_rect().bottom() - r.rect.bottom();
+                v.height = r.rect.height();
             },
             {
                 let ctx = egui::Context::default();
@@ -93,11 +93,11 @@ fn fed_held(body: &str, open: Arc<(Mutex<bool>, Condvar)>) -> Harness<'static, F
                     viewer,
                     state: ViewState::default(),
                     decode,
-                    decoded: DecodeState::default(),
+                    decoded: super::decode::opened(RECIPE),
                     persistence: None,
                     plain: false,
                     folded: None,
-                    under: 0.0,
+                    height: 0.0,
                 }
             },
         )
@@ -143,7 +143,7 @@ const ANCHORED: &str = "[[persistence]]\nid = \"t\"\nanchor = \"swd/transfer\"\n
                         around = \"-100ns..400ns\"\ntraces = [{ channel = \"SWCLK\" }]\n";
 
 /// The decode's seven transfers (three writes and four reads) fold around their starts, fed from
-/// the worker's walk, the tracks hidden while the view shows and their room kept. A plain graph
+/// the worker's walk, the rows hidden while the view shows and their room kept. A plain graph
 /// with no decode refuses the same table in `NO_DECODE`'s words.
 #[test]
 fn a_decoded_anchor_folds_from_the_walk_and_the_tracks_keep_their_room() {
@@ -156,15 +156,14 @@ fn a_decoded_anchor_folds_from_the_walk_and_the_tracks_keep_their_room() {
         std::thread::sleep(Duration::from_millis(2));
     }
     h.run_steps(3);
-    let (rows, shown) = (h.state().under, texts_of_tracks(&h));
-    assert!(rows > 40.0, "{rows}");
+    let (height, shown) = (h.state().height, texts_of_tracks(&h));
     assert!(shown, "the decode's track drawn");
     h.state_mut().persistence = Some("t");
     let f = until(&mut h, "folded", |f| f.complete);
     assert_eq!((f.anchors[0].folded, f.anchors[0].total), (7, Some(7)));
     assert_eq!(f.anchors[0].key, "share of 7 occurrences");
     assert!(!texts_of_tracks(&h), "no track drawn under the view");
-    assert_eq!(h.state().under, rows, "the tracks' room kept");
+    assert_eq!(h.state().height, height, "the rows' room kept");
     h.state_mut().plain = true;
     let f = until(&mut h, "refused", |f| {
         f.anchors.first().is_some_and(|a| a.total.is_none())
@@ -172,7 +171,7 @@ fn a_decoded_anchor_folds_from_the_walk_and_the_tracks_keep_their_room() {
     assert_eq!(f.anchors[0].key, NO_DECODE);
 }
 
-/// Whether the decode's track is drawn: its name, and its rows' names.
+/// Whether the open decoder's row is drawn: its name, and the row's own after it.
 fn texts_of_tracks(h: &Harness<'static, Fed>) -> bool {
     let shapes = h.output().shapes.clone();
     let texts = super::texts_of(&shapes);

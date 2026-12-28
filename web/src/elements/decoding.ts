@@ -8,29 +8,16 @@ import { citesItem, fromCore, indexAnnotations, namedIndex, type Annotation, typ
 import { reducedMotion } from "../face.ts";
 import { EASE_MS, type Plot } from "../render/plot.ts";
 import { isAbort, named } from "../source.ts";
-import { DRAG_PX, type Loaded } from "./base.ts";
+import type { Loaded } from "./base.ts";
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type DecodeTarget, type Shown } from "../decode/tracks.ts";
-import { sameKey, countedAt, stoppedAt, LANE_PX, NAME_LEFT, NOTHING_DECODED, type Box, type Picked } from "../render/decoded.ts";
+import { sameKey, countedAt, stoppedAt, NOTHING_DECODED, type Box, type Picked } from "../render/decoded.ts";
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, RecordLine, Selected, Shape } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
 import { isMergePreview } from "../merge-preview.ts";
 import { BESIDE_LINES, PANEL_ROW, type DecodePanel } from "./panel.ts";
 import type { DecoderDialog } from "./decoders.ts";
-import { el, scroller } from "./dom.ts";
-import { Menu } from "./menu.ts";
+import { scroller } from "./dom.ts";
 import type { DecoderState, SelectedItem } from "./view.ts";
-
-/** A decoded track's grip and ⋯ over its name's row, CSS pixels wide, and the least its name
- * takes, so the grip over its start leaves its middle to the pointer. */
-const TRACK_GRIP_PX = 14;
-const TRACK_MORE_PX = 24;
-const TRACK_NAME_PX = 28;
-/** The gap before each of the grip and the ⋯, which its focus ring keeps within. */
-const TRACK_GAP_PX = 2;
-/** A decoded track's name row in any of these shows its grip and its ⋯: under the pointer, with the
- * focus, while it moves, and while its menu is open, whose list lies outside it, so the focus can
- * come back to the ⋯. */
-const CONTROLS_SHOWN = [":hover", ":focus-within", ".moving", ":has(> [aria-expanded=true])"];
 
 /** What the plot says when a tap opens the panel under the screen's foot. */
 const DETAILS_BELOW = "The item's details are below";
@@ -45,34 +32,16 @@ const GONE = "The change leaves no such item here.";
 /** The view's CSS for what the decoding draws over and beside the plot. */
 export const DECODING_CSS = `.column-wash { position: absolute; left: 0; top: 0; width: 1px; pointer-events: none; transform-origin: 0 0; will-change: transform; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
 .box-wash { position: absolute; left: 0; top: 0; pointer-events: none; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
-/* A decoded track's name opens its decoder dialog; its grip and its ⋯ show after it, over its
-   row's label, which the plot leaves off while they show, while the name has the pointer or the
-   focus, so the name stays whole. */
-.track-name { position: absolute; left: 0; }
-.track-name > button { position: absolute; top: 2px; bottom: 2px; min-height: 0; min-width: 0; margin: 0; box-sizing: border-box; }
-.track-name > .name { left: ${NAME_LEFT}px; padding: 0; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
-.track-name > .name:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
-/* After the name, where they show. */
-.track-name > .track-grip, .track-name > .menu-button { visibility: hidden; z-index: 1; padding: 0 3px; line-height: 1; letter-spacing: 0;
-  border: 1px solid var(--hair, GrayText); border-radius: 4px; background: var(--page, Canvas); color: var(--ink, CanvasText); }
-.track-name > .track-grip { width: ${TRACK_GRIP_PX}px; cursor: grab; touch-action: none; }
-.track-name > .track-grip.dragging { cursor: grabbing; }
-/* Dimmed as a menu's item that can't be chosen is, but opaque: it lies over the track's name. */
-.track-name > .track-grip[aria-disabled=true] { cursor: default; color: color-mix(in srgb, var(--ink, CanvasText) 45%, var(--page, Canvas)); }
-.track-name > .menu-button { width: ${TRACK_MORE_PX}px; }
-/* A ring wider than the gap grows inward, so it doesn't cover the name's last letter or the grip. */
-.track-name > .track-grip:focus-visible, .track-name > .menu-button:focus-visible { outline-offset: calc(${TRACK_GAP_PX}px - var(--focus-width, 2px)); }
-${CONTROLS_SHOWN.flatMap((s) => [`.track-name${s} > .track-grip`, `.track-name${s} > .menu-button`]).join(", ")} { visibility: visible; }
 /* Under the toolbar: the record line and the plot, as one column with the stage's; where the view
    is wide enough, the panel beside them in a column of its own and the readout under the plot. */
 .split, .main { display: contents; }
-.viewer.beside .split { display: grid; grid-template-columns: minmax(0, 1fr) var(--panel-width, 400px); align-items: start;
+.viewer.beside .split { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) var(--panel-width, 400px); align-items: start;
   flex: 1 1 auto; min-height: 0; }
-.viewer.beside .main { display: flex; flex-direction: column; min-width: 0; align-self: stretch; }
+.viewer.beside .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; align-self: stretch; }
 .viewer.beside .panel { position: sticky; top: var(--panel-top, 0px); margin: 6px 10px 0 4px; }
 /* Why the decode record doesn't give every analysis, and the passes' progress: one line, its
    figures tabular so a count going up moves nothing. */
-.record-line { padding: 0 14px 4px; font-size: 12px; color: var(--ink-2, GrayText); font-variant-numeric: tabular-nums;
+.record-line { flex: none; padding: 0 14px 4px; font-size: 12px; color: var(--ink-2, GrayText); font-variant-numeric: tabular-nums;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 `;
 
@@ -95,6 +64,10 @@ export interface DecodingHost {
   /** The column a crowded track counts under the pointer, its analysis and ticks, if any. */
   hoverColumn(): { readonly analysis: number; readonly start: number; readonly end: number } | null;
   layout(force: boolean): void;
+  /** Shows the row at `lane` of analysis `id`, with what a page's article shows around an item it
+   * cites there; or only opens the analysis where the row is folded away. */
+  cite(id: string, lane: number): void;
+  reach(id: string, lane: number): void;
   /** The view's size measured again, after the panel moves. */
   sized(): void;
   viewChanged(): void;
@@ -207,8 +180,6 @@ export class Decoding {
   readonly #changing = new Set<Promise<void>>();
   /** What a reference has asked to hear of alias changes (`WATCH`). */
   readonly #watchers = new Set<() => void>();
-  /** Each decoded track's controls over its name, by its analysis's id, and the top they're at. */
-  readonly #trackNames = new Map<string, { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu; top: number }>();
   readonly #recordLine: HTMLElement;
   /** Why each analysis left out of the decode was, as last said. */
   #leftOut: readonly string[] = [];
@@ -329,7 +300,7 @@ export class Decoding {
         if (this.#decode !== decode) return;
         const picked = plot.selectedItem;
         if (picked && decode.answers[picked.analysis] && decode.answers[picked.analysis] !== plot.decoded.answers[picked.analysis]) void this.#refreshSelected(decode);
-        plot.decoded = { ...plot.decoded, answers: decode.answers, kept: decode.kept, paint: decode.paint };
+        plot.decoded = { ...plot.decoded, answers: decode.answers, kept: decode.kept, paint: decode.paint, counted: decode.counted };
         plot.invalidate();
         this.#panel.refresh();
       },
@@ -395,11 +366,9 @@ export class Decoding {
   #decodersChanged(decode: ViewDecode, changed: boolean): void {
     const plot = this.#plot;
     if (changed) this.#sayLeftOut(decode.analyses?.leftOut ?? []);
-    // What was drawn before a change of the analyses stands for none of them now, and a track
-    // being moved was placed among analyses that may be others now.
-    plot.decoded = { ...plot.decoded, kept: decode.kept, paint: decode.paint, preview: null };
+    // What was drawn before a change of the analyses stands for none of them now.
+    plot.decoded = { ...plot.decoded, kept: decode.kept, paint: decode.paint, counted: decode.counted };
     this.#tracksOf(decode, changed);
-    this.placeTrackNames();
     void this.#reselect(decode);
     this.#panel.analysesChanged();
     this.#dialog.refresh();
@@ -469,7 +438,10 @@ export class Decoding {
     const plot = this.#plot;
     const specs = decode.specs;
     if (JSON.stringify([specs, decode.order]) === JSON.stringify([plot.decoded.specs, plot.decoded.order])) {
-      if (changed) this.#panel.decodeChanged();
+      if (!changed) return;
+      this.#panel.decodeChanged();
+      // Its wires may be others now, and its place with them.
+      this.#host.layout(true);
       return;
     }
     const ids = (decode.analyses?.analyses ?? []).map((a) => a.id);
@@ -478,7 +450,7 @@ export class Decoding {
       const at = ids.indexOf(was[k] ?? "");
       return at < 0 ? null : at;
     };
-    plot.decoded = { ...plot.decoded, specs, order: decode.order, answers: decode.answers, kept: decode.kept, paint: decode.paint };
+    plot.decoded = { ...plot.decoded, specs, order: decode.order, answers: decode.answers, kept: decode.kept, paint: decode.paint, counted: decode.counted };
     this.#trackIds = ids;
     const s = plot.selectedItem;
     const at = s ? place(s.analysis) : null;
@@ -855,6 +827,8 @@ export class Decoding {
     this.#selectedItem = { citation: s.citation, analysis: info.id, kind: s.kind, start: s.start, end: s.end, label: s.heading };
     if (this.#selectedFull?.citation !== s.citation) this.#seekedNone.clear();
     this.#selectedFull = s;
+    const lane = this.#laneOf(info.id, s.kind);
+    if (lane !== undefined && previous?.citation !== s.citation) this.#host.reach(info.id, lane);
     if (emit || learned || previous?.citation !== s.citation) this.#host.picked();
     this.#panel.setSelected(s);
     // The List's span choices hold the selected summary item's span, once it has an end.
@@ -1068,6 +1042,7 @@ export class Decoding {
    * with why in the panel. */
   async showCited(citation: string, span?: { start: number; end: number } | null): Promise<void> {
     await this.#decode?.ready;
+    this.cite(citation);
     this.#pendingCite = citation;
     await this.#applyCite();
     const s = this.#selectedFull;
@@ -1076,6 +1051,19 @@ export class Decoding {
     this.#plot.view = span ? { start: span.start, end: span.end } : this.#host.around(s.start, s.frameEnd, loaded.info.length);
     this.#host.viewChanged();
     await this.#plot.whenSettled();
+  }
+
+  /** Shows the rows of the item `citation` names, as `DecodingHost.cite` does. */
+  cite(citation: string): void {
+    const [id, kind] = citation.split("/");
+    const lane = this.#laneOf(id, kind);
+    if (lane !== undefined) this.#host.cite(id, lane);
+  }
+
+  /** The first lane of the row analysis `id` draws its items of `kind` in. */
+  #laneOf(id: string, kind: string): number | undefined {
+    const info = this.#decode?.analyses?.analyses.find((a) => a.id === id);
+    return info?.kindLanes[info.kinds.indexOf(kind)];
   }
 
   /** The selected item's previous or next of its kind: among the window's items, else looked for
@@ -1235,7 +1223,7 @@ export class Decoding {
     const el = this.#columnWash;
     const c = this.#host.hoverColumn();
     const l = this.#plot.layout;
-    const track = c && l?.decoded.find((r) => r.analysis === c.analysis);
+    const track = c && this.#plot.trackAt(c.analysis);
     const x0 = c && l ? Math.max(l.plotLeft, this.#plot.xAt(c.start)) : 0;
     const x1 = c && l ? Math.min(l.plotRight, this.#plot.xAt(c.end)) : 0;
     if (!track || x1 <= x0) {
@@ -1336,275 +1324,5 @@ export class Decoding {
     if (reducedMotion()) this.#plot.view = to;
     else this.#plot.easeTo(to, EASE_MS);
     this.#host.viewChanged();
-  }
-
-  // Decoded tracks' names -----------------------------------------------------------------------
-
-  /**
-   * Each decoded track's controls over its name in the names column: the name, a button that opens
-   * its decoder dialog; a grip after it, which a drag up or down, or ArrowUp and ArrowDown, moves
-   * among its siblings; and a ⋯ after that with Move up, Move down and Remove. The grip and the ⋯
-   * show over the row's label while the name has the pointer or the focus, so the name stays whole,
-   * and the plot leaves off the label they lie over (`#showControls`); on a touch screen a first tap
-   * on a name shows them, and the next opens its dialog.
-   */
-  placeTrackNames(): void {
-    const l = this.#plot.layout;
-    const a = this.#decode?.analyses ?? null;
-    const seen = new Set<string>();
-    for (const row of a && l ? l.decoded : []) {
-      const info = a!.analyses[row.analysis];
-      if (!info) continue;
-      seen.add(info.id);
-      let t = this.#trackNames.get(info.id);
-      if (!t) {
-        t = this.#trackName(info.id);
-        this.#trackNames.set(info.id, t);
-        this.#plotBox.append(t.box);
-        this.#root.append(t.more.list);
-      }
-      const width = Math.max(this.#plot.trackNameWidth(row.spec), TRACK_NAME_PX);
-      t.top = this.#plot.drawnTrackTop(info.id) ?? row.top;
-      t.box.style.top = `${t.top}px`;
-      t.box.style.height = `${LANE_PX}px`;
-      const grip = NAME_LEFT + width + TRACK_GAP_PX;
-      const more = grip + TRACK_GRIP_PX + TRACK_GAP_PX;
-      t.box.style.width = `${more + TRACK_MORE_PX}px`;
-      t.box.dataset.analysis = info.id;
-      t.name.style.width = `${width}px`;
-      t.name.setAttribute("aria-label", info.label);
-      t.name.title = `${info.label}: its ports and settings`;
-      t.grip.setAttribute("aria-label", `Move ${info.label}`);
-      // A track alone among those reading what it reads has nowhere to move to.
-      const alone = (this.#siblingsOf(info.id)?.siblings.length ?? 0) < 2;
-      if (alone) t.grip.setAttribute("aria-disabled", "true");
-      else t.grip.removeAttribute("aria-disabled");
-      const reads = info.reads === null ? "the channels" : (a!.analyses[info.reads]?.label ?? "its input");
-      t.grip.title = alone ? `Nothing to move ${info.label} among: no other decoder reads ${reads}` : `Move ${info.label}: drag it up or down, or press ↑ or ↓`;
-      t.grip.style.left = `${grip}px`;
-      t.more.button.style.left = `${more}px`;
-      t.more.button.setAttribute("aria-label", `More for ${info.label}`);
-      t.more.list.setAttribute("aria-label", `More for ${info.label}`);
-    }
-    for (const [id, t] of this.#trackNames) {
-      if (seen.has(id)) continue;
-      t.more.close(false);
-      t.box.remove();
-      t.more.list.remove();
-      this.#trackNames.delete(id);
-    }
-    this.#showControls();
-  }
-
-  /** Tells the plot where each decoded track's grip and ⋯ end while they show, so it leaves off the
-   * row's label they lie over rather than a piece of it; it draws again where that changes. */
-  #showControls(): void {
-    const shown = new Map<string, number>();
-    for (const [id, t] of this.#trackNames) if (t.box.matches(CONTROLS_SHOWN.join(", "))) shown.set(id, parseFloat(t.box.style.width));
-    const was = this.#plot.trackControls;
-    if (shown.size === was.size && [...shown].every(([id, end]) => was.get(id) === end)) return;
-    this.#plot.trackControls = shown;
-    this.#plot.invalidate();
-  }
-
-  /** Analysis `id`'s place among the analyses as bound, and its siblings' in their tracks' order:
-   * those reading the analysis it reads, or the wire analyses. */
-  #siblingsOf(id: string): { k: number; siblings: number[] } | null {
-    const a = this.#decode?.analyses;
-    const k = a?.analyses.findIndex((x) => x.id === id) ?? -1;
-    if (!a || k < 0) return null;
-    const reads = a.analyses[k].reads;
-    return { k, siblings: a.order.filter((j) => a.analyses[j]?.reads === reads) };
-  }
-
-  /** Moves analysis `id` to place `to` among its siblings, as a reader's change. */
-  async #moveTrack(id: string, to: number): Promise<void> {
-    const at = this.#siblingsOf(id);
-    if (!at) return;
-    const from = at.siblings.indexOf(at.k);
-    const place = Math.max(0, Math.min(at.siblings.length - 1, to));
-    if (place === from) return;
-    await this.readerChange((d) => d.change({ move: { analysis: id, to: place } }));
-  }
-
-  #trackName(id: string): { box: HTMLElement; grip: HTMLButtonElement; name: HTMLButtonElement; more: Menu; top: number } {
-    const box = el("div", "track-name");
-    box.setAttribute("part", "track-name");
-    const grip = el("button", "track-grip", "⠿");
-    grip.type = "button";
-    grip.setAttribute("part", "button track-grip");
-    const name = el("button", "name");
-    name.type = "button";
-    name.setAttribute("part", "button track-name-button");
-    const more = new Menu(
-      "track",
-      "More for the track",
-      () => {
-        const at = this.#siblingsOf(id);
-        const label = (at && this.#decode?.analyses?.analyses[at.k]?.label) ?? id;
-        const i = at ? at.siblings.indexOf(at.k) : -1;
-        return [
-          { label: "Move up", disabled: !at || i <= 0, run: () => void this.#moveTrack(id, i - 1) },
-          { label: "Move down", disabled: !at || i < 0 || i >= at.siblings.length - 1, run: () => void this.#moveTrack(id, i + 1) },
-          {
-            label: "Remove",
-            title: `Remove ${label}, and every decoder that reads it`,
-            disabled: !at,
-            run: () => {
-              if (at) void this.readerChange((d) => d.change({ remove: id }));
-            },
-          },
-        ];
-      },
-      () => this.#viewer,
-    );
-    box.append(name, grip, more.button);
-    // Whatever shows or hides the grip and the ⋯: the pointer, the focus, a move, the menu.
-    for (const type of ["pointerenter", "pointerleave", "focusin", "focusout"]) box.addEventListener(type, () => this.#showControls());
-    new MutationObserver(() => this.#showControls()).observe(box, { subtree: true, attributeFilter: ["class", "aria-expanded"] });
-    // The plot's own handlers pan, measure and zoom: none of that on a name's controls.
-    box.addEventListener("pointerdown", (e) => e.stopPropagation());
-    box.addEventListener("dblclick", (e) => e.stopPropagation());
-    const open = () => {
-      const at = this.#siblingsOf(id);
-      if (at) this.#dialog.openEdit(at.k, () => this.#trackNames.get(id)?.name ?? null);
-    };
-    // A first tap shows the grip and the ⋯ by the focus it gives the name; the next opens it.
-    let reveal = false;
-    name.addEventListener("pointerdown", (e) => (reveal = e.pointerType === "touch" && !box.matches(":focus-within")));
-    name.addEventListener("click", () => {
-      if (reveal) {
-        reveal = false;
-        name.focus();
-        return;
-      }
-      open();
-    });
-    name.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter") return;
-      e.preventDefault();
-      open();
-    });
-    // A drag up or down: the track, faded, takes the place among its siblings of the rows the
-    // pointer is past, by their middles as they were when it began, the tracks between sliding
-    // aside; let go, it lands there. Escape puts it back.
-    let drag: { pointer: number; y: number; moved: boolean; middles: number[] } | null = null;
-    const placeOf = (d: { middles: number[] }, clientY: number) => {
-      const y = clientY - this.#plotBox.getBoundingClientRect().top;
-      return d.middles.filter((m) => m < y).length;
-    };
-    const stop = () => {
-      drag = null;
-      grip.classList.remove("dragging");
-      box.classList.remove("moving");
-    };
-    grip.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && drag) {
-        e.preventDefault();
-        grip.releasePointerCapture(drag.pointer);
-        stop();
-        this.#previewTrack(id, null);
-        return;
-      }
-      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-      e.preventDefault();
-      const at = this.#siblingsOf(id);
-      if (at) void this.#moveTrack(id, at.siblings.indexOf(at.k) + (e.key === "ArrowUp" ? -1 : 1));
-    });
-    grip.addEventListener("pointerdown", (e) => {
-      const at = this.#siblingsOf(id);
-      const l = this.#plot.layout;
-      if (e.button !== 0 || !at || at.siblings.length < 2 || !l) return;
-      const middle = (k: number) => {
-        const r = l.decoded.find((x) => x.analysis === k);
-        return r ? r.top + r.height / 2 : Infinity;
-      };
-      drag = { pointer: e.pointerId, y: e.clientY, moved: false, middles: at.siblings.filter((k) => k !== at.k).map(middle) };
-      grip.setPointerCapture(e.pointerId);
-      // Escape reaches the grip only with the focus, which Safari doesn't give a pressed button.
-      grip.focus({ preventScroll: true });
-      grip.classList.add("dragging");
-      box.classList.add("moving");
-    });
-    grip.addEventListener("pointermove", (e) => {
-      if (drag?.pointer !== e.pointerId) return;
-      if (!drag.moved && Math.abs(e.clientY - drag.y) < DRAG_PX) return;
-      drag.moved = true;
-      this.#previewTrack(id, placeOf(drag, e.clientY));
-    });
-    const end = (e: PointerEvent) => {
-      if (drag?.pointer !== e.pointerId) return;
-      const d = drag;
-      stop();
-      if (d.moved && e.type === "pointerup") void this.#landTrack(id, placeOf(d, e.clientY));
-      else this.#previewTrack(id, null);
-    };
-    grip.addEventListener("pointerup", end);
-    grip.addEventListener("pointercancel", end);
-    return { box, grip, name, more, top: 0 };
-  }
-
-  /** Shows analysis `id`'s track, and those under it, faded at place `to` among its siblings, the
-   * tracks between sliding aside; null puts every track back in the order the decode gives. */
-  #previewTrack(id: string, to: number | null): void {
-    const a = this.#decode?.analyses;
-    const at = this.#siblingsOf(id);
-    const plot = this.#plot;
-    if (to === null || !a || !at) {
-      if (plot.decoded.preview === null) return;
-      plot.decoded = { ...plot.decoded, preview: null };
-      this.#host.layout(true);
-      return;
-    }
-    // Whether analysis `j` reads `k`, at any remove.
-    const under = (j: number, k: number) => {
-      for (let r = a.analyses[j]?.reads ?? null; r !== null; r = a.analyses[r]?.reads ?? null) if (r === k) return true;
-      return false;
-    };
-    const block = a.order.filter((j) => j === at.k || under(j, at.k));
-    const rest = a.order.filter((j) => !block.includes(j));
-    const others = at.siblings.filter((j) => j !== at.k);
-    // Before the sibling at `to`, or after the last sibling and those under it.
-    let i = rest.length;
-    if (to < others.length) i = rest.indexOf(others[to]);
-    else if (others.length > 0) {
-      const last = others[others.length - 1];
-      i = rest.indexOf(last) + 1;
-      while (i < rest.length && under(rest[i], last)) i++;
-    }
-    const order = [...rest.slice(0, i), ...block, ...rest.slice(i)];
-    const faded = new Set(block.map((j) => a.analyses[j].id));
-    const was = plot.decoded.preview;
-    if (was && was.order.join() === order.join() && [...was.faded].join() === [...faded].join()) return;
-    plot.decoded = { ...plot.decoded, preview: { order, faded } };
-    this.#host.layout(true);
-  }
-
-  /** Lands a dragged track at place `to` among its siblings: its preview's order stays, opaque,
-   * until the move is made, so the tracks don't go back first; refused, they slide back. */
-  async #landTrack(id: string, to: number): Promise<void> {
-    const plot = this.#plot;
-    const preview = plot.decoded.preview;
-    if (preview) {
-      plot.decoded = { ...plot.decoded, preview: { order: preview.order, faded: new Set() } };
-      plot.invalidate();
-    }
-    const landing = plot.decoded.preview;
-    try {
-      await this.#moveTrack(id, to);
-    } finally {
-      if (plot.decoded.preview === landing) this.#previewTrack(id, null);
-    }
-  }
-
-  /** Each track's controls over its name where the frame drew it: with it as it slides to its
-   * row. */
-  followTrackNames(): void {
-    for (const [id, t] of this.#trackNames) {
-      const top = this.#plot.drawnTrackTop(id);
-      if (top === undefined || top === t.top) continue;
-      t.top = top;
-      t.box.style.top = `${top}px`;
-    }
   }
 }

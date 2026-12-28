@@ -52,12 +52,6 @@ const NAME_GAP: f32 = 12.0;
 /// ends `GUTTER_PAD` left of the plot, and the plot.
 pub(crate) const BRACKET: f32 = 4.0;
 
-/// The height a track of `schema` takes, its bits rows with `parts`: `Track::height` before there
-/// is a track.
-pub(crate) fn track_height(schema: &Schema, parts: bool) -> f32 {
-    (schema.layout().0 + bits_rows(schema, parts).len()) as f32 * ROW
-}
-
 /// The names of the rows that draw the parts and bits of its schema's items, with `parts`; none
 /// without.
 fn bits_rows(schema: &Schema, parts: bool) -> Vec<&str> {
@@ -106,23 +100,6 @@ pub(crate) fn name_rect(ui: &Ui, palette: &Palette, rect: Rect, name: &str) -> R
 /// Where a track's row name sits: ending `GUTTER_PAD` left of the plot, across the middle `y`.
 fn row_name_at(plot_left: f32, y: f32) -> egui::Pos2 {
     pos2(plot_left - GUTTER_PAD, y)
-}
-
-/// Where a track of `schema` drawn at `rect`, its plot from `plot_left`, draws its first row's
-/// name, which its name's grip and ⋯ can reach; None where that row has no name.
-pub(crate) fn first_row_name(
-    ui: &Ui,
-    palette: &Palette,
-    schema: &Schema,
-    rect: Rect,
-    plot_left: f32,
-) -> Option<Rect> {
-    let (_, rows) = schema.layout();
-    let (_, name) = (named_rows(schema, &rows).into_iter()).find(|&(lane, _)| lane == 0)?;
-    let galley =
-        (ui.painter()).layout_no_wrap(name.to_owned(), palette.labels.clone(), palette.ink_2);
-    let at = row_name_at(plot_left.max(rect.left()), rect.top() + ROW / 2.0);
-    Some(Align2::RIGHT_CENTER.anchor_size(at, galley.size()))
 }
 
 /// The roles a decoder declares, as a graph takes them: named, labelled with their names, with
@@ -387,6 +364,19 @@ impl Scale {
     }
 }
 
+/// Where a track's rows lie across the plot: those shown, from the top; and each lane its schema's
+/// rows take and each of its bits rows, `Rect::NOTHING` where its row isn't shown.
+pub(crate) struct Places {
+    pub shown: Vec<Rect>,
+    pub lanes: Vec<Rect>,
+    pub parts: Vec<Rect>,
+}
+
+/// Whether the row or lane at `at` is one of those shown, as `Places` has them.
+fn is_shown(at: Option<&Rect>) -> bool {
+    at.is_some_and(Rect::is_positive)
+}
+
 /// The row of a track, its plot at `plot`, `k` rows down.
 fn row(plot: Rect, k: usize) -> Rect {
     let at = pos2(plot.left(), plot.top() + k as f32 * ROW);
@@ -394,31 +384,54 @@ fn row(plot: Rect, k: usize) -> Rect {
 }
 
 impl Widget for Track<'_> {
-    fn ui(mut self, ui: &mut Ui) -> Response {
+    fn ui(self, ui: &mut Ui) -> Response {
         let _span = tracing::debug_span!("track", name = self.name).entered();
-        let mut own = Kept::default();
-        let kept = self.kept.take().unwrap_or(&mut own);
-        let p = self.palette;
         let height = self.height();
         // Clicks, not the focus: the plot is the Tab stop for its tracks.
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::CLICK);
-        let click = (response.clicked() || response.secondary_clicked())
-            .then(|| response.interact_pointer_pos())
-            .flatten();
         let plot = Rect::from_min_max(
             pos2(self.shown.plot.start.max(rect.left()), rect.top()),
             pos2(self.shown.plot.end.min(rect.right()), rect.bottom()),
         );
         self.names(ui, rect, plot);
+        let places = Places {
+            shown: vec![plot],
+            lanes: (0..self.lanes).map(|k| row(plot, k)).collect(),
+            parts: (self.lanes..self.strips()).map(|k| row(plot, k)).collect(),
+        };
+        let (shapes, said) = self.draw(ui, plot, &places, &response);
+        ui.painter_at(plot).extend(shapes);
+        match said {
+            Some(said) => response.on_hover_text_at_pointer(said),
+            None => response,
+        }
+    }
+}
+
+impl Track<'_> {
+    /// What it draws in its rows at `places`, `plot` their part of the plot, and what the pointer
+    /// resting there says; what the reader did there with `response`, the response of the rows
+    /// shown, is read off that (`Track::clicked`).
+    pub(crate) fn draw(
+        mut self,
+        ui: &Ui,
+        plot: Rect,
+        places: &Places,
+        response: &Response,
+    ) -> (Vec<Shape>, Option<String>) {
+        let mut own = Kept::default();
+        let kept = self.kept.take().unwrap_or(&mut own);
+        let p = self.palette;
         let mut answer = Answer {
             double: response.double_clicked(),
             ..Answer::default()
         };
+        let mut shapes = Vec::new();
         let w = &self.shown.window;
         if plot.width() < 1.0 || w.end <= w.start {
             ui.data_mut(|d| d.insert_temp(response.id, answer));
-            return response;
+            return (shapes, None);
         }
         let s = Scale {
             from: w.start as f64,
@@ -427,7 +440,6 @@ impl Widget for Track<'_> {
             right: plot.right(),
         };
         let axis = |t: Tick| self.map.axis_saturating(t);
-        let mut shapes = Vec::new();
         // Past where its decoder stopped, nothing is still to come.
         let stop = self.stopped.as_ref().map(|(at, _)| axis(*at));
         let stop_x = stop.map(|at| s.x(at as f64).clamp(plot.left(), plot.right()));
@@ -436,16 +448,57 @@ impl Widget for Track<'_> {
         if settled < stop.unwrap_or(i64::MAX).min(w.end) {
             let from = s.x(settled as f64).max(plot.left());
             let to = stop_x.unwrap_or(plot.right());
-            hatched(plot, from, to, p, &mut shapes);
+            for row in &places.shown {
+                hatched(*row, from, to, p, &mut shapes);
+            }
         }
+        let (hit, on_column) = self.contents(
+            ui,
+            (&s, plot),
+            places,
+            (response, kept),
+            &mut answer,
+            &mut shapes,
+        );
+        self.bands(&s, &places.shown, stop_x, &mut shapes);
+        ui.data_mut(|d| d.insert_temp(response.id, answer));
+        let past_stop =
+            |at: egui::Pos2| !on_column && plot.contains(at) && stop_x.is_some_and(|x| at.x >= x);
+        let said = match (hit.pointed, &self.stopped) {
+            (Some((item, store)), _) => Some(self.hover(item, store)),
+            (None, Some((_, said))) if response.hover_pos().is_some_and(past_stop) => {
+                Some(said.clone())
+            }
+            _ => None,
+        };
+        (shapes, said)
+    }
+
+    /// Its items in the rows at `places`, or where it is crowded their counts and its summary
+    /// rows' items, with what the reader's click and the host's x hit of them in `answer`; and
+    /// whether the pointer is on a column it counts.
+    fn contents(
+        &self,
+        ui: &Ui,
+        (s, plot): (&Scale, Rect),
+        places: &Places,
+        (response, kept): (&Response, &mut Kept),
+        answer: &mut Answer,
+        shapes: &mut Vec<Shape>,
+    ) -> (Hit<'_>, bool) {
+        let (lanes, parts) = (&places.lanes, &places.parts);
+        let (p, w) = (self.palette, &self.shown.window);
+        let click = (response.clicked() || response.secondary_clicked())
+            .then(|| response.interact_pointer_pos())
+            .flatten();
         // Crowded where the longest item is a few points wide, or where the window holds more
         // items than its columns could show apart; and where it has no items to draw, the window
         // left to the counts.
         let crowded = self.to_counts || self.density.crowded(w, plot.width());
-        let lanes: Vec<Rect> = (0..self.lanes).map(|k| row(plot, k)).collect();
-        let parts: Vec<Rect> = (self.lanes..self.strips()).map(|k| row(plot, k)).collect();
-        let grid = bin_columns(self.shown, &s, ui.pixels_per_point());
+        let grid = bin_columns(self.shown, s, ui.pixels_per_point());
         let mut summary = present::SummaryRows::default();
+        // The rows it doesn't count: those that draw their items, and those not shown.
+        let mut apart = Vec::new();
         let drawn = shapes.len();
         // Crowded, it counts them, and draws the few items of its summary rows alone.
         let items = if crowded {
@@ -453,7 +506,11 @@ impl Widget for Track<'_> {
                 let (map, settled, width) = (&self.map, self.settled, plot.width());
                 summary = present::summary_rows(self.schema, items, reach, map, w, width, settled);
             }
-            self.density_bins(&s, grid, &lanes, &parts, &summary.rows, &mut shapes);
+            apart.extend_from_slice(&summary.rows);
+            let hidden = (self.schema.kinds.iter().zip(&self.rows))
+                .filter(|(_, taken)| !is_shown(lanes.get(taken.start)));
+            apart.extend(hidden.map(|(k, _)| k.row));
+            self.density_bins(s, grid, lanes, parts, &apart, shapes);
             (self.summaries.filter(|_| !summary.rows.is_empty()))
                 .map(|(items, _)| (summary.items.clone(), items))
         } else {
@@ -461,7 +518,7 @@ impl Widget for Track<'_> {
             Some((meeting.collect(), self.items))
         };
         let hit = items.map_or_else(Hit::default, |of| {
-            self.items(ui, &s, (&lanes, &parts), click, of, kept, &mut shapes)
+            self.items(ui, s, (lanes, parts), click, of, kept, shapes)
         });
         answer.clicked = hit.clicked;
         answer.under = hit.under.map(Under::Item);
@@ -469,13 +526,15 @@ impl Widget for Track<'_> {
         if crowded {
             // Off its items, the column it counts under the pointer is washed, and a click there
             // zooms in on it.
-            let column = |x: f32| self.counted_column(&s, &grid, &summary.rows, x);
+            let column = |x: f32| self.counted_column(s, &grid, &apart, x);
             let middle = |(a, b): (f64, f64)| ((a + b) / 2.0) as i64;
             let hover = response.hover_pos().filter(|_| hit.pointed.is_none());
             if let Some((a, b)) = hover.and_then(|p| column(p.x)) {
                 on_column = true;
-                let band = Rect::from_x_y_ranges(s.across(a, b), plot.y_range());
-                shapes.push(Shape::rect_filled(band, 0.0, p.wash));
+                for row in &places.shown {
+                    let band = Rect::from_x_y_ranges(s.across(a, b), row.y_range());
+                    shapes.push(Shape::rect_filled(band, 0.0, p.wash));
+                }
                 ui.ctx().set_cursor_icon(CursorIcon::ZoomIn);
             }
             answer.zoomed = click
@@ -487,11 +546,12 @@ impl Widget for Track<'_> {
                 answer.under = counted.map(|c| Under::Counted(middle(c)));
             }
         }
+        let first = lanes.iter().find(|r| r.is_positive()).copied();
         if self.provisional {
             let decoded = shapes.split_off(drawn);
-            provisional(decoded, p.pale, &mut shapes);
-            if crowded {
-                let y = lanes[0].bottom() - PAD / 2.0;
+            provisional(decoded, p.pale, shapes);
+            if let Some(lane) = first.filter(|_| crowded) {
+                let y = lane.bottom() - PAD / 2.0;
                 let line = [pos2(plot.left(), y), pos2(plot.right(), y)];
                 let stroke = Stroke::new(1.0, p.ink_2.gamma_multiply(p.pale));
                 shapes.extend(Shape::dashed_line(&line, stroke, DASH, GAP));
@@ -499,11 +559,19 @@ impl Widget for Track<'_> {
         }
         // After the decoded shapes, so a provisional window's paling leaves it in ink. A
         // selection drawn as a box is outlined there instead.
-        if crowded && !(summary.items.iter()).any(|i| Some(i.id) == self.selected) {
-            self.selection_tick(&s, lanes[0], &mut shapes);
+        if let Some(lane) = first.filter(|_| crowded)
+            && !(summary.items.iter()).any(|i| Some(i.id) == self.selected)
+        {
+            self.selection_tick(s, lane, shapes);
         }
-        // Lost input, across every row, as the waveform shades its lost time: only the spans the
-        // window meets.
+        (hit, on_column)
+    }
+
+    /// Lost input over each of `rows`, as the waveform shades its lost time, only the spans the
+    /// window meets; what comes after its decoder stopped, at `stop_x`; and the span lit.
+    fn bands(&self, s: &Scale, rows: &[Rect], stop_x: Option<f32>, shapes: &mut Vec<Shape>) {
+        let (p, w) = (self.palette, &self.shown.window);
+        let axis = |t: Tick| self.map.axis_saturating(t);
         let lost = p.attention_fill.gamma_multiply(p.shade);
         let first = self.lost.partition_point(|l| axis(l.end) <= w.start);
         for l in &self.lost[first..] {
@@ -511,29 +579,23 @@ impl Widget for Track<'_> {
             if a >= w.end {
                 break;
             }
-            let band = Rect::from_x_y_ranges(s.across(a as f64, b as f64), plot.y_range());
-            shapes.push(Shape::rect_filled(band, 0.0, lost));
-        }
-        if let Some(x) = stop_x.filter(|&x| x < plot.right()) {
-            shapes.push(Shape::rect_filled(plot.with_min_x(x), 0.0, lost));
-        }
-        if let Some(l) = self.lit {
-            let (a, b) = (axis(l.start), axis(l.end));
-            if a < w.end && b >= w.start {
-                let band = Rect::from_x_y_ranges(s.across(a as f64, b as f64), plot.y_range());
-                lit(band, p, &mut shapes);
+            for row in rows {
+                let band = Rect::from_x_y_ranges(s.across(a as f64, b as f64), row.y_range());
+                shapes.push(Shape::rect_filled(band, 0.0, lost));
             }
         }
-        ui.painter_at(plot).extend(shapes);
-        ui.data_mut(|d| d.insert_temp(response.id, answer));
-        let past_stop =
-            |at: egui::Pos2| !on_column && plot.contains(at) && stop_x.is_some_and(|x| at.x >= x);
-        let said = match (hit.pointed, &self.stopped) {
-            (Some((item, store)), _) => self.hover(item, store),
-            (None, Some((_, said))) if response.hover_pos().is_some_and(past_stop) => said.clone(),
-            _ => return response,
-        };
-        response.on_hover_text_at_pointer(said)
+        for row in rows {
+            if let Some(x) = stop_x.filter(|&x| x < row.right()) {
+                shapes.push(Shape::rect_filled(row.with_min_x(x), 0.0, lost));
+            }
+            if let Some(l) = self.lit {
+                let (a, b) = (axis(l.start), axis(l.end));
+                if a < w.end && b >= w.start {
+                    let band = Rect::from_x_y_ranges(s.across(a as f64, b as f64), row.y_range());
+                    lit(band, p, shapes);
+                }
+            }
+        }
     }
 }
 
@@ -629,14 +691,14 @@ impl Track<'_> {
     /// opacity for the rate they start at (`shade::band`), so a steady run reads as one band and
     /// changes only at its edges; a mark along the row's top where any is a condition. In each bits
     /// row, `parts`, where the items start whose parts it draws: a part lies inside its item, so
-    /// parts are where items are. The rows numbered in `items` draw their items instead.
+    /// parts are where items are. The rows numbered in `apart` it leaves out.
     fn density_bins(
         &self,
         s: &Scale,
         grid: Grid,
         lanes: &[Rect],
         parts: &[Rect],
-        items: &[usize],
+        apart: &[usize],
         shapes: &mut Vec<Shape>,
     ) {
         let p = self.palette;
@@ -645,7 +707,7 @@ impl Track<'_> {
         // bits row draws its items' parts.
         type Counted = (usize, Rect, present::RowScale, Option<usize>);
         let rows: Vec<Counted> = (d.rows().iter().enumerate())
-            .filter(|(_, n)| !items.contains(n))
+            .filter(|(_, n)| !apart.contains(n))
             .filter_map(|(r, &n)| {
                 let (_, taken) =
                     (self.schema.kinds.iter().zip(&self.rows)).find(|(k, _)| k.row == n)?;
@@ -653,7 +715,7 @@ impl Track<'_> {
                     lanes.get(taken.start)?,
                     lanes.get(taken.end.checked_sub(1)?)?,
                 );
-                let bits = self.schema.bits_row(n).filter(|&b| b < parts.len());
+                let bits = (self.schema.bits_row(n)).filter(|&b| is_shown(parts.get(b)));
                 Some((r, first.union(*last), d.row_scale(r, grid.per), bits))
             })
             .collect();
@@ -732,12 +794,12 @@ impl Track<'_> {
     }
 
     /// The column of `grid` the track counts items in nearest `x`, within a few points, as
-    /// `density_bins` draws them, its rows numbered in `items` left out: the column's axis ticks.
+    /// `density_bins` draws them, its rows numbered in `apart` left out: the column's axis ticks.
     fn counted_column(
         &self,
         s: &Scale,
         grid: &Grid,
-        items: &[usize],
+        apart: &[usize],
         x: f32,
     ) -> Option<(f64, f64)> {
         let d = self.density;
@@ -746,7 +808,7 @@ impl Track<'_> {
             return None;
         }
         let rows: Vec<(usize, present::RowScale)> = (d.rows().iter().enumerate())
-            .filter(|(_, n)| !items.contains(n))
+            .filter(|(_, n)| !apart.contains(n))
             .map(|(r, _)| (r, d.row_scale(r, grid.per)))
             .collect();
         let span = |k: i64| {
@@ -789,8 +851,9 @@ impl Track<'_> {
     }
 
     /// The items of `meeting`, which meet the window, from `store`: boxes with the fullest label
-    /// that fits, its linked fields read from `store`, conditions outlined in the attention ink,
-    /// and in their bits rows their spanned fields and elements, each on the lane `kept` lays it on.
+    /// that fits, or beside a box too narrow for one where the next begins past the words, its
+    /// linked fields read from `store`, conditions outlined in the attention ink, and in their bits
+    /// rows their spanned fields and elements, each on the lane `kept` lays it on.
     /// What `click`, a point clicked this frame, the pointer and `self.under` hit of them.
     #[expect(clippy::too_many_arguments, reason = "each is the frame's own")]
     fn items<'s>(
@@ -812,6 +875,9 @@ impl Track<'_> {
         // On what shows of the track, and not on a menu over it.
         let pointer = pointer.filter(|_| ui.rect_contains_pointer(ui.clip_rect()));
         let least = Least::new(ui);
+        // The last box of each lane, where it's too narrow for its words: the next on the lane, as
+        // items come in time order, says how far they can run beside it.
+        let mut bare: Vec<Option<(Rect, &Item)>> = vec![None; lanes.len()];
         let mut laid = present::Lanes::new(lanes.len(), &self.rows);
         let ticks = |i: &Item| (axis(i.start), axis(i.end.unwrap_or(self.settled)));
         // Where a row has more than one lane, the items are laid through the lanes kept, ahead of
@@ -835,17 +901,22 @@ impl Track<'_> {
                 None => laid.place(item.id.kind, start, end),
             };
             let x = s.across(start, end);
+            let row = lanes[lane.unwrap_or(laid.row(item.id.kind).start)];
+            if !is_shown(Some(&row)) {
+                continue;
+            }
             let Some(lane) = lane else {
                 // Every lane of its row holds an item it overlaps: an overflow mark over the
                 // first lane instead of a box.
-                let top = lanes[laid.row(item.id.kind).start].top();
                 shapes.push(Shape::line_segment(
-                    [pos2(x.min, top), pos2(x.min, top + PAD)],
+                    [pos2(x.min, row.top()), pos2(x.min, row.top() + PAD)],
                     Stroke::new(1.0, p.attention_ink),
                 ));
                 continue;
             };
-            let row = lanes[lane];
+            if let Some(before) = bare[lane].take() {
+                self.beside(ui, &least, store, before, x.min, shapes);
+            }
             let r = Rect::from_x_y_ranges(x, row.top() + PAD..=row.bottom() - PAD);
             if pointer.is_some_and(|q| r.contains(q)) {
                 shapes.push(Shape::rect_filled(r, 2.0, p.wash));
@@ -866,49 +937,108 @@ impl Track<'_> {
             let mut room = r.width() - 2.0 * PAD;
             let cut = item.cut.is_some() && s.x(end) <= s.right;
             if cut || present::unknown_end(item, self.provisional) {
-                let edge = r.shrink((stroke.width / 2.0).min(r.width() / 2.0));
-                let mid = edge.right_center();
-                shapes.push(Shape::line(
-                    vec![
-                        mid - vec2(0., PAD),
-                        edge.right_top(),
-                        edge.left_top(),
-                        edge.left_bottom(),
-                        edge.right_bottom(),
-                        mid + vec2(0., PAD),
-                    ],
-                    stroke,
-                ));
-                let mark = ui.painter().layout_no_wrap(
-                    if cut { "/" } else { "?" }.into(),
-                    p.labels.clone(),
-                    p.ink,
-                );
-                if mark.size().x <= room {
-                    let at = Align2::RIGHT_CENTER
-                        .anchor_size(r.right_center() - vec2(PAD, 0.), mark.size());
-                    room -= mark.size().x + PAD;
-                    shapes.push(Shape::galley(at.min, mark, p.ink));
-                }
+                let mark = if cut { "/" } else { "?" };
+                room -= self.open_box(ui, r, stroke, mark, shapes);
             } else {
                 shapes.push(Shape::rect_stroke(r, 2.0, stroke, egui::StrokeKind::Inside));
             }
-            // A box narrower than any glyph holds no label: none is formatted or laid out.
-            if least.holds(room, &p.labels) {
-                let lay = |s: String| ui.painter().layout_no_wrap(s, p.labels.clone(), p.ink);
-                let labels = present::candidates(self.schema, self.labels, store, item);
-                let width = |g: &std::sync::Arc<egui::Galley>| g.size().x;
-                if let Some(galley) = present::first_fitting(labels, room, lay, width) {
+            match self.words(ui, &least, store, item, room, p.ink) {
+                Some(galley) => {
                     let at = pos2(r.left() + PAD, r.center().y - galley.size().y / 2.0);
                     shapes.push(Shape::galley(at, galley, p.ink));
                 }
+                None => bare[lane] = Some((r, item)),
             }
             let bits = (self.schema.kind(item.id.kind)).and_then(|k| self.schema.bits_row(k.row));
-            if let Some(&prow) = bits.and_then(|b| parts.get(b)) {
+            if let Some(&prow) = (bits.and_then(|b| parts.get(b))).filter(|r| is_shown(Some(r))) {
                 self.parts_of(ui, s, item, prow, &least, shapes);
             }
         }
+        for last in bare.into_iter().flatten() {
+            self.beside(ui, &least, store, last, s.right, shapes);
+        }
         hit
+    }
+
+    /// The box `r` of an item whose end isn't known, open at its right with `mark` there where it
+    /// fits: how much of the box's room the mark takes.
+    fn open_box(
+        &self,
+        ui: &Ui,
+        r: Rect,
+        stroke: Stroke,
+        mark: &str,
+        shapes: &mut Vec<Shape>,
+    ) -> f32 {
+        let p = self.palette;
+        let edge = r.shrink((stroke.width / 2.0).min(r.width() / 2.0));
+        let mid = edge.right_center();
+        shapes.push(Shape::line(
+            vec![
+                mid - vec2(0., PAD),
+                edge.right_top(),
+                edge.left_top(),
+                edge.left_bottom(),
+                edge.right_bottom(),
+                mid + vec2(0., PAD),
+            ],
+            stroke,
+        ));
+        let mark = (ui.painter()).layout_no_wrap(mark.into(), p.labels.clone(), p.ink);
+        if mark.size().x > r.width() - 2.0 * PAD {
+            return 0.0;
+        }
+        let right = r.right_center() - vec2(PAD, 0.);
+        let at = Align2::RIGHT_CENTER.anchor_size(right, mark.size());
+        let taken = mark.size().x + PAD;
+        shapes.push(Shape::galley(at.min, mark, p.ink));
+        taken
+    }
+
+    /// An item's words to the right of its box `r`, too narrow for them, where they end before
+    /// `next`.
+    fn beside(
+        &self,
+        ui: &Ui,
+        least: &Least<'_>,
+        store: &std::collections::BTreeMap<Id, Item>,
+        (r, item): (Rect, &Item),
+        next: f32,
+        shapes: &mut Vec<Shape>,
+    ) {
+        let (p, from) = (self.palette, r.right() + PAD);
+        let room = next - PAD - from;
+        if room <= 0.0 {
+            return;
+        }
+        let ink = match condition(item) {
+            true => p.attention_ink,
+            false => p.ink_2,
+        };
+        if let Some(galley) = self.words(ui, least, store, item, room, ink) {
+            let at = pos2(from, r.center().y - galley.size().y / 2.0);
+            shapes.push(Shape::galley(at, galley, ink));
+        }
+    }
+
+    /// The fullest of `item`'s labels that `room` points hold, in `ink`. Where they hold no glyph
+    /// none is formatted or laid out.
+    fn words(
+        &self,
+        ui: &Ui,
+        least: &Least<'_>,
+        store: &std::collections::BTreeMap<Id, Item>,
+        item: &Item,
+        room: f32,
+        ink: egui::Color32,
+    ) -> Option<std::sync::Arc<egui::Galley>> {
+        let labels = &self.palette.labels;
+        if !least.holds(room, labels) {
+            return None;
+        }
+        let lay = |s: String| ui.painter().layout_no_wrap(s, labels.clone(), ink);
+        let texts = present::candidates(self.schema, self.labels, store, item);
+        present::first_fitting(texts, room, lay, |g| g.size().x)
     }
 
     /// An item's spanned fields, each its stretch with its value where it fits; where its

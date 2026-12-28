@@ -276,8 +276,11 @@ fn the_list_follows_the_view() {
     };
     let (list, view) = order(&mut app);
     assert!(list[0] < list[1] && view[0] < view[1]);
-    for events in [vec![key(egui::Key::ArrowUp)], vec![], vec![]] {
-        frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
+    frame(&mut app, &ctx, vec![key(egui::Key::ArrowUp)], false, None)
+        .drop_without_applying_deltas();
+    // The rows slide to their places.
+    for _ in 0..30 {
+        quiet(&mut app, &ctx);
     }
     let (list, view) = order(&mut app);
     assert!(list[1] < list[0], "the list: {list:?}");
@@ -359,7 +362,12 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
     let offered = menu(&mut app, "Move analog_1,");
     assert_eq!(
         offered,
-        ["Rename…", "Add a sensor's reading from it…", "Hide"]
+        [
+            "Rename…",
+            "Add a sensor's reading from it…",
+            "Fit its values",
+            "Hide"
+        ]
     );
     press(&mut app, &ctx, "Rename…");
     quiet(&mut app, &ctx);

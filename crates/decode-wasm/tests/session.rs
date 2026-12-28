@@ -357,9 +357,10 @@ fn a_session_binds_a_sidecars_tables_and_says_what_each_analysis_is() {
     assert_eq!(analyses[0]["bits"], json!([["bits", [0, 1, 2, 3, 4]]]));
     assert_eq!(analyses[1]["reads"], 0);
     assert_eq!(analyses[1]["bits"], json!([]));
-    // SWD's rows are a lane each; ADIv5's one row takes two, where two AP reads overlap.
-    assert_eq!(analyses[0]["spans"], json!([]));
-    assert_eq!(analyses[1]["spans"], json!([[0, 2]]));
+    // ADIv5's one row takes two lanes, where two AP reads overlap.
+    assert_eq!(analyses[1]["listed"], json!([[0, 2, null, null]]));
+    assert_eq!(analyses[1]["lead"], 0);
+    assert_eq!(analyses[0]["kindLanes"][0], analyses[0]["listed"][0][0]);
     assert_eq!(a["record"], "read");
     assert_eq!(analyses[0]["record"], "decode record: in use");
     assert_eq!(analyses[0]["held"], true);
@@ -4525,22 +4526,48 @@ fn a_span_ahead_of_the_pass_waits_for_it_then_lists() {
 /// Runs `s`'s find to its end as the worker does, fetching each piece's plan into `held` before the
 /// find reads it; the bytes each piece fetched, and where it ended.
 fn find_over(s: &mut Session, held: &Held, bytes: &[u8]) -> Vec<(u64, f64)> {
+    pieces_over(
+        (s, held, bytes),
+        |s| (s.finding()["over"] != false, s.find_waits()),
+        |s| s.find_plan().unwrap(),
+        |s, _, to| s.find_on(to),
+    )
+}
+
+/// Runs `s`'s errors to their end, as `find_over` does its find.
+fn errors_over(s: &mut Session, held: &Held, bytes: &[u8]) -> Vec<(u64, f64)> {
+    pieces_over(
+        (s, held, bytes),
+        |s| (s.errors()["over"] != false, s.errors_wait()),
+        |s| s.errors_plan().unwrap(),
+        |s, plan, to| s.errors_on(plan["analysis"].as_u64().unwrap() as usize, to),
+    )
+}
+
+/// Steps `s` until what reads in pieces is over, fetching what `plan` gives and handing it `on`
+/// each time it waits; `stands` says whether it's over, and whether it waits.
+fn pieces_over(
+    (s, held, bytes): (&mut Session, &Held, &[u8]),
+    stands: impl Fn(&Session) -> (bool, bool),
+    plan: impl Fn(&Session) -> Value,
+    on: impl Fn(&mut Session, &Value, i64),
+) -> Vec<(u64, f64)> {
     let mut pieces = vec![];
     for _ in 0..10_000 {
-        settle(s, |s| s.find_waits());
-        if s.finding()["over"] != false {
+        settle(s, |s| stands(s).1);
+        if stands(s).0 {
             return pieces;
         }
-        let to = std::cell::Cell::new(0.0);
+        let mut ready = Value::Null;
         let (fetched, _) = fetch_rounds(held, bytes, || {
-            let plan = s.find_plan().unwrap();
-            to.set(plan["to"].as_f64().unwrap_or(0.0));
-            plan
+            ready = plan(s);
+            ready.clone()
         });
-        pieces.push((fetched, to.get()));
-        s.find_on(to.get() as i64);
+        let to = ready["to"].as_f64().unwrap_or(0.0);
+        pieces.push((fetched, to));
+        on(s, &ready, to as i64);
     }
-    panic!("never over: {}", s.finding());
+    panic!("never over");
 }
 
 /// The rows a find has found: each one's key and what it says.
@@ -4775,6 +4802,206 @@ fn a_find_behind_the_pass_fetches_nothing_of_its_own() {
     let (none, _, alone) = reads("");
     assert_eq!(none, Value::Null);
     assert_eq!(reads("read"), (json!(4000), 0, alone));
+}
+
+/// `swd_bits(reads)` with a transfer answered FAULT before each DRW read that `at` names.
+fn faulted(reads: u32, at: &[usize]) -> Vec<bool> {
+    let (mut bits, starts) = swd_bits(reads);
+    for k in at.iter().rev() {
+        // A DRW read's request, its turnaround, FAULT, the turnaround back, and two idle cycles.
+        let asked = [true, true, true, false, true, true, false, true, true];
+        let fault = [false, false, true, true, false, false];
+        let start = starts[3 + 2 * k];
+        bits.splice(start..start, asked.into_iter().chain(fault));
+    }
+    bits
+}
+
+/// `recipe` bound over `bits` in many blocks, in a file with its decode record; with what an open
+/// fetches held, and the errors asked for.
+fn errors_of(bits: &[bool], recipe: &str, with: BindWith) -> (Arc<Served>, Arc<Held>, Session) {
+    let bytes = recorded(&recorded_bits(bits, true, PERIOD), recipe);
+    let (served, held) = served(bytes);
+    let channels = ["SWCLK".to_owned(), "SWDIO".to_owned()];
+    opened_reading(&held, &served.bytes, &channels);
+    let mut s = Session::bind_with(Arc::clone(&held), &tables(recipe), vec![], with).unwrap();
+    s.find_errors();
+    (served, held, s)
+}
+
+fn twice() -> String {
+    format!("{SYNTHETIC}{}", SYNTHETIC.replace("wire", "again"))
+}
+
+/// The errors' rows: each one's analysis, key and what it says.
+fn error_rows(s: &Session) -> Vec<(u64, Value, String)> {
+    let page = s.error_rows(0..100_000);
+    let rows = page["rows"].as_array().unwrap();
+    assert_eq!(page["total"], rows.len());
+    (rows.iter())
+        .map(|r| {
+            let says = r["label"].as_str().unwrap().to_owned();
+            (r["analysis"].as_u64().unwrap(), r["key"].clone(), says)
+        })
+        .collect()
+}
+
+/// Three FAULTs in 12,000 reads, two next to each other and one far from them: with a decode record,
+/// the errors fetch the blocks around the two places, 31,675 bytes of the file's 5,836,905. They
+/// fetch none of a capture that holds none, and are over at once.
+#[test]
+fn the_errors_fetch_only_the_blocks_around_them() {
+    let (served, held, mut s) = errors_of(
+        &faulted(12_000, &[3_000, 3_002, 9_000]),
+        SYNTHETIC,
+        BindWith::default(),
+    );
+    let reads = served.count.load(Ordering::Relaxed);
+    let pieces = errors_over(&mut s, &held, &served.bytes);
+    let fetched: u64 = pieces.iter().map(|p| p.0).sum();
+    assert_eq!(pieces.len(), 2, "a piece for each place: {pieces:?}");
+    assert!(fetched > 0 && fetched < 40_000, "{fetched} bytes");
+    assert!(served.bytes.len() > 5_800_000);
+    assert_eq!(
+        served.count.load(Ordering::Relaxed),
+        reads,
+        "read unfetched"
+    );
+    assert_eq!(error_rows(&s).len(), 3);
+
+    let (_, _, s) = errors_of(&faulted(12_000, &[]), SYNTHETIC, BindWith::default());
+    let stands = s.errors();
+    assert_eq!(
+        (&stands["over"], &stands["found"]),
+        (&json!(true), &json!(0))
+    );
+    assert!(!s.errors_wait());
+    assert_eq!(s.errors_plan().unwrap()["analysis"], Value::Null);
+}
+
+/// Where errors lie all through a capture, they fetch it in pieces of no more bytes than asked for,
+/// and find those of one piece over the whole.
+#[test]
+fn errors_all_through_a_capture_fetch_it_in_bounded_pieces() {
+    let at: Vec<usize> = (0..2_000).step_by(10).collect();
+    let found = |find_bytes: u64| {
+        let with = BindWith {
+            find_bytes,
+            ..BindWith::default()
+        };
+        let (served, held, mut s) = errors_of(&faulted(2_000, &at), SYNTHETIC, with);
+        let pieces = errors_over(&mut s, &held, &served.bytes);
+        assert!(pieces.iter().all(|p| p.0 <= find_bytes), "{pieces:?}");
+        (pieces.len(), error_rows(&s))
+    };
+    let (whole, every) = found(1 << 20);
+    assert_eq!((whole, every.len()), (1, 200));
+    let (pieces, rows) = found(64 << 10);
+    assert!(pieces > 4, "{pieces} pieces");
+    assert_eq!(rows, every);
+}
+
+/// The rows as the page takes them: those of every analysis in order of time, a page at a time,
+/// each as a find gives the same item.
+#[test]
+fn the_errors_rows_name_their_analysis() {
+    let (served, held, mut s) =
+        errors_of(&faulted(600, &[100, 400]), &twice(), BindWith::default());
+    // None is found yet, and none lies before the first place the record's counts give.
+    let mut stands = s.errors();
+    let at = stands["at"].take().as_f64().unwrap();
+    assert_eq!(
+        stands,
+        json!({"n": 1, "found": 0, "full": false, "at": null, "over": false, "says": null})
+    );
+    errors_over(&mut s, &held, &served.bytes);
+    let rows = error_rows(&s);
+    let places: Vec<u64> = rows.iter().map(|r| r.0).collect();
+    assert_eq!(places, [0, 1, 0, 1]);
+    let page = s.error_rows(1..3);
+    assert!(at > 0.0 && at <= s.error_rows(0..1)["rows"][0]["start"].as_f64().unwrap());
+    assert_eq!(
+        (&page["total"], page["rows"].as_array().unwrap().len()),
+        (&json!(4), 2)
+    );
+    assert_eq!(page["header"], "time (ms)\tkind\tlabel\tmarked");
+    assert!(s.find("again", None, "fault to"));
+    find_over(&mut s, &held, &served.bytes);
+    let mut last = page["rows"][0].clone();
+    assert_eq!(
+        last.as_object_mut().unwrap().remove("analysis"),
+        Some(json!(1))
+    );
+    let found = s.found(&[], false, 0..1, None);
+    assert_eq!(found["rows"][0], last);
+}
+
+/// The errors go on over a changed decode: found again for a setting, for a view that keeps half
+/// the capture, and for what a removal leaves.
+#[test]
+fn a_changed_decode_finds_its_errors_again() {
+    let (served, held, mut s) =
+        errors_of(&faulted(600, &[100, 400]), &twice(), BindWith::default());
+    errors_over(&mut s, &held, &served.bytes);
+    let before = error_rows(&s);
+    let n = s.errors()["n"].clone();
+    s.change(&json!({"remove": "wire"})).unwrap();
+    assert_ne!(s.errors()["n"], n);
+    errors_over(&mut s, &held, &served.bytes);
+    let left: Vec<_> = (before.iter().filter(|r| r.0 == 1))
+        .map(|(_, key, says)| (0, key.clone(), says.clone()))
+        .collect();
+    assert_eq!(error_rows(&s), left);
+    let n = s.errors()["n"].clone();
+    let again = SYNTHETIC.replace("wire", "again");
+    s.set_recipe(&with_turnaround(&again, 2)).unwrap();
+    assert_ne!(s.errors()["n"], n);
+    assert_eq!(s.errors()["at"], 0.0);
+    errors_over(&mut s, &held, &served.bytes);
+    assert_ne!(error_rows(&s), left, "read on another turnaround");
+    s.set_recipe(&with_turnaround(&again, 1)).unwrap();
+    s.set_shape(vec![shaped("SWCLK", 0, Some((0, 7_000_000)))])
+        .unwrap();
+    errors_over(&mut s, &held, &served.bytes);
+    assert_eq!(error_rows(&s), left[..1]);
+}
+
+/// While a find reads, the errors ask for nothing, so that the worker fetches for the find alone.
+#[test]
+fn the_errors_ask_for_no_bytes_while_a_find_reads() {
+    let (served, held, mut s) =
+        errors_of(&faulted(600, &[100, 400]), SYNTHETIC, BindWith::default());
+    assert!(s.errors_wait());
+    assert!(s.find("wire", None, "read"));
+    settle(&mut s, |s| s.find_waits());
+    assert!(s.find_waits() && !s.errors_wait());
+    assert_eq!(s.errors_plan().unwrap()["to"], Value::Null);
+    find_over(&mut s, &held, &served.bytes);
+    assert!(s.errors_wait());
+    errors_over(&mut s, &held, &served.bytes);
+    assert_eq!(error_rows(&s).len(), 2);
+}
+
+/// Without a decode record the errors read what the pass has just read, which reads the whole.
+#[test]
+fn the_errors_behind_the_pass_fetch_nothing_of_their_own() {
+    let bytes = recorded_bits(&faulted(2_000, &[500, 1_500]), true, PERIOD);
+    let read = |errors: bool| {
+        let (served, held) = served(bytes.clone());
+        let mut s = Session::bind(Arc::clone(&held), &tables(SYNTHETIC), vec![]).unwrap();
+        let mut fetched = 0;
+        if errors {
+            s.find_errors();
+            fetched = (errors_over(&mut s, &held, &bytes).iter())
+                .map(|p| p.0)
+                .sum();
+            assert_eq!(error_rows(&s).len(), 2);
+        }
+        settle(&mut s, |_| false);
+        let reads = served.reads.lock().unwrap();
+        (fetched, reads.iter().map(|r| r.1).sum::<usize>())
+    };
+    assert_eq!(read(true), read(false));
 }
 
 /// An analysis's form saves its ports and settings as one change: both made, or the whole

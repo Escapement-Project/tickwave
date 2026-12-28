@@ -367,7 +367,7 @@ impl Capture {
         let visible = &stored.shown;
         let mut order = visible.clone();
         order.extend((0..channels.len()).filter(|index| !visible.contains(index)));
-        let rows = Rows::new(&channels, order, visible);
+        let rows = Rows::new(&channels, order, visible, Y::Whole);
         let mut state = ViewState::default();
         state.window = stored.window();
 
@@ -1024,12 +1024,12 @@ impl Capture {
         }
     }
 
-    /// Puts the rows of `first` first in a recording just opened, whose traces are all fitted.
+    /// Puts the rows of `first` first in a recording just opened, whose traces' scales are as they start.
     fn order_first(&mut self, first: Vec<usize>) {
         let shown: Vec<usize> = self.rows.shown().collect();
         self.rows.put_first(first);
         let order = std::mem::take(&mut self.rows.order);
-        self.rows = Rows::new(&self.channels, order, &shown);
+        self.rows = Rows::new(&self.channels, order, &shown, self.rows.scale);
     }
 
     /// `fields`, kept from another list, on this one: each channel shown as its row is taken.
@@ -1143,7 +1143,7 @@ impl Capture {
         let shows: Vec<usize> = (taken.iter())
             .filter_map(|&(c, taken)| taken.then_some(c))
             .collect();
-        let mut rows = Rows::new(&self.channels, order, &shows);
+        let mut rows = Rows::new(&self.channels, order, &shows, self.rows.scale);
         for was in &shown.rows.traces {
             let trace = (rows.traces.iter_mut()).find(|t| Some(t.channel) == now(was.channel));
             if let Some(trace) = trace {
@@ -1158,6 +1158,7 @@ impl Capture {
         self.rows = rows;
         self.cursors = std::mem::take(&mut shown.cursors);
         self.tabs = shown.tabs;
+        self.decoding.open(shown.decoding.opened().to_vec());
         self.annotating.editor_open = shown.annotating.editor_open;
         if self.annotating.editor_open || self.annotating.sidecar.is_some() {
             self.open_document(ctx);
@@ -1202,7 +1203,7 @@ impl Capture {
     /// in the order, and the list follows.
     fn follow_shape(&mut self, change: ShapeChange) {
         if let ShapeChange::Reordered { channel, before } = change {
-            self.rows.move_to(channel, before);
+            self.rows.move_to(&[channel], before);
         }
         if let Some(shaping) = self.stage.shaping_mut() {
             shaping.follow(change, &self.rows.order);
@@ -1218,9 +1219,11 @@ impl Capture {
         }
     }
 
-    /// Has the panel as `shown` was left with it, as it gives this capture its place.
+    /// Has the panel as `shown` was left with it, and its decoders opened, as it gives this capture
+    /// its place.
     pub fn carry_view(&mut self, shown: &Capture) {
         self.tabs = shown.tabs;
+        self.decoding.open(shown.decoding.opened().to_vec());
     }
 
     /// The recording's title, or its file's name where it has none: the details' first row.
@@ -1237,6 +1240,7 @@ impl Capture {
     /// come back and each trace stays fitted until the reader moves it.
     pub fn keep_fitted(&mut self, on: bool) {
         self.fitted = on;
+        self.rows.scale = if on { Y::Fit } else { Y::Whole };
         if on {
             for trace in &mut self.rows.traces {
                 trace.y = Y::Fit;
@@ -1410,16 +1414,11 @@ impl Capture {
             .auto_shrink([true, false])
             .scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR)
             .show(ui, |ui| {
-                let tracks = self
-                    .decoding
-                    .decode
-                    .as_ref()
-                    .map_or(0.0, |(d, _)| d.tracks_height());
-                let place = match tracks > 0.0 {
-                    true => Place::Host {
+                let place = match self.decoding.running().analyses.is_empty() {
+                    true => Place::Nowhere,
+                    false => Place::Host {
                         drawn: tab == Some(Tab::Decoders),
                     },
-                    false => Place::Nowhere,
                 };
                 let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
                 let names: Vec<(usize, &str)> =
@@ -1432,6 +1431,7 @@ impl Capture {
                 )
                 .lanes(&self.rows.lanes)
                 .order(&self.rows.order)
+                .names_column(true)
                 .cursors(&mut self.cursors)
                 .press(press)
                 .motion(escapement_tickwave_desktop::motion(ui.ctx()))
@@ -1443,16 +1443,20 @@ impl Capture {
                 if let Some(shaping) = self.stage.shaping_mut() {
                     graph = graph.shaping(&mut shaping.shape).names(&names);
                 }
-                graph = graph.lanes_fill(height - tracks).reaches(height);
+                graph = graph.lanes_fill(height).reaches(height);
                 if has_trace {
-                    graph = graph.height(height - tracks);
+                    graph = graph.height(height);
                 }
                 // While the form is open, the lane stays, saying so where it holds nothing. Closed,
                 // it stays while the annotations hold any: `Notes::Annotated` alone keeps its first
                 // layout's decision, so a capture opened with none would lose the lane as the form
                 // that gave it its first note closes.
                 if self.annotating.editor_open {
-                    graph = graph.notes(Notes::Always).empty_notes(EMPTY_LANE);
+                    graph = graph.notes(Notes::Always);
+                    // A picture says nothing of where a note could go.
+                    if !self.picture.next() {
+                        graph = graph.empty_notes(EMPTY_LANE);
+                    }
                 } else if self.navigating.navigation.annotated() {
                     graph = graph.notes(Notes::Always);
                 }
@@ -1470,6 +1474,9 @@ impl Capture {
                     scroll_names(ui, &shown);
                     if let Some(change) = shown.shape_change {
                         self.follow_shape(change);
+                    }
+                    if let Some(moved) = &shown.rows_moved {
+                        self.rows.move_to(&moved.channels, moved.before);
                     }
                     if let Some(note) = &shown.clicked_note {
                         self.navigating
@@ -1516,19 +1523,14 @@ impl Capture {
             }
             (false, _) => {}
         }
-        // The graph and the tracks under it, as far as the window shows them.
-        let tracks = match (&self.decoding.decode, &self.folding.persistence) {
-            (Some((decode, _)), None) => decode.tracks_height(),
-            _ => 0.0,
-        };
         let shown = Graph::shown(&plot.inner);
         if let Some(shown) = &shown {
             let at = shown.ground.with_max_y(plot.inner_rect.bottom());
             ui.painter().set(ground, look::sheet(palette, at));
         }
-        let mut drawn =
+        // As far as the window shows them.
+        let drawn =
             (shown.filter(|s| s.persistence.is_none())).map_or(plot.inner.rect, |s| s.picture);
-        drawn.max.y += tracks;
         (self.picture).drawn(ui.ctx(), drawn.intersect(plot.inner_rect));
         Some(plot.inner)
     }

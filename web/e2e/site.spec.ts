@@ -2,8 +2,8 @@
 // /tickwave/. Expected values come from the converter's own report or by hand, not from the site.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { menuItems } from "./menus.ts";
 import { readFileSync } from "node:fs";
+import { unfold } from "./rows.ts";
 import { crc32 } from "node:zlib";
 
 const SITE = "/dist/site/";
@@ -279,11 +279,10 @@ test.describe("the viewer", () => {
     const options = () => page.locator("#table option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
     await expect.poll(options).toEqual(["", "rises", "transfers"]);
     expect(await told()).toEqual([["rises", "transfers"]]);
-    // SWD removed from its name's ⋯: the sidecar would no longer check, so it keeps the decoder.
+    // SWD removed: the sidecar would no longer check, so it keeps the decoder.
     await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
-    await view.locator(".track-name > button.name").and(view.getByRole("button", { name: "SWD", exact: true })).focus();
-    await view.getByRole("button", { name: "More for SWD", exact: true }).click();
-    await menuItems(view, "track").filter({ visible: true }).getByText("Remove", { exact: true }).click();
+    await view.getByRole("button", { name: "SWD", exact: true }).click();
+    await view.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
     await expect(page.locator("#edit-state")).toHaveText(`The decoders' change can't go into the sidecar: persistence 2 ("transfers"): anchor "wire/transfer": no analysis "wire"`);
     expect(await view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText)).toContain('id = "wire"');
     expect(await options()).toEqual(["", "rises", "transfers"]);
@@ -1351,12 +1350,12 @@ test.describe("the Open page as a viewer", () => {
     expect(box.y).toBeLessThan(130);
     expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
     const rows = view.locator('[part="row-handle"]');
-    await expect.poll(async () => (await boxOf(rows.nth(1))).y - (await boxOf(rows.nth(0))).y).toBe(84);
+    await expect(rows.nth(1)).toHaveAttribute("aria-valuenow", "84");
     // One the reader sets stays as they set it, though there is height to spare.
     const at = (await boxOf(rows.nth(0))).y;
     await rows.nth(0).press("ArrowUp");
     await expect.poll(async () => (await boxOf(rows.nth(0))).y).toBe(at - 4);
-    await expect.poll(async () => (await boxOf(rows.nth(1))).y - (await boxOf(rows.nth(0))).y).toBe(84);
+    await expect(rows.nth(1)).toHaveAttribute("aria-valuenow", "84");
   });
 
   test("a row's edge follows its handle where the rows share the height, those over it staying", async ({ page }) => {
@@ -1394,11 +1393,12 @@ test.describe("the Open page as a viewer", () => {
     await expect(view.locator(".plot")).toBeFocused();
     for (const _ of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) await rows.nth(0).press("Shift+ArrowDown");
     // Its annotations' lane is in, over the rows.
-    await expect.poll(() => page.locator("#view").evaluate((v) => v.scrollHeight - v.clientHeight)).toBeGreaterThan(60);
+    const rowsBox = view.locator(".scroll");
+    await expect.poll(() => rowsBox.evaluate((v) => v.scrollHeight - v.clientHeight)).toBeGreaterThan(60);
     const [bar, foot] = [view.locator(".toolbar"), view.locator(".readout")];
     const before = [await boxOf(bar), await boxOf(foot)];
     expect(before[1].y + before[1].height).toBeLessThanOrEqual(480);
-    expect(await page.locator("#view").evaluate((v) => (v.scrollTop = 60, v.scrollTop))).toBe(60);
+    expect(await rowsBox.evaluate((v) => (v.scrollTop = 60, v.scrollTop))).toBe(60);
     expect([await boxOf(bar), await boxOf(foot)]).toEqual(before);
     expect(await page.evaluate(() => scrollY)).toBe(0);
   });
@@ -1436,8 +1436,9 @@ test.describe("the Open page as a viewer", () => {
     await page.setViewportSize({ width: 1440, height: 560 });
     await expect.poll(foot).toBeLessThanOrEqual(560);
     // Rows taller than the window scroll beside it, and it keeps to what is in sight.
+    await unfold(view, "SWD");
     await view.locator('[part="row-handle"]').first().press("End");
-    await expect.poll(() => page.locator("#view").evaluate((v) => v.scrollHeight > v.clientHeight)).toBe(true);
+    await expect.poll(() => view.locator(".scroll").evaluate((v) => v.scrollHeight > v.clientHeight)).toBe(true);
     await page.waitForTimeout(300);
     expect(await foot()).toBeLessThanOrEqual(560);
   });

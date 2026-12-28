@@ -3,7 +3,7 @@
 // group, and handles at a channel's data's ends trim it. It holds the shape, the alignments and
 // the controls; the view gives it the plot and the recording.
 
-import { channelsText, parseChannels } from "../attributes.ts";
+import { parseChannels } from "../attributes.ts";
 import { browserKey } from "../keys.ts";
 import { formatInterval } from "../readouts.ts";
 import type { Plot } from "../render/plot.ts";
@@ -65,9 +65,11 @@ export interface ShapingHost {
   layout(): void;
   /** Moves the window by `ticks`, at once, held to the recording. */
   pan(ticks: number): void;
-  /** The element's `channels` attribute, and setting it. */
+  /** The element's `channels` attribute. */
   channels(): string | null;
-  setChannels(names: string): void;
+  /** Moves the row of channel `channel`, with what it belongs to, to the plot's `y` or by places
+   * among the others, by rewriting `channels`: `ordered` hears of one that moved. */
+  reorder(channel: number, to: { readonly y: number } | { readonly by: number }): void;
   /** The shape has settled, as a grip or a trim handle is let go or its key released, or a shape or
    * an alignment is set: what reads the recording shaped (`shaped`) may read it again. Never during
    * a drag. */
@@ -382,21 +384,9 @@ export class ShapingEditor {
     this.#host.plot.invalidate();
   }
 
-  /** Puts channel `channel`'s row at `to` among the rows, by rewriting `channels`; a grouped channel
-   * stays among its group's rows. */
-  #reorder(channel: number, to: number): void {
-    const l = this.#host.loaded();
-    if (!l) return;
-    const order = this.#host.plot.tracks.map((t) => t.index).filter((i) => i !== channel);
-    const g = this.#groupOf.get(channel);
-    let [lo, hi] = [0, order.length];
-    if (g !== undefined) {
-      const at = this.#host.plot.tracks.findIndex((t) => t.index === channel);
-      const mates = order.flatMap((i, k) => (this.#groupOf.get(i) === g ? [k] : []));
-      [lo, hi] = mates.length > 0 ? [mates[0], mates[mates.length - 1] + 1] : [at, at];
-    }
-    order.splice(Math.max(lo, Math.min(hi, to)), 0, channel);
-    this.#host.setChannels(channelsText(order.map((i) => l.info.channels[i].name)));
+  /** The reader moved channel `i`'s row among the others. */
+  ordered(i: number): void {
+    this.#shapeChanged("order", i);
   }
 
   /** Says the reader moved, trimmed or reordered channel `i`, or aligned group `group`: the whole
@@ -589,14 +579,7 @@ export class ShapingEditor {
       // Alt moves it freely; else an edge of it lands on another row's edge within a few pixels.
       this.#moveChannel(i, e.altKey ? to : this.#snapMove(i, to));
       if (this.#shaped?.offsets[i] !== offset) this.#shapeChanged("move", i);
-      // Up or down over another row: this one takes its place.
-      const y = this.#host.local(e).y;
-      const rows = this.#host.plot.layout?.rows ?? [];
-      const over = rows.findIndex((r) => y >= r.top && y < r.top + r.height);
-      if (over >= 0 && rows[over].track.index !== i) {
-        this.#reorder(i, over);
-        this.#shapeChanged("order", i);
-      }
+      this.#host.reorder(i, { y: this.#host.local(e).y });
       this.place();
     });
     const end = (e: PointerEvent) => {
@@ -611,21 +594,16 @@ export class ShapingEditor {
     g.addEventListener("keydown", (e) => {
       const s = this.#shaped;
       if (!s || browserKey(e)) return;
-      const at = this.#host.plot.tracks.findIndex((t) => t.index === i);
-      let change: "move" | "order";
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         const by = this.#keyStep(e.shiftKey, readingStep(this.#asLoaded!.info, [i]));
         this.#moveChannel(i, this.#own(i) + (e.key === "ArrowLeft" ? -1 : 1) * by);
-        change = "move";
         this.#settleAtRelease(e.key);
-      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
-        this.#reorder(i, at + (e.key === "ArrowUp" ? -1 : 1));
-        change = "order";
-      } else return;
+        this.place();
+        this.#shapeChanged("move", i);
+      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") this.#host.reorder(i, { by: e.key === "ArrowUp" ? -1 : 1 });
+      else return;
       e.preventDefault();
       e.stopPropagation();
-      this.place();
-      this.#shapeChanged(change, i);
     });
     return g;
   }

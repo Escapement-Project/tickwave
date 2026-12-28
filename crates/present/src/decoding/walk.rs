@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::reads::NotYet;
-use super::{Lane, NO_SUCH_ANALYSIS, Running};
+use super::{Lane, Listing, NO_SUCH_ANALYSIS, Running, planned};
 use escapement_tickwave_decode::{Id, Item, KindId, Span, WindowId};
 
 /// What a walk found since its host last asked (`Running::walked`).
@@ -62,6 +62,9 @@ pub(super) struct Pieces {
     pub deriving: Option<(WindowId, i64)>,
 }
 
+/// Where a chain's next piece ends on the axis, and the bytes it reads, each an offset and a length.
+pub(super) type PiecePlan = (i64, Vec<(u64, u32)>);
+
 impl Pieces {
     pub fn new(root: usize, at: i64) -> Self {
         Self {
@@ -77,6 +80,13 @@ impl Walk {
     fn reads(&self, root: usize, lanes: &[Lane]) -> bool {
         self.pieces.iter().any(|p| p.root == root)
             || self.waiting.iter().any(|&k| lanes[k].root == root)
+    }
+
+    /// Whether it has nothing left to read.
+    pub(super) fn over(&self) -> bool {
+        self.failed.is_some()
+            || self.waiting.is_empty()
+                && (self.pieces.iter()).all(|p| p.at >= self.axis.end && p.deriving.is_none())
     }
 }
 
@@ -168,8 +178,7 @@ impl Running {
         if !w.waiting.is_empty() {
             through = w.axis.start;
         }
-        let done = w.waiting.is_empty()
-            && (w.pieces.iter()).all(|p| p.at >= w.axis.end && p.deriving.is_none());
+        let done = w.over();
         let starts = (w.starts.iter_mut().enumerate())
             .filter(|(_, s)| !s.is_empty())
             .map(|(i, s)| (i, std::mem::take(s)))
@@ -285,6 +294,13 @@ impl Running {
         (p.at, p.deriving) = (end, None);
     }
 
+    /// Whether a window that a view shows, or the List's span, is being derived. The host reads on
+    /// for the newest chain first, so what a reader isn't looking at begins no piece meanwhile.
+    pub(super) fn derives_shown(&self) -> bool {
+        self.chains.iter().any(|c| c.pending.is_some())
+            || matches!(self.listed(), Some(Listing::Decoding(_)))
+    }
+
     /// Derives piece `p`'s next one towards `to` on the axis, where none is being derived and the
     /// counts reach one.
     pub(super) fn piece_next(&mut self, p: &mut Pieces, to: i64) -> Result<(), String> {
@@ -301,11 +317,67 @@ impl Running {
             end: map.first_at(end),
         };
         match self.derive_chain(root, span) {
+            // Begun in mid-stream, as where a checkpoint of the record doesn't read and the pass
+            // hasn't come so far: its items may be none of the capture's. The pass gets there.
+            Ok(derived) if derived.provisional => self.host.retire(derived.window),
             Ok(derived) => p.deriving = Some((derived.window, end)),
             Err(NotYet::Unread) => {}
             Err(NotYet::Failed(why)) => return Err(why),
         }
         Ok(())
+    }
+
+    /// The bytes that the next piece of wire analysis lane `root`'s chain reads, as `plan` gives a
+    /// window's, and where on the axis that piece ends: at `axis`'s end, or sooner where the bytes
+    /// that aren't `held` would be more than `bytes`, though never less than a piece can be. None,
+    /// to `axis`'s end, where the counts are less than a piece ahead: it reads right behind the
+    /// pass what that has just read.
+    pub(super) fn plan_piece(
+        &self,
+        root: usize,
+        axis: Range<i64>,
+        bytes: u64,
+        held: impl Fn(u64, u32) -> bool,
+    ) -> Result<PiecePlan, String> {
+        let (from, end) = (axis.start, axis.end);
+        let map = self.lanes[root].map;
+        let recorded = self.checkpoints(root).is_some();
+        let (mut to, mut uncounted) = (end, false);
+        // The last piece that read too much, and how much.
+        let mut past: Option<(u64, PiecePlan)> = None;
+        loop {
+            let span = Span {
+                start: map.first_at(from),
+                end: map.first_at(to),
+            };
+            let least = to.saturating_sub(from) <= 1;
+            match self.list_items(root, &(from..to), span) {
+                None if least => return Ok((end, vec![])),
+                None => uncounted = true,
+                Some(n) if n <= self.list_at_most || least => {
+                    if uncounted {
+                        return Ok((end, vec![]));
+                    }
+                    let (mut out, mut failed) = (vec![], None);
+                    self.plan_derive(root, span, recorded, &mut out, &mut failed);
+                    let ranges = planned(out, failed)?;
+                    let reads: u64 = (ranges.iter())
+                        .filter(|&&(o, l)| !held(o, l))
+                        .map(|&(_, l)| u64::from(l))
+                        .sum();
+                    // A shorter piece in the same blocks saves nothing.
+                    if let Some((_, piece)) = past.take_if(|(read, _)| *read == reads) {
+                        return Ok(piece);
+                    }
+                    if least || reads <= bytes {
+                        return Ok((to, ranges));
+                    }
+                    past = Some((reads, (to, ranges)));
+                }
+                Some(_) => uncounted = false,
+            }
+            to = from.midpoint(to);
+        }
     }
 
     /// Where the piece of wire analysis lane `root`'s chain from `at` ends, by its lanes' counts:
@@ -314,7 +386,7 @@ impl Running {
     /// nor a whole piece's end. The counts, and the context a derive starts from, reach all the way
     /// where the chain's pass is over or the record gives the chain whole, else to where its pass
     /// has read.
-    fn piece_end(&self, root: usize, at: i64, end: i64) -> Option<i64> {
+    pub(super) fn piece_end(&self, root: usize, at: i64, end: i64) -> Option<i64> {
         let lane = &self.lanes[root];
         let reach = match self.host.over(lane.id) || self.whole(root) {
             true => end,
@@ -414,10 +486,11 @@ pub(super) mod tests {
     use std::sync::atomic::AtomicBool;
 
     use super::*;
-    use crate::decoding::{BindFailure, DecodeOptions, Listing, SpanFor};
-    use escapement_tickwave_decode::Setting;
+    use crate::decoding::{BindFailure, DecodeOptions, Listing, Record, SpanFor};
     use escapement_tickwave_decode::recipe::Recipe;
-    use escapement_tickwave_view::format::decode::Footer;
+    use escapement_tickwave_decode::{Setting, record};
+    use escapement_tickwave_view::format::auxiliary;
+    use escapement_tickwave_view::format::decode::{DecodeError, Footer};
     use escapement_tickwave_view::format::header::{
         Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
     };
@@ -433,10 +506,14 @@ pub(super) mod tests {
 
     /// An SWD transfer's bits, one turnaround cycle and an OK acknowledge, then two idle bits: 48
     /// in all, as crates/bench writes them.
-    fn transfer(bits: &mut Vec<bool>, ap: bool, read: bool, addr: u32, data: u32) {
-        let (a2, a3) = (addr & 4 != 0, addr & 8 != 0);
-        let parity = ap ^ read ^ a2 ^ a3;
-        bits.extend([true, ap, read, a2, a3, parity, false, true]);
+    pub(in crate::decoding) fn transfer(
+        bits: &mut Vec<bool>,
+        ap: bool,
+        read: bool,
+        addr: u32,
+        data: u32,
+    ) {
+        request(bits, ap, read, addr);
         bits.extend([true, true, false, false]);
         if !read {
             bits.push(true);
@@ -449,17 +526,19 @@ pub(super) mod tests {
         bits.extend([false, false]);
     }
 
+    /// An SWD transfer's request, 8 bits.
+    pub(in crate::decoding) fn request(bits: &mut Vec<bool>, ap: bool, read: bool, addr: u32) {
+        let (a2, a3) = (addr & 4 != 0, addr & 8 != 0);
+        let parity = ap ^ read ^ a2 ^ a3;
+        bits.extend([true, ap, read, a2, a3, parity, false, true]);
+    }
+
     /// SWD on SWCLK and SWDIO at 40 MHz, as crates/bench's `swd_wires` writes it: a bit every 4
     /// ticks from tick 8, a line reset, DPIDR read, SELECT, CSW and TAR written, then DRW to
     /// `transfers` transfers in all, every third a read. Transfer `j`'s bits start at tick
     /// 280 + 192 `j`.
     pub(in crate::decoding) fn swd(transfers: u32) -> Vec<u8> {
-        let mut bits = vec![true; 60];
-        bits.extend([false; 8]);
-        transfer(&mut bits, false, true, 0x0, 0x2ba0_1477);
-        transfer(&mut bits, false, false, 0x8, 0);
-        transfer(&mut bits, true, false, 0x0, 0x2300_0012);
-        transfer(&mut bits, true, false, 0x4, 0x2000_0000);
+        let mut bits = connected();
         for k in 4..transfers {
             transfer(
                 &mut bits,
@@ -469,29 +548,93 @@ pub(super) mod tests {
                 k.wrapping_mul(2_654_435_761),
             );
         }
+        written(&[bits])
+    }
+
+    /// SWD's bits up to its fifth transfer: a line reset, DPIDR read, then SELECT, CSW and TAR
+    /// written.
+    pub(in crate::decoding) fn connected() -> Vec<bool> {
+        let mut bits = vec![true; 60];
+        bits.extend([false; 8]);
+        transfer(&mut bits, false, true, 0x0, 0x2ba0_1477);
+        transfer(&mut bits, false, false, 0x8, 0);
+        transfer(&mut bits, true, false, 0x0, 0x2300_0012);
+        transfer(&mut bits, true, false, 0x4, 0x2000_0000);
+        bits
+    }
+
+    /// `lines` at 40 MHz, a bit every 4 ticks from tick 8, each on a clock and a data channel of its
+    /// own: SWCLK and SWDIO, then SWCLK1 and SWDIO1.
+    pub(in crate::decoding) fn written(lines: &[Vec<bool>]) -> Vec<u8> {
         let timebase = Ratio::integer(40_000_000).unwrap();
-        let channels = ["SWCLK", "SWDIO"]
-            .map(|n| DeclaredChannel::new(n.into(), DeclaredKind::digital(false)))
-            .to_vec();
+        let channels = (0..lines.len())
+            .map(|n| if n == 0 { String::new() } else { n.to_string() })
+            .flat_map(|n| [format!("SWCLK{n}"), format!("SWDIO{n}")])
+            .map(|n| DeclaredChannel::new(n, DeclaredKind::digital(false)))
+            .collect::<Vec<_>>();
         let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
         let d = Declaration::new(timebase, channels, vec![source]).with_overview_shift(6);
         let mut w = Writer::new(d, WriteOptions::default()).unwrap();
         let mut file = w.take_output();
-        let mut level = false;
-        for (k, &b) in bits.iter().enumerate() {
+        let bits = lines.iter().map(Vec::len).max().unwrap();
+        for k in 0..bits {
             let at = 8 + k as i64 * 4;
             w.promise(at).unwrap();
-            if b != level {
-                w.edge(1, at).unwrap();
-                level = b;
+            for (n, line) in lines.iter().enumerate().filter(|(_, l)| k < l.len()) {
+                if line[k] != (k > 0 && line[k - 1]) {
+                    w.edge(2 * n + 1, at).unwrap();
+                }
+                w.edge(2 * n, at + 2).unwrap();
             }
-            w.edge(0, at + 2).unwrap();
             w.promise(at + 4).unwrap();
-            w.edge(0, at + 4).unwrap();
+            for (n, _) in lines.iter().enumerate().filter(|(_, l)| k < l.len()) {
+                w.edge(2 * n, at + 4).unwrap();
+            }
         }
-        let end = 16 + bits.len() as i64 * 4;
+        let end = 16 + bits as i64 * 4;
         file.extend(w.take_output());
-        file.extend(w.finish(end, &[end, end], Finish::default()).unwrap().tail);
+        let ends = vec![end; 2 * lines.len()];
+        file.extend(w.finish(end, &ends, Finish::default()).unwrap().tail);
+        file
+    }
+
+    /// `file` with the decode record of `recipe` in it, a checkpoint every `spacing` units of work.
+    pub(in crate::decoding) fn recorded(file: &[u8], recipe: &str, spacing: u64) -> Vec<u8> {
+        let rec = opened(file.to_vec(), None);
+        let recipe = Recipe::parse(recipe).unwrap();
+        let mut o = record::Options::default();
+        o.spacing = spacing;
+        let registry = escapement_tickwave_decoders::recipe::registry();
+        let w = record::write_with(&rec, &recipe, &registry, o).unwrap();
+        placed(file.to_vec(), &w.record)
+    }
+
+    /// `file`, whose decode record is of `WIRE`, with the last checkpoint before its middle zeroed,
+    /// so that it doesn't restore.
+    pub(in crate::decoding) fn half_broken(mut file: Vec<u8>) -> Vec<u8> {
+        let rec = opened(file.clone(), None);
+        let r = bound(&rec, &DecodeOptions::default());
+        let Record::Read { place, reading, .. } = &r.record else {
+            panic!("no record");
+        };
+        let half = reading.latest_at(r.lanes[0].id, rec.length() / 2).unwrap();
+        let (at, len) = reading.opened.frame_at(half.frame).unwrap();
+        file[(place.offset + at) as usize..][..len as usize].fill(0);
+        file
+    }
+
+    /// `file` with `record`, a decode record as it is stored, placed in it.
+    pub(in crate::decoding) fn placed(mut file: Vec<u8>, record: &[u8]) -> Vec<u8> {
+        let footer = Footer::parse(&file, file.len() as u64).unwrap();
+        let (at, len) = (footer.trailer.footer_offset, footer.trailer.footer_len);
+        let footer_record = &file[at as usize..][..len as usize];
+        let fetch = |at: u64, len: u32| -> Result<Vec<u8>, DecodeError> {
+            Ok(file[at as usize..][..len as usize].to_vec())
+        };
+        let placed =
+            auxiliary::place_decode_record(footer_record, &footer, Some(record), fetch).unwrap();
+        file.truncate(placed.keep as usize);
+        file.extend_from_slice(&placed.tail);
         file
     }
 

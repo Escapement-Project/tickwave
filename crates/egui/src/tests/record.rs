@@ -302,6 +302,8 @@ pub(super) fn view_through(
         None => Viewer::with_opener(&ctx, open, 64 << 20),
     }
     .unwrap();
+    let decode = start(&ctx);
+    let decoded = super::decode::all_open(decode.recipe());
     Harness::builder()
         .with_size(egui::vec2(width, 700.0))
         .build_ui_state(
@@ -328,8 +330,8 @@ pub(super) fn view_through(
                     window: Window::At(window),
                     ..ViewState::default()
                 },
-                decode: start(&ctx),
-                decoded: DecodeState::default(),
+                decode,
+                decoded,
                 lanes,
                 plot: None,
                 empty_notes: None,
@@ -387,7 +389,7 @@ fn drawn(v: &View) -> bool {
 /// Every shape the last frame painted, a text by its words, place and look rather than its
 /// glyphs, whose places in the font atlas depend on what each context drew before.
 pub(super) fn shapes(h: &Harness<'_, View>) -> Vec<String> {
-    (h.output().shapes.iter())
+    (super::flat(&h.output().shapes).iter())
         .map(|s| match &s.shape {
             egui::Shape::Text(t) => format!(
                 "{:?} text {:?} at {:?} size {:?} in {:?} {:?}",
@@ -403,24 +405,17 @@ pub(super) fn shapes(h: &Harness<'_, View>) -> Vec<String> {
         .collect()
 }
 
-/// Where two frames' shapes first differ, and how many each painted.
+/// Where two frames' shapes first differ, a little before it on, and how many each painted.
 fn differ(a: &[String], b: &[String]) -> String {
-    let at = a.iter().zip(b).position(|(x, y)| x != y);
-    let show = |s: Option<&String>| s.map_or_else(String::new, |s| s.chars().take(600).collect());
-    match at {
-        Some(k) => format!(
-            "{} and {} shapes, shape {k}:\n{}\n{}",
-            a.len(),
-            b.len(),
-            show(a.get(k)),
-            show(b.get(k))
-        ),
-        None => format!(
-            "{} and {} shapes, alike as far as both go",
-            a.len(),
-            b.len()
-        ),
-    }
+    let counts = format!("{} and {} shapes", a.len(), b.len());
+    let Some(k) = a.iter().zip(b).position(|(x, y)| x != y) else {
+        return format!("{counts}, alike as far as both go");
+    };
+    let alike = (a[k].chars().zip(b[k].chars())).take_while(|(x, y)| x == y);
+    let from = alike.count().saturating_sub(100);
+    let show = |s: &str| -> String { s.chars().skip(from).take(500).collect() };
+    let (x, y) = (show(&a[k]), show(&b[k]));
+    format!("{counts}, shape {k} from its character {from}:\n{x}\n{y}")
 }
 
 /// Wire analysis lane `k`'s analysis, whether its chain is held, and how far its forward run
@@ -782,13 +777,15 @@ fn bands_in_row(h: &Harness<'_, View>, row: &str) -> Vec<f32> {
     let named = texts_of_view(h).into_iter().find(|(t, _)| t == row);
     let (_, at) = named.unwrap_or_else(|| panic!("no row named {row}"));
     let plot = h.state().plot.expect("a plot laid out");
-    let mut out: Vec<f32> = (h.output().shapes.iter())
+    let mut out: Vec<f32> = (super::flat(&h.output().shapes).iter())
         .flat_map(|c| crate::track::tests::fills(&c.shape))
         .map(|(r, _)| r)
         .filter(|r| {
             r.top() < at.center().y
                 && at.center().y < r.bottom()
                 && r.height() > 0.5 * crate::track::ROW
+                // Not the rows' ground.
+                && r.height() < 2.0 * crate::track::ROW
                 && plot.left() <= r.left()
                 && r.right() <= plot.right()
         })
@@ -800,7 +797,7 @@ fn bands_in_row(h: &Harness<'_, View>, row: &str) -> Vec<f32> {
 
 /// Each text the last frame drew, with its rect.
 pub(super) fn texts_of_view(h: &Harness<'_, View>) -> Vec<(String, egui::Rect)> {
-    (h.output().shapes.iter())
+    (super::flat(&h.output().shapes).iter())
         .filter_map(|c| match &c.shape {
             egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect())),
             _ => None,
@@ -1579,7 +1576,7 @@ fn a_decoder_added_falls_back_for_its_chain_and_removed_takes_the_record_again()
         _ => 0,
     };
     assert!(counted(&h.state().decode) > 0, "MEM-AP decoded");
-    super::from_track_menu(&mut h, "MEM-AP", "Remove");
+    super::remove_decoder(&mut h, "MEM-AP");
     stepped(&mut h, "bound again", |v| lanes(&v.decode).len() == 2);
     let l = lanes(&h.state().decode);
     assert!(

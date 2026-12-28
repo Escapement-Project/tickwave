@@ -1,0 +1,280 @@
+//! Which rows a view has from top to bottom, before any has a height: its channels, and its
+//! decoders with the wires they read. Decoders that share a wire stand as one group under one set
+//! of wires. The web's (`web/src/rows.ts`) is held to the same table, testdata/view/rows.json.
+
+/// What the rows are laid out by, of an analysis.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Analysis {
+    /// The analysis it is stacked on, by its place; None for one that reads wires.
+    pub over: Option<usize>,
+    /// The channels it reads itself, by their places, in its ports' order.
+    pub wires: Vec<usize>,
+    /// Which of its bits rows draws the items of each of its rows, a row at a time: as long as it
+    /// has rows, and all None for one that is stacked.
+    pub bits: Vec<Option<usize>>,
+    /// The row that stands for it (`Schema::lead`).
+    pub lead: usize,
+}
+
+/// What a view has at one level: each is moved among the others as a whole.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Top {
+    /// A channel no decoder reads.
+    Channel(usize),
+    /// Analyses that share wires, near or far, each after the one it is stacked on.
+    Group(Vec<usize>),
+}
+
+/// What the reader has open, and where the view is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Open {
+    /// The analyses whose every row shows.
+    pub analyses: Vec<usize>,
+    /// The channels hidden, by their places.
+    pub hidden: Vec<usize>,
+    /// Whether the wires show whatever is folded, as they do in a page's article.
+    pub wires: bool,
+    /// The item a page cites, by its analysis and row: its group shows that row, the wires it was
+    /// read from and its bits, and one line for the rest.
+    pub cited: Option<(usize, usize)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Row {
+    Channel(usize),
+    /// A channel its group's decoders read.
+    Wire(usize),
+    /// Row `row` of `analysis`'s track, beside its name. `depth` is how many analyses it stands on.
+    Decoder {
+        analysis: usize,
+        row: usize,
+        depth: usize,
+    },
+    /// Another row of the track of the decoder above.
+    Track {
+        analysis: usize,
+        row: usize,
+    },
+    /// The analysis's bits row `bits`.
+    Bits {
+        analysis: usize,
+        bits: usize,
+    },
+    /// What the cited item's group has besides: its other analyses and wires.
+    More {
+        analyses: Vec<usize>,
+        wires: Vec<usize>,
+    },
+}
+
+/// The wire analysis `a` stands on, itself where it reads the wires.
+fn root(analyses: &[Analysis], mut a: usize) -> usize {
+    while let Some(under) = analyses[a].over {
+        a = under;
+    }
+    a
+}
+
+/// The view's `channels` in the recording's order, and its groups, each at the place of its first
+/// wire. Every wire of `analyses` is one of the channels.
+pub fn tops(channels: usize, analyses: &[Analysis]) -> Vec<Top> {
+    // The group each channel is of, and each group's wire analyses.
+    let mut of: Vec<Option<usize>> = vec![None; channels];
+    let mut groups: Vec<Vec<usize>> = vec![];
+    for (a, analysis) in analyses.iter().enumerate() {
+        if analysis.over.is_some() {
+            continue;
+        }
+        let g = groups.len();
+        groups.push(vec![a]);
+        for &w in &analysis.wires {
+            // Every group it shares a wire with becomes a part of its own.
+            if let Some(from) = of[w].filter(|&from| from != g) {
+                let moved = std::mem::take(&mut groups[from]);
+                groups[g].extend(moved);
+                of.iter_mut()
+                    .filter(|o| **o == Some(from))
+                    .for_each(|o| *o = Some(g));
+            }
+            of[w] = Some(g);
+        }
+    }
+    let mut out = vec![];
+    for (c, g) in of.iter().enumerate() {
+        match *g {
+            None => out.push(Top::Channel(c)),
+            Some(g) if of[..c].contains(&Some(g)) => {}
+            Some(g) => {
+                groups[g].sort_unstable();
+                let mut all = vec![];
+                groups[g]
+                    .iter()
+                    .for_each(|&r| stacked(analyses, r, &mut all));
+                out.push(Top::Group(all));
+            }
+        }
+    }
+    out
+}
+
+/// `a`, and each analysis that stands on it after the one it stands on, onto `out`.
+fn stacked(analyses: &[Analysis], a: usize, out: &mut Vec<usize>) {
+    out.push(a);
+    for (over, analysis) in analyses.iter().enumerate() {
+        if analysis.over == Some(a) {
+            stacked(analyses, over, out);
+        }
+    }
+}
+
+impl Top {
+    /// Its rows, with `open` as the reader has it.
+    pub fn rows(&self, analyses: &[Analysis], open: &Open) -> Vec<Row> {
+        let group = match self {
+            Self::Channel(c) if open.hidden.contains(c) => return vec![],
+            Self::Channel(c) => return vec![Row::Channel(*c)],
+            Self::Group(all) => all,
+        };
+        let mut wires = vec![];
+        for &w in group.iter().flat_map(|&a| &analyses[a].wires) {
+            if !wires.contains(&w) && !open.hidden.contains(&w) {
+                wires.push(w);
+            }
+        }
+        if let Some((a, row)) = open.cited.filter(|(a, _)| group.contains(a)) {
+            return cited(analyses, group, &wires, a, row);
+        }
+        let one = |a: usize| track(analyses, a, open.analyses.contains(&a));
+        let shown = wires.into_iter().map(Row::Wire);
+        match group[..] {
+            // Alone on its wires, they fold away under it.
+            [a] if !open.wires => {
+                let mut rows = one(a);
+                if open.analyses.contains(&a) {
+                    rows.splice(1..1, shown);
+                }
+                rows
+            }
+            _ => shown.chain(group.iter().flat_map(|&a| one(a))).collect(),
+        }
+    }
+}
+
+/// How many analyses `a` stands on.
+fn depth(analyses: &[Analysis], a: usize) -> usize {
+    std::iter::successors(analyses[a].over, |&u| analyses[u].over).count()
+}
+
+/// The rows of `a`'s track: the one that stands for it, and where it is `open`, the others in
+/// their order and its bits.
+fn track(analyses: &[Analysis], a: usize, open: bool) -> Vec<Row> {
+    let of = &analyses[a];
+    let lead = Row::Decoder {
+        analysis: a,
+        row: of.lead,
+        depth: depth(analyses, a),
+    };
+    if !open {
+        return vec![lead];
+    }
+    let others = (0..of.bits.len()).filter(|&row| row != of.lead);
+    let mut bits: Vec<usize> = of.bits.iter().flatten().copied().collect();
+    bits.sort_unstable();
+    bits.dedup();
+    std::iter::once(lead)
+        .chain(others.map(|row| Row::Track { analysis: a, row }))
+        .chain(bits.into_iter().map(|bits| Row::Bits { analysis: a, bits }))
+        .collect()
+}
+
+/// The rows of a `group` around a cited item in row `row` of `a`, of its `wires` those `a` was
+/// read from.
+fn cited(
+    analyses: &[Analysis],
+    group: &[usize],
+    wires: &[usize],
+    a: usize,
+    row: usize,
+) -> Vec<Row> {
+    let own = &analyses[root(analyses, a)].wires;
+    let (near, far): (Vec<usize>, Vec<usize>) = wires.iter().partition(|w| own.contains(w));
+    let others: Vec<usize> = group.iter().copied().filter(|&o| o != a).collect();
+    let mut rows: Vec<Row> = near.into_iter().map(Row::Wire).collect();
+    rows.push(Row::Decoder {
+        analysis: a,
+        row,
+        depth: 0,
+    });
+    let bits = analyses[a].bits.get(row).copied().flatten();
+    rows.extend(bits.map(|bits| Row::Bits { analysis: a, bits }));
+    if !others.is_empty() {
+        rows.push(Row::More {
+            analyses: others,
+            wires: far,
+        });
+    }
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn places(v: &Value) -> Vec<usize> {
+        let all = v.as_array().into_iter().flatten();
+        all.map(|n| n.as_u64().unwrap() as usize).collect()
+    }
+
+    fn analysis(v: &Value) -> Analysis {
+        let place = |v: &Value| v.as_u64().map(|n| n as usize);
+        Analysis {
+            over: place(&v["over"]),
+            wires: places(&v["wires"]),
+            bits: v["bits"].as_array().unwrap().iter().map(place).collect(),
+            lead: place(&v["lead"]).unwrap_or(0),
+        }
+    }
+
+    fn said(row: &Row) -> Value {
+        match row {
+            Row::Channel(c) => json!(["channel", c]),
+            Row::Wire(c) => json!(["wire", c]),
+            Row::Decoder {
+                analysis,
+                row,
+                depth,
+            } => json!(["decoder", analysis, row, depth]),
+            Row::Track { analysis, row } => json!(["track", analysis, row]),
+            Row::Bits { analysis, bits } => json!(["bits", analysis, bits]),
+            Row::More { analyses, wires } => json!(["more", analyses, wires]),
+        }
+    }
+
+    /// The rows as testdata/view/rows.json gives them, which the web's are held to too.
+    #[test]
+    fn a_views_rows_are_those_of_the_shared_table() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/view/rows.json");
+        let table: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let mut failures = vec![];
+        for case in table["cases"].as_array().unwrap() {
+            let view = &table["views"][case["view"].as_str().unwrap()];
+            let all = view["analyses"].as_array().unwrap();
+            let analyses: Vec<Analysis> = all.iter().map(analysis).collect();
+            let cited = places(&case["cited"]);
+            let open = Open {
+                analyses: places(&case["open"]),
+                hidden: places(&case["hidden"]),
+                wires: case["wires"] == true,
+                cited: (!cited.is_empty()).then(|| (cited[0], cited[1])),
+            };
+            let tops = tops(view["channels"].as_u64().unwrap() as usize, &analyses);
+            let rows: Vec<Row> = tops.iter().flat_map(|t| t.rows(&analyses, &open)).collect();
+            let got = Value::Array(rows.iter().map(said).collect());
+            if got != case["rows"] {
+                failures.push(format!("{}:\n  {got}\n  {}", case["name"], case["rows"]));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+}

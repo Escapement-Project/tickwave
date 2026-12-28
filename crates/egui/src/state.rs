@@ -24,6 +24,10 @@ pub enum Window {
 pub enum Y {
     /// What the window shows, with zero where the graph includes it, and a margin.
     Fit,
+    /// The channel's least to greatest value over the whole recording, rounded out, with zero where
+    /// the graph includes it: the same whatever the window shows. It grows with a recording being
+    /// written.
+    Whole,
     Fixed {
         low: f64,
         high: f64,

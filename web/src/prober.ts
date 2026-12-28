@@ -21,7 +21,7 @@ import {
 } from "./probe.ts";
 import { formatValue } from "./readouts.ts";
 import { lostIn, type Plot, type PointMark, type PulseMark } from "./render/plot.ts";
-import type { Tile } from "./render/track.ts";
+import type { Tile, Track } from "./render/track.ts";
 import { lowerBound } from "./search.ts";
 import {
   channelSampleTick,
@@ -79,6 +79,54 @@ export type Probed =
       readonly on: { readonly width: boolean; readonly period: boolean };
       readonly lost: { readonly before: boolean; readonly after: boolean };
     };
+
+/**
+ * Analog channel `c`'s reading at `tick`, from `tile`, over a column, ticks `t0` to `t1`: a value,
+ * or the range the column draws, its least first, and where it is marked: at the column, or on a
+ * sample's value on the sample itself, where the line through the samples runs. Null where the tile
+ * holds none.
+ */
+function analogAt(c: AnalogChannel, tile: Tile, t0: number, t1: number, tick: number): { reads: readonly string[]; tick: number; lo: number; hi: number } | null {
+  let at: AnalogAt | null = null;
+  if (tile.kind === "samples") at = analogFromSamples(c, tile.data, t0, t1, tick);
+  // A pixel that lies in a pause can meet a bucket that holds samples past it.
+  else if (tile.kind === "analog-overview" && knownSpans(c, Math.floor(t0), Math.ceil(t1)).length > 0) at = analogFromOverview(tile.data, t0, t1);
+  const v = (x: number) => formatValue(x, c.resolution, c.unit, c.significant);
+  const middle = (t0 + t1) / 2;
+  if (at?.kind === "value") {
+    const i = tile.kind === "samples" ? sampleHolding(c, Math.floor(tick)) : null;
+    return { reads: [v(at.value)], tick: i === null ? middle : channelSampleTick(c, i), lo: at.value, hi: at.value };
+  }
+  if (at?.kind !== "range") return null;
+  // Ends that read alike to the channel's digits read as one value: the digits can't tell them
+  // apart.
+  const [lo, hi] = [v(at.min), v(at.max)];
+  const mid = (at.min + at.max) / 2;
+  return lo === hi ? { reads: [lo], tick: middle, lo: mid, hi: mid } : { reads: [lo, hi], tick: middle, lo: at.min, hi: at.max };
+}
+
+/** What track `track`'s channel reads at `tick`, `per` ticks a pixel: its level or its value, or
+ * the least and greatest the pixel draws. Null where the data drawn holds none, or a pixel holds
+ * several edges. */
+export function readAt(track: Track, tick: number, per: number): readonly string[] | null {
+  const tile = track.tile;
+  if (!tile || tick < tile.start || tick >= tile.end) return null;
+  const c = spanned(track.channel, tile.data.listed);
+  if (c.kind === "unavailable" || !inChannel(c, tick)) return null;
+  if (lostIn(track.channel, track.layers()).some((g) => g.from <= tick && tick < g.to)) return null;
+  if (c.kind === "analog") return analogAt(c, tile, tick - per / 2, tick + per / 2, tick)?.reads ?? null;
+  let level: 0 | 1 | null = null;
+  if (tile.kind === "edges") {
+    const { edges } = rebased(c, tile.start, tile.data, tick);
+    const [lo, hi] = [tick - per / 2, tick + per / 2].map((t) => lowerBound(edges.ticks, t));
+    const over = lowerBound(edges.ticks, tick + 1);
+    if (hi - lo <= 1) level = (over % 2 === 0 ? edges.level : 1 - edges.level) as 0 | 1;
+  } else if (tile.kind === "digital-overview") {
+    const k = Math.floor((tick - tile.data.start) / tile.data.bucket);
+    if (k >= 0 && k < tile.data.density.length) level = quietLevel(tile.data, k);
+  }
+  return level === null ? null : [level ? "high" : "low"];
+}
 
 /** Whether a measured pulse holds `tick`. */
 function within(p: Pulse, tick: number): boolean {
@@ -192,31 +240,6 @@ export class Prober {
     this.#show(r);
   }
 
-  /**
-   * Analog channel `c`'s reading at `tick`, from `tile`, over the pointer's column `col`, ticks
-   * `t0` to `t1`: a value, or the range the column draws, and where it is marked: at the column, or
-   * on a sample's value on the sample itself, where the line through the samples runs. Null where
-   * the tile holds none.
-   */
-  #analog(c: AnalogChannel, tile: Tile, t0: number, t1: number, col: number, tick: number): { line: string; tick: number; lo: number; hi: number } | null {
-    let at: AnalogAt | null = null;
-    if (tile.kind === "samples") at = analogFromSamples(c, tile.data, t0, t1, tick);
-    // A pixel that lies in a pause can meet a bucket that holds samples past it.
-    else if (tile.kind === "analog-overview" && knownSpans(c, Math.floor(t0), Math.ceil(t1)).length > 0) at = analogFromOverview(tile.data, t0, t1);
-    const v = (x: number) => formatValue(x, c.resolution, c.unit, c.significant);
-    const middle = this.#plot.tickAt(col + 0.5);
-    if (at?.kind === "value") {
-      const i = tile.kind === "samples" ? sampleHolding(c, Math.floor(tick)) : null;
-      return { line: v(at.value), tick: i === null ? middle : channelSampleTick(c, i), lo: at.value, hi: at.value };
-    }
-    if (at?.kind !== "range") return null;
-    // Ends that read alike to the channel's digits read as one value: the digits can't tell them
-    // apart.
-    const [lo, hi] = [v(at.min), v(at.max)];
-    const mid = (at.min + at.max) / 2;
-    return lo === hi ? { line: lo, tick: middle, lo: mid, hi: mid } : { line: `${lo} to ${hi}`, tick: middle, lo: at.min, hi: at.max };
-  }
-
   /** True while it waits on a measurement of the pulse at the pointer. */
   #at(): boolean {
     const p = this.pointer;
@@ -245,8 +268,8 @@ export class Prober {
         if (lostIn(t.track.channel, t.track.layers()).some((g) => g.from <= tick && tick < g.to)) return { line: UNMEASURED, point: null };
         if (!tl || tick < tl.start || tick >= tl.end || cc.kind !== "analog") return { line: NONE_READ, point: null };
         if (!inChannel(cc, tick)) return { line: NONE_READ, point: null };
-        const at = this.#analog(cc, tl, t0, t1, col, tick);
-        return at ? { line: at.line, point: { row, tick: at.tick, lo: at.lo, hi: at.hi, trace: k } } : { line: NONE_READ, point: null };
+        const at = analogAt(cc, tl, t0, t1, tick);
+        return at ? { line: at.reads.join(" to "), point: { row, tick: at.tick, lo: at.lo, hi: at.hi, trace: k } } : { line: NONE_READ, point: null };
       });
       this.#set({
         kind: "text",
@@ -275,8 +298,8 @@ export class Prober {
       return false;
     }
     if (c.kind === "analog") {
-      const at = this.#analog(c, tile, t0, t1, col, tick);
-      this.#set(at ? { kind: "text", row, lines: [at.line], points: [{ row, tick: at.tick, lo: at.lo, hi: at.hi }] } : null);
+      const at = analogAt(c, tile, t0, t1, tick);
+      this.#set(at ? { kind: "text", row, lines: [at.reads.join(" to ")], points: [{ row, tick: at.tick, lo: at.lo, hi: at.hi }] } : null);
       return false;
     }
     let pulse: Pulse | null = null;

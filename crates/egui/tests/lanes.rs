@@ -788,8 +788,15 @@ fn a_lit_span_washes_the_track_between_hairlines() {
 }
 
 /// The texts a track named `name` of `schema` draws in its gutter, each with where it lies, over
-/// a plot starting where `track::gutter` says the gutter ends; and that point.
-fn gutter_texts(name: &str, schema: &Schema) -> (f32, Vec<(String, egui::Rect)>) {
+/// a plot starting where `track::gutter` says the gutter ends; that point; and all it draws.
+fn gutter_texts(
+    name: &str,
+    schema: &Schema,
+) -> (
+    f32,
+    Vec<(String, egui::Rect)>,
+    Vec<egui::epaint::ClippedShape>,
+) {
     let items = BTreeMap::new();
     let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
     let density = Density::of(schema, &items, &map, |_| false);
@@ -828,13 +835,34 @@ fn gutter_texts(name: &str, schema: &Schema) -> (f32, Vec<(String, egui::Rect)>)
     for c in &out.shapes {
         walk(&c.shape, &mut all);
     }
-    (plot, all)
+    (plot, all, out.shapes)
+}
+
+/// A row of more than one lane is bracketed down its lanes between the row names and the plot, and
+/// one of a lane isn't.
+#[test]
+fn a_row_of_more_than_one_lane_is_bracketed_beside_the_plot() {
+    let rules = |lanes: usize| {
+        let schema = Schema::new(vec![KindDecl::new("a").with_lanes(lanes)]);
+        let (plot, _, shapes) = gutter_texts("t", &schema);
+        (shapes.iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::LineSegment { points: [a, b], .. } => {
+                    (a.x == b.x && a.x < plot && a.x > plot - 5.5).then_some(b.y - a.y)
+                }
+                _ => None,
+            })
+            .collect::<Vec<f32>>()
+    };
+    // Two lanes of 24 less 3 at either end, and the stroke's half-point at either end.
+    assert_eq!(rules(2), [41.0]);
+    assert_eq!(rules(1), [0.0; 0]);
 }
 
 #[test]
 fn a_tracks_gutter_holds_its_name_and_each_rows_name_beside_the_row() {
     use escapement_tickwave_egui::track::ROW;
-    let (plot, texts) = gutter_texts("JTAG", &jtag::schema());
+    let (plot, texts, _) = gutter_texts("JTAG", &jtag::schema());
     let at = |t: &str| {
         (texts.iter())
             .find(|(s, _)| s == t)
@@ -859,7 +887,7 @@ fn a_tracks_gutter_holds_its_name_and_each_rows_name_beside_the_row() {
     assert_eq!(texts.len(), 4, "{texts:?}");
     // SWD's sessions, whose name and first row's a names column narrower than they are runs
     // together: the gutter holds both whole, the room between them kept.
-    let (plot, texts) = gutter_texts("SWD sessions", &sessions::schema());
+    let (plot, texts, _) = gutter_texts("SWD sessions", &sessions::schema());
     let name = (texts.iter()).find(|(s, _)| s == "SWD sessions").unwrap().1;
     let first = (texts.iter()).find(|(s, _)| s == "sessions").unwrap().1;
     assert!(first.right() <= plot, "{first:?}, {plot}");
@@ -868,7 +896,7 @@ fn a_tracks_gutter_holds_its_name_and_each_rows_name_beside_the_row() {
         "the name 12 px clear of its first row's: {name:?}, {first:?}"
     );
     // A schema that names no rows: the name alone, and the gutter only as wide as it.
-    let (plot, texts) = gutter_texts("SWD", &Schema::new(vec![KindDecl::new("transfer")]));
+    let (plot, texts, _) = gutter_texts("SWD", &Schema::new(vec![KindDecl::new("transfer")]));
     assert_eq!(texts.len(), 1, "{texts:?}");
     assert!(texts[0].1.right() < plot && plot - texts[0].1.right() < 12.0);
 }
@@ -1172,10 +1200,11 @@ fn zoomed_out_the_selected_item_keeps_an_ink_tick_at_its_start() {
     );
 }
 
-/// A label of one narrow glyph still draws in a box only just wide enough for it, and not in one
-/// a point narrower: a box too narrow for any glyph skips its labels, and no wider one does.
+/// A label of one narrow glyph still draws in a box only just wide enough for it, and beside one a
+/// point narrower, but where another item begins before the glyph would end. The last item's runs as
+/// far as the plot does.
 #[test]
-fn a_label_of_one_narrow_glyph_draws_where_it_fits() {
+fn a_label_of_one_narrow_glyph_draws_in_its_box_where_it_fits_and_else_beside_it() {
     use escapement_tickwave_decode::Label;
     let palette = Palette::from_visuals(&egui::Visuals::default());
     let ctx = egui::Context::default();
@@ -1186,11 +1215,18 @@ fn a_label_of_one_narrow_glyph_draws_where_it_fits() {
     let glyph = ctx.fonts_mut(|f| f.glyph_width(&palette.labels, '.'));
     let schema = Schema::new(vec![
         KindDecl::new("a").with_labels(vec![Label::default().text(".")]),
+        KindDecl::new("b"),
     ]);
-    let drawn = |room: f32| {
+    // Whether the glyph is past its box's right edge, with an item `after` points from there.
+    let drawn = |room: f32, after: f32| {
         // 2 ticks a point: a box `room` and its padding wide.
         let ticks = ((room + 6.0) * 2.0).round() as Tick;
-        let store = stored(&schema, [(0, 100, 100 + ticks)]);
+        let next = 100 + ticks + (after.min(1000.0) * 2.0) as Tick;
+        let mut items = vec![(0, 100, 100 + ticks)];
+        if after.is_finite() {
+            items.push((1, next, next + 100));
+        }
+        let store = stored(&schema, items);
         let shown = Shown::new(0..1000, 0.0..500.0);
         let map = Mapping::new(0, 0, Ratio::integer(1).unwrap());
         let density = Density::of(&schema, store.items(), &map, |_| false);
@@ -1215,22 +1251,26 @@ fn a_label_of_one_narrow_glyph_draws_where_it_fits() {
             ));
         });
         out.textures_delta.clear();
-        fn walk(s: &egui::Shape, found: &mut bool) {
+        fn walk(s: &egui::Shape, found: &mut Option<f32>) {
             match s {
                 egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, found)),
-                egui::Shape::Text(t) => *found |= t.galley.text() == ".",
+                egui::Shape::Text(t) if t.galley.text() == "." => *found = Some(t.pos.x),
                 _ => {}
             }
         }
-        let mut found = false;
+        let mut found = None;
         for c in &out.shapes {
             walk(&c.shape, &mut found);
         }
-        found
+        // The box starts at tick 100, 50 points in.
+        found.map(|x| x > 50.0 + ticks as f32 / 2.0)
     };
     assert!(glyph > 1.0, "{glyph}");
-    assert!(drawn(glyph + 0.5), "room for the glyph");
-    assert!(!drawn(glyph - 1.0), "a point short of it");
+    assert_eq!(drawn(glyph + 0.5, 0.0), Some(false), "in the box");
+    let beside = |after| drawn(glyph - 1.0, after);
+    assert_eq!(beside(glyph + 7.0), Some(true), "a point short of room");
+    assert_eq!(beside(glyph + 3.0), None, "and short of it beside the box");
+    assert_eq!(beside(f32::INFINITY), Some(true), "with no item after it");
 }
 
 /// Items 100 ticks long, 90 apart, so each overlaps the next and they alternate between their

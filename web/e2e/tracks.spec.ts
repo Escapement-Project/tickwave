@@ -8,6 +8,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { traceMiddle, unfold } from "./rows.ts";
 
 const VIEW = "/e2e/pages/view.html";
 const RECORD = "fixtures/decoding.record.tickwave";
@@ -19,10 +20,8 @@ const CLI = "../target/release/tickwave";
 
 test.skip(![RECORD, BUNDLE, PLAIN, LONG, LONG_PLAIN, CLI].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it");
 
-/** SWD's track: its five rows and its parts row, 24 px each, under the rows with a 4 px gap. */
-const TRACK = 4 + 6 * 24;
-/** The axis under the tracks, and the 2 px above it. */
-const AXIS = 24 + 2;
+/** SWD's row with its others folded away, under its wires'. */
+const TRACK = 32;
 /** The capture's first read, the transfer that reads DPIDR. */
 const READ = { start: 377_000_000, end: 377_150_000 };
 const READ_LABEL = "Read DP 0x00: OK, 0x6BA02477";
@@ -71,11 +70,8 @@ async function xOf(view: Locator, t: number): Promise<number> {
   );
 }
 
-/** Lane `lane`'s top in the canvas: the track sits last before the axis. */
-async function laneTop(view: Locator, lane: number): Promise<number> {
-  const { height } = await canvasBox(view);
-  return height - AXIS - TRACK + 4 + lane * 24;
-}
+/** The top of SWD's row in the canvas. */
+const trackTop = async (view: Locator) => (await traceMiddle(view, "SWD")) - TRACK / 2;
 
 /** The canvas's pixels in CSS-pixel rect (x, y, w, h), as [r, g, b, a] each. */
 function pixels(view: Locator, x: number, y: number, w: number, h: number): Promise<number[][]> {
@@ -134,7 +130,7 @@ test("a decoded view lays its tracks out from its first frame, and its height ho
     const seen = await heights(page);
     expect(seen, query).toHaveLength(1);
   }
-  // The same capture and sidecar lane without tables: the track's rows are what the decode adds.
+  // The same capture and sidecar lane without tables: the decoder's row is what the decode adds.
   await page.goto("about:blank");
   await open(page, `src=${PLAIN}`);
   const plain = parseFloat((await heights(page))[0]);
@@ -190,7 +186,7 @@ test("panned by half a window at a time, each of cJTAG's frames keeps the lane i
 
 test("zoomed out, a track draws how many items start where; zoomed in, each item's box", async ({ page }) => {
   const view = await open(page, `src=${RECORD}`);
-  const top = await laneTop(view, 0);
+  const top = await trackTop(view);
   // The capture's SWD traffic is all between 376 and 390 ms.
   const [x376, x390, x100, x500] = await Promise.all([376_000_000, 390_000_000, 100_000_000, 500_000_000].map((t) => xOf(view, t)));
   expect(inked(await pixels(view, x376, top, x390 - x376, 24))).toBeGreaterThan(20);
@@ -202,7 +198,7 @@ test("zoomed out, a track draws how many items start where; zoomed in, each item
   // The pointer on the read's box: its label and time.
   const box = await canvasBox(view);
   const x = await xOf(view, 377_120_000);
-  const y = (await laneTop(view, 0)) + 12;
+  const y = (await trackTop(view)) + 12;
   await page.mouse.move(box.x + x, box.y + y);
   const reading = view.locator(".reading");
   await expect(reading).toBeVisible();
@@ -219,7 +215,7 @@ test("a box's label at the plot's edge stays inside the plot", async ({ page }) 
   await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), { start, end: start + 150_000 });
   await settled(view);
   const box = await canvasBox(view);
-  await page.mouse.move(box.x + (await xOf(view, start + 4_000)), box.y + (await laneTop(view, 0)) + 12);
+  await page.mouse.move(box.x + (await xOf(view, start + 4_000)), box.y + (await trackTop(view)) + 12);
   const reading = view.locator(".reading");
   await expect(reading).toBeVisible();
   await expect(reading.locator("div").first()).toHaveText(READ_LABEL);
@@ -240,35 +236,39 @@ for (const [where, style] of [
       view.evaluate((v) => {
         const r = v.shadowRoot!.querySelector(".reading")!.getBoundingClientRect();
         const bar = v.shadowRoot!.querySelector(".toolbar")!.getBoundingClientRect();
-        return { top: r.top, bottom: r.bottom, covered: Math.max(0, bar.bottom), bar: bar.height };
+        const kept = v.shadowRoot!.querySelector(".kept-axis canvas")?.getBoundingClientRect().height ?? 0;
+        return { top: r.top, bottom: r.bottom, covered: Math.max(0, bar.bottom), bar: bar.height, kept };
       });
     /** The pointer at tick `t` on the track's first row: the row's top on the page. */
     const point = async (view: Locator, t: number) => {
       const box = await canvasBox(view);
-      const top = box.y + (await laneTop(view, 0));
+      const top = box.y + (await trackTop(view));
       await page.mouse.move(box.x + (await xOf(view, t)), top + 12);
       return top;
     };
-    // The read's box, from 3 px to 21 px down its row: its label, two lines, goes above it, then,
-    // with the row 20 px under whatever covers the window's top, below it. A column of counts: its
-    // tip, one line, goes above the track's six rows, then under them, over the time axis.
+    // The read's box, from 3 px down its row to 3 px short of its foot: its label, two lines, goes
+    // above it, then, with the row 20 px under whatever covers the window's top, the axis and the
+    // lane kept there included, below it, over the decoder's other rows. A column of counts: its
+    // tip, one line, goes above the row, then under it, over the sessions' row.
     for (const [query, t, text, [from, to]] of [
-      [`window=${READ.start}%20${READ.end}`, 377_120_000, READ_LABEL, [3, 21]],
-      ["", READ.start, "Click to zoom in", [0, TRACK - 4]],
+      [`&window=${READ.start}%20${READ.end}`, 377_120_000, READ_LABEL, [3, TRACK - 3]],
+      ["", READ.start, "Click to zoom in", [0, TRACK]],
     ] as const) {
-      const view = await open(page, `src=${RECORD}&${query}&style=${encodeURIComponent(style)}`);
+      const view = await open(page, `src=${SESSIONS.record}${query}&style=${encodeURIComponent(style)}`);
+      if (query) await unfold(view, "SWD");
       const top = await point(view, t);
       await expect(reading(view).locator("div").first()).toHaveText(text);
       const above = await at(view);
       expect(above.bottom, `${text}: above what it reads`).toBeLessThanOrEqual(top + from);
       const covered = style.includes("none") ? 0 : above.bar;
-      await page.evaluate((y) => window.scrollBy(0, y), top - covered - 20);
+      const strip = await view.evaluate((v) => parseFloat(v.shadowRoot!.querySelector<HTMLElement>(".scroll")!.style.getPropertyValue("--strip")));
+      await page.evaluate((y) => window.scrollBy(0, y), top - covered - strip - 20);
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const moved = await point(view, t);
-      expect(moved, "the row 20 px under the toolbar's foot or the window's top").toBeCloseTo(covered + 20, 0);
+      expect(moved, "the row 20 px under the lane kept in sight").toBeCloseTo(covered + strip + 20, 0);
       await expect(reading(view).locator("div").first()).toHaveText(text);
       const below = await at(view);
-      expect(below.covered, "the toolbar stuck, or gone").toBe(covered);
+      expect([below.covered, below.kept], "the toolbar stuck, or gone, the axis and the lane under it").toEqual([covered, strip]);
       expect(below.top, `${text}: below what it reads, clear of the toolbar`).toBeGreaterThanOrEqual(moved + to);
       expect(below.bottom, "on screen").toBeLessThanOrEqual(700);
       await page.evaluate(() => window.scrollTo(0, 0));
@@ -317,10 +317,9 @@ test("zoomed out, the sessions' track draws the session's box and label, from th
   }
 });
 
-/** The SWD track's rows in `view`, as the last track before the axis: how many pixels are inked,
- * and a hash of them all. */
+/** SWD's row in `view`: how many pixels are inked, and a hash of them all. */
 async function trackPixels(view: Locator): Promise<{ inked: number; hash: number }> {
-  const top = await laneTop(view, 0);
+  const top = await trackTop(view);
   return view.evaluate(
     (v, [top, height]) => {
       const c = v.shadowRoot!.querySelector("canvas")!;
@@ -333,7 +332,7 @@ async function trackPixels(view: Locator): Promise<{ inked: number; hash: number
       }
       return { inked, hash };
     },
-    [top, TRACK - 4] as const,
+    [top, TRACK] as const,
   );
 }
 
@@ -348,7 +347,7 @@ test("a click on a column a crowded track counts zooms in until the track draws 
     const whole = await windowOf(view);
     const box = await canvasBox(view);
     const plot = view.locator(".plot");
-    const y = box.y + (await laneTop(view, 0)) + 12;
+    const y = box.y + (await trackTop(view)) + 12;
     // Nothing at 100 ms: no zoom-in, and a click leaves the window.
     await page.mouse.move(box.x + (await xOf(view, 100_000_000)), y);
     await expect(plot).not.toHaveCSS("cursor", "zoom-in");
@@ -400,14 +399,18 @@ async function crossColumns(page: Page): Promise<void> {
   const view = await open(page, `src=${RECORD}`);
   const box = await canvasBox(view);
   const wash = view.locator(".column-wash");
-  const top = box.y + (await laneTop(view, 0));
+  const top = box.y + (await trackTop(view));
   const x = box.x + (await xOf(view, READ.start));
   await page.mouse.move(x, top + 12);
   await expect(wash).toBeVisible();
   const at = (await wash.boundingBox())!;
-  // Over the column under the pointer, across the track's five rows and its parts row.
+  // Over the column under the pointer, down the track's row.
   expect(at.x <= x && x <= at.x + at.width, JSON.stringify(at)).toBe(true);
-  expect([Math.round(at.y - top), Math.round(at.height)]).toEqual([0, TRACK - 4]);
+  expect([Math.round(at.y - top), Math.round(at.height)]).toEqual([0, TRACK]);
+  // Across the columns once before, as a reading wider than those before it takes its room from the
+  // row's name.
+  for (let dx = 1; dx <= 26; dx++) await page.mouse.move(x + dx, top + 12);
+  await page.mouse.move(x, top + 12);
   await settled(view);
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const before = await page.evaluate(() => (window as unknown as { clears: number }).clears);
@@ -418,10 +421,16 @@ async function crossColumns(page: Page): Promise<void> {
   await cdp?.send("Performance.enable");
   const layouts = async () => (cdp ? (await cdp.send("Performance.getMetrics")).metrics.find((m) => m.name === "LayoutCount")!.value : 0);
   const laidOut = await layouts();
+  // A row's reading that changes is laid out, in its own box.
+  await view.evaluate((v) => {
+    const w = window as unknown as { read: number };
+    w.read = 0;
+    new MutationObserver((all) => void (w.read += Number(all.some((m) => m.target.parentElement?.classList.contains("row-reading"))))).observe(v.shadowRoot!, { subtree: true, characterData: true });
+  });
   const xs = new Set<number>();
   // Where the tip's transform puts it off whole device pixels, in device pixels.
   const offGrid: number[] = [];
-  for (let dx = 1; dx <= 30; dx++) {
+  for (let dx = 1; dx <= 26; dx++) {
     await page.mouse.move(x + dx, top + 12);
     const b = await wash.boundingBox();
     if (b) xs.add(Math.round(b.x));
@@ -436,7 +445,9 @@ async function crossColumns(page: Page): Promise<void> {
   expect(xs.size, "the wash moves from column to column").toBeGreaterThan(1);
   expect(await page.evaluate(() => (window as unknown as { clears: number }).clears)).toBe(before);
   expect(await fills(), "the tip's line written again").toBe(filled);
-  expect((await layouts()) - laidOut, "layouts as the tip follows the pointer").toBe(0);
+  const read = await page.evaluate(() => (window as unknown as { read: number }).read);
+  expect(read, "most columns read as the one before").toBeLessThan(15);
+  expect((await layouts()) - laidOut, "layouts as the tip follows the pointer").toBeLessThanOrEqual(read);
   expect(offGrid, "the tip off whole device pixels, where its text rasterises off the grid").toEqual([]);
   // Off the plot, it goes.
   await page.mouse.move(box.x + box.width / 2, box.y - 40);
@@ -450,7 +461,7 @@ test("over a column of counts the tip says a click zooms in; once the window mov
   const box = await canvasBox(view);
   const wash = view.locator(".column-wash");
   const tip = view.locator(".reading");
-  const y = box.y + (await laneTop(view, 0)) + 12;
+  const y = box.y + (await trackTop(view)) + 12;
   const x = box.x + (await xOf(view, READ.start));
   await page.mouse.move(x, y);
   await expect(wash).toBeVisible();
@@ -494,7 +505,7 @@ test.describe("at 390 on a touch screen", () => {
     const view = await open(page, `src=${RECORD}`);
     const whole = await windowOf(view);
     const box = await canvasBox(view);
-    const y = box.y + (await laneTop(view, 0)) + 12;
+    const y = box.y + (await trackTop(view)) + 12;
     await page.touchscreen.tap(box.x + (await xOf(view, READ.start)), y);
     // Zoomed in, the window still once each answer is in.
     let last = whole;
@@ -531,15 +542,16 @@ test("set far in and then to the whole capture, a track draws the record's overv
   expect(await trackPixels(view)).toEqual(opened);
 });
 
-/** Channel row `row`'s pixels, the 28 CSS pixels above its handle, across the canvas. */
+/** Channel row `row`'s pixels across the canvas. */
 function rowPixels(view: Locator, row: number): Promise<number[][]> {
   return view.evaluate((v, row) => {
     const root = v.shadowRoot!;
     const c = root.querySelector("canvas")!;
     const s = c.width / c.getBoundingClientRect().width;
     const handle = root.querySelectorAll<HTMLElement>('[part="row-handle"]')[row];
-    const top = Math.round((handle.offsetTop - 28) * s);
-    const d = c.getContext("2d")!.getImageData(0, top, c.width, Math.round(28 * s)).data;
+    const height = Number(handle.ariaValueNow);
+    const top = Math.round((handle.offsetTop - height) * s);
+    const d = c.getContext("2d")!.getImageData(0, top, c.width, Math.round(height * s)).data;
     const out: number[][] = [];
     for (let i = 0; i < d.length; i += 4) out.push([d[i], d[i + 1], d[i + 2], d[i + 3]]);
     return out;
@@ -621,10 +633,13 @@ test("the pointer washes the box it is on without a plot draw, and a click selec
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("--tickwave-panel-beside: none")}`);
   const box = await canvasBox(view);
   const x = await xOf(view, 377_120_000);
-  const top = await laneTop(view, 0);
+  const top = await trackTop(view);
   const wash = view.locator(".box-wash");
   // Onto the box along its lane from before the transfer, where the lane draws nothing: the wash
-  // comes, and the plot draws nothing for it.
+  // comes, and the plot draws nothing for it. Onto it once before, as the first reading of a row
+  // takes its room from the row's name.
+  await page.mouse.move(box.x + x, box.y + top + 12);
+  await expect(wash).toBeVisible();
   await page.mouse.move(box.x + (await xOf(view, 377_010_000)), box.y + top + 12);
   await expect(wash).toBeHidden();
   await settled(view);
@@ -638,8 +653,8 @@ test("the pointer washes the box it is on without a plot draw, and a click selec
   // Over the box under the pointer, inside the lane's first row.
   const at = (await wash.boundingBox())!;
   expect(at.x <= box.x + x && box.x + x <= at.x + at.width, JSON.stringify(at)).toBe(true);
-  expect(at.y >= box.y + top && at.y + at.height <= box.y + top + 24, JSON.stringify(at)).toBe(true);
-  const edge = () => pixels(view, x, top + 4, 1, 1);
+  expect(at.y >= box.y + top && at.y + at.height <= box.y + top + TRACK, JSON.stringify(at)).toBe(true);
+  const edge = () => pixels(view, x, top + 6, 1, 1);
   const unselected = (await edge())[0];
   await view.evaluate((v) => {
     const items: unknown[] = [];
