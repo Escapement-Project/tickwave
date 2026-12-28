@@ -186,6 +186,7 @@ fn recordings(asked: &mut Asked) {
     asked.ask(&["edges", relay, "RELAY", "--window", "20ms..9s"]);
     asked.ask(&["edges", &middle, "B", "A:rise", "--level-of", "A"]);
     asked.ask(&["edges", &leading, "A", "--limit", "3"]);
+    asked.ask(&["edges", &energy, "DIO0", "--level-of", "V"]);
 
     asked.ask(&[
         "measure",

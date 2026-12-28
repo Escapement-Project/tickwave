@@ -12,18 +12,19 @@ use anyhow::{Context, Result};
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_look::Unseen;
 use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Groups, Merge, Seen};
-use escapement_tickwave_view::probe::find_edge;
+use escapement_tickwave_view::probe::{find_edge, value_at};
 use escapement_tickwave_view::spans::ChannelPlace;
-use escapement_tickwave_view::{Error, Recording};
+use escapement_tickwave_view::{ChannelInfo, ChannelKind, Error, Recording};
 use serde::{Serialize, Serializer};
 use tracing::{info, info_span};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::question::{
     self, Last, Opened, Span, Ticks, Unknown, WRITING, Which, bytes, digital, known, past, picked,
+    without,
 };
 use crate::window::within;
-use crate::words::json;
+use crate::words::{Values, json};
 use crate::{EdgesArgs, TARGET};
 
 /// How much is read at a time. Its blocks are left out of the cache, as each is read once.
@@ -78,25 +79,34 @@ struct Row<'a> {
     /// Only said where it isn't one.
     #[serde(skip_serializing_if = "is_edge")]
     edge: bool,
-    /// The levels asked for, just before `tick`.
-    #[serde(skip_serializing_if = "Levels::is_empty")]
-    level_of: Levels<'a>,
+    /// What the channels asked for beside it had just before `tick`.
+    #[serde(skip_serializing_if = "Beside::is_empty")]
+    level_of: Beside<'a>,
 }
 
 fn is_edge(edge: &bool) -> bool {
     *edge
 }
 
-/// Each channel's level by its name, in the order asked.
-struct Levels<'a>(Vec<(&'a str, Option<bool>)>);
+/// What a channel has at a place: a digital one its level, an analog one its value; None where it isn't
+/// known.
+#[derive(Clone, Copy, Serialize)]
+#[serde(untagged)]
+enum Has {
+    Level(Option<bool>),
+    Value(Option<f64>),
+}
 
-impl Levels<'_> {
+/// What each channel has by its name, in the order asked.
+struct Beside<'a>(Vec<(&'a str, Has)>);
+
+impl Beside<'_> {
     fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
 
-impl Serialize for Levels<'_> {
+impl Serialize for Beside<'_> {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.collect_map(self.0.iter().copied())
     }
@@ -115,8 +125,8 @@ struct Closing {
 #[derive(Serialize)]
 struct Told {
     name: String,
-    /// The level at the start, before an edge that lies there.
-    starts: Option<bool>,
+    /// The level at the start, before an edge that lies there, or an analog channel's value.
+    starts: Has,
     /// How many edges it has of those asked for. A channel that only `--level-of` names has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     edges: Option<u64>,
@@ -160,9 +170,13 @@ pub fn run(asked: &EdgesArgs) -> Result<()> {
     let window = of.window(&asked.window)?;
     let span = within(window.clone(), of.rec.length());
     let wants = wants(&of, asked)?;
-    let level_of = (asked.level_of.iter())
-        .map(|name| of.channel(name).and_then(|c| digital(of.path, &of.rec, c)))
-        .collect::<Result<Vec<_>>>()?;
+    let mut level_of = Vec::new();
+    for name in &asked.level_of {
+        let c = readable(&of, of.channel(name)?)?;
+        if !level_of.contains(&c) {
+            level_of.push(c);
+        }
+    }
     let name = |c: usize| of.rec.channels()[c].name.clone();
     let asked_for = Asked {
         channels: wants.iter().map(|w| name(w.0)).collect(),
@@ -182,6 +196,7 @@ pub fn run(asked: &EdgesArgs) -> Result<()> {
     // A bar would come between the rows.
     let _reading = (!seen).then(|| of.bar.enter());
     let mut out = BufWriter::with_capacity(1 << 16, io::stdout().lock());
+    let values = values_of(&of.rec, &level_of);
     let wanted = Wanted {
         wants,
         level_of,
@@ -193,7 +208,7 @@ pub fn run(asked: &EdgesArgs) -> Result<()> {
             &of,
             &question,
             wanted,
-            &mut text::Text::new(&mut out, &question),
+            &mut text::Text::new(&mut out, &question, values),
         ),
     }
     .map_err(|e| match e.is::<Error>() {
@@ -205,6 +220,25 @@ pub fn run(asked: &EdgesArgs) -> Result<()> {
         info!(target: TARGET, "{}", text::cut(&closing));
     }
     Ok(())
+}
+
+/// Channel `c`, which has a level or values.
+fn readable(of: &Opened, c: usize) -> Result<usize> {
+    let info = &of.rec.channels()[c];
+    match info.kind {
+        ChannelKind::Digital => digital(of.path, &of.rec, c),
+        _ if info.unavailable.is_some() => {
+            Err(question::not_told(of.path, &without(&of.rec, c, "values")))
+        }
+        _ => Ok(c),
+    }
+}
+
+/// How the values of each analog one of `channels` are written.
+fn values_of(rec: &Recording, channels: &[usize]) -> Vec<(String, Option<Values>)> {
+    let infos = channels.iter().map(|&c| &rec.channels()[c]);
+    let analog = |c: &ChannelInfo| !matches!(c.kind, ChannelKind::Digital);
+    (infos.map(|c| (c.name.clone(), analog(c).then(|| Values::of(c))))).collect()
 }
 
 /// The channels asked for and which of their edges, each channel once.
@@ -270,8 +304,13 @@ fn answer(
     }
     form.question(question)?;
     let mut list = List {
-        level_of: (wanted.level_of.iter())
-            .filter_map(|c| lines.iter().position(|l| l.channel == *c))
+        rec: &of.rec,
+        cancel: &cancel,
+        beside: (wanted.level_of.iter())
+            .map(|&c| match lines.iter().position(|l| l.channel == c) {
+                Some(line) => Source::Line(line),
+                None => Source::Analog(c),
+            })
             .collect(),
         lines,
         start,
@@ -298,17 +337,28 @@ fn answer(
     let closing = Closing {
         rows: list.rows,
         of: list.of,
-        channels: list.lines.iter().map(|l| l.told(&span)).collect(),
+        channels: list.told(&span)?,
     };
     form.closing(&closing)?;
     Ok(closing)
 }
 
+/// Where a channel asked for beside each row is read.
+#[derive(Clone, Copy)]
+enum Source {
+    /// One of the digital `lines`, which go along with the rows.
+    Line(usize),
+    /// An analog channel, a sample at a time.
+    Analog(usize),
+}
+
 /// The rows as they're read.
 struct List<'a> {
+    rec: &'a Recording,
+    cancel: &'a AtomicBool,
     lines: Vec<Line<'a>>,
-    /// Which of `lines` each row has the levels of.
-    level_of: Vec<usize>,
+    /// What each row has beside it.
+    beside: Vec<Source>,
     /// The tick the list starts at.
     start: i64,
     limit: u64,
@@ -319,6 +369,36 @@ struct List<'a> {
 }
 
 impl List<'_> {
+    /// What `source` has just before `tick`, and the channel's name.
+    fn before(&self, source: Source, tick: i64) -> Result<(&str, Has)> {
+        Ok(match source {
+            Source::Line(l) => (self.lines[l].name, Has::Level(self.lines[l].level)),
+            Source::Analog(c) => {
+                let value = value_at(self.rec, c, tick.saturating_sub(1), self.cancel)?;
+                (&*self.rec.channels()[c].name, Has::Value(value))
+            }
+        })
+    }
+
+    /// What each channel was over `span`.
+    fn told(&self, span: &Range<i64>) -> Result<Vec<Told>> {
+        let mut told: Vec<Told> = self.lines.iter().map(|l| l.told(span)).collect();
+        for source in &self.beside {
+            let Source::Analog(c) = *source else {
+                continue;
+            };
+            let place = self.rec.known(c)?;
+            told.push(Told {
+                name: self.rec.channels()[c].name.clone(),
+                starts: Has::Value(value_at(self.rec, c, span.start, self.cancel)?),
+                edges: None,
+                known: known(&place, span),
+                unknown: Unknown::from(&Unseen::of(&place, span)),
+            });
+        }
+        Ok(told)
+    }
+
     /// Takes what is seen at one time, each with its line's index, in the order of the lines, and
     /// writes its rows. The levels they have are those before any of it.
     fn take(&mut self, group: &[(usize, Seen)], form: &mut impl Form) -> Result<()> {
@@ -331,18 +411,16 @@ impl List<'_> {
                 continue;
             }
             self.rows += 1;
-            let lines = &self.lines;
-            let levels = self
-                .level_of
-                .iter()
-                .map(|&l| (lines[l].name, lines[l].level));
+            let beside = (self.beside.iter())
+                .map(|&source| self.before(source, seen.axis()))
+                .collect::<Result<_>>()?;
             form.row(&Row {
-                channel: lines[*line].name,
+                channel: self.lines[*line].name,
                 tick: seen.axis(),
                 level: level(seen),
                 since,
                 edge,
-                level_of: Levels(levels.collect()),
+                level_of: Beside(beside),
             })?;
         }
         for (line, seen) in group {
@@ -352,7 +430,7 @@ impl List<'_> {
     }
 }
 
-/// Each channel once, those asked for first, with a cursor on it from the start of `span`.
+/// Each digital channel once, those asked for first, with a cursor on it from the start of `span`.
 fn lines<'a>(
     rec: &'a Recording,
     wanted: &Wanted,
@@ -365,7 +443,8 @@ fn lines<'a>(
         .map(|&(c, which)| (c, Some(which)))
         .collect();
     for &c in &wanted.level_of {
-        if !channels.iter().any(|has| has.0 == c) {
+        let digital = matches!(rec.channels()[c].kind, ChannelKind::Digital);
+        if digital && !channels.iter().any(|has| has.0 == c) {
             channels.push((c, None));
         }
     }
@@ -479,7 +558,7 @@ impl Line<'_> {
     fn told(&self, span: &Range<i64>) -> Told {
         Told {
             name: self.name.to_owned(),
-            starts: self.starts,
+            starts: Has::Level(self.starts),
             edges: self.which.map(|_| self.edges),
             known: known(&self.place, span),
             unknown: Unknown::from(&Unseen::of(&self.place, span)),

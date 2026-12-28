@@ -237,7 +237,8 @@ aren't compared, and it gives the commands that read them.
 
 `tickwave edges` lists the edges of the channels you name, each with its time and how long the channel
 had been still before it. Lost samples are in the list too, and no time is given across them. It lists
-the first 40 rows and says how many there are, and `--json` has them all.
+the first 40 rows and says how many there are, and `--json` has them all. `--level-of` adds what other
+channels had just before each edge: a digital one its level, an analog one its value.
 
 Captures convert faster: a CSV of 16 digital channels in a sixth of the time. `tickwave look` takes about
 a third of the time it did, `--against` a fifth, and a question about a raw capture converts it at zstd's

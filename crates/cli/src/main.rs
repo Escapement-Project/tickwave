@@ -409,8 +409,8 @@ struct EdgesArgs {
     channels: Vec<String>,
     #[command(flatten)]
     window: NotedWindow,
-    /// Say with each row what level this channel has just before it. One that changes at the very
-    /// same time changes after it. Give it once for each channel.
+    /// Say with each row what level this channel has just before it, or an analog one what value. One
+    /// that changes at the very same time changes after it. Give it once for each channel.
     #[arg(long, value_name = "CHANNEL")]
     level_of: Vec<String>,
     /// The most rows to list, or all of them. 0 says only how many there are. Without it, 40 in the
