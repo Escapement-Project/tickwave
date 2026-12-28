@@ -343,7 +343,7 @@ impl Capture {
     fn ask_to_drop(&mut self, ctx: &egui::Context, palette: &Palette) -> Option<bool> {
         let writing = self.annotating.writing.as_mut()?;
         let words = match writing.of.is_some() {
-            true => "Drop what you changed of it?",
+            true => "Drop your changes to the note?",
             false => "Drop the note you're writing?",
         };
         let drops = question::ask(ctx, palette, words, &["Drop it", "Keep writing"], 1)? == 0;
