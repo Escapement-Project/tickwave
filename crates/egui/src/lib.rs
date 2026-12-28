@@ -57,7 +57,7 @@ pub use graph::{
     Extras, Folded, FoldedAnchor, Goes, Graph, Notes, Overview, RowsMoved, ShapeChange, Shown,
     TraceState, typed_tick,
 };
-pub use notes::ClickedNote;
+pub use notes::{ClickedNote, WrittenNote};
 pub use palette::Palette;
 pub use probe::{Flag, Reading};
 #[cfg(feature = "decode")]

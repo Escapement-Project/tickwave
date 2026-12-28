@@ -2095,6 +2095,7 @@ dependencies = [
  "etcetera",
  "fastrand",
  "form_urlencoded",
+ "icu_normalizer",
  "percent-encoding",
  "png",
  "rustix 1.1.6",

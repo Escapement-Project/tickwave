@@ -9,6 +9,7 @@ mod going;
 mod handed;
 mod left;
 pub mod made;
+mod measures;
 mod navigating;
 mod noted;
 mod off;
@@ -20,6 +21,7 @@ mod saving;
 mod shelved;
 mod showing;
 mod stage;
+mod writing;
 
 use std::borrow::Cow;
 use std::ops::Range;
@@ -29,7 +31,7 @@ use std::time::SystemTime;
 
 use eframe::egui;
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
-use escapement_tickwave_egui::shelf::{Export, ShelfState};
+use escapement_tickwave_egui::shelf::{Export, List, ShelfState};
 use escapement_tickwave_egui::view::format::annotations::{self, Analysis};
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
@@ -59,7 +61,8 @@ use self::saving::Saving;
 use self::shelved::Reveal;
 pub use self::showing::Showing;
 pub use self::stage::{Saved, Stage};
-use crate::annotation_edit::{self, Document, Editing, Elsewhere, FormOn, Landed};
+use self::writing::{Then, Writing};
+use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed};
 use crate::capture_list::{Shaping, TableFields, TakenSetup};
 use crate::convert::{Adding, First};
 use crate::explain::Failure;
@@ -253,8 +256,7 @@ fn scroll_names(ui: &egui::Ui, shown: &Shown) {
     }
 }
 
-/// The lane's words while editing where no annotation lies on a channel shown: the web's
-/// `EMPTY_LANE`.
+/// The lane's words where no annotation lies on a channel shown: the web's `EMPTY_LANE`.
 const EMPTY_LANE: &str = "No annotations on the channels shown";
 
 impl Capture {
@@ -518,18 +520,19 @@ impl Capture {
     /// whatever is open.
     pub(super) fn follow_document(&mut self, ctx: &egui::Context) {
         self.take_recipe(ctx);
-        if let Some(shaping) = self.stage.shaping() {
-            let moves: Vec<_> = (shaping.shape.moves().into_iter())
-                .filter_map(|(c, d)| Some((self.channels.get(c)?.name.clone(), d)))
-                .collect();
-            self.navigating.navigation.shaped(&moves);
-            self.annotating.editing.shaped(moves);
-        }
         let chosen = self.navigating.navigation.selected_id();
         // One that only the list has, as its writer's on a recording followed, goes with none.
         let chosen =
             chosen.filter(|id| (self.annotating.editing.document()).is_some_and(|d| d.has(id)));
-        match self.annotating.editing.poll(ctx) {
+        let landed = self.annotating.editing.poll(ctx);
+        // After the poll: a document read in this frame doesn't know the shape yet.
+        if let Some(shaping) = self.stage.shaping() {
+            let moves: Vec<_> = (shaping.shape.moves().into_iter())
+                .filter_map(|(c, d)| Some((self.channels.get(c)?.name.clone(), d)))
+                .collect();
+            self.shape_notes(moves);
+        }
+        match landed {
             Some(Landed::Shown { aliases }) => {
                 if self.take_notes(ctx) && aliases {
                     self.decoding.restart();
@@ -568,20 +571,7 @@ impl Capture {
         {
             navigation.unselect();
         }
-        if let Some(id) = self.annotating.editing.take_left()
-            && navigation.selected_id().as_ref() != Some(&id)
-        {
-            navigation.select_id(&id);
-        }
-        if let Some(id) = self.annotating.editing.take_show() {
-            let to = self.navigating.navigation.destination(&id);
-            self.navigating.show(&mut self.state, &id, to, self.length);
-        }
-        let plot = self.plot();
-        if let Some(document) = self.annotating.editing.document_mut() {
-            document.spanned(&plot);
-        }
-        self.shut_form();
+        self.follow_note(ctx);
     }
 
     /// Takes in the document's notes as they are now. Whether the decoders can read an alias of one of
@@ -632,7 +622,6 @@ impl Capture {
                     source,
                     viewer,
                     self.annotating.sidecar.clone(),
-                    self.channels.clone(),
                     annotation_edit::Mode {
                         placed: self.annotating.placed,
                         held: self.stage.shaping().is_some(),
@@ -841,15 +830,16 @@ impl Capture {
 
     /// The status at the foot where no problem shows: what the navigation is under way with, else
     /// where a copy of the notes went, or their save state while there are changes not saved, why
-    /// the decoders' change didn't go into the sidecar, or while the form is open, that they are;
-    /// else what reading the annotations left out, or what a conversion found.
+    /// the decoders' change didn't go into the sidecar, or, by the list of notes, where they were
+    /// saved; else what reading the annotations left out, or what a conversion found.
     pub fn status_line(&self) -> Option<String> {
         let notes = self.annotating.editing.document().and_then(|d| {
-            let says = d.changed() || d.unwritten().is_some() || self.annotating.editor_open;
+            let says = d.changed() || d.unwritten().is_some() || self.lists_notes();
             let state = Some(d.state()).filter(|state| says && !state.is_empty());
             d.notice().map(str::to_owned).or(state)
         });
         (self.navigating.status())
+            .or_else(|| self.unread())
             .or(notes)
             .or_else(|| self.navigating.left_out_line())
             .or_else(|| self.found())
@@ -866,15 +856,21 @@ impl Capture {
         }
     }
 
-    /// Whether the form of a note is open.
-    pub fn editing(&self) -> bool {
-        self.annotating.editor_open
+    /// Whether the list of notes is open.
+    pub fn lists_notes(&self) -> bool {
+        self.shelf.opened() == Some(&List::Notes)
     }
 
-    /// The annotation document while its form, which says what went wrong, isn't shown.
-    fn unseen(&self) -> Option<&Document> {
-        let shown = self.annotating.editor_open && self.shelf.notes_stand();
-        (self.annotating.editing.document()).filter(|_| !shown)
+    /// Whether a note is being written.
+    pub fn editing(&self) -> bool {
+        self.annotating.writing.is_some()
+    }
+
+    /// What a note to write waits for.
+    fn unread(&self) -> Option<String> {
+        let waits = self.annotating.wants.is_some();
+        let reads = matches!(self.annotating.editing, Editing::Loading { .. });
+        (waits && reads).then(|| "Reading the sidecar…".to_owned())
     }
 
     /// The bar's controls of the capture: what a drag does, and the persistence views where there
@@ -924,9 +920,7 @@ impl Capture {
 
     /// Asks whether to put the notes and the decoders back as they were last saved.
     pub fn ask_discard(&mut self) {
-        if let Some(document) = self.annotating.editing.document_mut() {
-            document.ask_discard();
-        }
+        self.leave_form(Then::Discard);
     }
 
     /// Has the notes read, where nothing has: the File menu, which saves them elsewhere.
@@ -1143,8 +1137,14 @@ impl Capture {
         self.rows = rows;
         self.cursors = std::mem::take(&mut shown.cursors);
         self.carry_view(shown);
-        self.annotating.editor_open = shown.annotating.editor_open;
-        if self.annotating.editor_open || self.annotating.sidecar.is_some() {
+        let was = &mut shown.annotating;
+        (self.annotating.writing, self.annotating.wants) = (was.writing.take(), was.wants.take());
+        if let Some(writing) = &mut self.annotating.writing {
+            writing.channels(&self.channels);
+        }
+        self.annotating.asking = was.asking.take();
+        let writes = self.annotating.writing.is_some() || self.annotating.wants.is_some();
+        if writes || self.annotating.sidecar.is_some() {
             self.open_document(ctx);
         }
     }
@@ -1254,7 +1254,7 @@ impl Capture {
                     .map(|why| format!("Data did not load: {why}"))
             })
             .or_else(|| self.navigating.problem.clone())
-            .or_else(|| Some(self.unseen()?.problem()?.to_owned()))
+            .or_else(|| Some(self.annotating.editing.document()?.problem()?.to_owned()))
             .or_else(|| self.folding.problem.clone())
             .or_else(|| {
                 self.decoding
@@ -1443,6 +1443,7 @@ impl Capture {
         let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
         let names: Vec<(usize, &str)> = typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
         let has_trace = !self.rows.traces.is_empty();
+        let written = self.annotating.writing.as_ref().map(Writing::plotted);
         let mut graph = Graph::traces(
             &self.viewer,
             &mut self.state,
@@ -1468,19 +1469,17 @@ impl Capture {
         if has_trace {
             graph = graph.height(height);
         }
-        // While the form is open, the lane stays, saying so where it holds nothing. Closed, it stays
-        // while the annotations hold any: `Notes::Annotated` alone keeps its first layout's
-        // decision, so a capture opened with none would lose the lane as the form that gave it its
-        // first note closes.
-        if self.annotating.editor_open {
+        // The lane stays while the annotations hold any: `Notes::Annotated` alone keeps its first
+        // layout's decision, so a capture opened with none would lose the lane as its first note has
+        // been written.
+        if written.is_some() || self.navigating.navigation.annotated() {
             graph = graph.notes(Notes::Always);
             // A picture says nothing of where a note could go.
             if !self.picture.next() {
                 graph = graph.empty_notes(EMPTY_LANE);
             }
-        } else if self.navigating.navigation.annotated() {
-            graph = graph.notes(Notes::Always);
         }
+        graph = graph.writing(written);
         self.keeps = around + graph.round_rows(ui.ctx()) + ROWS_LEAST;
         let response = if let Some((decode, state)) = &mut self.decoding.decode {
             ui.add(graph.decoded(decode, state).shelved())
@@ -1512,12 +1511,12 @@ impl Capture {
             self.rows.move_to(&moved.channels, moved.before);
         }
         if let Some(note) = &shown.clicked_note {
-            self.navigating
-                .show(&mut self.state, &note.id, None, self.length);
-            // While editing, the form takes it, asking first where it has changes.
-            if self.annotating.editor_open {
-                let pick = FormOn::Pick(note.id.clone(), false);
-                self.annotating.editing.form_on(pick);
+            match self.editing() {
+                true => self.leave_form(Then::Show(note.id.clone())),
+                // The graph has framed it.
+                false => self
+                    .navigating
+                    .show(&mut self.state, &note.id, None, self.length),
             }
         }
     }

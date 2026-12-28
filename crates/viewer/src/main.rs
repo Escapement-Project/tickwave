@@ -1064,11 +1064,19 @@ impl App {
 
     /// Asks before what loses the annotations' unsaved changes: the window's close, cancelled
     /// meanwhile, or another capture. Close without saving or Open without saving goes on;
-    /// Keep editing, Escape or a click off the ask stays.
+    /// Keep editing, Escape or a click off the ask stays. Of a note being written it asks first.
     fn ask_to_leave(&mut self, ctx: &Context, frame: &eframe::Frame, theme: usize) {
         let Some(leave) = &self.leaving else {
             return;
         };
+        if let Some(capture) = self.capture.as_mut().filter(|c| c.unfinished()) {
+            match capture.ask_to_leave(ctx, &self.palettes[theme]) {
+                Some(true) => self.leave_again(ctx, frame),
+                Some(false) => self.leaving = None,
+                None => {}
+            }
+            return;
+        }
         let (words, go) = leave.asks(self.capture.as_ref());
         let answer = question::ask(ctx, &self.palettes[theme], words, &[go, "Keep editing"], 1);
         let Some(answer) = answer else {
@@ -1080,8 +1088,39 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Some(Leave::Open(next)) => self.go(ctx, frame, next),
-            Some(Leave::Place { opened, over }) => self.place(ctx, *opened, over),
+            Some(Leave::Place { opened, over, .. }) => self.place(ctx, *opened, over),
             None => {}
+        }
+    }
+
+    /// What the reader asked for, asked for again now that no note is being written: that may lose
+    /// other changes.
+    fn leave_again(&mut self, ctx: &Context, frame: &eframe::Frame) {
+        match self.leaving.take() {
+            Some(Leave::Close) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Some(Leave::Open(next)) => self.open_next(ctx, frame, next),
+            Some(Leave::Place {
+                opened,
+                over,
+                unsaved,
+            }) => self.place_or_ask(ctx, opened, over, unsaved),
+            None => {}
+        }
+    }
+
+    /// Shows `opened`, or asks first where the capture shown has changes that it didn't have as that
+    /// began to open, `unsaved`.
+    fn place_or_ask(&mut self, ctx: &Context, opened: Box<Capture>, over: bool, unsaved: Unsaved) {
+        let kept = self.keep_left();
+        match Unsaved::of(self.capture.as_ref(), kept).more_than(unsaved) {
+            true => {
+                self.leaving = Some(Leave::Place {
+                    opened,
+                    over,
+                    unsaved,
+                });
+            }
+            false => self.place(ctx, *opened, over),
         }
     }
 
@@ -1192,7 +1231,7 @@ impl App {
 
     /// Opens what the reader asked for, or asks first where that would lose changes. Another
     /// capture, or annotations in place of these, loses what isn't saved; an Add, the annotations'
-    /// changes; and files that can't open lose nothing: they say why at once.
+    /// changes; each a note being written; and files that can't open lose nothing: they say why at once.
     fn open_next(&mut self, ctx: &Context, frame: &eframe::Frame, next: Next) {
         if self.busy().is_some() && !matches!(next, Next::ShapeAgain) {
             return;
@@ -1205,6 +1244,7 @@ impl App {
         }
         let shown = |of: fn(&Capture) -> bool| self.capture.as_ref().is_some_and(of);
         let loses = match next {
+            _ if shown(Capture::unfinished) => true,
             Next::Add { .. } => shown(Capture::editing_changed),
             Next::ShapeAgain => shown(Capture::unsaved) || shown(Capture::sidecar_since),
             _ => shown(Capture::unsaved) && self.loses(),
@@ -1413,7 +1453,9 @@ impl eframe::App for App {
         let mut pressed = self.dropped_or_keyed(&ctx);
         // The window's close asks first where it would lose the annotations' changes.
         let closing = ctx.input(|i| i.viewport().close_requested()) && !self.closing;
-        if closing && self.capture.as_ref().is_some_and(Capture::unsaved) && self.loses() {
+        let shown = |of: fn(&Capture) -> bool| self.capture.as_ref().is_some_and(of);
+        let writes = shown(Capture::unfinished);
+        if closing && (writes || shown(Capture::unsaved) && self.loses()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.leaving = Some(Leave::Close);
         }
@@ -1487,14 +1529,7 @@ impl App {
         if let Some(place) = &what.place {
             self.kept(|recent| recent.add(place));
         }
-        let kept = self.keep_left();
-        match Unsaved::of(self.capture.as_ref(), kept).more_than(unsaved) {
-            true => {
-                let (opened, over) = (Box::new(opened), what.over);
-                self.leaving = Some(Leave::Place { opened, over });
-            }
-            false => self.place(ctx, opened, what.over),
-        }
+        self.place_or_ask(ctx, Box::new(opened), what.over, unsaved);
     }
 
     /// What files dropped on the window ask for, and the window's own keys.

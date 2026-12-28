@@ -29,7 +29,12 @@ pub enum Leave {
     Open(Next),
     /// A capture that has opened, in place of one the reader changed while it did: `over` where it
     /// is the one shown, with another sidecar.
-    Place { opened: Box<Capture>, over: bool },
+    /// The one shown had the changes `unsaved` as this one began to open.
+    Place {
+        opened: Box<Capture>,
+        over: bool,
+        unsaved: Unsaved,
+    },
 }
 
 impl Leave {
@@ -59,6 +64,8 @@ pub struct Unsaved {
     pub annotations: bool,
     /// Those, or a shaped capture that isn't saved as it stands.
     pub any: bool,
+    /// A note being written, which is in no file yet.
+    pub note: bool,
 }
 
 impl Unsaved {
@@ -69,12 +76,15 @@ impl Unsaved {
             Self {
                 annotations,
                 any: annotations || c.capture_changed(),
+                note: c.unfinished(),
             }
         })
     }
 
     /// Whether it holds something that `before` didn't.
     pub fn more_than(self, before: Self) -> bool {
-        (self.annotations && !before.annotations) || (self.any && !before.any)
+        (self.annotations && !before.annotations)
+            || (self.any && !before.any)
+            || (self.note && !before.note)
     }
 }

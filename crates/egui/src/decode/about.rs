@@ -1,20 +1,22 @@
 //! What a card shows of the selected item beside what `selected` says of it: its cells, its place
 //! in its row, what it is part of, what went wrong with it, and what else happened while it
-//! lasted. All of it is `present`'s to say; here it is read of a running decode, and kept until
-//! that has more.
+//! lasted; and of a note, only that. All of it is `present`'s to say; here it is read of a running
+//! decode, and kept until that has more.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use escapement_tickwave_decode::recipe::{Input, Recipe};
-use escapement_tickwave_decode::{Id, Item, Ref, Revision, Schema, Span, Store, Tick};
+use escapement_tickwave_decode::{AnalysisId, Id, Item, Ref, Revision, Schema, Span, Store, Tick};
 use escapement_tickwave_present::cells::{self, cells, read_as};
 use escapement_tickwave_present::decoding::{Common, Running, clock_port};
 use escapement_tickwave_present::moment::{self, moment, reach};
 use escapement_tickwave_present::selected::{Panelled, part_elements};
 use escapement_tickwave_present::wrong::{Wrong, wrong};
 use escapement_tickwave_present::{Density, condition, driver_paint, field_name, heading};
+use escapement_tickwave_view::ChannelKind;
 use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_brief;
 use escapement_tickwave_view::roles::Driven;
 
@@ -67,7 +69,7 @@ pub(crate) struct Cell {
     pub rest: usize,
 }
 
-/// What else happened while the item lasted.
+/// What else happened while the item lasted, or the note.
 #[derive(Clone, Debug)]
 pub(crate) struct Moment {
     pub item: Range<i64>,
@@ -87,7 +89,7 @@ pub(crate) struct Moment {
     settled: bool,
 }
 
-/// A wire that the item's decoder reads.
+/// A wire that the item's decoder reads, or that the note names.
 #[derive(Clone, Debug)]
 pub(crate) struct Wire {
     /// By its place in the recording.
@@ -143,7 +145,8 @@ pub(crate) struct ReadAs {
 }
 
 impl ReadAs {
-    pub fn of(of: &Of<'_>, a: usize, indexed: &[Revision]) -> Self {
+    /// Of an item of analysis `a`, or of a note, which is of none.
+    pub fn of(of: &Of<'_>, a: Option<usize>, indexed: &[Revision]) -> Self {
         let r = of.r;
         let revisions = |k: usize| {
             let store = |s: Option<&Store>| s.map(Store::revision);
@@ -157,8 +160,15 @@ impl ReadAs {
             stores: (0..r.lanes.len()).map(revisions).collect(),
             indexed: indexed.to_vec(),
             expected: r.expected().to_vec(),
-            provisional: r.source(a, of.window).provisional,
+            provisional: (0..r.lanes.len())
+                .filter(|&k| a.is_none_or(|a| a == k))
+                .any(|k| r.source(k, of.window).provisional),
         }
+    }
+
+    /// Whether a reader expected the same errors as `now`.
+    pub fn expects(&self, now: &Self) -> bool {
+        self.expected == now.expected
     }
 }
 
@@ -280,9 +290,21 @@ impl Cell {
     }
 }
 
+/// What else happens while it lasts: an item of analysis `a`, or a note, which is of none.
+struct Lasts {
+    a: Option<usize>,
+    span: Range<i64>,
+    /// It went wrong, expected or not.
+    wrong: bool,
+    /// How finely its own times are known, in ticks of the axis.
+    step: Ratio,
+}
+
+/// What was said of the same before, and whether a reader expected the same errors.
+type Was = Option<(Moment, bool)>;
+
 impl Moment {
-    /// What there is around `item` now: `was`'s where the window has come to hold less of it
-    /// since, so that nothing in it changes as the reader pans on.
+    /// What there is around `item` now.
     fn next(
         of: &Of<'_>,
         (analyses, a, item): (&[Panelled<'_>], usize, &Item),
@@ -291,27 +313,77 @@ impl Moment {
         let (r, an) = (of.r, &analyses[a]);
         let end = item.recorded_end()?;
         let span = an.map.axis_saturating(item.start)..an.map.axis_saturating(end);
+        let was = was.and_then(|mut was| {
+            let same = was.read.expected == r.expected();
+            was.mark(r, a);
+            Some((was.moment?, same))
+        });
+        // Also what a reader expects: saying so moves nothing on the card.
+        let went_wrong = |i: &Item| an.schema.kind(i.id.kind).is_some_and(|k| k.error);
+        let lasts = Lasts {
+            a: Some(a),
+            wrong: went_wrong(item) || parts_of(an, item).any(went_wrong),
+            step: an.map.m(),
+            span: span.clone(),
+        };
+        let wires = |stretch: &_| wires_of(of, a, &span, stretch);
+        Some(Self::read(of, analyses, &lasts, was, &wires))
+    }
+
+    /// What there is around a note over `span` now, that names `channels`, where it is short enough
+    /// for that.
+    pub fn of_note(
+        of: &Of<'_>,
+        analyses: &[Panelled<'_>],
+        (span, channels): (&Range<i64>, &[usize]),
+        was: Was,
+    ) -> Option<Self> {
+        if !moment::of_note(span, of.r.recording.timebase()) {
+            return None;
+        }
+        let was = was.map(|(mut was, same)| {
+            if !same {
+                was.mark(of.r);
+            }
+            (was, same)
+        });
+        let lasts = Lasts {
+            a: None,
+            span: span.clone(),
+            wrong: false,
+            step: Ratio::ONE,
+        };
+        let wires = |stretch: &_| wires_named(of, channels, span, stretch);
+        Some(Self::read(of, analyses, &lasts, was, &wires))
+    }
+
+    /// What there is now: `was` where the window has come to hold less of it since, so that nothing
+    /// in it changes as the reader pans on.
+    fn read(
+        of: &Of<'_>,
+        analyses: &[Panelled<'_>],
+        lasts: &Lasts,
+        was: Was,
+        wires: &dyn Fn(&Range<i64>) -> Vec<Wire>,
+    ) -> Self {
+        let (r, a, span) = (of.r, lasts.a, &lasts.span);
         let extent = 0..r.recording.length();
-        let reach = reach(&span, &extent);
+        let reach = reach(span, &extent);
         let counted = |k: usize| r.source(k, of.window).to_counts;
         let others = r.derived_beside(a, &reach, of.window);
-        let covered = match r.derived_over(a, of.window) {
+        let covered = match a.and_then(|a| r.derived_over(a, of.window)) {
             Some(own) => others.start.max(own.start)..others.end.min(own.end),
-            None if counted(a) => 0..0,
+            None if a.is_some_and(counted) => 0..0,
             None => others.clone(),
         };
         let covered = if covered.is_empty() { 0..0 } else { covered };
         let long = |s: &Range<i64>| s.end.saturating_sub(s.start);
-        if let Some(mut was) = was {
-            let same = was.read.expected == r.expected();
-            was.mark(r, a);
-            if let Some(was) = was.moment
-                && was.item == span
-                && (long(&covered) < long(&was.covered)
-                    || same && was.settled && covered == was.covered)
-            {
-                return Some(was);
-            }
+        if let Some((was, same)) = was
+            && was.item == *span
+            && (long(&covered) < long(&was.covered)
+                || same && was.settled && covered == was.covered)
+        {
+            return was;
         }
         let settled = (0..r.lanes.len()).all(|k| {
             let src = r.source(k, of.window);
@@ -319,15 +391,12 @@ impl Moment {
             !src.provisional && !src.to_counts && to >= covered.end
         });
         let is_error = |k: usize, i: &Item| r.is_error(k, analyses[k].items, i);
-        // Also what a reader expects: saying so moves nothing on the card.
-        let went_wrong = |i: &Item| an.schema.kind(i.id.kind).is_some_and(|k| k.error);
-        let wrong = went_wrong(item) || parts_of(an, item).any(went_wrong);
         let timebase = r.recording.timebase();
-        let m = moment(analyses, a, &span, wrong, &extent, timebase, is_error);
-        Some(Self {
-            says: format_brief(long(&m.stretch), timebase, an.map.m()),
-            wrong,
-            wires: wires(of, a, &span, &m.stretch),
+        let m = moment(analyses, a, span, lasts.wrong, &extent, timebase, is_error);
+        Self {
+            says: format_brief(long(&m.stretch), timebase, lasts.step),
+            wrong: lasts.wrong,
+            wires: wires(&m.stretch),
             beside: (m.beside.into_iter())
                 .map(|found| Beside {
                     fault: found.item.and_then(|id| {
@@ -341,13 +410,13 @@ impl Moment {
                     found,
                 })
                 .collect(),
-            item: span,
+            item: span.clone(),
             stretch: m.stretch,
             stamp: next_stamp(),
             lacks: (settled && others != reach).then_some(reach),
             covered,
             settled,
-        })
+        }
     }
 }
 
@@ -537,40 +606,85 @@ fn overlap<'a>(schema: &Schema, items: impl Iterator<Item = &'a Item>) -> bool {
     spans.windows(2).any(|w| w[1].0 < w[0].1)
 }
 
+/// The channels that analysis `id` reads itself, by their names, each with whether that is its
+/// clock.
+fn inputs<'a>(of: &Of<'a>, id: AnalysisId) -> impl Iterator<Item = (&'a str, bool)> {
+    let host = &of.r.host;
+    let clock = clock_port(host.definition(id));
+    let table = (of.recipe.analyses.iter()).find(|t| t.id == host.name(id));
+    let inputs = table.into_iter().flat_map(|t| &t.inputs);
+    inputs.filter_map(move |(port, on)| match on {
+        Input::Channel(name) => Some((name.as_str(), Some(port.as_str()) == clock)),
+        Input::Analysis(_) => None,
+    })
+}
+
 /// The wires that analysis `a`'s decoder reads, the one it paints first, as they were over `span`
 /// and are drawn over `stretch`.
-fn wires(of: &Of<'_>, a: usize, span: &Range<i64>, stretch: &Range<i64>) -> Vec<Wire> {
+fn wires_of(of: &Of<'_>, a: usize, span: &Range<i64>, stretch: &Range<i64>) -> Vec<Wire> {
     let r = of.r;
-    let root = r.lanes[r.lanes[a].root].id;
-    let name = r.host.name(root);
-    let Some(table) = of.recipe.analyses.iter().find(|t| t.id == name) else {
-        return vec![];
-    };
-    let clock = clock_port(r.host.definition(root));
     let under: Vec<usize> = std::iter::successors(Some(a), |&k| r.lanes[k].reads).collect();
     let painted = (r.painted().into_iter()).find(|(_, k)| under.contains(k));
-    let mut wires: Vec<Wire> = (table.inputs.iter())
-        .filter_map(|(port, on)| {
-            let Input::Channel(name) = on else {
-                return None;
-            };
+    let mut wires: Vec<Wire> = inputs(of, r.lanes[r.lanes[a].root].id)
+        .filter_map(|(name, clock)| {
             let by = (painted.as_ref()).and_then(|(on, k)| (on == name).then_some(*k));
-            let paint = by.map(|k| {
-                let (lane, src) = (&r.lanes[k], r.source(k, of.window));
-                let (schema, map) = (&lane.schema, &lane.map);
-                let whole = f32::INFINITY;
-                let paint = driver_paint(schema, src.items, src.density, map, stretch, whole);
-                (k, paint)
-            });
-            let drivers = by.and_then(|k| r.drivers(k, of.window, span));
-            Some(Wire {
-                channel: r.recording.channel(name)?,
-                clock: Some(port.as_str()) == clock,
-                paint,
-                drivers: drivers.map(|(_, names)| names.into_iter().map(Into::into).collect()),
-            })
+            let channel = r.recording.channel(name)?;
+            Some(Wire::read(of, (channel, clock, by), span, stretch))
         })
         .collect();
     wires.sort_by_key(|w| w.paint.is_none());
     wires
+}
+
+/// The digital ones of `channels`, those that a decoder paints first, as they were over `span` and
+/// are drawn over `stretch`.
+fn wires_named(
+    of: &Of<'_>,
+    channels: &[usize],
+    span: &Range<i64>,
+    stretch: &Range<i64>,
+) -> Vec<Wire> {
+    let r = of.r;
+    let painted = r.painted();
+    let named = channels
+        .iter()
+        .filter_map(|&c| Some((c, r.recording.channels().get(c)?)));
+    let mut wires: Vec<Wire> = named
+        .filter(|(_, info)| matches!(info.kind, ChannelKind::Digital))
+        .map(|(channel, info)| {
+            let is = |on: &str| on == info.name;
+            let clock =
+                (r.lanes.iter()).any(|lane| inputs(of, lane.id).any(|(on, clock)| clock && is(on)));
+            let by = painted.iter().find(|(on, _)| is(on)).map(|(_, k)| *k);
+            Wire::read(of, (channel, clock, by), span, stretch)
+        })
+        .collect();
+    wires.sort_by_key(|w| w.paint.is_none());
+    wires
+}
+
+impl Wire {
+    /// Wire `channel`, painted by the analysis `by` where one does.
+    fn read(
+        of: &Of<'_>,
+        (channel, clock, by): (usize, bool, Option<usize>),
+        span: &Range<i64>,
+        stretch: &Range<i64>,
+    ) -> Self {
+        let r = of.r;
+        let paint = by.map(|k| {
+            let (lane, src) = (&r.lanes[k], r.source(k, of.window));
+            let (schema, map) = (&lane.schema, &lane.map);
+            let whole = f32::INFINITY;
+            let paint = driver_paint(schema, src.items, src.density, map, stretch, whole);
+            (k, paint)
+        });
+        let drivers = by.and_then(|k| r.drivers(k, of.window, span));
+        Self {
+            channel,
+            clock,
+            paint,
+            drivers: drivers.map(|(_, names)| names.into_iter().map(Into::into).collect()),
+        }
+    }
 }

@@ -7,6 +7,7 @@ mod expected;
 mod find;
 mod hosted;
 mod later;
+mod notes;
 mod reads;
 mod rows;
 mod shelf;
@@ -1600,7 +1601,6 @@ fn settings_change_latency() {
                     shelf: ShelfState::default(),
                     lanes: real.lanes.clone(),
                     drawn: None,
-                    windows: vec![],
                     ready: false,
                 }
             },
@@ -1715,7 +1715,6 @@ fn step_latency() {
                     shelf: ShelfState::default(),
                     lanes: real.lanes.clone(),
                     drawn: None,
-                    windows: vec![],
                     ready: false,
                 }
             },
@@ -1978,8 +1977,6 @@ struct Stepped {
     shelf: ShelfState,
     lanes: Vec<usize>,
     drawn: Option<(crate::Shown, f32)>,
-    /// The windows it drew, one after the other, those of a pass drawn again too.
-    windows: Vec<Range<i64>>,
     /// The last frame began with its window's answer and decoded window both held, so drew the
     /// settled picture.
     ready: bool,
@@ -2002,9 +1999,6 @@ fn stepping(rec: &Recording, window: Range<i64>) -> Harness<'static, Stepped> {
                         .shelf(&mut v.shelf),
                 );
                 v.drawn = Graph::shown(&r).map(first_row);
-                let window = v.drawn.as_ref().map(|(s, _)| s.window.clone());
-                v.windows
-                    .extend(window.filter(|w| v.windows.last() != Some(w)));
             },
             {
                 let ctx = egui::Context::default();
@@ -2019,7 +2013,6 @@ fn stepping(rec: &Recording, window: Range<i64>) -> Harness<'static, Stepped> {
                     shelf: ShelfState::default(),
                     lanes,
                     drawn: None,
-                    windows: vec![],
                     ready: false,
                 }
             },
@@ -2690,42 +2683,34 @@ fn a_step_shows_its_item_where_no_shelf_is_open_or_the_list_has_all_of_it() {
     }
 }
 
-/// The first ack, a window round it that leaves out its transfer's request before it: the row of
-/// a transfer's parts holds that request, so the shelf's previous looks past the window, and finds
-/// no ack. The window goes back, the plot says so, and previous is off for the ack until another
-/// item is selected and it again.
+/// The first request, which its row's counts can't say is the first: the shelf's previous finds none.
+/// The window stays, the plot says so, and previous is off for the request until another item is
+/// selected and it again. The one after it is its transfer's ack, for the parts of one have a row
+/// together.
 #[test]
-fn a_look_past_the_window_that_finds_none_puts_it_back_and_says_so() {
+fn a_step_that_finds_none_says_so_and_is_off_for_that_item() {
     use crate::Step;
     let rec = open();
-    let first = of_kind(escapement_tickwave_decoders::swd::ACK_PART)[0].clone();
-    let request = of_kind(escapement_tickwave_decoders::swd::REQUEST_PART)[0].clone();
+    let first = of_kind(escapement_tickwave_decoders::swd::REQUEST_PART)[0].clone();
+    let ack = of_kind(escapement_tickwave_decoders::swd::ACK_PART)[0].clone();
     assert_eq!(
-        (&request.1, &first.1),
+        (&first.1, &ack.1),
         (&(377_095_057..377_102_059), &(377_103_058..377_106_059))
     );
-    let window = 377_102_500..377_110_000;
+    let window = 377_094_500..377_110_000;
     let mut h = stepping(&rec, window.clone());
     select(&mut h, first.0);
-    let previous = "Previous ack";
+    let previous = "Previous item";
     assert!(can(&h, Step::Previous) && enabled(&h, previous));
     h.get_by_label(previous).click();
-    let words = "No previous ack found past this one";
-    h.state_mut().windows.clear();
+    let words = "No previous item found past this one";
     let t = Instant::now();
     while !says(&h, words) {
         assert!(t.elapsed() < Duration::from_secs(20), "the plot says so");
         h.step();
         std::thread::sleep(Duration::from_millis(1));
     }
-    // One window as wide, ending where the counts' stretch holding the request's start ends, and
-    // back.
-    assert_eq!(
-        h.state().windows,
-        [window.clone(), 377_087_573..377_095_073, window.clone()],
-        "the windows drawn"
-    );
-    assert_eq!(h.state().state.window, Window::At(window.clone()));
+    assert_eq!(h.state().state.window, Window::At(window));
     assert_eq!(h.state().decoded.chosen.selected, Some((0, first.0)));
     assert_eq!(h.state().decoded.stepping(), None);
     frames_until(&mut h, "the decode holds it again", |v| {
@@ -2734,10 +2719,11 @@ fn a_look_past_the_window_that_finds_none_puts_it_back_and_says_so() {
     h.run_steps(2);
     assert!(!can(&h, Step::Previous));
     assert!(!enabled(&h, previous));
-    assert!(can(&h, Step::Next) && enabled(&h, "Next ack"));
-    // Another item, then the ack again: previous may look once more.
-    h.state_mut().state.window = Window::At(request.1.start - 1_000..window.end);
-    select(&mut h, request.0);
+    assert!(can(&h, Step::Next) && enabled(&h, "Next item"));
+    // Another item, then the request again: previous may look once more.
+    step(&mut h, Step::Next);
+    h.run_steps(2);
+    assert_eq!(h.state().decoded.chosen.selected, Some((0, ack.0)));
     select(&mut h, first.0);
     assert!(can(&h, Step::Previous) && enabled(&h, previous));
 }
@@ -2755,15 +2741,15 @@ fn moving_the_window_or_selecting_ends_a_look_past_it_where_it_is() {
         Selects,
     }
     let rec = open();
-    // The ack before the longest pause: what is decoded round one selected ends in it.
-    let acks = of_kind(escapement_tickwave_decoders::swd::ACK_PART);
-    let i = (0..acks.len() - 1)
-        .max_by_key(|&i| acks[i + 1].1.start - acks[i].1.start)
+    // The last part before the longest pause: what is decoded round one selected ends in it.
+    let parts = of_kind(escapement_tickwave_decoders::swd::DATA_PART);
+    let i = (0..parts.len() - 1)
+        .max_by_key(|&i| parts[i + 1].1.start - parts[i].1.start)
         .unwrap();
-    let from = acks[i].clone();
+    let from = parts[i].clone();
     let window = from.1.start - 25_000..from.1.end + 25_000;
     let mut h = stepping(&rec, window.clone());
-    let words = "No next ack found past this one";
+    let words = "No next item found past this one";
     for end in [End::Reader, End::Host, End::Selects] {
         // The look's first window, drawn, the decode not yet settled on it. The worker may settle
         // before that frame, and the look is over: it looks again.
@@ -2802,8 +2788,8 @@ fn moving_the_window_or_selecting_ends_a_look_past_it_where_it_is() {
                 from.0
             }
             End::Selects => {
-                h.state_mut().decoded.chosen.selected = Some((0, acks[0].0));
-                acks[0].0
+                h.state_mut().decoded.chosen.selected = Some((0, parts[0].0));
+                parts[0].0
             }
         };
         h.step();
@@ -2863,7 +2849,6 @@ fn a_click_on_a_crowded_column_zooms_in_until_its_items_draw_apart() {
                     shelf: ShelfState::default(),
                     lanes,
                     drawn: None,
-                    windows: vec![],
                     ready: false,
                 }
             },
@@ -2992,7 +2977,6 @@ fn zoomed_out_the_sessions_track_draws_the_session_from_the_pass_and_a_click_sel
                     shelf: ShelfState::default(),
                     lanes,
                     drawn: None,
-                    windows: vec![],
                     ready: false,
                 }
             },
@@ -5431,7 +5415,6 @@ fn rebind_latency() {
                     shelf: ShelfState::default(),
                     lanes: real.lanes.clone(),
                     drawn: None,
-                    windows: vec![],
                     ready: false,
                 }
             },

@@ -118,7 +118,7 @@ fn the_list_keeps_its_scroll_through_a_reload() {
 }
 
 /// While the catalog is read again after a change, the list keeps the one it has. The note written
-/// is chosen as the new catalog comes, and its part says until then that it's read.
+/// is chosen as the new catalog comes, and its form waits until then.
 #[test]
 fn the_list_keeps_its_catalog_while_it_is_read_again() {
     if !generated("identify-swd.swd.jsonl") {
@@ -131,23 +131,23 @@ fn the_list_keeps_its_catalog_while_it_is_read_again() {
     let held = crate::testing::hold_catalog(&scene.viewer);
     scene.state.selection = Some(377_000_000..377_100_000);
     scene.press("New…");
-    scene.press("Add");
+    scene.begun();
+    scene.write_in_field(HERE, "Mine");
+    scene.press("Add the note");
     scene.landed();
-    scene.press("Done");
     let chosen = |scene: &Scene| scene.navigating.navigation.selected_id();
     for _ in 0..20 {
-        let says = heard(&scene.whole(vec![]));
+        scene.whole(vec![]);
         assert_eq!(scene.navigating.navigation.notes().len(), notes);
         assert!(!scene.rows_in_sight().is_empty(), "its rows");
-        assert!(says.iter().any(|l| l == navigation::READING), "{says:?}");
+        assert!(scene.written(HERE).off);
         assert_eq!(chosen(&scene), None);
     }
     drop(held);
-    scene.catalog_holds("annotation");
+    scene.catalog_holds("mine");
+    scene.put_away();
     assert_eq!(scene.navigating.navigation.notes().len(), notes + 1);
-    assert_eq!(chosen(&scene).as_deref(), Some("annotation"));
-    let says = heard(&scene.whole(vec![]));
-    assert!(says.iter().all(|l| l != navigation::READING), "{says:?}");
+    assert_eq!(chosen(&scene).as_deref(), Some("mine"));
 }
 
 /// The shelf shows the annotation picked from the list: its title, its text, and its measure with
@@ -168,13 +168,13 @@ fn the_shelf_shows_the_picked_annotations_text_and_measure() {
             "dpidr-read",
             "Reading the debug port's ID register",
             Some(dpidr),
-            "rate of SWCLK: 999.93 kHz mean of 45 periods",
+            "SWCLK 999.93 kHz mean of 45 periods",
         ),
         (
             "line-reset",
             "Line reset: SWDIO held high for 51 clocks",
             None,
-            "duration of SWCLK: 54.644 µs first edge to last",
+            "SWCLK 54.644 µs first edge to last",
         ),
     ];
     for (id, title, text, reading) in cases {
@@ -218,7 +218,7 @@ measure = {{ channel = "A", what = "rate" }}
     assert_eq!(capture.failure(), None);
     capture.annotations();
     capture.press_row("clock");
-    let reading = "rate of A: 100.0000 kHz mean of 27 periods";
+    let reading = "A 100.0000 kHz mean of 27 periods";
     capture.hears(reading);
 }
 
@@ -258,7 +258,7 @@ measure = {{ channel = "SWDIO", what = "rate" }}
         .find(|l| l.starts_with("SWDIO from A to B"))
         .unwrap_or_else(|| panic!("no SWDIO periods in {lines:?}"));
     let (_, clock) = swdio.split_once(" clock ").expect("a clock");
-    let reading = format!("rate of SWDIO: {}", clock.replace('\u{a0}', " "));
+    let reading = format!("SWDIO {}", clock.replace('\u{a0}', " "));
     capture.tabs.close();
     capture.annotations();
     capture.press_row("dio");

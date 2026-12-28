@@ -260,15 +260,23 @@ impl Index {
     /// the nearest in time. None for one not read yet: until it has read up to `id`, an item
     /// between the last read and `id` may be its previous.
     pub fn neighbours(&self, id: Id) -> (Option<Id>, Option<Id>) {
-        let Some(set) = self.kinds.get(usize::from(id.kind.0)) else {
-            return (None, None);
-        };
+        self.beside(id, |k| k == usize::from(id.kind.0))
+    }
+
+    /// The items just before and after `id` among all that its row holds, of whatever kind, as
+    /// `neighbours` gives those of its own.
+    pub fn in_row(&self, schema: &Schema, id: Id) -> (Option<Id>, Option<Id>) {
+        let row = |k: usize| schema.kinds.get(k).map(|kind| kind.row);
+        self.beside(id, |k| row(k) == row(usize::from(id.kind.0)))
+    }
+
+    /// The items just before and after `id` among those of the kinds `of` holds for.
+    fn beside(&self, id: Id, of: impl Fn(usize) -> bool) -> (Option<Id>, Option<Id>) {
         let known = self.read || self.read_to.is_some_and(|r| r >= id);
-        let previous = known
-            .then(|| set.range(..id).next_back().copied())
-            .flatten();
-        let next = set.range((Excluded(id), Unbounded)).next().copied();
-        (previous, next)
+        let sets = || (self.kinds.iter().enumerate()).filter_map(|(k, set)| of(k).then_some(set));
+        let previous = sets().filter_map(|set| set.range(..id).next_back()).max();
+        let next = sets().filter_map(|set| set.range((Excluded(id), Unbounded)).next());
+        (previous.copied().filter(|_| known), next.min().copied())
     }
 
     /// The items that read `read`, an item of the analysis this one is stacked on, by the link
@@ -830,7 +838,7 @@ mod tests {
         }
     }
 
-    /// Two kinds that read as text, one either side of one that doesn't.
+    /// Two kinds that read as text in rows of their own, one either side of one that doesn't.
     fn schema() -> Schema {
         let text = |name: &'static str| {
             KindDecl::new(name)
@@ -846,7 +854,7 @@ mod tests {
                 "of",
                 vec![LinkTo::Upstream(escapement_tickwave_decode::name("x"))],
             )]),
-            text("c"),
+            text("c").with_row(1),
         ])
         .with_reasons(["a reason"])
         .with_causes(["a cause"])
@@ -973,6 +981,14 @@ mod tests {
             let k = same.binary_search(&id).unwrap();
             let want = (k.checked_sub(1).map(|p| same[p]), same.get(k + 1).copied());
             assert_eq!(index.neighbours(id), want, "around {id:?}");
+            let row = |i: Id| schema.kinds[usize::from(i.kind.0)].row;
+            let beside: Vec<Id> = all.iter().copied().filter(|&i| row(i) == row(id)).collect();
+            let k = beside.binary_search(&id).unwrap();
+            let want = (
+                k.checked_sub(1).map(|p| beside[p]),
+                beside.get(k + 1).copied(),
+            );
+            assert_eq!(index.in_row(schema, id), want, "in the row of {id:?}");
         }
         for &(read, ..) in reads.iter().step_by(3) {
             let want: Vec<(Id, LinkId)> = (reads.iter())

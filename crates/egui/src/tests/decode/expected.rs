@@ -303,7 +303,7 @@ fn n_and_p_pass_by_what_is_expected() {
         press(&mut h, FRAMING);
         h.run_steps(3);
         assert_eq!(selected(&h), Some(*one), "it stays selected");
-        for arrow in ["Previous framing", "Next framing"] {
+        for arrow in ["Previous item", "Next item"] {
             let arrow = h.get_by_label(arrow);
             assert!(!arrow.accesskit_node().is_disabled());
         }

@@ -16,6 +16,8 @@ const REACH = 4;
 const TOUCH_REACH = 12;
 /** How far from its right end a limit dragged there goes, and one that isn't set stands. */
 const END = 8;
+/** The most characters of a limit that its field shows at once. */
+const LONG = 14;
 /** One pair has at least one in this many parts of the height, however many the highest bar has. */
 const PARTS = 10;
 const SVG = "http://www.w3.org/2000/svg";
@@ -73,25 +75,26 @@ export const SPREAD_CSS = `
 .spread .limit { position: absolute; top: 0; bottom: ${UNDER - 3}px; left: 0; width: 0; border-left: 1.5px dashed var(--rule, GrayText); cursor: ew-resize; touch-action: none; }
 .spread .limit::after { content: ""; position: absolute; inset: 0 -7px; }
 .spread .limit.set { border-left: 2px solid var(--fault-fill, var(--attention-fill, CanvasText)); }
-.spread .limit input { position: absolute; z-index: 1; top: -1px; left: 0; box-sizing: border-box; width: 84px; height: 22px; min-height: 0; padding: 0 6px; text-align: center; cursor: ew-resize;
+.spread .limit input { position: absolute; z-index: 1; top: -1px; left: 0; box-sizing: border-box; width: max(84px, calc(var(--chars, 0) * 1ch + 16px)); height: 22px; min-height: 0; padding: 0 6px; text-align: center; cursor: ew-resize;
   font: 500 12px var(--font-figures, inherit); color: inherit; border: 1px solid var(--rule, GrayText); border-radius: 0 4px 4px 0; background: var(--surface, Canvas); }
 .spread .limit input::placeholder { color: var(--ink-2, GrayText); opacity: 1; }
 .spread .limit.set input { border-color: var(--fault-fill, var(--attention-fill, CanvasText)); }
 .spread .limit input:focus { cursor: text; }
 .spread .limit input:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: -1px; }
 .spread .limit input[aria-invalid] { text-decoration: underline wavy; }
-.spread .overs { position: absolute; top: -1px; left: 92px; z-index: 1; white-space: nowrap; display: flex; }
+.spread .overs { position: absolute; top: -1px; left: calc(var(--field) + 8px); z-index: 1; white-space: nowrap; display: flex; }
 .spread .limit.west input { left: auto; right: 0; border-radius: 4px 0 0 4px; }
-.spread .limit.west .overs { left: auto; right: 92px; }
-.spread .overs .chip { height: 22px; cursor: pointer; }
+.spread .limit.west .overs { left: auto; right: calc(var(--field) + 8px); }
+.spread .overs .chip { height: 22px; min-width: 0; cursor: pointer; }
 .spread .overs .chip[aria-pressed=false] { color: var(--fault-ink, var(--attention-ink, CanvasText)); }
 .spread .overs .none { padding: 2px 6px; background: var(--page, Canvas); color: var(--ink-2, GrayText); }
 .spread .why { position: absolute; z-index: 2; top: 24px; right: 0; padding: 2px 8px; border-radius: 4px; background: var(--ink, CanvasText); color: var(--page, Canvas); }
 .spread .why:empty { display: none; }
 .narrow .spread { width: auto; max-width: none; height: 72px; }
-.narrow .spread .limit input { width: 92px; height: 32px; font-size: 16px; }
-.narrow .spread .overs { left: 100px; }
-.narrow .spread .limit.west .overs { right: 100px; }
+.narrow .spread .limit input { width: max(92px, calc(var(--chars, 0) * 1ch + 16px)); height: 32px; font-size: 16px; }
+/* The field and what is over the limit stand on either side of its line. */
+.spread .limit.sides .overs { left: auto; right: 8px; }
+.spread .limit.sides.west .overs { left: 8px; right: auto; }
 .narrow .spread .overs .chip { height: 32px; }
 .narrow .spread .overs .none { padding-top: 7px; }
 .narrow .spread .why { top: 34px; }
@@ -119,6 +122,9 @@ export class SpreadView {
   readonly #why = el("div", "why");
   #width = 0;
   #height = 0;
+  /** How wide the limit's field is and what stands beside it, with the gap before that. */
+  #fieldWidth = 0;
+  #oversWidth = 0;
   #bars: Bars | null = null;
   #limit: LimitShown | null = null;
   /** The ticks of the pair selected. */
@@ -144,6 +150,7 @@ export class SpreadView {
       const [width, height] = [this.el.clientWidth, this.el.clientHeight];
       if (width === 0 || (width === this.#width && height === this.#height)) return;
       [this.#width, this.#height] = [width, height];
+      this.#measure();
       host.sized();
       this.#draw();
       this.#place();
@@ -263,7 +270,20 @@ export class SpreadView {
     if (this.#width === 0) return;
     const x = this.#x;
     this.#line.style.transform = `translateX(${x.toFixed(1)}px)`;
-    this.#line.classList.toggle("west", x + this.#field.offsetWidth + 8 + this.#overs.offsetWidth > this.#width);
+    const [field, overs, east] = [this.#fieldWidth, this.#oversWidth, this.#width - x];
+    // Both at its right, else both at its left, else the wider of the two where there is more room.
+    const both = Math.max(east, x) >= field + overs;
+    const west = both ? east < field + overs : overs > field === east > x;
+    this.#line.classList.toggle("west", west);
+    this.#line.classList.toggle("sides", !both);
+    this.#overs.style.maxWidth = both ? "" : `${Math.floor((west ? east : x) - 8)}px`;
+  }
+
+  #measure(): void {
+    this.#overs.style.maxWidth = "";
+    this.#fieldWidth = this.#field.offsetWidth;
+    this.#oversWidth = this.#overs.offsetWidth + 8;
+    this.#line.style.setProperty("--field", `${this.#fieldWidth}px`);
   }
 
   /** What stands beside the limit's line. */
@@ -282,6 +302,8 @@ export class SpreadView {
         b.replaceChildren(el("b", null, l.over.toLocaleString("en-US")), el("span", null, `over ${l.says}`));
         if (!had) this.#overs.replaceChildren(b);
       }
+      this.#line.style.setProperty("--chars", String(Math.min(LONG, l?.says.length ?? 0)));
+      this.#measure();
     }
     const b = this.#overs.querySelector("button");
     b?.setAttribute("aria-pressed", String(l?.alone === true));

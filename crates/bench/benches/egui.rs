@@ -52,6 +52,10 @@
 //! card open (`pan`), and with that read selected and no shelf (`pan_shut`); and the frame that a
 //! step draws the next read's card in (`step`).
 //!
+//! And `dragged_frame`, a frame of a drag of cursor B by its line, a point further than the frame
+//! before, from the ends of that read: beside the read's card (`card`), and beside the form of a
+//! note on it, whose end B is and which the lane draws as it stands (`form`).
+//!
 //! And `rows_frame`, the plain frame with AccessKit on, as a screen reader or kittest turns it on,
 //! so each row's widgets give their nodes (`accesskit`); and the three traces V, I and P over the
 //! four lanes, each trace on its own value scale, with the pointer resting on I's scale
@@ -87,12 +91,13 @@ use egui::{Pos2, RawInput, Rect, vec2};
 use escapement_tickwave_bench::{CLOCK_HZ, Capture, SWD_BEFORE, SWD_PERIOD};
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
-use escapement_tickwave_egui::shelf::{List, ShelfState};
+use escapement_tickwave_egui::shelf::{List, NoteForm, Notes, Shelf, ShelfState, Writing, Written};
 use escapement_tickwave_egui::track::ROW;
+use escapement_tickwave_egui::view::format::annotations::Annotation;
 use escapement_tickwave_egui::view::format::decode::Footer;
 use escapement_tickwave_egui::{
-    Decode, DecodeOptions, DecodeState, Graph, Overview, Palette, Progress, ShapeState, Step,
-    TraceState, ViewState, Viewer, Window,
+    Cursors, Decode, DecodeOptions, DecodeState, Graph, Overview, Palette, Progress, ShapeState,
+    Shown, Step, TraceState, ViewState, Viewer, Window, WrittenNote,
 };
 use escapement_tickwave_egui::{Folded, ViewerOptions};
 use escapement_tickwave_view::{Bytes, Cache, Recording};
@@ -620,6 +625,154 @@ fn card_frame((mut d, steps): (Decoded, bool)) -> Decoded {
     }
     black_box(decoded(&mut d));
     d
+}
+
+/// `selected`'s graph with cursors on the read's ends, B's line held; and the form of a note on it.
+struct Dragged {
+    d: Decoded,
+    cursors: Cursors,
+    form: Option<NoteForm>,
+    at: Pos2,
+}
+
+/// The graph's frame as a host with notes of its own draws it, with what it shows and its top.
+fn dragged(host: &mut Dragged, events: Vec<egui::Event>) -> Option<(Shown, f32)> {
+    let Dragged {
+        d, cursors, form, ..
+    } = host;
+    d.time += 1.0 / 60.0;
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 600.0))),
+        events,
+        time: Some(d.time),
+        ..RawInput::default()
+    };
+    let ctx = d.host.ctx.clone();
+    let mut drawn = None;
+    black_box(ctx.run_ui(input, |ui| {
+        let written = form.as_ref().map(so_far);
+        let room = d.shelf.room(ui.max_rect());
+        let graph = Graph::lanes_only(&d.host.viewer, &mut d.host.state, &d.host.palette)
+            .lanes(&[0, 1])
+            .notes(escapement_tickwave_egui::Notes::Always)
+            .cursors(cursors)
+            .writing(written.as_ref())
+            .height(room.above.height())
+            .decoded(&d.decode, &mut d.state)
+            .shelved();
+        let above = egui::UiBuilder::new().max_rect(room.above);
+        let r = ui.scope_builder(above, |ui| ui.add(graph)).inner;
+        let Some(shown) = Graph::shown(&r) else {
+            return;
+        };
+        if let (Some(form), [Some(a), b]) = (form.as_mut(), cursors.ticks()) {
+            form.moved((a, b));
+        }
+        let writing = form.as_mut().map(|form| Writing {
+            form,
+            id: "annotation",
+            figures: &[],
+        });
+        let notes = Notes {
+            may_write: Some(Ok(())),
+            ..Notes::default()
+        };
+        black_box(
+            Shelf::new(&d.host.palette, &mut d.shelf, &d.host.viewer, &shown, r.id)
+                .decoded(&d.decode, &mut d.state)
+                .notes(notes)
+                .measures(true)
+                .writing(writing)
+                .show(ui, room),
+        );
+        drawn = Some((shown, r.rect.top()));
+    }));
+    drawn
+}
+
+fn so_far(form: &NoteForm) -> WrittenNote {
+    let note = form.note();
+    WrittenNote {
+        annotation: Annotation {
+            id: String::new(),
+            source: None,
+            target: None,
+            start: note.start,
+            end: note.end,
+            channels: note.channels,
+            label: Some("Read".into()),
+            kind: None,
+            text: None,
+            paint: None,
+            measure: None,
+            values: None,
+        },
+        instead: Vec::new(),
+    }
+}
+
+fn dragging(writes: bool) -> Dragged {
+    let (d, _) = selected((true, false));
+    let item = (d.decode.selected(&d.state)).expect("the middle read is selected");
+    let end = item.end.expect("it ends");
+    let form = writes.then(|| {
+        let channels = d.host.viewer.recording(|r| r.channels().to_vec());
+        let note = Written {
+            start: item.start,
+            end: Some(end),
+            channels: vec!["SWCLK".into(), "SWDIO".into()],
+            ..Written::default()
+        };
+        NoteForm::new(note, None, &channels)
+    });
+    let mut cursors = Cursors::default();
+    cursors.place_a_at(item.start);
+    cursors.place_b_at(end);
+    let mut host = Dragged {
+        d,
+        cursors,
+        form,
+        at: Pos2::ZERO,
+    };
+    let (shown, top) = (0..10)
+        .filter_map(|_| dragged(&mut host, vec![]))
+        .last()
+        .unwrap();
+    let (plot, window) = (shown.plot, shown.window);
+    let along = (end - window.start) as f32 / (window.end - window.start) as f32;
+    let first = shown.rows[0].1.center();
+    host.at = Pos2::new(plot.start + along * (plot.end - plot.start), top + first);
+    let at = host.at;
+    dragged(&mut host, vec![egui::Event::PointerMoved(at)]);
+    let press = egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    };
+    dragged(&mut host, vec![press]);
+    for _ in 0..10 {
+        drags(&mut host);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_ne!(host.cursors.ticks()[1], Some(end), "B was never held");
+    let shows = host.form.as_ref().map(|form| form.note().end);
+    assert!(shows.is_none_or(|end| end == host.cursors.ticks()[1]));
+    host
+}
+
+fn drags(host: &mut Dragged) {
+    host.at.x += 1.0;
+    let to = egui::Event::PointerMoved(host.at);
+    dragged(host, vec![to]);
+}
+
+#[library_benchmark]
+#[bench::card(args = (false,), setup = dragging)]
+#[bench::form(args = (true,), setup = dragging)]
+fn dragged_frame(mut host: Dragged) -> Dragged {
+    drags(&mut host);
+    host
 }
 
 fn finished(d: &Decode) -> bool {
@@ -1181,6 +1334,7 @@ library_benchmark_group!(
         pan_frame,
         moved_frame,
         card_frame,
+        dragged_frame,
         decoded_frame,
         decoded_roles,
         rows_frame,

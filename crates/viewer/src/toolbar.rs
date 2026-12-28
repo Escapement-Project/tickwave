@@ -367,7 +367,7 @@ impl App {
         if let Some(saves) = capture.save_line() {
             return Some(Said::Live(saves));
         }
-        let says = match capture.editing() {
+        let says = match capture.lists_notes() {
             true => Said::Live,
             false => Said::Plain,
         };

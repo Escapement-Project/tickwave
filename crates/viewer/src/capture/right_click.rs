@@ -14,8 +14,9 @@ use escapement_tickwave_egui::view::format::annotations::Citation;
 use escapement_tickwave_egui::{Expected, Graph, SelectedItem, Shown, Window, Y};
 
 use super::off::UNSAVED;
+use super::writing::About;
 use super::{Capture, Offer, analog, bundled_hand};
-use crate::annotation_edit::{Elsewhere, FormOn, NewNote};
+use crate::annotation_edit::Elsewhere;
 use crate::browser::{self, At, Serve, Way};
 use crate::folders::filename;
 use crate::keys::{self, VIEWS};
@@ -265,8 +266,7 @@ impl Capture {
         {
             state.frame_item();
         }
-        let note = about(item, &decoders);
-        self.note_entry(ui, || note);
+        self.note_entry(ui, || About::Item(item.clone()));
         let saved = self.decoding.saved_recipe();
         let changed = reached(&decoders, of) != reached(&saved, of);
         let unsaved = changed.then_some(DECODERS_FIRST);
@@ -301,8 +301,14 @@ impl Capture {
 
     fn note_items(&mut self, ui: &mut Ui, id: &str) {
         heading(ui, self.navigating.navigation.title(id).unwrap_or(id));
-        if entry(ui, "Edit…", None, None, self.unedited(id)) {
-            self.edit_note(ui.ctx(), id);
+        // A program writes its own again: the reader's stands for it.
+        let (words, about): (_, fn(String) -> About) =
+            match self.navigating.navigation.generated(id) {
+                true => ("Note this…", About::Named),
+                false => ("Edit…", About::Change),
+            };
+        if entry(ui, words, None, None, self.unedited(id)) {
+            self.write_about(ui.ctx(), about(id.to_owned()));
         }
         if entry(ui, "Copy its id", None, None, None) {
             ui.ctx().copy_text(id.to_owned());
@@ -426,11 +432,7 @@ impl Capture {
         if entry(ui, "Zoom to it", None, None, None) {
             self.state.window = Window::At(navigation::around(span.clone(), self.length));
         }
-        self.note_entry(ui, || NewNote {
-            span: span.clone(),
-            channels: Vec::new(),
-            label: String::new(),
-        });
+        self.note_entry(ui, || About::Stretch(span.clone()));
         self.read_notes(ui.ctx());
         if entry(
             ui,
@@ -463,26 +465,10 @@ impl Capture {
         }
     }
 
-    /// "Note this…", which opens the form with `note` in it.
-    fn note_entry(&mut self, ui: &mut Ui, note: impl FnOnce() -> NewNote) {
+    /// "Note this…", which opens the form on a note `about` it.
+    fn note_entry(&mut self, ui: &mut Ui, about: impl FnOnce() -> About) {
         if entry(ui, "Note this…", None, None, self.off(Offer::NewNote)) {
-            self.write_note(ui.ctx(), note());
-        }
-    }
-
-    fn write_note(&mut self, ctx: &egui::Context, note: NewNote) {
-        self.annotating.editor_open = true;
-        self.shelf.show_note(true);
-        self.open_document(ctx);
-        self.annotating.editing.form_on(FormOn::Note(note));
-    }
-
-    /// A note about the decoded item selected.
-    pub(super) fn note_selected(&mut self, ctx: &egui::Context) {
-        let selected = (self.decoding.decode.as_ref()).and_then(|(d, state)| d.selected(state));
-        if let Some(item) = selected {
-            let note = about(&item, &self.decoding.running());
-            self.write_note(ctx, note);
+            self.write_about(ui.ctx(), about());
         }
     }
 
@@ -527,16 +513,6 @@ impl Capture {
         if menu_item(ui, true, Button::new(if shows { "Hide" } else { "Show" })) {
             self.rows.set(channel, !shows);
         }
-    }
-}
-
-/// A note about `item`, on the channels that its analysis reads.
-fn about(item: &SelectedItem, decoders: &Recipe) -> NewNote {
-    let of = Citation::parse(&item.citation).map_or("", |c| c.analysis);
-    NewNote {
-        span: item.start..item.end.unwrap_or(item.start),
-        channels: read_by(decoders, of),
-        label: item.label.clone(),
     }
 }
 
