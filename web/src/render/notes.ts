@@ -34,20 +34,22 @@ export interface NoteOut {
   readonly right: number;
 }
 
-export function layoutNotes(
-  notes: readonly NoteIn[],
-  toX: (tick: number) => number,
-  left: number,
-  right: number,
-  lanes: number,
-  measure: (s: string) => number,
-  gap = 8,
-): NoteOut[] {
-  // Pass 1: brackets into lanes.
+interface Placed {
+  readonly n: NoteIn;
+  readonly lane: number;
+  readonly x0: number;
+  readonly x1: number;
+  readonly point: boolean;
+  readonly ax: number | null;
+}
+
+/** The brackets that meet the plot, each in one of `lanes`, and whether every one found room. */
+function bracketsIn(notes: readonly NoteIn[], toX: (tick: number) => number, left: number, right: number, lanes: number): { placed: Placed[]; all: boolean } {
   const first = notes.find((n) => n.first);
   const beside = (a: number, b: number) => !first || b < toX(first.start) - 2 || a > toX(first.end ?? first.start) + 2;
   const lastRight = new Array<number>(lanes).fill(-Infinity);
-  const placed: { n: NoteIn; lane: number; x0: number; x1: number; point: boolean; ax: number | null }[] = [];
+  const placed: Placed[] = [];
+  let all = true;
   for (const n of notes) {
     const a = toX(n.start);
     const b = n.end === null ? a : toX(n.end);
@@ -67,9 +69,26 @@ export function layoutNotes(
       // A sub-lane's right edge never moves back: a note tucked into the leeway ends before it.
       lastRight[best] = Math.max(lastRight[best], ax !== null ? ax + 2 : point ? x0 + 2 : x1);
       placed.push({ n, lane: best, x0, x1, point, ax });
-    }
+    } else all = false;
   }
-  // Pass 2: labels into the room between neighbours in the same lane.
+  return { placed, all };
+}
+
+/** Whether every one of `notes` has a bracket in one lane. */
+export const inOneLane = (notes: readonly NoteIn[], toX: (tick: number) => number, left: number, right: number): boolean =>
+  bracketsIn(notes, toX, left, right, 1).all;
+
+export function layoutNotes(
+  notes: readonly NoteIn[],
+  toX: (tick: number) => number,
+  left: number,
+  right: number,
+  lanes: number,
+  measure: (s: string) => number,
+  gap = 8,
+): NoteOut[] {
+  const { placed } = bracketsIn(notes, toX, left, right, lanes);
+  // Labels into the room between neighbours in the same lane.
   const out: NoteOut[] = [];
   for (let lane = 0; lane < lanes; lane++) {
     const row = placed.filter((p) => p.lane === lane);

@@ -1069,7 +1069,9 @@ And how your readers see it:
 - **`<tickwave-ref>`** is for a sentence that says something about the capture. Point at the phrase,
   and the stretch it's about opens beside it.
 - **`<tickwave-inset>`** puts a stretch in the page as a figure.
-- **`<tickwave-view>`** is the whole capture, for somebody who wants to look around.
+- **`<tickwave-view>`** is the whole capture, for somebody who wants to look around. In your page
+  it's for reading. Open in tickwave, beside its name, takes your reader to the same place on the
+  Open page, with the lists and the rest of the tools.
 
 ## Exporting a recording
 

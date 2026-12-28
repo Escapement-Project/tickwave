@@ -31,7 +31,7 @@ test("a channel this version can't read keeps its row in its place and draws not
   page.on("console", (m) => {
     if (m.type() === "warning" && m.text().startsWith('<tickwave-view id="v">')) warned.push(m.text());
   });
-  await page.goto(VIEW);
+  await page.goto(`${VIEW}&editor`);
   const view = page.locator("#v");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   const labels = await view.locator('[part="row-handle"]').evaluateAll((hs) => hs.map((h) => h.getAttribute("aria-label")));

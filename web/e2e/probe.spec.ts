@@ -49,7 +49,7 @@ test("a digital pulse beside the pointer: its level and width, its period, frequ
 });
 
 test("in a taller row the width and the period sit on their spans, and the label beside the row keeps the rest", async ({ page }) => {
-  await page.goto(`${VIEW}?open`);
+  await page.goto(`${VIEW}?open&editor`);
   const view = page.locator("#v");
   await settle(view, 376_718_800, 376_721_600);
   await view.locator('[part="row-handle"]').first().focus();
@@ -73,7 +73,7 @@ test("in a taller row the width and the period sit on their spans, and the label
 });
 
 test("where the plot is too short for the label's lines, it goes over the time axis on one line and covers neither row", async ({ page }) => {
-  await page.goto(`${VIEW}?open`);
+  await page.goto(`${VIEW}?open&editor`);
   const view = page.locator("#v");
   // SWCLK, the upper row: its low pulse from 376,719,436 to 376,720,063.
   await settle(view, 376_719_200, 376_721_000);
@@ -100,7 +100,7 @@ test("a pulse whose edges lie past the data drawn is measured once the pointer r
   // Opened on the span, so that a row holds no edge outside it, as the whole capture's draw would
   // leave it holding them all.
   const at = async (start: number, end: number, row: number) => {
-    await page.goto(`${VIEW}?open&window=${start}%20${end}`);
+    await page.goto(`${VIEW}?open&editor&window=${start}%20${end}`);
     const view = page.locator("#v");
     await settle(view);
     const [top, bottom] = await rowSpan(view, row);
@@ -117,7 +117,7 @@ test("a pulse whose edges lie past the data drawn is measured once the pointer r
 
 test("a pulse being measured goes on measuring as the pointer moves within it, and once measured reads at once anywhere in it", async ({ page }) => {
   // 100 ns of SWDIO's 4.494 µs high pulse, opened on as above; SWDIO is the lower row.
-  await page.goto(`${VIEW}?open&window=376848000%20376848100`);
+  await page.goto(`${VIEW}?open&editor&window=376848000%20376848100`);
   const view = page.locator("#v");
   await settle(view);
   const [a, b] = await Promise.all([0, 1].map(async (i) => {
@@ -156,7 +156,7 @@ test("zoomed out, a crowded pixel reads its edges' count and its time high, and 
   for (const s of counted) expect(s).toMatch(/^[\d,]+ edges in [\d.]+ µs\nhigh \d+\.\d %\nzoom in to measure$/);
   // The JTAG capture's whole view draws each channel from its 2^16 level, a few buckets a pixel;
   // 475 ms is in its busiest stretch.
-  await page.goto(`${VIEW}?open&src=fixtures/identify-jtag.tickwave`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/identify-jtag.tickwave`);
   await settle(view);
   const dense = await crowded(475_000_000);
   expect(dense.length).toBeGreaterThan(0);
@@ -165,7 +165,7 @@ test("zoomed out, a crowded pixel reads its edges' count and its time high, and 
 });
 
 test("an analog channel: the exact value where a pixel holds one sample, the cursor's value; a range zoomed out", async ({ page }) => {
-  await page.goto(`${VIEW}?open&src=fixtures/swd50-cut.tickwave`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/swd50-cut.tickwave`);
   const view = page.locator("#v");
   await settle(view, 10_000, 10_050);
   const middle = 10_025;
@@ -182,7 +182,7 @@ test("an analog channel: the exact value where a pixel holds one sample, the cur
 });
 
 test("Enter places cursor A at the middle, and its list carries each digital channel's pulse", async ({ page }) => {
-  await page.goto(`${VIEW}?open`);
+  await page.goto(`${VIEW}?open&editor`);
   const view = page.locator("#v");
   await settle(view, 376_719_200, 376_720_200);
   await view.locator(".plot").focus();
@@ -246,7 +246,7 @@ test("over lost samples a channel reads unmeasured, in a gap edges lost, and a p
 test("a cursor where samples were lost or the instrument paused has no value, and nor has the label in the pause", async ({ page }) => {
   // The same recording's V, I and P: the samples lost, and a pause from 1,776,000 to 2,000,000.
   // A sample's time is 960 ticks: the last before the loss ends at 960,000.
-  await page.goto(`${VIEW}?open&src=fixtures/energy.tickwave`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/energy.tickwave`);
   const view = page.locator("#v");
   /** What V, I and P read at A, and at B where it is set. */
   const analog = async () => {
@@ -277,7 +277,7 @@ test("a range whose ends read alike to the channel's digits reads as one value",
   // The whole energy capture, two or three of I's samples a pixel. I steps by 250 µA every 50 pairs
   // and varies by under a µA between: across a step a pixel reads a range, within one its ends
   // often read alike to I's four digits.
-  await page.goto(`${VIEW}?open&src=fixtures/energy.tickwave`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/energy.tickwave`);
   const view = page.locator("#v");
   await settle(view);
   const y = await rowY(view, 1);
@@ -304,7 +304,7 @@ test("a range whose ends read alike to the channel's digits reads as one value",
 const TALL = `${VIEW}?open&src=fixtures/energy.tickwave&style=${encodeURIComponent("height: 1600px")}`;
 
 test("in a tall analog row the label sits inside it, beside the pointer at its height", async ({ page }) => {
-  await page.goto(TALL);
+  await page.goto(`${TALL}&editor`);
   const view = page.locator("#v");
   // Ticks 40,000 to 100,000: I holds its second step, 1.25 mA, from 48,000 to 96,000, most of the
   // plot's width, and its trace runs under the middle of the row from the plot's left to there. A
@@ -336,7 +336,7 @@ test("in a tall analog row the label sits inside it, beside the pointer at its h
 });
 
 test("in a tall view scrolled so its far edge is off screen, the label stays on screen beside its row, and hides when the page scrolls", async ({ page }) => {
-  await page.goto(TALL);
+  await page.goto(`${TALL}&editor`);
   const view = page.locator("#v");
   await settle(view, 0, 2_880_000);
   await view.locator('[part="row-handle"]').nth(5).press("End");
@@ -390,7 +390,7 @@ test("in a tall row whose top has scrolled under the strip, the label stays unde
 
 test("a plot of one short row reads over the time axis, on one line", async ({ page }) => {
   // SWCLK alone: one lane, no room above or below it for the label.
-  await page.goto(`${VIEW}?open&channels=SWCLK`);
+  await page.goto(`${VIEW}?open&editor&channels=SWCLK`);
   const view = page.locator("#v");
   await settle(view, 376_719_200, 376_721_000);
   const p = (await view.locator(".plot").boundingBox())!;
@@ -406,7 +406,7 @@ test("a plot of one short row reads over the time axis, on one line", async ({ p
 });
 
 test("in a tall view inside a box that scrolls, the label stays inside what the box shows", async ({ page }) => {
-  await page.goto(TALL);
+  await page.goto(`${TALL}&editor`);
   const view = page.locator("#v");
   await settle(view, 0, 2_880_000);
   // The view in a box 500 px tall that scrolls, scrolled so DIO0's lower edge is 200 px down it:
@@ -446,7 +446,7 @@ test("in a tall view inside a box that scrolls, the label stays inside what the 
 /** The energy capture with ink red and its trace blue, so each tells apart on the canvas, in a view
  * of `style`. */
 const INKED = (style = "") =>
-  `${VIEW}?open&src=fixtures/energy.tickwave&series=t&style=${encodeURIComponent(`${style}; --ink: rgb(220, 0, 0); --series-t: rgb(0, 0, 230)`)}`;
+  `${VIEW}?open&editor&src=fixtures/energy.tickwave&series=t&style=${encodeURIComponent(`${style}; --ink: rgb(220, 0, 0); --series-t: rgb(0, 0, 230)`)}`;
 
 /** Over a viewport rect of the plot's canvas, once a frame has drawn what the pointer did: its ink
  * pixels, red and all but opaque, and the box they fill; its trace's, blue, and theirs; the sum of
@@ -600,7 +600,7 @@ test("in a tall digital row the label sits inside it, beside the pointer, clear 
 test("in a tall digital row crowded on both sides of the pointer, the label goes beside the row", async ({ page }) => {
   // identify-swd's SWCLK 400 px tall, from 376.8 to 379 ms: bursts of clocks a pixel crowds, and
   // between two of them at 377.9 ms a high of 57.536 µs, narrower than the label.
-  await page.goto(`${VIEW}?open&channels=${encodeURIComponent("SWCLK SWDIO")}`);
+  await page.goto(`${VIEW}?open&editor&channels=${encodeURIComponent("SWCLK SWDIO")}`);
   const view = page.locator("#v");
   await settle(view, 376_800_000, 379_000_000);
   await view.locator('[part="row-handle"]').first().focus();
@@ -614,7 +614,7 @@ test("in a tall digital row crowded on both sides of the pointer, the label goes
 });
 
 test("a scroll in a box that doesn't hold the view leaves the label", async ({ page }) => {
-  await page.goto(`${VIEW}?open`);
+  await page.goto(`${VIEW}?open&editor`);
   const view = page.locator("#v");
   await settle(view, 376_719_200, 376_721_000);
   await page.evaluate(() => {
@@ -663,7 +663,7 @@ test("a digital row between its readings' heights keeps its wash and its label's
   // identify-swd's SWCLK 232 px tall, from 376.8 to 379 ms: a crowded pixel reads 3 lines, the high
   // of 57.536 µs at 377.9 ms 5. Three of the first fit the row, three of the second don't; three of
   // the tallest a digital row gives, 6 lines, don't either.
-  await page.goto(`${VIEW}?open&channels=${encodeURIComponent("SWCLK SWDIO")}`);
+  await page.goto(`${VIEW}?open&editor&channels=${encodeURIComponent("SWCLK SWDIO")}`);
   const view = page.locator("#v");
   await settle(view, 376_800_000, 379_000_000);
   const handle = view.locator('[part="row-handle"]').first();
@@ -695,7 +695,7 @@ test("a digital row between its readings' heights keeps its wash and its label's
 test("an analog row read first doesn't lend a digital row its tallest label", async ({ page }) => {
   // DIO0 152 px tall: three of I's labels, one line each, fit it; three of a digital row's tallest,
   // six lines, don't. Read after I, it stays washed, its label beside it.
-  await page.goto(`${VIEW}?open&src=fixtures/energy.tickwave`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/energy.tickwave`);
   const view = page.locator("#v");
   await settle(view, 1_200_000, 2_800_000);
   const handle = view.locator('[part="row-handle"]').nth(4);
@@ -741,7 +741,7 @@ test("the point mark hides where the sample read lies left of the plot", async (
 test("under a short analog row the label sits beside the pointer's x, clear of the row under it there", async ({ page }) => {
   // I at its least, 40 px, a third of a 1-line label's three: its label goes under it, over the
   // rows below, to the pointer's left.
-  await page.goto(`${VIEW}?open&src=fixtures/energy.tickwave`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/energy.tickwave`);
   const view = page.locator("#v");
   await settle(view, 0, 2_880_000);
   const handle = view.locator('[part="row-handle"]').nth(1);

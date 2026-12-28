@@ -4,7 +4,7 @@
 
 import { test, expect, type Page } from "@playwright/test";
 
-const VIEW = "/e2e/pages/view.html?open&src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&window=377090000%20377145000";
+const VIEW = "/e2e/pages/view.html?open&editor&src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&window=377090000%20377145000";
 
 /** Row 1's (SWDIO's) pixel columns over `[from, to)` ticks, each as its alphas down the row. */
 async function columns(page: Page, from: number, to: number): Promise<number[][]> {

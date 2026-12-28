@@ -7,10 +7,12 @@ import type { ViewDecode } from "../decode/tracks.ts";
 import { sameKey } from "../render/decoded.ts";
 import { DRAG_PX } from "./base.ts";
 import type { Beside } from "./beside.ts";
-import { Card, CARD_CSS, type CardHost, type NoteShown } from "./card.ts";
+import type { ActsHost } from "./card-acts.ts";
+import { analysisOf, isBelow, type Under } from "./card-shelf.ts";
+import { Card, CARD_TOOLS_CSS, type CardHost, type NoteShown } from "./card.ts";
 import { el } from "./dom.ts";
 import { Foot, FOOT_CSS, type Entry } from "./foot.ts";
-import { decoderIcon, ICON_CSS } from "./icons.ts";
+import { decoderIcon } from "./icons.ts";
 import { List, LIST_CSS } from "./list.ts";
 import type { NoteSpan } from "./note-moment.ts";
 import type { NoteForm } from "./note-form.ts";
@@ -26,15 +28,13 @@ const WIDE = 900;
 /** The least height the reader can drag it to, and how far under that a drag shuts it. */
 const LEAST = 180;
 const SHUT_UNDER = 70;
-/** How much of it a reader needs on screen to see what it says. */
-const SEEN = 90;
 /** What its pull takes over it on a phone. */
 const PULL = 14;
 /** What an arrow key moves its edge by. */
 const STEP = 27;
 
 /** What the shelf asks of its view, besides what its list and its details do. */
-export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "analysis" | "canStep" | "pin" | "place" | "rest" | "shut" | "step" | "toList"> {
+export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "analysis" | "rest" | "shut">, Omit<ActsHost, "analysis" | "canStep" | "pin" | "place" | "step" | "toList"> {
   /** The recording's length as a time reads, at its finest step. */
   widestTime(): string | null;
   /** The recording, for what stands beside each of the list's rows. */
@@ -81,13 +81,6 @@ export const FOLDS = "persistence";
 const measures = (key: string | null): boolean => key === "marks" || key === "pairs";
 
 export const SHELF_CSS = `
-.shelf { position: relative; flex: none; display: flex; box-sizing: border-box; min-width: 0; background: var(--page, Canvas); color: var(--ink, CanvasText);
-  border-top: 1px solid var(--rule, GrayText); animation: shelf-rise .16s ease-out; }
-.shelf[hidden], .shelf > [hidden] { display: none; }
-@keyframes shelf-rise { from { transform: translateY(24px); opacity: 0; } }
-/* As far as it rises: a page that scrolls to it meanwhile has all of it in sight in the end. */
-.shelf, .shelf .who { scroll-margin-top: 24px; }
-@media (prefers-reduced-motion: reduce) { .shelf { animation: none; } }
 .shelf > .list { flex: 1 1 0; }
 .shelf.both > .list { flex: none; width: clamp(600px, 47%, 900px); }
 .shelf.both.marks > .list { width: clamp(660px, 52%, 960px); }
@@ -96,14 +89,12 @@ export const SHELF_CSS = `
 .shelf > .pull::after { content: ""; position: absolute; left: 22px; right: 22px; top: 4px; height: 3px; border-radius: 2px; background: var(--rule, GrayText); }
 .shelf > .pull:hover::after, .shelf > .pull:focus-visible::after { background: var(--ink, CanvasText); }
 .shelf > .pull:focus-visible { outline-offset: -1px; }
-.in-article > .foot { height: 38px; }
 .narrow > .shelf { border-radius: 14px 14px 0 0; padding-top: ${PULL}px; }
 .narrow > .shelf > .pull { top: 0; height: 24px; width: 140px; margin-left: -70px; }
 .narrow > .shelf > .pull::after { left: 48px; right: 48px; top: 6px; height: 4px; }
-@media print { .shelf { display: none; } }
-${FOOT_CSS}${ICON_CSS}${LIST_CSS}${CARD_CSS}${MANY_CSS}${MEASURE_CSS}${SPREAD_CSS}${PAIRS_CSS}`;
+${FOOT_CSS}${LIST_CSS}${CARD_TOOLS_CSS}${MANY_CSS}${MEASURE_CSS}${SPREAD_CSS}${PAIRS_CSS}`;
 
-export class Shelf {
+export class Shelf implements Under {
   readonly el = el("div", "shelf");
   readonly foot: Foot;
   readonly #host: ShelfHost;
@@ -174,12 +165,9 @@ export class Shelf {
       },
       fail: (e) => host.fail(e),
     });
-    const card: CardHost = {
+    const card: CardHost & ActsHost = {
       ...host,
-      analysis: (k) => {
-        const a = host.decode()?.analyses?.analyses[k];
-        return a ? { icon: decoderIcon(a.decoder, a.reads !== null), name: a.label } : { icon: "stack", name: "" };
-      },
+      analysis: (k) => analysisOf(host.decode(), k),
       step: (which) => this.step(which === "next" ? 1 : -1),
       canStep: (which) => this.#canStep(which),
       place: () => (this.pair ? this.pairs.place : (this.#list.place ?? (this.noted ? host.notePlace() : null))),
@@ -200,8 +188,8 @@ export class Shelf {
         this.#list.focus();
       },
     };
-    this.#card = new Card(card);
-    this.#kept = new Card({
+    this.#card = new Card(card, card);
+    const kept: CardHost & ActsHost = {
       ...card,
       step() {},
       canStep: () => false,
@@ -212,7 +200,8 @@ export class Shelf {
         this.kept = null;
         this.#card.el.focus({ preventScroll: true });
       },
-    }, true);
+    };
+    this.#kept = new Card(kept, kept, true);
     this.el.id = "shelf";
     this.el.setAttribute("part", "shelf");
     this.el.hidden = true;
@@ -262,17 +251,14 @@ export class Shelf {
     return this.#list.starts;
   }
 
-  /** Its upper edge on screen; while it still rises, where that comes to stand. */
   get top(): number {
     return this.foot.el.getBoundingClientRect().top - this.height;
   }
 
-  /** Whether it lies under the screen's foot, or nearly all of it. */
   get below(): boolean {
-    return this.shown && this.top + SEEN > (window.visualViewport?.height ?? window.innerHeight);
+    return isBelow(this);
   }
 
-  /** Whether the reader sees note `id` in it. */
   showsNote(id: string): boolean {
     return this.#detailed && !this.#card.el.hidden && this.#card.shows(id);
   }
@@ -379,8 +365,6 @@ export class Shelf {
     this.#host.go(at);
   }
 
-  /** The item selected, in full, or why there is none: either opens the details. With `instead`, the
-   * item comes in place of the note shown. */
   setSelected(s: Selected | null, why: string | null = null, instead = false): void {
     const c = this.#card;
     const another = s !== null && s.citation !== c.citation;
@@ -395,7 +379,6 @@ export class Shelf {
     this.#list.selectionMoved();
   }
 
-  /** The note shown on the plot, which stands in the selected item's place, or none. */
   setNote(n: NoteShown | null): void {
     if (n !== null && !this.#card.shows(n.id)) this.#list.leaves();
     this.#paired(() => this.#card.setNote(n));
@@ -482,7 +465,6 @@ export class Shelf {
     else this.#host.back();
   }
 
-  /** Opens what is selected, as a press on a note does. */
   openDetails(): void {
     if (!this.#card.full) return;
     this.#detailed = true;
@@ -511,7 +493,6 @@ export class Shelf {
     });
   }
 
-  /** Nothing stands in it, nor will as it did: another recording. */
   reset(): void {
     this.#open = null;
     this.#detailed = false;
@@ -622,7 +603,7 @@ export class Shelf {
     const find: Entry = { key: "find", icon: "find", name: "find", count: null, ...own };
     const noted: Entry[] = notes > 0 || h.mayWrite() ? [{ key: "notes", icon: "notes", name: "notes", one: "note", count: { says: this.notesSaid, widest: this.#parted ? `${n}+` : n, grows: false }, ...own }] : [];
     const digital = h.pairs.loaded()?.info.channels.some((c) => c.kind === "digital") === true;
-    const pairs: Entry[] = digital ? [{ key: "pairs", icon: "pairs", name: "time between two wires", short: ["time between", "timing"], count: null, ...own }] : [];
+    const pairs: Entry[] = digital ? [{ key: "pairs", icon: "pairs", name: "time between two wires", short: "timing", count: null, ...own }] : [];
     const foot = d?.foot;
     // The decoders stand before the notes and the pairs: none is shown until all are known.
     if (d && !foot && (d.binding || d.bound)) return [find];
@@ -657,8 +638,6 @@ export class Shelf {
     else if (s) this.#list.render();
   }
 
-  /** The analyses were added, left out or bound afresh: what stands here keeps what it stood for at
-   * `place` of its place before, which is null for one left out. */
   tracksChanged(place: (k: number) => number | null): void {
     this.#card.moved(place);
     if (!this.#card.full) this.#detailed = false;
@@ -682,7 +661,6 @@ export class Shelf {
     if (this.#open === "errors") this.#list.render();
   }
 
-  /** The notes read, or their words, are others. */
   notesChanged(): void {
     this.#card.render();
     if (this.#open === "notes") this.#list.reload();
@@ -777,7 +755,7 @@ export class Shelf {
       this.#wide = wide;
       this.#stand(null);
     }
-    this.foot.fit();
+    this.foot.fit(narrow);
   }
 
   /** Holds it to `share` by itself, and to `room` where the reader drags it; its height then. In a

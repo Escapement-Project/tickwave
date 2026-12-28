@@ -4,10 +4,12 @@ Somebody sent you a link to a capture, or you've opened one of your own. A captu
 analyser saved from the wires it was on. In the viewer you can look around in it, measure it, and
 read what the bus was saying. Nothing you do here changes the file you were sent.
 
-It's the same viewer on [the Open page](https://escapement-project.github.io/tickwave/open.html) and
-in an article. What it shows is a recording, tickwave's own copy of a capture, in a file that ends
-in `.tickwave`. If you only want a key, they're [all in one table](#keys). If a file won't open,
-[see why](#when-a-recording-wont-open-or-convert).
+This page is about the viewer on [the Open
+page](https://escapement-project.github.io/tickwave/open.html). A recording in an article has [a
+part of it](#in-an-article), and a link to the rest. What the viewer shows is a recording,
+tickwave's own copy of a capture, in a file that ends in `.tickwave`. If you only want a key,
+they're [all in one table](#keys). If a file won't open, [see
+why](#when-a-recording-wont-open-or-convert).
 
 ## What's on the screen
 
@@ -33,11 +35,24 @@ On the Open page, the corner has the recording's name as well. Press it to see h
 recording is, what it was converted from and how finely it tells time apart, and for everything else
 you can do with it: open another, save a picture, print it, or see the keys. Under the name, Note
 [writes a note](#editing-annotations), and Send it, the arrow out of a box beside it, [sends the
-recording](#sending-a-recording-to-somebody). In an article there's a ⋯ in the corner instead, with
-what you can do there.
+recording](#sending-a-recording-to-somebody).
 
-A recording takes the whole window there. If its rows don't fit, they scroll. In a window under 900
-pixels wide, as on a phone, the page scrolls instead, and the time axis goes with it.
+A recording takes the whole window. If its rows don't fit, they scroll. In a window under 900 pixels
+wide, as on a phone, the page scrolls instead, and the time axis goes with it.
+
+### In an article
+
+An article shows you a recording to read. Press Open, and you get its rows on a time axis. You can
+[move along and zoom](#moving-and-zooming), [point at a row](#reading-a-channel), and [set A and
+B](#between-two-points) for the time between two points. Press a box or a note, and a card says what
+it was. If the article links to something in the recording, the link opens its card too.
+
+If a decoder found errors, the axis has how many at its left. Press that to go to the first one.
+
+For everything else, press **Open in tickwave**, beside the recording's name. The same stretch opens
+in a new tab on the Open page, with the same item selected, and there you have the lists, the find,
+Measure, notes and the rest of this page. If the link isn't there, the recording is somewhere the
+Open page can't read it from. Look for Download instead, and open the file.
 
 ## Moving and zooming
 
@@ -64,9 +79,8 @@ To put a row somewhere else, drag it by the dots before its name.
 
 A recording can open on one stretch, or with some of its channels hidden, because [whoever made it
 set it up that way](../../ANNOTATIONS.md#the-stored-view). Home shows the rest of the time. For the
-rest of the channels, press the recording's name, or the ⋯ in an article, and choose Show 2 hidden
-channels, or however many there are. To bring back only one, press + Row under the last row's name
-and choose it.
+rest of the channels, press the recording's name and choose Show 2 hidden channels, or however many
+there are. To bring back only one, press + Row under the last row's name and choose it.
 
 ## Reading a channel
 
@@ -208,10 +222,9 @@ Press Every pair again to close the list. If you're merging captures, save the m
 
 ### Saving a picture
 
-To show somebody what you see, for example in a forum post, press the recording's name, or the ⋯ in
-an article, and choose Save a picture of this window. You get a PNG of the plot with your cursors,
-the notes and every track. For an SVG, or for a picture of another width, use [`tickwave
-render`](render.md).
+To show somebody what you see, for example in a forum post, press the recording's name and choose
+Save a picture of this window. You get a PNG of the plot with your cursors, the notes and every
+track. For an SVG, or for a picture of another width, use [`tickwave render`](render.md).
 
 ### Sending only a part of it
 
@@ -227,9 +240,6 @@ is, and so do the cursors.
 [Cutting a part out of a recording](converter.md#cutting-a-part-out-of-a-recording) says what the new
 one keeps of the old, and how to do it from the command line.
 
-If the recording is on a web page, the page has to let you download it. Without that, the scissors
-aren't there.
-
 ### Taking it into another program
 
 If you want the capture in another waveform viewer, a simulator or PulseView, choose Export… from the
@@ -239,8 +249,7 @@ of what's from A to B. Channels you've hidden stay out, so hide what you don't n
 Neither format holds all that a recording does. When it's done, the form lists what was left out, and
 [Exporting a recording](converter.md#exporting-a-recording) says why.
 
-If the entry is grey, save your capture as a recording first. On somebody else's page it's only there
-if they let you download the recording.
+If the entry is grey, save your capture as a recording first.
 
 ## Reading a bus
 
@@ -371,9 +380,8 @@ the capture is decoded again. Reset puts the defaults back.
 Remove, in the same form, takes the decoder away, with any that read it.
 
 Your changes last until you reload the page. To keep them, [save the recording or its
-sidecar](#keeping-your-notes). Use the recording's settings, under the recording's name or in the ⋯
-of an article, goes back to what the recording came with, and Use my settings brings yours back
-after that.
+sidecar](#keeping-your-notes). Use the recording's settings, under the recording's name, goes back
+to what the recording came with, and Use my settings brings yours back after that.
 
 ### Citing a decoded item
 
@@ -399,9 +407,9 @@ A second decoder of the same sort has a number in its citations, as in `swd-2/tr
 
 ### Reading them
 
-Point at a note for its time and its text, or click its label to go to it. If it has a text, that
-opens under the rows, and on the Open page every note does. There, a short one also has what its wires
-and the decoders did at the same moment. For all the notes, press notes at the foot.
+Point at a note for its time and its text, or click its label to go to it and open its card. A short
+one also has what its wires and the decoders did at the same moment. For all the notes, press notes
+at the foot.
 
 ‹ and › on a note's card go through the notes of its kind, such as every time the chip said WAIT.
 
@@ -491,7 +499,7 @@ Press Send it in the corner, the arrow out of a box. There are two ways:
   along.
 - **The file** has your notes and decoders in it. Whoever you send it to drops it on the Open page.
 
-If you found it in an article, look for Download beside its Open button. Not every page has one.
+If you found it in an article, press Open in tickwave there first, or look for Download beside it.
 
 ### Sharing a capture on GitHub
 
@@ -595,8 +603,7 @@ them and don't go to an edge.
 ### Row heights
 
 Drag a row's lower edge, at the names, to make it taller or shorter. Double-click the edge for its
-usual height. On the Open page the rows share the height there is until you do, a digital row up to
-84 pixels.
+usual height. The rows share the height there is until you do, a digital row up to 84 pixels.
 
 ### An analog channel's scale
 

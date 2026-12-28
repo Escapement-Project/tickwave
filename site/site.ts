@@ -11,7 +11,7 @@ import { githubAttachment } from "./attachment.ts";
 import { MERGE_NOT_READY, addedUnopened, alignLabel, badTime, besideFacts, captureFacts, captureName, channelAbout, failed, inputName, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, notesIn, passCount, passLabel, recordingAbout, removeLabel, settingTime, skippedIn, stored, takenProblem, ticksOf, timeOf, took, trimmed, unread, unreadToAdd } from "./capture.ts";
 import { explanation } from "./explain.ts";
 import { RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles, type Member } from "./files.ts";
-import { linkQuery, stretch, type Linked } from "./link.ts";
+import { linkQuery, stretch, type Linked } from "../web/src/link.ts";
 import { mergeSettings as mergeChoice, type MergingRow } from "./merge-settings.ts";
 import type { Analysis } from "../web/src/annotations.ts";
 import { carriedText, carry, opening, windowIn, type Kept, type Note, type Opening, type Saved } from "./carry.ts";
@@ -272,7 +272,8 @@ function openPage(): void {
       return;
     }
     if (token !== opened) return;
-    const view = document.createElement("tickwave-view");
+    const view = document.createElement("tickwave-view") as TickwaveView;
+    view.editor = true;
     view.setAttribute("src", src);
     if (annotations) view.setAttribute("annotations", annotations);
     if (persistence) view.setAttribute("persistence", persistence);
@@ -296,14 +297,14 @@ function openPage(): void {
       } else say(explain(error, src, name));
     });
     view.addEventListener("tickwave-summary", () => {
-      const title = (view as TickwaveView).summary?.title;
+      const title = view.summary?.title;
       if (token === opened && title) corner.title(title);
     });
     stood = null;
-    view.addEventListener("tickwave-ready", () => (stood = (view as TickwaveView).window), { once: true });
+    view.addEventListener("tickwave-ready", () => (stood = view.window), { once: true });
     view.addEventListener("tickwave-window", () => corner.follow());
     here.append(view);
-    corner.enter(view as TickwaveView, info, name);
+    corner.enter(view, info, name);
     byId("another").append(opener);
     opener.open = true;
     view.addEventListener("tickwave-persistences", (e) => {
@@ -317,21 +318,21 @@ function openPage(): void {
     });
     view.addEventListener("tickwave-persistence", relink);
     const recording = link ? fileNameOf(new URL(src, location.href)) || "recording.tickwave" : name;
-    editor = attachEditor(view as TickwaveView, info, { src, recording, annotations, file: hand, save: saveTo, ...extra }, {
+    editor = attachEditor(view, info, { src, recording, annotations, file: hand, save: saveTo, ...extra }, {
       changed: showUnsaved,
       done: (says, whole) => corner.state(says, whole),
       refused: say,
     });
     const spec = parseWindow(span);
     const ticks = spec?.kind === "span" ? { start: toTicks(spec.start, info.timebase), end: toTicks(spec.end, info.timebase) } : null;
-    if (at) void (view as TickwaveView).show(at, ticks);
-    // One that doesn't read goes to the view beside an annotation too, which says so.
-    if (span && (!at || spec === null)) view.setAttribute("window", span);
+    // The stretch wins over the annotation's own, and draws while that is looked for.
+    if (span) view.setAttribute("window", span);
+    if (at) void view.show(at, ticks);
     stage.hidden = false;
     // A recording from this computer can take another to merge with; one by its address can't.
     joins = !link;
     attached.hidden = true;
-    const next = converted?.(view as TickwaveView) ?? view;
+    const next = converted?.(view) ?? view;
     showUnsaved();
     // Once the view has drawn it comes into sight with the focus, so its keys work at once. After a
     // conversion the focus goes to `next`, unless the reader has gone on to a channel's name.
@@ -1981,6 +1982,11 @@ function explain(e: unknown, src: string, name: string): string {
   }
 }
 
+/** A view on this site opens in the site's own Open page. */
+function openHere(): void {
+  for (const view of document.querySelectorAll<TickwaveView>("tickwave-view")) view.openPage = "open.html";
+}
+
 /** Lets each view whose room site.css holds take its own height once it has first drawn. */
 function releaseHeld(): void {
   for (const view of document.querySelectorAll("tickwave-view.held")) {
@@ -1990,4 +1996,5 @@ function releaseHeld(): void {
 
 // Last, once every binding above has its value.
 if (document.body.classList.contains("viewer")) openPage();
+openHere();
 releaseHeld();

@@ -1,8 +1,9 @@
-// The corner at the left of a view's strip: what moves the window, what writes a note, and behind a
-// ⋯ what the view itself can do. A page that is the view puts the recording's name and what sends
+// What the corner at the left of a view's strip (over.ts) has besides what moves the window, where
+// the view has the full tools: what writes a note, and behind a ⋯ what the view itself can do. A page that is the view puts the recording's name and what sends
 // it there instead of the ⋯, and has the view's entries in a sheet of its own (`CORNER`).
 
 import type { RecordLine } from "../decode/protocol.ts";
+import { el } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { Menu, type MenuItem } from "./menu.ts";
 
@@ -43,45 +44,14 @@ export interface CornerView {
   included(name: string, hand: string): Promise<File[]>;
 }
 
-export const CORNER_HTML = `<div class="corner" part="corner">
-  <div class="file"></div>
-  <div class="acts">
-    <div class="moves" role="group" aria-label="Window">
-      <button type="button" class="back" part="button" aria-label="Back to what was shown before" title="Back to what was shown before (Backspace)" aria-keyshortcuts="Backspace"></button>
-      <button type="button" class="forward" part="button" aria-label="Forward again" title="Forward again (Shift+Backspace)" aria-keyshortcuts="Shift+Backspace"></button>
-      <button type="button" class="whole" part="button"></button>
-    </div>
-    <span class="gap"></span>
-    <button type="button" class="note" part="button note-button" aria-pressed="false" aria-label="Write a note" title="Write a note, from A to B where they are set" hidden></button>
-  </div>
-</div>`;
-
-/** Its two lines stand level with the strip, `--high` tall, and with the room under it. With the names
- * over their rows it is one line over the strip. */
-export const CORNER_CSS = `.corner { position: absolute; left: 0; top: var(--bar); bottom: 0; width: var(--column); box-sizing: border-box; display: flex; flex-direction: column; }
-.corner .file { flex: none; display: flex; align-items: center; min-width: 0; height: var(--high); box-sizing: border-box; padding: 0 8px; }
-.corner .acts { flex: 1 1 0; display: flex; align-items: center; gap: 2px; min-width: 0; padding: 0 8px; }
-.corner .gap { flex: 1 1 0; }
-.moves { display: flex; gap: 2px; }
-.corner button { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 28px; height: 26px; min-height: 0; padding: 0; border: 0; border-radius: 6px;
-  background: none; color: var(--ink, CanvasText); }
-.corner button:is(:hover, [aria-pressed=true], [aria-expanded=true]) { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
-.corner button[aria-disabled=true] { opacity: .35; cursor: default; background: none; }
+export const CORNER_CSS = `.corner .file { flex: none; display: flex; align-items: center; min-width: 0; height: var(--high); box-sizing: border-box; padding: 0 8px; }
 .corner .note { padding: 0 8px 0 6px; font-size: 13px; }
 .corner.tight .note { padding: 0; }
 .corner.tight .note > span { display: none; }
-@media (pointer: coarse) { .corner button { min-width: 34px; height: 34px; } }
-.narrow .corner { top: 0; bottom: auto; width: 100%; height: var(--bar); flex-direction: row; align-items: center; }
 .narrow .corner .file { flex: 1 1 0; height: 100%; }
-.narrow .corner .acts { flex: none; padding-left: 0; }
-.narrow .corner :is(.forward, .note) { display: none; }
-.narrow .corner button { width: 42px; height: 42px; }
-.narrow.in-article .corner button { width: 38px; height: 34px; }
-@media print { .corner { display: none; } }
+.narrow .corner .file + .acts { flex: none; padding-left: 0; }
+.narrow .corner :is(.file + .acts .forward, .note) { display: none; }
 `;
-
-/** The column's width that `Note` needs for its word, CSS px. */
-const WORDED = 200;
 
 export interface CornerHost extends CornerView {
   boundary(): Element | null;
@@ -93,25 +63,28 @@ export interface CornerHost extends CornerView {
 }
 
 export class Corner {
-  readonly el: HTMLElement;
-  readonly #note: HTMLButtonElement;
+  readonly #el: HTMLElement;
+  readonly #file = el("div", "file");
+  readonly #note = el("button", "note");
   readonly #more: Menu;
   readonly #host: CornerHost;
   #slots: HTMLSlotElement[] = [];
   #own: CornerOwn | null = null;
 
-  constructor(root: ShadowRoot, host: CornerHost) {
+  constructor(root: ShadowRoot, corner: HTMLElement, host: CornerHost) {
     this.#host = host;
-    this.el = root.querySelector(".corner")!;
-    for (const name of ["back", "forward", "whole"] as const) this.el.querySelector(`.${name}`)!.append(icon(name));
-    this.#note = this.el.querySelector(".note")!;
-    this.#note.append(icon("addnote"), Object.assign(document.createElement("span"), { textContent: "Note" }));
+    this.#el = corner;
+    const said = { type: "button", part: "button note-button", "aria-pressed": "false", "aria-label": "Write a note", title: "Write a note, from A to B where they are set" };
+    for (const [name, value] of Object.entries(said)) this.#note.setAttribute(name, value);
+    this.#note.hidden = true;
+    this.#note.append(icon("addnote"), el("span", null, "Note"));
     this.#note.addEventListener("click", () => this.#note.ariaDisabled !== "true" && host.pressNote());
     this.#more = new Menu("corner", "More for the view", () => {
       const e = host.entries(() => this.#more.button);
       return e ? [e.picture, e.export, e.hidden, e.settings, e.keys].filter((i) => i !== null) : [];
     }, () => host.boundary());
-    this.el.querySelector(".acts")!.append(this.#more.button);
+    corner.prepend(this.#file);
+    corner.querySelector(".acts")!.append(this.#note, this.#more.button);
     root.append(this.#more.list);
   }
 
@@ -132,19 +105,9 @@ export class Corner {
     if (!own) return;
     const [name, send] = this.#slots;
     [own.name.slot, own.send.slot] = [name.name, send.name];
-    this.el.querySelector(".file")!.append(name);
-    this.el.querySelector(".acts")!.append(send);
-    (this.el.getRootNode() as ShadowRoot).host.append(own.name, own.send);
-  }
-
-  /** Has it stand beside a plot `column` px from the view's left, the strip `high` px high and `bar`
-   * from the top, or with the names over their rows, on the line `bar` high over the strip. */
-  place(column: number, high: number, bar: number): void {
-    const { style, classList } = this.el;
-    style.setProperty("--column", `${column}px`);
-    style.setProperty("--high", `${high}px`);
-    style.setProperty("--bar", `${bar}px`);
-    classList.toggle("tight", column < WORDED);
+    this.#file.append(name);
+    this.#el.querySelector(".acts")!.append(send);
+    (this.#el.getRootNode() as ShadowRoot).host.append(own.name, own.send);
   }
 
   /** Says whether a note is being written, or can be. */

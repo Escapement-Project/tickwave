@@ -1,0 +1,494 @@
+// A view for reading, as in a page's article, on e2e/pages/view.html without `editor`: what it is
+// spared, how high it stands, the line of its axis, its card with a pressed part's bits, and its way
+// to the Open page. shelf.spec.ts, card.spec.ts and strip.spec.ts have the view with the full tools.
+
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { existsSync, readFileSync } from "node:fs";
+import { details, risen, shelf } from "./shelf.ts";
+import { rowMiddle, rowNames } from "./rows.ts";
+
+const VIEW = "/e2e/pages/view.html";
+const RECORD = "fixtures/decoding.record.tickwave";
+const NAKS = "fixtures/naks.tickwave";
+const IDENTIFY = "fixtures/identify-swd.tickwave";
+const NOTES = "annotations=fixtures/identify-swd.annotations.toml";
+test.skip(![RECORD, NAKS].every(existsSync), "scripts/generate.ts writes the recordings with a release build of the CLI");
+
+const TRANSFER = "wire/transfer/377095057";
+const READ = "window=377000000%20377150000";
+const BUS = '[[decode]]\nid = "bus"\ndecoder = "i2c"\nversion = 1\ninputs = { SCL = "SCL", SDA = "SDA" }\n';
+
+type Viewer = {
+  settled(): Promise<void>;
+  setWindow(start: number, end: number): void;
+  show(id: string): Promise<void>;
+  recipe: string;
+  annotationsText: string | null;
+  window: { start: number; end: number };
+  decoders: unknown[];
+  selectedItem: { citation: string } | null;
+  openPage: string;
+};
+
+const settled = (view: Locator) => view.evaluate((v) => (v as unknown as Viewer).settled());
+const show = (view: Locator, id: string) => view.evaluate((v, id) => (v as unknown as Viewer).show(id), id);
+const setWindow = (view: Locator, start: number, end: number) => view.evaluate((v, [a, b]) => (v as unknown as Viewer).setWindow(a, b), [start, end]);
+const windowOf = (view: Locator) => view.evaluate((v) => (v as unknown as Viewer).window);
+const picked = (view: Locator) => view.evaluate((v) => (v as unknown as Viewer).selectedItem?.citation ?? null);
+
+async function open(page: Page, query: string): Promise<Locator> {
+  await page.goto(`${VIEW}?open&${query}`);
+  const view = page.locator("#v");
+  await page.waitForFunction(() => customElements.get("tickwave-view") !== undefined);
+  await settled(view);
+  return view;
+}
+
+/** The view at the capture's first read, selected, its card in place. */
+async function atRead(page: Page, query = ""): Promise<Locator> {
+  const view = await open(page, `src=${RECORD}&${READ}${query}`);
+  await show(view, TRANSFER);
+  await expect(details(view)).toBeVisible();
+  await risen(view);
+  await settled(view);
+  return view;
+}
+
+/** Where the view's parts are on screen, and how far its rows scroll in it. */
+const laid = (view: Locator) =>
+  view.evaluate((v) => {
+    const r = (s: string) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect();
+    const scroll = v.shadowRoot!.querySelector(".scroll")!;
+    return { height: v.getBoundingClientRect().height, rows: r(".plot").top, below: r(".viewer").bottom, card: r(".shelf").height, scrolls: scroll.scrollHeight - scroll.clientHeight };
+  });
+
+test("a view for reading makes none of the tools and has the decode count and list nothing for them", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { asked: string[] };
+    w.asked = [];
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, m: { op?: string }, ...rest: []) {
+      if (m.op) w.asked.push(m.op);
+      return post.call(this, m, ...rest);
+    };
+  });
+  const TOOLS = '.strip, .foot, .list, .pull, .add-row, .row-grip, .row-handle, .stepper, .moment, .acts:not(.corner *), [part~="corner-menu-button"], [part~="note-button"], [part~="decoder-dialog"]';
+  const has = (view: Locator) => view.evaluate((v, tools) => v.shadowRoot!.querySelectorAll(tools).length, TOOLS);
+  const asked = () => page.evaluate(() => (window as unknown as { asked: string[] }).asked);
+  // The full tools' own, or neither count says anything.
+  let view = await atRead(page, "&editor");
+  expect(await has(view)).toBeGreaterThan(10);
+  for (const op of ["foot", "edgeCount"]) expect(await asked()).toContain(op);
+  view = await atRead(page);
+  expect(await has(view)).toBe(0);
+  for (const op of ["foot", "edgeCount"]) expect(await asked()).not.toContain(op);
+  // A decoder's name is text: no settings stand behind it.
+  await expect(view.locator('[part~="row-name"] button.name:visible')).toHaveCount(0);
+});
+
+test("the keys that move the window work, and those that open a tool go to the page", async ({ page }) => {
+  const view = await atRead(page);
+  await page.evaluate(() => {
+    const w = window as unknown as { left: string[] };
+    w.left = [];
+    document.addEventListener("keydown", (e) => !e.defaultPrevented && w.left.push(e.key));
+  });
+  // A window is one to go back to once it has rested.
+  await page.waitForTimeout(700);
+  const [was, high] = [await windowOf(view), (await laid(view)).height];
+  await view.locator(".plot").focus();
+  await page.keyboard.press("Home");
+  await expect.poll(async () => (await windowOf(view)).start).toBe(0);
+  await page.keyboard.press("Backspace");
+  await expect.poll(() => windowOf(view)).toEqual(was);
+  // Last, as Firefox's own find, which "/" opens, takes the keys after it.
+  const tools = ["m", "n", "p", "e", "?", "/"];
+  for (const key of tools) await page.keyboard.press(key);
+  expect(await page.evaluate(() => (window as unknown as { left: string[] }).left)).toEqual(tools);
+  expect((await laid(view)).height).toBe(high);
+  expect(await picked(view)).toBe(TRANSFER);
+});
+
+test("the menus of an item and of A to B have only what a reader takes away", async ({ page }) => {
+  const view = await atRead(page);
+  await details(view).click({ button: "right", position: { x: 40, y: 20 } });
+  const items = view.locator('[part~="context-menu"]:visible [role=menuitem]');
+  await expect(items.first()).toBeVisible();
+  const words = await items.allTextContents();
+  expect(words.length).toBeGreaterThan(1);
+  for (const w of words) expect(w).toMatch(/^(Copy|Zoom)/);
+  await page.keyboard.press("Escape");
+  const plot = (await view.locator(".drawing").boundingBox())!;
+  await page.mouse.move(plot.x + 500, plot.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(plot.x + 700, plot.y + 10, { steps: 5 });
+  await page.mouse.up();
+  const tools = view.locator('[part="cursor-tools"] button:visible');
+  await expect(tools).toHaveCount(1);
+  await expect(tools).toHaveAccessibleName("Take A and B away");
+});
+
+test.describe("its height", () => {
+  test("is that of its rows and its card: the card comes and goes with its own, and the rows stand still", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 760 });
+    const view = await atRead(page);
+    const on = await laid(view);
+    expect(on.card).toBeGreaterThan(70);
+    expect(on.scrolls).toBe(0);
+    // Its wires, its row and its bits, whole.
+    expect(await rowNames(view)).toHaveLength(4);
+    expect(on.below - on.card - on.rows).toBeGreaterThan(await rowMiddle(view, "bits"));
+    await details(view).getByRole("button", { name: "Shut" }).click();
+    await expect(shelf(view)).toBeHidden();
+    const off = await laid(view);
+    // Without it the last row keeps 6 px off the view's round corners.
+    expect(on.height - off.height).toBeCloseTo(on.card - 6, 0);
+    expect(off.rows).toBeCloseTo(on.rows, 0);
+    expect(off.scrolls).toBe(0);
+  });
+
+  test("is the page's where it gives one, and then the rows scroll in it, the axis staying over them", async ({ page }) => {
+    const view = await atRead(page, "&style=height:260px");
+    const on = await laid(view);
+    expect(on.height).toBe(260);
+    expect(on.scrolls).toBeGreaterThan(20);
+    expect(on.card).toBeGreaterThan(70);
+    await view.evaluate((v) => (v.shadowRoot!.querySelector(".scroll")!.scrollTop = 20));
+    await expect(view.locator(".kept-axis")).toBeVisible();
+  });
+
+  test("a persistence view leaves no room under its rows, and is no higher than the timeline it stands for", async ({ page }) => {
+    const view = await open(page, `src=${IDENTIFY}&annotations=fixtures/persistence.annotations.toml`);
+    const high = (s: string) => view.locator(s).evaluate((e) => e.getBoundingClientRect().height);
+    const timeline = (await view.boundingBox())!.height;
+    // The key's row and the readout take 70 px of it: what is left is lower than a box of scrolling rows is made.
+    expect(await high(".scroll")).toBeLessThan(210);
+    await view.evaluate((v) => v.setAttribute("persistence", "times"));
+    await settled(view);
+    await expect.poll(async () => (await view.boundingBox())!.height).toBe(timeline);
+    expect(await high(".scroll")).toBe(await high(".persistence canvas"));
+  });
+});
+
+test.describe("the notes' lane", () => {
+  /** How far under the axis the first row begins. */
+  const lane = (view: Locator) => view.evaluate((v) => {
+    const c = v.shadowRoot!.querySelector<HTMLElement>('[part~="row-name"]')!;
+    return parseFloat(c.style.top) - parseFloat(c.style.height || "28") / 2;
+  });
+  const ID = /^recording_id = "(.*)"$/m.exec(readFileSync("fixtures/identify-swd.annotations.toml", "utf8"))![1];
+  const note = (id: string, start: number, end: number, channel = "SWCLK") => `[[annotation]]\nid = "${id}"\nstart = ${start}\nend = ${end}\nchannels = ["${channel}"]\nlabel = "${id}"\n`;
+  const written = async (view: Locator, ...notes: string[]) => {
+    await view.evaluate((v, text) => void ((v as unknown as Viewer).annotationsText = text), `format = "tickwave-annotations/1"\nrecording_id = "${ID}"\n\n${notes.join("\n")}`);
+    await settled(view);
+    return lane(view);
+  };
+
+  test("is there only for notes on the channels shown, a line high, or two where notes overlap", async ({ page }) => {
+    const view = await open(page, `src=${IDENTIFY}&channels=SWCLK`);
+    const without = await lane(view);
+    expect(without).toBeLessThan(36);
+    const one = await written(view, note("a", 100_000_000, 110_000_000), note("b", 400_000_000, 410_000_000));
+    expect(one).toBeCloseTo(without + 22, 0);
+    const two = await written(view, note("a", 100_000_000, 300_000_000), note("b", 200_000_000, 410_000_000), note("c", 250_000_000, 420_000_000));
+    expect(two).toBeCloseTo(without + 40, 0);
+    // Overlapping, too short to show it with the whole recording in sight.
+    expect(await written(view, note("a", 100_000_000, 100_002_000), note("b", 100_001_000, 100_003_000))).toBe(two);
+    // None is on a channel shown: no room, and nothing said of it.
+    expect(await written(view, note("a", 100_000_000, 110_000_000, "SWDIO"))).toBe(without);
+    await expect(view.locator(".lane-says")).toHaveCount(0);
+  });
+
+  test("has as many lines wherever the window is", async ({ page }) => {
+    const view = await open(page, `src=${IDENTIFY}&channels=SWCLK`);
+    // Two moments 0.1 ms apart: on one another with all of it in sight, and far apart in a short window.
+    const two = await written(view, ...["a", "b"].map((id, i) => note(id, 100_000_000 + 100_000 * i, 0).replace("end = 0\n", "")));
+    await setWindow(view, 99_900_000, 100_200_000);
+    await settled(view);
+    // Laid out anew there, too.
+    await page.setViewportSize({ width: 1000, height: 700 });
+    await expect.poll(() => view.evaluate((v) => v.getBoundingClientRect().width)).toBeLessThan(1000);
+    await settled(view);
+    expect(await lane(view)).toBe(two);
+    expect(two).toBeCloseTo((await written(view)) + 40, 0);
+  });
+
+  test("a press on a note opens its card, with or without a text, unless the page takes the press for itself", async ({ page }) => {
+    const view = await open(page, `src=${IDENTIFY}&channels=SWCLK`);
+    const texted = `${note("b", 400_000_000, 410_000_000)}text = "What b says."\n`;
+    const lines = (await lane(view)) + 12;
+    await written(view, note("a", 100_000_000, 110_000_000), texted);
+    const whole = await windowOf(view);
+    /** Presses the note over `tick`, the whole recording in the window: a press on a note goes to it. */
+    const press = async (tick: number) => {
+      await setWindow(view, whole.start, whole.end);
+      await settled(view);
+      await page.evaluate(() => scrollTo(0, 0));
+      const plot = (await view.locator(".plot").boundingBox())!;
+      const x = await view.evaluate((v, [tick, left, right]) => {
+        const at = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(x);
+        return left + ((tick - at(left)) / (at(right) - at(left))) * (right - left);
+      }, [tick, plot.x + 300, plot.x + plot.width - 100]);
+      await page.mouse.click(x, plot.y + lines);
+    };
+    const heading = details(view).locator(".heading");
+    await press(105_000_000);
+    await expect(heading).toHaveText("a");
+    await expect(details(view).locator(".prose .text")).toHaveCount(0);
+    await press(405_000_000);
+    await expect(heading).toHaveText("b");
+    await expect(details(view).locator(".prose .text")).toHaveText("What b says.");
+    await details(view).getByRole("button", { name: "Shut" }).click();
+    await expect(details(view)).toBeHidden();
+    await view.evaluate((v) => v.addEventListener("tickwave-annotation", (e) => {
+      e.preventDefault();
+      v.dataset.pressed = (e as CustomEvent<{ id: string }>).detail.id;
+    }));
+    await press(105_000_000);
+    await expect(view).toHaveAttribute("data-pressed", "a");
+    await settled(view);
+    await expect(details(view)).toBeHidden();
+  });
+});
+
+test.describe("the line of its axis", () => {
+  const moves = (view: Locator) => view.locator(".corner");
+  const errors = (view: Locator) => view.locator('[part~="errors-button"]');
+  const decoded = async (view: Locator) => {
+    await view.evaluate((v, r) => void ((v as unknown as Viewer).recipe = r), BUS);
+    await expect(errors(view)).toBeVisible({ timeout: 20_000 });
+    await settled(view);
+  };
+
+  test("says how many errors there are, and a press goes to the first and opens its card", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 760 });
+    const view = await open(page, `src=${NAKS}`);
+    await expect(errors(view)).toHaveCount(0);
+    await decoded(view);
+    await expect(errors(view)).toHaveText("100errors");
+    // On the axis's own line: over the names, and no higher than the axis.
+    const [line, axis] = await view.evaluate((v) => [".corner", ".plot"].map((s) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect().top));
+    expect(line).toBeCloseTo(axis, 0);
+    await errors(view).click();
+    await expect(details(view).locator(".named")).toHaveClass(/wrong/);
+    const first = Number((await picked(view))!.split("/").at(-1));
+    const { start, end } = await windowOf(view);
+    expect(first).toBeGreaterThanOrEqual(start);
+    expect(first).toBeLessThan(end);
+    // Nobody answers the capture's first address; its next is asked for at 143.75 us.
+    expect(first).toBeLessThan(143_750);
+  });
+
+  test("on a phone stands over the axis once there is anything in it, and the rows stay where they are as it comes", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
+    const view = await open(page, `src=${IDENTIFY}`);
+    await expect(moves(view)).toBeHidden();
+    await page.evaluate(() => scrollTo(0, 60));
+    const was = await laid(view);
+    await setWindow(view, 100_000_000, 200_000_000);
+    await expect(moves(view)).toBeVisible();
+    const now = await laid(view);
+    expect(now.height - was.height).toBeCloseTo(34, 0);
+    expect(now.rows).toBeCloseTo(was.rows, 0);
+    // Over the axis, and none of it on it.
+    const [low, axis] = await view.evaluate((v) => [v.shadowRoot!.querySelector(".corner")!.getBoundingClientRect().bottom, v.shadowRoot!.querySelector(".plot")!.getBoundingClientRect().top]);
+    expect(low).toBeLessThanOrEqual(axis + 0.5);
+  });
+
+  test("on a phone, errors found bring it without scrolling the page, unless it comes in past the screen's top", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
+    const tops = (view: Locator) => view.evaluate((v) => ({ view: v.getBoundingClientRect().top, plot: v.shadowRoot!.querySelector(".plot")!.getBoundingClientRect().top }));
+    for (const past of [false, true]) {
+      const view = await open(page, `src=${NAKS}`);
+      const { plot } = await tops(view);
+      await page.evaluate((y) => scrollTo(0, y), past ? plot + 30 : 10);
+      const was = await tops(view);
+      await decoded(view);
+      const now = await tops(view);
+      expect(now.plot - now.view - (was.plot - was.view)).toBeCloseTo(34, 0);
+      if (past) expect(now.plot).toBeCloseTo(was.plot, 0);
+      else expect(now.view).toBeCloseTo(was.view, 0);
+    }
+  });
+});
+
+test.describe("a pressed part's bits", () => {
+  const cell = (view: Locator, name: string) => details(view).locator(".cells").getByRole("button", { name: new RegExp(`^${name}`) });
+  /** The shape's ends where it leaves the cell, the cell's own and the cells' box's, from that. */
+  const shape = (view: Locator) =>
+    details(view).evaluate((d) => {
+      const box = d.querySelector(".cells .across")!.getBoundingClientRect();
+      const lit = [...d.querySelectorAll('.cells .cell[aria-expanded="true"]')].map((c) => c.getBoundingClientRect());
+      const paths = [...d.querySelectorAll(".cells .joint path")].map((p) => (p.getAttribute("d")!.match(/-?[\d.]+/g) ?? []).map(Number));
+      const bits = d.querySelector(".cells .elements")?.getBoundingClientRect() ?? null;
+      const last = paths[0] ?? [];
+      return { shapes: paths.length, from: [last[0], last.at(-3)!], wide: last[9], cells: lit.map((c) => [c.left - box.left, c.right - box.left]), room: box.width, bits: bits?.width ?? 0 };
+    });
+
+  test("hang from it by a shape as wide as it is at its foot and as the bits at theirs, and another part's take its place", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 760 });
+    const view = await atRead(page);
+    const hangs = async () => {
+      const s = await shape(view);
+      expect([s.shapes, s.cells.length]).toEqual([1, 1]);
+      expect(s.from[0]).toBeCloseTo(s.cells[0][0], 0);
+      expect(s.from[1]).toBeCloseTo(s.cells[0][1], 0);
+      expect(s.wide).toBeCloseTo(s.bits, 0);
+      return s.from;
+    };
+    await cell(view, "request").click();
+    const request = await hangs();
+    await cell(view, "data").click();
+    const data = await hangs();
+    expect(data[0]).toBeGreaterThan(request[1]);
+    await expect(cell(view, "request")).toHaveAttribute("aria-expanded", "false");
+    await cell(view, "data").click();
+    expect(await shape(view)).toMatchObject({ shapes: 0, cells: [], bits: 0 });
+  });
+
+  test("keep to it as the cells scroll, and to the box's edge once it is out of sight", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 700 });
+    const view = await atRead(page);
+    const across = details(view).locator(".cells .across");
+    const scroll = async (to: number) => {
+      await across.evaluate((a, to) => (a.scrollLeft = to), to);
+      await expect.poll(() => across.evaluate((a) => a.scrollLeft)).toBeGreaterThan(to === 0 ? -1 : 10);
+    };
+    await expect(across).toHaveClass(/\bafter\b/);
+    await expect(across).not.toHaveClass(/\bbefore\b/);
+    await cell(view, "request").click();
+    await scroll(20);
+    await expect.poll(async () => Math.round((await shape(view)).from[1] - (await shape(view)).cells[0][1])).toBe(0);
+    expect((await shape(view)).from[0]).toBe(0);
+    await scroll(9999);
+    await expect(across).toHaveClass(/\bbefore\b/);
+    await expect(across).not.toHaveClass(/\bafter\b/);
+    await expect.poll(async () => (await shape(view)).from).toEqual([0, 0]);
+    // The last cell went with the others: none lies over another.
+    const at = await across.locator(".cell").evaluateAll((all) => all.map((c) => c.getBoundingClientRect()).map((r) => [r.left, r.right]));
+    for (let i = 1; i < at.length; i++) expect(at[i][0]).toBeGreaterThanOrEqual(at[i - 1][1] - 0.5);
+  });
+});
+
+test("a citation of a note opens its card, as an item's does", async ({ page }) => {
+  const view = await open(page, `src=${IDENTIFY}&${NOTES}`);
+  await show(view, "dpidr-read");
+  await expect(details(view)).toBeVisible();
+  await expect(details(view)).toContainText("Reading the debug port's ID register");
+  await expect(details(view)).toContainText("A DP read of DPIDR.");
+});
+
+test.describe("Open in tickwave", () => {
+  const link = (view: Locator) => view.getByRole("link", { name: / in tickwave$/ });
+  const PAGE = "https://escapement-project.github.io/tickwave/open.html";
+  /** The view of a recording that others can read, which this page's own is served for. */
+  async function published(page: Page, query: string): Promise<Locator> {
+    await page.route("https://example.org/**", async (route) => {
+      const { pathname } = new URL(route.request().url());
+      const from = await route.fetch({ url: `${new URL(page.url()).origin}${pathname}` });
+      await route.fulfill({ response: from, headers: { ...from.headers(), "access-control-allow-origin": "*", "access-control-expose-headers": "*" } });
+    });
+    return open(page, `site=https://example.org&src=${RECORD}&${query}`);
+  }
+  const names = async (view: Locator) => {
+    const url = new URL((await link(view).getAttribute("href"))!);
+    return { page: `${url.origin}${url.pathname}`, ...Object.fromEntries(url.searchParams) };
+  };
+
+  test("names the recording, the stretch on screen and the item selected, as they are when it's pressed", async ({ page }) => {
+    const view = await published(page, READ);
+    await expect(link(view)).toHaveAttribute("target", "_blank");
+    expect(await names(view)).toEqual({ page: PAGE, src: `https://example.org/${RECORD}` });
+    await show(view, TRANSFER);
+    await setWindow(view, 377_090_000, 377_150_000);
+    await settled(view);
+    // Pressed with any button, or come to by key.
+    for (const come of [() => link(view).dispatchEvent("pointerdown", { button: 1 }), () => link(view).focus()]) {
+      await come();
+      expect(await names(view)).toEqual({ page: PAGE, src: `https://example.org/${RECORD}`, annotation: TRANSFER, window: "377090000 377150000" });
+      await details(view).getByRole("button", { name: "Shut" }).click();
+      await link(view).dispatchEvent("pointerdown");
+      expect(await names(view)).not.toHaveProperty("annotation");
+      await show(view, TRANSFER);
+      await setWindow(view, 377_090_000, 377_150_000);
+    }
+  });
+
+  test("isn't there for a recording of the reader's own machine, nor on a view that is shut or has the full tools", async ({ page }) => {
+    const local = await open(page, `src=${RECORD}`);
+    await expect(link(local)).toBeHidden();
+    // Its own site's Open page reads what that site serves.
+    await local.evaluate((v) => void ((v as unknown as Viewer).openPage = "/open.html"));
+    await expect(link(local)).toBeVisible();
+    expect((await names(local)).page).toBe(`${new URL(page.url()).origin}/open.html`);
+    await local.getByRole("button", { name: /^Close / }).click();
+    await expect(link(local)).toBeHidden();
+    await expect(link(await published(page, "editor"))).toBeHidden();
+  });
+});
+
+test.describe("opening", () => {
+  /** Each animation of the view's own that began, and whether there were rows to see. */
+  const watch = (page: Page) =>
+    page.addInitScript(() => {
+      const w = window as unknown as { rose: boolean[] };
+      w.rose = [];
+      const see = () => {
+        const viewer = document.querySelector("#v")?.shadowRoot?.querySelector(".viewer");
+        if (!viewer) return void requestAnimationFrame(see);
+        viewer.addEventListener("animationstart", (e) => e.target === viewer && w.rose.push(viewer.querySelector('[part~="row-name"]') !== null));
+      };
+      see();
+    });
+  const rose = (page: Page) => page.evaluate(() => (window as unknown as { rose: boolean[] }).rose);
+
+  test("a view rises as its rows come, each time it's opened, and not where the page has it open", async ({ page }) => {
+    await watch(page);
+    await open(page, `src=${RECORD}`);
+    expect(await rose(page)).toEqual([]);
+    // Its rows come some frames after it is opened.
+    await page.route(`**/${RECORD}`, async (route) => {
+      await new Promise((r) => setTimeout(r, 200));
+      await route.continue();
+    });
+    await page.goto(`${VIEW}?src=${RECORD}`);
+    const view = page.locator("#v");
+    const toggle = view.locator(".toggle");
+    await toggle.click();
+    await settled(view);
+    await expect.poll(() => rose(page)).toEqual([true]);
+    await toggle.click();
+    await expect(view.locator(".viewer")).toBeHidden();
+    await toggle.click();
+    await expect.poll(() => rose(page)).toEqual([true, true]);
+  });
+
+  test("it only comes in sight where the reader asks for less motion", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await watch(page);
+    await page.goto(`${VIEW}?src=${RECORD}`);
+    const view = page.locator("#v");
+    await view.locator(".toggle").click();
+    await settled(view);
+    await expect(view.locator(".viewer")).toHaveClass(/\brises\b/);
+    await page.waitForTimeout(100);
+    expect(await rose(page)).toEqual([]);
+  });
+});
+
+test("on a phone the name and the facts have the whole width, and the buttons a line under them, where Open stands as Close does", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.goto(`${VIEW}?src=${RECORD}&download`);
+  const view = page.locator("#v");
+  const toggle = view.locator(".toggle");
+  await expect(toggle).toHaveText("Open");
+  const [facts, box] = [(await view.locator(".facts").boundingBox())!, (await view.locator(".summary").boundingBox())!];
+  expect(facts.width).toBeGreaterThan(box.width - 30);
+  const was = (await toggle.boundingBox())!;
+  expect(was.y).toBeGreaterThanOrEqual(facts.y + facts.height);
+  await view.evaluate((v) => void ((v as unknown as Viewer).openPage = "/open.html"));
+  await toggle.click();
+  await settled(view);
+  await expect(toggle).toHaveText("Close");
+  expect(await toggle.boundingBox()).toEqual(was);
+});

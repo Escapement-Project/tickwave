@@ -7,7 +7,7 @@
 import { test, expect, type Locator } from "@playwright/test";
 import { filled, openMeasure } from "./measures.ts";
 
-const VIEW = "/e2e/pages/view.html?open&src=fixtures/phased.tickwave";
+const VIEW = "/e2e/pages/view.html?open&editor&src=fixtures/phased.tickwave";
 
 /** Each analog channel's value at cursor A, placed at `tick`, the middle of a window about it. */
 async function at(view: Locator, tick: number): Promise<Record<string, string>> {

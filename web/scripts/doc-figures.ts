@@ -1176,6 +1176,7 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
 `);
   // The view comes first, so the popover opens under the text, clear of it.
   await openTall(page, docPage("differs", `<tickwave-view id="v" src="/fixtures/identify-swd.tickwave" annotations="/scratch/decode.annotations.toml" window="377.08 ms 377.15 ms" open></tickwave-view>
+<script>document.getElementById("v").editor = true;</script>
 <p style="margin-top: 40px">The probe's <tickwave-ref id="r" for="v" annotation="swd/transfer/377095057">first read</tickwave-ref> asks for the debug port's ID.</p>`));
   view = page.locator("#v");
   await decoded(view);

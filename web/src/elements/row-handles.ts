@@ -1,0 +1,155 @@
+// The handles on the rows' lower edges, in the names' column, where a view has the full tools: each
+// gives its row a height.
+
+import { browserKey } from "../keys.ts";
+import type { Plot, Row } from "../render/plot.ts";
+
+/** The heights a reader can give a row, in CSS pixels. */
+const LIMITS = { digital: [24, 400], analog: [40, 600], unavailable: [24, 400] } as const;
+/** The least width of a handle, where names stand over their rows. */
+const LEAST_PX = 96;
+/** The arrow keys move one this far, or the second with Shift. */
+const STEP = [4, 16] as const;
+
+export const ROW_HANDLES_CSS = `.row-handle { position: absolute; left: 0; height: 8px; margin-top: -4px; cursor: row-resize; touch-action: none; }
+@media (pointer: coarse) { .row-handle { height: 24px; margin-top: -12px; } }
+.row-handle::after { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; height: 2px; margin-top: -1px;
+  border-radius: 1px; background: var(--ink, CanvasText); opacity: 0; }
+/* Past the last row it would have its page scroll. */
+.row-handle.last { margin-top: -8px; }
+.row-handle.last::after { top: 100%; }
+@media (pointer: coarse) { .row-handle.last { margin-top: -24px; } }
+.row-handle:hover::after, .row-handle:focus-visible::after, .row-handle.dragging::after { opacity: 1; }
+`;
+
+export interface RowHandlesHost {
+  readonly plot: Plot;
+  readonly plotBox: HTMLElement;
+  layout(): void;
+  hideProbe(): void;
+}
+
+export class RowHandles {
+  readonly #host: RowHandlesHost;
+  readonly #els: HTMLElement[] = [];
+
+  constructor(host: RowHandlesHost) {
+    this.#host = host;
+  }
+
+  /** The row whose handle `on` is, or -1. */
+  rowOf(on: EventTarget | null): number {
+    return this.#els.indexOf(on as HTMLElement);
+  }
+
+  /** Puts one on each row, where the plot laid them out. */
+  place(): void {
+    const { plot, plotBox } = this.#host;
+    const l = plot.layout;
+    if (!l) return;
+    while (this.#els.length > l.rows.length) this.#els.pop()!.remove();
+    while (this.#els.length < l.rows.length) {
+      const h = this.#handle(this.#els.length);
+      this.#els.push(h);
+      plotBox.append(h);
+    }
+    l.rows.forEach((r, i) => {
+      const h = this.#els[i];
+      const [min, max] = this.#limits(i);
+      h.style.top = `${r.top + r.height}px`;
+      h.classList.toggle("last", r.top + r.height > l.height - 2);
+      h.style.width = `${Math.max(LEAST_PX, l.plotLeft)}px`;
+      h.setAttribute("aria-label", `Height of ${plot.rowName(r)}`);
+      h.setAttribute("aria-valuenow", String(Math.round(r.height)));
+      h.setAttribute("aria-valuemin", String(min));
+      h.setAttribute("aria-valuemax", String(max));
+    });
+  }
+
+  /**
+   * The handle on row `row`'s lower edge: a drag sets the row's height, as do the arrow keys; Home
+   * and End give it its least and greatest, and Enter or a double click its default.
+   */
+  #handle(row: number): HTMLElement {
+    const h = Object.assign(document.createElement("div"), { className: "row-handle", tabIndex: 0 });
+    h.setAttribute("part", "row-handle");
+    h.setAttribute("role", "separator");
+    h.setAttribute("aria-orientation", "horizontal");
+    let drag: { id: number; y: number; height: number } | null = null;
+    // The plot's own handlers pan, measure and place cursors: none of that while on a handle.
+    h.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      const r = this.#host.plot.layout?.rows[row];
+      if (e.button !== 0 || !r) return;
+      drag = { id: e.pointerId, y: e.clientY, height: r.height };
+      h.setPointerCapture(e.pointerId);
+      h.classList.add("dragging");
+      this.#host.hideProbe();
+    });
+    h.addEventListener("pointermove", (e) => {
+      e.stopPropagation();
+      if (drag?.id === e.pointerId) this.#setHeight(row, drag.height + e.clientY - drag.y);
+    });
+    const end = (e: PointerEvent) => {
+      e.stopPropagation();
+      if (drag?.id !== e.pointerId) return;
+      drag = null;
+      h.classList.remove("dragging");
+    };
+    h.addEventListener("pointerup", end);
+    h.addEventListener("pointercancel", end);
+    h.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      this.#setHeight(row, null);
+    });
+    h.addEventListener("keydown", (e) => {
+      const r = this.#host.plot.layout?.rows[row];
+      if (!r || browserKey(e)) return;
+      const [min, max] = this.#limits(row);
+      const step = STEP[e.shiftKey ? 1 : 0];
+      let to: number | null;
+      if (e.key === "ArrowUp") to = r.height - step;
+      else if (e.key === "ArrowDown") to = r.height + step;
+      else if (e.key === "Home") to = min;
+      else if (e.key === "End") to = max;
+      else if (e.key === "Enter") to = null;
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.#setHeight(row, to);
+    });
+    return h;
+  }
+
+  /** Row `row`'s least and greatest height: its kind's, and no less than an overlaid row's names
+   * column needs. */
+  #limits(row: number): readonly [number, number] {
+    const r = this.#host.plot.layout?.rows[row];
+    const [min, max] = LIMITS[r?.track.channel.kind ?? "analog"];
+    return [Math.max(min, this.#host.plot.rowLeast(row) ?? 0), max];
+  }
+
+  /** Gives row `row` a height, within its limits, or its default for null. An overlaid row's is the
+   * overlay's, whichever of its channels the view shows. */
+  #setHeight(row: number, height: number | null): void {
+    const r = this.#host.plot.layout?.rows[row];
+    if (!r) return;
+    const [min, max] = this.#limits(row);
+    const kept = (of: Row) => (of.overlay ? ([this.#host.plot.overlayHeights, of.overlay.index] as const) : ([this.#host.plot.heights, of.track.index] as const));
+    const [heights, key] = kept(r);
+    const over = this.#host.plot.layout!.rows.slice(0, row);
+    if (height === null) heights.delete(key);
+    else heights.set(key, Math.round(Math.max(min, Math.min(max, height))));
+    this.#host.layout();
+    if (height === null) return;
+    // Rows that share the plot's spare height share it anew. Those over this one are held as they
+    // were, so that its edge follows the pointer.
+    const moved = over.filter((o, i) => Math.abs(this.#host.plot.layout!.rows[i].height - o.height) > 0.01);
+    if (moved.length === 0) return;
+    for (const o of moved) {
+      const [its, name] = kept(o);
+      its.set(name, o.height);
+    }
+    this.#host.layout();
+  }
+}

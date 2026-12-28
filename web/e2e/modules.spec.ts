@@ -20,7 +20,7 @@ const notice = (view: Locator) => view.locator(".notice");
 async function open(page: Page, query = ""): Promise<Locator> {
   // Firefox opens a chooser of its own where nothing listens, and none after it.
   page.on("filechooser", () => {});
-  await page.goto(`/e2e/pages/view.html?open&src=${SRC}${query}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=${SRC}${query}`);
   const view = page.locator("#v");
   await page.waitForFunction(() => customElements.get("tickwave-view") !== undefined);
   await settled(view);

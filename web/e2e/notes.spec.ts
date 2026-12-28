@@ -8,11 +8,14 @@ const SITE = "/dist/site/";
 const TEXT = "A DP read of DPIDR. The probe drives the request; the target drives the acknowledge and the data, 0x6BA02477.";
 const LABEL = "Reading the debug port's ID register";
 
-/** The Open page at identify-swd's note `dpidr-read`, and the point in the lane where it says `label`. */
+/** The Open page at identify-swd's note `dpidr-read`, the card its address opens shut again, and the point in the
+ * lane where it says `label`. */
 async function atNote(page: Page, label = LABEL): Promise<{ view: Locator; x: number; y: number }> {
   await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&annotation=dpidr-read`);
   const view = page.locator("tickwave-view");
   await expect(noted(view)).toBeVisible();
+  await expect(details(view).locator(".heading")).toHaveText(LABEL);
+  await details(view).getByRole("button", { name: "Shut" }).click();
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   const box = (await view.locator(".plot").boundingBox())!;
   for (let y = box.y + 6; y < box.y + 90; y += 8) {
@@ -32,7 +35,6 @@ test("a note says its time, its label and its text at the pointer, and in the sh
   await expect(lines).toHaveCount(2);
   await expect(lines.first()).toHaveText(/^377\.094557\sms to 377\.\d{6}\sms · Reading the debug port's ID register$/);
   await expect(lines.last()).toHaveText(TEXT);
-  // Shown by the page's address, it opened nothing.
   const shown = details(view);
   await expect(shown).toBeHidden();
   await page.mouse.click(x, y);
@@ -60,7 +62,7 @@ test("on a phone a note pressed while the page lists the notes opens on the card
   expect(await page.evaluate(() => scrollY)).toBe(before);
 });
 
-test("a note with no text opens its card where a reader can change it, and nothing where they can't", async ({ page }) => {
+test("a note with no text opens its card too, which can change it", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const { view, x, y } = await atNote(page, "request 0xA5");
   await expect(view.locator(".reading > div")).toHaveCount(1);

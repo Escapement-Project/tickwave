@@ -14,7 +14,7 @@ const shown = (view: Locator) => view.evaluate((v) => (v as View).window);
 
 /** A view of the clock's recording, `length` ticks long, on the window given in parts of it. */
 async function open(page: Page, [from, to] = [0.4, 0.6], query = ""): Promise<{ view: Locator; strip: Locator; length: number }> {
-  await page.goto(`${VIEW}?open${query}`);
+  await page.goto(`${VIEW}?open&editor${query}`);
   const view = page.locator("#v");
   await settled(view);
   const length = (await shown(view)).end;
@@ -179,7 +179,7 @@ const rectOf = (view: Locator, sel: string) => view.evaluate((v, s) => v.shadowR
 /** Eight rows, whose page can scroll on past them, `style` on their view. */
 async function onPage(page: Page, style: string): Promise<Locator> {
   await page.setViewportSize({ width: 1280, height: 700 });
-  await page.goto(`${VIEW}?open&src=fixtures/octal.tickwave&wheel=zoom&style=${encodeURIComponent(`margin-bottom: 1500px; ${style}`)}`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/octal.tickwave&wheel=zoom&style=${encodeURIComponent(`margin-bottom: 1500px; ${style}`)}`);
   const view = page.locator("#v");
   await settled(view);
   return view;
@@ -346,7 +346,7 @@ test("the strip prints as light as it stands on the screen", async ({ page }) =>
 });
 
 test("a persistence view leaves the strip nothing to take hold of", async ({ page }) => {
-  await page.goto(`${VIEW}?open&src=fixtures/persistence.bundle.tickwave`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/persistence.bundle.tickwave`);
   const view = page.locator("#v");
   await settled(view);
   await view.evaluate((v) => (v as unknown as { persistence: string }).persistence = (v as unknown as { persistences: { id: string }[] }).persistences[0].id);
@@ -363,7 +363,7 @@ test("a persistence view leaves the strip nothing to take hold of", async ({ pag
 });
 
 test("a persistence view's plot has the timeline's edges, and the strip stands on them while it shows and after", async ({ page }) => {
-  await page.goto(`${VIEW}?open&src=fixtures/persistence.bundle.tickwave`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/persistence.bundle.tickwave`);
   const view = page.locator("#v");
   await settled(view);
   const show = (which: number | null) =>
@@ -415,7 +415,7 @@ const busy = (view: Locator) =>
 
 test("bursts on quiet lines stand apart in the strip, as they are, where the view opens whole and where it opens zoomed in", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  const src = `${VIEW}?open&src=fixtures/i2c.tickwave`;
+  const src = `${VIEW}?open&editor&src=fixtures/i2c.tickwave`;
   await page.goto(src);
   const view = page.locator("#v");
   await settled(view);
@@ -441,7 +441,7 @@ test("bursts on quiet lines stand apart in the strip, as they are, where the vie
 });
 
 test("a bus's activity stays in the strip when a decoder folds its wires away", async ({ page }) => {
-  await page.goto(`${VIEW}?open&src=fixtures/i2c.tickwave&wheel=zoom`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/i2c.tickwave&wheel=zoom`);
   const view = page.locator("#v");
   await settled(view);
   /** How often the strip changes along a line over its foot, between the ends of its window. */
@@ -468,7 +468,7 @@ test("a bus's activity stays in the strip when a decoder folds its wires away", 
 });
 
 test("every error of the capture stands at the strip's foot, over its decoder's row at the whole recording and wherever the window is", async ({ page }) => {
-  await page.goto(`${VIEW}?open&src=fixtures/i2c.tickwave&wheel=zoom&style=${encodeURIComponent("--fault-fill: rgb(255, 0, 254)")}`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/i2c.tickwave&wheel=zoom&style=${encodeURIComponent("--fault-fill: rgb(255, 0, 254)")}`);
   const view = page.locator("#v");
   await settled(view);
   /** The stretches of `canvas` with the fault colour in them, CSS px along it. */

@@ -544,9 +544,10 @@ test("the overview: tickwave on its plate, a capture beside it, and a section a 
   const inset = page.locator(".product-figure tickwave-inset");
   await expect(inset.locator("figcaption")).toHaveText("Reading the debug port's ID register");
   await expect(inset.locator(".measure")).toHaveText("SWCLK 999.93 kHz mean of 45 periods");
-  // Each example has a way into the viewer beside it.
+  // Each example has a way into the viewer, beside it or in its own line.
   await expect(page.locator(".product-figure p a")).toHaveAttribute("href", "open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml");
-  await expect(page.locator("#analog + p a")).toHaveAttribute("href", "open.html?src=fixtures/session50-cut.tickwave");
+  await page.locator("#analog").evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
+  await expect(page.locator("#analog").getByRole("link", { name: / in tickwave$/ })).toHaveAttribute("href", /\/open\.html\?src=[^&]*session50-cut\.tickwave$/);
   // A section a doc, and the docs' rows, their groups on the docs' index.
   await expect(page.locator("section .head h2 a")).toHaveText(["What you can do with it", "What it opens", "On your own page", "Docs"]);
   await expect(page.locator(".doc-rows dt a")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
@@ -596,7 +597,48 @@ test("the overview's inset keeps its height while it loads, so nothing below it 
   }
 });
 
-test("the overview's open view keeps its room while it loads, so nothing below it moves, and lets it go once drawn, so a row can be shortened", async ({ page }) => {
+/** A way from a view in an article to the Open page: what it cites, in the window it stood in, which
+ * is neither the recording's nor the one the item or the note comes in by itself. */
+for (const [what, of, annotation, window, named] of [
+  ["an item", "src=fixtures/decoding.record.tickwave", "wire/transfer/377095057", { start: 377_090_000, end: 377_400_000 }, "Read DP 0x00: OK, 0x6BA02477"],
+  ["a note", "src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml", "swd/read/377094557", { start: 376_900_000, end: 377_300_000 }, "DPIDR read 0x6BA02477"],
+] as const)
+  test(`Open in tickwave brings ${what} to the Open page as the view has it: the same stretch on screen, and its card open`, async ({ page, context }) => {
+    type Viewer = HTMLElement & { window: { start: number; end: number }; openPage: string; settled(): Promise<void>; show(id: string): Promise<void>; setWindow(a: number, b: number): void };
+    await page.goto(`/e2e/pages/view.html?open&${of}`);
+    const view = page.locator("#v");
+    await page.waitForFunction(() => customElements.get("tickwave-view") !== undefined);
+    await view.evaluate(async (v, [open, id, { start, end }]) => {
+      const view = v as Viewer;
+      view.openPage = open;
+      await view.settled();
+      await view.show(id);
+      view.setWindow(start, end);
+      await view.settled();
+    }, [`${SITE}open.html`, annotation, window] as const);
+    // Each stretch the Open page has drawn, from its first.
+    await context.addInitScript(() => {
+      const w = window as unknown as { drew: string[] };
+      w.drew = [];
+      const see = () => {
+        const v = document.querySelector<Viewer>("#view > tickwave-view");
+        const s = v?.shadowRoot!.querySelector('[part~="row-name"]') ? JSON.stringify(v.window) : null;
+        if (s !== null && w.drew.at(-1) !== s) w.drew.push(s);
+        requestAnimationFrame(see);
+      };
+      see();
+    });
+    const coming = context.waitForEvent("page");
+    await view.getByRole("link", { name: / in tickwave$/ }).click();
+    const opened = await coming;
+    const there = opened.locator("#view > tickwave-view");
+    await expect(shelf(there).locator(".named").first()).toHaveText(named);
+    await there.evaluate((v) => (v as Viewer).settled());
+    expect(await there.evaluate((v) => (v as Viewer).window)).toEqual(window);
+    expect(await opened.evaluate(() => (globalThis as unknown as { drew: string[] }).drew)).toEqual([JSON.stringify(window)]);
+  });
+
+test("the overview's open view keeps its room while it loads, so nothing below it moves, and lets it go once drawn", async ({ page }) => {
   // As the inset's test above: the elements' script and the view's recording held back, then let
   // through one at a time.
   const held = (pattern: string) => {
@@ -626,16 +668,10 @@ test("the overview's open view keeps its room while it loads, so nothing below i
     await view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
     await expect(view).toHaveClass(/\blaid\b/);
     expect([undefinedYet, noData], `${width} px`).toEqual([await below(), await below()]);
-    // The floor gone, Home on SWCLK's row gives it its least height, and the view is that much
-    // shorter: SWDIO's row keeps its height rather than growing into the room.
-    const rows = () => view.locator('[part="row-handle"]').evaluateAll((hs) => hs.map((h) => Number(h.getAttribute("aria-valuenow"))));
-    const [swclk, swdio] = await rows();
+    // The floor gone, the view is as high as its rows: with fewer it's shorter.
     const tall = await view.evaluate((v) => v.getBoundingClientRect().height);
-    await view.locator('[part="row-handle"]').first().focus();
-    await page.keyboard.press("Home");
-    const least = Number(await view.locator('[part="row-handle"]').first().getAttribute("aria-valuemin"));
-    await expect.poll(rows).toEqual([least, swdio]);
-    expect(await view.evaluate((v) => v.getBoundingClientRect().height), `${width} px`).toBeCloseTo(tall - (swclk - least), 0);
+    await view.evaluate((v) => v.setAttribute("channels", "SWCLK"));
+    await expect.poll(() => view.evaluate((v) => v.getBoundingClientRect().height), `${width} px`).toBeLessThan(tall - 20);
   }
 });
 

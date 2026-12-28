@@ -6,7 +6,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { holdable, hold, letGo, waiting } from "./held-decode.ts";
-import { rowNames } from "./rows.ts";
+import { rowNames, unfold } from "./rows.ts";
 import { count, details, entry, find, inHead, list, openList, pressAsItGrows, risen, rows, says, shelf, traces } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
@@ -44,7 +44,7 @@ const setWindow = (view: Locator, start: number, end: number) => view.evaluate((
 const drawn = (view: Locator) => expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
 
 async function open(page: Page, query: string, recipe?: string): Promise<Locator> {
-  await page.goto(`${VIEW}?open&${query}`);
+  await page.goto(`${VIEW}?open&editor&${query}`);
   const view = page.locator("#v");
   await drawn(view);
   await settled(view);
@@ -96,7 +96,7 @@ test("the foot says what the recording holds: find, the errors, each decoder in 
   expect(await fault("errors")).toBe(await fault("find"));
 });
 
-test("the foot stands closer, then leaves its names off, and then scrolls, fading where there is more, an entry just opened whole in sight", async ({ page }) => {
+test("the foot stands closer, then has its names under its counts, and then scrolls, fading where there is more, an entry just opened whole in sight", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 900 });
   const view = await open(page, "src=fixtures/uart.tickwave");
   const foot = view.locator('[part="foot"]');
@@ -106,15 +106,18 @@ test("the foot stands closer, then leaves its names off, and then scrolls, fadin
     await settled(view);
     return foot.evaluate((f) => ({
       hint: f.querySelector("kbd")!.getClientRects().length > 0,
-      names: f.querySelector(".name")!.getClientRects().length > 0,
+      names: [...f.querySelectorAll("button")].map((b) => {
+        const [count, name] = [b.querySelector("b, .ic")!, b.querySelector(".name")!].map((e) => e.getBoundingClientRect());
+        return name.width === 0 ? "gone" : name.top >= count.bottom ? "under" : "beside";
+      }).filter((at, i, all) => all.indexOf(at) === i).join(),
       scrolls: f.scrollWidth > f.clientWidth,
       fades: ["before", "after"].filter((c) => f.classList.contains(c)),
     }));
   };
   const seen = [];
   for (const n of [1, 6, 7, 8, 12, 20, 40]) seen.push(JSON.stringify(await stands(n)));
-  const say = (hint: boolean, names: boolean, scrolls: boolean) => JSON.stringify({ hint, names, scrolls, fades: scrolls ? ["after"] : [] });
-  expect([...new Set(seen)]).toEqual([say(true, true, false), say(false, true, false), say(false, false, false), say(false, false, true)]);
+  const say = (hint: boolean, names: "beside" | "under", scrolls: boolean) => JSON.stringify({ hint, names, scrolls, fades: scrolls ? ["after"] : [] });
+  expect([...new Set(seen)]).toEqual([say(true, "beside", false), say(false, "beside", false), say(false, "under", false), say(false, "under", true)]);
   // The last of them, reached by the keyboard.
   await entry(view, "pairs").press("Enter");
   await expect(entry(view, "pairs")).toHaveAttribute("aria-expanded", "true");
@@ -142,8 +145,6 @@ test("a press on an entry opens its list, another entry's takes its place, and a
   await entry(view, "notes").click();
   await expect(entry(view, "wire")).toHaveAttribute("aria-expanded", "false");
   await expect(rows(view).first()).toContainText(/\S/);
-  // An article's view is at most 540 px high with it.
-  expect((await view.locator('[part~="viewer"]').boundingBox())!.height).toBeLessThanOrEqual(540);
   await entry(view, "notes").click();
   await expect(shelf(view)).toBeHidden();
   await expect(entry(view, "notes")).toBeFocused();
@@ -189,13 +190,15 @@ test("a view that grows for the shelf goes up no further than the page's own hea
 test("the row of an item selected scrolls into sight over the shelf; shut, the rows stand where they stood", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   // Its rows are more than the view holds without the shelf, too.
-  const view = await open(page, `src=fixtures/spi.tickwave&style=${encodeURIComponent("height: 370px")}`, SPI);
+  const view = await open(page, `src=fixtures/identify-swd.tickwave&style=${encodeURIComponent("height: 370px")}`, MEM);
+  await unfold(view, "SWD");
+  await settled(view);
   const box = view.locator(".stage > .scroll");
   const at = () => box.evaluate((b) => b.scrollTop);
   const hidden = () => box.evaluate((b) => b.scrollHeight - b.clientHeight);
   expect(await hidden()).toBeGreaterThan(40);
   expect(await at()).toBe(0);
-  await view.evaluate((v) => void ((v as unknown as { selectedItem: string }).selectedItem = "spi/transaction/10000"));
+  await view.evaluate((v) => void ((v as unknown as { selectedItem: string }).selectedItem = "adi/dp-read/377095057"));
   await expect(details(view)).toBeVisible();
   await expect.poll(at).toBeGreaterThan(10);
   await details(view).getByRole("button", { name: "Shut" }).click();
@@ -204,7 +207,7 @@ test("the row of an item selected scrolls into sight over the shelf; shut, the r
 });
 
 test("only an open view has a foot, a persistence view's too: a closed one and an inset have none, and none is printed", async ({ page }) => {
-  await page.goto(`${VIEW}?near&src=${PLAIN}&annotations=fixtures/persistence.annotations.toml&${READ}`);
+  await page.goto(`${VIEW}?near&editor&src=${PLAIN}&annotations=fixtures/persistence.annotations.toml&${READ}`);
   const view = page.locator("#v");
   const foot = view.locator('[part~="foot"]');
   await expect(foot).toBeHidden();
@@ -689,7 +692,7 @@ test.describe("on a phone", () => {
     await openList(view, "spi");
     await expect(rows(view).first()).toBeVisible();
     const [shelfTop, named] = await view.evaluate((v) => [".shelf", ".row-name"].map((s) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect()).map((r, i) => (i ? r.bottom : r.top)));
-    expect(shelfTop - named, "the shelf's top under the first row's name").toBeGreaterThan(67);
+    expect(shelfTop - named, "the shelf's top under the first row's name").toBeGreaterThan(46);
   });
 
   test("a list opened as its decode starts keeps its head and its height while the count grows, and once it is done", async ({ page }) => {
@@ -883,7 +886,7 @@ for (const when of ["its recording is read", "its sidecar is read", "its decode 
       await released;
       await route.continue();
     });
-    await page.goto(`${VIEW}?${query}`);
+    await page.goto(`${VIEW}?editor&${query}`);
     const view = page.locator("#v");
     await view.evaluate((v) => v.shadowRoot !== null);
     if (when === "its decode is bound") await hold(page);
@@ -1093,7 +1096,7 @@ test("its upper edge drags, and a list opened after stands as tall; a double pre
 
 test("the rows a shelf covers are counted in a pill at the plot's foot, which scrolls to them", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  const view = await open(page, "src=fixtures/octal.tickwave");
+  const view = await open(page, `src=fixtures/octal.tickwave&style=${encodeURIComponent("height: 540px")}`);
   await openList(view, "find");
   const pill = view.locator('[part~="rows-below"]');
   await expect(pill).toHaveText(/^\d+ more rows ↓$/);

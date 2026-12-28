@@ -8,7 +8,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { answered, holdable } from "./held-decode.ts";
-import { recordSaid, rowMiddle, traceMiddle } from "./rows.ts";
+import { recordSaid, rowMiddle, traceMiddle, unfold } from "./rows.ts";
 import { fromItemMenu, itemMenu, menuButton, menuItems } from "./menus.ts";
 import { arrow, details, risen, shelf } from "./shelf.ts";
 import type { LaneAnswer } from "../src/decode/protocol.ts";
@@ -46,7 +46,7 @@ const seen = <T>(page: Page, what: "items" | "decodes" | "copied") => page.evalu
 /** The view `query` sets up, open and drawn. */
 async function open(page: Page, query: string): Promise<Locator> {
   await listen(page);
-  await page.goto(`${VIEW}?open&${query}`);
+  await page.goto(`${VIEW}?open&editor&${query}`);
   const view = page.locator("#v");
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await settled(view);
@@ -101,8 +101,6 @@ test("a click on a box shows its item in the shelf, its row in sight over it; it
     return box.top < y && y < box.bottom && box.bottom <= shelf.top + 0.5;
   }, middle);
   await expect.poll(sight).toBe(true);
-  // An article's view takes 540 px at most, with the shelf in it.
-  expect(await view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>(".viewer")!.offsetHeight)).toBeLessThanOrEqual(540);
   expect(await win(view)).toEqual(READ);
   expect(await item(view)).toMatchObject({ citation, label: READ_LABEL });
   for (const what of ["Copy its value", "Copy the citation", "Copy as text"]) await fromItemMenu(view, what);
@@ -742,15 +740,15 @@ test("Enter on the plot selects the decoded item under cursor A, placing A at th
   const all = await win(whole);
   const setWindow = (s: number, e: number) => whole.evaluate((v, [s, e]) => (v as unknown as { setWindow(s: number, e: number): void }).setWindow(s, e), [s, e]);
   await setWindow(READ.start, READ.end);
+  await unfold(whole, "SWD");
   await settled(whole);
-  const at = await whole.evaluate((v) => {
+  const at = await whole.evaluate((v, y) => {
     const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
     const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
     const [a, b] = [c.width * 0.4, c.width * 0.6];
     const [ta, tb] = [tickAt(a), tickAt(b)];
-    const handle = v.shadowRoot!.querySelector<HTMLElement>('[part="row-handle"]')!;
-    return { x: c.x + a + ((377_120_000 - ta) / (tb - ta)) * (b - a), y: c.y + handle.offsetTop - 10 };
-  });
+    return { x: c.x + a + ((377_120_000 - ta) / (tb - ta)) * (b - a), y: c.y + y };
+  }, await rowMiddle(whole, "SWCLK"));
   await page.mouse.click(at.x, at.y);
   const a = await whole.evaluate((v) => (v as unknown as { cursors: { a: number | null } }).cursors.a);
   expect(a !== null && first.start <= a && a < first.end, `cursor A at ${a}, the read from ${first.start} to ${first.end}`).toBe(true);
@@ -848,13 +846,12 @@ test("a double click on an item's box zooms to it, a quarter of its length eithe
   await page.keyboard.press("Escape");
   // Playwright may have scrolled the page to a button that was still rising into its place.
   await page.evaluate(() => scrollTo(0, 0));
-  const at = await view.evaluate((v, t) => {
+  const at = await view.evaluate((v, [t, middle]) => {
     const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
-    const handles = [...v.shadowRoot!.querySelectorAll<HTMLElement>('[part="row-handle"]')];
     const x = (v as unknown as { tickAt(x: number): number }).tickAt(c.x + 100);
     const y = (v as unknown as { tickAt(x: number): number }).tickAt(c.x + 200);
-    return { x: c.x + 100 + ((t - x) / (y - x)) * 100, y: c.y + handles.at(-1)!.offsetTop + 16 };
-  }, 377_120_000);
+    return { x: c.x + 100 + ((t - x) / (y - x)) * 100, y: c.y + middle };
+  }, [377_120_000, await rowMiddle(view, "SWD")]);
   await page.mouse.dblclick(at.x, at.y);
   await settled(view);
   const quarter = (it.end - it.start) / 4;
@@ -977,8 +974,9 @@ test("a span dragged over a decoded track starts on the channels' edge near it",
   await clickTrack(page, view, 377_120_000);
   const { start } = await picked(view);
   await view.evaluate((v, t) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(t - 1_000, t + 1_000), start);
+  await unfold(view, "SWD");
   await settled(view);
-  const track = (await view.locator('[part="row-handle"]').last().boundingBox())!;
+  const y = (await view.locator(".drawing").boundingBox())!.y + (await rowMiddle(view, "SWD"));
   const x = await view.evaluate((v, t) => {
     const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
     const at = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(x);
@@ -987,9 +985,9 @@ test("a span dragged over a decoded track starts on the channels' edge near it",
   }, start);
   await page.keyboard.down("Shift");
   // From its right: the other channel has an edge a tick before it.
-  await page.mouse.move(x + 4, track.y + 16);
+  await page.mouse.move(x + 4, y);
   await page.mouse.down();
-  await page.mouse.move(x + 150, track.y + 16, { steps: 3 });
+  await page.mouse.move(x + 150, y, { steps: 3 });
   await page.mouse.up();
   await page.keyboard.up("Shift");
   await expect.poll(() => view.evaluate((v) => (v as unknown as { selection: { start: number } | null }).selection?.start)).toBe(start);

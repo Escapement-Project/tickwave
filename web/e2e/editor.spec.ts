@@ -483,7 +483,8 @@ test("a note changed before the page has read the sidecar goes in once it has", 
 test("a sidecar's text handed in before the view has loaded is the one it shows", async ({ page }) => {
   await page.goto(`${SITE}open.html`);
   const count = await page.evaluate(async (id) => {
-    const view = document.createElement("tickwave-view") as HTMLElement & { annotationsText: string | null };
+    const view = document.createElement("tickwave-view") as HTMLElement & { annotationsText: string | null; editor: boolean };
+    view.editor = true;
     view.annotationsText = `format = "tickwave-annotations/1"\nrecording_id = "${id}"\n\n[[annotation]]\nid = "one"\nstart = "1 ms"\nkind = "mark"\n`;
     view.setAttribute("src", "fixtures/identify-swd.tickwave");
     view.setAttribute("annotations", "fixtures/identify-swd.annotations.toml");

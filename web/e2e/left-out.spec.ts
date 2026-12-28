@@ -23,7 +23,7 @@ for (const [what, text, says, of] of [
     await serve("wrong.annotations.toml", text);
     await serve("g.jsonl", GENERATED);
     await serve("again.jsonl", GENERATED);
-    await page.goto("/e2e/pages/view.html?open&src=fixtures/energy.tickwave&annotations=fixtures/wrong.annotations.toml");
+    await page.goto("/e2e/pages/view.html?open&editor&src=fixtures/energy.tickwave&annotations=fixtures/wrong.annotations.toml");
     const view = page.locator("#v");
     await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
     await expect(view.locator(".notice")).toContainText(says);

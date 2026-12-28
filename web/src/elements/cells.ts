@@ -1,10 +1,12 @@
 // An item's cells on its card: what it holds, in time's order, each as wide as its time but never
 // narrower than what it says. Cells that overlay others stand on a line under them, at the same
-// places. What doesn't fit scrolls sideways, the first and the last cell staying at the edges.
+// places. What doesn't fit scrolls sideways. A cell pressed shows its bits in a row under them all,
+// which a shape joins to it.
 
 import type { CellAnswer, ItemAt, Selected } from "../decode/protocol.ts";
 import type { Palette } from "../palette.ts";
 import { el } from "./dom.ts";
+import { fade } from "./fades.ts";
 import { icon } from "./icons.ts";
 
 /** A cell, in the look of an error where `fault`: its name says why, as it is none. */
@@ -20,6 +22,8 @@ const PAD = 22;
 const MARK = 21;
 /** The least a cell takes, however short it is. */
 const LEAST = 23;
+/** How high the shape from a cell to its bits is, under the cells. */
+const JOINT = 14;
 const VALUE_PX = 13.5;
 const NAME_PX = 11;
 
@@ -128,19 +132,22 @@ export const CELLS_CSS = `
 .card .cells .cell b { font-family: var(--font-figures, monospace); font-size: ${VALUE_PX}px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
 .card .cells .cell small { font-size: ${NAME_PX}px; line-height: 14px; color: var(--ink-2, GrayText); overflow: hidden; text-overflow: ellipsis; }
 .card .cells .cell::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: var(--driven, 0px); background: var(--driver, none); }
-.card .cells .cell:hover, .card .cells .cell.lit { background: linear-gradient(var(--wash, transparent) 0 0) var(--raised, Canvas); }
+.card .cells .cell:is(:hover, [aria-expanded=true]) { background: linear-gradient(var(--wash, transparent) 0 0) var(--raised, Canvas); }
 .card .cells .cell:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: -3px; z-index: 2; }
 .card .cells .cell.wrong, .card .cells .cell.wrong small { color: var(--fault-ink, CanvasText); }
 .card .cells .cell.wrong { background: color-mix(in srgb, var(--fault-fill, red) 12%, var(--raised, Canvas)); }
 .card .cells .cell.plain { min-height: 34px; padding: 4px 0; justify-content: center; }
 .card .cells .cell.rest { cursor: pointer; text-decoration: underline; text-underline-offset: .2em; color: var(--ink-2, GrayText); }
-.card .cells .over .line:first-child > .cell:first-child, .card .cells .over .line:first-child > .cell:last-child { position: sticky; left: 0; right: 0; z-index: 1; }
-.card .cells .elements { display: flex; overflow-x: auto; scrollbar-width: thin; border-top: 1px solid var(--hair, GrayText); background: var(--surface, Canvas); }
+.card .cells .joint { position: relative; display: block; width: 100%; overflow: visible; pointer-events: none; }
+.card .cells .joint path { fill: var(--wash, transparent); stroke: var(--ink-2, GrayText); }
+.card .cells .elements { display: flex; overflow-x: auto; scrollbar-width: thin; border-radius: 0 0 3px 3px; background: linear-gradient(var(--wash, transparent) 0 0) var(--raised, Canvas); }
 .card .cells .elements > span { flex: 1 0 auto; min-width: 30px; padding: 4px 5px; text-align: center; line-height: 16px; font-family: var(--font-figures, monospace); font-size: 12.5px; }
 .card .cells .elements > span + span { border-left: 1px solid var(--hair, GrayText); }
-.card .cells .elements small { display: block; font-size: 10.5px; line-height: 13px; color: var(--ink-2, GrayText); }
+.card .cells .elements small { display: block; font-family: var(--font-text, sans-serif); font-size: 10.5px; line-height: 13px; color: var(--ink-2, GrayText); }
 .narrow .card .cells .cell { min-height: 50px; }
 `;
+
+const SVG = "http://www.w3.org/2000/svg";
 
 export interface CellsHost {
   palette(): Palette | null;
@@ -151,8 +158,8 @@ export interface CellsHost {
   go(at: ItemAt): void;
   /** Brings a stretch of the axis into view. */
   bring(start: number, end: number): void;
-  /** Opens the list at the parts that have no cell here. */
-  rest(at: ItemAt | null): void;
+  /** Opens the list at the parts that have no cell here, where there are lists. */
+  readonly rest: ((at: ItemAt | null) => void) | null;
   /** The pointer or the focus is on cell `i`, or on none. */
   lit(i: number | null): void;
 }
@@ -173,18 +180,24 @@ export const saysItself = (s: Selected): boolean =>
 export class Cells {
   readonly el = el("div", "cells");
   readonly #host: CellsHost;
-  readonly #scroll = el("div", "across");
+  readonly #scroll = el("div", "across fades");
   #of: Celled | null = null;
   #drawn = "";
   #room = 0;
   #places: readonly CellPlace[] = [];
   #buttons: HTMLButtonElement[] = [];
-  /** The cell whose elements are shown, by its place, and what shows them. */
+  /** The cell whose elements are shown, by its place, what shows them, and the shape between, drawn
+   * on from the cell's foot past what stands under it. */
   #opened: number | null = null;
   #elements: HTMLElement | null = null;
+  readonly #joint = document.createElementNS(SVG, "svg");
+  readonly #shape = document.createElementNS(SVG, "path");
+  #past = 0;
   /** How far they are scrolled, as the last scroll said: asked of the box itself, it lays out the
    * page. */
   #scrolled = 0;
+  /** How far they can be. */
+  #over = 0;
 
   constructor(host: CellsHost) {
     this.#host = host;
@@ -192,7 +205,13 @@ export class Cells {
     this.el.setAttribute("role", "group");
     this.el.setAttribute("aria-label", "What it holds");
     this.#scroll.addEventListener("keydown", (e) => this.#keys(e));
-    this.#scroll.addEventListener("scroll", () => (this.#scrolled = this.#scroll.scrollLeft), { passive: true });
+    this.#joint.setAttribute("class", "joint");
+    this.#joint.setAttribute("aria-hidden", "true");
+    this.#joint.append(this.#shape);
+    this.#scroll.addEventListener("scroll", () => {
+      this.#scrolled = this.#scroll.scrollLeft;
+      this.#moved();
+    }, { passive: true });
     this.#scroll.addEventListener("pointerleave", () => host.lit(null));
     this.#scroll.addEventListener("focusout", () => host.lit(null));
   }
@@ -204,6 +223,7 @@ export class Cells {
     if (says === this.#drawn) return;
     this.#drawn = says;
     this.#open(null);
+    this.#scrolled = 0;
     this.#lay();
   }
 
@@ -222,16 +242,30 @@ export class Cells {
   /** The cells of the first line that can be seen, from the box's left edge, by their places. */
   edges(): ReadonlyMap<number, CellEdge> {
     const out = new Map<number, CellEdge>();
-    const over = this.#scroll.classList.contains("over");
-    const [left, last] = [over ? this.#scrolled : 0, this.#buttons.length - 1];
     this.#of?.cells.forEach((c, i) => {
-      const p = this.#places[i];
-      if (c.line !== 0 || !p) return;
-      const at = over && i === 0 ? 0 : over && i === last ? this.#room - p.width : p.x - left;
-      const [x0, x1] = [Math.max(0, at), Math.min(this.#room, at + p.width)];
+      if (c.line !== 0 || !this.#places[i]) return;
+      const [x0, x1] = this.#seen(i);
       if (x1 > x0) out.set(i, { x0, x1, start: c.start, end: c.end });
     });
     return out;
+  }
+
+  /** The edges of cell `i` from the box's left, held to the box. */
+  #seen(i: number): readonly [number, number] {
+    const { x, width } = this.#places[i];
+    const within = (at: number) => Math.max(0, Math.min(this.#room, at - this.#scrolled));
+    return [within(x), within(x + width)];
+  }
+
+  /** The cells were scrolled or laid out: their edges fade where there is more, and the shape goes
+   * with its cell. */
+  #moved(): void {
+    fade(this.#scroll, this.#scrolled, this.#over);
+    if (this.#opened === null || !this.#places[this.#opened]) return;
+    const [x0, x1] = this.#seen(this.#opened);
+    const [down, w] = [this.#past, this.#room];
+    const [a, b, d] = [down + JOINT * 0.7, down + JOINT * 0.3, down + JOINT];
+    this.#shape.setAttribute("d", `M${x0} 0V${down}C${x0} ${a} 0 ${b} 0 ${d}H${w}C${w} ${b} ${x1} ${a} ${x1} ${down}V0`);
   }
 
   onScroll(f: () => void): void {
@@ -265,8 +299,7 @@ export class Cells {
     const room = this.#room - restWide;
     this.#places = layCells(needs, [s.start, s.frameEnd], room);
     const right = Math.max(0, ...this.#places.map((q) => q.x + q.width));
-    const over = right > room + 1;
-    this.#scroll.classList.toggle("over", over);
+    this.#over = Math.max(0, right - room);
     const focused = this.#buttons.indexOf((this.el.getRootNode() as ShadowRoot).activeElement as HTMLButtonElement);
     this.#buttons = s.cells.map((c, i) => this.#cell(c, i, alike.has(c.line)));
     const lines = Array.from({ length: Math.max(0, ...s.cells.map((c) => c.line)) + 1 }, () => el("div", "line"));
@@ -286,13 +319,15 @@ export class Cells {
       b.type = "button";
       b.style.width = `${restWide}px`;
       b.dataset.key = "rest";
-      b.addEventListener("click", () => this.#host.rest(s.after));
+      if (this.#host.rest) b.addEventListener("click", () => this.#host.rest?.(s.after));
+      else b.disabled = true;
       lines[0].append(b);
       this.#buttons.push(b);
     }
     this.#buttons.forEach((b, i) => (b.tabIndex = i === Math.max(0, focused) ? 0 : -1));
     this.#scroll.replaceChildren(...lines);
-    if (this.#scrolled > 0) this.#scroll.scrollLeft = this.#scrolled = 0;
+    if (this.#scrolled > 0) this.#scroll.scrollLeft = this.#scrolled = Math.min(this.#scrolled, this.#over);
+    this.#join();
     if (focused >= 0) (this.#buttons[Math.min(focused, this.#buttons.length - 1)] ?? null)?.focus({ preventScroll: true });
   }
 
@@ -317,7 +352,7 @@ export class Cells {
       b.style.setProperty("--driven", `${look.weight + 1}px`);
       b.style.setProperty("--driver", dashed(look));
     }
-    if (c.elements.length > 0) b.setAttribute("aria-expanded", "false");
+    if (c.elements.length > 0) b.setAttribute("aria-expanded", String(i === this.#opened));
     b.addEventListener("pointerenter", () => this.#host.lit(i));
     b.addEventListener("focus", () => this.#host.lit(i));
     b.addEventListener("click", () => {
@@ -334,12 +369,13 @@ export class Cells {
   #open(i: number | null): void {
     if (this.#opened !== null) this.#buttons[this.#opened]?.setAttribute("aria-expanded", "false");
     this.#elements?.remove();
+    this.#joint.remove();
     this.#elements = null;
     this.#opened = i;
     const c = i === null ? undefined : this.#of?.cells[i];
     if (i === null || !c) return;
     this.#buttons[i].setAttribute("aria-expanded", "true");
-    const line = el("div", "elements");
+    const line = el("div", "elements fades");
     line.setAttribute("role", "group");
     line.setAttribute("aria-label", `${c.name}, one by one`);
     line.tabIndex = 0;
@@ -350,8 +386,23 @@ export class Cells {
       return e;
     }));
     if (c.moreElements > 0) line.append(el("span", null, `and ${c.moreElements.toLocaleString("en-US")} more`));
+    line.addEventListener("scroll", () => fade(line), { passive: true });
     this.#elements = line;
-    this.el.append(line);
+    this.el.append(this.#joint, line);
+    this.#join();
+  }
+
+  /** Has the shape begin at the foot of the cell whose elements are shown: over the lines under its
+   * own, and over the box's scrollbar. */
+  #join(): void {
+    const line = this.#opened === null ? null : this.#buttons[this.#opened]?.parentElement;
+    if (line) {
+      this.#past = Math.max(0, this.#scroll.offsetTop + this.#scroll.offsetHeight - line.offsetTop - line.offsetHeight);
+      this.#joint.style.height = `${this.#past + JOINT}px`;
+      this.#joint.style.marginTop = `${-this.#past}px`;
+    }
+    if (this.#elements) fade(this.#elements);
+    this.#moved();
   }
 
   /** The arrows go from cell to cell, Home and End to the first and the last. */

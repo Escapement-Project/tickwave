@@ -8,7 +8,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { traceMiddle, unfold } from "./rows.ts";
+import { traceMiddle, unfold, wireTop } from "./rows.ts";
 import { details } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
@@ -565,20 +565,17 @@ test("set far in and then to the whole capture, a track draws the record's overv
   expect(await trackPixels(view)).toEqual(opened);
 });
 
-/** Channel row `row`'s pixels across the canvas. */
-function rowPixels(view: Locator, row: number): Promise<number[][]> {
-  return view.evaluate((v, row) => {
+/** The pixels across the canvas of the row of the wire `name`. */
+async function rowPixels(view: Locator, name: string, keyed: boolean): Promise<number[][]> {
+  return view.evaluate((v, top) => {
     const root = v.shadowRoot!;
     const c = root.querySelector<HTMLCanvasElement>(".drawing")!;
     const s = c.width / c.getBoundingClientRect().width;
-    const handle = root.querySelectorAll<HTMLElement>('[part="row-handle"]')[row];
-    const height = Number(handle.ariaValueNow);
-    const top = Math.round((handle.offsetTop - height) * s);
-    const d = c.getContext("2d")!.getImageData(0, top, c.width, Math.round(height * s)).data;
+    const d = c.getContext("2d")!.getImageData(0, Math.round(top * s), c.width, Math.round(28 * s)).data;
     const out: number[][] = [];
     for (let i = 0; i < d.length; i += 4) out.push([d[i], d[i + 1], d[i + 2], d[i + 3]]);
     return out;
-  }, row);
+  }, await wireTop(view, name, keyed));
 }
 
 test("the decode paints SWDIO in the look of who drives each part of its transfers, and SWCLK in none", async ({ page }) => {
@@ -609,8 +606,7 @@ test("the decode paints SWDIO in the look of who drives each part of its transfe
   for (const query of [`src=${LONG}`, `src=${LONG_PLAIN}&annotations=fixtures/clock-first.annotations.toml`]) {
     await page.goto("about:blank");
     const view = await open(page, `${query}&window=0%2060000&style=${style}`);
-    expect(await view.evaluate((v) => v.shadowRoot!.querySelectorAll('[part="row-handle"]').length), query).toBe(2);
-    const [swclk, swdio] = [await rowPixels(view, 0), await rowPixels(view, 1)];
+    const [swclk, swdio] = [await rowPixels(view, "SWCLK", false), await rowPixels(view, "SWDIO", true)];
     expect([count(swdio, [0, 0, 230]) > 50, count(swdio, [230, 0, 0]) > 50], query).toEqual([true, true]);
     expect([count(swclk, [0, 0, 230]), count(swclk, [230, 0, 0])], query).toEqual([0, 0]);
   }
@@ -628,7 +624,7 @@ test("of two analyses painting SWDIO, the later's paint shows where it paints, a
   const style = encodeURIComponent("--tickwave-role-probe: rgb(0, 0, 230); --tickwave-role-target: rgb(230, 0, 0)");
   const view = await open(page, `src=${LONG_PLAIN}&annotations=fixtures/two-swd.annotations.toml&window=0%2060000&style=${style}`);
   expect(await view.evaluate((v) => (v as unknown as { decoders: { id: string }[] }).decoders.map((d) => d.id))).toEqual(["wire", "late"]);
-  const top = await view.evaluate((v) => v.shadowRoot!.querySelectorAll<HTMLElement>('[part="row-handle"]')[1].offsetTop - 28);
+  const top = await wireTop(view, "SWDIO", true);
   const count = (px: number[][], [r, g, b]: number[]) => px.filter((p) => p[3] > 200 && Math.abs(p[0] - r) < 30 && Math.abs(p[1] - g) < 30 && Math.abs(p[2] - b) < 30).length;
   const between = async (t: number, u: number) => {
     const [x0, x1] = [await xOf(view, t), await xOf(view, u)];
