@@ -208,6 +208,16 @@ fn the_layouts_other_tools_write() {
     assert_eq!(s.recording().timebase, Ratio::integer(1_000_000).unwrap());
 }
 
+/// A tab is a blank, but between tabs it ends the cell: an empty one before a quoted one is still a
+/// cell of its own.
+#[test]
+fn an_empty_cell_before_a_quoted_one_keeps_its_column() {
+    let table = "Time [s],A,B,C\n0,0,1,0\n1,,\"1\",1\n2,1, \"0\" ,1\n3,1,1,0\n";
+    let commas = contents(&sheet(table));
+    assert_eq!(commas.len(), 3);
+    assert_eq!(contents(&sheet(&table.replace(',', "\t"))), commas);
+}
+
 /// A row that holds nothing but 0s and 1s is still one of numbers where its column has others.
 #[test]
 fn an_analog_column_keeps_its_zeros_and_ones() {

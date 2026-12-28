@@ -951,21 +951,23 @@ fn decoded(line: &[u8]) -> String {
 /// delimiter, and a quote written twice.
 fn cells(line: &[u8], delimiter: u8) -> impl Iterator<Item = &[u8]> {
     let mut rest = Some(line);
+    // Once no quote ends a cell in what is left of the line, none does further on.
+    let mut quotes = true;
     std::iter::from_fn(move || {
         let line = rest?;
         let mut from = 0;
-        if let [b'"', within @ ..] = line.trim_ascii_start() {
+        // A tab is a blank too, but where it's the delimiter the cell ends there.
+        let first = (line.iter()).position(|&b| b == delimiter || !b.is_ascii_whitespace());
+        if let Some(quote) = first.filter(|&at| quotes && line[at] == b'"') {
             // Past the quote that ends it: the first after which the delimiter or the line's end
             // comes. A quote that nothing ends is part of the cell.
-            let start = line.len() - within.len();
-            let ends = (start..line.len()).filter(|&i| line[i] == b'"');
-            from = ends
-                .map(|i| i + 1)
-                .find(|&i| {
-                    let after = line[i..].iter().find(|b| !matches!(b, b' ' | b'\r'));
-                    after.is_none_or(|&b| b == delimiter)
-                })
-                .unwrap_or(0);
+            let mut ends = (quote + 1..line.len()).filter(|&i| line[i] == b'"');
+            let end = ends.find(|&i| {
+                let after = line[i + 1..].iter().find(|b| !matches!(b, b' ' | b'\r'));
+                after.is_none_or(|&b| b == delimiter)
+            });
+            quotes = end.is_some();
+            from = end.map_or(0, |i| i + 1);
         }
         let end = line[from..].iter().position(|&b| b == delimiter);
         let cell = match end {
