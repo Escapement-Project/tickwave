@@ -95,11 +95,11 @@
   ]
  },
  "long": {
-  "crates/cli/src/annotations.rs check_annotations": 90,
+  "crates/cli/src/annotations.rs check_annotations": 84,
   "crates/cli/src/annotations.rs check_decoded": 108,
   "crates/cli/src/chart.rs charts": 81,
   "crates/cli/src/decode.rs line": 107,
-  "crates/cli/src/decode/list.rs write_holding": 133,
+  "crates/cli/src/decode/list.rs write_holding": 114,
   "crates/cli/src/info.rs write_info": 293,
   "crates/cli/src/record.rs write": 98,
   "crates/cli/src/render.rs run": 175,
