@@ -54,7 +54,7 @@ pub mod space {
 /// The corners of widgets, windows and menus, and of the focus ring.
 pub const RADIUS: u8 = 2;
 
-/// Text by what it does. Each is a named [`TextStyle`] once [`install`] has run, so a face or size
+/// Text by what it does. Each is a named [`TextStyle`] once [`crate::install`] has run, so a face or size
 /// changes here alone. egui panics drawing a style it doesn't have, so install before drawing one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -102,7 +102,7 @@ impl Role {
         }
     }
 
-    /// The role's size and family. The families are the fonts [`install`] adds.
+    /// The role's size and family. The families are the fonts [`crate::install`] adds.
     #[must_use]
     pub fn font(self) -> FontId {
         let (size, family) = match self {
@@ -249,12 +249,10 @@ fn fonts() -> FontDefinitions {
     fonts
 }
 
-/// Fonts, text styles and both faces' visuals for the window. The theme picks the face:
-/// `Theme::Light` wears the day, `Theme::Dark` the night.
-pub fn install(ctx: &Context) {
+/// `crate::install`, but for the turn between the faces.
+pub(crate) fn install(ctx: &Context) {
     ctx.set_fonts(fonts());
     ctx.add_plugin(LastInput::default());
-    ctx.add_plugin(crate::turn::Turn::default());
     for (theme, face) in [(Theme::Light, &DAY), (Theme::Dark, &NIGHT)] {
         ctx.style_mut_of(theme, |style| {
             for role in Role::ALL {
@@ -371,15 +369,7 @@ impl egui::plugin::Plugin for LastInput {
 /// the focus moved in. A focused text edit has it whatever the last input was, as a page's text
 /// input does. Call it once a frame, last.
 pub fn focus_ring(ctx: &Context) {
-    let pointer = match ctx.with_plugin(|last: &mut LastInput| last.pointer) {
-        Some(pointer) => pointer,
-        // A host that called no `install`: from the next frame on.
-        None => {
-            ctx.add_plugin(LastInput::default());
-            false
-        }
-    };
-    if pointer && !ctx.text_edit_focused() {
+    if !rings(ctx) && !ctx.text_edit_focused() {
         return;
     }
     let Some(id) = ctx.memory(egui::Memory::focused) else {
@@ -388,21 +378,34 @@ pub fn focus_ring(ctx: &Context) {
     let Some(response) = ctx.read_response(id) else {
         return;
     };
-    let ring = response.rect.expand(FOCUS_WIDTH);
     // A widget part scrolled out of sight keeps the ring to the part on show.
     let clip = if response.interact_rect == response.rect {
-        ring.expand(FOCUS_WIDTH)
+        response.rect.expand(2.0 * FOCUS_WIDTH)
     } else {
         response.interact_rect
     };
-    ctx.layer_painter(response.layer_id)
-        .with_clip_rect(clip)
-        .rect_stroke(
-            ring,
-            CornerRadius::same(RADIUS),
-            Stroke::new(FOCUS_WIDTH, face(ctx).ink),
-            egui::StrokeKind::Outside,
-        );
+    let painter = ctx.layer_painter(response.layer_id).with_clip_rect(clip);
+    ring(&painter, response.rect, face(ctx));
+}
+
+/// Whether the last input was one that shows the ring.
+pub(crate) fn rings(ctx: &Context) -> bool {
+    let pointer = ctx.with_plugin(|last: &mut LastInput| last.pointer);
+    if pointer.is_none() {
+        // A host that called no `install`: from the next frame on.
+        ctx.add_plugin(LastInput::default());
+    }
+    !pointer.unwrap_or(false)
+}
+
+/// The ring round `rect`, in `face`.
+pub(crate) fn ring(painter: &egui::Painter, rect: egui::Rect, face: &Face) {
+    painter.rect_stroke(
+        rect.expand(FOCUS_WIDTH),
+        CornerRadius::same(RADIUS),
+        Stroke::new(FOCUS_WIDTH, face.ink),
+        egui::StrokeKind::Outside,
+    );
 }
 
 /// WCAG contrast ratio between two colours.

@@ -24,6 +24,9 @@ const PAD: f32 = 10.0;
 /// In a key, a role's line, and how far roles are apart.
 const SWATCH: f32 = 12.0;
 const ROLES_APART: f32 = 8.0;
+/// In the corner, the room between its words, and that of the cross before them.
+const BETWEEN: f32 = 4.0;
+const MARK: f32 = 16.0;
 /// Each side of a chevron.
 #[cfg(feature = "decode")]
 const CHEVRON: f32 = 3.5;
@@ -320,24 +323,79 @@ fn overlaid(
 }
 
 /// What the corner says: when the readings under it are for, a cross before it where a condition
-/// marks what they are of.
+/// marks what they are of. How long that lasts goes before any of the time does: a time that lost
+/// its first digits would read as another.
 pub(crate) fn corner(painter: &Painter, p: &Palette, rect: Rect, moment: &Moment) {
-    let mut at = pos2(reads_to(rect.x_range()), rect.center().y);
-    let mut say = |text: &str, font: &FontId, ink: Color32| {
-        let galley = painter.layout_no_wrap(text.to_owned(), font.clone(), ink);
-        let to = Align2::RIGHT_CENTER.anchor_size(at, galley.size());
-        at.x = to.left() - 4.0;
-        painter.galley(to.min, galley, ink);
+    let ink = Color32::PLACEHOLDER;
+    let lay = |text: &str, font: &FontId, room: f32| {
+        let mut job = LayoutJob::simple_singleline(text.to_owned(), font.clone(), ink);
+        job.wrap = TextWrapping::truncate_at_width(room);
+        painter.layout_job(job)
     };
+    let right = reads_to(rect.x_range());
+    let mark = if moment.marked { MARK } else { 0.0 };
+    let room = (right - rect.left() - mark - BETWEEN).max(0.0);
+    let mut words = vec![(lay(&moment.time, &p.figures, room), p.ink)];
     if let Some(long) = &moment.long {
-        say(long, &p.figures, p.ink);
-        say("for", &p.labels, p.ink_2);
+        words.push((lay("for", &p.labels, room), p.ink_2));
+        words.push((lay(long, &p.figures, room), p.ink));
+        let wide = |words: &[(Arc<Galley>, Color32)]| -> f32 {
+            words.iter().map(|(g, _)| g.size().x + BETWEEN).sum()
+        };
+        if wide(&words) - BETWEEN > room {
+            words.truncate(1);
+        }
     }
-    say(&moment.time, &p.figures, p.ink);
+    let mut at = pos2(right, rect.center().y);
+    for (galley, ink) in words.into_iter().rev() {
+        let to = Align2::RIGHT_CENTER.anchor_size(at, galley.size());
+        at.x = to.left() - BETWEEN;
+        painter.galley(to.min, galley, ink);
+    }
     if moment.marked {
         let (at, d) = (at - vec2(8.0, 0.0), 4.0);
         let stroke = Stroke::new(1.5, p.attention_ink);
         painter.line_segment([at + vec2(-d, -d), at + vec2(d, d)], stroke);
         painter.line_segment([at + vec2(-d, d), at + vec2(d, -d)], stroke);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A column too narrow for both says the whole time and not how long; one too narrow for the
+    /// time cuts it at its end, and says so.
+    #[test]
+    fn the_corner_never_cuts_the_start_of_a_time() {
+        let moment = Moment {
+            tick: 0,
+            span: None,
+            time: "520.061700 ms".into(),
+            long: Some("90.000 µs".into()),
+            marked: true,
+        };
+        let said = |wide: f32| {
+            let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(wide, 20.0));
+            let ctx = egui::Context::default();
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                corner(ui.painter(), &crate::tests::palette(), rect, &moment);
+            });
+            let mut words = Vec::new();
+            for clipped in &out.shapes {
+                if let egui::Shape::Text(t) = &clipped.shape {
+                    let at = t.visual_bounding_rect();
+                    assert!(at.left() >= rect.left() + MARK - 1.0, "{wide}: {at:?}");
+                    let cut = if t.galley.elided { "…" } else { "" };
+                    words.push((t.pos.x, t.galley.text().to_owned() + cut));
+                }
+            }
+            out.drop_without_applying_deltas();
+            words.sort_by(|a, b| a.0.total_cmp(&b.0));
+            words.into_iter().map(|(_, w)| w).collect::<Vec<_>>()
+        };
+        assert_eq!(said(300.0), ["520.061700 ms", "for", "90.000 µs"]);
+        assert_eq!(said(180.0), ["520.061700 ms"]);
+        assert_eq!(said(80.0), ["520.061700 ms…"]);
     }
 }
