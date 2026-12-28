@@ -41,6 +41,8 @@ pub struct Asked {
     pub json: bool,
     /// A line for each item or line of text, in the order of time, rather than counts.
     pub list: bool,
+    /// How long after all before it had ended each of those lines starts.
+    pub gaps: bool,
 }
 
 /// Decodes the recording `args` names, or writes or checks its decode record, as its flags say.
@@ -56,6 +58,7 @@ pub fn run(args: DecodeArgs) -> Result<()> {
         to,
         json,
         list,
+        gaps,
         record,
         output,
         check,
@@ -93,6 +96,7 @@ pub fn run(args: DecodeArgs) -> Result<()> {
         to,
         json,
         list,
+        gaps,
     };
     // Through the bars' writer only on a terminal, where they share the screen.
     if std::io::stdout().is_terminal()
@@ -258,7 +262,8 @@ pub fn decode(
         Closed::new()
     };
     if asked.list {
-        let (runs, faults) = list::write(registry, &rec, &recipe, &asking, &closed, out)?;
+        let (runs, faults) =
+            list::write(registry, &rec, &recipe, &asking, &closed, asked.gaps, out)?;
         out.flush()?;
         write_counts(&runs, &mut std::io::stderr().lock())?;
         return say(&faults, path);

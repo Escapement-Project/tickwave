@@ -112,6 +112,7 @@ fn a_bus_is_listed_by_its_transfers() {
 /// label says them already.
 #[test]
 fn each_transfer_s_row_has_its_bytes() {
+    let mut joined = 0;
     for (name, decoder, of, kinds) in [
         ("i2c", "i2c", "transfer", &["byte"][..]),
         ("spi", "spi", "transaction", &["mosi", "miso", "wide"]),
@@ -157,16 +158,70 @@ fn each_transfer_s_row_has_its_bytes() {
                 format!("{kind}{}{more}", first.join(" "))
             });
             let said = said.collect::<Vec<_>>().join(", ");
-            let want = match said.is_empty() || label.ends_with(&format!(" {}", each[0].join(" ")))
-            {
-                true => label,
-                false => format!("{label}: {said}"),
-            };
+            let mut want =
+                match said.is_empty() || label.ends_with(&format!(" {}", each[0].join(" "))) {
+                    true => label,
+                    false => format!("{label}: {said}"),
+                };
+            // What the next transfer's START says of this one.
+            if item["fields"]["ended by"]["value"] == "repeated START" {
+                want += ", then a repeated START";
+                joined += 1;
+            }
             // Rows that repeat are written once, and none here do.
             assert_eq!(rows.next(), Some(&*want), "{}", item["citation"]);
         }
         assert_eq!(rows.next(), None);
     }
+    assert!(joined > 0);
+}
+
+/// How long after the end of all before it each starts, of items and of lines of text, or a - where
+/// some of that hadn't ended.
+#[test]
+fn the_pauses_are_said_where_asked_for() {
+    let path = "../../testdata/decoders/i2c.tickwave";
+    // What wasn't answered lies within its transfer.
+    let kinds = ["-d", "i2c", "--kinds", "transfer,no-answer"];
+    let (json, _) = decode(path, &[&kinds[..], &["--json"]].concat());
+    let (list, _) = decode(path, &[&kinds[..], &["--list", "--gaps"]].concat());
+    let mut ended: Option<i64> = None;
+    let mut rows = list.lines();
+    let items = json
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap());
+    let mut spans: Vec<[i64; 2]> = items
+        .map(|i| ["start", "end"].map(|k| i[k].as_i64().unwrap()))
+        .collect();
+    // They are written as they end.
+    spans.sort_by_key(|s| s[0]);
+    for [start, end] in spans {
+        let row = rows.next().unwrap();
+        let said = row.split("  ").nth(1).unwrap();
+        let ns = said.strip_prefix('+').map(|gap| {
+            let (n, unit) = gap.split_once(' ').unwrap();
+            let unit = ["ns", "µs", "ms"].iter().position(|u| *u == unit).unwrap();
+            (n.parse::<f64>().unwrap() * 1000f64.powi(unit as i32)).round() as i64
+        });
+        let want = ended.map(|e| start - e).filter(|&gap| gap >= 0);
+        assert_eq!(ns, want, "{row}");
+        assert_eq!(said == "-", want.is_none(), "{row}");
+        ended = ended.max(Some(end));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let both = ["-d", "tx=uart:line=TX", "-d", "rx=uart:line=RX"];
+    let (out, _) = decode(
+        &turns(dir.path()),
+        &[&both[..], &["--list", "--gaps"]].concat(),
+    );
+    // Each to the end of its last stop bit: four bytes of 10 bits, then eight.
+    assert_eq!(
+        out,
+        "1.000000 ms  -  tx  AT\\n\n\
+         3.000000 ms  +1.652765 ms  rx  OK\\n\n\
+         5.000000 ms  +1.652765 ms  tx  AT+GMR\\n\n\
+         7.000000 ms  +1.305525 ms  rx  v1.2\\t\n"
+    );
 }
 
 /// A message's block, whose bytes are one item, two where it's written and read.
@@ -175,7 +230,7 @@ fn a_message_s_row_has_the_bytes_of_its_blocks() {
     let path = "../../testdata/decoders/smbus.tickwave";
     let (out, _) = decode(path, &["-d", "i2c", "-d", "smbus", "--list"]);
     for row in [
-        "i2c/transfer  Write 0x0B, 1 byte: 20\n",
+        "i2c/transfer  Write 0x0B, 1 byte: 20, then a repeated START\n",
         "smbus/message  Block Read 0x0B, command 0x20: 8 bytes: 74 69 63 6B 77 61 76 65\n",
         "command 0x0A: 2 bytes written, 1 byte read: 41 42 E9\n",
         // Its label has the value.

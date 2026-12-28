@@ -605,6 +605,11 @@ struct DecodeArgs {
     /// they came and when the last began: --json writes each. The counts go to stderr
     #[arg(long, conflicts_with_all = ["json", "record", "check"])]
     list: bool,
+    /// With --list, write after each line's start how long that is after the end of everything
+    /// listed before it, as +48.752 us: the pause between two transfers, or before an answer. A line
+    /// that starts before that has a - there
+    #[arg(long, requires = "list")]
+    gaps: bool,
     /// Decode the whole recording and write its decode record into it, in place: its
     /// summaries, how many items start where, and checkpoints, from which a view decodes any
     /// stretch at once. Where the record it holds gives the same result already, the file is
