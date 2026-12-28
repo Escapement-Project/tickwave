@@ -113,15 +113,15 @@ impl Form {
         channels: Vec<String>,
         hidden: usize,
         screen: Option<Range<i64>>,
-        selection: Option<Range<i64>>,
+        stretch: Option<Range<i64>>,
         opener: egui::Id,
     ) -> Self {
-        let selected = selection.is_some();
+        let set = stretch.is_some();
         let mut spans = vec![("The whole recording", None)];
         spans.extend(screen.map(|s| ("What's on screen", Some(s))));
-        spans.extend(selection.map(|s| ("The selection", Some(s))));
+        spans.extend(stretch.map(|s| ("A to B", Some(s))));
         Self {
-            span: if selected { spans.len() - 1 } else { 0 },
+            span: if set { spans.len() - 1 } else { 0 },
             asked: Asked {
                 source,
                 format: Format::Vcd,

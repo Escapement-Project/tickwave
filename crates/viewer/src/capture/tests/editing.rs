@@ -145,7 +145,7 @@ fn an_applied_change_shows_in_the_lane_without_a_save() {
     capture.annotations();
     // A window where the lane lays the new note out among the generated ones.
     capture.state.window = Window::At(376_990_000..377_110_000);
-    capture.state.selection = Some(377_000_000..377_100_000);
+    capture.place_cursors([377_000_000, 377_100_000]);
     capture.add_note("Mine");
     capture.lane_holds("mine", true);
     capture.catalog_holds("mine");
@@ -171,7 +171,7 @@ fn annotate_runs_off_the_frame() {
     capture.annotations();
     // A window where the lane lays the new note out among the generated ones.
     capture.state.window = Window::At(376_990_000..377_110_000);
-    capture.state.selection = Some(377_000_000..377_100_000);
+    capture.place_cursors([377_000_000, 377_100_000]);
     let held = crate::testing::hold(&capture.viewer);
     capture.press("New…");
     capture.begun();
@@ -188,8 +188,8 @@ fn annotate_runs_off_the_frame() {
     capture.lane_holds("mine", true);
 }
 
-/// Save writes the file and opens nothing again: the window, the cursors, the selection and
-/// the viewer stay as they are.
+/// Save writes the file and opens nothing again: the window, the cursors and the viewer
+/// stay as they are.
 #[test]
 fn save_keeps_the_view_and_reopens_nothing() {
     if !generated("identify-swd.swd.jsonl") {
@@ -199,13 +199,11 @@ fn save_keeps_the_view_and_reopens_nothing() {
     let sidecar = dir.path().join("identify-swd.annotations.toml");
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.annotations();
-    capture.state.selection = Some(377_000_000..377_100_000);
+    capture.place_cursors([377_000_000, 377_100_000]);
     capture.add_note("Mine");
     let window = Window::At(376_900_000..377_300_000);
     capture.state.window = window.clone();
-    capture.cursors.place_at(377_010_000);
-    capture.cursors.place_at(377_020_000);
-    capture.state.selection = Some(377_030_000..377_040_000);
+    capture.place_cursors([377_030_000, 377_040_000]);
     let viewer = Arc::clone(&capture.viewer);
     capture.press("Save");
     capture.landed();
@@ -215,9 +213,8 @@ fn save_keeps_the_view_and_reopens_nothing() {
     assert_eq!(capture.state.window, window);
     assert_eq!(
         capture.cursors.ticks(),
-        [Some(377_010_000), Some(377_020_000)]
+        [Some(377_030_000), Some(377_040_000)]
     );
-    assert_eq!(capture.state.selection, Some(377_030_000..377_040_000));
     assert!(Arc::ptr_eq(&viewer, &capture.viewer), "the same viewer");
     assert_eq!(capture.sidecar_path(), Some(sidecar.as_path()));
     assert_eq!(
@@ -259,7 +256,7 @@ fn the_save_state_reads_changed_then_saved() {
     };
     assert_eq!(state(&mut capture), None);
     let changed = Some("Changes not saved: Save puts them in the recording");
-    capture.state.selection = Some(377_000_000..377_100_000);
+    capture.place_cursors([377_000_000, 377_100_000]);
     capture.add_note("Mine");
     assert_eq!(state(&mut capture).as_deref(), changed);
     capture.press("Save");
@@ -286,7 +283,7 @@ fn a_lane_given_its_first_note_stays() {
     capture.state.window = Window::At(376_990_000..377_110_000);
     let bare = capture.first_row();
     capture.annotations();
-    capture.state.selection = Some(377_000_000..377_100_000);
+    capture.place_cursors([377_000_000, 377_100_000]);
     capture.add_note("Idle before the read");
     capture.catalog_holds("idle-before-the-read");
     capture.drawn("Idle before the read");
@@ -305,7 +302,7 @@ fn a_lane_never_given_a_note_goes_with_the_form() {
     capture.catalogued();
     let bare = capture.first_row();
     capture.annotations();
-    capture.state.selection = Some(377_000_000..377_100_000);
+    capture.place_cursors([377_000_000, 377_100_000]);
     assert_eq!(capture.first_row(), bare, "no lane, no form");
     capture.press("New…");
     capture.begun();
@@ -348,7 +345,7 @@ fn the_foot_says_the_state_only_while_unsaved() {
     let left = Some("1 left out of the annotations".to_owned());
     assert_eq!(capture.status_line(), left);
     capture.annotations();
-    capture.state.selection = Some(10_000..20_000);
+    capture.place_cursors([10_000, 20_000]);
     capture.add_note("Mine");
     capture.catalog_holds("mine");
     let unsaved = Some("Changes not saved");
@@ -381,7 +378,7 @@ fn new_holds_its_place_as_the_state_line_fills() {
     let nodes = capture.whole(vec![]);
     assert_eq!(capture.save_state(), None, "says nothing");
     let before = *at(&nodes, "New…");
-    capture.state.selection = Some(377_000_000..377_100_000);
+    capture.place_cursors([377_000_000, 377_100_000]);
     capture.add_note("Mine");
     let nodes = capture.whole(vec![]);
     assert_eq!(capture.save_state().as_deref(), Some("Changes not saved"));

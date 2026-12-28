@@ -153,8 +153,6 @@ fn a_first_traces_fit_keeps_no_room_for_notes() {
 fn zooming_the_plot_queries_the_range_it_shows() {
     let (mut h, _gate) = showing(fixture().write(), ViewState::default(), true);
     let before = wait(&mut h).window.clone();
-    // In select mode, where only dragging is the selection's, the wheel still zooms.
-    h.state_mut().state.select_mode = true;
     let p = plot(&h).center() + vec2(100.0, 0.0);
     let under = drawn(&h).window.start as f64
         + f64::from(p.x - plot(&h).left()) / f64::from(plot(&h).width())
@@ -180,10 +178,10 @@ fn zooming_the_plot_queries_the_range_it_shows() {
 }
 
 #[test]
-fn a_selection_started_straight_after_a_zoom_keeps_the_zoom() {
+fn a_shift_drag_straight_after_a_zoom_keeps_the_zoom() {
     let (mut h, _gate) = showing(fixture().write(), ViewState::default(), true);
+    h.state_mut().cursors = Some(crate::Cursors::default());
     wait(&mut h);
-    h.state_mut().state.select_mode = true;
     let p = plot(&h).center();
     h.event(egui::Event::PointerMoved(p));
     h.step();
@@ -192,22 +190,32 @@ fn a_selection_started_straight_after_a_zoom_keeps_the_zoom() {
     let Window::At(zoomed) = h.state().state.window.clone() else {
         panic!("zoomed");
     };
-    drag(&mut h, p, vec2(60.0, 0.0), 3);
+    super::stretch::shift_drag(&mut h, p, vec2(60.0, 0.0));
     h.step();
     assert_eq!(h.state().state.window, Window::At(zoomed.clone()));
-    let selection = h.state().state.selection.clone().expect("a selection");
-    assert!(selection.start >= zoomed.start && selection.end <= zoomed.end);
+    let set = stretch(&h).expect("a stretch");
+    assert!(set.start >= zoomed.start && set.end <= zoomed.end);
     let per = (zoomed.end - zoomed.start) as f64 / f64::from(plot(&h).width());
-    let points = (selection.end - selection.start) as f64 / per;
+    let points = (set.end - set.start) as f64 / per;
     assert!((points - 60.0).abs() < 1.0, "{points}");
     // Washed from where the drag started to where it ended, the pointer gone so the probe washes
     // no row.
     h.event(egui::Event::PointerGone);
     h.step();
-    let field = drawn(&h).layout.rows();
-    let wash = rects_of(&h, field, palette().wash);
-    assert_eq!(wash.len(), 1, "{wash:?}");
-    assert!((wash[0].left() - p.x).abs() < 1.0 && (wash[0].right() - (p.x + 60.0)).abs() < 1.0);
+    let layout = drawn(&h).layout;
+    let wash: Vec<Rect> = (flat(&h.output().shapes).iter())
+        .filter_map(|s| match &s.shape {
+            Shape::Rect(r) if r.fill == palette().wash => Some(r.rect.intersect(s.clip_rect)),
+            _ => None,
+        })
+        .filter(|r| r.intersects(layout.plot))
+        .collect();
+    let [wash] = wash[..] else {
+        panic!("{wash:?}");
+    };
+    assert!((wash.left() - p.x).abs() < 1.0 && (wash.right() - (p.x + 60.0)).abs() < 1.0);
+    // Over the rows and the time axis with them.
+    assert_eq!(wash.y_range(), layout.plot.union(layout.axis).y_range());
 }
 
 #[test]
@@ -487,12 +495,10 @@ fn the_fit_follows_the_window_on_screen_while_its_answer_is_pending() {
 }
 
 #[test]
-fn selection_statistics_stay_fixed_when_the_window_changes() {
-    let state = ViewState {
-        selection: Some(12 * SECOND..14 * SECOND),
-        ..ViewState::default()
-    };
-    let (mut h, _gate) = showing(fixture().write(), state, true);
+fn the_statistics_from_a_to_b_stay_fixed_when_the_window_changes() {
+    let (mut h, _gate) = showing(fixture().write(), ViewState::default(), true);
+    h.state_mut().cursor_statistics = true;
+    set_stretch(&mut h, 12 * SECOND..14 * SECOND);
     let a = wait(&mut h);
     let expected = a.statistics[1].clone();
     assert_eq!(expected.interval, 12 * SECOND..14 * SECOND);
@@ -500,7 +506,7 @@ fn selection_statistics_stay_fixed_when_the_window_changes() {
     h.state_mut().state.window = Window::At(0..1000 * SECOND);
     let a = answered(&mut h, 0..1000 * SECOND);
     assert_eq!(a.statistics[1], expected);
-    h.state_mut().state.selection = None;
+    h.state_mut().cursors = Some(crate::Cursors::default());
     for _ in 0..400 {
         h.step();
         if viewer(&h).answer().unwrap().statistics.len() == 1 {
@@ -508,11 +514,12 @@ fn selection_statistics_stay_fixed_when_the_window_changes() {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
-    panic!("the selection's statistics stayed");
+    panic!("the statistics from A to B stayed");
 }
 
-/// Without the window's statistics a float channel is drawn from its overview, its samples read only
-/// where the window ends; with them, all are read. A selection's are read as it is made.
+/// Without the window's statistics a float channel is drawn from its overview, its samples read
+/// only where the window ends; with them, all are read. Those from A to B are read as they are set,
+/// where the host asks for them.
 #[test]
 fn a_float_channel_is_read_whole_only_for_the_windows_statistics() {
     const N: i64 = 2_000_000;
@@ -550,13 +557,16 @@ fn a_float_channel_is_read_whole_only_for_the_windows_statistics() {
     let drawn = reads.log().len();
     assert!(drawn * 3 < whole, "{drawn} reads of {whole}");
     assert_eq!(viewer(&h).answer().unwrap().statistics, []);
-    let selected = 500_000..600_000;
-    h.state_mut().state.selection = Some(selected.clone());
-    stepped(&mut h, "the selection's statistics", |h| {
+    let set = 500_000..600_000;
+    set_stretch(&mut h, set.clone());
+    h.run_steps(20);
+    assert_eq!(viewer(&h).answer().unwrap().statistics, [], "not asked for");
+    h.state_mut().cursor_statistics = true;
+    stepped(&mut h, "the statistics from A to B", |h| {
         viewer(h).answer().unwrap().statistics.len() == 1
     });
     let a = viewer(&h).answer().unwrap();
-    assert_eq!(a.statistics[0].interval, selected);
+    assert_eq!(a.statistics[0].interval, set);
     let read = reads.log().len();
     assert!(drawn < read && read < whole, "{read} reads of {whole}");
 }
@@ -603,7 +613,8 @@ fn marker_pages_and_the_successor_come_with_the_answer() {
     let next = next.unwrap();
     assert_eq!(number(&next), "24");
     // From the marker to the one after it.
-    h.state_mut().state.selection = Some(c23.tick..next.cursor.tick);
+    set_stretch(&mut h, c23.tick..next.cursor.tick);
+    h.state_mut().cursor_statistics = true;
     for _ in 0..400 {
         h.step();
         let a = viewer(&h).answer().unwrap();
@@ -614,7 +625,7 @@ fn marker_pages_and_the_successor_come_with_the_answer() {
         }
         std::thread::sleep(Duration::from_millis(2));
     }
-    panic!("no selection");
+    panic!("no statistics from A to B");
 }
 
 /// Where the window holds more markers than the lane has room for, the lane says how many it
@@ -806,21 +817,21 @@ fn trace_rows_keep_separate_value_scales_and_share_time() {
     let zoomed = drawn(&h);
     assert!(zoomed.window.end - zoomed.window.start < panned.window.end - panned.window.start);
 
-    h.state_mut().state.select_mode = true;
+    h.state_mut().cursors = Some(crate::Cursors::default());
     let from = voltage.left_top() + vec2(voltage.width() * 0.25, voltage.height() * 0.5);
     let to = product.left_top() + vec2(product.width() * 0.75, product.height() * 0.5);
-    drag(&mut h, from, to - from, 3);
-    let selected = drawn(&h);
-    assert_eq!(selected.window, zoomed.window);
-    let span = selected.window.end - selected.window.start;
-    let selection = h.state().state.selection.as_ref().unwrap();
-    assert!((selection.start - (selected.window.start + span / 4)).abs() <= 1);
-    assert!((selection.end - (selected.window.start + span * 3 / 4)).abs() <= 1);
-    assert_eq!(selected.traces[1], after.traces[1]);
+    super::stretch::shift_drag(&mut h, from, to - from);
+    let now = drawn(&h);
+    assert_eq!(now.window, zoomed.window);
+    let span = now.window.end - now.window.start;
+    let set = stretch(&h).unwrap();
+    assert!((set.start - (now.window.start + span / 4)).abs() <= 1);
+    assert!((set.end - (now.window.start + span * 3 / 4)).abs() <= 1);
+    assert_eq!(now.traces[1], after.traces[1]);
 }
 
 #[test]
-fn cursors_snap_on_the_clicked_lane_and_keep_the_drag_selection() {
+fn cursors_snap_on_the_clicked_lane_and_escape_takes_them_away() {
     let range = 4_990 * MS..5_020 * MS;
     let capture = Capture {
         dio: true,
@@ -861,14 +872,9 @@ fn cursors_snap_on_the_clicked_lane_and_keep_the_drag_selection() {
     assert_eq!(ticks(&h), [Some(edge), Some(unsnapped)]);
     assert_eq!(drawn(&h).cursor_span, Some(edge..unsnapped));
 
-    h.state_mut().state.select_mode = true;
-    drag(&mut h, layout.traced().center(), vec2(60.0, 0.0), 3);
-    assert!(h.state().state.selection.is_some());
-    assert_eq!(ticks(&h), [Some(edge), Some(unsnapped)]);
     h.key_press(egui::Key::Escape);
     h.step();
     assert_eq!(ticks(&h), [None, None]);
-    assert!(h.state().state.selection.is_none());
 
     // A trace uses the shared x coordinate without snapping to a digital edge; a click on the
     // time axis places no cursor.

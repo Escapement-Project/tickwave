@@ -35,8 +35,8 @@ rate that has a sample at every edge, or the one you give with `--rate`, and say
 two samples. For Rust hosts, `import::export_sr` writes one.
 
 Both viewers export too: Export… in the web view's ⋯ menu and in the native viewer's File menu. Choose
-the format, and the whole recording, what's on screen or, in the web viewer, what's from A to B, which
-is your selection in the native one. On a page, it's there where the view has `download`.
+the format, and the whole recording, what's on screen or what's from A to B. On a page, it's there where
+the view has `download`.
 
 In both viewers, what was left out of a capture shows above its list of channels, where it came
 after them, and a capture you add to a merge says what was left out of it too.
@@ -276,12 +276,12 @@ With both cursors placed, a channel in amps gives the charge between them, and o
 energy. For Rust hosts, the view crate's `total_name` says which units have such a total.
 
 In the native viewer, a right click opens a menu for what's under the pointer. Something decoded can
-be copied, by what it says or by its citation. That and a selection can start a note, and a note can be
+be copied, by what it says or by its citation. That and what's from A to B can start a note, and a note can be
 edited. A channel can be renamed, fitted or hidden, and a sensor's reading added from it. In the lists,
 the Menu key and Shift+F10 open it.
 
-Copy for a page, in the same menu, gives the HTML that shows a decoded item, a note or a selection on a
-page of your own. Open in the browser shows a selection in the web viewer: on the Open page for a
+Copy for a page, in the same menu, gives the HTML that shows a decoded item, a note or what's from A to B on a
+page of your own. Open in the browser shows what's from A to B in the web viewer: on the Open page for a
 recording from an address, and through `tickwave open` for a file, until you close the app.
 
 For Rust hosts, `Shown::menu_row`, `Shown::menu_note` and `DecodeState::take_menu` say what a right
@@ -325,8 +325,22 @@ The flags of cursors A and B have their times on them there. Press one and type 
 "5.2 ms". A cursor that's out of sight leaves its flag at that end, and a press on it brings the cursor
 into view.
 
+In the native viewer too, a drag along the time axis, or with Shift on the plot, sets cursors A and B,
+where it made a selection beside them. What took the selection takes A to B. Beside the flags you can
+measure it, find every pair of edges like its two, save it as a recording, or take A and B away; M and E
+do the first two. In a capture you haven't saved yet, the scissors there trim every channel to A to B, and
+put it back when pressed again, so "Trim to the selection" is gone from the list of channels. Move and
+Select are gone from the toolbar. While you trim one channel, the end you drag says what it keeps.
+
 A decoder's row there shows its errors, whose own rows are shut away at first. The transfer that nobody
 answered is marked in red and says "No answer from 0x48".
+
+For Rust hosts, `ViewState` has no `selection` or `select_mode` any more: `Cursors::stretch` is what's from
+A to B, `Cursors::place_a_at` and `place_b_at` set it, and a graph without `Graph::cursors` pans on a drag
+along its axis. `Graph::cursor_statistics` asks for the statistics that a selection had, `Graph::cursor_tools`
+puts what your reader can do beside the flags, and `Shown::tool` says what was pressed. `Shown::last_trim` is
+a `ShapeChange`, which has a `TrimmedAll`. `Shelf::marked` takes the cursors' stretch alone, and
+`controls::either` is gone.
 
 For Rust hosts, `Graph::overview` draws that strip, `Shown::goes` says when the reader asks to go back or
 forward, and `typed_tick` reads a time as a flag does. `Track::wrong` and `Track::errors` mark errors
@@ -476,7 +490,7 @@ Open a recording from your file manager or a terminal, and the native viewer's w
 comes to the front, or an empty window takes it, where each used to get a window of its own. With
 `--new-window`, it still does, and `tickwave open --native` takes that option too.
 
-Both viewers save a picture of the plot as it stands, cursors and selection included, as a PNG:
+Both viewers save a picture of the plot as it stands, cursors included, as a PNG:
 "Save a picture" in the page's ⋯ menu, and in the native viewer's File menu.
 
 On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
@@ -556,8 +570,9 @@ which part of the original a cut recording holds. For Rust hosts, both `Settings
 and `Plan::new` takes it.
 
 `tickwave trim` writes a stretch of a recording as a recording of its own, with the notes there and
-the decoders in it. In the native viewer, select a stretch and choose Save it as a recording… from a
-right click, or its entry in the File menu. For Rust hosts, the import crate has `merge::trim`.
+the decoders in it. In the native viewer, set A and B on its ends and press the scissors beside them,
+or choose Save A to B as a recording… from a right click or the File menu. For Rust hosts, the import
+crate has `merge::trim`.
 
 `tickwave bundle`, `annotations check` and `open` take the sidecar as `--sidecar FILE`, as `decode`
 and `render` do, and so does `tickwave-viewer`. The first two took it as a second path, and the

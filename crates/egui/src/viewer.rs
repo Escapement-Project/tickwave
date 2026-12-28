@@ -91,9 +91,10 @@ pub(crate) struct Request {
     pub strip: Option<(usize, u32)>,
     /// The lanes' columns over the extent, which a lane draws past `around`.
     pub fallbacks: Vec<(usize, u32)>,
-    /// The answer holds the window's statistics, before the selection's.
+    /// The answer holds the window's statistics, before those of `stretch`.
     pub measures_window: bool,
-    pub selection: Option<Range<i64>>,
+    /// Between the cursors, where the host asks for its statistics.
+    pub stretch: Option<Range<i64>>,
     pub markers: MarkerQuery,
 }
 
@@ -109,7 +110,7 @@ impl Request {
         let window = self.window.resolve(extent, self.now);
         let mut q = Query::new(window.clone(), self.columns);
         q.statistics = (self.measures_window.then_some(window).into_iter())
-            .chain(self.selection.clone())
+            .chain(self.stretch.clone())
             .collect();
         q.channels = self.channels.clone();
         q.flags = self.flags.clone();
@@ -946,8 +947,8 @@ impl Viewer {
     }
 
     /// The latest answer: the window's statistics, where the graph asks for them
-    /// (`Graph::window_statistics`), and the selection's for a host's panel, and the marker pages its
-    /// `Extras` asked for.
+    /// (`Graph::window_statistics`), then those of the stretch between the cursors
+    /// (`Graph::cursor_statistics`), and the marker pages its `Extras` asked for.
     pub fn answer(&self) -> Option<Arc<Answer>> {
         self.shared
             .slot()
@@ -1780,7 +1781,7 @@ mod tests {
             strip: None,
             fallbacks: Vec::new(),
             measures_window: true,
-            selection: None,
+            stretch: None,
             markers: MarkerQuery::default(),
         };
         let answer = |r: &Request| {
@@ -1848,7 +1849,7 @@ mod wholes {
             strip: Some((V5, 64)),
             fallbacks: vec![(V3, 64), (POWER, 64)],
             measures_window: true,
-            selection: None,
+            stretch: None,
             markers: MarkerQuery::default(),
         };
         let query = request.query(rec.extent().as_ref(), false);

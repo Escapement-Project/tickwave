@@ -247,7 +247,7 @@ fn saves(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Vec<Command>) {
         pressed.push(Command::Save(Some(Elsewhere::Copy)));
     }
     let stretch = on.off(Offer::Trim).or(asked);
-    let words = "Save the selected stretch as a recording…";
+    let words = "Save A to B as a recording…";
     if entry(ui, words, None, None, stretch)
         && let Some(to) = on.capture.as_ref().and_then(|c| c.stretch())
     {

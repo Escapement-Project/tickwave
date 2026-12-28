@@ -20,7 +20,7 @@ pub(crate) const FLAG_PAD: f32 = 6.0;
 const TIMED: f32 = 22.0;
 const CHEVRON: f32 = 9.0;
 const APART: f32 = 2.0;
-const CLEAR: f32 = 8.0;
+pub(crate) const CLEAR: f32 = 8.0;
 /// How far from where it is put a cursor snaps to an edge, in points.
 const SNAP_REACH: f32 = 6.0;
 /// How near a cursor's line or its flag a pointer takes hold of it, and a finger its flag, in points.
@@ -31,11 +31,12 @@ const FINGER: f32 = 14.0;
 const STEPS: usize = 8;
 
 /// Two marks in recording ticks, placed A, B, then a new A. In a graph (`Graph::cursors`) the
-/// reader also drags them, and steps them from edge to edge.
+/// reader also drags them, sets both by one drag along the time axis, and steps them from edge to
+/// edge.
 #[derive(Default)]
 pub struct Cursors {
     marks: [Option<Mark>; 2],
-    /// The cursor a drag holds, until its last edge search after the release has finished.
+    /// What a drag holds, until its last edge search after the release has finished.
     held: Option<Held>,
     /// The digital channel a cursor was last placed or dragged on, or a step last went along.
     along: Option<usize>,
@@ -72,22 +73,35 @@ impl Mark {
 }
 
 struct Held {
+    /// The cursor that goes with the pointer.
     which: usize,
-    /// Where it was before the drag.
-    was: i64,
-    was_on: Option<usize>,
-    /// Where it was drawn then, in points from the plot's left, and where the press was.
+    /// The drag sets both: A where the press was, and B, which goes with the pointer.
+    both: bool,
+    /// Where each was before the drag, with the channel of its edge, and the channel gone along.
+    was: [Option<(i64, Option<usize>)>; 2],
+    along: Option<usize>,
+    /// Where the one that goes was drawn then, in points from the plot's left, and where the press
+    /// was.
     from: f64,
     press: Pos2,
+    /// The pointer is no further from the press than a click may be.
+    back: bool,
     /// How far under the strip the pointer still counts as on its flag, where it is held by that.
     flag: Option<f32>,
     /// The last search asked for: the tick it is put at, the ticks a point, and the channels. None
     /// until the pointer has moved.
     asked: Option<(i64, f64, Vec<usize>)>,
-    /// Where its last finished search left it, and whether on an edge.
-    resolved: i64,
+    /// Where the finished searches last left the cursors, and whether the one that goes is on an
+    /// edge.
+    resolved: [Option<i64>; 2],
     snapped: bool,
     released: bool,
+}
+
+impl Held {
+    fn moves(&self, which: usize) -> bool {
+        self.both || self.which == which
+    }
 }
 
 /// What a pointer takes hold of: cursor `which`, and by its flag, how far under the strip that
@@ -132,20 +146,42 @@ pub(crate) enum Stepped {
 }
 
 impl Cursors {
-    /// The two positions, including any placement awaiting its edge search.
+    /// The two positions, including any placement awaiting its edge search. While a drag that sets
+    /// both has no length yet there is A alone.
     pub fn ticks(&self) -> [Option<i64>; 2] {
-        self.marks.each_ref().map(|m| m.as_ref().map(|m| m.tick))
+        let [a, b] = self.marks.each_ref().map(|m| m.as_ref().map(|m| m.tick));
+        let (Some(held), Some(at), Some(to)) =
+            (self.held.as_ref().filter(|h| h.both), a, &self.marks[1])
+        else {
+            return [a, b];
+        };
+        // Both by one edge make no stretch: B goes with the pointer until it is past it.
+        let on_its_own = to.tick != at && (to.tick != to.put || to.channel.is_some());
+        let b = match on_its_own {
+            true => Some(to.tick),
+            false => Some(to.put).filter(|put| *put != at && !held.back),
+        };
+        [a, b]
     }
 
     /// Positions whose edge search, if any, has finished. A cursor being dragged gives the last
     /// place its search finished for.
     pub fn resolved_ticks(&self) -> [Option<i64>; 2] {
-        std::array::from_fn(|i| match self.held.as_ref().filter(|h| h.which == i) {
-            Some(held) => Some(held.resolved),
-            None => (self.marks[i].as_ref())
-                .filter(|m| m.pending.is_none())
-                .map(|m| m.tick),
+        let ticks = self.ticks();
+        std::array::from_fn(|i| match self.held.as_ref().filter(|h| h.moves(i)) {
+            Some(held) => held.resolved[i],
+            None => ticks[i].filter(|_| !self.lands(i)),
         })
+    }
+
+    /// The stretch from A to B, whichever is first, once both are resolved and lie apart.
+    pub fn stretch(&self) -> Option<Range<i64>> {
+        apart(self.resolved_ticks())
+    }
+
+    /// Whether cursor `which` waits for its edge search.
+    fn lands(&self, which: usize) -> bool {
+        (self.marks[which].as_ref()).is_some_and(|m| m.pending.is_some())
     }
 
     /// The digital channel of the edge each was put on by a click, a drag or a step; None for one put
@@ -154,24 +190,28 @@ impl Cursors {
         (self.marks.each_ref()).map(|m| m.as_ref().and_then(|m| m.channel))
     }
 
-    /// Whether the reader is dragging one, or its last edge search after the release has yet to
-    /// finish.
+    /// Whether the reader is dragging one or both, or the last edge search after the release has
+    /// yet to finish.
     pub fn moving(&self) -> bool {
         self.held.is_some()
     }
 
-    /// The one the reader is dragging.
+    /// The one that goes with the reader's pointer.
     pub(crate) fn dragged(&self) -> Option<usize> {
         (self.held.as_ref())
             .filter(|h| !h.released)
             .map(|h| h.which)
     }
 
+    /// Whether the reader's drag sets both.
+    pub(crate) fn sets_both(&self) -> bool {
+        (self.held.as_ref()).is_some_and(|h| h.both && !h.released)
+    }
+
     /// Whether no search is under way and no step waits.
     #[cfg(test)]
     pub(crate) fn idle(&self) -> bool {
-        let moving = self.marks.iter().flatten().any(|m| m.pending.is_some());
-        !moving && self.stepping.is_none() && self.waiting.is_empty()
+        !(self.lands(0) || self.lands(1)) && self.stepping.is_none() && self.waiting.is_empty()
     }
 
     /// Takes both away, and the steps not yet taken.
@@ -187,16 +227,15 @@ impl Cursors {
         self.stepping = None;
     }
 
-    /// From one to the other where they differ and both are resolved; a cursor being dragged counts
-    /// where it was.
+    /// `stretch`, but a cursor being dragged counts where it was.
     pub(crate) fn span(&self) -> Option<Range<i64>> {
         let mut at = self.resolved_ticks();
         if let Some(held) = &self.held {
-            at[held.which] = Some(held.was);
+            for i in (0..2).filter(|i| held.moves(*i)) {
+                at[i] = held.was[i].map(|(tick, _)| tick);
+            }
         }
-        let [a, b] = at;
-        a.zip(b)
-            .and_then(|(a, b)| (a != b).then(|| a.min(b)..a.max(b)))
+        apart(at)
     }
 
     /// Places the next mark at `tick`, as a click on the plot does but snapping to no edge: A, then
@@ -233,7 +272,7 @@ impl Cursors {
 
     fn put(&mut self, i: usize, mark: Mark) {
         self.marks[i] = Some(mark);
-        self.held.take_if(|h| h.which == i);
+        self.held.take_if(|h| h.moves(i));
     }
 
     /// The mark a placement sets: B after a lone A, else A, the pair cleared.
@@ -285,61 +324,123 @@ impl Cursors {
 
     /// Takes hold of a cursor for a drag from `press`.
     pub(crate) fn take(&mut self, hold: Hold, press: Pos2, view: &View) {
+        let was = self.rested();
         let Some(mark) = &mut self.marks[hold.which] else {
             return;
         };
         // The search a click asked for goes on no longer: the drag's own come in its place.
         mark.pending = None;
-        self.held = Some(Held {
-            which: hold.which,
-            was: mark.tick,
-            was_on: mark.channel,
-            from: ((mark.tick - view.window.start) as f64 / view.per)
-                .clamp(0.0, f64::from(view.width)),
-            press,
-            flag: hold.flag,
-            asked: None,
-            resolved: mark.tick,
-            snapped: false,
-            released: false,
-        });
+        let from = (mark.tick - view.window.start) as f64 / view.per;
+        self.hold_from(hold, was, (from, press), view);
     }
 
-    /// The drag has brought the pointer to `at`: the held cursor keeps its distance from it, inside
-    /// the plot, and snaps to an edge of the lane there; held by its flag, over the rows, to one of
-    /// any of `digital`, the digital channels in the order drawn. `lanes` are the lanes' channels.
-    pub(crate) fn drag(
+    /// Takes hold of both for a drag from `press`: A goes there, on an edge as a click puts it, and
+    /// B goes with the pointer.
+    pub(crate) fn take_both(
         &mut self,
-        at: Pos2,
+        press: Pos2,
         view: &View,
         layout: &Layout,
         (lanes, digital): (&[usize], &[usize]),
         viewer: &Viewer,
     ) {
-        let Some(held) = &mut self.held else { return };
-        let Some(mark) = &mut self.marks[held.which] else {
-            return;
+        let (was, along) = (self.rested(), self.along);
+        let x = f64::from((press.x - view.left).clamp(0.0, view.width));
+        let channels = self.edges_at(press, layout.past_rows(press.y), layout, (lanes, digital));
+        let from = near(0, x, view, &channels, viewer);
+        self.marks = [None, Some(Mark::at(from.put))];
+        self.marks[0] = Some(from);
+        let hold = Hold {
+            which: 1,
+            flag: None,
         };
+        self.hold_from(hold, was, (x, press), view);
+        if let Some(held) = &mut self.held {
+            (held.both, held.back, held.along) = (true, true, along);
+            held.resolved = was.map(|m| m.map(|(tick, _)| tick));
+        }
+    }
+
+    fn hold_from(
+        &mut self,
+        hold: Hold,
+        was: [Option<(i64, Option<usize>)>; 2],
+        (from, press): (f64, Pos2),
+        view: &View,
+    ) {
+        self.held = Some(Held {
+            which: hold.which,
+            both: false,
+            was,
+            along: self.along,
+            from: from.clamp(0.0, f64::from(view.width)),
+            press,
+            back: false,
+            flag: hold.flag,
+            asked: None,
+            resolved: was.map(|m| m.map(|(tick, _)| tick)),
+            snapped: false,
+            released: false,
+        });
+    }
+
+    /// Where each is, and the channel of the edge it is on.
+    fn rested(&self) -> [Option<(i64, Option<usize>)>; 2] {
+        (self.marks.each_ref()).map(|m| m.as_ref().map(|m| (m.tick, m.channel)))
+    }
+
+    /// The channels whose edges a cursor goes to at `at`: any of `digital`, the digital channels in
+    /// the order drawn, where that is `off` the rows, else the lane's there, which is gone along
+    /// from then on. `lanes` are the lanes' channels.
+    fn edges_at(
+        &mut self,
+        at: Pos2,
+        off: bool,
+        layout: &Layout,
+        (lanes, digital): (&[usize], &[usize]),
+    ) -> Vec<usize> {
+        if off {
+            return digital.to_vec();
+        }
+        let channels = at_lane(at, layout, lanes, digital);
+        self.along = channels.first().copied().or(self.along);
+        channels
+    }
+
+    /// The drag has brought the pointer to `at`: the cursor that goes with it keeps its distance
+    /// from it, inside the plot, and snaps to an edge of the lane there; held by its flag, over the
+    /// rows, or where a drag sets both, past them, to one of any of `digital` (`edges_at`).
+    pub(crate) fn drag(
+        &mut self,
+        at: Pos2,
+        view: &View,
+        layout: &Layout,
+        channels: (&[usize], &[usize]),
+        viewer: &Viewer,
+    ) {
+        let Some(held) = &mut self.held else { return };
         if held.asked.is_none() && at == held.press {
             return;
         }
-        let x = held.from + f64::from(at.x - held.press.x);
-        let x = x.clamp(0.0, f64::from(view.width));
+        let across = f64::from(at.x - held.press.x);
+        held.back = held.both && across.abs() < f64::from(SNAP_REACH);
+        let x = (held.from + across).clamp(0.0, f64::from(view.width));
         let top = layout.notes.map_or(layout.plot.top(), |lane| lane.bottom());
-        let over = held.flag.is_some_and(|h| at.y <= top + h);
-        let channels = match over {
-            true => digital.to_vec(),
-            false => at_lane(at, layout, lanes, digital),
+        let off = match held.both {
+            true => layout.past_rows(at.y),
+            false => held.flag.is_some_and(|h| at.y <= top + h),
         };
-        if !over {
-            self.along = channels.first().copied().or(self.along);
-        }
+        let channels = self.edges_at(at, off, layout, channels);
         // Asked once for each place: every answer draws a frame, which would ask again.
         let put = view
             .window
             .start
             .saturating_add((x * view.per).round() as i64);
         let ask = (put, view.per, channels);
+        let Some(held) = &mut self.held else { return };
+        let Some(mark) = &mut self.marks[held.which] else {
+            return;
+        };
         if held.asked.as_ref() == Some(&ask) {
             return;
         }
@@ -351,31 +452,53 @@ impl Cursors {
         if to.pending.is_some() && held.snapped && away.abs() <= f64::from(SNAP_REACH) {
             to.tick = mark.tick;
         }
-        if to.pending.is_none() {
-            (held.resolved, held.snapped) = (to.tick, false);
-        }
+        held.snapped &= to.pending.is_some();
         *mark = to;
+        self.rest();
     }
 
     /// Ends the drag, its last search still to finish.
     pub(crate) fn let_go(&mut self) {
         if let Some(held) = &mut self.held {
             held.released = true;
-            let pending = |m: &Mark| m.pending.is_some();
-            if !self.marks[held.which].as_ref().is_some_and(pending) {
-                self.held = None;
-            }
+            self.rest();
         }
     }
 
-    /// Ends the drag with the cursor where it was before.
+    /// Takes in where a drag has brought the cursors once no search of theirs is under way, and
+    /// ends one let go of. One that set both and came back puts them back.
+    fn rest(&mut self) {
+        let (ticks, lands) = (self.ticks(), [self.lands(0), self.lands(1)]);
+        let Some(held) = &mut self.held else { return };
+        if (0..2).any(|i| held.moves(i) && lands[i]) {
+            return;
+        }
+        for i in (0..2).filter(|i| held.both || held.which == *i) {
+            held.resolved[i] = ticks[i];
+        }
+        if !held.released {
+            return;
+        }
+        match (held.both, ticks[1]) {
+            (true, None) => return self.put_back(),
+            (true, Some(b)) if self.marks[1].as_ref().is_some_and(|m| m.tick != b) => {
+                self.marks[1] = Some(Mark::at(b));
+            }
+            _ => {}
+        }
+        self.held = None;
+    }
+
+    /// Ends the drag with what it moved where it was before.
     pub(crate) fn put_back(&mut self) {
-        if let Some(held) = self.held.take() {
-            self.marks[held.which] = Some(Mark {
-                channel: held.was_on,
-                ..Mark::at(held.was)
+        let Some(held) = self.held.take() else { return };
+        for i in (0..2).filter(|i| held.moves(*i)) {
+            self.marks[i] = held.was[i].map(|(tick, channel)| Mark {
+                channel,
+                ..Mark::at(tick)
             });
         }
+        self.along = held.along;
     }
 
     /// Asks for a step after those waiting, at most `STEPS` in all.
@@ -441,9 +564,7 @@ impl Cursors {
         window: &Range<i64>,
         viewer: &Viewer,
     ) -> bool {
-        let moving = |m: &Mark| m.pending.is_some();
-        if self.stepping.is_some() || self.held.is_some() || self.marks.iter().flatten().any(moving)
-        {
+        if self.stepping.is_some() || self.held.is_some() || self.lands(0) || self.lands(1) {
             return true;
         }
         let Some(step) = self.waiting.pop_front() else {
@@ -486,24 +607,24 @@ impl Cursors {
             let edge = match found {
                 Found::Edge(tick, channel) => {
                     self.along = Some(channel);
+                    let put = mark.put;
                     *mark = Mark {
+                        put,
                         channel: Some(channel),
                         ..Mark::at(tick)
                     };
-                    Some(tick)
+                    true
                 }
                 _ => {
                     *mark = Mark::at(mark.put);
-                    None
+                    false
                 }
             };
             if let Some(held) = self.held.as_mut().filter(|h| h.which == i) {
-                (held.resolved, held.snapped) = (mark.tick, edge.is_some());
-                if held.released {
-                    self.held = None;
-                }
+                held.snapped = edge;
             }
         }
+        self.rest();
     }
 
     /// The flags as `layout` has them: with their times under the recording small, else alone.
@@ -525,14 +646,15 @@ impl Cursors {
         }
     }
 
-    /// The cursors over `layout`'s rows, `lit` the one the pointer is on or drags.
+    /// The cursors over `layout`'s rows, `lit` the one the pointer is on or drags, and under the
+    /// recording small the `length` between them, where nothing else says it.
     pub(crate) fn paint(
         &self,
         ui: &Ui,
         view: &View,
         layout: &Layout,
         clock: (Ratio, Ratio),
-        lit: Option<usize>,
+        (lit, length): (Option<usize>, bool),
         p: &Palette,
     ) {
         let Some(strip) = layout.strip else { return };
@@ -541,14 +663,24 @@ impl Cursors {
             strip.min,
             pos2(strip.right(), layout.foot()),
         ));
-        if layout.overview.is_some()
-            && let [Some(a), Some(b)] = self.ticks()
+        if length
+            && layout.overview.is_some()
+            && let Some(words) = self.length(clock)
         {
-            let length = (a.max(b)).saturating_sub(a.min(b));
-            let words = format!("\u{394} {}", format_interval(length, clock.0, clock.1));
             between(&painter, &flags, layout.plot.x_range(), words, p);
         }
         paint_flags(&painter, flags, layout.foot(), lit, p);
+    }
+
+    /// How long it is from one to the other, where both are placed, as the flags write it.
+    pub(crate) fn length(&self, clock: (Ratio, Ratio)) -> Option<String> {
+        let [a, b] = self.ticks();
+        let (a, b) = a.zip(b)?;
+        let length = a.max(b).saturating_sub(a.min(b));
+        Some(format!(
+            "\u{394} {}",
+            format_interval(length, clock.0, clock.1)
+        ))
     }
 }
 
@@ -559,129 +691,10 @@ fn at_lane(at: Pos2, layout: &Layout, lanes: &[usize], digital: &[usize]) -> Vec
     lane.into_iter().collect()
 }
 
-/// The span a drag selects. Each end goes to a cursor near it, or to an edge: one of the lane it is
-/// on, or below the rows, of any.
-#[derive(Debug)]
-pub(crate) struct Span {
-    ends: [Mark; 2],
-    /// What the end that moves was last put by.
-    asked: Option<Put>,
-    /// The span it gave last.
-    given: Option<Range<i64>>,
-}
-
-/// What a place on the plot puts an end by: its tick, the ticks a point, the channels whose edges it
-/// goes to, and the cursors.
-type Put = (i64, f64, Vec<usize>, [Option<i64>; 2]);
-
-/// What the ends of a `Span` go to: the lanes' channels, the digital channels in the order drawn, and
-/// the cursors.
-#[derive(Clone, Copy)]
-pub(crate) struct Near<'a> {
-    pub lanes: &'a [usize],
-    pub digital: &'a [usize],
-    pub cursors: [Option<i64>; 2],
-}
-
-impl Span {
-    /// From a press at `at`.
-    pub(crate) fn from(
-        at: Pos2,
-        view: &View,
-        layout: &Layout,
-        near: Near,
-        viewer: &Viewer,
-    ) -> Self {
-        let from = end(FROM, &put(at, view, layout, near), view, viewer);
-        let to = Mark::at(from.put);
-        Self {
-            ends: [from, to],
-            asked: None,
-            given: None,
-        }
-    }
-
-    /// The drag has brought the pointer to `at`.
-    pub(crate) fn to(
-        &mut self,
-        at: Pos2,
-        view: &View,
-        layout: &Layout,
-        near: Near,
-        viewer: &Viewer,
-    ) {
-        // Asked once for each place, as a cursor's drag asks.
-        let put = put(at, view, layout, near);
-        if self.asked.as_ref() == Some(&put) {
-            return;
-        }
-        let was = &self.ends[1];
-        let mut to = end(TO, &put, view, viewer);
-        // On the edge it was on until the search is done, while that is within reach.
-        let away = (was.tick - to.put) as f64 / view.per;
-        if to.pending.is_some() && was.tick != was.put && away.abs() <= f64::from(SNAP_REACH) {
-            to.tick = was.tick;
-        }
-        (self.ends[1], self.asked) = (to, Some(put));
-    }
-
-    /// The span as it is, its searches' answers taken; None where it has no length.
-    pub(crate) fn span(&mut self) -> Option<Range<i64>> {
-        for mark in &mut self.ends {
-            if let Some(found) = mark.pending.as_ref().and_then(PendingSeek::poll) {
-                mark.pending = None;
-                mark.tick = match found {
-                    Found::Edge(tick, _) => tick,
-                    _ => mark.put,
-                };
-            }
-        }
-        let [a, b] = self.ends.each_ref().map(|m| m.tick);
-        // Both by one edge make no span: the end goes with the pointer until it is past it.
-        let b = if a == b { self.ends[1].put } else { b };
-        self.given = (a != b).then(|| a.min(b)..a.max(b));
-        self.given.clone()
-    }
-
-    /// The span it gave last: another there since is no longer this one's.
-    pub(crate) fn given(&self) -> Option<&Range<i64>> {
-        self.given.as_ref()
-    }
-
-    /// Whether an end has yet to come to rest.
-    pub(crate) fn landing(&self) -> bool {
-        self.ends.iter().any(|m| m.pending.is_some())
-    }
-}
-
-/// What a pointer at `at` puts an end of a span by.
-fn put(at: Pos2, view: &View, layout: &Layout, near: Near) -> Put {
-    let x = f64::from((at.x - view.left).clamp(0.0, view.width));
-    let tick = (view.window.start).saturating_add((x * view.per).round() as i64);
-    let channels = match layout.past_rows(at.y) {
-        true => near.digital.to_vec(),
-        false => at_lane(at, layout, near.lanes, near.digital),
-    };
-    (tick, view.per, channels, near.cursors)
-}
-
-/// An end of a span `put` there: on the nearest cursor within reach, else searching for an edge as
-/// search `index`.
-fn end(index: usize, (tick, per, channels, cursors): &Put, view: &View, viewer: &Viewer) -> Mark {
-    let away = |cursor: &i64| ((cursor - tick) as f64 / per).abs();
-    let cursor = (cursors.iter().flatten().copied())
-        .filter(|c| away(c) <= f64::from(SNAP_REACH))
-        .min_by(|a, b| away(a).total_cmp(&away(b)));
-    match cursor {
-        Some(cursor) => Mark {
-            tick: cursor,
-            ..Mark::at(*tick)
-        },
-        None => {
-            let x = (tick - view.window.start) as f64 / per;
-            near(index, x, view, channels, viewer)
-        }
-    }
+/// From the first of two ticks to the last, where there are two and they differ.
+pub(crate) fn apart([a, b]: [Option<i64>; 2]) -> Option<Range<i64>> {
+    a.zip(b)
+        .and_then(|(a, b)| (a != b).then(|| a.min(b)..a.max(b)))
 }
 
 /// A mark put `x` points from the plot's left, and its search for the nearest edge of `channels`
@@ -829,8 +842,31 @@ fn timed(
     flags
 }
 
-/// `words`, the length between the cursors of `flags`: between the two flags, or where it has no room
-/// there, right of the right one, or left of the left one, inside `across`.
+/// Where something `wide` stands beside `flags`, inside `across`: between the two, or where it has
+/// no room there, right of the right one, or left of the left one. Its left edge, and the flags'
+/// middle.
+pub(crate) fn beside(
+    flags: &[Option<Flag>; 2],
+    across: egui::Rangef,
+    wide: f32,
+) -> Option<(f32, f32)> {
+    let mut stand = flags.iter().flatten().map(|f| f.rect);
+    let first = stand.next()?;
+    let last = stand.next().unwrap_or(first);
+    let (from, to) = (first.right(), last.left());
+    let left = if to - from >= wide + 2.0 * CLEAR {
+        (from + to - wide) / 2.0
+    } else if last.right() + CLEAR + wide <= across.max {
+        last.right() + CLEAR
+    } else if first.left() - CLEAR - wide >= across.min {
+        first.left() - CLEAR - wide
+    } else {
+        return None;
+    };
+    Some((left, first.center().y))
+}
+
+/// `words`, the length between the cursors of `flags`, beside them, inside `across`.
 fn between(
     painter: &egui::Painter,
     flags: &[Option<Flag>; 2],
@@ -838,20 +874,11 @@ fn between(
     words: String,
     p: &Palette,
 ) {
-    let [Some(a), Some(b)] = flags else { return };
     let words = painter.layout_no_wrap(words, p.figures.clone(), p.ink);
-    let wide = words.size().x;
-    let (from, to) = (a.rect.right(), b.rect.left());
-    let left = if to - from >= wide + 2.0 * CLEAR {
-        (from + to - wide) / 2.0
-    } else if b.rect.right() + CLEAR + wide <= across.max {
-        b.rect.right() + CLEAR
-    } else if a.rect.left() - CLEAR - wide >= across.min {
-        a.rect.left() - CLEAR - wide
-    } else {
+    let Some((left, middle)) = beside(flags, across, words.size().x) else {
         return;
     };
-    let at = pos2(left, a.rect.center().y - words.size().y / 2.0);
+    let at = pos2(left, middle - words.size().y / 2.0);
     let ground = Rect::from_min_size(at, words.size()).expand2(vec2(4.0, 1.0));
     painter.rect_filled(ground, 2.0, p.surface);
     painter.galley(at, words, p.ink);
@@ -915,5 +942,3 @@ fn rule(painter: &egui::Painter, x: f32, y: Range<f32>, p: &Palette) {
 }
 
 const STEP: usize = 2;
-const FROM: usize = 3;
-const TO: usize = 4;

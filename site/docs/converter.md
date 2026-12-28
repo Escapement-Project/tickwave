@@ -1050,7 +1050,7 @@ The new recording says which part it holds, so you can check it against the whol
 tickwave verify attach.tickwave --against identify-swd.tickwave
 ```
 
-In the native viewer, select a stretch and right-click it, then choose Save it as a recording….
+In the native viewer, set A and B on its ends and press the scissors beside their flags.
 
 ## Publishing a recording
 

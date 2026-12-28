@@ -15,11 +15,11 @@
 //! `--replay FILE` writes a finished recording again at its own pace, as its instrument wrote it,
 //! and shows it as it is written, as `--live` does. `--figures LOG` writes each frame's timing to
 //! LOG, and with `--replay` each batch's to LOG.batches, for the followed window's figures in
-//! crates/viewer/figures; `--pace` holds frames to 60 a second.
-//! `--trace FILE` writes every span as a Chrome trace, for Perfetto or chrome://tracing, and
-//! `--quit-after S` closes the window after S seconds. For measuring, `--window FROM..TO` opens at
-//! a window, in seconds, `--selection FROM..TO` selects a span, and `--repaint` draws every frame
-//! though nothing changes. As it exits, the demo logs its peak resident set, as Linux gives it.
+//! crates/viewer/figures; `--pace` holds frames to 60 a second. `--trace FILE` writes every span as
+//! a Chrome trace, for Perfetto or chrome://tracing, and `--quit-after S` closes the window after S
+//! seconds. For measuring, `--window FROM..TO` opens at a window, in seconds, `--cursors FROM..TO`
+//! with cursor A and B there, and `--repaint` draws every frame though nothing changes. As it
+//! exits, the demo logs its peak resident set, as Linux gives it.
 //!
 //! `--recipe FILE` decodes the recording as the file's `[[decode]]` tables say, through the
 //! reference decoders, and draws the decoded tracks under the graph with the side panel beside it.
@@ -45,8 +45,8 @@ use escapement_tickwave_desktop::{DAY, NIGHT};
 use escapement_tickwave_egui::shelf::{FOOT, ShelfState};
 use escapement_tickwave_egui::view::{Cache, ChannelKind, Recording};
 use escapement_tickwave_egui::{
-    BindFailure, Decode, DecodeOptions, DecodeState, Flag, Graph, Palette, Strip, ViewState,
-    Viewer, Window, Y,
+    BindFailure, Cursors, Decode, DecodeOptions, DecodeState, Flag, Graph, Palette, Strip,
+    ViewState, Viewer, Window, Y,
 };
 use tracing::{error, info};
 use tracing_subscriber::Layer;
@@ -89,9 +89,9 @@ struct Args {
     /// Open at this window, `FROM..TO` in seconds, rather than following.
     #[arg(long, value_parser = seconds)]
     window: Option<(f64, f64)>,
-    /// Open with this span selected, `FROM..TO` in seconds.
+    /// Open with cursors A and B here, `FROM..TO` in seconds.
     #[arg(long, value_parser = seconds)]
-    selection: Option<(f64, f64)>,
+    cursors: Option<(f64, f64)>,
     /// Draw every frame, though nothing changes, to measure a frame's cost.
     #[arg(long)]
     repaint: bool,
@@ -130,6 +130,7 @@ fn opening(path: PathBuf) -> impl Fn() -> Result<Arc<Recording>, BindFailure> + 
 struct Demo {
     viewer: Arc<Viewer>,
     state: ViewState,
+    cursors: Cursors,
     /// The day's palette and the night's.
     palettes: [Palette; 2],
     night: bool,
@@ -263,8 +264,15 @@ impl Demo {
             state: {
                 let mut state = ViewState::default();
                 state.window = window;
-                state.selection = args.selection.map(|(a, b)| tick(a)..tick(b));
                 state
+            },
+            cursors: {
+                let mut cursors = Cursors::default();
+                if let Some((a, b)) = args.cursors {
+                    cursors.place_a_at(tick(a));
+                    cursors.place_b_at(tick(b));
+                }
+                cursors
             },
             palettes: [Palette::from(&DAY), Palette::from(&NIGHT)],
             night,
@@ -312,7 +320,6 @@ impl Demo {
                     egui::Theme::Light
                 });
             }
-            ui.toggle_value(&mut self.state.select_mode, "Select");
             let mut fit = matches!(self.state.y, Y::Fit);
             if ui.toggle_value(&mut fit, "Fit Y").clicked() {
                 if fit {
@@ -388,6 +395,7 @@ impl eframe::App for Demo {
             }
             .flags(&self.flags)
             .lanes(&self.lanes)
+            .cursors(&mut self.cursors)
             .include_zero(true)
             .now(now)
             .height(height);

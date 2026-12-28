@@ -56,7 +56,7 @@ fn open(file: Vec<u8>, window: Range<i64>, lanes: &[usize]) -> Harness<'static, 
 }
 
 /// The two digital channels of `clocked` over `window`.
-fn clocks(window: Range<i64>) -> Harness<'static, Host> {
+pub(super) fn clocks(window: Range<i64>) -> Harness<'static, Host> {
     open(clocked(), window, &[0, 1])
 }
 

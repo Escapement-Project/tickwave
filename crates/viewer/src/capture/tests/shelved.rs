@@ -47,6 +47,29 @@ fn the_rows_a_shelf_covers_come_over_it_when_asked_for() {
     assert_eq!((node(&mut scene, clock), node(&mut scene, data)), was);
 }
 
+/// Once there are A and B, a list can be kept to what lies between them: here a note, or none.
+#[test]
+fn a_list_is_kept_to_what_lies_from_a_to_b() {
+    if !generated("identify-swd.swd.jsonl") {
+        return;
+    }
+    let (_dir, mut scene) = super::right_click::decoded();
+    scene.shelf.open(Some(List::Notes));
+    scene.quiet();
+    assert_eq!(scene.rows_in_sight().len(), 1);
+    let spans = "Other spans";
+    assert!(!scene.seen().0.iter().any(|n| n.label == spans));
+    scene.place_cursors([377_120_000, 377_130_000]);
+    scene.quiet();
+    scene.press(spans);
+    scene.press("from A to B");
+    scene.quiet();
+    assert_eq!(scene.rows_in_sight().len(), 0, "past the note");
+    scene.place_cursors([377_130_000, 377_115_000]);
+    scene.quiet();
+    assert_eq!(scene.rows_in_sight().len(), 1, "over its end");
+}
+
 /// An item picked in the list has its row come over the shelf that covers it, and one after it on the
 /// same row moves nothing.
 #[test]

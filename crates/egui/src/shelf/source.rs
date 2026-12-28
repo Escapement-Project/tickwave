@@ -86,7 +86,6 @@ impl Over {
         match self {
             Self::All => None,
             Self::Window => Some(scene.window.clone()),
-            Self::Selection => scene.selection.clone(),
             Self::Cursors => scene.cursors.clone(),
             Self::Item(_, span) | Self::Stretch(span) => Some(span.clone()),
         }

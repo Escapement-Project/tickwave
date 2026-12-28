@@ -233,9 +233,8 @@ fn a_and_b_are_the_ends_of_the_note_being_written() {
     assert_eq!(span(&mut s), (500_000, Some(1_000_000)));
     assert!(s.says("500.000 µs to 1.000000 ms"));
     s.drawn("…");
-    s.state.selection = Some(1_300_000..1_400_000);
+    s.place_cursors([1_300_000, 1_400_000]);
     assert_eq!(span(&mut s), (1_300_000, Some(1_400_000)));
-    assert_eq!(s.state.selection, None);
     s.cursors.clear();
     s.cursors.place_a_at(700_000);
     assert_eq!(span(&mut s), (700_000, None));
@@ -246,8 +245,40 @@ fn a_and_b_are_the_ends_of_the_note_being_written() {
     assert_eq!(s.file(), SIDECAR);
 }
 
-/// A new note lies over the selection, else from A to B or at A, else about the item selected, else
-/// in the window's middle.
+/// The graph washes from A to B, and the shelf from the plot to its card: over the rows the note
+/// between them is washed once.
+#[test]
+fn the_note_being_written_is_washed_once() {
+    let Some((_dir, mut s)) = uart() else {
+        return;
+    };
+    // The rows stay in sight over the form.
+    s.size.y = 1400.0;
+    s.annotations();
+    s.cursors.place_a_at(1_000_000);
+    s.cursors.place_b_at(1_200_000);
+    s.press("New…");
+    s.begun();
+    s.quiet();
+    let out = s.whole_output(vec![]);
+    let nodes = labelled(&out);
+    let found = |label: &str| nodes.iter().find(|n| n.0.starts_with(label)).unwrap().1;
+    // Between the two flags, and on the rows under the time axis and the lane of notes.
+    let (a, b) = (found("Cursor A"), found("Cursor B"));
+    let on_rows = egui::pos2(a.right().midpoint(b.left()), a.bottom() + 130.0);
+    let wash = Palette::from_visuals(&s.ctx.style_of(egui::Theme::Light).visuals).wash;
+    let washed: Vec<egui::Rect> = (out.shapes.iter())
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Rect(r) if r.fill == wash => Some(r.rect.intersect(c.clip_rect)),
+            _ => None,
+        })
+        .filter(|r| r.contains(on_rows))
+        .collect();
+    out.drop_without_applying_deltas();
+    assert_eq!(washed.len(), 1, "{washed:?}");
+}
+
+/// A new note lies from A to B or at A, else about the item selected, else in the window's middle.
 #[test]
 fn a_new_note_begins_where_the_reader_is() {
     let Some((_dir, mut s)) = uart() else {
@@ -274,13 +305,11 @@ fn a_new_note_begins_where_the_reader_is() {
     assert_eq!(begins(&mut s, false), [Some(300_000), None]);
     s.cursors.place_b_at(200_000);
     assert_eq!(begins(&mut s, false), [Some(200_000), Some(300_000)]);
-    s.state.selection = Some(400_000..500_000);
-    assert_eq!(begins(&mut s, false), [Some(400_000), Some(500_000)]);
-    assert_eq!(s.state.selection, Some(400_000..500_000));
 }
 
 /// Escape asks where something is written, after a press on a button too, which has no focus, and
-/// "Keep writing" goes back to the field that had it. Dropped, the cursors, the selection and the file are as they were. Cancel asks nothing.
+/// "Keep writing" goes back to the field that had it. Dropped, the cursors and the file are as they
+/// were. Cancel asks nothing.
 #[test]
 fn escape_asks_first_and_cancel_does_not() {
     let Some((_dir, mut s)) = on_item() else {
@@ -288,10 +317,8 @@ fn escape_asks_first_and_cancel_does_not() {
     };
     s.cursors.place_a_at(20_000);
     s.cursors.place_b_at(30_000);
-    s.state.selection = Some(40_000..50_000);
     let stood = |s: &Scene| {
         assert_eq!(s.ends(), [Some(20_000), Some(30_000)]);
-        assert_eq!(s.state.selection, Some(40_000..50_000));
         assert_eq!(s.file(), SIDECAR);
         assert_eq!(s.citation().as_deref(), Some(BYTE.0));
     };

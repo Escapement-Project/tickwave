@@ -347,7 +347,8 @@ pub(crate) struct Frame<'a> {
     pub facts: &'a Facts,
     pub held: Option<&'a Held>,
     pub lanes: &'a [usize],
-    pub selection: Option<&'a Range<i64>>,
+    /// Between the cursors, washed.
+    pub stretch: Option<&'a Range<i64>>,
     /// A span pointed at elsewhere, washed and edged.
     pub lit: Option<&'a Range<i64>>,
     /// The trace's colour: the palette's, else the recording's stored one, else ink.
@@ -375,7 +376,8 @@ pub(crate) struct Frame<'a> {
     /// The channels the sidecar has been seen to paint, whose names have the key under them where
     /// the layout has a column (`Graph::names_column`).
     pub painted: &'a [usize],
-    /// The span of the item selected, which the column reads at, washed as a selection is.
+    /// The span of the item selected, which the column reads at, washed as the stretch between the
+    /// cursors is.
     pub item: Option<&'a Range<i64>>,
 }
 
@@ -1453,9 +1455,13 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
             _ => lane(ui, f, &pens, c, *rect, px),
         }
     }
-    for s in f.selection.into_iter().chain(f.item) {
+    // From A to B the time axis is washed too, where the drag that sets them is; and an item that
+    // is A to B is washed the once.
+    let stretch = f.stretch.map(|s| (s, field.union(l.axis), &under));
+    let item = f.item.filter(|&s| f.stretch != Some(s));
+    for (s, over, painter) in stretch.into_iter().chain(item.map(|s| (s, field, painter))) {
         if let Some((a, b)) = f.across(s.start as f64, s.end as f64, px) {
-            painter.rect_filled(Rect::from_x_y_ranges(a..=b, field.y_range()), 0.0, p.wash);
+            painter.rect_filled(Rect::from_x_y_ranges(a..=b, over.y_range()), 0.0, p.wash);
         }
     }
     if let Some(s) = f.lit

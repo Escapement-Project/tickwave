@@ -86,7 +86,6 @@ fn a_press_on_a_flag_types_its_time() {
     let mut scene = Scene::measured(
         "identify-swd.tickwave",
         [380_000_000, 385_000_000],
-        376_000_000..390_000_000,
         egui::vec2(1400.0, 900.0),
     );
     scene.settled();

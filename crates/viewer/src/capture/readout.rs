@@ -1,15 +1,15 @@
-//! What the cursors and the selection read: their times in the row at the foot, which the reader
-//! can type over, and the Measure tab.
+//! What the cursors read: their times in the row at the foot, which the reader can type over, and
+//! the Measure tab.
 
 use eframe::egui::{self, Rect, Response, Ui, vec2};
 use escapement_tickwave_egui::controls::{end, joined};
 use escapement_tickwave_egui::view::Answer;
 use escapement_tickwave_egui::view::readouts::{format_interval, format_rate};
-use escapement_tickwave_egui::{Graph, Palette};
+use escapement_tickwave_egui::{CursorTool, CursorTools, Graph, Palette, ShapeChange};
 
-use super::Capture;
 use super::cursor_time::{self, Typed, Typing};
 use super::folding::ViewMarks;
+use super::{Capture, Offer};
 use crate::lines::{Line, figures, live, words};
 use crate::look;
 use crate::measurements::{self, Measurements};
@@ -23,11 +23,11 @@ const DELTA: f32 = 1.7;
 impl Capture {
     /// What the measurements read of the capture this frame.
     pub(super) fn readout<'a>(&'a self, answer: Option<&'a Answer>) -> measurements::Shown<'a> {
-        let selection = self.state.selection.clone();
-        let statistics = (answer.into_iter())
+        let stretch = self.cursors.stretch();
+        let statistics = (answer.filter(|_| stretch.is_some()).into_iter())
             .flat_map(|a| &a.statistics)
-            .find(|s| Some(&s.interval) == selection.as_ref())
-            .map(|s| &s.channels[..]);
+            .map(|s| (Some(&s.interval) == stretch.as_ref(), &s.channels[..]))
+            .next();
         measurements::Shown {
             channels: self.named(),
             steps: &self.steps,
@@ -38,7 +38,7 @@ impl Capture {
             cursors: self.cursors.resolved_ticks(),
             placed: self.cursors.ticks()[0].is_some(),
             moving: self.cursors.moving(),
-            selection,
+            stretch,
             statistics,
             shape: self.decoding.shape(),
         }
@@ -118,17 +118,26 @@ impl Capture {
             return;
         }
         let answer = self.viewer.answer();
+        let mut wants_pairs = self.wants_pairs && self.cursors.ticks()[1].is_some();
         let mut measurements = std::mem::take(&mut self.measurements);
         let shown = self.readout(answer.as_deref());
+        // Until a drag's last search is done, they are where the one before it left them.
+        if let [Some(a), Some(b)] = shown.cursors
+            && !shown.moving
+            && std::mem::take(&mut wants_pairs)
+        {
+            let [on_a, on_b] = self.cursors.channels();
+            (measurements.pairs).ask([(a, on_a), (b, on_b)], shown.digital());
+        }
         let says = measurements.update(ctx, &self.viewer, &shown, open);
         drop(shown);
-        self.measurements = measurements;
+        (self.measurements, self.wants_pairs) = (measurements, wants_pairs);
         if let Some((plot, why)) = plot.zip(says) {
             Graph::say(plot, &why);
         }
     }
 
-    /// The readings at the cursors and over the selection, a card a channel, and every pair of
+    /// The readings at the cursors and from one to the other, a card a channel, and every pair of
     /// edges like the cursors'.
     pub(super) fn measure_tab(&mut self, ui: &mut Ui, palette: &Palette) {
         // Under a persistence view, the view's own marks, from the anchor (Q9).
@@ -161,16 +170,6 @@ impl Capture {
         let shown = self.readout(answer.as_deref());
         let can_pair = on_two || measurements.pairs.open();
         let did = measurements.show(ui, palette, &shown, can_pair);
-        if did.every {
-            match (measurements.pairs.open(), placed) {
-                (false, [Some(a), Some(b)]) => {
-                    let [on_a, on_b] = self.cursors.channels();
-                    (measurements.pairs).ask([(a, on_a), (b, on_b)], shown.digital());
-                }
-                _ => measurements.pairs.close(),
-            }
-            ui.request_repaint();
-        }
         #[cfg(feature = "figures")]
         let reads = {
             let lines = measurements.text(&shown);
@@ -182,9 +181,62 @@ impl Capture {
         {
             self.reads = reads;
         }
+        if did.every {
+            self.wants_pairs = measurements.pairs.at_rest();
+            // Pressed here, the button is in sight, and stays where it is.
+            measurements.to_pairs = false;
+            measurements.pairs.close();
+            ui.request_repaint();
+        }
         self.measurements = measurements;
         if let Some(went) = did.went {
             self.go_to_pair(went);
+        }
+    }
+
+    /// What stands beside the cursors' flags.
+    pub(super) fn tools(&self) -> CursorTools {
+        let measures = self.tabs.open == Some(Tab::Measure);
+        let mut tools = CursorTools::default();
+        tools.measure = Some(measures);
+        tools.pairs = Some(measures && (self.wants_pairs || !self.measurements.pairs.at_rest()));
+        tools.save = Some(self.off(Offer::Trim).map_or(Ok(()), Err));
+        tools
+    }
+
+    /// Does what the reader pressed there. A second press has the panel as it was before the first:
+    /// Every pair, pressed where the tab was open already, leaves it open.
+    pub(super) fn press_tool(&mut self, tool: CursorTool) {
+        let lit = match tool {
+            CursorTool::Measure => self.tools().measure == Some(true),
+            CursorTool::Pairs => self.tools().pairs == Some(true),
+            _ => {
+                if let Some(span) = self.stretch() {
+                    self.save_stretch(span);
+                }
+                return;
+            }
+        };
+        if tool == CursorTool::Pairs {
+            self.wants_pairs = !lit;
+            self.measurements.to_pairs = !lit;
+            self.measurements.pairs.close();
+        }
+        if !lit {
+            if self.tabs.open != Some(Tab::Measure) {
+                self.tab_before = Some((tool, self.tabs.open));
+                self.tabs.show(Tab::Measure);
+            }
+            return;
+        }
+        let opened = self
+            .tab_before
+            .take_if(|(by, _)| tool == CursorTool::Measure || *by == tool);
+        match opened {
+            Some((_, Some(tab))) => self.tabs.show(tab),
+            Some((_, None)) => self.tabs.close(),
+            None if tool == CursorTool::Measure => self.tabs.close(),
+            None => {}
         }
     }
 
@@ -288,21 +340,19 @@ impl Capture {
 
     /// Clear and Copy, for the row at the foot.
     pub fn clear_and_copy(&mut self, ui: &mut Ui) {
-        // Whether there is a cursor line, and a selection's.
+        // Whether there is a cursor line, and a line of a persistence view's selection.
         let view = self.view_marks();
         let (cursor, span) = match &view {
             Some(v) => (v.cursor.is_some(), v.span.is_some()),
-            None => (
-                self.cursors.ticks()[0].is_some(),
-                self.state.selection.is_some(),
-            ),
+            None => (self.cursors.ticks()[0].is_some(), false),
         };
         // The trim just made, which Clear takes back before the marks.
-        let trim = self
-            .last_trim
-            .map(|c| format!("Clear the trim of {}", self.named()[c].name));
-        // The cursor line needs A, and with A unplaced the Measure tab's only line is the
-        // selection's.
+        let trim = self.last_trim.map(|trim| match trim {
+            ShapeChange::Trimmed { channel } => {
+                format!("Clear the trim of {}", self.named()[channel].name)
+            }
+            _ => "Put back what each channel kept".to_owned(),
+        });
         let copyable = cursor || (span && self.tabs.open == Some(Tab::Measure));
         let button =
             |ui: &Ui, words| egui::Button::new(words).corner_radius(end(ui, words == "Clear"));
@@ -310,17 +360,14 @@ impl Capture {
             let clear = button(ui, "Clear");
             if ui
                 .add_enabled(cursor || span || trim.is_some(), clear)
-                .on_hover_text(trim.as_deref().unwrap_or("Clear cursors and selection"))
+                .on_hover_text(trim.as_deref().unwrap_or("Take the cursors away"))
                 .clicked()
             {
                 match (&view, &trim) {
                     // The view's own marks, which the graph clears as it takes the key (E4), or the
                     // trim just made, which it takes back.
                     (Some(_), _) | (_, Some(_)) => self.press = Some(egui::Key::Escape),
-                    (None, None) => {
-                        self.cursors.clear();
-                        self.state.selection = None;
-                    }
+                    (None, None) => self.cursors.clear(),
                 }
                 ui.request_repaint();
             }

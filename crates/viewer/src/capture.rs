@@ -38,8 +38,8 @@ use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Cursors, Graph, Notes, Overview, Palette, ShapeChange, Shown, ViewState, Viewer, ViewerOptions,
-    Window, Y,
+    CursorTool, Cursors, Graph, Notes, Overview, Palette, ShapeChange, Shown, ViewState, Viewer,
+    ViewerOptions, Window, Y,
 };
 use escapement_tickwave_present::trail::Trail;
 
@@ -76,7 +76,6 @@ use crate::merge::{Input, Merging, stem_of};
 use crate::navigation::{self, OpenAt};
 use crate::pairs::Went;
 use crate::picture::Picture;
-use crate::row::drags;
 use crate::side::{MARGIN, Tab, Tabs};
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
@@ -147,8 +146,12 @@ pub struct Capture {
     pub picture: Picture,
     /// The export's form, while it is open.
     pub exporting: Option<export_form::Form>,
-    /// The channel whose trim Clear takes back: the one trimmed last, as the graph drew last.
-    last_trim: Option<usize>,
+    /// The trim that Clear takes back, as the graph drew last.
+    last_trim: Option<ShapeChange>,
+    /// Which of Measure and Every pair opened the Measure tab, and what the panel showed before.
+    tab_before: Option<(CursorTool, Option<Tab>)>,
+    /// Every pair was pressed, and waits for the cursors to come to rest.
+    wants_pairs: bool,
     /// View → Keep analog scales fitted to the window: every trace fits the values in view, and no scale takes a
     /// gesture.
     fitted: bool,
@@ -453,6 +456,8 @@ impl Capture {
             picture: Picture::default(),
             exporting: None,
             last_trim: None,
+            tab_before: None,
+            wants_pairs: false,
             fitted: false,
             details,
             #[cfg(feature = "figures")]
@@ -701,12 +706,6 @@ impl Capture {
         self.state.window = Window::At(window);
     }
 
-    /// Selects `span`, as a drag over the plot does.
-    #[cfg(test)]
-    pub fn select(&mut self, span: Range<i64>) {
-        self.state.selection = Some(span);
-    }
-
     /// The window, where it isn't the whole recording.
     #[cfg(test)]
     pub fn window(&self) -> Option<Range<i64>> {
@@ -732,12 +731,6 @@ impl Capture {
     #[cfg(test)]
     pub fn trace_order(&self) -> Vec<usize> {
         self.rows.traces.iter().map(|t| t.channel).collect()
-    }
-
-    /// Selects `span`, as a drag along the time axis does.
-    #[cfg(test)]
-    pub fn set_selection(&mut self, span: Option<Range<i64>>) {
-        self.state.selection = span;
     }
 
     /// Decodes `recipe`, as a decoder added in the decoder dialog does.
@@ -873,10 +866,8 @@ impl Capture {
         (waits && reads).then(|| "Reading the sidecar…".to_owned())
     }
 
-    /// The bar's controls of the capture: what a drag does, and the persistence views where there
-    /// are any.
+    /// The bar's controls of the capture: the persistence views, where there are any.
     pub fn controls(&mut self, ui: &mut egui::Ui) {
-        drags(ui, Ok(&mut self.state.select_mode));
         self.folding.picker(ui);
     }
 
@@ -1106,8 +1097,7 @@ impl Capture {
     }
 
     /// Stands as `shown` does, the same capture this was converted again from to add a channel:
-    /// its list and shape, the rows' order, heights and scales, the window, the selection and the
-    /// cursors.
+    /// its list and shape, the rows' order, heights and scales, the window and the cursors.
     pub fn take_over(&mut self, ctx: &egui::Context, shown: &mut Capture) {
         let (Some(shaping), Some(was)) = (self.stage.shaping_mut(), shown.stage.shaping()) else {
             return;
@@ -1323,10 +1313,11 @@ impl Capture {
         self.shelf.take_export()
     }
 
-    /// The stretch of the recording selected. A persistence view shows no one stretch of it.
+    /// The stretch from cursor A to B. A persistence view shows no one stretch of the recording.
     pub fn stretch(&self) -> Option<Range<i64>> {
-        let selected = self.state.selection.clone()?;
-        (self.folding.persistence.is_none() && !selected.is_empty()).then_some(selected)
+        (self.folding.persistence.is_none())
+            .then(|| self.cursors.stretch())
+            .flatten()
     }
 
     /// The export's form for what the view shows, opened by `opener`.
@@ -1336,16 +1327,9 @@ impl Capture {
             .collect();
         let hidden = self.channels.len() - shown.len();
         let window = (self.state.window).resolve(Some(&(0..self.length)), None);
-        let selection = self.stretch();
+        let stretch = self.stretch();
         let screen = self.folding.persistence.is_none().then_some(window);
-        export_form::Form::new(
-            self.source.clone(),
-            shown,
-            hidden,
-            screen,
-            selection,
-            opener,
-        )
+        export_form::Form::new(self.source.clone(), shown, hidden, screen, stretch, opener)
     }
 
     /// No plot is drawn. A persistence view shows its table's channels, whichever the reader chose.
@@ -1444,6 +1428,8 @@ impl Capture {
         let names: Vec<(usize, &str)> = typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
         let has_trace = !self.rows.traces.is_empty();
         let written = self.annotating.writing.as_ref().map(Writing::plotted);
+        let (tools, cuts) = (self.tools(), std::mem::take(&mut self.right_click.cuts));
+        let measures = self.tabs.open == Some(Tab::Measure);
         let mut graph = Graph::traces(
             &self.viewer,
             &mut self.state,
@@ -1458,6 +1444,9 @@ impl Capture {
         .press(press)
         .motion(escapement_tickwave_desktop::motion(ui.ctx()))
         .window_statistics(false)
+        .cursor_statistics(measures)
+        .cursor_tools(tools)
+        .press_scissors(cuts)
         .value_gestures(!self.fitted)
         .persistence(self.folding.persistence.as_deref())
         .grips(!self.picture.next())
@@ -1504,8 +1493,16 @@ impl Capture {
     /// Follows what the reader did on the graph `shown` drew.
     fn drew(&mut self, ctx: &egui::Context, shown: &Shown) {
         self.going(ctx, shown);
+        // The scissors beside A and B write the notes there too.
+        if self.off(Offer::Trim) == Some(off::UNREAD) {
+            self.read_notes(ctx);
+        }
         if let Some(change) = shown.shape_change {
             self.follow_shape(change);
+        }
+        if let Some(tool) = shown.tool {
+            self.press_tool(tool);
+            ctx.request_repaint();
         }
         if let Some(moved) = &shown.rows_moved {
             self.rows.move_to(&moved.channels, moved.before);

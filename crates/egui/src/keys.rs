@@ -313,7 +313,7 @@ pub static KEYS: Table = Table(&[
         &[Press::Typed('>'), Press::Typed('<')],
         "take cursor B to the next edge, or the one before",
     ),
-    keys(PLOT, ESCAPE, "clear the cursors and the selection"),
+    keys(PLOT, ESCAPE, "take the cursors away"),
     keys(
         STRIP,
         LEFT_RIGHT,
@@ -384,6 +384,16 @@ pub static KEYS: Table = Table(&[
         VIEW,
         &[Press::Typed('/')],
         "find anything in the recording, or go to a time",
+    ),
+    keys(
+        VIEW,
+        &[Press::Key(Key::M)],
+        "show what each channel does from cursor A to B, or put it away",
+    ),
+    keys(
+        VIEW,
+        &[Press::Key(Key::E)],
+        "show every pair of edges like the two at A and B, or put them away",
     ),
     keys(
         SHELF_ANY,

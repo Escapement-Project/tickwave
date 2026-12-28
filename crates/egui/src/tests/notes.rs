@@ -560,44 +560,37 @@ fn a_click_on_a_note_shows_it_focused_and_says_which() {
     assert_eq!(h.state().state.window, Window::At(5_260_000..5_280_000));
 }
 
-/// Without cursors, a click in the lane between its notes does nothing at all, in select mode
-/// too: the window still follows, nothing is selected and no note is shown. With cursors it
-/// places one, as a click on the rows does; a click on a note places none.
+/// Without cursors, a click in the lane between its notes does nothing at all: the window still
+/// follows and no note is shown. With cursors it places one, as a click on the rows does; a click
+/// on a note places none.
 #[test]
 fn a_click_between_notes_places_a_cursor_or_does_nothing() {
     let follow = Window::Follow { span: i64::MAX };
-    for select_mode in [false, true] {
-        let mut h = annotated(&fixture(), FOCUS, 4 * SECOND..6 * SECOND);
-        h.state_mut().state.window = follow.clone();
-        h.state_mut().state.select_mode = select_mode;
-        stepped(&mut h, "the whole recording", |h| {
-            drawn(h).window == (0..20 * SECOND)
-        });
-        h.run_steps(5);
-        let between = pos2(x_at(&h, 12 * SECOND), lane(&h).top() + 6.0);
-        click_at(&mut h, between);
-        h.run_steps(2);
-        let s = &h.state().state;
-        assert_eq!(s.window, follow, "select mode {select_mode}");
-        assert_eq!(s.selection, None);
-        assert_eq!(s.note, None);
-        assert_eq!(clicked(&h), None);
-        if select_mode {
-            continue;
-        }
-        h.state_mut().cursors = Some(Cursors::default());
-        h.step();
-        let between = pos2(between.x, lane(&h).top() + 6.0);
-        click_at(&mut h, between);
-        let ticks = h.state().cursors.as_ref().unwrap().ticks();
-        let off = ticks[0].map(|t| (t - 12 * SECOND).abs());
-        assert!(off.is_some_and(|d| d < 100 * MS), "{ticks:?}");
-        h.state_mut().cursors = Some(Cursors::default());
-        let at = label_at(&h, "a span").center();
-        click_at(&mut h, at);
-        assert_eq!(clicked(&h).map(|c| c.id), Some("span".to_owned()));
-        assert_eq!(h.state().cursors.as_ref().unwrap().ticks(), [None, None]);
-    }
+    let mut h = annotated(&fixture(), FOCUS, 4 * SECOND..6 * SECOND);
+    h.state_mut().state.window = follow.clone();
+    stepped(&mut h, "the whole recording", |h| {
+        drawn(h).window == (0..20 * SECOND)
+    });
+    h.run_steps(5);
+    let between = pos2(x_at(&h, 12 * SECOND), lane(&h).top() + 6.0);
+    click_at(&mut h, between);
+    h.run_steps(2);
+    let s = &h.state().state;
+    assert_eq!(s.window, follow);
+    assert_eq!(s.note, None);
+    assert_eq!(clicked(&h), None);
+    h.state_mut().cursors = Some(Cursors::default());
+    h.step();
+    let between = pos2(between.x, lane(&h).top() + 6.0);
+    click_at(&mut h, between);
+    let ticks = h.state().cursors.as_ref().unwrap().ticks();
+    let off = ticks[0].map(|t| (t - 12 * SECOND).abs());
+    assert!(off.is_some_and(|d| d < 100 * MS), "{ticks:?}");
+    h.state_mut().cursors = Some(Cursors::default());
+    let at = label_at(&h, "a span").center();
+    click_at(&mut h, at);
+    assert_eq!(clicked(&h).map(|c| c.id), Some("span".to_owned()));
+    assert_eq!(h.state().cursors.as_ref().unwrap().ticks(), [None, None]);
 }
 
 /// The x of each hair rule drawn from the lane's foot to the rows' foot, left to right.

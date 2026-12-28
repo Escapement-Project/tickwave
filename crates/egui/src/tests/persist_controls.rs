@@ -12,10 +12,12 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::persistence::reading_words;
 
 use super::persistence::{folded, tabled, textures, until};
-use super::select::{AXIS_SELECTS, shift_drag};
+use super::stretch::shift_drag;
 use super::{Host, button, drag, drag_with, drawn, texts, viewer, wheel};
 use crate::{Cursors, Folded};
 
+/// What the view's time axis says: the web view's `AXIS_SELECTS`.
+const AXIS_SELECTS: &str = "Drag along the time axis, or Shift-drag on the plot, to select a span";
 /// The window "en" and "rails" show at home: `around`.
 const AROUND: Range<i64> = -2000..4000;
 
@@ -339,9 +341,9 @@ fn without_cursors_the_view_has_no_marks() {
 }
 
 /// With cursors given, a drag along the axis selects, from the anchor; so does a Shift-drag on
-/// the rows, and a drag in the host's Select mode; coming onto the axis says how.
+/// the rows, and the host's own cursors stay; coming onto the axis says how.
 #[test]
-fn the_axis_shift_and_select_mode_select_a_span() {
+fn the_axis_and_shift_select_a_span() {
     let mut h = shown("en", true);
     let y = axis_y(&h);
     h.event(egui::Event::PointerMoved(pos2(at(&h, 0.5, 0.0).x, y)));
@@ -357,15 +359,8 @@ fn the_axis_shift_and_select_mode_select_a_span() {
     let span = (tick_at(&h, at(&h, 0.5, 0.0).x).round() as i64)
         ..(tick_at(&h, at(&h, 0.75, 0.0).x).round() as i64);
     assert_eq!(view(&h).selection, Some(span));
-    h.state_mut().state.select_mode = true;
-    let from = at(&h, 0.1, 40.0);
-    drag(&mut h, from, vec2(b - a, 0.0), 4);
-    let s = view(&h).selection.expect("selected");
-    assert_eq!(s.start, tick_at(&h, at(&h, 0.1, 0.0).x).round() as i64);
-    assert!(
-        h.state().state.selection.is_none(),
-        "the host's selection untouched"
-    );
+    let host = h.state().cursors.as_ref().unwrap().ticks();
+    assert_eq!(host, [None, None], "the host's cursors untouched");
 }
 
 /// The pointer on EN's high rail before the anchor reads the one occurrence of two that passed
