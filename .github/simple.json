@@ -226,7 +226,7 @@
   "crates/import/src/shape.rs Plan::new": 156,
   "crates/import/src/sigrok.rs LogicScan::feed": 122,
   "crates/import/src/sigrok.rs Metadata::parse": 135,
-  "crates/import/src/sigrok.rs Session::read_with": 132,
+  "crates/import/src/sigrok.rs Session::read_with": 128,
   "crates/import/src/vcd.rs Dump::read": 82,
   "crates/present/src/decoding.rs Running::apply": 121,
   "crates/present/src/decoding.rs Running::wanted": 89,

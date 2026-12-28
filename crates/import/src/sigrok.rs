@@ -150,10 +150,8 @@ impl Session {
         let entries: Vec<_> = archive.entries().cloned().collect();
         consistent(&*input, &archive, &entries)?;
 
-        let mut members = HashMap::new();
-        for (index, entry) in entries.iter().enumerate() {
-            members.insert(entry.name.clone(), index);
-        }
+        let names = entries.iter().map(|e| e.name.clone());
+        let members: HashMap<String, usize> = names.zip(0..).collect();
         let archive = Members {
             input: &input,
             entries: &entries,
@@ -176,9 +174,7 @@ impl Session {
             .map_err(|_| invalid("metadata is not UTF-8, which libsigrok's GKeyFile requires"))?;
         let meta = Metadata::parse(&metadata)?;
 
-        let rate = meta
-            .samplerate
-            .ok_or_else(|| invalid("metadata has no samplerate"))?;
+        let rate = (meta.samplerate).ok_or_else(|| invalid("metadata has no samplerate"))?;
         let timebase = Ratio::integer(rate).ok_or_else(|| invalid("a samplerate of 0 Hz"))?;
         let logic_stream = match &meta.logic {
             Some(logic) => {
