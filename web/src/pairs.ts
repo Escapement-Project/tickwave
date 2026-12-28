@@ -30,6 +30,9 @@ export interface PairsAsk {
   readonly start: number;
   readonly end: number;
   readonly shape: readonly ChannelShape[];
+  /** `PairsRead.first` holds only those that last from the one to less than the other, in their
+   * unit's ticks. */
+  readonly lasting?: readonly [number, number];
 }
 
 /** Edges in no pair: how many, and the first of them, by their ticks. */
@@ -60,6 +63,8 @@ export interface PairsRead {
   /** The shortest pairs, shortest first, and the longest, longest first. */
   readonly shortest: Float64Array;
   readonly longest: Float64Array;
+  /** The first of them in order of time. */
+  readonly first: Float64Array;
   /** The first kind's edges with no second one before the next of them, and the second kind's with
    * no first one since the last pair. */
   readonly alone: readonly [LeftOut, LeftOut];
@@ -69,12 +74,15 @@ export interface PairsRead {
   readonly wider: { readonly end: 0 | 1; readonly count: number; readonly shortest: Float64Array } | null;
 }
 
-/** Pairs being read: `on` reads further and gives what is read so far, until that is `done`. */
+/** Pairs being read: `on` reads further and gives what is read so far, until that is `done`. Given
+ * up by its signal, it goes on from there when called again. */
 export interface PairsReading {
-  on(): Promise<PairsRead>;
-  /** What a limit between two whole ticks of their unit, or on one, parts them into once they are
-   * read; null before. */
+  on(signal?: AbortSignal): Promise<PairsRead>;
+  /** What a limit between two whole ticks of their unit, or on one, parts those last given into;
+   * null where they have too many different times to tell. */
   past(floor: number, ceil: number): Promise<PairsPast | null>;
+  /** How many of them are shorter than each of `times`, ticks of their unit; null as `past` is. */
+  under(times: Float64Array): Promise<Float64Array | null>;
   close(): void;
 }
 

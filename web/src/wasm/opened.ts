@@ -761,10 +761,10 @@ export class Opened implements Tenant {
 
   /** Starts reading the pairs `ask` wants, in stretches of `edges` edges or so, and gives the number
    * `pairsOn` reads them by. */
-  async pairs({ ends: [a, b], start, end, shape }: PairsAsk, edges = PIECE_EDGES): Promise<number> {
+  async pairs({ ends: [a, b], start, end, shape, lasting: [least, most] = [-Infinity, Infinity] }: PairsAsk, edges = PIECE_EDGES): Promise<number> {
     for (const c of [a.channel, b.channel]) this.#digital(c);
     const shapes = Float64Array.from(shape.flatMap(({ channel, by, keep }) => [channel, by, ...(keep ?? [NaN, NaN])]));
-    const pairs = await this.#ask(() => this.#rec.pairs(a.channel, a.kind, b.channel, b.kind, start, end, shapes, edges));
+    const pairs = await this.#ask(() => this.#rec.pairs(a.channel, a.kind, b.channel, b.kind, start, end, shapes, edges, least, most));
     this.#pairs.set(++this.#pairsMade, { pairs, read: 0, next: null });
     return this.#pairsMade;
   }
@@ -789,6 +789,10 @@ export class Opened implements Tenant {
 
   pairsPast(n: number, floor: number, ceil: number): PairsPast | null {
     return this.#rec.pairsPast(this.#pairsOf(n).pairs, floor, ceil);
+  }
+
+  pairsUnder(n: number, times: Float64Array): Float64Array | null {
+    return this.#rec.pairsUnder(this.#pairsOf(n).pairs, times);
   }
 
   /** Lets pairs `n` go: with the collector, as a stretch may still be on its way to them. */

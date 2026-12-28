@@ -5,11 +5,13 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { addNote } from "./note.ts";
 import { unfold } from "./rows.ts";
-import { openList, shelf } from "./shelf.ts";
+import { noted, openList, rows, shelf } from "./shelf.ts";
 import { crc32 } from "node:zlib";
 
 const SITE = "/dist/site/";
 const IDENTIFY_ID = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
+/** How many notes its sidecar has, with the file it includes. */
+const IDENTIFY_NOTES = "695";
 
 /** The facts list beside the view, as [term, value] pairs. */
 async function facts(page: Page): Promise<Record<string, string>> {
@@ -129,11 +131,7 @@ test.describe("the viewer", () => {
     const f = await facts(page);
     expect(f).toMatchObject({ Recording: "identify-swd.tickwave", "Content id": IDENTIFY_ID });
     await viewReady(page);
-    // The sidecar's first annotation is a WAIT, and there are 16 to step through.
-    const view = page.locator("tickwave-view");
-    await expect(view.locator(".kind")).toHaveValue("wait");
-    await view.locator(".next").click();
-    await expect(view.locator(".steps .count")).toHaveText("1 of 16");
+    await expect(noted(page.locator("tickwave-view"))).toHaveText(IDENTIFY_NOTES);
     await expect(page.locator("#share a")).toHaveAttribute("href", /\?src=fixtures%2Fidentify-swd\.tickwave&annotations=/);
     await expect(page.locator("#problem")).toBeHidden();
   });
@@ -154,7 +152,8 @@ test.describe("the viewer", () => {
     expect(await named()).toBeNull();
     await page.keyboard.press("Escape");
     await expect(link).toBeHidden();
-    await view.locator(".next").click();
+    await openList(view, "notes");
+    await rows(view).nth(3).click();
     const stretch = await shown();
     await page.getByText("Share", { exact: true }).click();
     await expect(link).toBeVisible();
@@ -320,7 +319,7 @@ test.describe("the viewer", () => {
     await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&local`);
     expect((await facts(page)).Recording).toBe("identify-swd.tickwave");
     await viewReady(page);
-    await expect(page.locator("tickwave-view .steps .count")).toHaveText("– of 16");
+    await expect(noted(page.locator("tickwave-view"))).toHaveText(IDENTIFY_NOTES);
     expect(await page.evaluate(() => (window as unknown as { openerAtParse?: string }).openerAtParse)).toBe("none");
     await expect(page.locator("#opener")).toBeHidden();
     await expect(page.locator("#share")).toBeHidden();
@@ -358,10 +357,7 @@ test.describe("the viewer", () => {
     await page.locator("#files").setInputFiles(["fixtures/identify-swd.tickwave", "fixtures/identify-swd.annotations.toml", "dist/site/fixtures/identify-swd.swd.jsonl"]);
     await facts(page);
     await viewReady(page);
-    const view = page.locator("tickwave-view");
-    await expect(view.locator(".kind")).toHaveValue("wait");
-    await view.locator(".next").click();
-    await expect(view.locator(".steps .count")).toHaveText("1 of 16");
+    await expect(noted(page.locator("tickwave-view"))).toHaveText(IDENTIFY_NOTES);
     await expect(page.locator("#problem")).toBeHidden();
   });
 
@@ -372,7 +368,7 @@ test.describe("the viewer", () => {
     const problem = page.locator("#problem");
     await expect(problem).toContainText("The sidecar has problems, so the recording shows without what breaks a rule:");
     await expect(problem.locator("li")).toContainText(['names "identify-swd.tickwave", not "identify-swd.4k.tickwave"']);
-    await expect(page.locator("tickwave-view .steps .count")).toHaveText("\u2013 of 16");
+    await expect(noted(page.locator("tickwave-view"))).toHaveText(IDENTIFY_NOTES);
     await expect(page.locator("#stage")).toBeVisible();
   });
 

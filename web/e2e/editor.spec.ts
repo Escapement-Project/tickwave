@@ -487,10 +487,10 @@ test("a sidecar's text handed in before the view has loaded is the one it shows"
     view.setAttribute("open", "");
     document.body.append(view);
     await new Promise((resolve) => view.addEventListener("tickwave-ready", resolve, { once: true }));
-    return view.shadowRoot!.querySelector(".steps .count")!.textContent;
+    return view.shadowRoot!.querySelector(".foot [data-key=notes] b")!.textContent;
   }, "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697");
-  // The text's one annotation, not the file's sixteen WAITs.
-  expect(count).toBe("– of 1");
+  // The text's one annotation, not the file's own.
+  expect(count).toBe("1");
 });
 
 test("served by tickwave open, the sidecar is saved in place, over the version read and no other", async ({ page }) => {

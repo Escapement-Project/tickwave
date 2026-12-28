@@ -9,6 +9,8 @@ export interface Entry {
   readonly key: string;
   readonly icon: IconName;
   readonly name: string;
+  /** Its name where there is less room: in an article, and on a phone. */
+  readonly short?: readonly [string, string];
   /** What a single one is called, where that is another word. */
   readonly one?: string | null;
   /** How many there are, and the widest that may come to say. */
@@ -26,9 +28,11 @@ export interface Entry {
 export const FOOT_CSS = `
 .foot { flex: none; display: flex; align-items: center; gap: 4px; height: 42px; box-sizing: border-box; padding: 0 10px;
   border-top: 1px solid var(--hair, GrayText); background: var(--page, Canvas); border-radius: 0 0 10px 10px; font-size: 14px; white-space: nowrap; }
-.foot.scrolls { overflow: auto hidden; scrollbar-width: none; padding-right: 46px;
-  mask-image: linear-gradient(to left, transparent, #000 46px); }
-.foot.scrolls.on { mask-image: linear-gradient(to left, transparent, #000 46px), linear-gradient(to right, transparent, #000 30px); mask-composite: intersect; }
+/* It fades where there is more of it. */
+.foot.scrolls { overflow: auto hidden; scrollbar-width: none;
+  mask-image: linear-gradient(to right, transparent, #000 var(--before, 0px)), linear-gradient(to left, transparent, #000 var(--after, 0px)); mask-composite: intersect; }
+.foot.before { --before: 30px; }
+.foot.after { --after: 46px; }
 .foot .entry { flex: none; display: grid; justify-items: end; }
 .foot .entry > * { grid-area: 1 / 1; display: flex; align-items: center; gap: 7px; box-sizing: border-box; padding: 0 11px 0 9px; }
 .foot button { position: relative; min-height: 30px; height: 30px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer; overflow: hidden; }
@@ -40,6 +44,8 @@ export const FOOT_CSS = `
 /* The room its count may still need lies before the button, which is as wide as what it says. */
 .foot .room { visibility: hidden; height: 0; overflow: hidden; }
 .foot .name { color: var(--ink-2, GrayText); }
+.foot .name > :not(.full), .in-article > .foot .name > .full, .narrow > .foot .name > :not(.on-phone) { display: none; }
+.in-article:not(.narrow) > .foot .name > .in-text, .narrow > .foot .name > .on-phone { display: inline; }
 .foot .fault .ic, .foot .fault b { color: var(--fault-ink, var(--attention-ink, CanvasText)); }
 .foot button[aria-expanded=true] { background: var(--ink, CanvasText); color: var(--page, Canvas); }
 .foot button[aria-expanded=true] .name { color: inherit; }
@@ -55,7 +61,9 @@ export const FOOT_CSS = `
     repeating-linear-gradient(-45deg, var(--rule, GrayText) 0 2px, transparent 2px 5px); }
 .foot button.grows[aria-expanded=true]::after { background: linear-gradient(var(--page, Canvas) 0 0) 0 0 / var(--done, 0%) 100% no-repeat,
     repeating-linear-gradient(-45deg, var(--rule, GrayText) 0 2px, transparent 2px 5px); }
-.foot.tight .name, .foot.tight kbd { display: none; }
+.foot.close kbd { display: none; }
+.foot.close .entry > * { padding: 0 7px 0 6px; }
+.foot.tight .name { display: none; }
 /* On a phone the names stand under, and the buttons share the line. */
 .narrow > .foot { height: 58px; padding: 0; gap: 0; border-radius: 0; }
 .narrow > .foot .entry { flex: 1 0 auto; height: 100%; justify-items: stretch; }
@@ -73,6 +81,7 @@ export class Foot {
   #shown = "";
   /** The entries seen counting: they keep the room of their widest count. */
   readonly #grew = new Set<string>();
+  #open: string | null = null;
   /** The width it was last fitted to, and what stood in it. */
   #fitted = "";
 
@@ -81,7 +90,7 @@ export class Foot {
     this.el.setAttribute("part", "foot");
     this.el.setAttribute("role", "group");
     this.el.setAttribute("aria-label", "What the recording holds");
-    this.el.addEventListener("scroll", () => this.el.classList.toggle("on", this.el.scrollLeft > 1), { passive: true });
+    this.el.addEventListener("scroll", () => this.#fade(), { passive: true });
     this.el.addEventListener("wheel", (e) => {
       if (!this.el.classList.contains("scrolls") || e.deltaX !== 0) return;
       e.preventDefault();
@@ -98,7 +107,7 @@ export class Foot {
     return [...this.el.querySelectorAll("button")].find((b) => b.dataset.key === key) ?? null;
   }
 
-  /** Shows `entries`, that of `open` pressed. */
+  /** Shows `entries`, that of `open` pressed: where that is another, it comes into sight. */
   show(entries: readonly Entry[], open: string | null): void {
     const keys = entries.map((e) => e.key).join("\n");
     if (keys !== this.#shown) {
@@ -110,6 +119,19 @@ export class Foot {
     }
     for (const e of entries) this.#say(this.button(e.key)!, e, e.key === open);
     this.fit();
+    if (open === this.#open) return;
+    this.#open = open;
+    const entry = open !== null && this.el.classList.contains("scrolls") ? this.button(open)?.parentElement : null;
+    if (!entry) return;
+    const [from, to] = [entry.offsetLeft - this.el.offsetLeft, entry.offsetLeft - this.el.offsetLeft + entry.offsetWidth];
+    const { scrollLeft, clientWidth } = this.el;
+    this.el.scrollLeft = Math.min(Math.max(scrollLeft, to + 46 - clientWidth), Math.max(0, from - 30));
+  }
+
+  #fade(): void {
+    const { classList, scrollLeft, scrollWidth, clientWidth } = this.el;
+    classList.toggle("before", scrollLeft > 1);
+    classList.toggle("after", scrollLeft + clientWidth < scrollWidth - 1);
   }
 
   #made(e: Entry): HTMLElement {
@@ -140,7 +162,9 @@ export class Foot {
       const mark = icon(e.icon);
       const counted = count === undefined ? null : el("b", null, count);
       counted?.prepend(mark);
-      const all: Element[] = [counted ?? mark, el("span", "name", name)];
+      const named = el("span", "name", e.short ? "" : name);
+      if (e.short) named.append(el("span", "full", name), el("span", "in-text", e.short[0]), el("span", "on-phone", e.short[1]));
+      const all: Element[] = [counted ?? mark, named];
       if (e.key === "find") all.push(el("kbd", null, "/"));
       if (e.stopped) {
         const halt = el("span", "halt");
@@ -162,15 +186,18 @@ export class Foot {
     b.title = e.key === "find" ? "Find in the recording (/)" : named;
   }
 
-  /** Leaves the names off where the line doesn't hold them, then has it scroll. */
+  /** Where the line doesn't hold them, its entries stand closer, then leave their names off, and
+   * then it scrolls. */
   fit(): void {
     const { classList, clientWidth } = this.el;
     const now = `${clientWidth} ${[...this.el.querySelectorAll("button")].map((b) => b.dataset.says).join()}`;
     if (now === this.#fitted || clientWidth === 0) return;
     this.#fitted = now;
-    classList.remove("tight", "scrolls");
-    const over = () => this.el.scrollWidth > this.el.clientWidth;
-    if (over()) classList.add("tight");
-    if (over()) classList.add("scrolls");
+    const at = this.el.scrollLeft;
+    const steps = ["close", "tight", "scrolls"] as const;
+    classList.remove(...steps);
+    for (const step of steps) if (this.el.scrollWidth > this.el.clientWidth) classList.add(step);
+    if (at > 0) this.el.scrollLeft = at;
+    this.#fade();
   }
 }

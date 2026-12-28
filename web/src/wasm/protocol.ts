@@ -15,11 +15,13 @@ export type Request =
   | { id: number; op: "close"; key: string }
   | { id: number; op: "edges" | "samples" | "edgeCount"; key: string; channel: number; start: number; end: number }
   | { id: number; op: "cycles"; key: string; channel: number; ask: CyclesAsk }
-  /** Starts reading pairs of edges, and gives the number the next three take. */
+  /** Starts reading pairs of edges, and gives the number the next four take. */
   | { id: number; op: "pairs"; key: string; ask: PairsAsk }
-  /** Reads further and gives a `PairsRead`; what a limit parts the pairs into; lets them go. */
+  /** Reads further and gives a `PairsRead`; what a limit parts the pairs into; how many are shorter
+   * than each time; lets them go. */
   | { id: number; op: "pairsOn"; key: string; pairs: number }
   | { id: number; op: "pairsPast"; key: string; pairs: number; floor: number; ceil: number }
+  | { id: number; op: "pairsUnder"; key: string; pairs: number; times: Float64Array }
   | { id: number; op: "pairsClose"; key: string; pairs: number }
   | { id: number; op: "statistics"; key: string; channel: number; start: number; end: number; atMost: number }
   | { id: number; op: "overview"; key: string; channel: number; start: number; end: number; maxBucket: number }

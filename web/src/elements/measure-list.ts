@@ -662,7 +662,7 @@ export class MeasureList {
       const high = height - 1;
       const inSight = top + height > room.top && top < room.top + room.height;
       if (inSight && canvas.style.width !== `${width}px`) Object.assign(canvas.style, { width: `${width}px`, height: `${high}px` });
-      traces.take(l, track.index);
+      traces.take(l, [track.index]);
       traces.show(inSight ? [{ key: "", start, end, canvas }] : [], stretch, width, high, palette);
     }
   }

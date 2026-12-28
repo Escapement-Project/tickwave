@@ -475,12 +475,10 @@ async function viewer(page: Page, face: Face): Promise<void> {
   for (const word of ["Δ", "µs", "Measure", "Every pair"]) if (!beside.includes(word)) fail(`between the flags stands "${beside}", without "${word}"`);
 
   // The SWD example with its sidecar: annotations over the probe attaching, SWDIO in who drives it,
-  // the roles' key and the stepper.
+  // and the roles' key.
   view = await openPage(page, "src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml");
   await setWindow(view, 376_700_000, 377_160_000);
   await settled(view);
-  const kind = await view.locator(".steps select.kind").inputValue(), count = await view.locator(".steps .count").innerText();
-  if (kind !== "wait" || !/of 16$/.test(count)) fail(`the stepper is on ${kind}, ${count}, not wait of 16`);
   const roleKey = async () => {
     const key = await view.locator('[part="key"]').innerText();
     for (const role of ["probe drives", "target drives"]) if (!key.includes(role)) fail(`the key reads "${key}", without "${role}"`);

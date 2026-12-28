@@ -14,9 +14,11 @@ import { decoderIcon, ICON_CSS } from "./icons.ts";
 import { List, LIST_CSS } from "./list.ts";
 import type { NoteSpan } from "./note-moment.ts";
 import type { NoteForm } from "./note-form.ts";
-import { DecoderList, ErrorsList, FindList, Measures, NotesList, Standing, type AnyList, type ListsHost } from "./lists.ts";
+import { DecoderList, ErrorsList, FindList, Measures, NotesList, type AnyList, type ListsHost } from "./lists.ts";
 import { MANY_CSS } from "./many.ts";
 import { MEASURE_CSS, type MeasureList } from "./measure-list.ts";
+import { PairsList, PAIRS_CSS, type PairsHost, type PairShown } from "./pair-list.ts";
+import { SPREAD_CSS } from "./pair-spread.ts";
 import { halted } from "./pass-line.ts";
 
 /** The view's width from which the list and what is selected stand side by side, CSS pixels. */
@@ -26,6 +28,8 @@ const LEAST = 180;
 const SHUT_UNDER = 70;
 /** How much of it a reader needs on screen to see what it says. */
 const SEEN = 90;
+/** What its pull takes over it on a phone. */
+const PULL = 14;
 /** What an arrow key moves its edge by. */
 const STEP = 27;
 
@@ -41,14 +45,16 @@ export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "a
   notePlace(): readonly [number, number] | null;
   /** The name of the list of what each channel does at the cursors; null while none is set. */
   marksName(): string | null;
-  /** Whether every pair like the cursors' was asked for, and is kept. */
-  pairing(): boolean;
+  /** What the list of the time between two wires asks of the view. */
+  readonly pairs: Omit<PairsHost, "selected" | "letGo">;
+  /** Another pair is selected, or none, the plot as it is drawn. */
+  paired(): void;
   /** Runs `then` once the note being written is let go, asking first where that loses words. */
   leaving(then: () => void): void;
   /** Whether more notes than those read may be in the recording. */
   partial(): boolean;
   copy(text: string): void;
-  /** Nothing is selected any more, neither an item nor a note. */
+  /** Nothing is selected any more: no item, no note and no pair. */
   letGo(): void;
   /** Makes the change `make` to what stands over the foot: the rows stay where they are, and
    * `pressed`, where it is one, under the pointer. */
@@ -63,13 +69,9 @@ export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "a
   listed(key: string, open: boolean): void;
 }
 
-/** What stands in a list's place, by its key. */
-export interface Stands {
-  readonly marks: MeasureList;
-  readonly pairs: HTMLElement;
-}
-
-const isStand = (key: string | null): key is keyof Stands => key === "marks" || key === "pairs";
+/** Whether list `key` measures: it takes more of the shelf's width than the others, and holds its
+ * height as what it finds comes and goes. */
+const measures = (key: string | null): boolean => key === "marks" || key === "pairs";
 
 export const SHELF_CSS = `
 .shelf { position: relative; flex: none; display: flex; box-sizing: border-box; min-width: 0; background: var(--page, Canvas); color: var(--ink, CanvasText);
@@ -88,11 +90,11 @@ export const SHELF_CSS = `
 .shelf > .pull:hover::after, .shelf > .pull:focus-visible::after { background: var(--ink, CanvasText); }
 .shelf > .pull:focus-visible { outline-offset: -1px; }
 .in-article > .foot { height: 38px; }
-.narrow > .shelf { border-radius: 14px 14px 0 0; padding-top: 14px; }
+.narrow > .shelf { border-radius: 14px 14px 0 0; padding-top: ${PULL}px; }
 .narrow > .shelf > .pull { top: 0; height: 24px; width: 140px; margin-left: -70px; }
 .narrow > .shelf > .pull::after { left: 48px; right: 48px; top: 6px; height: 4px; }
 @media print { .shelf { display: none; } }
-${FOOT_CSS}${ICON_CSS}${LIST_CSS}${CARD_CSS}${MANY_CSS}${MEASURE_CSS}`;
+${FOOT_CSS}${ICON_CSS}${LIST_CSS}${CARD_CSS}${MANY_CSS}${MEASURE_CSS}${SPREAD_CSS}${PAIRS_CSS}`;
 
 export class Shelf {
   readonly el = el("div", "shelf");
@@ -108,7 +110,8 @@ export class Shelf {
   #listedItem: string | null = null;
   readonly #pull = el("div", "pull");
   readonly #lists: ListsHost;
-  readonly #stands: Stands;
+  /** What each channel does from A to B, which lists its rows itself. */
+  readonly #marks: MeasureList;
   /** What each list lists, kept as the reader left it while the recording is shown. */
   readonly #sources = new Map<string, AnyList>();
   /** The list open, by its entry in the foot. */
@@ -139,9 +142,8 @@ export class Shelf {
   /** Whether only a part of the notes was read when the foot first counted them. */
   #parted = false;
 
-  constructor(host: ShelfHost, stands: Stands) {
-    this.#host = host;
-    this.#stands = stands;
+  constructor(host: ShelfHost, marks: MeasureList) {
+    [this.#host, this.#marks] = [host, marks];
     this.#lists = {
       ...host,
       go: (at) => this.#go(at),
@@ -173,7 +175,7 @@ export class Shelf {
       },
       step: (which) => this.step(which === "next" ? 1 : -1),
       canStep: (which) => this.#canStep(which),
-      place: () => this.#list.place ?? (this.noted ? host.notePlace() : null),
+      place: () => (this.pair ? this.pairs.place : (this.#list.place ?? (this.noted ? host.notePlace() : null))),
       rest: (at) => {
         const s = host.selected();
         const a = s && host.decode()?.analyses?.analyses[s.analysis];
@@ -233,6 +235,16 @@ export class Shelf {
     return this.#card.noted;
   }
 
+  /** The pair of edges selected. */
+  get pair(): PairShown | null {
+    return this.#card.pair;
+  }
+
+  /** The list of the time between two wires, whether it is open or not. */
+  get pairs(): PairsList {
+    return this.#sourceOf("pairs") as PairsList;
+  }
+
   /** The list open, by its key. */
   get listed(): string | null {
     return this.#open;
@@ -273,6 +285,7 @@ export class Shelf {
   openList(key: string, pressed: HTMLElement | null = null): void {
     const source = this.#sourceOf(key);
     if (!source) return;
+    if (key === "pairs") this.pairs.start();
     this.#open = key;
     this.#front = "list";
     this.#stand(pressed, () => this.#list.open(source));
@@ -311,12 +324,37 @@ export class Shelf {
     const made = key === "find" ? new FindList(h)
       : key === "errors" ? new ErrorsList(h)
       : key === "notes" ? new NotesList(h)
-      : key === "marks" ? new Measures(h, this.#host.marksName() ?? "", this.#stands.marks)
-      : key === "pairs" ? new Standing(h, "pairs", "Every pair", this.#stands.pairs)
+      : key === "marks" ? new Measures(h, this.#host.marksName() ?? "", this.#marks)
+      : key === "pairs" ? this.#pairsList()
       : id !== undefined ? new DecoderList(h, id)
       : null;
     if (made) this.#sources.set(key, made);
     return made;
+  }
+
+  #pairsList(): PairsList {
+    const list = this.#list;
+    const open = (f: () => void) => () => {
+      if (list.source === pairs) f();
+    };
+    const pairs: PairsList = new PairsList(this.#lists, {
+      ...this.#host.pairs,
+      selected: () => this.pair,
+      letGo: () => this.setPair(null),
+    }, {
+      grew: open(() => list.reload()),
+      changed: open(() => list.changed()),
+      resaid: open(() => list.resaid()),
+      restart: open(() => {
+        list.restart();
+        this.#host.listed("pairs", true);
+      }),
+      headed: open(() => list.render()),
+      toSelected: () => list.toSelected(),
+      said: (p) => this.#card.setPair(p),
+      leaving: (then) => this.#host.leaving(then),
+    });
+    return pairs;
   }
 
   /** Takes the plot to an item from the list: where that is the one selected already, what it is
@@ -337,7 +375,7 @@ export class Shelf {
     const another = s !== null && s.citation !== c.citation;
     if (another || instead) this.#list.leaves();
     if (instead) c.setNote(null);
-    c.setSelected(s, why);
+    this.#paired(() => c.setSelected(s, why));
     if (s !== null || why !== null) {
       if (another || instead || why !== null) this.#front = "details";
       this.#detailed = true;
@@ -349,11 +387,31 @@ export class Shelf {
   /** The note shown on the plot, which stands in the selected item's place, or none. */
   setNote(n: NoteShown | null): void {
     if (n !== null && !this.#card.shows(n.id)) this.#list.leaves();
-    this.#card.setNote(n);
+    this.#paired(() => this.#card.setNote(n));
     this.#detailed &&= this.#card.full;
     this.#keep();
     this.#card.steps();
     this.#list.selectionMoved();
+  }
+
+  /** The pair of edges selected, in place of an item or a note, or none: it opens the details. */
+  setPair(p: PairShown | null): void {
+    if (p) this.#list.leaves();
+    this.#paired(() => this.#card.setPair(p));
+    if (p) [this.#front, this.#detailed] = ["details", true];
+    else this.#detailed &&= this.#card.full;
+    this.#keep();
+    this.#list.selectionMoved();
+  }
+
+  /** Does what may select another pair, or none, and tells those that show which one is. */
+  #paired(change: () => void): void {
+    const was = this.pair;
+    change();
+    const now = this.pair;
+    if (was?.start === now?.start && was?.end === now?.end) return;
+    this.pairs.marked();
+    this.#host.paired();
   }
 
   /** What happened while the note on the card lasted. */
@@ -426,7 +484,7 @@ export class Shelf {
   shutDetails(): void {
     this.#detailed = false;
     this.#front = "list";
-    this.#card.empty();
+    this.#paired(() => this.#card.empty());
     this.#stand(null, () => this.#host.letGo());
     this.#sayNote();
     if (this.#open !== null) this.#list.focus();
@@ -453,6 +511,7 @@ export class Shelf {
     this.#card.empty();
     this.#keep();
     this.#stand(null, () => this.#list.open(null));
+    for (const s of this.#sources.values()) s.gone();
     this.#sources.clear();
     this.foot.reset();
     this.foots();
@@ -469,7 +528,7 @@ export class Shelf {
     const both = this.#wide && listed && cards;
     const list = listed && (both || !cards || (!this.#wide && this.#front === "list"));
     const details = cards && (both || !list);
-    const now = [list, details, detailed, pinned, listed, isStand(this.#open)].join();
+    const now = [list, details, detailed, pinned, listed, measures(this.#open)].join();
     if (now === this.el.dataset.as) {
       make();
       return;
@@ -483,7 +542,7 @@ export class Shelf {
       this.#card.el.classList.toggle("beside-kept", pinned);
       this.#card.behind = listed && !both;
       this.el.classList.toggle("both", both);
-      this.el.classList.toggle("marks", isStand(this.#open));
+      this.el.classList.toggle("marks", measures(this.#open));
       this.el.hidden = !list && !details;
       if (this.el.hidden) this.#tall = 0;
       make();
@@ -544,10 +603,11 @@ export class Shelf {
     const own = { fault: false, done: null };
     const find: Entry = { key: "find", icon: "find", name: "find", count: null, ...own };
     const noted: Entry[] = notes > 0 || h.mayWrite() ? [{ key: "notes", icon: "notes", name: "notes", one: "note", count: { says: partial ? `${n}+` : n, widest: this.#parted ? `${n}+` : n, grows: false }, ...own }] : [];
-    const pairs: Entry[] = h.pairing() ? [{ key: "pairs", icon: "pairs", name: "every pair", count: null, ...own }] : [];
+    const digital = h.pairs.loaded()?.info.channels.some((c) => c.kind === "digital") === true;
+    const pairs: Entry[] = digital ? [{ key: "pairs", icon: "pairs", name: "time between two wires", short: ["time between", "timing"], count: null, ...own }] : [];
     const foot = d?.foot;
-    // The decoders stand before the notes: neither is shown until both are known.
-    if (d && !foot && (d.binding || d.bound)) return [find, ...pairs];
+    // The decoders stand before the notes and the pairs: none is shown until all are known.
+    if (d && !foot && (d.binding || d.bound)) return [find];
     if (!d || !foot) return [find, ...noted, ...pairs];
     const errors = d.errors;
     const analyses = d.analyses?.analyses ?? [];
@@ -631,7 +691,19 @@ export class Shelf {
   recoloured(): void {
     this.#card.recoloured();
     this.#kept.recoloured();
-    this.#stands.marks.recoloured();
+    this.#marks.recoloured();
+    this.pairsChanged();
+  }
+
+  /** What the view does to its channels changed, or which are drawn, or their names: the pairs are
+   * asked for again where that makes them others. */
+  pairsChanged(): void {
+    (this.#sources.get("pairs") as PairsList | undefined)?.refresh();
+  }
+
+  /** Stops what the list in sight reads. Whether it was reading. */
+  halt(): boolean {
+    return !this.#list.el.hidden && this.#list.halt();
   }
 
   /** What steps from the item or the note selected can do changed. */
@@ -649,10 +721,12 @@ export class Shelf {
    * nothing is selected. */
   get #byList(): boolean {
     if (this.#open === null || this.#list.source?.stand !== null) return false;
+    if (this.pair) return this.#open === "pairs";
     return !this.#detailed || this.#list.place !== null || (this.#listedItem !== null && this.#listedItem === this.#card.citation);
   }
 
   #canStep(which: "previous" | "next"): boolean {
+    if (this.pair) return this.pairs.canStep(which === "next" ? 1 : -1);
     if (!this.#byList) return this.#host.canStep(which);
     const place = this.#list.place;
     return !place || (which === "next" ? place[0] < place[1] : place[0] > 1);
@@ -660,9 +734,9 @@ export class Shelf {
 
   /** N, or P with -1: the next row of the list open, else the next of the kind selected. */
   step(by: 1 | -1): void {
-    const row = () => this.#detailed && this.#host.step(by > 0 ? "next" : "previous");
+    const row = () => this.#detailed && (this.pair ? void this.pairs.step(by).catch((e: unknown) => this.#host.fail(e)) : this.#host.step(by > 0 ? "next" : "previous"));
     if (!this.#byList) return void row();
-    const from = this.#list.place ? null : (this.#card.selected?.start ?? null);
+    const from = this.#list.place ? null : ((this.#card.selected ?? this.pair)?.start ?? null);
     void this.#list.step(by, from).then((stepped) => stepped || row(), (e: unknown) => this.#host.fail(e));
   }
 
@@ -676,10 +750,11 @@ export class Shelf {
   /** The view is `width` wide, `height` high where its page says so, and as narrow as a phone where
    * `narrow`. */
   fit(width: number, height: number | null, narrow: boolean): void {
-    this.#list.narrow = this.#stands.marks.narrow = this.#narrow = narrow;
+    this.#list.narrow = this.#marks.narrow = this.#narrow = narrow;
     if (width !== this.#view[0] || height !== this.#view[1]) this.#tall = 0;
     this.#view = [width, height];
     const wide = width >= WIDE;
+    this.el.style.setProperty("--panel", `${Math.floor(wide ? width / 2 : width)}px`);
     if (wide !== this.#wide) {
       this.#wide = wide;
       this.#stand(null);
@@ -690,7 +765,9 @@ export class Shelf {
   /** Holds it to `share` by itself, and to `room` where the reader drags it; its height then. In a
    * view that stays as it is, one that is open gives up none of its height. */
   limit(share: number, room: number): number {
-    const most = Math.max(share, Math.min(this.#tall, room));
+    // What stands over a list's rows may take all of its share.
+    const least = this.#list.least + (this.#narrow ? PULL : 0);
+    const most = Math.max(share, Math.min(Math.max(this.#tall, least), room));
     [this.#most, this.#room] = [most, room];
     if (this.el.hidden) return 0;
     const { style } = this.el;
@@ -700,9 +777,8 @@ export class Shelf {
     // A list that gets shorter as it is narrowed leaves what is under the pointer where it is, and
     // one that grows, as it is used or as the decode goes on, has its room at once; so has a card,
     // whose arrows stay where they are from one item to the next.
-    const grows = !this.#card.el.hidden || !this.#kept.el.hidden || this.#open === "find" || isStand(this.#open) || (this.#open !== null && this.#list.source?.done !== null);
-    const least = grows ? most : this.#tall;
-    style.minHeight = set === null ? `${Math.min(least, most)}px` : "";
+    const grows = !this.#card.el.hidden || !this.#kept.el.hidden || this.#open === "find" || measures(this.#open) || (this.#open !== null && this.#list.source?.done !== null);
+    style.minHeight = set === null ? `${grows ? most : Math.min(this.#tall, most)}px` : "";
     const height = this.el.offsetHeight;
     if (set === null) this.#tall = Math.max(this.#tall, height);
     this.#pull.setAttribute("aria-valuenow", String(height));

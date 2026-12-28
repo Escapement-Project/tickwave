@@ -105,8 +105,55 @@ test("a stretch at a time gives what the span read whole gives, and says how far
   const n = await r.pairs({ ends, start: 0, end: LENGTH, shape: [] }, 700);
   const first = await r.pairsOn(n, undefined, 0);
   assert.ok(!first.done && first.count > 0 && first.count < whole.read.count);
-  // A limit parts pairs that are all read; before, there is no telling.
-  assert.equal(r.pairsPast(n, 0, 0), null);
+  // A limit parts those read so far.
+  const middle = first.median!;
+  const { under, over } = r.pairsPast(n, middle, middle)!;
+  const at = [...first.first].filter((t, i) => i % 3 === 2 && t === middle).length;
+  assert.deepEqual([under + at + over, at > 0], [first.count, true]);
+});
+
+test("the first pairs are in order of time, and those asked for by how long they last alone", async () => {
+  const r = await open();
+  const ends = [end(SWDIO, "edge"), end(SWCLK, "rise")] as const;
+  const { n, read } = await readAll(r, ends);
+  const told = (await byTheRule(r, ends, 0, LENGTH, [])).pairs.map(([a, b]) => [a, b, b - a]);
+  assert.ok(told.length > 1000 && told.length <= 10_000, `${told.length} pairs`);
+  assert.deepEqual([...read.first], told.flat());
+  const [least, most] = [read.median!, read.longest[2]];
+  const m = await r.pairs({ ends, start: 0, end: LENGTH, shape: [], lasting: [least, most] }, 700);
+  let some = await r.pairsOn(m, undefined, 0);
+  while (!some.done) some = await r.pairsOn(m, undefined, 0);
+  const within = told.filter(([, , t]) => t >= least && t < most);
+  assert.ok(within.length > 0 && within.length < told.length);
+  assert.deepEqual([[...some.first], some.count], [within.flat(), read.count]);
+  // How many are shorter than each time, which bars count them by.
+  const times = [0, read.shortest[2], least, least + 0.5, most, most + 1];
+  assert.deepEqual([...r.pairsUnder(n, Float64Array.from(times))!], times.map((x) => told.filter(([, , t]) => t < Math.floor(x)).length));
+});
+
+test("of many pairs the first ten thousand are given, and all are counted", async () => {
+  const file = readFileSync(new URL("../fixtures/identify-swd.tickwave", import.meta.url));
+  const r = await Opened.open(wasm(), new MemoryBytes(file, "identify-swd.tickwave"));
+  const ends = [end(SWCLK, "edge"), end(SWCLK, "edge")] as const;
+  const n = await r.pairs({ ends, start: 0, end: r.info.length, shape: [] });
+  let read = await r.pairsOn(n);
+  while (!read.done) read = await r.pairsOn(n);
+  const { ticks } = await r.edges(SWCLK, 0, r.info.length);
+  assert.deepEqual([read.count, read.first.length / 3], [ticks.length - 1, 10_000]);
+  assert.deepEqual([...read.first.slice(-3)], [ticks[9999], ticks[10_000], ticks[10_000] - ticks[9999]]);
+});
+
+test("pairs given up part way go on from there", async () => {
+  const r = await open();
+  const ends = [end(SWDIO, "edge"), end(SWCLK, "rise")] as const;
+  const { read } = await readAll(r, ends);
+  const n = await r.pairs({ ends, start: 0, end: LENGTH, shape: [] }, 700);
+  const so = await r.pairsOn(n, undefined, 0);
+  await assert.rejects(r.pairsOn(n, AbortSignal.abort(), 0), { name: "AbortError" });
+  let now = await r.pairsOn(n, undefined, 0);
+  assert.ok(so.part < now.part && now.part < 1, `${so.part}, ${now.part}`);
+  while (!now.done) now = await r.pairsOn(n, undefined, 0);
+  assert.deepEqual(now, read);
 });
 
 test("a stretch fetches its own blocks and the next one's, and no more", async () => {

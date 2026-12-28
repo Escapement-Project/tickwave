@@ -309,6 +309,8 @@ test("with the focus on a reference, Shift with the arrow keys steps through its
   await expect(inset.locator(".measure")).toHaveText(/kHz/, { timeout: 20_000 });
   // The popover's inset is no Tab stop: the reference keeps the focus.
   await expect(inset.locator(".hit")).toHaveAttribute("tabindex", "-1");
+  // Its line can be in before it is laid out, and only then are its notes those inside its span.
+  await expect.poll(() => win(inset)).not.toBeNull();
   await page.keyboard.press("Shift+ArrowRight");
   await page.keyboard.press("Shift+ArrowRight");
   expect(await reading(inset)).toEqual(ACK);
@@ -316,6 +318,34 @@ test("with the focus on a reference, Shift with the arrow keys steps through its
   await page.keyboard.press("Enter");
   const view = page.locator("#v");
   await expect.poll(() => view.evaluate((v) => (v as HTMLElement & { window: { start: number } | null }).window?.start ?? null), { timeout: 20_000 }).toBe(377102308);
+});
+
+test("a key pressed before an inset is laid out lights nothing: its notes are those inside its span, once it has one", async ({ page }) => {
+  await page.addInitScript(() => {
+    const [held, Observer] = [[] as (() => void)[], ResizeObserver];
+    let let_ = false;
+    globalThis.ResizeObserver = class extends Observer {
+      constructor(sized: ResizeObserverCallback) {
+        super((entries, o) => void (let_ ? sized(entries, o) : held.push(() => sized(entries, o))));
+      }
+    };
+    Object.assign(globalThis, { sizes: () => ((let_ = true), held.splice(0).forEach((f) => f())) });
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/e2e/pages/view.html?annotations=fixtures/identify-swd.annotations.toml");
+  const ref = page.locator("tickwave-ref");
+  await ref.scrollIntoViewIfNeeded();
+  await ref.focus();
+  const inset = ref.locator("tickwave-inset");
+  await expect(inset.locator(".measure")).toHaveText(/kHz/, { timeout: 20_000 });
+  expect(await win(inset)).toBeNull();
+  await page.keyboard.press("Shift+ArrowRight");
+  expect(await reading(inset)).toBeNull();
+  await page.evaluate(() => (globalThis as unknown as { sizes(): void }).sizes());
+  await expect.poll(() => win(inset)).not.toBeNull();
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Shift+ArrowRight");
+  expect(await reading(inset)).toEqual(ACK);
 });
 
 test("Ctrl or Cmd with the wheel zooms an inset about the pointer, and out to its span but no further; zoomed in, Shift with the wheel moves along it", async ({ page }) => {

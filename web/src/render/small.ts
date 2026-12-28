@@ -53,17 +53,17 @@ export interface SmallHost {
   fail(e: unknown): void;
 }
 
-/** One channel around each row of a list, over one stretch of time and on one scale, so the rows can
- * be compared under one another. Only the rows shown are read, all of them in one task, which the
- * source reads together. */
+/** One channel around each row of a list, or several under one another, over one stretch of time
+ * and on one scale, so the rows can be compared under one another. Only the rows shown are read,
+ * all of them in one task, which the source reads together. */
 export class SmallTraces {
   readonly #host: SmallHost;
   #of: Recorded | null = null;
-  #index = -1;
+  #indices: readonly number[] = [];
   /** The channel's coarsest tile, for the scale. */
   #whole: Track | null = null;
-  /** The rows' traces, the latest shown last. */
-  readonly #tracks = new Map<string, Track>();
+  /** The rows' traces, one a channel, the latest shown last. */
+  readonly #tracks = new Map<string, readonly Track[]>();
   /** What each canvas shows. */
   readonly #painted = new WeakMap<HTMLCanvasElement, readonly unknown[]>();
 
@@ -71,30 +71,30 @@ export class SmallTraces {
     this.#host = host;
   }
 
-  /** Draws channel `index` of `of` from here on, or nothing. */
-  take(of: Recorded | null, index: number): void {
-    if (of?.source === this.#of?.source && of?.info === this.#of?.info && index === this.#index) return;
+  /** Draws channels `indices` of `of` from here on, or nothing: an analog one by itself. */
+  take(of: Recorded | null, indices: readonly number[]): void {
+    if (of?.source === this.#of?.source && of?.info === this.#of?.info && indices.join() === this.#indices.join()) return;
     this.clear();
     this.#whole?.rest();
-    [this.#of, this.#index, this.#whole] = [of, index, null];
+    [this.#of, this.#indices, this.#whole] = [of, indices, null];
     if (this.#channel?.kind !== "analog") return;
-    this.#whole = this.#track();
+    this.#whole = this.#track(indices[0]);
     this.#whole.begin();
   }
 
   /** Lets the rows' traces go: their keys stand for others now. */
   clear(): void {
-    for (const t of this.#tracks.values()) t.rest();
+    for (const lanes of this.#tracks.values()) for (const t of lanes) t.rest();
     this.#tracks.clear();
   }
 
   get #channel(): Channel | null {
-    return this.#of?.info.channels[this.#index] ?? null;
+    return this.#of?.info.channels[this.#indices[0]] ?? null;
   }
 
-  #track(): Track {
+  #track(index: number): Track {
     const { source, info } = this.#of!;
-    return new Track(source, this.#index, info.channels[this.#index], () => this.#host.changed(), (e) => this.#host.fail(e));
+    return new Track(source, index, info.channels[index], () => this.#host.changed(), (e) => this.#host.fail(e));
   }
 
   /** The scale every trace is drawn on; null for a digital channel, and until it is known. */
@@ -111,28 +111,28 @@ export class SmallTraces {
     if (!c || c.kind === "unavailable" || width < 1) return;
     const dpr = canvasRatio(width, height);
     const seen = new Set(rows.map((r) => r.key));
-    for (const [key, t] of this.#tracks) {
-      if (seen.has(key) || (!t.busy && this.#tracks.size <= KEPT)) continue;
-      t.rest();
+    for (const [key, lanes] of this.#tracks) {
+      if (seen.has(key) || (!lanes.some((t) => t.busy) && this.#tracks.size <= KEPT)) continue;
+      for (const t of lanes) t.rest();
       this.#tracks.delete(key);
     }
     const scale = this.scale;
     for (const row of rows) {
-      const t = this.#tracks.get(row.key) ?? this.#track();
+      const lanes = this.#tracks.get(row.key) ?? this.#indices.map((i) => this.#track(i));
       this.#tracks.delete(row.key);
-      this.#tracks.set(row.key, t);
+      this.#tracks.set(row.key, lanes);
       const view = { start: row.start - before, end: row.start - before + length };
       const columns = Math.max(1, Math.round(width * dpr));
-      t.need(view.start, view.end, length / columns, READS);
-      const state = [t, t.tile, scale?.lo, scale?.hi, width, height, dpr, palette, row.start, row.end, before, length];
+      for (const t of lanes) t.need(view.start, view.end, length / columns, READS);
+      const state = [lanes, ...lanes.map((t) => t.tile), scale?.lo, scale?.hi, width, height, dpr, palette, row.start, row.end, before, length];
       const was = this.#painted.get(row.canvas);
       if (was && state.every((s, i) => s === was[i])) continue;
       this.#painted.set(row.canvas, state);
-      this.#paint(row, t, { view, columns, width, height, dpr, palette, scale });
+      this.#paint(row, lanes, { view, columns, width, height, dpr, palette, scale });
     }
   }
 
-  #paint(row: SmallRow, t: Track, on: { view: TraceFrame["view"]; columns: number; width: number; height: number; dpr: number; palette: Palette; scale: Rounded | null }): void {
+  #paint(row: SmallRow, lanes: readonly Track[], on: { view: TraceFrame["view"]; columns: number; width: number; height: number; dpr: number; palette: Palette; scale: Rounded | null }): void {
     const { view, columns, width, height, dpr, palette } = on;
     const { canvas } = row;
     canvas.width = columns;
@@ -143,20 +143,23 @@ export class SmallTraces {
     const x = (row.start - view.start) / per;
     ctx.fillStyle = palette.wash;
     ctx.fillRect(x, 0, Math.max(2, Math.min(width, (row.end - view.start) / per) - x), height);
-    if (!t.tile || (t.channel.kind === "analog" && !on.scale)) return;
     const frame: TraceFrame = {
       ctx, palette, dpr, view, plotLeft: 0, plotRight: width, timebase: this.#of!.info.timebase,
       stretches: (_, px0, px1) => [{ px0, px1, colour: palette.trace, weight: palette.lineWeight, dash: null, alpha: 1 }],
       painted: () => false,
     };
     const grid = { x0: view.start, per: (view.end - view.start) / columns, count: columns };
-    drawTrace(frame, { top: -SPARE, height: height + 2 * SPARE }, t, { range: on.scale ?? undefined, look: null, grid, revealX: Infinity });
+    const lane = height / lanes.length;
+    lanes.forEach((t, i) => {
+      if (!t.tile || (t.channel.kind === "analog" && !on.scale)) return;
+      drawTrace(frame, { top: i * lane - SPARE, height: lane + 2 * SPARE }, t, { range: on.scale ?? undefined, look: null, grid, revealX: Infinity });
+    });
   }
 
   /** What the channel reads where row `key`'s item starts, as `read` has it from the row's trace;
    * null until that is here. */
   at<T>(key: string, read: (t: Track) => T): T | null {
-    const t = this.#tracks.get(key);
+    const t = this.#tracks.get(key)?.[0];
     return t?.tile ? read(t) : null;
   }
 }

@@ -337,12 +337,15 @@ test("zoomed in on an item, its card has the whole of what came near it, past wh
   await list(view).waitFor({ state: "hidden" });
   await view.locator(".plot").press("Escape");
   const y = (await view.locator(".drawing").boundingBox())!.y + (await traceMiddle(view, "I2C"));
-  const x = await view.evaluate((v) => {
+  // On the write that ends at 1876250, the last thing on the bus here.
+  const x = await view.evaluate((v, t) => {
     const c = v.shadowRoot!.querySelector(".drawing")!.getBoundingClientRect();
-    return (c.left + c.right) / 2;
-  });
-  for (let dx = 0; (await item(view)) === null && dx < 400; dx += 40) await page.mouse.click(x + dx, y);
-  expect((await item(view))?.citation).toMatch(/^bus\/transfer\//);
+    const [a, b] = [c.left + c.width * 0.4, c.left + c.width * 0.6];
+    const [ta, tb] = [a, b].map((x) => (v as unknown as Viewer).tickAt(x));
+    return a + ((t - ta) / (tb - ta)) * (b - a);
+  }, 1_870_000);
+  await page.mouse.click(x, y);
+  await expect.poll(async () => (await item(view))?.citation).toBe("bus/transfer/1850000");
   const console = details(view).locator(".moment .mrow", { hasText: "UART" }).locator(".words");
   await expect(console).toContainText("hello");
   await expect(console).toContainText(/after$/);

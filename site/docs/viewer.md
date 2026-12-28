@@ -13,7 +13,7 @@ in `.tickwave`. If you only want a key, they're [all in one table](#keys). If a 
 
 This is a debug probe connecting to a chip:
 
-![identify-swd.tickwave with its sidecar, zoomed in on the probe attaching: the annotations' labels and spans above SWCLK and SWDIO, from "Attaching: line reset, select, line reset, then the first read" down to "request 0xA5" and "data", and on the toolbar the key, "probe drives" and "target drives", and the stepper on wait, "of 16"](img/viewer/annotations-day.webp)
+![identify-swd.tickwave with its sidecar, zoomed in on the probe attaching: the annotations' labels and spans above SWCLK and SWDIO, from "Attaching: line reset, select, line reset, then the first read" down to "request 0xA5" and "data", and on the toolbar the key, "probe drives" and "target drives"](img/viewer/annotations-day.webp)
 
 - **The strip** at the top is the whole capture, always. The raised piece of it is what you see under
   it. [Drag it](#moving-and-zooming) to look elsewhere.
@@ -107,7 +107,7 @@ Each has a flag over the plot with its time. Between the flags stands the time f
 and what you can do with it:
 
 - **Measure** opens a list of what every channel does from A to B.
-- **Every pair** finds every other pair of edges like the two you're on.
+- **Every pair** lists all the pairs of edges like the two you're on, and how long each one lasts.
 - **The scissors** are there while you name and trim a capture, and keep only what's from A to B.
 - **The ×** takes both cursors away.
 
@@ -166,23 +166,39 @@ notes, or copy a line for a page that shows just that part of your recording.
 ### From one channel's edge to another's
 
 To see how long a chip takes to answer, or how long a data line is steady before each clock edge,
-put cursor A on one edge and B on the other. Press Every pair between their flags. The viewer finds
-every such pair in the recording, and gives you how many there are and the shortest, the median and
-the longest time between the two.
+put cursor A on one edge and B on the other. Press Every pair between their flags, and a list opens
+with every such pair in the recording.
 
-- **Choose which edges count** in the dropdowns: rise, fall, or edge for either. A data line can
-  change either way before a clock edge, so choose edge for that one.
-- **Set a limit.** Type a time beside Limit, such as `10 us`, and you see how many pairs are under
-  it and over it.
-- **Go to one.** Press an underlined figure, and the cursors go to that pair. "5 over" starts with
-  the longest, and ‹ and › in the toolbar go through the rest, up to 1,000 of them.
+You don't need the cursors for it. "Time between two wires" at the foot opens the same list on the row
+you pressed last. It starts with the time from one rise to the next, which for a clock is its periods.
+
+The sentence at the top says which edges it times, such as "From REQ ↑ rises to the next ACK ↑
+rises". Change any part of it there. A data line can change either way before a clock edge, so choose
+"↕ edges" for that one. For the width of a pulse, choose the same wire twice, from its rises to its
+falls.
+
+Under it, bars show how the times spread, from the shortest at the left to the longest at the right.
+The taller a bar, the more pairs are in it. One pair on its own still has a bar you can see beside
+thousands, so the odd one out is easy to spot.
+
+- **Go to one.** Press the shortest, the median, the longest, a bar or a row, and the plot shows that
+  pair. The first four go back when you press them again. N and P go through the rows.
+- **Set a limit.** Drag the line at the right end over the bars, or type a time on it, such as `10 us`.
+  Pairs that last longer turn red. Press "3 over 10 µs" beside the line to list only those. To
+  take the limit away, drag it off the right end, or empty it.
+- **Put the longest first.** The list is in order of time. The mark beside Copy sorts it by length.
+- **Take them with you.** Copy and Download give the pairs listed as a table, with the units in its
+  heads.
 
 A pair is an edge of the first kind and the next one of the second, with no other of either in
 between. A request that nobody answers before the next request is in no pair, and neither is a
-second answer. The line that starts "Left out" counts those, and apart from them the edges whose
-partner may be lost in a gap.
+second answer. A line under the figures counts those, and the edges whose partner may be lost in a
+gap. Press one of them, and the list has only those edges.
 
-Press the button again to close it. If you're merging captures, save the merge first.
+In a long capture, the list has the first 10,000 pairs, or the 1,000 longest or shortest, and says so.
+The bars, the figures and the limit count all of them.
+
+Press Every pair again to close the list. If you're merging captures, save the merge first.
 
 ### Saving a picture
 
@@ -606,11 +622,13 @@ the main ones for a few seconds. The browser keeps any key you press with Alt, C
 | Anywhere in the view | M | show what each channel does from A to B, or reads at A alone, or put the list away |
 | Anywhere in the view | E | show every pair of edges like A and B's, or put them away |
 | Anywhere in the view | / | open the find |
-| Anywhere in the view | N, P | go to the next row of the open list, or the one before. Without a list, to the next item of the kind selected |
+| Anywhere in the view | N, P | go to the next row of the open list, or the one before. Without a list, to the item, note or pair after the one selected |
 | A list | ↑ ↓, Page Up, Page Down, Home, End | go through the rows |
 | A list | Enter | go to the row in the plot |
 | An item's card | ← →, Home, End | go through its parts |
 | The find's box | Escape | empty it, then go back to the plot |
+| The limit | ↑ ↓ | make it a little longer or shorter |
+| The limit | Enter, Escape | take the time typed; put the old one back |
 | The shelf's upper edge | ↑ ↓, Enter | make it taller or shorter; its usual height |
 | A menu | ↑ ↓, Home, End, Enter | go through it; choose |
 | A menu, a list or an item's details | Escape | close it, or go back to the plot |
@@ -719,10 +737,6 @@ on one long before it. So a view decodes the whole recording from its start, and
 your screen ahead of that, pale and dashed. If the recording has a decode record, a copy of what the
 decoders found, there's nothing to wait for. The line over the plot says when it hasn't. For a long
 capture, [the command writes one](converter.md#writing-the-decode-into-the-recording).
-
-**What the stepper starts from.** It starts on the kind the view opened at, or else the kind of the
-first note. If you select a decoded item that a note names, it goes on from that note. If no note
-names it, it goes through decoded items of that kind.
 
 ## Where next
 

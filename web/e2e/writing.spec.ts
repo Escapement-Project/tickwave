@@ -121,6 +121,28 @@ test("a note on an item covers it, on the wires its decoder reads, and the item 
   await expect(heading(view)).toHaveText("The fourth byte");
 });
 
+test("a note on a pair of edges covers it, on the wires of both, and left off, the pair's card is there again", async ({ page }) => {
+  const { view } = await onItem(page);
+  await openList(view, "pairs");
+  await inHead(view, "wire 0").selectOption({ label: "TX" });
+  await inHead(view, "wire 1").selectOption({ label: "RX" });
+  await rows(view).first().click();
+  await expect(heading(view)).toHaveText("TX to RX");
+  const ends = (await details(view).locator(".cells .cell small").allTextContents()).map((t) => t.replaceAll("\u00a0", " "));
+  await mark(view, "Note").click();
+  await expect(label(view)).toBeFocused();
+  for (const name of ["TX", "RX"]) await expect(channel(view, name)).toBeChecked();
+  await press(view, "cancel").click();
+  await expect(heading(view)).toHaveText("TX to RX");
+  await mark(view, "Note").click();
+  await expect(label(view)).toBeFocused();
+  await page.keyboard.type("Its answer");
+  await page.keyboard.press("Enter");
+  await expect(heading(view)).toHaveText("Its answer");
+  const added = /id = "its-answer"\n(.*?)\n\n/s.exec(`${(await file(view))!}\n\n`)![1];
+  expect(added).toBe(`start = "${ends[0]}"\nend = "${ends[2]}"\nchannels = ["TX", "RX"]\nlabel = "Its answer"`);
+});
+
 test("a note can name the item it is about, and then takes its span and its channels; moving A lets go of it", async ({ page }) => {
   const { view, byte } = await onItem(page);
   await mark(view, "Note").click();
@@ -238,7 +260,11 @@ test("whatever would take the card from a note being written asks first, and doe
   const { view, byte } = await onItem(page);
   const ways: [string, () => Promise<void>, () => Promise<void>][] = [
     ["a row of the list", () => rows(view).nth(5).click(), async () => void (await expect.poll(async () => (await item(view))!.start).toBeGreaterThan(byte.start))],
-    ["next in the toolbar", () => view.locator(".steps").getByRole("button", { name: /next/i }).click(), async () => void (await expect.poll(async () => (await item(view))?.citation).not.toBe(byte.citation))],
+    ["a pair of edges", async () => {
+      await openList(view, "pairs");
+      await rows(view).first().click();
+    }, () => expect(heading(view)).toHaveText(/ period$/)],
+    ["the longest of them", () => list(view).getByRole("button", { name: "longest" }).click(), () => expect(heading(view)).toHaveText(/ period$/)],
     ["the page's own list", async () => {
       await notesBeside(page);
       await page.locator("#notes .pick").first().click();
