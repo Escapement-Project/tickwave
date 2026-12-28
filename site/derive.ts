@@ -34,9 +34,10 @@ export interface Choice {
   readonly added: boolean;
 }
 
-/** The form in `box`, which `button` opens and shuts. `choices` are asked for as it opens. `add` is
- * handed what the form says and answers why it can't be added, or null once it is. */
-export function deriveForm(box: HTMLElement, button: HTMLButtonElement, choices: () => readonly Choice[], add: (d: Derive) => Promise<string | null>): { shut(): void } {
+/** The form in `box`, whose fields for the kind chosen are filled by what this gives. `choices` are
+ * asked for then. `add` is handed what the form says and answers why it can't be added, or null once
+ * it is: `added` comes after. */
+export function deriveForm(box: HTMLElement, choices: () => readonly Choice[], add: (d: Derive) => Promise<string | null>, added: () => void): () => void {
   const get = <T extends HTMLElement>(name: string) => box.querySelector<T>(`[data-field="${name}"]`)!;
   const [what, a, b] = ["what", "a", "b"].map((n) => get<HTMLSelectElement>(n));
   const [output, reading, zero, name] = ["output", "reading", "zero", "name"].map((n) => get<HTMLInputElement>(n));
@@ -62,11 +63,6 @@ export function deriveForm(box: HTMLElement, button: HTMLButtonElement, choices:
     problem.hidden = why === null;
   }
 
-  function shut(): void {
-    box.hidden = true;
-    button.setAttribute("aria-expanded", "false");
-  }
-
   async function submit(): Promise<void> {
     const its = { name: name.value.trim() };
     if (its.name === "") {
@@ -82,30 +78,15 @@ export function deriveForm(box: HTMLElement, button: HTMLButtonElement, choices:
     say(why);
     if (why !== null) return;
     for (const f of [output, reading, zero, name]) f.value = "";
-    shut();
+    added();
   }
 
-  button.addEventListener("click", () => {
-    if (!box.hidden) {
-      shut();
-      return;
-    }
-    kind();
-    box.hidden = false;
-    button.setAttribute("aria-expanded", "true");
-    what.focus();
-  });
   what.addEventListener("change", kind);
   go.addEventListener("click", () => void submit());
-  // It sits in the capture's form, whose Enter saves.
   box.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
-      e.preventDefault();
-      void submit();
-    } else if (e.key === "Escape") {
-      shut();
-      button.focus();
-    }
+    if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
+    e.preventDefault();
+    void submit();
   });
-  return { shut };
+  return kind;
 }

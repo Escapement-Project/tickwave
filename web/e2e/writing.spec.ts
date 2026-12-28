@@ -177,6 +177,7 @@ test("A and B are the ends of a note being written, however they move, and the l
   await typeEnd(view, "A", "100 ms");
   await typeEnd(view, "B", "200 ms");
   await expect(ends(view)).toHaveText(/^100\.000000\sms to 200\.000000\sms$/);
+  expect(await ends(view).evaluate((e) => e.scrollWidth - e.clientWidth), "it stands whole in the form").toBe(0);
   await expect.poll(() => lane(view)).not.toBe(begun);
   // B dragged past the other end, by its line on the plot.
   const top = (await view.locator(".plot").boundingBox())!.y;

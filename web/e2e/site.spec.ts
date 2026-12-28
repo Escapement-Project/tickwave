@@ -5,7 +5,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { about, another, entry as inName, facts, factsSay, linkOf, sendFile, sending } from "./corner.ts";
-import { channelsBeside, notesBeside } from "./lists.ts";
+import { notesBeside } from "./lists.ts";
 import { fromPageMenu } from "./menus.ts";
 import { addNote } from "./note.ts";
 import { unfold } from "./rows.ts";
@@ -420,7 +420,7 @@ test.describe("the viewer", () => {
     await expect(page.locator("#stage")).toBeHidden();
     await page.locator("#files").setInputFiles("../site/favicon-tickwave.ico");
     await expect(page.locator("#problem")).toHaveText(/^There's nothing here to open or convert\./);
-    await expect(page.locator("#settings")).toBeHidden();
+    await expect(page.locator(".take-row")).toHaveCount(0);
   });
 
   test("a recording that doesn't open leaves the one that is open, its notes and its place", async ({ page }) => {
@@ -485,12 +485,12 @@ test.describe("the viewer", () => {
       await expect(page.locator("#problem")).toHaveText(says);
       await expect(page.locator('tickwave-view[data-was="open"]'), String(says)).toBeVisible();
       await expect(page.locator("#notes .pick", { hasText: /^added/ })).toBeVisible();
-      await expect(page.locator("#settings")).toBeHidden();
+      await expect(page.locator(".take-row")).toHaveCount(0);
     }
     expect(asked).toBe(0);
     // One that opens takes its place, once the reader has said that the note may go.
     await page.locator("#files").setInputFiles(file("demo-logic.vcd", vcd));
-    await expect(page.locator("#source")).toHaveText("demo-logic.vcd");
+    await expect(page.locator("#save-as")).toHaveValue("demo-logic");
     await expect(page.locator('tickwave-view[data-was="open"]')).toHaveCount(0);
     await expect(page.locator("#problem")).toBeHidden();
     expect(asked).toBe(1);
@@ -518,7 +518,7 @@ test.describe("the viewer", () => {
     await expect(page.locator("#problem")).toHaveText(/^cut\.vcd couldn't be read: /);
     await expect(page.locator("#running")).toBeHidden();
     await expect(page.locator('tickwave-view[data-was="open"]')).toBeVisible();
-    await expect(page.locator("#source")).toBeEmpty();
+    await expect(page.locator("#save-as")).toBeHidden();
   });
 
   test("explains a server that refuses a read from another site", async ({ page }) => {
@@ -1487,27 +1487,48 @@ test.describe("the Open page as a viewer", () => {
     expect(Math.abs((await ends())[1] - foot + 340)).toBeLessThanOrEqual(1);
   });
 
-  test("a capture's channels and the file's notes stand beside the plot, one at a time", async ({ page }) => {
+  test("a capture's channels stand at their rows and take nothing from the plot, which the file's notes stand beside", async ({ page }) => {
     await page.goto(`${SITE}open.html`);
     await page.locator("#files").setInputFiles("../testdata/import/demo-logic.vcd");
-    const [channels, editor] = [page.locator("#settings"), page.locator("#editor")];
-    await expect(channels).toBeVisible();
-    const [plot, list] = [await boxOf(page.locator("#view")), await boxOf(channels)];
-    expect(list.x).toBeGreaterThanOrEqual(plot.x + plot.width);
-    await addNote(page.locator("tickwave-view"), "One");
-    await notesBeside(page);
-    await expect(channels).toBeHidden();
-    await channelsBeside(page);
-    await expect(editor).toBeHidden();
-    // The entry that shows it puts it away again, and so does its ×.
-    await about(page);
-    await page.locator("#show-channels").click();
-    await expect(channels).toBeHidden();
+    const [view, editor] = [page.locator("tickwave-view"), page.locator("#editor")];
+    const rows = page.locator(".take-row");
+    await expect(rows).toHaveCount(8);
     expect((await boxOf(page.locator("#view"))).width).toBe(1440);
+    // Each over its own channel's grip, which the view draws.
+    for (const name of ["libsigrok.D0", "libsigrok.D7"]) {
+      const [row, grip] = [await boxOf(page.locator(`.take-row[data-source="${name}"]`)), await boxOf(view.locator(`.grip[aria-label^="Move ${name},"]`))];
+      expect(Math.abs(row.y + row.height / 2 - grip.y - grip.height / 2)).toBeLessThanOrEqual(2);
+    }
+    await addNote(view, "One");
     await notesBeside(page);
+    const [plot, list] = [await boxOf(page.locator("#view")), await boxOf(editor)];
+    expect(list.x).toBeGreaterThanOrEqual(plot.x + plot.width);
+    await expect(rows).toHaveCount(8);
     await editor.getByRole("button", { name: "Shut" }).click();
     await expect(editor).toBeHidden();
-    await expect(channels).toBeHidden();
+    expect((await boxOf(page.locator("#view"))).width).toBe(1440);
+  });
+
+  test("on the narrowest phone a decoder's choice of kind reads whole", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const recipe = (decoder: string, inputs: string) => `[[decode]]\nid = "one"\ndecoder = "${decoder}"\nversion = 1\ninputs = { ${inputs} }\n`;
+    for (const [file, of] of [["i2c", recipe("i2c", 'SCL = "SCL", SDA = "SDA"')], ["spi", recipe("spi", 'SCK = "SCK", CS = "CS", MOSI = "IO0", MISO = "IO1"')]]) {
+      await page.goto(`${SITE}open.html`);
+      await page.locator("#files").setInputFiles(`fixtures/${file}.tickwave`);
+      const view = page.locator("tickwave-view");
+      await viewReady(page);
+      await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), of);
+      await view.locator('.foot [data-key="decoder one"]').click();
+      const kinds = view.locator(".list select.kinds");
+      await expect(kinds).toBeVisible();
+      const [is, whole] = await kinds.evaluate((k: HTMLElement) => {
+        const is = k.offsetWidth;
+        k.style.flex = "none";
+        return [is, k.offsetWidth];
+      });
+      expect(is, file).toBe(whole);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), file).toBe(320);
+    }
   });
 
   test("what the corner drops down stays on the screen, on a phone over its foot", async ({ page }) => {

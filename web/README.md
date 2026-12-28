@@ -60,7 +60,8 @@ marked. The site's pages:
   name, a live inset beside them, then a section for each part, each leading to its doc. It cites
   the committed fixtures as a project page would, with references, an inset and two views
 - `open.html`, the viewer: a recording by its address (`?src=`, `?annotations=`) or from files, or
-  a capture from files, converted in a worker by `tickwave-convert.wasm`, saved and shown
+  a capture from files, converted in a worker by `tickwave-convert.wasm`, set up in the view's rows,
+  saved and shown
 - `docs/index.html`, the docs, each with what it covers, and their search
 - `docs/getting-started.html`, rendered from `site/docs/getting-started.md`: from a capture on the
   reader's disk to a decoded item cited in a page, then the command line

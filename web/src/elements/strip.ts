@@ -5,7 +5,7 @@ import { browserKey } from "../keys.ts";
 import { formatInterval } from "../readouts.ts";
 import { canvasRatio, clear } from "../render/canvas.ts";
 import type { Plot } from "../render/plot.ts";
-import { EDGES_AT_MOST, TOGETHER_AT_MOST, type DigitalTile } from "../render/track.ts";
+import { EDGES_AT_MOST, TOGETHER_AT_MOST, type DigitalTile, type Track } from "../render/track.ts";
 import { drawPiece, drawStripMarks, drawWhole, pieceOf, type Line, type Marks } from "../render/whole.ts";
 import { readingStep, type RecordingInfo } from "../source.ts";
 import type { Window } from "../trail.ts";
@@ -114,6 +114,11 @@ export class Strip {
     if (drew) this.#sayWindow(view, whole);
   }
 
+  /** Every edge of the digital channels it draws edge by edge, a channel's at a time. */
+  get edges(): ArrayLike<number>[] {
+    return (this.#tiles(this.#host.whole())[0] ?? []).flatMap((t) => (t.kind === "edges" ? [t.data.ticks] : []));
+  }
+
   /** The digital channels' tiles and the first analog one's overview: null until every channel has
    * one, so the columns don't grow as they land. */
   #tiles(whole: Window): [DigitalTile[] | null, Line | null] {
@@ -123,10 +128,12 @@ export class Strip {
     let analog: Line | null = null;
     let landed = true;
     const l = plot.layout;
-    const first = l?.rows.find((r) => r.track.channel.kind === "analog")?.track ?? plot.drawn.find((t) => t.channel.kind === "analog");
+    const taken = (t: Track) => !plot.pale.has(t.index);
+    const analogs = [...(l?.rows.map((r) => r.track) ?? []), ...plot.drawn].filter((t) => t.channel.kind === "analog");
+    const first = analogs.find(taken);
     // A wire folded into its decoder's row counts as any other; the rows past those a canvas holds
     // read nothing.
-    const counted = l && l.rows.length < l.of ? plot.drawn : plot.tracks;
+    const counted = (l && l.rows.length < l.of ? plot.drawn : plot.tracks).filter(taken);
     const most = Math.min(EDGES_AT_MOST, TOGETHER_AT_MOST / counted.length);
     for (const t of counted) {
       if (t.channel.kind === "unavailable" || (t.channel.kind === "analog" && t !== first)) continue;
