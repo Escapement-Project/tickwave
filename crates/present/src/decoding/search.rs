@@ -332,7 +332,11 @@ impl Search {
             }
             Hit::Note(_) => Some(0),
         });
-        Stretch::of(lengths, self.axis.end.saturating_sub(self.axis.start))
+        let whole = self.axis.end.saturating_sub(self.axis.start);
+        match self.question {
+            Question::Errors => Stretch::around_errors(lengths, whole),
+            Question::Words(_) => Stretch::of(lengths, whole),
+        }
     }
 }
 
