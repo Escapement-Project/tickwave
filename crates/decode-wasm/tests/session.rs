@@ -5055,10 +5055,10 @@ fn a_find_over_every_analysis_narrows_to_its_groups() {
     assert_eq!(page(Errors, &json!({"words": says}))["total"], 4);
     assert_eq!(page(Errors, &json!({"words": "none"}))["total"], 0);
     assert_eq!(errors["line"], Value::Null);
-    // 16 times what each of them lasts, 3 of those before it.
+    // 64 times what each of them lasts, 12 of those before it.
     let at = |end: &str| errors["rows"][0][end].as_f64().unwrap() as i64;
     let long = at("end") - at("start");
-    assert_eq!(errors["stretch"], json!([3 * long, 16 * long]));
+    assert_eq!(errors["stretch"], json!([12 * long, 64 * long]));
 }
 
 /// Where each row of `page` starts, then where each ends, or starts where its end isn't known.
