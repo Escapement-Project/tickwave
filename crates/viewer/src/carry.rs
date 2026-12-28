@@ -135,6 +135,8 @@ fn view(channels: Vec<String>, window: Option<Range<i64>>, header: &Header) -> O
         channels: Some(channels),
         start: window.as_ref().map(|w| time(w.start)),
         end: window.as_ref().map(|w| time(w.end)),
+        expected: None,
+        expected_kinds: None,
     }
 }
 
@@ -502,6 +504,7 @@ mod tests {
                     channels,
                     start,
                     end,
+                    ..
                 } => (channels, start, end),
                 op => panic!("{op:?}"),
             });
