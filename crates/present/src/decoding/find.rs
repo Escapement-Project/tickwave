@@ -7,10 +7,10 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::walk::Pieces;
-use super::{Lane, Listing, NO_SUCH_ANALYSIS, Running, has_summaries, planned};
+use super::{Lane, NO_SUCH_ANALYSIS, Running, has_summaries};
 use crate::Labels;
 use crate::find::{FOUND_AT_MOST, Finder, Match, Query};
-use escapement_tickwave_decode::{Id, Item, KindId, Span, StoppedAt, grouped};
+use escapement_tickwave_decode::{Id, Item, KindId, StoppedAt, grouped};
 use escapement_tickwave_view::readouts::format_interval;
 
 /// What to type, where a find has found nothing.
@@ -197,49 +197,11 @@ impl Running {
             return Ok(None);
         };
         let (from, end) = (f.through(), f.axis.end);
-        let rest = Ok(Some((end, vec![])));
         if let From::Summaries(_) = f.from {
-            return rest;
+            return Ok(Some((end, vec![])));
         }
-        let root = self.lanes[f.lane].root;
-        let map = self.lanes[root].map;
-        let recorded = self.checkpoints(root).is_some();
-        let (mut to, mut uncounted) = (end, false);
-        // The last piece that read too much, and how much.
-        let mut past: Option<(u64, (i64, Vec<(u64, u32)>))> = None;
-        loop {
-            let span = Span {
-                start: map.first_at(from),
-                end: map.first_at(to),
-            };
-            let least = to.saturating_sub(from) <= 1;
-            match self.list_items(root, &(from..to), span) {
-                None if least => return rest,
-                None => uncounted = true,
-                Some(n) if n <= self.list_at_most || least => {
-                    if uncounted {
-                        return rest;
-                    }
-                    let (mut out, mut failed) = (vec![], None);
-                    self.plan_derive(root, span, recorded, &mut out, &mut failed);
-                    let ranges = planned(out, failed)?;
-                    let reads: u64 = (ranges.iter())
-                        .filter(|&&(o, l)| !held(o, l))
-                        .map(|&(_, l)| u64::from(l))
-                        .sum();
-                    // A shorter piece in the same blocks saves nothing.
-                    if let Some((_, piece)) = past.take_if(|(read, _)| *read == reads) {
-                        return Ok(Some(piece));
-                    }
-                    if least || reads <= bytes {
-                        return Ok(Some((to, ranges)));
-                    }
-                    past = Some((reads, (to, ranges)));
-                }
-                Some(_) => uncounted = false,
-            }
-            to = from.midpoint(to);
-        }
+        self.plan_piece(self.lanes[f.lane].root, from..end, bytes, held)
+            .map(Some)
     }
 
     /// The host has fetched what the find reads up to `to` on the axis (`plan_find`): it goes on
@@ -376,9 +338,7 @@ impl Running {
                 let waits = has_summaries(&lane.schema)
                     && lane.summaries.is_none()
                     && !self.host.over(lane.id);
-                let busy = self.chains.iter().any(|c| c.pending.is_some())
-                    || matches!(self.listed(), Some(Listing::Decoding(_)));
-                if !waits && !busy && !f.full() {
+                if !waits && !self.derives_shown() && !f.full() {
                     let to = f.fetched.map_or(f.axis.end, |to| to.min(f.axis.end));
                     f.failed = self.piece_next(&mut p, to).err();
                 }
@@ -391,7 +351,7 @@ impl Running {
 
 #[cfg(test)]
 mod tests {
-    use super::super::walk::tests::{WIRE, bound, bound_to, opened, swd};
+    use super::super::walk::tests::{WIRE, bound, bound_to, half_broken, opened, recorded, swd};
     use super::super::{Asked, DecodeOptions};
     use super::*;
     use escapement_tickwave_decode::Setting;
@@ -422,6 +382,31 @@ mod tests {
     /// The data that `swd` moves in transfer `k`, as a label writes it.
     fn data(k: u32) -> String {
         format!("0x{:08X}", k.wrapping_mul(2_654_435_761))
+    }
+
+    /// Where the checkpoint before a span doesn't restore, a find there waits for the pass to come
+    /// to it: decoded from mid-stream, the first transfers might be none.
+    #[test]
+    fn a_find_after_a_broken_checkpoint_waits_for_the_pass() {
+        let file = recorded(&swd(3_000), WIRE, 1 << 10);
+        let find = |file: Vec<u8>| {
+            let rec = opened(file, None);
+            let mut r = bound(&rec, &DecodeOptions::default());
+            let half = rec.length() / 2;
+            let labels = Labels::default();
+            r.find_matches(0, half..half + 20_000, query("write"), labels)
+                .unwrap();
+            let all = found(&mut r, |r| {
+                let passed = r.host.consumed(r.lanes[0].id);
+                let from = &r.finding().unwrap().from;
+                let deriving = matches!(from, From::Pieces(p) if p.deriving.is_some());
+                assert!(r.broken.is_empty() || !deriving || passed >= half);
+            });
+            (all, r.broken.is_empty())
+        };
+        let (whole, restored) = find(file.clone());
+        assert!(restored && whole.len() > 50);
+        assert_eq!(find(half_broken(file)), (whole, false));
     }
 
     /// Found over 2,000 transfers in pieces of 50 items at most, each match is there once, as one

@@ -1,7 +1,8 @@
 //! A decode view's analyses as a recipe binds them over a recording: the host's forward pass,
 //! what each analysis draws, the window chains a view derives, the recording's decode record where
-//! it is current, the sidecar's aliases of decoded items, and a persistence view's walk over a span
-//! (`walk_span`), which `persist::Feed` hands to its fold. A host runs it where it chooses, as
+//! it is current, the sidecar's aliases of decoded items, a persistence view's walk over a span
+//! (`walk_span`), which `persist::Feed` hands to its fold, and the capture's errors, found in the
+//! background (`find_errors`). A host runs it where it chooses, as
 //! egui's `Decode` runs it on a worker thread: it steps the host and calls `after_step`, hands it
 //! the window its view shows with `ask`, and reads what each analysis draws with `source`. A host
 //! whose frames read what it holds makes the reads itself, apart from it (`read_apart`).
@@ -19,6 +20,7 @@
 //! reads the record again for the analyses as changed.
 
 pub mod cite;
+mod errors;
 mod find;
 pub mod given;
 pub mod persist;
@@ -28,6 +30,7 @@ pub mod settings;
 mod stops;
 mod walk;
 
+pub use errors::{CaptureError, Errors, ErrorsPlan};
 pub use find::Finding;
 pub use reads::{Own, Read, ReadOf, Unread};
 pub use walk::Walked;
@@ -344,6 +347,8 @@ pub struct Running {
     walk: Option<walk::Walk>,
     /// What the List's box finds, where a reader typed there (`find_matches`).
     finding: Option<Finding>,
+    /// The capture's errors, where its host asked for them (`find_errors`).
+    errors: Option<Errors>,
     /// The analyses as bound, and the registry they bind through: what an alias's channels and
     /// measure come from.
     recipe: Recipe,
@@ -472,6 +477,8 @@ pub struct Chains {
     /// Chains some lanes took before a newer one replaced them as pending, oldest first, each kept
     /// while a lane draws it.
     held: Vec<Chain>,
+    /// Whether the pass has handed a lane of the chain summaries that `close_passed` hasn't seen.
+    handed: bool,
 }
 
 impl Chains {
@@ -586,6 +593,7 @@ impl Running {
             listing: None,
             walk: None,
             finding: None,
+            errors: None,
             recipe: recipe.clone(),
             registry: registry.clone(),
             left_out,
@@ -1350,6 +1358,8 @@ impl Running {
             && self.host.run_id(self.lanes[up].id) != runs[up]
         {
             self.restarted(root, whole[root]);
+        } else {
+            self.errors_restarted(root);
         }
         Ok(())
     }
@@ -1378,6 +1388,7 @@ impl Running {
         }
         self.walk_restarted(root);
         self.find_restarted(root);
+        self.errors_restarted(root);
     }
 
     /// Has lane `k`'s chain decode exactly `axis` for `tab`, in a window chain of its own that
@@ -1855,6 +1866,17 @@ impl Running {
         }
     }
 
+    /// Where a derive of wire analysis lane `root`'s chain from `start` begins to read: at the
+    /// latest checkpoint by then, of the record where the chain takes those and else of the pass,
+    /// or at the chain's start before the first.
+    fn derives_from(&self, root: usize, start: Tick) -> Tick {
+        let id = self.lanes[root].id;
+        match self.checkpoints(root) {
+            Some(reading) => (reading.latest_at(id, start)).map_or(Tick::MIN, |c| c.entry.consumed),
+            None => self.host.derive_start(id, start),
+        }
+    }
+
     /// Whether a derive of `span` of wire analysis lane `root`'s chain may read what it takes
     /// (`Blocks::fit`), for the window `visible` where it's for one. With `out`, the ranges, read
     /// at once.
@@ -1867,16 +1889,14 @@ impl Running {
         out: Option<&mut Vec<(u64, u32)>>,
     ) -> Result<bool, NotYet> {
         let lane = &self.lanes[root];
-        let mut from = self.host.derive_start(lane.id, span.start);
+        let from = self.derives_from(root, span.start);
         let mut frame = None;
-        if recorded && let Record::Read { place, reading, .. } = &self.record {
-            // From the chain's start, where a chain held is held, before the first.
-            from = Tick::MIN;
-            if let Some(at) = reading.latest_at(lane.id, span.start) {
-                frame = (reading.opened.frame_at(at.frame))
-                    .map(|(offset, len)| (place.offset.saturating_add(offset), len));
-                from = at.entry.consumed;
-            }
+        if recorded
+            && let Record::Read { place, reading, .. } = &self.record
+            && let Some(at) = reading.latest_at(lane.id, span.start)
+        {
+            frame = (reading.opened.frame_at(at.frame))
+                .map(|(offset, len)| (place.offset.saturating_add(offset), len));
         }
         // Twice as far past the span as the host reads at first: its frontier passes the span's end
         // there, or it reads as far again.
@@ -1970,15 +1990,16 @@ impl Running {
     /// pending chain whose window is drawn replaces the drawn one; and each cited item as far as
     /// it resolves. Whether a chain or a cited marker changed.
     pub fn after_step(&mut self) -> bool {
-        let fresh = self.tally_lanes();
+        self.tally_lanes();
         let mut swapped = false;
-        for (root, fresh) in fresh.into_iter().enumerate().take(self.chains.len()) {
+        for root in 0..self.chains.len() {
             self.redo_provisional(root);
             let (ready, took) = self.take_pending(root);
             swapped |= ready || took;
             // The pass's summaries close what the drawn chain holds open, as the record's do: when
             // the chain is drawn, and when the pass hands more over, which can be later.
-            if (ready || fresh) && self.close_passed(root) {
+            let handed = std::mem::take(&mut self.chains[root].handed);
+            if (ready || handed) && self.close_passed(root) {
                 swapped = true;
             }
             self.grow_densities(root);
@@ -1992,15 +2013,14 @@ impl Running {
             self.walk_failed(why);
         }
         self.find_step();
+        self.errors_step();
         self.look_on() || swapped || cited
     }
 
     /// Tallies what each lane's forward run closed since the last step, afresh where the run is a
     /// new one, and keeps what the pass handed over; drops each lane's estimate once its root's run
-    /// is over, and shrinks the tally of a run that is. By root, whether a lane of its chain had
-    /// summaries handed over.
-    fn tally_lanes(&mut self) -> Vec<bool> {
-        let mut fresh = vec![false; self.lanes.len()];
+    /// is over, and shrinks the tally of a run that is.
+    fn tally_lanes(&mut self) {
         for l in &mut self.lanes {
             let run = self.host.run_id(l.id);
             if run != l.run {
@@ -2012,7 +2032,7 @@ impl Running {
             for item in self.host.handed(l.id) {
                 l.reach.take(&item);
                 l.passed.put_closed(item);
-                fresh[l.root] = true;
+                self.chains[l.root].handed = true;
             }
         }
         for k in 0..self.lanes.len() {
@@ -2023,7 +2043,6 @@ impl Running {
                 self.lanes[k].tally.shrink();
             }
         }
-        fresh
     }
 
     /// Derives root `root`'s drawn chain again from a checkpoint where it is a window derived ahead
@@ -3234,13 +3253,11 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
     /// what each says it takes from it.
     fn said_of_a_record(change: impl Fn(&mut rec::Head), recipe: &str) -> Vec<(String, String)> {
         use escapement_tickwave_decode::record;
-        use escapement_tickwave_format::auxiliary;
-        use escapement_tickwave_format::decode::{DecodeError, Footer};
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../testdata/decoders/swd-wait-runs.tickwave"
         );
-        let mut file = std::fs::read(path).unwrap();
+        let file = std::fs::read(path).unwrap();
         let open = |file: &[u8]| {
             let cache = escapement_tickwave_view::Cache::new(1 << 20);
             Arc::new(Recording::open(Arc::new(file.to_vec()), cache).unwrap())
@@ -3252,17 +3269,7 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
         let mut w = record::write_with(&open(&file), &made_for, &registry, o).unwrap();
         change(&mut w.head);
         let (payload, _) = rec::payload(&w.head, &w.density, &w.chains).unwrap();
-        let footer = Footer::parse(&file, file.len() as u64).unwrap();
-        let at = footer.trailer.footer_offset as usize;
-        let footer_record = &file[at..at + footer.trailer.footer_len as usize];
-        let fetch = |at: u64, len: u32| -> Result<Vec<u8>, DecodeError> {
-            Ok(file[at as usize..][..len as usize].to_vec())
-        };
-        let record = rec::record(&payload);
-        let placed =
-            auxiliary::place_decode_record(footer_record, &footer, Some(&record), fetch).unwrap();
-        file.truncate(placed.keep as usize);
-        file.extend_from_slice(&placed.tail);
+        let file = walk::tests::placed(file, &rec::record(&payload));
         let options = DecodeOptions::default();
         let recipe = Recipe::parse(recipe).unwrap();
         let recording = open(&file);
