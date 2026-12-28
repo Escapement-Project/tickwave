@@ -4,7 +4,8 @@
 
 use std::ops::Range;
 
-use escapement_tickwave_format::annotations::{self, Analysis, Input};
+use escapement_tickwave_egui::Expected;
+use escapement_tickwave_format::annotations::{self, Analysis, Input, View};
 use escapement_tickwave_format::edit::{self, Fields, MeasureField, Op};
 use escapement_tickwave_format::header::{Header, SourceHeader};
 use escapement_tickwave_format::model::Ratio;
@@ -72,6 +73,8 @@ pub struct Opens {
     pub channels: Vec<String>,
     /// The window, on the axis the view shows, where it isn't the whole of it.
     pub window: Option<(Range<i64>, Axis)>,
+    /// The errors the reader expects.
+    pub expected: Vec<Expected>,
 }
 
 impl Opens {
@@ -89,8 +92,12 @@ impl Opens {
             channels.clear();
         }
         let window = self.window_in(header);
-        let said = opens_text(window.is_some(), hidden)?;
-        Some((view(channels, window, header), said))
+        let keeps = (!self.expected.is_empty()).then(|| EXPECTED.to_owned());
+        let said: Vec<String> = (opens_text(window.is_some(), hidden).into_iter())
+            .chain(keeps)
+            .collect();
+        let op = with_expected(view(channels, window, header), &self.expected);
+        (!said.is_empty()).then(|| (op, said.join(" ")))
     }
 
     /// `hand`, the sidecar of the recording `header` describes, storing this in place of how it says
@@ -118,6 +125,55 @@ impl Opens {
         let to = Axis::of(header.timebase, &header.sources);
         window_in(window, *from, to, header.length)
     }
+}
+
+/// What Save says where it keeps the errors a reader expects.
+const EXPECTED: &str = "It keeps which errors you expect.";
+
+/// The errors that `view`, as a sidecar stores it, says are expected.
+pub fn expected_in(view: Option<&View>) -> Vec<Expected> {
+    let words = |v: &View| v.expected.clone().into_iter().map(Expected::Words);
+    let kinds = |v: &View| {
+        let named = v.expected_kinds.clone().into_iter();
+        named.map(|(analysis, kind)| Expected::Kind { analysis, kind })
+    };
+    view.map_or_else(Vec::new, |v| words(v).chain(kinds(v)).collect())
+}
+
+/// `op`, an edit of how a recording opens, storing that `expected` are.
+fn with_expected(mut op: Op, expected: &[Expected]) -> Op {
+    if let Op::View {
+        expected: words,
+        expected_kinds: kinds,
+        ..
+    } = &mut op
+    {
+        let (mut says, mut named) = (vec![], vec![]);
+        for e in expected {
+            match e {
+                Expected::Words(text) => says.push(text.clone()),
+                Expected::Kind { analysis, kind } => named.push(format!("{analysis}/{kind}")),
+            }
+        }
+        (*words, *kinds) = (Some(says), Some(named));
+    }
+    op
+}
+
+/// `hand`, the sidecar of the recording `header` describes, storing that `expected` are, the rest of
+/// how it opens as it is.
+pub fn expecting(hand: &str, expected: &[Expected], header: &Header) -> Result<String, String> {
+    let was = annotations::view(hand, header).map_err(|e| e.join("; "))?;
+    let was = was.unwrap_or_default();
+    let time = |t: Option<i64>| t.map(|t| time_value(t, header.timebase));
+    let op = Op::View {
+        channels: None,
+        start: time(was.start),
+        end: time(was.end),
+        expected: None,
+        expected_kinds: None,
+    };
+    edit::edit(hand, &with_expected(op, expected)).map_err(|e| e.to_string())
 }
 
 /// The channels of the recording `header` describes, in its order.
@@ -488,6 +544,7 @@ mod tests {
                         axis(&row["from"]),
                     )
                 }),
+                expected: vec![],
             };
             let (op, said) = opens.stored(&header).unzip();
             assert_eq!(said.as_deref(), row["said"].as_str(), "{name}");
@@ -510,6 +567,33 @@ mod tests {
             });
             assert_eq!(stored, expected, "{name}");
         }
+    }
+
+    /// A capture saved keeps what a reader expects, whether or not it opens like any other; read back
+    /// it is the same.
+    #[test]
+    fn a_capture_saved_keeps_the_errors_expected() {
+        let expected = vec![
+            Expected::Words("No answer from 0x2C".into()),
+            Expected::Kind {
+                analysis: "bus".into(),
+                kind: "refused".into(),
+            },
+        ];
+        let opens = Opens {
+            expected: expected.clone(),
+            ..Opens::default()
+        };
+        let bytes = include_bytes!("../../../web/fixtures/identify-swd.tickwave").to_vec();
+        let header = crate::annotation_bundle::footer(&bytes).unwrap().header;
+        let (op, said) = opens.stored(&header).unwrap();
+        assert_eq!(said, EXPECTED);
+        let id = &header.content_id;
+        let new = format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n");
+        let hand = edit::edit(&new, &op).unwrap();
+        let view = annotations::view(&hand, &header).unwrap();
+        assert_eq!(expected_in(view.as_ref()), expected);
+        assert!(Opens::default().stored(&header).is_none());
     }
 
     #[test]

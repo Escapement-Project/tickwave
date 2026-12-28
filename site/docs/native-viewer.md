@@ -255,9 +255,9 @@ beside Save, takes you back to the last save.
 The list goes by time, and the file keeps an order of its own. To move a note in the file, click it and
 press Alt+↑ or Alt+↓.
 
-A decoder you add or change is saved with the notes. The app doesn't ask about that one, because the
-recording opens with it next time, on this computer. Anybody you send the file to only has it if you
-save.
+A decoder you add or change is saved with the notes, and so is which errors you expect. The app doesn't
+ask about those, because the recording opens with them next time, on this computer. Anybody you send the
+file to only has them if you save.
 
 If another program changed the notes on your disk in the meantime, Save says they "changed on disk",
 and doesn't write over them. Save yours as a copy, as below, and open the file again.

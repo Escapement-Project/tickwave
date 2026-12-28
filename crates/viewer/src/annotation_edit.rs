@@ -9,7 +9,7 @@ use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::view::Error;
-use escapement_tickwave_egui::{Palette, Viewer};
+use escapement_tickwave_egui::{Expected, Palette, Viewer};
 use escapement_tickwave_format::annotations::{
     self, Analysis, Annotation, Checked, Included, View,
 };
@@ -19,7 +19,7 @@ use escapement_tickwave_format::record::MAX_BUNDLE;
 use escapement_tickwave_import::sidecar;
 
 use crate::annotation_bundle;
-use crate::carry::Opens;
+use crate::carry::{self, Opens};
 use crate::folders::filename;
 use crate::question;
 use crate::sidecar::Sidecar;
@@ -48,13 +48,30 @@ pub const GONE: &str = "The note is no longer in the file";
 pub enum Editing {
     #[default]
     Idle,
-    /// Reading the sidecar; the decoders' change meanwhile is taken in once it is read.
+    /// Reading the sidecar; what changes meanwhile is taken in once it is read.
     Loading {
         pending: Pending<Result<Document, String>>,
-        recipe: Option<Result<String, String>>,
+        changes: Vec<Change>,
     },
     Ready(Box<Document>),
     Failed(String),
+}
+
+/// A change the reader makes elsewhere that the sidecar keeps.
+pub enum Change {
+    /// The decoders, by their `[[decode]]` tables' TOML, or why they can't be written.
+    Decoders(Result<String, String>),
+    /// The errors they expect.
+    Expected(Vec<Expected>),
+}
+
+impl Change {
+    /// Last among `waiting`, in place of one of its kind.
+    fn wait(self, waiting: &mut Vec<Self>) {
+        let alike = |a: &Self| std::mem::discriminant(a) == std::mem::discriminant(&self);
+        waiting.retain(|w| !alike(w));
+        waiting.push(self);
+    }
 }
 
 /// How the document opens, beside the sidecar it reads.
@@ -119,13 +136,13 @@ pub struct Document {
     wrote: Option<Result<(), String>>,
     /// What the last save said, until the next change.
     done: Option<String>,
-    /// Why the decoders' last change didn't go into the sidecar, until the next change.
+    /// Why the last `Change` didn't go into the sidecar, until the next change.
     unwritten: Option<String>,
     /// Where a copy went.
     notice: Option<String>,
     pending: Option<(Pending<Result<Outcome, String>>, After)>,
-    /// The decoders' change that came while another change was under way, taken once it lands.
-    queued: Option<Result<String, String>>,
+    /// Those that came while another change was under way, taken once it lands.
+    queued: Vec<Change>,
     /// A save dialog that is open, and what to write where it says.
     dialog: Option<(Pending<Option<PathBuf>>, Output)>,
     confirm_discard: bool,
@@ -163,6 +180,7 @@ struct Applied {
 enum After {
     Note,
     Decoders,
+    Expected,
     Other,
 }
 
@@ -194,7 +212,7 @@ impl Editing {
         }) {
             Ok(pending) => Self::Loading {
                 pending,
-                recipe: None,
+                changes: vec![],
             },
             Err(error) => Self::Failed(error.to_string()),
         }
@@ -204,13 +222,13 @@ impl Editing {
     pub fn poll(&mut self, ctx: &egui::Context) -> Option<Landed> {
         if let Self::Loading { pending, .. } = self {
             let read = pending.poll()?;
-            let Self::Loading { recipe, .. } = std::mem::take(self) else {
+            let Self::Loading { changes, .. } = std::mem::take(self) else {
                 unreachable!("loading")
             };
             *self = match read {
                 Ok(Ok(mut doc)) => {
-                    if let Some(recipe) = recipe {
-                        doc.take_recipe(ctx, recipe);
+                    for change in changes {
+                        doc.take(ctx, change);
                     }
                     Self::Ready(Box::new(doc))
                 }
@@ -238,13 +256,12 @@ impl Editing {
         }
     }
 
-    /// The decoders as the reader changed them, `recipe` their `[[decode]]` tables' TOML or why
-    /// they can't be written, into the document: once it is read, where it isn't yet. The
-    /// capture reads the sidecar first where nothing has.
-    pub fn take_recipe(&mut self, ctx: &egui::Context, recipe: Result<String, String>) {
+    /// `change` into the document: once it is read, where it isn't yet. The capture reads the
+    /// sidecar first where nothing has.
+    pub fn take(&mut self, ctx: &egui::Context, change: Change) {
         match self {
-            Self::Ready(doc) => doc.take_recipe(ctx, recipe),
-            Self::Loading { recipe: r, .. } => *r = Some(recipe),
+            Self::Ready(doc) => doc.take(ctx, change),
+            Self::Loading { changes, .. } => change.wait(changes),
             Self::Idle | Self::Failed(_) => {}
         }
     }
@@ -330,7 +347,7 @@ impl Document {
             unwritten: None,
             notice: None,
             pending: None,
-            queued: None,
+            queued: vec![],
             dialog: None,
             confirm_discard: false,
         })
@@ -415,7 +432,7 @@ impl Document {
         }
     }
 
-    /// Why the decoders' last change didn't go into the sidecar.
+    /// Why the last change made elsewhere didn't go into the sidecar.
     pub fn unwritten(&self) -> Option<&str> {
         self.unwritten.as_deref()
     }
@@ -488,7 +505,7 @@ impl Document {
             false => Some(from + 1).filter(|&to| to < of),
         };
         if let Some(to) = to {
-            self.apply(ctx, Op::Move { from, to });
+            self.edit(ctx, Op::Move { from, to }, After::Other);
         }
     }
 
@@ -513,13 +530,13 @@ impl Document {
                 }
             }
         };
-        self.start(ctx, op, After::Note);
+        self.edit(ctx, op, After::Note);
     }
 
     /// Takes annotation `id` out of the file, as `put` puts one in.
     pub fn remove(&mut self, ctx: &egui::Context, id: &str) {
         match self.place(id) {
-            Some((index, _)) => self.start(ctx, Op::Remove { index }, After::Note),
+            Some((index, _)) => self.edit(ctx, Op::Remove { index }, After::Note),
             None => self.wrote = Some(Err(GONE.into())),
         }
     }
@@ -538,7 +555,7 @@ impl Document {
     /// Whether a decoders' change waits for the change under way.
     #[cfg(test)]
     pub fn queued(&self) -> bool {
-        self.queued.is_some()
+        !self.queued.is_empty()
     }
 
     /// The sidecar as the viewer reads it now: the document's text, with the baseline's place
@@ -564,66 +581,80 @@ impl Document {
         }
     }
 
-    /// The decoders' change, `recipe` their tables' TOML, into the file's `[[decode]]` tables: at
-    /// once, or once the change under way lands. Where they can't be written as tables, the state
-    /// line says why, as where the file can't take them.
-    fn take_recipe(&mut self, ctx: &egui::Context, recipe: Result<String, String>) {
+    /// `change` into the file: at once, or once the change under way lands. Where it can't be written,
+    /// the state line says why.
+    fn take(&mut self, ctx: &egui::Context, change: Change) {
         if self.pending.is_some() {
-            self.queued = Some(recipe);
-            return;
+            return change.wait(&mut self.queued);
         }
-        let recipe = match recipe {
-            Ok(recipe) => recipe,
-            Err(why) => {
-                self.unwritten = Some(unwritten(&why));
-                return;
+        match change {
+            Change::Decoders(Err(why)) => self.failed(After::Decoders, why),
+            Change::Decoders(Ok(recipe)) => {
+                self.start(
+                    ctx,
+                    After::Decoders,
+                    move |hand, included, header| match has_decoders(
+                        hand, included, &recipe, header,
+                    ) {
+                        true => Ok(hand.to_owned()),
+                        false => with_decoders(hand, included, &recipe, header),
+                    },
+                );
             }
-        };
-        let op = Op::Decode {
-            recipe: Some(recipe),
-            tables: None,
-        };
-        self.start(ctx, op, After::Decoders);
+            Change::Expected(expected) => {
+                self.start(ctx, After::Expected, move |hand, _, header| {
+                    carry::expecting(hand, &expected, header)
+                });
+            }
+        }
     }
 
+    #[cfg(test)]
     fn apply(&mut self, ctx: &egui::Context, op: Op) {
-        let after = match op {
-            Op::Decode { .. } => After::Decoders,
-            _ => After::Other,
-        };
-        self.start(ctx, op, after);
+        match op {
+            Op::Decode {
+                recipe: Some(recipe),
+                ..
+            } => self.take(ctx, Change::Decoders(Ok(recipe))),
+            op => self.edit(ctx, op, After::Other),
+        }
     }
 
-    /// Applies `op` on a worker: the edit, the sidecar's check, then the viewer reads the new
-    /// text, so the plot shows it without a save, and the list is built again.
-    fn start(&mut self, ctx: &egui::Context, op: Op, after: After) {
+    /// Applies `op`, which is `after`'s.
+    fn edit(&mut self, ctx: &egui::Context, op: Op, after: After) {
+        self.start(ctx, after, move |hand, _, _| {
+            edit::edit(hand, &op).map_err(message)
+        });
+    }
+
+    /// Makes `change` of the text, its includes and the header on a worker: the edit, the sidecar's
+    /// check, then the viewer reads the new text, so the plot shows it without a save, and the list
+    /// is built again.
+    fn start(
+        &mut self,
+        ctx: &egui::Context,
+        after: After,
+        change: impl FnOnce(&str, &[Included<'_>], &Header) -> Result<String, String> + Send + 'static,
+    ) {
         let baseline = Arc::clone(&self.baseline);
         let viewer = Arc::clone(&self.viewer);
         let header = Arc::clone(&self.header);
         let hand = self.hand.clone();
         let decoders = after == After::Decoders;
-        let notes_changed = self.notes_changed();
+        // A change of these taken back leaves the text as it was saved, its version too.
+        let back = matches!(after, After::Decoders | After::Expected) && !self.notes_changed();
         self.run(ctx, "apply annotations", after, move || {
-            let edited = match &op {
-                Op::Decode {
-                    recipe: Some(recipe),
-                    ..
-                } if !notes_changed && has_decoders(&baseline, recipe, &header) => {
-                    baseline.hand.clone()
-                }
-                Op::Decode {
-                    recipe: Some(recipe),
-                    ..
-                } => with_decoders(&hand, &baseline.included(), recipe, &header)?,
-                _ => edit::edit(&hand, &op).map_err(message)?,
-            };
+            let included = baseline.included();
+            let mut edited = change(&hand, &included, &header)?;
+            if back && says_alike(&baseline.hand, &edited, &included, &header) {
+                edited.clone_from(&baseline.hand);
+            }
             // The decoders' own tables coming back, or an Apply that changes nothing.
             if edited == hand {
                 return Ok(Outcome::Applied(None));
             }
             let hand = edited;
             baseline.check_size(&hand)?;
-            let included = baseline.included();
             let checked = check(&hand, &included, &header, decoders)?;
             let entries = edit::fields(&hand).map_err(message)?;
             let list = List::build(&entries, checked.annotations);
@@ -681,7 +712,8 @@ impl Document {
     fn failed(&mut self, after: After, why: String) {
         match after {
             After::Note => self.wrote = Some(Err(why)),
-            After::Decoders => self.unwritten = Some(unwritten(&why)),
+            After::Decoders => self.unwritten = Some(unwritten(DECODERS, &why)),
+            After::Expected => self.unwritten = Some(unwritten("Which errors you expect", &why)),
             After::Other => self.problem = Some(why),
         }
     }
@@ -693,10 +725,9 @@ impl Document {
         let after = *after;
         self.pending = None;
         let landed = self.landed(outcome, after);
-        if self.pending.is_none()
-            && let Some(recipe) = self.queued.take()
-        {
-            self.take_recipe(ctx, recipe);
+        if self.pending.is_none() && !self.queued.is_empty() {
+            let next = self.queued.remove(0);
+            self.take(ctx, next);
         }
         landed
     }
@@ -791,10 +822,11 @@ fn in_recording(capture: &Source, viewer: &Viewer) -> Result<(Sidecar, Has), Str
     })
 }
 
-/// What the state line says where the decoders' change didn't go into the sidecar: the web's
-/// words.
-fn unwritten(why: &str) -> String {
-    format!("The decoders' change can't go into the sidecar: {why}")
+const DECODERS: &str = "The decoders' change";
+
+/// What the state line says where `what` didn't go into the sidecar, in the web's words.
+fn unwritten(what: &str, why: &str) -> String {
+    format!("{what} can't go into the sidecar: {why}")
 }
 
 /// `hand` with the decoders of `recipe`, their tables' TOML, in place of its own.
@@ -833,11 +865,21 @@ fn message(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-/// Whether the decoders of `sidecar` are those of `recipe`, their tables' TOML: with its notes as
-/// they are too, the document takes its text back, which an edit there and back needn't give.
-fn has_decoders(sidecar: &Sidecar, recipe: &str, header: &Header) -> bool {
-    let (tables, _) = annotations::analyses(&sidecar.hand, &sidecar.included(), header);
+/// Whether the decoders of the sidecar `hand` are those of `recipe`, their tables' TOML.
+fn has_decoders(hand: &str, included: &[Included<'_>], recipe: &str, header: &Header) -> bool {
+    let (tables, _) = annotations::analyses(hand, included, header);
     Recipe::parse(recipe).is_ok_and(|r| Recipe::from_tables(&tables).is_ok_and(|t| t == r))
+}
+
+/// Whether two sidecars that hold the same notes have the same decoders and open alike: the document
+/// takes its text back then, which an edit there and back needn't give.
+fn says_alike(a: &str, b: &str, included: &[Included<'_>], header: &Header) -> bool {
+    let of = |hand| {
+        let (tables, problems) = annotations::analyses(hand, included, header);
+        let view = annotations::view(hand, header).ok().flatten();
+        (tables, problems, view.unwrap_or_default())
+    };
+    of(a) == of(b)
 }
 
 /// `hand` with its includes resolved against the capture's header, as a change and a write check

@@ -158,7 +158,7 @@ impl Capture {
             cursors: [None; 2],
             tab: None,
             lists: None,
-            expected: vec![],
+            expected: None,
             ..self.stands()
         }
     }
@@ -245,15 +245,18 @@ impl Capture {
                 Some(List::Find | List::Errors) | None => None,
             },
             // Also those of a decoder that is gone, which may come back.
-            expected: (self.decoding.expected().iter())
-                .map(|e| match e.clone() {
-                    Expected::Words(words) => Errors::Words(words),
-                    Expected::Kind { analysis, kind } => Errors::Kind {
-                        decoder: analysis,
-                        kind,
-                    },
-                })
-                .collect(),
+            expected: self.decoding.expects_otherwise().then(|| {
+                let expected = self.decoding.expected().iter().cloned();
+                expected
+                    .map(|e| match e {
+                        Expected::Words(words) => Errors::Words(words),
+                        Expected::Kind { analysis, kind } => Errors::Kind {
+                            decoder: analysis,
+                            kind,
+                        },
+                    })
+                    .collect()
+            }),
         }
     }
 
@@ -269,14 +272,16 @@ impl Capture {
             Lists::Notes => List::Notes,
             Lists::Cursors => List::Cursors,
         }));
-        let expected = (left.expected.iter().cloned()).map(|e| match e {
-            Errors::Words(words) => Expected::Words(words),
-            Errors::Kind { decoder, kind } => Expected::Kind {
-                analysis: decoder,
-                kind,
-            },
-        });
-        self.decoding.expect(expected.collect());
+        if let Some(expected) = left.expected.clone() {
+            let named = expected.into_iter().map(|e| match e {
+                Errors::Words(words) => Expected::Words(words),
+                Errors::Kind { decoder, kind } => Expected::Kind {
+                    analysis: decoder,
+                    kind,
+                },
+            });
+            self.decoding.expect(named.collect());
+        }
         let [a, b] = left.cursors;
         if let Some(a) = a {
             self.cursors.place_a_at(a);

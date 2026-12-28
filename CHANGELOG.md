@@ -422,8 +422,8 @@ edited notes is gone. Close the viewer or open something else while you're writi
 used to lose what you hadn't applied.
 
 There too, you say which errors you expect, with the crossed-out cross at the end of their chip or with a
-right click on one. The viewer keeps that with how you left the recording, so they are still expected when
-you open it again.
+right click on one. They stay expected when you open the recording again. Save them, and they are for
+whoever you send it to.
 
 `/` finds anything: something decoded, a note or a channel, or a time you type, such as `260.3 ms`. N and P
 go to the next row of the open list and the one before. The rows of the list are marked on the strip

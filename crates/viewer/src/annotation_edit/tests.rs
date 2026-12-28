@@ -148,6 +148,7 @@ fn a_copy_of_the_capture_opens_as_the_view_stands() {
         document.opens = Opens {
             channels: channels.iter().map(|c| c.to_string()).collect(),
             window: window.map(|w| (w, axis)),
+            expected: vec![],
         };
         let dest = dir.path().join(name);
         document.write(&ctx, dest.clone(), Output::RecordingCopy, false);
@@ -480,7 +481,7 @@ end = 376700000
     assert_eq!(document.problem(), Some(refused.as_str()), "the edit");
     let swd = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
                inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
-    document.take_recipe(&ctx, Ok(swd.into()));
+    document.take(&ctx, Change::Decoders(Ok(swd.into())));
     settle(&mut document);
     let one_line = words.replace('\n', "; ");
     assert_eq!(
