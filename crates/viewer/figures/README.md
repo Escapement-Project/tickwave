@@ -16,10 +16,10 @@ software GL, and stops the server by its PID.
   change in the frame after the one that takes it.
 - **New data to the screen, following a recording:** from a batch of samples written to the end of
   the first frame whose answer reaches the batch's last sample.
-- **A read of the Measure tab:** from the end of a selection's drag, or from B's click, to
-  the end of the first frame whose lines no longer wait for it, with each frame's CPU time while
-  the read runs. The viewer's log says, each frame, how many of the tab's lines wait and how
-  many it shows. A finished recording brings no new data while a read runs.
+- **A read of the list A to B:** from the end of a drag that sets both, or from B's click, to the
+  end of the first frame whose rows no longer wait for it, with each frame's CPU time while the read
+  runs. The viewer's log says, each frame, how many of the list's rows wait and how many it has. A
+  finished recording brings no new data while a read runs.
 - **Peak memory:** the viewer's VmHWM once the gestures are done.
 
 The times are CLOCK_MONOTONIC's, the same clock in the driver and the programs.
@@ -45,17 +45,17 @@ inputs, 300 ms apart:
 - **Wheel:** a notch in, then out, with Ctrl held, which zooms time in older trees too, so a run
   can compare them.
 - **Arrows:** → then ←, after three notches in, so a short recording leaves the window room to move.
-- **Scale:** a drag on the first row's scale, 40 points under the graph's top, 3 points down then
+- **Scale:** a drag on the first row's scale, 40 points under its top, 3 points down then
   up.
-- **Select:** a Shift-drag across the first row over the whole plot, the Measure tab open,
-  five times (`--repeats`), Escape clearing the last. A drag reads each span it selects on the way,
-  so the last may be read before the release: such a read counts in `read_before_release`, not in
-  the times.
+- **Select:** a Shift-drag across the first row over most of the plot, the list A to B open, five
+  times (`--repeats`), each a hundredth shorter than the last. On a recording of wires alone the
+  last stretch may be read before the release: such a read counts in `read_before_release`, not in
+  the times. What takes every sample always waits for the release.
 - **Cursors:** a click on the first row at the plot's left end for A, then, once its read is in,
-  one at its right end for B, timed from B's click; five times, Escape clearing the last.
+  one near its right end for B, timed from B's click; five times.
 
-`--measured` opens the panel and reads a selection, A and B before the other gestures. B's click
-leaves the plot the keys, so the wheel and the arrows then press nothing, and A stays where it was.
+`--measured` opens the list and has it read before the other gestures. B's click leaves the plot the
+keys, so the wheel and the arrows then press nothing, and A stays where it was.
 
 Without it, a click on the plot comes before the wheel and the arrows. `--x` says where across
 the plot the wheel and the clicks go, 0.4 by default. `--sidecar` opens a sidecar, one with
