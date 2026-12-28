@@ -338,10 +338,10 @@ pub fn unzip(request: &str) -> Result<String, JsError> {
 /// name as it is, `{op: "remove", index}`, `{op: "move", from, to}`, or `{op: "decode",
 /// recipe}` or `{op: "decode", tables}`, which puts a recipe's `[[decode]]` tables, or tables
 /// given as JSON, in place of the file's, or `{op: "view", channels, start, end, expected,
-/// expected_kinds}`, which stores how the recording opens and which errors are expected, or
-/// `{op: "include", file}`, which adds a generator's file. Throws with a message when the edit can't
-/// be made. Needs nothing from `tickwaveConvert`, so a page can call it from a worker that never
-/// converts.
+/// expected_kinds}`, which stores how the recording opens and which errors are expected, `{op:
+/// "persistence", tables}`, which does the same with `[[persistence]]` tables, or `{op: "include",
+/// file}`, which adds a generator's file. Throws with a message when the edit can't be made.
+/// Needs nothing from `tickwaveConvert`, so a page can call it from a worker that never converts.
 #[wasm_bindgen(js_name = editAnnotations)]
 pub fn edit_annotations(text: &str, op: &str) -> Result<String, JsError> {
     escapement_tickwave_format::edit::edit_json(text, op).map_err(js)
