@@ -72,8 +72,8 @@ Every other option goes by the name you gave. If the capture doesn't say an anal
 say it with `--unit`, as in `--unit VBAT=V`.
 
 The recording can have a title too. `--title "First boot"` is what a viewer shows over it, in place
-of the file's name. `--meta firmware=1.2` adds a fact of your own, which the Open page has under
-Details.
+of the file's name. `--meta firmware=1.2` adds a fact of your own, which the Open page has under the
+recording's name, in All details.
 
 ## What was left out
 
@@ -268,7 +268,7 @@ nothing to install. Drop the export's folder or the file on it, and it's convert
 is uploaded. [Getting started](getting-started.md#open-your-capture) goes through it from the
 beginning.
 
-![The Open page on identify-swd's Saleae export, converted: Save identify-swd.tickwave, the view of SWCLK and SWDIO, each with a grip at the left of its name, and beside it the list of the export's channels, each with its name and its Time. digital_3_0 is named SWCLK and digital_3_1 SWDIO, and digital_3_2, with 0 edges, is left out](img/converter/convert-day.webp)
+![The Open page on identify-swd's Saleae export, converted: its name in the corner with Save beside it, the view of SWCLK and SWDIO, each with a grip at the left of its name, and beside it the list of the export's channels, each with its name and its Time. digital_3_0 is named SWCLK and digital_3_1 SWDIO, and digital_3_2, with 0 edges, is left out](img/converter/convert-day.webp)
 
 What you'd type as an option is in the list of channels: which to take, their names and units, and
 the title. For [a sensor, a power or a difference](#a-current-a-power-or-a-difference), press Add a
@@ -276,8 +276,8 @@ channel worked out from these. If an export doesn't say its sample rate, there's
 you can leave that empty to have it worked out.
 
 Save writes the recording, with the same code as the command has in it. It then opens in place of
-the capture. Shape again, in the menu beside Save, takes you back to the capture with your settings
-as they were.
+the capture. Shape again, under the recording's name, takes you back to the capture with your
+settings as they were.
 
 ### Moving and trimming in the view
 
@@ -295,10 +295,10 @@ as they were.
 
 ### Setting it up like the last one
 
-If you capture the same board again, you don't have to name everything a second time. Choose Use the
-setup of a recording… from the menu beside Save, and pick one you saved before. The capture takes
-over its names, units, order and decoders. It matches channels by what the instrument calls them,
-such as `digital_3`, and the page says how many it knew.
+If you capture the same board again, you don't have to name everything a second time. Press the
+capture's name, choose Take names and decoders from a recording…, and pick one you saved before. The
+capture takes over its names, units, order and decoders. It matches channels by what the instrument
+calls them, such as `digital_3`, and the page says how many it knew.
 
 ### Notes and decoders on a capture
 
@@ -310,10 +310,11 @@ items their names once you've saved.
 
 ### Adding another capture
 
-Add…, in the bar, puts a second capture or recording on the same time axis. Drag the grip by its
-name to line it up with the first, or type a time under Aligned by. Save then
-[merges](#merging-recordings) them. If you want a decoder on the result, save first, because the
-page decodes one file at a time.
+Press the capture's name and choose Add a recording to this one…, or drop the file on the view. A
+folder has an entry of its own, Add a Logic 2 export to this one…. Both are then on the same time
+axis. Drag the grip by its name to line it up with the first, or type a time under Aligned by. Save
+then [merges](#merging-recordings) them. If you want a decoder on the result, save first, because
+the page decodes one file at a time.
 
 ### Large captures
 
@@ -490,8 +491,8 @@ If you have more than one viewer open, name the recording: `tickwave viewing uar
 recipe](#keeping-the-settings-in-a-file).
 
 You can tell when it has happened. From the first time a program asks, an eye stays on the app's
-toolbar, or beside Edit annotations on a page, until you close it. The recording's details say when
-it was last read.
+toolbar, or beside the recording's name on a page, until you close it. The recording's details say
+when it was last read.
 
 The exit status says what the command found:
 

@@ -29,9 +29,9 @@ export function trimRecording(source: WasmSource, file: File, ask: Omit<TrimAsk,
       const { keep, tail } = await run({ op: "bundle", file, files: { [hand.name]: hand.text } }, "bundled");
       from = new File([file.slice(0, keep), tail], file.name);
     } else if (hand) {
-      const names = (await includesOf({ text: hand.text, where: hand.name })).filter(isFileName);
-      const read = await Promise.all(names.map((n) => included(n, shown.files, signal).catch(() => (unread.push(n), null))));
-      sidecar = [new File([hand.text], hand.name), ...read.filter((f) => f !== null)];
+      const read = await includedBy(hand, shown.files, signal);
+      unread.push(...read.unread);
+      sidecar = [new File([hand.text], hand.name), ...read.files];
     }
     let [total, done] = [0, 0];
     const { file: part, trimmed } = await run({ op: "trim", file: from, sidecar, ask }, "trimmed", (m) => {
@@ -61,6 +61,14 @@ async function handOf(source: WasmSource, file: File, { files, hand, recipe }: S
 async function tomlOf(files: SidecarFiles, signal: AbortSignal): Promise<{ readonly name: string; readonly text: string }> {
   const file = files.kind === "served" ? await served(files.toml, fileNameOf(files.toml), signal) : files.files.find((f) => f.name.endsWith(".toml"))!;
   return { name: file.name, text: await file.text() };
+}
+
+/** What the hand-written file `hand` includes of `files`, and the names of what couldn't be read. */
+export async function includedBy(hand: { readonly name: string; readonly text: string }, files: SidecarFiles | null, signal: AbortSignal): Promise<{ files: File[]; unread: string[] }> {
+  const names = (await includesOf({ text: hand.text, where: hand.name })).filter(isFileName);
+  const unread: string[] = [];
+  const read = await Promise.all(names.map((n) => included(n, files, signal).catch(() => (unread.push(n), null))));
+  return { files: read.filter((f) => f !== null), unread };
 }
 
 /** The file `name` beside the hand-written one, which includes it. */

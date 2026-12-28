@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test, expect, type Page, type TestInfo } from "@playwright/test";
+import { notesBeside } from "./lists.ts";
 
 /** Serves the merge beside the fixtures as merged.tickwave, and `annotation`, a TOML table's lines,
  * as its sidecar. */
@@ -38,6 +39,6 @@ test("the annotation editor lists times to the finest source's tick", async ({ p
   // 120,007 and 360,011 ticks are 10.00058 and 30.00092 µs.
   await merged(page, info, 'id = "one"\nstart = 120007\nend = 360011\nlabel = "a note"');
   await page.goto("/dist/site/open.html?src=fixtures/merged.tickwave&annotations=fixtures/merged.annotations.toml");
-  await page.getByRole("button", { name: "Edit annotations" }).first().click({ timeout: 20_000 });
+  await notesBeside(page);
   await expect(page.locator(".when")).toHaveText(["10.001\u00a0µs to 30.001\u00a0µs"]);
 });

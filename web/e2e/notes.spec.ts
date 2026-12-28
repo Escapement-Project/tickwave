@@ -1,6 +1,7 @@
 // What a reader sees of a note without the editor: at the pointer, and in the shelf.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { notesBeside } from "./lists.ts";
 import { details, noted } from "./shelf.ts";
 
 const SITE = "/dist/site/";
@@ -51,7 +52,7 @@ test("a note says its time, its label and its text at the pointer, and in the sh
 test("on a phone a note pressed while the page lists the notes opens on the card, and the page stays where it is", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const { view, x, y } = await atNote(page);
-  await page.locator("#edit").click();
+  await notesBeside(page);
   await expect(page.locator("#notes .pick").first()).toBeVisible();
   const before = await page.evaluate(() => scrollY);
   await page.mouse.click(x, y);

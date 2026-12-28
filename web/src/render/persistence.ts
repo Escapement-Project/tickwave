@@ -12,6 +12,7 @@ import type { Ratio } from "../source.ts";
 import { timeAxis } from "./axis.ts";
 import { clear } from "./canvas.ts";
 import { fitName } from "./fit.ts";
+import { NAME_X } from "./listed.ts";
 import { drawMarks, flagsOf, type Flag } from "./marks.ts";
 import { swatchLength } from "./overlay.ts";
 import { KEY_SWATCH } from "./plot.ts";
@@ -59,6 +60,9 @@ const AXIS_HEIGHT = 24;
 const RIGHT_PAD = 10;
 const KEY_GAP = 4;
 const MARKS_GAP = 10;
+/** Where a name starts, and what it leaves free before the plot. */
+const NAME_AT = 6;
+const NAME_ROOM = 4;
 const SELECTION_BAR = 4;
 const ROWS_TOP = 6;
 /** Room above an analog row that isn't the first, for its top label. */
@@ -74,6 +78,9 @@ export class PersistencePlot {
   readonly #ctx: CanvasRenderingContext2D;
   palette: Palette | null = null;
   readonly labelPx: number;
+  /** The least the names column takes, CSS px: that of a view's rows, whose names' place it then
+   * takes too. */
+  column = 0;
   /** The analog row's label: the table's own, else the row's traces' channel names joined. */
   label = "";
   traces: readonly PersistTrace[] = [];
@@ -175,7 +182,7 @@ export class PersistencePlot {
       right = Math.max(right, this.#marksRoom(r, shared));
     }
     const gutter = left + (right > 0 ? MARKS_GAP + right : 0);
-    const plotLeft = Math.ceil(Math.min(Math.max(gutter + 14, 40), Math.max(40, width * 0.3)));
+    const plotLeft = Math.max(this.column, this.#nameX - NAME_AT + Math.ceil(Math.min(Math.max(gutter + 14, 40), Math.max(40, width * 0.3))));
     const lineH = this.labelPx + 3;
     const least = laid.map((r) => {
       const own = r.digital ? LEAST.digital : LEAST.analog;
@@ -360,6 +367,11 @@ export class PersistencePlot {
     ctx.restore();
   }
 
+  /** Where a row's name starts. */
+  get #nameX(): number {
+    return this.column > 0 ? NAME_X : NAME_AT;
+  }
+
   /** The names column, each row's in its middle: a digital row's name; the analog row's label over
    * a key a trace, and its marks at the column's right. */
   #drawNames(l: PersistLayout, p: Palette): void {
@@ -369,6 +381,7 @@ export class PersistencePlot {
     const axisFont = this.#font(AXIS_PX);
     const lineH = this.labelPx + 3;
     const shared = this.scale === "shared";
+    const left = this.#nameX;
     for (const r of l.rows) {
       const marks = this.#marks(r, shared);
       ctx.font = axisFont;
@@ -389,22 +402,22 @@ export class PersistencePlot {
       }
       // The names take the room the marks leave them, as the column was laid out.
       const marksWidth = this.#marksRoom(r, shared);
-      const room = l.plotLeft - 10 - (marksWidth > 0 ? marksWidth + MARKS_GAP : 0);
+      const room = l.plotLeft - left - NAME_ROOM - (marksWidth > 0 ? marksWidth + MARKS_GAP : 0);
       const y0 = r.top + (r.height - this.#lines(r) * lineH) / 2;
       ctx.textAlign = "left";
       ctx.font = nameFont;
       ctx.fillStyle = p.ink2;
       const named = fitName(r.digital ? this.traces[r.traces[0]].name : this.label, room, (t) => this.measure(t, nameFont));
-      if (named) ctx.fillText(named, 6, y0 + lineH - 3, room);
+      if (named) ctx.fillText(named, left, y0 + lineH - 3, room);
       if (r.digital) continue;
       let line = 2;
       ctx.font = keyFont;
       for (const k of r.traces) {
         const base = y0 + line * lineH - 3;
-        this.#drawSwatch(k, 6, base - 4, p);
-        const x = 6 + this.#swatch(k) + KEY_GAP;
-        const name = fitName(this.traces[k].name, room - (x - 6), (t) => this.measure(t, keyFont));
-        if (name) ctx.fillText(name, x, base, room - (x - 6));
+        this.#drawSwatch(k, left, base - 4, p);
+        const x = left + this.#swatch(k) + KEY_GAP;
+        const name = fitName(this.traces[k].name, room - (x - left), (t) => this.measure(t, keyFont));
+        if (name) ctx.fillText(name, x, base, room - (x - left));
         line++;
       }
     }

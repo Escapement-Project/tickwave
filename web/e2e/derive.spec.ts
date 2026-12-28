@@ -6,8 +6,8 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fromPageMenu } from "./menus.ts";
-import { channelsBeside } from "./lists.ts";
+import { fromName } from "./corner.ts";
+import { channelsBeside, notesBeside } from "./lists.ts";
 import { addNote } from "./note.ts";
 import { tickwaveCommand } from "../test/cli.ts";
 
@@ -122,7 +122,7 @@ test("the window, a trim, a note and a decoder stay as a channel is added", asyn
   await expect.poll(() => view.evaluate((v) => (v as unknown as { window: { start: number } }).window.start)).toBe(1000);
   await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
-  await addNote(page, view, "here");
+  await addNote(view, "here");
   await expect(page.locator("#notes")).toContainText("here");
   await channelsBeside(page);
   await amps(page);
@@ -130,7 +130,7 @@ test("the window, a trim, a note and a decoder stay as a channel is added", asyn
   await expect.poll(() => view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window)).toEqual({ start: 1000, end: 9000 });
   await expect(page.getByLabel("Keep analog_1 from")).toHaveValue(/^5\.0*\sµs$/);
   await expect.poll(() => view.evaluate((v) => (v as unknown as { shape: Record<string, { keep: { from: number } | null }> }).shape.analog_1?.keep?.from ?? null)).not.toBeNull();
-  await page.getByRole("button", { name: "Edit annotations" }).click();
+  await notesBeside(page);
   await expect(page.locator("#notes")).toContainText("here");
   await expect(page.locator("#problem")).toBeHidden();
 });
@@ -212,7 +212,7 @@ test("a recording added takes a channel's new name along, leaves out one not tak
   expect(info).toMatch(/^ {2}AMPS +derived, .*VSENSE/m);
   expect(info).not.toMatch(/^ {2}(I|SPARE) /m);
 
-  await fromPageMenu(page, "stage", "Shape again");
+  await fromName(page, "Shape again");
   await expect(page.locator("#channels tr.input")).toHaveCount(2);
   await page.getByRole("button", { name: "Remove identify-swd.tickwave" }).click();
   await expect(row(page, "I").locator("input.name")).toHaveValue("AMPS");

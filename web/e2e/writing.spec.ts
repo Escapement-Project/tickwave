@@ -4,8 +4,9 @@
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
+import { fromName } from "./corner.ts";
 import { notesBeside } from "./lists.ts";
-import { asks, channel, ends, form, id, kind, label, press, put, text, typeEnd, wrong } from "./note.ts";
+import { asks, channel, ends, form, id, kind, label, noteButton, press, put, text, typeEnd, wrong } from "./note.ts";
 import { rowMiddle } from "./rows.ts";
 import { details, inHead, list, openList, rows, tool } from "./shelf.ts";
 
@@ -170,7 +171,7 @@ test("A and B are the ends of a note being written, however they move, and the l
   await notesBeside(page);
   await settled(view);
   const plain = await lane(view);
-  await page.getByRole("button", { name: "New annotation" }).click();
+  await noteButton(view).click();
   await expect.poll(() => lane(view)).not.toBe(plain);
   const begun = await lane(view);
   await typeEnd(view, "A", "100 ms");
@@ -269,10 +270,7 @@ test("whatever would take the card from a note being written asks first, and doe
       await notesBeside(page);
       await page.locator("#notes .pick").first().click();
     }, () => expect(heading(view)).toHaveText("The first")],
-    ["another note", async () => {
-      await notesBeside(page);
-      await page.getByRole("button", { name: "New annotation" }).click();
-    }, () => expect(label(view)).toHaveValue("")],
+    ["Note pressed again", () => noteButton(view).click(), () => expect(form(view)).toBeHidden()],
   ];
   for (const [way, go, went] of ways) {
     await test.step(way, async () => {
@@ -339,7 +337,7 @@ test("a note with no kind is one of those that have none, which its arrows go th
   const view = await open(page, `src=../../${UART}&annotations=fixtures/uart.annotations.toml`);
   await notesBeside(page);
   for (const [says, from, to] of [["One", "100 us", "110 us"], ["Two", "200 us", "210 us"]] as const) {
-    await page.getByRole("button", { name: "New annotation" }).click();
+    await noteButton(view).click();
     await typeEnd(view, "A", from);
     await typeEnd(view, "B", to);
     await label(view).fill(says);
@@ -372,7 +370,7 @@ test("what the plot says of its keys goes with the focus, by a press elsewhere t
 test("the figures under More are those of the wire over the note as its ends stand, and the one pressed is on its card", async ({ page }) => {
   const view = await open(page, SWD);
   await notesBeside(page);
-  await page.getByRole("button", { name: "New annotation" }).click();
+  await noteButton(view).click();
   await typeEnd(view, "A", "377 ms");
   await typeEnd(view, "B", "377.15 ms");
   await label(view).fill("The read");
@@ -473,7 +471,6 @@ test("the list of notes stands beside one being written, and shows the one it ta
 
 test("on a phone the page comes back up to the form, and to a note it lists, clear of its header", async ({ page }) => {
   const view = await open(page, SWD, 390, 844);
-  await notesBeside(page);
   // Once the shelf has risen to where it stays, and the header is back.
   const under = (part: Locator) =>
     part.evaluate((e) => {
@@ -483,12 +480,16 @@ test("on a phone the page comes back up to the form, and to a note it lists, cle
       return moving || top !== 0 ? null : e.getBoundingClientRect().top - bottom;
     });
   const far = page.locator("#notes .pick").nth(14);
-  for (const [pressed, part] of [
-    [page.getByRole("button", { name: "New annotation" }), details(view).locator(".who.of-form")],
-    [far, heading(view)],
+  const pressFar = async () => {
+    await notesBeside(page);
+    await far.evaluate((e) => e.scrollIntoView({ block: "start" }));
+    await far.click();
+  };
+  for (const [go, part] of [
+    [() => fromName(page, "Write a note"), details(view).locator(".who.of-form")],
+    [pressFar, heading(view)],
   ] as const) {
-    await pressed.evaluate((e) => e.scrollIntoView({ block: "start" }));
-    await pressed.click();
+    await go();
     await expect(part).toBeVisible();
     await expect.poll(() => under(part)).not.toBe(null);
     const by = await under(part);

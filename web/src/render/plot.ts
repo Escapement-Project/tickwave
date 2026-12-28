@@ -1502,8 +1502,8 @@ export class Plot {
     });
   }
 
-  /** Who a decode has shown driving `channel`, each in the look its paint has: once one has, it
-   * stays, so the names after it hold their places. */
+  /** Who drives `channel`, each in the look its paint has: as the sidecar's annotations say, and as a
+   * decode has shown. Once one has, it stays, so the names after it hold their places. */
   #drivers(channel: string): { name: string; label: string; colour: string; dash: readonly number[] | null; weight: number }[] {
     const { specs, paint } = this.decoded;
     if (this.#painted.specs !== specs) this.#painted = { specs, by: new Map() };
@@ -1512,15 +1512,28 @@ export class Plot {
     for (const { roles, spans } of paint.get(channel) ?? []) {
       for (const span of spans) for (let i = 0; i < span.length; i += 3) if (roles[span[i]] !== undefined) names.add(roles[span[i]]);
     }
-    if (names.size === 0) return [];
+    const noted = this.#painters(channel);
+    if (names.size + noted.size === 0) return [];
     const parts = this.#rolesWithDecoded().flatMap(({ name, label }) => {
-      const look = names.has(name) ? this.lookOf(name) : null;
+      const look = names.has(name) || noted.has(name) ? this.lookOf(name) : null;
       return look ? [{ name, label, colour: look.colour, dash: look.dash, weight: this.palette!.lineWeight + look.weight }] : [];
     });
     // Roles that draw alike have nothing to tell apart.
     const looks = new Set(parts.map((k) => `${k.colour} ${k.weight} ${k.dash?.join(" ")}`));
     return parts.length > 1 && looks.size === 1 ? [] : parts;
   }
+
+  /** The roles the annotations paint `channel` with. */
+  #painters(channel: string): ReadonlySet<string> {
+    const list = this.annotations?.list ?? [];
+    if (this.#noted.list !== list) this.#noted = { list, by: new Map() };
+    let names = this.#noted.by.get(channel);
+    if (!names) this.#noted.by.set(channel, (names = new Set(list.flatMap((a) => (a.paint !== null && a.end !== null && covers(a, channel) ? [a.paint] : [])))));
+    return names;
+  }
+
+  /** What `#painters` last gave, and the annotations it gave it for. */
+  #noted: { list: readonly Annotation[]; by: Map<string, ReadonlySet<string>> } = { list: [], by: new Map() };
 
   /** The roles `#drivers` has seen paint each channel, and the tracks they were seen for. */
   #painted: { specs: Decoded["specs"]; by: Map<string, Set<string>> } = { specs: [], by: new Map() };

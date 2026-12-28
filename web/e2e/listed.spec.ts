@@ -309,10 +309,9 @@ test.describe("of more rows than it is high", () => {
     expect((await box(view)).high).toBe(0);
     await page.evaluate((y) => scrollTo(0, scrollY + y), (await plotTop(view)) + 60);
     await expect.poll(async () => (await head(view))?.ink ?? 0).toBeGreaterThan(100);
-    // The toolbar, the strip and the axis under each other, from the window's top.
+    // The strip and the axis under each other, from the window's top.
     const over = (await view.locator(".over").boundingBox())!;
-    expect(over.y).toBeGreaterThanOrEqual(0);
-    expect(over.y).toBeLessThan(60);
+    expect(over.y).toBe(0);
     expect((await head(view))!.top).toBeCloseTo(over.y + over.height, 0);
   });
 });

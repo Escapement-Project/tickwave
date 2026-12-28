@@ -6,7 +6,6 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { holdable, hold, letGo, waiting } from "./held-decode.ts";
-import { fromMenu } from "./menus.ts";
 import { rowNames } from "./rows.ts";
 import { count, details, entry, find, inHead, list, openList, pressAsItGrows, risen, rows, says, shelf, traces } from "./shelf.ts";
 
@@ -71,7 +70,7 @@ const places = (view: Locator) => view.evaluate((v) => {
   const root = v.shadowRoot!;
   const top = root.querySelector(".viewer")!.getBoundingClientRect().top;
   const at = (e: Element) => { const r = e.getBoundingClientRect(); return [r.x, r.y - top, r.width, r.height].map((n) => Math.round(n * 2) / 2).join(" "); };
-  return [root.querySelector(".drawing")!, ...root.querySelectorAll(".toolbar button, .foot button .name")].filter((e) => e.getClientRects().length > 0).map(at);
+  return [root.querySelector(".drawing")!, ...root.querySelectorAll(".corner button, .foot button .name")].filter((e) => e.getClientRects().length > 0).map(at);
 });
 /** The row at place `n` of the list, from 1. */
 const row = (view: Locator, n: number) => list(view).locator(`[role=option][aria-posinset="${n}"]`);
@@ -125,7 +124,7 @@ test("the foot stands closer, then leaves its names off, and then scrolls, fadin
   await expect(foot).not.toHaveClass(/\bafter\b/);
 });
 
-test("a press on an entry opens its list, another entry's takes its place, and a second press shuts it: the rows, the toolbar and the foot's buttons stay where they are", async ({ page }) => {
+test("a press on an entry opens its list, another entry's takes its place, and a second press shuts it: the rows, the corner and the foot's buttons stay where they are", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   // Low on the page, so there is room above the view for what it grows by.
   const view = await open(page, `src=${RECORD}&${READ}&style=${encodeURIComponent("margin: 400px 0")}`);
@@ -176,10 +175,21 @@ test("a view at the window's top grows down for the shelf: its rows stay on scre
   expect(await page.evaluate(() => scrollY)).toBe(y);
 });
 
+test("a view that grows for the shelf goes up no further than the page's own header, where its strip stops", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const view = await open(page, `src=${RECORD}&${READ}&style=${encodeURIComponent("margin: 100px 0 1500px; --tickwave-toolbar-top: 60px")}`);
+  await expect.poll(() => entries(view)).toHaveLength(5);
+  const top = async () => (await view.locator('[part~="viewer"]').boundingBox())!.y;
+  expect(await top()).toBeGreaterThan(80);
+  await entry(view, "wire").click();
+  await expect(rows(view).first()).toBeVisible();
+  expect(await top()).toBeCloseTo(60, 0);
+});
+
 test("the row of an item selected scrolls into sight over the shelf; shut, the rows stand where they stood", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   // Its rows are more than the view holds without the shelf, too.
-  const view = await open(page, `src=fixtures/spi.tickwave&style=${encodeURIComponent("height: 400px")}`, SPI);
+  const view = await open(page, `src=fixtures/spi.tickwave&style=${encodeURIComponent("height: 370px")}`, SPI);
   const box = view.locator(".stage > .scroll");
   const at = () => box.evaluate((b) => b.scrollTop);
   const hidden = () => box.evaluate((b) => b.scrollHeight - b.clientHeight);
@@ -193,7 +203,7 @@ test("the row of an item selected scrolls into sight over the shelf; shut, the r
   await expect.poll(at).toBe(0);
 });
 
-test("only an open view has a foot: a closed one, an inset and a view through persistence have none, and none is printed", async ({ page }) => {
+test("only an open view has a foot, a persistence view's too: a closed one and an inset have none, and none is printed", async ({ page }) => {
   await page.goto(`${VIEW}?near&src=${PLAIN}&annotations=fixtures/persistence.annotations.toml&${READ}`);
   const view = page.locator("#v");
   const foot = view.locator('[part~="foot"]');
@@ -212,8 +222,8 @@ test("only an open view has a foot: a closed one, an inset and a view through pe
   await page.emulateMedia({ media: "screen" });
   await expect(shelf(view)).toBeVisible();
   await view.evaluate((v) => v.setAttribute("persistence", "times"));
-  await expect(foot).toBeHidden();
   await expect(shelf(view)).toBeHidden();
+  await expect(foot).toBeVisible();
 });
 
 test("over a recording with nothing to decode the foot has the find and the time between two wires, and no decode loads until + Row adds a decoder", async ({ page }) => {
@@ -752,8 +762,8 @@ test("a list answered while its view is hidden shows its rows once it shows agai
 });
 
 for (const [what, start] of [
-  ["Add decoder… opened and put away", async (page: Page, view: Locator) => {
-    await fromMenu(view, "toolbar", "Add decoder…");
+  ["the list of decoders opened and put away", async (page: Page, view: Locator) => {
+    await view.locator('[part~="add-row"]').click();
     await expect(view.locator("dialog.decoder-dialog input.find")).toBeFocused();
     await page.keyboard.press("Escape");
   }],

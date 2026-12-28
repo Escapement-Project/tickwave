@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-Share on the Open page gives a link to the stretch on screen. It gave the address the page was
-opened with.
+Send on the Open page gives a link to the stretch on screen, or the file to download, and says what
+goes along with each. Share gave the address the page was opened with.
 
 `tickwave convert csv` converts a table of text with a column of times, as oscilloscopes, Logic 2
 and many other tools export. A column of 0s, 1s and Xs is a digital channel, and one of other
@@ -94,6 +94,16 @@ to set a limit, and the pairs over it are red, a press away from a list of their
 bar, a row, or the shortest, the median or the longest goes to that pair, and the cursors stay where
 they are. "Time between two wires" at the foot opens the same list without cursors, on any two wires
 or on one, for a clock's periods. Copy and Download take the table.
+
+The Open page has no bar any more, and an open view no toolbar. The corner at the upper left has the
+way back, the whole recording and Note. On the Open page it also has the recording's name, which
+drops down what the recording is and what you can do with it, Save while something isn't saved, and
+Send. In an article, a ⋯ there has the picture, the export and the keys. What the decode record gives
+of a decoder shows as you point at the decoder's name.
+
+For pages that style the element, the parts `toolbar`, `toolbar-menu-button`, `toolbar-menu` and
+`record-line` are gone, and `corner`, `corner-menu-button`, `corner-menu`, `note-button` and
+`keys-dialog` are new. `--tickwave-toolbar-top` says how far under the window's top the strip stops.
 
 The stepper is gone from the web viewer's toolbar, with its dropdown of kinds. N and P, and the arrows
 on the card of what's selected, go to the one before and the one after.

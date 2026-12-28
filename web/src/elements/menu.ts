@@ -148,7 +148,7 @@ export class Menu extends Popover {
   #entries: HTMLElement[] = [];
   readonly #runs = new Map<HTMLElement, () => void>();
 
-  /** `place` names the surface it is on ("toolbar", "selected", ...): the button's and the list's
+  /** `place` names the surface it is on ("corner", "selected", ...): the button's and the list's
    * parts carry it. `of` is what its entries are about, over them. */
   constructor(place: string, name: string, items: () => readonly MenuItem[], boundary: () => Element | null, of: () => string | null = () => null) {
     const button = el("button", "menu-button", "⋯");

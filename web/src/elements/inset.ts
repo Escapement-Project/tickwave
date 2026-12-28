@@ -328,6 +328,7 @@ export class TickwaveInset extends TickwaveElement {
       plotBox: this.#frame,
       viewer: this.root.querySelector("figure")!,
       key: this.#key,
+      brief: false,
       readout: () => null,
       // The annotation's, where the inset showed one; else the table's rows' own.
       height: () => (this.#annotation && this.#plot.layout ? this.#frame.getBoundingClientRect().height : null),
@@ -347,6 +348,8 @@ export class TickwaveInset extends TickwaveElement {
       shownName: (name) => this.#plot.shownName({ name }),
       // Its foot's line holds the key alone, on as many lines as it needs.
       fitKey: () => {},
+      counted: () => {},
+      column: () => 0,
       timelineKey: () => this.#renderKey(),
       laid: () => {},
       label: (said) => {
