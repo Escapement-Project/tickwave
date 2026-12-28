@@ -35,7 +35,7 @@ pub const FORMAT: &str = "tickwave-annotations/1";
 /// annotation, a role, a `measure`, `[view]`, a `[[decode]]` table, an `[[overlay]]` table or one
 /// of its traces, a `[[persistence]]` table, its `paint` or one of its traces, and `measure`s of a
 /// `what` it doesn't know, which it leaves out (ANNOTATIONS.md, "Versions").
-const MINOR: u32 = 3;
+const MINOR: u32 = 4;
 
 /// The minor version a format names, `FORMAT` itself being minor 0: None for any other format.
 pub(crate) fn minor(format: &str) -> Option<u32> {
@@ -943,7 +943,7 @@ pub fn view(hand: &str, header: &Header) -> Result<Option<View>, Vec<String>> {
         Ok(file) => file
             .view
             .as_ref()
-            .map(|v| view::view(v, header))
+            .map(|v| view::view(v, &file.format, header))
             .transpose(),
         Err(e) => Err(vec![format!("the TOML file: {e}")]),
     }
@@ -1026,7 +1026,7 @@ pub fn view_json(hand: &str, header: &Header) -> Result<Option<View>, Vec<String
         Ok(file) => file
             .view
             .as_ref()
-            .map(|v| view::view(v, header))
+            .map(|v| view::view(v, &file.format, header))
             .transpose(),
         Err(e) => Err(vec![format!("the TOML file: {e}")]),
     }
@@ -1896,7 +1896,9 @@ fn check_head<'a>(
             .into_iter()
             .map(|p| (Owner::Sidecar, p)),
     );
-    if let Some(Err(view_problems)) = file.view.as_ref().map(|v| view::view(v, header)) {
+    if let Some(Err(view_problems)) =
+        (file.view.as_ref()).map(|v| view::view(v, &file.format, header))
+    {
         problems.extend(view_problems.into_iter().map(|p| (Owner::Sidecar, p)));
     }
     // A reader leaves out an analysis, an overlay or a persistence view that breaks a rule, and

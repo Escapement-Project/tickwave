@@ -1,0 +1,79 @@
+//! What a thread of its own reads of a viewer's recording, however long that takes. It reads a
+//! copy, so neither the plot's queries nor a snapshot or a move waits for it.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+use escapement_tickwave_view::Recording;
+
+use super::Viewer;
+
+/// What is read in parts: dropped, it is read no further.
+pub(crate) struct Alone<T> {
+    parts: Receiver<T>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl<T> Alone<T> {
+    /// The parts read since the last look, and whether there are no more to come.
+    pub(crate) fn take(&self) -> (Vec<T>, bool) {
+        let mut parts = Vec::new();
+        loop {
+            match self.parts.try_recv() {
+                Ok(part) => parts.push(part),
+                Err(ended) => return (parts, ended == TryRecvError::Disconnected),
+            }
+        }
+    }
+}
+
+impl<T> Drop for Alone<T> {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Has a frame drawn as it goes, by a panic too.
+struct Repaints(egui::Context);
+
+impl Drop for Repaints {
+    fn drop(&mut self) {
+        self.0.request_repaint();
+    }
+}
+
+impl Viewer {
+    /// Has a thread `read` the recording as `read_as` says it is read now, and give what it reads
+    /// a part at a time. A frame is drawn after each, and once it ends.
+    pub(crate) fn alone<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&Recording, &AtomicBool, &dyn Fn(T)) + Send + 'static,
+    ) -> Alone<T> {
+        let (send, parts) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let alone = Alone {
+            parts,
+            cancel: Arc::clone(&cancel),
+        };
+        let shared = Arc::clone(&self.shared);
+        let (_, _, moves) = self.read_as();
+        let read = move || {
+            // It goes last, so that the frame it asks for finds how this ended.
+            let repaints = Repaints(shared.ctx.clone());
+            let send = send;
+            let copy = shared.read().moved(&moves);
+            drop(shared);
+            let Ok(recording) = copy else { return };
+            read(&recording, &cancel, &|part| {
+                if send.send(part).is_ok() {
+                    repaints.0.request_repaint();
+                }
+            });
+        };
+        // One that can't start has ended, with nothing read.
+        let thread = std::thread::Builder::new().name("tickwave table".into());
+        _ = thread.spawn(read);
+        alone
+    }
+}

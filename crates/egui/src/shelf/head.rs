@@ -180,7 +180,7 @@ fn kinds(state: &ShelfState, scene: &Scene<'_>, open: &List, lane: Option<usize>
     match open {
         List::Find => true,
         List::Errors => scene.analyses.len() > 1,
-        List::Notes => false,
+        List::Notes | List::Cursors => false,
         List::Decoder(id) => {
             let all = lane.map_or(0, |k| scene.analyses[k].schema.kinds.len());
             let hidden = state.narrow.get(id).map_or(0, |n| n.hidden.len());
@@ -283,6 +283,7 @@ impl Head<'_> {
             List::Find => "found",
             List::Errors => "errors",
             List::Notes => "notes",
+            List::Cursors => "A to B",
             List::Decoder(_) => self.lane.map_or("", |k| self.scene.analyses[k].name),
         }
     }
@@ -292,6 +293,7 @@ impl Head<'_> {
             List::Find => Mark::Find,
             List::Errors => Mark::Error,
             List::Notes => Mark::Note,
+            List::Cursors => Mark::Ruler,
             List::Decoder(_) if self.narrow().is_some_and(|n| n.lines.is_some()) => Mark::Text,
             List::Decoder(_) => Mark::Decoder,
         }

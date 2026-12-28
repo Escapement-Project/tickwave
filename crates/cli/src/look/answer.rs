@@ -314,6 +314,9 @@ pub struct Counts {
     pub waits: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub faults: Option<u64>,
+    /// I2C's transfers that a repeated START ends, in place of a STOP.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joined: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]

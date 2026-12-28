@@ -31,6 +31,8 @@ pub(super) enum Mark {
     After,
     /// To what an item is part of.
     Up,
+    /// From fall to fall, as `Up` is from rise to rise.
+    Fall,
     /// Kept beside the next.
     Pin,
     /// An error that the reader expects.
@@ -114,6 +116,11 @@ const STOPWATCH: &[&[[f32; 2]]] = &[
 ];
 
 /// A drawing's strokes, each through its points.
+const FALL: &[&[[f32; 2]]] = &[
+    &[[8.0, 2.5], [8.0, 13.0]],
+    &[[4.0, 9.0], [8.0, 13.0], [12.0, 9.0]],
+];
+
 fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
     match mark {
         Mark::Error | Mark::Shut => &[&[[3.5, 3.5], [12.5, 12.5]], &[[12.5, 3.5], [3.5, 12.5]]],
@@ -162,6 +169,7 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
         Mark::Before => &[&[[10.0, 3.5], [5.5, 8.0], [10.0, 12.5]]],
         Mark::After => &[&[[6.0, 3.5], [10.5, 8.0], [6.0, 12.5]]],
         Mark::Down => &[&[[3.5, 6.0], [8.0, 10.5], [12.5, 6.0]]],
+        Mark::Fall => FALL,
         Mark::Up => &[
             &[[8.0, 13.5], [8.0, 3.0]],
             &[[4.0, 7.0], [8.0, 3.0], [12.0, 7.0]],

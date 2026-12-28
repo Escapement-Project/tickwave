@@ -234,9 +234,11 @@ which, and what's unlike the rest, with the channels whose edges are beside it. 
 UART, SWD, I2C or CAN, it gives the command that decodes it. `--json` gives the same to a script, and
 ANSWERS.md says what each key is, for `edges` and `measure` too.
 
-`tickwave look works.vcd --against fails.vcd` says what differs between two captures, such as those
-of a board that works and one that doesn't: how long one edge comes after another, what a bus
-answers, how fast a clock runs, and what one channel does in only one of them.
+`tickwave look works.vcd --against fails.vcd` says what differs between two captures, such as those of a
+board that works and one that doesn't: how long one edge comes after another, what a bus answers, how
+fast a clock runs, and what one channel does in only one of them. On I2C it says whether a repeated START
+or a STOP ends a transfer, and of a clock how long it waits between two bytes. The bytes themselves
+aren't compared, and it gives the commands that read them.
 
 `tickwave edges` lists the edges of the channels you name, each with its time and how long the channel
 had been still before it. Lost samples are in the list too, and no time is given across them. It lists
@@ -380,20 +382,34 @@ into view.
 
 In the native viewer too, a drag along the time axis, or with Shift on the plot, sets cursors A and B,
 where it made a selection beside them. What took the selection takes A to B. Beside the flags you can
-measure it, find every pair of edges like its two, save it as a recording, or take A and B away; M and E
-do the first two. In a capture you haven't saved yet, the scissors there trim every channel to A to B, and
-put it back when pressed again, so "Trim to the selection" is gone from the list of channels. Move and
-Select are gone from the toolbar. While you trim one channel, the end you drag says what it keeps.
+measure it, find every pair of edges like its two, save it as a recording, or take A and B away. M and E do
+the first two, and the button "Every pair like this" is gone. In a capture you haven't saved yet, the
+scissors there trim every channel to A to B, and put it back when pressed again, so "Trim to the selection"
+is gone from the list of channels. Move and Select are gone from the toolbar. While you trim one channel,
+the end you drag says what it keeps.
+
+Measure there, or M, lists what every channel does from A to B over the foot, so the rows keep their width.
+It has the figures of the Measure tab, which is gone, and those of the web viewer's list: how many rises a
+digital channel has, and a trace of each channel at the end of its row. Press the least, the greatest, the
+shortest or the longest to see where it is, and press it again to go back. Press "rises" to count from fall to
+fall. Copy and Save take the table with its units in the heads. With one cursor, the list has every channel's
+value there and the pulse it's in. The cursors' times and the time between them have gone from the row at the
+bottom, as the flags have them, and Clear and Copy show there only over a persistence view.
 
 A decoder's row there shows its errors, whose own rows are shut away at first. The transfer that nobody
 answered is marked in red and says "No answer from 0x48".
 
+For Rust hosts, a `Shelf` opens and shuts that list itself when Measure is pressed, as `List::Cursors`.
+`Asks::window` and `Asks::rows_back` are for you to do then: show a window, and scroll the rows back.
+
 For Rust hosts, `ViewState` has no `selection` or `select_mode` any more: `Cursors::stretch` is what's from
 A to B, `Cursors::place_a_at` and `place_b_at` set it, and a graph without `Graph::cursors` pans on a drag
 along its axis. `Graph::cursor_statistics` asks for the statistics that a selection had, `Graph::cursor_tools`
-puts what your reader can do beside the flags, and `Shown::tool` says what was pressed. `Shown::last_trim` is
-a `ShapeChange`, which has a `TrimmedAll`. `Shelf::marked` takes the cursors' stretch alone, and
-`controls::either` is gone.
+puts what your reader can do beside the flags, and `Shown::tool` says what was pressed. With
+`Graph::cursor_clicks(false)` a click places no cursor, so a stretch that somebody typed isn't lost to a
+stray one, and with `Graph::drag_sets_cursors(true)` any drag on the plot sets both, as `select_mode` had it
+select. `Shown::last_trim` is a `ShapeChange`, which has a `TrimmedAll`. `Shelf::marked` takes the cursors'
+stretch alone, and `controls::either` is gone.
 
 For Rust hosts, `Graph::overview` draws that strip, `Shown::goes` says when the reader asks to go back or
 forward, and `typed_tick` reads a time as a flag does. `Track::wrong` and `Track::errors` mark errors
@@ -434,12 +450,11 @@ every row.
 New… over the list of notes writes one, and Alt+↑ and Alt+↓ move one in its file. The list is in order of
 time, where it followed the file. "+ Row" under the rows brings a hidden channel back or adds a decoder.
 
-Three tabs down the right edge open a panel beside the plot: Channels, Measure and Recording. They have what
-was in the toolbar's menus and in panels under and beside the plot. Each channel has a ⋯ with the menu of its
-row, and the readings at the cursors a card a channel. The panel's edge drags. Save, what's under way and
-what went wrong are in the row at the bottom, after the cursors' times. The dialogs have room round what they
-hold, their fields in line, and at night a darker window behind them, not a brighter one. In a small window,
-the buttons of a decoder's settings stay in sight.
+Two tabs down the right edge open a panel beside the plot: Channels and Recording. They have what was in
+the toolbar's menus and in panels under and beside the plot. Each channel has a ⋯ with the menu of its row.
+The panel's edge drags. Save, what's under way and what went wrong are in the row at the bottom. The
+dialogs have room round what they hold, their fields in line, and at night a darker window behind them, not
+a brighter one. In a small window, the buttons of a decoder's settings stay in sight.
 
 For Rust hosts, the `panel` module, `Place` and `DecodedGraph::panel` are gone. `DecodedGraph::shelf` draws
 the foot and the lists, and the `shelf` module's `Shelf` does for a host with notes of its own, or with
@@ -492,10 +507,10 @@ scale it zooms the values. Over a digital channel's name it scrolls the page. Fo
 page until the reader clicks in the plot, as before.
 
 The native viewer measures from one channel's edge to another's over a whole recording. Put cursor A
-on one edge and B on the other, and press "Every pair like this". You get how many such pairs there
-are, the shortest, median and longest time between them, how many are under and over a limit you
+on one edge and B on the other, and press Every pair beside their flags. You get how many such pairs
+there are, the shortest, median and longest time between them, how many are under and over a limit you
 type, and the edges in no pair. Press a figure to go to that pair, and step through the rest from
-the toolbar. For Rust hosts, `Recording::pairs` and the view crate's `pairs` module read them, and
+there. For Rust hosts, `Recording::pairs` and the view crate's `pairs` module read them, and
 `Cursors::channels` gives the channel each cursor was put on an edge of.
 
 Volts from a sensor can show as what the sensor measures. Say that 100 mV stands for 1 mA, and the
@@ -604,8 +619,8 @@ command, or every recording on the page, with a crash.
 `tickwave decode` and `render` take a decoder on the command line, with no recipe file:
 `tickwave decode x.sr -d uart:line=D5,baud=115200`. Give `-d` once for each decoder; one that reads
 another's output reads the one before it. `tickwave decoders` lists them, and `tickwave decoders
-uart` says what one takes and gives a line to copy. For Rust hosts, `Recording::with_analyses` puts
-analyses in place of the bundled sidecar's.
+uart` says what one takes and what it finds, and gives a line to copy, and the `[[decode]]` table for a
+sidecar. For Rust hosts, `Recording::with_analyses` puts analyses in place of the bundled sidecar's.
 
 `tickwave decode --list` writes what a decoder reads: a line of text at a time for a UART, a transfer
 at a time with its bytes for a bus such as I2C or SPI, and for the others an item a line, with its
@@ -1152,8 +1167,8 @@ beside Save. In the native viewer it's in the File menu. It goes by the instrume
 for each channel.
 
 A drag that starts at the very end of a row no longer trims the channel, and a click there places a
-cursor. The bars that trim lie just outside the data, and Escape or Clear takes back the trim you
-just made.
+cursor. The bars that trim lie just outside the data, and Escape takes back the trim you just
+made.
 
 Dragging a recording's grip left, in a merge, moves it by the distance you drag. Both viewers
 scrolled the window for as long as you held the grip there, and the recording went with it.
@@ -1168,10 +1183,9 @@ sidecar opened with a capture is listed as left out, where it was ignored. And a
 doesn't read gives the reason on one line: the native viewer's list ended before it.
 
 The native viewer's Channels menu lists a capture's channels under the names you gave them, stays
-open as you tick, and shows as many as the window has room for. Measurements over a capture takes its
-room from the list under the view, so the rows stay where they are. A menu over the plot keeps the
-pointer from reading the row under it.
-Measurements calls a capture's channels by the names you've typed, before Save writes them too.
+open as you tick, and shows as many as the window has room for. A menu over the plot keeps the
+pointer from reading the row under it. Measure calls a capture's channels by the names you've typed,
+before Save writes them too.
 
 While the Open page previews a merge, "Add decoder…" and the panel say to save the merge first. The
 menu's entry did nothing.

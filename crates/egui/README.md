@@ -265,8 +265,9 @@ has taken the place of the one it opened, waits for the window or the channels t
 
 
 `Viewer::answer` gives the latest answer, with the window's statistics for your panel, and with
-`Graph::cursor_statistics(true)` those from cursor A to B. A float channel's take every sample of the
-span, so where no panel shows the window's, turn them off with `Graph::window_statistics(false)`: else a
+`Graph::cursor_statistics(true)` those from cursor A to B, whose `interval` is what was asked about
+even where the recording hasn't got that far yet. A float channel's take every sample of the span, so
+where no panel shows the window's, turn them off with `Graph::window_statistics(false)`: else a
 capture is read whole as it opens.
 `Viewer::busy` says a request or a snapshot is waiting, a snapshot is being taken, or a query
 runs, a follow-up included, so the answer drawn may be older than the view. Once it's false, the
@@ -442,9 +443,10 @@ to the larger of ten of the closest span the view shows and a two-thousandth of 
 inside the recording and eased there. The note becomes the focused one, `ViewState::note`, and
 `Shown::clicked_note` gives its id, its cursor and its span in the frame of the click. With
 `Graph::cursors`, a click between notes places a cursor where it is, snapped to no edge; without,
-it does nothing. The focused note draws in `ink`, the others in `ink_2`, and the focused and the
-hovered note have their bounds ruled across the rows in `hair`. `Graph::note_rules(true)` rules
-every note's, as the web's inset does, and washes the hovered span across the rows.
+or with `Graph::cursor_clicks` off, it does nothing. The focused note draws in `ink`, the others in
+`ink_2`, and the focused and the hovered note have their bounds ruled across the rows in `hair`.
+`Graph::note_rules(true)` rules every note's, as the web's inset does, and washes the hovered span
+across the rows.
 
 `Graph::writing` draws a note that a reader is still writing, in the lane's first row, which it has to
 itself. Meanwhile a click on another note only says which, and Escape on the plot leaves the cursors
@@ -561,11 +563,20 @@ why it can't, and Escape leaves it as it was. The flag of a cursor out of sight 
 the plot, and a press on it brings the cursor into view. `typed_tick` reads a time as the field does,
 for one of your own.
 
+A click on the plot is easily made by accident. If your reader types A and B, or takes them from
+somewhere else, `Graph::cursor_clicks(false)` has a click place no cursor and leave both alone. A drag
+along the time axis or with Shift, the flags and the keys still place them.
+
+`Graph::drag_sets_cursors(true)` has any drag on the plot set A and B, as one with Shift does, in place of
+moving along time. A drag on a cursor or its flag still moves that one. It's off by default, and there for
+a button of your own that switches between the two.
+
 With that strip too, `Graph::cursor_tools` puts what your reader can do from A to B beside the length:
 Measure, Every pair, the scissors, and a cross that takes the cursors away. They show with their words
 where there's room, else as marks, else as one mark that opens a menu of them all. Beside a single
 cursor there's Measure and the cross. A `CursorTools` says which you have and which of them is showing
-something now, so that it stands pressed in. `Shown::tool` gives what was pressed, for you to do. In a
+something now, so that it stands pressed in. `Shown::tool` gives what was pressed, for you to do. Where you
+draw [the shelf](#the-foot-and-the-shelf), it opens and shuts Measure's list itself. In a
 graph with `Graph::shaping`, the scissors trim every channel to A to B themselves, and put it back when
 pressed again; `Graph::press_scissors` presses them from a menu of your own.
 
@@ -956,6 +967,16 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
   only for its reader. A decode's items are decoded for the list alone, on the decode's worker, and the list
   says how far that has come. Its Copy gives the rows shown, tab-separated: each one's start in milliseconds
   as a plain number, its kind where the list names it, its label, and "!" where its row marks it.
+- **What each channel does from A to B** is a list too, with no entry in the foot. Measure beside the
+  cursors' flags opens it and shuts it (`Graph::cursor_tools`), and so does M. It shuts with the last cursor.
+  An analog channel has its value at A and at B, the least, the greatest and the mean, with the charge or the
+  energy where its unit has one. A digital one has its edges and rises, the shortest, median and longest
+  period, and the clock those make. With one cursor, it's what each channel reads there. A press on the least,
+  the greatest, the shortest or the longest asks you to show where that is, `Asks::window` the window and
+  `Asks::channel` the row, and a second press to go back, with `Asks::rows_back` for the rows. Every figure is
+  read on a thread of its own, so a long capture doesn't hold up the plot, and Escape stops one that takes
+  long. While a cursor is dragged, what takes every sample waits until it's let go. For
+  `CursorTools::measure`, `ShelfState::opened` says whether it's `List::Cursors`.
 - **Errors that are expected**, such as the NAKs of a bus scan, count as none. The crossed-out cross at the
   end of an error's chip marks all that say the same, and the chip goes behind the others. The list, the
   foot's count, the strip and the rows then show the rest alone, and the card of an expected one says
@@ -1016,13 +1037,15 @@ notes can be written, one for a note about it (`Asks::writes`).
 
 Where you turn saving on (`ShelfState::enable_export`), what copies can be saved too, for you to write
 where the reader picks (`ShelfState::take_export`), offering a name after the analysis's id, as the web
-viewer names its downloads: a list's rows as `swd.tsv`, the lines of text as `mem.txt`, with the kind after
-the id where the analysis has several. An analysis with no id gives `items.tsv` and `text.txt`. For a menu of
-yours that saves the selected item as text, `ShelfState::save` takes what `DecodeState::item_text` gives.
+viewer names its downloads: a list's rows as `swd.tsv`, the one from A to B as `a-to-b.tsv`, the lines of text
+as `mem.txt`, with the kind after the id where the analysis has several. An analysis with no id gives
+`items.tsv` and `text.txt`. For a menu of yours that saves the selected item as text, `ShelfState::save` takes
+what `DecodeState::item_text` gives.
 
 `/` opens the find with the caret in it, and N and P go to the next row of the open list and the one before,
 or with none open, where the card's arrows go. All three work wherever the focus is but in a field. A list
-is one Tab stop: ↑ ↓ Page Up Page Down Home End move its active row, and Enter goes to it. Escape in the
+is one Tab stop: ↑ ↓ Page Up Page Down Home End move its active row, and Enter goes to it. Those scroll the
+list from A to B, whose figures are Tab stops, and ← → scroll it sideways where it has no room. Escape in the
 shelf gives the plot the focus, unless it closes a menu or leaves a note being written. `keys::KEYS` has
 them all.
 

@@ -33,6 +33,8 @@ pub const VIEW: Place = Place("Anywhere in the view");
 pub const SHELF_ANY: Place = Place("While a list or an item is open");
 pub const LIST: Place = Place("A list");
 pub const TEXT: Place = Place("A list as text");
+/// What each channel does from A to B.
+pub const TABLE: Place = Place("The list A to B");
 pub const FIND: Place = Place("The find's field");
 pub const NOTES: Place = Place("The list of notes");
 /// What the item selected holds, on its card.
@@ -420,6 +422,14 @@ pub static KEYS: Table = Table(&[
     keys(TEXT, UP_DOWN, "scroll by a line"),
     keys(TEXT, PAGES, "scroll by a page"),
     keys(TEXT, ENDS, "scroll to the start, the end"),
+    keys(TABLE, UP_DOWN, "scroll by a row"),
+    keys(
+        TABLE,
+        LEFT_RIGHT,
+        "scroll sideways where it is wider than its room",
+    ),
+    keys(TABLE, PAGES, "scroll by a page"),
+    keys(TABLE, ENDS, "scroll to the start, the end"),
     keys(
         FIND,
         ENTER,

@@ -88,11 +88,7 @@ impl<W: Write> Form for Text<W> {
     }
 
     fn closing(&mut self, closing: &Closing) -> Result<()> {
-        let more = match closing.rows < closing.of {
-            true => ": --limit all lists every one",
-            false => "",
-        };
-        self.line(&format!("# {}{more}", cut(closing)))?;
+        self.line(&format!("# {}", cut(closing)))?;
         // Those that only --level-of names come last, and none of their edges were asked for.
         let edges: Vec<Which> = self.edges.clone();
         let edges = edges.into_iter().map(Some).chain(std::iter::repeat(None));
@@ -126,9 +122,17 @@ fn says(level: Option<bool>) -> &'static str {
     }
 }
 
-/// How much of the list there is.
+/// How much of the list there is, and how to have all of it.
 pub fn cut(closing: &Closing) -> String {
-    format!("{} of {}", count(closing.rows), many(closing.of, "row"))
+    let more = match closing.rows < closing.of {
+        true => ": --limit all lists every one",
+        false => "",
+    };
+    format!(
+        "{} of {}{more}",
+        count(closing.rows),
+        many(closing.of, "row")
+    )
 }
 
 /// Which edges were asked for: "Edges of SDA, rises of SCL".

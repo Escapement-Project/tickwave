@@ -686,10 +686,12 @@ fn i2c(found: &[Found], clocks: &Line, changes: &Line) -> Says {
         return Says::Not;
     }
     let within = changes.within(&transfers) as f64;
+    let joined = |t: &&&Found| t.named(i2c::ENDED_BY, i2c::BY_START);
     let counts = Counts {
         transfers: Some(transfers.len() as u64),
         bytes: Some(bytes.len() as u64),
         unanswered: Some(of(found, i2c::NO_ANSWER).len() as u64),
+        joined: Some(transfers.iter().filter(joined).count() as u64),
         ..Counts::default()
     };
     Says::Is(within / changes.edges.len().max(1) as f64, counts)

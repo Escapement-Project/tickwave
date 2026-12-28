@@ -400,6 +400,22 @@ impl Sides<'_> {
                 tell(of, c.map(|c| c.median), differs(c));
                 any = true;
             }
+            // As many of the rest, and seen often: what it does now and then is the same thing in both.
+            let (of, rest) = match of {
+                Lengths::HighPulses => (Lengths::OtherHighPulses, d.map(|d| &d.lengths.high)),
+                Lengths::LowPulses => (Lengths::OtherLowPulses, d.map(|d| &d.lengths.low)),
+                _ => (Lengths::OtherPulses, d.map(|d| &d.lengths.all)),
+            };
+            let others = classes.zip(d.zip(rest));
+            let others = others.map(|(usual, (d, all))| usual.and_then(|u| other(d, all, u)));
+            if let Some(c) = others.both()
+                && c.all(|c| c.count >= OFTEN)
+                && c.map(|c| c.count as f64).by() <= APART
+                && self.axis.seconds(c.map(|c| c.median.0)).by() > APART
+                && differs(c)
+            {
+                tell(of, c.map(|c| c.median), true);
+            }
         }
         any
     }
@@ -560,7 +576,8 @@ impl Sides<'_> {
             };
             let read = pair.map(|r| r.map(sum));
             let has = |p: &super::answer::Port| self.have(&p.channel) && !idle(&p.channel);
-            if r.channels.iter().all(has) && read.both().is_none_or(answered_otherwise) {
+            let otherwise = |read| answered_otherwise(&read) || joined_otherwise(&read);
+            if r.channels.iter().all(has) && read.both().is_none_or(otherwise) {
                 let what = What::Reading {
                     decoder: r.decoder,
                     channels: r.channels.clone(),
@@ -574,6 +591,15 @@ impl Sides<'_> {
         }
         for (what, see) in told {
             found.differs(what, see);
+        }
+        for r in of.recording {
+            if let Some(o) = of.against.iter().find(|o| same(r, o)) {
+                found.not_compared.push(NotCompared::Said {
+                    decoder: r.decoder,
+                    channels: r.channels.clone(),
+                    recipe: Pair::new(r, o).map(|r| r.recipe.clone()),
+                });
+            }
         }
     }
 
@@ -691,6 +717,13 @@ fn repeats(d: &Digital) -> bool {
     d.pulse_unit.is_none() && typical(d).all(|c| c.is_some())
 }
 
+/// The class that the most of `classes` are of, pauses and those `usual` aside.
+fn other<'a>(d: &Digital, classes: &'a [Class], usual: &Class) -> Option<&'a Class> {
+    let pause = d.bursts.as_ref().map_or(f64::INFINITY, |b| b.pauses[0].0);
+    let of = (classes.iter()).filter(|c| c.least.0 < pause && c.median.0 != usual.median.0);
+    of.max_by_key(|c| c.count)
+}
+
 /// The class that more than half of `classes` are of, pauses aside.
 fn usual<'a>(d: &Digital, classes: &'a [Class]) -> Option<&'a Class> {
     let pause = d.bursts.as_ref().map_or(f64::INFINITY, |b| b.pauses[0].0);
@@ -711,6 +744,7 @@ fn sum(r: &Reading) -> Counts {
             (&mut all.unanswered, c.unanswered),
             (&mut all.waits, c.waits),
             (&mut all.faults, c.faults),
+            (&mut all.joined, c.joined),
         ] {
             *all = all.map(|a| a + n.unwrap_or(0)).or(n);
         }
@@ -718,15 +752,23 @@ fn sum(r: &Reading) -> Counts {
     all
 }
 
+/// Whether some of the transfers are so in one and none in the other, where that tells, or many more of them.
+fn shares_differ(read: &Pair<Counts>, of: fn(&Counts) -> Option<u64>, none_tells: bool) -> bool {
+    let transfers = |c: &Counts| c.transfers.unwrap_or(0).max(1) as f64;
+    let shares = (read.as_ref()).map(|c| of(c).unwrap_or(0) as f64 / transfers(c));
+    let none = shares.any(|s| s == 0.0) && shares.any(|s| s > 0.0);
+    none_tells && none || (shares.recording - shares.against).abs() > APART
+}
+
 /// Whether some aren't answered in one and all are in the other, or many more of them. A target that has a
 /// few of them wait does so in one run and not in the next.
-fn answered_otherwise(read: Pair<Counts>) -> bool {
-    let share =
-        |n: Option<u64>, c: &Counts| n.unwrap_or(0) as f64 / c.transfers.unwrap_or(0).max(1) as f64;
-    let differ = |of: fn(&Counts) -> Option<u64>, none_tells: bool| {
-        let shares = read.as_ref().map(|c| share(of(c), c));
-        let none = shares.any(|s| s == 0.0) && shares.any(|s| s > 0.0);
-        none_tells && none || (shares.recording - shares.against).abs() > APART
-    };
+fn answered_otherwise(read: &Pair<Counts>) -> bool {
+    let differ = |of, none_tells| shares_differ(read, of, none_tells);
     differ(|c| c.unanswered, true) || differ(|c| c.faults, true) || differ(|c| c.waits, false)
+}
+
+/// Whether a repeated START ends some transfers in one and none in the other, or many more of them. A device
+/// may take that for another thing than a STOP and a START.
+pub fn joined_otherwise(read: &Pair<Counts>) -> bool {
+    shares_differ(read, |c| c.joined, true)
 }

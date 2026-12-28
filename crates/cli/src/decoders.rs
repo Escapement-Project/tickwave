@@ -1,13 +1,13 @@
 //! Decoders given on the command line: `-d`, which makes the recipe a file would, and
-//! `tickwave decoders`, which says what each decoder reads and takes; and those of a WASM module.
+//! `tickwave decoders`, which says what each decoder reads, takes and finds; and those of a WASM module.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use escapement_tickwave_decode::recipe::{Recipe, Registry};
-use escapement_tickwave_decode::{Definition, InputDecl, LinesDecl};
+use escapement_tickwave_decode::recipe::{Input, Recipe, Registry};
+use escapement_tickwave_decode::{Definition, InputDecl, LinesDecl, Setting};
 use escapement_tickwave_format::header::{ChannelKind, Header};
 use escapement_tickwave_present::decoding::given::{self, decoder, givers};
 use escapement_tickwave_present::decoding::settings::{default_of, named, said, takes};
@@ -127,7 +127,8 @@ pub fn list(modules: &Modules, name: Option<&str>, out: &mut dyn Write) -> Resul
     Ok(())
 }
 
-/// What `def` reads and takes, and a `-d` line to copy, with the `flags` that `registry` took.
+/// What `def` reads, takes and finds, and a sidecar's table and a `-d` line to copy, with the `flags`
+/// that `registry` took.
 fn describe(registry: &Registry, def: &Definition, flags: &str, out: &mut dyn Write) -> Result<()> {
     let label = (registry.find(&def.name, def.version)).map_or("", |e| e.label.as_str());
     writeln!(out, "{}: {label}, version {}", def.name, def.version)?;
@@ -178,19 +179,76 @@ fn describe(registry: &Registry, def: &Definition, flags: &str, out: &mut dyn Wr
         }
         writeln!(out, "{}", takes(s))?;
     }
-    writeln!(
+    let kinds = |error: bool| -> Vec<&str> {
+        let kinds = def.schema.kinds.iter().filter(|k| k.error == error);
+        kinds.map(|k| k.name.as_ref()).collect()
+    };
+    writeln!(out, "\nWhat it finds, as --kinds takes it:")?;
+    writeln!(out, "  {}", kinds(false).join(", "))?;
+    if let errors = kinds(true)
+        && !errors.is_empty()
+    {
+        writeln!(out, "  errors: {}", errors.join(", "))?;
+    }
+    let given = given(registry, def);
+    // As many as `given` names at most, of a decoder it stands on too.
+    let ports = registry.decoders.iter().map(|e| e.definition().ports.len());
+    let channels: Vec<String> = (0..ports.max().unwrap_or(0))
+        .map(|k| format!("D{k}"))
+        .collect();
+    let (recipe, _) = given::recipe(registry, &channels, |_| None, &given)?;
+    write!(
         out,
-        "\ntickwave decode capture.sr{flags}{}",
-        line(registry, def)
+        "\nIn a sidecar, tickwave-annotations/1.1 or later, for both viewers:\n\n{}",
+        tables(&recipe)
     )?;
+    let line: String = given.iter().map(|d| format!(" -d {}", quoted(d))).collect();
+    writeln!(out, "tickwave decode capture.sr{flags}{line}")?;
     Ok(())
+}
+
+/// `recipe` as a sidecar's `[[decode]]` tables, an empty line after each.
+fn tables(recipe: &Recipe) -> String {
+    let text = |s: &str| toml::Value::from(s).to_string();
+    let inline = |name: &str, pairs: Vec<String>| match pairs.is_empty() {
+        true => String::new(),
+        false => format!("{name} = {{ {} }}\n", pairs.join(", ")),
+    };
+    let mut out = String::new();
+    for a in &recipe.analyses {
+        let inputs = a.inputs.iter().map(|(port, from)| match from {
+            Input::Channel(c) => format!("{port} = {}", text(c)),
+            Input::Analysis(id) => format!("{port} = {{ analysis = {} }}", text(id)),
+        });
+        let settings = a.settings.iter().filter_map(|(name, value)| {
+            let value = match value {
+                Setting::Flag(on) => on.to_string(),
+                Setting::Int(n) => n.to_string(),
+                Setting::List(list) => format!("{list:?}"),
+                Setting::Name(name) => text(name),
+                Setting::Time(time) => text(&time.to_string()),
+                Setting::Decimal(d) => d.to_string(),
+                _ => return None,
+            };
+            Some(format!("{name} = {value}"))
+        });
+        out += &format!(
+            "[[decode]]\nid = {}\ndecoder = {}\nversion = {}\n{}{}\n",
+            text(&a.id),
+            text(&a.decoder),
+            a.version,
+            inline("inputs", inputs.collect()),
+            inline("settings", settings.collect()),
+        );
+    }
+    out
 }
 
 /// The `-d`s that run `def`: on the first decoder it can read, where it reads no channel, and on
 /// channels D0, D1 and so on, with the fewest lines of a bus that comes in several widths and its
 /// first setting at its default.
-fn line(registry: &Registry, def: &Definition) -> String {
-    let mut before = String::new();
+fn given(registry: &Registry, def: &Definition) -> Vec<String> {
+    let mut given = Vec::new();
     let mut keys: Vec<String> = vec![];
     if def.wire_input().is_some() {
         let few = |run: &LinesDecl| run.counts.iter().find(|&&n| n > 0).copied().unwrap_or(0);
@@ -201,7 +259,7 @@ fn line(registry: &Registry, def: &Definition) -> String {
     } else if let Some(up) = givers(registry, def).first()
         && let Ok(up) = decoder(registry, up)
     {
-        before = line(registry, up);
+        given = self::given(registry, up);
     }
     if let Some(s) = def.settings.first()
         && let Some(v) = default_of(s).map(|v| said(s, &v)).filter(|v| !v.is_empty())
@@ -212,5 +270,6 @@ fn line(registry: &Registry, def: &Definition) -> String {
         true => String::new(),
         false => format!(":{}", keys.join(",")),
     };
-    format!("{before} -d {}", quoted(&format!("{}{keys}", def.name)))
+    given.push(format!("{}{keys}", def.name));
+    given
 }

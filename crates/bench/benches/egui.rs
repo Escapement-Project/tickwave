@@ -56,7 +56,12 @@
 //! before, from the ends of that read: beside the read's card (`card`), and beside the form of a
 //! note on it, whose end B is and which the lane draws as it stands (`form`). And with no card, the
 //! strip over the axis and the flags in it (`flags`), and beside them what can be done from A to B
-//! (`tools`).
+//! (`tools`). And with the list A to B under those too, drawn as it stands (`list`), and taking in
+//! the figures read since the last frame that did (`list_takes`).
+//!
+//! And `listed_frame`, the same drag over three traces and four lanes with the list A to B under
+//! them: shut (`shut`); open, in a frame that draws it as it stands (`draws`); and in one that
+//! takes in the figures read since, and asks for the next (`takes`).
 //!
 //! And `rows_frame`, the plain frame with AccessKit on, as a screen reader or kittest turns it on,
 //! so each row's widgets give their nodes (`accesskit`); and the three traces V, I and P over the
@@ -738,6 +743,19 @@ fn dragging_flags(tools: bool) -> Dragged {
     dragged_by(false, Some(given))
 }
 
+/// `dragging_flags` with what stands beside them, and the list A to B under it. Every other frame
+/// takes in what was read since the last: the one counted, where `takes`.
+fn dragging_list(takes: bool) -> Dragged {
+    let mut host = dragging_flags(true);
+    host.d.shelf.open(Some(List::Cursors));
+    for _ in 0..8 + usize::from(!takes) {
+        drags(&mut host);
+        // Long enough for the figures to be read under Callgrind.
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    host
+}
+
 fn dragged_by(writes: bool, over: Option<Option<CursorTools>>) -> Dragged {
     let (d, _) = selected((over.is_none(), false));
     let item = (d.decode.selected(&d.state)).expect("the middle read is selected");
@@ -772,13 +790,7 @@ fn dragged_by(writes: bool, over: Option<Option<CursorTools>>) -> Dragged {
     host.at = Pos2::new(plot.start + along * (plot.end - plot.start), top + first);
     let at = host.at;
     dragged(&mut host, vec![egui::Event::PointerMoved(at)]);
-    let press = egui::Event::PointerButton {
-        pos: at,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    };
-    dragged(&mut host, vec![press]);
+    dragged(&mut host, vec![press(at)]);
     for _ in 0..10 {
         drags(&mut host);
         std::thread::sleep(Duration::from_millis(5));
@@ -787,6 +799,15 @@ fn dragged_by(writes: bool, over: Option<Option<CursorTools>>) -> Dragged {
     let shows = host.form.as_ref().map(|form| form.note().end);
     assert!(shows.is_none_or(|end| end == host.cursors.ticks()[1]));
     host
+}
+
+fn press(pos: Pos2) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    }
 }
 
 fn drags(host: &mut Dragged) {
@@ -800,9 +821,129 @@ fn drags(host: &mut Dragged) {
 #[bench::form(args = (true,), setup = dragging)]
 #[bench::flags(args = (false,), setup = dragging_flags)]
 #[bench::tools(args = (true,), setup = dragging_flags)]
+#[bench::list(args = (false,), setup = dragging_list)]
+#[bench::list_takes(args = (true,), setup = dragging_list)]
 fn dragged_frame(mut host: Dragged) -> Dragged {
     drags(&mut host);
     host
+}
+
+/// The bench crate's layout, V, I and P in one row and DIO0 to DIO3 in lanes, with the strip and
+/// what can be done from A to B, and B's line held.
+struct Listed {
+    host: Host,
+    shelf: ShelfState,
+    cursors: Cursors,
+    time: f64,
+    at: Pos2,
+}
+
+fn listed(l: &mut Listed, events: Vec<egui::Event>) -> (egui::FullOutput, Option<Shown>) {
+    let (host, shelf, cursors) = (&mut l.host, &mut l.shelf, &mut l.cursors);
+    l.time += 1.0 / 60.0;
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, host.size)),
+        events,
+        time: Some(l.time),
+        ..RawInput::default()
+    };
+    let mut shown = None;
+    let traces = host.traces.as_mut().expect("traces of its own");
+    let out = host.ctx.clone().run_ui(input, |ui| {
+        let room = shelf.room(ui.max_rect());
+        let mut tools = CursorTools::default();
+        tools.measure = Some(shelf.opened() == Some(&List::Cursors));
+        let graph = Graph::traces(&host.viewer, &mut host.state, &host.palette, traces)
+            .lanes(&[4, 5, 6, 7])
+            .cursors(cursors)
+            .overview(Overview::default())
+            .cursor_tools(tools)
+            .height(room.above.height());
+        let above = egui::UiBuilder::new().max_rect(room.above);
+        let r = ui.scope_builder(above, |ui| ui.add(graph)).inner;
+        shown = Graph::shown(&r);
+        if let Some(shown) = &shown {
+            let shelf = Shelf::new(&host.palette, shelf, &host.viewer, shown, r.id);
+            black_box(shelf.show(ui, room));
+        }
+    });
+    (out, shown)
+}
+
+/// What the rows of the list say in a frame of `l`. Its head has the length of A to B, which every
+/// frame of a drag changes.
+fn says(l: &Listed, out: &egui::FullOutput) -> Vec<String> {
+    let all = Rect::from_min_size(Pos2::ZERO, l.host.size);
+    let head = l.shelf.room(all).above.bottom() + 40.0;
+    let says = out.shapes.iter().filter_map(|c| match &c.shape {
+        egui::Shape::Text(t) if t.pos.y > head => Some(t.galley.text().to_owned()),
+        _ => None,
+    });
+    says.collect()
+}
+
+/// B dragged with the list shut, or open where `takes` says whether the counted frame is one that
+/// takes in the figures read since the last: every other one is.
+fn listing(takes: Option<bool>) -> Listed {
+    let mut host = landed(Capture::Verge);
+    host.traces = Some([0, 1, 8].map(TraceState::new).to_vec());
+    host.size = vec2(1920.0, 900.0);
+    let mut cursors = Cursors::default();
+    cursors.place_a_at(4 * SECOND + SECOND / 2);
+    cursors.place_b_at(5 * SECOND);
+    let mut l = Listed {
+        host,
+        shelf: ShelfState::default(),
+        cursors,
+        time: 0.0,
+        at: Pos2::ZERO,
+    };
+    listed(&mut l, vec![]);
+    l.shelf.open(takes.map(|_| List::Cursors));
+    let mut quiet = 0;
+    let rested = (0..20_000).any(|_| {
+        listed(&mut l, vec![]);
+        std::thread::sleep(Duration::from_millis(1));
+        let waits = l.shelf.waits();
+        let read = waits.is_none_or(|(waits, rows)| waits == 0 && rows == 7);
+        let idle = read && !l.host.viewer.busy();
+        quiet = if idle { quiet + 1 } else { 0 };
+        quiet >= 60
+    });
+    assert!(rested, "the list is still read");
+    let shown = listed(&mut l, vec![]).1.expect("the graph");
+    let row = shown.rows[0].1.center();
+    l.at = Pos2::new(f32::midpoint(shown.plot.start, shown.plot.end), row);
+    let at = l.at;
+    listed(&mut l, vec![egui::Event::PointerMoved(at)]);
+    listed(&mut l, vec![press(at)]);
+    let mut was = vec![];
+    let ready = (0..40).any(|n| {
+        // The first is far enough to be a drag.
+        l.at.x += if n == 0 { 10.0 } else { 1.0 };
+        let to = egui::Event::PointerMoved(l.at);
+        let out = listed(&mut l, vec![to]).0;
+        // Long enough for the figures to be read under Callgrind.
+        std::thread::sleep(Duration::from_millis(200));
+        let now = says(&l, &out);
+        let took = now != was;
+        was = now;
+        n >= 4 && takes.is_none_or(|takes| took != takes)
+    });
+    assert!(ready, "no frame takes in figures, or every one");
+    assert_ne!(l.cursors.ticks()[1], Some(5 * SECOND), "B was never held");
+    l
+}
+
+#[library_benchmark]
+#[bench::shut(args = (None,), setup = listing)]
+#[bench::draws(args = (Some(false),), setup = listing)]
+#[bench::takes(args = (Some(true),), setup = listing)]
+fn listed_frame(mut l: Listed) -> Listed {
+    l.at.x += 1.0;
+    let to = egui::Event::PointerMoved(l.at);
+    black_box(listed(&mut l, vec![to]));
+    l
 }
 
 fn finished(d: &Decode) -> bool {
@@ -1365,6 +1506,7 @@ library_benchmark_group!(
         moved_frame,
         card_frame,
         dragged_frame,
+        listed_frame,
         decoded_frame,
         decoded_roles,
         rows_frame,

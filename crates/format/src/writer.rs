@@ -1146,7 +1146,25 @@ fn view_table(v: &View) -> serde_json::Value {
     if let Some(c) = &v.colour {
         table.insert("colour".into(), vec![c.day.clone(), c.night.clone()].into());
     }
+    if !v.expected.is_empty() {
+        table.insert("expected".into(), v.expected.clone().into());
+    }
+    if !v.expected_kinds.is_empty() {
+        table.insert("expected_kinds".into(), kinds_expected(v).into());
+    }
     table.into()
+}
+
+/// The kinds of which `v` expects every error, as `[view]` writes them.
+fn kinds_expected(v: &View) -> Vec<String> {
+    (v.expected_kinds.iter().map(|(a, k)| format!("{a}/{k}"))).collect()
+}
+
+/// The format of the hand-written file that holds `view`: the first version that has all of it.
+fn format_for(view: Option<&View>) -> String {
+    let later = view.is_some_and(|v| !v.expected.is_empty() || !v.expected_kinds.is_empty());
+    let minor = if later { ".4" } else { "" };
+    format!("{}{minor}", crate::annotations::FORMAT)
 }
 
 /// The files a bundle holds for a recording `<stem>.tickwave` with `id` whose generators are
@@ -1169,7 +1187,8 @@ pub(crate) fn bundled_files<'a>(
         include.push(quoted(&name));
     }
     let mut hand = format!(
-        "format = \"tickwave-annotations/1\"\nrecording_id = {}\ninclude = [{}]\n",
+        "format = {}\nrecording_id = {}\ninclude = [{}]\n",
+        quoted(&format_for(view)),
         quoted(&id.to_string()),
         include.join(", ")
     );
@@ -1192,6 +1211,13 @@ pub(crate) fn bundled_files<'a>(
                 quoted(&c.day),
                 quoted(&c.night)
             ));
+        }
+        let kinds = kinds_expected(v);
+        for (key, list) in [("expected", &v.expected), ("expected_kinds", &kinds)] {
+            if !list.is_empty() {
+                let list: Vec<String> = list.iter().map(|t| quoted(t)).collect();
+                hand.push_str(&format!("{key} = [{}]\n", list.join(", ")));
+            }
         }
     }
     files.insert(format!("{stem}.annotations.toml"), hand);
@@ -4158,7 +4184,7 @@ impl Writer {
                 // reader refuses. Held as a value, not read back from the file's TOML, so the
                 // writer needs no parser for a hand-written file.
                 if let Some(v) = &view {
-                    crate::annotations::view::view(&view_table(v), &header)
+                    crate::annotations::view::view(&view_table(v), &format_for(Some(v)), &header)
                         .map_err(|problems| WriteError::Bundle(problems.join("; ")))?;
                 }
                 Some(files)

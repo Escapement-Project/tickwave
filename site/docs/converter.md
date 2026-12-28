@@ -621,6 +621,7 @@ What differs
 The same to within 0.97 %: SDA first falls 804.3 us and 796.5 us after nRST rises; PG rises 1.894 ms and 1.892 ms after VDD rises; SCL first falls 5 us after SDA first falls; SCL: pulses of 5 us; 1 more, as near or nearer
 
 What wasn't compared
+  What is said over I2C on SCL and SDA
   Edges at other times, as other data would have them: SDA (694 and 24)
   Protocols other than UART, SWD, I2C and CAN
 
@@ -628,6 +629,9 @@ Next
   each by itself, with what wasn't looked at in it:
     tickwave look works.vcd
     tickwave look fails.vcd
+  what is said over I2C in each:
+    tickwave decode works.vcd -d i2c:scl=SCL,sda=SDA --list
+    tickwave decode fails.vcd -d i2c:scl=SCL,sda=SDA --list
   a picture of the same stretch of both, where the first of these differs:
     tickwave render works.vcd --window 6.7ms..9.2ms -o look-1.png
     tickwave render fails.vcd --window 9.9ms..12.4ms -o look-2.png
@@ -644,7 +648,9 @@ channel, with a `--channel` for each one you keep, and compare those.
 
 Two boards never run alike to the nanosecond. Something seen a few times has to change by more than
 a tenth to be listed as a difference, and something seen often by more than it varies in either
-capture. The bytes on a bus aren't compared, only whether they're answered and how fast they come.
+capture. The bytes on a bus aren't compared, only whether they're answered, how fast they come, and on
+I2C whether a repeated START or a STOP ends a transfer. To see the bytes, run the two `tickwave decode`
+commands under Next.
 
 `--window` is a part of the first capture, and the same part of the other once they're lined up.
 `--json` has [keys of its own](../../ANSWERS.md#what-look---against-writes) here.
@@ -838,8 +844,9 @@ tickwave decode boot.sr -d uart:line=TX --list
 ```
 
 `-d` names the decoder, then after a colon its channels and settings: `-d uart:line=TX,baud=9600`.
-`tickwave decoders` lists the decoders, and `tickwave decoders uart` says what the UART one takes,
-with a `-d` to copy. [The decoders](decoders.md) says what each one needs.
+`tickwave decoders` lists the decoders, and `tickwave decoders uart` says what the UART one takes and
+what it finds, with a `-d` to copy, and the same as a table for a sidecar. [The decoders](decoders.md)
+says what each one needs.
 
 - **You can leave the channels out** if they have the names the decoder looks for. `-d swd` finds
   SWCLK and SWDIO, and a line says what it took.

@@ -15,12 +15,13 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use serde::Deserialize;
+use serde_json::Map;
 use toml_edit::{
     Array, ArrayOfTables, Document, DocumentMut, InlineTable, Item, Key, Table, Value,
 };
 
 use crate::annotations::view::KEYS;
-use crate::annotations::{Analysis, FORMAT, Input, Time, minor};
+use crate::annotations::{Analysis, FORMAT, Input, Time, minor, persistence};
 
 /// The fields the editor manages, in the order a new table writes them: ANNOTATIONS.md's, where
 /// `ref` follows `id`.
@@ -75,9 +76,16 @@ pub enum Op {
         #[serde(default)]
         tables: Option<Vec<serde_json::Value>>,
     },
+    /// The file's `[[persistence]]` tables become `tables`, in their order and written as `Decode`
+    /// writes its own, each its `id` and the fields to set as JSON: a null takes a field out, and
+    /// one not given stays as the file has it. A file of an earlier format given one names 1.3.
+    Persistence {
+        tables: Vec<Map<String, serde_json::Value>>,
+    },
     /// The file's `[view]` table shows `start` to `end`, each the recording's own where it isn't
     /// given, and `channels` in their order: every channel where none are listed, and those the
-    /// file shows where `channels` isn't given. Its `colour` stays, and a table left with nothing
+    /// file shows where `channels` isn't given. `expected` and `expected_kinds` are set where they
+    /// are given, and a file given one names 1.4. Its `colour` stays, and a table left with nothing
     /// goes. A new one stands before the file's first table.
     View {
         #[serde(default)]
@@ -86,6 +94,10 @@ pub enum Op {
         start: Option<Time>,
         #[serde(default)]
         end: Option<Time>,
+        #[serde(default)]
+        expected: Option<Vec<String>>,
+        #[serde(default)]
+        expected_kinds: Option<Vec<String>>,
     },
     /// `file` goes last in the file's `include`, or in a new `include` on a line of its own below
     /// `recording_id`. Every other byte stays, and one that's listed already changes nothing.
@@ -172,8 +184,8 @@ fn annotation_tables(item: &Item) -> Result<&ArrayOfTables, Error> {
     }
 }
 
-fn names(channels: &[String]) -> Value {
-    Value::Array(channels.iter().map(String::as_str).collect::<Array>())
+fn names(texts: &[String]) -> Value {
+    Value::Array(texts.iter().map(String::as_str).collect::<Array>())
 }
 
 fn time(t: &Time) -> Value {
@@ -378,38 +390,9 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
             };
             Ok(splice.apply(Some(*from), Some((at, moved))))
         }
-        Op::Decode { recipe, tables } => {
-            let tables = match (recipe, tables) {
-                (Some(r), None) => crate::annotations::recipe_edited(r),
-                (None, Some(t)) => crate::annotations::recipe_json(t.clone()),
-                _ => return Err(Error("decode takes a recipe or tables, one of them".into())),
-            };
-            decode(
-                text,
-                &parsed,
-                &layout,
-                &tables.map_err(|p| Error(p.join("; ")))?,
-            )
-        }
-        Op::View {
-            channels,
-            start,
-            end,
-        } => {
-            let shown = channels.as_deref().filter(|c| !c.is_empty());
-            let given: Vec<(&str, Value)> = [
-                ("channels", shown.map(names)),
-                ("start", start.as_ref().map(time)),
-                ("end", end.as_ref().map(time)),
-            ]
-            .into_iter()
-            .filter_map(|(k, v)| Some((k, v?)))
-            .collect();
-            view(text, parsed, &layout, &given, |key| match key {
-                "channels" => channels.is_some(),
-                key => key != "colour",
-            })
-        }
+        Op::Decode { recipe, tables } => decode(text, &parsed, &layout, (recipe, tables)),
+        Op::Persistence { tables } => persistence(text, &parsed, &layout, tables),
+        Op::View { .. } => opens(text, parsed, &layout, op),
     }
 }
 
@@ -478,8 +461,45 @@ fn include(text: &str, parsed: &Document<&str>, file: &str) -> Result<String, Er
     Ok(text[..at].to_owned() + &new + &text[at..])
 }
 
-/// `Op::View`: `parsed`, the file `text`, with its `[view]` table's keys `given`, and without the
-/// others of them that `goes` names.
+/// `Op::View`, which `op` is.
+fn opens(text: &str, parsed: Document<&str>, layout: &Layout, op: &Op) -> Result<String, Error> {
+    let Op::View {
+        channels,
+        start,
+        end,
+        expected,
+        expected_kinds,
+    } = op
+    else {
+        unreachable!("the caller has matched it")
+    };
+    let some = |list: &Option<Vec<String>>| (list.as_deref()).filter(|l| !l.is_empty()).map(names);
+    let given: Vec<(&str, Value)> = [
+        ("channels", some(channels)),
+        ("start", start.as_ref().map(time)),
+        ("end", end.as_ref().map(time)),
+        ("expected", some(expected)),
+        ("expected_kinds", some(expected_kinds)),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| Some((k, v?)))
+    .collect();
+    let later = given.iter().any(|(key, _)| key.starts_with("expected"));
+    let out = view(text, parsed, layout, &given, |key| match key {
+        "channels" => channels.is_some(),
+        "expected" => expected.is_some(),
+        "expected_kinds" => expected_kinds.is_some(),
+        key => key != "colour",
+    })?;
+    if later {
+        at_least(&out, 4, "errors that are expected")
+    } else {
+        Ok(out)
+    }
+}
+
+/// `parsed`, the file `text`, with its `[view]` table's keys `given`, and without the others of them
+/// that `goes` names.
 fn view(
     text: &str,
     parsed: Document<&str>,
@@ -544,63 +564,95 @@ fn view(
     Ok(text[..start].to_owned() + &region + &text[starts(start + 1)..])
 }
 
-/// `Op::Decode`: the file's `[[decode]]` tables replaced by `tables`.
+/// `Op::Decode`: the file's `[[decode]]` tables replaced by a recipe's, or by those given.
 fn decode(
     text: &str,
     parsed: &Document<&str>,
     layout: &Layout,
-    tables: &[Analysis],
+    given: (&Option<String>, &Option<Vec<serde_json::Value>>),
 ) -> Result<String, Error> {
-    let old: Vec<&Table> = match parsed.as_table().get("decode") {
+    let tables = match given {
+        (Some(r), None) => crate::annotations::recipe_edited(r),
+        (None, Some(t)) => crate::annotations::recipe_json(t.clone()),
+        _ => return Err(Error("decode takes a recipe or tables, one of them".into())),
+    };
+    let tables = tables.map_err(|p| Error(p.join("; ")))?;
+    let tables = (tables.iter())
+        .map(|a| (a.id.as_str(), |t: &mut Table| set_decode(t, a)))
+        .collect::<Vec<_>>();
+    let out = replaced(text, parsed, layout, "decode", &tables)?;
+    match tables.is_empty() {
+        true => Ok(out),
+        false => at_least(&out, 1, "[[decode]] tables"),
+    }
+}
+
+/// `Op::Persistence`: the file's `[[persistence]]` tables replaced by `tables`.
+fn persistence(
+    text: &str,
+    parsed: &Document<&str>,
+    layout: &Layout,
+    tables: &[Map<String, serde_json::Value>],
+) -> Result<String, Error> {
+    let tables = (tables.iter())
+        .map(|fields| {
+            let id = fields.get("id").and_then(serde_json::Value::as_str);
+            let fill = move |t: &mut Table| {
+                let given = persistence::KEYS.into_iter();
+                let given = given.filter_map(|k| Some((k, toml_value(fields.get(k)?)?)));
+                let given: Vec<(&str, Value)> = given.collect();
+                set(t, &persistence::KEYS, &given, |k| fields.contains_key(k));
+            };
+            Ok((id.ok_or("a persistence view has an id")?, fill))
+        })
+        .collect::<Result<Vec<_>, &str>>()
+        .map_err(|e| Error(e.into()))?;
+    let out = replaced(text, parsed, layout, "persistence", &tables)?;
+    match tables.is_empty() {
+        true => Ok(out),
+        false => at_least(&out, 3, "[[persistence]] tables"),
+    }
+}
+
+/// The file's tables of the array `name` replaced by `tables`, each by its id and what sets its
+/// fields.
+fn replaced(
+    text: &str,
+    parsed: &Document<&str>,
+    layout: &Layout,
+    name: &str,
+    tables: &[(&str, impl Fn(&mut Table))],
+) -> Result<String, Error> {
+    let old: Vec<&Table> = match parsed.as_table().get(name) {
         None => Vec::new(),
         Some(Item::ArrayOfTables(a)) => a.iter().collect(),
         Some(Item::Value(Value::Array(_))) => {
-            return Err(Error(
-                "`decode` is an inline array, `decode = [...]`; the editor edits `[[decode]]` \
+            return Err(Error(format!(
+                "`{name}` is an inline array, `{name} = [...]`; the editor edits `[[{name}]]` \
                  tables only"
-                    .into(),
-            ));
+            )));
         }
         Some(_) => {
-            return Err(Error(
-                "`decode` is not an array of `[[decode]]` tables, which is what the editor edits"
-                    .into(),
-            ));
+            return Err(Error(format!(
+                "`{name}` is not an array of `[[{name}]]` tables, which is what the editor edits"
+            )));
         }
     };
-    // Each table's text: from where its header's starts, and each of its sub-tables', to where the
-    // next table's starts.
-    let next = |start: usize| {
-        (layout.tables.iter())
-            .map(|&(s, _)| s)
-            .find(|&s| s > start)
-            .unwrap_or(layout.end)
-    };
-    let ranges: Vec<Vec<Range<usize>>> = (old.iter())
-        .map(|t| {
-            let mut starts: Vec<usize> = header_start(t, text).into_iter().collect();
-            let mut under = Vec::new();
-            for (_, item) in t.iter() {
-                tables_under(item, None, text, &mut under);
-            }
-            starts.extend(under.into_iter().map(|(s, _)| s));
-            starts.into_iter().map(|s| s..next(s)).collect()
-        })
-        .collect();
+    let ranges: Vec<Vec<Range<usize>>> = old.iter().map(|t| texts(t, text, layout)).collect();
     let mut doc = parsed.clone().into_mut();
-    let key = (doc.as_table().key("decode").cloned()).unwrap_or_else(|| "decode".into());
+    let key = (doc.as_table().key(name).cloned()).unwrap_or_else(|| name.into());
     let mut block = String::new();
-    for a in tables {
-        let was = (old.iter()).position(|t| t.get("id").and_then(Item::as_str) == Some(&a.id));
-        // A table the file has is rendered again as `set_decode` leaves it, which keeps the text of
-        // each field that doesn't change, so one that doesn't change at all reads as it did.
+    for (id, set) in tables {
+        let was = (old.iter()).position(|t| t.get("id").and_then(Item::as_str) == Some(id));
+        // A table the file has is rendered again as `set` leaves it, which keeps the text of each
+        // field that doesn't change, so one that doesn't change at all reads as it did.
         let piece = match was {
             Some(i) => {
-                let mut table = (doc["decode"].as_array_of_tables_mut())
+                let mut table = (doc[name].as_array_of_tables_mut())
                     .and_then(|t| t.get_mut(i))
                     .expect("the layout found the table")
                     .clone();
-                set_decode(&mut table, a);
+                set(&mut table);
                 let mut array = ArrayOfTables::new();
                 array.push(table);
                 let header = old[i].span().expect("a parsed table has a span");
@@ -609,55 +661,28 @@ fn decode(
             }
             None => {
                 let mut table = Table::new();
-                set_decode(&mut table, a);
+                set(&mut table);
                 table.decor_mut().set_prefix("\n");
                 table.decor_mut().set_suffix("");
                 let mut array = ArrayOfTables::new();
                 array.push(table);
                 let mut one = DocumentMut::new();
-                one.insert("decode", Item::ArrayOfTables(array));
+                one.insert(name, Item::ArrayOfTables(array));
                 one.to_string()
             }
         };
         block += &piece;
     }
     let first = layout.tables.first().map_or(layout.end, |&(s, _)| s);
-    let mut head = text[..first].to_owned();
-    if !tables.is_empty() {
-        let format = parsed.as_table().get("format").and_then(Item::as_value);
-        match format {
-            Some(Value::String(f)) => match minor(f.value()) {
-                Some(0) => {
-                    let span = f.span().expect("a parsed value has a span");
-                    head.replace_range(span, &format!("\"{FORMAT}.1\""));
-                }
-                Some(_) => {}
-                None => {
-                    return Err(Error(format!(
-                        "the file's format is {:?}, not {FORMAT}",
-                        f.value()
-                    )));
-                }
-            },
-            _ => {
-                return Err(Error(format!(
-                    "the file names no format, and [[decode]] tables need \"{FORMAT}.1\""
-                )));
-            }
-        }
-    }
     let gone: Vec<usize> = ranges.iter().flatten().map(|r| r.start).collect();
-    let at = match ranges.first().and_then(|r| r.first()) {
-        Some(r) => Some(r.start),
-        None => layout.groups.first().map(|g| g.ranges[0].start),
-    };
+    let at = (gone.first().copied()).or_else(|| layout.groups.first().map(|g| g.ranges[0].start));
     let place = |out: &mut String| {
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
         out.push_str(&block);
     };
-    let mut out = head;
+    let mut out = text[..first].to_owned();
     for (k, &(start, _)) in layout.tables.iter().enumerate() {
         let stop = layout.tables.get(k + 1).map_or(layout.end, |&(n, _)| n);
         if at == Some(start) {
@@ -671,6 +696,50 @@ fn decode(
         place(&mut out);
     }
     out.push_str(&text[layout.end..]);
+    Ok(out)
+}
+
+/// The text of table `t`: from where its header's starts, and each of its sub-tables', to where the
+/// next table's starts.
+fn texts(t: &Table, text: &str, layout: &Layout) -> Vec<Range<usize>> {
+    let next = |start: usize| {
+        (layout.tables.iter())
+            .map(|&(s, _)| s)
+            .find(|&s| s > start)
+            .unwrap_or(layout.end)
+    };
+    let mut starts: Vec<usize> = header_start(t, text).into_iter().collect();
+    let mut under = Vec::new();
+    for (_, item) in t.iter() {
+        tables_under(item, None, text, &mut under);
+    }
+    starts.extend(under.into_iter().map(|(s, _)| s));
+    starts.into_iter().map(|s| s..next(s)).collect()
+}
+
+/// The file `text`, naming minor version `least` where it named an earlier one, as `what` needs.
+fn at_least(text: &str, least: u32, what: &str) -> Result<String, Error> {
+    let parsed = Document::parse(text).map_err(|e| Error(e.to_string()))?;
+    let format = parsed.as_table().get("format").and_then(Item::as_value);
+    let Some(Value::String(f)) = format else {
+        return Err(Error(format!(
+            "the file names no format, and {what} need \"{FORMAT}.{least}\""
+        )));
+    };
+    let mut out = text.to_owned();
+    match minor(f.value()) {
+        Some(m) if m < least => {
+            let span = f.span().expect("a parsed value has a span");
+            out.replace_range(span, &format!("\"{FORMAT}.{least}\""));
+        }
+        Some(_) => {}
+        None => {
+            return Err(Error(format!(
+                "the file's format is {:?}, not {FORMAT}",
+                f.value()
+            )));
+        }
+    }
     Ok(out)
 }
 
@@ -1019,6 +1088,11 @@ fn set(table: &mut Table, keys: &[&str], given: &[(&str, Value)], goes: impl Fn(
 fn same(old: &Item, new: &Value) -> bool {
     match (old.as_value(), new) {
         (Some(old), new) => same_value(old, new),
+        // `[[persistence.traces]]`, say.
+        (None, Value::Array(new)) => old.as_array_of_tables().is_some_and(|a| {
+            a.len() == new.len()
+                && (a.iter().zip(new.iter())).all(|(t, new)| same(&Item::Table(t.clone()), new))
+        }),
         (None, Value::InlineTable(new)) => old.as_table_like().is_some_and(|t| {
             t.len() == new.len()
                 && new

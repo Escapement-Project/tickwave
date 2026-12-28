@@ -414,7 +414,7 @@ fn the_text_is_a_table_that_says_what_it_leaves_out() {
             "# top.D: high at the start, no gap recorded",
         ]
     );
-    assert!(err.contains("40 of 60 rows"), "{err}");
+    assert!(err.contains("40 of 60 rows: --limit all"), "{err}");
     // Only the rows start with no `#`.
     let rows = lines.iter().filter(|l| !l.starts_with('#')).count();
     assert_eq!(rows, 40);

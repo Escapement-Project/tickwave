@@ -29,6 +29,23 @@ pub(super) enum Reveal {
     Channel(usize),
     /// That of the decoded item selected.
     Item,
+    /// The rows as they were before the last `Channel`.
+    Back,
+}
+
+/// How far the rows were scrolled before one of them was brought into sight, and as they came to
+/// be, once they are drawn so.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Revealed {
+    from: f32,
+    to: Option<f32>,
+}
+
+impl Revealed {
+    /// Whether they still are, now that they are scrolled by `offset`.
+    fn stands(&self, offset: f32) -> bool {
+        self.to.is_some_and(|to| (to - offset).abs() < 1.0)
+    }
 }
 
 impl Capture {
@@ -152,12 +169,20 @@ impl Capture {
             self.reveal = Some(Reveal::Channel(channel));
             ctx.request_repaint();
         }
+        if asks.rows_back {
+            self.reveal = Some(Reveal::Back);
+            ctx.request_repaint();
+        }
         if asks.item {
             self.reveal = Some(Reveal::Item);
             ctx.request_repaint();
         }
         if let Some(span) = asks.time {
             self.state.window = Window::At(navigation::around(span, self.length));
+            ctx.request_repaint();
+        }
+        if let Some(window) = asks.window {
+            self.state.window = Window::At(window);
             ctx.request_repaint();
         }
     }
@@ -204,12 +229,31 @@ impl Capture {
     ) {
         // What stands over the rows stays as they scroll.
         let top = (shown.rows.first()).map_or(view.top(), |(_, at)| at.min + offset);
+        if let Some(Revealed { to: to @ None, .. }) = &mut self.revealed {
+            *to = Some(offset);
+        }
         let revealed = self.reveal.and_then(|row| match row {
-            Reveal::Channel(c) => {
-                (shown.rows.iter()).find_map(|(of, at)| (*of == Some(c)).then_some(*at))
-            }
+            Reveal::Channel(c) => shown.row_of(c),
             Reveal::Item => self.decoding.decode.as_ref()?.1.chosen.row,
+            Reveal::Back => None,
         });
+        match self.reveal {
+            Some(Reveal::Back) => {
+                self.reveal = None;
+                let was = self.revealed.take().filter(|r| r.stands(offset));
+                if let Some(was) = was {
+                    self.scroll = Some(was.from);
+                    ui.ctx().request_repaint();
+                }
+            }
+            Some(Reveal::Channel(_)) if revealed.is_some() => {
+                // From one to the next, the rows go back to where the first was gone from.
+                let was = self.revealed.filter(|r| r.stands(offset));
+                let from = was.map_or(offset, |was| was.from);
+                self.revealed = Some(Revealed { from, to: None });
+            }
+            _ => {}
+        }
         if let Some(at) = revealed {
             self.reveal = None;
             // Its foot, where there is no room for all of it.
