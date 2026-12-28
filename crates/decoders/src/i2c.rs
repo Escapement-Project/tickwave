@@ -145,18 +145,18 @@ pub fn schema() -> Schema {
         &[label().text("low ").field(LOW_BITS)],
         &[label().text("to ").field(SENT)],
     ];
-    let note = |kind: &'static str, labels: [&'static str; 2]| {
-        KindDecl::new(kind)
-            .with_parents(["transfer"])
+    let note = |kind: KindDecl, labels: [&'static str; 2]| {
+        kind.with_parents(["transfer"])
             .with_row(2)
             // One of each byte, one of the clock and one of short pulses.
             .with_lanes(3)
             .with_labels(labels.map(|t| label().text(t)).to_vec())
     };
-    let mut no_answer = note("no-answer", ["No answer", "NACK"]).with_fields(vec![
-        field("from", FieldType::Word { bits: 7 }),
-        field("from 10-bit", FieldType::Word { bits: 10 }),
-    ]);
+    let mut no_answer =
+        note(KindDecl::error("no-answer"), ["No answer", "NACK"]).with_fields(vec![
+            field("from", FieldType::Word { bits: 7 }),
+            field("from 10-bit", FieldType::Word { bits: 10 }),
+        ]);
     let from = |f| label().text("No answer from ").field(f);
     no_answer.labels.splice(0..0, [from(FROM_10), from(FROM)]);
     Schema::new(vec![
@@ -211,9 +211,9 @@ pub fn schema() -> Schema {
             .with_labels(acked(label().field(DATA)).to_vec())
             .with_text(DATA),
         no_answer,
-        note("refused", ["Byte refused", "Refused"]),
-        note("held", ["SCL held low", "Held"]),
-        note("short-pulses", ["Short pulses ignored", "Ignored"]),
+        note(KindDecl::error("refused"), ["Byte refused", "Refused"]),
+        note(KindDecl::new("held"), ["SCL held low", "Held"]),
+        note(KindDecl::new("short-pulses"), ["Short pulses ignored", "Ignored"]),
     ])
     .with_roles(["controller", "device"])
     .with_reasons([

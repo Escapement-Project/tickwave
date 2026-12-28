@@ -134,7 +134,7 @@ const TICK_BOUND: Tick = 1 << 60;
 pub fn schema() -> Schema {
     // The shorter label fits over a byte where its hex and character do.
     let error = |kind: &'static str, label: &'static str, short: &'static str| {
-        KindDecl::new(kind)
+        KindDecl::error(kind)
             .with_parents(["byte"])
             .with_row(2)
             .with_labels([label, short].map(|t| Label::default().text(t)).to_vec())
@@ -208,6 +208,7 @@ pub fn schema() -> Schema {
         "the recording ends before its stop bit is sampled",
     ])
     .with_rows(["rate", "bytes", "errors"])
+    .with_lead(1)
     // The rate, and a byte and its error.
     .with_open_at_most(3)
 }

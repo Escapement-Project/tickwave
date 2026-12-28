@@ -927,6 +927,47 @@ fn jtag_dp_reads_only_scans_as_long_as_the_register_selected() {
     assert_eq!(got, want);
 }
 
+/// An acknowledge that is neither OK nor WAIT is an error under its transfer, as every one is where
+/// TDO is stuck, high or low.
+#[test]
+fn jtag_dp_gives_an_error_for_each_acknowledge_it_cannot_be() {
+    let session = |acks: &[u64]| {
+        let mut s = Session::new(5_000, 100);
+        s.tms(&[1, 1, 1, 1, 1, 0]);
+        s.tms(&[1, 1, 0, 0]);
+        s.shift(&bits(0xA, 4), &bits(1, 4), None, None);
+        s.tms(&[1, 0]);
+        for &ack in acks {
+            dr_scan(&mut s, 35, ack);
+        }
+        s.end = s.t + 20;
+        s
+    };
+    let errors = |wires| {
+        let (mut h, j) = jtag_on(wires, None, &[jtag::chain(&[4])]);
+        let dp = add(&mut h, "dp", jtagdp::factory(), InputSpec::Upstream(j), &[]);
+        h.run_until(|_| false).unwrap();
+        let transfers = of(&h, dp, &[jtagdp::TRANSFER]);
+        let place = |i: &Item| transfers.iter().position(|t| Some(t.id) == i.parent);
+        let says = |i: &Item| match value(i, swd::ERROR_ACK) {
+            Some(Value::Bits { bytes, bits }) => (bytes[0], bits),
+            other => panic!("{other:?}"),
+        };
+        (of(&h, dp, &[jtagdp::BAD_ACK]).iter())
+            .map(|i| {
+                (
+                    place(i).unwrap(),
+                    says(i),
+                    i.start == transfers[place(i).unwrap()].start,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let s = session(&[0b010, 0b111, 0b001, 0b000, 0b010]);
+    let (high, low) = ((1, (0b111, 3), true), (3, (0, 3), true));
+    assert_eq!(errors(s.wires()), [high, low]);
+}
+
 /// Of two debug ports in one chain, each is read by the JTAG-DP whose setting names its TAP.
 #[test]
 fn jtag_dp_reads_the_tap_its_setting_names() {
@@ -1262,6 +1303,8 @@ fn a_tdo_not_the_scans_length_is_not_known() {
         needs: None,
     });
     assert_eq!(rest, vec![(unknown, None, Some(Status::Complete)); 5]);
+    let wrong = of(&h, dp, &[jtagdp::BAD_ACK]);
+    assert!(wrong.is_empty(), "one not known isn't wrong");
 }
 
 /// After a gap the DP's instruction isn't known, whatever its upstream gives.

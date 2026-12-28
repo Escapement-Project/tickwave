@@ -1107,6 +1107,16 @@ The native viewer turns between day and night as the web page does: it dips to t
 colour and comes back up in it. For Rust hosts, `KeptFace::wear` of the desktop crate does so in any
 window that calls the crate's `install`.
 
+A decoder says which of its kinds are errors, with `KindDecl::error`: SWD's FAULT, missing or
+invalid acknowledge and wrong parity, JTAG-DP's invalid acknowledge, I2C's address without an answer
+and refused byte, SMBus's wrong PEC and time-out, a UART's framing and parity errors, and CAN's
+faults. Nothing a healthy bus does is one, such as an SWD WAIT. JTAG-DP gave such an acknowledge no
+item of its own before; decode records that hold its items have to be written again.
+
+A decoder also says which row stands for it where a view has room for one, with `Schema::with_lead`,
+and what each element of a sequence is, with `SeqDecl::with_names`: the eight bits of an SWD request
+are `start`, `APnDP` and so on.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a

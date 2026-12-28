@@ -318,6 +318,15 @@ pub fn opcodes() -> Vec<&'static str> {
     MNEMONICS.iter().copied().chain(["reserved"]).collect()
 }
 
+const ROWS: [&str; 6] = [
+    "format",
+    "control",
+    "commands",
+    "packets",
+    "frames",
+    "TDO packets",
+];
+
 pub fn schema() -> Schema {
     let bit = || ElementType::Bit;
     let text = |max| FieldType::Text { max };
@@ -514,14 +523,8 @@ pub fn schema() -> Schema {
         "an escape whose qualification the unknown SSD state decides",
         "the recording ends before the rise that ends it",
     ])
-    .with_rows([
-        "format",
-        "control",
-        "commands",
-        "packets",
-        "frames",
-        "TDO packets",
-    ])
+    .with_rows(ROWS)
+    .with_lead(4)
     // One on each row, and a frame with its TDO packet waiting for the next rise.
     .with_open_at_most(6)
 }

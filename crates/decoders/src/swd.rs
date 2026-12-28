@@ -140,6 +140,10 @@ pub const WRITE: u16 = 1;
 pub const PARITY_OK: u16 = 0;
 pub const PARITY_BAD: u16 = 1;
 /// `ACK`'s names, in this order.
+/// The eight bits of a request, as the probe sends them.
+pub const REQUEST_NAMES: [&str; 8] = [
+    "start", "APnDP", "RnW", "A2", "A3", "parity", "stop", "park",
+];
 pub const ACKS: [&str; 5] = ["OK", "WAIT", "FAULT", "no response", "invalid"];
 /// `THEN`'s names: the acknowledge of the retry that ended a run, or another request after it.
 pub const THENS: [&str; 5] = ["OK", "FAULT", "no response", "invalid", "not retried"];
@@ -187,10 +191,9 @@ pub fn transfer_labels() -> Vec<Label> {
     ]
 }
 
-/// An error over its transfer's request: "WAIT to a read DP 0x0C".
-fn error(kind: &'static str, head: &'static str) -> KindDecl {
-    KindDecl::new(kind)
-        .with_parents(["transfer"])
+/// `kind`, an acknowledge other than OK over its transfer's request: "WAIT to a read DP 0x0C".
+fn refusal(kind: KindDecl, head: &'static str) -> KindDecl {
+    kind.with_parents(["transfer"])
         .with_row(3)
         .with_fields(error_fields(vec![name("read"), name("write")]))
         .with_labels(vec![
@@ -202,6 +205,25 @@ fn error(kind: &'static str, head: &'static str) -> KindDecl {
                 .field(ERROR_A),
             Label::default().text(head),
         ])
+}
+
+/// An acknowledge that is none of the protocol's, with its bits.
+pub fn bad_ack() -> KindDecl {
+    let mut bad_ack = refusal(KindDecl::error("bad-ack"), "Invalid acknowledge");
+    (bad_ack.fields).push(field("ack", FieldType::Bits { max: 3 }).in_notation(Notation::Binary));
+    bad_ack.labels.insert(
+        0,
+        (Label::default()
+            .text("Invalid acknowledge ")
+            .field(ERROR_ACK))
+        .text(" to a ")
+        .field(ERROR_DIR)
+        .text(" ")
+        .field(ERROR_PORT)
+        .text(" ")
+        .field(ERROR_A),
+    );
+    bad_ack
 }
 
 fn error_fields(dir: Vec<escapement_tickwave_decode::Name>) -> Vec<FieldDecl> {
@@ -225,21 +247,7 @@ pub fn schema() -> Schema {
     let bit = || ElementType::Bit;
     let mut fields = transfer_fields();
     fields.push(field("idle", FieldType::Phase));
-    let mut bad_ack = error("bad-ack", "Invalid acknowledge");
-    (bad_ack.fields).push(field("ack", FieldType::Bits { max: 3 }).in_notation(Notation::Binary));
-    bad_ack.labels.insert(
-        0,
-        (Label::default()
-            .text("Invalid acknowledge ")
-            .field(ERROR_ACK))
-        .text(" to a ")
-        .field(ERROR_DIR)
-        .text(" ")
-        .field(ERROR_PORT)
-        .text(" ")
-        .field(ERROR_A),
-    );
-    let parity = KindDecl::new("parity")
+    let parity = KindDecl::error("parity")
         .with_parents(["transfer"])
         .with_row(3)
         .with_fields(error_fields(vec![name("Read"), name("Write")]))
@@ -305,7 +313,7 @@ pub fn schema() -> Schema {
         KindDecl::new("transfer")
             .with_fields(fields)
             .with_sequences(vec![
-                seq("request", bit()),
+                seq("request", bit()).with_names(REQUEST_NAMES),
                 seq("ack", bit()),
                 seq("data", bit()),
                 seq("parity", bit()),
@@ -330,10 +338,10 @@ pub fn schema() -> Schema {
         data,
         part("ack-check", "Acknowledge check", Measure::Period, 2),
         part("turnaround", "Turnaround", Measure::Period, 2),
-        error("wait", "WAIT").with_links(vec![in_run()]),
-        error("fault", "FAULT"),
-        error("no-ack", "No acknowledge"),
-        bad_ack,
+        refusal(KindDecl::new("wait"), "WAIT").with_links(vec![in_run()]),
+        refusal(KindDecl::error("fault"), "FAULT"),
+        refusal(KindDecl::error("no-ack"), "No acknowledge"),
+        bad_ack(),
         parity,
         run,
     ])
