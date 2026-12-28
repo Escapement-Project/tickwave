@@ -10,7 +10,6 @@ use escapement_tickwave_format::times::Time;
 use super::converting::{data, settled};
 use super::shaping::nodes;
 use super::*;
-use crate::annotation_edit::HELD;
 use eframe::egui::accesskit::Role;
 
 /// `capture` dropped on the window and converted, Save writing to `to`.
@@ -76,11 +75,11 @@ pub(super) fn bundled(app: &mut App) -> std::collections::BTreeMap<String, Strin
         .expect("a sidecar in the recording")
 }
 
-/// The editor on a shaped capture holds its notes for the recording Save writes: it says so in
-/// place of the sidecar's path, and has no save, copy or discard of its own. A note on the capture
-/// is a change to lose.
+/// The list of notes of a shaped capture holds them for the recording Save writes: it has no save
+/// and no discard of its own. A note on the capture is a change to lose, and is changed where the
+/// plot draws it.
 #[test]
-fn the_editor_on_a_shaped_capture_holds_its_notes() {
+fn a_shaped_capture_holds_its_notes() {
     let dir = tempfile::tempdir().unwrap();
     let (ctx, mut app) = shaped(
         &data().join("saleae/swd50-cut"),
@@ -124,15 +123,16 @@ fn the_editor_on_a_shaped_capture_holds_its_notes() {
     list.shape.set_offset(a0, 1000);
     let on = row(&mut app, &at(3000));
     click(&mut app, &ctx, on);
-    press(&mut app, &ctx, "Edit");
-    let nodes = quiet(&mut app, &ctx);
-    assert!(nodes.iter().any(|(l, _)| l == HELD), "{nodes:?}");
+    press(&mut app, &ctx, "Change the note");
+    until(&mut app, &ctx, "the form", |app| {
+        app.capture.as_ref().unwrap().editing()
+    });
+    assert_eq!(capture(&mut app).placed(), [Some(3000), Some(4000)]);
 }
 
-/// A new annotation covers the span between the cursors, whichever is first, and says it in times
-/// that read back as the cursors' ticks.
+/// A new note covers the span between the cursors, whichever is first, and says so.
 #[test]
-fn a_new_annotation_covers_the_span_between_the_cursors() {
+fn a_new_note_covers_the_span_between_the_cursors() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("span.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
@@ -153,19 +153,14 @@ fn a_new_annotation_covers_the_span_between_the_cursors() {
     };
     assert!(b < a, "B is the first: {b} {a}");
     press(&mut app, &ctx, "New…");
+    until(&mut app, &ctx, "the form", |app| {
+        app.capture.as_ref().unwrap().editing()
+    });
+    assert_eq!(capture(&mut app).placed(), [Some(b), Some(a)]);
     let tb = capture(&mut app).viewer().recording(|r| r.timebase());
-    let mut fields = nodes(&mut app, &ctx);
-    fields.retain(|n| n.role == egui::accesskit::Role::TextInput);
-    fields.sort_by(|m, n| m.rect.top().total_cmp(&n.rect.top()));
-    let shown: Vec<String> = fields.into_iter().map(|n| n.value).collect();
-    let ticks = |t: &String| {
-        crate::capture_words::ticks_of(t, tb)
-            .ok()
-            .flatten()
-            .filter(|_| t.contains('s'))
-    };
-    let times: Vec<i64> = shown.iter().filter_map(ticks).collect();
-    assert_eq!(times, [b, a], "{shown:?}");
+    let time = |t| escapement_tickwave_egui::view::readouts::format_interval(t, tb, Ratio::ONE);
+    let over = format!("{} to {}", time(b), time(a));
+    assert!(says(&mut app, &ctx, &over), "{over}");
 }
 
 /// Save puts the capture's notes and decoders in the recording it writes: a note on one moved

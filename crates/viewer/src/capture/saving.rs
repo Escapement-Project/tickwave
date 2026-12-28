@@ -9,6 +9,7 @@ use escapement_tickwave_egui::Window;
 use escapement_tickwave_egui::view::ChannelKind;
 
 use super::Capture;
+use super::off::WRITING;
 use crate::capture_list::Shaping;
 use crate::carry::{self, Axis, Carried, Opens};
 use crate::convert::{Converting, Progress};
@@ -89,8 +90,14 @@ impl Capture {
         let Some(plan) = self.plan(destination) else {
             return;
         };
+        // The dialog that asked where leaves the window to the reader.
+        let plan = match self.unfinished() {
+            true => Err(WRITING.to_owned()),
+            false => plan,
+        };
         let problem = match plan.and_then(|plan| Saving::start(ctx, plan)) {
             Ok(saving) => {
+                self.drop_form();
                 self.saving = Some(saving);
                 None
             }

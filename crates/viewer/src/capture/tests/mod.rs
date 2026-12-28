@@ -19,6 +19,7 @@ mod right_click;
 mod shelved;
 mod showing;
 mod viewing;
+mod writing;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -492,13 +493,49 @@ impl Scene {
         self.click(row.rect.center());
     }
 
-    /// Annotation `id` in the form: its row clicked, and Edit pressed where the form isn't open.
+    /// The note `id` in the form: its row clicked, and the pencil on its card.
     fn edit(&mut self, id: &str) {
         self.press_row(id);
-        if !self.annotating.editor_open {
-            self.press("Edit");
-        }
+        self.press("Change the note");
+        self.begun();
+    }
+
+    /// Frames until the form is there.
+    fn begun(&mut self) {
+        self.until("the form", |s| s.annotating.writing.is_some());
         self.whole(vec![]);
+    }
+
+    /// A new note with `words`, added.
+    fn add_note(&mut self, words: &str) {
+        self.press("New…");
+        self.begun();
+        self.write_in_field(HERE, words);
+        self.press("Add the note");
+        self.put_away();
+    }
+
+    /// Frames until the note is in the file, and its form is gone.
+    fn put_away(&mut self) {
+        self.until("the note in the file", |s| s.annotating.writing.is_none());
+        self.landed();
+    }
+
+    /// The field of the form called `name`, as it stands.
+    fn written(&mut self, name: &str) -> Node {
+        form_field(&self.seen().0, name).clone()
+    }
+
+    /// Types `text` into the form's field called `name`, in place of what it holds.
+    fn write_in_field(&mut self, name: &str, text: &str) {
+        let at = self.written(name).rect.center();
+        self.click(at);
+        self.whole(vec![pressed_with(egui::Key::A, egui::Modifiers::COMMAND)]);
+        let types = match text {
+            "" => pressed(egui::Key::Backspace),
+            text => egui::Event::Text(text.into()),
+        };
+        self.whole(vec![types]);
     }
 
     /// The wheel turned `by` points over `at`, and the frames that ease it.
@@ -559,32 +596,13 @@ impl Scene {
         self.decoding.decode.as_ref()?.1.chosen.selected
     }
 
-    /// The form's title, over its first field.
-    fn title(&mut self) -> String {
-        use egui::accesskit::Role;
+    /// Whether anything on the screen says `words`.
+    fn says(&mut self, words: &str) -> bool {
         let nodes = self.seen().0;
-        let mut labels: Vec<&Node> = nodes.iter().filter(|n| n.role == Role::Label).collect();
-        labels.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
-        let first = (labels.iter().rposition(|n| n.value == "Label")).expect("the form's fields");
-        let left = labels[first].rect.left();
-        let title = (labels[..first].iter()).rfind(|n| (n.rect.left() - left).abs() < 1.0);
-        title.expect("the form's title").value.clone()
+        nodes.iter().any(|n| n.label == words || n.value == words)
     }
 
-    /// Clicks the button `label` names in the ask about the form's changes, not the form's
-    /// of the same words.
-    fn answer(&mut self, label: &str) {
-        let nodes = self.whole(vec![]);
-        let ask = *at(&nodes, annotation_edit::ASK);
-        let button = (nodes.iter())
-            .filter(|(l, r)| l == label && r.top() >= ask.bottom() - 1.0)
-            .map(|(_, r)| *r)
-            .min_by(|a, b| a.top().total_cmp(&b.top()))
-            .unwrap_or_else(|| panic!("{label} in the ask"));
-        self.click(button.center());
-    }
-
-    /// Types `text` into the form's field that `label` names, in place of what it holds.
+    /// Types `text` into the dialog's field that `label` names, in place of what it holds.
     fn retype(&mut self, label: &str, text: &str) {
         let at = field(&self.seen().0, label).rect.center();
         self.click(at);
@@ -708,7 +726,29 @@ fn lane_ids(capture: &Capture) -> Vec<String> {
         .collect()
 }
 
-/// The field or button in the form's row that `label` names: the first control right of it.
+/// The fields of the form a note is written in, as a reader hears them.
+const HERE: &str = "What happens here";
+const MORE: &str = "More, if it needs more";
+const KIND: &str = "Kind";
+/// Under these words.
+const ID: &str = "id, for a link to it";
+
+fn form_field<'a>(nodes: &'a [Node], name: &str) -> &'a Node {
+    use egui::accesskit::Role;
+    let mut fields =
+        (nodes.iter()).filter(|n| matches!(n.role, Role::TextInput | Role::MultilineTextInput));
+    let found = if name == ID {
+        let under = nodes.iter().find(|n| n.value == ID).expect("More is open");
+        fields.find(|n| {
+            n.rect.top() >= under.rect.bottom() - 1.0 && n.rect.left() <= under.rect.right()
+        })
+    } else {
+        fields.find(|n| n.label == name)
+    };
+    found.unwrap_or_else(|| panic!("{name} in the form"))
+}
+
+/// The field or button in the dialog's row that `label` names: the first control right of it.
 fn field<'a>(nodes: &'a [Node], label: &str) -> &'a Node {
     use egui::accesskit::Role;
     let name = (nodes.iter())

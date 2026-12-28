@@ -393,43 +393,21 @@ fn capture_of(app: &App) -> &Capture {
     app.capture.as_ref().unwrap()
 }
 
-/// Ctrl+S saves whichever there is to save: the notes, with the editor open or closed, or the
-/// capture shaped. Where the editor's form holds a change back, it says so.
+/// Ctrl+S saves whichever there is to save: the notes, or the capture shaped. While a note is being
+/// written it says to add that first.
 #[test]
 fn the_save_key_saves_what_there_is_to_save() {
     let save = || vec![tapped(Key::S, CTRL)];
     let (_dir, ctx, mut app) = shown(true);
-    let form = after(&mut app, &ctx, WIDE, vec![]);
-    let label = (form.iter()).find(|n| n.role == Role::Label && n.value == "Label");
-    let under = label.expect("the form's first field").rect.top() - 10.0;
-    let field = (form.iter())
-        .filter(|n| n.role == Role::TextInput && n.rect.top() > under)
-        .min_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
-        .expect("the form's first field");
-    after(
-        &mut app,
-        &ctx,
-        WIDE,
-        crate::testing::click(field.rect.center()),
-    );
-    after(
-        &mut app,
-        &ctx,
-        WIDE,
-        vec![vec![Event::Text("words".into())]],
-    );
+    write_a_note(&mut app, &ctx);
     after(&mut app, &ctx, WIDE, save());
-    let says = "The note's form has changes: press its Add or Apply first";
+    let says = "Add the note you're writing first, or drop it";
     assert_eq!(app.error.as_deref(), Some(says));
-    assert!(capture_of(&app).unsaved());
-    let nodes = after(&mut app, &ctx, WIDE, vec![]);
-    let apply = nodes.iter().find(|n| n.label == "Apply").unwrap().rect;
-    after(&mut app, &ctx, WIDE, crate::testing::click(apply.center()));
-    run_until(&mut app, &ctx, WIDE, "the change", |app| {
-        capture_of(app).document().unwrap().idle()
+    assert!(capture_of(&app).unsaved() && capture_of(&app).unfinished());
+    press(&mut app, &ctx, "Add the note");
+    run_until(&mut app, &ctx, SIZE, "the note added", |app| {
+        !capture_of(app).editing()
     });
-    let done = find(&nodes, "Done").rect.center();
-    after(&mut app, &ctx, WIDE, crate::testing::click(done));
     after(&mut app, &ctx, WIDE, save());
     run_until(&mut app, &ctx, WIDE, "the save", |app| {
         !capture_of(app).unsaved()
@@ -444,11 +422,10 @@ fn the_save_key_saves_what_there_is_to_save() {
     assert!(to.exists());
 }
 
-/// With the form closed the foot says where a copy of the notes went, or why it didn't.
+/// The foot says where a copy of the notes went, or why it didn't.
 #[test]
 fn the_toolbar_says_what_became_of_a_copy() {
     let (dir, ctx, mut app) = shown(true);
-    press(&mut app, &ctx, "Done");
     let to = dir.path().join("copy.tickwave");
     let gone = dir.path().join("no such folder").join("copy.tickwave");
     for (to, says) in [(&to, "Saved "), (&gone, "")] {

@@ -22,7 +22,7 @@ use super::source::{self, Body, kind};
 use super::trace::{self, Traces};
 use super::{
     BOTH, Did, Export, Finding, List, Marks, MarksOf, Narrow, Over, SIDE, Scene, ShelfState,
-    Stands, foot, long, placed, text, within,
+    Stands, Writes, foot, long, placed, text, within,
 };
 use crate::controls::{end, joined, menu_item, signed, signed_width};
 use crate::keyboard::keyboard_last;
@@ -350,7 +350,7 @@ impl Head<'_> {
         if let (List::Notes, Some(may)) = (self.open, self.scene.notes.may_write) {
             let new = ui.add_enabled(may.is_ok(), Button::new("New…"));
             if new.clicked() {
-                did.acts.push(Act::NewNote);
+                did.acts.push(Act::Write(Writes::New));
             }
             if let Err(why) = may {
                 new.on_disabled_hover_text(why);

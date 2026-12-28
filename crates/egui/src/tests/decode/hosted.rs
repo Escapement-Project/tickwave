@@ -117,7 +117,9 @@ fn a_step_goes_on_while_no_shelf_shows() {
     let mut h = hosted(true);
     h.run_steps(5);
     let near = |h: &Harness<'static, Hosted>, k: usize| {
-        h.state().decoded.chosen.neighbours((0, transfers[k].0))
+        let all = super::kept();
+        let schema = &all.definition(all.index("swd").unwrap()).schema;
+        (h.state().decoded.chosen).neighbours(schema, (0, transfers[k].0))
     };
     assert_eq!(near(&h, 1), (None, None), "nothing selected, nothing read");
     h.state_mut().decoded.chosen.selected = Some((0, transfers[0].0));

@@ -1,4 +1,4 @@
-//! The look for a selected decoded item's previous or next of its kind past the window, as
+//! The look for a selected decoded item's previous or next in its row past the window, as
 //! `Decode::step` asks where the window's items hold none: where to look, in what order, and when
 //! to stop. It does no looking itself: the decode view answers each step it asks for across
 //! frames, and it says what to ask next. It is the web's `web/src/decode/seek.ts`, and both are
@@ -11,7 +11,7 @@ use crate::Step;
 /// The most windows a seek moves the view through past its own.
 pub(crate) const SEEK_MOVES: u32 = 24;
 
-/// Where the row's counts say items of the kind start, the nearest stretch past a tick, and
+/// Where the row's counts say its items start, the nearest stretch past a tick, and
 /// whether those counts cover that way whole rather than stopping where the pass has come to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Counted {
@@ -20,7 +20,7 @@ pub(crate) struct Counted {
 }
 
 /// What a seek asks next: the row's stretch past a tick; a window shown and settled; the window's
-/// items of the kind listed; or, at its end, the item found, by its place among those listed,
+/// items of the row listed; or, at its end, the item found, by its place among those listed,
 /// with the window centred on it, or none, with the window to go back to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Ask {
@@ -35,7 +35,7 @@ pub(crate) enum Ask {
 /// `selected`, in a recording `length` ticks long. The view jumps, at its own width, to the nearest
 /// stretch past it where the row's counts say items start, and lists them, halving the width where
 /// the track counts its items there rather than drawing them. From a window without the selected
-/// item, the first stretch is the nearest past that item. Where none is of the kind, it goes on
+/// item, the first stretch is the nearest past that item. Where none is of the row, it goes on
 /// past. Within a stretch wider than the window, as counts a bucket coarser than the view give,
 /// and past where the pass has come, which its tally can't say, each window is twice as wide as the
 /// last. `SEEK_MOVES` moves at most. The one found is centred at the view's width; where none turns
@@ -94,7 +94,7 @@ impl Planner {
         self.onward()
     }
 
-    /// The row's counts past the tick the last step asked about; None where the kind isn't known
+    /// The row's counts past the tick the last step asked about; None where the row isn't known
     /// to the analysis.
     pub(crate) fn stretched(&mut self, counted: Option<Counted>) -> Ask {
         let stretch = counted.and_then(|c| c.stretch);
@@ -128,7 +128,7 @@ impl Planner {
         self.show()
     }
 
-    /// The window's items of the kind, in order, each its start and end.
+    /// The window's items of the row, in order, each its start and end.
     pub(crate) fn listed(&mut self, rows: &[(f64, f64)]) -> Ask {
         let sel = self.selected;
         let found = match self.next {

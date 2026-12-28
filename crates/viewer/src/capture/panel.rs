@@ -78,6 +78,7 @@ impl Capture {
         let Drawn { plot, shown, focus } = ui
             .scope_builder(plot, |ui| self.show(ui, palette, parts.shelf.height()))
             .inner;
+        self.follow_ends(&ctx);
         self.measure(&ctx, plot.as_ref(), tab);
         self.tabs.strip(ui, palette, at.strip, None);
         let mut listed = Listed::default();
@@ -102,7 +103,7 @@ impl Capture {
         }
         let dragged = self.shelved(ui, palette, parts, (&shown, focus));
         size.shelf = self.shelf.height();
-        self.annotating.editing.ask(&ctx, palette);
+        self.ask_of_note(&ctx, palette);
         self.leave_panel(ui, plot.as_ref(), within, over(&at), popup);
         self.right_click_menu(&ctx);
         Body {

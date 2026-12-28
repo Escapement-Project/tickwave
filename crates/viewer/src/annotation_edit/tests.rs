@@ -1,7 +1,9 @@
 use super::*;
-use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
+use crate::carry;
+use escapement_tickwave_egui::shelf::Written;
 use escapement_tickwave_format::annotations::Time;
 use std::fs;
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 /// A document's mode with only where Save writes given.
@@ -45,15 +47,8 @@ values = {{ evidence = "17" }}
     fs::write(&path, &hand).unwrap();
     fs::write(dir.path().join("events.jsonl"), &generated).unwrap();
     let sidecar = Some(Arc::new(Sidecar::load(path.clone()).unwrap().0));
-    let mut document = Document::open(
-        capture.clone(),
-        Arc::clone(&viewer),
-        sidecar,
-        Vec::new(),
-        placed(true),
-    )
-    .unwrap();
-    document.pick_id("on-page", false);
+    let mut document =
+        Document::open(capture.clone(), Arc::clone(&viewer), sidecar, placed(true)).unwrap();
     assert_eq!(document.state(), "");
     let label = |viewer: &Viewer| {
         viewer.recording(|r| {
@@ -63,11 +58,7 @@ values = {{ evidence = "17" }}
                 .and_then(|m| m.annotation.label.clone())
         })
     };
-    let mut alias = document
-        .draft
-        .as_ref()
-        .unwrap()
-        .fields(document.header.timebase);
+    let mut alias = document.entries[0].clone();
     alias.label = Some("Ready to read".into());
     document.apply(
         &ctx,
@@ -112,11 +103,7 @@ values = {{ evidence = "17" }}
         generated
     );
     // The next save checks against the file it wrote.
-    let mut alias = document
-        .draft
-        .as_ref()
-        .unwrap()
-        .fields(document.header.timebase);
+    let mut alias = document.entries[0].clone();
     alias.label = Some("Ready again".into());
     document.apply(
         &ctx,
@@ -154,14 +141,7 @@ fn a_copy_of_the_capture_opens_as_the_view_stands() {
     );
     fs::write(&path, &hand).unwrap();
     let sidecar = Some(Arc::new(Sidecar::load(path.clone()).unwrap().0));
-    let mut document = Document::open(
-        capture,
-        Arc::clone(&viewer),
-        sidecar,
-        Vec::new(),
-        placed(true),
-    )
-    .unwrap();
+    let mut document = Document::open(capture, Arc::clone(&viewer), sidecar, placed(true)).unwrap();
     let axis = crate::carry::Axis::of(document.header.timebase, &document.header.sources);
     let length = document.header.length;
     let mut copied = |channels: &[&str], window: Option<Range<i64>>, name: &str| {
@@ -241,14 +221,8 @@ fn a_bundled_sidecar_saved_beside_the_capture_saves_again() {
     let capture = folder.join("capture.tickwave");
     annotation_bundle::write(&plain.clone().into(), &capture, id, files, false).unwrap();
     let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
-    let mut document = Document::open(
-        capture.clone(),
-        Arc::clone(&viewer),
-        None,
-        Vec::new(),
-        placed(true),
-    )
-    .unwrap();
+    let mut document =
+        Document::open(capture.clone(), Arc::clone(&viewer), None, placed(true)).unwrap();
     let add = |document: &mut Document, name: &str| {
         let fields = Fields {
             id: Some(name.into()),
@@ -298,14 +272,7 @@ fn a_zipped_recording_bundles_and_saves_through_its_bytes() {
     let viewer = Arc::new(viewer);
     let id = viewer.recording(|r| r.content_id()).unwrap();
     assert!(!source.path().exists(), "{:?}", source.path());
-    let mut document = Document::open(
-        source,
-        Arc::clone(&viewer),
-        sidecar,
-        Vec::new(),
-        placed(true),
-    )
-    .unwrap();
+    let mut document = Document::open(source, Arc::clone(&viewer), sidecar, placed(true)).unwrap();
     let fields = Fields {
         id: Some("added".into()),
         start: Some(Time::Ticks(377_100_000)),
@@ -357,8 +324,7 @@ fn the_first_save_of_a_sidecar_with_no_place_writes_it_new_where_it_is_pointed()
         hand: hand.clone(),
         files: vec![("more.jsonl".into(), generated.clone())],
     });
-    let mut document =
-        Document::open(capture, viewer, Some(sidecar), Vec::new(), placed(false)).unwrap();
+    let mut document = Document::open(capture, viewer, Some(sidecar), placed(false)).unwrap();
     assert_eq!(document.home, Home::File { placed: false });
     let fields = Fields {
         id: Some("added".into()),
@@ -382,11 +348,7 @@ fn the_first_save_of_a_sidecar_with_no_place_writes_it_new_where_it_is_pointed()
     );
     assert!(!Path::new("capture.annotations.toml").exists());
     // From then on Save replaces it where it went.
-    let mut fields = document
-        .draft
-        .as_ref()
-        .unwrap()
-        .fields(document.header.timebase);
+    let mut fields = document.entries[0].clone();
     fields.label = Some("again".into());
     document.apply(&ctx, Op::Replace { index: 0, fields });
     finish(&mut document);
@@ -419,14 +381,8 @@ fn a_file_picked_in_the_save_dialog_is_written_over() {
         hand: format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n"),
         files: Vec::new(),
     });
-    let mut document = Document::open(
-        capture.clone(),
-        viewer,
-        Some(sidecar),
-        Vec::new(),
-        placed(false),
-    )
-    .unwrap();
+    let mut document =
+        Document::open(capture.clone(), viewer, Some(sidecar), placed(false)).unwrap();
     let fields = Fields {
         id: Some("added".into()),
         start: Some(Time::Ticks(377_100_000)),
@@ -511,7 +467,7 @@ end = 376700000
     );
     fs::write(&path, &hand).unwrap();
     let sidecar = Some(Arc::new(Sidecar::load(path.clone()).unwrap().0));
-    let mut document = Document::open(capture, viewer, sidecar, Vec::new(), placed(true)).unwrap();
+    let mut document = Document::open(capture, viewer, sidecar, placed(true)).unwrap();
     let words = "annotation 1: no channel \"NOPE\"\nannotation 2: ends before it starts";
     let fields = Fields {
         id: Some("fine".into()),
@@ -555,7 +511,7 @@ fn a_change_clears_the_last_ones_problem_and_notice() {
     .unwrap();
     let ctx = egui::Context::default();
     let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
-    let mut document = Document::open(capture, viewer, None, Vec::new(), placed(true)).unwrap();
+    let mut document = Document::open(capture, viewer, None, placed(true)).unwrap();
     let here = |channel: &str| Fields {
         id: Some("here".into()),
         start: Some(Time::Ticks(377_100_000)),
@@ -596,7 +552,7 @@ fn a_note_on_a_derived_channel_is_saved() {
     .unwrap();
     let ctx = egui::Context::default();
     let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
-    let mut document = Document::open(capture, viewer, None, Vec::new(), placed(true)).unwrap();
+    let mut document = Document::open(capture, viewer, None, placed(true)).unwrap();
     let fields = Fields {
         id: Some("peak".into()),
         start: Some(Time::Ticks(1000)),
@@ -643,14 +599,8 @@ fn save_puts_the_notes_in_the_recording() {
     };
     annotation_bundle::write(&plain.into(), &capture, id, files(&hand), false).unwrap();
     let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
-    let mut document = Document::open(
-        capture.clone(),
-        Arc::clone(&viewer),
-        None,
-        Vec::new(),
-        placed(true),
-    )
-    .unwrap();
+    let mut document =
+        Document::open(capture.clone(), Arc::clone(&viewer), None, placed(true)).unwrap();
     let held = || {
         let viewer = Viewer::open(&ctx, &capture).unwrap();
         viewer.recording(|r| {
@@ -748,7 +698,7 @@ fn a_save_and_a_programs_notes_are_both_kept() {
     let open = || {
         let sidecar = Sidecar::load(hand.clone()).unwrap().0;
         let (viewer, sidecar) = (Arc::clone(&viewer), Some(Arc::new(sidecar)));
-        Document::open(capture.clone(), viewer, sidecar, Vec::new(), placed(true)).unwrap()
+        Document::open(capture.clone(), viewer, sidecar, placed(true)).unwrap()
     };
     let insert = |document: &mut Document, fields: Fields| {
         document.apply(&ctx, Op::Insert { index: 0, fields });
@@ -824,8 +774,7 @@ fn notes_are_not_saved_in_a_recording_with_a_sidecar_beside_it_since() {
     fs::write(&capture, recorded).unwrap();
     let ctx = egui::Context::default();
     let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
-    let mut document =
-        Document::open(capture.clone(), viewer, None, Vec::new(), placed(true)).unwrap();
+    let mut document = Document::open(capture.clone(), viewer, None, placed(true)).unwrap();
     let fields = Fields {
         id: Some("mine".into()),
         start: Some(Time::Ticks(377_100_000)),
@@ -861,14 +810,8 @@ fn discarding_puts_the_baseline_back_in_the_viewer() {
     .unwrap();
     let ctx = egui::Context::default();
     let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
-    let mut document = Document::open(
-        capture.clone(),
-        Arc::clone(&viewer),
-        None,
-        Vec::new(),
-        placed(true),
-    )
-    .unwrap();
+    let mut document =
+        Document::open(capture.clone(), Arc::clone(&viewer), None, placed(true)).unwrap();
     assert_eq!(document.state(), "");
     let ids = |viewer: &Viewer| {
         viewer.recording(|r| {
@@ -905,9 +848,23 @@ pub(crate) fn finish(document: &mut Document) -> Option<Landed> {
     landed
 }
 
+/// Has the file say note `id` with `change` made to it as its form has it, one that names nothing
+/// decoded. The file's text then.
+fn change(document: &mut Document, id: &str, change: impl FnOnce(&mut Written)) -> String {
+    let fields = document.entry(id).unwrap().clone();
+    let (was, _) = document.written(&fields, None, 0..0);
+    let mut now = was.clone();
+    change(&mut now);
+    let note = document.filed(&now, id.to_owned(), Some((&was, &fields)));
+    document.put(&egui::Context::default(), Some(&fields), note);
+    finish(document);
+    assert_eq!(document.take_wrote(), Some(Ok(())));
+    document.hand.clone()
+}
+
 /// On a capture shaped, the document holds the notes for the recording Save writes, and says no
-/// save state. The form shows a note on one moved channel where it is drawn, and follows the
-/// move as it changes; one on every channel stays. Its times go back to the file unmoved.
+/// save state. A note on one moved channel is written where it is drawn, and one on every channel
+/// where it was. Its times go back to the file unmoved.
 #[test]
 fn a_held_document_shows_its_notes_moved_and_keeps_them_unmoved() {
     let dir = tempfile::tempdir().unwrap();
@@ -934,84 +891,56 @@ fn a_held_document_shows_its_notes_moved_and_keeps_them_unmoved() {
         placed: true,
         held: true,
     };
-    let mut document = Document::open(capture, viewer, Some(sidecar), Vec::new(), mode).unwrap();
+    let mut document = Document::open(capture, viewer, Some(sidecar), mode).unwrap();
     assert_eq!(document.state(), "", "no save state");
     assert_eq!(document.notes(), 2);
-    let tb = document.header.timebase;
-    document.shaped(vec![("SWCLK".into(), 500)]);
-    document.pick_id("clk", false);
-    let shown = |t: i64| match crate::carry::time_value(t, tb) {
-        Time::Text(text) => text,
-        Time::Ticks(t) => t.to_string(),
+    let shape = |document: &mut Document, by| {
+        assert!(document.shaped(vec![("SWCLK".into(), by)]));
+        assert!(!document.shaped(vec![("SWCLK".into(), by)]), "as it was");
     };
-    let times = |doc: &Document| {
-        let (start, end) = doc.draft_times().unwrap();
-        (start.to_owned(), end.to_owned())
+    let ends = |document: &Document, id: &str| {
+        let (note, _) = document.written(document.entry(id).unwrap(), None, 0..0);
+        (note.start, note.end)
     };
-    assert_eq!(times(&document), (shown(2500), shown(3500)), "the form");
-    document.shaped(vec![("SWCLK".into(), 800)]);
+    shape(&mut document, 500);
+    assert_eq!(ends(&document, "clk"), (2500, Some(3500)));
+    shape(&mut document, 900);
+    assert_eq!(ends(&document, "clk"), (2900, Some(3900)));
     assert_eq!(
-        times(&document),
-        (shown(2800), shown(3800)),
-        "the form follows"
-    );
-    assert!(
-        !document.draft.as_ref().unwrap().differs(),
-        "no change of its own"
-    );
-    let fields = document.draft.as_ref().unwrap().fields(tb);
-    let tick = |t: Option<Time>| match t {
-        Some(Time::Ticks(t)) => Some(t),
-        Some(Time::Text(text)) => parse_time(&text).and_then(|s| to_ticks(&s, tb)),
-        None => None,
-    };
-    assert_eq!(
-        (tick(fields.start), tick(fields.end)),
-        (Some(2000), Some(3000)),
-        "unmoved"
-    );
-    document.pick_id("all", false);
-    assert_eq!(
-        times(&document),
-        ("2000".to_owned(), "3000".to_owned()),
+        ends(&document, "all"),
+        (2000, Some(3000)),
         "every channel's"
     );
-    // With only its label changed, its times stay as the file has them, though it moved with
-    // the form on it.
-    document.pick_id("clk", false);
-    document.shaped(vec![("SWCLK".into(), 900)]);
-    let apply = |document: &mut Document, change: &dyn Fn(&mut Draft)| {
-        change(document.draft.as_mut().unwrap());
-        let op = document.submit().unwrap();
-        document.apply(&ctx, op);
-        finish(document);
-        document.hand.clone()
-    };
-    let text = apply(&mut document, &|d| d.edited.label = Some("Clock".into()));
+    let text = change(&mut document, "clk", |note| note.label = "Clock".into());
     assert!(
         text.contains("start = 2000\nend = 3000\nchannels = [\"SWCLK\"]\nlabel = \"Clock\"\n"),
-        "{text}"
+        "its times as the file has them: {text}"
     );
-    // On both channels it has no move, as the form gives it once they're ticked: it stays
-    // where it was drawn.
-    let text = apply(&mut document, &|d| {
-        d.edited.channels = Some(vec!["SWCLK".into(), "SWDIO".into()]);
-        d.moved = 0;
+    let tb = document.header.timebase;
+    let says = |tick| match carry::time_value(tick, tb) {
+        Time::Text(text) => format!("\"{text}\""),
+        Time::Ticks(tick) => tick.to_string(),
+    };
+    let text = change(&mut document, "clk", |note| note.end = Some(4900));
+    let its = format!("start = 2000\nend = {}\n", says(4000));
+    assert!(text.contains(&its), "an end moved, back unmoved: {text}");
+    // On both channels it has no move: it stays where it was drawn.
+    let text = change(&mut document, "clk", |note| {
+        note.channels = vec!["SWCLK".into(), "SWDIO".into()];
     });
-    let (start, end) = (shown(2900), shown(3900));
-    assert!(
-        text.contains(&format!(
-            "start = \"{start}\"\nend = \"{end}\"\nchannels = [\"SWCLK\", \"SWDIO\"]\n"
-        )),
-        "{text}"
+    let its = format!(
+        "start = {}\nend = {}\nchannels = [\"SWCLK\", \"SWDIO\"]\n",
+        says(2900),
+        says(4900)
     );
+    assert!(text.contains(&its), "{text}");
 }
 
-/// A reference typed into the form of an annotation with times takes them out, and one taken
-/// out of an alias's leaves it the times the form showed. An alias on channels of its own is
-/// shown moved with those, not with the annotation's it names.
+/// A note that comes to name a generator's has no times and no channels of its own, and one that no
+/// longer does has those it was drawn with. A note that names one, on channels of its own, is drawn
+/// moved with those and not with the other's.
 #[test]
-fn a_reference_given_or_taken_out_changes_the_times_with_it() {
+fn a_name_given_or_let_go_changes_the_times_with_it() {
     let dir = tempfile::tempdir().unwrap();
     let capture = dir.path().join("capture.tickwave");
     let bytes = include_bytes!("../../../../web/fixtures/identify-swd.tickwave");
@@ -1023,7 +952,7 @@ fn a_reference_given_or_taken_out_changes_the_times_with_it() {
         "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\
          include = [\"capture.gen.jsonl\"]\n"
     );
-    let own = "\n[[annotation]]\nid = \"own\"\nstart = 2000\nend = 3000\n";
+    let own = "\n[[annotation]]\nid = \"own\"\nstart = 2000\nend = 3000\nchannels = [\"SWDIO\"]\n";
     let alias = "\n[[annotation]]\nid = \"alias\"\nref = \"gen/read\"\nchannels = [\"SWDIO\"]\n";
     let generated = format!(
         "{{\"format\":\"tickwave-annotations/1\",\"source\":\"gen\",\"recording_id\":\"{id}\"}}\n\
@@ -1032,32 +961,84 @@ fn a_reference_given_or_taken_out_changes_the_times_with_it() {
     fs::write(sidecar::beside(&capture), [&head, own, alias].concat()).unwrap();
     fs::write(dir.path().join("capture.gen.jsonl"), generated).unwrap();
     let sidecar = Some(Sidecar::load(sidecar::beside(&capture)).unwrap().0);
-    let mut document = Document::open(
-        capture,
-        viewer,
-        sidecar.map(Arc::new),
-        Vec::new(),
-        placed(true),
-    )
-    .unwrap();
-    let refer = |document: &mut Document, id: &str, to: Option<&str>| {
-        document.pick_id(id, false);
-        document.draft.as_mut().unwrap().edited.target = to.map(str::to_owned);
-        let op = document.submit().unwrap();
-        document.apply(&ctx, op);
-        finish(document);
-    };
-    refer(&mut document, "own", Some("gen/read"));
+    let sidecar = sidecar.map(Arc::new);
+    let mut document = Document::open(capture, viewer, sidecar, placed(true)).unwrap();
+    let text = change(&mut document, "own", |note| {
+        note.names = Some("gen/read".into());
+    });
     let named = "\n[[annotation]]\nid = \"own\"\nref = \"gen/read\"\n";
-    assert_eq!(document.hand, [&head, named, alias].concat());
+    assert_eq!(text, [&head, named, alias].concat());
     document.shaped(vec![("SWCLK".into(), 100), ("SWDIO".into(), 500)]);
-    document.pick_id("alias", false);
-    assert_eq!(document.draft_times(), Some(("5.500 µs", "6.500 µs")));
+    let (note, named_by) = document.written(document.entry("alias").unwrap(), None, 0..0);
+    assert_eq!((note.start, note.end), (5500, Some(6500)));
+    assert_eq!(note.channels, ["SWDIO"]);
+    assert_eq!(named_by.map(|n| (n.start, n.end)), Some((5500, Some(6500))));
     document.shaped(Vec::new());
-    refer(&mut document, "alias", None);
+    let text = change(&mut document, "alias", |note| note.names = None);
     let timed = "\n[[annotation]]\nid = \"alias\"\nstart = \"5.000 µs\"\nend = \"6.000 µs\"\n\
                  channels = [\"SWDIO\"]\n";
-    assert_eq!(document.hand, [&head, named, timed].concat());
+    assert_eq!(text, [&head, named, timed].concat());
+}
+
+/// Of a note as its form had it, only what the reader changed is changed in the file: its comments,
+/// a field given as nothing and one that the form has no place for stay. One that has gone from the
+/// file meanwhile isn't written elsewhere, and the file's own error is said.
+#[test]
+fn a_note_put_changes_only_what_the_reader_did() {
+    let dir = tempfile::tempdir().unwrap();
+    let capture = dir.path().join("capture.tickwave");
+    let bytes = include_bytes!("../../../../web/fixtures/identify-swd.tickwave");
+    fs::write(&capture, bytes).unwrap();
+    let ctx = egui::Context::default();
+    let viewer = Arc::new(Viewer::open(&ctx, &capture).unwrap());
+    let id = viewer.recording(|r| r.content_id()).unwrap();
+    let hand = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n\
+         [[annotation]]  # the first\nid = \"one\"\nstart = \"2 us\"  # by eye\nend = 3000\n\
+         kind = \"\"\ntext = \"\"\"\nTwo\nlines\"\"\"\nvalues = {{ evidence = \"17\" }}\n"
+    );
+    let sidecar = Arc::new(Sidecar {
+        path: sidecar::beside(&capture),
+        hand: hand.clone(),
+        files: Vec::new(),
+    });
+    let mut document = Document::open(capture, viewer, Some(sidecar), placed(true)).unwrap();
+    assert_eq!(change(&mut document, "one", |_| {}), hand, "nothing");
+    let text = change(&mut document, "one", |note| note.end = Some(4000));
+    let longer = hand.replace("end = 3000", "end = \"4.000 µs\"");
+    assert_eq!(text, longer);
+
+    let new = Written {
+        start: 7000,
+        label: "Another".into(),
+        ..Written::default()
+    };
+    let note = document.filed(&new, "two".into(), None);
+    document.put(&ctx, None, note.clone());
+    finish(&mut document);
+    assert_eq!(document.take_wrote(), Some(Ok(())));
+    let added = "\n[[annotation]]\nid = \"two\"\nstart = \"7.000 µs\"\nlabel = \"Another\"\n";
+    assert_eq!(document.hand, longer.clone() + added);
+
+    // The id is taken: the file refuses it, and stays.
+    document.put(&ctx, None, note.clone());
+    finish(&mut document);
+    let refused = document.take_wrote();
+    assert!(
+        matches!(&refused, Some(Err(why)) if why.contains("two")),
+        "{refused:?}"
+    );
+    assert_eq!(document.hand, longer.clone() + added);
+    assert_eq!(document.problem(), None, "the form says it");
+
+    document.remove(&ctx, "two");
+    finish(&mut document);
+    assert_eq!(document.take_wrote(), Some(Ok(())));
+    assert_eq!(document.hand, longer);
+    document.put(&ctx, Some(&note), note.clone());
+    assert_eq!(document.take_wrote(), Some(Err(GONE.into())));
+    document.remove(&ctx, "two");
+    assert_eq!(document.take_wrote(), Some(Err(GONE.into())));
 }
 
 fn settle(document: &mut Document) -> Option<Landed> {

@@ -84,13 +84,15 @@ impl Written {
     /// A note from `start`, labelled `label`, written in the form.
     fn note(&mut self, label: &str, start: i64) {
         self.state.selection = Some(start..start + 40_000);
-        self.press("New…");
-        self.retype("Label", label);
-        self.press("Add");
-        self.landed();
+        self.add_note(label);
         self.catalog_holds(&label.to_lowercase());
-        self.press("Done");
         self.whole(vec![]);
+    }
+
+    /// Changes the note in the form as it stands there.
+    fn changes(&mut self) {
+        self.press("Change the note");
+        self.put_away();
     }
 
     /// Frames until the list has `ids`, in this order.
@@ -165,9 +167,8 @@ fn the_writers_notes_and_the_readers_show_as_they_come() {
     w.has(&[MARK, "recorder/late", "mine"]);
 }
 
-/// The form is for the reader's notes while the recording is written: one of its writer's shows in
-/// its place, once what the form has is kept or dropped, and says why it has none until the
-/// recording is finished.
+/// The form is for the reader's notes while the recording is written: the card of one of its
+/// writer's says why none can be written about it until the recording is finished.
 #[test]
 fn the_form_takes_a_writers_note_once_it_is_finished() {
     let mut w = Written::new();
@@ -177,27 +178,22 @@ fn the_form_takes_a_writers_note_once_it_is_finished() {
     w.note("Mine", 1_000_000);
     w.note("Other", 1_200_000);
     w.press_row(MARK);
-    assert!(w.off("Edit"));
+    assert!(w.off("Note"));
     let row = w.show_row(MARK).rect.center();
     let menu = w.right_click(row);
-    assert!(menu["Edit…"].1);
+    assert!(menu["Note this…"].1);
     w.whole(vec![pressed(egui::Key::Escape)]);
 
-    w.edit("mine");
-    assert_eq!(w.title(), "mine");
     w.edit("other");
-    assert_eq!(w.title(), "other");
-    w.retype("Label", "Another");
+    w.write_in_field(HERE, "Another");
     w.press_row(MARK);
-    w.answer("Keep editing");
-    assert_eq!(w.title(), "other");
+    w.press("Keep writing");
+    assert_eq!(w.written(HERE).value, "Another");
     assert_eq!(w.chosen().as_deref(), Some("other"));
-    w.press_row(MARK);
-    w.answer("Apply");
-    w.landed();
-    assert!(!w.annotating.editor_open);
-    assert_eq!(w.chosen().as_deref(), Some(MARK));
+    w.changes();
     assert!(w.document().text().contains("label = \"Another\""));
+    w.press_row(MARK);
+    assert_eq!(w.chosen().as_deref(), Some(MARK));
     w.press_row("other");
     w.whole(vec![pressed_with(egui::Key::ArrowUp, egui::Modifiers::ALT)]);
     w.landed();
@@ -208,10 +204,9 @@ fn the_form_takes_a_writers_note_once_it_is_finished() {
     w.finish(None);
     w.finished();
     assert_eq!(w.chosen().as_deref(), Some(MARK));
-    assert!(!w.off("Edit"));
-    w.press("Edit");
-    w.landed();
-    assert!(w.annotating.editor_open);
+    assert!(!w.off("Note"));
+    w.press("Note");
+    w.begun();
 }
 
 /// What the form has goes with it to the finished recording, and so do the note chosen and the place
@@ -226,7 +221,7 @@ fn the_form_goes_to_the_finished_recording_as_it_is() {
     w.note("Mine", 1_000);
     w.until("the marks", |s| s.capture.annotations() == 41);
     w.edit("mine");
-    w.retype("Label", "Half");
+    w.write_in_field(HERE, "Half");
     let list = w.show_row("mine").rect.center();
     w.turn(list, -300.0);
     let was = w.top_row();
@@ -235,15 +230,13 @@ fn the_form_goes_to_the_finished_recording_as_it_is() {
     w.finished();
     assert_eq!(w.top_row(), was);
     assert_eq!(w.chosen().as_deref(), Some("mine"));
-    assert_eq!(w.title(), "mine");
-    assert_eq!(field(&w.seen().0, "Label").value, "Half");
-    w.press("Apply");
-    w.landed();
+    assert_eq!(w.written(HERE).value, "Half");
+    w.changes();
     assert_eq!(w.labelled(), [("mine", "Half")].map(owned));
 }
 
 /// Where the finished recording has a note of its name, the reader's is still the one chosen, under
-/// the id it has now, and the form's Apply changes that one.
+/// the id it has now, and the form changes that one.
 #[test]
 fn a_note_under_another_id_stays_chosen_and_in_the_form() {
     let mut w = Written::new();
@@ -259,14 +252,12 @@ fn a_note_under_another_id_stays_chosen_and_in_the_form() {
     w.annotations();
     w.note("Mine", 1_000_000);
     w.edit("mine");
-    w.retype("Label", "Half");
+    w.write_in_field(HERE, "Half");
     w.finish(Some(its));
     w.finished();
     assert_eq!(w.chosen().as_deref(), Some("mine-2"));
-    assert_eq!(w.title(), "mine-2");
-    assert_eq!(field(&w.seen().0, "Label").value, "Half");
-    w.press("Apply");
-    w.landed();
+    assert_eq!(w.written(HERE).value, "Half");
+    w.changes();
     assert_eq!(
         w.labelled(),
         [("mine", "Its"), ("mine-2", "Half")].map(owned)
@@ -282,22 +273,22 @@ fn a_new_note_goes_to_the_finished_recording_in_the_form() {
         w.annotations();
         w.state.selection = Some(1_000_000..1_040_000);
         w.press("New…");
+        w.begun();
         if typed {
-            w.retype("Label", "Mine");
+            w.write_in_field(HERE, "Mine");
         }
         w.finish(Some("[[annotation]]\nid = \"mine\"\nstart = 5000\n"));
         w.finished();
-        assert!(w.annotating.editor_open);
-        assert_eq!(w.document().occupied().is_some(), typed, "its changes");
+        assert!(w.annotating.writing.is_some());
+        assert_eq!(w.unfinished(), typed);
         if !typed {
-            w.press("Done");
+            w.whole(vec![pressed(egui::Key::Escape)]);
             w.whole(vec![]);
-            assert!(!w.annotating.editor_open && !w.document().asking());
+            assert!(w.annotating.writing.is_none() && w.annotating.asking.is_none());
             continue;
         }
-        w.press("Add");
-        w.landed();
-        assert_eq!(w.document().problem(), None);
+        w.press("Add the note");
+        w.put_away();
         let text = w.document().text().to_owned();
         assert!(text.contains("id = \"mine-2\"\n"), "{text}");
     }
@@ -310,13 +301,16 @@ fn the_finished_recording_waits_for_a_questions_answer() {
     w.annotations();
     w.note("Mine", 1_000_000);
     w.edit("mine");
-    w.retype("Label", "Half");
-    w.press("Done");
-    assert!(w.document().asking());
+    w.write_in_field(HERE, "Half");
+    w.whole(vec![pressed(egui::Key::Escape)]);
+    w.whole(vec![]);
+    assert!(w.annotating.asking.is_some());
     w.finish(None);
     w.waits();
-    w.answer("Apply");
+    w.press("Keep writing");
     w.finished();
+    assert_eq!(w.written(HERE).value, "Half");
+    w.changes();
     assert!(w.document().text().contains("label = \"Half\""));
 }
 
