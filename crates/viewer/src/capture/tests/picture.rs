@@ -163,7 +163,11 @@ fn a_picture_doesnt_say_that_the_lane_holds_no_notes() {
         scene.whole(vec![]);
         scene.seen().1.iter().any(|(w, _)| w == EMPTY_LANE)
     };
-    assert!(said(&mut scene));
+    let t = Instant::now();
+    while !said(&mut scene) {
+        assert!(t.elapsed() < HANGS, "the lane's words");
+        std::thread::sleep(Duration::from_millis(2));
+    }
     let t = taken(&mut scene);
     assert_eq!(t.holds(EMPTY_LANE), None, "{:?}", t.of);
     assert!(said(&mut scene), "again in the next frame");

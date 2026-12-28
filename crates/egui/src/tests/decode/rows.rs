@@ -97,14 +97,25 @@ fn annotated(recipe: &str, annotations: &str) -> Harness<'static, Arranged> {
                 _dir: dir,
             },
         );
-    let t = Instant::now();
-    while !finished(&h.state().decode) || h.state().viewer.answer().is_none() {
-        assert!(t.elapsed() < Duration::from_secs(20), "decoded");
-        h.step();
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    h.run_steps(5);
+    still(&mut h);
     h
+}
+
+/// Steps until five frames in a row wait for nothing: what they draw is the whole answer.
+fn still(h: &mut Harness<'_, Arranged>) {
+    let t = Instant::now();
+    let mut frames = 0;
+    while frames < 5 {
+        assert!(t.elapsed() < Duration::from_secs(20), "decoded and drawn");
+        h.step();
+        let Arranged { decode, viewer, .. } = h.state();
+        let waits = !finished(decode) || decode.busy() || viewer.busy();
+        frames = match waits || viewer.answer().is_none() {
+            true => 0,
+            false => frames + 1,
+        };
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 /// The words the last frame drew in the names' column over the rows, a row at a time from the top.
@@ -305,7 +316,7 @@ fn decoders_that_share_wires_are_a_tree_under_them() {
     assert_eq!(ends[1..], [middle(&h, "SWD"), clock, sessions]);
     for k in [2, 1] {
         h.state_mut().decoded.dialog.change = Some(crate::decode::Change::Remove(k));
-        h.run_steps(4);
+        still(&mut h);
     }
     assert_eq!(names(&h), ["SWD", "CLK2", "DIO2"]);
     assert_eq!(lines(&h), [[Pos2::ZERO; 2]; 0]);
@@ -658,6 +669,13 @@ fn a_shut_decoders_wires_have_no_row_and_keep_their_notes() {
     assert_eq!(shown(&h), (4, true));
     h.state_mut().decoded.open(vec![]);
     h.state_mut().lanes = vec![0, 2, 3];
-    h.run_steps(3);
-    assert_eq!(shown(&h), (2, false), "SWDIO hidden by the host");
+    let t = Instant::now();
+    while shown(&h) != (2, false) {
+        assert!(
+            t.elapsed() < Duration::from_secs(20),
+            "SWDIO hidden by the host: {:?}",
+            shown(&h)
+        );
+        h.step();
+    }
 }

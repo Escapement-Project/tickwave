@@ -197,7 +197,11 @@ fn the_line_over_the_plot_counts_the_channels_hidden() {
             .filter(|l| l.ends_with(" hidden"));
         said.next().cloned()
     };
-    let plot = |nodes: &[(String, egui::Rect)]| at(nodes, "Height of I").top();
+    // The plot's own top: the rows in it slide for a while after others come or go.
+    let plot = |nodes: &[(String, egui::Rect)]| {
+        let mut plots = nodes.iter().filter(|(l, _)| l.starts_with("Plot."));
+        plots.next().expect("the plot").1.top()
+    };
     let nodes = capture.whole(vec![]);
     assert_eq!(said(&nodes), None);
     let (traces, lanes) = (capture.rows.traces.clone(), capture.rows.lanes.clone());
@@ -214,7 +218,8 @@ fn the_line_over_the_plot_counts_the_channels_hidden() {
     (capture.rows.traces, capture.rows.lanes) = (traces, lanes);
     let shown = capture.whole(vec![]);
     assert_eq!(said(&shown), None);
-    assert!(plot(&shown) > plot(&nodes), "the line keeps its row");
+    assert!(plot(&more) > plot(&nodes), "the line has a row");
+    assert_eq!(plot(&shown), plot(&more), "the line keeps its row");
 }
 
 /// Home, with nothing in the graph focused, shows the whole capture and each trace's whole
