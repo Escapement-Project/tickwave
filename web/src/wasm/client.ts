@@ -176,8 +176,9 @@ export class WasmSource implements Source {
     const key = this.#key;
     const pairs = await call<number>({ op: "pairs", key, ask });
     return {
-      on: () => call<PairsRead>({ op: "pairsOn", key, pairs }),
+      on: (signal) => call<PairsRead>({ op: "pairsOn", key, pairs }, signal),
       past: (floor, ceil) => call<PairsPast | null>({ op: "pairsPast", key, pairs, floor, ceil }),
+      under: (times) => call<Float64Array | null>({ op: "pairsUnder", key, pairs, times }),
       close: () => void call({ op: "pairsClose", key, pairs }).catch(() => {}),
     };
   }

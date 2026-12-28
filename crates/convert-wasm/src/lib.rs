@@ -490,7 +490,11 @@ pub fn merge(request: &str) -> Result<MergedFile, JsError> {
             })
             .collect()
     };
-    let mut out = std::io::Cursor::new(Vec::new());
+    // It comes to about what its inputs are. Grown as it is written, it would move to twice its size
+    // each time, in a memory that never shrinks. Without that much room it may still get there.
+    let mut out = Vec::new();
+    _ = out.try_reserve_exact(r.inputs.iter().map(|i| i.file.size as usize).sum());
+    let mut out = std::io::Cursor::new(out);
     let merged = merge::merge(&open, &settings, &Report, &mut out).map_err(js)?;
     let report: Vec<String> = merged.notes.iter().map(|n| n.to_string()).collect();
     Ok(MergedFile {

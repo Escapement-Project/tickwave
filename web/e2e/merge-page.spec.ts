@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromPageMenu, menuItems, openTimes } from "./menus.ts";
-import { tool } from "./shelf.ts";
+import { list, openList, says, tool } from "./shelf.ts";
 import { addNote } from "./note.ts";
 import { tickwaveCommand } from "../test/cli.ts";
 
@@ -121,7 +121,7 @@ test("a merge opens on the window its view showed, its first recording aligned, 
   expect(hand).toMatch(/\n\[view\]\nstart = "20\.0+ ms"\nend = "21\.0+ ms"\n/);
 });
 
-test("a merge says that it decodes once saved, and the recording saved takes a decoder", async ({ page }) => {
+test("a merge says that it decodes and pairs its edges once saved, and the recording saved does both", async ({ page }) => {
   const view = await merging(page);
   const more = view.locator(".toolbar button.menu-button");
   const add = menuItems(view, "toolbar").filter({ hasText: "Add decoder…" });
@@ -131,9 +131,14 @@ test("a merge says that it decodes once saved, and the recording saved takes a d
   await page.keyboard.press("Escape");
   const row = view.locator('[part~="add-row"]');
   await expect(row).toBeDisabled();
+  await openList(view, "pairs");
+  await expect(list(view)).toContainText("Save the merge first, then pair its edges.");
+  await expect(list(view).locator(".spread")).toBeHidden();
   await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.locator("#save").click()]);
   await expect(view).not.toHaveAttribute("shaping", "");
   await drawn(view);
+  await openList(view, "pairs");
+  await expect.poll(() => says(view)).toMatch(/^all [\d,]+$/);
   await expect(row).toBeEnabled();
   // Room under the button for the menu.
   await more.evaluate((b) => b.scrollIntoView({ block: "center" }));

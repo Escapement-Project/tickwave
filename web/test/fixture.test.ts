@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readFixture } from "../src/fixture-file.ts";
 import { formatLevels, MemorySource } from "../src/memory-source.ts";
-import { fromCore, indexAnnotations, laneAnnotations, ofKind, resolveRaw, type RawAnnotation } from "../src/annotations.ts";
+import { fromCore, indexAnnotations, kindsIn, laneAnnotations, ofKind, resolveRaw, type RawAnnotation } from "../src/annotations.ts";
 import { sampleAtOrBefore, type AnalogChannel } from "../src/source.ts";
 
 const file = readFileSync(new URL("../fixtures/identify-swd.tickwavefx", import.meta.url));
@@ -95,6 +95,20 @@ test("a resolved list: an alias names its target by ref; a matching span alone n
   assert.deepEqual(r.list.map((a) => a.id), ["dpidr-read", "swd/read/377094557", "same-span", "swd/request/377094557"]);
   assert.equal(r.byTime[0].end, 377140560);
   assert.equal(fromCore({ ...core[2], channels: [] } as never).channels, null);
+});
+
+test("the notes of a kind come in time order, the longer first, without a generated one that a hand-written one names", () => {
+  const raw = (id: string, start: number, end?: number, kind?: string, more: Partial<RawAnnotation> = {}): RawAnnotation => ({ id, start, end, kind, channels: ["SWDIO"], ...more });
+  const of = (kind: string | null, ...list: RawAnnotation[]) => ofKind(resolveRaw(list, { num: 1e9, den: 1 }), kind).map((a) => a.id);
+  const waits = [raw("p", 10, undefined, "wait"), raw("short", 10, 20, "wait"), raw("long", 10, 40, "wait"), raw("x", 5, undefined, "read"), raw("same1", 30, 35, "wait"), raw("early", 2, 4, "wait"), raw("same2", 30, 35, "wait"), raw("none", 1)];
+  assert.deepEqual(of("wait", ...waits), ["early", "long", "short", "p", "same1", "same2"]);
+  assert.deepEqual(of(null, ...waits), ["none"]);
+  assert.deepEqual(
+    of("transfer", raw("hand", 30, undefined, "transfer", { ref: "wire/transfer/30" }), raw("x", 20, 25, "transfer", { source: "gen" }), raw("transfer/30", 30, 34, "transfer", { source: "wire" }), raw("other", 25, undefined, "transfer")),
+    ["gen/x", "other", "hand"],
+  );
+  // Each kind once, where the sidecar first has it.
+  assert.deepEqual(kindsIn(resolveRaw([raw("a", 30, undefined, "wait"), raw("b", 10, 20, "transfer"), raw("c", 5), raw("d", 0, 5, "wait")], { num: 1e9, den: 1 }).list), ["wait", "transfer"]);
 });
 
 test("the lane and stepping take time order, whatever the sidecar's order", () => {

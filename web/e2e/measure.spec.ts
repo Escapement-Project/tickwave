@@ -7,42 +7,11 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { fours, saleaeAnalog } from "../test/saleae.ts";
+import { holdCounts } from "./held.ts";
 import { FONTS, addTall } from "./fonts.ts";
 import { filled, flag, goes, measure, openMeasure, quiet, row, said, saidOf } from "./measures.ts";
 import { rowMiddle } from "./rows.ts";
 import { list, shelf, tool } from "./shelf.ts";
-
-/** Holds each of `ops`, a count, cycle or analog statistic from A to B unless said, so the list
- * waits for them, until the function returned is called, which waits until all of them are
- * answered. */
-async function holdCounts(page: Page, ops = ["edgeCount", "cycles", "statistics"]): Promise<() => Promise<void>> {
-  const held = await page.evaluateHandle((held) => {
-    const post = Worker.prototype.postMessage;
-    let let_ = () => {};
-    const counts = new Promise<void>((resolve) => (let_ = resolve));
-    const waiting = new Set<unknown>();
-    const heard = new WeakSet<Worker>();
-    Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
-      const msg = m as { op?: string; id?: unknown; requests?: { op?: string; id?: unknown }[] };
-      const asked = (msg?.op === "batch" ? (msg.requests ?? []) : [msg]).filter((r) => held.includes(r?.op ?? ""));
-      const send = () => (post as (...a: unknown[]) => void).call(this, m, ...rest);
-      if (asked.length === 0) return send();
-      for (const { id } of asked) waiting.add(id);
-      if (!heard.has(this)) this.addEventListener("message", (e) => waiting.delete((e.data as { id?: unknown }).id));
-      heard.add(this);
-      void counts.then(send);
-    };
-    return {
-      go: async () => {
-        let_();
-        // An answer may have the next question asked, so a turn has to pass with none left.
-        do await new Promise((r) => setTimeout(r, 20));
-        while (waiting.size > 0);
-      },
-    };
-  }, ops);
-  return () => held.evaluate((h) => h.go());
-}
 
 /** Notes where every row and figure of the list lies, each time one changes from here on. */
 async function watch(view: Locator): Promise<void> {

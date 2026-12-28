@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { fromMenu } from "./menus.ts";
 import { filled, flag, measure, openMeasure } from "./measures.ts";
+import { list, openList, place, says } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
 const SIDECAR = "../../fixtures/identify-swd.annotations.toml";
@@ -74,28 +75,23 @@ test("another sidecar for the same recording draws its own lane", async ({ page 
   await expect.poll(() => drawn(view)).toBe(withLane);
 });
 
-// identify-swd's 16 WAITs run from 379.065 to 389.292 ms, the first at 379.065159 ms.
-test("from no place among the annotations, next goes to the first that starts in the view or after it, and previous to the last that starts in it or before it", async ({ page }) => {
-  const count = (view: Locator) => view.locator(".steps .count");
-  const fresh = async (window: string | null) => {
-    await page.goto(`${VIEW}?open&annotations=fixtures/identify-swd.annotations.toml${window ? `&window=${encodeURIComponent(window)}` : ""}`);
+// identify-swd's 16 WAITs run from 379.065 to 389.292 ms, the first at 379.065159 ms, which a note
+// written by hand names.
+test("with the notes listed and none selected, N goes to the first that starts in the view or after it, and P to the last before it", async ({ page }) => {
+  const at = async (window: string, key: string) => {
+    await page.goto(`${VIEW}?open&annotations=fixtures/identify-swd.annotations.toml&window=${encodeURIComponent(window)}`);
     const view = page.locator("#v");
     await drawn(view);
-    await expect(view.locator(".kind")).toHaveValue("wait");
-    await expect(count(view)).toHaveText("– of 16");
-    return view;
+    await openList(view, "notes");
+    await list(view).locator(".chips").getByRole("button", { name: /^wait/ }).click();
+    await expect.poll(() => says(view)).toMatch(/\b17\b/);
+    await view.locator(".plot").press(key);
+    return place(view);
   };
-  // The whole recording: the first, and the last.
-  await (await fresh(null)).locator(".steps .next").click();
-  await expect(count(page.locator("#v"))).toHaveText("1 of 16");
-  await (await fresh(null)).locator(".steps .prev").click();
-  await expect(count(page.locator("#v"))).toHaveText("16 of 16");
-  // From 379 ms: the first, though the view's middle is past every one but the last.
-  await (await fresh("379ms 400ms")).locator(".steps .next").click();
-  await expect(count(page.locator("#v"))).toHaveText("1 of 16");
-  // Up to 380 ms: the first, the last that starts before the view's end.
-  await (await fresh("370ms 380ms")).locator(".steps .prev").click();
-  await expect(count(page.locator("#v"))).toHaveText("1 of 16");
+  await expect(await at("370ms 380ms", "n")).toHaveText("1 of 17");
+  await expect(await at("379.066ms 400ms", "n")).toHaveText("3 of 17");
+  await expect(await at("379.066ms 400ms", "p")).toHaveText("2 of 17");
+  await expect(await at("390ms 400ms", "p")).toHaveText("17 of 17");
 });
 
 test("a new recording starts without the last one's cursors or their list", async ({ page }) => {
@@ -327,7 +323,7 @@ test("a page's ::part() rules that give a part its display don't show the parts 
   await page.goto(VIEW);
   await page.addStyleTag({
     content: `tickwave-view::part(viewer) { display: flex; }
-      tickwave-view::part(steps) { display: flex !important; }`,
+      tickwave-view::part(shelf) { display: flex !important; }`,
   });
   const view = page.locator("#v");
   await expect(view.locator('[part="summary"]')).toBeVisible();
@@ -335,8 +331,8 @@ test("a page's ::part() rules that give a part its display don't show the parts 
   await view.locator(".toggle").click();
   await drawn(view);
   await expect(view.locator('[part="viewer"]')).toBeVisible();
-  // This page's view names no sidecar, so it has no annotations to step through.
-  await expect(view.locator('[part="steps"]')).toBeHidden();
+  // Nothing is listed or selected yet.
+  await expect(view.locator('[part~="shelf"]')).toBeHidden();
 });
 
 test("with the page giving the view its height, the shelf opening keeps the plot that tall", async ({ page }) => {

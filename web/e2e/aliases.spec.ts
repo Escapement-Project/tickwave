@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { squeezeFor } from "../src/render/fit.ts";
 import { rowMiddle, unfold } from "./rows.ts";
-import { details } from "./shelf.ts";
+import { arrow, details, openList, place, rows } from "./shelf.ts";
 
 const PAGE = "/e2e/pages/aliases.html";
 const RECORD = "fixtures/swd-long-aliases.record.tickwave";
@@ -188,17 +188,10 @@ test.describe("a view", () => {
     await open(page, `view&src=${BUNDLE}&window=${AROUND}&style=${STYLE}&tag=${tag()}&after=0&until=60&stall=80`);
     const view = page.locator("#v");
     await settled(view);
-    // The steps' count, a live region, is set only when its words change.
-    await view.evaluate((v) => {
-      const w = window as unknown as { said: number };
-      w.said = 0;
-      new MutationObserver((m) => (w.said += m.length)).observe(v.shadowRoot!.querySelector(".steps .count")!, { childList: true, characterData: true, subtree: true });
-    });
     // late-read and late-none both wait, pale.
     const pending = await band(view, "lane");
     expect([pending.pale > 10, pending.blue, pending.red]).toEqual([true, 0, 0]);
     await expect.poll(async () => (await band(view, "lane")).blue, { timeout: 30_000 }).toBeGreaterThan(20);
-    expect(await page.evaluate(() => (window as unknown as { said: number }).said)).toBe(0);
   });
 
   test("steps through aliases with the annotations, and window= and show() bring one into view", async ({ page }) => {
@@ -209,20 +202,21 @@ test.describe("a view", () => {
     let w = await viewWindow(view);
     expect(w.start < LATE.start && w.end > LATE.end).toBe(true);
     // In start order: no-item at the recording's start, late-read, late-none past its anchor.
-    const count = view.locator(".steps .count");
-    await expect(count).toHaveText("2 of 3");
-    await view.locator(".steps .next").click();
-    await expect(count).toHaveText("3 of 3");
+    await openList(view, "notes");
+    await expect(rows(view).nth(1)).toHaveAttribute("aria-selected", "true");
+    await view.locator(".plot").press("n");
+    await expect(place(view)).toHaveText("3 of 3");
     await expect.poll(async () => ((w = await viewWindow(view)), w.start < LATE_NONE && w.end > LATE_NONE)).toBe(true);
-    await view.locator(".steps .prev").click();
-    await view.locator(".steps .prev").click();
-    await expect(count).toHaveText("1 of 3");
+    await arrow(view, "Previous").click();
+    await expect(place(view)).toHaveText("2 of 3");
+    await arrow(view, "Previous").click();
+    await expect(place(view)).toHaveText("1 of 3");
     await expect.poll(async () => ((w = await viewWindow(view)), w.start < 1 && w.end > 1)).toBe(true);
     // Current, its item's span with a quarter of it either side.
     await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("late-read"));
     w = await viewWindow(view);
     expect([w.start, w.end].map(Math.round)).toEqual([LATE.start - (LATE.end - LATE.start) / 4, LATE.end + (LATE.end - LATE.start) / 4].map(Math.round));
-    await expect(count).toHaveText("2 of 3");
+    await expect(place(view)).toHaveText("2 of 3");
   });
 });
 

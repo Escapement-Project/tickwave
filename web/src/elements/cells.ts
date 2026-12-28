@@ -7,6 +7,14 @@ import type { Palette } from "../palette.ts";
 import { el } from "./dom.ts";
 import { icon } from "./icons.ts";
 
+/** A cell, in the look of an error where `fault`: its name says why, as it is none. */
+export interface CellShown extends CellAnswer {
+  readonly fault?: boolean;
+}
+
+/** What has cells: an item, or a pair of edges. */
+export type Celled = Pick<Selected, "citation" | "moreCells" | "after" | "start" | "frameEnd"> & { readonly cells: readonly CellShown[] };
+
 /** Room in a cell beside what it says, and what the mark of an error takes, CSS pixels. */
 const PAD = 22;
 const MARK = 21;
@@ -166,7 +174,7 @@ export class Cells {
   readonly el = el("div", "cells");
   readonly #host: CellsHost;
   readonly #scroll = el("div", "across");
-  #of: Selected | null = null;
+  #of: Celled | null = null;
   #drawn = "";
   #room = 0;
   #places: readonly CellPlace[] = [];
@@ -190,7 +198,7 @@ export class Cells {
   }
 
   /** Shows the cells of `s`. The cell with the focus keeps it, by its place, from item to item. */
-  show(s: Selected): void {
+  show(s: Celled): void {
     const says = JSON.stringify([s.citation, s.cells, s.moreCells]);
     this.#of = s;
     if (says === this.#drawn) return;
@@ -288,7 +296,7 @@ export class Cells {
     if (focused >= 0) (this.#buttons[Math.min(focused, this.#buttons.length - 1)] ?? null)?.focus({ preventScroll: true });
   }
 
-  #cell(c: CellAnswer, i: number, plain: boolean): HTMLButtonElement {
+  #cell(c: CellShown, i: number, plain: boolean): HTMLButtonElement {
     const b = el("button", "cell");
     b.type = "button";
     b.dataset.key = `cell ${i}`;
@@ -300,7 +308,7 @@ export class Cells {
     if (!plain && !(c.error && text !== "")) words.append(el("small", null, c.name));
     if (c.error) b.append(icon("errors"));
     b.append(words);
-    b.classList.toggle("wrong", c.error);
+    b.classList.toggle("wrong", c.error || c.fault === true);
     b.classList.toggle("plain", plain);
     b.setAttribute("aria-label", [c.name, whole, c.error ? "an error" : ""].filter((x) => x !== "").join(", "));
     if (whole !== text || c.driver) b.title = [whole, c.driver ? `driven by ${c.driver}` : ""].filter((x) => x !== "").join("\n");

@@ -5,6 +5,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { addNote } from "./note.ts";
+import { noted } from "./shelf.ts";
 
 const PAGE = "/dist/site/open.html";
 const ZIPS = "fixtures/zip";
@@ -44,7 +45,7 @@ test("a zip opens as its files would, its files stored or deflated", async ({ pa
     const f = await facts(page);
     expect(f, zip).toMatchObject({ Recording: "identify-swd.tickwave", "Content id": IDENTIFY_ID });
     // The sidecar beside it in the zip, with its one annotation.
-    await expect(page.locator("tickwave-view .steps .count"), zip).toHaveText("– of 1");
+    await expect(noted(page.locator("tickwave-view")), zip).toHaveText("1");
     await expect(page.locator("#problem"), zip).toBeHidden();
   }
 });
@@ -63,10 +64,10 @@ test("a zip with several recordings lists them, and each opens with its own side
   const opened = (name: string) => expect.poll(async () => (await facts(page)).Recording).toBe(name);
   await pick.getByLabel("identify-swd.tickwave").check();
   await opened("identify-swd.tickwave");
-  await expect(page.locator("tickwave-view .steps .count")).toHaveText("– of 1");
+  await expect(noted(page.locator("tickwave-view"))).toHaveText("1");
   await pick.getByLabel("identify-jtag.tickwave").check();
   await opened("identify-jtag.tickwave");
-  await expect(page.locator("tickwave-view .steps")).toBeHidden();
+  await expect(noted(page.locator("tickwave-view"))).toHaveText("0");
   const now = await onPage();
   // Firefox's top can be off by 2^-15 px from one measure to the next.
   expect(now.top).toBeCloseTo(at.top, 2);

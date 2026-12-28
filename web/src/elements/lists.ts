@@ -11,7 +11,7 @@ import { lowerBound } from "../search.ts";
 import { el } from "./dom.ts";
 import { decoderIcon, type IconName } from "./icons.ts";
 import type { ItemOf } from "./item-menu.ts";
-import type { Chip, ListSource, Row } from "./list.ts";
+import type { Chip, ListSource, Row, Tally } from "./list.ts";
 import { Many } from "./many.ts";
 import type { MeasureList } from "./measure-list.ts";
 import type { Point } from "./menu.ts";
@@ -70,7 +70,7 @@ function firstWire(all: readonly AnalysisInfo[], a: AnalysisInfo | undefined): s
 }
 
 /** What every list says until it says otherwise. */
-abstract class Lists implements ListSource {
+export abstract class Lists implements ListSource {
   abstract readonly icon: IconName;
   abstract readonly name: string;
   readonly field: HTMLInputElement | null = null;
@@ -81,8 +81,23 @@ abstract class Lists implements ListSource {
   constructor(host: ListsHost) {
     this.host = host;
   }
+  get head(): HTMLElement | null {
+    return null;
+  }
+  get over(): HTMLElement | null {
+    return null;
+  }
+  get below(): HTMLElement | null {
+    return null;
+  }
   get kinds(): ListSource["kinds"] {
     return null;
+  }
+  get order(): ListSource["order"] {
+    return null;
+  }
+  get inTime(): boolean {
+    return true;
   }
   get asText(): ListSource["asText"] {
     return null;
@@ -106,8 +121,17 @@ abstract class Lists implements ListSource {
   get done(): number | null {
     return null;
   }
+  get tally(): Tally | null {
+    return null;
+  }
+  get halt(): ListSource["halt"] {
+    return null;
+  }
   get says(): string {
     return "";
+  }
+  get wires(): readonly number[] {
+    return [];
   }
   get wire(): string | null {
     const all = this.host.decode()?.analyses?.analyses ?? [];
@@ -136,6 +160,8 @@ abstract class Lists implements ListSource {
     return false;
   }
   left(): void {}
+  /** The recording it lists is gone. */
+  gone(): void {}
   /** The analyses were bound afresh or decode otherwise now: what it asked of them is gone. */
   stale(): void {}
   /** The decode went on: whether it has rows to read again. */
@@ -843,19 +869,20 @@ export class NotesList extends Lists {
   }
 }
 
-/** What has no rows of its own to list, in the list's place. */
-export class Standing extends Lists {
-  readonly icon: IconName;
+/** What each channel does from A to B, or reads at the one cursor there is, as `called`: a table in
+ * the list's place. */
+export class Measures extends Lists {
+  readonly icon = "marks";
   readonly name: string;
-  readonly #stand: HTMLElement;
+  readonly #of: MeasureList;
 
-  constructor(host: ListsHost, icon: IconName, name: string, stand: HTMLElement) {
+  constructor(host: ListsHost, called: string, of: MeasureList) {
     super(host);
-    [this.icon, this.name, this.#stand] = [icon, name, stand];
+    [this.name, this.#of] = [called, of];
   }
 
   override get stand(): HTMLElement {
-    return this.#stand;
+    return this.#of.el;
   }
 
   override get windowed(): boolean {
@@ -864,16 +891,6 @@ export class Standing extends Lists {
 
   read(): Promise<null> {
     return Promise.resolve(null);
-  }
-}
-
-/** What each channel does from A to B, or reads at the one cursor there is, as `called`. */
-export class Measures extends Standing {
-  readonly #of: MeasureList;
-
-  constructor(host: ListsHost, called: string, of: MeasureList) {
-    super(host, "marks", called, of.el);
-    this.#of = of;
   }
 
   override get quiet(): HTMLElement {

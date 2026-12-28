@@ -1,7 +1,7 @@
 // What a reader sees of a note without the editor: at the pointer, and in the shelf.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { details } from "./shelf.ts";
+import { details, noted } from "./shelf.ts";
 
 const SITE = "/dist/site/";
 const TEXT = "A DP read of DPIDR. The probe drives the request; the target drives the acknowledge and the data, 0x6BA02477.";
@@ -11,7 +11,7 @@ const LABEL = "Reading the debug port's ID register";
 async function atNote(page: Page, label = LABEL): Promise<{ view: Locator; x: number; y: number }> {
   await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml&annotation=dpidr-read`);
   const view = page.locator("tickwave-view");
-  await expect(view.locator(".steps .count")).toHaveText(/ of /);
+  await expect(noted(view)).toBeVisible();
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   const box = (await view.locator(".plot").boundingBox())!;
   for (let y = box.y + 6; y < box.y + 90; y += 8) {

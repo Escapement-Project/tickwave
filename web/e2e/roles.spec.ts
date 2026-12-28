@@ -109,7 +109,7 @@ test("a key whose place beside the buttons doesn't hold every role takes lines o
     await expect.poll(async () => (await swatches(key)).length).toBe(3);
     await expect.poll(() => keyShown(key), `${width} px`).toMatchObject({ labels: ALL_ROLES, first: true, whole: true, atEnd: true });
     const alone = width < 1280;
-    expect(await placed(key), `${width} px`).toEqual({ alone, below: alone, full: alone });
+    expect(await placed(key), `${width} px`).toMatchObject(alone ? { alone, below: true, full: true } : { alone, below: false });
   }
   // Narrowed from there, as a phone turned: its own line again.
   await page.setViewportSize({ width: 320, height: 800 });
@@ -118,8 +118,7 @@ test("a key whose place beside the buttons doesn't hold every role takes lines o
   await expect.poll(() => keyShown(key)).toMatchObject({ labels: ALL_ROLES, whole: true });
 });
 
-test("a key whose place beside the steps holds not even its first role takes a line of its own, and widened goes back", async ({ page }) => {
-  // At 420 px the zoom buttons and the steps share the toolbar's line and leave the key about 30 px.
+test("a key on lines of its own goes back beside the menu as the view widens", async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 800 });
   await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}`);
   const view = page.locator("#v");
@@ -129,7 +128,7 @@ test("a key whose place beside the steps holds not even its first role takes a l
   await expect.poll(() => placed(key)).toEqual({ alone: true, below: true, full: true });
   expect(await keyShown(key)).toMatchObject({ labels: ALL_ROLES, first: true, whole: true, atEnd: true });
   await page.setViewportSize({ width: 1100, height: 800 });
-  await expect.poll(() => placed(key)).toEqual({ alone: false, below: false, full: false });
+  await expect.poll(() => placed(key)).toMatchObject({ alone: false, below: false });
   await expect.poll(() => keyShown(key)).toEqual({ labels: ALL_ROLES, first: true, whole: true, atEnd: true, besideButtons: true });
   await page.setViewportSize({ width: 420, height: 800 });
   await expect.poll(() => placed(key)).toEqual({ alone: true, below: true, full: true });

@@ -1,12 +1,10 @@
 // "Export…" in a view's ⋯ menu: the form writes what the view shows as `tickwave export` does, says
 // what the file lacks, and gives the focus back to the menu's button.
 
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { tickwaveCommand } from "../test/cli.ts";
+import { commandWrites } from "../test/cli.ts";
 import { fromMenu, menuButton, menuItems } from "./menus.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -14,17 +12,7 @@ const REPO = new URL("../..", import.meta.url).pathname;
 type View = HTMLElement & { settled(): Promise<void>; selection: { start: number; end: number }; setWindow(start: number, end: number): void };
 
 /** What the command writes of the fixture `recording` with `args`. */
-function commands(recording: string, format: string, ...args: string[]): Buffer {
-  const dir = mkdtempSync(join(tmpdir(), "tickwave-export-"));
-  try {
-    const to = join(dir, `out.${format}`);
-    const [program, given] = tickwaveCommand("export", join(REPO, "web/fixtures", recording), "-o", to, ...args);
-    execFileSync(program, given, { cwd: REPO, stdio: "ignore" });
-    return readFileSync(to);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
+const commands = (recording: string, format: string, ...args: string[]) => commandWrites(`out.${format}`, "export", `web/fixtures/${recording}`, ...args).bytes;
 
 async function shown(page: Page, query: string): Promise<Locator> {
   await page.goto(`/e2e/pages/view.html?open&${query}`);

@@ -2,6 +2,7 @@
 // each is reported, in the page's time, and the notice changes for all of them together.
 
 import { test, expect, type Page } from "@playwright/test";
+import { noted } from "./shelf.ts";
 
 /** fixtures/unavailable.tickwave's, whose channel E this version can't read. */
 const RECORDING = "blake3:ea4051b21b9f0b885bfdf6015ebe2c615f344cb333790007b7acd94429428513";
@@ -47,7 +48,7 @@ test("a view reports each of a sidecar's problems, and changes its notice once f
   expect(warned[0]).toBe(`<tickwave-view id="v">: a0: names channel "E", which this version can't read`);
   expect(warned[100].split("\n").length).toBe(MANY - 100 + 1);
   // The one that reads is kept.
-  await expect(page.locator("#v .steps .count")).toHaveText(/of 1$/);
+  await expect(noted(page.locator("#v"))).toHaveText("1");
 });
 
 test("a view keeps a bundled sidecar's good annotations beside more problems than a call takes arguments", async ({ page }) => {
@@ -74,7 +75,7 @@ test("a view keeps a bundled sidecar's good annotations beside more problems tha
   });
   const view = page.locator("#many");
   await expect(view.locator('[part="notice"]')).toHaveText("n0: starts past the length (and 199999 more problems; see the console)", { timeout: 20_000 });
-  await expect(view.locator(".steps .count")).toHaveText(/of 1$/);
+  await expect(noted(view)).toHaveText("1");
 });
 
 test("the Open page lists the first of a sidecar's problems, and says how many more there are, all at once", async ({ page }) => {
