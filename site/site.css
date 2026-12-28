@@ -180,7 +180,8 @@ main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px va
 }
 
 .opened main.wrap { max-width: none; padding: 0; display: flex; flex-direction: column; }
-.opened tickwave-view { margin: 0; }
+/* The header leaves as a recording comes into sight. */
+.opened tickwave-view { margin: 0; scroll-margin: 0; }
 /* The corner says what the view's summary would. */
 .opened tickwave-view::part(summary) { display: none; }
 .opened tickwave-view::part(viewer) { border: 0; border-radius: 0; }

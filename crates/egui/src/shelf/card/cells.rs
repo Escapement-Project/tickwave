@@ -345,7 +345,7 @@ impl Cells<'_> {
             })
             .collect();
         let rest = (self.rest()).map_or(0.0, |says| self.wide(ui, &says, fonts[1]) + PAD + 10.0);
-        let places = lay(&needs, &self.about.at, room - rest);
+        let places = lay(&needs, &self.about.read_from(), room - rest);
         let wide = places.iter().map(|p| p.x + p.width).fold(0.0, f32::max);
         Laid {
             of: self.laid_of(ui, room),

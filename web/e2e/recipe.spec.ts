@@ -72,6 +72,17 @@ test("recipe adds an analysis and leaves it out again, the tracks laid out for t
   expect(await page.evaluate(() => (window as unknown as { recipes: number }).recipes)).toBe(0);
 });
 
+test("decoders a page gives a recording with none as it opens stay as its notes change", async ({ page }) => {
+  await page.goto(`${VIEW}?src=fixtures/i2c.tickwave`);
+  const view = page.locator("#v");
+  await page.waitForFunction(() => customElements.get("tickwave-view") !== undefined);
+  await view.evaluate((v) => Object.assign(v, { open: true, recipe: '[[decode]]\nid = "bus"\ndecoder = "i2c"\nversion = 1\ninputs = { SCL = "SCL", SDA = "SDA" }\n' }));
+  await expect.poll(() => decoders(view)).toHaveLength(1);
+  await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("no-such-note"));
+  await settled(view);
+  expect(await decoders(view)).toHaveLength(1);
+});
+
 test("settled() waits for the tracks of a recipe set on an open view, however long the decoder takes to start", async ({ page }) => {
   await page.route("**/tickwave-decode.wasm", async (route) => {
     await new Promise((r) => setTimeout(r, 1000));

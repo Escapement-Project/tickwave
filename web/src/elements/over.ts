@@ -44,6 +44,9 @@ export const OVER_CSS = `.over { position: relative; z-index: 3; flex: none; scr
 .narrow:not(.in-article) .corner button { width: 42px; height: 42px; }
 .in-article:not(.narrow) .corner { bottom: auto; height: ${FLAG + 4}px; }
 .in-article .flags { top: 100%; bottom: auto; }
+/* It hangs over the axis there, and stops with the axis at the plot's foot. */
+.in-article .over { margin-bottom: ${FLAG + 4}px; }
+.in-article .scroll { margin-top: -${FLAG + 4}px; }
 .corner .errs { padding: 0 6px; font-size: 13px; white-space: nowrap; color: var(--fault-ink, var(--attention-ink, CanvasText)); }
 .corner .errs b { display: flex; align-items: center; gap: 5px; font: 500 13px var(--font-figures, inherit); font-variant-numeric: tabular-nums; }
 .corner.tight .errs > span { display: none; }
