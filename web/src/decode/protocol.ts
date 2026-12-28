@@ -752,8 +752,8 @@ export interface CellAnswer {
   readonly line: number;
   /** Whether the part is an error that no reader expects. */
   readonly error: boolean;
-  /** The sequence its field holds: [index, value, offset from the cell's start]. */
-  readonly elements: readonly (readonly [number, string, string])[];
+  /** The sequence its field holds: [name or index, value, offset from the cell's start]. */
+  readonly elements: readonly (readonly [string, string, string])[];
   readonly moreElements: number;
 }
 

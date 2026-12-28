@@ -5968,7 +5968,7 @@ fn a_card_comes_whole_with_the_item() {
     let bits = address["cells"][0]["elements"].as_array().unwrap();
     assert_eq!(
         (bits.len(), &bits[2][0], &bits[2][1]),
-        (7, &json!(2), &json!("0"))
+        (7, &json!("2"), &json!("0"))
     );
 
     // What follows the one after it in their row is a byte, not another address.
