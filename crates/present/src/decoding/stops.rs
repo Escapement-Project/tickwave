@@ -481,8 +481,9 @@ fn errors_open_at_a_pieces_end_are_found_once() {
     r.fetches = true;
     r.find_errors();
     for to in [LONG.anchor + 1, LATE.anchor + 1] {
-        assert!(r.search_waits(SearchFor::Errors), "for a piece to {to}");
-        r.search_on(SearchFor::Errors, 0, to);
+        let plan = r.plan_search(1 << 20, |_, _| false).unwrap();
+        let search = plan.unwrap_or_else(|| panic!("no piece to {to}")).search;
+        r.search_on(search, 0, to);
         settle(&mut r);
     }
     assert!(r.search(SearchFor::Errors).unwrap().over());

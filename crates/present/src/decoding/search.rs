@@ -44,6 +44,8 @@ pub enum SearchFor {
 
 /// A search under way, or done.
 pub struct Search {
+    /// Which it is of all there have been: one that starts over has another.
+    number: u64,
     question: Question,
     /// The one lane whose items it looks at; None for every lane's.
     lane: Option<usize>,
@@ -126,6 +128,8 @@ pub struct Group {
 /// What the next piece of a search reads (`Running::plan_search`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchPlan {
+    /// The number of the search it is for.
+    pub search: u64,
     /// The lane of the wire analysis whose chain it derives.
     pub root: usize,
     /// Where the piece ends on the axis.
@@ -427,7 +431,7 @@ impl Running {
 
     /// A search for `rows` over `axis`, and the items that their labels name: what the List has of a
     /// chain too long to decode at once.
-    pub(super) fn sift(&self, rows: &RowsOf, axis: Range<i64>) -> Search {
+    pub(super) fn sift(&mut self, rows: &RowsOf, axis: Range<i64>) -> Search {
         let schema = &self.lanes[rows.lane].schema;
         let named = label_targets(schema, |id| rows.kinds.contains(&id));
         let question = Question::Rows(rows.clone(), named);
@@ -530,17 +534,26 @@ impl Running {
         self.drop_search(which);
         notes.retain(|t| axis.contains(t));
         self.searches[which as usize] = Some(self.search_of(question, lane, axis, notes));
-        self.search_asked(which);
+        // A step of the host may be behind `after_step`: what that closed is counted first, as the
+        // pass has moved past it.
+        self.tally_lanes();
+        self.search_step(which);
+    }
+
+    fn numbered(&mut self) -> u64 {
+        self.searched += 1;
+        self.searched
     }
 
     fn search_of(
-        &self,
+        &mut self,
         question: Question,
         lane: Option<usize>,
         axis: Range<i64>,
         notes: Vec<i64>,
     ) -> Search {
         let mut s = Search {
+            number: self.numbered(),
             question,
             lane,
             axis,
@@ -615,59 +628,73 @@ impl Running {
         }
     }
 
-    /// Whether the search `which` reads no further until its host has fetched what the next piece
-    /// reads (`plan_search`). The errors don't wait while something goes before them, whose bytes
-    /// come first too.
-    pub fn search_waits(&self, which: SearchFor) -> bool {
-        self.waiting(which).is_some()
+    /// Whether a search, of a reader's, for the List's rows or for a file of them, reads no further
+    /// until its host has fetched what the next piece reads (`plan_search`).
+    pub fn search_waits(&self) -> bool {
+        self.waiting().is_some()
     }
 
-    /// The chain whose bytes to fetch next, and where the stretch it reads ends: of those that
-    /// wait, the one that has come least far.
-    fn waiting(&self, which: SearchFor) -> Option<(&Chain, i64)> {
-        let s = self.search(which)?;
-        if which == SearchFor::Errors && self.goes_before(which) {
-            return None;
-        }
-        let (until, end) = (s.until(), s.axis.end);
-        (s.chains.iter().filter(|c| c.waits() && !c.done(until, end)))
-            .min_by_key(|c| c.pieces.at)
-            .and_then(|c| Some((c, c.next?)))
+    /// Of the search a reader waits for first, its number and the chain whose bytes to fetch next,
+    /// the one that has come least far, and where the stretch that reads ends. The errors don't
+    /// wait while something goes before them, whose bytes come first too.
+    fn waiting(&self) -> Option<(u64, &Chain, i64)> {
+        let sift = (self.listing.as_ref()).and_then(|l| l.sift.as_ref());
+        let through = self.through.as_ref().map(|(_, s)| s);
+        let [find, errors] = &self.searches;
+        let errors = (errors.as_ref()).filter(|_| !self.goes_before(SearchFor::Errors));
+        let all = [sift, find.as_ref(), through, errors];
+        all.into_iter().flatten().find_map(|s| {
+            let (until, end) = (s.until(), s.axis.end);
+            let waits = (s.chains.iter()).filter(|c| c.waits() && !c.done(until, end));
+            let c = waits.min_by_key(|c| c.pieces.at)?;
+            Some((s.number, c, c.next?))
+        })
     }
 
-    /// The bytes the next piece of the search `which` reads, as `plan` gives a window's; None where
-    /// no piece waits. It reads at most `bytes` that aren't `held`, or the least a piece can where
+    /// The bytes that the next piece of a search reads, as `plan` gives a window's; None where no
+    /// piece waits. It reads at most `bytes` that aren't `held`, or the least a piece can where
     /// that is more. Where the pass is less than a piece ahead there are none, to the stretch's
     /// end: it reads right behind the pass what that has just read.
     pub fn plan_search(
         &self,
-        which: SearchFor,
         bytes: u64,
         held: impl Fn(u64, u32) -> bool,
     ) -> Result<Option<SearchPlan>, String> {
-        let Some((c, next)) = self.waiting(which) else {
+        let Some((search, c, next)) = self.waiting() else {
             return Ok(None);
         };
         let root = c.pieces.root;
         let (to, ranges) = self.plan_piece(root, c.pieces.at..next, bytes, held)?;
-        Ok(Some(SearchPlan { root, to, ranges }))
+        Ok(Some(SearchPlan {
+            search,
+            root,
+            to,
+            ranges,
+        }))
     }
 
-    /// The host has fetched what the search `which` reads of wire analysis lane `root`'s chain up
-    /// to `to` on the axis (`plan_search`): it goes on to there.
-    pub fn search_on(&mut self, which: SearchFor, root: usize, to: i64) {
-        let chains = (self.searches[which as usize].iter_mut()).flat_map(|s| &mut s.chains);
+    /// The host has fetched what the search numbered `search` reads of wire analysis lane `root`'s
+    /// chain up to `to` on the axis (`plan_search`): it goes on to there, where there still is one.
+    pub fn search_on(&mut self, search: u64, root: usize, to: i64) {
+        let sift = (self.listing.as_mut()).and_then(|l| l.sift.as_mut());
+        let through = self.through.as_mut().map(|(_, s)| s);
+        let all = (self.searches.iter_mut().flatten())
+            .chain(sift)
+            .chain(through);
+        let chains = (all.filter(|s| s.number == search)).flat_map(|s| &mut s.chains);
         for c in chains.filter(|c| c.pieces.root == root) {
             c.fetched = Some(to);
         }
-        self.search_asked(which);
+        self.tally_lanes();
+        self.searches_step();
     }
 
-    /// `search_step` at a host's word, which may come between a step and `after_step`: what that
-    /// step closed is counted first, as the pass has moved past it.
-    fn search_asked(&mut self, which: SearchFor) {
-        self.tally_lanes();
-        self.search_step(which);
+    /// After a step, or once bytes are fetched: each search goes on.
+    pub(super) fn searches_step(&mut self) {
+        self.sift_step();
+        self.rows_step();
+        self.search_step(SearchFor::Find);
+        self.search_step(SearchFor::Errors);
     }
 
     /// Looks again through wire analysis lane `root`'s chain, which the host decodes again or
@@ -677,6 +704,8 @@ impl Running {
             let Some(mut s) = self.searches[which as usize].take() else {
                 continue;
             };
+            // What a host fetches for it now is for pieces that are gone.
+            s.number = self.numbered();
             for c in s.chains.extract_if(.., |c| c.pieces.root == root) {
                 self.retire_piece(&c);
             }
@@ -783,13 +812,14 @@ impl Running {
 
     /// Whether something else goes before the search `which`: a window or the List's span being
     /// derived. Before the errors, whatever else a reader asked for goes too, a find or a
-    /// persistence view's walk, and the List's span even while it only waits for the pass, which a
-    /// piece would hold up.
+    /// persistence view's walk or a file of a list's rows, and the List's span even while it only
+    /// waits for the pass, which a piece would hold up.
     fn goes_before(&self, which: SearchFor) -> bool {
         self.derives_shown()
             || which == SearchFor::Errors
                 && (self.listed() == Some(Listing::Waiting)
                     || self.search(SearchFor::Find).is_some_and(|f| !f.over())
+                    || self.through.is_some()
                     || self.walk.as_ref().is_some_and(|w| !w.over()))
     }
 
@@ -1076,6 +1106,18 @@ inputs = { SWCLK = "SWCLK1", SWDIO = "SWDIO1" }
         r.host.step().unwrap() | r.after_step()
     }
 
+    /// Whether it is the search `which` that waits for bytes.
+    fn waits(r: &Running, which: SearchFor) -> bool {
+        (r.waiting()).is_some_and(|(n, ..)| n == r.search(which).unwrap().number)
+    }
+
+    /// Has what waits for bytes read on, as once its host has fetched them.
+    fn fetched(r: &mut Running) {
+        if let Some(plan) = r.plan_search(1 << 20, |_, _| false).unwrap() {
+            r.search_on(plan.search, plan.root, plan.to);
+        }
+    }
+
     /// The window chain deriving a piece of the search `which`.
     fn deriving(r: &Running, which: SearchFor) -> Option<WindowId> {
         let mut chains = r.search(which)?.chains.iter();
@@ -1095,13 +1137,7 @@ inputs = { SWCLK = "SWCLK1", SWDIO = "SWDIO1" }
         // The chain under way, the items it began with and those it has opened.
         let mut chain: Option<(WindowId, u64, u64)> = None;
         while !errors(r).over() {
-            if r.search_waits(Errors) {
-                let plan = r
-                    .plan_search(Errors, 1 << 20, |_, _| false)
-                    .unwrap()
-                    .unwrap();
-                r.search_on(Errors, plan.root, plan.to);
-            }
+            fetched(r);
             if let Some(id) = deriving(r, Errors)
                 && chain.is_none_or(|(was, ..)| was != id)
             {
@@ -1205,9 +1241,7 @@ inputs = { SWCLK = "SWCLK1", SWDIO = "SWDIO1" }
                 r.after_step();
                 while !errors(&r).over() {
                     r.host.step().unwrap();
-                    if let Some(plan) = r.plan_search(Errors, 1 << 20, |_, _| false).unwrap() {
-                        r.search_on(Errors, plan.root, plan.to);
-                    }
+                    fetched(&mut r);
                     r.after_step();
                 }
                 assert_eq!(said(&r), every, "after {steps} steps, fetched: {fetches}");
@@ -1297,7 +1331,7 @@ inputs = { SWCLK = "SWCLK1", SWDIO = "SWDIO1" }
         let mut came = vec![];
         while !errors(&r).over() {
             assert!(step(&mut r), "it stopped short of the end");
-            assert!(deriving(&r, Errors).is_none() && !r.search_waits(Errors));
+            assert!(deriving(&r, Errors).is_none() && !waits(&r, Errors));
             came.push(errors(&r).through());
         }
         came.dedup();
@@ -1366,7 +1400,7 @@ inputs = { SWCLK = "SWCLK1", SWDIO = "SWDIO1" }
                         deriving(&r, Errors).is_none(),
                         "beside {what}, at step {steps}"
                     );
-                    assert!(!r.search_waits(Errors), "wants bytes beside {what}");
+                    assert!(!waits(&r, Errors), "wants bytes beside {what}");
                     step(&mut r);
                     steps += 1;
                 }
@@ -1617,9 +1651,7 @@ settings = { baud = 10000000, parity = "even" }
             look_for_errors(&mut r, fetches);
             let of = |r: &Running, lane| said(r).iter().filter(|s| s.0 == lane).count();
             while of(&r, 0) < 9 || of(&r, 2) < 9 || deriving(&r, Errors).is_none() {
-                if let Some(plan) = r.plan_search(Errors, 1 << 20, |_, _| false).unwrap() {
-                    r.search_on(Errors, plan.root, plan.to);
-                }
+                fetched(&mut r);
                 assert!(step(&mut r));
             }
             let at = |r: &Running, root| {
@@ -1805,26 +1837,28 @@ settings = { baud = 10000000, parity = "even" }
         let at = |r: &Running| finding(r).chains[0].pieces.at;
         let mut pieces = 0;
         while !finding(&r).over() {
-            assert!(r.search_waits(Find));
+            assert!(waits(&r, Find));
             let from = at(&r);
-            let SearchPlan { root, to, ranges } =
-                r.plan_search(Find, 1 << 20, |_, _| false).unwrap().unwrap();
-            assert!(from < to && !ranges.is_empty());
+            let plan = r.plan_search(1 << 20, |_, _| false).unwrap().unwrap();
+            let (root, to) = (plan.root, plan.to);
+            assert!(from < to && !plan.ranges.is_empty());
             while r.host.step().unwrap() | r.after_step() {}
             assert_eq!(at(&r), from, "read before it's fetched");
-            r.search_on(Find, root, to);
-            assert_eq!(r.plan_search(Find, 1 << 20, |_, _| false).unwrap(), None);
+            r.search_on(plan.search, root, to);
+            assert_eq!(r.plan_search(1 << 20, |_, _| false).unwrap(), None);
             while r.host.step().unwrap() | r.after_step() {}
             assert!((from + 1..=to).contains(&at(&r)));
             pieces += 1;
         }
         assert!(pieces > 4, "{pieces} pieces");
         assert_eq!(matches(&r), expected);
+        let before = finding(&r).number;
         r.rebind(0, &[("turnaround".to_owned(), Setting::Int(2))])
             .unwrap();
         while r.host.step().unwrap() | r.after_step() {}
-        let f = finding(&r);
-        assert!(r.search_waits(Find) && f.through() == all.start);
+        // What was fetched for it as it was is for nothing now.
+        r.search_on(before, 0, all.end);
+        assert!(waits(&r, Find) && finding(&r).through() == all.start);
     }
 
     /// Asked for before the pass has counted a piece, a find waits for no bytes: it reads behind
@@ -1835,12 +1869,10 @@ settings = { baud = 10000000, parity = "even" }
         let mut r = bound(&rec, &pieces_of(50));
         r.fetches = true;
         r.find_matches(query("read"), Some(0), 0..rec.length(), vec![]);
-        let plan = r.plan_search(Find, 4 << 10, |_, _| false).unwrap();
-        let (root, to) = (0, rec.length());
-        let ranges = vec![];
-        assert_eq!(plan, Some(SearchPlan { root, to, ranges }));
-        r.search_on(Find, 0, rec.length());
-        assert_eq!(found(&mut r, |r| assert!(!r.search_waits(Find))).len(), 666);
+        let plan = r.plan_search(4 << 10, |_, _| false).unwrap().unwrap();
+        assert!(plan.root == 0 && plan.to == rec.length() && plan.ranges.is_empty());
+        r.search_on(plan.search, 0, rec.length());
+        assert_eq!(found(&mut r, |r| assert!(!r.search_waits())).len(), 666);
     }
 
     /// A session and its groups run on over many pieces' ends. Each is taken once, with the figures
@@ -2045,9 +2077,7 @@ settings = { baud = 10000000, parity = "even" }
         let (mut idle, mut rows, mut stretch) = (0, vec![], None);
         while !finding(r).over() {
             let more = r.host.step().unwrap();
-            if let Some(plan) = r.plan_search(Find, 1 << 20, |_, _| false).unwrap() {
-                r.search_on(Find, plan.root, plan.to);
-            }
+            fetched(r);
             let more = r.after_step() | more;
             idle = if more { 0 } else { idle + 1 };
             assert!(idle < 3, "the find stopped short of the end");

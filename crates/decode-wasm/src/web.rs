@@ -491,28 +491,27 @@ impl DecodeSession {
         self.s.expected().to_string()
     }
 
-    /// Whether the find, or with `errors` the search for those, waits for the bytes its next piece
-    /// reads (`Session::search_waits`).
+    /// Whether a search waits for the bytes its next piece reads (`Session::search_waits`).
     #[wasm_bindgen(js_name = searchWaits)]
-    pub fn search_waits(&self, errors: bool) -> bool {
-        self.s.search_waits(which(errors))
+    pub fn search_waits(&self) -> bool {
+        self.s.search_waits()
     }
 
-    /// The bytes its next piece reads that the file doesn't hold yet, where that piece ends and of
-    /// which analysis's chain it is (`Session::search_plan`).
+    /// The bytes that piece reads that the file doesn't hold yet, and what `search_on` takes
+    /// (`Session::search_plan`).
     #[wasm_bindgen(js_name = searchPlan)]
-    pub fn search_plan(&self, errors: bool) -> Result<String, JsError> {
-        Ok(self.s.search_plan(which(errors)).map_err(err)?.to_string())
+    pub fn search_plan(&self) -> Result<String, JsError> {
+        Ok(self.s.search_plan().map_err(err)?.to_string())
     }
 
-    /// It reads its piece of analysis `analysis`'s chain that ends at `to` on the axis, now fetched
-    /// (`Session::search_on`).
+    /// The search numbered `search` reads its piece of analysis `analysis`'s chain that ends at
+    /// `to` on the axis, now fetched (`Session::search_on`).
     #[wasm_bindgen(js_name = searchOn)]
-    pub fn search_on(&mut self, errors: bool, analysis: usize, to: f64) {
-        self.s.search_on(which(errors), analysis, to as i64);
+    pub fn search_on(&mut self, search: f64, analysis: usize, to: f64) {
+        self.s.search_on(search as u64, analysis, to as i64);
     }
 
-    /// Where it stands (`Session::search`).
+    /// Where the find stands, or with `errors` the search for those (`Session::search`).
     pub fn search(&self, errors: bool) -> String {
         self.s.search(which(errors)).to_string()
     }

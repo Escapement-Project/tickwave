@@ -1162,7 +1162,7 @@ fn a_find_in_an_analysis_no_longer_held_looks_for_nothing() {
     assert!(!s.find(Some("adi"), None, "read", vec![]));
     assert_eq!(s.search(Find), Value::Null);
     assert_eq!(s.found(Find, Narrowed::default(), 0..10, None), Value::Null);
-    assert_eq!(s.search_plan(Find).unwrap()["to"], Value::Null);
+    assert_eq!(s.search_plan().unwrap()["of"]["to"], Value::Null);
 }
 
 #[test]
@@ -4571,24 +4571,30 @@ fn a_span_ahead_of_the_pass_waits_for_it_then_lists() {
     );
 }
 
+/// Has the search that `plan` is for read what was fetched for it; where that ends.
+fn read_on(s: &mut Session, plan: &Value) -> f64 {
+    let of = &plan["of"];
+    let to = of["to"].as_f64().expect("a piece to read");
+    let analysis = of["analysis"].as_u64().unwrap() as usize;
+    s.search_on(of["search"].as_u64().unwrap(), analysis, to as i64);
+    to
+}
+
 /// Runs `s`'s search `which` to its end as the worker does, fetching each piece's plan into `held`
 /// before the search reads it; the bytes each piece fetched, and where it ended.
 fn search_over(s: &mut Session, which: SearchFor, held: &Held, bytes: &[u8]) -> Vec<(u64, f64)> {
     let mut pieces = vec![];
     for _ in 0..10_000 {
-        settle(s, |s| s.search_waits(which));
+        settle(s, Session::search_waits);
         if s.search(which)["over"] != false {
             return pieces;
         }
         let mut plan = Value::Null;
         let (fetched, _) = fetch_rounds(held, bytes, || {
-            plan = s.search_plan(which).unwrap();
+            plan = s.search_plan().unwrap();
             plan.clone()
         });
-        let to = plan["to"].as_f64().unwrap_or(0.0);
-        pieces.push((fetched, to));
-        let analysis = plan["analysis"].as_u64().unwrap() as usize;
-        s.search_on(which, analysis, to as i64);
+        pieces.push((fetched, read_on(s, &plan)));
     }
     panic!("never over");
 }
@@ -4673,14 +4679,14 @@ fn a_find_lets_the_window_go_first() {
     };
     let (served, held, mut s) = many_blocks(with);
     assert!(s.find(Some("wire"), None, "read", vec![]));
-    settle(&mut s, |s| s.search_waits(Find));
-    let plan = s.search_plan(Find).unwrap();
+    settle(&mut s, Session::search_waits);
+    let plan = s.search_plan().unwrap();
     for r in plan["ranges"].as_array().unwrap() {
         let (o, l) = (r[0].as_u64().unwrap(), r[1].as_u64().unwrap());
         held.add(o, served.bytes[o as usize..(o + l) as usize].to_vec());
     }
     s.window(&window(40_000_000, 40_100_000, 1200.0)).unwrap();
-    s.search_on(Find, 0, plan["to"].as_f64().unwrap() as i64);
+    read_on(&mut s, &plan);
     let mut steps = 0;
     while s.deriving() {
         s.step(&mut || false).unwrap();
@@ -4692,16 +4698,16 @@ fn a_find_lets_the_window_go_first() {
     }
     assert!(steps > 0);
     // A piece that waits for the List's span begins once that is let go.
-    settle(&mut s, |s| s.search_waits(Find));
-    let plan = || s.search_plan(Find).unwrap();
+    settle(&mut s, Session::search_waits);
+    let plan = || s.search_plan().unwrap();
     fetch_rounds(&held, &served.bytes, plan);
-    let to = plan()["to"].as_f64().unwrap();
+    let plan = plan();
     s.list_span(SpanFor::List, 0, Some(10_000_000..10_100_000))
         .unwrap();
-    s.search_on(Find, 0, to as i64);
+    let to = read_on(&mut s, &plan);
     assert!(s.search(Find)["at"].as_f64().unwrap() < to);
     s.list_span(SpanFor::List, 0, None).unwrap();
-    settle(&mut s, |s| s.search_waits(Find));
+    settle(&mut s, Session::search_waits);
     assert_eq!(s.search(Find)["at"], to);
     find_over(&mut s, &held, &served.bytes);
     assert_eq!(found_rows(&s, &[]).len(), 4000);
@@ -4717,12 +4723,12 @@ fn the_last_text_typed_is_the_one_found() {
     };
     let (served, held, mut s) = many_blocks(with);
     assert!(s.find(Some("wire"), None, "read", vec![]));
-    settle(&mut s, |s| s.search_waits(Find));
+    settle(&mut s, Session::search_waits);
     let n = s.search(Find)["n"].clone();
-    fetch_rounds(&held, &served.bytes, || s.search_plan(Find).unwrap());
-    let to = s.search_plan(Find).unwrap()["to"].as_f64().unwrap();
-    s.search_on(Find, 0, to as i64);
-    settle(&mut s, |s| s.search_waits(Find));
+    fetch_rounds(&held, &served.bytes, || s.search_plan().unwrap());
+    let plan = s.search_plan().unwrap();
+    read_on(&mut s, &plan);
+    settle(&mut s, Session::search_waits);
     assert!(!found_rows(&s, &[]).is_empty());
     assert!(s.find(Some("wire"), None, "0x23000012", vec![]));
     assert_ne!(s.search(Find)["n"], n);
@@ -4734,7 +4740,7 @@ fn the_last_text_typed_is_the_one_found() {
     assert!(!s.find(Some("wire"), None, "  ", vec![]));
     assert_eq!(s.search(Find), Value::Null);
     assert_eq!(s.found(Find, Narrowed::default(), 0..10, None), Value::Null);
-    assert_eq!(s.search_plan(Find).unwrap()["to"], Value::Null);
+    assert_eq!(s.search_plan().unwrap()["of"]["to"], Value::Null);
 }
 
 /// A changed setting finds the same text again over the analyses as they now decode, as does a
@@ -4839,11 +4845,10 @@ fn a_find_behind_the_pass_fetches_nothing_of_its_own() {
         }
         assert!(s.progress()[0]["items"].as_u64() > Some(100));
         if s.find(Some("wire"), None, typed, vec![]) {
-            let plan = s.search_plan(Find).unwrap();
-            let to = plan["to"].as_f64().unwrap();
+            let plan = s.search_plan().unwrap();
             assert_eq!(plan["ranges"], json!([]));
+            let to = read_on(&mut s, &plan);
             assert!(to > 48_000_000.0, "to the end, past {to}");
-            s.search_on(Find, 0, to as i64);
         }
         let pieces = find_over(&mut s, &held, &bytes);
         let found = s.search(Find)["found"].clone();
@@ -4927,8 +4932,8 @@ fn the_errors_fetch_only_the_blocks_around_them() {
         (&stands["over"], &stands["found"]),
         (&json!(true), &json!(0))
     );
-    assert!(!s.search_waits(Errors));
-    assert_eq!(s.search_plan(Errors).unwrap()["analysis"], Value::Null);
+    assert!(!s.search_waits());
+    assert_eq!(s.search_plan().unwrap()["of"]["analysis"], Value::Null);
 }
 
 /// Where errors lie all through a capture, they fetch it in pieces of no more bytes than asked for,
@@ -5254,13 +5259,14 @@ fn a_changed_decode_finds_its_errors_again() {
 fn the_errors_ask_for_no_bytes_while_a_find_reads() {
     let (served, held, mut s) =
         errors_of(&faulted(600, &[100, 400]), SYNTHETIC, BindWith::default());
-    assert!(s.search_waits(Errors));
+    let waits = |s: &Session| s.search_plan().unwrap()["of"]["search"].as_u64();
+    let errors = waits(&s);
+    assert!(errors.is_some());
     assert!(s.find(Some("wire"), None, "read", vec![]));
-    settle(&mut s, |s| s.search_waits(Find));
-    assert!(s.search_waits(Find) && !s.search_waits(Errors));
-    assert_eq!(s.search_plan(Errors).unwrap()["to"], Value::Null);
+    settle(&mut s, Session::search_waits);
+    assert!(waits(&s) > errors, "the find's number is the later one");
     find_over(&mut s, &held, &served.bytes);
-    assert!(s.search_waits(Errors));
+    assert_eq!(waits(&s), errors);
     errors_over(&mut s, &held, &served.bytes);
     assert_eq!(error_rows(&s).len(), 2);
 }

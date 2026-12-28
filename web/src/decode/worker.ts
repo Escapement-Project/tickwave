@@ -881,28 +881,24 @@ function fail(o: Open, e: unknown): void {
   post({ push: "failed", key: o.key, name: err.name, message: err.message, again: false });
 }
 
-/** Fetches what `o`'s find or its errors read next, and has them read that. A window goes first: it
- * stops this fetch, and nothing is fetched or read for them until it is answered. */
+/** Fetches what the search that goes first in `o` reads next, a list's rows, a find or the errors,
+ * and has it read that. A window goes first: it stops this fetch, and nothing is fetched or read for
+ * a search until it is answered. */
 async function feed(o: Open): Promise<void> {
-  if (o.feeding || o.window || o.failed || o.closed) return;
-  // The find goes before the errors.
-  const errors = [false, true].find((errors) => o.session.searchWaits(errors));
-  if (errors === undefined) return;
-  const count = () => (JSON.parse(o.session.search(errors)) as { n: number } | null)?.n;
+  if (o.feeding || o.window || o.failed || o.closed || !o.session.searchWaits()) return;
   const stop = (o.feeding = new AbortController());
   const { signal: stands } = o.wants.stop;
   const wanted = AbortSignal.any([stop.signal, stands]);
   try {
     for (let round = 0; round < ROUNDS; round++) {
-      const n = count();
-      const plan = JSON.parse(o.session.searchPlan(errors)) as { ready: boolean; to: number | null; analysis: number | null; ranges: [number, number][] };
+      const plan = JSON.parse(o.session.searchPlan()) as { ready: boolean; ranges: [number, number][]; of: { search: number; analysis: number; to: number } | { search: null } };
       await readAhead(o, o.store, plan.ranges, stop.signal, wanted);
       if (o.closed || o.window) return;
-      // Another find since, or this one or the errors started over: they read elsewhere.
-      if (count() !== n) return;
       if (!plan.ready) continue;
-      if (plan.to === null || plan.analysis === null) return;
-      o.session.searchOn(errors, plan.analysis, plan.to);
+      const { of } = plan;
+      if (of.search === null) return;
+      // Another in its place since, or one that started over, has another number.
+      o.session.searchOn(of.search, of.analysis, of.to);
       step(o);
       return;
     }

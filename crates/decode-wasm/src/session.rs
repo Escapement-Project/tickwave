@@ -1146,34 +1146,32 @@ impl Session {
         }
     }
 
-    /// Whether the search `which` waits for the bytes its next piece reads. The errors don't while
-    /// the window, the List or the find reads, which the worker fetches for first.
-    pub fn search_waits(&self, which: SearchFor) -> bool {
-        self.running.search_waits(which)
+    /// Whether a search waits for the bytes its next piece reads (`Running::search_waits`).
+    pub fn search_waits(&self) -> bool {
+        self.running.search_waits()
     }
 
-    /// The bytes the next piece of the search `which` reads that the file doesn't hold yet, as
-    /// `plan` gives a window's; and where that piece ends, `to`, and `analysis`, the place of the
-    /// one whose chain it is of, for `search_on`: null where the search waits for nothing.
-    pub fn search_plan(&self, which: SearchFor) -> Result<Json, String> {
+    /// The bytes the next piece of the search that goes first reads that the file doesn't hold yet,
+    /// as `plan` gives a window's; and for `search_on`, the number of that `search`, where the
+    /// piece ends, `to`, and `analysis`, the place of the one whose chain it is of: null where none
+    /// waits for anything.
+    pub fn search_plan(&self) -> Result<Json, String> {
         let held = |o, l| self.held.holds(o, u64::from(l));
-        let (mut to, mut analysis) = (None, None);
-        let mut plan = self.to_fetch(|| {
-            let piece = (self.running).plan_search(which, self.with.find_bytes, held)?;
+        let mut of = json!({"search": null, "to": null, "analysis": null});
+        let plan = self.to_fetch(|| {
+            let piece = (self.running).plan_search(self.with.find_bytes, held)?;
             Ok(piece.map_or(vec![], |p| {
-                (to, analysis) = (Some(p.to), Some(p.root));
+                of = json!({"search": p.search, "to": p.to, "analysis": p.root});
                 p.ranges
             }))
         })?;
-        plan["to"] = json!(to);
-        plan["analysis"] = json!(analysis);
-        Ok(plan)
+        Ok(joined(plan, [("of", of)]))
     }
 
-    /// The worker has fetched the piece of the search `which` that is of analysis `a`'s chain and
-    /// ends at `to`: it reads that.
-    pub fn search_on(&mut self, which: SearchFor, a: usize, to: i64) {
-        self.running.search_on(which, a, to);
+    /// The worker has fetched the piece of the search numbered `search` that is of analysis `a`'s
+    /// chain and ends at `to`: it reads that, where it is still under way.
+    pub fn search_on(&mut self, search: u64, a: usize, to: i64) {
+        self.running.search_on(search, a, to);
     }
 
     /// Where the search `which` stands, for the worker to tell the page as it changes: `{n, found,

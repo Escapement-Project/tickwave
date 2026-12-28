@@ -385,6 +385,8 @@ pub struct Running {
     /// What a reader typed finds (`find_matches`) and the capture's errors (`find_errors`), by `SearchFor`,
     /// where its host asked for them.
     searches: [Option<Search>; 2],
+    /// How many searches there have been.
+    searched: u64,
     /// The errors a reader expects (`expect`): each group in the order it was named.
     expected: Vec<Common>,
     /// Whether its host fetches the recording's bytes ahead (`DecodeOptions::fetches`).
@@ -639,6 +641,7 @@ impl Running {
             through: None,
             walk: None,
             searches: [None, None],
+            searched: 0,
             expected: vec![],
             fetches: options.fetches,
             recipe: recipe.clone(),
@@ -1689,8 +1692,9 @@ impl Running {
             return Ok(());
         };
         if l.alone || items > self.list_at_most {
-            let shown = self.rows_held(&l.rows, &axis);
-            let mut sift = (shown <= self.list_at_most).then(|| self.sift(&l.rows, axis));
+            let rows = l.rows.clone();
+            let shown = self.rows_held(&rows, &axis);
+            let mut sift = (shown <= self.list_at_most).then(|| self.sift(&rows, axis));
             // Begun at once, for its host may have no other step to take.
             (sift.iter_mut()).for_each(|s| self.go_on(s, Self::derives_window));
             let l = self.listing.as_mut().expect("the List's span");
@@ -1715,13 +1719,6 @@ impl Running {
     /// end, its summaries closed as a drawn chain's are.
     fn list_step(&mut self) -> Result<(), String> {
         self.list_on()?;
-        let sifting = self.listing.as_mut().and_then(|l| l.sift.take());
-        if let Some(mut s) = sifting {
-            if !s.over() {
-                self.go_on(&mut s, Self::derives_window);
-            }
-            self.listing.as_mut().expect("the List's span").sift = Some(s);
-        }
         let Some(l) = &self.listing else {
             return Ok(());
         };
@@ -1739,6 +1736,16 @@ impl Running {
         self.close_summaries(id);
         self.listing.as_mut().expect("the List's span").state = Listing::Listed;
         Ok(())
+    }
+
+    /// The List's rows go on, where it keeps those alone.
+    fn sift_step(&mut self) {
+        if let Some(mut s) = self.listing.as_mut().and_then(|l| l.sift.take()) {
+            if !s.over() {
+                self.go_on(&mut s, Self::derives_window);
+            }
+            self.listing.as_mut().expect("the List's span").sift = Some(s);
+        }
     }
 
     /// Closes each item that chain `id` holds open where its lane's record, or else its pass, gives
@@ -2175,9 +2182,7 @@ impl Running {
         if let Err(why) = self.walk_step() {
             self.walk_failed(why);
         }
-        self.rows_step();
-        self.search_step(SearchFor::Find);
-        self.search_step(SearchFor::Errors);
+        self.searches_step();
         self.look_on() || swapped || cited
     }
 
@@ -3741,10 +3746,21 @@ inputs = { transfers = { analysis = "wire" } }
             assert!(!every.is_empty() || marked, "{rows:?}");
 
             let mut r = bound();
+            // A host that fetches the bytes reads nothing it hasn't fetched.
+            r.fetches = !lead;
+            let step = |r: &mut Running| {
+                let more = r.host.step().unwrap() | r.after_step();
+                let plan = r.plan_search(1 << 10, |_, _| false).unwrap();
+                assert!(plan.is_none() || r.fetches);
+                more | plan.is_some_and(|p| {
+                    r.search_on(p.search, p.root, p.to);
+                    true
+                })
+            };
             for numbers in [0..20, 40..70, 100..140, 160..175] {
                 let span = r.rows_span(&rows, &all, numbers);
                 (r.list_rows(SpanFor::List, (rows.clone(), true), span.clone())).unwrap();
-                while r.host.step().unwrap() | r.after_step() {}
+                while step(&mut r) {}
                 assert_eq!(r.listed(), Some(Listing::Listed));
                 let has = |i: &&Item| span.contains(&map.axis_saturating(i.start));
                 let whole = |i: &&&Item| has(i) && map.axis_saturating(i.end.unwrap()) < span.end;
@@ -3771,7 +3787,7 @@ inputs = { transfers = { analysis = "wire" } }
                 if share == 1.0 {
                     break;
                 }
-                assert!(r.host.step().unwrap() | r.after_step());
+                assert!(step(&mut r));
             }
             assert!(r.take_rows().is_none());
             let want: Vec<String> = every.iter().map(|i| bare(i)).collect();
