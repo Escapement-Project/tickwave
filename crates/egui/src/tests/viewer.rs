@@ -159,6 +159,16 @@ fn repaint(h: &Harness<'_, Host>) -> Duration {
     h.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay
 }
 
+/// Steps until the view asks for no frame of its own: what it reads aside lands when it does.
+fn rests(h: &mut Harness<'_, Host>) {
+    let t = Instant::now();
+    while repaint(h) <= Duration::from_secs(1) {
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", repaint(h));
+        std::thread::sleep(Duration::from_millis(1));
+        h.step();
+    }
+}
+
 #[test]
 fn a_live_recording_is_followed_and_a_reopen_keeps_the_view() {
     let dir = tempfile::tempdir().unwrap();
@@ -276,10 +286,7 @@ fn only_a_graph_following_the_hosts_now_asks_for_every_frame() {
     let mut h = harness(following.clone());
     h.state_mut().viewer = Some(Viewer::live(&h.ctx, &path, w.snapshot()).unwrap());
     followed(&mut h, 2 * SECOND);
-    for _ in 0..5 {
-        h.step();
-    }
-    assert!(repaint(&h) > Duration::from_secs(1), "{:?}", repaint(&h));
+    rests(&mut h);
     // It ends at the host's now, which moves.
     h.state_mut().now = Some(2 * SECOND);
     for _ in 0..5 {
@@ -289,20 +296,14 @@ fn only_a_graph_following_the_hosts_now_asks_for_every_frame() {
     // A window of its own on the same recording: no frame of its own once its answer landed.
     h.state_mut().state.window = Window::At(0..SECOND);
     answered(&mut h, 0..SECOND);
-    for _ in 0..5 {
-        h.step();
-    }
-    assert!(repaint(&h) > Duration::from_secs(1), "{:?}", repaint(&h));
+    rests(&mut h);
 
     let finished = dir.path().join("finished.tickwave");
     std::fs::write(&finished, cap.write()).unwrap();
     let mut h = harness(following);
     h.state_mut().viewer = Some(Viewer::open(&h.ctx, &finished).unwrap());
     answered(&mut h, SECOND..2 * SECOND);
-    for _ in 0..5 {
-        h.step();
-    }
-    assert!(repaint(&h) > Duration::from_secs(1), "{:?}", repaint(&h));
+    rests(&mut h);
 }
 
 #[test]

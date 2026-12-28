@@ -26,11 +26,22 @@ pub enum Opens {
 pub struct Entry {
     pub opens: Opens,
     pub name: String,
+    /// What a single one is called, where that is another word. A view keeps the room of `name`
+    /// for it, so that nothing beside it moves.
+    pub one: Option<&'static str>,
     /// None where nobody counts them: the find's, and the errors' until a host asks for them
     /// (`Running::find_errors`).
     pub count: Option<Count>,
     /// Whether its list is of lines of text, as a UART's.
     pub text: bool,
+}
+
+impl Entry {
+    /// Its name beside its count: "1 error", "2 errors".
+    pub fn named(&self) -> &str {
+        let one = self.count.as_ref().is_some_and(|c| c.says == "1");
+        self.one.filter(|_| one).unwrap_or(&self.name)
+    }
 }
 
 /// How many there are of something, as an entry says it.
@@ -62,6 +73,11 @@ pub fn foot(r: Option<&mut Running>, notes: usize, may_write: bool) -> Vec<Entry
     let entry = |opens, name: &str, count| Entry {
         opens,
         name: name.to_owned(),
+        one: match opens {
+            Opens::Errors => Some("error"),
+            Opens::Notes => Some("note"),
+            Opens::Find | Opens::Decoder(_) => None,
+        },
         count,
         text: false,
     };
@@ -286,6 +302,24 @@ inputs = { accesses = { analysis = "adi" } }
         );
         let spi = &mut bound(&opened(sample("spi"), None), SPI);
         assert_eq!(names(Some(spi), 0, false), ["find", "SPI"]);
+    }
+
+    /// A single error or note is called one, and a decoder by its name whatever it holds.
+    #[test]
+    fn one_of_a_kind_is_said_as_one() {
+        let said = |notes| foot(None, notes, true)[1].named().to_owned();
+        assert_eq!([0, 1, 2, 11].map(said), ["notes", "note", "notes", "notes"]);
+        let smbus = &mut bound(&opened(sample("smbus"), None), SMBUS);
+        let mut entries = foot(Some(smbus), 0, false);
+        let said = |e: &mut Entry, n| {
+            e.count = Some(Count::of(n, 0, true));
+            e.named().to_owned()
+        };
+        assert_eq!(
+            [0, 1, 2].map(|n| said(&mut entries[1], n)),
+            ["errors", "error", "errors"]
+        );
+        assert_eq!([1, 2].map(|n| said(&mut entries[2], n)), ["I2C", "I2C"]);
     }
 
     /// A UART's list is of lines. Decoders of transfers may give the text in some of them.
