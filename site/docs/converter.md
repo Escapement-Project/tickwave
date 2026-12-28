@@ -768,6 +768,26 @@ own then, and open the recording again. After that, an agent's notes don't get i
 `change` and `remove` leave a note that you wrote alone, unless they're given `--hand-written`. A
 note that wouldn't check, such as one past the end of the recording, isn't written.
 
+## Teaching an agent to use tickwave
+
+An agent finds its own way in the commands from their `--help`. Where that isn't enough, tickwave has
+[skills](https://agentskills.io) for it, short instructions that an agent reads once a task calls for
+them:
+
+| Skill | What it's for |
+|---|---|
+| `tickwave-embed` | putting a recording on a web page |
+| `tickwave-logic-mso` | getting a recording from a Saleae analyser: in a script, or from a `.sal` file or an export |
+
+```sh
+tickwave skill --install
+```
+
+That puts them in your home folder, in `.agents/skills`, for every project. If you have a `.claude`
+folder there, they go into it too, for Claude Code. To have them in one project only, name its folder,
+as in `--install=.`. When you update tickwave, install them again. `tickwave skill tickwave-embed`
+prints one, if you want to read it first.
+
 ## Describing a recording
 
 `tickwave info` says what's in a recording, or in a capture:
