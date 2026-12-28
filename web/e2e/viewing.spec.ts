@@ -6,8 +6,9 @@
 import { existsSync } from "node:fs";
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 import type { Told } from "../../site/viewing.ts";
-import { fromPageMenu } from "./menus.ts";
+import { addNote, editNote, label, put } from "./note.ts";
 import { rowMiddle, unfold } from "./rows.ts";
+import { details } from "./shelf.ts";
 
 const UART = "fixtures/uart.tickwave";
 const UART_ID = "blake3:3c5eabd275573da6dcbef563a0bca6b27646466225b3f4127ee1a70193ae4c6c";
@@ -209,20 +210,18 @@ test("counts the notes added, changed and removed since the last save", async ({
     return [unsaved_notes, removed_notes];
   };
   expect(await counts()).toEqual([0, 0]);
-  await page.locator("#edit").click();
-  await page.locator("#notes .pick", { hasText: /^changed/ }).click();
+  await editNote(page, view, "changed");
   expect(await counts()).toEqual([0, 0]);
-  await page.locator("#note-label").fill("Once more");
-  await page.locator("#note-apply").click();
+  await label(view).fill("Once more");
+  await put(view);
   await expect.poll(counts).toEqual([1, 0]);
   // One at cursor A.
   await view.locator('[part="plot"]').press("Enter");
-  await page.locator("#note-new").click();
-  await page.locator("#note-id").fill("added");
-  await page.locator("#note-apply").click();
+  await addNote(page, view, "added");
   await expect.poll(counts).toEqual([2, 0]);
   await page.locator("#notes .pick", { hasText: /^kept/ }).click();
-  await fromPageMenu(page, "note", "Delete");
+  await details(view).getByRole("button", { name: "Remove the note" }).click();
+  await details(view).getByRole("button", { name: "Remove it" }).click();
   await expect.poll(counts).toEqual([2, 1]);
   await page.getByRole("button", { name: "Save the sidecar" }).click();
   await expect.poll(counts).toEqual([0, 0]);

@@ -166,6 +166,9 @@ export type DecodeRequest =
   /** Item `item` of analysis `analysis`, as the Selected tab shows it: `Selected`, or null where
    * the window last asked for holds no such item. */
   | { id: number; op: "select"; key: string; analysis: number; item: ItemKey }
+  /** What happened over a note's ticks [`start`, `end`), on the `channels` it names, once the bytes
+   * that say it have come: `MomentAnswer`, or null where that is too long to say it of. */
+  | { id: number; op: "noteMoment"; key: string; start: number; end: number; channels: readonly string[] }
   /** The item a citation names, and the item in full where the window last asked for holds it:
    * `Cited`, its window narrowed from `window`, the one the view shows, where given. */
   | { id: number; op: "cite"; key: string; citation: string; window?: DecodeWindow }
@@ -731,7 +734,7 @@ export interface CellAnswer {
   readonly moreElements: number;
 }
 
-/** What happened while an item lasted. */
+/** What happened while an item or a note lasted. */
 export interface MomentAnswer {
   /** How many points wide it is drawn: what would crowd there comes as counts. */
   readonly wide: number;
@@ -741,8 +744,8 @@ export interface MomentAnswer {
   /** All that it may say something of, where the window's decode doesn't hold the whole of that
    * (`DecodeWindow.around`). */
   readonly lacks: readonly [number, number] | null;
-  /** Each wire the item's decoder reads, the one it paints first: what it did meanwhile, null
-   * where the worker doesn't hold the bytes that say it, and where the item's decoder paints it,
+  /** Each wire the item's decoder reads or the note names, one that is painted first: what it did
+   * meanwhile, null where the worker doesn't hold the bytes that say it, and where it is painted,
    * who drives it over the stretch: `spans` as `LaneAnswer.paint`, by the roles of analysis `by`. */
   readonly wires: readonly { readonly channel: string; readonly did: string | null; readonly paint: { readonly by: number; readonly spans: readonly number[] } | null }[];
   /** What each other decoder found: its row's items over the stretch, the one it says, null where
@@ -799,6 +802,8 @@ export interface Selected {
   readonly moreReaders: string | null;
   readonly previous: ItemAt | null;
   readonly next: ItemAt | null;
+  /** The same of whatever kind its row holds, as `nth` counts them. */
+  readonly inRow: { readonly previous: ItemAt | null; readonly next: ItemAt | null };
   /** Whether an item of its kind's row may start before it, and after it, past the window's items,
    * by the record's overview or the pass's tally: where previous or next is null, whether it may
    * still find one. */

@@ -3,8 +3,9 @@
 // for byte, from the same capture and settings (../test/cli.ts).
 
 import { test, expect, type Download, type Locator, type Page } from "@playwright/test";
-import { fromMenu, fromPageMenu, menuButton, menuItems, openTimes, pick as pickFrom } from "./menus.ts";
-import { channelsBeside, notesBeside } from "./lists.ts";
+import { fromMenu, fromPageMenu, menuButton, menuItems, openTimes } from "./menus.ts";
+import { channelsBeside } from "./lists.ts";
+import { addNote, channel, editNote, ends, label, press, put, typeEnd } from "./note.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +14,7 @@ import { tickwaveCommand } from "../test/cli.ts";
 import { v0Copy } from "../test/saleae-v0.ts";
 import { timeText } from "../../site/editor-fields.ts";
 import { SIDECAR_ALONE } from "../../site/files.ts";
-import { openList } from "./shelf.ts";
+import { details, openList } from "./shelf.ts";
 
 const PAGE = "/dist/site/open.html";
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -446,28 +447,27 @@ test("a converted capture takes notes and decoders, and Save puts them in the re
   await expect(page.locator("#editor")).toBeVisible();
   await expect(page.locator("#sidecar-name")).toHaveText("Save puts the notes in the recording it writes.");
   await expect(page.locator("#sidecar-save")).toBeHidden();
-  // Cursor A at the middle of the view, which a new note needs; its fields then take ticks.
-  await view.locator(".plot").focus();
-  await page.keyboard.press("Enter");
-  const note = async (label: string, start: string, end: string, channel: string | null) => {
+  const cursors = () => view.evaluate((v) => (v as unknown as { cursors: { a: number | null; b: number | null } }).cursors);
+  // One begun with no cursor placed has both ends; one begun at A alone is a point.
+  const note = async (says: string, start: number, end: number | null, on: string | null) => {
+    await view.locator(".plot").focus();
+    if ((await cursors()).a !== null) await page.keyboard.press("Escape");
+    await expect.poll(async () => (await cursors()).a).toBeNull();
+    if (end === null) await page.keyboard.press("Enter");
     await page.getByRole("button", { name: "New annotation" }).click();
-    await page.locator("#note-label").fill(label);
-    await page.locator("#note-start").fill(start);
-    await page.locator("#note-end").fill(end);
-    if (channel) await pickFrom(page.locator("body"), "note-channels", channel, `libsigrok.${channel}`);
-    await page.locator("#note-apply").click();
-    // Taken before the next New annotation, as noteAtA waits: one taken after it would show in the
-    // new one's place.
-    await expect(page.locator("#note-apply")).toHaveAccessibleName("Apply");
-    await expect(page.locator("#note-problem")).toBeHidden();
+    await label(view).fill(says);
+    await typeEnd(view, "A", t(start));
+    if (end !== null) await typeEnd(view, "B", t(end));
+    if (on) await channel(view, `libsigrok.${on}`).check();
+    await put(view);
   };
-  await note("On D1", "5000", "6000", "D1");
-  await note("On none", "5000", "", null);
-  await note("Before D2's kept", "1000", "", "D2");
+  await note("On D1", 5000, 6000, "D1");
+  await note("On none", 5000, null, null);
+  await note("Before D2's kept", 1000, null, "D2");
   await expect(page.locator("#notes li")).toHaveCount(3);
   const pick = (id: string) => page.locator("#notes .pick").filter({ hasText: id });
-  await pick("on-d1").click();
-  await expect(page.locator("#note-start")).toHaveValue("5000");
+  await editNote(page, view, "on-d1");
+  await expect(ends(view)).toHaveText(`${t(5000)} to ${t(6000)}`);
 
   // A clock on D1, and one on D7, which Save leaves out.
   for (const channel of ["libsigrok.D1", "libsigrok.D7"]) {
@@ -492,23 +492,22 @@ test("a converted capture takes notes and decoders, and Save puts them in the re
     await page.getByLabel(label, { exact: true }).fill(value);
     await page.getByLabel(label, { exact: true }).press("Tab");
   }
-  // The note on D1 moves with it, in the editor's form, its list and the view; the file holds it
+  // The note on D1 moves with it, in the form, the page's list and the view; the file holds it
   // where it was.
-  await expect(page.locator("#note-start")).toHaveValue(t(4990));
-  await expect(page.locator("#note-end")).toHaveValue(t(5990));
-  // With only its label changed, its times stay as they were typed.
+  await expect(ends(view)).toHaveText(`${t(4990)} to ${t(5990)}`);
   const file = () => view.evaluate((v) => (v as unknown as { annotationsText: string }).annotationsText);
-  await notesBeside(page);
-  await page.locator("#note-label").fill("On D1 alone");
-  await page.locator("#note-apply").click();
-  await expect.poll(file).toContain('id = "on-d1"\nstart = 5000\nend = 6000\nchannels = ["libsigrok.D1"]\nlabel = "On D1 alone"\n');
+  await label(view).fill("On D1 alone");
+  await put(view);
+  await expect.poll(file).toContain(`id = "on-d1"\nstart = "${t(5000)}"\nend = "${t(6000)}"\nchannels = ["libsigrok.D1"]\nlabel = "On D1 alone"\n`);
   // On D3 as well it has no move, so it stays where it was drawn, and on D1 alone again it's back.
-  await pickFrom(page.locator("body"), "note-channels", "D3", "libsigrok.D3");
-  await page.locator("#note-apply").click();
+  await editNote(page, view, "on-d1");
+  await channel(view, "libsigrok.D3").check();
+  await put(view);
   await expect.poll(file).toContain(`id = "on-d1"\nstart = "${t(4990)}"\nend = "${t(5990)}"\nchannels = ["libsigrok.D1", "libsigrok.D3"]\n`);
-  await pickFrom(page.locator("body"), "note-channels", "D3", "libsigrok.D3");
-  await page.locator("#note-label").fill("On D1");
-  await page.locator("#note-apply").click();
+  await editNote(page, view, "on-d1");
+  await channel(view, "libsigrok.D3").uncheck();
+  await label(view).fill("On D1");
+  await put(view);
   await expect.poll(file).toContain(`id = "on-d1"\nstart = "${t(5000)}"\nend = "${t(6000)}"\nchannels = ["libsigrok.D1"]\nlabel = "On D1"\n`);
   await expect(pick("on-d1").locator(".when")).toHaveText(`${t(4990)} to ${t(5990)}`);
   await expect(pick("on-none").locator(".when")).toHaveText(t(5000));
@@ -517,7 +516,7 @@ test("a converted capture takes notes and decoders, and Save puts them in the re
   expect((w.start + w.end) / 2).toBe(5490);
   await pick("on-none").click();
   await pick("on-d1").click();
-  await expect(page.locator("#note-start")).toHaveValue(t(4990));
+  await expect(details(view).locator(".spans .link")).toHaveText(t(4990));
 
   await save(page);
   await expect(page.locator("#found")).toContainText("The recording holds 3 notes and 1 decoder from the capture, 1 outside what was kept. Left out: 1 decoder on channels not kept.");
@@ -579,18 +578,12 @@ async function bundledIn(page: Page, saved: Promise<Download>, field: RegExp): P
 const DECODER = /^decoder = "(.*)"$/gm;
 const LABEL = /^label = "(.*)"$/gm;
 
-/** A note over cursor A, in the editor, labelled `label`. */
-async function noteAtA(page: Page, label: string): Promise<void> {
-  await page.locator("#stage tickwave-view .plot").focus();
+/** A note at cursor A labelled `says`. */
+async function noteAtA(page: Page, says: string): Promise<void> {
+  const view = page.locator("#stage tickwave-view");
+  await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
-  if ((await page.locator("#edit").getAttribute("aria-expanded")) !== "true") await page.locator("#edit").click();
-  await page.getByRole("button", { name: "New annotation" }).click();
-  await page.locator("#note-label").fill(label);
-  await page.locator("#note-apply").click();
-  // The editor takes the note after the click, then shows it, Add turned Apply, and focuses its
-  // label: typing into another field before then lands in the label.
-  await expect(page.locator("#note-apply")).toHaveAccessibleName("Apply");
-  await expect(page.locator("#note-problem")).toBeHidden();
+  await addNote(page, view, says);
 }
 
 /** What each question the page asks says; `answer` is given to it. */
@@ -630,23 +623,21 @@ test("Save without the channel that began first keeps the trim and the notes whe
     await page.getByLabel(label, { exact: true }).press("Tab");
   }
   await page.locator("#edit").click();
-  await page.locator("#stage tickwave-view .plot").focus();
-  await page.keyboard.press("Enter");
+  const view = page.locator("#stage tickwave-view");
   await page.getByRole("button", { name: "New annotation" }).click();
-  await page.locator("#note-label").fill("Burst");
-  await page.locator("#note-start").fill("105 µs");
-  await page.locator("#note-end").fill("114.001 µs");
-  await page.locator("#note-apply").click();
+  await label(view).fill("Burst");
+  await typeEnd(view, "A", "105 µs");
+  await typeEnd(view, "B", "114.001 µs");
+  await put(view);
   await expect(page.locator("#notes li")).toHaveCount(1);
   await channelsBeside(page);
   await page.getByLabel("Take analog_0", { exact: true }).uncheck();
   const saved = await save(page);
   const native = cli(["saleae", mso, "--channel", "digital_0=digital_0", "--keep", "digital_0=100us..110us"]);
   await expect(page.locator("#found")).toContainText("The recording holds 1 note from the capture.");
-  await page.locator("#edit").click();
-  await page.locator("#notes .pick").click();
-  await expect(page.locator("#note-start")).toHaveValue(/^0(\.0+)? /);
-  await expect(page.locator("#note-end")).toHaveValue("9.001 µs");
+  await editNote(page, view, "burst");
+  await expect(ends(view)).toHaveText(/^0(\.0+)?\s\S+ to 9\.001\sµs$/);
+  await press(view, "cancel").click();
   const bundle = cliBundle(native, "mso.tickwave", await downloadedSidecar(page));
   expect(saved.equals(bundle), "the ten edges, which lie from 100 µs of the digital channel's own time").toBe(true);
 });

@@ -1,8 +1,8 @@
 //! tickwave's converter for the browser: the CLI's conversion, run in a worker over files the
 //! reader picked. JavaScript keeps the files and reads them for it through `tickwaveConvert.read`,
 //! a slice at a time, so a Saleae export larger than WASM's memory still converts. It also writes a
-//! recording in another tool's format, edits a sidecar's hand-written file for the annotation editor,
-//! bundles a sidecar into a recording, and ranks a filtered list's choices as the viewer's do.
+//! recording in another tool's format, edits a sidecar's hand-written file for the Open page, and
+//! bundles a sidecar into a recording.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -344,17 +344,6 @@ pub fn unzip(request: &str) -> Result<String, JsError> {
 #[wasm_bindgen(js_name = editAnnotations)]
 pub fn edit_annotations(text: &str, op: &str) -> Result<String, JsError> {
     escapement_tickwave_format::edit::edit_json(text, op).map_err(js)
-}
-
-/// `choices`, a JSON array of strings, ranked against `typed` as the viewer's filtered lists rank
-/// theirs (`present::rank`): `{order, matched}`, the places of those that match, best first, and
-/// the places of each one's characters that matched. Needs nothing from `tickwaveConvert`.
-#[wasm_bindgen]
-pub fn rank(typed: &str, choices: &str) -> Result<String, JsError> {
-    let choices: Vec<String> = serde_json::from_str(choices).map_err(js)?;
-    let ranked = escapement_tickwave_present::rank(typed, &choices);
-    let (order, matched): (Vec<usize>, Vec<Vec<u32>>) = ranked.into_iter().unzip();
-    serde_json::to_string(&serde_json::json!({"order": order, "matched": matched})).map_err(js)
 }
 
 /// Converts a source as `tickwave convert` does, with the same defaults and checks, so the same

@@ -1,6 +1,7 @@
 // "At the same moment" on a card: what the wires, the analog channels and the other decoders did
-// while an item lasted, one under another over one stretch of time. A trace is drawn as the plot
-// draws its row (row-trace.ts), and a decoder's items as its track draws them (decoded.ts).
+// while an item or a note lasted, one under another over one stretch of time. A trace is drawn as
+// the plot draws its row (row-trace.ts), and a decoder's items as its track draws them
+// (decoded.ts).
 
 import type { ItemAt, MomentAnswer } from "../decode/protocol.ts";
 import { formatValue } from "../readouts.ts";
@@ -43,7 +44,7 @@ export interface MomentHost {
   /** The name of analysis `k`. */
   analysis(k: number): { readonly name: string };
   go(at: ItemAt): void;
-  /** Zooms the plot to the item. */
+  /** Zooms the plot to the item or the note. */
   frame(): void;
   fail(e: unknown): void;
 }
@@ -121,6 +122,7 @@ export class Moment {
   readonly #more = el("button", "more");
   #of: MomentAnswer | null = null;
   #span: readonly [number, number] = [0, 0];
+  #wrong = false;
   #list: readonly MomentRow[] = [];
   #all = false;
   /** The room it has, and whether it stands on a phone, where the card scrolls. */
@@ -156,10 +158,12 @@ export class Moment {
     this.el.hidden = true;
   }
 
-  /** Shows what happened over `span`, or nothing, once `fit` says in what room. */
-  show(m: MomentAnswer | null, span: readonly [number, number]): void {
-    if (m === this.#of && span[0] === this.#span[0] && span[1] === this.#span[1]) return;
-    [this.#of, this.#span] = [m, span];
+  /** Shows what happened over `span`, or nothing, once `fit` says in what room. Around an item that
+   * went `wrong` the stretch is too long to read its own wires in: they stand after all that may
+   * say why. */
+  show(m: MomentAnswer | null, span: readonly [number, number], wrong: boolean): void {
+    if (m === this.#of && span[0] === this.#span[0] && span[1] === this.#span[1] && wrong === this.#wrong) return;
+    [this.#of, this.#span, this.#wrong] = [m, span, wrong];
     this.el.hidden = m === null;
     if (!m) return this.rest();
     this.#take();
@@ -212,22 +216,20 @@ export class Moment {
   #rowsOf(m: MomentAnswer): MomentRow[] {
     const channels = this.#host.loaded()?.info.channels ?? [];
     const plot = this.#host.plot();
-    const rows: MomentRow[] = [];
-    m.wires.forEach((w, at) => {
+    const wires = m.wires.flatMap((w, at): MomentRow[] => {
       const channel = channels.findIndex((c) => c.name === w.channel);
-      if (channel >= 0) rows.push({ kind: "wire", key: `wire ${w.channel}`, name: plot.shownName(channels[channel]), channel, at });
+      return channel < 0 ? [] : [{ kind: "wire", key: `wire ${w.channel}`, name: plot.shownName(channels[channel]), channel, at }];
     });
-    for (const t of plot.tracks) {
-      if (t.channel.kind === "analog") rows.push({ kind: "analog", key: `analog ${t.channel.name}`, name: plot.shownName(t.channel), channel: t.index, at: -1 });
-    }
-    // Those that found nothing stand last.
-    const rank = (b: MomentAnswer["beside"][number]) => (b.at ? 0 : counted(b) ? 1 : 2);
-    const found = [...m.beside.keys()].sort((a, b) => rank(m.beside[a]) - rank(m.beside[b]));
-    for (const at of found) {
-      const { analysis } = m.beside[at];
-      rows.push({ kind: "decoder", key: `decoder ${analysis}`, name: this.#host.analysis(analysis).name, channel: -1, at });
-    }
-    return rows;
+    const analog = plot.tracks.flatMap((t): MomentRow[] =>
+      t.channel.kind === "analog" ? [{ kind: "analog", key: `analog ${t.channel.name}`, name: plot.shownName(t.channel), channel: t.index, at: -1 }] : [],
+    );
+    const decoders = (which: (b: MomentAnswer["beside"][number]) => boolean) =>
+      m.beside.flatMap((b, at): MomentRow[] =>
+        which(b) ? [{ kind: "decoder", key: `decoder ${b.analysis}`, name: this.#host.analysis(b.analysis).name, channel: -1, at }] : [],
+      );
+    const found = [...decoders((b) => b.at !== null), ...decoders(counted)];
+    const nothing = decoders((b) => b.at === null && !counted(b));
+    return this.#wrong ? [...analog, ...found, ...wires, ...nothing] : [...wires, ...analog, ...found, ...nothing];
   }
 
   #lay(): void {

@@ -4,6 +4,7 @@
 
 import { test, expect, type Page } from "@playwright/test";
 import { join } from "node:path";
+import { addNote } from "./note.ts";
 
 const PAGE = "/dist/site/open.html";
 const ZIPS = "fixtures/zip";
@@ -89,16 +90,13 @@ test("a zip added to a recording with a note that isn't saved asks about it once
   });
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles("fixtures/energy.tickwave");
-  await page.locator("#edit").click();
   // Cursor A, once the view has drawn and takes the key.
   const view = page.locator("tickwave-view");
   await expect(async () => {
     await view.locator('[part="plot"]').press("Enter");
     expect(await view.evaluate((v) => (v as unknown as { cursors: { a: number | null } }).cursors.a)).not.toBeNull();
   }).toPass();
-  await page.locator("#note-new").click();
-  await page.locator("#note-id").fill("added");
-  await page.locator("#note-apply").click();
+  await addNote(page, view, "added");
   await expect(page.locator("#notes li", { hasText: "added" })).toBeVisible();
   await page.locator("#add-files").setInputFiles(join(ZIPS, "encrypted.zip"));
   await expect(page.locator("#problem")).toHaveText("encrypted.zip couldn't be unzipped: identify-swd.tickwave is encrypted.");

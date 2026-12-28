@@ -206,6 +206,9 @@ export interface Resolved {
   /** Its `[[decode]]` tables and its aliases of decoded items: a bundle's whole before any of its
    * parts is read. */
   readonly decode: Decode;
+  /** Those left out of `list` for a channel they name that this version can't read: a reader who
+   * writes notes can still change one. */
+  readonly unread?: readonly Annotation[];
 }
 
 /** A sidecar's `[[decode]]` tables, its aliases of decoded items that wait for a decode, and its
@@ -443,8 +446,8 @@ export function insetWindow(start: number, end: number | null, length: number, p
   return { start: from, end: Math.max(from + 1, (end ?? start) + ticks) };
 }
 
-/** The annotations of one kind, in time order, to step through. */
-export function ofKind(r: Resolved, kind: string): Annotation[] {
+/** The annotations of one kind, or with null those of none, in time order, to step through. */
+export function ofKind(r: Resolved, kind: string | null): Annotation[] {
   return r.byTime.filter((a) => a.kind === kind && !r.named.has(a.id));
 }
 

@@ -359,7 +359,7 @@ async function gettingStarted(page: Page, face: Face): Promise<void> {
 
 /** The viewer (site/docs/viewer.md): the Open page's ways in, a GitHub attachment's two steps, a
  * channel read under the pointer, a span measured, annotations, SWD decoded into tracks, the List,
- * a track's dialog, the annotation editor and a persistence view. */
+ * a track's dialog, a note being written and a persistence view. */
 async function viewer(page: Page, face: Face): Promise<void> {
   const dir = join(imgRoot, "viewer");
   mkdirSync(dir, { recursive: true });
@@ -490,10 +490,9 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await roleKey();
   await still(page, page.locator("#view"), f("annotations"));
 
-  // The annotation editor on a new annotation over a selected span, its id following its label.
+  // The card of a new annotation over a selected span, its id following its label.
   await page.getByRole("button", { name: "Edit annotations" }).click();
-  const editor = page.locator("#editor");
-  await editor.locator("#note-new").waitFor();
+  await page.locator("#note-new").waitFor();
   await setWindow(view, 377_090_000, 377_150_000);
   await settled(view);
   await view.evaluate((v) => v.scrollIntoView({ block: "start" }));
@@ -505,13 +504,18 @@ async function viewer(page: Page, face: Face): Promise<void> {
     await page.mouse.move(await xOf(view, 377_140_560), axisY, { steps: 10 });
     await page.mouse.up();
   }
-  await editor.locator("#note-new").click();
-  await editor.locator("#note-label").fill("The first read");
-  const id = await editor.locator("#note-id").inputValue();
+  await page.locator("#note-new").click();
+  const form = view.locator('[part~="details"]').locator(".of-form");
+  await form.getByLabel("What happens here").fill("The first read");
+  const more = form.getByRole("button", { name: "More", exact: true });
+  await more.click();
+  const id = await form.getByLabel("id, for a link to it").getAttribute("placeholder");
   if (id !== "the-first-read") fail(`a new annotation labelled "The first read" takes the id "${id}"`);
-  for (const field of ["#note-channels-label", "#note-measure", "#note-paint"]) if ((await editor.locator(field).count()) !== 1) fail(`the annotation's form has no ${field}`);
-  if (!(await editor.locator("#note-start").inputValue()) || !(await editor.locator("#note-end").inputValue())) fail("a new annotation over a selection has no start or end");
-  await still(page, [editor.locator("#editor-title"), editor.locator("#note")], f("editor"), 12);
+  const [ends, fields] = [await form.locator(".ends").innerText(), await form.last().innerText()];
+  if (!/^377\.09\d+\sms to 377\.14\d+\sms$/.test(ends)) fail(`a new annotation over a selection goes from ${ends}`);
+  for (const field of ["SWDIO", "who drives the wires", "a figure it measures"]) if (!fields.includes(field)) fail(`the annotation's form has no "${field}"`);
+  await more.click();
+  await still(page, page.locator("#view"), f("editor"));
 
   // SWD decoded into tracks, zoomed in on the debug port's first read. The sidecar declares the
   // roles SWD paints, so the key names them.

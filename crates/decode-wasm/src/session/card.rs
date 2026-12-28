@@ -1,18 +1,20 @@
 //! What a card shows of an item beside what `selected` says of it: its cells, its place in its row,
 //! what it is part of, whether it is an error a reader may expect, and what else happened while it
-//! lasted. It comes in the one answer with the item, so that a step from item to item asks once.
+//! lasted. It comes in the one answer with the item, so that a step from item to item asks once. Of
+//! a note, which the page knows, only what happened while it lasted.
 
 use super::lane::Over;
 use super::{BIT, Columns, GroupKey, Key, Session, joined};
 use escapement_tickwave_decode::recipe::Input;
-use escapement_tickwave_decode::{Id, Item, Schema};
+use escapement_tickwave_decode::{Id, Item, KindId, Schema};
 use escapement_tickwave_present::cells::{Cell, cells, read_as};
 use escapement_tickwave_present::decoding::clock_port;
 use escapement_tickwave_present::moment::{self, Line, moment, wire_did};
 use escapement_tickwave_present::selected::{Panelled, part_elements};
 use escapement_tickwave_present::{Kept, driver_paint, field_name, heading};
-use escapement_tickwave_view::Error;
+use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_brief;
+use escapement_tickwave_view::{ChannelKind, Error};
 use serde_json::{Value as Json, json};
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
@@ -20,6 +22,23 @@ use std::sync::atomic::AtomicBool;
 /// How wide, in points, what else happened is drawn: near what a card has for it, so that what
 /// would crowd there comes as counts.
 const WIDE: u16 = 800;
+
+/// The stretch of the axis a card asks what else happened over, as `window` holds that: an item's
+/// of analysis `a`, or a note's, which is of none.
+struct Meanwhile<'a> {
+    analyses: &'a [Panelled<'a>],
+    a: Option<usize>,
+    span: Range<i64>,
+    window: &'a Range<i64>,
+}
+
+/// A wire a card says what it did: its channel, whether a decoder reads it as its clock, and the
+/// analysis that paints it.
+struct Wire<'a> {
+    channel: &'a str,
+    clock: bool,
+    by: Option<usize>,
+}
 
 /// The item a card is of: `id`, item `item` of analysis `a`, as `window` holds it.
 pub(super) struct Of<'a> {
@@ -97,9 +116,71 @@ impl Session {
                 ("after", json!(after.flatten())),
                 ("parent", json!(parent)),
                 ("nth", json!(nth)),
+                ("inRow", self.beside_in_row(of)),
                 ("error", error),
-                ("moment", self.moment(of, wrong)),
+                ("moment", self.item_moment(of, wrong)),
             ],
+        )
+    }
+
+    /// The items just before and after it among all that its row holds, of whatever kind: what
+    /// `nth` counts, where `select`'s own are of its kind. Null where its analysis's index hasn't
+    /// read as far, and for an item from the summaries alone, as there.
+    fn beside_in_row(&self, of: &Of<'_>) -> Json {
+        let &Of { a, id, .. } = of;
+        let an = &of.analyses[a];
+        let row = |k: usize| an.schema.kinds.get(k).map(|kind| kind.row);
+        let own = row(usize::from(id.kind.0));
+        let others: Vec<KindId> = (0..an.schema.kinds.len())
+            .filter(|&k| row(k) != own)
+            .map(|k| KindId(k as u16))
+            .collect();
+        let listed = (self.indexes.get(a)).filter(|_| an.items.contains_key(&id));
+        let shown = listed.map(|index| index.shown(&others, false));
+        let place = shown.as_ref().and_then(|s| s.row(id));
+        let at = |n: Option<usize>| {
+            let id = *shown.as_ref()?.rows(n?..n? + 1).first()?;
+            Some(self.at(a, id, &of.window))
+        };
+        json!({
+            "previous": at(place.and_then(|n| n.checked_sub(1))),
+            "next": at(place.map(|n| n + 1)),
+        })
+    }
+
+    /// What happened over `span`, a note's: what each wire among the `channels` it names did, and
+    /// what each decoder found, with the ranges to `fetch` for it to say more of the wires, as a
+    /// plan's. Null where the note is too long for it (`moment::of_note`).
+    pub fn note_moment(&self, span: Range<i64>, channels: &[String]) -> Json {
+        if !moment::of_note(&span, self.running.recording.timebase()) {
+            return Json::Null;
+        }
+        let window = self.window_asked();
+        let meanwhile = Meanwhile {
+            analyses: &self.panelled(&window),
+            a: None,
+            span,
+            window: &window,
+        };
+        let (rec, painted) = (&self.running.recording, self.running.painted());
+        let wire = |c: &&String| {
+            let kind = rec.channel(c).map(|c| &rec.channels()[c].kind);
+            matches!(kind, Some(ChannelKind::Digital))
+        };
+        let mut wires: Vec<Wire<'_>> = (channels.iter().filter(wire))
+            .map(|c| Wire {
+                channel: c,
+                clock: (0..self.running.lanes.len())
+                    .any(|k| self.inputs(k).any(|(on, clock)| on == c && clock)),
+                by: painted.iter().find(|(p, _)| p == c).map(|&(_, k)| k),
+            })
+            .collect();
+        wires.sort_by_key(|w| w.by.is_none());
+        let missed = |w: &Wire<'_>| self.wire_moves(w.channel, &meanwhile.span).err();
+        let fetch = self.joined(wires.iter().filter_map(missed).flatten().collect());
+        joined(
+            self.moment(&meanwhile, false, &wires),
+            [("fetch", json!(fetch))],
         )
     }
 
@@ -179,23 +260,34 @@ impl Session {
         }
     }
 
-    /// What happened while the item lasted: the stretch of the axis to draw, and how long that is,
-    /// what the window's decode `lacks` of what may be said (`Window::around`), what each wire its decoder reads did, and what each other decoder found (`moment`), further
-    /// around one that went `wrong`.
-    fn moment(&self, of: &Of<'_>, wrong: bool) -> Json {
-        let r = &self.running;
+    /// What happened while the item lasted, further around one that went `wrong`.
+    fn item_moment(&self, of: &Of<'_>, wrong: bool) -> Json {
         let (start, _, end) = self.position(of.a, of.id, &of.window);
         let (Some(start), Some(end)) = (start, end) else {
             return Json::Null;
         };
-        let span = start as i64..end as i64;
+        let meanwhile = Meanwhile {
+            analyses: of.analyses,
+            a: Some(of.a),
+            span: start as i64..end as i64,
+            window: &of.window,
+        };
+        self.moment(&meanwhile, wrong, &self.wires_of(of.a))
+    }
+
+    /// The stretch of the axis to draw, and how long that is, what the window's decode `lacks` of
+    /// what may be said (`Window::around`), what each of `wires` did, and what each other decoder
+    /// found (`moment::moment`).
+    fn moment(&self, of: &Meanwhile<'_>, wrong: bool, wires: &[Wire<'_>]) -> Json {
+        let (r, span) = (&self.running, &of.span);
         let (length, tb) = (r.recording.length(), r.recording.timebase());
         let is_error = |k: usize, i: &Item| r.is_error(k, of.analyses[k].items, i);
-        let m = moment(of.analyses, of.a, &span, wrong, &(0..length), tb, is_error);
-        let reach = moment::reach(&span, &(0..length));
-        let lacks = (r.derived_beside(of.a, &reach, &of.window) != reach)
+        let m = moment(of.analyses, of.a, span, wrong, &(0..length), tb, is_error);
+        let reach = moment::reach(span, &(0..length));
+        let lacks = (r.derived_beside(of.a, &reach, of.window) != reach)
             .then_some([reach.start, reach.end]);
         let long = m.stretch.end - m.stretch.start;
+        let step = of.a.map_or(Ratio::ONE, |a| of.analyses[a].map.m());
         let over = Over {
             window: &m.stretch,
             width: f32::from(WIDE),
@@ -219,7 +311,7 @@ impl Session {
                 json!({
                     "lane": lane,
                     "analysis": b.analysis,
-                    "at": b.item.map(|id| self.at(b.analysis, id, &of.window)),
+                    "at": b.item.map(|id| self.at(b.analysis, id, of.window)),
                     "error": b.wrong,
                     "texts": b.texts,
                     "when": b.when,
@@ -229,47 +321,57 @@ impl Session {
         json!({
             "wide": WIDE,
             "stretch": [m.stretch.start as f64, m.stretch.end as f64],
-            "says": format_brief(long, tb, of.analyses[of.a].map.m()),
+            "says": format_brief(long, tb, step),
             "lacks": lacks,
-            "wires": self.wires(of, &span, &m.stretch),
+            "wires": wires.iter().map(|w| self.wire(w, of, &m.stretch)).collect::<Json>(),
             "beside": beside,
         })
     }
 
-    /// The wires that the item's decoder reads, the one it paints first: what each did over `span`,
-    /// null where the bytes to say it aren't here yet, and who drove it over `stretch`.
-    fn wires(&self, of: &Of<'_>, span: &Range<i64>, stretch: &Range<i64>) -> Vec<Json> {
+    /// The channels analysis `k` reads itself, each with whether that is its clock.
+    fn inputs(&self, k: usize) -> impl Iterator<Item = (&str, bool)> {
         let r = &self.running;
-        let root = r.lanes[of.a].root;
-        let name = r.host.name(r.lanes[root].id);
-        let Some(table) = (self.recipe.analyses.iter()).find(|t| t.id == name) else {
-            return vec![];
-        };
-        let clock = clock_port(r.host.definition(r.lanes[root].id));
+        let id = r.lanes[k].id;
+        let clock = clock_port(r.host.definition(id));
+        let table = (self.recipe.analyses.iter()).find(|t| t.id == r.host.name(id));
+        let inputs = table.into_iter().flat_map(|t| &t.inputs);
+        inputs.filter_map(move |(port, on)| match on {
+            Input::Channel(c) => Some((c.as_str(), Some(port.as_str()) == clock)),
+            Input::Analysis(_) => None,
+        })
+    }
+
+    /// The wires that the decoder of analysis `a`'s items reads, the one it paints first.
+    fn wires_of(&self, a: usize) -> Vec<Wire<'_>> {
+        let r = &self.running;
         let chain = |k: usize| {
-            let under = std::iter::successors(Some(of.a), |&k| r.lanes[k].reads);
+            let under = std::iter::successors(Some(a), |&k| r.lanes[k].reads);
             under.into_iter().any(|j| j == k)
         };
         let painted = r.painted().into_iter().find(|&(_, k)| chain(k));
-        let mut wires: Vec<(&str, bool)> = (table.inputs.iter())
-            .filter_map(|(port, on)| match on {
-                Input::Channel(c) => Some((c.as_str(), Some(port.as_str()) == clock)),
-                Input::Analysis(_) => None,
+        let mut wires: Vec<Wire<'_>> = (self.inputs(r.lanes[a].root))
+            .map(|(channel, clock)| Wire {
+                channel,
+                clock,
+                by: (painted.as_ref().filter(|(p, _)| p == channel)).map(|&(_, k)| k),
             })
             .collect();
-        let paints = |c: &str| painted.as_ref().filter(|(p, _)| p == c).map(|&(_, k)| k);
-        wires.sort_by_key(|(c, _)| paints(c).is_none());
-        let wire = |&(c, clock): &(&str, bool)| {
-            let by = paints(c);
-            let drivers = by.and_then(|k| r.drivers(k, &of.window, span));
-            let drivers = drivers.as_ref().map(|(_, names)| &names[..]);
-            json!({
-                "channel": c,
-                "did": self.wire_moves(c, span).map(|(level, n)| wire_did(level, n, clock, drivers)),
-                "paint": by.map(|k| self.paint(k, &of.window, stretch)),
-            })
-        };
-        wires.iter().map(wire).collect()
+        wires.sort_by_key(|w| w.by.is_none());
+        wires
+    }
+
+    /// What a wire did, null where the bytes to say it aren't here yet, and who drove it over
+    /// `stretch`.
+    fn wire(&self, w: &Wire<'_>, of: &Meanwhile<'_>, stretch: &Range<i64>) -> Json {
+        let drivers =
+            w.by.and_then(|k| self.running.drivers(k, of.window, &of.span));
+        let drivers = drivers.as_ref().map(|(_, names)| &names[..]);
+        let moves = self.wire_moves(w.channel, &of.span).ok();
+        json!({
+            "channel": w.channel,
+            "did": moves.map(|(level, n)| wire_did(level, n, w.clock, drivers)),
+            "paint": w.by.map(|k| self.paint(k, of.window, stretch)),
+        })
     }
 
     /// Who drove the wire that analysis `k` paints over `stretch`, and which analysis says so: flat,
@@ -291,19 +393,18 @@ impl Session {
         json!({"by": k, "spans": spans})
     }
 
-    /// The level of channel `name` as `span` begins, and how many edges it has until its end. None
-    /// where that takes bytes the session doesn't hold: it fetches none for it.
-    fn wire_moves(&self, name: &str, span: &Range<i64>) -> Option<(bool, u64)> {
+    /// The level of channel `name` as `span` begins, and how many edges it has until its end. Else
+    /// the ranges it takes that the session doesn't hold: it fetches none for it.
+    fn wire_moves(&self, name: &str, span: &Range<i64>) -> Result<(bool, u64), Vec<(u64, u32)>> {
         let rec = &self.running.recording;
-        let c = rec.channel(name)?;
         let go_on = AtomicBool::new(false);
-        let read = || -> Result<(bool, u64), Error> {
+        let read = |c: usize| -> Result<(bool, u64), Error> {
             let (level, _) = rec.edges(c, span.start, span.start + 1, &go_on)?;
             Ok((level, rec.edge_count(c, span.start, span.end, &go_on)?))
         };
         self.held.planning();
-        let moves = read();
-        self.held.planned();
-        moves.ok()
+        let moves = rec.channel(name).map(read);
+        let missed = self.held.planned();
+        moves.and_then(Result::ok).ok_or(missed)
     }
 }

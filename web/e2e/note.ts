@@ -1,0 +1,51 @@
+// A note written on an open view's card, as a reader writes it: its form there, its ends, which are
+// the view's cursors, and the page's own way in, New annotation.
+
+import { expect, type Locator, type Page } from "@playwright/test";
+import { notesBeside } from "./lists.ts";
+import { details } from "./shelf.ts";
+
+/** The part of the form a reader presses, by its key: add, cancel, more, names, yes, no, `paint
+ * <role>`, `figure <what>`. */
+export const press = (view: Locator, key: string) => details(view).locator(`.of-form [data-key="${key}"]`);
+export const form = (view: Locator) => details(view).locator(".what.of-form");
+export const label = (view: Locator) => form(view).getByLabel("What happens here");
+export const text = (view: Locator) => form(view).getByLabel("More, if it needs more");
+export const kind = (view: Locator) => form(view).getByLabel("Kind");
+export const id = (view: Locator) => form(view).getByLabel("id, for a link to it");
+export const channel = (view: Locator, name: string) => form(view).getByRole("checkbox", { name, exact: true });
+/** Why the note isn't taken, or what is asked before it is let go. */
+export const wrong = (view: Locator) => details(view).locator(".of-form [role=alert]");
+export const asks = (view: Locator) => details(view).locator(".ask:visible");
+/** What the card says of the note's ends. */
+export const ends = (view: Locator) => details(view).locator(".of-form .ends");
+
+/** Types `time` as the end `which` of the note, in its cursor's flag. */
+export async function typeEnd(view: Locator, which: "A" | "B", time: string): Promise<void> {
+  const field = view.getByLabel(`Time of cursor ${which}`);
+  await field.fill(time);
+  await field.press("Enter");
+}
+
+/** Has the note's form put it into the file, and waits for that. */
+export async function put(view: Locator): Promise<void> {
+  await press(view, "add").click();
+  await expect(form(view)).toBeHidden();
+}
+
+/** On the Open page, a note labelled `says` through New annotation, over the selection or A to B. */
+export async function addNote(page: Page, view: Locator, says: string): Promise<void> {
+  await notesBeside(page);
+  await page.getByRole("button", { name: "New annotation" }).click();
+  await label(view).fill(says);
+  await put(view);
+}
+
+/** On the Open page, the form on note `id`, from the notes listed there. */
+export async function editNote(page: Page, view: Locator, id: string): Promise<void> {
+  await notesBeside(page);
+  await page.locator("#notes .pick .what", { hasText: new RegExp(`^${id}( |$)`) }).click();
+  await expect(details(view)).toContainText(id);
+  await details(view).getByRole("button", { name: "Change the note" }).click();
+  await expect(label(view)).toBeFocused();
+}
