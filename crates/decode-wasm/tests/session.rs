@@ -5201,7 +5201,14 @@ fn the_foot_comes_with_its_counts() {
     // 600 reads of a register with an RDBUFF read after each, 3 transfers before them and 2 that
     // were answered FAULT.
     let count = |says: &str, widest: &str| json!({"says": says, "widest": widest, "grows": false});
-    let entry = |opens: &str, analysis: Value, name: &str, count: Value| json!({"opens": opens, "analysis": analysis, "name": name, "count": count, "text": false});
+    let entry = |opens: &str, analysis: Value, name: &str, count: Value| {
+        let one = match opens {
+            "errors" => Some("error"),
+            "notes" => Some("note"),
+            _ => None,
+        };
+        json!({"opens": opens, "analysis": analysis, "name": name, "one": one, "count": count, "text": false})
+    };
     let foot = s.foot(2, false);
     let expected = json!([
         entry("find", Value::Null, "find", Value::Null),
