@@ -54,7 +54,7 @@ pub mod space {
 /// The corners of widgets, windows and menus, and of the focus ring.
 pub const RADIUS: u8 = 2;
 
-/// Text by what it does. Each is a named [`TextStyle`] once [`install`] has run, so a face or size
+/// Text by what it does. Each is a named [`TextStyle`] once [`crate::install`] has run, so a face or size
 /// changes here alone. egui panics drawing a style it doesn't have, so install before drawing one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -102,7 +102,7 @@ impl Role {
         }
     }
 
-    /// The role's size and family. The families are the fonts [`install`] adds.
+    /// The role's size and family. The families are the fonts [`crate::install`] adds.
     #[must_use]
     pub fn font(self) -> FontId {
         let (size, family) = match self {
