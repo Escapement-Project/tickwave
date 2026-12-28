@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+In the native viewer, a decoder's wires stand in the decoder's own order, such as SCK, CS, MOSI and MISO,
+as they do in the web viewer. They were in the order of their names.
+
 In an article, an open view is for reading. It has the rows of what the page cites on a time axis, and
 when you press an item or a note, a card under them says what it was. The view is as tall as those two,
 where it was up to 540 px. If a decoder found errors, their count stands at the left of the axis, and a
