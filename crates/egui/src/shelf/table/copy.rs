@@ -145,6 +145,11 @@ fn plain(says: &str, units: Option<(&[Unit], &Unit)>) -> (String, String) {
     }
 }
 
+/// The time `says` as a plain number of milliseconds, to its last digit.
+pub(in crate::shelf) fn plain_ms(says: &str) -> String {
+    plain(says, Some((TIME_UNITS, named(TIME_UNITS, "ms")))).0
+}
+
 /// The figure `digits` of the unit named `from`, as a plain number of the unit `to`: the digits
 /// shown, their point moved.
 fn moved(digits: &str, from: &str, (units, to): (&[Unit], &Unit)) -> String {

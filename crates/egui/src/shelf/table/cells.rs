@@ -97,7 +97,7 @@ fn wide(says: impl Into<String>, wide: usize) -> Cell {
     Cell { wide, ..cell(says) }
 }
 
-pub(super) fn is_wire(c: &ChannelInfo) -> bool {
+pub(in crate::shelf) fn is_wire(c: &ChannelInfo) -> bool {
     matches!(c.kind, ChannelKind::Digital)
 }
 

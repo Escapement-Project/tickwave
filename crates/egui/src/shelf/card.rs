@@ -13,6 +13,7 @@ mod cells;
 mod form;
 mod moment;
 mod note;
+mod pair;
 mod sheet;
 
 use std::ops::Range;
@@ -29,6 +30,7 @@ use escapement_tickwave_present::selected::span_of;
 pub(super) use beam::Beam;
 pub(super) use form::FormOn;
 pub(super) use note::NoteOn;
+pub(super) use pair::PairOn;
 
 use super::act::Act;
 use super::icons::{self, Mark};
@@ -198,8 +200,8 @@ impl Parts for One<'_> {
             let at = pos2(room.left(), ui.cursor().top());
             let of = cells::Cells {
                 inks: self.inks(),
-                about,
-                of: kept.at,
+                held: cells::Held::of(about),
+                of: RowKey::Item(kept.at.0, kept.at.1),
             };
             let drawn = of.show(ui, (at, wide), &mut view.cells, did);
             let rect = Rect::from_min_size(at, vec2(wide, drawn.tall));

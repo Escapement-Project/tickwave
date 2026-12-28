@@ -37,20 +37,15 @@ pub enum Tab {
     #[default]
     Channels,
     Recording,
-    /// Every pair of edges like the cursors', which the tool beside their flags opens: it has no
-    /// place on the strip.
-    Pairs,
 }
 
 impl Tab {
-    /// Those of the strip.
     pub const ALL: [Tab; 2] = [Tab::Channels, Tab::Recording];
 
     pub fn words(self) -> &'static str {
         match self {
             Tab::Channels => "Channels",
             Tab::Recording => "Recording",
-            Tab::Pairs => "Every pair",
         }
     }
 
@@ -76,7 +71,6 @@ impl Tab {
                 &[[5.0, 7.0], [17.0, 7.0]],
                 &[[5.0, 11.0], [13.0, 11.0]],
             ],
-            Tab::Pairs => &[],
         }
     }
 
@@ -95,10 +89,7 @@ pub struct Tabs {
 
 impl Tabs {
     pub fn show(&mut self, tab: Tab) {
-        self.open = Some(tab);
-        if Tab::ALL.contains(&tab) {
-            self.stop = tab;
-        }
+        (self.open, self.stop) = (Some(tab), tab);
     }
 
     pub fn close(&mut self) {

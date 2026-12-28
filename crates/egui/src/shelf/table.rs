@@ -24,12 +24,15 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{format_interval, format_rate};
 
 use self::ask::{Ask, Of, Part, Whole};
+pub(super) use self::cells::is_wire;
 use self::cells::{
-    Cell, PULSE_HEADS, Read, Totals, analog_heads, cells, counted, digital_heads, is_wire, note,
+    Cell, PULSE_HEADS, Read, Totals, analog_heads, cells, counted, digital_heads, note,
     widest_analog, widest_wire,
 };
 use self::columns::{Columns, Holds};
+pub(super) use self::copy::plain_ms;
 use self::copy::{Ends, Row};
+pub(super) use self::go::{around, light};
 use self::read::{Cursors, stretch};
 use super::act::Act;
 use super::trace::{self, Look};
@@ -219,7 +222,7 @@ impl Table {
         if self.grown.0 != grown {
             self.grown = (grown, self.grown.1 + 1);
         }
-        let ([a, b], moving) = on.shown.cursors;
+        let ([a, b], _, moving) = on.shown.cursors;
         if self.moving && !moving {
             self.moved = now;
         }

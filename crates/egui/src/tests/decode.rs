@@ -8,6 +8,7 @@ mod find;
 mod hosted;
 mod later;
 mod notes;
+mod pairs;
 mod reads;
 mod rows;
 mod shelf;

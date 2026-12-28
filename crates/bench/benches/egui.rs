@@ -63,6 +63,9 @@
 //! them: shut (`shut`); open, in a frame that draws it as it stands (`draws`); and in one that
 //! takes in the figures read since, and asks for the next (`takes`).
 //!
+//! And `paired_frame`, a frame of the time between two wires, of half a million periods of a lane:
+//! as it stands (`rests`), and with the limit over them dragged a point further (`limits`).
+//!
 //! And `rows_frame`, the plain frame with AccessKit on, as a screen reader or kittest turns it on,
 //! so each row's widgets give their nodes (`accesskit`); and the three traces V, I and P over the
 //! four lanes, each trace on its own value scale, with the pointer resting on I's scale
@@ -210,11 +213,18 @@ fn settle(host: &mut Host) {
 
 /// `capture` over 4 s to 6 s, its answer landed.
 fn landed(capture: Capture) -> Host {
+    let mut host = opened(capture);
+    settle(&mut host);
+    host
+}
+
+/// The same, nothing drawn yet.
+fn opened(capture: Capture) -> Host {
     let ctx = egui::Context::default();
     let viewer = Viewer::open(&ctx, &capture.path(DIR)).unwrap();
     let mut state = ViewState::default();
     state.window = Window::At(4 * SECOND..6 * SECOND);
-    let mut host = Host {
+    Host {
         palette: Palette::from_visuals(&egui::Visuals::default()),
         ctx,
         size: vec2(2000.0, 900.0),
@@ -227,9 +237,7 @@ fn landed(capture: Capture) -> Host {
         shape: None,
         button: None,
         column: None,
-    };
-    settle(&mut host);
-    host
+    }
 }
 
 /// `capture` over 10 s to 11 s, its answer landed: of `Markers`'s 36,000, the 1,000 in that second.
@@ -829,7 +837,7 @@ fn dragged_frame(mut host: Dragged) -> Dragged {
 }
 
 /// The bench crate's layout, V, I and P in one row and DIO0 to DIO3 in lanes, with the strip and
-/// what can be done from A to B, and B's line held.
+/// what can be done from A to B, and B's line held; or with no traces a lane alone.
 struct Listed {
     host: Host,
     shelf: ShelfState,
@@ -848,13 +856,16 @@ fn listed(l: &mut Listed, events: Vec<egui::Event>) -> (egui::FullOutput, Option
         ..RawInput::default()
     };
     let mut shown = None;
-    let traces = host.traces.as_mut().expect("traces of its own");
     let out = host.ctx.clone().run_ui(input, |ui| {
         let room = shelf.room(ui.max_rect());
         let mut tools = CursorTools::default();
         tools.measure = Some(shelf.opened() == Some(&List::Cursors));
-        let graph = Graph::traces(&host.viewer, &mut host.state, &host.palette, traces)
-            .lanes(&[4, 5, 6, 7])
+        let (viewer, state, palette) = (&host.viewer, &mut host.state, &host.palette);
+        let graph = match &mut host.traces {
+            Some(traces) => Graph::traces(viewer, state, palette, traces).lanes(&[4, 5, 6, 7]),
+            None => Graph::lanes_only(viewer, state, palette).lanes(&[0]),
+        };
+        let graph = graph
             .cursors(cursors)
             .overview(Overview::default())
             .cursor_tools(tools)
@@ -941,6 +952,78 @@ fn listing(takes: Option<bool>) -> Listed {
 #[bench::takes(args = (Some(true),), setup = listing)]
 fn listed_frame(mut l: Listed) -> Listed {
     l.at.x += 1.0;
+    let to = egui::Event::PointerMoved(l.at);
+    black_box(listed(&mut l, vec![to]));
+    l
+}
+
+/// The time between two wires open on half a million periods, all read. A limit over them is in
+/// hand where `limits`.
+fn paired(limits: bool) -> Listed {
+    let mut host = opened(Capture::Irregular);
+    host.size = vec2(1920.0, 900.0);
+    host.state.window = Window::At(0..1 << 20);
+    let mut l = Listed {
+        host,
+        shelf: ShelfState::default(),
+        cursors: Cursors::default(),
+        time: 0.0,
+        at: Pos2::ZERO,
+    };
+    listed(&mut l, vec![]);
+    l.shelf.open(Some(List::Pairs));
+    let (mut was, mut quiet) = (vec![], 0);
+    let rested = (0..60_000).any(|_| {
+        let out = listed(&mut l, vec![]).0;
+        std::thread::sleep(Duration::from_millis(1));
+        let now = says(&l, &out);
+        let read = now.iter().any(|says| says.contains("499,999"));
+        let idle = read && now == was && !l.host.viewer.busy();
+        was = now;
+        quiet = if idle { quiet + 1 } else { 0 };
+        quiet >= 60
+    });
+    assert!(rested, "the pairs are still read: {was:?}");
+    if !limits {
+        return l;
+    }
+    l.host.ctx.enable_accesskit();
+    let out = listed(&mut l, vec![]).0;
+    let nodes = out
+        .platform_output
+        .accesskit_update
+        .expect("its tree")
+        .nodes;
+    let field = nodes.iter().find(|(_, node)| node.label() == Some("Limit"));
+    let field = field
+        .and_then(|(_, node)| node.bounds())
+        .expect("the limit's field");
+    l.host.ctx.disable_accesskit();
+    l.at = Pos2::new(
+        f64::midpoint(field.x0, field.x1) as f32,
+        f64::midpoint(field.y0, field.y1) as f32,
+    );
+    let at = l.at;
+    listed(&mut l, vec![egui::Event::PointerMoved(at)]);
+    listed(&mut l, vec![press(at)]);
+    l.at.x -= 400.0;
+    for _ in 0..40 {
+        l.at.x -= 1.0;
+        let to = egui::Event::PointerMoved(l.at);
+        let out = listed(&mut l, vec![to]).0;
+        was = says(&l, &out);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let over = was.iter().any(|says| says.contains(" over "));
+    assert!(over, "no limit in hand: {was:?}");
+    l
+}
+
+#[library_benchmark]
+#[bench::rests(args = (false,), setup = paired)]
+#[bench::limits(args = (true,), setup = paired)]
+fn paired_frame(mut l: Listed) -> Listed {
+    l.at.x -= 1.0;
     let to = egui::Event::PointerMoved(l.at);
     black_box(listed(&mut l, vec![to]));
     l
@@ -1507,6 +1590,7 @@ library_benchmark_group!(
         card_frame,
         dragged_frame,
         listed_frame,
+        paired_frame,
         decoded_frame,
         decoded_roles,
         rows_frame,

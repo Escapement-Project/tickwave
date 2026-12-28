@@ -179,7 +179,7 @@ fn lay(cells: &[Need], item: &Range<i64>, room: f32) -> Vec<Place> {
 /// How a card's cells were last drawn.
 #[derive(Default)]
 pub(in crate::shelf) struct View {
-    of: Option<(usize, Id)>,
+    of: Option<RowKey>,
     laid: Option<Laid>,
     /// How far they are scrolled, and how wide what shows of them is.
     offset: f32,
@@ -191,7 +191,7 @@ pub(in crate::shelf) struct View {
 
 impl View {
     /// Goes on to another item: the keys stay at their place.
-    fn turns_to(&mut self, of: (usize, Id)) -> bool {
+    fn turns_to(&mut self, of: RowKey) -> bool {
         let new = self.of != Some(of);
         if new {
             (self.of, self.opened, self.offset) = (Some(of), None, 0.0);
@@ -200,9 +200,11 @@ impl View {
     }
 }
 
+/// What it was laid out of: what was read, the room, and the fonts.
+type LaidOf = (Option<u64>, f32, f32, [FontId; 2]);
+
 struct Laid {
-    /// What it was laid out of: what was read, the room, and the fonts.
-    of: (u64, f32, f32, [FontId; 2]),
+    of: LaidOf,
     places: Vec<Place>,
     /// Where each cell has its name.
     called: Vec<Called>,
@@ -243,11 +245,33 @@ pub(super) struct Drawn {
     open: Option<Rangef>,
 }
 
-/// The cells of the item `of`, whose stretch is `about.at`.
+/// The cells of what is selected, `of` its row.
 pub(super) struct Cells<'s> {
     pub inks: &'s Inks<'s>,
-    pub about: &'s About,
-    pub of: (usize, Id),
+    pub held: Held<'s>,
+    pub of: RowKey,
+}
+
+/// What lies at `at` and holds `cells`, and of an item so many `more` parts, from `after` on.
+pub(super) struct Held<'s> {
+    pub at: &'s Range<i64>,
+    pub cells: &'s [Cell],
+    pub more: usize,
+    pub after: Option<Id>,
+    /// Another where the cells are: with none, they are laid out in every frame.
+    pub stamp: Option<u64>,
+}
+
+impl<'s> Held<'s> {
+    pub fn of(about: &'s About) -> Self {
+        Self {
+            at: &about.at,
+            cells: &about.cells,
+            more: about.more,
+            after: about.after,
+            stamp: Some(about.stamp),
+        }
+    }
 }
 
 /// What the keys do in the cells.
@@ -298,12 +322,12 @@ impl Cells<'_> {
     }
 
     fn rest(&self) -> Option<String> {
-        let more = self.about.more;
+        let more = self.held.more;
         (more > 0).then(|| format!("and {} more", grouped(more as u64)))
     }
 
     fn laid(&self, ui: &Ui, room: f32) -> Laid {
-        let cells = &self.about.cells;
+        let cells = self.held.cells;
         let fonts = [&self.inks.value, &self.inks.name];
         let lines = cells.iter().map(|c| c.cell.line + 1).max().unwrap_or(1);
         let lines_alike: Vec<bool> = (0..lines).map(|line| alike(cells, line)).collect();
@@ -345,7 +369,7 @@ impl Cells<'_> {
             })
             .collect();
         let rest = (self.rest()).map_or(0.0, |says| self.wide(ui, &says, fonts[1]) + PAD + 10.0);
-        let places = lay(&needs, &self.about.at, room - rest);
+        let places = lay(&needs, self.held.at, room - rest);
         let wide = places.iter().map(|p| p.x + p.width).fold(0.0, f32::max);
         Laid {
             of: self.laid_of(ui, room),
@@ -357,9 +381,9 @@ impl Cells<'_> {
         }
     }
 
-    fn laid_of(&self, ui: &Ui, room: f32) -> (u64, f32, f32, [FontId; 2]) {
+    fn laid_of(&self, ui: &Ui, room: f32) -> LaidOf {
         let fonts = [self.inks.value.clone(), self.inks.name.clone()];
-        (self.about.stamp, room, ui.ctx().pixels_per_point(), fonts)
+        (self.held.stamp, room, ui.ctx().pixels_per_point(), fonts)
     }
 
     /// Where each of `lines` lines starts and the last ends, down from the first: one of cells
@@ -367,7 +391,7 @@ impl Cells<'_> {
     fn tops(&self, lines: usize, [value, name]: [f32; 2]) -> Vec<f32> {
         let mut tops = vec![0.0];
         for line in 0..lines {
-            let named = if alike(&self.about.cells, line) {
+            let named = if alike(self.held.cells, line) {
                 0.0
             } else {
                 BETWEEN + name
@@ -387,7 +411,7 @@ impl Cells<'_> {
     ) -> Drawn {
         let new = view.turns_to(self.of);
         let of = self.laid_of(ui, room);
-        let laid = match view.laid.take().filter(|l| l.of == of) {
+        let laid = match view.laid.take().filter(|l| l.of.0.is_some() && l.of == of) {
             Some(laid) => laid,
             None => self.laid(ui, room),
         };
@@ -405,7 +429,7 @@ impl Cells<'_> {
             lit: None,
             open: None,
         };
-        let count = self.about.cells.len() + usize::from(laid.rest > 0.0);
+        let count = self.held.cells.len() + usize::from(laid.rest > 0.0);
         let mut to = new.then_some(0.0);
         let inner = &mut crate::shelf::within(ui, rect, "cells");
         region(
@@ -450,7 +474,7 @@ impl Cells<'_> {
         );
         let edge = Stroke::new(1.0, self.inks.p.rule);
         (ui.painter()).rect_stroke(rect, self.inks.corners, edge, StrokeKind::Inside);
-        if let Some(cell) = view.opened.and_then(|k| self.about.cells.get(k)) {
+        if let Some(cell) = view.opened.and_then(|k| self.held.cells.get(k)) {
             let from = self.joint(ui, rect, drawn.open);
             drawn.opened = JOINT + self.elements(ui, (from, room), cell, heights);
             drawn.tall += drawn.opened;
@@ -462,7 +486,7 @@ impl Cells<'_> {
     /// Draws each cell where it stands, each line's first and last over the others.
     fn draw(&self, mut on: On<'_>, laid: &Laid, did: (&mut Drawn, &mut Option<usize>)) {
         let (drawn, pressed) = did;
-        let cells = &self.about.cells;
+        let cells = self.held.cells;
         let over = on.over;
         let ends = |i: usize| over && laid.at_an_end(cells, i);
         let mut order: Vec<usize> = (0..cells.len()).collect();
@@ -519,7 +543,7 @@ impl Cells<'_> {
         (i, text): (usize, usize),
         called: Called,
     ) -> Response {
-        let (p, c) = (self.inks.p, &self.about.cells[i]);
+        let (p, c) = (self.inks.p, &self.held.cells[i]);
         let r = on.pressable(rect, i);
         let whole = c.cell.texts.first().map_or("", String::as_str);
         let text = c.cell.texts.get(text).map_or("", String::as_str);
@@ -529,7 +553,7 @@ impl Cells<'_> {
             .collect();
         r.widget_info(|| WidgetInfo::labeled(Role::Button, true, said.join(", ")));
         let painter = on.ui.painter().with_clip_rect(rect.intersect(on.clip));
-        let ground = match c.wrong() {
+        let ground = match c.wrong() || c.late {
             true => mix(p.fault_fill, p.raised, 0.12),
             false => p.raised,
         };
@@ -548,7 +572,7 @@ impl Cells<'_> {
             let at = rect.left_top() + vec2(0.0, pen.width() / 2.0 + 1.0);
             swatch(&painter, at, rect.width(), &pen);
         }
-        let (ink, quiet) = match c.wrong() {
+        let (ink, quiet) = match c.wrong() || c.late {
             true => (p.fault_ink, p.fault_ink),
             false => (p.ink, p.ink_2),
         };
@@ -591,7 +615,7 @@ impl Cells<'_> {
     /// The last cell, which counts those that have none.
     fn more(&self, on: &mut On<'_>, rect: Rect, says: &str) -> Response {
         let p = self.inks.p;
-        let i = self.about.cells.len();
+        let i = self.held.cells.len();
         let r = on.pressable(rect, i);
         r.widget_info(|| WidgetInfo::labeled(Role::Button, true, says));
         let painter = on.ui.painter().with_clip_rect(rect.intersect(on.clip));
@@ -609,16 +633,19 @@ impl Cells<'_> {
     /// Goes to the part a cell stands for, or brings its stretch into view and opens what it
     /// holds.
     fn press(&self, k: usize, view: &mut View, did: &mut Did) {
-        let (a, _) = self.of;
-        let Some(cell) = self.about.cells.get(k) else {
-            did.acts.push(Act::Rest(a, self.about.after));
-            return;
-        };
-        if let Some(part) = cell.cell.part {
-            did.acts
-                .push(Act::Go(RowKey::Item(a, part), cell.at.clone()));
-            return;
+        let cell = self.held.cells.get(k);
+        if let RowKey::Item(a, _) = self.of {
+            let Some(cell) = cell else {
+                did.acts.push(Act::Rest(a, self.held.after));
+                return;
+            };
+            if let Some(part) = cell.cell.part {
+                let to = RowKey::Item(a, part);
+                did.acts.push(Act::Go(to, cell.at.clone()));
+                return;
+            }
         }
+        let Some(cell) = cell else { return };
         if !cell.elements.is_empty() {
             view.opened = (view.opened != Some(k)).then_some(k);
         }

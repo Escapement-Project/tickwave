@@ -29,7 +29,8 @@ pub(super) enum About {
     /// A note where the plot has marks for one, else about the item selected.
     New,
     Item(SelectedItem),
-    Stretch(Range<i64>),
+    /// A stretch, on these channels.
+    Stretch(Range<i64>, Vec<usize>),
     /// The note of this id, which a program wrote, for the new one to name.
     Named(String),
     /// The reader's own note of this id, to say something else.
@@ -237,6 +238,10 @@ impl Capture {
                 Some(item) => About::Item(item),
                 None => return,
             },
+            (Writes::AboutPair, _) => match self.shelf.pair() {
+                Some((span, channels)) => About::Stretch(span, channels),
+                None => return,
+            },
             (Writes::AboutNote, Some(id)) => About::Named(id),
             (Writes::Change, Some(id)) => About::Change(id),
             (Writes::Remove, Some(id)) => {
@@ -405,12 +410,11 @@ impl Capture {
     /// the note on the card is the one it is about. None where the file no longer has the note.
     fn beginning(&self, about: About) -> Option<(NoteForm, Option<Fields>, bool)> {
         let document = self.annotating.editing.document()?;
-        let fresh = |(start, end), named: Option<Named>, names: bool| {
-            let channels = named.as_ref().map_or_else(Vec::new, |n| n.channels.clone());
+        let fresh = |(start, end), named: Option<Named>, names: bool, on: Vec<String>| {
             let note = Written {
                 start,
                 end,
-                channels,
+                channels: named.as_ref().map_or(on, |n| n.channels.clone()),
                 names: (named.as_ref().filter(|_| names)).map(|n| n.names.clone()),
                 ..Written::default()
             };
@@ -421,23 +425,26 @@ impl Capture {
             let named = item_named(item, &self.decoding.running());
             let stays = selected.as_ref() == Some(&named.names);
             (
-                fresh((named.start, named.end), Some(named), false),
+                fresh((named.start, named.end), Some(named), false, vec![]),
                 None,
                 stays,
             )
         };
-        let stretch = |ends| (fresh(ends, None, false), None, false);
+        let stretch = |ends, on| (fresh(ends, None, false, on), None, false);
         Some(match about {
             About::New => match self.new_about() {
                 Ok(about) => item(&about),
-                Err(ends) => stretch(ends),
+                Err(ends) => stretch(ends, vec![]),
             },
             About::Item(about) => item(&about),
-            About::Stretch(span) => stretch(ends(span.start, span.end)),
+            About::Stretch(span, on) => {
+                let on = on.iter().map(|&c| self.channels[c].name.clone()).collect();
+                stretch(ends(span.start, span.end), on)
+            }
             About::Named(id) => {
                 let named = document.naming(document.generated(&id)?);
                 (
-                    fresh((named.start, named.end), Some(named), true),
+                    fresh((named.start, named.end), Some(named), true, vec![]),
                     None,
                     false,
                 )

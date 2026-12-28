@@ -45,7 +45,7 @@ impl Capture {
                 let name = self.named()[channel].name.clone();
                 if menu_item(ui, true, Button::new(name)) {
                     self.rows.set(channel, true);
-                    self.reveal = Some(Reveal::Channel(channel));
+                    self.reveal = Some(Reveal::Channels(vec![channel]));
                 }
             }
         });
