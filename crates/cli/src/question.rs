@@ -13,7 +13,7 @@ use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_look as rules;
 use escapement_tickwave_view::pairs::EdgeKind;
 use escapement_tickwave_view::spans::ChannelPlace;
-use escapement_tickwave_view::{Bytes, Cache, ChannelKind, Error, Recording};
+use escapement_tickwave_view::{Bytes, Cache, ChannelInfo, ChannelKind, Error, Recording};
 use indicatif::ProgressStyle;
 use serde::{Serialize, Serializer};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
@@ -101,14 +101,23 @@ impl<'a> Opened<'a> {
     }
 
     pub fn channel(&self, name: &str) -> Result<usize> {
-        let found = self.rec.channel(name);
-        found.ok_or_else(|| self.no_channel(name, ""))
+        called(&self.rec, name).ok_or_else(|| self.no_channel(name, ""))
     }
 
     /// The error for a channel that isn't there, which says what is, with a `hint` after it.
     pub fn no_channel(&self, name: &str, hint: &str) -> anyhow::Error {
         no_channel(self.path, &self.rec, name, hint)
     }
+}
+
+/// The channel of `rec` that a reader calls `name`: the one of that name, else the only one with that
+/// after its last `.` or `/`, as a value change dump's scopes and a merge's files go before a name.
+pub fn called(rec: &Recording, name: &str) -> Option<usize> {
+    let own = |c: &ChannelInfo| c.name.rsplit(['.', '/']).next() == Some(name);
+    rec.channel(name).or_else(|| {
+        let mut own = (rec.channels().iter().enumerate()).filter(|(_, c)| own(c));
+        own.next().filter(|_| own.next().is_none()).map(|(c, _)| c)
+    })
 }
 
 /// `Opened::no_channel` for the recording `rec` at `path`.
@@ -166,7 +175,7 @@ pub fn picked(of: &Opened, text: &str, usual: Which) -> Result<(usize, Option<Wh
     let Some((name, which)) = picks else {
         return Ok((digital(of.path, &of.rec, of.channel(text)?)?, None));
     };
-    if of.rec.channel(text).is_some() {
+    if called(&of.rec, text).is_some() {
         let word = usual.word();
         return Err(refused(
             of,

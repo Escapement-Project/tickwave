@@ -685,6 +685,7 @@ known again. No time is given across that.
 | Option | What it does |
 |---|---|
 | `LOG:fall`, `LOG:rise` | only those edges of the channel. `after` still counts from the edge before, whichever way that went |
+| `TXD` for `capture.TXD` | the last part of a name is enough, unless two channels share it. `look`, `measure`, `decode` and `render` take it too |
 | `--level-of FAN` | adds what another channel's level was just before each edge, such as a data line at each edge of its clock. For an analog channel it's the value, such as the supply's as a motor starts |
 | `--limit all` | lists every row. Without it you get the first 40, and how many there are |
 | `--json` | writes [one object a line](../../ANSWERS.md#what-edges-writes) for a script, every row of them. The last holds `closing`, and an answer without it was cut off. Where samples were lost, there are rows that aren't edges |

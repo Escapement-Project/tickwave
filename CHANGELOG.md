@@ -287,6 +287,9 @@ have a file of their own, and what you wrote stays as it was.
 for where a note is, from the sidecar beside the recording or the one inside it. `tickwave info` says
 where a channel's gaps are, and `--json` has the place of each.
 
+`look`, `edges`, `measure` and `render` take a channel by the last part of its name, such as `TXD` for
+`capture.TXD`, if no other channel has the same there. `decode` already did.
+
 The `tickwave` Python package opens a recording as numpy arrays: a channel's edges or samples by its name,
 the items a decoder finds, and the notes, with what wasn't recorded said beside each. `convert` makes a
 recording of a capture, and `saleae.record` one of a capture that Saleae's automation API holds, with the

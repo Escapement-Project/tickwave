@@ -381,7 +381,7 @@ struct LookArgs {
     /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder of a
     /// Saleae export. A capture is converted in memory, and nothing is written.
     recording: PathBuf,
-    /// Only these channels, each by its whole name, with all their bursts and all the lengths of
+    /// Only these channels, each by its name, with all their bursts and all the lengths of
     /// their pulses in place of the first few.
     #[arg(value_name = "CHANNEL")]
     channels: Vec<String>,
@@ -403,7 +403,8 @@ struct EdgesArgs {
     /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder of a
     /// Saleae export. A capture is converted in memory, and nothing is written.
     recording: PathBuf,
-    /// The channels, each by its whole name. With :rise or :fall after it, only its edges that way,
+    /// The channels, each by its name, or by what follows the last . or / in it where no other
+    /// channel has the same there. With :rise or :fall after it, only its edges that way,
     /// each still timed from the edge before it, which goes the other way.
     #[arg(required = true, value_name = "CHANNEL[:rise|:fall]")]
     channels: Vec<String>,
@@ -429,7 +430,8 @@ struct MeasureArgs {
     /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder of a
     /// Saleae export. A capture is converted in memory, and nothing is written.
     recording: PathBuf,
-    /// The channel, by its whole name. With :rise, :fall or :edge after it, those of its edges.
+    /// The channel, by its name, or by what follows the last . or / in it where no other channel has
+    /// the same there. With :rise, :fall or :edge after it, those of its edges.
     /// Without, its rises, or all its edges with --after.
     #[arg(value_name = "CHANNEL[:rise|:fall|:edge]")]
     channel: String,
@@ -957,7 +959,8 @@ struct NoteArgs {
     /// More than the label has room for.
     #[arg(long, value_name = "TEXT")]
     text: Option<String>,
-    /// A figure of it by name, a decimal and its unit, such as low="6 ns". Give it once for each.
+    /// A figure of it by name, a decimal and its unit, such as start_bit="3.03 us". A name has
+    /// lower-case letters, digits and _. Give it once for each.
     #[arg(long, value_name = "NAME=FIGURE", value_parser = notes::value)]
     value: Vec<(String, String)>,
 }

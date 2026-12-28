@@ -25,7 +25,7 @@ use tracing::span::EnteredSpan;
 use tracing::{info, info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
-use crate::question::{digital, no_channel};
+use crate::question::{called, digital, no_channel};
 use crate::sidecar::{self, Note, SidecarFiles};
 use crate::words::{complain, number_of, seconds};
 use crate::{RenderArgs, record};
@@ -450,21 +450,20 @@ fn drawn(
     asked: &RenderArgs,
     stored: Option<Vec<String>>,
 ) -> Result<(Vec<usize>, Vec<usize>)> {
-    let mut names = match (&asked.channels[..], stored) {
-        ([], None) => rec.channels().iter().map(|c| c.name.clone()).collect(),
-        ([], Some(shown)) => shown,
-        (asked, _) => asked.to_vec(),
+    let named = |n: &String| called(rec, n).ok_or_else(|| no_channel(path, rec, n, ""));
+    let mut channels = match (&asked.channels[..], stored) {
+        ([], None) => (0..rec.channels().len()).collect(),
+        ([], Some(shown)) => shown.iter().map(named).collect::<Result<_>>()?,
+        (asked, _) => asked.iter().map(named).collect::<Result<Vec<_>>>()?,
     };
+    let mut lengths = Vec::new();
     for name in &asked.lengths {
-        if !names.contains(name) {
-            names.push(name.clone());
+        let c = digital(path, rec, named(name)?)?;
+        if !channels.contains(&c) {
+            channels.push(c);
         }
+        lengths.push(c);
     }
-    let named = |n: &String| (rec.channel(n)).ok_or_else(|| no_channel(path, rec, n, ""));
-    let channels = names.iter().map(named).collect::<Result<_>>()?;
-    let lengths = (asked.lengths.iter())
-        .map(|n| named(n).and_then(|c| digital(path, rec, c)))
-        .collect::<Result<_>>()?;
     Ok((channels, lengths))
 }
 
