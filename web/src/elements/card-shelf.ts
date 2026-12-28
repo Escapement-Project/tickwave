@@ -70,6 +70,8 @@ export const UNDER_CSS = `
 .in-article .card > .who { padding: 14px 8px 6px 12px; gap: 4px; }
 .in-article .card > .what { gap: 6px; padding-bottom: 4px; }
 .in-article .card .cells .cell:not(.plain) { min-height: 38px; padding-block: 2px; }
+/* It is as tall as it comes. */
+.in-article .card .named .heading { display: block; overflow: visible; }
 .in-article .card.narrowed > .who { padding-right: 40px; }
 .in-article.narrow .card { padding-top: 14px; }
 .in-article.narrow .card .named { margin-right: 48px; }

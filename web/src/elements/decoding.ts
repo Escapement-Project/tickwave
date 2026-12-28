@@ -1078,11 +1078,11 @@ export class Decoding {
     }
   }
 
-  /** Selects the capture's first error, brought into view. */
+  /** Shows the capture's first error as a citation of it does. */
   async toFirstError(): Promise<void> {
     try {
       const first = (await this.#decode?.found(true, { group: null }, [0, 1], null))?.rows[0];
-      if (first && "key" in first) await this.select(first, true);
+      if (first && "citation" in first) await this.showCited(first.citation);
     } catch (e) {
       if (!isAbort(e)) this.#host.fail(e);
     }

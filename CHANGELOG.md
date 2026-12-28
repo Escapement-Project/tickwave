@@ -12,7 +12,10 @@ in a new tab, with the same item selected.
 For pages that embed a view, `shaping` brings all of the Open page's tools. `errors-button` and
 `open-page-button` are new parts, and a view without `shaping` has no `strip`, `foot`, `list`, `add-row`,
 `row-grip` or `row-handle`. `wheel="zoom"` only says what the wheel does now, and `download` only adds
-Download. A cited note opens its card, as an item does.
+Download. A cited note opens its card, as an item does. What a citation shows comes into sight with its
+whole card, clear of a header of the page's own that `--tickwave-toolbar-top` leaves room for. Decoders
+that a page gives a recording with none as it opens the view stay when the notes are read again. They
+were lost then.
 
 A link to the Open page with both `window` and `annotation` opens on that window. It went to the item's
 own.

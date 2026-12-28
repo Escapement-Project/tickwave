@@ -503,7 +503,7 @@ export class TickwaveView extends TickwaveElement {
       fit: () => void (this.#persistence.fit() || this.#fit()),
       all: () => (this.#persistence.id === null ? "The whole capture" : "Fit the window around each occurrence"),
       errors: () => (this.#persistence.id === null ? (this.#decoding.decode?.errors?.found ?? 0) : 0),
-      toError: () => void this.#decoding.toFirstError(),
+      toError: () => void this.#bringIntoSight(this.#decoding.toFirstError()),
       resized: () => this.#inPlace(),
     });
     this.#plot.flagsOver = this.#plot.snug = true;
@@ -2043,16 +2043,22 @@ export class TickwaveView extends TickwaveElement {
 
   /** Opens the view at an annotation, over `span` if one is given, brings it into sight and, once it
    * has drawn, puts the focus on its plot: what a reference, an inset or a chart's point does when the
-   * reader asks for the recording. The box opening is a few lines tall and grows as the view draws:
-   * once drawn, where its plot, in an article with what is over it, or the top of the card of an
-   * item selected, isn't in sight, it is brought into sight again, from its top as far as the screen
-   * holds it, unless the reader has scrolled meanwhile. Where the focus has moved meanwhile, by the
-   * reader or a page's script, it stays there. */
+   * reader asks for the recording. The box opening is a few lines tall and grows as the view draws,
+   * so it is brought into sight again then. Where the focus has moved meanwhile, by the reader or a
+   * page's script, it stays there. */
   async reveal(id: string, span?: { start: number; end: number } | null): Promise<void> {
     const focused = deepActiveElement();
     const shown = this.show(id, span);
-    const behavior = reducedMotion() ? "auto" : "smooth";
-    this.scrollIntoView({ block: "nearest", behavior });
+    this.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+    await this.#bringIntoSight(shown);
+    if (deepActiveElement() === focused) this.#plotBox.focus({ preventScroll: true });
+  }
+
+  /** Once `shown` has drawn, brings what it shows into sight: the plot, in an article with what is
+   * over it, and the whole card of an item selected. Where the window doesn't hold the view, its
+   * title and buttons leave the rows and the card their room. Not where the reader has scrolled
+   * meanwhile. */
+  async #bringIntoSight(shown: Promise<void>): Promise<void> {
     // The reader's own scroll while the view draws: the wheel, a finger, the keys that scroll, or a
     // press, as on the scrollbar.
     let moved = false;
@@ -2063,21 +2069,25 @@ export class TickwaveView extends TickwaveElement {
     for (const k of kinds) addEventListener(k, scrolled, { capture: true, passive: true });
     try {
       await shown;
+      // Risen into its place, the card has its height, and a phone its line over the axis, from the
+      // next frame on.
+      await Promise.allSettled(this.#viewer.getAnimations().map((a) => a.finished));
+      if (!document.hidden) for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
     } finally {
       for (const k of kinds) removeEventListener(k, scrolled, { capture: true });
     }
     const page = scroller(this);
     const inner = page && page !== document.scrollingElement ? page.getBoundingClientRect() : null;
-    const [top, bottom] = inner ? [inner.top, inner.bottom] : [0, window.visualViewport?.height ?? window.innerHeight];
-    const plot = this.#scroll.getBoundingClientRect();
+    const [above, bottom] = inner ? [inner.top, inner.bottom] : [0, window.visualViewport?.height ?? window.innerHeight];
+    const top = above + this.#over.stop;
     const from = (this.#article ? this.#viewer : this.#over.el).getBoundingClientRect().top;
-    const selected = this.#decoding.selectedItem !== null && this.#under.shown;
-    const inSight = from >= top - 0.5 && plot.bottom <= bottom + 0.5 && (!selected || this.#under.el.getBoundingClientRect().top < bottom);
-    if (!moved && !inSight) {
-      const tall = this.getBoundingClientRect().height > bottom - top;
-      this.scrollIntoView({ block: tall ? "start" : "nearest", behavior });
-    }
-    if (deepActiveElement() === focused) this.#plotBox.focus({ preventScroll: true });
+    const view = this.getBoundingClientRect();
+    // The view's own foot and not the card's, which may be rising yet.
+    const foot = this.#under.shown ? view.bottom : this.#scroll.getBoundingClientRect().bottom;
+    if (moved || (from >= top - 0.5 && foot <= bottom + 0.5)) return;
+    const behavior = reducedMotion() ? "auto" : "smooth";
+    if (view.height <= bottom - top) this.scrollIntoView({ block: "nearest", behavior });
+    else this.#viewer.scrollIntoView({ block: "start", behavior });
   }
 
   /** The whole capture, and each analog row's whole range, unless `values="fit"` keeps it fitted. */
@@ -3267,7 +3277,8 @@ export class TickwaveView extends TickwaveElement {
       { passive: false },
     );
     box.addEventListener("focus", () => {
-      if (box.matches(":focus-visible")) this.#say(KEYS_SAID, 5000);
+      // A page may put the focus here itself as it opens, on a phone too, where there are no keys.
+      if (box.matches(":focus-visible") && !matchMedia("(pointer: coarse)").matches) this.#say(KEYS_SAID, 5000);
     });
     box.addEventListener("blur", () => this.#unsay(KEYS_SAID));
     box.addEventListener("keydown", (e) => {

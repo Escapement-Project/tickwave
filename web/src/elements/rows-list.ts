@@ -176,12 +176,13 @@ export class RowsList {
     this.#host.layout();
   }
 
-  /** Opens analysis `id` where its row at `lane` isn't shown: an item there was selected. */
+  /** Has analysis `id`'s row at `lane` shown, where it isn't: an item there was selected. In place of
+   * a cited item's, where the rest is left out for that. */
   reach(id: string, lane: number): void {
     if (!this.#host.plot.layout || !this.#host.analyses()?.analyses.some((a) => a.id === id)) return;
     if (!this.#lineOf(id, lane)) {
-      if (this.#cited) this.#cited.all = true;
-      this.#open.add(id);
+      if (this.#cited && !this.#cited.all) this.#cited = { analysis: id, lane, all: false };
+      else this.#open.add(id);
       this.#host.layout();
     }
     this.#bring(id, lane);

@@ -26,6 +26,8 @@ export const CSS = `
 /* The view keeps its shelf in place itself as a track comes in above it (readerChange in
    decoding.ts): the browser's scroll anchoring, choosing a node inside it, would make up for the
    same move again. */
+/* A page's own header covers the window's top. */
+:host, .viewer { scroll-margin-top: var(--tickwave-toolbar-top, 0px); }
 :host { display: flex; flex-direction: column; overflow-anchor: none; }
 .box { background: var(--surface, Canvas); border: 1px solid var(--hair, GrayText); border-radius: 10px; }
 ${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; box-sizing: border-box;

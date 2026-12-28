@@ -54,7 +54,8 @@ export const SUMMARY_CSS = `
 .summary .toggle { ${BUTTON} }
 /* A link that looks like the Open button: its box and its metrics. */
 .summary .download, .summary .elsewhere { ${BUTTON} display: inline-flex; align-items: center; color: var(--ink, CanvasText); text-decoration: none;
-  border: 1px solid var(--rule, GrayText); border-radius: 6px; }
+  border: 1px solid var(--rule, GrayText); border-radius: 6px; white-space: nowrap; }
+@media (max-width: 340px) { .summary .download, .summary .elsewhere { padding-inline: 7px; } }
 .summary .download:hover, .summary .elsewhere:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .summary .toggle::before { content: "${WORDS[0]}"; }
 .summary .toggle::after { content: "${WORDS[1]}"; }
