@@ -2,9 +2,6 @@
 
 ## Unreleased
 
-`tickwave measure` tells times apart by another channel's level. `measure DONE --after START:rise
---level-of BUSY` has a row for those that begin with BUSY low and one for those with it high.
-
 In an article, an open view is for reading. It has the rows of what the page cites on a time axis, and
 when you press an item or a note, a card under them says what it was. The view is as tall as those two,
 where it was up to 540 px. If a decoder found errors, their count stands at the left of the axis, and a
@@ -253,7 +250,8 @@ after it were read one to the left.
 `tickwave measure` times a clock's periods, how long after one channel's edges another's come, and how
 long an analog channel takes from one value to another. It gives the shortest, the median, the longest
 and the mean, says so where no one of them stands for the rest, and lists each length with where it first
-comes. `tickwave viewing` ends with the commands that ask more of what you've selected.
+comes. `--level-of BUSY` has them in two rows, those that begin with BUSY low and those with it high.
+`tickwave viewing` ends with the commands that ask more of what you've selected.
 
 `tickwave render --lengths LOG` draws a row under a channel with a dot for each of its pulses: where it
 starts, and how long it lasts. In a long capture of a busy line, a single bad pulse shows below the
