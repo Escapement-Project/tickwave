@@ -1,15 +1,18 @@
 //! What the rows of an open list are, whichever list it is: a decoder's items, its lines of text, or
 //! what a search or a host's notes give. The one list (`list`) draws them all.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use escapement_tickwave_decode::{Id, Item, Store, Tick};
+use escapement_tickwave_present::decoding::Common;
 use escapement_tickwave_present::find::Match;
 use escapement_tickwave_present::{self as present, Line, Row, Shown};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::readouts::{format_interval, plain_interval};
 
 use super::{Note, Scene, icons::Mark};
+use crate::decode::Fault;
 
 /// What a row stands for, which is what a press on it goes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,9 +69,14 @@ pub(super) struct Written {
     pub waits: bool,
 }
 
-/// What a menu on a row is of: its words and the ends of what it names, the last where that is
-/// recorded.
-pub(crate) type Told = (String, Tick, Option<Tick>);
+/// What a menu on a row is of: its words, the ends of what it names, the last where that is
+/// recorded, and what went wrong with it.
+pub(crate) struct Told {
+    pub says: String,
+    pub start: Tick,
+    pub end: Option<Tick>,
+    pub faults: Vec<Fault>,
+}
 
 impl Rows<'_> {
     pub fn len(&self) -> usize {
@@ -114,6 +122,20 @@ impl Rows<'_> {
 
     /// The first row at or after tick `at` of the axis, or the last where none is.
     pub fn from(&self, at: i64, of: &Scene<'_>) -> usize {
+        self.starting(at, of).min(self.len().saturating_sub(1))
+    }
+
+    /// The first row at or after tick `at` of the axis where `next`, else the last before it.
+    pub fn beside(&self, at: i64, next: bool, of: &Scene<'_>) -> Option<usize> {
+        let k = self.starting(at, of);
+        match next {
+            true => Some(k).filter(|&k| k < self.len()),
+            false => k.checked_sub(1),
+        }
+    }
+
+    /// How many rows start before tick `at` of the axis.
+    fn starting(&self, at: i64, of: &Scene<'_>) -> usize {
         let (mut lo, mut hi) = (0, self.len());
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
@@ -122,7 +144,7 @@ impl Rows<'_> {
                 false => hi = mid,
             }
         }
-        lo.min(self.len().saturating_sub(1))
+        lo
     }
 
     /// Where row `k` starts on the axis. A channel is at no time, and comes before all that are.
@@ -201,15 +223,30 @@ impl Rows<'_> {
                     return None;
                 };
                 let i = items.get(&id)?;
-                let label = present::label(an.schema, an.labels, items, i);
-                Some((label, i.start, i.recorded_end()))
+                Some(Told {
+                    says: present::label(an.schema, an.labels, items, i),
+                    start: i.start,
+                    end: i.recorded_end(),
+                    faults: of.faults(*lane, items, i),
+                })
             }
-            Self::Lines { lines, .. } => {
-                let line = lines.get(k)?;
-                Some((line.text.clone(), line.start, None))
+            Self::Lines { lane, lines } => {
+                let (line, items) = (lines.get(k)?, of.analyses[*lane].store.items());
+                let first = items.get(&line.at.0);
+                Some(Told {
+                    says: line.text.clone(),
+                    start: line.start,
+                    end: None,
+                    faults: first.map_or_else(Vec::new, |i| of.faults(*lane, items, i)),
+                })
             }
             Self::Found(found) => match found.get(k)? {
-                Found::Item(_, m) => Some((m.says.clone(), m.start, m.end)),
+                Found::Item(lane, m) => Some(Told {
+                    says: m.says.clone(),
+                    start: m.start,
+                    end: m.end,
+                    faults: of.found_faults(*lane, m),
+                }),
                 _ => None,
             },
         }
@@ -217,9 +254,45 @@ impl Rows<'_> {
 }
 
 impl Scene<'_> {
+    /// What the rows of a group have in common, in words.
+    pub fn common(&self, of: &Common) -> String {
+        match of {
+            Common::Words(words) => words.clone(),
+            Common::Notes => "notes".to_owned(),
+            Common::Kind(lane, kind) => {
+                let an = self.analyses.get(*lane);
+                let kind = an.and_then(|an| an.schema.kind(*kind));
+                let kind = kind.map_or(String::new(), |k| k.name.to_string());
+                format!("{} {kind}", an.map_or("", |an| an.name))
+            }
+        }
+    }
+
+    fn faults(&self, lane: usize, items: &BTreeMap<Id, Item>, item: &Item) -> Vec<Fault> {
+        (self.r).map_or_else(Vec::new, |r| Fault::all(r, lane, items, item))
+    }
+
+    /// What went wrong with the item that `m` begins with, which the window may not hold.
+    fn found_faults(&self, lane: usize, m: &Match) -> Vec<Fault> {
+        let an = &self.analyses[lane];
+        if let Some(item) = an.store.items().get(&m.id) {
+            return self.faults(lane, an.store.items(), item);
+        }
+        let error = an.schema.kind(m.id.kind).is_some_and(|k| k.error);
+        let of = |r| Fault::saying(r, lane, (m.id.kind, m.own().to_owned()));
+        self.r.filter(|_| error).map(of).into_iter().collect()
+    }
+
+    /// Whether the item that `m` begins with is an error that no reader expects.
+    fn found_wrong(&self, lane: usize, m: &Match) -> bool {
+        let error = (self.analyses[lane].schema.kind(m.id.kind)).is_some_and(|k| k.error);
+        let r = self.r.filter(|r| error && !r.expected().is_empty());
+        r.map_or(error, |r| !r.expects_saying(lane, m.id.kind, m.own()).1)
+    }
+
     fn item_written(&self, lane: usize, store: &Store, item: &Item, kinds: bool) -> Written {
         let (an, tb) = (&self.analyses[lane], self.timebase);
-        let error = an.schema.kind(item.id.kind).is_some_and(|k| k.error);
+        let error = (self.r).is_some_and(|r| r.is_error(lane, store.items(), item));
         Written {
             key: Key::Item(lane, item.id),
             mark: if error { Mark::Error } else { self.marks[lane] },
@@ -262,7 +335,7 @@ impl Scene<'_> {
         match found {
             Found::Item(lane, m) => {
                 let an = &self.analyses[*lane];
-                let error = an.schema.kind(m.id.kind).is_some_and(|k| k.error);
+                let error = self.found_wrong(*lane, m);
                 Written {
                     key: Key::Item(*lane, m.id),
                     mark: if error {

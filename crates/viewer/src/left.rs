@@ -62,6 +62,28 @@ pub struct Left {
     /// The list open in the shelf.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lists: Option<Lists>,
+    /// The errors the reader expects.
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "errors")]
+    pub expected: Vec<Errors>,
+}
+
+/// Errors the reader expects, by names that outlast a change of the decoders.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Errors {
+    /// Those that say this.
+    Words(String),
+    /// All of a kind, by its name, of the decoder of this id.
+    Kind { decoder: String, kind: String },
+}
+
+/// Without those that another viewer names otherwise.
+fn errors<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Errors>, D::Error> {
+    let there = Value::deserialize(from)?;
+    let each = there.as_array().into_iter().flatten();
+    Ok(each
+        .filter_map(|e| serde_json::from_value(e.clone()).ok())
+        .collect())
 }
 
 /// A list that opens with nothing read for it: neither a find nor the errors, which are looked for
@@ -369,6 +391,13 @@ mod tests {
             }),
             tab: Some(Tab::Measure),
             lists: Some(Lists::Decoder("swd".into())),
+            expected: vec![
+                Errors::Words("Parity \"odd\"".into()),
+                Errors::Kind {
+                    decoder: "bus".into(),
+                    kind: "no-answer".into(),
+                },
+            ],
         };
         assert_eq!(open(&path, "a"), None);
         let had = keep(&path, &leaving("a", left.clone(), Left::default())).unwrap();
@@ -424,6 +453,32 @@ mod tests {
             "2",
             "1 went, though it was written since"
         );
+    }
+
+    /// A recording left by a viewer that knew nothing of them expects no errors, and what another
+    /// has beside the two kinds of here costs itself alone.
+    #[test]
+    fn errors_expected_that_another_viewer_wrote_cost_themselves_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("left.json");
+        let old = r#"{"version": 1, "recordings": [
+            {"id": "a", "cursors": [3, null]},
+            {"id": "b", "cursors": [4, null], "expected":
+                [{"words": "Parity wrong"}, {"of": {"any": 1}}, 7]},
+            {"id": "c", "cursors": [5, null], "expected": "all"}]}"#;
+        std::fs::write(&path, old).unwrap();
+        let left = |at, expected| {
+            let cursors = [Some(at), None];
+            Some(Left {
+                cursors,
+                expected,
+                ..Left::default()
+            })
+        };
+        assert_eq!(open(&path, "a"), left(3, vec![]));
+        let words = Errors::Words("Parity wrong".into());
+        assert_eq!(open(&path, "b"), left(4, vec![words]));
+        assert_eq!(open(&path, "c"), left(5, vec![]));
     }
 
     /// A recording left by a viewer that had the decoders in a tab keeps the rest of what it was

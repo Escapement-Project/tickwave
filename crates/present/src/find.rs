@@ -222,6 +222,8 @@ pub struct Match {
     pub says: String,
     /// How many items `says` names.
     shown: usize,
+    /// How much of `says` is the first item's.
+    own: usize,
 }
 
 impl Match {
@@ -232,9 +234,15 @@ impl Match {
             start: item.start,
             end: item.end,
             marked: condition(item),
+            own: says.len(),
             says,
             shown: 1,
         }
+    }
+
+    /// What the first item says (`text::heading`), without those named after it.
+    pub fn own(&self) -> &str {
+        &self.says[..self.own]
     }
 
     /// Its row of the List: as an item's (`Row::of`), headed by what it says.
@@ -642,6 +650,7 @@ mod tests {
             "Write 0x1A, ACK 0x01 0x02 0x03 0x04 0x05 0x06 0x07"
         );
         assert_eq!(says("0x07 0x08"), "0x07, ACK 0x08 0x09");
+        assert_eq!(matches(&bus, "0x07 0x08")[0].own(), "0x07, ACK");
     }
 
     /// A match ends with the last item that takes a word of it, and is marked where one that does

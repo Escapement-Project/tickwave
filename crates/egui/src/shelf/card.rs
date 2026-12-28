@@ -11,12 +11,13 @@ mod cells;
 mod moment;
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use egui::accesskit::Live;
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
-    Align, Button, Color32, CornerRadius, FontId, Id, Key, Label, Layout, Painter, Pos2, Rect,
-    Response, RichText, Role as Is, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder,
+    Align, Button, Color32, CornerRadius, FontId, Galley, Id, Key, Label, Layout, Painter, Pos2,
+    Rect, Response, RichText, Role as Is, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder,
     WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::{Id as ItemId, grouped};
@@ -28,9 +29,9 @@ pub(super) use beam::Beam;
 
 use super::act::Act;
 use super::icons::{self, Mark};
-use super::rows::Key as RowKey;
+use super::rows::{Key as RowKey, Told};
 use super::{Did, EDGE, SHUTS, Scene, within};
-use crate::decode::KeptItem;
+use crate::decode::{Expected, Fault, KeptItem};
 use crate::draw::{Pen, role_pen_of};
 use crate::graph::Shown;
 use crate::keyboard::keyboard_last;
@@ -45,6 +46,8 @@ const BESIDE: f32 = 620.0;
 const COLUMN: Range<f32> = 200.0..300.0;
 /// The room at its sides, and between what stands under one another.
 const LEFT: f32 = 14.0;
+/// The room between the heading and what stands beside it.
+const CLEAR: f32 = 8.0;
 const RIGHT: f32 = 10.0;
 const UNDER: f32 = 6.0;
 const APART: f32 = 9.0;
@@ -89,6 +92,8 @@ pub(super) struct How {
     /// than its place in its row.
     pub listed: Option<(usize, usize)>,
     pub counted: bool,
+    /// It had a place there until the reader expected it.
+    pub left: bool,
     /// The arrows to the one before and the next.
     pub steps: [Id; 2],
 }
@@ -236,9 +241,12 @@ impl Card<'_> {
                 || i.key_down(Key::Enter)
                 || i.pointer.any_down()
         });
-        let heading = &self.kept.sel.heading;
-        if !held && view.told != *heading {
-            view.told.clone_from(heading);
+        let mut heading = self.kept.sel.heading.clone();
+        if self.kept.about.expects() {
+            heading += ", expected";
+        }
+        if !held {
+            view.told = heading;
         }
         let id = ui.unique_id().with("told");
         let r = ui.interact(
@@ -250,6 +258,42 @@ impl Card<'_> {
         ui.ctx()
             .accesskit_node_builder(id, |n| n.set_live(Live::Polite));
     }
+}
+
+/// `words` in `room` in two lines, the first `short` as something stands beside it, and left empty
+/// where a word would have to break for that: each with where it starts.
+fn around(
+    ui: &Ui,
+    words: &str,
+    font: &FontId,
+    (room, short): (Rect, f32),
+    ink: Color32,
+) -> Vec<(Pos2, Arc<Galley>)> {
+    let lay = |words: &str, wide: f32, max_rows| {
+        let mut job = LayoutJob::simple(words.to_owned(), font.clone(), ink, 0.0);
+        job.wrap = TextWrapping {
+            max_width: wide,
+            max_rows,
+            ..TextWrapping::default()
+        };
+        ui.painter().layout_job(job)
+    };
+    if short >= room.width() {
+        return vec![(room.min, lay(words, room.width(), 2))];
+    }
+    // Each word takes the space after it along, the last one too, and that may hang over.
+    let spaced = format!("{words} ");
+    let space = lay(" ", f32::INFINITY, 1).size().x;
+    let rows = lay(&spaced, short + space, usize::MAX);
+    let first = (rows.rows.first()).map_or(0, |row| row.char_count_including_newline().0);
+    let split = (words.char_indices().nth(first)).map_or(words.len(), |(at, _)| at);
+    let (first, rest) = match spaced[..split].ends_with(' ') || split == words.len() {
+        true => words.split_at(split),
+        false => ("", words),
+    };
+    let first = lay(first.trim_end(), short, 1);
+    let under = pos2(room.left(), room.top() + first.size().y);
+    vec![(room.min, first), (under, lay(rest, room.width(), 1))]
 }
 
 /// A card as a frame draws it.
@@ -351,21 +395,21 @@ impl One<'_> {
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         let id = ui.unique_id().with("the heading");
         let r = ui.interact(rect, id, Sense::click());
-        let (mark, ink) = match kept.about.wrong {
+        let (mark, ink) = match kept.about.wrong() {
             true => (Mark::Error, p.fault_ink),
             false => (scene.marks[kept.at.0], p.ink_2),
         };
         let at = rect.left_top() + vec2(icons::ROOM / 2.0, line / 2.0);
         icons::draw(ui.painter(), mark, at, ink);
-        let mut job = LayoutJob::simple(kept.sel.heading.clone(), font, p.ink, 0.0);
-        job.wrap = TextWrapping {
-            max_width: size.x - icons::ROOM - 7.0,
-            max_rows: 2,
-            ..TextWrapping::default()
-        };
-        let galley = ui.painter().layout_job(job);
-        let at = rect.left_top() + vec2(icons::ROOM + 7.0, 0.0);
-        ui.painter().galley(at, galley, p.ink);
+        let words = rect.with_min_x(rect.left() + icons::ROOM + 7.0);
+        let expects = kept
+            .about
+            .expects()
+            .then(|| self.expected(ui, (words, &font), id, did));
+        let short = expects.map_or(words.width(), |pill| pill.left() - CLEAR - words.left());
+        for (at, galley) in around(ui, &kept.sel.heading, &font, (words, short), p.ink) {
+            ui.painter().galley(at, galley, p.ink);
+        }
         r.widget_info(|| WidgetInfo::labeled(Is::Heading, true, &kept.sel.heading));
         self.inks.focused(ui, &r);
         if r.hovered() {
@@ -378,12 +422,66 @@ impl One<'_> {
         };
         if let Some(at) = menu {
             let i = &kept.item;
-            let told = (kept.sel.heading.clone(), i.start, i.recorded_end());
+            let told = Told {
+                says: kept.sel.heading.clone(),
+                start: i.start,
+                end: i.recorded_end(),
+                faults: kept.about.faults.clone(),
+            };
             let key = RowKey::Item(kept.at.0, kept.at.1);
             did.acts.push(Act::Menu(at, key, Some(told)));
         }
         let whole = format!("{}\n{}\n{}", kept.sel.heading, an.name, kept.sel.citation);
         r.on_hover_text(whole);
+    }
+
+    /// At the right of `words`, the heading's room, what says that the reader expects what went
+    /// wrong, and takes it back where it's pressed: without its mark where only so the heading's
+    /// first word has room beside it. The focus it had is `heading`'s then. Where it lies.
+    fn expected(
+        &self,
+        ui: &mut Ui,
+        (words, font): (Rect, &FontId),
+        heading: Id,
+        did: &mut Did,
+    ) -> Rect {
+        let (p, kept) = (self.inks.p, self.card.kept);
+        let ground = ui.visuals().panel_fill;
+        let galley = (ui.painter()).layout_no_wrap("expected".to_owned(), p.labels.clone(), ground);
+        let first = kept.sel.heading.split(' ').next().unwrap_or_default();
+        let first = (ui.painter()).layout_no_wrap(first.to_owned(), font.clone(), p.ink);
+        let room = words.width() - first.size().x - CLEAR - galley.size().x - 8.0;
+        let marked = room >= 5.0 + 13.0 + 4.0;
+        let before = if marked { 5.0 + 13.0 + 4.0 } else { 8.0 };
+        let size = vec2(before + galley.size().x + 8.0, 22.0);
+        let at = Rect::from_min_size(words.right_top() - vec2(size.x, 1.0), size);
+        let r = ui.interact(at, heading.with("expected"), Sense::click());
+        let painter = ui.painter();
+        painter.rect_filled(at, 11.0, p.ink);
+        if marked {
+            let mark = pos2(at.left() + 5.0 + 13.0 / 2.0, at.center().y);
+            icons::sized(painter, (Mark::Expected, 13.0), mark, ground);
+        }
+        let left = pos2(at.left() + before, at.center().y - galley.size().y / 2.0);
+        painter.galley(left, galley, ground);
+        r.widget_info(|| WidgetInfo::selected(Is::Button, true, true, "expected"));
+        self.inks.focused(ui, &r);
+        let of = (self.scene().r).and_then(|r| {
+            let of = Fault::common(r, kept.at.0, &kept.about.faults)?;
+            Some((Expected::named(r, &of)?.says().to_owned(), of))
+        });
+        if let Some((says, of)) = of {
+            if r.clicked() {
+                did.acts.push(Act::Expect(of, false));
+                if r.has_focus() {
+                    ui.memory_mut(|m| m.request_focus(heading));
+                }
+            }
+            r.on_hover_text(format!(
+                "You expect these: {says}. Press to count them as errors again."
+            ));
+        }
+        at
     }
 
     /// Zooms to the item, or goes to one that was kept.
@@ -455,6 +553,7 @@ impl One<'_> {
         let place = (listed.map(|(k, n)| (k as u64 + 1, n as u64))).or(kept.about.nth);
         let can = match how.listed {
             Some((k, n)) => [k > 0, k + 1 < n],
+            None if how.left => [true; 2],
             None => [
                 kept.sel.previous.is_some() || scene.beyond[0],
                 kept.sel.next.is_some() || scene.beyond[1],
@@ -810,5 +909,40 @@ impl One<'_> {
                 ui.label(self.text(more, &p.labels, p.ink_2));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Beside something, the first line has the whole words that there is room for, and none where
+    /// one would break.
+    #[test]
+    fn a_heading_beside_something_breaks_between_words() {
+        egui_kittest::Harness::new_ui(|ui| {
+            let font = FontId::monospace(14.0);
+            let wide = |words: &str| {
+                let galley =
+                    (ui.painter()).layout_no_wrap(words.into(), font.clone(), Color32::RED);
+                galley.size().x
+            };
+            let words = "Write 0x48, 0 bytes";
+            let room = Rect::from_min_size(Pos2::ZERO, vec2(wide(words) + 1.0, 40.0));
+            for (short, first, rest) in [
+                ("Write 0x48, 0", "Write 0x48, 0", "bytes"),
+                ("Write 0x4", "Write", "0x48, 0 bytes"),
+                ("Write", "Write", "0x48, 0 bytes"),
+                ("Wri", "", words),
+            ] {
+                let beside = (room, wide(short) + 1.0);
+                let rows = around(ui, words, &font, beside, Color32::RED);
+                let said: Vec<_> = rows.iter().map(|(_, g)| g.text()).collect();
+                assert_eq!(said, [first, rest], "room for {short:?}");
+                assert!(rows.iter().all(|(_, g)| !g.elided));
+                assert!(rows[0].1.size().x <= beside.1 && rows[1].0.y > rows[0].0.y);
+            }
+        })
+        .run();
     }
 }

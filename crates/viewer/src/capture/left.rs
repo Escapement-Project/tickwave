@@ -8,12 +8,12 @@ use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::shelf::List;
 use escapement_tickwave_egui::view::format::annotations::{Analysis, View};
 use escapement_tickwave_egui::view::{ChannelInfo, Recording};
-use escapement_tickwave_egui::{Window, Y};
+use escapement_tickwave_egui::{Expected, Window, Y};
 
 use super::rows::Rows;
 use super::{Capture, Stage, bundled_hand};
 use crate::carry;
-use crate::left::{Changed, Leaving, Left, Lists};
+use crate::left::{Changed, Errors, Leaving, Left, Lists};
 #[cfg(test)]
 use crate::side::Tab;
 
@@ -138,7 +138,8 @@ impl Capture {
         self.changes() == Left::default()
     }
 
-    /// What that entry does. The notes, the cursors, the panel and the shelf stay.
+    /// What that entry does. The notes, the cursors, the panel, the shelf and the errors the
+    /// reader expects stay.
     pub fn go_back(&mut self, ctx: &egui::Context) {
         let changes = self.changes();
         let to = match changes == Left::default() {
@@ -158,6 +159,7 @@ impl Capture {
             cursors: [None; 2],
             tab: None,
             lists: None,
+            expected: vec![],
             ..self.stands()
         }
     }
@@ -238,6 +240,16 @@ impl Capture {
                 Some(List::Notes) => Some(Lists::Notes),
                 Some(List::Find | List::Errors) | None => None,
             },
+            // Also those of a decoder that is gone, which may come back.
+            expected: (self.decoding.expected().iter())
+                .map(|e| match e.clone() {
+                    Expected::Words(words) => Errors::Words(words),
+                    Expected::Kind { analysis, kind } => Errors::Kind {
+                        decoder: analysis,
+                        kind,
+                    },
+                })
+                .collect(),
         }
     }
 
@@ -252,6 +264,14 @@ impl Capture {
             Lists::Decoder(id) => List::Decoder(id),
             Lists::Notes => List::Notes,
         }));
+        let expected = (left.expected.iter().cloned()).map(|e| match e {
+            Errors::Words(words) => Expected::Words(words),
+            Errors::Kind { decoder, kind } => Expected::Kind {
+                analysis: decoder,
+                kind,
+            },
+        });
+        self.decoding.expect(expected.collect());
         let [a, b] = left.cursors;
         if let Some(a) = a {
             self.cursors.place_a_at(a);

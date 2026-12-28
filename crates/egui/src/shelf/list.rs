@@ -44,6 +44,8 @@ pub(super) struct View {
     at: Option<RowKey>,
     /// It takes the focus as its rows are next drawn.
     pub focus: bool,
+    /// The selected item as it last had a row here, and where that started on the axis.
+    pub listed: Option<(RowKey, i64)>,
     /// What had the focus as it was first drawn, its rows maybe not there yet.
     waited: Option<Option<Id>>,
 }
@@ -241,7 +243,7 @@ pub(super) struct Boxed<'s> {
 impl Boxed<'_> {
     /// Goes to the row after the selected or the active one, or before it: N and P. From an item
     /// that has no row here, the step is through its own row on the plot, but where it goes `into`
-    /// the list.
+    /// the list, and where it had a row until the reader expected it.
     pub fn step(
         &self,
         view: &mut View,
@@ -252,7 +254,13 @@ impl Boxed<'_> {
         let place = |key: Option<RowKey>| self.rows.place(key?);
         let on = place(self.on);
         if on.is_none() && !into && matches!(self.on, Some(RowKey::Item(..))) {
-            did.acts.push(Act::Step(next));
+            match self.left(view) {
+                Some(at) => {
+                    let to = self.rows.beside(at, next, scene);
+                    to.into_iter().for_each(|k| self.go(k, view, scene, did));
+                }
+                None => did.acts.push(Act::Step(next)),
+            }
             return;
         }
         let to = match on.or_else(|| place(view.active)) {
@@ -266,6 +274,26 @@ impl Boxed<'_> {
         if to < self.rows.len() {
             self.go(to, view, scene, did);
         }
+    }
+
+    /// The place of the selected item's row, and how many there are; and whether this list had
+    /// that row and has it no longer.
+    pub fn place(&self, view: &mut View, scene: &Scene<'_>) -> (Option<(usize, usize)>, bool) {
+        let on = (self.on).and_then(|key| Some((key, self.rows.place(key)?)));
+        if let Some((key, k)) = on {
+            view.listed = self.rows.start(k, scene).map(|at| (key, at));
+        }
+        (
+            on.map(|(_, k)| (k, self.rows.len())),
+            self.left(view).is_some(),
+        )
+    }
+
+    /// Where the selected item's row started, which this list had and has no longer.
+    fn left(&self, view: &View) -> Option<i64> {
+        let (key, at) = view.listed?;
+        (self.rows.len() > 0 && self.on == Some(key) && self.rows.place(key).is_none())
+            .then_some(at)
     }
 
     fn go(&self, k: usize, view: &mut View, scene: &Scene<'_>, did: &mut Did) {

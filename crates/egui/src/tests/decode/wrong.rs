@@ -321,6 +321,14 @@ fn marks(h: &Harness<'_, Bus>, r: usize) -> [Vec<f32>; 2] {
     })
 }
 
+/// Steps until every error is found.
+fn searched(h: &mut Harness<'_, Bus>) {
+    until(h, "every error", |v| {
+        let g = v.decode.lock();
+        matches!(&g.phase, crate::decode::Phase::Running(r) if r.search(present::decoding::SearchFor::Errors).is_some_and(|e| e.over()))
+    });
+}
+
 /// Every error of the capture is marked in the strip and, where the bus's row only counts its
 /// items, at its foot; and the marks stay as the recording is read again and that takes its place.
 #[test]
@@ -333,10 +341,7 @@ fn every_error_of_the_capture_is_marked_and_stays_as_it_is_read_again() {
     let of = |words| named(&h, ("i2c", I2C, 0), words).start;
     // The errors' own items, in their row.
     let at = [of("No answer from 0x2C"), of("Byte refused")];
-    until(&mut h, "both marks", |v| {
-        let g = v.decode.lock();
-        matches!(&g.phase, crate::decode::Phase::Running(r) if r.search(present::decoding::SearchFor::Errors).is_some_and(|e| e.over()))
-    });
+    searched(&mut h);
     let found = marks(&h, 0);
     let strip = h.state().shown.as_ref().unwrap().layout.overview.unwrap();
     let small = |t: i64| strip.left() + strip.width() * (t as f32 / extent.end as f32);
@@ -368,4 +373,54 @@ fn every_error_of_the_capture_is_marked_and_stays_as_it_is_read_again() {
         after += usize::from(later.is_none());
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// Errors that the reader expects have no mark in the strip nor on the row, each error by itself,
+/// and have it again once they count. The box of what they happened to is as any other's.
+#[test]
+fn errors_expected_are_marked_nowhere() {
+    let (mut h, p) = (bus("i2c", I2C), palette());
+    let expect = |h: &mut Harness<'_, Bus>, says: &[&str]| {
+        let says = says.iter().map(|s| crate::Expected::Words((*s).to_owned()));
+        h.state_mut().decoded.expect(says.collect());
+        h.run_steps(3);
+        searched(h);
+    };
+    let extent = h.state().viewer.answer().unwrap().extent.clone().unwrap();
+    h.state_mut().state.window = Window::At(0..2_000 * extent.end);
+    h.run_steps(3);
+    searched(&mut h);
+    let found = marks(&h, 0);
+    let [first, last] = found[0][..] else {
+        panic!("two errors: {found:?}");
+    };
+    let (none, refused) = ("No answer from 0x2C", "Byte refused");
+    for (expected, left) in [
+        (vec![none], vec![last]),
+        (vec![refused], vec![first]),
+        (vec![none, refused], vec![]),
+        (vec![], vec![first, last]),
+    ] {
+        expect(&mut h, &expected);
+        let [strip, row] = marks(&h, 0);
+        assert_eq!(strip, left, "{expected:?}");
+        assert_eq!(row.is_empty(), left.is_empty(), "{expected:?}");
+    }
+
+    let own = "Write 0x2C, 0 bytes";
+    let at = named(&h, ("i2c", I2C, 0), own);
+    show(&mut h, &at, (at.end - at.start) / 4);
+    let x = across(&h, &at);
+    let drawn = |h: &Harness<'_, Bus>| {
+        let said = words(h, 0).into_iter().find(|w| x.contains(w.2)).unwrap();
+        let feet = feet(h, 0);
+        let feet = feet.iter().filter(|f| x.contains(f.center().x));
+        (said.0, said.1, feet.count())
+    };
+    let wrong = (format!("{own}: {none}"), p.fault_ink, 1);
+    assert_eq!(drawn(&h), wrong);
+    expect(&mut h, &[none]);
+    assert_eq!(drawn(&h), (own.to_owned(), p.ink, 0));
+    expect(&mut h, &[]);
+    assert_eq!(drawn(&h), wrong);
 }

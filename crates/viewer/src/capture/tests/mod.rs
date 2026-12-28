@@ -3,6 +3,7 @@
 
 mod decoding;
 mod editing;
+mod expected;
 mod following;
 mod going;
 mod grounds;

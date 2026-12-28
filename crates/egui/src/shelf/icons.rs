@@ -32,11 +32,31 @@ pub(super) enum Mark {
     Up,
     /// Kept beside the next.
     Pin,
+    /// An error that the reader expects.
+    Expected,
 }
 
 /// The side of the square a drawing is given in.
 const SIDE: f32 = 16.0;
 const WEIGHT: f32 = 1.5;
+
+/// Two sheets, the one behind as far as it shows.
+const COPY: &[&[[f32; 2]]] = &[
+    &[
+        [5.5, 5.5],
+        [13.5, 5.5],
+        [13.5, 13.5],
+        [5.5, 13.5],
+        [5.5, 5.5],
+    ],
+    &[
+        [3.5, 10.5],
+        [2.5, 10.5],
+        [2.5, 2.5],
+        [10.5, 2.5],
+        [10.5, 3.5],
+    ],
+];
 
 /// A drawing's strokes, each through its points.
 fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
@@ -77,22 +97,7 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
             [15.0, 11.0],
         ]],
         Mark::Time => &[&[[8.0, 5.0], [8.0, 8.5], [10.5, 10.0]]],
-        Mark::Copy => &[
-            &[
-                [5.5, 5.5],
-                [13.5, 5.5],
-                [13.5, 13.5],
-                [5.5, 13.5],
-                [5.5, 5.5],
-            ],
-            &[
-                [3.5, 10.5],
-                [2.5, 10.5],
-                [2.5, 2.5],
-                [10.5, 2.5],
-                [10.5, 3.5],
-            ],
-        ],
+        Mark::Copy => COPY,
         Mark::Save => &[
             &[[8.0, 2.0], [8.0, 10.0]],
             &[[4.5, 7.0], [8.0, 10.5], [11.5, 7.0]],
@@ -117,15 +122,26 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
             ],
             &[[8.0, 9.5], [8.0, 14.0]],
         ],
+        Mark::Expected => &[
+            &[[4.8, 4.8], [11.2, 11.2]],
+            &[[11.2, 4.8], [4.8, 11.2]],
+            &[[1.8, 8.0], [14.2, 8.0]],
+        ],
     }
 }
 
 /// Draws `mark` about `at` in `ink`.
 pub(super) fn draw(painter: &Painter, mark: Mark, at: Pos2, ink: Color32) {
-    let corner = at - Vec2::splat(SIDE / 2.0);
-    let stroke = Stroke::new(WEIGHT, ink);
+    sized(painter, (mark, SIDE), at, ink);
+}
+
+/// `draw`, with the side of its square.
+pub(super) fn sized(painter: &Painter, (mark, side): (Mark, f32), at: Pos2, ink: Color32) {
+    let (corner, scale) = (at - Vec2::splat(side / 2.0), side / SIDE);
+    let stroke = Stroke::new(WEIGHT * scale, ink);
     for points in strokes(mark) {
-        let on: Vec<Pos2> = points.iter().map(|&[x, y]| corner + vec2(x, y)).collect();
+        let on = points.iter().map(|&[x, y]| corner + scale * vec2(x, y));
+        let on: Vec<Pos2> = on.collect();
         painter.add(Shape::line(on, stroke));
     }
     let round = match mark {
@@ -135,7 +151,7 @@ pub(super) fn draw(painter: &Painter, mark: Mark, at: Pos2, ink: Color32) {
         _ => None,
     };
     if let Some((c, r)) = round {
-        painter.circle_stroke(corner + c.to_vec2(), r, stroke);
+        painter.circle_stroke(corner + scale * c.to_vec2(), scale * r, stroke);
     }
 }
 

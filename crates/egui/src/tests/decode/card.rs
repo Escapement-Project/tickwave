@@ -3,12 +3,12 @@
 
 use super::shelf::{H, bus, cells, heading, items, selected, show, until, whole};
 use super::*;
+use crate::Expected;
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, by};
 use escapement_tickwave_decode::{Id, Item, Store};
 use escapement_tickwave_decoders::{adiv5, i2c, swd, uart};
-use escapement_tickwave_present::decoding::Common;
 
 fn click(h: &mut H, at: egui::Pos2) {
     super::super::click(h, at);
@@ -702,7 +702,7 @@ fn what_led_to_an_error_is_in_its_moment_expected_or_not() {
         let moment = |h: &H| {
             let kept = h.state().decoded.chosen.shown().unwrap();
             let m = kept.about.moment.as_ref().unwrap();
-            (m.item.clone(), m.stretch.clone(), kept.about.wrong)
+            (m.item.clone(), m.stretch.clone(), kept.about.wrong())
         };
         let (at, stretch, wrong) = moment(&h);
         assert!(wrong);
@@ -718,18 +718,14 @@ fn what_led_to_an_error_is_in_its_moment_expected_or_not() {
             stretch.start <= row.start.max(0) && row.end.min(length) <= stretch.end,
             "{stretch:?} of {row:?}"
         );
-        let expects = |h: &mut H, on: bool| {
-            let mut g = h.state().decode.lock();
-            let Phase::Running(r) = &mut g.phase else {
-                panic!("running")
-            };
-            let of = Common::Kind(0, i2c::NO_ANSWER);
-            r.expect(of, on);
+        let expected = Expected::Kind {
+            analysis: "bus".to_owned(),
+            kind: "no-answer".to_owned(),
         };
-        expects(&mut h, true);
+        h.state_mut().decoded.expect(vec![expected]);
         h.run_steps(5);
         assert_eq!(moment(&h), (at, stretch, false));
-        expects(&mut h, false);
+        h.state_mut().decoded.expect(vec![]);
     }
 }
 
