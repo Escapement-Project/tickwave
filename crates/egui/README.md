@@ -939,6 +939,12 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
   only for its reader. A decode's items are decoded for the list alone, on the decode's worker, and the list
   says how far that has come. Its Copy gives the rows shown, tab-separated: each one's start in milliseconds
   as a plain number, its kind where the list names it, its label, and "!" where its row marks it.
+- **Errors that are expected**, such as the NAKs of a bus scan, count as none. The crossed-out cross at the
+  end of an error's chip marks all that say the same, and the chip goes behind the others. The list, the
+  foot's count, the strip and the rows then show the rest alone, and the card of an expected one says
+  "expected". A press on either takes it back. `DecodeState::expected` names them, by their words or by their
+  analysis's id and their kind, so they stay so while its decoders change, and `DecodeState::expect` sets
+  those a host kept from before.
 - **A small trace** in each row shows what one channel did around the item, on the scale that the channel's
   whole range has on the plot, and its value there. The channel is chosen over the list. Only the rows in
   sight are read.
@@ -974,9 +980,10 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
 A right click on the card's heading asks for the same menu as one on the item's box
 (`DecodeState::take_menu`). For its entries, `DecodeState::item_text` gives the item as text, and
 `DecodeState::frame_item` fits the window to it with a quarter of its length either side, no closer than the
-closest zoom and inside the recording, eased as a zoom step is. With `Shelf::measures`, the card has a
-button to put your cursors on the item's ends (`Asks::measure`), and where notes can be written, one for a
-note about it (`Asks::note_item`).
+closest zoom and inside the recording, eased as a zoom step is. On an error, `ItemMenu::error` is what to
+add to `DecodeState::expect`, or to take out of it, for an entry that has the reader expect it. With
+`Shelf::measures`, the card has a button to put your cursors on the item's ends (`Asks::measure`), and where
+notes can be written, one for a note about it (`Asks::note_item`).
 
 Where you turn saving on (`ShelfState::enable_export`), what copies can be saved too, for you to write
 where the reader picks (`ShelfState::take_export`), offering a name after the analysis's id, as the web

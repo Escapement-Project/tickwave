@@ -5,11 +5,11 @@
 use std::ops::Range;
 
 use egui::{
-    Align, Button, Key, Label, Layout, Rect, Response, RichText, ScrollArea, Stroke, TextEdit, Ui,
-    UiBuilder, pos2, vec2,
+    Align, Button, CornerRadius, Key, Label, Layout, Rect, Response, RichText, Role, ScrollArea,
+    Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::{KindId, grouped};
-use escapement_tickwave_present::decoding::Common;
+use escapement_tickwave_present::decoding::{Common, Group};
 use escapement_tickwave_present::text_file;
 use escapement_tickwave_view::readouts::format_marks;
 use escapement_tickwave_view::scale::Rounded;
@@ -25,6 +25,7 @@ use super::{
     Stands, foot, long, placed, text, within,
 };
 use crate::controls::{end, joined, menu_item, signed, signed_width};
+use crate::keyboard::keyboard_last;
 use crate::keys::{self, KEYS, Press};
 use crate::modal::button_height;
 use crate::pick::{self, Choice, Pick};
@@ -32,12 +33,28 @@ use crate::pick::{self, Choice, Pick};
 /// The room over and under the head's controls.
 const PAD: f32 = 4.0;
 /// How tall the line under them is.
-const UNDER: f32 = 30.0;
+const UNDER: f32 = 32.0;
 /// How wide the find's field is at most, and the bar that says how far a list has come.
 const FIELD: f32 = 420.0;
 const BAR: f32 = 120.0;
 /// The least width at which the head's controls stand in one row.
 const ROOMY: f32 = 600.0;
+
+/// How tall a chip is, its corners at its ends, and how wide the mark at its end is.
+const CHIP: f32 = 22.0;
+const LEFT: CornerRadius = CornerRadius {
+    nw: 12,
+    sw: 12,
+    ne: 0,
+    se: 0,
+};
+const RIGHT: CornerRadius = CornerRadius {
+    nw: 0,
+    sw: 0,
+    ne: 12,
+    se: 12,
+};
+const MARKED: f32 = 27.0;
 
 /// What the find takes, as its field and its tip say.
 const FIND_HINT: &str = "Find anything, or a time: 260.3 ms";
@@ -87,7 +104,7 @@ pub(super) fn list(
     if let (Some(step), Some(boxed)) = (step, &boxed) {
         boxed.step(&mut view, scene, step, did);
     }
-    let listed = (boxed.as_ref()).and_then(|b| Some((b.rows.place(b.on?)?, b.rows.len())));
+    let place = (boxed.as_ref()).map(|b| b.place(&mut view, scene));
     let mut needs = 0.0;
     let mut typed = find.typed.clone();
     let mut focused = find.focused;
@@ -124,7 +141,7 @@ pub(super) fn list(
     }
     (find.typed, find.focused) = (typed, focused);
     (state.view, state.traces, state.find) = (view, traces, find);
-    state.listed = listed;
+    (state.listed, state.left) = place.unwrap_or_default();
     state.marks = marks.unwrap_or_else(|| std::mem::take(&mut state.marks));
     needs
 }
@@ -215,6 +232,7 @@ fn marks(
         list: open.clone(),
         narrow: narrow.map(|n| (n.lines, n.hidden.clone(), n.marked)),
         group: state.group.clone(),
+        expected: scene.r.map_or_else(Vec::new, |r| r.expected().to_vec()),
         sought: find.sought.clone().filter(|_| *open == List::Find),
         notes: scene.notes.generation,
         of: body.of,
@@ -579,7 +597,13 @@ impl Head<'_> {
         if self.body.groups.is_empty() {
             return;
         }
-        let mut chip = |ui: &mut Ui, words: &str, count: usize, to: Option<&Common>| {
+        type Chip<'c> = (&'c str, usize);
+        let chip = |ui: &mut Ui,
+                    (words, count): Chip<'_>,
+                    to: Option<&Common>,
+                    corners: CornerRadius,
+                    did: &mut Did|
+         -> f32 {
             let on = self.state.group.as_ref() == to;
             let mut job = egui::text::LayoutJob::default();
             let ink = if on { ui.visuals().panel_fill } else { p.ink };
@@ -592,40 +616,96 @@ impl Head<'_> {
             );
             job.append(&grouped(count as u64), 6.0, format(&p.figures, quiet));
             let mut button = Button::selectable(on, job)
-                .corner_radius(12.0)
-                .min_size(vec2(0., 22.));
+                .corner_radius(corners)
+                .min_size(vec2(0.0, CHIP));
             if on {
                 button = button.fill(p.ink);
             } else if to.is_some() {
                 button = button.frame_when_inactive(true);
             }
             let response = ui.add(button);
-            if response.gained_focus() {
-                response.scroll_to_me(None);
-            }
+            in_sight(ui, &response);
             if response.clicked() {
                 // The one chosen pressed again goes back to all.
                 let to = if on { None } else { to.cloned() };
                 did.acts.push(Act::Group(to));
             }
+            response.rect.height()
         };
         // The way back stays where it is however many groups come.
-        chip(ui, "all", self.body.of, None);
+        chip(ui, ("all", self.body.of), None, 12.0.into(), did);
         for group in self.body.groups {
-            chip(ui, &self.common(&group.of), group.count, Some(&group.of));
+            let says = self.scene.common(&group.of);
+            if *self.open != List::Errors {
+                chip(ui, (&says, group.count), Some(&group.of), 12.0.into(), did);
+                continue;
+            }
+            // Its place among the others changes as it is pressed, and the focus goes with it.
+            let id = ui.scope_id().with(format!("{:?}", group.of));
+            ui.scope_builder(UiBuilder::new().scope_id(id), |ui| {
+                joined(ui, |ui| {
+                    let tall = match group.expected {
+                        true => self.quiet(ui, &says, group.count),
+                        false => {
+                            let to = Some(&group.of);
+                            chip(ui, (&says, group.count), to, LEFT, did)
+                        }
+                    };
+                    self.expects(ui, (&says, tall), group, did);
+                });
+            });
         }
     }
 
-    fn common(&self, of: &Common) -> String {
-        match of {
-            Common::Words(words) => words.clone(),
-            Common::Notes => "notes".to_owned(),
-            Common::Kind(lane, kind) => {
-                let an = self.scene.analyses.get(*lane);
-                let kind = an.and_then(|an| an.schema.kind(*kind));
-                let kind = kind.map_or(String::new(), |k| k.name.to_string());
-                format!("{} {kind}", an.map_or("", |an| an.name))
+    /// The words of a group that the reader expects, and how tall they are: it has no rows to
+    /// narrow the list to.
+    fn quiet(&self, ui: &mut Ui, says: &str, count: usize) -> f32 {
+        let p = self.scene.p;
+        let mut job = egui::text::LayoutJob::default();
+        let format = |font: &egui::FontId| egui::TextFormat::simple(font.clone(), p.ink_2);
+        job.append(says, 0.0, format(&p.labels));
+        job.append(&grouped(count as u64), 6.0, format(&p.figures));
+        let said = job.text.clone();
+        let galley = ui.painter().layout_job(job);
+        let pad = ui.spacing().button_padding;
+        let size = galley.size() + 2.0 * pad;
+        let (rect, r) = ui.allocate_exact_size(size.max(vec2(0.0, CHIP)), Sense::hover());
+        let hair = Stroke::new(1.0, p.hair);
+        (ui.painter()).rect_stroke(rect, LEFT, hair, StrokeKind::Inside);
+        let at = pos2(rect.left() + pad.x, rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(at, galley, p.ink_2);
+        r.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
+        rect.height()
+    }
+
+    /// The mark at the end of a group of errors, which has the reader expect them, or no longer.
+    fn expects(&self, ui: &mut Ui, (says, tall): (&str, f32), group: &Group, did: &mut Did) {
+        let (p, on) = (self.scene.p, group.expected);
+        let mut button = Button::selectable(on, ())
+            .frame_when_inactive(true)
+            .corner_radius(RIGHT)
+            .min_size(vec2(MARKED, tall));
+        if on {
+            button = button.fill(p.ink);
+        }
+        let r = ui.add(button);
+        let ink = match (on, r.hovered()) {
+            (true, _) => ui.visuals().panel_fill,
+            (_, true) => p.ink,
+            _ => p.ink_2,
+        };
+        icons::sized(ui.painter(), (Mark::Expected, 14.0), r.rect.center(), ink);
+        let name = format!("Expect these: {says}");
+        r.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &name));
+        in_sight(ui, &r);
+        let tip = match on {
+            true => {
+                format!("You expect these: {says}. Press to count them as errors again.")
             }
+            false => format!("{name}. They are no errors then."),
+        };
+        if r.on_hover_text(tip).clicked() {
+            did.acts.push(Act::Expect(group.of.clone(), !on));
         }
     }
 
@@ -664,6 +744,15 @@ impl Head<'_> {
             icons::draw(ui.painter(), Mark::Stop, at.center(), p.attention_ink);
             ui.add(Label::new(RichText::new(short).color(p.ink_2)).extend());
         }
+    }
+}
+
+/// Keeps a chip that the keyboard is on in sight, also as it goes to another place.
+fn in_sight(ui: &Ui, r: &Response) {
+    let hidden = !ui.clip_rect().x_range().contains(r.rect.left())
+        || !ui.clip_rect().x_range().contains(r.rect.right());
+    if r.gained_focus() || r.has_focus() && keyboard_last(ui.ctx()) && hidden {
+        r.scroll_to_me(None);
     }
 }
 

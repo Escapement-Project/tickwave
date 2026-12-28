@@ -66,7 +66,8 @@ impl Capture {
         self.asked_in_shelf(ui.ctx(), asks);
         let item = (self.decoding.decode.as_mut()).and_then(|(_, state)| state.take_menu());
         if let Some(menu) = item {
-            self.right_click.ask(menu.at, On::Item(menu.item));
+            self.right_click
+                .ask(menu.at, On::Item(menu.item, menu.error));
         }
         resized
     }

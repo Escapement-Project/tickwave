@@ -1,0 +1,189 @@
+//! Errors that the reader expects, from the menu of one and from the list of them.
+
+use egui::accesskit::Role;
+use escapement_tickwave_egui::Expected;
+
+use super::right_click::{says as reads, words};
+use super::*;
+
+const BUS: &str = r#"
+[[decode]]
+id = "bus"
+decoder = "i2c"
+version = 1
+inputs = { SCL = "SCL", SDA = "SDA" }
+"#;
+/// Lines of 8 data bits and no parity bit, read as if they had one.
+const MISREAD: &str = r#"
+[[decode]]
+id = "tx"
+decoder = "uart"
+version = 1
+inputs = { line = "TX" }
+settings = { data = 8, parity = "even" }
+"#;
+
+/// `recording` whole, decoded by `recipe`, its errors listed: `found` of them, as the foot says.
+fn listed(recording: PathBuf, recipe: &str, found: &str) -> Scene {
+    let mut scene = Scene::open(recording, None, egui::vec2(1440.0, 900.0));
+    decoded(&mut scene, recipe, found);
+    scene
+}
+
+fn decoded(scene: &mut Scene, recipe: &str, found: &str) {
+    let recipe = escapement_tickwave_decode::recipe::Recipe::parse(recipe).unwrap();
+    let Scene { capture, ctx, .. } = &mut *scene;
+    capture.decode(ctx, recipe);
+    capture.shelf.open(Some(List::Errors));
+    says(scene, found);
+    scene.quiet();
+}
+
+fn bus() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/decoders/i2c.tickwave")
+}
+
+/// Whole frames until the foot says `foot` of the errors.
+fn says(scene: &mut Scene, foot: &str) {
+    let t = Instant::now();
+    while !entry(scene).contains(&foot.to_owned()) {
+        assert!(t.elapsed() < HANGS, "{foot}: {:?}", entry(scene));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// What the foot says of the errors.
+fn entry(scene: &mut Scene) -> Vec<String> {
+    let nodes = scene.seen().0.into_iter();
+    let buttons = nodes.filter(|n| n.role == Role::Button).map(|n| n.label);
+    let is = |l: &String| {
+        l.split(", ")
+            .any(|part| part.ends_with(" error") || part.ends_with(" errors"))
+    };
+    buttons.filter(is).collect()
+}
+
+/// Whole frames until `words` are drawn.
+fn draws(scene: &mut Scene, words: &str) {
+    let t = Instant::now();
+    while !scene.seen().1.iter().any(|(drawn, _)| drawn == words) {
+        assert!(t.elapsed() < HANGS, "{words}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// The card's heading, and where it starts: what takes the errors back is at its end.
+fn heading(scene: &mut Scene) -> (String, egui::Pos2) {
+    let nodes = scene.seen().0;
+    let heading = nodes.iter().find(|n| n.role == Role::Heading);
+    let heading = heading.expect("a card");
+    let at = heading.rect.left_top() + egui::vec2(8.0, 8.0);
+    (heading.label.clone(), at)
+}
+
+/// The menu of an error has it expected with those that say the same, on its box, on its row in
+/// the list and on its card alike: it says which, and as they are expected, that they count again.
+#[test]
+fn an_errors_menu_has_those_like_it_expected_and_takes_that_back() {
+    let mut scene = listed(bus(), BUS, "2 errors");
+    // The transfer that nobody answered, and the error itself.
+    let row = scene.row_that_says("No answer from 0x2C");
+    scene.click(row.rect.center());
+    scene.state.window = Window::At(520_000..580_000);
+    scene.quiet();
+    for place in ["its box", "its row", "its card"] {
+        let at = match place {
+            "its box" => scene.on_track("I2C"),
+            "its row" => scene.row_that_says("No answer from 0x2C").rect.center(),
+            _ => heading(&mut scene).1,
+        };
+        let menu = scene.right_clicked(at);
+        let last = words(&menu).last().map(|w| (*w).to_owned());
+        assert_eq!(
+            last.as_deref(),
+            Some("Expect these No answer from 0x2C"),
+            "{place}"
+        );
+        scene.chosen(&menu, "Expect these No answer from 0x2C");
+        says(&mut scene, "1 error, 1 more that you expect");
+        let named = Expected::Words("No answer from 0x2C".to_owned());
+        assert_eq!(scene.decoding.expected(), [named], "{place}");
+        // Its card is there still, and has the way back.
+        let (_, at) = heading(&mut scene);
+        let menu = scene.right_clicked(at);
+        let again = "Count these as errors again No answer from 0x2C";
+        assert_eq!(words(&menu).last(), Some(&again), "{place}");
+        scene.chosen(&menu, again);
+        says(&mut scene, "2 errors");
+        assert_eq!(scene.decoding.expected(), []);
+        scene.quiet();
+    }
+}
+
+/// A scan of a bus has a hundred addresses without an answer, and beside it a line has one byte of
+/// wrong parity: with the first expected, one press of N goes to the other.
+#[test]
+fn a_wrong_parity_among_a_hundred_expected_errors_is_one_press_away() {
+    if !generated("naks.tickwave") {
+        return;
+    }
+    let recipe = format!("{BUS}{MISREAD}");
+    let mut scene = listed(fixture("naks.tickwave"), &recipe, "101 errors");
+    scene.press("Expect these: No answer from 0x48");
+    says(&mut scene, "1 error, 100 more that you expect");
+    let nodes = scene.seen().0;
+    let plot = nodes.iter().find(|n| n.label.starts_with("Plot.")).unwrap();
+    scene.click(plot.rect.center_top() + egui::vec2(0.0, 4.0));
+    scene.whole(vec![pressed(egui::Key::N)]);
+    scene.until("the one left", |s| s.item().is_some_and(|(k, _)| k == 1));
+    scene.quiet();
+    assert_eq!(heading(&mut scene).0, "Parity wrong");
+    let nodes = scene.seen().0;
+    assert!(nodes.iter().any(|n| reads(n) == "1 of 1"));
+    // Expected as well, its card says so beside a heading that is whole.
+    scene.press("Expect these: Parity wrong");
+    for words in [
+        "None but the 101 you expect.",
+        "expected",
+        "Parity",
+        "wrong",
+    ] {
+        draws(&mut scene, words);
+    }
+}
+
+/// With nothing but errors that are expected, the list says that and not that there are none, and
+/// a recording without any says there are none.
+#[test]
+fn a_list_of_none_but_expected_errors_says_how_many() {
+    let mut scene = listed(bus(), BUS, "2 errors");
+    for (mark, foot) in [
+        ("No answer from 0x2C", "1 error, 1 more that you expect"),
+        ("Byte refused", "0 errors, 2 more that you expect"),
+    ] {
+        scene.press(&format!("Expect these: {mark}"));
+        says(&mut scene, foot);
+    }
+    draws(&mut scene, "None but the 2 you expect.");
+    let swd = "[[decode]]\nid = \"wire\"\ndecoder = \"swd\"\nversion = 1\n\
+               inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
+    let mut none = listed(fixture("identify-swd.tickwave"), swd, "0 errors");
+    draws(&mut none, "No errors.");
+}
+
+/// A capture that takes another's place expects what was expected there, as does one whose
+/// decoders start anew.
+#[test]
+fn a_capture_in_anothers_place_expects_the_same() {
+    let mut scene = listed(bus(), BUS, "2 errors");
+    let named = Expected::Words("Byte refused".to_owned());
+    scene.decoding.expect(vec![named.clone()]);
+    let expected = "1 error, 1 more that you expect";
+    says(&mut scene, expected);
+    let mut next = Scene::open(bus(), None, egui::vec2(1440.0, 900.0));
+    next.capture.carry_view(&scene.capture);
+    for _ in 0..2 {
+        decoded(&mut next, BUS, expected);
+        assert_eq!(next.decoding.expected(), std::slice::from_ref(&named));
+    }
+}

@@ -145,6 +145,8 @@ pub struct Track<'a> {
     summaries: Option<(&'a std::collections::BTreeMap<Id, Item>, present::Reach)>,
     to_counts: bool,
     wrong: Option<&'a present::wrong::Wrong>,
+    /// Which of its items are errors, where not every one of an error kind is.
+    errs: Option<&'a dyn Fn(&Item) -> bool>,
     errors: &'a [i64],
     /// The lanes its rows take together, and each kind's range of them.
     lanes: usize,
@@ -214,6 +216,7 @@ impl<'a> Track<'a> {
             summaries: None,
             to_counts: false,
             wrong: None,
+            errs: None,
             errors: &[],
             lanes,
             rows,
@@ -320,6 +323,12 @@ impl<'a> Track<'a> {
     /// on its own row alone, as any item.
     pub fn wrong(mut self, wrong: Option<&'a present::wrong::Wrong>) -> Self {
         self.wrong = wrong;
+        self
+    }
+
+    /// Has the items that `errs` says marked as errors, in place of every one of an error kind.
+    pub(crate) fn errs(mut self, errs: &'a dyn Fn(&Item) -> bool) -> Self {
+        self.errs = Some(errs);
         self
     }
 
@@ -955,7 +964,10 @@ impl Track<'_> {
 
     /// Whether `item` is an error, or an error happened to it.
     fn is_wrong(&self, item: &Item) -> bool {
-        let is_error = || self.schema.kind(item.id.kind).is_some_and(|k| k.error);
+        let is_error = || match self.errs {
+            Some(errs) => errs(item),
+            None => self.schema.kind(item.id.kind).is_some_and(|k| k.error),
+        };
         (self.wrong).is_some_and(|w| w.items.contains_key(&item.id) || is_error())
     }
 

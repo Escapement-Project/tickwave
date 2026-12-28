@@ -278,9 +278,9 @@ fn keyed(ui: &Ui, id: egui::Id, view: &mut View, n: usize) -> Option<Keyed> {
 fn alike(cells: &[Cell], line: usize) -> bool {
     let mut on = cells.iter().filter(|c| c.cell.line == line);
     let Some(first) = on.next() else { return false };
-    !first.wrong
+    !first.wrong()
         && on.clone().count() >= 3
-        && on.all(|c| c.cell.name == first.cell.name && !c.wrong)
+        && on.all(|c| c.cell.name == first.cell.name && !c.wrong())
 }
 
 impl Cells<'_> {
@@ -307,7 +307,7 @@ impl Cells<'_> {
                 let line = c.cell.line;
                 let first = (cells.iter().filter(|o| o.cell.line == line)).map(|o| o.at.start);
                 match lines_alike[line] {
-                    false if c.wrong && !c.cell.texts.is_empty() => Called::Wrong,
+                    false if c.wrong() && !c.cell.texts.is_empty() => Called::Wrong,
                     false => Called::Under,
                     true if lines > 1 && first.min() == Some(c.at.start) => Called::Before,
                     true => Called::Not,
@@ -323,7 +323,7 @@ impl Cells<'_> {
                     Called::Not => (0.0, PLAIN),
                     Called::Wrong => (0.0, PAD),
                 };
-                let pad = pad + if c.wrong { MARK } else { 0.0 };
+                let pad = pad + if c.wrong() { MARK } else { 0.0 };
                 let need = |text: &str| {
                     let wide = self.wide(ui, text, fonts[0]).max(name);
                     (wide + pad).max(LEAST)
@@ -513,13 +513,13 @@ impl Cells<'_> {
         let r = on.pressable(rect, i);
         let whole = c.cell.texts.first().map_or("", String::as_str);
         let text = c.cell.texts.get(text).map_or("", String::as_str);
-        let wrong = if c.wrong { "an error" } else { "" };
+        let wrong = if c.wrong() { "an error" } else { "" };
         let said: Vec<&str> = ([&*c.cell.name, whole, wrong].into_iter())
             .filter(|s| !s.is_empty())
             .collect();
         r.widget_info(|| WidgetInfo::labeled(Role::Button, true, said.join(", ")));
         let painter = on.ui.painter().with_clip_rect(rect.intersect(on.clip));
-        let ground = match c.wrong {
+        let ground = match c.wrong() {
             true => mix(p.fault_fill, p.raised, 0.12),
             false => p.raised,
         };
@@ -538,7 +538,7 @@ impl Cells<'_> {
             let at = rect.left_top() + vec2(0.0, pen.width() / 2.0 + 1.0);
             swatch(&painter, at, rect.width(), &pen);
         }
-        let (ink, quiet) = match c.wrong {
+        let (ink, quiet) = match c.wrong() {
             true => (p.fault_ink, p.fault_ink),
             false => (p.ink, p.ink_2),
         };
@@ -553,7 +553,7 @@ impl Cells<'_> {
             painter.text(within.center(), Align2::CENTER_CENTER, text, value, ink);
         } else {
             let mut left = rect.left() + PAD / 2.0;
-            if c.wrong {
+            if c.wrong() {
                 let at = pos2(left + icons::ROOM / 2.0, rect.center().y);
                 icons::draw(&painter, icons::Mark::Error, at, ink);
                 left += MARK;

@@ -17,7 +17,7 @@ use escapement_tickwave_view::roles::stretches_by_place;
 
 use super::{Did, Inks, link};
 use crate::cells::cut;
-use crate::decode::about::{Beside, Held, Moment, Wire};
+use crate::decode::about::{Beside, Moment, Wire};
 use crate::decode::{Analysis, lead_in};
 use crate::draw::{Pen, driven_trace, small_trace, swatch};
 use crate::graph::Shown;
@@ -472,22 +472,13 @@ impl Drawing<'_> {
                 &shown, an.name, an.schema, items, density, an.labels, p, map,
             )
         };
-        if let Some(Held {
-            items,
-            lines,
-            map,
-            density,
-            settled,
-            wrong,
-            lost,
-            ..
-        }) = &b.held
-        {
+        if let Some(held) = &b.held {
             // Where all of them are summaries, no width is crowded by less.
-            let summaries = Some((items, Reach::of(items.values())));
-            let track = of(items, density, *map).settled(*settled).lost(lost);
-            let track = track.summaries(summaries).said(lines);
-            return draw(track.wrong(Some(wrong)));
+            let summaries = Some((&held.items, Reach::of(held.items.values())));
+            let track = of(&held.items, &held.density, held.map);
+            let track = track.settled(held.settled).lost(&held.lost);
+            let track = track.summaries(summaries).said(&held.lines);
+            return draw(track.wrong(Some(&held.wrong)).errs(&|i| held.is_error(i)));
         }
         let Some(r) = self.scene.r else {
             return Vec::new();

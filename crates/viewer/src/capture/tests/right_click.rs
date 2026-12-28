@@ -56,7 +56,7 @@ impl Scene {
         menu
     }
 
-    fn right_clicked(&mut self, at: egui::Pos2) -> Vec<(String, egui::Rect, bool)> {
+    pub(super) fn right_clicked(&mut self, at: egui::Pos2) -> Vec<(String, egui::Rect, bool)> {
         self.menu(|s| {
             for events in testing::right_click(at) {
                 s.whole(events);
@@ -104,7 +104,11 @@ impl Scene {
     }
 
     /// Chooses the entry `label` of the menu open, and what that copied.
-    fn chosen(&mut self, menu: &[(String, egui::Rect, bool)], label: &str) -> Vec<String> {
+    pub(super) fn chosen(
+        &mut self,
+        menu: &[(String, egui::Rect, bool)],
+        label: &str,
+    ) -> Vec<String> {
         let (_, rect, off) = (menu.iter())
             .find(|(l, ..)| l == label)
             .unwrap_or_else(|| panic!("{label} in {menu:?}"));
@@ -133,14 +137,14 @@ impl Scene {
 }
 
 /// What a control reads: a field what it holds, a button its words.
-fn says(n: &Node) -> String {
+pub(super) fn says(n: &Node) -> String {
     match n.label.is_empty() || n.role == egui::accesskit::Role::TextInput {
         true => n.value.clone(),
         false => n.label.clone(),
     }
 }
 
-fn words(menu: &[(String, egui::Rect, bool)]) -> Vec<&str> {
+pub(super) fn words(menu: &[(String, egui::Rect, bool)]) -> Vec<&str> {
     menu.iter().map(|(l, ..)| l.as_str()).collect()
 }
 

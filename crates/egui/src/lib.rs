@@ -47,7 +47,7 @@ pub use cursors::Cursors;
 #[cfg(feature = "decode")]
 pub use decode::{
     AHEAD_AT_MOST, Aliased, BindFailure, Bound, Chosen, Decode, DecodeOptions, DecodeState,
-    DecodedGraph, ItemMenu, Look, Progress, Reached, RecordLine, SelectedItem, Settings,
+    DecodedGraph, Expected, ItemMenu, Look, Progress, Reached, RecordLine, SelectedItem, Settings,
     WINDOW_ITEMS_AT_MOST,
 };
 pub use draw::DecodedPaint;

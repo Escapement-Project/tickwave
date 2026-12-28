@@ -45,7 +45,7 @@ use escapement_tickwave_present::{self as present, Index};
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
 
-use crate::decode::{Analysis, Around, Chosen, Decode, DecodeState, KeptItem};
+use crate::decode::{Analysis, Around, Chosen, Decode, DecodeState, Expected, KeptItem};
 use crate::graph::Shown;
 use crate::grip;
 use crate::keyboard::keyboard_last;
@@ -255,6 +255,13 @@ pub struct ShelfState {
     stays: Stays,
     /// The place of what is selected in the open list, and how many rows that has.
     listed: Option<(usize, usize)>,
+    /// It had a row there until the reader expected it: a step goes on in the list.
+    left: bool,
+    /// What the reader expects, and whether they changed that since the list opened: the shelf
+    /// doesn't grow then, as it would under the pointer.
+    expects: Option<Vec<Expected>>,
+    turned: bool,
+    grouped: Grouped,
     /// How the text last counted reads.
     bytes: text::Counted,
     long: long::Dragged,
@@ -290,6 +297,39 @@ impl Stays {
     }
 }
 
+/// The groups of the errors, as last found. While all are looked for again, since the reader
+/// expects some no longer, they stand as they were, in the places they come to.
+#[derive(Default)]
+struct Grouped {
+    groups: Vec<Group>,
+    /// How far the search had come, and whether one began again and hasn't yet.
+    through: i64,
+    again: bool,
+}
+
+impl Grouped {
+    /// Takes in what `r` has found by now. The reader may have `turned` what they expect since the
+    /// last time.
+    fn take(&mut self, r: &Running, turned: bool) {
+        let Some(s) = r.search(SearchFor::Errors) else {
+            *self = Self::default();
+            return;
+        };
+        self.again = (self.again || turned) && !s.over() && s.through() < self.through;
+        if self.again {
+            for g in &mut self.groups {
+                g.expected = r.expected().contains(&g.of);
+            }
+            (self.groups).sort_by_key(|g| (g.expected, std::cmp::Reverse(g.count)));
+            return;
+        }
+        self.through = s.through();
+        if self.groups != s.groups() {
+            self.groups = s.groups().to_vec();
+        }
+    }
+}
+
 /// Where the open list's rows start on the axis, for the strip's top, and what they were read for.
 #[derive(Default)]
 struct Marks {
@@ -302,6 +342,7 @@ struct MarksOf {
     list: List,
     narrow: Option<(Option<KindId>, Vec<KindId>, bool)>,
     group: Option<Common>,
+    expected: Vec<Common>,
     sought: Option<Sought>,
     notes: u64,
     of: usize,
@@ -328,6 +369,7 @@ impl ShelfState {
         }
         self.in_front = false;
         (self.open, self.group, self.over) = (list, None, Over::All);
+        self.turned = false;
         // The find's own field has it.
         self.view = View::opening(self.open != Some(List::Find));
         self.traces = trace::Traces::default();
@@ -364,6 +406,8 @@ impl ShelfState {
             view: was.view.clone(),
             noted: was.noted,
             stood: was.stood.clone(),
+            expects: was.expects.clone(),
+            turned: was.turned,
             focus_in: was.focus_in,
             exports: self.exports,
             ..Self::default()
@@ -857,8 +901,26 @@ impl<'a> Shelf<'a> {
         if gone {
             self.state.over = Over::All;
         }
+        let mut turned = false;
+        if let Some((_, state)) = &self.decoded {
+            let was = self.state.expects.as_deref();
+            if was != Some(state.expected()) {
+                turned = was.is_some();
+                self.state.turned |= turned;
+                self.state.expects = Some(state.expected().to_vec());
+            }
+        }
         if let Some(r) = r {
+            self.state.grouped.take(r, turned);
             self.state.pinned = self.state.pinned.take().and_then(|p| p.among(r));
+            if let Some(p) = &mut self.state.pinned {
+                p.kept.about.mark(r, p.kept.at.0);
+            }
+            // Errors that the reader expects by now have no rows to narrow it to.
+            let group = self.state.group.as_ref();
+            if group.is_some_and(|of| r.expected().contains(of)) {
+                self.state.group = None;
+            }
         }
         if let Some((_, state)) = &self.decoded
             && state.chosen.selected.is_none()
@@ -1159,11 +1221,14 @@ impl Standing<'_> {
             false => (None, None),
         };
         let mut needs = 0.0_f32;
-        state.listed = None;
+        (state.listed, state.left) = (None, false);
         if let Some(open) = state.open.clone() {
             // Its rows are read for the strip's marks and a step though the item has its place.
             let at = (list.unwrap_or(Rect::NOTHING), list.is_some());
             needs = head::list(ui, at, state, scene, (&open, step), did);
+            if state.turned {
+                needs = 0.0;
+            }
         } else {
             state.traces.let_go();
         }
@@ -1216,6 +1281,7 @@ impl Standing<'_> {
             pins: sides.1,
             measures: self.measures,
             listed: state.listed,
+            left: state.left,
             counted: matches!(state.open, Some(List::Find | List::Errors)),
             steps: self.arrows,
         };
@@ -1225,14 +1291,7 @@ impl Standing<'_> {
             kept,
             how,
         };
-        let (left, right) = match kept {
-            Some(_) if selected => {
-                let x = at.center().x.round();
-                (Some(at.with_max_x(x)), Some(at.with_min_x(x + 1.0)))
-            }
-            Some(_) => (None, Some(at)),
-            None => (Some(at), None),
-        };
+        let (left, right) = halves(at, selected, kept.is_some());
         let [first, second] = &mut state.cards;
         // The one kept goes on as it was drawn, wherever it stands.
         if kept.is_some_and(|kept| first.of == Some(kept.at))
@@ -1273,6 +1332,16 @@ impl Standing<'_> {
         }
         state.pinned = pinned;
         (needs, beam)
+    }
+}
+
+/// Where in `at` what is `selected` goes, and the card that is `kept`.
+fn halves(at: Rect, selected: bool, kept: bool) -> (Option<Rect>, Option<Rect>) {
+    let x = at.center().x.round();
+    match (selected, kept) {
+        (true, true) => (Some(at.with_max_x(x)), Some(at.with_min_x(x + 1.0))),
+        (false, true) => (None, Some(at)),
+        (_, false) => (Some(at), None),
     }
 }
 
