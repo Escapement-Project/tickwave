@@ -447,6 +447,10 @@ where nobody answers, it doesn't ask you to check the channels.
 which part of the original a cut recording holds. For Rust hosts, both `Settings` have a `keep_all`,
 and `Plan::new` takes it.
 
+`tickwave trim` writes a stretch of a recording as a recording of its own, with the notes there and
+the decoders in it. In the native viewer, select a stretch and choose Save it as a recording… from a
+right click, or its entry in the File menu. For Rust hosts, the import crate has `merge::trim`.
+
 `tickwave bundle`, `annotations check` and `open` take the sidecar as `--sidecar FILE`, as `decode`
 and `render` do, and so does `tickwave-viewer`. The first two took it as a second path, and the
 others as `--annotations`. `tickwave` refuses the old way with the option to type. Without

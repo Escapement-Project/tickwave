@@ -250,7 +250,7 @@ Time starts at 0 again in the new recording. So what was at 2 s in the capture i
     holds 1.9000000 s to 2.1000000 s of the original
 ```
 
-You can't cut a recording you've already made, so convert its capture again.
+A recording you've already made can be [cut too](#cutting-a-part-out-of-a-recording).
 
 ### Moving a channel
 
@@ -1021,6 +1021,36 @@ In a build, `--check` says whether a recording still has the sidecar in it as it
 tickwave bundle --check identify-swd.bundle.tickwave \
     --sidecar identify-swd.annotations.toml
 ```
+
+## Cutting a part out of a recording
+
+If the interesting bit of a long recording is half a millisecond, you can send just that:
+
+```sh
+tickwave trim identify-swd.tickwave --window 376.7ms..377.2ms -o attach.tickwave
+```
+
+```text
+attach.tickwave: 2 channels, 0.000500000 s of 0.523583100 s, 3 kB, with 14 annotations, 681 outside it left out
+```
+
+The recording stays as it is, and the new one has the notes and the decoders in it. `--window @dpidr-read`
+takes the stretch that a note covers, and `--at 377.1ms --around -20us..60us` takes what's around a
+moment.
+
+Time starts at 0 again, and the notes move along with the edges they mark. Whatever a page cites, such
+as `swd/read/377094557`, keeps its name in the new recording. A transfer that the cut goes through isn't
+decoded any more. A session that it goes through starts at the cut instead, with only the transfers that
+are left, so that one has another name. If the recording had [its decode written into
+it](#writing-the-decode-into-the-recording), write it again.
+
+The new recording says which part it holds, so you can check it against the whole one:
+
+```sh
+tickwave verify attach.tickwave --against identify-swd.tickwave
+```
+
+In the native viewer, select a stretch and right-click it, then choose Save it as a recording….
 
 ## Publishing a recording
 

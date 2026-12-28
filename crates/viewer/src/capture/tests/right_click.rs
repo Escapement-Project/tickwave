@@ -255,7 +255,8 @@ fn no_note_starts_over_a_form_with_changes() {
 }
 
 /// Inside the selection a right click has its menu, then the row's under it by the channel's name;
-/// off it, the row's alone. On a note in it, the note's.
+/// off it, the row's alone. On a note in it, the note's, whose place in the file is known by then:
+/// the selection's menu had the notes read.
 #[test]
 fn the_nearest_of_note_selection_and_row_has_the_menu() {
     let (_dir, mut scene) = decoded();
@@ -270,6 +271,7 @@ fn the_nearest_of_note_selection_and_row_has_the_menu() {
             "Selection, 25.000 µs",
             "Zoom to it",
             "Note this…",
+            "Save it as a recording…",
             "Copy for a page",
             "Open in the browser",
             "SWDIO",
@@ -291,6 +293,8 @@ fn the_nearest_of_note_selection_and_row_has_the_menu() {
             "The <ack> & what follows",
             "Edit…",
             "Copy its id",
+            "Move up in the file Alt+Up",
+            "Move down in the file Alt+Down",
             "Copy for a page"
         ]
     );

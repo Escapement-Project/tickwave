@@ -15,7 +15,7 @@ use escapement_tickwave_egui::{Graph, SelectedItem, Shown, Window, Y};
 
 use super::off::UNSAVED;
 use super::{Capture, Offer, analog, bundled_hand};
-use crate::annotation_edit::{FormOn, NewNote};
+use crate::annotation_edit::{Elsewhere, FormOn, NewNote};
 use crate::browser::{self, At, Serve, Way};
 use crate::folders::filename;
 use crate::keys::{self, VIEWS};
@@ -76,6 +76,8 @@ pub(super) struct RightClick {
     open: Option<Open>,
     /// What Open in the browser starts, for the app to take.
     serve: Option<Serve>,
+    /// The stretch to save as a recording, for the app to take.
+    stretch: Option<Elsewhere>,
 }
 
 struct Open {
@@ -354,6 +356,11 @@ impl Capture {
         })
     }
 
+    /// The stretch that Save it as a recording… asked to save since the last call.
+    pub fn take_stretch(&mut self) -> Option<Elsewhere> {
+        self.right_click.stretch.take()
+    }
+
     /// What Open in the browser asked to start since the last call.
     pub fn take_serve(&mut self) -> Option<Serve> {
         self.right_click.serve.take()
@@ -375,6 +382,17 @@ impl Capture {
             channels: Vec::new(),
             label: String::new(),
         });
+        self.read_notes(ui.ctx());
+        if entry(
+            ui,
+            "Save it as a recording…",
+            None,
+            None,
+            self.off(Offer::Trim),
+        ) {
+            let (from, to) = (span.start, span.end);
+            self.right_click.stretch = Some(Elsewhere::Stretch { from, to });
+        }
         let off = self.off(Offer::Cite);
         let without = self.editing_changed().then_some(WITHOUT_UNSAVED);
         if entry(ui, "Copy for a page", None, without, off) {

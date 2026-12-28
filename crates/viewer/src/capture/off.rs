@@ -16,6 +16,10 @@ pub const MERGE_UNEDITED: &str =
     "A merge being made has no annotations to edit: Save it, then edit the recording Save writes.";
 pub const NO_SETUP: &str = "A capture you've just opened takes one, before you save it";
 const NOTHING_DIFFERS: &str = "Nothing differs from how it was saved";
+const TRIM_FIRST: &str = "Trim to the selection, in Channels, does this before you save";
+const SELECT_A_STRETCH: &str = "Press Select, then drag over the stretch first";
+const FROM_ITS_FILE: &str =
+    "A stretch is saved from a recording's file: download this one, then open it";
 const NO_CHANNEL: &str = "Choose a channel to display first";
 const SAVING: &str = "It's being saved";
 const BY_ADDRESS: &str =
@@ -38,6 +42,8 @@ pub enum Offer {
     NewNote,
     /// Save the notes elsewhere.
     CopyNotes,
+    /// Save the stretch selected as a recording.
+    Trim,
     /// Write it in another format.
     Export,
     Picture,
@@ -70,9 +76,12 @@ impl Stage {
                 Offer::Annotate | Offer::NewNote | Offer::Picture | Offer::Cite => None,
                 Offer::SetUp => Some(NO_SETUP),
                 Offer::OpenNotes => Some(UNFINISHED_SIDECAR),
-                Offer::Add | Offer::CopyNotes | Offer::Export | Offer::GoBack | Offer::Browse => {
-                    Some(UNFINISHED)
-                }
+                Offer::Add
+                | Offer::CopyNotes
+                | Offer::Trim
+                | Offer::Export
+                | Offer::GoBack
+                | Offer::Browse => Some(UNFINISHED),
             },
             Stage::Shaped(list) if list.merged().is_some() => match offer {
                 Offer::Add | Offer::Picture => None,
@@ -80,6 +89,7 @@ impl Stage {
                 Offer::OpenNotes | Offer::Annotate | Offer::NewNote | Offer::CopyNotes => {
                     Some(MERGE_UNEDITED)
                 }
+                Offer::Trim => Some(TRIM_FIRST),
                 Offer::Export | Offer::GoBack | Offer::Cite | Offer::Browse => Some(UNSAVED),
             },
             Stage::Shaped(_) => match offer {
@@ -88,6 +98,7 @@ impl Stage {
                 }
                 Offer::OpenNotes => Some(CAPTURE_SIDECAR),
                 Offer::CopyNotes => Some(HELD),
+                Offer::Trim => Some(TRIM_FIRST),
                 Offer::Export | Offer::GoBack | Offer::Cite | Offer::Browse => Some(UNSAVED),
             },
         }
@@ -102,7 +113,9 @@ impl Capture {
             Offer::Add if matches!(self.source, Source::Url(_)) => Some(BY_ADDRESS),
             Offer::Add => self.saving().then_some(SAVING),
             Offer::NewNote => notes.and_then(Document::occupied),
-            Offer::CopyNotes => match (notes, &self.annotating.editing) {
+            Offer::Trim if matches!(self.source, Source::Url(_)) => Some(FROM_ITS_FILE),
+            Offer::Trim if self.stretch().is_none() => Some(SELECT_A_STRETCH),
+            Offer::CopyNotes | Offer::Trim => match (notes, &self.annotating.editing) {
                 (Some(notes), _) => notes.occupied(),
                 (None, Editing::Failed(_)) => Some(UNREADABLE),
                 (None, _) => Some(UNREAD),
