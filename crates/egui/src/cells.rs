@@ -1,0 +1,343 @@
+//! What the names' column of a graph says beside its rows (`Graph::names_column`): a name, cut before
+//! what the row reads is, and the corner over the names that says when the readings are for.
+
+use std::sync::Arc;
+
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{
+    Align2, AsIdSalt, Color32, FontId, Galley, Painter, Pos2, Rangef, Rect, Sense, Stroke, Ui,
+    pos2, vec2,
+};
+
+use crate::column::{Column, Moment, Placed};
+use crate::draw::{self, Frame};
+use crate::palette::Palette;
+use crate::probe;
+use crate::rows::Row;
+
+/// From a row's left, where its name starts, without a chevron and after one.
+pub(crate) const NAME_AT: f32 = 25.0;
+const NAME_AFTER: f32 = 45.0;
+/// Between a cell's words, and at the column's right.
+const GAP: f32 = 8.0;
+const PAD: f32 = 10.0;
+/// In a key, a role's line, and how far roles are apart.
+const SWATCH: f32 = 12.0;
+const ROLES_APART: f32 = 8.0;
+/// Each side of a chevron.
+#[cfg(feature = "decode")]
+const CHEVRON: f32 = 3.5;
+
+/// A chevron about `at`: down where `open`, else to the right.
+#[cfg(feature = "decode")]
+pub(crate) fn chevron(painter: &Painter, at: Pos2, open: bool, ink: Color32) {
+    let turned = |x: f32, y: f32| match open {
+        true => at + vec2(x, y),
+        false => at + vec2(y, x),
+    };
+    let half = CHEVRON / 2.0;
+    let line = vec![
+        turned(-CHEVRON, -half),
+        turned(0.0, half),
+        turned(CHEVRON, -half),
+    ];
+    painter.line(line, Stroke::new(1.5, ink));
+}
+
+/// `text` in `font`, cut to `width` with an ellipsis where it is wider, and whether it was cut.
+pub(crate) fn cut(
+    painter: &Painter,
+    text: &str,
+    font: &FontId,
+    ink: Color32,
+    width: f32,
+) -> (Arc<Galley>, bool) {
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), font.clone(), ink);
+    job.wrap = TextWrapping::truncate_at_width(width.max(0.0));
+    let galley = painter.layout_job(job);
+    let was = galley.elided;
+    (galley, was)
+}
+
+/// What a row's cell says: its name in `ink`, cut before its reading is and shown whole where the
+/// pointer rests on it, and after it, while the row reads nothing, `quiet`.
+pub(crate) struct Cell<'c> {
+    /// The row's part of the column.
+    pub rect: Rect,
+    /// The middle of its line of words.
+    pub y: f32,
+    pub inset: f32,
+    /// The name stands after a chevron.
+    pub folds: bool,
+    /// Where the reading ends.
+    pub right: f32,
+    pub name: &'c str,
+    pub ink: Color32,
+    pub quiet: &'c str,
+    /// A line each, from the top.
+    pub reading: &'c [String],
+}
+
+impl Cell<'_> {
+    /// Where the name starts.
+    pub(crate) fn left(&self) -> f32 {
+        let at = if self.folds { NAME_AFTER } else { NAME_AT };
+        self.rect.left() + at + self.inset
+    }
+
+    /// Paints it with `painter`; the rect of the name, and whether it was cut.
+    pub(crate) fn paint(&self, painter: &Painter, p: &Palette) -> (Rect, bool) {
+        let mut right = self.right;
+        for (k, line) in self.reading.iter().enumerate() {
+            let galley = painter.layout_no_wrap(line.clone(), p.figures.clone(), p.ink);
+            let down = k as f32 - (self.reading.len() - 1) as f32 / 2.0;
+            let on = pos2(self.right, self.y + down * galley.size().y);
+            let at = Align2::RIGHT_CENTER.anchor_size(on, galley.size());
+            right = right.min(at.left() - GAP);
+            painter.galley(at.min, galley, p.ink);
+        }
+        let left = self.left();
+        let (name, was_cut) = cut(painter, self.name, &p.labels, self.ink, right - left);
+        let at = Align2::LEFT_CENTER.anchor_size(pos2(left, self.y), name.size());
+        painter.galley(at.min, name, self.ink);
+        let after = at.right() + GAP;
+        if self.reading.is_empty() && !self.quiet.is_empty() && right - after > 2.0 * GAP {
+            let (quiet, _) = cut(painter, self.quiet, &p.labels, p.ink_2, right - after);
+            let beside = Align2::LEFT_CENTER.anchor_size(pos2(after, self.y), quiet.size());
+            painter.galley(beside.min, quiet, p.ink_2);
+        }
+        (at, was_cut)
+    }
+}
+
+/// Where the readings of the column of `gutter` end, but an analog row's.
+pub(crate) fn reads_to(gutter: Rangef) -> f32 {
+    gutter.max - PAD
+}
+
+/// The cells of the graph's own rows, each with what its channels read at `moment`; and where the
+/// line of each row's name is down, by its place.
+pub(crate) fn rows(
+    ui: &Ui,
+    f: &Frame,
+    placed: &Placed,
+    column: &Column,
+    moment: Option<&Moment>,
+) -> Vec<f32> {
+    let (l, p) = (f.layout, f.palette);
+    let painter = ui.painter();
+    let gutter = l.gutter.x_range();
+    let mut lines: Vec<f32> = l.order.iter().map(|&r| l.row(r).center().y).collect();
+    for (place, &r) in l.order.iter().enumerate() {
+        let rect = Rect::from_x_y_ranges(gutter, l.row(r).y_range());
+        if !rect.intersects(ui.clip_rect()) {
+            continue;
+        }
+        let read = (f.read.as_ref()).is_some_and(|read| read.row == r);
+        let ink = if read { p.ink } else { p.ink_2 };
+        let inset = placed.insets[place];
+        let (channel, right) = match r {
+            Row::Held(_) => continue,
+            Row::Trace(i) if l.overlaid_of(i).is_some() => {
+                overlaid(f, painter, (rect, i, ink), moment);
+                continue;
+            }
+            Row::Trace(i) => (f.traces[i].channel, placed.marks - 4.0),
+            Row::Lane(k) => (f.lanes[k], reads_to(gutter)),
+        };
+        let line = l.label_row;
+        // The key under the name, as far as the row has room for both.
+        let room = (rect.height() / line) as usize;
+        let from = rect.left() + NAME_AT + inset;
+        let key = key_of(f, column, channel);
+        let key = Key::of(painter, f, &key, reads_to(gutter) - from, room.max(1) - 1);
+        let y = rect.center().y - key.lines as f32 * line / 2.0;
+        lines[place] = y;
+        let reading = moment.and_then(|m| probe::said_at(f, channel, m.tick));
+        let cell = Cell {
+            rect,
+            y,
+            inset,
+            folds: false,
+            right,
+            name: f.name(channel),
+            ink,
+            quiet: "",
+            reading: reading.as_deref().unwrap_or_default(),
+        };
+        let (at, was_cut) = cell.paint(painter, p);
+        if was_cut {
+            whole_name(ui, at, ("tickwave name", channel), cell.name);
+        }
+        key.paint(painter, p, pos2(from, y + line), line);
+    }
+    lines
+}
+
+/// Shows `name` whole where the pointer rests on what `at` shows of it.
+pub(crate) fn whole_name(ui: &Ui, at: Rect, id: impl AsIdSalt, name: &str) {
+    let id = ui.make_persistent_id(id);
+    ui.interact(at, id, Sense::hover()).on_hover_text(name);
+}
+
+/// The roles that paint channel `c`, by their place in the frame's: those the decode paints it
+/// with, and the sidecar's where it has painted the channel in an answer yet.
+fn key_of(f: &Frame, column: &Column, c: usize) -> Vec<usize> {
+    let decoded = (column.keyed.iter()).find(|(k, _)| *k == c);
+    let declared = f.painted.contains(&c).then_some(f.facts.roles.iter());
+    let named: Vec<&str> = (declared.into_iter().flatten().map(|r| r.name.as_str()))
+        .chain(
+            decoded
+                .iter()
+                .flat_map(|(_, on)| on.iter().map(|r| r.name.as_str())),
+        )
+        .collect();
+    (0..f.roles.len())
+        .filter(|&k| named.contains(&f.roles[k].name.as_str()))
+        .collect()
+}
+
+/// How many lines the key of the roles labelled `labels` takes in `width`, as `Key::of` wraps it.
+pub(crate) fn key_lines<'l>(
+    painter: &Painter,
+    p: &Palette,
+    labels: impl Iterator<Item = &'l str>,
+    width: f32,
+) -> usize {
+    let from = SWATCH + draw::SWATCH_GAP;
+    let (mut lines, mut x) = (0, 0.0);
+    for label in labels {
+        let wide = from + draw::text_width(painter, p, label, &p.labels);
+        if lines == 0 || x + wide > width {
+            (lines, x) = (lines + 1, 0.0);
+        }
+        x += wide + ROLES_APART;
+    }
+    lines
+}
+
+/// The key of who drives a channel, laid out: each a short line drawn as the role's lines are, then
+/// its label.
+struct Key {
+    /// Each with where it is, from the key's left and by its line down.
+    roles: Vec<(draw::Pen, Arc<Galley>, f32, usize)>,
+    lines: usize,
+}
+
+impl Key {
+    /// Of `roles`, by their places in the frame's, in `width`: on one line, or as many as `most`. A
+    /// label that has no room there is cut.
+    fn of(painter: &Painter, f: &Frame, roles: &[usize], width: f32, most: usize) -> Self {
+        let p = f.palette;
+        let mut key = Self {
+            roles: Vec::new(),
+            lines: 0,
+        };
+        let mut x = 0.0;
+        for role in roles.iter().map(|&k| &f.roles[k]) {
+            let Some(pen) = draw::role_pen(f, &role.name).filter(|_| most > 0) else {
+                continue;
+            };
+            let from = SWATCH + draw::SWATCH_GAP;
+            let whole = cut(painter, &role.label, &p.labels, p.ink_2, width - from).0;
+            let fits = x + from + whole.size().x <= width;
+            if key.lines == 0 || !fits && key.lines < most {
+                (key.lines, x) = (key.lines + 1, 0.0);
+            }
+            let label = match x + from + whole.size().x <= width {
+                true => whole,
+                false if width - x < 2.0 * from => return key,
+                false => cut(painter, &role.label, &p.labels, p.ink_2, width - x - from).0,
+            };
+            let wide = label.size().x;
+            key.roles.push((pen, label, x, key.lines - 1));
+            x += from + wide + ROLES_APART;
+        }
+        key
+    }
+
+    /// Paints it from `at`, the middle of its first line at its left, the next `line` under that.
+    fn paint(self, painter: &Painter, p: &Palette, at: Pos2, line: f32) {
+        for (pen, label, x, down) in self.roles {
+            let at = at + vec2(x, down as f32 * line);
+            draw::swatch(painter, at, SWATCH, &pen);
+            let up = vec2(SWATCH + draw::SWATCH_GAP, -label.size().y / 2.0);
+            painter.galley(at + up, label, p.ink_2);
+        }
+    }
+}
+
+/// A reading's `ends`, the greatest first, on one line, their unit said once where it's one.
+fn on_a_line(ends: &[String]) -> String {
+    let [greatest, least] = ends else {
+        return ends.concat();
+    };
+    let unit = |s: &str| s.rfind('\u{a0}').map_or("", |at| &s[at..]).to_owned();
+    let least = match unit(least) == unit(greatest) {
+        true => least.strip_suffix(&unit(least)).unwrap_or(least),
+        false => least,
+    };
+    format!("{least} to {greatest}")
+}
+
+/// An overlaid row's cell, led by trace `i`: its label, then a line a trace, its swatch, its name
+/// and what it reads, between its scales' figures at the row's top and foot.
+fn overlaid(
+    f: &Frame,
+    painter: &Painter,
+    (rect, i, ink): (Rect, usize, Color32),
+    moment: Option<&Moment>,
+) {
+    let (l, p) = (f.layout, f.palette);
+    let Some(o) = l.overlaid_of(i) else { return };
+    let line = l.label_row;
+    let top = rect.center().y - (o.traces.len() + 1) as f32 * line / 2.0;
+    let left = rect.left() + NAME_AT;
+    let right = reads_to(rect.x_range());
+    let label = draw::overlaid_label(f, o);
+    let (galley, _) = cut(painter, &label, &p.labels, ink, right - left);
+    painter.galley(pos2(left, top), galley, ink);
+    for (k, &(t, place)) in o.traces.iter().enumerate() {
+        let y = top + (k as f32 + 1.5) * line;
+        let (pen, length) = draw::overlay_swatch(f, o, place);
+        draw::swatch(painter, pos2(left, y), length, &pen);
+        let channel = f.traces[t].channel;
+        let reading = moment.and_then(|m| probe::said_at(f, channel, m.tick));
+        let reading: Vec<String> = reading.iter().map(|ends| on_a_line(ends)).collect();
+        let cell = Cell {
+            rect: rect.with_min_x(left + length + draw::SWATCH_GAP - NAME_AT),
+            y,
+            inset: 0.0,
+            folds: false,
+            right,
+            name: f.name(channel),
+            ink: p.ink_2,
+            quiet: "",
+            reading: &reading,
+        };
+        cell.paint(painter, p);
+    }
+}
+
+/// What the corner says: when the readings under it are for, a cross before it where a condition
+/// marks what they are of.
+pub(crate) fn corner(painter: &Painter, p: &Palette, rect: Rect, moment: &Moment) {
+    let mut at = pos2(reads_to(rect.x_range()), rect.center().y);
+    let mut say = |text: &str, font: &FontId, ink: Color32| {
+        let galley = painter.layout_no_wrap(text.to_owned(), font.clone(), ink);
+        let to = Align2::RIGHT_CENTER.anchor_size(at, galley.size());
+        at.x = to.left() - 4.0;
+        painter.galley(to.min, galley, ink);
+    };
+    if let Some(long) = &moment.long {
+        say(long, &p.figures, p.ink);
+        say("for", &p.labels, p.ink_2);
+    }
+    say(&moment.time, &p.figures, p.ink);
+    if moment.marked {
+        let (at, d) = (at - vec2(8.0, 0.0), 4.0);
+        let stroke = Stroke::new(1.5, p.attention_ink);
+        painter.line_segment([at + vec2(-d, -d), at + vec2(d, d)], stroke);
+        painter.line_segment([at + vec2(-d, d), at + vec2(d, -d)], stroke);
+    }
+}

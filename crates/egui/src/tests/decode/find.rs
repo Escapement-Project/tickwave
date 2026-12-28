@@ -266,7 +266,7 @@ fn a_decode_bound_anew_is_looked_through_again() {
     typed(&mut h, "read");
     found(&mut h);
     let before = rows(&h);
-    super::super::from_track_menu(&mut h, "ADIv5", "Remove");
+    super::super::remove_decoder(&mut h, "ADIv5");
     stepped(&mut h, "removed", |d| match &d.lock().phase {
         Phase::Running(r) => r.lanes.len() == 1,
         _ => false,

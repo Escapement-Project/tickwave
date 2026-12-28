@@ -39,6 +39,11 @@ fn on(app: &mut App, ctx: &Context, starts: &str) -> egui::Pos2 {
 /// Open in the browser in the selection's menu, over the row `lane`: where it is and whether it's off.
 fn offered(app: &mut App, ctx: &Context, lane: &str) -> (egui::Rect, bool) {
     (app.capture.as_mut().unwrap()).select(377_105_000..377_130_000);
+    // Shut, a decoder stands for its wires.
+    let height = format!("Height of {lane}");
+    if !quiet(app, ctx).iter().any(|(l, _)| *l == height) {
+        press(app, ctx, "SWD's rows");
+    }
     let lane = on(app, ctx, &format!("Height of {lane}")) - egui::vec2(0.0, 8.0);
     for events in crate::testing::right_click(lane) {
         frame(app, ctx, events, false, None).drop_without_applying_deltas();

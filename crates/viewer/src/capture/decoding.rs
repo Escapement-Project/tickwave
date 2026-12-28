@@ -53,6 +53,8 @@ fn read_all(decode: &Decode) -> bool {
 pub(super) struct Decoding {
     pub(super) problem: Option<String>,
     pub(super) decode: Option<(Decode, DecodeState)>,
+    /// The decoders to open in a decode started, by their ids (`opened`).
+    open: Vec<String>,
     /// The decode's record line has been shown: its row stays until another decode starts, so
     /// nothing moves under the reader as it comes and goes.
     record_shown: bool,
@@ -144,6 +146,18 @@ impl Decoding {
         (self.decode.as_ref()).map_or_else(Recipe::default, |(decode, _)| decode.recipe())
     }
 
+    /// The decoders opened, by their ids: every row of each shows.
+    pub(super) fn opened(&self) -> &[String] {
+        (self.decode.as_ref()).map_or(&self.open, |(_, state)| state.opened())
+    }
+
+    pub(super) fn open(&mut self, open: Vec<String>) {
+        if let Some((_, state)) = &mut self.decode {
+            state.open(open.clone());
+        }
+        self.open = open;
+    }
+
     /// The sidecar's, none where they can't be read.
     pub(super) fn saved_recipe(&self) -> Recipe {
         Recipe::from_tables(&self.saved).unwrap_or_default()
@@ -210,6 +224,7 @@ impl Decoding {
         );
         let mut state = DecodeState::default();
         state.enable_modules(true);
+        state.open(self.opened().to_vec());
         self.decode = Some((decode, state));
         self.record_shown = false;
     }

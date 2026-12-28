@@ -290,7 +290,7 @@ fn homes_shared_whole_range_is_rounded_by_the_finest_resolution() {
 fn homes_whole_range_reaches_zero_where_the_graph_includes_it() {
     let v = |h: &Harness<'_, Host>| match h.state().traces[0].y {
         Y::Fixed { low, high } => (low, high),
-        Y::Fit => panic!("the whole range"),
+        Y::Fit | Y::Whole => panic!("the whole range"),
     };
     for (include_zero, via_scale) in [(true, false), (true, true), (false, false)] {
         let (mut h, _gate) = showing(fixture().write(), at(SHOWN), true);

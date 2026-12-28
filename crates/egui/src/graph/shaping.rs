@@ -132,6 +132,8 @@ impl Made {
 
 /// A row a grip shapes: its place in the rows' order, its channel and its rect.
 struct Shaped {
+    /// Its place among the rows of channels.
+    nth: usize,
     place: usize,
     channel: usize,
     rect: Rect,
@@ -234,25 +236,33 @@ impl Graph<'_> {
     fn row_channels(&self, layout: &Layout) -> Vec<usize> {
         let traces: Vec<usize> = self.trace_channels().collect();
         (layout.order.iter())
-            .map(|&r| match r {
-                Row::Trace(i) => traces[i],
-                Row::Lane(k) => self.lanes[k],
+            .filter_map(|&r| match r {
+                Row::Trace(i) => Some(traces[i]),
+                Row::Lane(k) => Some(self.lanes[k]),
+                Row::Held(_) => None,
             })
             .collect()
+    }
+
+    /// The rows of channels, a decode's left out, each with its place in the order.
+    fn own_rows(layout: &Layout) -> impl Iterator<Item = (usize, Row)> {
+        (layout.order.iter().copied().enumerate()).filter(|(_, r)| !matches!(r, Row::Held(_)))
     }
 
     /// The rows a grip and bars shape: neither an overlaid row, nor a derived channel's, which
     /// moves with its first operand, nor one this version can't read.
     fn shaped_rows(&self, layout: &Layout, facts: &Facts) -> Vec<Shaped> {
         let channels = self.row_channels(layout);
-        (layout.order.iter().enumerate())
-            .filter(|&(_, &r)| !matches!(r, Row::Trace(i) if layout.overlaid_of(i).is_some()))
-            .filter_map(|(place, &r)| {
-                let channel = channels[place];
+        Self::own_rows(layout)
+            .enumerate()
+            .filter(|(_, (_, r))| !matches!(*r, Row::Trace(i) if layout.overlaid_of(i).is_some()))
+            .filter_map(|(nth, (place, r))| {
+                let channel = channels[nth];
                 let kind = &facts.channels.get(channel)?.kind;
                 let shapes = matches!(kind, ChannelKind::Digital | ChannelKind::Analog);
                 shapes.then(|| Shaped {
                     place,
+                    nth,
                     channel,
                     rect: layout.row(r),
                 })
@@ -587,12 +597,11 @@ impl Graph<'_> {
                         made.edits.push(Edit::Offset(c, now));
                     }
                     Key::ArrowUp => {
-                        let to = row.place.checked_sub(1);
-                        made.reordered =
-                            to.and_then(|to| self.reordered(f.channels, row.place, to));
+                        let to = row.nth.checked_sub(1);
+                        made.reordered = to.and_then(|to| self.reordered(f.channels, row.nth, to));
                     }
                     Key::ArrowDown => {
-                        made.reordered = self.reordered(f.channels, row.place, row.place + 1);
+                        made.reordered = self.reordered(f.channels, row.nth, row.nth + 1);
                     }
                     _ => {}
                 }
@@ -627,12 +636,12 @@ impl Graph<'_> {
             if to != offset {
                 made.edits.push(Edit::Offset(c, to));
             }
-            let over = (layout.order.iter()).position(|&r| {
+            let over = Self::own_rows(layout).position(|(_, r)| {
                 let rect = layout.row(r);
                 p.y >= rect.top() && p.y < rect.bottom()
             });
             if let Some(over) = over {
-                let reordered = self.reordered(f.channels, row.place, over);
+                let reordered = self.reordered(f.channels, row.nth, over);
                 made.reordered = reordered.or(made.reordered.take());
             }
         }

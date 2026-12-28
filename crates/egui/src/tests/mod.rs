@@ -5,6 +5,7 @@
 mod annotate;
 #[cfg(feature = "decode")]
 mod cite;
+mod column;
 mod cursors;
 #[cfg(feature = "decode")]
 mod decode;
@@ -609,8 +610,12 @@ pub struct Host {
     pub scroll_left: Vec2,
     /// A key the host presses for the reader in the next frame (`Graph::press`).
     pub press: Option<egui::Key>,
-    /// The rows' order, by channel (`Graph::order`).
+    /// The rows' order, by channel (`Graph::order`), as the column's grips move them.
     pub order: Vec<usize>,
+    /// The rows a grip or its keys moved, in order (`Shown::rows_moved`).
+    pub rows_moved: Vec<crate::RowsMoved>,
+    /// Whether the names have a column of their own (`Graph::names_column`).
+    pub column: bool,
     /// Whether the rows have height handles (`Graph::row_handles`).
     pub handles: bool,
     /// Whether the grips are drawn (`Graph::grips`).
@@ -716,6 +721,8 @@ pub fn harness_sized(
         scroll_left: Vec2::ZERO,
         press: None,
         order: Vec::new(),
+        rows_moved: Vec::new(),
+        column: false,
         handles: true,
         grips: true,
         value_gestures: true,
@@ -755,6 +762,7 @@ pub fn harness_sized(
                         channels,
                         roles,
                         provisional: *provisional,
+                        counted: false,
                     },
                 )
                 .collect();
@@ -780,6 +788,9 @@ pub fn harness_sized(
                 .id_salt(SALT);
             // Only where a test asks for it, so every other test draws the graph a host gets.
             graph = graph.press(host.press.take());
+            if host.column {
+                graph = graph.names_column(true);
+            }
             if host.wheel_after_press {
                 graph = graph.wheel_after_press(true);
             }
@@ -847,6 +858,15 @@ pub fn harness_sized(
             host.scroll_left += ui.input(|i| i.smooth_scroll_delta);
             host.changed |= response.changed();
             host.shown = Graph::shown(&response);
+            if let Some(m) = host.shown.as_ref().and_then(|s| s.rows_moved.clone()) {
+                host.order.retain(|c| !m.channels.contains(c));
+                let at = m
+                    .before
+                    .and_then(|b| host.order.iter().position(|&c| c == b));
+                let at = at.unwrap_or(host.order.len());
+                host.order.splice(at..at, m.channels.clone());
+                host.rows_moved.push(m);
+            }
             if let Some(over) = host.covered {
                 egui::Area::new(egui::Id::unique("over the graph"))
                     .fixed_pos(over.min)
@@ -1145,10 +1165,27 @@ pub fn rects_of(h: &Harness<'_, Host>, clip: Rect, colour: Color32) -> Vec<Rect>
         .collect()
 }
 
+/// `shapes`, those that one of them holds each on its own under its clip.
+pub fn flat(shapes: &[ClippedShape]) -> Vec<ClippedShape> {
+    let mut out = vec![];
+    for s in shapes {
+        match &s.shape {
+            Shape::Vec(held) => {
+                let held: Vec<_> = (held.iter().cloned())
+                    .map(|shape| ClippedShape { shape, ..*s })
+                    .collect();
+                out.extend(flat(&held));
+            }
+            _ => out.push(s.clone()),
+        }
+    }
+    out
+}
+
 /// The words of every text in `shapes`.
 #[cfg(feature = "decode")]
 pub fn texts_of(shapes: &[ClippedShape]) -> Vec<String> {
-    (shapes.iter())
+    (flat(shapes).iter())
         .filter_map(|s| match &s.shape {
             Shape::Text(t) => Some(t.galley.text().to_owned()),
             _ => None,
@@ -1198,7 +1235,7 @@ pub fn form_open<S>(h: &Harness<'_, S>) -> bool {
 #[cfg(feature = "decode")]
 pub const DIALOG_STEPS: usize = 3;
 
-/// The decoder dialog opened on the form of the analysis `label` names, from its track's name.
+/// The decoder dialog opened on the form of the analysis `label` names, from its name in the column.
 #[cfg(feature = "decode")]
 pub fn open_form<S>(h: &mut Harness<'_, S>, label: &str) {
     use egui::accesskit::Role;
@@ -1207,17 +1244,13 @@ pub fn open_form<S>(h: &mut Harness<'_, S>, label: &str) {
     h.run_steps(DIALOG_STEPS);
 }
 
-/// Track `label`'s ⋯ menu, shown by the focus on its name: the item `item` taken.
+/// The decoder `label` removed, from its settings.
 #[cfg(feature = "decode")]
-pub fn from_track_menu<S>(h: &mut Harness<'_, S>, label: &str, item: &str) {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::{Queryable, by};
-    h.get(by().label(label).role(Role::Button)).focus();
-    h.run_steps(2);
-    h.get_by_label(&format!("More for {label}")).click();
-    h.run_steps(2);
-    h.get_by_label(item).click();
-    h.run_steps(2);
+pub fn remove_decoder<S>(h: &mut Harness<'_, S>, label: &str) {
+    use egui_kittest::kittest::Queryable;
+    open_form(h, label);
+    h.get_by_label("Remove").click();
+    h.run_steps(DIALOG_STEPS);
 }
 
 /// The test host's menu's item `item` taken.
@@ -1264,13 +1297,14 @@ pub fn take_from_list<S>(h: &mut Harness<'_, S>, words: &str) {
     h.run_steps(2);
 }
 
-/// From the test host's "Add decoder…": the choice `words` names taken, and its form saved.
+/// From the test host's "Add decoder…": the choice `words` names taken, its form saved, and the
+/// rows slid to where the decoder puts them.
 #[cfg(feature = "decode")]
 pub fn add_from_list<S>(h: &mut Harness<'_, S>, words: &str) {
     use egui_kittest::kittest::Queryable;
     take_from_list(h, words);
     h.get_by_label("Save").click();
-    h.run_steps(2);
+    h.run_steps(4);
 }
 
 /// The item `item` taken from the ⋯ menu of the item selected in the panel.

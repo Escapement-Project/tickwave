@@ -529,7 +529,11 @@ fn the_record_line_says_why_the_decode_runs_from_the_start() {
     });
     let size = egui::vec2(1400.0, 900.0);
     let mut bare = Scene::new(&ctx, recording.clone(), None, size);
-    let unrecorded = foot(&bare.whole(vec![]));
+    let top = |nodes: &[(String, egui::Rect)]| {
+        let plot = nodes.iter().find(|(l, _)| l.starts_with("Plot."));
+        plot.expect("the plot").1.top()
+    };
+    let unrecorded = top(&bare.whole(vec![]));
     fs::write(
         sidecar::beside(&recording),
         format!(
@@ -568,7 +572,7 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
         assert!(Instant::now() < deadline, "no record line in {nodes:?}");
         std::thread::sleep(Duration::from_millis(10));
     };
-    let recorded = foot(&nodes);
+    let recorded = top(&nodes);
     assert!(recorded > unrecorded, "{recorded} under {unrecorded}");
     let line = *at(&nodes, said);
     capture.whole(vec![egui::Event::PointerMoved(line.center())]);
@@ -577,10 +581,10 @@ inputs = {{ accesses = {{ analysis = "adi" }} }}
     capture.decoding.decode.as_ref().unwrap().0.release();
     let released = capture.whole(vec![]);
     assert!(!released.iter().any(|(l, _)| l == said));
-    assert_eq!(foot(&released), recorded);
+    assert_eq!(top(&released), recorded);
     // A decode with no analyses has no line, and the last decode's row goes with it.
     capture.decode_with(&ctx, Recipe::default());
-    assert_eq!(foot(&capture.whole(vec![])), unrecorded);
+    assert_eq!(top(&capture.whole(vec![])), unrecorded);
 }
 
 /// The record line's share decoded is set in the figures font, and the rest in words.

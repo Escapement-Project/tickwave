@@ -135,7 +135,8 @@ impl<'a> Graph<'a> {
             _ => self.notes_now(facts),
         };
         let lines = self.palette.line_heights(ui.ctx());
-        self.height_of(ui, &self.plan(lines, facts, notes))
+        let keys = self.role_lines(ui, facts, &memory.column.painted);
+        self.height_of(ui, &self.plan(lines, facts, notes, &keys))
     }
 
     /// The graph's box, at least `height` tall, and the view's parts in it.

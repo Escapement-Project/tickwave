@@ -250,7 +250,7 @@ mod decoded {
                         ..ViewState::default()
                     },
                     decode: decoding(&ctx, SWD),
-                    decoded: DecodeState::default(),
+                    decoded: crate::tests::decode::opened(SWD),
                     lanes,
                     shown: None,
                     rect: Rect::NOTHING,
@@ -276,7 +276,7 @@ mod decoded {
     /// The item boxes the last frame drew: rects stroked, the height of a lane's box, in the plot.
     fn boxes(h: &Harness<'_, View>) -> Vec<Rect> {
         let plot = h.state().shown.as_ref().expect("drawn").plot.clone();
-        (h.output().shapes.iter())
+        (crate::tests::flat(&h.output().shapes).iter())
             .filter_map(|c| match &c.shape {
                 Shape::Rect(r)
                     if r.stroke.width > 0.0 && r.rect.height() > 8.0 && r.rect.height() < 24.0 =>

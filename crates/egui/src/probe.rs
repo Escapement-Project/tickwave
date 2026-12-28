@@ -251,13 +251,11 @@ pub(crate) fn read(
             (f.traces[i].channel, row.any(|t| t.shift != 0))
         }
         Row::Lane(k) => (f.lanes[k], f.shifts.of(f.lanes[k]) != 0),
+        Row::Held(_) => return None,
     };
-    if moved {
-        return None;
-    }
     let (grid, around) = (held.answer.grid, &held.answer.around);
     let tick = f.view.tick(p.x).floor() as i64;
-    if tick < around.start || tick >= around.end {
+    if moved || !around.contains(&tick) {
         return None;
     }
     let k = column_of(&grid, tick)?;
@@ -320,6 +318,48 @@ pub(crate) fn read(
             crowded,
             measured,
         ),
+        _ => None,
+    }
+}
+
+/// What channel `c` says at `tick` of the frame's axis beside its name (`Graph::names_column`): its
+/// level, or its value or values there to its own digits. None where the answer held has nothing
+/// there, or a column with both levels in it.
+pub(crate) fn said_at(f: &Frame<'_>, c: usize, tick: i64) -> Option<Vec<String>> {
+    let held = f.held?;
+    let tick = tick.saturating_sub(f.shifts.of(c));
+    let (grid, around) = (&held.answer.grid, &held.answer.around);
+    let k = column_of(grid, tick).filter(|_| around.contains(&tick))?;
+    let gone = |lost: &[Range<i64>]| lost.iter().any(|l| l.contains(&tick));
+    match held.drawn(c)? {
+        Drawn::Digital { columns, gaps, .. } => {
+            let high = level_in(columns, grid, k, tick).filter(|_| !gone(gaps))?;
+            Some(vec![if high { "high" } else { "low" }.to_owned()])
+        }
+        Drawn::Analog {
+            columns,
+            samples,
+            lost,
+            ..
+        } => {
+            let c0 = grid.x0 + k as f64 * grid.per;
+            let value = match samples {
+                Some(points) => from_points(points, c0, c0 + grid.per, tick).0,
+                None => column_at(columns.min[k], columns.max[k]),
+            };
+            let info = f.facts.channels.get(c).filter(|_| !gone(lost))?;
+            let step = info.resolution.map(Resolution::step);
+            let said = |x| format_value(x, step, &info.unit, info.significant.map(u32::from));
+            match value {
+                AnalogAt::Value(x) => said(x).map(|x| vec![x]),
+                AnalogAt::Range { min, max } => {
+                    let mut ends = vec![said(max)?, said(min)?];
+                    ends.dedup();
+                    Some(ends)
+                }
+                AnalogAt::None => None,
+            }
+        }
         _ => None,
     }
 }
@@ -706,7 +746,7 @@ pub(crate) fn tallest(
             .chain(flag_word)
             .map(str::to_owned)
             .collect(),
-        Row::Lane(_) => vec!["0".to_owned(); 6],
+        Row::Lane(_) | Row::Held(_) => vec!["0".to_owned(); 6],
     };
     size_of(&lay_out(ui, &lines, palette, false, false), &[], false).y
 }
@@ -788,7 +828,7 @@ pub(crate) fn place(
         }
     }
     let axis = layout.axis;
-    let rows = || layout.traces.iter().chain(&layout.lanes);
+    let rows = || (layout.traces.iter().chain(&layout.lanes)).chain(&layout.held);
     let top = rows().map(|r| r.top()).fold(row.top(), f32::min);
     let bottom = rows().map(|r| r.bottom()).fold(row.bottom(), f32::max);
     let below = row.center().y <= (top + bottom) / 2.0;
@@ -932,7 +972,7 @@ impl LaidOut {
         // The ranges under a reading across [x0, x1] of the traces its row shows, as y spans.
         let read: Vec<&TraceRow<'_>> = match probed.row {
             Row::Trace(i) => f.layout.row_traces(i).map(|t| &f.traces[t]).collect(),
-            Row::Lane(_) => Vec::new(),
+            Row::Lane(_) | Row::Held(_) => Vec::new(),
         };
         let trace_y = |x0: f32, x1: f32| -> Vec<(f32, f32)> {
             let (a, b) = (

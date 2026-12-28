@@ -109,7 +109,7 @@ impl RightClick {
 }
 
 impl Capture {
-    /// Asks for the menu of what this frame's right click was on in the plot and the tracks that
+    /// Asks for the menu of what this frame's right click was on in the rows that
     /// `response` is of, or the List's: the decoded item, else the note, else the selection, else
     /// the row.
     pub(super) fn right_clicked(&mut self, response: &egui::Response) {
@@ -137,8 +137,7 @@ impl Capture {
         }
     }
 
-    /// The selection, where `at` is inside it as `shown` has it drawn: not in a persistence view,
-    /// nor over the tracks.
+    /// The selection, where `at` is inside it as `shown` has it drawn: not in a persistence view.
     fn selection_under(&self, shown: &Shown, at: Pos2) -> Option<Range<i64>> {
         let (plot, w) = (&shown.plot, &shown.window);
         let on = shown.persistence.is_none() && shown.picture.contains(at) && plot.contains(&at.x);

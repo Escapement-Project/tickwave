@@ -119,11 +119,20 @@ fn a_recording_opens_as_it_was_left() {
     // A hidden channel comes back in the recording's own place for it: the copy has no sidecar.
     tick(&mut again, &ctx, &["V"]);
     assert_eq!(view(&mut again).0, names(&["V", "I", "DIO0"]));
+    // A scale of the whole recording is how one opens, and one fitted to the window is kept.
+    let (_, traces) = capture(&mut again).rows_mut();
+    assert_eq!(traces[0].y, Y::Whole);
+    traces[1].y = Y::Fit;
     capture(&mut again).set_window(3_000..4_000);
     drop(again);
     let mut third = opened(&ctx, dir.path(), &copy, OpenAt::default());
     let left = (names(&["V", "I", "DIO0"]), Some(3_000..4_000));
     assert_eq!(view(&mut third), left, "as the window's end left it");
+    let ys = |app: &mut App| -> Vec<Y> {
+        let (_, traces) = capture(app).rows_mut();
+        traces.iter().map(|t| t.y).collect()
+    };
+    assert_eq!(ys(&mut third), [Y::Whole, Y::Fit]);
     drop(third);
 
     std::fs::copy(fixture("identify-swd.tickwave"), &path).unwrap();
@@ -304,6 +313,7 @@ fn a_decoder_added_is_kept_without_asking() {
     let path = swd(dir.path());
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
     add_decoder(&mut app, &ctx, "SWD");
+    press(&mut app, &ctx, "SWD's rows");
     press(&mut app, &ctx, "Recording");
     assert!(!asks(&mut app, &ctx));
     drop(app);
@@ -313,6 +323,8 @@ fn a_decoder_added_is_kept_without_asking() {
         capture(&mut app).decoders(),
         (names(&["swd"]), Some(Tab::Recording))
     );
+    let (_, state, ..) = capture(&mut app).decoding().unwrap();
+    assert_eq!(state.opened(), names(&["swd"]));
     unsaved(&mut app, &ctx);
     let changed = Some("Changes not saved: Save puts them in the recording");
     assert_eq!(capture(&mut app).save_state().as_deref(), changed);

@@ -12,16 +12,17 @@ pub const PLOT: Place = Place("The plot");
 /// Where a row's height is dragged.
 pub const EDGE: Place = Place("A row's lower edge");
 pub const SCALE: Place = Place("An analog scale");
+/// The grip of a row, or of a decoder's rows, with `Graph::names_column`.
+pub const ROW: Place = Place("A row's grip");
 /// The grip of a channel being shaped or merged.
 pub const GRIP: Place = Place("A channel's grip");
 /// Where a channel being shaped or merged is trimmed.
 pub const BAR: Place = Place("The bar at an end of a channel's data");
 /// The grip of a group of channels that move together.
 pub const HEAD: Place = Place("A recording's grip, in a merge");
-/// While a grip, a bar, a cursor or a track is dragged.
+/// While a grip, a bar or a cursor is dragged.
 pub const DRAG: Place = Place("While you drag");
 pub const NAME: Place = Place("A decoder's name");
-pub const TRACK: Place = Place("A track's grip");
 pub const LIST: Place = Place("The List");
 pub const TEXT: Place = Place("The Text");
 pub const FIND: Place = Place("The Find box");
@@ -327,6 +328,7 @@ pub static KEYS: Table = Table(&[
     ),
     keys(SCALE, ENTER, "fit what's in view"),
     keys(SCALE, &[Press::Key(Key::Home)], "show the whole range"),
+    keys(ROW, UP_DOWN, "move the row, with all of its decoder's"),
     keys(
         GRIP,
         LEFT_RIGHT,
@@ -346,7 +348,6 @@ pub static KEYS: Table = Table(&[
     ),
     keys(DRAG, ESCAPE, "put back what you're dragging"),
     keys(NAME, ENTER, "open its settings"),
-    keys(TRACK, UP_DOWN, "move the track"),
     keys(LIST, UP_DOWN, "go through the lines"),
     keys(LIST, PAGES, "go through them a page at a time"),
     keys(LIST, ENDS, "go to the first line, the last"),
