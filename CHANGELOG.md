@@ -56,6 +56,23 @@ elsewhere, or Escape, and what a button of the bar dropped down goes.
 On a phone, a page with an unsaved capture no longer slides sideways: the bar that trims a channel's
 end stays on the screen.
 
+In the web viewer, a decoder's track stands among the channels and takes its wires in, where it was
+under all of them. It starts as one row, and the chevron before its name opens its other rows and its
+wires. Drag any row by the dots before its name, or press the arrow keys on them, to put it elsewhere.
+Each row says at the right of its name what it reads at the pointer, or at the item you've selected.
+The time axis and the notes are over the rows, and stay in sight while the rows scroll.
+
+An analog row's scale in the web viewer holds still, with the greatest and the least of the whole
+recording at the row's edge. Press it to fit the row to what's on screen, and again to go back.
+
+In an article, an open view is at most 540 px tall, and its rows scroll. A view that a page opens on a
+decoded item shows that item's row, its bits and the wires its decoder reads, with one line that opens
+the rest.
+
+A decoder is removed in its own dialog, where its track's ⋯ menu did it. For pages that style the
+parts, `track-menu-button` and `track-menu` are gone, and `row-name`, `row-grip`, `fold-button` and
+`row-reading` are new.
+
 In a page that gives a view a height, digital rows share what is left over, up to 84 px each, and
 analog rows up to 320 px. Drag a row's edge, and the rows over it stay as they are. A persistence
 view fills the height too. Under the rows, a click places a cursor and a drag moves along time, as

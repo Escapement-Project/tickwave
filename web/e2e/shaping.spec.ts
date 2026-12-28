@@ -6,6 +6,7 @@
 // SWCLK falls at 376,719,436, rises at 376,720,063 and falls at 376,720,710.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { rowMiddle } from "./rows.ts";
 import { fromMenu, fromPageMenu, openTimes } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -105,9 +106,9 @@ test("names shows a channel under the page's name in the names column, the reado
   expect((await view.evaluate((v) => (v as unknown as { summary: { facts: string } }).summary)).facts).toContain("2 channels: the clock, SWDIO");
   // The readout's counts and its menu, and the grip's and the handle's names.
   const box = (await view.locator(".plot").boundingBox())!;
-  await page.mouse.move(box.x + box.width * 0.45, box.y + box.height - 10);
+  await page.mouse.move(box.x + box.width * 0.45, box.y + 12);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height - 10, { steps: 6 });
+  await page.mouse.move(box.x + box.width * 0.8, box.y + 12, { steps: 6 });
   await page.mouse.up();
   await expect(view.locator(".readout")).toContainText("the clock");
   await expect(view.locator(".readout select option").first()).toHaveText("the clock");
@@ -451,7 +452,7 @@ test("a channel whose gaps are in pages takes them with it as it moves", async (
   expect(await readingAt(page, view, 0, 13_000)).toMatch(/^low 2\.000 µs/);
 });
 
-test("without shaping, the view has no grips or trim handles and keeps no room for them, and draws the recording where it was recorded", async ({ page }) => {
+test("without shaping, the view has no grips or trim handles, its names column as wide as with them, and draws the recording where it was recorded", async ({ page }) => {
   // The names column's width, which each row's height handle spans, in a view that never shaped.
   await page.goto("/e2e/pages/view.html?open");
   const plain = page.locator("#v");
@@ -459,7 +460,7 @@ test("without shaping, the view has no grips or trim handles and keeps no room f
   const names = (v: Locator) => v.locator(".row-handle").first().evaluate((h) => (h as HTMLElement).style.width);
   const never = await names(plain);
   const view = await ready(page);
-  expect(await names(view)).not.toBe(never);
+  expect(await names(view)).toBe(never);
   await setShape(view, { SWDIO: { offset: 10_000, keep: null } });
   await view.evaluate((v) => ((v as unknown as { shaping: boolean }).shaping = false));
   await expect(view.locator(".grip")).toHaveCount(0);
@@ -469,7 +470,7 @@ test("without shaping, the view has no grips or trim handles and keeps no room f
   expect(await view.evaluate((v) => v.shadowRoot!.querySelectorAll(".grip").length)).toBe(0);
   await view.locator(".plot").hover();
   const box = (await view.locator(".plot").boundingBox())!;
-  await page.mouse.move(await xOf(view, 376_848_682), box.y + box.height * 0.55);
+  await page.mouse.move(await xOf(view, 376_848_682), box.y + (await rowMiddle(view, "SWDIO")));
   await expect(view.locator('[part="reading"]')).toContainText(/^high 4\.494\s?µs/);
 });
 
@@ -493,9 +494,9 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   // Every channel to the selection, each in its own time.
   await show(view, 376_700_000, 376_760_000);
   const box = (await view.locator(".plot canvas").boundingBox())!;
-  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height - 10);
+  await page.mouse.move(box.x + box.width * 0.3, box.y + 12);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height - 10, { steps: 6 });
+  await page.mouse.move(box.x + box.width * 0.6, box.y + 12, { steps: 6 });
   await page.mouse.up();
   const sel = (await view.evaluate((v) => (v as unknown as { selection: { start: number; end: number } }).selection))!;
   await fromPageMenu(page, "stage", "Trim every channel to the selection");
@@ -741,7 +742,7 @@ test("on the Open page, a kept span typed, trimming to the selection, and the sp
   await show(view, 377_000_000, 377_300_000);
   await view.locator(".plot").scrollIntoViewIfNeeded();
   const box = (await view.locator(".plot").boundingBox())!;
-  const axis = box.y + box.height - 10;
+  const axis = box.y + 12;
   await page.mouse.move(await xOf(view, 377_150_000), axis);
   await page.mouse.down();
   await page.mouse.move(await xOf(view, 377_290_000), axis, { steps: 6 });

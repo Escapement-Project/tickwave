@@ -31,7 +31,7 @@ const read = async (view: Locator): Promise<string> =>
 async function labels(page: Page, view: Locator, x: number, wait = 0): Promise<string[]> {
   const box = (await view.locator(".plot").boundingBox())!;
   const out: string[] = [];
-  for (let y = box.y + 4; y < box.y + box.height - 20; y += 6) {
+  for (let y = box.y + 28; y < box.y + box.height; y += 6) {
     await page.mouse.move(x, y);
     if (wait) await page.waitForTimeout(wait);
     if (await probe(view).isVisible()) out.push(await read(view));
@@ -47,7 +47,7 @@ test("a digital pulse beside the pointer: its level and width, its period, frequ
   expect(seen).toContain("low 627 ns\nperiod 1.274 µs\nduty 50.78 %\n784.9 kHz\n1/width 1.595 MHz");
 });
 
-test("in a taller row the width and the period sit on their spans, and the label under the row keeps the rest", async ({ page }) => {
+test("in a taller row the width and the period sit on their spans, and the label beside the row keeps the rest", async ({ page }) => {
   await page.goto(`${VIEW}?open`);
   const view = page.locator("#v");
   await settle(view, 376_718_800, 376_721_600);
@@ -65,8 +65,8 @@ test("in a taller row the width and the period sit on their spans, and the label
   expect(text).toBe("duty 50.78 %\n784.9 kHz\n1/width 1.595 MHz");
   // Clear of the row it reads, and centred under the pulse, from its start to the edge closing its period.
   const label = (await probe(view).boundingBox())!;
-  const rowEnd = (await view.locator('[part="row-handle"]').first().boundingBox())!;
-  expect(label.y).toBeGreaterThanOrEqual(rowEnd.y + rowEnd.height / 2);
+  const [top, end] = await rowSpan(view, 0);
+  expect(label.y >= end || label.y + label.height <= top, JSON.stringify([label, top, end])).toBe(true);
   const middle = ((await xOf(view, 376_719_436)) + (await xOf(view, 376_720_710))) / 2;
   expect(Math.abs(label.x + label.width / 2 - middle)).toBeLessThan(1.5);
 });
@@ -76,24 +76,22 @@ test("where the plot is too short for the label's lines, it goes over the time a
   const view = page.locator("#v");
   // SWCLK, the upper row: its low pulse from 376,719,436 to 376,720,063.
   await settle(view, 376_719_200, 376_721_000);
-  const [swclkEnd, swdioEnd] = await Promise.all([0, 1].map(async (i) => {
-    const b = (await view.locator('[part="row-handle"]').nth(i).boundingBox())!;
-    return b.y + b.height / 2;
-  }));
+  const middleOf = async (i: number) => (await rowSpan(view, i)).reduce((a, b) => a + b) / 2;
+  const [rowsTop] = await rowSpan(view, 0);
   const p = (await view.locator(".plot").boundingBox())!;
   const inside = (l: { y: number; height: number }) => l.y >= p.y && l.y + l.height <= p.y + p.height;
-  await page.mouse.move(await xOf(view, 376_719_700), (p.y + swclkEnd) / 2 - 4);
+  await page.mouse.move(await xOf(view, 376_719_700), await middleOf(0));
   await expect(probe(view)).toContainText("low 627 ns");
   expect(await probe(view).innerText()).toMatch(/^low 627\sns, period /);
   let label = (await probe(view).boundingBox())!;
-  expect(label.y).toBeGreaterThanOrEqual(swdioEnd - 1);
+  expect(label.y + label.height).toBeLessThanOrEqual(rowsTop + 1);
   expect(inside(label)).toBe(true);
   // SWDIO, the lower row: its high pulse from 376,846,682 to 376,851,176.
   await settle(view, 376_845_000, 376_853_000);
-  await page.mouse.move(await xOf(view, 376_848_000), (swclkEnd + swdioEnd) / 2);
+  await page.mouse.move(await xOf(view, 376_848_000), await middleOf(1));
   await expect(probe(view)).toContainText("high 4.494 µs");
   label = (await probe(view).boundingBox())!;
-  expect(label.y).toBeGreaterThanOrEqual(swdioEnd - 1);
+  expect(label.y + label.height).toBeLessThanOrEqual(rowsTop + 1);
   expect(inside(label)).toBe(true);
 });
 
@@ -377,11 +375,11 @@ test("in a tall row whose top has scrolled under the stuck toolbar, the label st
   await scrollPage(page, plot.y - bar.height + 100);
   const stuck = (await view.locator(".toolbar").boundingBox())!;
   expect(stuck.y).toBe(0);
-  // The pointer in V, just under the toolbar and just past the pause, which leaves room for the
-  // label at its height: that would reach up under the toolbar.
-  await page.mouse.move(await xOf(view, 2_006_000), stuck.height + 4);
+  // The pointer in V, just under the axis kept under the toolbar and just past the pause, which
+  // leaves room for the label at its height: that would reach up over the axis.
+  await page.mouse.move(await xOf(view, 2_006_000), stuck.height + 24 + 4);
   await expect(probe(view)).toBeVisible();
-  expect((await probe(view).boundingBox())!.y).toBeGreaterThanOrEqual(stuck.height);
+  expect((await probe(view).boundingBox())!.y).toBeGreaterThanOrEqual(stuck.height + 24);
 });
 
 test("a plot of one short row reads over the time axis, on one line", async ({ page }) => {
@@ -395,10 +393,10 @@ test("a plot of one short row reads over the time axis, on one line", async ({ p
   await expect(probe(view)).toContainText("low 627 ns");
   expect(await probe(view).innerText()).toMatch(/^low 627\sns, period /);
   const label = (await probe(view).boundingBox())!;
-  // Over the axis band, the plot's last 24 px, inside the plot.
+  // Over the axis band, the plot's first 24 px, inside the plot.
   const middle = label.y + label.height / 2;
-  expect(middle).toBeGreaterThan(p.y + p.height - 24);
-  expect(label.y + label.height).toBeLessThanOrEqual(p.y + p.height);
+  expect(middle).toBeLessThan(p.y + 24);
+  expect(label.y).toBeGreaterThanOrEqual(p.y);
 });
 
 test("in a tall view inside a box that scrolls, the label stays inside what the box shows", async ({ page }) => {
@@ -479,16 +477,16 @@ async function canvasIn(view: Locator, r: { x: number; y: number; width: number;
   }, r);
 }
 
-/** Row `i`'s top and bottom, from the handles at the rows' lower edges. */
+/** Row `i`'s top and bottom, from the handle at its lower edge. */
 async function rowSpan(view: Locator, i: number): Promise<[number, number]> {
-  const ends = await view.locator('[part="row-handle"]').evaluateAll((hs) => hs.map((h) => {
+  return view.locator('[part="row-handle"]').nth(i).evaluate((h) => {
     const r = h.getBoundingClientRect();
-    return r.y + r.height / 2;
-  }));
-  return [i === 0 ? (await view.locator(".plot").boundingBox())!.y : ends[i - 1], ends[i]];
+    const end = r.y + r.height / 2;
+    return [end - Number(h.ariaValueNow), end];
+  });
 }
 
-test("a row tall enough for the label inside it isn't washed while it is read, its name lit; a short row is washed", async ({ page }) => {
+test("a row tall enough for the label inside it isn't washed while it is read; a short row is washed", async ({ page }) => {
   await page.goto(INKED("height: 1600px"));
   const view = page.locator("#v");
   await settle(view, 0, 2_880_000);
@@ -497,23 +495,16 @@ test("a row tall enough for the label inside it isn't washed while it is read, i
   const [iTop, iEnd] = await rowSpan(view, 1);
   await scrollPage(page, (iTop + iEnd) / 2 - page.viewportSize()!.height / 2);
   const p = (await view.locator(".plot").boundingBox())!;
-  // A band along the row's top, left of the pointer and its point mark; and the ink in the name's
-  // place.
+  // A band along the row's top, left of the pointer and its point mark.
   const edge = async (i: number) => {
     const [top] = await rowSpan(view, i);
-    return canvasIn(view, { x: p.x + 100, y: top + 5, width: 200, height: 4 });
-  };
-  const named = async (i: number) => {
-    const [top, end] = await rowSpan(view, i);
-    return (await canvasIn(view, { x: p.x, y: top, width: 40, height: end - top })).ink;
+    return canvasIn(view, { x: p.x + 240, y: top + 5, width: 200, height: 4 });
   };
   const [iEdge, dioEdge] = [await edge(1), await edge(4)];
-  expect(await named(1)).toBe(0);
   const [top, end] = await rowSpan(view, 1);
   await page.mouse.move(p.x + p.width / 3, (top + end) / 2);
   await expect(probe(view)).toContainText("mA");
   expect((await edge(1)).alphas).toBe(iEdge.alphas);
-  expect(await named(1)).toBeGreaterThan(0);
   // DIO0 is washed while read, all across, not only where the pulse's marks draw.
   await scrollPage(page, (await rowSpan(view, 4))[0] - page.viewportSize()!.height / 2);
   const [dTop, dEnd] = await rowSpan(view, 4);

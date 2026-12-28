@@ -3,6 +3,7 @@
 
 import { test, expect, type Page, type Locator } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { rowMiddle } from "./rows.ts";
 import { blockRows, layout, leaves, levelRows, partRows, range } from "../test/layout.ts";
 
 /** Records every tickwave-ready by element id, from before the page's own scripts run. */
@@ -69,6 +70,8 @@ async function open(page: Page, opts: { reduced?: boolean } = {}): Promise<void>
 
 /** The element's own plot box, for pointer coordinates. */
 const plotOf = (view: Locator) => view.locator(".plot");
+/** A place just right of a wide view's names, from its plot box's left. */
+const PLOT = 236;
 
 /**
  * Listens for the element's next `type` event and returns a reader of its detail. The listener is
@@ -243,8 +246,8 @@ test("a failed read's notice goes once the read is asked again and lands", async
   // After the wait before asking again, a redraw asks, and the read lands.
   await page.waitForTimeout(3200);
   const box = (await view.locator("canvas").boundingBox())!;
-  await page.mouse.move(box.x + 100, box.y + box.height / 2);
-  await page.mouse.move(box.x + 140, box.y + box.height / 2);
+  await page.mouse.move(box.x + 300, box.y + box.height / 2);
+  await page.mouse.move(box.x + 340, box.y + box.height / 2);
   await expect(notice).toBeHidden({ timeout: 10_000 });
 });
 
@@ -566,9 +569,9 @@ test.describe("the identify view", () => {
     const view = page.locator("#identify");
     const box = (await plotOf(view).boundingBox())!;
     const readout = view.locator(".readout");
-    // The last row's middle: every edge is between them, as in the drag below.
-    const row = box.y + box.height - 26 - 14;
-    const [left, right] = [box.x + 70, box.x + box.width - 12];
+    // A row's middle: every edge is between them, as in the drag below.
+    const row = box.y + (await rowMiddle(view, "SWDIO"));
+    const [left, right] = [box.x + PLOT, box.x + box.width - 12];
     await page.mouse.click(left, row);
     await page.mouse.click(right, row);
     for (const word of ["A ", "B ", "Δt "]) await expect(readout).toContainText(word);
@@ -600,7 +603,7 @@ test.describe("the identify view", () => {
     const view = page.locator("#identify");
     const box = (await plotOf(view).boundingBox())!;
     const hint = view.locator(".hint");
-    const [axis, row] = [box.y + box.height - 10, box.y + box.height - 26 - 14];
+    const [axis, row] = [box.y + 12, box.y + (await rowMiddle(view, "SWDIO"))];
     await page.mouse.move(box.x + 300, row);
     await page.mouse.move(box.x + 300, axis);
     await expect(hint).toHaveText("Drag along the time axis, or Shift-drag on the plot, to select a span");
@@ -621,8 +624,8 @@ test.describe("the identify view", () => {
     const box = (await plotOf(view).boundingBox())!;
     const selected = await nextEvent(view, "tickwave-select");
     // Every edge is between 376.7 ms and 389.8 ms of 523.6 ms; drag across nearly the whole axis.
-    const y = box.y + box.height - 10;
-    await page.mouse.move(box.x + 70, y);
+    const y = box.y + 12;
+    await page.mouse.move(box.x + PLOT, y);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2, y, { steps: 4 });
     await page.mouse.move(box.x + box.width - 12, y, { steps: 4 });
@@ -642,7 +645,7 @@ test.describe("the identify view", () => {
     await page.mouse.down();
     await page.mouse.move(box.x + 600, y, { steps: 4 });
     await page.mouse.up();
-    const row = box.y + box.height - 26 - 14;
+    const row = box.y + (await rowMiddle(view, "SWDIO"));
     await page.mouse.click(box.x + 250, row);
     await page.mouse.click(box.x + 420, row);
     await page.mouse.move(box.x + 700, row);
@@ -655,7 +658,7 @@ test.describe("the identify view", () => {
       const dpr = canvas.width / canvas.clientWidth;
       const hex = getComputedStyle(document.documentElement).getPropertyValue("--ink").trim();
       const ink = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-      const y0 = Math.round((canvas.clientHeight - 18) * dpr);
+      const y0 = Math.round(6 * dpr);
       const data = canvas.getContext("2d")!.getImageData(Math.round(445 * dpr), y0, Math.round(145 * dpr), Math.round(14 * dpr)).data;
       let n = 0;
       for (let i = 0; i < data.length; i += 4) if (data[i] === ink[0] && data[i + 1] === ink[1] && data[i + 2] === ink[2] && data[i + 3] > 200) n++;
@@ -682,8 +685,8 @@ test.describe("the identify view", () => {
       };
     });
     const selected = await nextEvent(view, "tickwave-select");
-    const y = box.y + box.height - 10;
-    await page.mouse.move(box.x + 70, y);
+    const y = box.y + 12;
+    await page.mouse.move(box.x + PLOT, y);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width - 12, y, { steps: 8 });
     await page.mouse.up();
@@ -754,7 +757,7 @@ test.describe("the identify view", () => {
     const view = page.locator("#identify");
     const box = (await plotOf(view).boundingBox())!;
     const x = Math.round(box.x + box.width * 0.7);
-    const y = Math.round(box.y + 60);
+    const y = Math.round(box.y + (await rowMiddle(view, "SWCLK")));
     const at = (x: number) => view.evaluate((v, x) => (v as unknown as { tickAt(x: number): number }).tickAt(x), x);
     const win = () => view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
     const before = await at(x);
@@ -854,7 +857,7 @@ test.describe("at 390 on a touch screen", () => {
     await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
     await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
     const box = (await view.locator(".plot").boundingBox())!;
-    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height - 10);
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + 12);
     await expect(view.locator(".hint")).toHaveText("Drag along the time axis, or Shift-drag on the plot, to select a span");
     await expect(view.locator(".hint")).toHaveClass(/shown/);
   });

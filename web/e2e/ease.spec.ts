@@ -5,6 +5,7 @@
 // sequence.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { rowMiddle } from "./rows.ts";
 
 const VIEW = "/e2e/pages/view.html?open&src=fixtures/";
 
@@ -475,15 +476,15 @@ test("a step after three draws longer than a frame at 60 Hz jumps, an ease whose
   // One draw over a frame, and then two, as a pointer moving from row to row draws: the next step
   // still eases.
   const box = (await view.locator(".plot").boundingBox())!;
-  for (const ys of [[0.25], [0.75, 0.25]]) {
+  for (const rows of [["SWCLK"], ["SWDIO", "SWCLK"]]) {
     await slow(20);
-    for (const y of ys) {
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height * y);
+    for (const row of rows) {
+      await page.mouse.move(box.x + box.width / 2, box.y + (await rowMiddle(view, row)));
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     }
-    expect(await page.evaluate(() => (window as unknown as { e2eSlow: number }).e2eSlow)).toBe(ys.length);
+    expect(await page.evaluate(() => (window as unknown as { e2eSlow: number }).e2eSlow)).toBe(rows.length);
     await slow(0);
-    expect(await step(ys.length === 1 ? "+" : "-")).toBeGreaterThanOrEqual(3);
+    expect(await step(rows.length === 1 ? "+" : "-")).toBeGreaterThanOrEqual(3);
   }
 });
 

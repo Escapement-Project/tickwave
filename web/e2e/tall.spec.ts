@@ -75,7 +75,7 @@ for (const element of ["view", "inset"] as const) {
     await page.locator("#many").evaluate((v) => v.addEventListener("tickwave-select", (e) => ((window as unknown as { edges: unknown }).edges = (e as CustomEvent<{ edges: unknown }>).detail.edges)));
     // The channels' names, over the plot, take the page's first screens.
     const plot = page.locator('#many [part="plot"]');
-    await plot.hover({ position: { x: 200, y: 100 } });
+    await plot.hover({ position: { x: 300, y: 100 } });
     const box = (await plot.boundingBox())!;
     await page.keyboard.down("Shift");
     await page.mouse.down();

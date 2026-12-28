@@ -31,12 +31,14 @@ export interface ScaleRow {
   ended(): void;
   /** Fits the traces to the values they show. */
   fit(): void;
+  /** A press that moved nothing, or Enter, where they do more than leave the scale or fit it. */
+  press?(): void;
 }
 
 /**
  * The scale over `row`'s labels. Ctrl or Cmd with the wheel zooms its values about the pointer, a
  * drag moves them, two fingers zoom them, and a double click fits them. Up and down move them,
- * plus and minus zoom, Enter fits and Home shows the whole range.
+ * plus and minus zoom, Enter fits, or does what a press does, and Home shows the whole range.
  */
 export function valueScale(row: ScaleRow): HTMLElement {
   const s = Object.assign(document.createElement("div"), { className: "scale", tabIndex: 0 });
@@ -96,6 +98,7 @@ export function valueScale(row: ScaleRow): HTMLElement {
     if (pointers.size > 0) return;
     s.classList.remove("dragging");
     if (moved) row.ended();
+    else if (e.type === "pointerup") row.press?.();
     moved = false;
   };
   s.addEventListener("pointerup", end);
@@ -134,7 +137,7 @@ export function valueScale(row: ScaleRow): HTMLElement {
     else if (e.key === "ArrowDown") row.set(moveEach(t.ranges, t.limits, e.shiftKey ? 0.5 : 0.125), "step");
     else if (e.key === "+" || e.key === "=") row.set(zoomEach(t.ranges, t.limits, 0.5, 1 / 1.6), "step");
     else if (e.key === "-" || e.key === "_" || e.key === "−") row.set(zoomEach(t.ranges, t.limits, 0.5, 1.6), "step");
-    else if (e.key === "Enter") row.fit();
+    else if (e.key === "Enter") (row.press ?? row.fit).call(row);
     else if (e.key === "Home") row.set(null, "now");
     else return;
     e.preventDefault();

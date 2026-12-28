@@ -6,7 +6,7 @@
 
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { boxAt, drawTracks, HIT_PX, laidOut, LANE_PX, PALE, stoppedAt, trackGutter, windowLayout, type Box, type DrawTracks, type TrackRow, type TrackSpec } from "../src/render/decoded.ts";
+import { boxAt, drawTracks, HIT_PX, laidOut, LANE_PX, PALE, stacked, stoppedAt, trackGutter, windowLayout, type Box, type DrawTracks, type TrackRow, type TrackSpec } from "../src/render/decoded.ts";
 import { squeezeFor } from "../src/render/fit.ts";
 import type { DensityRow, ItemAnswer, LaneAnswer } from "../src/decode/protocol.ts";
 import type { Palette } from "../src/palette.ts";
@@ -63,6 +63,9 @@ function recorder(): { ctx: CanvasRenderingContext2D; fills: Fill[]; texts: Text
 
 const palette = { ink: "#111", ink2: "#555", hair: "#999", rule: "#ccc", page: "#fff", wash: "#eee", attention: "#a00", trace: "#111", night: false } as unknown as Palette;
 
+/** The one analysis's track, its rows under each other as an inset has them. */
+const tracked = (spec: TrackSpec): TrackRow => ({ analysis: 0, spec, places: stacked(spec, 0), listed: false });
+
 /** One track of one lane drawn zoomed out, its columns `per` ticks wide from tick 0 holding
  * `counts`, on a 1 GHz axis; the band's fills, by column. */
 function bands(counts: number[], per: number, provisional = false): Fill[] {
@@ -74,7 +77,7 @@ function bands(counts: number[], per: number, provisional = false): Fill[] {
 function drawn(rows: DensityRow[], lanes: number, parts: boolean, per: number, provisional = false): Fill[] {
   const { ctx, fills } = recorder();
   const count = rows[0].counts.length;
-  const row: TrackRow = { analysis: 0, spec: { id: "swd", label: "SWD", lanes, bits: parts ? [["bits", rows.map((r) => r.lane)]] : [], rows: [], spans: [], roles: [] }, top: 0, height: (lanes + Number(parts)) * LANE_PX };
+  const row = tracked({ id: "swd", label: "SWD", lanes, bits: parts ? [["bits", rows.map((r) => r.lane)]] : [], rows: [], spans: rows.flatMap((r) => (r.lanes > 1 ? [[r.lane, r.lanes] as const] : [])), roles: [] });
   const lane: LaneAnswer = {
     analysis: 0,
     settled: null,
@@ -89,7 +92,7 @@ function drawn(rows: DensityRow[], lanes: number, parts: boolean, per: number, p
   const d: DrawTracks = {
     ctx,
     palette,
-    rows: [{ ...row, alpha: 1 }],
+    rows: [row],
     answers: [{ lane, columns: { x0: 0, per, count } }],
     plotLeft: 0,
     plotRight: count,
@@ -191,7 +194,7 @@ function names(label: string, row: string, second: string, plotLeft: number): Ma
   const d: DrawTracks = {
     ctx,
     palette,
-    rows: [{ analysis: 0, spec, top: 0, height: 2 * LANE_PX, alpha: 1 }],
+    rows: [tracked(spec)],
     answers: [null],
     plotLeft,
     plotRight: plotLeft + 200,
@@ -225,7 +228,7 @@ test("a wire analysis's bits row is named in the names column, in a lane of its 
   drawTracks({
     ctx,
     palette,
-    rows: [{ analysis: 0, spec, top: 0, height: 2 * LANE_PX, alpha: 1 }],
+    rows: [tracked(spec)],
     answers: [null],
     plotLeft: 200,
     plotRight: 400,
@@ -253,7 +256,7 @@ test("two lines' words at once draw their bits a row each, and a track cut to on
     const said: [string, number][] = [];
     ctx.fillText = (text, _x, y) => { said.push([text, Math.floor(y / LANE_PX)]); };
     drawTracks({
-      ctx, palette, rows: [{ analysis: 0, spec, top: 0, height: 5 * LANE_PX, alpha: 1 }],
+      ctx, palette, rows: [tracked(spec)],
       answers: [{ lane, columns: { x0: 0, per: 1, count: 2 } }],
       plotLeft: 200, plotRight: 300, dpr: 1, view: { start: 0, end: 100 },
       timebase: { num: 1_000_000_000, den: 1 }, xAt: (t) => 200 + xAt(t), measure,
@@ -276,7 +279,7 @@ test("an item's bits are outlined as its box is, as zoomed out both rows are fil
   const word: ItemAnswer = { ...item(0, 0, 10, 90), parts: [{ start: 10, end: 90, role: null, texts: ["", "", ""], elements: null }] };
   const { ctx, strips } = recorder();
   drawTracks({
-    ctx, palette, rows: [{ analysis: 0, spec, top: 0, height: 2 * LANE_PX, alpha: 1 }],
+    ctx, palette, rows: [tracked(spec)],
     answers: [{ lane: answer([word]), columns: { x0: 0, per: 1, count: 100 } }],
     plotLeft: 0, plotRight: 100, dpr: 1, view: { start: 0, end: 100 },
     timebase: { num: 1_000_000_000, den: 1 }, xAt: (t) => t, measure,
@@ -285,6 +288,47 @@ test("an item's bits are outlined as its box is, as zoomed out both rows are fil
   const picture = painted(strips, 2 * LANE_PX);
   assert.ok(picture.slice(0, LANE_PX).some((line) => line !== ""), "the box is drawn");
   assert.deepEqual(picture.slice(LANE_PX), picture.slice(0, LANE_PX));
+});
+
+/** The boxes and the words of `items`, all of one row `height` px high, drawn as a view's row draws
+ * them, or an inset's: a tick a pixel, every character 7 px. */
+function inRow(items: ItemAnswer[], listed: boolean, height = 40): { boxes: Box[]; texts: [string, number][] } {
+  const { ctx, texts } = recorder();
+  const spec: TrackSpec = { id: "swd", label: "", lanes: 2, bits: [], rows: [], spans: [[0, 2]], roles: [] };
+  const boxes = drawTracks({
+    ctx, palette, rows: [{ analysis: 0, spec, places: listed ? [{ lane: 0, lanes: 2, bits: null, top: 100, height }] : stacked(spec, 100), listed }],
+    answers: [{ lane: answer(items), columns: { x0: 0, per: 1, count: 400 } }],
+    plotLeft: 0, plotRight: 400, dpr: 1, view: { start: 0, end: 400 },
+    timebase: { num: 1_000_000_000, den: 1 }, xAt: (t) => t, measure,
+    font: () => "", labelPx: 12, openMark: true, roleColour: () => null, selected: null,
+  });
+  return { boxes, texts: texts.map((t) => [t.text, t.x]) };
+}
+
+test("a view's row gives its whole height to an item alone, and shares it between those that overlap", () => {
+  const { boxes } = inRow([item(0, 0, 0, 50), item(0, 1, 40, 90), item(0, 0, 80, 120), item(0, 0, 200, 250)], true);
+  const spans = boxes.map((b) => [b.y0, b.y1]);
+  // The third overlaps the second alone, and still keeps to its lane: the three share one height.
+  assert.deepEqual([spans[0], spans[2]], [spans[0], spans[0]]);
+  assert.ok(spans[0][1] <= spans[1][0] && spans[0][0] >= 100 && spans[1][1] <= 140, `the first two apart, inside the row: ${JSON.stringify(spans)}`);
+  assert.deepEqual([spans[3][0] + spans[3][1], spans[3][1] - spans[3][0]], [240, 22], "the last alone, in the row's middle");
+});
+
+test("items that overlap each keep their words in a row high enough for both, and in a lower one neither's run into its outline", () => {
+  const items = [{ ...item(0, 0, 0, 90), labels: ["one"] }, { ...item(0, 1, 60, 190), labels: ["two"] }];
+  assert.deepEqual(inRow(items, true).texts.map(([text]) => text), ["one", "two"]);
+  assert.deepEqual(inRow(items, true, 32).texts, []);
+  assert.deepEqual(inRow(items.slice(0, 1), true, 32).texts.map(([text]) => text), ["one"]);
+});
+
+test("a box too narrow for its words has them beside it where nothing begins before they end, and an inset's has none there", () => {
+  const says = (start: number, end: number, ...labels: string[]): ItemAnswer => ({ ...item(0, 0, start, end), labels });
+  // "Read 0x48" takes 63 px, "0x48" 28.
+  const items = [says(10, 14, "Read 0x48", "0x48"), says(60, 64, "Read 0x48", "0x48"), says(80, 84, "Read 0x48", "0x48"), says(200, 280, "Read 0x48")];
+  assert.deepEqual(inRow(items, true).texts, [["0x48", 17], ["Read 0x48", 87], ["Read 0x48", 203]]);
+  assert.deepEqual(inRow(items, false).texts, [["Read 0x48", 203]]);
+  // At the plot's right edge they would run past it.
+  assert.deepEqual(inRow([says(380, 384, "Read 0x48")], true).texts, []);
 });
 
 test("a track's name and its first row's keep apart in a names column narrower than they are, the track's name shown wherever the column holds it", () => {
@@ -380,7 +424,7 @@ test("an unknown end breaks the visible right border and marks it only where the
     ctx.lineTo = (x, y) => { lines.push([x, y]); };
     const lane = { ...answer([{ ...item(0, 0, start, end), open, cut, labels: ["state"] }]), provisional };
     const boxes = drawTracks({
-      ctx, palette, rows: [{ analysis: 0, spec: SESSIONS, top: 0, height: SESSIONS.lanes * LANE_PX, alpha: 1 }],
+      ctx, palette, rows: [tracked(SESSIONS)],
       answers: [{ lane, columns: { x0: 0, per: 1, count: 100 } }],
       plotLeft: 0, plotRight: 100, dpr: 1, view: { start: 0, end: 100 },
       timebase: { num: 1_000_000_000, den: 1 }, xAt: (t) => t, measure,
@@ -423,7 +467,7 @@ test("a row of more than one lane is bracketed beside the plot down its lanes, n
     drawTracks({
       ctx,
       palette,
-      rows: [{ analysis: 0, spec, top: 0, height: spec.lanes * LANE_PX, alpha: 1 }],
+      rows: [tracked(spec)],
       answers: [null],
       plotLeft: 200,
       plotRight: 400,
@@ -488,7 +532,7 @@ test("a crowded track draws its summary rows' items as boxes beside its other ro
     const d: DrawTracks = {
       ctx,
       palette,
-      rows: [{ analysis: 0, spec: SESSIONS, top: 0, height: SESSIONS.lanes * LANE_PX, alpha: 1 }],
+      rows: [tracked(SESSIONS)],
       answers: [{ lane, columns: { x0: 0, per: 25, count: 4 } }],
       plotLeft: 0,
       plotRight: 100,
@@ -537,17 +581,21 @@ test("a box a pixel wide is found a few pixels beside it; a box under the pointe
   assert.equal(boxAt([box(100, 101, 30, 54)], 102, 10), null);
 });
 
-/** The fills over a track's whole height, by x and width: the hatch's own wash and the lost wash. */
+/** The fills over every row of a track, by x and width: the hatch's own wash and the lost wash. */
 function washes(lane: Partial<LaneAnswer>): { hatched: number[][]; lost: number[][] } {
   const { ctx, fills } = recorder();
   const height = SESSIONS.lanes * LANE_PX;
   drawTracks({
-    ctx, palette, rows: [{ analysis: 0, spec: SESSIONS, top: 0, height, alpha: 1 }],
+    ctx, palette, rows: [tracked(SESSIONS)],
     answers: [{ lane: { ...answer([item(0, 0, 0, 20)]), ...lane }, columns: { x0: 0, per: 1, count: 100 } }],
     plotLeft: 0, plotRight: 100, dpr: 1, view: { start: 0, end: 100 }, timebase: { num: 1_000_000_000, den: 1 },
     xAt: (t) => t, measure: () => 0, font: () => "", labelPx: 12, openMark: true, roleColour: () => null, selected: null,
   });
-  const over = (style: string) => fills.filter((f) => f.style === style && f.h === height).map((f) => [f.x, f.w]);
+  const over = (style: string) => {
+    const heights = new Map<string, number>();
+    for (const f of fills) if (f.style === style) heights.set(`${f.x} ${f.w}`, (heights.get(`${f.x} ${f.w}`) ?? 0) + f.h);
+    return [...heights].flatMap(([at, h]) => (h === height ? [at.split(" ").map(Number)] : []));
+  };
   return { hatched: over(palette.ink2), lost: over(palette.wash) };
 }
 
@@ -594,7 +642,7 @@ function pictured(view: Window, windows: Window[], crowded: Window[] = []): { bo
   const [last, ...layers] = answered;
   const spec: TrackSpec = { id: "swd", label: "", lanes: 1, bits: [["bits", [0]]], rows: [], spans: [], roles: [] };
   const boxes = drawTracks({
-    ctx, palette, rows: [{ analysis: 0, spec, top: 0, height: 2 * LANE_PX, alpha: 1 }],
+    ctx, palette, rows: [tracked(spec)],
     answers: last.answers, kept: layers.length > 0 ? { layers, under: last.window } : null,
     plotLeft: 0, plotRight: (view.end - view.start) * 4, dpr: 1, view, timebase: { num: 1_000_000_000, den: 1 },
     xAt: (t) => (t - view.start) * 4, measure: () => 1, font: () => "", labelPx: 12, openMark: true, roleColour: () => null, selected: null,

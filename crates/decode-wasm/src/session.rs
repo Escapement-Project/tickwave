@@ -22,7 +22,7 @@ use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::{
     END_UNKNOWN, Found, Index, Kept, Lanes, READ_AT_MOST, Row, candidates, driver_paint,
-    every_cell, hover, label, named_texts, part_texts, spans, summary_rows, unknown_end, wrapped,
+    every_cell, hover, label, named_texts, part_texts, summary_rows, unknown_end, wrapped,
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -436,14 +436,6 @@ impl Session {
         let def = r.host.definition(lane.id);
         let bound = r.host.settings(lane.id);
         let (lanes, rows) = lane.schema.layout();
-        let mut named: Vec<(usize, &str)> = (lane.schema.kinds.iter().zip(&rows))
-            .filter_map(|(kind, l)| Some((l.start, lane.schema.rows.get(kind.row)?.as_ref())))
-            .collect();
-        named.sort_unstable();
-        named.dedup();
-        // Each row of more than one lane, named or not, by its first lane and its lanes.
-        let spans: Vec<(usize, usize)> =
-            (spans(&rows).iter()).map(|l| (l.start, l.len())).collect();
         // Each row that draws its items' parts and bits, by its name and the first lane of each row
         // whose items' it draws.
         let wire = lane.reads.is_none();
@@ -498,6 +490,7 @@ impl Session {
             .map(|(kind, name)| json!([kind.0, name]))
             .collect();
         let roles: Vec<&str> = lane.schema.roles.iter().map(|r| r.as_ref()).collect();
+        let (listed, lead) = listed(&lane.schema, wire);
         let (from, why) = match r.origin(k) {
             Origin::Record => ("record", None),
             Origin::Pass(why) => ("pass", Some(why)),
@@ -510,9 +503,10 @@ impl Session {
             "reads": lane.reads,
             "lanes": lanes,
             "bits": bits,
-            "rows": named,
-            "spans": spans,
+            "listed": listed,
+            "lead": lead,
             "kinds": kinds,
+            "kindLanes": rows.iter().map(|l| l.start).collect::<Vec<_>>(),
             "roles": roles,
             "texts": texts,
             "inputs": inputs,
@@ -2064,6 +2058,23 @@ fn bound(
     )
 }
 
+/// Each row of `schema` as a view lists it: its first lane, its lanes, its name and the bits row
+/// that draws its items', on a `wire` analysis; and the place of the one that stands for it.
+fn listed(schema: &Schema, wire: bool) -> (Vec<Json>, usize) {
+    let (_, lanes) = schema.layout();
+    let mut rows: Vec<(usize, usize, usize)> = (schema.kinds.iter().zip(&lanes))
+        .map(|(kind, l)| (kind.row, l.start, l.len()))
+        .collect();
+    rows.sort_unstable();
+    rows.dedup();
+    let lead = rows.iter().position(|(row, ..)| *row == schema.lead);
+    let row = |&(row, start, lanes): &(usize, usize, usize)| {
+        let bits = schema.bits_row(row).filter(|_| wire);
+        json!([start, lanes, schema.rows.get(row), bits])
+    };
+    (rows.iter().map(row).collect(), lead.unwrap_or(0))
+}
+
 /// Row `row` of a List as the page takes one: the item it selects, and where that starts and ends
 /// on the axis.
 fn row_json(id: Id, row: &Row, map: &Mapping, start: Tick, end: Option<Tick>) -> Json {
@@ -2379,5 +2390,20 @@ mod tests {
         item.seqs[0].1[0].value = 0xA5;
         assert_eq!(first(&item, 2.0), Json::Null, "10 points for two digits");
         assert_eq!(first(&item, 1.0), "A5");
+    }
+
+    /// A schema's second row holds no kind, so its third is the second listed.
+    #[test]
+    fn a_schemas_rows_are_listed_in_order_with_the_one_that_stands_for_it() {
+        let schema = Schema::new(vec![
+            KindDecl::new("byte").with_row(2).with_lanes(3),
+            KindDecl::new("rate"),
+        ])
+        .with_rows(["rate", "unused", "bytes"])
+        .with_lead(2);
+        let rows = vec![json!([0, 1, "rate", 0]), json!([1, 3, "bytes", 0])];
+        assert_eq!(listed(&schema, true), (rows, 1));
+        let (stacked, _) = listed(&schema, false);
+        assert_eq!(stacked[1], json!([1, 3, "bytes", null]));
     }
 }
