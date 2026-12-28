@@ -577,8 +577,8 @@ command, or every recording on the page, with a crash.
 `tickwave decode` and `render` take a decoder on the command line, with no recipe file:
 `tickwave decode x.sr -d uart:line=D5,baud=115200`. Give `-d` once for each decoder; one that reads
 another's output reads the one before it. `tickwave decoders` lists them, and `tickwave decoders
-uart` says what one takes and gives a line to copy. For Rust hosts, `Recording::with_analyses` puts
-analyses in place of the bundled sidecar's.
+uart` says what one takes and what it finds, and gives a line to copy, and the `[[decode]]` table for a
+sidecar. For Rust hosts, `Recording::with_analyses` puts analyses in place of the bundled sidecar's.
 
 `tickwave decode --list` writes what a decoder reads: a line of text at a time for a UART, a transfer
 at a time with its bytes for a bus such as I2C or SPI, and for the others an item a line, with its

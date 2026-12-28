@@ -833,8 +833,9 @@ tickwave decode boot.sr -d uart:line=TX --list
 ```
 
 `-d` names the decoder, then after a colon its channels and settings: `-d uart:line=TX,baud=9600`.
-`tickwave decoders` lists the decoders, and `tickwave decoders uart` says what the UART one takes,
-with a `-d` to copy. [The decoders](decoders.md) says what each one needs.
+`tickwave decoders` lists the decoders, and `tickwave decoders uart` says what the UART one takes and
+what it finds, with a `-d` to copy, and the same as a table for a sidecar. [The decoders](decoders.md)
+says what each one needs.
 
 - **You can leave the channels out** if they have the names the decoder looks for. `-d swd` finds
   SWCLK and SWDIO, and a line says what it took.
