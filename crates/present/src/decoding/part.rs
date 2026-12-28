@@ -8,7 +8,125 @@ use super::Running;
 use crate::find::RowsOf;
 use escapement_tickwave_decode::{KindId, Store};
 
+/// A list of no more rows than this has them all, however much is decoded for them.
+const FEW: u64 = 1 << 12;
+/// How many rows a longer one has on either side of those in sight, and how many bytes of text, of
+/// which a line takes many.
+const ROWS: u64 = 1 << 11;
+const BYTES: u64 = 1 << 15;
+
+/// Which of `len` rows decoded over `at`, a part of the list of `of`, start in it and have all come,
+/// and as much of `at` as those are all of; None where that is nothing. `start` is where one starts
+/// on the axis, and `open` whether its item has yet to end. A line of text, where they are `lines`,
+/// may have begun before the part, and go on after it. While not `all` of the part is decoded, the
+/// last row there may not be all of itself.
+pub fn rows_in(
+    (at, of): (Range<i64>, &Range<i64>),
+    len: usize,
+    (lines, all): (bool, bool),
+    start: impl Fn(usize) -> i64,
+    open: impl Fn(usize) -> bool,
+) -> Option<(Range<usize>, Range<i64>)> {
+    if !all && len == 0 {
+        return None;
+    }
+    let from = |at: i64| {
+        let (mut lo, mut hi) = (0, len);
+        while lo < hi {
+            let mid = lo.midpoint(hi);
+            match start(mid) < at {
+                true => lo = mid + 1,
+                false => hi = mid,
+            }
+        }
+        lo
+    };
+    let (mut end, mut to) = (at.end, len);
+    if !all || at.end < of.end {
+        to = from(at.end);
+        let cut = (to.saturating_sub(64)..to).find(|&k| open(k)).unwrap_or(to);
+        let cut = cut.min(to.saturating_sub(usize::from(!all || lines)));
+        if cut < to {
+            (end, to) = (start(cut), cut);
+        }
+    }
+    let first = match at.start > of.start {
+        true => from(at.start) + usize::from(lines),
+        false => 0,
+    };
+    (end > at.start).then(|| (first.min(to)..to, at.start..end))
+}
+
 impl Running {
+    /// Whether a list of `rows` in `of` has them all: their chain holds few enough items there to
+    /// decode at once, or they are few. A longer one has those around the ones in sight
+    /// (`rows_around`).
+    pub fn rows_whole(&self, rows: &RowsOf, of: &Range<i64>) -> bool {
+        let holds = match *of == (0..self.recording.length()) {
+            true => self.chain_items(rows.lane),
+            false => self.chain_held(rows.lane, of),
+        };
+        holds <= self.list_at_most || self.rows_held(rows, of) <= FEW.min(self.list_at_most)
+    }
+
+    /// The span that a long list of `rows` in `of` has the rows of while those numbered `sight` are
+    /// in sight; where its rows are bytes of text, they make its `lines`.
+    pub fn rows_around(
+        &self,
+        rows: &RowsOf,
+        of: &Range<i64>,
+        sight: &Range<u64>,
+        lines: bool,
+    ) -> Range<i64> {
+        let around = self.around(lines);
+        let total = self.rows_held(rows, of);
+        let to = sight.end.saturating_add(around).min(total);
+        self.rows_span(rows, of, sight.start.saturating_sub(around)..to)
+    }
+
+    fn around(&self, lines: bool) -> u64 {
+        (if lines { BYTES } else { ROWS }).min(self.list_at_most / 4)
+    }
+
+    /// The span to read for a part of the list of `of` in place of `at`, which came to have only
+    /// `found` of its rows: None where those will do, or are all there are. A kind counted with
+    /// others may have few where the counts say many, or none; so may a part of a line. It reaches
+    /// nine times as far, so that what was read before is little of what is.
+    pub(super) fn rows_further(
+        &self,
+        rows: &RowsOf,
+        (at, of): (&Range<i64>, &Range<i64>),
+        found: usize,
+    ) -> Option<Range<i64>> {
+        if at == of || found as u64 >= self.around(false) / 4 {
+            return None;
+        }
+        let first = self.rows_before(rows, of, at.start);
+        let held = self.rows_held(rows, at).max(self.around(false));
+        let to = first.saturating_add(held.saturating_mul(5));
+        let span = self.rows_span(rows, of, first.saturating_sub(held * 4)..to);
+        let span = span.start.min(at.start)..span.end.max(at.end);
+        Some(if span == *at { of.clone() } else { span })
+    }
+
+    /// Whether `span` (`rows_around`) has rows that `had` hasn't, enough to decode it for: while
+    /// their analysis is still counted there are a few more after every step.
+    pub fn rows_gained(
+        &self,
+        rows: &RowsOf,
+        had: &Range<i64>,
+        span: &Range<i64>,
+        lines: bool,
+    ) -> bool {
+        let more = [span.start..had.start, had.end..span.end];
+        let more = (more.iter().filter(|at| !at.is_empty())).map(|at| self.rows_held(rows, at));
+        let least = match self.done(rows.lane) {
+            Some(_) => self.around(lines) / 2,
+            None => 0,
+        };
+        more.sum::<u64>() > least
+    }
+
     /// How many items lane `k`'s chain holds in `axis`, of every analysis and parts included, by
     /// its counts so far: what decoding that comes to.
     pub fn chain_held(&self, k: usize, axis: &Range<i64>) -> u64 {
@@ -27,14 +145,19 @@ impl Running {
     }
 
     /// Whether `rows_held` is how many rows there are: once their analysis has counted all it will,
-    /// where no other kind shares a row of the schema with theirs.
+    /// where they are counted apart (`rows_apart`).
     pub fn rows_exact(&self, rows: &RowsOf) -> bool {
+        self.done(rows.lane).is_none() && self.rows_apart(rows)
+    }
+
+    /// Whether no kind that isn't among `rows` shares a row of the schema with one that is: the
+    /// counts are of those rows.
+    pub fn rows_apart(&self, rows: &RowsOf) -> bool {
         let schema = &self.lanes[rows.lane].schema;
         let row = |id: KindId| schema.kind(id).map(|kind| kind.row);
         let every = (0..schema.kinds.len()).map(|n| KindId(n as u16));
-        self.done(rows.lane).is_none()
-            && (every.filter(|id| !rows.kinds.contains(id)))
-                .all(|id| rows.kinds.iter().all(|shown| row(*shown) != row(id)))
+        (every.filter(|id| !rows.kinds.contains(id)))
+            .all(|id| rows.kinds.iter().all(|shown| row(*shown) != row(id)))
     }
 
     /// The rows of its analysis's counts that `rows` has a kind of, by their places there.

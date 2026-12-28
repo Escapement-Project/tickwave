@@ -141,8 +141,9 @@ In the web viewer, a line at the foot says what the recording holds: how many er
 decoder found, and how many notes. Press one, and its list opens over the foot at the time you're
 looking at, with a small trace beside each row of what a channel did just then. Press it again and the
 list shuts. These lists take the place of the panel and its button. Errors stand in groups by what
-went wrong, a UART's list has its text, and any list can keep to what's on screen. Where there are more
-items than a list holds, a drawing shows where they are, and you drag over the part you want.
+went wrong, a UART's list has its text, and any list can keep to what's on screen. A list has all
+a decoder found, however much that is: of a long one only the rows around those you see are decoded.
+Copy and Download still give every row.
 
 In the web viewer, press `/` to find something. It looks through every decoder's items, the notes and
 the channels' names at once, and takes a time such as "260.3 ms". N and P go to the next row of the open

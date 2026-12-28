@@ -1,5 +1,6 @@
 //! What the worker answers where a decoder broke a rule.
 
+use super::list::{Ask, Near, Shows};
 use super::{BindWith, Session, Window};
 use crate::bytes::{Fetch, Held};
 use escapement_tickwave_decode::recipe::{Entry, Registry};
@@ -12,7 +13,6 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_present::decoding::SpanFor;
 use escapement_tickwave_view::format::annotations;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -143,16 +143,6 @@ fn an_answer_says_where_its_decoder_stopped() {
             .iter()
             .filter(|i| i["start"].as_f64() >= Some(start as f64));
         assert_eq!(there.count(), items, "{start}");
-        // What the List and the Text say in place of rows.
-        let says = json!(format!("Beats stopped at 59.901\u{a0}ms: {why}"));
-        let list = s.list(0, &[], false, 0..10, None, false);
-        match start {
-            100_000 => assert_eq!((&list["says"], &list["total"]), (&says, &json!(0))),
-            _ => assert_eq!(list["says"], Value::Null, "{start}"),
-        }
-        let nothing = json!("No text here.");
-        let text = if start < 59_000 { &nothing } else { &says };
-        assert_eq!(&s.text(0, 0, 0..10, 80)["says"], text, "{start}");
     }
 
     let p = &s.progress()[0];
@@ -172,22 +162,27 @@ fn an_answer_says_where_its_decoder_stopped() {
     );
 }
 
-/// A span the List decodes for itself past the stop comes to its end, and says why it's empty.
+/// A list of what lies past the stop comes to its end, with no rows.
 #[test]
-fn a_listed_span_past_a_stop_says_so() {
+fn a_list_past_a_stop_has_no_rows() {
     let mut s = session();
     settle(&mut s);
     // The window lies before the stop, and the span past it.
     answered(&mut s, 20_000, 22_000);
-    s.list_span(SpanFor::List, 0, Some(100_000..110_000))
-        .unwrap();
+    let ask = Ask {
+        analysis: 0,
+        shows: Shows::But(vec![]),
+        of: (100_000, 110_000),
+        near: Near::Row(0),
+        seen: 10,
+    };
+    s.list_on(Some(&ask)).unwrap();
     settle(&mut s);
-    assert_eq!(s.listing()["state"], "listed");
-    let says = s.list(0, &[], false, 0..10, None, true)["says"].clone();
-    assert!(
-        says.as_str()
-            .unwrap()
-            .starts_with("Beats stopped at 59.901")
+    let at = s.listing();
+    assert_eq!(at["state"], "listed");
+    assert_eq!(
+        s.list_spans(at["n"].as_u64().unwrap(), 0),
+        Vec::<f64>::new()
     );
 }
 

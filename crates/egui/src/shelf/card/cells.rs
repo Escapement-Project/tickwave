@@ -451,15 +451,8 @@ impl Cells<'_> {
         let edge = Stroke::new(1.0, self.inks.p.rule);
         (ui.painter()).rect_stroke(rect, self.inks.corners, edge, StrokeKind::Inside);
         if let Some(cell) = view.opened.and_then(|k| self.about.cells.get(k)) {
-            let p = self.inks.p;
-            let joint = Rect::from_min_size(rect.left_bottom(), vec2(room, JOINT));
-            ui.painter().rect_filled(joint, 0.0, p.raised);
-            if let Some(open) = drawn.open {
-                let shape = curves(open, joint, joint.x_range(), (p.wash, p.ink_2));
-                ui.painter().extend(shape);
-            }
-            let tall = self.elements(ui, (joint.left_bottom(), room), cell, heights);
-            drawn.opened = JOINT + tall;
+            let from = self.joint(ui, rect, drawn.open);
+            drawn.opened = JOINT + self.elements(ui, (from, room), cell, heights);
             drawn.tall += drawn.opened;
         }
         view.laid = Some(laid);
@@ -630,6 +623,19 @@ impl Cells<'_> {
             view.opened = (view.opened != Some(k)).then_some(k);
         }
         did.acts.push(Act::Bring(cell.at.clone()));
+    }
+
+    /// Draws what joins the cell at `open`, in the box `cells`, to its elements under that; where
+    /// they are to stand.
+    fn joint(&self, ui: &Ui, cells: Rect, open: Option<Rangef>) -> Pos2 {
+        let p = self.inks.p;
+        let joint = Rect::from_min_size(cells.left_bottom(), vec2(cells.width(), JOINT));
+        ui.painter().rect_filled(joint, 0.0, p.raised);
+        if let Some(open) = open {
+            let shape = curves(open, joint, joint.x_range(), (p.wash, p.ink_2));
+            ui.painter().extend(shape);
+        }
+        joint.left_bottom()
     }
 
     /// The elements of `cell`'s sequence as a line, each over its name or its number, on the ground of

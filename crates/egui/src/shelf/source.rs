@@ -8,7 +8,7 @@ use std::ops::Range;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{KindId, Schema, grouped};
 use escapement_tickwave_present::decoding::{
-    Common, Group, Hit, Listing, Running, SearchFor, SpanFor,
+    Common, Group, Hit, Listing, Running, SearchFor, rows_in,
 };
 use escapement_tickwave_present::find::{RowsOf, typed_time};
 use escapement_tickwave_present::stretch::Stretch;
@@ -24,9 +24,6 @@ use crate::decode::{Analysis, Chosen};
 /// The most ids of an open list's items that a frame reads: more than of a window's, for the reader
 /// waits for them.
 const READ: usize = 1 << 14;
-
-/// A list of no more rows than this has them all, however much is decoded for them.
-const FEW: u64 = 1 << 12;
 
 /// What an open list has to show.
 #[derive(Default)]
@@ -152,15 +149,21 @@ pub(super) fn read(
 impl Asked {
     /// Whether the decode still has it: one it was bound again since doesn't.
     fn stands(&self, r: &Running) -> bool {
-        r.list_tab() == Some(SpanFor::List)
-            && r.list_lane() == Some(self.rows.lane)
-            && r.list_axis() == Some(&self.axis)
+        r.list_lane() == Some(self.rows.lane) && r.list_axis() == Some(&self.axis)
     }
 
     /// Whether all of its rows are there and read.
     fn ready(&self, r: &Running) -> bool {
         let index = &self.index;
         self.stands(r) && r.listed() == Some(Listing::Listed) && index.read() && index.current()
+    }
+
+    /// The span it has the rows of: more than was asked for where those were few.
+    fn at<'a>(&'a self, r: &'a Running) -> &'a Range<i64> {
+        match self.stands(r) {
+            true => r.list_reaches().unwrap_or(&self.axis),
+            false => &self.axis,
+        }
     }
 
     /// Whether it is, or comes to be, what has `rows`.
@@ -170,9 +173,9 @@ impl Asked {
 }
 
 /// What to ask the decode `r` for, for the open list over `window`: all there is, or where the
-/// decode would hold too much for that, what the span has that the reader keeps it to; and of more
-/// rows than `FEW` of that, those around the ones in sight (`long`). `counted` says whether the
-/// window only counts a lane's items. None too while the window moves, `stands` once it has not.
+/// decode would hold too much for that, what the span has that the reader keeps it to; and of too
+/// many rows of that, those around the ones in sight (`long`). `counted` says whether the window
+/// only counts a lane's items. None too while the window moves, `stands` once it has not.
 fn wants(
     state: &mut ShelfState,
     r: &Running,
@@ -200,28 +203,23 @@ fn wants(
     let now = state.asked.as_ref().filter(|a| a.stands(r));
     let was = state.long.take();
     Some(rows.zip(of).map(|((rows, text), of)| {
-        let holds = match of == whole {
-            true => r.chain_items(rows.lane),
-            false => r.chain_held(rows.lane, &of),
-        };
-        let total = r.rows_held(&rows, &of);
-        if holds <= most || total <= FEW.min(most) {
+        if r.rows_whole(&rows, &of) {
             return (rows, of);
         }
         let long = Long {
             exact: of == whole && !text && r.rows_exact(&rows),
             rows: rows.clone(),
+            total: r.rows_held(&rows, &of),
             of,
-            total,
             text,
         };
         if !was.is_some_and(|was| was.is_of(&long)) {
             state.view.reel = Reel::default();
         }
         let part = now.filter(|a| a.rows == rows);
-        let part = part.map(|a| (&a.axis, a.ready(r)));
-        let axis = (long.wants(r, &state.view.reel, part))
-            .or_else(|| Some(part?.0.clone()))
+        let has = part.map(|a| (a.at(r), a.ready(r)));
+        let axis = (long.wants(r, &state.view.reel, has))
+            .or_else(|| Some(part?.axis.clone()))
             .unwrap_or_else(|| long.of.clone());
         state.long = Some(long);
         (rows, axis)
@@ -258,14 +256,18 @@ pub(super) fn ask(
     if same {
         return false;
     }
-    let was = state.asked.take();
+    let was = state.asked.take().map(|mut a| {
+        a.axis = a.at(r).clone();
+        a
+    });
     if r.listed() == Some(Listing::Listed) {
         // The decode keeps that one until the next is there.
         state.behind = was.filter(|a| a.ready(r));
     }
-    let alone = state.long.is_some();
+    let part_of = state.long.as_ref().map(|long| long.of.clone());
+    let alone = part_of.is_some();
     state.asked = want.map(|(rows, axis)| Asked {
-        refused: (r.list_rows(SpanFor::List, (rows.clone(), alone), axis.clone())).err(),
+        refused: (r.list_rows((rows.clone(), part_of), axis.clone())).err(),
         rows,
         axis,
         index: Index::default(),
@@ -549,36 +551,19 @@ fn part<'s>(
         }
     };
     let every = rows(0..usize::MAX);
-    let len = every.len();
-    if !all && len == 0 {
-        return None;
-    }
-    let mut at = a.axis.clone();
-    let mut to = len;
-    if !all || at.end < long.of.end {
-        // What the span or the decode ends in is yet to come whole, and so is a line there.
-        let open = |k: usize| match every.key(k) {
-            Some(Key::Item(_, id)) => {
-                (store.items().get(&id)).is_none_or(|item| item.status.is_none())
-            }
-            _ => false,
-        };
-        to = every.starting(at.end, scene);
-        let last = to.saturating_sub(64)..to;
-        let cut = last.clone().find(|&k| open(k)).unwrap_or(to);
-        let ends = usize::from(!all || narrow.lines.is_some());
-        let cut = cut.min(to.saturating_sub(ends));
-        if cut < to {
-            (at.end, to) = (every.start(cut, scene)?, cut);
-        }
-    }
-    let mut from = 0;
-    if at.start > long.of.start {
-        from = every.starting(at.start, scene) + usize::from(narrow.lines.is_some());
-    }
-    let from = from.min(to);
+    let open = |k: usize| match every.key(k) {
+        Some(Key::Item(_, id)) => (store.items().get(&id)).is_none_or(|item| item.status.is_none()),
+        _ => false,
+    };
+    let (there, at) = rows_in(
+        (a.at(r).clone(), &long.of),
+        every.len(),
+        (narrow.lines.is_some(), all),
+        |k| every.start(k, scene).unwrap_or(i64::MAX),
+        open,
+    )?;
     let first = r.rows_before(&long.rows, &long.of, at.start);
-    (at.end > at.start).then(|| (rows(from..to), Part { at, first }))
+    Some((rows(there), Part { at, first }))
 }
 
 /// What the search `which` of `r` found, or the group chosen of it, among those `notes` it was

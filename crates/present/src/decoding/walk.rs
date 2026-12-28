@@ -499,7 +499,7 @@ pub(super) mod tests {
     use std::sync::atomic::AtomicBool;
 
     use super::*;
-    use crate::decoding::{BindFailure, DecodeOptions, Listing, Record, SpanFor};
+    use crate::decoding::{BindFailure, DecodeOptions, Listing, Record};
     use escapement_tickwave_decode::recipe::Recipe;
     use escapement_tickwave_decode::{Setting, record};
     use escapement_tickwave_view::format::auxiliary;
@@ -783,7 +783,7 @@ settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true
         let span = 280 + 192 * 10 + 100..280 + 192 * 1990 + 100;
         let mut whole = bound(&rec, &DecodeOptions::default());
         while whole.host.step().unwrap() | whole.after_step() {}
-        whole.list_span(SpanFor::List, 0, 0..length).unwrap();
+        whole.list_span(0, 0..length).unwrap();
         while whole.listed() != Some(Listing::Listed) {
             whole.host.step().unwrap();
             whole.after_step();
@@ -1020,8 +1020,7 @@ inputs = { transfers = { analysis = "swd" } }
     fn listed_starts(r: &mut Running, k: usize, kind: KindId) -> Vec<i64> {
         while r.host.step().unwrap() | r.after_step() {}
         let root = r.lanes[k].root;
-        r.list_span(SpanFor::List, root, 0..r.recording.length())
-            .unwrap();
+        r.list_span(root, 0..r.recording.length()).unwrap();
         while r.listed() != Some(Listing::Listed) {
             r.host.step().unwrap();
             r.after_step();

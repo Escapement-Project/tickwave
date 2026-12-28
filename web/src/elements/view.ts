@@ -2636,6 +2636,13 @@ export class TickwaveView extends TickwaveElement {
         return i ? plainMs(tick, i.timebase, readingStep(i)) : "";
       },
       widestTime: () => (info() ? time(length()) : null),
+      about: (tick, within) => {
+        const i = info();
+        if (!i) return "";
+        const step = readingStep(i);
+        const near = { num: Math.max(1, Math.round(within)), den: 1 };
+        return formatInterval(Math.round(tick), i.timebase, near.num * step.den > step.num ? near : step);
+      },
       window: () => [Math.floor(this.#plot.target.start), Math.ceil(this.#plot.target.end)],
       beside: () => {
         const { palette } = this.#plot;
@@ -2809,8 +2816,14 @@ export class TickwaveView extends TickwaveElement {
     else void this.show(id);
   }
 
-  #copy(text: string): void {
-    void navigator.clipboard?.writeText(text).catch(() => {});
+  #copy(text: string | Promise<string>): void {
+    const { clipboard } = navigator;
+    if (typeof text === "string") void clipboard?.writeText(text).catch(() => {});
+    else {
+      // One that is never read, as where the browser refuses it, is no failure.
+      text.catch(() => {});
+      void clipboard?.write([new ClipboardItem({ "text/plain": text })]).catch(() => {});
+    }
   }
 
   /** Whether A and B stand on ticks `start` and `end`. */

@@ -34,15 +34,16 @@ import {
   type FromDecodeWorker,
   type SessionLane,
   type PersistState,
+  type ItemAt,
   type ListPage,
+  type Listed,
   type MomentAnswer,
   type RowsOf,
+  type RowsRead,
   type Progress,
   type Ranked,
   type RecordLine,
-  type SpanListed,
   type Stretch,
-  type Tally,
   type TextPage,
   type ToDecodeWorker,
   type TypedOf,
@@ -287,7 +288,7 @@ interface Open extends Reader {
   gen: number;
   window: AbortController | null;
   /** Stops the fetch of the find's or the errors' next piece while it is out. */
-  feeding: AbortController | null;
+  feeding: { readonly stop: AbortController; done: Promise<void> } | null;
   /** The generation last answered, whose changes are pushed. */
   answered: number;
   refresh: boolean;
@@ -308,7 +309,7 @@ interface Open extends Reader {
   pushed: { progress: string; line: string; listing: string; finding: string; errors: string; analyses: string; foot: string };
   /** What the page's foot was last asked with. */
   foot: { readonly notes: number; readonly mayWrite: boolean } | null;
-  /** Stops the wait for the List's span asked for last: a later one lets it go. */
+  /** Stops the wait for the list asked for last: a later one lets it go. */
   listed: AbortController | null;
   last: Fetched["lastWindow"];
 }
@@ -707,7 +708,7 @@ function close(o: Open): void {
   o.waiters.clear();
   o.stop.abort();
   o.window?.abort();
-  o.feeding?.abort();
+  o.feeding?.stop.abort();
   o.session.free();
   release(o.shared);
 }
@@ -776,7 +777,7 @@ function pushProgress(o: Open): boolean {
     key: o.key,
     progress: passes,
     line: JSON.parse(line) as RecordLine | null,
-    listing: JSON.parse(listing) as SpanListed | null,
+    listing: JSON.parse(listing) as Listed | null,
     finding: JSON.parse(finding) as Finding | null,
     errors: errors === "null" ? null : { ...(JSON.parse(errors) as Omit<Errors, "ticks">), ticks: passes.map((_, k) => o.session.errorTicks(k)) },
     foot: JSON.parse(foot) as FootEntry[] | null,
@@ -835,7 +836,7 @@ function step(o: Open): void {
         }
         // What failed can have been wanted by a recipe before this one alone.
         else recovered(o);
-        void feed(o);
+        feed(o);
         if (!more) break;
         await turn();
         if (o.closed || o.failed) break;
@@ -881,28 +882,30 @@ function fail(o: Open, e: unknown): void {
   post({ push: "failed", key: o.key, name: err.name, message: err.message, again: false });
 }
 
-/** Fetches what `o`'s find or its errors read next, and has them read that. A window goes first: it
- * stops this fetch, and nothing is fetched or read for them until it is answered. */
-async function feed(o: Open): Promise<void> {
-  if (o.feeding || o.window || o.failed || o.closed) return;
-  // The find goes before the errors.
-  const errors = [false, true].find((errors) => o.session.searchWaits(errors));
-  if (errors === undefined) return;
-  const count = () => (JSON.parse(o.session.search(errors)) as { n: number } | null)?.n;
-  const stop = (o.feeding = new AbortController());
+/** Fetches what the search that goes first in `o` reads next, a list's rows, a find or the errors,
+ * and has it read that. A window goes first: it stops this fetch, and nothing is fetched or read for
+ * a search until it is answered. */
+function feed(o: Open): void {
+  if (o.feeding || o.window || o.failed || o.closed || !o.session.searchWaits()) return;
+  const feeding = { stop: new AbortController(), done: Promise.resolve() };
+  // Before it begins: it may be over at once.
+  o.feeding = feeding;
+  feeding.done = fed(o, feeding.stop);
+}
+
+async function fed(o: Open, stop: AbortController): Promise<void> {
   const { signal: stands } = o.wants.stop;
   const wanted = AbortSignal.any([stop.signal, stands]);
   try {
     for (let round = 0; round < ROUNDS; round++) {
-      const n = count();
-      const plan = JSON.parse(o.session.searchPlan(errors)) as { ready: boolean; to: number | null; analysis: number | null; ranges: [number, number][] };
+      const plan = JSON.parse(o.session.searchPlan()) as { ready: boolean; ranges: [number, number][]; of: { search: number; analysis: number; to: number } | { search: null } };
       await readAhead(o, o.store, plan.ranges, stop.signal, wanted);
       if (o.closed || o.window) return;
-      // Another find since, or this one or the errors started over: they read elsewhere.
-      if (count() !== n) return;
       if (!plan.ready) continue;
-      if (plan.to === null || plan.analysis === null) return;
-      o.session.searchOn(errors, plan.analysis, plan.to);
+      const { of } = plan;
+      if (of.search === null) return;
+      // Another in its place since, or one that started over, has another number.
+      o.session.searchOn(of.search, of.analysis, of.to);
       step(o);
       return;
     }
@@ -912,7 +915,7 @@ async function feed(o: Open): Promise<void> {
     o.feeding = null;
     // A window that stopped it asks for its own reads, and says once it is answered.
     if (!o.window) recovered(o);
-    void feed(o);
+    feed(o);
   }
 }
 
@@ -940,6 +943,18 @@ function until(o: Open, test: () => boolean, signal: AbortSignal): Promise<void>
     o.waiters.add(w);
     step(o);
   });
+}
+
+/** `until`, for what waits for bytes that `feed` fetches: a step then has nothing left to do before
+ * they are there. */
+async function untilFed(o: Open, test: () => boolean, signal: AbortSignal): Promise<void> {
+  for (;;) {
+    await until(o, test, signal);
+    if (test() || !o.session.searchWaits()) return;
+    // None is fetched while a window is.
+    await (o.feeding?.done ?? new Promise((r) => setTimeout(r, WAITING)));
+    if (signal.aborted) throw aborted();
+  }
 }
 
 /** A failure as the page hears of it: a panic's message where the module trapped. */
@@ -1082,8 +1097,7 @@ async function opened(key: string): Promise<Open> {
 }
 
 function spansOf(s: DecodeSession, of: RowsOf): Float64Array {
-  if ("list" in of) return s.listSpans(of.list.analysis, Uint16Array.from(of.list.hidden), false, of.list.span);
-  if ("text" in of) return s.textSpans(of.text.analysis, of.text.kind, of.text.columns);
+  if ("list" in of) return s.listSpans(of.list.n, of.list.columns);
   return s.foundSpans(of.found.errors, JSON.stringify(of.found.narrowed));
 }
 
@@ -1117,7 +1131,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       o.window?.abort();
       const stop = (o.window = new AbortController());
       // And a find's or the errors': they ask again for what didn't come once this is answered.
-      o.feeding?.abort();
+      o.feeding?.stop.abort();
       const both = AbortSignal.any([signal, stop.signal]);
       const window = JSON.stringify(m.window);
       const t0 = performance.now();
@@ -1145,7 +1159,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       } finally {
         if (o.window === stop) {
           o.window = null;
-          void feed(o);
+          feed(o);
         }
       }
       o.refresh = false;
@@ -1186,52 +1200,76 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const o = await opened(m.key);
       return JSON.parse(o.session.stretch(m.analysis, m.kind, m.at, m.next)) as Stretch;
     }
+    case "items": {
+      const o = await opened(m.key);
+      return JSON.parse(o.session.items(m.analysis, Uint16Array.from(m.hidden))) as ItemAt[];
+    }
     case "apart": {
       const o = await opened(m.key);
       return JSON.parse(o.session.apart(m.analysis, m.at, JSON.stringify(m.window))) as [number, number] | null;
     }
-    case "list": {
+    case "listOn": {
       const o = await opened(m.key);
-      await until(o, () => !o.reading, signal);
-      return JSON.parse(o.session.list(m.analysis, Uint16Array.from(m.hidden), m.conditions, m.rows[0], m.rows[1], JSON.stringify(m.item), m.span)) as ListPage;
-    }
-    case "listSpan": {
-      const o = await opened(m.key);
-      const dropped: SpanListed = { state: "dropped", done: null, items: null, atMost: null };
       o.listed?.abort();
       const stop = (o.listed = new AbortController());
-      if (!m.span) {
-        o.session.listSpan(m.text, m.analysis, undefined);
-        return dropped;
+      if (!m.ask) {
+        o.session.listOn(undefined);
+        return null;
       }
-      const span = JSON.stringify(m.span);
+      const ask = JSON.stringify(m.ask);
       const all = AbortSignal.any([signal, stop.signal, o.stop.signal]);
-      // A change of the recipe lets the span go, and the page asks for it again.
+      // A change of the recipe lets the list go, and the page asks for it again.
       const { signal: stands } = o.wants.stop;
       const wanted = AbortSignal.any([all, stands]);
-      const state = () => JSON.parse(o.session.listing()) as SpanListed | null;
+      const listing = () => JSON.parse(o.session.listing()) as Listed | null;
       try {
-        // Fetched ahead as a window's derive is, where the pass has counted the span already; a
+        // Fetched ahead as a window's derive is, where the pass has counted the items already; a
         // derive that waits for the pass reads as it goes.
         for (let round = 0; round < ROUNDS; round++) {
-          const plan = JSON.parse(o.session.listPlan(m.analysis, span)) as { ready: boolean; ranges: [number, number][] };
+          const plan = JSON.parse(o.session.listPlan(ask)) as { ready: boolean; ranges: [number, number][] };
           await readAhead(o, o.store, plan.ranges, all, wanted);
           if (plan.ready) break;
         }
-        await called(o, o.store, () => o.session.listSpan(m.text, m.analysis, span), all, wanted);
-        const settled = (s: SpanListed | null) => !s || (s.state !== "decoding" && s.state !== "waiting");
-        await until(o, () => settled(state()), all);
+        const moved = await called(o, o.store, () => o.session.listOn(ask), all, wanted);
+        // What is being fetched may be for rows that nobody waits for now.
+        if (moved) o.feeding?.stop.abort();
+        const settled = (at: Listed | null) => !at || (at.state !== "decoding" && at.state !== "waiting");
+        await untilFed(o, () => settled(listing()), all);
       } catch (e) {
         if (!stop.signal.aborted && !stands.aborted) throw e;
         if (!o.window) recovered(o);
-        return dropped;
+        return null;
       }
-      return state() ?? dropped;
+      return listing();
+    }
+    case "list": {
+      const o = await opened(m.key);
+      return JSON.parse(o.session.list(m.n, m.rows[0], m.rows[1], JSON.stringify(m.item))) as ListPage | null;
+    }
+    case "listCounts": {
+      const o = await opened(m.key);
+      return o.session.listCounts(m.columns);
+    }
+    case "listAll": {
+      const o = await opened(m.key);
+      if (m.go === "stop") {
+        o.session.dropAll();
+        return null;
+      }
+      if (m.go === "begin") o.session.readAll();
+      let came: RowsRead | null | undefined;
+      const comes = () => {
+        // What came is taken once.
+        if (came === undefined || (came !== null && came.rows === 0 && came.share < 1)) came = JSON.parse(o.session.takeAll()) as RowsRead | null;
+        return came === null || came.rows > 0 || came.share === 1;
+      };
+      await untilFed(o, comes, signal);
+      return came ?? null;
     }
     case "find": {
       const o = await opened(m.key);
       const looks = o.session.find(undefined, undefined, m.typed, Float64Array.from(m.notes));
-      if (!looks) o.feeding?.abort();
+      if (!looks) o.feeding?.stop.abort();
       o.failed = null;
       step(o);
       return looks;
@@ -1254,10 +1292,6 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       await until(o, () => !o.reading, signal);
       return spansOf(o.session, m.of);
     }
-    case "tally": {
-      const o = await opened(m.key);
-      return JSON.parse(o.session.tally(m.analysis, m.columns)) as Tally | null;
-    }
     case "foot": {
       const o = await opened(m.key);
       o.foot = { notes: m.notes, mayWrite: m.mayWrite };
@@ -1278,8 +1312,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     }
     case "text": {
       const o = await opened(m.key);
-      await until(o, () => !o.reading, signal);
-      return JSON.parse(o.session.text(m.analysis, m.kind, m.lines[0], m.lines[1], m.columns)) as TextPage;
+      return JSON.parse(o.session.text(m.n, m.rows[0], m.rows[1], m.columns)) as TextPage | null;
     }
     case "aliasState": {
       const o = await opened(m.key);
