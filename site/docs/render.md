@@ -28,7 +28,8 @@ Each of those draws the whole recording, so [say which part you want](#choosing-
 well. In place of the recording you can give the capture itself, such as a sigrok `.sr` session.
 
 [Getting started](getting-started.md#install-tickwave) says where to get the command. If you only
-want a quick picture of what's on your screen, the viewer [saves one](viewer.md#saving-a-picture).
+want a quick picture of what's on your screen, the viewer [saves one](viewer.md#saving-a-picture), and
+the native viewer saves an SVG too.
 
 ## Choosing what it shows
 

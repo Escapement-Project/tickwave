@@ -329,3 +329,16 @@ fn an_edit_landing_reads_the_tables_again() {
         "read again as the edit landed"
     );
 }
+
+/// Saved as an SVG, a persistence view shown in the rows' place is what it holds.
+#[test]
+fn an_svg_has_the_persistence_view_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = tabled(dir.path());
+    let svg = |scene: &mut Scene| super::picture::taken(scene).svg();
+    let folded = |svg: &str| svg.contains("<image") && svg.contains(">Rails<");
+    assert!(!folded(&svg(&mut scene)));
+    scene.folding.persistence = Some("rails".into());
+    folded_whole(&mut scene);
+    assert!(folded(&svg(&mut scene)));
+}

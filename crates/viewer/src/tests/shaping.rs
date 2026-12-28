@@ -13,6 +13,7 @@ use escapement_tickwave_egui::Progress;
 use super::converting::{data, settled};
 use super::*;
 use crate::capture_words::ticks_of;
+use crate::picture::Picture;
 
 /// The scissors beside the cursors, in a capture being shaped.
 const SCISSORS: &str = "Keep only A to B of every channel";
@@ -330,6 +331,34 @@ fn a_name_typed_shows_in_the_view() {
     assert_eq!(top(&seen, "Move analog_0"), None);
     type_into(&mut app, &ctx, "Name for analog_0", "");
     assert!(top(&quiet(&mut app, &ctx), "Move analog_0").is_some());
+}
+
+/// An SVG of a capture not yet saved has its rows as they stand: the names typed, and no row for a
+/// channel left out.
+#[test]
+fn an_svg_has_the_capture_as_it_is_shaped() {
+    let (ctx, mut app) = shaped();
+    type_into(&mut app, &ctx, "Name for analog_0", "VTREF");
+    press(&mut app, &ctx, "Take analog_1");
+    quiet(&mut app, &ctx);
+    app.capture.as_mut().unwrap().picture = Picture::Next;
+    let asked = (0..5).find_map(|_| {
+        let out = frame(&mut app, &ctx, vec![], false, None);
+        let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+        let asked = commands.iter().find_map(|c| match c {
+            egui::ViewportCommand::Screenshot(callback) => Some(callback.clone()),
+            _ => None,
+        });
+        out.drop_without_applying_deltas();
+        asked
+    });
+    asked
+        .expect("a picture asked for")
+        .complete(Arc::new(egui::ColorImage::default()));
+    let taken = app.capture.as_mut().unwrap().picture.take().unwrap();
+    let svg = taken.figure.unwrap().svg().unwrap();
+    assert!(svg.contains(">VTREF<") && svg.contains(">digital_4_0<"));
+    assert!(!svg.contains("analog_"), "the typed name, and one left out");
 }
 
 /// A right click on a row opens a menu of what the list does for its channel: Rename… puts the

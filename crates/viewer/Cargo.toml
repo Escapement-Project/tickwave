@@ -23,6 +23,7 @@ escapement-tickwave-files = { version = "0.3.0", path = "../files" }
 escapement-tickwave-format = { version = "0.3.0", path = "../format", default-features = false, features = ["edit", "encode"] }
 escapement-tickwave-import = { version = "0.3.0", path = "../import" }
 escapement-tickwave-present = { version = "0.3.0", path = "../present" }
+escapement-tickwave-render = { version = "0.3.0", path = "../render" }
 escapement-tickwave-viewing = { version = "0.3.0", path = "../viewing" }
 etcetera = "0.11.0"
 form_urlencoded = "1.2.2"

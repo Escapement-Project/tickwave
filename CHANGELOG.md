@@ -568,7 +568,8 @@ comes to the front, or an empty window takes it, where each used to get a window
 `--new-window`, it still does, and `tickwave open --native` takes that option too.
 
 Both viewers save a picture of the plot as it stands, cursors included, as a PNG:
-"Save a picture" in the page's ⋯ menu, and in the native viewer's File menu.
+"Save a picture" in the page's ⋯ menu, and in the native viewer's File menu. In the native viewer, give
+it a name ending in `.svg` for an SVG, with all your rows as you've folded, ordered and scaled them.
 
 On a page, a click or a drag on the plot puts away the line of keys it shows when it takes the focus.
 
