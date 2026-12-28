@@ -10,7 +10,6 @@ import { toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
 import { MERGE_NOT_READY, addedUnopened, alignLabel, badTime, besideFacts, captureFacts, captureName, channelAbout, failed, inputName, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, notesIn, passCount, passLabel, recordingAbout, removeLabel, settingTime, skippedIn, stored, takenProblem, ticksOf, timeOf, took, trimmed, unread, unreadToAdd } from "./capture.ts";
 import { explanation } from "./explain.ts";
-import { recordingFacts } from "./facts.ts";
 import { RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles, type Member } from "./files.ts";
 import { linkQuery, stretch, type Linked } from "./link.ts";
 import { mergeSettings as mergeChoice, type MergingRow } from "./merge-settings.ts";
@@ -21,64 +20,11 @@ import { takeSetup, type Setup } from "./setup.ts";
 import { deriveForm, derivedAbout, operands, renamed } from "./derive.ts";
 import { attachEditor, edited, newSidecar, type Editor, type Sidecar } from "./editor.ts";
 import { answerAt, told } from "./viewing.ts";
-import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
+import { RecordingCorner, problems, splitMenu } from "./corner.ts";
+import { closeButton, type Entry } from "./sheet.ts";
 import { DEFAULTS, type ChannelInfo, type Derive, type Described, type FromWorker, type MergeInput, type MergeSettings, type Settings, type SourceKind, type ToWorker } from "../web/src/convert/protocol.ts";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-
-/** The most lines a list of problems shows. */
-const LISTED = 100;
-
-/** Says what went wrong in `box`: a lead sentence, and a list under it, with how many more there are
- * past `LISTED`. */
-function problems(box: HTMLElement): { say: (lead: string, items?: string[]) => void; clear: () => void } {
-  return {
-    say(lead, items = []) {
-      box.replaceChildren();
-      box.append(Object.assign(document.createElement("p"), { textContent: lead }));
-      if (items.length > 0) {
-        const ul = document.createElement("ul");
-        for (const item of items.slice(0, LISTED)) ul.append(Object.assign(document.createElement("li"), { textContent: item }));
-        box.append(ul);
-        const more = items.length - LISTED;
-        if (more > 0) box.append(Object.assign(document.createElement("p"), { textContent: `And ${more} more.` }));
-      }
-      box.hidden = false;
-    },
-    clear() {
-      box.hidden = true;
-      box.replaceChildren();
-    },
-  };
-}
-
-/** A recording's facts as a definition list. */
-function showFacts(facts: HTMLElement, info: RecordingInfo, name: string): void {
-  facts.replaceChildren(...recordingFacts(info, name).flatMap(([k, v]) => [Object.assign(document.createElement("dt"), { textContent: k }), Object.assign(document.createElement("dd"), { textContent: v })]));
-}
-
-/** Tells the reader that a program read what the page shows (`tickwave viewing`): the mark by Edit
- * annotations, from the first time until the page closes, and a line of the details. */
-function readBy(facts: HTMLElement): { line(): void; read(): void } {
-  let last: string | null = null;
-  const line = () => {
-    const dd = facts.querySelector("dd.read-by") ?? Object.assign(document.createElement("dd"), { className: "read-by" });
-    if (!dd.parentElement) facts.append(Object.assign(document.createElement("dt"), { textContent: "Read by programs" }), dd);
-    dd.textContent = last === null ? "Not since the page opened" : `Last at ${last}, by tickwave viewing`;
-  };
-  return {
-    line,
-    read() {
-      last = new Date().toTimeString().slice(0, 8);
-      const said = `A program on this computer has read what this page shows. Last at ${last}.`;
-      const mark = byId("read-mark");
-      mark.classList.add("on");
-      mark.setAttribute("aria-label", said);
-      mark.title = said;
-      line();
-    },
-  };
-}
 
 /** The files of a dropped folder, read from its entries; or the dropped files themselves. */
 async function dropped(data: DataTransfer): Promise<{ files: File[]; folder: string | null }> {
@@ -98,6 +44,8 @@ async function dropped(data: DataTransfer): Promise<{ files: File[]; folder: str
   return { files, folder: dir.name };
 }
 
+/** How long a read goes on before the page says so, ms. */
+const SLOW_MS = 400;
 /** The most KiB a block aims for, as the command line's `--block-kib` takes. */
 const MAX_BLOCK_KIB = 2048;
 /** The ends of the names the page opens: a zip's files are taken by them. */
@@ -129,41 +77,25 @@ function openPage(): void {
   const running = byId("running");
   const bar = byId<HTMLProgressElement>("bar");
   const stage = byId("stage");
-  const saving = byId("saving");
   const save = byId<HTMLButtonElement>("save");
   const found = byId("found");
-  const facts = byId("facts");
-  const share = byId("share");
   const here = byId("view");
-  const tables = byId("tables");
-  const table = byId<HTMLSelectElement>("table");
   const attached = byId("attached");
   const attachedLink = byId<HTMLAnchorElement>("attached-link");
   const attachedFile = byId<HTMLInputElement>("attached-file");
   const pick = byId("pick");
   const pickList = byId("pick-list");
-  const adding = byId("adding");
   const addFiles = byId<HTMLInputElement>("add-files");
   const addFolder = byId<HTMLInputElement>("add-folder");
   const { say, clear } = problems(byId("problem"));
+  const report = problems(found);
   /** Served by `tickwave open`, which names the recording by an address that lasts as long as it runs. */
   const local = new URLSearchParams(location.search).has("local");
   /** Where `tickwave open` takes the sidecar's hand-written file back. */
   const saveTo = local ? new URLSearchParams(location.search).get("save") : null;
   let editor: Editor | null = null;
-  const programs = local ? readBy(facts) : null;
-
-  // The menus of the page's split controls, as the view's are.
-  document.head.append(Object.assign(document.createElement("style"), { textContent: MENU_CSS }));
-  /** A split control's ▾, by its place: a menu named `name` of `items`. */
-  const splitMenu = (place: string, name: string, items: () => readonly MenuItem[]) => {
-    const m = new Menu(place, name, items, () => null);
-    m.button.textContent = "▾";
-    m.button.classList.add("button");
-    byId(`${place}-more`).replaceChildren(m.button, m.list);
-    return m;
-  };
-
+  /** Whether another recording or capture can join the one shown. */
+  let joins = false;
   /** Counts the recordings asked for: one asked for later makes an earlier one's answer stale. */
   let opened = 0;
   /** Counts what the reader chose or dropped, likewise: a recording is read before it opens. */
@@ -242,44 +174,30 @@ function openPage(): void {
     settingsForm.inert = false;
     save.removeAttribute("aria-disabled");
   };
-  /** Whether the page is a viewer: the recording fills the window, under a bar that opens another.
-   * Otherwise it is the page's words and the forms that open one. */
+  /** Whether the page is a viewer: the recording fills the window. Otherwise it is the page's words
+   * and the forms that open one, which with a recording drop down from its name. */
   const fill = (on: boolean) => {
     document.documentElement.classList.toggle("opened", on);
-    byId(on ? "bar-open" : "forms").append(opener);
+    byId("forms").append(opener);
     opener.open = !on;
   };
-  if (document.documentElement.classList.contains("opened")) fill(true);
 
-  // Beside the plot: a capture's channels, or the notes' editor in their place while it is open.
-  const showChannels = byId<HTMLButtonElement>("show-channels");
+  // Beside the plot: a capture's channels, or the notes' list in their place while it is open.
+  const list = byId("editor");
   let channelsShut = false;
-  const beside = () => {
-    const editing = !byId("editor").hidden;
-    const shown = !settingsForm.hidden && !channelsShut && !editing;
-    settingsForm.classList.toggle("shut", !shown);
-    showChannels.hidden = settingsForm.hidden;
-    showChannels.setAttribute("aria-expanded", String(shown));
-  };
-  for (const el of [settingsForm, byId("editor")]) new MutationObserver(beside).observe(el, { attributes: true, attributeFilter: ["hidden"] });
-  showChannels.addEventListener("click", () => {
-    channelsShut = showChannels.getAttribute("aria-expanded") === "true";
-    if (!byId("editor").hidden) byId("edit").click();
+  const beside = () => settingsForm.classList.toggle("shut", channelsShut || !list.hidden);
+  const showChannels = (on: boolean) => {
+    channelsShut = !on;
+    if (on) list.hidden = true;
     beside();
-  });
-
-  // What the bar's buttons drop down goes away at a press elsewhere and at Escape.
-  const sheetsOpen = () => [...document.querySelectorAll<HTMLDetailsElement>(".opened .drop-down[open]")];
-  document.addEventListener("pointerdown", (e) => {
-    for (const d of sheetsOpen()) if (!d.contains(e.target as Node)) d.open = false;
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || e.defaultPrevented) return;
-    for (const d of sheetsOpen()) {
-      if (d.contains(document.activeElement)) d.querySelector("summary")!.focus();
-      d.open = false;
-    }
-  });
+  };
+  const showList = async (on: boolean) => {
+    if (on && (await editor?.read()) == null) return;
+    list.hidden = !on;
+    beside();
+  };
+  settingsForm.prepend(closeButton(() => showChannels(false)));
+  list.prepend(closeButton(() => void showList(false)));
 
   /** Puts away whatever the page was showing or doing, for what was just asked. */
   const reset = () => {
@@ -290,10 +208,11 @@ function openPage(): void {
     end();
     idle();
     clear();
-    settingsForm.hidden = true;
-    stage.hidden = true;
-    adding.hidden = true;
-    tables.hidden = true;
+    corner.leave();
+    report.clear();
+    settingsForm.hidden = stage.hidden = list.hidden = true;
+    beside();
+    joins = false;
     here.replaceChildren();
   };
 
@@ -307,28 +226,14 @@ function openPage(): void {
   const relink = () => {
     if (!linked) return;
     history.replaceState(null, "", `?${linkQuery(address())}${local ? "&local" : ""}`);
-    shareLink();
+    corner.follow();
   };
-  /** Share's link: the page's address over the stretch the view shows now. */
-  function shareLink(): void {
-    if (!linked) return;
+  /** The page's address over the stretch the view shows now. */
+  function linkHere(): string {
     const at = here.querySelector<TickwaveView>("tickwave-view")?.window;
     const moved = at && stood && (at.start !== stood.start || at.end !== stood.end);
-    const q = linkQuery({ ...address(), ...(moved && { window: stretch(at) }) });
-    const href = new URL(`?${q}${local ? "&local" : ""}`, location.href).href;
-    share.replaceChildren("A link to this view: ", Object.assign(document.createElement("a"), { href, textContent: href }));
+    return new URL(`?${linkQuery({ ...address(), ...(moved && { window: stretch(at) }) })}`, location.href).href;
   }
-  const shareBy = share.closest("details")!;
-  shareBy.addEventListener("toggle", () => shareBy.open && shareLink());
-
-  // The view's persistence view, chosen among its sidecar's tables, or none: the timeline.
-  table.addEventListener("change", () => {
-    const view = here.querySelector("tickwave-view");
-    if (!view) return;
-    if (table.value) view.setAttribute("persistence", table.value);
-    else view.removeAttribute("persistence");
-    relink();
-  });
 
   /** Opens `src`, with its sidecar at `annotations` or a local recording's own, at annotation `at`
    * if one is given, over `span` ("1000 2000" in ticks, or times) if that is, showing persistence
@@ -339,7 +244,7 @@ function openPage(): void {
     annotations: string | null,
     name: string,
     link: boolean,
-    converted?: (view: TickwaveView) => void,
+    converted?: (view: TickwaveView) => HTMLElement,
     at: string | null = null,
     span: string | null = null,
     hand: File | null = null,
@@ -367,15 +272,13 @@ function openPage(): void {
       return;
     }
     if (token !== opened) return;
-    showFacts(facts, info, name);
-    programs?.line();
     const view = document.createElement("tickwave-view");
     view.setAttribute("src", src);
     if (annotations) view.setAttribute("annotations", annotations);
     if (persistence) view.setAttribute("persistence", persistence);
     view.setAttribute("open", "");
     view.setAttribute("wheel", "zoom");
-    // For Export… in its ⋯ menu: the page shows no summary, so no link.
+    // For its export: the page shows no summary, so no link.
     view.setAttribute("download", "");
     const sidecar: string[] = [];
     let saying = false;
@@ -392,72 +295,60 @@ function openPage(): void {
         });
       } else say(explain(error, src, name));
     });
-    // The bar says what the view's own summary would, which the page leaves out.
-    const named = () => {
-      const of = (view as TickwaveView).summary;
-      if (token !== opened || !of) return;
-      byId("shown-name").textContent = of.title;
-      byId("shown-facts").textContent = of.facts;
-      // Whole for a pointer, where the bar is too narrow for them.
-      byId("shown-facts").title = of.facts;
-    };
-    byId("shown-name").textContent = name;
-    byId("shown-facts").textContent = byId("took").textContent = "";
-    view.addEventListener("tickwave-summary", named);
+    view.addEventListener("tickwave-summary", () => {
+      const title = (view as TickwaveView).summary?.title;
+      if (token === opened && title) corner.title(title);
+    });
     stood = null;
     view.addEventListener("tickwave-ready", () => (stood = (view as TickwaveView).window), { once: true });
-    view.addEventListener("tickwave-window", () => shareBy.open && shareLink());
+    view.addEventListener("tickwave-window", () => corner.follow());
     here.append(view);
-    // The sidecar's tables, as it is read and each time they change, where it holds any: one
-    // dropdown, None its first choice.
+    corner.enter(view as TickwaveView, info, name);
+    byId("another").append(opener);
+    opener.open = true;
     view.addEventListener("tickwave-persistences", (e) => {
       if (token !== opened) return;
-      const listed = (e as CustomEvent<{ persistences: { id: string; label: string }[] }>).detail.persistences;
-      table.replaceChildren(new Option("None", ""), ...listed.map((t) => new Option(t.label, t.id)));
       // A table the sidecar doesn't have, or no longer has, leaves the timeline shown, as the view
       // says, and the link names none.
       const asked = view.getAttribute("persistence");
-      if (asked !== null && !listed.some((t) => t.id === asked)) {
-        view.removeAttribute("persistence");
-        relink();
-      }
-      table.value = view.getAttribute("persistence") ?? "";
-      tables.hidden = listed.length === 0;
+      const listed = (e as CustomEvent<{ persistences: { id: string; label: string }[] }>).detail.persistences;
+      if (asked !== null && !listed.some((t) => t.id === asked)) view.removeAttribute("persistence");
+      relink();
     });
+    view.addEventListener("tickwave-persistence", relink);
     const recording = link ? fileNameOf(new URL(src, location.href)) || "recording.tickwave" : name;
-    // Save puts the notes in a recording the page converts or merges, and in one from this computer
-    // as it came, the editor's Save.
-    const own = !link && !converted && onStage !== null;
-    editor = attachEditor(view as TickwaveView, info, { src, recording, annotations, file: hand, save: saveTo, pageSaves: !!converted, bundle: own ? () => void saveWithSidecar(onStage!.file) : undefined, ...extra });
+    editor = attachEditor(view as TickwaveView, info, { src, recording, annotations, file: hand, save: saveTo, ...extra }, {
+      changed: showUnsaved,
+      done: (says, whole) => corner.state(says, whole),
+      refused: say,
+    });
     const spec = parseWindow(span);
     const ticks = spec?.kind === "span" ? { start: toTicks(spec.start, info.timebase), end: toTicks(spec.end, info.timebase) } : null;
     if (at) void (view as TickwaveView).show(at, ticks);
     // One that doesn't read goes to the view beside an annotation too, which says so.
     if (span && (!at || spec === null)) view.setAttribute("window", span);
-    saving.hidden = found.hidden = !converted;
     stage.hidden = false;
     // A recording from this computer can take another to merge with; one by its address can't.
-    adding.hidden = link;
+    joins = !link;
     attached.hidden = true;
-    if (converted) converted(view as TickwaveView);
-    if (!converted)
-      // Once the view has drawn it comes into sight with the focus, so its keys work at once.
-      view.addEventListener(
-        "tickwave-ready",
-        () => {
-          // In one step, and not under a press: a button that moves away before the release loses it.
-          if (token !== opened || document.documentElement.matches(":active")) return;
-          view.scrollIntoView({ block: "nearest", behavior: "instant" });
-          view.focus({ preventScroll: true });
-        },
-        { once: true },
-      );
+    const next = converted?.(view as TickwaveView) ?? view;
+    showUnsaved();
+    // Once the view has drawn it comes into sight with the focus, so its keys work at once. After a
+    // conversion the focus goes to `next`, unless the reader has gone on to a channel's name.
+    view.addEventListener(
+      "tickwave-ready",
+      () => {
+        // In one step, and not under a press: a button that moves away before the release loses it.
+        // Nor from what the corner has dropped down, which shuts as the focus leaves it.
+        if (token !== opened || corner.open || document.documentElement.matches(":active")) return;
+        view.scrollIntoView({ block: "nearest", behavior: "instant" });
+        if (next === view || !document.activeElement || document.activeElement === document.body) next.focus({ preventScroll: true });
+      },
+      { once: true },
+    );
     linked = link ? { src, annotations, annotation: at, window: span, save: saveTo } : null;
     if (link) relink();
-    else {
-      history.replaceState(null, "", location.pathname);
-      share.textContent = "Files from this computer can't be shared by link.";
-    }
+    else history.replaceState(null, "", location.pathname);
   }
 
   /** The table's settings, moves and trims as the capture came, or as Save last took them. */
@@ -530,6 +421,7 @@ function openPage(): void {
    * what the page shows stays, with nothing asked first. */
   async function take(list: File[], folder: string | null): Promise<void> {
     letGo();
+    corner.another.shut(true);
     const token = asked;
     const got = await readied(list, folder);
     if (token !== asked) return;
@@ -595,20 +487,21 @@ function openPage(): void {
     reader = null;
     if (!worker) idle();
   };
+  /** Says that `name` is being read, for one that takes a while. */
+  const sayReading = (name: string) => {
+    clear();
+    byId("pass").textContent = `Reading ${name}`;
+    byId("count").textContent = "";
+    bar.removeAttribute("value");
+    running.hidden = false;
+  };
   /** The converter's answer to `message`, about the file or folder `name`, which the page says it is
    * reading once that takes a while. No answer once `letGo` has let go of it. */
   const read = (message: ToWorker, name: string) =>
     new Promise<FromWorker>((answer) => {
       const w = new Worker(new URL("./tickwave-convert-worker.js", import.meta.url), { type: "module", name: "tickwave reader" });
       reader = w;
-      const slow = setTimeout(() => {
-        if (reader !== w || worker) return;
-        clear();
-        byId("pass").textContent = `Reading ${name}`;
-        byId("count").textContent = "";
-        bar.removeAttribute("value");
-        running.hidden = false;
-      }, 400);
+      const slow = setTimeout(() => reader === w && !worker && sayReading(name), SLOW_MS);
       const done = (m: FromWorker) => {
         clearTimeout(slow);
         if (reader !== w) return;
@@ -1150,8 +1043,10 @@ function openPage(): void {
 
   /** The size of what was converted or merged, and how long that took; empty for a merge not made. */
   let tookSaid = "";
+  /** How it stores each analog channel, in words. */
+  let storedSaid = "";
 
-  /** That, beside Save, or how much of it Save writes where a channel taken is trimmed. */
+  /** The first, or how much of it Save writes where a channel taken is trimmed. */
   function showTook(): void {
     const v = shapedView;
     const channels = (merged?.mergedInfo ?? captureInfo)?.channels ?? [];
@@ -1162,11 +1057,11 @@ function openPage(): void {
     byId("took").textContent = (v && recordingTimebase && trimmed(kept, recordingTimebase)) || tookSaid;
   }
 
-  /** What the conversion found, beside Save: how each analog channel is stored, in words. */
-  function conversionFacts(file: File, codes: [string, number | null][], seconds: number, report: string[] | null = null): void {
-    tookSaid = took(file.size, seconds, report !== null);
+  /** What the conversion found, for the recording's details. */
+  function conversionFacts(file: File, codes: [string, number | null][], seconds: number, merge: string[] | null = null): void {
+    tookSaid = took(file.size, seconds, merge !== null);
+    storedSaid = merge ? "" : stored(codes);
     showTook();
-    found.textContent = report ? mergeReport(report) : stored(codes);
   }
 
   /** The capture in the view, shaped by the table: moved, trimmed and reordered as it says. `then`
@@ -1197,10 +1092,9 @@ function openPage(): void {
         fillShape(d.shape, d.channels);
         editor?.shaped();
       });
-      save.textContent = `Save ${c.file.name}`;
       conversionFacts(c.file, c.codes, c.seconds);
-      // The next thing to do is save it: the focus goes there, and brings it into sight.
-      save.focus();
+      // The next thing to do is save it.
+      return save;
     }, null, null, notes, held);
   }
 
@@ -1276,8 +1170,8 @@ function openPage(): void {
 
   /** Saves the recording `made` with the capture's notes and decoders `from` in it, and shows it as
    * a recording opened: annotations can be edited on it. Where they can't go in it, says why and
-   * stays on the capture. A merge's `report` says what it left out or renamed. */
-  async function showSaved(made: File, codes: [string, number | null][], seconds: number, report: string[] | null = null, from: Carrying | null = null): Promise<void> {
+   * stays on the capture. A merge's notes, `merge`, say what it left out or renamed. */
+  async function showSaved(made: File, codes: [string, number | null][], seconds: number, merge: string[] | null = null, from: Carrying | null = null): Promise<void> {
     const token = opened;
     carrying = null;
     let file = made;
@@ -1301,10 +1195,11 @@ function openPage(): void {
     onStage = { name: file.name, file, sidecar: [], from: null };
     await open(registerFile(file, []), null, file.name, false, () => {
       settingsForm.hidden = true;
-      save.textContent = `Save ${file.name}`;
-      conversionFacts(file, codes, seconds, report);
-      if (said) found.textContent = [found.textContent, said].filter(Boolean).join(" ");
-      stageMenu.button.focus();
+      conversionFacts(file, codes, seconds, merge);
+      const told = [merge && mergeReport(merge), said].filter(Boolean).join(" ");
+      if (told) report.say(told);
+      corner.state("Saved", `Downloaded ${file.name}`);
+      return byId("name");
     });
   }
 
@@ -1415,8 +1310,7 @@ function openPage(): void {
     if (taken.decoders.length > 0) await editor?.decode(taken.decoders);
   }
 
-  const setupFiles = Object.assign(document.createElement("input"), { type: "file", multiple: true, accept: ".tickwave,.toml,.jsonl", hidden: true, id: "setup-files" });
-  byId("stage-more").after(setupFiles);
+  const setupFiles = byId<HTMLInputElement>("setup-files");
   setupFiles.addEventListener("change", () => {
     const files = [...(setupFiles.files ?? [])];
     setupFiles.value = "";
@@ -1628,12 +1522,12 @@ function openPage(): void {
         fillShape(d.shape, d.channels);
         fillAligns(d.aligns);
       });
-      byId("edit").hidden = true;
-      save.textContent = `Save ${mergedStem()}.tickwave`;
-      tookSaid = "";
+      // What is written on the preview wouldn't come along.
+      editor?.close();
+      editor = null;
+      tookSaid = storedSaid = "";
       showTook();
-      found.textContent = "";
-      save.focus();
+      return save;
     });
   }
 
@@ -1798,25 +1692,65 @@ function openPage(): void {
 
   /** The page shapes a capture or a merge, which Save converts or merges first. */
   const making = () => shapedView !== null && result === null;
-  const stageMenu = new Menu(
-    "stage",
-    "More for the recording",
-    () => [
-      { label: "Shape again", disabled: result === null || (capture === null && inputs.length < 2), run: shapeAgain },
-      { label: "Use the setup of a recording…", disabled: !making() || inputs.length >= 2, run: () => setupFiles.click() },
-      { label: "Download the sidecar", disabled: result === null || !editor, run: () => editor?.download() },
+  /** Has Save stand by the name while there is something to save. */
+  function showUnsaved(): void {
+    const shaped = making();
+    const made = inputs.length >= 2 ? `${mergedStem()}.tickwave` : (capture?.file.name ?? "");
+    const notes = saveTo ? `to ${editor?.name}, beside the recording` : linked ? `as ${editor?.name}` : `in ${onStage?.name}`;
+    corner.unsaved(shaped || (editor?.differs ?? false), shaped ? `Save ${made}` : `Save the notes and decoders ${notes}`, shaped);
+    corner.follow();
+  }
+
+  const corner = new RecordingCorner({
+    file: () => sentName(),
+    link() {
+      if (!linked || local) return { none: "Files from this computer can't be shared by link." };
+      const more = editor?.added ?? null;
+      return { href: linkHere(), says: more ? `Your ${more} don't go along` : "", whole: more === null };
+    },
+    goes() {
+      const n = corner.notes;
+      if (n !== "0") return { says: n === "1" ? "Its note goes along" : `Its ${n} notes go along`, whole: true };
+      return here.querySelector<TickwaveView>("tickwave-view")?.recipe ? { says: "Its decoders go along", whole: true } : { says: "No notes in it yet", whole: false };
+    },
+    send,
+    entries,
+    saving: () => [
+      { label: "Discard the changes", run: () => void discard() },
+      ...(linked && !saveTo ? [] : [onTheirOwn]),
     ],
-    () => null,
-  );
-  stageMenu.button.classList.add("button");
-  byId("stage-more").replaceChildren(stageMenu.button, stageMenu.list);
+    details: () => [...(tookSaid ? [["Written", tookSaid] as const] : []), ...(storedSaid ? [["Stored", storedSaid] as const] : [])],
+  });
+  const onTheirOwn = { label: "Save the notes and decoders on their own…", run: () => void editor?.download() };
+
+  /** What the page can do with the recording, as it stands. */
+  function entries(): (Entry | null)[] {
+    const [shaped, merging, shown] = [making(), inputs.length >= 2, !settingsForm.classList.contains("shut")];
+    const [noted, listed] = [editor !== null && corner.notes !== "0", !list.hidden];
+    return [
+      local ? null : { label: "Open another…", icon: "file", run: () => corner.another.show() },
+      settingsForm.hidden ? null : { id: "show-channels", label: shown ? "Put the channels' list away" : "Show the channels' list", icon: "order", on: shown, run: () => showChannels(!shown) },
+      shaped && !merging ? { label: "Take names and decoders from a recording…", icon: "copy", run: () => setupFiles.click() } : null,
+      result && (capture || merging) ? { label: "Shape again", icon: "cut", run: shapeAgain } : null,
+      joins ? { label: "Add a recording to this one…", title: "On one time axis. You can drop it on the recording too.", icon: "plus", run: () => addFiles.click() } : null,
+      joins ? { label: "Add a Logic 2 export to this one…", title: "Its folder, on one time axis. You can drop it on the recording too.", icon: "plus", run: () => addFolder.click() } : null,
+      noted && !shaped && !editor?.differs ? { ...onTheirOwn, icon: "save" } : null,
+      noted ? { id: "edit", label: listed ? "Put the file's notes away" : "Order the notes in the file", icon: "notes", on: listed, run: () => void showList(!listed) } : null,
+    ];
+  }
+
+  /** The notes and decoders back as they were last saved. */
+  async function discard(): Promise<void> {
+    if (!editor || !leaveEdits("Discard the changes")) return;
+    await editor.discard();
+  }
 
   /** The sidecar's files by name, to bundle: the editor's hand-written file, or the one beside the
    * recording, and the generator files beside it. Null where there is none. */
   async function sidecarFiles(): Promise<Record<string, string> | null> {
     const files: Record<string, string> = {};
     const text = editor ? await editor.read() : null;
-    const beside = onStage?.sidecar ?? [];
+    const beside = linked && editor && text !== null ? await corner.included(editor.name, text) : (onStage?.sidecar ?? []);
     const hand = beside.find((f) => /\.toml$/i.test(f.name));
     if (text !== null && editor) files[editor.name] = text;
     else if (hand) files[hand.name] = await hand.text();
@@ -1859,7 +1793,8 @@ function openPage(): void {
     const whole = await bundled(file, files);
     if (!whole) return null;
     download(whole);
-    if (at?.name === hand) at.bundled(kept, whole.name);
+    // `tickwave open` keeps it beside the recording, which a copy elsewhere doesn't change.
+    if (at?.name === hand && !saveTo) at.bundled(kept, whole.name);
     return { whole, kept };
   }
 
@@ -1879,6 +1814,7 @@ function openPage(): void {
       const same = window?.[0] === resultWindow?.[0] && window?.[1] === resultWindow?.[1];
       if (same && (hand === null || hand === resultHand || !holds)) {
         download(shown);
+        corner.state("Saved", `Downloaded ${shown.name}`);
         return;
       }
       const saved = await saveWithSidecar(shown);
@@ -1905,7 +1841,47 @@ function openPage(): void {
       void showSaved(c.file, c.codes, c.seconds, null, carrying);
     } else run(chosen);
   }
-  save.addEventListener("click", () => void saveRecording());
+
+  /** The recording's file as Send names it. */
+  const sentName = () => result?.name ?? onStage?.name ?? (fileNameOf(new URL(linked?.src ?? "", location.href)) || "recording.tickwave");
+
+  /** Send's file: the recording as it came where nothing of a sidecar is beside it or changed, else
+   * with its sidecar in it. */
+  async function send(): Promise<void> {
+    if (result) return saveRecording();
+    await editor?.settled();
+    const file = linked ? await fetched(linked.src, sentName()) : onStage?.file;
+    if (!file) return;
+    const beside = linked ? linked.annotations != null : onStage!.sidecar.length > 0;
+    if ((beside || editor?.differs || editor?.added) && (await editor?.read()) != null) await saveWithSidecar(file);
+    else download(file);
+  }
+
+  /** The recording at `src` whole; null where it doesn't arrive, which the page says, or at Cancel. */
+  async function fetched(src: string, name: string): Promise<File | null> {
+    const stop = new AbortController();
+    end();
+    undo = () => stop.abort();
+    const slow = setTimeout(sayReading, SLOW_MS, name);
+    try {
+      const r = await fetch(src, { signal: stop.signal });
+      if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { name: "TickwaveHttpError" });
+      return new File([await r.blob()], name);
+    } catch (e) {
+      if (!stop.signal.aborted) say(explain(e instanceof TypeError ? Object.assign(new Error(), { name: "TickwaveNetworkError" }) : e, src, name));
+      return null;
+    } finally {
+      clearTimeout(slow);
+      undo = null;
+      idle();
+    }
+  }
+
+  save.addEventListener("click", () => {
+    if (result || making()) void saveRecording();
+    else if (linked) void editor?.save();
+    else if (onStage) void saveWithSidecar(onStage.file);
+  });
 
   settingsForm.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -1917,7 +1893,6 @@ function openPage(): void {
     idle();
   });
   splitMenu("choose", "More ways to choose", () => [{ label: "Choose a folder", run: () => folderInput.click() }]);
-  splitMenu("add", "More ways to add", () => [{ label: "Add an export's folder", run: () => addFolder.click() }]);
   filesInput.addEventListener("change", () => {
     void take([...(filesInput.files ?? [])], null);
     filesInput.value = "";
@@ -1941,14 +1916,14 @@ function openPage(): void {
   });
   // A capture or recording dropped on the stage joins what it shows.
   stage.addEventListener("dragover", (e) => {
-    if (adding.hidden) return;
+    if (!joins) return;
     e.preventDefault();
     stage.classList.add("over");
   });
   stage.addEventListener("dragleave", () => stage.classList.remove("over"));
   stage.addEventListener("drop", (e) => {
     stage.classList.remove("over");
-    if (adding.hidden) return;
+    if (!joins) return;
     e.preventDefault();
     if (e.dataTransfer) void dropped(e.dataTransfer).then(({ files, folder }) => add(files, folder));
   });
@@ -1977,11 +1952,11 @@ function openPage(): void {
     // A local recording goes by its file's name, not by the address it is served at.
     const name = local ? fileNameOf(new URL(src, location.href)) : src;
     void open(src, q.get("annotations"), name, true, undefined, q.get("annotation"), q.get("window"), null, {}, q.get("persistence"));
-    if (programs) {
+    if (local) {
       // Beside the recording, under the address only this run's page has.
       const at = new URL(".", new URL(src, location.href));
       at.protocol = "ws:";
-      answerAt(at, (used) => told(here.querySelector("tickwave-view"), editor, used), programs.read);
+      answerAt(at, (used) => told(here.querySelector("tickwave-view"), editor, used), () => corner.read());
     }
   }
 }

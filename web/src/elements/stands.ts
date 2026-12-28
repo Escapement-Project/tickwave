@@ -1,0 +1,68 @@
+// How a reader has a view, where its recording has it some way too: what takes it to how it was
+// saved, and back to how the reader had it.
+
+import type { ValueRange } from "../render/scale.ts";
+import type { MenuItem } from "./menu.ts";
+
+export interface Stand {
+  /** In ticks; null for all of it. */
+  readonly window: { readonly start: number; readonly end: number } | null;
+  /** The view's attributes. */
+  readonly channels: string | null;
+  readonly persistence: string | null;
+  /** The channels shown of those the recording's stored view leaves out. */
+  readonly shown: readonly string[];
+  /** The decoders with their rows open, and the rows' order where the reader gave them one. */
+  readonly open: readonly string[];
+  readonly order: readonly string[] | null;
+  /** By the plot's channel or overlay. */
+  readonly heights: readonly (readonly [number, number])[];
+  readonly overlays: readonly (readonly [number, number])[];
+  readonly ranges: readonly (readonly [number, ValueRange])[];
+  /** Whether the decoders run on the reader's settings, where the recording has some. */
+  readonly mine: boolean;
+}
+
+export interface StandsHost {
+  now(): Stand;
+  saved(): Stand;
+  stand(to: Stand): void;
+}
+
+export class Stands {
+  readonly #host: StandsHost;
+  /** How the reader had it before it went to how it was saved. */
+  #had: Stand | null = null;
+
+  constructor(host: StandsHost) {
+    this.#host = host;
+  }
+
+  forget(): void {
+    this.#had = null;
+  }
+
+  /** The entry that goes from the one to the other, in the native viewer's words. */
+  entry(): MenuItem {
+    const [now, saved, had] = [this.#host.now(), this.#host.saved(), this.#had];
+    const differs = JSON.stringify(now) !== JSON.stringify(saved);
+    if (had && !differs) {
+      return {
+        label: "Go back to how I had the view",
+        run: () => {
+          this.#had = null;
+          this.#host.stand(had);
+        },
+      };
+    }
+    return {
+      label: "Reset the view to how it was saved",
+      disabled: !differs,
+      why: "Nothing differs from how it was saved",
+      run: () => {
+        this.#had = now;
+        this.#host.stand(saved);
+      },
+    };
+  }
+}

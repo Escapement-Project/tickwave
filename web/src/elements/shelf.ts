@@ -52,6 +52,10 @@ export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "a
   leaving(then: () => void): void;
   /** Whether more notes than those read may be in the recording. */
   partial(): boolean;
+  /** What stands for the persistence views; null without any. */
+  folds(): Entry | null;
+  /** Goes to the persistence view, or back to the timeline. */
+  pressFolds(): void;
   copy(text: string | Promise<string>): void;
   /** A time known to `within` ticks. */
   about(tick: number, within: number): string;
@@ -69,6 +73,9 @@ export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "a
   /** The reader opened list `key`, or shut it. */
   listed(key: string, open: boolean): void;
 }
+
+/** The foot's entry that opens no list (folds.ts). */
+export const FOLDS = "persistence";
 
 /** Whether list `key` measures: it takes more of the shelf's width than the others, and holds its
  * height as what it finds comes and goes. */
@@ -280,8 +287,12 @@ export class Shelf {
   /** An entry of the foot was pressed, or what else opens its list: that opens, or shuts where it
    * is the one in sight. */
   press(key: string, pressed: HTMLElement | null = this.foot.button(key)): void {
-    if (this.inSight(key)) this.shutList(pressed);
-    else this.openList(key, pressed);
+    if (key === FOLDS) return this.#host.pressFolds();
+    // A persistence view covers it: a press on a list goes back to the timeline, and opens it there.
+    const covered = this.#host.folds()?.on === true;
+    if (covered) this.#host.pressFolds();
+    if (!this.inSight(key)) this.openList(key, pressed);
+    else if (!covered) this.shutList(pressed);
   }
 
   openList(key: string, pressed: HTMLElement | null = null): void {
@@ -594,7 +605,14 @@ export class Shelf {
     // Until the foot is told of the analyses as they are now, it stays as it was.
     const d = this.#host.decode();
     if (!d?.foot || d.footStands) this.#entered = this.#entriesOf(d);
-    return this.#entered;
+    const [find, ...others] = this.#entered;
+    const folds = this.#host.folds();
+    return folds ? [find, folds, ...others] : this.#entered;
+  }
+
+  /** How many notes there are, "511+" where only some were read. */
+  get notesSaid(): string {
+    return this.#host.notes().length.toLocaleString("en-US") + (this.#host.partial() ? "+" : "");
   }
 
   #entriesOf(d: ViewDecode | null): Entry[] {
@@ -604,7 +622,7 @@ export class Shelf {
     this.#parted ||= partial;
     const own = { fault: false, done: null };
     const find: Entry = { key: "find", icon: "find", name: "find", count: null, ...own };
-    const noted: Entry[] = notes > 0 || h.mayWrite() ? [{ key: "notes", icon: "notes", name: "notes", one: "note", count: { says: partial ? `${n}+` : n, widest: this.#parted ? `${n}+` : n, grows: false }, ...own }] : [];
+    const noted: Entry[] = notes > 0 || h.mayWrite() ? [{ key: "notes", icon: "notes", name: "notes", one: "note", count: { says: this.notesSaid, widest: this.#parted ? `${n}+` : n, grows: false }, ...own }] : [];
     const digital = h.pairs.loaded()?.info.channels.some((c) => c.kind === "digital") === true;
     const pairs: Entry[] = digital ? [{ key: "pairs", icon: "pairs", name: "time between two wires", short: ["time between", "timing"], count: null, ...own }] : [];
     const foot = d?.foot;

@@ -23,7 +23,12 @@ export interface Entry {
   readonly stopped?: string | null;
   /** Said of it on hover, besides its count and its name. */
   readonly more?: string | null;
+  /** For one that opens no list: whether what it shows is shown. */
+  readonly on?: boolean;
 }
+
+/** One whose list is open, or which is on. */
+const PRESSED = ":is([aria-expanded=true], [aria-pressed=true])";
 
 export const FOOT_CSS = `
 .foot { flex: none; display: flex; align-items: center; gap: 4px; height: 42px; box-sizing: border-box; padding: 0 10px;
@@ -47,19 +52,19 @@ export const FOOT_CSS = `
 .foot .name > :not(.full), .in-article > .foot .name > .full, .narrow > .foot .name > :not(.on-phone) { display: none; }
 .in-article:not(.narrow) > .foot .name > .in-text, .narrow > .foot .name > .on-phone { display: inline; }
 .foot .fault .ic, .foot .fault b { color: var(--fault-ink, var(--attention-ink, CanvasText)); }
-.foot button[aria-expanded=true] { background: var(--ink, CanvasText); color: var(--page, Canvas); }
-.foot button[aria-expanded=true] .name { color: inherit; }
-.foot button[aria-expanded=true]:is(.fault) :is(.ic, b) { color: var(--fault-fill, inherit); }
-.foot button[aria-expanded=true]:focus-visible { outline-color: var(--page, Canvas); outline-offset: -4px; }
+.foot button${PRESSED} { background: var(--ink, CanvasText); color: var(--page, Canvas); }
+.foot button${PRESSED} .name { color: inherit; }
+.foot button${PRESSED}:is(.fault) :is(.ic, b) { color: var(--fault-fill, inherit); }
+.foot button${PRESSED}:focus-visible { outline-color: var(--page, Canvas); outline-offset: -4px; }
 .foot .halt { display: flex; color: var(--attention-ink, CanvasText); }
-.foot button[aria-expanded=true] .halt { color: inherit; }
+.foot button${PRESSED} .halt { color: inherit; }
 .foot kbd { font: 500 11px/1 var(--font-figures, inherit); padding: 3px 5px; border: 1px solid var(--rule, GrayText); border-radius: 4px; color: var(--ink-2, GrayText); }
-.foot button[aria-expanded=true] kbd { color: inherit; }
+.foot button${PRESSED} kbd { color: inherit; }
 /* A count still going up: how far the look has come, under it. */
 .foot .grows::after, .meter::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 1px; height: 3px; border-radius: 2px;
   background: linear-gradient(var(--ink, CanvasText) 0 0) 0 0 / var(--done, 0%) 100% no-repeat,
     repeating-linear-gradient(-45deg, var(--rule, GrayText) 0 2px, transparent 2px 5px); }
-.foot button.grows[aria-expanded=true]::after { background: linear-gradient(var(--page, Canvas) 0 0) 0 0 / var(--done, 0%) 100% no-repeat,
+.foot button.grows${PRESSED}::after { background: linear-gradient(var(--page, Canvas) 0 0) 0 0 / var(--done, 0%) 100% no-repeat,
     repeating-linear-gradient(-45deg, var(--rule, GrayText) 0 2px, transparent 2px 5px); }
 .foot.close kbd { display: none; }
 .foot.close .entry > * { padding: 0 7px 0 6px; }
@@ -139,7 +144,7 @@ export class Foot {
     b.type = "button";
     b.dataset.key = e.key;
     b.setAttribute("part", "foot-button");
-    b.setAttribute("aria-controls", "shelf");
+    if (e.on === undefined) b.setAttribute("aria-controls", "shelf");
     b.addEventListener("click", () => this.#press(e.key));
     const entry = el("span", "entry");
     entry.append(b);
@@ -147,7 +152,7 @@ export class Foot {
   }
 
   #say(b: HTMLButtonElement, e: Entry, open: boolean): void {
-    b.setAttribute("aria-expanded", String(open));
+    b.setAttribute(e.on === undefined ? "aria-expanded" : "aria-pressed", String(e.on ?? open));
     const done = e.done === null ? "0%" : `${Math.round(e.done * 100)}%`;
     b.classList.toggle("grows", e.count?.grows === true);
     b.classList.toggle("fault", e.fault);
