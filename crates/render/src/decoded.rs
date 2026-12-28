@@ -285,6 +285,12 @@ impl Answer {
         }
     }
 
+    /// Whether its row `row` draws nothing over the window.
+    pub fn is_empty(&self, row: usize) -> bool {
+        let mut counted = self.counted.iter().flat_map(|(_, rows)| rows);
+        !self.items.iter().any(|b| b.row == row) && !counted.any(|c| c.row == row)
+    }
+
     /// How tall a bits row is.
     pub const BITS: f64 = OTHER;
 }

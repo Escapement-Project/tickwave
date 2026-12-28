@@ -171,7 +171,7 @@ pub struct Ask {
     fold: Option<Persistence>,
     lengths: Vec<usize>,
     unfold: Unfold,
-    wires: bool,
+    as_window: bool,
     cursors: [Option<i64>; 2],
     names: BTreeMap<usize, String>,
     heights: BTreeMap<usize, f64>,
@@ -198,7 +198,7 @@ impl Ask {
             fold: None,
             lengths: vec![],
             unfold: Unfold::Only(vec![]),
-            wires: true,
+            as_window: false,
             cursors: [None, None],
             names: BTreeMap::new(),
             heights: BTreeMap::new(),
@@ -308,11 +308,12 @@ impl Ask {
         self
     }
 
-    /// Whether the wires of a folded decoder have rows, as in a page's article. They do unless this
-    /// says otherwise, as a viewer's own window has it; then the decoder's row names them.
+    /// The rows of a viewer's own window, in place of a figure's: a folded decoder names its wires
+    /// beside its own name, where a figure has their rows, and an unfolded one keeps the rows that
+    /// have nothing in the window.
     #[must_use]
-    pub fn wires(mut self, show: bool) -> Self {
-        self.wires = show;
+    pub fn as_window(mut self) -> Self {
+        self.as_window = true;
         self
     }
 
@@ -1086,8 +1087,8 @@ pub fn render_with(
     }
     let cited = decode.as_ref().zip(ask.of.as_ref());
     let cited = cited.and_then(|(d, of)| d.cited(&of.id));
-    let folds = (&ask.unfold, ask.wires);
-    let lines = rows::list(&planned, infos, decode.as_ref(), folds, cited);
+    let folds = (&ask.unfold, !ask.as_window);
+    let mut lines = rows::list(&planned, infos, decode.as_ref(), folds, cited);
     // Where things lie across the plot needs no heights, and the heights follow from it: a decoded
     // row is as tall as what it holds over the window, and the notes' lane too.
     let stored = (rec.stored_view().ok().flatten()).and_then(|v| v.colour);
@@ -1107,6 +1108,12 @@ pub fn render_with(
     };
     let answers = decode.as_mut().map(|d| d.answers(&v, &text, cancel));
     let answers = answers.transpose()?.unwrap_or_default();
+    lines.retain(|line| match line.is {
+        Is::Items { analysis, row } => {
+            line.lead || ask.as_window || !answers[analysis].is_empty(row)
+        }
+        _ => true,
+    });
     let aliases = decode
         .as_ref()
         .map(decoded::Decode::aliases)

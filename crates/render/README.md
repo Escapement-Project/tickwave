@@ -33,8 +33,10 @@ channels by index in the order they draw, then set the rest:
   the values its window shows.
 - `decoders`: the decoders the recording's `[[decode]]` tables bind through. The decode runs to its
   end first, and each decoder has a row, with nothing provisional in it. Without it, none has.
-- `unfold`: the decoders whose every row is drawn, and their bits. The others are folded to one row.
-- `wires`: whether the wires of a folded decoder have rows. They do unless it says otherwise.
+- `unfold`: the decoders whose every row is drawn that has something in the window, and their bits.
+  The others are folded to one row.
+- `as_window`: the rows of a viewer's own window. A folded decoder names its wires beside its own
+  name, where a figure has their rows, and an unfolded one keeps the rows with nothing in them.
 - `cursors`: A and B, either or both: a line down the rows at each with its time over it, and between
   two how long it is from one to the other.
 - `names`, `heights` and `ranges`: by channel, what a viewer's own row has in place of the
