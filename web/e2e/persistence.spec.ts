@@ -495,7 +495,7 @@ test.describe("a screen of five device pixels a CSS pixel", () => {
   test("a plot whose device pixels pass the most a fold counts folds at the largest pixel ratio under it, and reads the pointer's pixel on it", async ({ page }) => {
     // The host's sidecar's `times`: both lines about the rises in 70 µs, a few dozen, which fold
     // quickly at any width.
-    await page.goto("/e2e/pages/view.html?open&annotations=fixtures/persistence.annotations.toml");
+    await page.goto(`/e2e/pages/view.html?open&annotations=fixtures/persistence.annotations.toml&style=${encodeURIComponent("height: 640px")}`);
     const view = page.locator("#v");
     await expect.poll(() => view.evaluate((v) => (v as View).persistences.length), { timeout: 20_000 }).toBe(6);
     await view.evaluate((v) => (v as View).settled());

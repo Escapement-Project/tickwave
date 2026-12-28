@@ -735,38 +735,37 @@ impl DigitalCursor {
             if taken >= budget.items {
                 break at;
             }
-            match boundary {
-                Some(b) => {
-                    out.push(match b.level {
-                        Some(level) => Seen::Known {
-                            source_tick: s,
-                            axis,
-                            level,
-                        },
-                        None => Seen::Unknown {
-                            source_tick: s,
-                            axis,
-                        },
-                    });
-                    p.level = b.level;
-                    p.boundary += 1;
-                }
-                None => {
-                    let level = !p.level.ok_or_else(|| {
-                        corrupt(format!(
-                            "channel {c}: an edge at source tick {s} where the level is not known"
-                        ))
-                    })?;
-                    out.push(Seen::Edge(Edge {
-                        ordinal: p.next,
-                        source_tick: s,
-                        axis,
-                        level,
-                    }));
-                    p.level = Some(level);
-                    p.next += 1;
-                }
-            }
+            let Some(b) = boundary else {
+                let level = p.level.ok_or_else(|| {
+                    corrupt(format!(
+                        "channel {c}: an edge at source tick {s} where the level is not known"
+                    ))
+                })?;
+                // This edge, and those after it that its block holds, up to the next bound.
+                let within = |s: i64, axis: i64| {
+                    bound.is_none_or(|b| s < b.source_tick) && until.key(axis, s, offset) < limit
+                };
+                let most = budget.items - taken;
+                let held = p.held.as_ref().expect("the block `peek` found the edge in");
+                let n = held.edges(p.next, most, level, within, out);
+                p.level = Some(level ^ (n % 2 == 1));
+                p.next += n as u64;
+                taken += n;
+                continue;
+            };
+            out.push(match b.level {
+                Some(level) => Seen::Known {
+                    source_tick: s,
+                    axis,
+                    level,
+                },
+                None => Seen::Unknown {
+                    source_tick: s,
+                    axis,
+                },
+            });
+            p.level = b.level;
+            p.boundary += 1;
             taken += 1;
         };
         self.pos = p;
@@ -814,7 +813,7 @@ impl DigitalCursor {
         let bound = self.bound(rec, &mut p, &mut false, cancel)?;
         self.pos = p;
         let ticks = match (&self.pos.held, done) {
-            (Some(h), false) => ticks_from(h, self.pos.next),
+            (Some(h), false) => ticks_from(h, self.pos.next).0,
             _ => &[],
         };
         let before = bound.map_or(ticks.len(), |b| {
@@ -900,30 +899,54 @@ impl DigitalCursor {
     }
 }
 
-/// The source ticks of the edges `h` holds from edge `next` on.
-fn ticks_from(h: &Held, next: u64) -> &[i64] {
+/// The source ticks and the axis ticks of the edges `h` holds from edge `next` on.
+fn ticks_from(h: &Held, next: u64) -> (&[i64], &[i64]) {
     let BlockChannel::Digital { edges, source, .. } = &h.block.data else {
-        return &[];
+        return (&[], &[]);
     };
-    let ticks = source.as_deref().unwrap_or(edges);
     let from = next
         .checked_sub(h.first)
         .and_then(|k| usize::try_from(k).ok());
-    from.and_then(|k| ticks.get(k..)).unwrap_or_default()
+    let ticks = |of| from.and_then(|k| <[i64]>::get(of, k..)).unwrap_or_default();
+    (ticks(source.as_deref().unwrap_or(edges)), ticks(edges))
 }
 
 /// Edge `next`'s source tick and axis tick, where `h` holds it.
 fn edge_in(h: &Held, next: u64) -> Option<(i64, i64)> {
-    let k = usize::try_from(next.checked_sub(h.first)?).ok()?;
-    let BlockChannel::Digital { edges, source, .. } = &h.block.data else {
-        return None;
-    };
-    let a = *edges.get(k)?;
-    let s = match source {
-        Some(s) => *s.get(k)?,
-        None => a,
-    };
-    Some((s, a))
+    let (source, axis) = ticks_from(h, next);
+    Some((*source.first()?, *axis.first()?))
+}
+
+impl Held {
+    /// Gives `out` edge `next`, which it holds and which leaves `level`, and those after it that it
+    /// holds and that are `within` by their source and axis ticks: `most` in all, and how many.
+    fn edges(
+        &self,
+        next: u64,
+        most: usize,
+        level: bool,
+        within: impl Fn(i64, i64) -> bool,
+        out: &mut Vec<Seen>,
+    ) -> usize {
+        let (source, axis) = ticks_from(self, next);
+        let held = source.len().min(axis.len()).min(most);
+        let is_in = |k: &usize| *k == 0 || within(source[*k], axis[*k]);
+        // They are in order, so the last tells of them all.
+        let n = match (0..held).last().is_none_or(|k| is_in(&k)) {
+            true => held,
+            false => (0..held).take_while(is_in).count(),
+        };
+        let edges = source[..n].iter().zip(&axis[..n]).enumerate();
+        out.extend(edges.map(|(k, (&source_tick, &axis))| {
+            Seen::Edge(Edge {
+                ordinal: next + k as u64,
+                source_tick,
+                axis,
+                level: level ^ (k % 2 == 0),
+            })
+        }));
+        n
+    }
 }
 
 /// A stretch of a digital channel where its level is known, on its source's timeline: from, to,

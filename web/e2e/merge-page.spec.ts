@@ -355,7 +355,7 @@ test("a recording's grip snaps it onto the other's edges when let go within 24 p
   // Room to drag the grip to the left: Firefox tells of no move past the window's edge.
   await page.addStyleTag({ content: "#view { position: relative; left: 80px; }" });
   await drawn(view);
-  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(0, 1_200_000));
+  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(0, 800_000));
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   const aligned = () => view.evaluate((v) => (v as unknown as Grouped).aligns["copy.tickwave"] ?? 0);
   const said = view.locator(".align-says");

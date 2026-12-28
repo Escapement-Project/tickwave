@@ -2,7 +2,7 @@
 //! and reader here share, so a value, a code's bytes and a product come out the same everywhere.
 
 use crate::header::{AnalogCoding, Derived, Exact, IntCoding, Op, Scale, Stored, code_value};
-use crate::model::Sample;
+use crate::model::{Batch, Sample};
 
 /// A block's samples of one analog channel, in the type it stores: f32 values for an `f32` or a
 /// `codes` channel, f64 values, or an `int` channel's codes.
@@ -16,12 +16,7 @@ pub enum Values {
 
 impl Values {
     pub fn len(&self) -> usize {
-        match self {
-            Self::F32(v) => v.len(),
-            Self::F64(v) => v.len(),
-            Self::U64(v) => v.len(),
-            Self::I64(v) => v.len(),
-        }
+        self.as_batch().len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -38,7 +33,16 @@ impl Values {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = Sample> + '_ {
-        (0..self.len()).map(|i| self.get(i).expect("inside"))
+        self.as_batch().iter()
+    }
+
+    pub fn as_batch(&self) -> Batch<'_> {
+        match self {
+            Self::F32(v) => Batch::F32(v),
+            Self::F64(v) => Batch::F64(v),
+            Self::U64(v) => Batch::U64(v),
+            Self::I64(v) => Batch::I64(v),
+        }
     }
 
     /// The f32 values of an `f32` or `codes` channel; None for any other.
@@ -127,12 +131,155 @@ pub fn put(section: &mut Vec<u8>, sample: Sample, coding: AnalogCoding, code: Op
     }
 }
 
+/// The code for `value` under a `codes` coding below `limit`, and whether it reproduces it exactly.
+#[inline]
+fn code_at(value: f32, (scale, offset): (f64, f64), limit: f64) -> (u16, bool) {
+    let x = (f64::from(value) - offset) / scale;
+    let code = (x + 0.5) as i32 as u16;
+    let same = code_value(code, scale, offset).to_bits() == value.to_bits();
+    (code, (x > -0.5) & (x < limit - 0.5) & same)
+}
+
+/// The code for `value` under `coding`, if one reproduces it exactly.
+pub fn code_of(value: f32, coding: AnalogCoding) -> Option<u16> {
+    let AnalogCoding::Codes {
+        bits,
+        scale,
+        offset,
+    } = coding
+    else {
+        return None;
+    };
+    let (code, exact) = code_at(value, (scale, offset), f64::from(1u32 << bits));
+    exact.then_some(code)
+}
+
+/// `$f` for codes of `$width` bytes each, 1 to 8, compiled for each width.
+macro_rules! by_width {
+    ($width:expr, $f:ident($($arg:expr),*)) => {
+        match $width {
+            1 => $f::<1>($($arg),*),
+            2 => $f::<2>($($arg),*),
+            3 => $f::<3>($($arg),*),
+            4 => $f::<4>($($arg),*),
+            5 => $f::<5>($($arg),*),
+            6 => $f::<6>($($arg),*),
+            7 => $f::<7>($($arg),*),
+            _ => $f::<8>($($arg),*),
+        }
+    };
+}
+
+/// The low `W` bytes of each of `codes`.
+fn put_low<const W: usize>(section: &mut Vec<u8>, codes: impl ExactSizeIterator<Item = u64>) {
+    let from = section.len();
+    section.resize(from + W * codes.len(), 0);
+    for (at, code) in section[from..].as_chunks_mut::<W>().0.iter_mut().zip(codes) {
+        at.copy_from_slice(&code.to_le_bytes()[..W]);
+    }
+}
+
+/// The codes `put_low` put, the bytes above their `W` zero.
+fn low<const W: usize>(bytes: &[u8]) -> Vec<u64> {
+    let code = |b: &[u8; W]| {
+        let mut whole = [0; 8];
+        whole[..W].copy_from_slice(b);
+        u64::from_le_bytes(whole)
+    };
+    bytes.as_chunks::<W>().0.iter().map(code).collect()
+}
+
+/// Each of `samples`' bytes together: a float whole, a code's `width` low bytes.
+pub(crate) fn put_bytes(out: &mut Vec<u8>, samples: Batch<'_>, width: usize) {
+    match samples {
+        Batch::F32(v) => out.extend(v.iter().flat_map(|v| v.to_le_bytes())),
+        Batch::F64(v) => out.extend(v.iter().flat_map(|v| v.to_le_bytes())),
+        Batch::U64(v) => by_width!(width, put_low(out, v.iter().copied())),
+        Batch::I64(v) => by_width!(width, put_low(out, v.iter().map(|&c| c as u64))),
+    }
+}
+
+/// The samples `put_bytes` put, `width` bytes each.
+pub(crate) fn from_bytes(bytes: &[u8], stored: Stored, width: usize) -> Values {
+    match stored {
+        Stored::F32 => Values::F32(
+            low::<4>(bytes)
+                .iter()
+                .map(|&b| f32::from_bits(b as u32))
+                .collect(),
+        ),
+        Stored::F64 => Values::F64(low::<8>(bytes).iter().map(|&b| f64::from_bits(b)).collect()),
+        Stored::U64 => Values::U64(by_width!(width, low(bytes))),
+        Stored::I64 => {
+            let spare = 64 - 8 * width as u32;
+            let codes = by_width!(width, low(bytes));
+            Values::I64(
+                codes
+                    .iter()
+                    .map(|&c| ((c << spare) as i64) >> spare)
+                    .collect(),
+            )
+        }
+    }
+}
+
+/// `put` for each of `samples`: false, and the section as it was, where `misfit` or `code_of`
+/// refuses one of them.
+pub fn put_batch(section: &mut Vec<u8>, samples: Batch<'_>, coding: AnalogCoding) -> bool {
+    let fit = match (samples, coding) {
+        (
+            Batch::F32(v),
+            AnalogCoding::Codes {
+                bits,
+                scale,
+                offset,
+            },
+        ) => {
+            let from = section.len();
+            let limit = f64::from(1u32 << bits);
+            // A few at a time, their codes apart from their bytes: the compiler vectorises both.
+            let mut codes = [0; 64];
+            for some in v.chunks(codes.len()) {
+                let mut fit = true;
+                for (code, &v) in codes.iter_mut().zip(some) {
+                    let exact;
+                    (*code, exact) = code_at(v, (scale, offset), limit);
+                    fit &= exact;
+                }
+                if !fit {
+                    section.truncate(from);
+                    return false;
+                }
+                let codes = codes[..some.len()].iter().map(|&c| u64::from(c));
+                by_width!(coding.sample_len(), put_low(section, codes));
+            }
+            return true;
+        }
+        (Batch::F32(_), AnalogCoding::F32) | (Batch::F64(_), AnalogCoding::F64) => true,
+        (Batch::U64(v), AnalogCoding::Int(int)) if !int.signed => {
+            int.holds(i128::from(v.iter().fold(0, |all, &c| all | c)))
+        }
+        // A negative code's bits turned over: a code fits where that does.
+        (Batch::I64(v), AnalogCoding::Int(int)) if int.signed => int.holds(i128::from(
+            v.iter().fold(0, |all, &c| all | (c ^ (c >> 63))),
+        )),
+        _ => false,
+    };
+    if fit {
+        put_bytes(section, samples, coding.sample_len());
+    }
+    fit
+}
+
 /// A section of codes, each `width` bytes together, as byte planes: every code's lowest byte,
 /// then every code's next, and so on.
 pub fn to_planes(section: &[u8], width: usize, out: &mut Vec<u8>) {
-    for plane in 0..width {
-        out.extend(section.iter().skip(plane).step_by(width));
+    fn planes<const W: usize>(section: &[u8], out: &mut Vec<u8>) {
+        for plane in 0..W {
+            out.extend(section.as_chunks::<W>().0.iter().map(|code| code[plane]));
+        }
     }
+    by_width!(width, planes(section, out));
 }
 
 /// An empty list with room for `n` items, or an error starting with `error::CANT_HOLD` where
@@ -675,7 +822,7 @@ fn int_of(s: Sample) -> i128 {
 
 /// A derived channel's samples in a block, from its operands' values there, which share their
 /// first index and their count. One operand alone is both.
-pub fn product_values(product: Product, a: &Values, b: &Values) -> Result<Values, String> {
+pub fn product_values(product: Product, a: Batch<'_>, b: Batch<'_>) -> Result<Values, String> {
     if a.len() != b.len() {
         return Err(format!(
             "its operands hold {} and {} samples in the block",
@@ -692,14 +839,14 @@ pub fn product_values(product: Product, a: &Values, b: &Values) -> Result<Values
             .collect()
     }
     Ok(match (product, a, b) {
-        (Product::Int { signed: false, .. }, Values::U64(x), Values::U64(y)) => {
+        (Product::Int { signed: false, .. }, Batch::U64(x), Batch::U64(y)) => {
             Values::U64(x.iter().zip(y).map(|(&x, &y)| x * y).collect())
         }
         (Product::Int { signed: true, .. }, a, b) => Values::I64(match (a, b) {
-            (Values::U64(x), Values::U64(y)) => signed(x, y),
-            (Values::U64(x), Values::I64(y)) => signed(x, y),
-            (Values::I64(x), Values::U64(y)) => signed(x, y),
-            (Values::I64(x), Values::I64(y)) => signed(x, y),
+            (Batch::U64(x), Batch::U64(y)) => signed(x, y),
+            (Batch::U64(x), Batch::I64(y)) => signed(x, y),
+            (Batch::I64(x), Batch::U64(y)) => signed(x, y),
+            (Batch::I64(x), Batch::I64(y)) => signed(x, y),
             _ => return Err(NOT_INT.into()),
         }),
         (Product::F64 { a: ca, b: cb }, a, b) => {
@@ -716,7 +863,8 @@ pub fn product_values(product: Product, a: &Values, b: &Values) -> Result<Values
             each_f64(b, cb, |y| *slots.next().expect("as many as a's") -= y);
             Values::F64(out)
         }
-        (Product::Scaled(_), Values::U64(_) | Values::I64(_), _) => a.clone(),
+        (Product::Scaled(_), Batch::U64(x), _) => Values::U64(x.to_vec()),
+        (Product::Scaled(_), Batch::I64(x), _) => Values::I64(x.to_vec()),
         (Product::F64Scaled { a: ca, by }, a, _) => {
             let mut out = Vec::with_capacity(a.len());
             each_f64(a, ca, |x| out.push(by.value(x)));
@@ -744,10 +892,10 @@ pub fn product_values(product: Product, a: &Values, b: &Values) -> Result<Values
                     .collect()
             }
             Values::I64(match (a, b) {
-                (Values::U64(x), Values::U64(y)) => diff(x, y, ka, kb),
-                (Values::U64(x), Values::I64(y)) => diff(x, y, ka, kb),
-                (Values::I64(x), Values::U64(y)) => diff(x, y, ka, kb),
-                (Values::I64(x), Values::I64(y)) => diff(x, y, ka, kb),
+                (Batch::U64(x), Batch::U64(y)) => diff(x, y, ka, kb),
+                (Batch::U64(x), Batch::I64(y)) => diff(x, y, ka, kb),
+                (Batch::I64(x), Batch::U64(y)) => diff(x, y, ka, kb),
+                (Batch::I64(x), Batch::I64(y)) => diff(x, y, ka, kb),
                 _ => return Err(NOT_INT.into()),
             })
         }
@@ -759,12 +907,12 @@ const NOT_INT: &str = "an integer product's operands don't hold integer codes";
 
 /// Calls `f` with each of `values`' samples as `value_f64` gives it under `coding`, the match on
 /// the samples' type made once rather than for each sample.
-fn each_f64(values: &Values, coding: AnalogCoding, mut f: impl FnMut(f64)) {
+fn each_f64(values: Batch<'_>, coding: AnalogCoding, mut f: impl FnMut(f64)) {
     match values {
-        Values::F32(v) => v.iter().for_each(|&x| f(f64::from(x))),
-        Values::F64(v) => v.iter().for_each(|&x| f(x)),
-        Values::U64(v) => v.iter().for_each(|&c| f(value_f64(Sample::U64(c), coding))),
-        Values::I64(v) => v.iter().for_each(|&c| f(value_f64(Sample::I64(c), coding))),
+        Batch::F32(v) => v.iter().for_each(|&x| f(f64::from(x))),
+        Batch::F64(v) => v.iter().for_each(|&x| f(x)),
+        Batch::U64(v) => v.iter().for_each(|&c| f(value_f64(Sample::U64(c), coding))),
+        Batch::I64(v) => v.iter().for_each(|&c| f(value_f64(Sample::I64(c), coding))),
     }
 }
 
@@ -786,6 +934,75 @@ mod tests {
             put(&mut section, s, coding, None);
         }
         crate::writer::analog_raw(&section, coding)
+    }
+
+    /// Every code comes back from its own value, and a value between two codes, or beyond them, has
+    /// none, right up to the f32 beside a code's.
+    #[test]
+    fn a_value_has_the_code_that_stands_for_it_exactly() {
+        let codings = [
+            (1, 1.0, 0.0),
+            (8, 0.5, 0.0),
+            (12, 20.0 / 4096.0, -10.0),
+            (12, -0.1, 3.3),
+            (16, 1.0 / 3.0, -0.7),
+            (16, 0.000_152_587_890_625, -5.0),
+            // Codes closer than two f32s are, the first of them more than half a step past one.
+            (8, 2f64.powi(-30), 1.0 + 0.7 * 2f64.powi(-30)),
+        ];
+        for (bits, scale, offset) in codings {
+            let coding = AnalogCoding::Codes {
+                bits,
+                scale,
+                offset,
+            };
+            let codes = 0..1u32 << bits;
+            // The rule as it reads: the nearest code, if there is one and it gives this value.
+            let plainly = |v: f32| {
+                let code = ((f64::from(v) - offset) / scale).round();
+                let code = codes
+                    .contains(&(code as i64 as u32))
+                    .then_some(code as u16)?;
+                (code_value(code, scale, offset).to_bits() == v.to_bits()).then_some(code)
+            };
+            for code in codes.clone() {
+                let value = code_value(code as u16, scale, offset);
+                if scale.abs() > 1e-6 {
+                    let found = code_of(value, coding);
+                    assert_eq!(found, Some(code as u16), "{code} of {coding:?}");
+                }
+                let half = (offset + (f64::from(code) + 0.5) * scale) as f32;
+                for v in [value, value.next_up(), value.next_down(), half] {
+                    assert_eq!(code_of(v, coding), plainly(v), "{v} of {coding:?}");
+                }
+            }
+            for steps in [-1.0, -0.5, f64::from(codes.end), 1e12] {
+                let v = (offset + steps * scale) as f32;
+                assert_eq!(
+                    code_of(v, coding),
+                    plainly(v),
+                    "{steps} steps of {coding:?}"
+                );
+            }
+            for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                assert_eq!(code_of(v, coding), None, "{v}");
+            }
+        }
+    }
+
+    #[test]
+    fn codes_of_every_width_come_back_from_their_planes() {
+        for width in 1..=8 {
+            let codes: Vec<u64> = (1..=300u64)
+                .map(|i| i.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - 8 * width))
+                .collect();
+            let bytes: Vec<u8> = (codes.iter())
+                .flat_map(|c| c.to_le_bytes().into_iter().take(width))
+                .collect();
+            let mut planes = Vec::new();
+            to_planes(&bytes, width, &mut planes);
+            assert_eq!(from_planes(&planes, codes.len(), width, 0), Ok(codes));
+        }
     }
 
     #[test]
@@ -1145,7 +1362,7 @@ mod tests {
                 let each: Vec<Sample> = (a.iter().zip(b.iter()))
                     .map(|(x, y)| p.sample(x, y))
                     .collect();
-                let block = product_values(p, a, b).unwrap();
+                let block = product_values(p, a.as_batch(), b.as_batch()).unwrap();
                 assert_eq!(block.iter().collect::<Vec<_>>(), each, "{p:?}");
             }
         }
@@ -1159,13 +1376,13 @@ mod tests {
             Product::of(int(8, true), int(8, false)),
         ] {
             assert_eq!(
-                product_values(p, &empty, &empty),
+                product_values(p, empty.as_batch(), empty.as_batch()),
                 Err(NOT_INT.to_owned()),
                 "{p:?}"
             );
             let one = Values::F32(vec![1.0]);
             assert_eq!(
-                product_values(p, &one, &Values::U64(vec![1])),
+                product_values(p, one.as_batch(), Batch::U64(&[1])),
                 Err(NOT_INT.to_owned())
             );
         }

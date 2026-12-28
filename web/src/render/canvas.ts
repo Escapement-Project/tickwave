@@ -28,17 +28,18 @@ export function canvasRatio(width: number, height: number, screen = globalThis.d
   return Math.floor(most * 1000 - 1) / 1000;
 }
 
-/** A copy of `canvas` from its pixel `left`, `top` on, over `colours`, the first undermost: a canvas
- * is clear where nothing is drawn. */
-export function onColours(canvas: HTMLCanvasElement, colours: readonly string[], left = 0, top = 0): HTMLCanvasElement {
-  const [width, height] = [canvas.width - left, canvas.height - top];
+/** A copy of `canvas` from its pixel `left` on, without its rows of pixels from `cut`'s first to its
+ * second, over `colours`, the first undermost: a canvas is clear where nothing is drawn. */
+export function onColours(canvas: HTMLCanvasElement, colours: readonly string[], left = 0, [from, to]: readonly number[] = [0, 0]): HTMLCanvasElement {
+  const [width, height] = [canvas.width - left, canvas.height - (to - from)];
   const copy = Object.assign(document.createElement("canvas"), { width, height });
   const ctx = copy.getContext("2d")!;
   for (const c of colours) {
     ctx.fillStyle = c;
     ctx.fillRect(0, 0, width, height);
   }
-  ctx.drawImage(canvas, -left, -top);
+  if (from > 0) ctx.drawImage(canvas, left, 0, width, from, 0, 0, width, from);
+  ctx.drawImage(canvas, left, to, width, canvas.height - to, 0, from, width, canvas.height - to);
   return copy;
 }
 

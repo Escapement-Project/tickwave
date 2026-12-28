@@ -409,7 +409,9 @@ fn refuses_malformed_dumps() {
     assert!(error(&format!("{h}#0 b01 !\n")).contains("2-bit value for 1-bit id `!`"));
     assert!(error(&format!("{h}#0 r1.0 !\n")).contains("non-binary value"));
     assert!(error(&format!("{h}#0 $var wire 1 # c $end\n")).contains("after $enddefinitions"));
-    assert!(error(&format!("{h}#0 q!\n")).contains("line"));
+    let line = h.lines().count() + 4;
+    let err = error(&format!("{h}#0 0!\n#1 1!\n#2\n0! q!\n"));
+    assert!(err.contains(&format!("line {line}")), "{err}");
     assert!(error(&format!("{h}#0 $dumpports 0! $end\n")).contains("$dumpports after"));
     assert!(error(&format!("{h}#0 b2 !\n")).contains("'2' in a value"));
     assert!(error("$var wire 1 ! a $end\n$timescale 1 ks $end\n").contains("$timescale \"1 ks\""));

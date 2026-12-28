@@ -5,7 +5,9 @@
 //! A real that isn't is `nan`, which is what the standard's `%.16g` prints for one.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::HashSet;
+use std::collections::binary_heap::{BinaryHeap, PeekMut};
+use std::fmt::LowerExp;
 use std::io::{self, BufWriter, Write};
 use std::ops::{ControlFlow, Range};
 
@@ -69,6 +71,9 @@ impl From<Written> for Wrote {
         }
     }
 }
+
+/// The bytes gathered before they're written.
+const TEXT: usize = 1 << 16;
 
 /// Changes written between two calls of `progress`, at the most.
 const STEP: u64 = 1 << 16;
@@ -164,6 +169,8 @@ struct Scale {
     /// A tick lasts `num / den` of the timescale.
     num: u128,
     den: u128,
+    /// `num / den` where it is whole, as every time is then.
+    whole: Option<u64>,
     /// The most a time was rounded by, in `1 / den` of the timescale.
     most: u128,
 }
@@ -175,11 +182,17 @@ impl Scale {
     fn new(timebase: Ratio, end: i64) -> Option<Self> {
         let all = || {
             UNITS.iter().flat_map(|&(unit, a_second)| {
-                [100, 10, 1].map(|n| Self {
-                    timescale: (n, unit),
-                    num: u128::from(timebase.den()) * u128::from(a_second),
-                    den: u128::from(timebase.num()) * u128::from(n),
-                    most: 0,
+                [100, 10, 1].map(|n| {
+                    let num = u128::from(timebase.den()) * u128::from(a_second);
+                    let den = u128::from(timebase.num()) * u128::from(n);
+                    let whole = (num.is_multiple_of(den)).then(|| u64::try_from(num / den).ok());
+                    Self {
+                        timescale: (n, unit),
+                        num,
+                        den,
+                        whole: whole.flatten(),
+                        most: 0,
+                    }
                 })
             })
         };
@@ -195,6 +208,9 @@ impl Scale {
 
     /// The time of `tick`, which isn't past the end `new` was given, to the nearest.
     fn at(&mut self, tick: i64) -> u64 {
+        if let Some(whole) = self.whole {
+            return tick as u64 * whole;
+        }
         let place = tick as u128 * self.num;
         let (whole, past) = (place / self.den, place % self.den);
         let up = 2 * past >= self.den;
@@ -218,30 +234,43 @@ struct Var {
 
 impl Var {
     /// Writes the value shown.
-    fn put(&self, out: &mut impl Write) -> io::Result<()> {
-        let id = &self.id;
+    fn put(&self, out: &mut Vec<u8>) -> io::Result<()> {
         match self.changes.shown {
-            Value::Level(level) => writeln!(out, "{}{id}", u8::from(level)),
-            Value::Unknown if self.analog => writeln!(out, "rnan {id}"),
-            Value::Unknown => writeln!(out, "x{id}"),
-            Value::Real(Sample::U64(v)) => writeln!(out, "r{v} {id}"),
-            Value::Real(Sample::I64(v)) => writeln!(out, "r{v} {id}"),
-            // An exponent where `Display` would write a row of zeros. Each gives the fewest digits
-            // that read back to the value in the type it has.
-            Value::Real(Sample::F32(v)) => match plain(v.into()) {
-                true => writeln!(out, "r{v} {id}"),
-                false => writeln!(out, "r{v:e} {id}"),
-            },
-            Value::Real(Sample::F64(v)) => match plain(v) {
-                true => writeln!(out, "r{v} {id}"),
-                false => writeln!(out, "r{v:e} {id}"),
-            },
+            Value::Level(level) => out.push(b'0' + u8::from(level)),
+            Value::Unknown if self.analog => out.extend_from_slice(b"rnan "),
+            Value::Unknown => out.push(b'x'),
+            Value::Real(v) => {
+                out.push(b'r');
+                match v {
+                    Sample::U64(v) => {
+                        out.extend_from_slice(itoa::Buffer::new().format(v).as_bytes())
+                    }
+                    Sample::I64(v) => {
+                        out.extend_from_slice(itoa::Buffer::new().format(v).as_bytes())
+                    }
+                    Sample::F32(v) => real(out, v, v.into())?,
+                    Sample::F64(v) => real(out, v, v)?,
+                }
+                out.push(b' ');
+            }
         }
+        // A byte at a time: a call to copy one or two costs more than all else here.
+        self.id.bytes().for_each(|b| out.push(b));
+        out.push(b'\n');
+        Ok(())
     }
 }
 
-fn plain(v: f64) -> bool {
-    v == 0.0 || (1e-5..1e16).contains(&v.abs())
+/// Writes `v`, `wide` as an f64, in the fewest digits that read back to it in the type it has: with
+/// an exponent where they would stand behind or before a row of zeros.
+fn real(out: &mut Vec<u8>, v: impl zmij::Float + LowerExp, wide: f64) -> io::Result<()> {
+    if wide != 0.0 && !(1e-5..1e16).contains(&wide.abs()) {
+        return write!(out, "{v:e}");
+    }
+    let mut digits = zmij::Buffer::new();
+    let text = digits.format(v);
+    out.extend_from_slice(text.strip_suffix(".0").unwrap_or(text).as_bytes());
+    Ok(())
 }
 
 /// The `i`th identifier code: the numbers from 1 in the 94 printable characters.
@@ -294,15 +323,17 @@ fn dump(
     window: &Range<i64>,
 ) -> Result<u64, Error> {
     let mut now = scale.at(window.start);
-    writeln!(out, "#{now}\n$dumpvars")?;
+    let mut text = Vec::with_capacity(2 * TEXT);
+    writeln!(text, "#{now}\n$dumpvars")?;
     let mut queue = BinaryHeap::with_capacity(vars.len());
     for (i, var) in vars.iter().enumerate() {
-        var.put(out)?;
+        var.put(&mut text)?;
         queue.extend(var.changes.next.map(|(tick, _)| Reverse((tick, i))));
     }
-    writeln!(out, "$end")?;
+    writeln!(text, "$end")?;
     let (mut taken, mut hidden) = (0u64, 0);
-    while let Some(Reverse((first, i))) = queue.pop()
+    while let Some(mut top) = queue.peek_mut()
+        && let Reverse((first, i)) = *top
         && first < window.end
     {
         blocks.written = first - window.start;
@@ -321,7 +352,10 @@ fn dump(
             changes += 1;
             var.changes.take(blocks)?;
         }
-        queue.extend(var.changes.next.map(|(tick, _)| Reverse((tick, i))));
+        match var.changes.next {
+            Some((tick, _)) => *top = Reverse((tick, i)),
+            None => _ = PeekMut::pop(top),
+        }
         if var.changes.shown == before {
             hidden += changes;
             continue;
@@ -329,10 +363,17 @@ fn dump(
         hidden += changes - 1;
         if time != now {
             now = time;
-            writeln!(out, "#{now}")?;
+            text.push(b'#');
+            text.extend_from_slice(itoa::Buffer::new().format(now).as_bytes());
+            text.push(b'\n');
         }
-        var.put(out)?;
+        var.put(&mut text)?;
+        if text.len() >= TEXT {
+            out.write_all(&text)?;
+            text.clear();
+        }
     }
-    writeln!(out, "#{}", scale.at(window.end))?;
+    writeln!(text, "#{}", scale.at(window.end))?;
+    out.write_all(&text)?;
     Ok(hidden)
 }

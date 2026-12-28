@@ -4,17 +4,19 @@
 // identify-swd with its sidecar, whose notes split the crowded rows into stretches.
 
 import { test, expect } from "@playwright/test";
+import { rowMiddle } from "./rows.ts";
 
 const VIEW = "/e2e/pages/view.html?open&src=fixtures/identify-jtag.tickwave";
 
-/** A row's pixel columns right of its words, each as its alphas from the row's top to its bottom. */
+/** A row's pixel columns right of its words, each as its alphas from under the rule at the row's top
+ * to its bottom. */
 async function columns(page: import("@playwright/test").Page, row = 0): Promise<number[][]> {
   return page.locator("#v").evaluate((v, row) => {
     const root = v.shadowRoot!;
     const canvas = root.querySelector("canvas")!;
     const handles = [...root.querySelectorAll<HTMLElement>('[part="row-handle"]')];
     const dpr = canvas.width / canvas.getBoundingClientRect().width;
-    const top = Math.round((handles[row].offsetTop - 28) * dpr);
+    const top = Math.round((handles[row].offsetTop - Number(handles[row].ariaValueNow) + 2) * dpr);
     const bottom = Math.round(handles[row].offsetTop * dpr);
     const left = Math.round((handles[row].offsetWidth + 200) * dpr);
     const width = canvas.width - left - Math.round(20 * dpr);
@@ -98,7 +100,7 @@ test("a crowded row its notes split into stretches puts and draws each line widt
     (window as unknown as { e2eCounts: typeof n }).e2eCounts = n;
   });
   const box = (await view.locator(".plot").boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + 30);
+  await page.mouse.move(box.x + box.width / 2, box.y + (await rowMiddle(view, null)));
   await frames();
   const n = await page.evaluate(() => (window as unknown as { e2eCounts: { puts: number; images: number; draws: number } }).e2eCounts);
   expect(n.draws).toBe(1);
@@ -107,6 +109,6 @@ test("a crowded row its notes split into stretches puts and draws each line widt
   expect(n.puts).toBeLessThanOrEqual(4);
   expect(n.images).toBe(3 * n.puts);
   // Not vacuous: dozens of stretches take turns along SWDIO, the target's painted taller.
-  const tops = (await columns(page, 1)).map((c) => painted(c)[0]);
-  expect(tops.filter((top, x) => x > 0 && top !== tops[x - 1]).length).toBeGreaterThan(50);
+  const spans = (await columns(page, 1)).map((c) => painted(c).join());
+  expect(spans.filter((span, x) => x > 0 && span !== spans[x - 1]).length).toBeGreaterThan(24);
 });

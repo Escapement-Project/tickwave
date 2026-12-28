@@ -652,10 +652,12 @@ Your readers only load them if they press Export.
 
 #### Its size
 
-A view is as wide as the text around it. Open, it's as tall as its rows need, and the reader can drag
-a row's edge to make it taller. A view with `open` grows to that height as it loads. If the page under
-it mustn't move, give it a `min-height` in your CSS. Don't give it a `height`: rows that need more are
-drawn over what follows.
+A view is as wide as the text around it. Open, it's as tall as its rows need, but no more than 540 px
+without the panel under them: rows that need more scroll inside it, under the time axis. A view with
+`open` grows to that height as it loads. If the page under it mustn't move, give it a `min-height` in
+your CSS. Give it a `height` and it keeps to that, however many rows it has.
+
+With `wheel="zoom"`, for a view that is the page rather than a figure in one, there is no such limit.
 
 A view draws some 800 analog rows or 2,300 digital ones at most. With more than that it says how many
 it shows, and `channels` picks others.
@@ -938,10 +940,10 @@ For anything else, each piece has a name that `::part()` takes, such as
 give it.
 
 - **A closed view**: `summary`, `title`, `facts` (each fact in it is a `fact`, and also `fact-length`, `fact-channels` or `fact-size`, with a `fact-separator` between two), `open-button`, `download-button`, `download-menu-button`, `download-menu`, `download-link` and `download-note`.
-- **An open view**: `viewer`, `toolbar`, `key`, `steps`, `record-line`, `plot`, `hint`, `reading` (the label at the pointer), `row-handle`, `readout`, `cursor-time`, `pairs-button`, `pairs` and `notice`.
+- **An open view**: `viewer`, `toolbar`, `key`, `steps`, `record-line`, `plot`, `hint`, `reading` (the label at the pointer), `row-name` (what stands before a row's trace, with its `row-grip`, `fold-button` and `row-reading`), `row-handle`, `readout`, `cursor-time`, `pairs-button`, `pairs` and `notice`.
 - **A view's panel**: `panel`, `panel-bar` (its tabs), `panel-body`, `list-find`, `list-picker-button` and `list-picker`.
-- **A view's decoders**: `track-name`, with its `track-grip`, `track-name-button` and `track-menu-button`; `decoder-dialog`, `decoder-dialog-find` and `decoder-dialog-options`.
-- **Buttons and menus**: every button is a `button`, every ⋯ a `menu-button` and its list a `menu`, and every button with a filtered list a `picker-button` and its list a `picker`. A ⋯ and its list also have a name for their place: `toolbar-menu-button` and `toolbar-menu`, then the same with `selected-`, `list-`, `text-` and `track-`.
+- **A view's decoders**: `track-name`, a decoder's `row-name`, with its `track-grip` and `track-name-button`; `decoder-dialog`, `decoder-dialog-find` and `decoder-dialog-options`.
+- **Buttons and menus**: every button is a `button`, every ⋯ a `menu-button` and its list a `menu`, and every button with a filtered list a `picker-button` and its list a `picker`. A ⋯ and its list also have a name for their place: `toolbar-menu-button` and `toolbar-menu`, then the same with `selected-`, `list-` and `text-`.
 - **An inset**: `inset`, `label`, `text`, `frame`, `canvas`, `plot`, `opens-at` (its "Opens here"), `foot`, `measure`, `reading`, `open`, `key`, `notice` and `decoded-note`.
 - **A reference**: `popover`, and `differs`, the line on the view's settings.
 
@@ -1023,7 +1025,7 @@ in these tables:
 | `tickwave-persistences` | the view has read its sidecar, and again whenever its persistence views change: `{persistences}`, each `{id, label}` in the sidecar's order. The `persistences` property holds the same list as the event fires, so a page that listens late reads it there. The first read fires it even where the sidecar declares none, which tells "no tables" from "not read yet". A change is any change to the ids, the labels or their order, a channel's shown name in a label included. A read that fails, such as a sidecar part-way through an edit, empties the list where the view stops showing the tables, and fires it then |
 | `tickwave-item` | an item is selected, by a click, the panel or `selectedItem`, or the selection cleared: the `selectedItem`. The view fires the event once more with the same citation when it finds the selected item's end. A cut leaves the end null and fires no second event. A handler that acts only on a new selection can compare citations. Null where `selectedItem` was set to a citation the decode can't find, even where it was already null |
 | `tickwave-decode` | the view's decode binds, `decoders` changes, or every pass has finished: the `decoders` |
-| `tickwave-recipe` | the reader changes the view's decoders in the decoder dialog, moves or removes a track from its name's controls, or switches its settings from the toolbar's ⋯ or a reference's line (`<tickwave-ref>`, below): `{recipe}`, the view's `recipe` as it stands. Not where the change was refused |
+| `tickwave-recipe` | the reader adds, changes or removes a decoder in the decoder dialog, or switches its settings from the toolbar's ⋯ or a reference's line (`<tickwave-ref>`, below): `{recipe}`, the view's `recipe` as it stands. Not where the change was refused |
 | `tickwave-shape` | the reader moves, trims or reorders a channel, or moves a group: `{shape, aligns, channels, change, channel}`: the whole `shape` and `aligns`, the rows' names in order, what changed (`"move"`, `"trim"`, `"order"` or `"align"`), and the channel's name, or `group` and its name for `"align"` |
 | `tickwave-ready` | the view has first drawn: `{height}` |
 | `tickwave-summary` | the view has the footer, and any stored view the facts wait on, and has compared the page's title and facts with it: the `summary`. Again if the page slots other text |
@@ -1142,9 +1144,9 @@ three significant figures, its channels and its size, with an Open button beside
 some of the channels names those out of the recording's, as "2 of 3 channels: TCKC, TMSC", and
 gives the length they span. Once it scrolls into view, it fetches the recording's footer and, where
 the page names no channels, the stored view a sidecar or a bundle may give, and nothing else. Open,
-all of that stays, and the button reads Close. Below it come the time axis, a row for each channel,
-the annotations above the rows, and a readout under the rows. The button keeps the focus, and names
-its recording to a screen reader.
+all of that stays, and the button reads Close. Below it come the time axis, the annotations, the rows
+(The rows, below), and a readout under them. The button keeps the focus, and names its recording to a
+screen reader.
 
 A page can write the title and the facts itself, as spans with `slot="title"` and `slot="facts"`
 (The title and the facts, above), and the view shows the page's text in place of its own. Once the footer is in, it
@@ -1213,13 +1215,44 @@ the window the ease is going to.
 None of the elements answers a key held with Alt, Ctrl or Cmd, because those are the browser's, such as
 Alt with an arrow to go back or forward.
 
+### The rows
+
+Each channel has a row, and so does each decoder the recording comes with. A decoder's row stands
+where the first of its wires would, and takes its wires in: it shows what the decoder reads there,
+with the wires' names after its own. The chevron before its name opens it on its wires, its other
+rows and its bits, and shuts it again. Decoders that share a wire, or read one another's items, are a
+tree under one set of wires, joined by lines at the left. In a page's article, which is any view
+without `wheel="zoom"`, a decoder's wires always have rows, and the chevron opens the rest.
+
+The names column is 232 px wide where the view has 860 px or more, and 176 px down to 640. Under
+that, each name stands on a line of its own over its row. A name that doesn't fit is cut, and shows
+whole on hover.
+
+At the column's right, each row reads at the pointer, or where the selected item starts while the
+pointer is elsewhere: a channel its level or its value, or the greatest and the least where one pixel
+covers several samples, and a decoder's row the item there in words. A row that can't say one, such
+as one with several edges in the pixel, says nothing. An overlaid row leaves it to the label.
+
+The dots before a name move its row among the others, a decoder with its wires and all that stands on
+it. Drag them, or focus them and press the up and down arrows. Escape puts back what is being
+dragged. Channels grouped in a merge move among their group's. The order lasts until the page gives
+other `channels`, and an open or shut decoder keeps its place.
+
+The time axis and the annotations stay in sight while the rows scroll, in the view or with the page.
+
+Where a page cites a decoded item (`reveal()`, `show()`, or `window` with the item's citation or an
+alias of it), a view in an article shows the wires that item's decoder reads, the item's row and its
+bits, and one line for the rest, such as "5 more", which opens it all. Fewer shuts it again.
+
 ### An analog row's scale
 
-Over an analog row's scale, Ctrl or Cmd with the wheel, or two fingers, zoom its values about the
-pointer instead. A drag moves them, and a double click fits them to the values in view. A scale
-takes the focus, and then up and down move it, plus and minus zoom it, Enter fits it and Home shows
-its whole range. Once a row's values are zoomed in, a drag over its traces with a mouse or a pen
-moves them too, as well as along the capture. With `values="fit"`, a scale takes none of these.
+An analog row's scale stands at its edge, the greatest value over the least, and holds still while
+the view moves. Press it to fit it to the values in view, and press it again to go back. Ctrl or Cmd
+with the wheel over it, or two fingers, zoom its values about the pointer, a drag moves them, and a
+double click fits them. A scale takes the focus, and then up and down move it, plus and minus zoom
+it, Enter does what a press does, and Home shows its whole range. Once a row's values are zoomed in,
+a drag over its traces with a mouse or a pen moves them too, as well as along the capture. With
+`values="fit"`, a scale takes none of these.
 
 An analog row's whole range is the least and greatest value in its channel's coarsest overview,
 which are those of all its samples, so the row reads that overview first. The plot draws nothing
@@ -1227,13 +1260,13 @@ until every analog row's overview has landed, come back empty or failed, so that
 place from the first frame. When the channels shown change,
 it keeps its last frame until the new rows' overviews are in. A channel with no overview, as in a
 merge preview whose recording's ticks don't fall on whole merged ticks, shows its name alone, with
-no scale, until the view has read all of it, and then its scale too. The names column keeps room for
-the widest label an analog channel's unit can take, such as "−888.888 MV", whatever range its scale
-shows, so a zoom or a move of a scale, a fit or data arriving leaves the plot where it is. A
-channel's name that the names column can't hold squeezes to fit it, to no less than 55 % of its
-width. Past that it's cut with an ellipsis, and left off where fewer than six characters would
-show. A name of six characters or fewer, which no cut can shorten, squeezes to 45 % of its width
-before it's left off.
+no scale, until the view has read all of it, and then its scale too.
+
+An inset has its scale in its names column, which keeps room for the widest label an analog channel's
+unit can take, such as "−888.888 MV". There, a channel's name that the column can't hold squeezes to
+fit it, to no less than 55 % of its width. Past that it's cut with an ellipsis, and left off where
+fewer than six characters would show. A name of six characters or fewer, which no cut can shorten,
+squeezes to 45 % of its width before it's left off.
 
 A scale's labels never carry a digit finer than its channel's resolution: one code step of an `int`
 channel, or the step of a derived channel of two `int` channels (FORMAT.md, "Derived channels").
@@ -1295,15 +1328,17 @@ row draws, or beside the row where nothing is clear. Where there's no room for i
 goes on one line, or over the time axis. It stays on the part of the view on screen, and hides when
 the page, or a box the view sits in, scrolls.
 
-Each row's lower edge, in the names column, is a handle that sets the row's height. Drag it, or
+A channel's row has a handle on its lower edge, at the left, that sets the row's height. Drag it, or
 focus it and press the up and down arrows (Shift for bigger steps). Home and End give the row its
 least and greatest height, and Enter or a double click its default. The view grows and shrinks with
-its rows, and another recording starts every row at its default height.
+its rows, up to its limit (Its size, above), and another recording starts every row at its default
+height.
 
 Give the view a height, or a box that gives it one, and the rows share what they leave of it: a
-digital row up to 84 px and an analog one up to 320. A row whose height the reader has set stays as
-it is, and as they set it, so do the rows over it. A click or a drag under the rows does what it
-does on them.
+digital row up to 84 px and an analog one up to 320. They share it as they are with every decoder
+shut, so opening one moves none of the rows over it, and rows that need more than the height scroll.
+A row whose height the reader has set stays as it is, and as they set it, so do the rows over it. A
+click or a drag under the rows does what it does on them.
 
 ### Cursors and spans
 
@@ -1423,18 +1458,20 @@ width as the selection moves.
 ### Decoded tracks
 
 Where the sidecar has `[[decode]]` tables (ANNOTATIONS.md, "Decoding"), the view decodes the
-recording in a worker of its own (Starting up, above), and draws a track for each analysis under the
-rows, in the tables' order. A track has the rows its decoder lays its items out in, with its name
-and its rows' names in the names column. Under an analysis that reads the wire, it also has a row
-of its items' parts, named "bits". Where the names column is narrower than the names, as it is on a
-narrow page, a row's name fits the column, and the track's name fits the room left of its first
-row's name, as a channel's name fits the column (above). Where that room can't show six characters
-of the track's name, the first row's name gives way, cut or left off, because the track's name,
-which opens its dialog, shows wherever the column holds it. A row with more than one lane, where
-its items may overlap, has a bracket down its lanes beside the plot, so a lane under its name reads
-as part of that row. An item keeps its lane while it stays in view, and one coming into view takes
-the first lane free. Where the window turns from pale to exact, or back, the items are laid out
-afresh.
+recording in a worker of its own (Starting up, above), and draws a track for each analysis among the
+rows (The rows, above). Shut, a track is the one row its decoder names to stand for it. Open, it has
+every row its decoder lays its items out in, each with its name, and under an analysis that reads the
+wire also a row of its items' parts, named "bits". Items of a row that overlap share its height, and
+one that overlaps none takes all of it. An item keeps its lane while it stays in view, and one coming
+into view takes the first lane free. Where the window turns from pale to exact, or back, the items
+are laid out afresh.
+
+An inset draws its track under its channels instead, as a page lays it out, with the track's name and
+its rows' names in its names column. Where that is narrower than the names, a row's name fits the
+column, and the track's name fits the room left of its first row's name, as a channel's name fits the
+column (above). Where that room can't show six characters of the track's name, the first row's name
+gives way, cut or left off. A row with more than one lane, where its items may overlap, has a bracket
+down its lanes beside the plot, so a lane under its name reads as part of that row.
 
 Zoomed out, each row shows where its items start the way a crowded channel shows its edges. A
 column where any starts is filled to the row's height, shaded by the rate they start at on the
@@ -1444,11 +1481,14 @@ lies inside its item. A decoder of several lines at once has a bits row for each
 every zoom beside the other rows' bands, from the decode record or as the pass hands them over,
 wherever few enough fall in the window to stand 3 px apart, and they select as any box does.
 
-Zoomed in, each item is a box with the fullest label that fits. A bits row shows each part in
+Zoomed in, each item is a box with the fullest label that fits. In a view, a box too narrow for any
+has one beside it, where nothing else begins before the words end. A bits row shows each part in
 the colour of the role that drives it, with its value, or with its bits once every cell of its bits
 is as wide as a digit's ink and a pixel. A channel on a port that several drivers take turns on,
 such as SWD's SWDIO or cJTAG's TMSC, is drawn in the look of the role that drives each part of its
-analysis's items. Input that isn't decoded yet is hatched, and lost input is shaded. A track is
+analysis's items, and that channel's row has a key of those roles after its name. Where the decode only
+counts the items on screen, nothing says who drives, and the channel is drawn in neutral grey. Input
+that isn't decoded yet is hatched, and lost input is shaded. A track is
 shaded the same way from where its decoder broke a rule and was stopped (DECODING.md, "What the host
 checks"), and the pointer there says when and why, as the line above the plot does. A condition is
 outlined in the attention ink. A window decoded ahead of the pass is pale and dashed, and so is its
@@ -1613,18 +1653,12 @@ Beside each setting that differs from the recording's tables, it gives their val
 the sidecar's aliases of the analysis's items, with where each stands. Save makes the ports and
 settings changed into one change, and with none changed, closes the dialog, changing nothing. A
 value the decoder doesn't take is refused, naming the setting by its label and saying what it
-takes. The dialog then stays open with what was typed and the setting marked, to be put right.
+takes. The dialog then stays open with what was typed and the setting marked, to be put right. Remove,
+at its foot, removes the analysis with every one that reads it.
 
-A decoded track's name is a button over its name in the names column. While it has the pointer or
-the focus, a grip (⠿) and a ⋯ show after the name, so the name stays whole. Where they reach the
-row's label, the label is left off until they hide. On a touch screen, a first tap on a name shows them, and the next opens its dialog.
-The ⋯ holds Move up and Move down, each disabled at its end of the track's siblings, and Remove,
-which removes the track with every analysis reading it. A drag of the grip up or down moves the
-track, and so do the up and down arrows while the grip has the focus. A track moves among its
-siblings, those reading the same analysis or the wire analyses among themselves, with every track
-stacked on it. Its table moves in the recipe with theirs, so the sidecar lists the tables in the
-tracks' order. A move decodes nothing again. A track added later lies right under the one it reads.
-An inset's names are plain text.
+A decoder's name is a button that opens its dialog. Its track moves with its wires (The rows, above),
+which changes no table and decodes nothing again. Tracks on the same wires stay in their tables'
+order, each right under the one it reads. An inset's names are plain text.
 
 The toolbar's ⋯ also holds "Use the recording's settings", which puts the tables back as the view
 bound them, in their order. Until it's taken again, it then reads "Use my settings", which puts the
@@ -1657,10 +1691,10 @@ and End move along it, Enter takes an item, and Escape closes it, giving the foc
 button. Each ⋯ is named for its place to a screen reader: "More for the view", "More for the List"
 and so on. A filtered list takes the focus in its field, where typing filters it, the arrows move
 along it, Enter takes the lit choice, and Escape closes it. Escape anywhere else in the panel, an
-empty Find box included, gives the focus back to the plot. Tab reaches each decoded track's name
-after the plot's row handles. Enter opens its dialog, and Tab goes on to its grip, then its ⋯. A key
-the dialog, a menu or a track's controls act on reaches the page marked as handled
-(`defaultPrevented`), but none is stopped, so the page's own handlers still see it.
+empty Find box included, gives the focus back to the plot. Tab goes from the plot to the scales and
+the row handles, then down the rows: each one's grip, its chevron and a decoder's name, which Enter
+opens the dialog of. A key the dialog, a menu or a row's controls act on reaches the page marked as
+handled (`defaultPrevented`), but none is stopped, so the page's own handlers still see it.
 
 ### The line on the decode record
 

@@ -1,0 +1,107 @@
+// What a view's rows are made of: the wires' names after a decoder's, what a page's cited item
+// leaves out, and what a reader moves whole. rows.test.ts holds the rows themselves.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { listOf, type Listing } from "../src/elements/listing.ts";
+import { rowId } from "../src/render/listed.ts";
+import type { Analyses, AnalysisInfo } from "../src/decode/protocol.ts";
+
+/** An analysis `id` of rows named `rows`, whose first draws its parts on the wire where `wires`
+ * names any. */
+const analysis = (id: string, reads: number | null, wires: Record<string, string>, rows: (string | null)[]): AnalysisInfo =>
+  ({
+    id,
+    label: id.toUpperCase(),
+    decoder: id,
+    reads,
+    lanes: rows.length,
+    listed: rows.map((name, i) => [i, 1, name, reads === null && i === 0 ? 0 : null]),
+    lead: 0,
+    bits: reads === null ? [["bits", [0]]] : [],
+    inputs: Object.entries(wires),
+  }) as unknown as AnalysisInfo;
+
+const names = ["CLK", "LED", "OUT", "IN"];
+const analyses = {
+  // Its ports, unlike its table, in the order SPI names them.
+  decoders: [{ name: "spi", ports: [{ name: "sck" }, { name: "mosi" }, { name: "miso" }] }, { name: "clock", ports: [{ name: "clock" }] }],
+  analyses: [
+    analysis("spi", null, { miso: "IN", mosi: "OUT", sck: "CLK" }, ["bytes", "notes"]),
+    analysis("flash", 0, {}, [null]),
+    analysis("clock", null, { clock: "CLK" }, [null, "examples"]),
+  ],
+  order: [0, 1, 2],
+} as unknown as Analyses;
+
+const shown = (c: number) => (names[c] === "LED" ? "lamp" : names[c]);
+const channels = (...of: number[]) => new Map(of.map((c) => [c, shown(c)]));
+
+const listing = (over: Partial<Listing> = {}): Listing => ({
+  channels: channels(0, 1, 2, 3),
+  info: { channels: names.map((name) => ({ name })) } as unknown as Listing["info"],
+  shown,
+  groups: new Map(),
+  analyses,
+  order: null,
+  open: new Set(),
+  cited: null,
+  wires: false,
+  width: 1000,
+  view: 1000,
+  ...over,
+});
+const said = (from: Listing) => listOf(from).list.rows.map((r) => (r.beside ? `${r.name}: ${r.beside}` : r.name));
+
+test("decoders that share a wire stand under one set of wires, each with what it reads", () => {
+  assert.deepEqual(said(listing()), ["CLK", "OUT", "IN", "SPI", "FLASH: on SPI", "CLOCK", "lamp"]);
+});
+
+test("a decoder alone on its wires is one row, its wires after its name in its ports' order", () => {
+  const alone = { ...analyses, analyses: analyses.analyses.slice(0, 1), order: [0] };
+  assert.deepEqual(said(listing({ analyses: alone })), ["SPI: CLK OUT IN", "lamp"]);
+  assert.deepEqual(said(listing({ analyses: alone, open: new Set(["spi"]) })), ["SPI: bytes", "CLK", "OUT", "IN", "notes", "bits", "lamp"]);
+  // An overlaid row's label names the row, and not the wire.
+  const overlaid = channels(0, 1, 2, 3).set(0, "Rails");
+  assert.deepEqual(said(listing({ analyses: alone, channels: overlaid })), ["SPI: CLK OUT IN", "lamp"]);
+  assert.deepEqual(said(listing({ analyses: null, channels: overlaid })), ["Rails", "lamp", "OUT", "IN"]);
+  // An article shows the wires at rest, so there is nothing to say after the name.
+  assert.deepEqual(said(listing({ analyses: alone, wires: true })), ["CLK", "OUT", "IN", "SPI", "lamp"]);
+});
+
+test("a cited item's decoder shows its wires, its row and its bits, and one line for the rest, which opens them all", () => {
+  assert.deepEqual(said(listing({ wires: true, cited: { analysis: "spi", lane: 0, all: false } })), ["CLK", "OUT", "IN", "SPI: bytes", "bits", "2 more: FLASH, CLOCK", "lamp"]);
+  const cited = { analysis: "clock", lane: 1, all: false };
+  assert.deepEqual(said(listing({ wires: true, cited })), ["CLK", "CLOCK: examples", "4 more: OUT, IN, SPI, FLASH", "lamp"]);
+  const all = said(listing({ wires: true, cited: { ...cited, all: true } }));
+  assert.equal(all.at(-2), "Fewer");
+  assert.ok(["OUT", "IN", "FLASH: on SPI"].every((r) => all.includes(r)), all.join(", "));
+  // A row the decoder no longer has leaves the rows as they are at rest.
+  assert.deepEqual(said(listing({ wires: true, cited: { analysis: "clock", lane: 7, all: false } })), said(listing({ wires: true })));
+});
+
+test("the reader moves a decoder with its wires and what stands on it, a hidden wire too", () => {
+  const { blocks } = listOf(listing({ channels: channels(0, 1, 2) }));
+  assert.deepEqual(blocks.map((b) => b.channels), [[0, 2, 3], [1]]);
+  assert.deepEqual(said(listing({ order: ["LED", "CLK", "OUT", "IN"] }))[0], "lamp");
+});
+
+test("an open decoder leaves the shut rows' list as it was, which the rows' heights are shared by", () => {
+  const folded = (from: Listing) => listOf(from).list.folded.map(rowId);
+  const shut = folded(listing());
+  assert.deepEqual(folded(listing({ open: new Set(["spi", "clock"]) })), shut);
+  assert.ok(listOf(listing({ open: new Set(["spi"]) })).list.rows.length > shut.length);
+});
+
+test("the names' column goes by the view's width, so the panel opening beside the plot leaves it, until the names go over their rows", () => {
+  const column = (view: number, width: number) => {
+    const { list } = listOf(listing({ view, width }));
+    return [list.column, list.band];
+  };
+  const [wide] = column(1000, 1000);
+  assert.deepEqual(column(1000, 700), [wide, 0]);
+  const [narrower] = column(800, 700);
+  assert.ok(narrower < wide);
+  const [margin, band] = column(1000, 600);
+  assert.ok(margin < narrower && band > 0);
+});

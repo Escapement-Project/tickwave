@@ -1,19 +1,22 @@
-//! The encoder: a `model::Recording` in, a file out through any `Write`. It merges the channels'
-//! items into axis order and hands them to a `Writer`, each in its source's ticks and promising
-//! its tick, so a capture larger than memory streams through.
+//! The encoder: a `model::Recording` in, a file out through any `Write`. It hands the channels'
+//! items to a `Writer` a batch at a time (`feed`), each in its source's ticks, so a capture larger
+//! than memory streams through.
 
-use std::collections::BTreeMap;
+mod feed;
+
+use std::collections::{BTreeMap, VecDeque};
 use std::io::Write;
 use std::ops::Range;
 use std::sync::Arc;
 
+use self::feed::{Feed, Held, Items, Runs};
 use crate::header::{AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceHeader};
 use crate::mapping::{self, Mapping, Spacing};
-use crate::model::{Break, ChannelData, Edges, Gap, Grid, Recording, Sample, Samples};
+use crate::model::{ChannelData, Grid, Recording, Samples};
+pub use crate::samples::code_of;
 use crate::samples::coding_name;
 pub use crate::writer::{
-    Bundle, Compression, Finish, Finished, WriteError, WriteOptions, Writer, code_of,
-    generator_file,
+    Bundle, Finish, Finished, Threads, WriteError, WriteOptions, Writer, generator_file,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -45,9 +48,9 @@ pub struct Options {
     pub level: i32,
     /// The decoded size a channel's block aims for.
     pub block_bytes: usize,
-    /// Where frames are compressed: by default other threads, for throughput, and the caller's
-    /// in WASM, which has none to give.
-    pub compression: Compression,
+    /// Which threads do the work: by default other threads too, for throughput, and the caller's
+    /// alone in WASM, which has no others.
+    pub threads: Threads,
     pub title: Option<String>,
     pub meta: BTreeMap<String, String>,
     /// The `converter` of every source that doesn't state one.
@@ -115,10 +118,10 @@ impl Default for Options {
         Self {
             level: 19,
             block_bytes: 1 << 20,
-            compression: if cfg!(target_family = "wasm") {
-                Compression::Spread
+            threads: if cfg!(target_family = "wasm") {
+                Threads::Caller
             } else {
-                Compression::Offload
+                Threads::Pool
             },
             title: None,
             meta: BTreeMap::new(),
@@ -131,81 +134,6 @@ impl Default for Options {
             heads: Vec::new(),
             bundle: None,
             copied: Vec::new(),
-        }
-    }
-}
-
-enum Stream {
-    Digital {
-        edges: Edges,
-        next: Option<i64>,
-        gaps: std::vec::IntoIter<Gap>,
-        next_gap: Option<Gap>,
-        /// Edges handed on, and how many the channel promised.
-        index: u64,
-        count: u64,
-    },
-    Analog {
-        samples: Box<dyn Iterator<Item = Sample> + Send>,
-        next: Option<Sample>,
-        index: u64,
-        count: u64,
-        first: i64,
-        grid: Grid,
-        breaks: Vec<Break>,
-        lost_before: u64,
-    },
-    Copied {
-        blocks: CopiedBlocks,
-        /// The next block's number, and the block itself once asked for.
-        b: usize,
-        next: Option<CopiedBlock>,
-        /// A digital channel's gaps, the next one apart; none for an analog one.
-        gaps: std::vec::IntoIter<Gap>,
-        next_gap: Option<Gap>,
-        /// An analog channel's first run and breaks, and the bytes a sample takes in its coding.
-        runs: Option<CopiedRuns>,
-        index: u64,
-        count: u64,
-    },
-}
-
-struct CopiedRuns {
-    first: i64,
-    lost_before: u64,
-    breaks: Vec<Break>,
-    sample_len: usize,
-}
-
-impl Stream {
-    /// Where the next item lies on the axis, and a digital item's source tick: a gap's at its
-    /// `from`, so it goes in before the edges after it. One that maps nowhere goes first, for
-    /// the writer to refuse.
-    fn next_item(&self, map: &Mapping) -> Option<(i64, i64)> {
-        match self {
-            Stream::Digital { next, next_gap, .. } => {
-                let t = match (next, next_gap) {
-                    (Some(t), Some(g)) => (*t).min(g.from),
-                    (t, g) => t.or(g.map(|g| g.from))?,
-                };
-                Some((map.axis(t).unwrap_or(i64::MIN), t))
-            }
-            Stream::Analog {
-                next,
-                index,
-                first,
-                grid,
-                breaks,
-                ..
-            } => next.map(|_| {
-                let place = grid.sample_place(*first, breaks, *index);
-                (map.axis_place(place, grid.d()).unwrap_or(i64::MIN), 0)
-            }),
-            // A block at its start; past the last, the gaps left at theirs.
-            Stream::Copied { next, next_gap, .. } => match next {
-                Some(block) => Some((block.span.start, 0)),
-                None => next_gap.map(|g| (map.axis(g.from).unwrap_or(i64::MIN), 0)),
-            },
         }
     }
 }
@@ -239,8 +167,7 @@ pub fn encode_to(
         sources,
     } = recording;
     let mut declared = Vec::with_capacity(channels.len());
-    let mut streams = Vec::with_capacity(channels.len());
-    let mut names = Vec::with_capacity(channels.len());
+    let mut feeds = Vec::with_capacity(channels.len());
     let mut ends = Vec::new();
     let mut lost_after = BTreeMap::new();
     // Each channel's items, a digital one's as its iterator promises them, and a digital
@@ -255,19 +182,6 @@ pub fn encode_to(
         };
         Ok(Some((Arc::clone(blocks), copied_block(blocks, 0)?)))
     };
-    let stream = |blocks: CopiedBlocks, first, gaps: Vec<Gap>, runs, count| {
-        let mut gaps = gaps.into_iter();
-        Stream::Copied {
-            blocks,
-            b: 1,
-            next: first,
-            next_gap: gaps.next(),
-            gaps,
-            runs,
-            index: 0,
-            count,
-        }
-    };
     for (i, channel) in channels.into_iter().enumerate() {
         let coding = options.analog.get(i).copied().flatten();
         let data = match channel.data {
@@ -278,22 +192,14 @@ pub fn encode_to(
                     });
                 }
                 items.push((d.count, d.end));
-                if let Some((blocks, first)) = copied(i)? {
-                    streams.push(stream(blocks, first, d.gaps, None, d.count));
-                } else {
-                    let mut edges = d.edges;
-                    let next = edges.next();
-                    let mut gaps = d.gaps.into_iter();
-                    let next_gap = gaps.next();
-                    streams.push(Stream::Digital {
-                        edges,
-                        next,
+                let gaps = d.gaps.into();
+                feeds.push(match copied(i)? {
+                    Some((blocks, next)) => Items::copied(blocks, next, gaps, None),
+                    None => Items::Digital {
+                        edges: Held::new(d.edges),
                         gaps,
-                        next_gap,
-                        index: 0,
-                        count: d.count,
-                    });
-                }
+                    },
+                });
                 ends.push(d.end);
                 DeclaredKind::Digital { initial: d.initial }
             }
@@ -319,30 +225,23 @@ pub fn encode_to(
                 if a.lost_after > 0 {
                     lost_after.insert(i, a.lost_after);
                 }
-                if let Some((blocks, first)) = copied(i)? {
-                    let runs = CopiedRuns {
-                        first: a.first,
-                        lost_before: a.lost_before,
-                        breaks: a.breaks,
-                        sample_len: coding.sample_len(),
-                    };
-                    streams.push(stream(blocks, first, Vec::new(), Some(runs), a.count));
-                } else {
-                    let mut samples = a.samples.into_samples();
-                    let next = samples.next();
-                    // A grid past 2^16 is refused with the declaration.
-                    let grid = Grid::new(a.period, a.phase).unwrap_or(Grid::WHOLE);
-                    streams.push(Stream::Analog {
-                        samples,
-                        next,
-                        index: 0,
-                        count: a.count,
-                        first: a.first,
-                        grid,
-                        breaks: a.breaks,
-                        lost_before: a.lost_before,
-                    });
-                }
+                let runs = Runs {
+                    first: a.first,
+                    lost_before: a.lost_before,
+                    breaks: a.breaks,
+                    sample_len: coding.sample_len(),
+                };
+                feeds.push(match copied(i)? {
+                    Some((blocks, next)) => {
+                        Items::copied(blocks, next, VecDeque::new(), Some(runs))
+                    }
+                    None => Items::Analog {
+                        samples: feed::held(a.samples),
+                        // A grid past 2^16 is refused with the declaration.
+                        grid: Grid::new(a.period, a.phase).unwrap_or(Grid::WHOLE),
+                        runs,
+                    },
+                });
                 DeclaredKind::Analog {
                     unit: a.unit,
                     period: a.period,
@@ -352,7 +251,6 @@ pub fn encode_to(
                 }
             }
         };
-        names.push(channel.name.clone());
         declared.push(DeclaredChannel {
             name: channel.name,
             source_name: channel.source_name,
@@ -416,8 +314,8 @@ pub fn encode_to(
         WriteOptions {
             level: options.level,
             block_bytes: options.block_bytes,
-            promise_with_items: true,
-            compression: options.compression,
+            promise_with_items: false,
+            threads: options.threads,
         },
     )?;
     for (source, roles) in &options.roles {
@@ -433,152 +331,11 @@ pub fn encode_to(
         }
     }
     drain(&mut writer, &mut out)?;
-    loop {
-        let next = streams
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| s.next_item(&maps[i]).map(|(axis, t)| (axis, t, i)))
-            .min_by_key(|&(axis, _, i)| (axis, i));
-        let Some((_, tick, c)) = next else {
-            break;
-        };
-        match &mut streams[c] {
-            Stream::Digital {
-                edges,
-                next,
-                gaps,
-                next_gap,
-                index,
-                count,
-            } => {
-                if let Some(g) = *next_gap
-                    && g.from == tick
-                    && next.is_none_or(|t| t > g.from)
-                {
-                    writer.gap(c, g)?;
-                    *next_gap = gaps.next();
-                } else {
-                    if *index >= *count {
-                        return Err(EncodeError::Count {
-                            channel: names[c].clone(),
-                            promised: *count,
-                            delivered: *index + 1 + edges.by_ref().count() as u64,
-                        });
-                    }
-                    writer.edge(c, tick)?;
-                    *index += 1;
-                    *next = edges.next();
-                }
-            }
-            Stream::Analog {
-                samples,
-                next,
-                index,
-                count,
-                first,
-                breaks,
-                lost_before,
-                ..
-            } => {
-                let value = next.take().unwrap();
-                if *index >= *count {
-                    return Err(EncodeError::Count {
-                        channel: names[c].clone(),
-                        promised: *count,
-                        delivered: *index + 1 + samples.by_ref().count() as u64,
-                    });
-                }
-                if *index == 0 {
-                    writer.run(c, *first, *lost_before)?;
-                } else if let Ok(b) = breaks.binary_search_by_key(index, |b| b.index) {
-                    let b = breaks[b];
-                    writer.run_at(c, b.tick, b.phase, b.lost)?;
-                }
-                writer.sample(c, value)?;
-                *index += 1;
-                *next = samples.next();
-            }
-            Stream::Copied {
-                blocks,
-                b,
-                next,
-                gaps,
-                next_gap,
-                runs,
-                index,
-                count,
-            } => {
-                let Some(block) = next.take() else {
-                    let g = next_gap
-                        .take()
-                        .expect("a gap past the last block, which it keys");
-                    writer.gap(c, g)?;
-                    *next_gap = gaps.next();
-                    continue;
-                };
-                let span = block.span.clone();
-                // The gaps it lists: each that ends before it does.
-                while let Some(g) =
-                    next_gap.filter(|g| maps[c].axis(g.to).is_none_or(|to| to < span.end))
-                {
-                    writer.gap(c, g)?;
-                    *next_gap = gaps.next();
-                }
-                if let Some(r) = runs {
-                    let n = u64::from(block.decoded_length) / r.sample_len as u64;
-                    // The block that holds a run's first sample starts it, not an empty one before.
-                    let starts = n > 0;
-                    if starts && *index == 0 {
-                        writer.run(c, r.first, r.lost_before)?;
-                    } else if starts
-                        && let Ok(k) = r.breaks.binary_search_by_key(index, |b| b.index)
-                    {
-                        let k = r.breaks[k];
-                        writer.run_at(c, k.tick, k.phase, k.lost)?;
-                    }
-                    let after = r.breaks.partition_point(|b| b.index <= *index);
-                    if let Some(k) = r.breaks.get(after).filter(|k| k.index < *index + n) {
-                        return Err(WriteError::Copied {
-                            channel: names[c].clone(),
-                            why: format!(
-                                "holds samples of two runs, the second from sample {}",
-                                k.index
-                            ),
-                        }
-                        .into());
-                    }
-                }
-                writer.copy_block(c, span, &block.frame, block.decoded_length)?;
-                *index = writer.taken(c);
-                if *index > *count {
-                    return Err(EncodeError::Count {
-                        channel: names[c].clone(),
-                        promised: *count,
-                        delivered: *index,
-                    });
-                }
-                *next = copied_block(blocks, *b)?;
-                *b += 1;
-            }
-        }
-        if writer.output().len() >= 1 << 20 {
-            drain(&mut writer, &mut out)?;
-        }
-    }
-    for (stream, name) in streams.iter().zip(&names) {
-        if let Stream::Analog { index, count, .. }
-        | Stream::Digital { index, count, .. }
-        | Stream::Copied { index, count, .. } = stream
-            && index != count
-        {
-            return Err(EncodeError::Count {
-                channel: name.clone(),
-                promised: *count,
-                delivered: *index,
-            });
-        }
-    }
-    drain(&mut writer, &mut out)?;
+    let names = (writer.declaration().channels.iter()).map(|c| c.name.clone());
+    let channels = names.zip(maps).zip(feeds).zip(&items);
+    let channels = channels.map(|(((name, map), feed), &(count, _))| (name, map, feed, count));
+    let feed = Feed::new(channels.collect::<Vec<_>>(), options.block_bytes);
+    feed.run(&mut writer, &mut out)?;
     let finished = writer.finish(
         length,
         &ends,

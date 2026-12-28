@@ -837,10 +837,9 @@ test("Save pressed straight after a decoder's change has it: one added to a capt
   await expect(page.locator("#found")).toContainText("The recording holds 1 decoder from the capture.");
 
   await expect(view.locator(".track-name")).toHaveCount(1);
-  await view.locator(".track-name").getByRole("button").first().focus();
-  await view.locator(".track-name").getByRole("button", { name: /^More for/ }).click();
+  await view.locator(".track-name > button.name").click();
   const removed = page.waitForEvent("download", { timeout: 30_000 });
-  await menuItems(view, "track").getByText("Remove", { exact: true }).evaluate((b) => {
+  await view.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).evaluate((b) => {
     (b as HTMLElement).click();
     document.getElementById("save")!.click();
   });

@@ -506,6 +506,34 @@ fn a_crlf_file_keeps_its_line_ends() {
     );
 }
 
+/// A text over several lines reads as it was typed in a file of either line end, a view's or a
+/// writer's; and a file that has both keeps every line it had.
+#[test]
+fn a_text_over_several_lines_reads_as_typed_in_a_crlf_file() {
+    let op = r#"{"op": "insert", "index": 0, "fields": {"id": "n", "start": 1, "label": "l", "text": "one\ntwo"}}"#;
+    let texts = |file: &str| -> Vec<Option<String>> {
+        let read = fields(file).unwrap();
+        read.iter().map(|f| f.text.clone()).collect()
+    };
+    let file = ok(HEAD, op);
+    let crlf = ok(&HEAD.replace('\n', "\r\n"), op);
+    assert_eq!(crlf, file.replace('\n', "\r\n"));
+    assert_eq!(texts(&crlf), [Some("one\ntwo".to_owned())]);
+    let included = [Included {
+        name: "rec.wire_swd.jsonl",
+        text: GENERATED,
+    }];
+    let resolved = resolve(&crlf, &included, &header(), None).unwrap();
+    let note = resolved.annotations.iter().find(|a| a.id == "n").unwrap();
+    assert_eq!(note.text.as_deref(), Some("one\ntwo"));
+    let same = r#"{"op": "change", "index": 0, "fields": {"text": "one\ntwo"}, "remove": []}"#;
+    assert_eq!(ok(&crlf, same), crlf);
+
+    let both = format!("{}{A}", HEAD.replace('\n', "\r\n"));
+    assert!(ok(&both, op).starts_with(&HEAD.replace('\n', "\r\n")));
+    assert!(ok(&both, op).ends_with(A));
+}
+
 #[test]
 fn a_file_without_a_last_line_end_gains_one_where_a_table_follows() {
     let text = "format = 'x'\n\n[[annotation]]\nid = \"a\"";
@@ -1033,6 +1061,21 @@ fn view_changes_the_table_the_file_has() {
     // With no colour, nothing of it is left, its comments with it.
     let plain = with("\n# How it opens.\n[view]\nstart = 3\n");
     assert_eq!(viewed(&plain, r#"{"op": "view"}"#), with(""));
+}
+
+/// A table under `[view]`, as a later version may write, stays where it stands, and stays the only
+/// one of its name.
+#[test]
+fn view_leaves_the_tables_under_it_alone() {
+    const MORE: &str = "\n[view.more]  # by a later version\nrows = 3\n\n[[view.marks]]\nat = 1\n";
+    let with = |view: &str| [HEAD, view, MORE, A, B, C, TAIL].concat();
+    let five = r#"{"op": "view", "start": 5}"#;
+    let view = "\n[view]\nstart = 3\nmore_of.this = 1\n";
+    let text = with(view);
+    assert_eq!(viewed(&text, five), with(&view.replace('3', "5")));
+    let nothing = with("\n[view]\nstart = 3\n");
+    assert_eq!(viewed(&nothing, r#"{"op": "view"}"#), with(""));
+    assert_eq!(viewed(&with(""), five), with("\n[view]\nstart = 5\n"));
 }
 
 /// A view written inline or as dotted keys becomes a table where the edit changes it, and what

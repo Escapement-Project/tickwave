@@ -167,7 +167,7 @@ test("a view draws the window a change decodes ahead of the pass pale and dashed
     const handle = v.shadowRoot!.querySelectorAll<HTMLElement>('[part="row-handle"]')[1];
     const runs = (columns: boolean[]) => columns.filter((on, x) => on && !columns[x - 1]).length;
     const counts = (top: number, height: number, colours: boolean) => {
-      const x0 = Math.round(120 * s);
+      const x0 = Math.round(240 * s);
       const width = c.width - x0;
       const d = ctx.getImageData(x0, Math.round(top * s), width, Math.round(height * s)).data;
       let [whole, pale] = [0, 0];
@@ -182,9 +182,9 @@ test("a view draws the window a change decodes ahead of the pass pale and dashed
       return colours ? [whole, pale, runs(wholeAt), runs(paleAt)] : [whole, pale];
     };
     const sample = () => {
-      const h = c.getBoundingClientRect().height;
-      // The track's first row, its transfers, sits above its four others and the axis.
-      w.frames.push([...counts(h - 26 - 124 + 4, 24, false), ...counts(handle.offsetTop - 28, 28, true)]);
+      // The decoder's row, its transfers with it shut, sits under its wires'.
+      const height = Number(handle.ariaValueNow);
+      w.frames.push([...counts(handle.offsetTop + 3, 24, false), ...counts(handle.offsetTop - height, height, true)]);
       if (w.sampling) requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);

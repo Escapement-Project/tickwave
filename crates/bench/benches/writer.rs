@@ -5,7 +5,7 @@
 use std::hint::black_box;
 
 use escapement_tickwave_bench::{CLOCK_HZ, DIO0, RATE, Synth};
-use escapement_tickwave_format::compress::{SLICE, Slicer};
+use escapement_tickwave_format::compress::{Holds, Making, Slicer};
 use escapement_tickwave_format::model::Ratio;
 use gungraun::prelude::*;
 use gungraun::{Callgrind, FlamegraphConfig};
@@ -32,6 +32,55 @@ fn hundred_ms_of_pairs(mut s: Synth) {
     }
     w.flush((CLOCK_HZ + CLOCK_HZ / 10) as i64).unwrap();
     black_box(w.take_output());
+}
+
+/// A writer with nothing in it, and 100,000 of DIO0's edges as a debug probe's clock at 10 MHz
+/// makes them, in the axis's 96 MHz ticks: bursts of 50 clocks, 4 to 6 ticks from one edge to the
+/// next, and 200 to 700 ticks between two bursts. All of them are whole multiples of `step`.
+fn clock_bursts(step: i64) -> (Synth, Vec<i64>) {
+    let (mut tick, mut draw) = (0, 1u32);
+    let ticks = (0..100_000)
+        .map(|k| {
+            // An LFSR of 32 bits.
+            draw = (draw >> 1) ^ (0xa300_0000 & (draw & 1).wrapping_neg());
+            let wait = if k % 100 == 0 {
+                200 + draw % 500
+            } else {
+                4 + draw % 3
+            };
+            tick += i64::from(wait) * step;
+            tick
+        })
+        .collect();
+    (verge(1), ticks)
+}
+
+// Those edges taken as a recorder has them, 2,000 at a time, each batch promised and its output
+// taken.
+#[library_benchmark]
+#[bench::hundred_thousand(args = (1,), setup = clock_bursts)]
+#[bench::on_a_step(args = (4,), setup = clock_bursts)]
+fn dense_edges_in_batches((mut s, ticks): (Synth, Vec<i64>)) {
+    for batch in ticks.chunks(2_000) {
+        s.writer.edges(DIO0, batch).unwrap();
+        s.writer.promise(batch[batch.len() - 1]).unwrap();
+        black_box(s.writer.take_output());
+    }
+    black_box(s);
+}
+
+// The same, a call for each edge.
+#[library_benchmark]
+#[bench::hundred_thousand(args = (1,), setup = clock_bursts)]
+fn dense_edges_one_at_a_time((mut s, ticks): (Synth, Vec<i64>)) {
+    for batch in ticks.chunks(2_000) {
+        for &tick in batch {
+            s.writer.edge(DIO0, tick).unwrap();
+        }
+        s.writer.promise(batch[batch.len() - 1]).unwrap();
+        black_box(s.writer.take_output());
+    }
+    black_box(s);
 }
 
 /// DIO0 with 100,000 edges every 96 ticks in its open block, and none past them.
@@ -110,7 +159,7 @@ fn snapshot(s: Synth) {
 /// A slice of each kind of data a writer's call compresses, and a context at verge's level for
 /// it: marker lines, I's codes in byte planes, DIO0's edges. The recording they come from is
 /// written at level 1, which leaves their decoded bytes as they are.
-fn slice_of(kind: &str) -> (Slicer, Vec<u8>) {
+fn slice_of(kind: &str) -> (Slicer, Making, Vec<u8>) {
     let mut s = verge(1);
     s.second(0, true, 1000);
     let file = s.finish(1);
@@ -137,27 +186,38 @@ fn slice_of(kind: &str) -> (Slicer, Vec<u8>) {
             .unwrap()
         }
     };
+    let holds = match kind {
+        "markers" => Holds::Other,
+        "codes" => Holds::Samples,
+        _ => Holds::Edges,
+    };
     let mut slicer = Slicer::new(16).unwrap();
-    slicer.begin(raw.len()).unwrap();
-    (slicer, raw[..SLICE.min(raw.len())].to_vec())
+    let mut making = slicer.begin(&raw, holds).unwrap();
+    if holds == Holds::Edges {
+        // Past the frame with long matches alone, which costs less.
+        for _ in 0..raw.len().div_ceil(32 << 10) {
+            slicer.step(&raw, &mut making).unwrap();
+        }
+    }
+    (slicer, making, raw)
 }
 
-// One 8 KiB slice compressed at zstd 16, the most a writer's call compresses with spread
-// compression.
+// One slice compressed at zstd 16, the most a writer's call compresses with spread compression:
+// 8 KiB, or 32 KiB in a long block of edges.
 #[library_benchmark]
 #[bench::marker_lines(args = ("markers",), setup = slice_of)]
 #[bench::codes_in_planes(args = ("codes",), setup = slice_of)]
 #[bench::edges(args = ("edges",), setup = slice_of)]
-fn slice_at_16((mut slicer, slice): (Slicer, Vec<u8>)) {
-    let mut out = Vec::new();
-    slicer.slice(&slice, false, &mut out).unwrap();
-    black_box(out);
+fn slice_at_16((mut slicer, mut making, raw): (Slicer, Making, Vec<u8>)) {
+    black_box(slicer.step(&raw, &mut making).unwrap());
 }
 
 library_benchmark_group!(
     name = writer,
     benchmarks = [
         hundred_ms_of_pairs,
+        dense_edges_in_batches,
+        dense_edges_one_at_a_time,
         late_step_shrink,
         flush_dense_block,
         flush_shrunk_block,

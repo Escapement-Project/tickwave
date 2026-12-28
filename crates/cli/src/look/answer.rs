@@ -385,12 +385,17 @@ pub struct Teller<'a> {
 }
 
 impl<'a> Teller<'a> {
-    /// What the rules say of a recording over `span`.
-    pub fn of(of: &'a Opened, span: &Range<i64>, cancel: &AtomicBool) -> Result<Self, Error> {
+    /// What the rules say of a recording over `span`, for `asked` channels, or all where there are none.
+    pub fn of(
+        of: &'a Opened,
+        asked: &[usize],
+        span: &Range<i64>,
+        cancel: &AtomicBool,
+    ) -> Result<Self, Error> {
         Ok(Self {
             rec: &of.rec,
             header: &of.footer.header,
-            told: rules::look(&of.rec, span, cancel)?,
+            told: rules::look(&of.rec, asked, span, cancel)?,
         })
     }
 
@@ -477,10 +482,18 @@ impl<'a> Teller<'a> {
         self.leader(a) == Some(b) || self.leader(b) == Some(a)
     }
 
-    /// Everything unlike the rest, with whose edges it lies beside.
-    pub fn unlike(&self, span: &Range<i64>, cancel: &AtomicBool) -> Result<Vec<Unlike>, Error> {
+    /// Everything unlike the rest of its channel, one of `shown`, with whose edges it lies beside.
+    pub fn unlike(
+        &self,
+        shown: &[usize],
+        span: &Range<i64>,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<Unlike>, Error> {
         let mut found: Vec<(usize, Odd, Vec<Place>)> = Vec::new();
         for (c, told) in self.told.channels.iter().enumerate() {
+            if !shown.contains(&c) {
+                continue;
+            }
             let odd = match told {
                 rules::Channel::Digital(d) => self.odd_of(c, d),
                 rules::Channel::Analog(a) => odd_analog_bursts(a).into_iter().collect(),

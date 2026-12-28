@@ -5,7 +5,7 @@
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::reader::{Ending, Reader};
 use escapement_tickwave_format::recut::Recutter;
-use escapement_tickwave_format::writer::{Bundle, Compression, WriteOptions};
+use escapement_tickwave_format::writer::{Bundle, Threads, WriteOptions};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -15,10 +15,10 @@ fuzz_target!(|data: &[u8]| {
         WriteOptions::default()
             .with_level(1)
             .with_block_bytes(16 << (knob & 15))
-            .with_compression(if knob >> 6 == 0 {
-                Compression::Spread
+            .with_threads(if knob >> 6 == 0 {
+                Threads::Caller
             } else {
-                Compression::Offload
+                Threads::Pool
             }),
     );
     if knob & 16 != 0 {

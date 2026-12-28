@@ -1,6 +1,6 @@
 // <tickwave-view>: the full capture. Collapsed to its title and facts until `open`; open, a time axis, one row
 // a channel and an annotation lane, with zoom, pan, cursors, a selection and its readouts; and where
-// its sidecar has `[[decode]]` tables, a track an analysis under the rows.
+// its sidecar has `[[decode]]` tables, a row a decoder that opens on its wires and its other rows.
 
 import { around, citesItem, indexAnnotations, noteText, ofKind, stepCount, stepFrom, stepKinds, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
 import { parseChannels, parseWindow, unreadWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
@@ -36,6 +36,7 @@ import { EXPORT_CSS, openExport } from "./export.ts";
 import { PointerLabel } from "./label.ts";
 import { PAIRS_CSS } from "./pair-readout.ts";
 import { Readout } from "./readout.ts";
+import { ROWS_CSS, RowsList } from "./rows-list.ts";
 import { SHOWING, wholeMarks, wholeTicks, type Showing } from "./showing.ts";
 import { FilesMenu, type SidecarFiles } from "./files-menu.ts";
 import { Menu, MENU_CSS, type MenuItem } from "./menu.ts";
@@ -74,7 +75,17 @@ ${SUMMARY_CSS}.viewer { display: flex; flex-direction: column; flex: 1 1 auto; m
 .key.alone { flex-basis: 100%; order: 1; flex-wrap: wrap; justify-content: flex-end; row-gap: 2px; }
 .key > :first-child { margin-left: auto; }
 .key svg { vertical-align: middle; margin-right: 5px; }
-.plot { position: relative; flex: 1 1 auto; min-height: 0; touch-action: pan-y; cursor: crosshair; }
+/* The rows scroll in it where the view's height doesn't hold them; elsewhere the page scrolls. */
+.scroll { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.scroll.capped { overflow: hidden auto; min-height: 140px; scrollbar-width: thin; scroll-padding-top: var(--strip, 0px); }
+.plot { position: relative; flex: 1 0 auto; touch-action: pan-y; cursor: crosshair; }
+.plot.persisting { flex-shrink: 1; min-height: 0; }
+/* A copy of the time axis and the notes' lane, which stay in sight while the rows scroll. */
+.kept-axis { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.kept-axis canvas { position: sticky; top: 0; box-shadow: 0 1px 0 var(--hair, GrayText); }
+/* The plot's focus ring, where it would lie under the copy. */
+.plot:focus-visible > .kept-axis canvas { box-shadow: 0 1px 0 var(--hair, GrayText), inset 0 var(--focus-width, 2px) var(--ink, CanvasText),
+  inset var(--focus-width, 2px) 0 var(--ink, CanvasText), inset calc(-1 * var(--focus-width, 2px)) 0 var(--ink, CanvasText); }
 .plot:focus-visible { outline-offset: -2px; border-radius: 4px; }
 .plot.panning { cursor: grabbing; }
 canvas { display: block; }
@@ -114,18 +125,25 @@ ${PAIRS_CSS}.steps { display: flex; gap: 4px; align-items: center; }
 .hint.shown { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .hint { transition: none; } }
 ${printCss(".viewer:not(.beside) .stage, .beside .main", ".plot")}
-@media print { .hint { display: none; } .plot:focus-visible { outline: none; } }
+@media print { .hint, .kept-axis { display: none; } .plot:focus-visible { outline: none; } .scroll.capped { overflow: visible; max-height: none !important; } }
 ${readingCss(".reading")}
-.reading .more { color: var(--ink-2, GrayText); }
+.reading { z-index: 3; }
+${ROWS_CSS}.reading .more { color: var(--ink-2, GrayText); }
 .reading.noted > div { white-space: pre-line; overflow-wrap: anywhere; max-width: 44ch; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
 ${SCALE_CSS}
+/* Over the names, which reach under it. */
+.scale { left: auto; z-index: 1; }
 .scale.fitted { pointer-events: none; }
 .row-handle { position: absolute; left: 0; height: 8px; margin-top: -4px; cursor: row-resize; touch-action: none; }
 @media (pointer: coarse) { .row-handle { height: 24px; margin-top: -12px; } }
 .row-handle::after { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; height: 2px; margin-top: -1px;
   border-radius: 1px; background: var(--ink, CanvasText); opacity: 0; }
+/* Past the last row it would have its page scroll. */
+.row-handle.last { margin-top: -8px; }
+.row-handle.last::after { top: 100%; }
+@media (pointer: coarse) { .row-handle.last { margin-top: -24px; } }
 .row-handle:hover::after, .row-handle:focus-visible::after, .row-handle.dragging::after { opacity: 1; }
-.grip { position: absolute; left: 0; width: ${GRIP_PX}px; cursor: grab; touch-action: none; border-radius: 4px; }
+.grip { position: absolute; left: 4px; width: ${GRIP_PX}px; cursor: grab; touch-action: none; border-radius: 4px; }
 /* Three dots a row, in the middle of it, so each row's grip stands apart from the next. */
 .grip::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 16px; margin-top: -8px;
   background: radial-gradient(circle, var(--ink-2, GrayText) 1.2px, transparent 1.5px) center / 6px 6px repeat-y; }
@@ -186,7 +204,7 @@ const HTML = `
   </div>
   <div class="split"><div class="main">
   <div class="record-line" part="record-line" hidden></div>
-  <div class="plot" part="plot" tabindex="0" role="group" aria-roledescription="capture"><canvas aria-hidden="true"></canvas><div class="column-wash" aria-hidden="true" hidden></div><div class="box-wash" aria-hidden="true" hidden></div><div class="hint" part="hint" aria-hidden="true"></div><div class="reading" part="reading" aria-hidden="true" hidden></div></div>
+  <div class="scroll"><div class="plot" part="plot" tabindex="0" role="group" aria-roledescription="capture"><canvas class="drawing" aria-hidden="true"></canvas><div class="kept-axis" aria-hidden="true" hidden></div><div class="column-wash" aria-hidden="true" hidden></div><div class="box-wash" aria-hidden="true" hidden></div><div class="hint" part="hint" aria-hidden="true"></div><div class="reading" part="reading" aria-hidden="true" hidden></div></div></div>
   </div></div>
   </div>
   <div class="readout" part="readout" aria-live="polite"></div>
@@ -218,6 +236,10 @@ let axisSelected = false;
 
 /** The heights a reader can give a row, in CSS pixels. */
 const ROW_LIMITS = { digital: [24, 400], analog: [40, 600], unavailable: [24, 400] } as const;
+/** The least width of the handle on a row's lower edge, where names stand over their rows. */
+const HANDLE_PX = 96;
+/** The most of a page an article's open view takes, its panel aside. */
+const ARTICLE_PX = 540;
 /** A handle's arrow keys move it this far, or the second with Shift. */
 const ROW_STEP = [4, 16] as const;
 
@@ -414,6 +436,13 @@ export class TickwaveView extends TickwaveElement {
   #rowSet = "";
   /** The mismatches between the page's summary and the recording's, warned of once each. */
   #warned = new Set<string>();
+  /** What the plot's rows scroll in, and its axis and lane kept in sight over them. */
+  #scroll!: HTMLElement;
+  #head!: HTMLElement;
+  readonly #headCanvas = document.createElement("canvas");
+  #rows!: RowsList;
+  /** The channels the view opened with, in their order: another gives the rows theirs. */
+  #channelsKey = "";
   #resize: ResizeObserver;
   /** Whether the page gives the plot a height, as last laid out. */
   #given = false;
@@ -448,6 +477,8 @@ export class TickwaveView extends TickwaveElement {
     this.#files = new FilesMenu(this.root.querySelector(".download.annotations")!, this.root.querySelector(".files")!);
     this.#viewer = this.root.querySelector(".viewer")!;
     this.#plotBox = this.root.querySelector(".plot")!;
+    this.#scroll = this.root.querySelector(".scroll")!;
+    this.#head = this.root.querySelector(".kept-axis")!;
     this.#steps = this.root.querySelector(".steps")!;
     this.#key = this.root.querySelector(".key")!;
     this.#kind = this.root.querySelector(".kind")!;
@@ -498,7 +529,7 @@ export class TickwaveView extends TickwaveElement {
       names: () => this.#plot.shownNames,
     });
     this.root.append(this.#dialog.el);
-    this.#plot = new Plot(this.root.querySelector("canvas")!, {
+    this.#plot = new Plot(this.root.querySelector<HTMLCanvasElement>("canvas.drawing")!, {
       axis: true,
       lanes: 3,
       rowHeight: 28,
@@ -513,7 +544,8 @@ export class TickwaveView extends TickwaveElement {
       onStall: (ms) => this.waiting(ms),
       onDraw: () => {
         this.#followFit();
-        this.#decoding.followTrackNames();
+        this.#rows.follow();
+        this.#drawHead();
         this.#drawn();
         this.#rehover();
         this.#editor.placeTrims();
@@ -534,6 +566,8 @@ export class TickwaveView extends TickwaveElement {
       open: () => this.open,
       hoverColumn: () => this.#hoverColumn,
       layout: (force) => this.#layout(force),
+      cite: (id, lane) => this.#rows.cite(id, lane),
+      reach: (id, lane) => this.#rows.reach(id, lane),
       sized: () => this.#sized(),
       viewChanged: () => this.#viewChanged(),
       clamped: (w) => this.#clamped(w),
@@ -551,13 +585,26 @@ export class TickwaveView extends TickwaveElement {
       fail: (e) => this.fail(e),
       recovered: (m) => this.forgetProblem(m),
     });
-    const trackUnder = (on: { readonly analysis: number } | null) => {
-      const track = on && this.#plot.layout?.decoded.find((r) => r.analysis === on.analysis);
-      return track ? { top: track.top, height: track.height } : null;
-    };
+    this.#rows = new RowsList({
+      plot: this.#plot,
+      plotBox: this.#plotBox,
+      root: this.root,
+      info: () => this.#loaded?.info ?? null,
+      analyses: () => this.#decoding.decode?.analyses ?? null,
+      article: () => this.#article,
+      shaping: () => this.shaping,
+      channels: () => this.getAttribute("channels"),
+      setChannels: (names) => this.setAttribute("channels", names),
+      ordered: (channel) => this.#editor.ordered(channel),
+      edit: (k, back) => this.#dialog.openEdit(k, back),
+      pointer: () => this.#prober.pointer,
+      layout: () => this.#layout(true),
+    });
+    const trackUnder = (on: { readonly analysis: number } | null) => on && this.#plot.trackAt(on.analysis);
     this.#label = new PointerLabel({
       plot: this.#plot,
       plotBox: this.#plotBox,
+      headAt: () => this.#headAt(),
       root: this.root,
       pointer: () => this.#prober.pointer,
       forgetPointer: () => (this.#prober.pointer = null),
@@ -574,7 +621,7 @@ export class TickwaveView extends TickwaveElement {
         // What the panel says already isn't said again over the rows.
         if (!a || this.#panel.showsNote(a.id)) return null;
         const { heading, when, text } = this.#noteShown(a);
-        return { top: l.laneTop, height: l.laneHeight, said: noteText(a) ? `${when} · ${heading}` : when, text };
+        return { top: l.laneTop + this.#headAt(), height: l.laneHeight, said: noteText(a) ? `${when} · ${heading}` : when, text };
       },
     });
     this.#prober = new Prober(
@@ -601,7 +648,7 @@ export class TickwaveView extends TickwaveElement {
       layout: () => this.#layout(true),
       pan: (ticks) => this.#panBy(ticks),
       channels: () => this.getAttribute("channels"),
-      setChannels: (names) => this.setAttribute("channels", names),
+      reorder: (channel, to) => ("y" in to ? this.#rows.moveTo(channel, to.y) : this.#rows.moveBy(channel, to.by)),
       shapeSettled: () => {
         this.#decoding.shapeSettled();
         this.#persistence.shapeSettled();
@@ -637,7 +684,7 @@ export class TickwaveView extends TickwaveElement {
       key: this.#key,
       readout: () => this.root.querySelector<HTMLElement>(".readout:not(.persist)"),
       // The timeline's: the view keeps its height.
-      height: () => this.#plotBox.getBoundingClientRect().height,
+      height: () => this.#scroll.getBoundingClientRect().height,
       given: () => this.#givenHeight() !== null,
       home: (around) => around,
       wheelAtOnce: () => this.#wheelAtOnce(),
@@ -722,6 +769,7 @@ export class TickwaveView extends TickwaveElement {
   override connectedCallback(): void {
     super.connectedCallback();
     this.#resize.observe(this.#plotBox);
+    this.#resize.observe(this.#scroll);
     if (this.parentElement) this.#outside.observe(this.parentElement);
     this.#keyRoom.observe(this.#key);
     this.#seen.observe(this);
@@ -1296,6 +1344,9 @@ export class TickwaveView extends TickwaveElement {
     for (const m of opened.missing) this.fail(new Error(`no channel ${m}`));
     const added = this.#hiddenShown ? channelIndices(l.info, this.#hidden()).indices : [];
     const indices = [...opened.indices, ...added];
+    const channelsKey = `${l.src.href}\n${opened.indices.join(" ")}`;
+    if (channelsKey !== this.#channelsKey) this.#rows.reordered();
+    this.#channelsKey = channelsKey;
     const recordingKey = `${l.src.href}\n${indices.join(" ")}`;
     const fresh = recordingKey !== this.#recordingKey;
     if (fresh) {
@@ -1493,6 +1544,7 @@ export class TickwaveView extends TickwaveElement {
    * annotations mean nothing in it. */
   #forget(): void {
     this.#decoding.selectItem(null);
+    this.#rows.forget();
     this.#setCursors(null, null);
     this.#stepping.run++;
     this.#along = this.#steppedAlong = -1;
@@ -1530,6 +1582,65 @@ export class TickwaveView extends TickwaveElement {
       stuck = Math.abs(at - offset) < 0.5 && stage < offset - 0.5;
     }
     bar.classList.toggle("stuck", stuck);
+    this.#placeHead();
+  }
+
+  /** Shows the copy of the axis and the lane while the rows can pass under it: at the top of what
+   * scrolls them, under the toolbar where that sticks in the page. */
+  #placeHead(): void {
+    const { classList, scrollHeight, clientHeight } = this.#scroll;
+    let shown = this.open;
+    let top = 0;
+    if (classList.contains("capped")) shown &&= scrollHeight > clientHeight + 1;
+    else if (shown) {
+      const bar = this.root.querySelector<HTMLElement>(".toolbar")!;
+      const offset = parseFloat(getComputedStyle(bar).top);
+      if (Number.isFinite(offset)) top = offset + bar.offsetHeight;
+      const page = scroller(this);
+      const origin = page && page !== document.scrollingElement ? page.getBoundingClientRect().top + page.clientTop : 0;
+      shown = this.#plotBox.getBoundingClientRect().top - origin < top - 0.5;
+    }
+    this.#headCanvas.style.top = `${top}px`;
+    if (shown === !this.#head.hidden) return;
+    this.#head.hidden = !shown;
+    this.#head.replaceChildren(...(shown ? [this.#headCanvas] : []));
+    this.#drawHead();
+  }
+
+  /** Copies the axis and the lane off the plot, whose frame has just drawn them. */
+  #drawHead(): void {
+    const l = this.#plot.layout;
+    if (this.#head.hidden || !l) return;
+    const from = this.#plot.canvas;
+    const to = this.#headCanvas;
+    const scale = from.width / l.width;
+    const height = Math.round(l.rowsTop * scale);
+    if (to.width !== from.width || to.height !== height) {
+      Object.assign(to, { width: from.width, height });
+      Object.assign(to.style, { width: `${l.width}px`, height: `${l.rowsTop}px`, backgroundColor: getComputedStyle(this.#viewer).backgroundColor });
+    } else to.getContext("2d")!.clearRect(0, 0, to.width, to.height);
+    if (height > 0 && from.width > 0) to.getContext("2d")!.drawImage(from, 0, 0, from.width, height, 0, 0, from.width, height);
+  }
+
+  /** How far down the plot the axis and the lane are kept in sight; 0 where they stand. */
+  #headAt(): number {
+    if (this.#head.hidden) return 0;
+    return Math.max(0, this.#headCanvas.getBoundingClientRect().top - this.#plotBox.getBoundingClientRect().top);
+  }
+
+  /** Whether the view stands in a page's article rather than being the page, as on the Open page,
+   * whose wheel zooms at once. */
+  get #article(): boolean {
+    return !this.#wheelAtOnce();
+  }
+
+  /** The height the rows get of an article's `ARTICLE_PX`: what the toolbar, the record line and
+   * the readout leave, the panel under them left out. */
+  #cap(): number {
+    const panel = this.#panel.el;
+    const height = (e: Element) => e.getBoundingClientRect().height;
+    const under = panel.parentElement === this.#viewer && !panel.hidden ? height(panel) : 0;
+    return Math.max(140, Math.floor(ARTICLE_PX - (height(this.#viewer) - height(this.#scroll) - under)));
   }
 
   #sized(): void {
@@ -1537,7 +1648,7 @@ export class TickwaveView extends TickwaveElement {
     this.#onScrolled();
     this.#decoding.placePanel();
     const width = this.#plotBox.clientWidth;
-    const height = this.#plotBox.clientHeight;
+    const height = this.#scroll.clientHeight;
     if (width === this.#size.width && Math.abs(height - this.#size.height) < 1) return;
     this.#size = { width, height };
     this.#plotBox.style.setProperty("--drawn", `${width}px`);
@@ -1558,13 +1669,21 @@ export class TickwaveView extends TickwaveElement {
     const page = scroller(this);
     const at = page?.scrollTop ?? 0;
     const height = canvas.style.height;
+    const { maxHeight } = this.#scroll.style;
+    const capped = this.#scroll.classList.contains("capped");
+    const within = this.#scroll.scrollTop;
     canvas.style.height = "0px";
+    this.#scroll.style.maxHeight = "";
+    this.#scroll.classList.remove("capped");
     // A panel beside the plot is as tall as it likes, and gives the plot no height.
     const apart = this.#decoding.panelApart();
     // Whole pixels, and none past the box, which the canvas would stretch.
-    const box = Math.floor(this.#plotBox.getBoundingClientRect().height);
+    const box = Math.floor(this.#scroll.getBoundingClientRect().height);
     apart?.();
     canvas.style.height = height;
+    this.#scroll.style.maxHeight = maxHeight;
+    this.#scroll.classList.toggle("capped", capped);
+    this.#scroll.scrollTop = within;
     if (page && page.scrollTop !== at) page.scrollTop = at;
     return box > 1 ? box : null;
   }
@@ -1579,14 +1698,35 @@ export class TickwaveView extends TickwaveElement {
     }
     const given = this.#givenHeight();
     this.#given = given !== null;
-    this.rowsDrawn(this.#plot.resize(this.#size.width, given));
+    this.#plot.list = this.#rows.list(this.#size.width, this.#viewer.clientWidth);
+    const l = this.#plot.resize(this.#size.width, given);
+    this.rowsDrawn(l);
+    this.#limit(l.height, given ?? 0);
+    this.#scroll.style.setProperty("--strip", `${l.rowsTop}px`);
+    this.#placeHead();
     this.#describeLane();
     this.#placeHandles();
-    this.#decoding.placeTrackNames();
+    this.#rows.place();
     this.#placeScales();
     this.#editor.place();
     this.#clampView();
     this.#plot.invalidate();
+  }
+
+  /** Has rows `height` high scroll where the page holds the view lower than that, or where an
+   * article's view, which its page gives `given`, would pass `ARTICLE_PX`. */
+  #limit(height: number, given: number): void {
+    const { style, classList, scrollTop } = this.#scroll;
+    const was = classList.contains("capped");
+    classList.remove("capped");
+    style.maxHeight = "";
+    const held = this.#scroll.clientHeight < height - 1;
+    const cap = !held && this.#article ? Math.max(this.#cap(), given) : Infinity;
+    const capped = held || height > cap;
+    if (height > cap) style.maxHeight = `${cap}px`;
+    classList.toggle("capped", capped);
+    this.#scroll.scrollTop = scrollTop;
+    if (capped !== was) this.#label.forget();
   }
 
   // Row heights ----------------------------------------------------------------------------------
@@ -1604,7 +1744,8 @@ export class TickwaveView extends TickwaveElement {
       const h = this.#handles[i];
       const [min, max] = this.#heightLimits(i);
       h.style.top = `${r.top + r.height}px`;
-      h.style.width = `${l.plotLeft}px`;
+      h.classList.toggle("last", r.top + r.height > l.height - 2);
+      h.style.width = `${Math.max(HANDLE_PX, l.plotLeft)}px`;
       h.setAttribute("aria-label", `Height of ${this.#plot.rowName(r)}`);
       h.setAttribute("aria-valuenow", String(Math.round(r.height)));
       h.setAttribute("aria-valuemin", String(min));
@@ -1720,10 +1861,13 @@ export class TickwaveView extends TickwaveElement {
       }
       s.style.top = `${r.top}px`;
       s.style.height = `${r.height}px`;
-      s.style.width = `${l.plotLeft}px`;
+      const width = this.#plot.scaleWidth(r) + 8;
+      s.style.width = `${width}px`;
+      s.style.left = `${(this.#plot.list!.band > 0 ? l.plotRight : l.plotLeft - 4) - width + 2}px`;
+      s.title = this.#zoomedIn(i) ? "Back to the whole scale" : "Fit the scale to what the window shows";
       s.tabIndex = this.#valuesFit ? -1 : 0;
       s.classList.toggle("fitted", this.#valuesFit);
-      const keys = this.#valuesFit ? "" : " Up and down move it, plus and minus zoom it, Enter fits it to what the view shows, Home shows the whole range.";
+      const keys = this.#valuesFit ? "" : " Up and down move it, plus and minus zoom it, Enter fits it to what the view shows, and again goes back, Home shows the whole range.";
       const says = this.#scaleSays(r);
       s.setAttribute("aria-label", `Scale of ${this.#plot.rowName(r)}${says ? `, ${says}` : ""}.${keys}`);
     });
@@ -1764,6 +1908,7 @@ export class TickwaveView extends TickwaveElement {
       set: (ranges) => this.#setRanges(row, ranges),
       ended: () => {},
       fit: () => this.#fitScale(row),
+      press: () => (this.#zoomedIn(row) ? this.#setRanges(row, null) : this.#fitScale(row)),
     });
   }
 
@@ -1906,6 +2051,8 @@ export class TickwaveView extends TickwaveElement {
       this.fail(new Error(`no annotation ${id}`));
       return;
     }
+    if (a.ref !== null && citesItem(a.ref, loaded.annotations.decode.analyses)) this.#decoding.cite(a.ref);
+    else this.#rows.uncite();
     this.#plot.focus = a.id;
     this.#panel.setNote(this.#noteShown(a));
     if (span) this.#plot.view = { start: span.start, end: span.end };
@@ -1946,12 +2093,12 @@ export class TickwaveView extends TickwaveElement {
   /** Opens the view at an annotation, over `span` if one is given, brings it into sight and, once it
    * has drawn, puts the focus on its plot: what a reference, an inset or a chart's point does when the
    * reader asks for the recording. The box opening is a few lines tall and grows as the view draws:
-   * once drawn, where its plot, or the panel's top with an item selected, isn't in sight, it is
-   * brought into sight again, from its top as far as the screen holds it, unless the reader has
-   * scrolled meanwhile. Where the focus has moved meanwhile, by the reader or a page's script, it
-   * stays there. */
+   * once drawn, where its plot, in an article with the toolbar over it, or the panel's top with an
+   * item selected, isn't in sight, it is brought into sight again, from its top as far as the screen
+   * holds it, unless the reader has scrolled meanwhile. Where the focus has moved meanwhile, by the
+   * reader or a page's script, it stays there. */
   async reveal(id: string, span?: { start: number; end: number } | null): Promise<void> {
-    const from = deepActiveElement();
+    const focused = deepActiveElement();
     const shown = this.show(id, span);
     const behavior = reducedMotion() ? "auto" : "smooth";
     this.scrollIntoView({ block: "nearest", behavior });
@@ -1971,14 +2118,15 @@ export class TickwaveView extends TickwaveElement {
     const page = scroller(this);
     const inner = page && page !== document.scrollingElement ? page.getBoundingClientRect() : null;
     const [top, bottom] = inner ? [inner.top, inner.bottom] : [0, window.visualViewport?.height ?? window.innerHeight];
-    const plot = this.#plot.canvas.getBoundingClientRect();
+    const plot = this.#scroll.getBoundingClientRect();
+    const from = this.#article ? this.#viewer.getBoundingClientRect().top : plot.top;
     const selected = this.#decoding.selectedItem !== null && !this.#panel.el.hidden;
-    const inSight = plot.top >= top - 0.5 && plot.bottom <= bottom + 0.5 && (!selected || this.#panel.el.getBoundingClientRect().top < bottom);
+    const inSight = from >= top - 0.5 && plot.bottom <= bottom + 0.5 && (!selected || this.#panel.el.getBoundingClientRect().top < bottom);
     if (!moved && !inSight) {
       const tall = this.getBoundingClientRect().height > bottom - top;
       this.scrollIntoView({ block: tall ? "start" : "nearest", behavior });
     }
-    if (deepActiveElement() === from) this.#plotBox.focus({ preventScroll: true });
+    if (deepActiveElement() === focused) this.#plotBox.focus({ preventScroll: true });
   }
 
   /** The whole capture, and each analog row's whole range, unless `values="fit"` keeps it fitted. */
@@ -2222,7 +2370,9 @@ export class TickwaveView extends TickwaveElement {
 
   #local(e: PointerEvent | WheelEvent | MouseEvent): { x: number; y: number } {
     const r = this.#plotBox.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
+    const [x, y, head] = [e.clientX - r.left, e.clientY - r.top, this.#headAt()];
+    const onHead = head > 0 && y >= head && y < head + this.#plot.layout!.rowsTop;
+    return { x, y: onHead ? y - head : y };
   }
 
   #listen(): void {
@@ -2271,7 +2421,10 @@ export class TickwaveView extends TickwaveElement {
     });
     box.addEventListener("pointermove", (e) => {
       const p = this.#local(e);
-      if (e.pointerType === "mouse" || e.pointerType === "pen") this.#prober.pointer = p;
+      if (e.pointerType === "mouse" || e.pointerType === "pen") {
+        this.#prober.pointer = p;
+        this.#rows.read();
+      }
       if (this.#pointers.has(e.pointerId)) this.#pointers.set(e.pointerId, p);
       const pinch = this.#pinch;
       if (pinch && this.#pointers.size === 2) {
@@ -2378,6 +2531,7 @@ export class TickwaveView extends TickwaveElement {
       this.#onAxis = false;
       this.#prober.pointer = null;
       this.#prober.hide();
+      this.#rows.read();
       this.#hoverBox = null;
       this.#hoverColumn = this.#hoverStop = null;
       this.#decoding.placeWash();
@@ -2418,8 +2572,8 @@ export class TickwaveView extends TickwaveElement {
       if (box.matches(":focus-visible")) this.#say(KEYS_SAID, 5000);
     });
     box.addEventListener("keydown", (e) => {
-      // A key a control in the plot acted on, or one on a track name's controls, is theirs.
-      if (browserKey(e) || e.defaultPrevented || (e.target as Element).closest?.(".track-name")) return;
+      // A key a control in the plot acted on, or one on a row's name, is theirs.
+      if (browserKey(e) || e.defaultPrevented || (e.target as Element).closest?.(".row-name")) return;
       this.#unsay(KEYS_SAID);
       if (this.#persistence.keydown(e)) return;
       const span = this.#plot.target.end - this.#plot.target.start;
@@ -2530,6 +2684,7 @@ export class TickwaveView extends TickwaveElement {
    * where it still draws them. */
   #rehover(): void {
     const p = this.#prober.pointer;
+    this.#rows.read();
     if (p && !this.#drag) this.#hover(p.x, p.y);
     this.#decoding.placeWash();
     this.#decoding.placeBoxWash();

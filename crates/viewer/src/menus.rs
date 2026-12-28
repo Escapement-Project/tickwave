@@ -21,13 +21,13 @@ use crate::side::Tab;
 /// Each menu, and the letter that opens it with Alt.
 const MENUS: [(&str, Key); 3] = [("File", Key::F), ("View", Key::V), ("Help", Key::H)];
 
-/// What Add a recording… does.
+/// What Add a recording to this one… does.
 const ADD: &str = "Add a capture or recording to merge with this one";
-/// What Use the setup of a recording… does.
+/// What Take names and decoders from a recording… does.
 const SETUP: &str =
     "Take the channels' names and order, and the decoders, of a recording you saved";
-/// What As it was saved puts back, and As I had it.
-const BACK: &str = "The stretch, the channels and the decoders. The notes stay";
+/// What the entries of `Capture::back_words` put back.
+const BACK: &str = "The stretch you see, the channels and the decoders. Your notes stay";
 /// Why an entry is off with nothing open, and while something opens.
 pub const NOTHING_OPEN: &str = "Open a capture or a recording first";
 const OPENING: &str = "Something is still opening";
@@ -193,20 +193,20 @@ fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Vec<Command>) ->
         pressed.push(Command::Address);
     }
     let annotations = on.off(Offer::OpenNotes).or(busy);
-    if entry(ui, "Open annotations…", None, None, annotations) {
+    if entry(ui, "Open annotations from a file…", None, None, annotations) {
         pressed.push(Command::Open(Next::Annotations));
     }
     ui.separator();
     let opening = on.opening.then_some(OPENING);
     let add = on.off(Offer::Add).or(busy).or(opening);
-    if entry(ui, "Add a recording…", None, Some(ADD), add) {
+    if entry(ui, "Add a recording to this one…", None, Some(ADD), add) {
         pressed.push(Command::Open(Next::Add { folder: false }));
     }
-    if entry(ui, "Add an export's folder…", None, None, add) {
+    if entry(ui, "Add a Logic 2 export to this one…", None, None, add) {
         pressed.push(Command::Open(Next::Add { folder: true }));
     }
     let setup = (on.capture.as_ref()).map_or(Some(NO_SETUP), |c| c.off(Offer::SetUp));
-    let words = "Use the setup of a recording…";
+    let words = "Take names and decoders from a recording…";
     if entry(ui, words, None, Some(SETUP), setup.or(busy)) {
         pressed.push(Command::Setup);
     }
@@ -219,7 +219,13 @@ fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Vec<Command>) ->
         pressed.push(Command::Save(None));
     }
     let copy = on.off(Offer::CopyNotes).or(asked);
-    if entry(ui, "Save the sidecar on its own…", None, None, copy) {
+    if entry(
+        ui,
+        "Save the notes and decoders on their own…",
+        None,
+        None,
+        copy,
+    ) {
         pressed.push(Command::Save(Some(Elsewhere::Sidecar)));
     }
     let words = "Save a copy of the recording with the notes…";
@@ -231,17 +237,15 @@ fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Vec<Command>) ->
     {
         capture.picture = Picture::Asked;
     }
-    if entry(ui, "Export…", None, None, on.off(Offer::Export))
-        && let Some(capture) = &mut on.capture
+    if entry(
+        ui,
+        "Export as VCD or sigrok…",
+        None,
+        None,
+        on.off(Offer::Export),
+    ) && let Some(capture) = &mut on.capture
     {
         capture.exporting = Some(capture.export_form(button));
-    }
-    ui.separator();
-    let words = (on.capture.as_ref()).map_or(AS_SAVED, |c| c.back_words());
-    if entry(ui, words, None, Some(BACK), on.off(Offer::GoBack))
-        && let Some(capture) = &mut on.capture
-    {
-        capture.go_back(ui.ctx());
     }
     ui.separator();
     if entry(ui, "New window", Some(keys::NEW), None, None) {
@@ -295,9 +299,15 @@ fn view(ui: &mut Ui, on: &mut On<'_>) {
             capture.press = Some(key);
         }
     }
+    let words = (on.capture.as_ref()).map_or(AS_SAVED, |c| c.back_words());
+    if entry(ui, words, None, Some(BACK), on.off(Offer::GoBack))
+        && let Some(capture) = &mut on.capture
+    {
+        capture.go_back(ui.ctx());
+    }
     ui.separator();
     let mut fitted = on.capture.as_ref().is_some_and(|c| c.fitted());
-    let item = Checkbox::new(&mut fitted, "Keep values fitted");
+    let item = Checkbox::new(&mut fitted, "Keep analog scales fitted to the window");
     if told(ui, item, None, nothing)
         && let Some(capture) = &mut on.capture
     {

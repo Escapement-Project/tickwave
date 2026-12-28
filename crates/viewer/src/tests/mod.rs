@@ -288,7 +288,7 @@ fn closing_with_unsaved_changes_asks_first() {
     assert!(app.leaving.is_none());
 }
 
-/// Another capture dropped, or Open annotations…, with changes not saved asks first, in the
+/// Another capture dropped, or Open annotations from a file…, with changes not saved asks first, in the
 /// web's words: Keep editing opens nothing; Open without saving opens the dropped one. With
 /// nothing unsaved, a drop opens at once. No file dialog is opened.
 #[test]
@@ -302,7 +302,7 @@ fn opening_another_with_unsaved_changes_asks_first() {
     assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
     press(&mut app, &ctx, "Keep editing");
     assert!(app.leaving.is_none() && app.opening.is_none());
-    from_menu(&mut app, &ctx, "File", "Open annotations…");
+    from_menu(&mut app, &ctx, "File", "Open annotations from a file…");
     assert!(matches!(app.leaving, Some(Leave::Open(Next::Annotations))));
     assert!(app.dialog.is_none(), "no file dialog");
     press(&mut app, &ctx, "Keep editing");
@@ -378,7 +378,7 @@ fn a_change_made_while_another_opens_asks_before_it_goes() {
     let (_dir, ctx, mut app) = shown(false);
     dropped(&mut app, &ctx);
     add_a_note(&mut app, &ctx);
-    from_menu(&mut app, &ctx, "File", "Open annotations…");
+    from_menu(&mut app, &ctx, "File", "Open annotations from a file…");
     for _ in 0..100 {
         std::thread::sleep(std::time::Duration::from_millis(2));
         eframe::App::logic(&mut app, &ctx, &mut eframe::Frame::_new_kittest());
@@ -1477,7 +1477,7 @@ fn a_zip_it_cannot_take_says_why() {
     assert!(app.capture.is_none() && app.set.is_none());
 }
 
-/// A sidecar dropped alone is read over the recording shown, as Open annotations… reads one;
+/// A sidecar dropped alone is read over the recording shown, as Open annotations from a file… reads one;
 /// with nothing shown it says, in the Open page's words, that it has nothing to draw. A capture
 /// dropped converts.
 #[test]

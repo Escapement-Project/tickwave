@@ -396,7 +396,7 @@ fn a_cancelled_add_leaves_what_was_shown() {
     }
 }
 
-/// Add a recording… is off with nothing shown and on a recording read by its address, on for one
+/// Add a recording to this one… is off with nothing shown and on a recording read by its address, on for one
 /// from this computer; off while Save converts a capture. With annotations not saved, it asks first
 /// in Open's words, and Keep editing adds nothing.
 #[test]
@@ -408,8 +408,11 @@ fn a_recording_is_added_to_one_of_this_computer_and_asks_where_it_loses_notes() 
         let nodes = crate::testing::nodes_of(&out);
         out.drop_without_applying_deltas();
         press(app, &ctx, "File");
-        ["Add a recording…", "Add an export's folder…"]
-            .map(|entry| nodes.iter().find(|n| n.label == entry).unwrap().off)
+        [
+            "Add a recording to this one…",
+            "Add a Logic 2 export to this one…",
+        ]
+        .map(|entry| nodes.iter().find(|n| n.label == entry).unwrap().off)
     };
     assert_eq!(off(&mut app(None)), [true; 2], "nothing shown");
     let here = crate::testing::fixture("identify-swd.tickwave");
@@ -447,7 +450,7 @@ fn a_recording_is_added_to_one_of_this_computer_and_asks_where_it_loses_notes() 
     assert_eq!(off(&mut shaped), [false; 2], "once Save is cancelled");
 
     let (_dir, ctx, mut app) = shown(true);
-    from_menu(&mut app, &ctx, "File", "Add a recording…");
+    from_menu(&mut app, &ctx, "File", "Add a recording to this one…");
     assert!(matches!(
         app.leaving,
         Some(Leave::Open(Next::Add { folder: false }))

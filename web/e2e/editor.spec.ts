@@ -21,7 +21,7 @@ async function viewReady(page: Page): Promise<Locator> {
 /** Drags along the time axis from `from` to `to`, as fractions of the plot's width. */
 async function select(page: Page, view: Locator, from: number, to: number): Promise<void> {
   const box = (await view.locator(".plot canvas").boundingBox())!;
-  const y = box.y + box.height - 10;
+  const y = box.y + 12;
   await page.mouse.move(box.x + box.width * from, y);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * to, y, { steps: 6 });
@@ -259,9 +259,9 @@ test("on a recording with no sidecar, the lane the editor adds takes a click as 
   await page.locator("#edit").click();
   const state = page.locator("#edit-state");
   await expect(state).toHaveText("New sidecar, not saved yet");
-  // The lane at the plot's top, empty: a click there places cursor A.
+  // The lane under the axis, empty: a click there places cursor A.
   const box = (await view.locator(".plot").boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + 6);
+  await page.mouse.click(box.x + box.width / 2, box.y + 30);
   await expect(view.locator(".readout")).toContainText("A ");
   await select(page, view, 0.3, 0.6);
   await page.getByRole("button", { name: "New annotation" }).click();

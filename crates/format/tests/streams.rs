@@ -17,7 +17,7 @@ use escapement_tickwave_format::reader::{Ending, Event, Reader};
 use escapement_tickwave_format::record::{self, BlockHead, Kind, Next};
 use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::repair::{RepairError, repair};
-use escapement_tickwave_format::writer::{Compression, Finish, WriteError, WriteOptions, Writer};
+use escapement_tickwave_format::writer::{Finish, Threads, WriteError, WriteOptions, Writer};
 
 mod common;
 
@@ -942,7 +942,7 @@ fn each_call_compresses_one_slice_and_the_records_leave_in_file_order() {
 #[test]
 fn the_offload_gives_the_bytes_the_spread_gives() {
     let spread = verge_live(options(16), 3);
-    let offloaded = verge_live(options(16).with_compression(Compression::Offload), 3);
+    let offloaded = verge_live(options(16).with_threads(Threads::Pool), 3);
     assert!(spread == offloaded, "the offload's bytes differ");
     Index::of_file(&spread).unwrap();
 }

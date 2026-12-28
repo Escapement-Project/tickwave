@@ -745,6 +745,13 @@ struct Plan {
     natural: f32,
 }
 
+/// Whether the span last dragged in the graph with id `id` still waits for its edges.
+#[cfg(test)]
+pub(crate) fn span_lands(ctx: &egui::Context, id: egui::Id) -> bool {
+    ctx.data(|d| d.get_temp::<Memory>(id))
+        .is_some_and(|m| m.span.is_some())
+}
+
 /// Holds the shape's moves back from the viewer of the graph `id` names, as a grip's drag does,
 /// until it is called with `on` false.
 #[cfg(test)]

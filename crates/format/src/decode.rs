@@ -156,7 +156,7 @@ pub fn derived_values(
             "its operands' samples start at index {fa} and {fb}"
         ));
     }
-    samples::product_values(product, va, vb)
+    samples::product_values(product, va.as_batch(), vb.as_batch())
 }
 
 /// A source tick a channel names: in `0..2^53` (FORMAT.md, "Times").

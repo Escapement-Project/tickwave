@@ -501,7 +501,11 @@ impl Grid {
     /// The whole source tick at or before a place of `units / d` ticks, saturating.
     #[inline]
     pub fn floor(self, units: i128) -> i64 {
-        let t = units.div_euclid(i128::from(self.d));
+        // Nearly every grid is whole, and a division of 128 bits is a call.
+        let t = match self.d {
+            1 => units,
+            d => units.div_euclid(i128::from(d)),
+        };
         t.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
     }
 
@@ -1090,6 +1094,83 @@ impl Sample {
             Self::U64(_) => "u64",
             Self::I64(_) => "i64",
         }
+    }
+}
+
+/// Several of a channel's samples in a row, in the type it stores them (`Sample`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Batch<'a> {
+    F32(&'a [f32]),
+    F64(&'a [f64]),
+    U64(&'a [u64]),
+    I64(&'a [i64]),
+}
+
+/// `$make` of what `$batch` holds, whichever type that is, as a batch of the same type.
+macro_rules! same_type {
+    ($batch:expr, $v:ident => $make:expr) => {
+        match $batch {
+            Batch::F32($v) => Batch::F32($make),
+            Batch::F64($v) => Batch::F64($make),
+            Batch::U64($v) => Batch::U64($make),
+            Batch::I64($v) => Batch::I64($make),
+        }
+    };
+}
+
+impl<'a> Batch<'a> {
+    pub fn len(self) -> usize {
+        match self {
+            Self::F32(v) => v.len(),
+            Self::F64(v) => v.len(),
+            Self::U64(v) => v.len(),
+            Self::I64(v) => v.len(),
+        }
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.len() == 0
+    }
+
+    /// The first `n`, and the rest.
+    pub fn split_at(self, n: usize) -> (Self, Self) {
+        (
+            same_type!(self, v => &v[..n]),
+            same_type!(self, v => &v[n..]),
+        )
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = Sample> + use<'a> {
+        (0..self.len()).map(move |i| match self {
+            Self::F32(v) => Sample::F32(v[i]),
+            Self::F64(v) => Sample::F64(v[i]),
+            Self::U64(v) => Sample::U64(v[i]),
+            Self::I64(v) => Sample::I64(v[i]),
+        })
+    }
+}
+
+impl<'a> From<&'a [f32]> for Batch<'a> {
+    fn from(v: &'a [f32]) -> Self {
+        Self::F32(v)
+    }
+}
+
+impl<'a> From<&'a [f64]> for Batch<'a> {
+    fn from(v: &'a [f64]) -> Self {
+        Self::F64(v)
+    }
+}
+
+impl<'a> From<&'a [u64]> for Batch<'a> {
+    fn from(v: &'a [u64]) -> Self {
+        Self::U64(v)
+    }
+}
+
+impl<'a> From<&'a [i64]> for Batch<'a> {
+    fn from(v: &'a [i64]) -> Self {
+        Self::I64(v)
     }
 }
 

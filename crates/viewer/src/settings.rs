@@ -13,7 +13,7 @@ use crate::side::WIDTH;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// View → Keep values fitted: every trace fits the values in view, and its scale takes no
+    /// View → Keep analog scales fitted to the window: every trace fits the values in view, and its scale takes no
     /// gesture.
     pub keep_values_fitted: bool,
     /// The width of the panel beside the capture, in points, one for every tab.

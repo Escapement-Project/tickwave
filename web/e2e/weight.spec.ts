@@ -23,7 +23,7 @@ async function columns(page: Page, from: number, to: number): Promise<number[][]
         return Math.round((x0 + ((t - t0) / (t1 - t0)) * (x1 - x0) - box.left) * dpr);
       };
       const [left, right] = [at(from), at(to)];
-      const top = Math.round((handles[1].offsetTop - 28) * dpr);
+      const top = Math.round((handles[1].offsetTop - Number(handles[1].ariaValueNow) + 2) * dpr);
       const bottom = Math.round(handles[1].offsetTop * dpr);
       const d = canvas.getContext("2d")!.getImageData(left, top, right - left, bottom - top).data;
       const w = right - left;

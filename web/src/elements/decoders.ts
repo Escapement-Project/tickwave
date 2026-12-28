@@ -4,10 +4,10 @@
 // dialog. A track's name opens it on that analysis's form, which also says what the analysis is,
 // where its result comes from, what it has decoded or why nothing, and where each alias of its items
 // stands. The form gives each port a channel dropdown with its edges and each setting one control
-// with its default beside it, then Reset, Cancel and Save, which makes the change at once. Every
-// word of decoding comes from the decode worker's answers, which also say why a change was refused,
-// except why an analysis may decode nothing: that names channels as the view shows them, so the
-// dialog words it (why-none.ts), as it does its own controls'.
+// with its default beside it, then Remove, Reset, Cancel and Save, which makes the change at once.
+// Every word of decoding comes from the decode worker's answers, which also say why a change was
+// refused, except why an analysis may decode nothing: that names channels as the view shows them, so
+// the dialog words it (why-none.ts), as it does its own controls'.
 
 import type { Analysis } from "../annotations.ts";
 import type { Aliases, Analyses, AnalysisInfo, Change, Progress, Ranked, SettingInfo } from "../decode/protocol.ts";
@@ -72,7 +72,7 @@ export const DIALOG_CSS = `
 .decoder-dialog .none { padding: 3px 8px; color: var(--ink-2, GrayText); }
 /* One line whatever it says, so a refusal moves nothing. */
 .decoder-dialog .status { min-height: 18px; color: var(--ink-2, GrayText); overflow-wrap: anywhere; }
-.decoder-dialog .buttons .module { margin-right: auto; }
+.decoder-dialog .buttons .module, .decoder-dialog .buttons .remove { margin-right: auto; }
 .decoder-dialog .buttons + .status { min-height: 0; }
 .decoder-dialog .buttons + .status:not(:empty) { padding-top: 6px; }
 .decoder-dialog .buttons { display: flex; gap: 6px; justify-content: flex-end; padding-top: 6px; }
@@ -555,7 +555,7 @@ export class DecoderDialog {
 
   /** The form: its title; editing, what the analysis is, where its result comes from and what it
    * has decoded; for each table its ports and its settings; editing, its citations; then why a
-   * change was refused, and Reset, Cancel and Save. */
+   * change was refused, and Remove where editing, Reset, Cancel and Save. */
   #formOf(a: Analyses, aliases: Aliases | null, form: Form): HTMLElement[] {
     const out: HTMLElement[] = [el("div", "title", form.title)];
     const info: AnalysisInfo | null = form.analysis === null ? null : (a.analyses[form.analysis] ?? null);
@@ -679,6 +679,12 @@ export class DecoderDialog {
     const cancel = button("Cancel", "form cancel", () => this.close());
     const save = button("Save", "form save", () => void this.#save(form));
     save.disabled = !ready;
+    if (info) {
+      const remove = button("Remove", "form remove", () => void this.#remove(form));
+      remove.className = "remove";
+      remove.title = `Remove ${info.label}, and every decoder that reads it`;
+      buttons.append(remove);
+    }
     buttons.append(reset, cancel, save);
     out.push(buttons);
     return out;
@@ -781,6 +787,13 @@ export class DecoderDialog {
     }
   }
 
+  /** The analysis the form edits removed. The dialog closes as the analyses that lack it come. */
+  async #remove(form: Form): Promise<void> {
+    if (this.#form !== form) return;
+    await this.#host.change({ remove: form.tables[0].id });
+    if (this.#form === form) this.#after("form remove");
+  }
+
   /** Makes the form's change at once: its tables added, or the analysis's moved ports and the
    * settings the reader gave, as one change. Refused, the form stays open and says why. With
    * nothing to change, it sends nothing and closes. */
@@ -807,7 +820,12 @@ export class DecoderDialog {
       return;
     }
     await this.#host.change(change);
-    if (this.#form !== form) return;
+    if (this.#form === form) this.#after("form save");
+  }
+
+  /** Put away once the change is made, or why it was refused, the focus on `pressed` where that
+   * names no setting. */
+  #after(pressed: string): void {
     const refused = this.#host.decoding().analyses?.refused ?? null;
     if (refused === null) {
       this.close();
@@ -817,7 +835,7 @@ export class DecoderDialog {
     // The setting it refused a value of, where it was one, marked.
     const which = this.#host.decoding().analyses?.refusedSetting ?? null;
     this.#refusedKey = which ? `form ${which.table} ${which.name}` : null;
-    this.#focus = this.#refusedKey ?? "form save";
+    this.#focus = this.#refusedKey ?? pressed;
     this.#drawn = "";
     this.#render();
   }
