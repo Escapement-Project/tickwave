@@ -15,7 +15,7 @@ use egui::{
     Id, Painter, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::recipe::{Input, Recipe};
-use escapement_tickwave_decode::{Item, Schema};
+use escapement_tickwave_decode::{Item, KindId, Schema};
 use escapement_tickwave_present as present;
 use escapement_tickwave_present::decoding::{Lane, Running, Wrongs};
 use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, tops};
@@ -70,7 +70,7 @@ pub(super) struct Of<'a> {
 
 impl Of<'_> {
     /// The channels analysis `k` reads itself, in its ports' order.
-    fn wires(&self, k: usize) -> Vec<usize> {
+    pub(super) fn wires(&self, k: usize) -> Vec<usize> {
         let id = self.r.host.name(self.r.lanes[k].id);
         let table = self.recipe.analyses.iter().find(|a| a.id == id);
         (table.iter().flat_map(|a| &a.inputs))
@@ -310,6 +310,17 @@ impl Laid<'_> {
             }
         }
         places
+    }
+
+    /// Where the row of analysis `k`, of `schema`, lies that draws items of `kind`: the first one it
+    /// has where that is shut away.
+    pub(super) fn row_of(&self, schema: &Schema, k: usize, kind: KindId) -> Option<egui::Rangef> {
+        let own = schema.kind(kind)?.row;
+        let draws =
+            |r: &Row| matches!(r, Row::Decoder { row, .. } | Row::Track { row, .. } if *row == own);
+        let mut rows = self.of(k).filter(|(row, _)| draws(row));
+        let (_, rect) = rows.next().or_else(|| self.of(k).next())?;
+        Some(rect.y_range())
     }
 
     /// What the reader does on the plot over the rows of analysis `id`, its lane `k`.

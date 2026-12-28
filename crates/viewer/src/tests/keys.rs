@@ -17,7 +17,10 @@ use super::adding::showing;
 use super::converting::settled;
 use super::merging::merging;
 use super::*;
-use crate::keys::{ANNOTATIONS, ANYWHERE, APP, HELP, SEARCH, SIDE, TAB, TIME};
+use crate::keys::{ANYWHERE, APP, HELP, SIDE, TAB, TIME};
+
+/// A recording of more items than a list holds.
+const LONG: &str = "swd-longer.record.tickwave";
 
 /// The app with one place's keys to try, the focus there.
 struct Scene {
@@ -151,11 +154,36 @@ impl Scene {
         Self::new(ctx, app, None)
     }
 
-    /// `decoding` with its tab open.
-    fn panel() -> Self {
+    /// `decoding` with the list of the decoder `id` open.
+    fn listing(id: &str) -> Self {
         let mut scene = Self::decoding();
-        open_tab(&mut scene.app, Tab::Decoders);
+        open_list(&mut scene.app, List::Decoder(id.into()));
         scene.still();
+        scene
+    }
+
+    /// A list of more items than one holds, which has a stretch to choose. A test reads the
+    /// recording only where it's `generated`.
+    fn long() -> Self {
+        let mut scene = Self::recording(LONG, None);
+        let (ids, _) = scene.capture().decoders();
+        open_list(&mut scene.app, List::Decoder(ids[0].clone()));
+        scene.still();
+        scene
+    }
+
+    /// The list of a sidecar's two notes, the pointer's row or the keys' at one of them.
+    fn notes(press: Press) -> Self {
+        let sidecar = crate::testing::fixture("persistence.annotations.toml");
+        let mut scene = Self::recording("identify-swd.tickwave", Some(sidecar));
+        annotations(&mut scene.app, &scene.ctx);
+        scene.still();
+        let mut scene = scene.at(Control(Some(Role::ListBox), "notes"));
+        // The second of the file's two comes first, and can only go up.
+        scene.press_key(Key::ArrowDown);
+        if press == crate::keys::DOWN {
+            scene.press_key(Key::ArrowDown);
+        }
         scene
     }
 
@@ -383,23 +411,42 @@ fn scene(place: Place, press: Press) -> Scene {
         }
         places::NAME => Scene::decoding().at(a(Role::Button, "first")),
         places::ROW => Scene::recording("energy.tickwave", None).at(any("Move I")),
+        places::VIEW => swd(),
+        places::SHELF_ANY => {
+            let mut scene = Scene::listing("swd").at(a(Role::Button, "File"));
+            scene.press_key(Key::N);
+            scene.press_key(Key::N);
+            scene
+        }
         places::LIST => {
-            let mut scene = Scene::panel().at(a(Role::ListBox, "Items"));
+            let mut scene = Scene::listing("swd").at(a(Role::ListBox, "first"));
             scene.press_key(Key::PageDown);
             scene
         }
+        places::NOTES => Scene::notes(press),
         places::TEXT => {
-            let mut scene = Scene::panel();
-            scene.click(a(Role::Button, "Text"));
-            let all = scene.capture().extent().unwrap();
-            scene.capture().set_window(all);
-            scene.still();
+            let mut scene = Scene::listing("uart");
+            scene.click(a(Role::Button, "As text"));
             let mut scene = scene.at(any("Lines"));
             scene.press_key(Key::ArrowDown);
             scene
         }
-        places::FIND => Scene::panel().at(any("Find")),
-        places::PANEL => Scene::panel().at(a(Role::Button, "Items")),
+        places::STRETCH => Scene::long().at(a(Role::Slider, "Stretch ")),
+        places::FIND => {
+            let mut scene = Scene::decoding();
+            scene.send(Event::Text("/".into()));
+            scene.send(Event::Text("read".into()));
+            scene.still();
+            scene
+        }
+        places::SHELF => Scene::listing("swd").at(a(Role::Button, "Shut the list")),
+        places::SHELF_EDGE => {
+            let mut scene = Scene::listing("swd").at(any("Height of the shelf"));
+            if press == Press::Key(Key::Enter) {
+                scene.press_key(Key::ArrowDown);
+            }
+            scene
+        }
         places::MENU => {
             let mut scene = swd().at(a(Role::Button, "View"));
             scene.press_key(Key::Enter);
@@ -408,7 +455,7 @@ fn scene(place: Place, press: Press) -> Scene {
         }
         places::CHOICES => {
             let mut scene = swd();
-            scene.click(a(Role::Tab, "Annotations"));
+            annotations(&mut scene.app, &scene.ctx);
             scene
                 .capture()
                 .set_selection(Some(377_050_000..377_060_000));
@@ -450,28 +497,13 @@ fn scene(place: Place, press: Press) -> Scene {
             scene.press_key(Key::PageDown);
             scene
         }
-        SEARCH => {
-            let mut scene = swd();
-            scene.click(a(Role::Tab, "Annotations"));
-            scene.at(any("Search or enter an ID"))
-        }
-        ANNOTATIONS => {
-            let sidecar = crate::testing::fixture("persistence.annotations.toml");
-            let mut scene = Scene::recording("identify-swd.tickwave", Some(sidecar));
-            scene.click(a(Role::Tab, "Annotations"));
-            // The second of the file's two, or the first, which can go down.
-            let down = press == crate::keys::DOWN;
-            scene.at(a(
-                Role::Button,
-                if down { "The read" } else { "Hand-written" },
-            ))
-        }
         place => panic!("no scene for {place:?}: a key is given there, so it needs one"),
     }
 }
 
 fn every() -> impl Iterator<Item = &'static Keys> {
-    APP.0.iter().chain(KEYS.0)
+    let long = crate::testing::generated(LONG);
+    (APP.0.iter().chain(KEYS.0)).filter(move |k| long || k.place != places::STRETCH)
 }
 
 /// What `test` says is wrong of each of `all`, several at a time.
@@ -533,6 +565,20 @@ fn a_persistence_view_takes_the_plots_keys() {
     assert!(idle.is_empty(), "{idle:#?}");
 }
 
+/// The places whose keys work in `place` too: where the focus is in one place inside another.
+fn also(place: Place) -> &'static [Place] {
+    match place {
+        places::NOTES => &[places::LIST, places::SHELF, places::SHELF_ANY],
+        places::LIST | places::TEXT | places::STRETCH | places::SHELF_EDGE => {
+            &[places::SHELF, places::SHELF_ANY]
+        }
+        places::SHELF => &[places::SHELF_ANY],
+        places::FIND => &[places::SHELF],
+        places::DRAG => &[places::GRIP],
+        _ => &[],
+    }
+}
+
 /// Whether a table gives `place` the key, by its own line or by one for wherever the focus is.
 fn given(place: Place, key: Key, held: Modifiers) -> bool {
     let (ctrl, alt, shift) = (held.command, held.alt, held.shift);
@@ -541,15 +587,8 @@ fn given(place: Place, key: Key, held: Modifiers) -> bool {
     if ctrl && zooms.contains(&key) {
         return true;
     }
-    // Where the focus is in one place inside another, both places' keys work.
-    let also: &[Place] = match place {
-        places::LIST | places::TEXT | places::FIND => &[places::PANEL],
-        SEARCH | ANNOTATIONS => &[TAB],
-        places::DRAG => &[places::GRIP],
-        _ => &[],
-    };
     every()
-        .filter(|k| k.place == place || k.place == ANYWHERE || also.contains(&k.place))
+        .filter(|k| k.place == place || k.place == ANYWHERE || also(place).contains(&k.place))
         .flat_map(|k| k.presses)
         .any(|&press| match press {
             Press::Key(k) => k == key && !ctrl && !alt,
@@ -559,6 +598,16 @@ fn given(place: Place, key: Key, held: Modifiers) -> bool {
             Press::Typed(_) => false,
         })
 }
+
+/// Whether a table gives `place` the character: `/` works wherever the focus is but in a field, or
+/// on what takes every key there is.
+fn typed_in(place: Place, c: char) -> bool {
+    let gives = |place| KEYS.of(place).any(|k| k.presses.contains(&Press::Typed(c)));
+    gives(place) || (!FIELDS.contains(&place) && gives(places::VIEW))
+}
+
+/// The places that are fields, which take what is typed in them.
+const FIELDS: [Place; 4] = [places::FIND, places::CHOICES, places::FORM, TIME];
 
 /// Every key and character no table gives `place`.
 fn lacking(place: Place) -> Vec<Event> {
@@ -574,7 +623,7 @@ fn lacking(place: Place) -> Vec<Event> {
         .filter(|&(key, h)| !given(place, key, h))
         .map(|(key, h)| held(key, h));
     let typed = ('!'..='~')
-        .filter(|&c| !(KEYS.of(place)).any(|k| k.presses.contains(&Press::Typed(c))))
+        .filter(|&c| !typed_in(place, c))
         .map(|c| Event::Text(c.into()));
     keys.chain(typed).collect()
 }
@@ -614,8 +663,7 @@ fn taken(place: Place, scene: impl Fn() -> Scene) -> Option<String> {
     if !gone.is_empty() {
         return Some(format!("{:?} takes {gone:?}", place.0));
     }
-    // A field takes what is typed in it.
-    if [places::FIND, places::CHOICES, places::FORM, TIME, SEARCH].contains(&place) {
+    if FIELDS.contains(&place) {
         return None;
     }
     // Any key shows where the focus is, after the pointer.

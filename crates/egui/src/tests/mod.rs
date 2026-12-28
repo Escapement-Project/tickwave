@@ -812,6 +812,7 @@ pub fn harness_sized(
                     errors: &over.errors,
                     searched: over.searched,
                     says: over.says,
+                    listed: &[],
                 });
             }
             if host.wheel_after_press {
@@ -1070,12 +1071,21 @@ pub fn button<S>(h: &mut Harness<'_, S>, pos: Pos2, pressed: bool) {
 
 /// A right click at `at`: the frame of its release is the last drawn.
 pub fn right_click<S>(h: &mut Harness<'_, S>, at: Pos2) {
+    pressed(h, at, egui::PointerButton::Secondary);
+}
+
+#[cfg(feature = "decode")]
+pub fn click<S>(h: &mut Harness<'_, S>, at: Pos2) {
+    pressed(h, at, egui::PointerButton::Primary);
+}
+
+fn pressed<S>(h: &mut Harness<'_, S>, at: Pos2, button: egui::PointerButton) {
     h.event(egui::Event::PointerMoved(at));
     h.step();
     for pressed in [true, false] {
         h.event(egui::Event::PointerButton {
             pos: at,
-            button: egui::PointerButton::Secondary,
+            button,
             pressed,
             modifiers: Default::default(),
         });
@@ -1258,12 +1268,20 @@ pub fn form_open<S>(h: &Harness<'_, S>) -> bool {
 #[cfg(feature = "decode")]
 pub const DIALOG_STEPS: usize = 3;
 
+/// The name of the decoder `label` in the names column. Its entry in the foot, which looks pressed or
+/// not, can have the same name.
+#[cfg(feature = "decode")]
+pub fn in_the_column<'a, S>(h: &'a Harness<'_, S>, label: &'a str) -> egui_kittest::Node<'a> {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{Queryable, by};
+    let button = by().label(label).role(Role::Button);
+    h.get(button.predicate(|n| n.toggled().is_none()))
+}
+
 /// The decoder dialog opened on the form of the analysis `label` names, from its name in the column.
 #[cfg(feature = "decode")]
 pub fn open_form<S>(h: &mut Harness<'_, S>, label: &str) {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::{Queryable, by};
-    h.get(by().label(label).role(Role::Button)).click();
+    in_the_column(h, label).click();
     h.run_steps(DIALOG_STEPS);
 }
 
@@ -1311,10 +1329,15 @@ pub fn set_in_form<S>(h: &mut Harness<'_, S>, label: &str, values: &[(&str, &str
 /// the last of its name, as a track's may be too.
 #[cfg(feature = "decode")]
 pub fn take_from_list<S>(h: &mut Harness<'_, S>, words: &str) {
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     from_host(h, "Add decoder…");
-    (h.get_all_by_label(words))
-        .last()
+    // The channels named for a decoder go after its name; a preset's own has commas too.
+    let named = |label: String| match label.strip_prefix(words) {
+        Some(on) => on.is_empty() || on.strip_prefix(", ").is_some_and(|on| !on.contains(", ")),
+        None => false,
+    };
+    (h.get_all_by_role(egui::accesskit::Role::Button))
+        .rfind(|n| n.accesskit_node().label().is_some_and(named))
         .unwrap_or_else(|| panic!("the list's {words}"))
         .click();
     h.run_steps(2);
@@ -1330,7 +1353,7 @@ pub fn add_from_list<S>(h: &mut Harness<'_, S>, words: &str) {
     h.run_steps(4);
 }
 
-/// The item `item` taken from the ⋯ menu of the item selected in the panel.
+/// The item `item` taken from the ⋯ menu of the item selected in the shelf.
 #[cfg(feature = "decode")]
 pub fn from_menu<S>(h: &mut Harness<'_, S>, item: &str) {
     use egui_kittest::kittest::Queryable;

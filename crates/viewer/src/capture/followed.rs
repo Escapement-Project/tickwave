@@ -364,8 +364,17 @@ impl Capture {
 
     /// How many annotations the list has.
     pub fn annotations(&self) -> usize {
-        let marks = self.navigating.navigation.marks();
-        marks.map_or(0, |marks| marks.markers.len())
+        self.navigating.navigation.notes().len()
+    }
+
+    /// Whether the list's notes are still being read.
+    pub fn reading_notes(&self) -> bool {
+        self.navigating.navigation.reading()
+    }
+
+    /// The foot's lists, and the shelf that shows them.
+    pub fn shelf_mut(&mut self) -> &mut escapement_tickwave_egui::shelf::ShelfState {
+        &mut self.shelf
     }
 
     /// How long the recording is, once the viewer has drawn it.

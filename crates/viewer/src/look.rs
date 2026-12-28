@@ -2,8 +2,7 @@
 //! off their ground, and the parts of a panel.
 
 use eframe::egui::{
-    self, Button, Color32, Context, Margin, Rect, Shadow, Shape, Stroke, StrokeKind, Theme, Ui,
-    Vec2, epaint::RectShape, pos2, vec2,
+    self, Button, Color32, Context, Margin, Rect, Shadow, Shape, Stroke, Theme, Ui, Vec2, vec2,
 };
 use egui::class::{ClassName, HasClasses as _};
 use egui::theme::{DefaultStyle, StyleProvider};
@@ -134,23 +133,6 @@ pub(crate) fn prime(words: &str) -> Button<'_> {
     button
 }
 
-/// The ground of what is read between the buttons at `first` and `last`, joined to both.
-pub(crate) fn between(ui: &Ui, palette: &Palette, first: Rect, last: Rect) -> Shape {
-    let at = Rect::from_min_max(
-        pos2(first.right() - 1.0, first.top()),
-        pos2(last.left() + 1.0, last.bottom()),
-    );
-    let edge = Stroke::new(1.0, palette.hair);
-    RectShape::new(
-        at,
-        0,
-        ui.visuals().extreme_bg_color,
-        edge,
-        StrokeKind::Inside,
-    )
-    .into()
-}
-
 /// What the capture is drawn on at `at`: `surface`, with an edge where it meets what is round it.
 pub(crate) fn sheet(palette: &Palette, at: Rect) -> Shape {
     let edge = Stroke::new(1.0, palette.hair);
@@ -213,16 +195,6 @@ pub(crate) fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     part(ui, boxed(ui).inner_margin(Margin::symmetric(11, 9)), add)
 }
 
-/// Such a box for rows from edge to edge of it, with room under it as over it.
-pub(crate) fn boxed_rows<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let mut frame = boxed(ui);
-    frame.outer_margin.bottom = BAND;
-    part(ui, frame, |ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        add(ui)
-    })
-}
-
 fn boxed(ui: &Ui) -> egui::Frame {
     egui::Frame::new()
         .fill(ui.visuals().panel_fill)
@@ -249,21 +221,6 @@ pub(crate) fn titled(
     ends(ui, name.strong(), Some(says), add);
 }
 
-/// One of `boxed_rows`, `height` points tall, as `titled` has a card's.
-pub(crate) fn titled_row<R>(
-    ui: &mut Ui,
-    palette: &Palette,
-    height: f32,
-    (name, says): (&str, &str),
-    add: impl FnOnce(&mut Ui) -> R,
-) -> R {
-    let (_, at) = ui.allocate_space(vec2(ui.available_width(), height));
-    let inside = at.shrink2(vec2(f32::from(SIDES) - 1.0, (height - TALL) / 2.0));
-    let row = &mut ui.new_child(egui::UiBuilder::new().max_rect(inside));
-    let name = egui::RichText::new(name).font(palette.labels.clone());
-    ends(row, name.strong(), Some(says), add)
-}
-
 /// A row as tall as a button: `title` and what is `said` after it, cut to the room `add` leaves,
 /// which lays out from the right end.
 pub(crate) fn ends<R>(
@@ -288,16 +245,23 @@ pub(crate) fn ends<R>(
     laid.inner
 }
 
-/// `at` as the part of a panel under its list: what `foot` lays out from the left in a row at its
-/// foot, where that stays, and over it what `add` does, which scrolls under the id `name`. The room
-/// it was to `keep` clear between them, `keep` points tall.
+/// What `footed` laid out.
+pub(crate) struct Footed {
+    /// The room it kept clear.
+    pub kept: Rect,
+    /// How tall it would be with nothing to scroll.
+    pub needs: f32,
+}
+
+/// In `at`, what `foot` lays out from the left in a row at its foot, where that stays, and over it
+/// what `add` does, which scrolls under the id `name`. It keeps `keep` points clear between them.
 pub(crate) fn footed(
     ui: &mut Ui,
     (at, keep): (Rect, f32),
     name: &str,
     foot: impl FnOnce(&mut Ui),
     add: impl FnOnce(&mut Ui),
-) -> Rect {
+) -> Footed {
     let row = at.with_min_y(at.bottom() - 2.0 * f32::from(BAND) - TALL);
     let kept = at.with_min_y(row.top() - keep).with_max_y(row.top());
     let over = at.with_max_y(kept.top());
@@ -305,7 +269,7 @@ pub(crate) fn footed(
     let ui_over = &mut ui.new_child(build);
     ui_over.shrink_clip_rect(over);
     ui_over.spacing_mut().item_spacing.y = 0.0;
-    egui::ScrollArea::vertical()
+    let scrolls = egui::ScrollArea::vertical()
         .id_salt(name)
         .auto_shrink([false, false])
         .show(ui_over, add);
@@ -318,7 +282,10 @@ pub(crate) fn footed(
     let row = &mut ui.new_child(build);
     row.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
     foot(row);
-    kept.shrink2(vec2(f32::from(SIDES), 0.0))
+    Footed {
+        kept: kept.shrink2(vec2(f32::from(SIDES), 0.0)),
+        needs: scrolls.content_size.y + at.bottom() - kept.top(),
+    }
 }
 
 /// The room a figure's name has before it.
@@ -377,6 +344,8 @@ pub(crate) fn heading(ui: &mut Ui, words: &str) {
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui::epaint::RectShape;
+
     use super::*;
 
     /// What `button` draws by day under its words, with none of what doesn't show: its foot, and the

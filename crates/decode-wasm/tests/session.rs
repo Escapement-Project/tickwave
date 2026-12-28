@@ -469,7 +469,7 @@ fn a_form_starts_the_clock_on_the_channel_with_clearly_the_most_edges() {
         let (_, held) = served(file);
         let s = Session::bind(held, &[], vec![]).unwrap();
         let a = s.analyses();
-        let table = (a["add"]["wire"].as_array().unwrap().iter())
+        let table = (a["add"].as_array().unwrap().iter())
             .find(|w| w["tables"][0]["decoder"] == decoder)
             .map(|w| w["tables"][0]["inputs"].clone())
             .unwrap();
@@ -1282,43 +1282,28 @@ fn a_wire_port_moves_to_another_channel_in_place() {
 fn the_add_list_offers_what_can_be_added_and_the_order_follows_the_stack() {
     let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
     let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
-    let fits = |s: &Session| -> Vec<(u64, String)> {
+    let offers = |s: &Session, says: &str| {
         let a = s.analyses();
-        (a["add"]["fits"].as_array().unwrap().iter())
-            .map(|f| {
-                (
-                    f["analysis"].as_u64().unwrap(),
-                    f["table"]["decoder"].as_str().unwrap().to_owned(),
-                )
-            })
-            .collect()
-    };
-    let presets = |s: &Session| -> Vec<String> {
-        (s.analyses()["add"]["presets"].as_array().unwrap().iter())
-            .map(|p| p["name"].as_str().unwrap().to_owned())
-            .collect()
+        (a["add"].as_array().unwrap().iter()).any(|o| o["says"] == says)
     };
     let order = |s: &Session| s.analyses()["order"].clone();
     let add = |s: &mut Session, id: &str, decoder: &str, port: &str, reads: &str| {
         s.change(&json!({"add": [{"id": id, "decoder": decoder, "version": 1, "label": null, "inputs": {port: {"analysis": reads}}, "settings": {}}]}))
             .unwrap();
     };
-    assert!(!fits(&s).contains(&(0, "adiv5".into())), "{:?}", fits(&s));
-    assert!(fits(&s).contains(&(1, "mem-ap".into())));
-    assert!(presets(&s).contains(&"SWD, ADIv5, MEM-AP".to_owned()));
+    assert!(!offers(&s, "ADIv5 on SWD"));
+    assert!(offers(&s, "MEM-AP on ADIv5"));
+    assert!(offers(&s, "SWD, ADIv5, MEM-AP"));
     let a = s.analyses();
     let hint = |name| {
-        let mut all = a["add"]["presets"].as_array().unwrap().iter();
-        all.find(|p| p["name"] == name).unwrap()["hint"].clone()
+        let mut all = a["add"].as_array().unwrap().iter();
+        all.find(|o| o["says"] == name).unwrap()["hint"].clone()
     };
     assert_eq!(hint("SWD, ADIv5, MEM-AP"), "a stack");
     assert_eq!(hint("UART, both directions"), "2 decoders");
     add(&mut s, "mem", "mem-ap", "accesses", "adi");
-    assert!(!fits(&s).contains(&(1, "mem-ap".into())));
-    assert!(
-        !presets(&s).contains(&"SWD, ADIv5, MEM-AP".to_owned()),
-        "each decoder of it here"
-    );
+    assert!(!offers(&s, "MEM-AP on ADIv5"));
+    assert!(!offers(&s, "SWD, ADIv5, MEM-AP"), "each decoder of it here");
     add(&mut s, "adiv5", "adiv5", "transfers", "wire");
     assert_eq!(s.analyses()["refused"], "ADIv5 on SWD is here already");
     assert_eq!(s.analyses()["analyses"].as_array().unwrap().len(), 3);
@@ -4322,26 +4307,21 @@ fn the_tab_is_told_what_it_can_add_and_a_recipe_adds_in_the_order_they_read() {
     let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
     let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
     let a = s.analyses();
-    let decoder = |k: &Value| a["decoders"][k.as_u64().unwrap() as usize]["name"].clone();
-    let wire = &a["add"]["wire"];
-    let swd = (wire.as_array().unwrap().iter())
-        .find(|w| decoder(&w["decoder"]) == "swd")
-        .unwrap();
+    let offer = |says: &str| {
+        let mut all = a["add"].as_array().unwrap().iter();
+        all.find(|o| o["says"] == says)
+    };
+    let swd = offer("SWD").unwrap();
     assert_eq!(
         swd["tables"][0]["inputs"],
         json!({"SWCLK": "SWCLK", "SWDIO": "SWDIO"}),
         "{swd}"
     );
-    let fits: Vec<(Value, Value)> = (a["add"]["fits"].as_array().unwrap().iter())
-        .map(|f| (f["analysis"].clone(), decoder(&f["decoder"])))
-        .collect();
-    // ADIv5 reads SWD already.
-    assert!(!fits.contains(&(json!(0), json!("adiv5"))), "{fits:?}");
-    assert!(fits.contains(&(json!(1), json!("mem-ap"))), "{fits:?}");
-    assert!(!fits.contains(&(json!(0), json!("mem-ap"))), "{fits:?}");
-    let preset = (a["add"]["presets"].as_array().unwrap().iter())
-        .find(|p| p["name"] == "SWD, ADIv5, MEM-AP")
-        .unwrap();
+    assert_eq!(offer("ADIv5 on SWD"), None, "it reads SWD already");
+    let mem = &offer("MEM-AP on ADIv5").unwrap()["tables"][0];
+    assert_eq!(mem["inputs"], json!({"accesses": {"analysis": "adi"}}));
+    assert_eq!(offer("MEM-AP on SWD"), None);
+    let preset = offer("SWD, ADIv5, MEM-AP").unwrap();
     assert_eq!(
         preset["tables"][0]["inputs"],
         json!({"SWCLK": "SWCLK", "SWDIO": "SWDIO"})
@@ -4363,8 +4343,8 @@ fn a_form_starts_its_ports_by_the_names_the_page_shows() {
     let mut s = Session::bind(held, &[], vec![]).unwrap();
     let inputs = |s: &Session| {
         let a = s.analyses();
-        let wire = a["add"]["wire"].as_array().unwrap().clone();
-        let swd = wire.iter().find(|w| w["label"] == "SWD").unwrap();
+        let add = a["add"].as_array().unwrap();
+        let swd = add.iter().find(|o| o["says"] == "SWD").unwrap();
         swd["tables"][0]["inputs"].clone()
     };
     let as_recorded = json!({"SWCLK": "SWCLK", "SWDIO": "SWDIO"});
@@ -5375,8 +5355,8 @@ fn an_added_tables_settings_start_at_their_defaults_and_are_taken_as_typed() {
     let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
     let mut s = Session::bind(held, &[], vec![]).unwrap();
     let a = s.analyses();
-    let swd = (a["add"]["wire"].as_array().unwrap().iter())
-        .find(|w| w["label"] == "SWD")
+    let swd = (a["add"].as_array().unwrap().iter())
+        .find(|o| o["says"] == "SWD")
         .unwrap()
         .clone();
     let form = swd["settings"][0].as_array().unwrap();
@@ -5426,9 +5406,9 @@ fn an_added_tables_settings_start_at_their_defaults_and_are_taken_as_typed() {
         json!({"turnaround": 2, "orundetect": true})
     );
     // A decoder on an analysis here: its form's settings, for that input.
-    let fits = a["add"]["fits"].as_array().unwrap();
-    assert!(!fits.is_empty());
-    assert!(fits.iter().all(|f| f["settings"].is_array()));
+    let mut add = a["add"].as_array().unwrap().iter();
+    let reader = add.find(|o| o["says"].as_str().unwrap().contains(" on "));
+    assert!(reader.unwrap()["settings"][0].is_array());
 }
 
 /// The Selected tab says whether an item is of a summary kind, as a session is: what the List

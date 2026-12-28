@@ -563,7 +563,7 @@ fn a_scale_shows_a_hand_to_grab_it_by() {
 #[cfg(feature = "decode")]
 mod tracks {
     use super::*;
-    use crate::decode::{Decode, DecodeState, Place};
+    use crate::decode::{Decode, DecodeState};
     use crate::tests::decode::{SWD, decoding};
     use crate::tests::finished;
 
@@ -584,7 +584,7 @@ mod tracks {
     }
 
     /// SWCLK and SWDIO of tickwave's SWD capture over `window`, with SWD and ADIv5 open
-    /// among them, the panel nowhere, drawn once the decode has drawn them.
+    /// among them, drawn once the decode has drawn them.
     fn tracked(window: Window, wheel_after_press: bool) -> Harness<'static, Tracked> {
         let ctx = egui::Context::default();
         let viewer = Viewer::open(&ctx, &crate::tests::decode::fixture()).unwrap();
@@ -599,11 +599,7 @@ mod tracks {
                     if v.wheel_after_press {
                         graph = graph.wheel_after_press(true);
                     }
-                    let r = ui.add(
-                        (graph.lanes(&v.lanes))
-                            .decoded(&v.decode, &mut v.decoded)
-                            .panel(Place::Nowhere),
-                    );
+                    let r = ui.add((graph.lanes(&v.lanes)).decoded(&v.decode, &mut v.decoded));
                     v.scroll_left += ui.input(|i| i.smooth_scroll_delta);
                     if let Some(s) = Graph::shown(&r) {
                         (v.graph, v.plot) = (r.rect, s.plot);
@@ -789,7 +785,7 @@ mod tracks {
         h.state_mut().cursors.place_at(a);
         h.step();
         enter(&mut h, 3);
-        let picked = h.state().decoded.panel.selected.expect("an item selected");
+        let picked = h.state().decoded.chosen.selected.expect("an item selected");
         assert_eq!(picked.0, 0, "the topmost track's");
         let (over, row) = spans(&h, &all, picked, a);
         assert!(over, "{picked:?} under {a}");
@@ -814,7 +810,7 @@ mod tracks {
         enter(&mut h, 1);
         // The zoom waits on the worker as it decodes each window it goes to.
         let t = std::time::Instant::now();
-        while h.state().decoded.panel.selected.is_none() && t.elapsed().as_secs() < 10 {
+        while h.state().decoded.chosen.selected.is_none() && t.elapsed().as_secs() < 10 {
             h.step();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -822,7 +818,7 @@ mod tracks {
             panic!("zoomed in from {before:?}");
         };
         assert!(w.start <= a && a < w.end, "{w:?}");
-        let picked = h.state().decoded.panel.selected.expect("an item selected");
+        let picked = h.state().decoded.chosen.selected.expect("an item selected");
         assert!(spans(&h, &all, picked, a).0, "{picked:?} under {a}");
     }
 
@@ -835,7 +831,7 @@ mod tracks {
         h.state_mut().cursors.place_at(a - 200_000);
         h.step();
         enter(&mut h, 3);
-        assert_eq!(h.state().decoded.panel.selected, None);
+        assert_eq!(h.state().decoded.chosen.selected, None);
         let said = (crate::tests::flat(&h.output().shapes).iter()).any(|s| match &s.shape {
             egui::Shape::Text(t) => t.galley.text() == "No decoded item at cursor A",
             _ => false,

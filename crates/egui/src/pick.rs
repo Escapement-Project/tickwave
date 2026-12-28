@@ -1,8 +1,9 @@
 //! A list of choices filtered as the reader types, ranked as the browser's lists rank theirs
-//! (`present::rank`): the List's kinds, behind a button that opens it, and the decoder dialog's add
-//! list, in place. A host shows one behind a button of its own with `pick`. The field takes the
-//! focus as the list opens; the arrows light a choice and Enter takes it. A button's list closes on
-//! Escape or a press off it, and one of several choices at once stays open as each is taken.
+//! (`present::rank`): the kinds a list shows, behind a button that opens it, and the decoder
+//! dialog's add list, in place. A host shows one behind a button of its own with `pick`. The field
+//! takes the focus as the list opens; the arrows light a choice and Enter takes it. A button's list
+//! closes on Escape or a press off it, and one of several choices at once stays open as each is
+//! taken.
 
 use egui::text::LayoutJob;
 use egui::{

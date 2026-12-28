@@ -17,8 +17,7 @@ use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, Common, DecodeOptions, Hit, LIST_ITEMS_AT_MOST, Lane, Listing,
     NO_SUCH_ANALYSIS, Opens, Origin, Record, Running, Search, SearchFor, SpanFor, Wrongs, cite,
-    foot, held, list_empty, not_bound, on_channels, preset_says, settings, tab_added, table_of,
-    text_empty,
+    foot, held, list_empty, on_channels, settings, tab_added, text_empty,
 };
 use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled};
@@ -374,50 +373,20 @@ impl Session {
         let presets: Vec<&str> = (self.with.registry.presets.iter())
             .map(|p| p.name.as_str())
             .collect();
-        // A form starts a wire decoder's clock on the channel with clearly the most edges.
-        let started = |recipe: &Recipe| self.started(recipe);
-        // What the decoder dialog can add: a wire decoder or a preset, each its tables on the
-        // recording's channels as a form starts them, and each decoder that reads an analysis
-        // here, at once.
-        let wire: Vec<Json> = (self.with.registry.decoders.iter().enumerate())
-            .filter(|(_, e)| e.definition().wire_input().is_some())
-            .map(|(k, e)| {
-                let d = e.definition();
-                let tables = started(&Recipe {
-                    analyses: vec![table_of(d, vec![])],
-                });
-                json!({
-                    "decoder": k,
-                    "label": e.label,
-                    "tables": tables.analyses.iter().map(table_json).collect::<Vec<_>>(),
-                    "settings": self.forms(&tables.analyses),
-                })
+        // Each with its settings as its form starts them.
+        let add: Vec<Json> = (r
+            .offers(&self.with.registry, &self.recipe, |c| self.called(c))
+            .iter())
+        .map(|o| {
+            let tables = &o.tables.analyses;
+            json!({
+                "says": o.says,
+                "hint": o.hint,
+                "tables": tables.iter().map(table_json).collect::<Vec<_>>(),
+                "settings": self.forms(tables),
             })
-            .collect();
-        // A preset while it holds a decoder not here already, on the channels a form starts it on.
-        let addable: Vec<Json> = (self.with.registry.presets.iter())
-            .filter(|p| not_bound(&self.recipe, &started(&p.recipe), &self.with.registry).is_ok())
-            .map(|p| {
-                let tables = started(&p.recipe);
-                json!({
-                    "name": p.name,
-                    "hint": preset_says(&p.recipe),
-                    "tables": tables.analyses.iter().map(table_json).collect::<Vec<_>>(),
-                    "settings": self.forms(&tables.analyses),
-                })
-            })
-            .collect();
-        let fits: Vec<Json> = (r.fits(&self.with.registry, &self.recipe).into_iter())
-            .map(|(k, e, port)| {
-                let on = recipe::Input::Analysis(r.host.name(r.lanes[k].id).to_owned());
-                let one = table_of(
-                    self.with.registry.decoders[e].definition(),
-                    vec![(port, on)],
-                );
-                let settings = self.forms(std::slice::from_ref(&one)).pop();
-                json!({"analysis": k, "decoder": e, "table": table_json(&one), "settings": settings})
-            })
-            .collect();
+        })
+        .collect();
         let record = match &r.record {
             Record::None => Json::Null,
             Record::Ignored(why) => json!({"ignored": why}),
@@ -441,7 +410,7 @@ impl Session {
             "edges": r.channels.iter().map(|c| r.edges_of(c)).collect::<Vec<_>>(),
             "decoders": decoders,
             "presets": presets,
-            "add": {"wire": wire, "presets": addable, "fits": fits},
+            "add": add,
             "order": r.stack_order(),
             "tables": self.tables(),
         })
@@ -450,10 +419,19 @@ impl Session {
     /// `recipe` on the recording's channels as a form starts it, by the names the page shows.
     fn started(&self, recipe: &Recipe) -> Recipe {
         let r = &self.running;
-        let shown = |c| self.names.get(c).map_or(c, String::as_str);
-        on_channels(recipe, &self.with.registry, &r.channels, shown, |c| {
-            r.edges_of(c)
-        })
+        let edges = |c: &str| r.edges_of(c);
+        on_channels(
+            recipe,
+            &self.with.registry,
+            &r.channels,
+            |c| self.called(c),
+            edges,
+        )
+    }
+
+    /// Channel `c` by the name the page shows.
+    fn called<'a>(&'a self, c: &'a str) -> &'a str {
+        self.names.get(c).map_or(c, String::as_str)
     }
 
     /// The settings of each of `tables`, as its form in the decoder dialog starts them: every

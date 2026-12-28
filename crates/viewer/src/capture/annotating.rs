@@ -1,5 +1,5 @@
 //! A capture's sidecar: the one its viewer reads, what is wrong with it, the document the editor
-//! edits, and the annotation the Annotations tab shows.
+//! edits, and the note the shelf shows.
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -13,7 +13,7 @@ use escapement_tickwave_egui::view::readouts::{Measure, Reading, format_count, m
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{Palette, Viewer};
 
-use super::notes_tab::Together;
+use super::noted::Together;
 use crate::annotation_edit::{EVERY, Editing};
 use crate::lines::{Line, NONE, WAITING, figures, words};
 use crate::look;
@@ -92,9 +92,9 @@ pub(super) struct Annotating {
     /// The sidecar's problems: the capture is shown with the rest of it, or where none of it is this
     /// recording's to show, without it (`sidecar` is then None).
     pub(super) problems: Option<SidecarProblems>,
-    /// The measure reading of the annotation the Annotations tab shows.
+    /// The measure reading of the note the shelf shows.
     pub(super) measure: read::Read<MeasureAsk, Result<Option<Reading>, Error>>,
-    /// The form is open in the Annotations tab, under the list.
+    /// The form is open in the shelf, in place of the note.
     pub(super) editor_open: bool,
     /// The sidecar document the form edits, kept while it is closed.
     pub(super) editing: Editing,

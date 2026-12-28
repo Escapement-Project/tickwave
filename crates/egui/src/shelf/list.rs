@@ -1,0 +1,473 @@
+//! The one list, whatever its rows are: a row for each, its small trace beside it, and its keys.
+
+use std::ops::Range;
+
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{
+    Align2, Color32, Id, Key, Painter, Pos2, Rect, Response, Role, ScrollArea, Sense, Stroke, Ui,
+    WidgetInfo, pos2, vec2,
+};
+use escapement_tickwave_decode::Span;
+use escapement_tickwave_view::readouts::format_interval;
+
+use super::act::Act;
+use super::icons;
+use super::rows::{Key as RowKey, Rows, Written};
+use super::trace::{Traces, WIDE, WIDEST};
+use super::{Did, SIDE, Scene};
+use crate::controls::region;
+use crate::keys::{self, KEYS, Press};
+
+/// How tall a row is.
+pub(super) const ROW: f32 = 27.0;
+/// The room between two columns, and between a mark and what follows it.
+const GAP: f32 = 12.0;
+const AFTER: f32 = 7.0;
+/// The least width a list has small traces at, and how wide its words get before a trace is wider
+/// than it has to be.
+const TRACED: f32 = 460.0;
+const WORDS: f32 = 360.0;
+
+/// How a list was last drawn.
+#[derive(Clone, Default)]
+pub(super) struct View {
+    /// Its scroll's offset and its view's height.
+    pub offset: f32,
+    pub height: f32,
+    /// The selected row, and its place.
+    scrolled: Option<(RowKey, usize)>,
+    /// The active row, which its keys move; none until they do.
+    active: Option<RowKey>,
+    /// It is to stand at the time the plot shows, once it has rows.
+    pub places: bool,
+    /// It takes the focus as its rows are next drawn.
+    pub focus: bool,
+    /// What had the focus as it was first drawn, its rows maybe not there yet.
+    waited: Option<Option<Id>>,
+}
+
+impl View {
+    /// A list just opened, which takes the focus where `focus`.
+    pub fn opening(focus: bool) -> Self {
+        Self {
+            places: true,
+            focus,
+            ..Self::default()
+        }
+    }
+
+    /// Its rows may come long after it opened: it leaves the focus to what the reader gave it to
+    /// meanwhile.
+    pub fn waits(&mut self, ui: &Ui) {
+        let now = ui.memory(|m| m.focused());
+        self.focus &= *self.waited.get_or_insert(now) == now;
+    }
+
+    /// Its rows are others than it had: it stands at the time the plot shows again.
+    pub fn again(&mut self) {
+        self.places = true;
+    }
+
+    /// The notes it goes by, by their places: the selected row's and the active one's.
+    pub fn notes(&self) -> [Option<usize>; 2] {
+        [self.scrolled.map(|(key, _)| key), self.active].map(|key| match key {
+            Some(RowKey::Note(n)) => Some(n),
+            _ => None,
+        })
+    }
+
+    /// Those notes are now at `places`, where they still are.
+    pub fn renumber(&mut self, places: [Option<usize>; 2]) {
+        let [selected, active] = places.map(|n| n.map(RowKey::Note));
+        if let Some((RowKey::Note(_), was)) = self.scrolled {
+            self.scrolled = selected.map(|key| (key, was));
+        }
+        if matches!(self.active, Some(RowKey::Note(_))) {
+            self.active = active;
+        }
+    }
+
+    /// Its rows are of another find: none of them is where the reader was.
+    pub fn anew(&mut self) {
+        self.active = None;
+        self.again();
+    }
+}
+
+/// Where a row's columns start from its left, and where its last ones end.
+#[derive(Clone, Copy)]
+pub(super) struct Columns {
+    kind: Option<f32>,
+    words: f32,
+    /// Where the words end, and the value beside the trace.
+    ends: f32,
+    value: f32,
+    pub trace: Option<(f32, f32)>,
+}
+
+impl Columns {
+    /// Of a list `wide`, whose rows say which of `kinds` they are where it has any.
+    pub fn of(
+        ui: &Ui,
+        wide: f32,
+        scene: &Scene<'_>,
+        traces: &Traces,
+        kinds: Option<&[&str]>,
+    ) -> Self {
+        let p = scene.p;
+        let width = |text: &str, font: &egui::FontId| {
+            let text = text.to_owned();
+            (ui.painter())
+                .layout_no_wrap(text, font.clone(), p.ink)
+                .size()
+                .x
+        };
+        let step = (scene.analyses.iter().map(|a| a.map.m())).next();
+        let step = step.unwrap_or(escapement_tickwave_view::format::mapping::Mapping::IDENTITY.m());
+        let longest = format_interval(scene.length, scene.timebase, step);
+        let time = SIDE + icons::ROOM + AFTER;
+        let after = time + width(&longest, &p.figures) + GAP;
+        let widest =
+            |kinds: &[&str]| (kinds.iter().map(|k| width(k, &p.labels))).fold(0.0, f32::max);
+        let words = kinds.map_or(after, |kinds| after + widest(kinds) + GAP);
+        let right = wide - SIDE;
+        let room = (traces.widest(scene).iter())
+            .map(|v| width(v, &p.figures))
+            .fold(0.0, f32::max);
+        let trace = (wide >= TRACED && traces.scaled(scene)).then(|| {
+            let left = right - words - WORDS - room - 2.0 * GAP;
+            let from = right - left.clamp(WIDE.min(wide * 0.35), WIDEST);
+            (from.round(), right)
+        });
+        let value = trace.map_or(right, |(from, _)| from - GAP);
+        Self {
+            kind: kinds.map(|_| after),
+            words,
+            ends: if trace.is_some() {
+                value - room - GAP
+            } else {
+                right
+            },
+            value,
+            trace,
+        }
+    }
+}
+
+/// The colours of a row.
+struct Inks {
+    words: Color32,
+    quiet: Color32,
+    mark: Color32,
+    fault: Color32,
+}
+
+impl Inks {
+    /// Draws the ground of the row at `rect`, one that is `on` or washed, and gives its colours.
+    fn of(scene: &Scene<'_>, ui: &Ui, painter: &Painter, rect: Rect, on: (bool, bool)) -> Self {
+        let p = scene.p;
+        if on.0 {
+            painter.rect_filled(rect, 0.0, p.ink);
+            let ground = ui.visuals().panel_fill;
+            return Self {
+                words: ground,
+                quiet: ground,
+                mark: ground,
+                fault: ground,
+            };
+        }
+        if on.1 {
+            painter.rect_filled(rect, 0.0, p.wash);
+        }
+        let hair = Stroke::new(1.0, p.hair.gamma_multiply(0.6));
+        painter.hline(rect.x_range(), rect.bottom() - 0.5, hair);
+        Self {
+            words: p.ink,
+            quiet: p.ink_2,
+            mark: p.attention_ink,
+            fault: p.fault_ink,
+        }
+    }
+}
+
+/// What a key in a list asked: the active row moved to this row, this row gone to, or its menu.
+enum Keyed {
+    Move(usize),
+    Pick(usize),
+    Menu(usize),
+}
+
+/// A list's key this frame, from row `at` (the active row, else the selected one), of `total`,
+/// `shown` of them in view: ↑ ↓ a row, PageUp PageDown a page (the rows shown less one, at least
+/// one), Home End the first and last, all held to the list's ends; ↑ and ↓ from none go to the
+/// first. Enter goes to `at`, or from none the first, and the keys for its menu open that.
+fn keyed(ui: &Ui, at: Option<usize>, total: usize, shown: usize) -> Option<Keyed> {
+    let last = total.checked_sub(1)?;
+    let page = shown.saturating_sub(1).max(1);
+    let (key, _) = KEYS.taken(ui.ctx(), keys::LIST).first().copied()?;
+    let to = match key {
+        Key::ArrowDown => at.map_or(0, |k| k + 1),
+        Key::ArrowUp => at.map_or(0, |k| k.saturating_sub(1)),
+        Key::PageDown => at.map_or(page - 1, |k| k + page),
+        Key::PageUp => at.map_or(0, |k| k.saturating_sub(page)),
+        Key::Home => 0,
+        Key::End => last,
+        Key::Menu | Key::F10 => return Some(Keyed::Menu(at.unwrap_or(0))),
+        _ => return Some(Keyed::Pick(at.unwrap_or(0))),
+    };
+    Some(Keyed::Move(to.min(last)))
+}
+
+/// A list as a frame draws it: its rows, and which of them is selected.
+pub(super) struct Boxed<'s> {
+    pub name: &'s str,
+    pub rows: &'s Rows<'s>,
+    pub columns: Columns,
+    pub kinds: bool,
+    /// The row that is selected.
+    pub on: Option<RowKey>,
+    /// More rows are to come, after those there are.
+    pub more: bool,
+}
+
+impl Boxed<'_> {
+    /// Goes to the row after the selected or the active one, or before it: N and P.
+    pub fn step(&self, view: &mut View, scene: &Scene<'_>, next: bool, did: &mut Did) {
+        let place = |key: Option<RowKey>| self.rows.place(key?);
+        let to = match place(self.on).or_else(|| place(view.active)) {
+            Some(k) if next => k + 1,
+            Some(k) => match k.checked_sub(1) {
+                Some(k) => k,
+                None => return,
+            },
+            None => self.rows.from(scene.window.start, scene),
+        };
+        if to < self.rows.len() {
+            self.go(to, view, scene, did);
+        }
+    }
+
+    fn go(&self, k: usize, view: &mut View, scene: &Scene<'_>, did: &mut Did) {
+        if let Some((_, w)) = self.rows.written(k..k + 1, scene, false).pop() {
+            view.active = Some(w.key);
+            did.acts.push(Act::Go(w.key, w.span));
+        }
+    }
+
+    /// Where the scroll is to stand this frame, `tall` its room, where that isn't where it was: at
+    /// the time the plot shows as it opens; else the selected row comes into sight, near the
+    /// middle, as it is selected and as it moves while it is in sight.
+    fn stands(&self, view: &mut View, scene: &Scene<'_>, tall: f32) -> Option<f32> {
+        let total = self.rows.len();
+        let most = (total as f32 * ROW - tall).max(0.0);
+        let picked = self.on.and_then(|key| self.rows.place(key));
+        if total > 0 && view.places {
+            let k = picked.unwrap_or_else(|| self.rows.from(scene.window.start, scene));
+            // The row to stand at may be yet to come: its last is in sight until then.
+            view.places = self.more && k == total;
+            let above = if picked.is_some() {
+                (tall - ROW) / 2.0
+            } else {
+                0.0
+            };
+            return Some((k as f32 * ROW - above).clamp(0.0, most));
+        }
+        let sight = |k: usize| {
+            let top = k as f32 * ROW;
+            top >= view.offset && top + ROW <= view.offset + view.height
+        };
+        let stays = match (view.scrolled, picked) {
+            (Some((key, was)), Some(k)) if self.on == Some(key) => {
+                k == was || !sight(was) || sight(k)
+            }
+            (_, picked) => picked.is_none_or(sight),
+        };
+        let k = picked.filter(|_| !stays)?;
+        Some((k as f32 * ROW - (tall - ROW) / 2.0).clamp(0.0, most))
+    }
+
+    /// Draws it in what `ui` has left.
+    pub fn show(
+        &self,
+        ui: &mut Ui,
+        view: &mut View,
+        scene: &Scene<'_>,
+        traces: &mut Traces,
+        did: &mut Did,
+    ) {
+        let total = self.rows.len();
+        let tall = ui.available_height();
+        let wheel = ui.input(|i| i.smooth_scroll_delta().y != 0.0);
+        if wheel && ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
+            view.places = false;
+        }
+        let mut scroll = ScrollArea::vertical().auto_shrink(false).id_salt("rows");
+        if let Some(to) = self.stands(view, scene, tall) {
+            scroll = scroll.vertical_scroll_offset(to);
+        }
+        let place = |key: Option<RowKey>| self.rows.place(key?);
+        let picked = place(self.on);
+        let mut active = place(view.active);
+        let focus = std::mem::take(&mut view.focus);
+        let salt = ("the list", self.name);
+        let viewed = region(ui, salt, (Role::ListBox, self.name), |ui, id, focused| {
+            let mut menu = None;
+            let shown = (view.height / ROW) as usize;
+            match (focused.then(|| keyed(ui, active.or(picked), total, shown))).flatten() {
+                Some(Keyed::Pick(k)) => self.go(k, view, scene, did),
+                Some(to @ (Keyed::Move(k) | Keyed::Menu(k))) => {
+                    menu = matches!(to, Keyed::Menu(_)).then_some(k);
+                    active = Some(k);
+                    let top = k as f32 * ROW;
+                    let into = top.min(view.offset).max(top + ROW - view.height);
+                    scroll = scroll.vertical_scroll_offset(into);
+                }
+                None => {}
+            }
+            if focused && let Some(RowKey::Note(n)) = active.and_then(|k| self.rows.key(k)) {
+                moved(ui, n, did);
+            }
+            let mut pressed = focus;
+            let mut node = None;
+            let out = scroll.show_rows(ui, ROW, total, |ui, range| {
+                for (k, w) in self.rows.written(range, scene, self.kinds) {
+                    let on = (self.on == Some(w.key), active == Some(k));
+                    let r = self.row(ui, &w, on, scene, traces, &mut did.lit);
+                    if r.clicked() || r.secondary_clicked() {
+                        (active, pressed) = (Some(k), true);
+                    }
+                    if let Some(at) = menu_at(&r, menu == Some(k)) {
+                        let told = self.rows.told(k, scene);
+                        did.acts.push(Act::Menu(at, w.key, told));
+                    } else if r.clicked() {
+                        did.acts.push(Act::Go(w.key, w.span));
+                    }
+                    if active == Some(k) {
+                        node = Some(r.id);
+                    }
+                }
+            });
+            if let Some(row) = node {
+                ui.ctx().accesskit_node_builder(id, |n| {
+                    n.set_active_descendant(row.accesskit_id());
+                });
+            }
+            let viewed = (out.state.clamped_offset().y, out.inner_rect.height());
+            (pressed, viewed)
+        });
+        (view.offset, view.height) = viewed;
+        view.active = active.and_then(|k| self.rows.key(k));
+        // A row picked, in part of sight only maybe, stays where it was picked.
+        let gone = did.acts.iter().rev().find_map(|act| match act {
+            Act::Go(key, _) | Act::Menu(_, key, _) => Some(*key),
+            _ => None,
+        });
+        view.scrolled = gone
+            .or(self.on)
+            .and_then(|key| Some((key, place(Some(key))?)));
+    }
+
+    /// One row, in ink where it is selected, else washed where it is `active` or under the pointer,
+    /// which lights its span on the tracks. It takes clicks, not the focus.
+    fn row(
+        &self,
+        ui: &mut Ui,
+        w: &Written,
+        (selected, active): (bool, bool),
+        scene: &Scene<'_>,
+        traces: &mut Traces,
+        lit: &mut Option<Span>,
+    ) -> Response {
+        let (p, at) = (scene.p, self.columns);
+        let size = vec2(ui.available_width(), ROW);
+        let (rect, response) = ui.allocate_exact_size(size, Sense::CLICK);
+        let value = at.trace.and_then(|_| traces.value(w.span.start, scene));
+        let named = match (&value, w.waits) {
+            (_, true) => format!("{}, not found yet", w.row.line().trim_start()),
+            (Some(value), _) => format!("{}  {value}", w.row.line()),
+            (None, _) => w.row.line(),
+        };
+        response.widget_info(|| WidgetInfo::labeled(Role::ListBoxOption, true, named.trim()));
+        (ui.ctx()).accesskit_node_builder(response.id, |n| n.set_selected(selected));
+        if response.hovered() {
+            *lit = w.lights.map(|(start, end)| Span { start, end });
+        }
+        let painter = ui.painter_at(rect);
+        let washed = active || response.hovered();
+        let ink = Inks::of(scene, ui, &painter, rect, (selected, washed));
+        let y = rect.center().y;
+        let x = |dx: f32| pos2(rect.left() + dx, y);
+        let (figures, labels) = (p.figures.clone(), p.labels.clone());
+        let mark = if w.mark == icons::Mark::Error {
+            ink.fault
+        } else {
+            ink.quiet
+        };
+        icons::draw(&painter, w.mark, x(SIDE + icons::ROOM / 2.0), mark);
+        let time = x(SIDE + icons::ROOM + AFTER);
+        painter.text(
+            time,
+            Align2::LEFT_CENTER,
+            &w.row.time,
+            figures.clone(),
+            ink.quiet,
+        );
+        if let (Some(k), Some(dx)) = (&w.row.kind, at.kind) {
+            painter.text(x(dx), Align2::LEFT_CENTER, k, labels.clone(), ink.quiet);
+        }
+        let mut ends = rect.left() + at.ends;
+        // An error says so by its mark.
+        if w.row.marked && w.mark != icons::Mark::Error {
+            let at = Align2::RIGHT_CENTER;
+            let mark = painter.text(pos2(ends, y), at, "!", labels.clone(), ink.mark);
+            ends = mark.left() - GAP;
+        }
+        let words = if w.waits { ink.quiet } else { ink.words };
+        let mut job = LayoutJob::simple_singleline(w.row.label.clone(), labels, words);
+        job.wrap = TextWrapping::truncate_at_width((ends - x(at.words).x).max(0.0));
+        let label = painter.layout_job(job);
+        painter.galley(x(at.words) - vec2(0.0, label.size().y / 2.0), label, words);
+        if let Some((from, to)) = at.trace.filter(|_| !w.row.time.is_empty()) {
+            if let Some(value) = value {
+                painter.text(x(at.value), Align2::RIGHT_CENTER, value, figures, ink.words);
+            }
+            let left = rect.left();
+            let trace = rect.with_min_x(left + from).with_max_x(left + to);
+            traces.draw(ui, trace, &w.span, scene);
+        }
+        response
+    }
+}
+
+/// Where the menu of the row that answers as `r` opens, if it does: a key asked for it, or a press.
+fn menu_at(r: &Response, key: bool) -> Option<Pos2> {
+    let pressed = || r.secondary_clicked().then(|| r.interact_pointer_pos());
+    if key {
+        Some(r.rect.left_bottom())
+    } else {
+        pressed().flatten()
+    }
+}
+
+/// Alt+↑ and Alt+↓ move note `n` among those of its file.
+fn moved(ui: &Ui, n: usize, did: &mut Did) {
+    for (key, up) in [(Key::ArrowUp, true), (Key::ArrowDown, false)] {
+        if KEYS.take(ui.ctx(), keys::NOTES, Press::Alt(key)) {
+            did.acts.push(Act::Move(n, up));
+        }
+    }
+}
+
+/// The rows of `rows` that lie in `range` as text: a row a line, the columns tab-separated.
+pub(super) fn text(rows: &Rows<'_>, range: Range<usize>, scene: &Scene<'_>, kinds: bool) -> String {
+    use escapement_tickwave_present::Row;
+    let written = rows.written(range, scene, kinds);
+    let lines = std::iter::once(Row::header(kinds).to_owned())
+        .chain(written.iter().map(|(_, w)| w.row.tabbed()));
+    lines.map(|l| l + "\n").collect()
+}
+
+/// The place in the window that a menu opens at.
+pub(super) fn below(r: &Response) -> Pos2 {
+    r.rect.left_bottom()
+}

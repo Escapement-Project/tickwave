@@ -17,8 +17,6 @@ fn the_cursor_readout_is_a_live_region() {
         .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
         .collect();
     output.drop_without_applying_deltas();
-    // The stepper's count is one too.
-    live.retain(|said| !said.contains(" of "));
     live.sort();
     assert_eq!(live, ["A", "B", "Δt"].map(|name| format!("{name}  {NONE}")));
 }
@@ -345,6 +343,9 @@ fn the_tab_scrolls_to_its_last_line() {
 /// over the selection are its periods from A to B over the same span.
 #[test]
 fn the_periods_menu_changes_the_periods_line() {
+    if !generated("identify-swd.swd.jsonl") {
+        return;
+    }
     let span = 376_000_000..390_000_000;
     let mut capture = Scene::measured(
         "identify-swd.tickwave",

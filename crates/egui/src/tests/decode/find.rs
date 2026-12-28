@@ -1,18 +1,18 @@
-//! The List's Find box.
+//! The find: what is typed looked for among all there is.
 
 use super::*;
 use egui::accesskit::Role;
 use egui::{Key, Rect};
-use egui_kittest::kittest::{NodeT, by};
+use egui_kittest::kittest::by;
 use escapement_tickwave_decode::{Id, Item};
 use escapement_tickwave_present::Row;
-use escapement_tickwave_present::decoding::{Hit, Search, SearchFor};
+use escapement_tickwave_present::decoding::{Search, SearchFor};
 
-/// The whole capture, decoded, its List shown.
+/// The whole capture, decoded, the find open.
 fn whole() -> Harness<'static, Configuring> {
     let mut h = configuring(SWD, 0..open().length());
     stepped(&mut h, "decoded", finished);
-    h.state_mut().decoded.panel.text = false;
+    h.state_mut().shelf.open(Some(List::Find));
     h.run_steps(3);
     h
 }
@@ -43,7 +43,7 @@ fn found(h: &mut Harness<'static, Configuring>) {
     h.run_steps(2);
 }
 
-/// SWD's transfers with their List rows, in order of time.
+/// SWD's transfers with what their rows say, in order of time.
 fn transfers() -> Vec<(Item, String)> {
     let all = kept();
     let a = all.index("swd").unwrap();
@@ -54,7 +54,10 @@ fn transfers() -> Vec<(Item, String)> {
         .filter(|i| i.id.kind == escapement_tickwave_decoders::swd::TRANSFER)
         .map(|i| {
             let map = escapement_tickwave_view::format::mapping::Mapping::IDENTITY;
-            let row = Row::of(schema, &labels, items, i, &map, rec.timebase(), true);
+            let row = Row {
+                kind: Some("SWD".to_owned()),
+                ..Row::of(schema, &labels, items, i, &map, rec.timebase(), false)
+            };
             (i.clone(), row.line())
         })
         .collect();
@@ -67,34 +70,39 @@ fn data(row: &str) -> &str {
     row.split_whitespace().last().unwrap()
 }
 
-/// The rows of the List, top to bottom: what each reads, and where it is.
-fn rows(h: &Harness<'static, Configuring>) -> Vec<(String, Rect)> {
-    let mut rows: Vec<_> = (h.query_all(by().role(Role::ListBoxOption)))
-        .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect()))
-        .collect();
-    rows.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
-    rows
+/// Presses the row that says `words`.
+fn press(h: &mut Harness<'static, Configuring>, words: &str) -> Rect {
+    let shown = rows(h);
+    let (at, _) = shown
+        .iter()
+        .find(|(_, r)| r.starts_with(words))
+        .expect(words);
+    super::super::click(h, at.center());
+    h.run_steps(2);
+    *at
 }
 
 fn selected(h: &Harness<'static, Configuring>) -> Option<Id> {
-    h.state().decoded.panel.selected.map(|(_, id)| id)
+    h.state().decoded.chosen.selected.map(|(_, id)| id)
+}
+
+fn window(h: &Harness<'static, Configuring>) -> Range<i64> {
+    match h.state().state.window.clone() {
+        Window::At(w) => w,
+        w => panic!("{w:?}"),
+    }
 }
 
 /// Zoomed out to the whole capture, whose items the tracks count: what is typed is looked for in
-/// all of it, and a click on a row zooms to its item, shown under the list. The box and what's
-/// around it stay where they were, from before anything is typed. Escape empties the
-/// box, and with nothing in it, gives the plot the focus.
+/// all of it, and a press on a row zooms to its item, which shows beside the list. The field and
+/// what is around it stay where they were, from before anything is typed. Escape empties the field,
+/// and with nothing in it, gives the plot the focus.
 #[test]
 fn a_find_looks_in_the_whole_capture_and_its_row_zooms_to_the_item() {
     let mut h = whole();
-    h.get_by_label("Zoom in to list items.");
-    let places = |h: &Harness<'static, Configuring>| -> Vec<Rect> {
-        let around = ["Items", "Text", "More for the List"];
-        let around = around.map(|l| h.get(by().label(l).role(Role::Button)).rect());
-        [h.get(the_box()).rect()]
-            .into_iter()
-            .chain(around)
-            .collect()
+    let places = |h: &Harness<'static, Configuring>| {
+        let shut = h.get_by_label("Shut the list").rect();
+        [h.get(the_box()).rect(), shut]
     };
     let at = places(&h);
     let all = transfers();
@@ -103,29 +111,35 @@ fn a_find_looks_in_the_whole_capture_and_its_row_zooms_to_the_item() {
         .filter(|(_, r)| r.contains(data(row)))
         .map(|(_, r)| r)
         .collect();
+    let says = |h: &Harness<'static, Configuring>, words: &str| {
+        (super::super::texts_of(&h.output().shapes).iter()).any(|t| t == words)
+    };
     typed(&mut h, "no such");
     found(&mut h);
-    let none = "None found in the whole capture";
-    h.get_by_label(none);
+    assert!(says(&h, "Nothing found."));
     // The frame that asks for another says nothing of this one.
     h.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
     h.get(the_box()).type_text(data(row));
     h.step();
-    assert!(h.query_by_label(none).is_none());
-    h.get_by_label_contains(" found");
+    assert!(!says(&h, "Nothing found."));
     assert_eq!(places(&h), at);
     found(&mut h);
-    let shown: Vec<String> = rows(&h).into_iter().map(|(r, _)| r).collect();
-    assert_eq!(shown.iter().collect::<Vec<_>>(), want);
-    h.get_by_label(&format!("{} found in the whole capture", want.len()));
+    // What reads them has rows of its own among them.
+    let (swd, others): (Vec<String>, Vec<String>) = rows(&h)
+        .into_iter()
+        .map(|(_, r)| r)
+        .partition(|r| r.contains("  SWD  "));
+    let same = swd.len() == want.len() && swd.iter().zip(&want).all(|(r, w)| r.starts_with(*w));
+    assert!(same, "{want:?}: {swd:?}");
+    assert!(
+        !others.is_empty() && others.iter().all(|r| r.contains(data(row))),
+        "{others:?}"
+    );
     assert_eq!(places(&h), at);
 
-    h.get_by_label(row).click();
-    h.run_steps(2);
+    press(&mut h, row);
     assert_eq!(selected(&h), Some(item.id));
-    let Window::At(w) = h.state().state.window.clone() else {
-        unreachable!("a window set by the panel");
-    };
+    let w = window(&h);
     let long = item.end.unwrap() - item.start;
     assert!(w.start <= item.start && item.end.unwrap() <= w.end, "{w:?}");
     assert!(w.end - w.start < 10 * long, "{w:?} around {long}");
@@ -141,11 +155,8 @@ fn a_find_looks_in_the_whole_capture_and_its_row_zooms_to_the_item() {
         .unwrap();
     typed(&mut h, data(&other.1));
     found(&mut h);
-    h.get_by_label(&other.1).click();
-    h.run_steps(2);
-    let Window::At(to) = h.state().state.window.clone() else {
-        unreachable!("a window set by the panel");
-    };
+    press(&mut h, &other.1);
+    let to = window(&h);
     assert_eq!(to.end - to.start, w.end - w.start);
     assert!(to.start <= other.0.start && other.0.start < to.end);
 
@@ -154,23 +165,24 @@ fn a_find_looks_in_the_whole_capture_and_its_row_zooms_to_the_item() {
     h.key_press(Key::Escape);
     h.run_steps(2);
     assert!(finding(&h.state().decode, |_| ()).is_none(), "let go");
-    assert!(h.query_by_label_contains(" found").is_none());
+    assert_eq!(rows(&h), []);
     assert!(h.get(the_box()).is_focused());
     h.key_press(Key::Escape);
     h.run_steps(2);
     assert!(!h.get(the_box()).is_focused());
 }
 
-/// Typed on, the rows are those of the last text alone, from the first of them; and a kind the
-/// List hides leaves its rows out, and out of the count.
+/// Typed on, the rows are those of the last text alone, from the first of them. A chip for each
+/// kind of thing found keeps them to that, says how many it has, and leads back to all.
 #[test]
-fn a_finds_rows_are_the_last_texts_and_the_lists_filters_narrow_them() {
+fn a_finds_rows_are_the_last_texts_and_a_chip_narrows_them() {
+    use escapement_tickwave_present::decoding::Common;
     let mut h = whole();
     typed(&mut h, "dp");
     found(&mut h);
     // Scrolled down, then typed on: from the top.
-    let top = rows(&h)[0].1;
-    h.hover_at(rows(&h)[3].1.center());
+    let top = rows(&h)[0].0;
+    h.hover_at(rows(&h)[3].0.center());
     h.event(egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
         source: egui::MouseWheelSource::Wheel,
@@ -181,8 +193,8 @@ fn a_finds_rows_are_the_last_texts_and_the_lists_filters_narrow_them() {
     h.run_steps(10);
     let all = transfers();
     let first = |word: &str| &all.iter().find(|(_, r)| r.contains(word)).unwrap().1;
-    assert_ne!(&rows(&h)[0].0, first("DP"));
-    // Found all at once: rows coming in few at a time would bring the List to its top by themselves.
+    assert!(!rows(&h)[0].1.starts_with(first("DP")));
+    // Found all at once: rows coming in few at a time would bring the list to its top by themselves.
     h.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
     h.get(the_box()).type_text("read");
     h.step();
@@ -192,55 +204,66 @@ fn a_finds_rows_are_the_last_texts_and_the_lists_filters_narrow_them() {
         std::thread::sleep(Duration::from_millis(1));
     }
     h.run_steps(2);
-    assert_eq!(rows(&h)[0], (first("Read").clone(), top));
+    let (at, says) = rows(&h)[0].clone();
     assert!(
-        rows(&h)
-            .iter()
-            .all(|(r, _)| r.to_lowercase().contains("read")),
-        "{:?}",
-        rows(&h)
+        at == top && says.starts_with(first("Read")),
+        "{at:?} {says}"
     );
+    let all_read = rows(&h)
+        .iter()
+        .all(|(_, r)| r.to_lowercase().contains("read"));
+    assert!(all_read, "{:?}", rows(&h));
 
-    let line = |h: &Harness<'static, Configuring>, says: &str| h.query_by_label(says).is_some();
     let transfer = escapement_tickwave_decoders::swd::TRANSFER;
-    let (reads, others) = finding(&h.state().decode, |f| {
-        let other = |hit: &Hit<'_>| matches!(hit, Hit::Item(_, m) if m.id.kind != transfer);
-        (f.count(), f.rows(None).filter(other).count())
+    let (reads, some) = finding(&h.state().decode, |f| {
+        let of = Common::Kind(0, transfer);
+        let group = f.groups().iter().find(|g| g.of == of);
+        (f.count(), group.unwrap().count)
     })
     .unwrap();
-    assert!(0 < others && others < reads);
-    assert!(reads > 60, "{reads} rows, more than the List shows");
-    assert!(line(&h, &format!("{reads} found in the whole capture")));
-    h.get_by_label("All 12 kinds").click();
-    h.run_steps(2);
-    h.get(by().label("transfer").role(Role::CheckBox)).click();
-    h.run_steps(2);
-    let hidden = reads - others;
-    let says = format!("{reads} found, {hidden} hidden");
-    assert!(line(&h, &says));
-    assert!(rows(&h).iter().all(|(r, _)| !r.contains("  transfer  ")));
+    assert!(0 < some && some < reads, "{some} of {reads}");
+    let chip = |words: &str, n: usize| {
+        let n = escapement_tickwave_decode::grouped(n as u64);
+        by().role(Role::Button).label(format!("{words}{n}").leak())
+    };
+    h.get(chip("SWD transfer", some)).click();
+    h.run_steps(3);
+    let counts = |h: &Harness<'static, Configuring>| {
+        let grouped = |n: usize| escapement_tickwave_decode::grouped(n as u64);
+        let says = format!("{} of {}", grouped(some), grouped(reads));
+        (super::super::texts_of(&h.output().shapes)).contains(&says)
+    };
+    assert!(counts(&h));
+    assert!(rows(&h).iter().all(|(_, r)| r.contains("  SWD  ")));
+    h.get(chip("all", reads)).click();
+    h.run_steps(3);
+    assert!(!counts(&h), "all again");
 }
 
-/// Over the span the List lists, the box looks in that alone, and in the whole capture again once
-/// the List lists the window.
+/// A find looks in the whole capture and keeps to a span where the reader says so.
 #[test]
-fn a_find_looks_in_the_span_the_list_lists() {
+fn a_find_keeps_to_the_selection() {
     let mut h = whole();
     let all = transfers();
     let some = &all[10..20];
     h.state_mut().state.selection = Some(some[0].0.start..some[9].0.end.unwrap());
-    h.run_steps(2);
-    items_over(&mut h, "In the selection");
-    typed(&mut h, "dp");
+    typed(&mut h, "ok");
     found(&mut h);
-    let shown: Vec<String> = rows(&h).into_iter().map(|(r, _)| r).collect();
-    let want: Vec<String> = some.iter().map(|(_, r)| r.clone()).collect();
-    assert_eq!(shown, want);
-    h.get_by_label("10 found in the span");
-    items_over(&mut h, "In the window");
-    h.run_steps(2);
-    found(&mut h);
-    h.get_by_label_contains(" found in the whole capture");
+    keep_to(&mut h, "in the selection");
+    let want: Vec<&String> = some.iter().map(|(_, r)| r).collect();
+    let swd: Vec<(Rect, String)> = (rows(&h).into_iter())
+        .filter(|(_, r)| want.iter().any(|w| r.starts_with(*w)))
+        .collect();
+    assert_eq!(swd.len(), 10, "{want:?}: {:?}", rows(&h));
+    let there = finding(&h.state().decode, Search::count).unwrap();
+    let of_all = |h: &Harness<'static, Configuring>| {
+        let of = format!(" of {}", escapement_tickwave_decode::grouped(there as u64));
+        (super::super::texts_of(&h.output().shapes).iter()).any(|t| t.ends_with(&of))
+    };
+    assert!(of_all(&h), "how many of them");
+    h.get_by_label("all").click();
+    h.run_steps(3);
+    assert!(!of_all(&h), "all of them again");
 }
 
 /// A row picked stays where it was picked, whatever its place among them.
@@ -249,27 +272,96 @@ fn a_row_picked_stays_under_the_pointer() {
     let mut h = whole();
     typed(&mut h, "ok");
     found(&mut h);
-    let (row, at) = rows(&h)[25].clone();
-    h.get_by_label(&row).click();
+    let shown = rows(&h);
+    let (_, row) = shown[shown.len() * 2 / 3].clone();
+    let at = press(&mut h, &row);
     h.run_steps(6);
     assert!(selected(&h).is_some());
-    assert_eq!(h.get_by_label(&row).rect(), at);
+    let now = rows(&h);
+    let (now, _) = (now.iter().find(|(_, r)| r[..24] == row[..24])).expect("the row");
+    assert_eq!(now.top(), at.top());
 }
 
-/// Bound anew, as with an analysis removed, the decode is looked through again for what the box
+/// What a find finds besides items: a time typed with its unit, first, and the channels of that
+/// name, which stand before all that has a time. Enter goes to the first.
+#[test]
+fn a_find_finds_channels_and_a_time_typed() {
+    let mut h = whole();
+    let length = open().length();
+    let to = 380_000_000;
+    h.state_mut().state.window = Window::At(377_000_000..378_000_000);
+    typed(&mut h, "380 ms");
+    found(&mut h);
+    assert!(rows(&h)[0].1.contains("Go to this time"), "{:?}", rows(&h));
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(window(&h), to - 500_000..to + 500_000);
+    assert!(to < length);
+    typed(&mut h, "swclk");
+    found(&mut h);
+    let says = rows(&h);
+    assert!(says[0].1.contains("channel  SWCLK"), "{says:?}");
+}
+
+/// A citation typed goes to the item it names, whichever the window holds, and one that names none
+/// says why.
+#[test]
+fn a_citation_typed_goes_to_its_item() {
+    let mut h = whole();
+    let (last, _) = transfers().pop().unwrap();
+    h.state_mut().state.window = Window::At(377_000_000..377_010_000);
+    typed(&mut h, &format!("swd/transfer/{}", last.id.anchor));
+    found(&mut h);
+    assert!(rows(&h)[0].1.contains("Go to this item"), "{:?}", rows(&h));
+    let how = |h: &Harness<'static, Configuring>| {
+        h.query_by_label_contains("Type what a row says").is_some()
+    };
+    assert!(!how(&h), "how to find, where there is something");
+    h.key_press(Key::Enter);
+    let chosen = |c: &Configuring| c.decoded.chosen.selected.map(|(_, id)| id);
+    let t = Instant::now();
+    while chosen(h.state()) != Some(last.id) {
+        assert!(t.elapsed() < Duration::from_secs(20), "selected");
+        h.step();
+    }
+    h.run_steps(3);
+    let shown = window(&h);
+    assert!(shown.contains(&last.start), "{shown:?}");
+    typed(&mut h, "swd/transfer/1");
+    found(&mut h);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(chosen(h.state()), Some(last.id), "as it was");
+    let says = rows(&h)[0].1.clone();
+    assert!(says.contains("no item"), "{says}");
+    typed(&mut h, "nothing says this");
+    found(&mut h);
+    assert!(how(&h));
+}
+
+/// Bound anew, as with an analysis removed, the decode is looked through again for what the field
 /// still holds.
 #[test]
 fn a_decode_bound_anew_is_looked_through_again() {
     let mut h = whole();
     typed(&mut h, "read");
     found(&mut h);
-    let before = rows(&h);
+    let count = |h: &Harness<'static, Configuring>, adi: bool| {
+        let analyses = h.state().decode.analyses().len();
+        assert_eq!(analyses, if adi { 2 } else { 1 });
+        rows(h)
+            .iter()
+            .filter(|(_, r)| r.contains("  SWD  "))
+            .count()
+    };
+    assert!(count(&h, true) > 0);
     super::super::remove_decoder(&mut h, "ADIv5");
     stepped(&mut h, "removed", |d| match &d.lock().phase {
         Phase::Running(r) => r.lanes.len() == 1,
         _ => false,
     });
     found(&mut h);
-    assert_eq!(rows(&h), before);
-    h.get_by_label_contains(" found in the whole capture");
+    let shown = rows(&h);
+    assert_eq!(count(&h, false), shown.len(), "{shown:?}");
+    assert!(!shown.is_empty());
 }

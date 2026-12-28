@@ -390,8 +390,7 @@ fn leaving_a_capture_with_a_decoder_names_decoders() {
     let dir = tempfile::tempdir().unwrap();
     let to = dir.path().join("decoded.tickwave");
     let (ctx, mut app) = shaped(&data().join("saleae/identify-swd"), &to);
-    open_tab(&mut app, Tab::Decoders);
-    press(&mut app, &ctx, "Add decoder…");
+    from_menu(&mut app, &ctx, "+ Row", "Decoder…");
     let t = std::time::Instant::now();
     while !quiet(&mut app, &ctx).iter().any(|(l, _)| l == "Clock") {
         assert!(

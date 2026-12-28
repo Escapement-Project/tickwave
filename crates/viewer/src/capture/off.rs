@@ -1,4 +1,4 @@
-//! What can't be done with a capture as it is, and why: the menus and the panel show each of these
+//! What can't be done with a capture as it is, and why: the menus and the shelf show each of these
 //! off, with its reason.
 
 use super::{Capture, Stage};
@@ -25,7 +25,7 @@ const SAVING: &str = "It's being saved";
 const BY_ADDRESS: &str =
     "A recording opened by its address can't be merged: download it, then open the file";
 const UNREAD: &str = "The notes are being read";
-const UNREADABLE: &str = "The notes couldn't be read: New… in Annotations says why";
+const UNREADABLE: &str = "The notes couldn't be read: a new note says why";
 
 /// What the window offers to do with a capture.
 #[derive(Clone, Copy, Debug)]

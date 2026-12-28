@@ -56,7 +56,7 @@ fn bus(name: &str, recipe: &str) -> Harness<'static, Bus> {
                     .overview(crate::Overview::default())
                     .motion(false)
                     .decoded(&v.decode, &mut v.decoded)
-                    .panel(crate::Place::Host { drawn: false });
+                    .shelved();
                 v.shown = Graph::shown(&ui.add(graph));
             },
             Bus {

@@ -23,14 +23,12 @@ use escapement_tickwave_decode::{
     Bound, Definition, LinesDecl, PortDecl, Setting, SettingDecl, SettingType,
 };
 use escapement_tickwave_present::decoding::settings::{self, Given, Typed, default_of, typed};
-use escapement_tickwave_present::decoding::{
-    Change, Running, held, not_bound, on_channels, preset_says, shown_as, table_of,
-};
+use escapement_tickwave_present::decoding::{Change, Offer, Running, held, shown_as};
 
 use crate::keys::{self, KEYS};
 use crate::modal::{self, Rows};
 use crate::palette::Palette;
-use crate::panel::pick::{self, Choice, Pick};
+use crate::pick::{self, Choice, Pick};
 
 /// A channel as a port's chooser names it: with its edges in all where they are known.
 fn channel_named(running: &Running, c: &str, shown: &str) -> String {
@@ -124,49 +122,9 @@ impl Stack<'_> {
         Some(entry.definition())
     }
 
-    /// What the list offers: each decoder that reads wires, each that reads an analysis here, on
-    /// it, and each preset.
+    /// What the list offers (`Running::offers`).
     fn offers(&self) -> Vec<Offer> {
-        let registry = self.registry;
-        let started = |recipe: &Recipe| {
-            let edges = |c: &str| self.running.edges_of(c);
-            on_channels(recipe, registry, self.channels, |c| self.name(c), edges)
-        };
-        let alone = |table| Recipe {
-            analyses: vec![table],
-        };
-        let mut offers = vec![];
-        for entry in &registry.decoders {
-            let d = entry.definition();
-            if d.wire_input().is_some() {
-                offers.push(Offer {
-                    words: entry.label.clone(),
-                    hint: None,
-                    tables: started(&alone(table_of(d, vec![]))),
-                });
-            }
-        }
-        for (k, e, port) in self.running.fits(registry, self.recipe) {
-            let (a, entry) = (&self.analyses[k], &registry.decoders[e]);
-            let reads = vec![(port, Input::Analysis(a.id.to_owned()))];
-            offers.push(Offer {
-                words: format!("{} on {}", entry.label, a.label),
-                hint: None,
-                tables: alone(table_of(entry.definition(), reads)),
-            });
-        }
-        // A preset while it holds a decoder not here already, on the channels its form starts on.
-        for preset in &registry.presets {
-            let tables = started(&preset.recipe);
-            if not_bound(self.recipe, &tables, registry).is_ok() {
-                offers.push(Offer {
-                    words: preset.name.clone(),
-                    hint: Some(preset_says(&preset.recipe)),
-                    tables,
-                });
-            }
-        }
-        offers
+        (self.running).offers(self.registry, self.recipe, |c| self.name(c))
     }
 }
 
@@ -415,14 +373,6 @@ fn first(first: &mut bool, r: &Response) {
     }
 }
 
-/// What the list offers: its words, what a preset is beside them, and the tables its form starts
-/// with.
-struct Offer {
-    words: String,
-    hint: Option<String>,
-    tables: Recipe,
-}
-
 /// The dialog over `stack`, drawn where its state has it open.
 pub(crate) struct Dialog<'a> {
     palette: &'a Palette,
@@ -538,7 +488,7 @@ impl<'a> Dialog<'a> {
         if !led.is_empty() {
             let adds = |o: &&Offer| o.tables.analyses.iter().any(|a| led.contains(&a.decoder));
             let words: Vec<String> = (offers.iter().filter(adds))
-                .map(|o| o.words.clone())
+                .map(|o| o.says.clone())
                 .collect();
             if words.is_empty() {
                 self.state.loaded += match led.len() {
@@ -550,13 +500,13 @@ impl<'a> Dialog<'a> {
         }
         let choices: Vec<Choice<'_>> = (offers.iter())
             .map(|o| Choice {
-                label: &o.words,
+                label: &o.says,
                 ticked: None,
                 hint: o.hint.as_deref(),
             })
             .collect();
         let first: Vec<usize> = (self.state.recent.iter())
-            .filter_map(|w| offers.iter().position(|o| o.words == *w))
+            .filter_map(|w| offers.iter().position(|o| o.says == *w))
             .collect();
         modal::title(ui, self.palette, "Add decoder");
         let taken = pick::filtered(
@@ -576,8 +526,8 @@ impl<'a> Dialog<'a> {
         );
         if let Some(c) = taken {
             let o = &offers[c];
-            self.state.lead_with(vec![o.words.clone()]);
-            let (title, tables) = (format!("Add {}", o.words), o.tables.analyses.clone());
+            self.state.lead_with(vec![o.says.clone()]);
+            let (title, tables) = (format!("Add {}", o.says), o.tables.analyses.clone());
             let values = values(&tables, stack, None);
             self.state.form = Some(Form::new(None, title, tables, values));
             // The form's first control takes the focus, as the field had it.

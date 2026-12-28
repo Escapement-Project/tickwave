@@ -4,14 +4,16 @@
 
 use super::super::record::{self, JTAG, SPACING, decoded, swd_blocks};
 use super::*;
-use crate::decode::{Listing, SpanFor};
+use crate::decode::Listing;
 use escapement_tickwave_decode::{Id, Item, citation};
+use escapement_tickwave_present::decoding::SpanFor;
 use escapement_tickwave_present::decoding::{ReadOf, Search, SearchFor};
 use escapement_tickwave_present::find::Query;
 use escapement_tickwave_view::Bytes;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A file that notes each read of it, and each made while its host makes none.
 #[derive(Default)]
@@ -23,6 +25,8 @@ pub(super) struct Noted {
     stray: Mutex<usize>,
     /// The offsets whose reads fail.
     pub(super) fails: Mutex<Vec<Range<u64>>>,
+    /// They panic instead.
+    pub(super) panics: AtomicBool,
 }
 
 impl Bytes for Noted {
@@ -34,6 +38,7 @@ impl Bytes for Noted {
         self.reads.lock().unwrap().push((offset, buf.len()));
         *self.stray.lock().unwrap() += usize::from(!*self.may.lock().unwrap());
         if self.fails(offset) {
+            assert!(!self.panics.load(Ordering::Relaxed), "a read that panics");
             return Err(io::Error::other("unreadable"));
         }
         self.bytes.read_at(offset, buf)
@@ -59,6 +64,18 @@ impl Noted {
             .unwrap()
             .iter()
             .any(|f| f.contains(&offset))
+    }
+
+    /// Where a recording of these bytes that keeps nothing reads as it answers `window` of its
+    /// first channel.
+    pub(super) fn offsets(self: &Arc<Self>, window: Range<i64>) -> BTreeSet<u64> {
+        let rec = Recording::open(self.clone(), Cache::new(0)).unwrap();
+        self.reads.lock().unwrap().clear();
+        let mut query = escapement_tickwave_view::Query::new(window, 256);
+        query.channels = vec![0];
+        rec.query(&query, &AtomicBool::new(false)).unwrap();
+        let reads = std::mem::take(&mut *self.reads.lock().unwrap());
+        reads.into_iter().map(|(offset, _)| offset).collect()
     }
 
     /// How many reads were made of what fails now.

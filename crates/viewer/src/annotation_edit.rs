@@ -52,7 +52,7 @@ pub const HELD: &str = "Save puts the notes in the recording it writes.";
 
 /// Why Save, or another way to save the notes, does nothing.
 pub const NOTHING_TO_SAVE: &str = "There's nothing to save";
-const FORM_FIRST: &str = "The form in Annotations has changes: press its Add or Apply first";
+const FORM_FIRST: &str = "The note's form has changes: press its Add or Apply first";
 const UNDER_WAY: &str = "The notes' last change is still under way";
 
 /// The height of what the form's last change said went wrong, over its acts: two lines, past which
@@ -399,27 +399,26 @@ impl Editing {
         }
     }
 
-    /// The form in `at`, or why there is none yet. Whether the reader pressed Done with no document
-    /// to have a form.
+    /// The form in `at`, or why there is none yet, and how tall all of it is. Whether the reader
+    /// pressed Done with no document to have a form.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
         at: egui::Rect,
         plot: &Plot,
         palette: &Palette,
-    ) -> bool {
+    ) -> (bool, f32) {
         let says = match self {
             Self::Idle | Self::Loading { .. } => look::quiet(ui, "Reading the sidecar…"),
             Self::Failed(error) => {
                 egui::RichText::new(error.as_str()).color(ui.visuals().error_fg_color)
             }
             Self::Ready(doc) => {
-                doc.show(ui, at, plot, palette);
-                return false;
+                return (false, doc.show(ui, at, plot, palette));
             }
         };
         let mut done = false;
-        look::footed(
+        let laid = look::footed(
             ui,
             (at, 0.0),
             "the form",
@@ -428,7 +427,7 @@ impl Editing {
                 look::band(ui, |ui| ui.add(egui::Label::new(says).wrap()));
             },
         );
-        done
+        (done, laid.needs)
     }
 }
 
@@ -622,6 +621,14 @@ impl Document {
         &self.hand
     }
 
+    /// Shuts the form, asking first where it has changes.
+    pub fn shut(&mut self) {
+        match self.draft.as_ref().is_some_and(Draft::differs) {
+            true => self.asking = Some(Next::Close),
+            false => self.go(Next::Close),
+        }
+    }
+
     /// Whether the ask about the form's changes waits on the reader.
     pub fn asking(&self) -> bool {
         self.asking.is_some()
@@ -704,9 +711,9 @@ impl Document {
         })
     }
 
-    /// The form, or while there is none, what is under way, in `at`, the lower part of its tab. Its
-    /// acts stay at its foot.
-    fn show(&mut self, ui: &mut egui::Ui, at: egui::Rect, plot: &Plot, palette: &Palette) {
+    /// The form, or while there is none, what is under way, in `at`, its acts at its foot; how tall
+    /// all of it is.
+    fn show(&mut self, ui: &mut egui::Ui, at: egui::Rect, plot: &Plot, palette: &Palette) -> f32 {
         let idle = self.idle();
         let keep = match (&self.problem, idle) {
             (Some(_), true) => PROBLEM,
@@ -714,7 +721,7 @@ impl Document {
         };
         let shows = (self.draft.as_ref()).map(|d| (d.shows, d.is_timed()));
         let mut act = None;
-        let over = look::footed(
+        let laid = look::footed(
             ui,
             (at, keep),
             "the form",
@@ -735,7 +742,7 @@ impl Document {
             },
         );
         if let Some(problem) = (self.problem.as_ref()).filter(|_| keep > 0.0) {
-            let over = &mut ui.new_child(egui::UiBuilder::new().max_rect(over));
+            let over = &mut ui.new_child(egui::UiBuilder::new().max_rect(laid.kept));
             egui::ScrollArea::vertical()
                 .id_salt("annotation error")
                 .auto_shrink([false, false])
@@ -746,6 +753,7 @@ impl Document {
         if let Some(act) = act {
             self.act(ui.ctx(), act, plot);
         }
+        laid.needs
     }
 
     fn form_on(&mut self, what: FormOn) {
@@ -998,10 +1006,7 @@ impl Document {
                     self.apply(ctx, op);
                 }
             }
-            Act::Done => match self.draft.as_ref().is_some_and(Draft::differs) {
-                true => self.asking = Some(Next::Close),
-                false => self.go(Next::Close),
-            },
+            Act::Done => self.shut(),
             Act::Take => {
                 if let Some(draft) = &mut self.draft {
                     let took = draft.take_span(plot, self.header.timebase);

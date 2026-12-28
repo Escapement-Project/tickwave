@@ -27,11 +27,19 @@ pub const HEAD: Place = Place("A recording's grip, in a merge");
 /// While a grip, a bar or a cursor is dragged.
 pub const DRAG: Place = Place("While you drag");
 pub const NAME: Place = Place("A decoder's name");
-pub const LIST: Place = Place("The List");
-pub const TEXT: Place = Place("The Text");
-pub const FIND: Place = Place("The Find box");
-/// The decoder panel, whatever in it has the focus.
-pub const PANEL: Place = Place("The panel");
+/// Wherever the focus is but in a field.
+pub const VIEW: Place = Place("Anywhere in the view");
+/// The same, while a list or what is selected shows.
+pub const SHELF_ANY: Place = Place("While a list or an item is open");
+pub const LIST: Place = Place("A list");
+pub const TEXT: Place = Place("A list as text");
+pub const STRETCH: Place = Place("The stretch of a long list");
+pub const FIND: Place = Place("The find's field");
+pub const NOTES: Place = Place("The list of notes");
+/// The upper edge of the shelf.
+pub const SHELF_EDGE: Place = Place("The shelf's upper edge");
+/// The shelf and the foot, whatever in them has the focus.
+pub const SHELF: Place = Place("The shelf");
 pub const MENU: Place = Place("A menu");
 /// What a field offers under it as the reader types.
 pub const CHOICES: Place = Place("A list to choose from");
@@ -369,16 +377,44 @@ pub static KEYS: Table = Table(&[
     ),
     keys(DRAG, ESCAPE, "put back what you're dragging"),
     keys(NAME, ENTER, "open its settings"),
-    keys(LIST, UP_DOWN, "go through the lines"),
+    keys(
+        VIEW,
+        &[Press::Typed('/')],
+        "find anything in the recording, or go to a time",
+    ),
+    keys(
+        SHELF_ANY,
+        &[Press::Key(Key::N), Press::Key(Key::P)],
+        "go to the next, the one before",
+    ),
+    keys(LIST, UP_DOWN, "go through the rows"),
     keys(LIST, PAGES, "go through them a page at a time"),
-    keys(LIST, ENDS, "go to the first line, the last"),
-    keys(LIST, ENTER, "select the item"),
-    keys(LIST, ITS_MENU, "select the item and open its menu"),
+    keys(LIST, ENDS, "go to the first row, the last"),
+    keys(LIST, ENTER, "go to it on the plot"),
+    keys(LIST, ITS_MENU, "open its menu"),
+    keys(
+        NOTES,
+        &[Press::Alt(Key::ArrowUp), Press::Alt(Key::ArrowDown)],
+        "move the note up, down among those of its file",
+    ),
     keys(TEXT, UP_DOWN, "scroll by a line"),
     keys(TEXT, PAGES, "scroll by a page"),
     keys(TEXT, ENDS, "scroll to the start, the end"),
+    keys(STRETCH, LEFT_RIGHT, "move it, faster with Shift"),
+    keys(
+        FIND,
+        ENTER,
+        "go to the next one found, with Shift to the one before",
+    ),
+    keys(FIND, &[Press::Key(Key::ArrowDown)], "go into the rows"),
     keys(FIND, ESCAPE, "empty it, then go back to the plot"),
-    keys(PANEL, ESCAPE, "go back to the plot"),
+    keys(SHELF, ESCAPE, "go back to the plot"),
+    keys(
+        SHELF_EDGE,
+        UP_DOWN,
+        "make the shelf taller or lower, faster with Shift",
+    ),
+    keys(SHELF_EDGE, ENTER, "as tall as what it holds"),
     keys(MENU, UP_DOWN, "go through it"),
     keys(MENU, ENTER, "choose"),
     keys(MENU, ESCAPE, "close it"),

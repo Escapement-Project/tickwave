@@ -198,6 +198,8 @@ start = 999999999999
         with_some.annotation_failure().is_some(),
         "and it lists them"
     );
+    let notes = shown.capture.annotations();
+    assert!(notes > 0);
     let mut opened = Capture::open(&ctx, recording, Some(sidecar)).unwrap();
     assert!(shown.refuse_sidecar(&mut opened));
     let nodes = shown.whole(vec![]);
@@ -223,7 +225,7 @@ start = 999999999999
     );
     assert_eq!(shown.failure(), None, "no one-line error");
     assert_eq!(shown.sidecar_path(), Some(own.as_path()));
-    assert_eq!(count(&nodes), "\u{2013} of 16", "its own annotations");
+    assert_eq!(shown.capture.annotations(), notes, "its own annotations");
     shown.click(at(&nodes, "Close").center());
     let nodes = shown.whole(vec![]);
     let labels = heard(&nodes);
@@ -232,7 +234,7 @@ start = 999999999999
         !labels.iter().any(|l| l.starts_with("annotation ")),
         "{labels:?}"
     );
-    assert_eq!(count(&nodes), "\u{2013} of 16");
+    assert_eq!(shown.capture.annotations(), notes);
 }
 
 /// A recording opened from a zip, deflated there and so read from a spool file, opens with
@@ -488,17 +490,8 @@ label = "First read"
     assert_eq!(capture.navigating.problem, None);
     let framed = capture.state.window.clone();
     assert_ne!(framed, Window::At(377090000..377250000));
-    assert!(
-        capture
-            .decoding
-            .decode
-            .as_ref()
-            .unwrap()
-            .1
-            .panel
-            .selected
-            .is_some()
-    );
+    let item = capture.decoding.decode.as_ref().unwrap().1.chosen.selected;
+    assert!(item.is_some());
 
     jump(
         &mut capture,

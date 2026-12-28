@@ -238,16 +238,10 @@ fn end_in_a_field_leaves_the_view() {
     let mut w = Window::new();
     w.capture().set_window(500_000..900_000);
     w.recorder.as_mut().unwrap().mark("sync", 7_000);
-    open_tab(&mut w.app, Tab::Annotations);
-    w.until("the list", |app| capture(app).annotations() == 1);
+    w.frame(vec![egui::Event::Text("/".into())]);
     let nodes = w.frame(vec![]);
-    let field = (nodes.iter())
-        .find(|n| n.role == Role::SearchInput || n.role == Role::TextInput)
-        .expect("a field")
-        .rect;
-    for events in crate::testing::click(field.center()) {
-        w.frame(events);
-    }
+    let field = find(&nodes, "Find");
+    assert_eq!((field.role, field.focused), (Role::TextInput, true));
     w.tap(Key::End);
     assert_eq!(w.seen(), 500_000..900_000);
 }
@@ -590,6 +584,15 @@ fn decoders_read_on_and_into_the_finished_recording() {
     assert!(text.contains("id = \"uart\""), "{text}");
 }
 
+/// The words `shape` draws.
+fn said_in(shape: &egui::Shape, words: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| said_in(s, words)),
+        egui::Shape::Text(t) => words.push(t.galley.text().to_owned()),
+        _ => {}
+    }
+}
+
 /// Each time the decoders have read it again, what they read is drawn as what was: a row of boxes
 /// goes on as boxes, with no counts between, also over a window too long to decode ahead of a pass.
 #[test]
@@ -597,28 +600,32 @@ fn rows_stay_boxes_as_the_decoders_read_it_again() {
     let mut w = Window::new();
     w.write(4_000);
     let ctx = w.ctx.clone();
-    // Nine steps to a bit, of a line that turns every step: bytes wide enough to draw apart.
-    let slow = UART.replace("1000000", "111111");
+    // 25 steps to a bit, of a line that turns every step: bytes wide enough to say what they are.
+    let slow = UART.replace("1000000", "40000");
     w.capture().decode_with(&ctx, Recipe::parse(&slow).unwrap());
-    let tab = find(&w.frame(vec![]), "Decoders").rect.center();
-    for events in crate::testing::click(tab) {
-        w.frame(events);
-    }
-    // The list has the window's bytes where the row draws them, and none where it counts them.
-    let counted = |nodes: &[Node]| !nodes.iter().any(|n| n.label.contains("byte  0x55"));
+    let counted = |w: &mut Window| {
+        let out = drawn_in(&mut w.app, &w.ctx, WIDE, vec![]);
+        let mut words = Vec::new();
+        out.shapes
+            .iter()
+            .for_each(|s| said_in(&s.shape, &mut words));
+        out.drop_without_applying_deltas();
+        (!words.iter().any(|w| w == "U")).then_some(words)
+    };
     let t = std::time::Instant::now();
-    while decoded(&w.app) != Some(6_000 * STEP) || counted(&w.frame(vec![])) {
-        assert!(t.elapsed() < HANGS, "the first");
+    while let Some(words) = counted(&mut w) {
+        assert!(t.elapsed() < HANGS, "the first: {words:?}");
     }
+    w.until("all of it", |app| decoded(app) == Some(6_000 * STEP));
     for to in [6_500, 7_000] {
         w.recorder.as_mut().unwrap().write(500);
         let t = std::time::Instant::now();
         while decoded(&w.app) != Some(to * STEP) {
-            let nodes = w.frame(vec![]);
-            assert!(!counted(&nodes), "counts at {:?}, to {to}", decoded(&w.app));
+            let counts = counted(&mut w);
+            assert_eq!(counts, None, "at {:?}, to {to}", decoded(&w.app));
             assert!(t.elapsed() < HANGS, "{to}");
         }
-        assert!(!counted(&w.frame(vec![])), "counts once {to} is read");
+        assert_eq!(counted(&mut w), None, "once {to} is read");
     }
 }
 

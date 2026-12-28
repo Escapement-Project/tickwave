@@ -767,8 +767,9 @@ fn an_ease_under_a_still_pointer_reads_the_tick_under_it_in_every_frame() {
 
 /// A measurement held at its first read: the rest's ask, the gate closed on it.
 fn held_measuring(h: &mut Harness<'_, Host>, gate: &Gate, p: Pos2) {
-    point(h, p);
+    // Before the pointer comes, or a quick measurement is through the gate as it closes.
     gate.close();
+    point(h, p);
     let t = Instant::now();
     while gate.holding() == 0 {
         assert!(

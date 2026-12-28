@@ -50,7 +50,7 @@ enum End<'a> {
 
 impl App {
     /// The toolbar: the menus and the capture's controls.
-    pub(crate) fn toolbar(&mut self, ui: &mut Ui, pressed: &mut Vec<Command>, theme: usize) {
+    pub(crate) fn toolbar(&mut self, ui: &mut Ui, pressed: &mut Vec<Command>) {
         let frame = egui::Frame::new()
             .fill(ui.visuals().panel_fill)
             .inner_margin(egui::Margin::symmetric(12, 9));
@@ -74,7 +74,7 @@ impl App {
                         // As it stands with a recording open, so opening one doesn't move it.
                         return drags(ui, Err(NOTHING_OPEN));
                     };
-                    capture.controls(ui, &self.palettes[theme]);
+                    capture.controls(ui);
                     let fitted = capture.fitted();
                     if fitted != self.settings.keep_values_fitted {
                         self.settings.keep_values_fitted = fitted;
