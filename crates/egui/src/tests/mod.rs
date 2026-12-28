@@ -34,12 +34,13 @@ mod probe;
 mod record;
 mod roles;
 mod rows;
-mod select;
 mod shape;
 #[cfg(feature = "decode")]
 mod stops;
+mod stretch;
 mod strip;
 mod tail;
+mod tools;
 mod viewer;
 
 use std::collections::BTreeMap;
@@ -585,7 +586,7 @@ pub struct Host {
     pub include_zero: bool,
     pub extras: Extras,
     pub id: Option<egui::Id>,
-    /// Some frame's response said the window or the selection moved.
+    /// Some frame's response said the window or a cursor moved.
     pub changed: bool,
     /// A strip under the graph, and what its response said.
     pub strip: bool,
@@ -606,6 +607,14 @@ pub struct Host {
     /// Whether the probe reads; on, as a graph's is by default.
     pub probe: bool,
     pub cursors: Option<crate::Cursors>,
+    /// Whether an answer holds the statistics from one to the other (`Graph::cursor_statistics`).
+    pub cursor_statistics: bool,
+    /// What stands beside their flags, where a test asks for it (`Graph::cursor_tools`).
+    pub tools: Option<crate::CursorTools>,
+    /// The host's own menu presses the scissors there in the next frame (`Graph::press_scissors`).
+    pub scissors: bool,
+    /// What was pressed there, in order (`Shown::tool`).
+    pub pressed: Vec<crate::CursorTool>,
     /// The plain wheel zooms only after a press in the graph (`Graph::wheel_after_press`).
     pub wheel_after_press: bool,
     /// The wheel's movement the graph left in the input, for a scroll area around it, summed over
@@ -733,6 +742,10 @@ pub fn harness_sized(
         lit: None,
         probe: true,
         cursors: None,
+        cursor_statistics: false,
+        tools: None,
+        scissors: false,
+        pressed: Vec::new(),
         wheel_after_press: false,
         scroll_left: Vec2::ZERO,
         press: None,
@@ -824,6 +837,13 @@ pub fn harness_sized(
             if let Some(cursors) = &mut host.cursors {
                 graph = graph.cursors(cursors);
             }
+            if host.cursor_statistics {
+                graph = graph.cursor_statistics(true);
+            }
+            if let Some(tools) = host.tools {
+                let pressed = std::mem::take(&mut host.scissors);
+                graph = graph.cursor_tools(tools).press_scissors(pressed);
+            }
             if host.strip {
                 graph = graph.height(ui.available_height() - STRIP - 8.0);
             }
@@ -888,6 +908,7 @@ pub fn harness_sized(
             host.scroll_left += ui.input(|i| i.smooth_scroll_delta);
             host.changed |= response.changed();
             host.shown = Graph::shown(&response);
+            (host.pressed).extend(host.shown.as_ref().and_then(|s| s.tool));
             if let Some(m) = host.shown.as_ref().and_then(|s| s.rows_moved.clone()) {
                 host.order.retain(|c| !m.channels.contains(c));
                 let at = m
@@ -926,6 +947,18 @@ pub fn showing(file: Vec<u8>, state: ViewState, keep: bool) -> (Harness<'static,
     let mut h = harness(state);
     h.state_mut().viewer = Some(gated(&h.ctx, file, &gate, keep));
     (h, gate)
+}
+
+/// From one cursor to the other, as they are drawn.
+pub fn stretch(h: &Harness<'_, Host>) -> Option<Range<i64>> {
+    crate::cursors::apart(h.state().cursors.as_ref()?.ticks())
+}
+
+/// Puts the cursors on the ends of `span`.
+pub fn set_stretch(h: &mut Harness<'_, Host>, span: Range<i64>) {
+    let cursors = h.state_mut().cursors.get_or_insert_default();
+    cursors.place_a_at(span.start);
+    cursors.place_b_at(span.end);
 }
 
 pub fn viewer<'a>(h: &'a Harness<'_, Host>) -> &'a Viewer {

@@ -636,19 +636,19 @@ fn a_pan_from_a_followed_window_holds_it_inside_the_recording_so_far() {
 }
 
 #[test]
-fn a_selection_drag_while_following_stops_at_the_window_drawn() {
+fn a_stretch_set_while_following_stops_at_the_window_drawn() {
     let mut live = Live::new(Capture::new(1000, 10_000, noisy));
     let snapshot = live.write(4000);
     let mut h = harness(follow(SECOND));
     h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
-    h.state_mut().state.select_mode = true;
+    h.state_mut().cursors = Some(crate::Cursors::default());
     followed(&mut h, 4 * SECOND);
     let drawn_then = drawn(&h).window;
     assert_eq!(drawn_then, 3 * SECOND..4 * SECOND);
     let p = plot(&h).center();
-    drag(&mut h, p, egui::vec2(-200.0, 0.0), 4);
+    super::stretch::shift_drag(&mut h, p, egui::vec2(-200.0, 0.0));
     assert_eq!(h.state().state.window, Window::At(drawn_then.clone()));
-    let marked = h.state().state.selection.clone().expect("a selection");
+    let marked = stretch(&h).expect("a stretch");
     assert!(
         marked.start >= drawn_then.start && marked.end <= drawn_then.end,
         "{marked:?}"
@@ -658,7 +658,7 @@ fn a_selection_drag_while_following_stops_at_the_window_drawn() {
     viewer(&h).update(snapshot);
     answered(&mut h, drawn_then.clone());
     assert_eq!(drawn(&h).window, drawn_then);
-    assert_eq!(h.state().state.selection, Some(marked));
+    assert_eq!(stretch(&h), Some(marked));
 }
 
 /// The Live toggle's AccessKit state, its rect and the fill it was painted with.
@@ -790,8 +790,8 @@ fn a_finished_recording_has_no_live_toggle() {
     assert!(!texts(&h).iter().any(|(t, _)| t == "Live"));
 }
 
-/// A drag along the time axis, or a Shift-drag on the plot, while following stops at the window
-/// drawn, as a drag in `select_mode` does.
+/// A drag along the time axis, as a Shift-drag on the plot, stops a followed window where it is
+/// drawn.
 #[test]
 fn an_axis_drag_or_a_shift_drag_while_following_stops_at_the_window_drawn() {
     for shift in [false, true] {
@@ -799,16 +799,17 @@ fn an_axis_drag_or_a_shift_drag_while_following_stops_at_the_window_drawn() {
         let snapshot = live.write(4000);
         let mut h = harness(follow(SECOND));
         h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+        h.state_mut().cursors = Some(crate::Cursors::default());
         followed(&mut h, 4 * SECOND);
         let drawn_then = drawn(&h).window;
         let layout = drawn(&h).layout;
         let by = egui::vec2(-200.0, 0.0);
         match shift {
             false => drag(&mut h, layout.axis.center(), by, 4),
-            true => super::select::shift_drag(&mut h, layout.traced().center(), by),
+            true => super::stretch::shift_drag(&mut h, layout.traced().center(), by),
         }
         assert_eq!(h.state().state.window, Window::At(drawn_then.clone()));
-        let marked = h.state().state.selection.clone().expect("a selection");
+        let marked = stretch(&h).expect("a stretch");
         assert!(
             marked.start >= drawn_then.start && marked.end <= drawn_then.end,
             "{marked:?}"
@@ -817,35 +818,38 @@ fn an_axis_drag_or_a_shift_drag_while_following_stops_at_the_window_drawn() {
 }
 
 /// A click on the Live toggle, at the time axis's right end, stays the toggle's: following stops,
-/// and the axis neither selects nor says how to.
+/// and the axis neither sets a cursor nor says how to.
 #[test]
-fn a_click_on_live_stops_following_and_neither_selects_nor_says_how() {
+fn a_click_on_live_stops_following_and_neither_sets_a_cursor_nor_says_how() {
     let mut live = Live::new(Capture::new(1000, 10_000, noisy));
     let snapshot = live.write(4000);
     let mut h = harness(follow(SECOND));
     h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    h.state_mut().cursors = Some(crate::Cursors::default());
     followed(&mut h, 4 * SECOND);
     let drawn_then = drawn(&h).window;
     press_live(&mut h);
     assert_eq!(h.state().state.window, Window::At(drawn_then));
-    assert_eq!(h.state().state.selection, None);
-    assert!(!super::select::says_how_to_select(&h));
+    let ticks = |h: &Harness<'_, Host>| h.state().cursors.as_ref().unwrap().ticks();
+    assert_eq!(ticks(&h), [None, None]);
+    assert!(!super::stretch::says_how_to_set(&h));
 }
 
 /// A drag that starts on the Live toggle is no click on it, and the graph takes nothing from it:
-/// no selection, no pan, and the window still follows.
+/// no cursor, no pan, and the window still follows.
 #[test]
-fn a_drag_from_live_selects_nothing_and_keeps_following() {
+fn a_drag_from_live_sets_nothing_and_keeps_following() {
     let mut live = Live::new(Capture::new(1000, 10_000, noisy));
     let snapshot = live.write(4000);
     let mut h = harness(follow(SECOND));
     h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    h.state_mut().cursors = Some(crate::Cursors::default());
     followed(&mut h, 4 * SECOND);
     let place = toggle(&h).1;
     drag(&mut h, place.center(), egui::vec2(-200.0, 0.0), 4);
-    assert_eq!(h.state().state.selection, None);
+    assert_eq!(stretch(&h), None);
     assert_eq!(h.state().state.window, Window::Follow { span: SECOND });
-    assert!(!super::select::says_how_to_select(&h));
+    assert!(!super::stretch::says_how_to_set(&h));
     let plot_focused = |h: &Harness<'_, Host>| {
         use egui_kittest::kittest::Queryable as _;
         h.get_by_label_contains("Plot.").is_focused()
@@ -860,22 +864,24 @@ fn a_drag_from_live_selects_nothing_and_keeps_following() {
 }
 
 /// Coming onto the time axis over Live says nothing, and nor does moving from Live along the axis,
-/// which the pointer has been on all along; coming onto the axis elsewhere says how to select.
+/// which the pointer has been on all along; coming onto the axis elsewhere says how to set both
+/// cursors.
 #[test]
 fn coming_onto_the_axis_over_live_says_nothing() {
-    use super::select::{says_how_to_select, to};
+    use super::stretch::{says_how_to_set, to};
     let mut live = Live::new(Capture::new(1000, 10_000, noisy));
     let snapshot = live.write(4000);
     let mut h = harness(follow(SECOND));
     h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+    h.state_mut().cursors = Some(crate::Cursors::default());
     followed(&mut h, 4 * SECOND);
     let (place, axis, middle) = (toggle(&h).1, drawn(&h).layout.axis, plot(&h).center());
     to(&mut h, middle);
     to(&mut h, place.center());
-    assert!(!says_how_to_select(&h), "onto Live");
+    assert!(!says_how_to_set(&h), "onto Live");
     to(&mut h, egui::pos2(axis.center().x, place.center().y));
-    assert!(!says_how_to_select(&h), "from Live along the axis");
+    assert!(!says_how_to_set(&h), "from Live along the axis");
     to(&mut h, middle);
     to(&mut h, axis.center());
-    assert!(says_how_to_select(&h), "onto the axis off Live");
+    assert!(says_how_to_set(&h), "onto the axis off Live");
 }

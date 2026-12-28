@@ -14,7 +14,7 @@ use escapement_tickwave_view::readouts::format_interval;
 use escapement_tickwave_view::shape::{held_keep, key_step, snap};
 use escapement_tickwave_view::{ChannelKind, Drawn};
 
-use super::{Frame, Graph, Memory, ShapeChange};
+use super::{Frame, Graph, Memory, ShapeChange, ShapeState};
 use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
@@ -80,14 +80,38 @@ pub(super) enum End {
     End,
 }
 
-/// The trim a bar made last: its channel and end, what the channel kept before, and what it keeps.
-/// A keep the host has set since is past taking back.
+/// What a channel keeps, None for all of it.
+type Keep = Option<Range<i64>>;
+
+/// The trim made last. A keep the host has set since, or a move, is past taking back.
 #[derive(Clone, Debug)]
 pub(super) struct LastTrim {
-    pub(super) channel: usize,
-    end: End,
-    was: Option<Range<i64>>,
-    now: Option<Range<i64>>,
+    /// The channel and the end of the bar that made it; None for every channel's to the stretch
+    /// from A to B.
+    by: Option<(usize, End)>,
+    /// Each channel trimmed, with what it kept before and what it keeps.
+    kept: Vec<(usize, Keep, Keep)>,
+    /// The shape's moves as it was made.
+    moves: Vec<(usize, i64)>,
+}
+
+impl LastTrim {
+    /// As a host hears of it.
+    pub(super) fn change(&self) -> ShapeChange {
+        match self.by {
+            Some((channel, _)) => ShapeChange::Trimmed { channel },
+            None => ShapeChange::TrimmedAll,
+        }
+    }
+
+    pub(super) fn stands(&self, shape: &ShapeState) -> bool {
+        (self.kept.iter()).all(|(c, _, now)| shape.keep(*c) == *now) && shape.moves() == self.moves
+    }
+
+    /// What its channel kept before it, where the bar at `end` of channel `c` made it.
+    fn before(&self, c: usize, end: End) -> Option<Keep> {
+        (self.by == Some((c, end))).then(|| self.kept.first().and_then(|(_, was, _)| was.clone()))
+    }
 }
 
 /// What the grips and bars read of the frame: with the view, the rows' channels from the top,
@@ -150,19 +174,40 @@ struct Bar {
 
 /// What the grips and bars draw over the graph once it is drawn: each grip's rect, whether the
 /// pointer is on it or drags it, and whether it has the keys' focus; each bar's rect, x, and
-/// whether it shows at full ink; and while a group's grip drags, its alignment's words beside the
-/// pointer.
+/// whether it shows at full ink; and what is said beside the pointer or a bar.
 #[derive(Default)]
 pub(super) struct Controls {
     grips: Vec<(Rect, bool, bool)>,
     bars: Vec<(Rect, f32, bool)>,
-    says: Option<(Pos2, String)>,
+    says: Option<Says>,
+}
+
+/// Words in a box beside a point: a group's alignment beside the pointer that drags its grip, or
+/// beside a bar what its channel keeps.
+struct Says {
+    at: Pos2,
+    /// How far over the point the box begins.
+    up: f32,
+    /// To its left, where there is room.
+    before: bool,
+    words: String,
+}
+
+impl Says {
+    fn by_pointer(at: Pos2, words: String) -> Self {
+        Self {
+            at,
+            up: SAYS_OFF.y,
+            before: false,
+            words,
+        }
+    }
 }
 
 /// A change to the host's shape a frame makes.
 enum Edit {
     Offset(usize, i64),
-    Keep(usize, Option<Range<i64>>),
+    Keep(usize, Keep),
     Align(usize, i64),
 }
 
@@ -479,10 +524,10 @@ impl Graph<'_> {
 
     /// The frame's grips and bars, as the web view's shaping editor has them: each group's grip, on
     /// its first head band (`head_grip`), before its rows', and each row's grip (`row_grip`) before
-    /// its bars (`row_bar`). Escape on a bar or on the plot, or pressed by the host, takes back the
-    /// trim just made: a drag, held still or let go of, or a run of keys. While a drag holds a grip
-    /// or a bar, the moves wait for its let-go (`Memory::holding`). What changed, and what the
-    /// controls draw once the graph is drawn.
+    /// its bars (`row_bar`). Escape on a bar, on the scissors or on the plot, or pressed by the
+    /// host, takes back the trim just made: a drag, held still or let go of, or a run of keys.
+    /// While a drag holds a grip or a bar, the moves wait for its let-go (`Memory::holding`). What
+    /// changed, and what the controls draw once the graph is drawn.
     pub(super) fn shape_controls(
         &mut self,
         ui: &Ui,
@@ -494,7 +539,7 @@ impl Graph<'_> {
             memory.last_trim = None;
             return (None, Controls::default());
         };
-        (memory.last_trim).take_if(|t| shape.keep(t.channel) != t.now);
+        (memory.last_trim).take_if(|t| !t.stands(shape));
         let channels = self.row_channels(f.layout);
         let (pointer, origin, alt) = ui.input(|i| {
             (
@@ -514,7 +559,9 @@ impl Graph<'_> {
             keyboard: keyboard::keyboard_last(ui.ctx()),
         };
         let mut made = Made::default();
-        let mut left = f.frame.response.lost_focus();
+        let scissors = super::tools::scissors(f.id);
+        let mut left = f.frame.response.lost_focus()
+            || ui.memory(|m| m.had_focus_last_frame(scissors) && !m.has_focus(scissors));
         let mut heads = Self::first_heads(f.frame.layout).into_iter().peekable();
         for row in self.shaped_rows(f.frame.layout, f.frame.facts) {
             while let Some(head) = heads.next_if(|h| h.place <= row.place) {
@@ -536,18 +583,22 @@ impl Graph<'_> {
         if made.edits.iter().any(moved) {
             memory.last_trim = None;
         }
+        let mut taken_back = None;
         if memory.last_trim.is_some()
             && self.escaped(ui, left)
             && let Some(t) = memory.last_trim.take()
         {
-            made.edits.push(Edit::Keep(t.channel, t.was));
+            taken_back = t.by.is_none().then_some(ShapeChange::TrimmedAll);
+            let kept = t.kept.into_iter();
+            made.edits
+                .extend(kept.map(|(c, was, _)| Edit::Keep(c, was)));
             made.dragging = false;
         }
         // A drag that ended, or whose control is gone, holds the moves no longer.
         if !made.dragging && memory.shape_drag.take().is_some() {
             memory.holding = false;
         }
-        let change = made.change();
+        let change = taken_back.or_else(|| made.change());
         if let Some(shape) = self.shape.as_deref_mut() {
             for edit in made.edits {
                 match edit {
@@ -688,8 +739,8 @@ impl Graph<'_> {
         let mut to = None;
         // What the channel kept before the change made now.
         let mut was = (memory.last_trim.as_ref())
-            .filter(|t| (t.channel, t.end) == (c, bar.end))
-            .map_or_else(|| self.kept(c), |t| t.was.clone());
+            .and_then(|t| t.before(c, bar.end))
+            .unwrap_or_else(|| self.kept(c));
         if b.has_focus() {
             for (key, shift) in KEYS.taken(ui.ctx(), keys::BAR) {
                 let by = key_step(f.view.per, shift, Ratio::ONE);
@@ -729,22 +780,22 @@ impl Graph<'_> {
             to = Some(self.bar_end(held, c, f.view.tick(p.x), f.view));
             was = then.map(|(from, to)| from..to);
         }
+        let mut kept = self.kept(c).unwrap_or(span.clone());
         if let Some(to) = to {
-            let kept = self.kept(c).unwrap_or(span.clone());
             let keep = match bar.end {
                 End::Start => to..kept.end,
                 End::End => kept.start..to,
             };
             let keep = held_keep(keep, span.clone());
+            kept = keep.clone().unwrap_or(span.clone());
             if self.kept(c) != keep {
-                memory.last_trim = (was != keep).then(|| LastTrim {
-                    channel: c,
-                    end: bar.end,
-                    was,
-                    now: keep.clone(),
-                });
+                memory.last_trim =
+                    (was != keep).then(|| self.trimmed((c, bar.end), was, keep.clone()));
                 made.edits.push(Edit::Keep(c, keep));
             }
+        }
+        if b.dragged() || b.has_focus() {
+            made.controls.says = Some(self.says_kept(c, &kept, bar, f));
         }
         if b.hovered() || b.dragged() {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
@@ -754,8 +805,79 @@ impl Graph<'_> {
         left
     }
 
+    /// The trim that the bar `by` has just made.
+    fn trimmed(&self, by: (usize, End), was: Keep, now: Keep) -> LastTrim {
+        LastTrim {
+            by: Some(by),
+            kept: vec![(by.0, was, now)],
+            moves: (self.shape.as_deref()).map_or_else(Vec::new, ShapeState::moves),
+        }
+    }
+
+    /// What is said beside `bar` of channel `c`, off what the channel keeps: from when to when that
+    /// is, `kept` of its own data.
+    fn says_kept(&self, c: usize, kept: &Range<i64>, bar: &Bar, f: &ShapeFrame<'_>) -> Says {
+        let Frame { facts, held, .. } = *f.frame;
+        let moved = self.whole_move(c);
+        let times = [kept.start, kept.end].map(|t| {
+            let at = t.saturating_add(moved);
+            format_interval(at, facts.timebase, Self::step(held, c))
+        });
+        // Where the change this frame puts the bar.
+        let own = match bar.end {
+            End::Start => kept.start,
+            End::End => kept.end,
+        };
+        let x = f.view.x(own.saturating_add(moved) as f64);
+        Says {
+            at: pos2(x, bar.rect.top()),
+            up: 0.0,
+            before: bar.end == End::Start,
+            words: times.join(" to "),
+        }
+    }
+
+    /// Has every channel keep what is drawn of it in `stretch`, or where that is the trim just
+    /// made, puts back what each kept before. Whether it could: not before the viewer has read
+    /// where the channels' data lie.
+    pub(super) fn trim_all(
+        &mut self,
+        facts: &Facts,
+        stretch: &Range<i64>,
+        memory: &mut Memory,
+    ) -> bool {
+        let (Some(shape), Some(spans)) = (self.shape.as_deref_mut(), facts.spans.as_ref()) else {
+            return false;
+        };
+        if let Some(t) = memory.last_trim.take_if(|t| t.by.is_none()) {
+            for (c, was, _) in t.kept {
+                shape.set_keep(c, was);
+            }
+            return true;
+        }
+        let own = |k: &ChannelKind| matches!(k, ChannelKind::Digital | ChannelKind::Analog);
+        let mut kept = Vec::new();
+        for (c, span) in spans.iter().enumerate() {
+            let own = facts.channels.get(c).is_some_and(|i| own(&i.kind));
+            let Some(span) = span.clone().filter(|_| own) else {
+                continue;
+            };
+            let d = shape.moved(c);
+            let keep = stretch.start.saturating_sub(d)..stretch.end.saturating_sub(d);
+            let keep = held_keep(keep, span);
+            kept.push((c, shape.keep(c), keep.clone()));
+            shape.set_keep(c, keep);
+        }
+        memory.last_trim = Some(LastTrim {
+            by: None,
+            kept,
+            moves: shape.moves(),
+        });
+        true
+    }
+
     /// What the shape keeps of `channel`'s own data; None for all of it.
-    fn kept(&self, channel: usize) -> Option<Range<i64>> {
+    fn kept(&self, channel: usize) -> Keep {
         self.shape.as_deref().and_then(|s| s.keep(channel))
     }
 
@@ -906,7 +1028,7 @@ impl Graph<'_> {
             };
             to = Some(landed);
             let words = aligned_by(landed, facts.timebase, step, landed != free);
-            made.controls.says = Some((p, words));
+            made.controls.says = Some(Says::by_pointer(p, words));
             if edge != 0.0 {
                 let dt = ui.input(|i| i.unstable_dt).min(EDGE_FRAME);
                 self.pan(f.view, -edge * plot.width() * dt, extent, memory);
@@ -979,19 +1101,19 @@ impl Graph<'_> {
             let line = [pos2(x, rect.top() + 2.0), pos2(x, rect.bottom() - 2.0)];
             plot.line_segment(line, Stroke::new(2.0, ink));
         }
-        // A group's alignment beside the pointer, on the side of it with room, in a raised box.
-        if let Some((at, words)) = &controls.says {
-            let text = painter.layout_no_wrap(words.clone(), p.figures.clone(), p.ink);
+        // Beside its point, on the side of it with room, in a raised box.
+        if let Some(says) = &controls.says {
+            let text = painter.layout_no_wrap(says.words.clone(), p.figures.clone(), p.ink);
             let size = text.size() + 2.0 * SAYS_PAD;
-            let right = at.x + SAYS_OFF.x + size.x > layout.rect.right();
-            let left = if right {
-                at.x - SAYS_OFF.x - size.x
-            } else {
-                at.x + SAYS_OFF.x
+            let (before, after) = (says.at.x - SAYS_OFF.x - size.x, says.at.x + SAYS_OFF.x);
+            let left = match says.before {
+                true if before < layout.plot.left() => after,
+                false if after + size.x <= layout.rect.right() => after,
+                _ => before,
             };
             let min = pos2(
                 left.max(layout.rect.left()),
-                (at.y - SAYS_OFF.y).max(layout.rect.top()),
+                (says.at.y - says.up).max(layout.rect.top()),
             );
             let rect = Rect::from_min_size(min, size);
             painter.rect(

@@ -269,9 +269,6 @@ pub fn bad_time(name: &str) -> String {
     format!("{name}: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.")
 }
 
-/// Trim to the selection with nothing selected.
-pub const SELECT_FIRST: &str = "Select a span first: drag along the view's time axis.";
-
 /// What is wrong with the channels a Save takes, each its name in the capture and its name as
 /// typed, in order; None where nothing is.
 pub fn taken_problem(taken: &[(String, String)]) -> Option<String> {
@@ -606,7 +603,6 @@ mod tests {
                         setting_time(a["ticks"].as_i64().unwrap(), timebase(&a["timebase"])).into()
                     }
                     "bad_time" => bad_time(s("name")).into(),
-                    "select_first" => SELECT_FIRST.into(),
                     "taken_problem" => {
                         let taken: Vec<(String, String)> = (a["taken"].as_array().unwrap().iter())
                             .map(|t| (t[0].as_str().unwrap().into(), t[1].as_str().unwrap().into()))

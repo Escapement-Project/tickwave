@@ -24,10 +24,9 @@ use escapement_tickwave_import::derive::{self, Derive};
 use escapement_tickwave_import::merge;
 
 use crate::capture_words::{
-    SELECT_FIRST, Trimmed, Unreadable, align_label, bad_time, beside_facts, capture_facts,
-    channel_about, merging_facts, merging_heading, meta_of, not_merged, notes_in, recording_about,
-    remove_label, setting_time, skipped_in, stored, taken_problem, ticks_of, time_of, took,
-    trimmed,
+    Trimmed, Unreadable, align_label, bad_time, beside_facts, capture_facts, channel_about,
+    merging_facts, merging_heading, meta_of, not_merged, notes_in, recording_about, remove_label,
+    setting_time, skipped_in, stored, taken_problem, ticks_of, time_of, took, trimmed,
 };
 use crate::carry::Kept;
 use crate::convert::{Adding, First};
@@ -1046,23 +1045,6 @@ impl Shaping {
         (row.map(|r| r.take)).or_else(|| added().map(|(_, to)| to.is_some()))
     }
 
-    /// Trim to the selection: every channel keeps the span `selection` covers where the view draws
-    /// it, held inside its data.
-    pub fn trim_to(&mut self, selection: Option<Range<i64>>) {
-        let Some(selection) = selection else {
-            self.problem = Some(SELECT_FIRST.into());
-            return;
-        };
-        self.problem = None;
-        for (c, span) in self.spans.iter().enumerate() {
-            let Some(span) = span.clone() else { continue };
-            let d = self.shape.offset(c);
-            let keep = selection.start.saturating_sub(d)..selection.end.saturating_sub(d);
-            self.shape.set_keep(c, held_keep(keep, span));
-        }
-        self.write_times();
-    }
-
     /// How much of the capture Save writes, where a channel taken is trimmed.
     fn trimmed(&self) -> Option<String> {
         let shapes = self.shape.shaped();
@@ -1092,7 +1074,7 @@ impl Shaping {
     }
 
     /// The list, in the Channels tab: under a head with the capture's name, Take none or Take all,
-    /// and Trim to the view's `selection`, what the capture offers and what the reader left out, a
+    /// what the capture offers and what the reader left out, a
     /// row a channel, a merge's under a head row a recording, those of the `others`, the form for a
     /// channel worked out from a capture's, the rate where the capture records none, Title, and
     /// Encoding; and at its foot what the conversion found. It takes nothing unless `idle`.
@@ -1100,16 +1082,13 @@ impl Shaping {
         &mut self,
         ui: &mut egui::Ui,
         palette: &Palette,
-        (selection, others): (Option<Range<i64>>, Vec<Ticked>),
+        others: Vec<Ticked>,
         idle: bool,
     ) -> Listed {
         let mut listed = Listed::default();
         let name = self.name.clone();
         look::head(ui, &name, None, |ui| {
             ui.add_enabled_ui(idle, |ui| {
-                if ui.button("Trim to the selection").clicked() {
-                    self.trim_to(selection);
-                }
                 listed.taken = self.take_all(ui);
             });
         });

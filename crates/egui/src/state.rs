@@ -1,4 +1,4 @@
-//! What the host keeps between frames: the window on screen, the value range, the selection.
+//! What the host keeps between frames: the window on screen, the value range, the rows' heights.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -47,9 +47,6 @@ pub enum Y {
 pub struct ViewState {
     pub window: Window,
     pub y: Y,
-    pub selection: Option<Range<i64>>,
-    /// A drag selects rather than pans.
-    pub select_mode: bool,
     /// Row heights the reader set, in points, by channel; a row without one takes its kind's.
     /// A lane's is held to 24 to 400; a trace's, at least 40, is its share of what the traces
     /// fill, in proportion to the others'. One for a channel the graph draws no row for is
@@ -70,8 +67,6 @@ impl Default for ViewState {
         Self {
             window: Window::Follow { span: i64::MAX },
             y: Y::Fit,
-            selection: None,
-            select_mode: false,
             heights: BTreeMap::new(),
             overlay_heights: BTreeMap::new(),
             note: None,

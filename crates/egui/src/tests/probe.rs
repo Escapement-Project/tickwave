@@ -715,17 +715,20 @@ fn with_the_probe_off_nothing_is_read_drawn_or_named_and_the_graph_keeps_its_rec
 }
 
 #[test]
-fn in_select_mode_the_reading_hides_during_a_select_drag_and_reads_without_one() {
+fn the_reading_hides_while_a_drag_sets_both_cursors() {
     let (mut h, _gate) = lanes("identify-swd.tickwave", 376_719_200..376_721_000);
-    h.state_mut().state.select_mode = true;
+    h.state_mut().cursors = Some(crate::Cursors::default());
+    h.run_steps(2);
     assert!(at(&mut h, 376_719_700, 0).is_some());
     let from = Pos2::new(x_of(&h, 376_719_700), lane_y(&h, 0));
     let mut during = None;
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
     drag_with(&mut h, from, egui::vec2(40.0, 0.0), 3, |h| {
         during = Some(drawn(h).reading)
     });
     assert_eq!(during, Some(None), "hidden while the drag holds the graph");
-    assert!(h.state().state.selection.is_some());
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    assert!(stretch(&h).is_some());
     h.step();
     assert!(drawn(&h).reading.is_some(), "read again once it ends");
 }

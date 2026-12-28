@@ -1051,8 +1051,7 @@ The new recording says which part it holds, so you can check it against the whol
 tickwave verify attach.tickwave --against identify-swd.tickwave
 ```
 
-Both viewers do the same. In the native one, select a stretch and right-click it, then choose Save it
-as a recording…. In the web viewer, [put cursors A and B on its ends and press the
+Both viewers do the same: [put cursors A and B on its ends and press the
 scissors](viewer.md#sending-only-a-part-of-it).
 
 ## Publishing a recording

@@ -402,8 +402,4 @@ impl Capture {
             .unwrap()
             .to_string()
     }
-
-    pub fn selected(&self) -> Option<std::ops::Range<i64>> {
-        self.state.selection.clone()
-    }
 }

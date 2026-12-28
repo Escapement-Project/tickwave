@@ -129,7 +129,7 @@ fn the_list_keeps_its_catalog_while_it_is_read_again() {
     scene.annotations();
     let notes = scene.navigating.navigation.notes().len();
     let held = crate::testing::hold_catalog(&scene.viewer);
-    scene.state.selection = Some(377_000_000..377_100_000);
+    scene.place_cursors([377_000_000, 377_100_000]);
     scene.press("New…");
     scene.begun();
     scene.write_in_field(HERE, "Mine");

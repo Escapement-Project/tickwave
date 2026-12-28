@@ -264,9 +264,10 @@ One whose bytes fail with `io::ErrorKind::StaleNetworkFileHandle`, as a host say
 has taken the place of the one it opened, waits for the window or the channels to change.
 
 
-`Viewer::answer` gives the latest answer, with the window's and the selection's statistics for your
-panel. A float channel's take every sample of the span, so where no panel shows the window's, turn
-them off with `Graph::window_statistics(false)`: else a capture is read whole as it opens.
+`Viewer::answer` gives the latest answer, with the window's statistics for your panel, and with
+`Graph::cursor_statistics(true)` those from cursor A to B. A float channel's take every sample of the
+span, so where no panel shows the window's, turn them off with `Graph::window_statistics(false)`: else a
+capture is read whole as it opens.
 `Viewer::busy` says a request or a snapshot is waiting, a snapshot is being taken, or a query
 runs, a follow-up included, so the answer drawn may be older than the view. Once it's false, the
 answer is of the last snapshot given, unless `Viewer::failure` says why not. `Viewer::failure` says
@@ -327,14 +328,14 @@ What you do for a viewer of a recording that its writer is still writing:
 
 ## The view the host keeps
 
-A `ViewState` holds the window, the value range, the selection, whether a drag selects, the
-rows' heights the reader set, and the focused note. The
+A `ViewState` holds the window, the value range, the rows' heights the reader set, and the focused
+note. The
 window follows the recording's end, or stays where it was put. The value range fits what the window
 shows, or stays where it was moved. The graph and the strip change the state as the reader moves
-them, and you can change it too. A pan, a zoom or a selection gives the window a place of its own,
+them, and you can change it too. A pan or a zoom gives the window a place of its own,
 and setting it to follow again resumes following. A zoom while following a recording being written
 keeps following, at the new span, about the end; with `Graph::follow_zoomed` off it stops there, as a
-pan does. A selection drag stops following, so the span marked stays where it was drawn.
+pan does. A drag that sets cursors A and B stops following, so the stretch stays where it was drawn.
 
 `Graph::shown` reads, from the graph's response, the window and the value range it drew last, and
 what the probe read. To fix Y where it is on screen, set `Y::Fixed` from that range.
@@ -373,7 +374,7 @@ and now: the trace and the lanes stop where the data does. A finished recording 
   pulse counts no pulse as a neighbour, so pulses near each other stay full ink. The view core's
   `shade` module holds the model, which the web's drawing ports.
 - Over the first row, the lane of notes ([below](#the-lane-of-notes)).
-- The selection, washed across the plot and the lanes.
+- What's between the cursors (`Graph::cursors`), washed across the plot, the lanes and the time axis.
 - The time axis and the value labels, in one unit and with the digits their source carries and no
   more. At a channel's whole range they sit at its two ends, as the web view's do. Zoomed or
   fitted, they sit at round values near the top and bottom of the range, on a step no finer than
@@ -446,8 +447,8 @@ hovered note have their bounds ruled across the rows in `hair`. `Graph::note_rul
 every note's, as the web's inset does, and washes the hovered span across the rows.
 
 `Graph::writing` draws a note that a reader is still writing, in the lane's first row, which it has to
-itself. Meanwhile a click on another note only says which, and Escape on the plot leaves the cursors and
-the selection alone and says so (`Shown::escaped`).
+itself. Meanwhile a click on another note only says which, and Escape on the plot leaves the cursors
+alone and says so (`Shown::escaped`).
 
 ## The probe
 
@@ -531,14 +532,16 @@ stops at the whole recording, and never narrows a window the host set wider than
 column, left of the plot, the graph leaves the wheel in the `Ui`'s input, so a scroll
 area around the graph scrolls there; a value scale in it is the exception (below).
 
-A drag along the time axis, or a Shift-drag on the plot's traces and lanes or on a decoder's
-rows, selects the span it crosses, as the web view's do, and so does any drag with `select_mode`.
-Without Shift, a drag on a decoder's rows moves along time, as on the plot. A click on the axis places no
-cursor. As the pointer comes onto the axis, or clicks it, the plot says how to select for two
-seconds, until a drag has selected in any graph of the app. A drag that moves neither the window
+With `Graph::cursors`, a drag along the time axis, or a Shift-drag on the plot's traces and lanes or
+on a decoder's rows, sets cursor A where it began and B where it goes, each on an edge near it as a click
+does. Escape, a second finger, or coming back to where the drag began puts back the cursors there were.
+`Cursors::stretch` is what's between the two, whichever is first. Without Shift, a drag on a decoder's
+rows moves along time, as on the plot. A click on the axis places no
+cursor. As the pointer comes onto the axis, or clicks it, the plot says how to set both for two
+seconds, until a drag has in any graph of the app. A drag that moves neither the window
 nor a trace's values says to Shift-drag. A press on the Live toggle stays the toggle's: a drag from
-it selects nothing, moves nothing and leaves the focus where it was, and the pointer coming onto the
-axis there says nothing.
+it sets nothing, moves nothing and leaves the focus where it was, and the pointer coming onto the
+axis there says nothing. In a graph without cursors, a drag along the axis moves along time.
 
 With `Graph::cursors`, each cursor has a flag in a strip of its own over the rows, there whether or
 not one is placed. A drag that starts on a cursor moves it: within 4 points of its line, over the rows
@@ -546,8 +549,8 @@ or a decoder's, or of its flag. Where both are as near it takes B. A finger take
 alone, within 14 points, as it pans over the rows. The cursor keeps its distance from the pointer,
 stays inside the plot, and may cross the other. It snaps to an edge within 6 points, as a click does,
 of the digital row under the pointer, or, held by its flag with the pointer up there, of any digital
-row. Escape puts it back. Shift or `select_mode` selects over a
-cursor as anywhere else. The response is `changed()` as the cursor goes. `Shown::cursor_span`, and
+row. Escape puts it back. With Shift, a drag that
+starts on a cursor sets both anew. The response is `changed()` as the cursor goes. `Shown::cursor_span`, and
 so the span between them that a list offers, stays as the drag found it until the search after the
 release is done, and `Cursors::moving` is true until then.
 
@@ -557,6 +560,14 @@ time: "5.2 ms", or a number alone in the unit shown. Enter puts the cursor there
 why it can't, and Escape leaves it as it was. The flag of a cursor out of sight waits at that end of
 the plot, and a press on it brings the cursor into view. `typed_tick` reads a time as the field does,
 for one of your own.
+
+With that strip too, `Graph::cursor_tools` puts what your reader can do from A to B beside the length:
+Measure, Every pair, the scissors, and a cross that takes the cursors away. They show with their words
+where there's room, else as marks, else as one mark that opens a menu of them all. Beside a single
+cursor there's Measure and the cross. A `CursorTools` says which you have and which of them is showing
+something now, so that it stands pressed in. `Shown::tool` gives what was pressed, for you to do. In a
+graph with `Graph::shaping`, the scissors trim every channel to A to B themselves, and put it back when
+pressed again; `Graph::press_scissors` presses them from a menu of your own.
 
 On the strip over the plot, a drag on the raised piece moves the window, a drag on an end of it changes
 that end, and a press elsewhere brings the window there and goes on as a drag. The wheel zooms about
@@ -618,7 +629,8 @@ aren't Tab stops themselves. With the focus it takes the web view's keys:
   grows with the recording; a focused scale's Home still fixes its whole range.
 - **Cursors.** With `Graph::cursors`, Enter places A at the window's middle, then B, as a click
   does but snapping to no edge; Shift and Enter places B there, keeping A, or A where none is.
-  Escape clears the cursors and the selection. `Cursors::channels` gives the digital channel of the
+  Escape clears the cursors. With `Graph::cursor_tools`, M presses Measure and E presses Every pair,
+  wherever the focus is but in a field. `Cursors::channels` gives the digital channel of the
   edge each was put on by a click, a drag or a step.
 - **From edge to edge.** With `Graph::cursors`, `.` and `,` take A to the next edge and the one
   before, and `>` and `<` take B, by the character typed, whatever keys the layout has it on. They
@@ -656,7 +668,7 @@ round it hugs the edge. A host that scrolls with the wheel over the names column
 `Graph::shown` says the scales lay (`Shown::scales`), as the native viewer does.
 
 Following a recording as it is written, a zoom by the wheel or a key keeps following at the new
-span, and a pan by a drag, the wheel or a key stops following, as a selection does.
+span, and a pan by a drag, the wheel or a key stops following, as a drag that sets the cursors does.
 
 A zoom step, by the wheel or a key, and an arrow's move set the host's window to where the view is
 going at once, so the response is `changed()` once for each, and the graph eases the window it
@@ -696,12 +708,13 @@ crowded for that snaps to none. With a grip's focus, ← and → move the channe
 ten with Shift, and ↑ and ↓ move its row; with a bar's, ← and → move its end, and Home a start bar
 and End an end bar back to the data's own. A grip washes under the pointer and draws its own ring in
 ink with the keys' focus, and a bar shows at full ink while it is pointed at, dragged or focused.
+While it's dragged or focused, a bar says beside it what the channel keeps, as "1.200 ms to 3.400 ms".
 AccessKit reads a grip as a group named for what it moves and where that lies now, and a bar as a
 slider at its end's time. A derived channel's row, an overlaid row and the row of a channel this
 version can't read have neither.
 
 The graph changes the host's `ShapeState` itself and says what a frame changed in
-`Shown::shape_change`: `ShapeChange::Moved`, `Trimmed`, `Reordered` or `Aligned`, one a frame. A
+`Shown::shape_change`: `ShapeChange::Moved`, `Trimmed`, `TrimmedAll`, `Reordered` or `Aligned`, one a frame. A
 frame that both moves a row's channel and its row says it reordered it. The rows stay in the host's
 `Graph::order`: a row moves among them once the host puts its channel where `Reordered` says, and
 its grip stays under the pointer meanwhile.
@@ -937,7 +950,7 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
 `ShelfState::height` is what the reader set. The list is at its left and what's selected at its right. Under
 760 points wide, what's selected takes the list's place, with a way back.
 
-- **A list** has all there is, in time order, or what meets the window, the graph's selection, the
+- **A list** has all there is, in time order, or what meets the window, the
   span between the cursors (`Shelf::marked`) or the selected session. The chips over it narrow it: by kind
   for items and notes, and by their words for errors. It opens at the time the plot shows, and then moves
   only for its reader. A decode's items are decoded for the list alone, on the decode's worker, and the list
@@ -1044,7 +1057,7 @@ added later lies right under the one it reads.
 
 `modal` draws a dialog of your own as this one is: `show` for the dialog, with a `title`, `Rows` for a
 form's names and fields, `inset` for what it says of the thing it's about, and its `buttons`, `primary`
-for the one it's for. `controls::either` joins two buttons of which one is on.
+for the one it's for.
 
 The filtered list is yours to use behind a button of your own, from `pick`: `pick::pick` draws
 the button a `Pick` describes and, while it is open, the field and the `Choice`s that match what is

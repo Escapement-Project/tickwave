@@ -113,8 +113,6 @@ export interface FlagTool {
   /** Beside its mark, where there is room; null for one whose mark says it. */
   readonly words: string | null;
   readonly title: string;
-  /** What a menu has it as, where that isn't its title. */
-  readonly label?: string;
   readonly keys?: string;
   /** Whether it stands pressed, and what a press then does; null for one that doesn't. */
   readonly on: { readonly is: boolean; readonly undoes: string } | null;
@@ -123,8 +121,7 @@ export interface FlagTool {
 
 /** `t` as an entry of a menu. */
 export function entryOf(t: FlagTool): MenuItem {
-  const says = t.on?.is ? t.on.undoes : t.title;
-  return { label: t.label ?? says, title: t.label && says, keys: t.keys, run: () => t.press() };
+  return { label: t.on?.is ? t.on.undoes : t.title, keys: t.keys, run: () => t.press() };
 }
 
 /** What the flags ask of their view. */

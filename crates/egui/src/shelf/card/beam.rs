@@ -59,10 +59,12 @@ impl Beam {
     pub fn wash(&self, painter: &Painter, shown: &Shown, foot: f32, wash: Color32) {
         let Some(rows) = &shown.held else { return };
         let whole = self.item.start < shown.window.start && self.item.end > shown.window.end;
+        // The graph washes from A to B too.
+        let washed = rows.washed || shown.cursor_span.as_ref() == Some(&self.item);
         let spans = [
             (!whole).then_some((
                 &self.item,
-                [rows.shows.min, rows.shows.max][usize::from(rows.washed)],
+                [rows.shows.min, rows.shows.max][usize::from(washed)],
             )),
             self.lit.as_ref().map(|edge| (&edge.at, rows.shows.min)),
         ];

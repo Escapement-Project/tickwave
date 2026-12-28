@@ -148,7 +148,7 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Save Ctrl+S",
         "Save the notes and decoders on their own…",
         "Save a copy of the recording with the notes…",
-        "Save the selected stretch as a recording…",
+        "Save A to B as a recording…",
         "Save a picture…",
         "Export as VCD or sigrok…",
         "New window Ctrl+N",
@@ -341,7 +341,7 @@ fn nothing_moves_as_save_comes_and_goes() {
     let long = "A line the toolbar cuts short, as there are more words in it than it has room for.";
     let sizes = (0..=20).map(|k| egui::vec2(480.0 + 40.0 * k as f32, 500.0));
     let sizes: Vec<_> = sizes.chain([LEAST]).collect();
-    let row = ["File", "View", "Help", "Move", "Select"];
+    let row = ["File", "View", "Help"];
     let mut none = super::app(None);
     for &size in &sizes {
         let shown = [&mut app, &mut none].map(|app| after(app, &ctx, size, vec![]));
@@ -444,12 +444,12 @@ fn the_toolbar_says_what_became_of_a_copy() {
     }
 }
 
-/// The stretch selected is saved with its notes, unsaved ones too, by the File menu or a right click,
+/// A to B is saved with its notes, unsaved ones too, by the File menu or a right click,
 /// and the one shown stays. The foot says where it went.
 #[test]
-fn a_selected_stretch_is_saved_as_a_recording() {
+fn a_to_b_is_saved_as_a_recording() {
     let (dir, ctx, mut app) = shown(true);
-    let words = "Save the selected stretch as a recording…";
+    let words = "Save A to B as a recording…";
     let nodes = after(&mut app, &ctx, WIDE, vec![vec![]; 3]);
     let nodes = after(
         &mut app,
@@ -457,7 +457,7 @@ fn a_selected_stretch_is_saved_as_a_recording() {
         WIDE,
         crate::testing::click(find(&nodes, "File").rect.center()),
     );
-    assert!(find(&nodes, words).off, "nothing is selected");
+    assert!(find(&nodes, words).off, "there is no A and B");
     after(
         &mut app,
         &ctx,
@@ -467,7 +467,7 @@ fn a_selected_stretch_is_saved_as_a_recording() {
 
     let capture = app.capture.as_mut().unwrap();
     // The note is somewhere about the middle, as the plot lies in the window.
-    capture.set_selection(Some(100_000_000..400_000_000));
+    capture.place_cursors([100_000_000, 400_000_000]);
     let to = dir.path().join("part.tickwave");
     crate::testing::set_save_to(&ctx, to.clone());
     from_menu(&mut app, &ctx, "File", words);
@@ -483,6 +483,33 @@ fn a_selected_stretch_is_saved_as_a_recording() {
     let part = std::fs::File::open(to).unwrap();
     let part = crate::annotation_bundle::footer(&part).unwrap();
     assert_eq!(part.header.length, 300_000_000);
+}
+
+/// The scissors beside the cursors do the same, though no menu has had the notes read.
+#[test]
+fn the_scissors_save_a_to_b_as_a_recording() {
+    let (dir, ctx, mut app) = shown(false);
+    let to = dir.path().join("scissors.tickwave");
+    crate::testing::set_save_to(&ctx, to.clone());
+    let capture = app.capture.as_mut().unwrap();
+    capture.place_cursors([10_000_000, 400_000_000]);
+    let words = "Save A to B as a recording…";
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let scissors = loop {
+        let nodes = after(&mut app, &ctx, WIDE, vec![vec![]; 3]);
+        let scissors = find(&nodes, words);
+        if !scissors.off {
+            break scissors.rect.center();
+        }
+        assert!(std::time::Instant::now() < deadline, "off");
+    };
+    after(&mut app, &ctx, WIDE, crate::testing::click(scissors));
+    run_until(&mut app, &ctx, SIZE, "the stretch", |app| {
+        capture_of(app).document().unwrap().idle() && to.exists()
+    });
+    let part = std::fs::File::open(to).unwrap();
+    let part = crate::annotation_bundle::footer(&part).unwrap();
+    assert_eq!(part.header.length, 390_000_000);
 }
 
 /// Ctrl+N and New window each start one, however long the key is held.

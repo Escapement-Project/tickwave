@@ -247,14 +247,13 @@ fn end_in_a_field_leaves_the_view() {
 }
 
 /// Once its writer finishes it, the recording is one like any other, as the reader has it: the
-/// stretch, the cursors, the rows and the tab; and its copy goes. A followed stretch stays where it
+/// window, the cursors, the rows and the tab; and its copy goes. A followed stretch stays where it
 /// was as the end came.
 #[test]
 fn the_finished_recording_takes_its_place() {
     let mut w = Window::new();
     w.capture().place_cursors([100_000, 700_000]);
     w.capture().set_window(500_000..900_000);
-    w.capture().set_selection(Some(600_000..650_000));
     super::shaping::tick(&mut w.app, &w.ctx, &["V"]);
     let rows = w.capture().rows();
     assert_eq!(rows.len(), 1);
@@ -269,7 +268,6 @@ fn the_finished_recording_takes_its_place() {
     let capture = w.capture();
     assert_eq!(capture.window(), Some(3_600_000..4_000_000));
     assert_eq!(capture.placed(), [Some(100_000), Some(700_000)]);
-    assert_eq!(capture.selected(), Some(600_000..650_000));
     assert_eq!(capture.rows(), rows);
     assert_eq!(capture.tab(), Some(Tab::Recording));
     assert!(matches!(capture.stage, Stage::Recording));
@@ -508,13 +506,13 @@ fn what_needs_it_finished_says_so() {
     assert!(!nodes.iter().any(|n| n.label == "Save"));
 }
 
-/// What is read of it is read again as it grows: a selection past its end so far has more edges once
-/// more is written.
+/// What is read of it is read again as it grows: from A to a B past its end so far there are more
+/// edges once more is written.
 #[test]
 fn measurements_are_read_again_as_it_grows() {
     let mut w = Window::new();
     open_tab(&mut w.app, Tab::Measure);
-    w.capture().set_selection(Some(0..10_000 * STEP));
+    w.capture().place_cursors([0, 10_000 * STEP]);
     let edges = |w: &mut Window, n: &str| {
         let t = std::time::Instant::now();
         loop {

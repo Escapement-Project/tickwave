@@ -43,8 +43,7 @@ impl Capture {
     ) -> bool {
         let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
         let names: Vec<(usize, &str)> = typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
-        let [a, b] = self.cursors.resolved_ticks();
-        let cursors = a.zip(b).map(|(a, b)| a.min(b)..a.max(b));
+        let cursors = self.cursors.stretch();
         let (more, card) = (self.more_of_notes(), self.note_card());
         let (on_item, figures) = (self.annotating.on_item.clone(), self.note_figures());
         let mut writing = self.annotating.writing.take();
@@ -64,7 +63,7 @@ impl Capture {
         }
         let asks = (shelf.names(&names).notes(notes).measures(true))
             .writing(writes)
-            .marked(self.state.selection.clone(), cursors)
+            .marked(cursors)
             .show(ui, room);
         (self.shelf, self.decoding.decode) = (state, decode);
         self.annotating.writing = writing;

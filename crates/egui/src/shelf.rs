@@ -21,7 +21,6 @@ mod act;
 mod card;
 mod foot;
 mod head;
-mod icons;
 mod list;
 mod long;
 mod notes;
@@ -51,7 +50,8 @@ use crate::decode::about::Of;
 use crate::decode::{Analysis, Around, Chosen, Decode, DecodeState, Expected, KeptItem};
 use crate::graph::Shown;
 use crate::grip;
-use crate::keyboard::keyboard_last;
+use crate::icons;
+use crate::keyboard::{keyboard_last, letters};
 use crate::keys::{self, KEYS, Press};
 use crate::palette::Palette;
 use crate::rows::ROW_STEP;
@@ -111,7 +111,6 @@ enum Over {
     #[default]
     All,
     Window,
-    Selection,
     Cursors,
     /// The selected summary's span, by its kind's name.
     Item(String, Range<i64>),
@@ -632,7 +631,6 @@ struct Scene<'a> {
     length: i64,
     window: Range<i64>,
     notes: Notes<'a>,
-    selection: Option<Range<i64>>,
     cursors: Option<Range<i64>>,
     /// The selected item where it is a summary with a length: its kind's name, and its span.
     session: Option<(String, Range<i64>)>,
@@ -669,7 +667,6 @@ pub struct Shelf<'a> {
     decoded: Option<(&'a Decode, &'a mut DecodeState)>,
     names: &'a [(usize, &'a str)],
     notes: Notes<'a>,
-    selection: Option<Range<i64>>,
     cursors: Option<Range<i64>>,
     measures: bool,
     writing: Option<Writing<'a>>,
@@ -702,7 +699,6 @@ impl<'a> Shelf<'a> {
             decoded: None,
             names: &[],
             notes: Notes::default(),
-            selection: None,
             cursors: None,
             measures: false,
             writing: None,
@@ -725,11 +721,9 @@ impl<'a> Shelf<'a> {
         self
     }
 
-    /// The graph's selection, and the host's cursors A and B where it has both: a list can be of
-    /// what meets either.
-    pub fn marked(mut self, selection: Option<Range<i64>>, cursors: Option<Range<i64>>) -> Self {
-        let apart = |s: &Range<i64>| s.end > s.start;
-        (self.selection, self.cursors) = (selection.filter(apart), cursors.filter(apart));
+    /// From the host's cursor A to its B, where it has both: a list can be of what meets that.
+    pub fn marked(mut self, cursors: Option<Range<i64>>) -> Self {
+        self.cursors = cursors.filter(|s| s.end > s.start);
         self
     }
 
@@ -838,9 +832,8 @@ impl<'a> Shelf<'a> {
             }
         }
         let counted = |r: &Running, k| r.source(k, window).counted(window, width);
-        let (selection, cursors) = (&self.selection, &self.cursors);
+        let cursors = &self.cursors;
         let spans = |over: &Over| match over {
-            Over::Selection => selection.clone(),
             Over::Cursors => cursors.clone(),
             Over::Item(_, span) | Over::Stretch(span) => Some(span.clone()),
             Over::All | Over::Window => None,
@@ -954,12 +947,7 @@ impl<'a> Shelf<'a> {
                 _ => {}
             }
         }
-        let gone = match self.state.over {
-            Over::Selection => self.selection.is_none(),
-            Over::Cursors => self.cursors.is_none(),
-            _ => false,
-        };
-        if gone {
+        if self.state.over == Over::Cursors && self.cursors.is_none() {
             self.state.over = Over::All;
         }
         let mut turned = false;
@@ -1030,13 +1018,6 @@ impl<'a> Shelf<'a> {
         [false, true].map(|next| self.plot.with(("the card's step", next)))
     }
 
-    /// Whether letters are keys now, not typed into a field or taken by a menu or a dialog.
-    fn letters(ctx: &egui::Context) -> bool {
-        !(ctx.text_edit_focused()
-            || Popup::is_any_open(ctx)
-            || ctx.memory(|m| m.top_modal_layer().is_some()))
-    }
-
     /// The keys that work wherever the focus is but in a field: `/` opens the find, and N and P go
     /// to the next row or item and the one before, which is what they give, as a card's arrows do.
     fn take_keys(&mut self, ui: &Ui, did: &mut Did) -> Option<bool> {
@@ -1044,7 +1025,7 @@ impl<'a> Shelf<'a> {
         // Read before the card is drawn, so that the list goes on in the same pass.
         let pressed = |id: &Id| ctx.read_response(*id).is_some_and(|r| r.clicked());
         let arrow = self.arrows().iter().position(pressed).map(|k| k == 1);
-        let may = Self::letters(ctx);
+        let may = letters(ctx);
         if may && KEYS.typed(ctx, keys::VIEW).contains(&'/') {
             did.acts.push(Act::Open(List::Find));
         }
@@ -1195,7 +1176,6 @@ impl<'a> Shelf<'a> {
             length: r.map_or(facts.length, |r| r.recording.length()),
             window: window.clone(),
             notes: self.notes,
-            selection: self.selection.clone(),
             cursors: self.cursors.clone(),
             session: around.session,
             steps: around.steps,

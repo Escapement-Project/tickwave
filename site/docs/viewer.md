@@ -216,8 +216,8 @@ render`](render.md).
 ### Sending only a part of it
 
 If one bit of a long recording matters, put cursors A and B on its ends and press the scissors between
-their flags. Or right-click between the cursors and choose Save it as a recording…. Type a name if you
-want another, and Save.
+their flags. Or right-click between the cursors and choose Save A to B as a recording…. Type a name if
+you want another, and Save.
 
 You get a recording of its own, from A to B, with the notes and decoders you have on the screen, even
 the ones you haven't saved. A note you're still writing stays out until you add it. When it's done, the

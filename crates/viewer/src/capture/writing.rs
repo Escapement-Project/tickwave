@@ -72,8 +72,8 @@ pub(super) struct Writing {
     stays: bool,
     /// Where it began.
     began: (i64, Option<i64>),
-    /// The cursors and the selection as they stood.
-    before: (Cursors, Option<Range<i64>>),
+    /// The cursors as they stood.
+    before: Cursors,
     /// The ticks its channels are drawn moved by.
     moved: i64,
     put: Put,
@@ -269,7 +269,7 @@ impl Capture {
     /// Lets the note being written go, whatever is in it.
     pub fn drop_form(&mut self) {
         if let Some(writing) = self.annotating.writing.take() {
-            (self.cursors, self.state.selection) = writing.before;
+            self.cursors = writing.before;
         }
     }
 
@@ -456,12 +456,9 @@ impl Capture {
         })
     }
 
-    /// The item a new note is about, or where else it lies: over the selection, else from A to B or
-    /// at A, else about the item selected, else in the window's middle.
+    /// The item a new note is about, or where else it lies: from A to B or at A, else about the
+    /// item selected, else in the window's middle.
     fn new_about(&self) -> Result<SelectedItem, (i64, Option<i64>)> {
-        if let Some(span) = &self.state.selection {
-            return Err(ends(span.start, span.end));
-        }
         let [a, b] = self.cursors.ticks();
         let marks = a.map(|a| ends(a, b.unwrap_or(a)));
         // Measured, an item has the cursors on its ends.
@@ -503,10 +500,7 @@ impl Capture {
             self.state.window = Window::At(navigation::around(span, self.length));
         }
         let document = self.annotating.editing.document();
-        let before = (
-            std::mem::take(&mut self.cursors),
-            self.state.selection.take(),
-        );
+        let before = std::mem::take(&mut self.cursors);
         place(&mut self.cursors, began);
         self.annotating.writing = Some(Writing {
             drawn: drawn(&form, of.as_ref(), &Put::Not),
@@ -524,14 +518,11 @@ impl Capture {
 
     // While it is written ------------------------------------------------------------------------
 
-    /// Takes in where the reader has put A and B, or a stretch they selected in their place.
+    /// Takes in where the reader has put A and B.
     pub(super) fn follow_ends(&mut self, ctx: &egui::Context) {
         let Some(writing) = &mut self.annotating.writing else {
             return;
         };
-        if let Some(span) = self.state.selection.take() {
-            place(&mut self.cursors, ends(span.start, span.end));
-        }
         // One on its way to an edge has its place once that is found.
         match (self.cursors.ticks(), self.cursors.resolved_ticks()) {
             ([None, _], _) => writing.form.moved(writing.began),

@@ -221,11 +221,7 @@ fn a_save_cancelled_leaves_the_capture_and_no_file() {
             .find(|n| n.label.starts_with(label))
             .map(|n| n.off)
     };
-    let fields = [
-        "Take analog_1",
-        "Name for analog_1",
-        "Trim to the selection",
-    ];
+    let fields = ["Take analog_1", "Name for analog_1"];
     let out = frame(&mut app, &ctx, vec![], false, None);
     // The list converts as it said when Save was pressed: its fields are off meanwhile.
     let during_off = fields.map(|l| off(&out, l));
@@ -239,7 +235,7 @@ fn a_save_cancelled_leaves_the_capture_and_no_file() {
         .iter())
     .any(|(_, n)| n.value() == Some(said) && n.live() == Some(egui::accesskit::Live::Polite));
     out.drop_without_applying_deltas();
-    assert_eq!(during_off, [Some(true); 3], "off while Save runs");
+    assert_eq!(during_off, [Some(true); 2], "off while Save runs");
     assert!(live, "the pass, read out: {during:?}");
     assert_eq!(place(&during, "Cancel"), save, "in Save's place");
 
@@ -266,7 +262,7 @@ fn a_save_cancelled_leaves_the_capture_and_no_file() {
     let out = frame(&mut app, &ctx, vec![], false, None);
     let on = fields.map(|l| off(&out, l));
     out.drop_without_applying_deltas();
-    assert_eq!(on, [Some(false); 3], "on again");
+    assert_eq!(on, [Some(false); 2], "on again");
 
     crate::testing::hold_passes(&ctx, None);
     press(&mut app, &ctx, "Save swd50-cut.tickwave");

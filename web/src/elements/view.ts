@@ -207,7 +207,7 @@ const WHILE_WRITING = 200_000;
 const PAIR_PX = 24;
 
 /** The scissors on a recording that is saved, in the native viewer's words. */
-const SAVE_STRETCH = { key: "trim", icon: "cut", words: null, title: "Save A to B as a recording of its own", label: "Save it as a recording…", on: null } as const;
+const SAVE_STRETCH = { key: "trim", icon: "cut", words: null, title: "Save A to B as a recording…", on: null } as const;
 
 /** What the plot says where the time axis is, until a reader has dragged there on this page. */
 const AXIS_SETS = "Drag along the time axis, or Shift-drag on the plot, to set A and B";
@@ -3016,7 +3016,7 @@ export class TickwaveView extends TickwaveElement {
       { label: "Zoom to it", run: () => this.#go(this.#around(start, end, info.length), true) },
       ...(this.#writer.can ? [{ label: "Note this…", run: () => this.#writer.write() }] : []),
       this.#forPage(start, end),
-      ...(trim ? [entryOf(trim)] : fileless ? [{ label: SAVE_STRETCH.label, disabled: true, why: fileless, run() {} }] : []),
+      ...(trim ? [entryOf(trim)] : fileless ? [{ label: SAVE_STRETCH.title, disabled: true, why: fileless, run() {} }] : []),
     ], back);
   }
 

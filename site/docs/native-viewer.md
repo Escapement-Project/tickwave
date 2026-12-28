@@ -163,7 +163,7 @@ Three tabs down the right edge open a panel beside the plot:
 | Tab | What's in it |
 |---|---|
 | Channels | which rows show. For a capture, their names, units and times |
-| Measure | the readings at the cursors and of what you've selected |
+| Measure | the readings at the cursors, and what each channel does from A to B |
 | Recording | how long it is, what it was captured with, and where it came from |
 
 Press the open tab to close the panel, and drag the panel's edge to make it wider. In a small window it
@@ -186,7 +186,6 @@ If you know the Open page, this is where its controls are:
 | Note | notes, at the foot: New… for a new one, or click a note and press the pencil |
 | the recording's name | Recording |
 | the persistence views' entry at the foot | Persistence, at the end of the toolbar. It's only there if the recording comes with one |
-| the scissors between the cursors' flags | Channels, then Trim to the selection |
 | Take names and decoders from a recording…, under the capture's name | File, then Take names and decoders from a recording… |
 | Save, and Shape again under the recording's name | the right end of the bottom row |
 | the day and night switch | View. It follows your desktop until you choose Day or Night |
@@ -200,7 +199,7 @@ follows a recording that's being written. Home and End also work if you haven't 
 |---|---|
 | something decoded, on its row or in its list | Copy its value, Copy its citation, Note this…, Copy for a page |
 | a note, over the plot or in the list of notes | Edit…, Copy its id, Move up in the file, Move down in the file, Copy for a page |
-| what you've selected | Zoom to it, Note this…, Save it as a recording…, Copy for a page, Open in the browser |
+| what's from A to B | Zoom to it, Note this…, Save A to B as a recording…, Copy for a page, Open in the browser |
 | a channel | Hide, and for an analog one Fit its values. A capture you haven't saved yet has more, such as Rename… |
 
 In the lists, the Menu key and Shift+F10 open it too. For a channel, so does the ⋯ beside its name in
@@ -208,7 +207,7 @@ Channels.
 
 - **Note this…** starts a note on that stretch. For something decoded, it also fills in the channels it
   was read from.
-- **Save it as a recording…** writes that stretch to a file of its own, [with its notes and
+- **Save A to B as a recording…** writes that stretch to a file of its own, [with its notes and
   decoders](converter.md#cutting-a-part-out-of-a-recording). The recording you have open stays as it
   is. It's in the File menu too.
 - **Copy for a page** gives you the HTML that shows it on [a page of your own](../../web/README.md#the-elements).
@@ -272,7 +271,7 @@ The File menu has more ways:
 - **Save the notes and decoders on their own…** puts them in a sidecar, for a page that keeps the two
   apart. Save writes that file from then on.
 - **Save a copy of the recording with the notes…** leaves the file you opened as it is.
-- **Save the selected stretch as a recording…** does too, and the new file only has the stretch.
+- **Save A to B as a recording…** does too, and the new file only has the stretch.
 
 ## Naming and trimming a capture
 

@@ -1,8 +1,7 @@
-//! What the toolbar's wrapping row and the menus lay out: its groups, what a drag does, and a
-//! menu's entries.
+//! What the toolbar's wrapping row and the menus lay out: its groups, and a menu's entries.
 
 use eframe::egui::{self, Button, Ui, Widget};
-use escapement_tickwave_egui::controls::{either, menu_item};
+use escapement_tickwave_egui::controls::menu_item;
 use escapement_tickwave_egui::keys::Press;
 
 /// What `add` lays out, as one group of a wrapping row: its controls stay on one row, lined up
@@ -34,14 +33,6 @@ pub(crate) fn group<R>(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> R) 
         }
     }
     laid.inner
-}
-
-/// What a drag on the plot does, as two joined buttons: moves it, or selects, where `select` says
-/// so. Select pressed again goes back to Move. Both are off where `select` says why.
-pub(crate) fn drags(ui: &mut Ui, select: Result<&mut bool, &str>) {
-    group(ui, "what a drag does", |ui| {
-        either(ui, ["Move", "Select"], select);
-    });
 }
 
 /// An entry of a menu: its words, the key that does the same, what it does where the words don't

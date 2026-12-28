@@ -401,9 +401,6 @@ impl Head<'_> {
     fn spans(&self) -> Vec<(Over, String)> {
         let s = self.scene;
         let mut spans = Vec::new();
-        if s.selection.is_some() {
-            spans.push((Over::Selection, "in the selection".to_owned()));
-        }
         if s.cursors.is_some() {
             spans.push((Over::Cursors, "from A to B".to_owned()));
         }

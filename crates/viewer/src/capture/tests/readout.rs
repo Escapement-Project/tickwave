@@ -52,8 +52,8 @@ const SWDIO: &str = "count 936 min 12\u{a0}ns median 5.000\u{a0}µs max 2.331217
     clock 169.767\u{a0}kHz mean of 815 of 936 periods";
 
 /// identify-swd's readout over every edge, each figure read, in the web view's words: the
-/// cursor line with Δt's rate, each lane's pulse at A and its periods from A to B, then the
-/// selection's span, its edge counts and the first lane's periods. The counts are the export's
+/// cursor line with Δt's rate, each lane's pulse at A and its periods from A to B, then where A to
+/// B lies, its edge counts and the first lane's periods. The counts are the export's
 /// own, (122348 - 60) / 8 and (15052 - 60) / 8, and SWCLK's 7,643 rising edges make 7,642
 /// periods, as the web's test has them; 14 ms is 71.428571 Hz. B before A gives the same
 /// periods, and Δt's rate is its length's.
@@ -63,7 +63,6 @@ fn the_readouts_lines_on_identify_swd() {
     let mut capture = Scene::measured(
         "identify-swd.tickwave",
         [span.start, span.end],
-        span,
         egui::vec2(1400.0, 900.0),
     );
     let lines = capture.settled();
@@ -75,7 +74,7 @@ fn the_readouts_lines_on_identify_swd() {
             "SWDIO high at least 376.845415\u{a0}ms",
             &format!("SWCLK from A to B {SWCLK}"),
             &format!("SWDIO from A to B {SWDIO}"),
-            "Selection 376.000000\u{a0}ms to 390.000000\u{a0}ms Δt 14.000000\u{a0}ms",
+            "A to B 376.000000\u{a0}ms to 390.000000\u{a0}ms Δt 14.000000\u{a0}ms",
             "SWCLK 15,286 edges SWDIO 1,874 edges",
             &format!("Periods of SWCLK {SWCLK}"),
         ]
@@ -153,9 +152,9 @@ fn worked(c: &ChannelInfo, codes: &[u128], scale: f64, integral: [&str; 2]) -> S
 }
 
 /// The energy fixture's readout: each analog row's values at A and B worked from the
-/// example's codes, its lanes' pulses, and over the selection, the first 100 samples, each
+/// example's codes, its lanes' pulses, and over the 50 samples from A to B, each
 /// analog or derived row's statistics worked from the codes, power as V times I; 500 µs is
-/// 2 kHz. Then with no channel shown, the selection's line alone.
+/// 2 kHz. Then with no channel shown, the cursor line and where A to B lies.
 #[test]
 fn the_readouts_lines_on_energy() {
     let mut capture = Scene::energy(egui::vec2(1400.0, 1200.0));
@@ -163,18 +162,17 @@ fn the_readouts_lines_on_energy() {
     // Samples 50 and 100.
     capture.cursors.place_at(48_000);
     capture.cursors.place_at(96_000);
-    capture.state.selection = Some(0..96_000);
     let lines = capture.settled();
     // The window's statistics would read a float channel whole as it opens.
     let measured = capture.viewer.answer().unwrap().statistics.clone();
-    assert_eq!(measured.len(), 1, "the selection's alone");
-    assert_eq!(measured[0].interval, 0..96_000);
+    assert_eq!(measured.len(), 1, "those from A to B alone");
+    assert_eq!(measured[0].interval, 48_000..96_000);
     let channel = |name: &str| {
         let c = capture.viewer.recording(|r| r.channel(name)).unwrap();
         capture.channels[c].clone()
     };
     let (v, i, p) = (channel("V"), channel("I"), channel("P"));
-    let codes = |f: fn((u64, u64)) -> u128| (0..100).map(|k| f(pair(k))).collect::<Vec<_>>();
+    let codes = |f: fn((u64, u64)) -> u128| (50..100).map(|k| f(pair(k))).collect::<Vec<_>>();
     let stats = [
         worked(&v, &codes(|(v, _)| v.into()), 1e-3, ["integral", "V·s"]),
         worked(&i, &codes(|(_, i)| i.into()), 1e-9, ["charge", "C"]),
@@ -217,8 +215,8 @@ fn the_readouts_lines_on_energy() {
         "range from A to B fewer than two rising edges".into(),
         "under_range from A to B fewer than two rising edges".into(),
         "DIO0 from A to B fewer than two rising edges".into(),
-        "Selection 0\u{a0}ns to 1.00000\u{a0}ms Δt 1.00000\u{a0}ms".into(),
-        "range 0 edges under_range 0 edges DIO0 2 edges".into(),
+        "A to B 500.00\u{a0}µs to 1.00000\u{a0}ms Δt 500.00\u{a0}µs".into(),
+        "range 0 edges under_range 0 edges DIO0 0 edges".into(),
         "Periods of range fewer than two rising edges".into(),
     ];
     want.extend(stats);
@@ -229,15 +227,13 @@ fn the_readouts_lines_on_energy() {
 }
 
 /// A readout overtaken waits again, each figure a "…" in the figures font where it will go, and
-/// nothing moves for it: identify-swd's cursors and selection moved from every edge to the first
-/// read's.
+/// nothing moves for it: identify-swd's cursors moved from every edge to the first read's.
 #[test]
 fn each_figure_waits_in_the_figures_font_until_read() {
     let span = 376_000_000..390_000_000;
     let mut capture = Scene::measured(
         "identify-swd.tickwave",
         [span.start, span.end],
-        span,
         // The sidecar's problems take some of it where its other file isn't there.
         egui::vec2(1400.0, 1200.0),
     );
@@ -246,17 +242,14 @@ fn each_figure_waits_in_the_figures_font_until_read() {
         let nodes = scene.whole(vec![]);
         [
             "SWDIO",
-            "Selection",
+            "A to B",
             "Channel for periods",
             "Every pair like this",
         ]
         .map(|name| nodes.iter().rfind(|(l, _)| l == name).unwrap().1)
     };
     let read = places(&mut capture);
-    capture.cursors.clear();
-    capture.cursors.place_at(377_090_000);
-    capture.cursors.place_at(377_145_000);
-    capture.state.selection = Some(377_090_000..377_145_000);
+    capture.place_cursors([377_090_000, 377_145_000]);
     let output = capture.whole_output(vec![]);
     let lines = copied(&capture);
     let palette = Palette::from_visuals(&capture.ctx.style_of(egui::Theme::Light).visuals);
@@ -282,18 +275,18 @@ fn each_figure_waits_in_the_figures_font_until_read() {
             "SWDIO …",
             "SWCLK from A to B …",
             "SWDIO from A to B …",
-            "Selection 377.090000\u{a0}ms to 377.145000\u{a0}ms Δt 55.000\u{a0}µs",
+            "A to B 377.090000\u{a0}ms to 377.145000\u{a0}ms Δt 55.000\u{a0}µs",
             "SWCLK … SWDIO …",
             "Periods of SWCLK …",
         ]
     );
-    // Each lane's pulse at A and its periods, the counts, and the selection's periods.
+    // Each lane's pulse at A and its periods, the counts, and the periods.
     assert_eq!(waiting, [true; 15]);
     assert_eq!(places(&mut capture), read);
 }
 
 /// A click on the plot places A, the next B, and the one after A alone again: none of it moves what
-/// the tab shows.
+/// the tab shows, and what lies between them comes under it all.
 #[test]
 fn nothing_in_the_tab_moves_as_b_comes_and_goes() {
     let mut capture = Scene::energy(egui::vec2(1400.0, 1200.0));
@@ -301,7 +294,7 @@ fn nothing_in_the_tab_moves_as_b_comes_and_goes() {
     capture.cursors.place_at(48_000);
     let places = |scene: &mut Scene| {
         scene.settled();
-        let names = ["V", "I", "P", "range", "DIO0", "charge", "duty"];
+        let names = ["V", "I", "P", "range", "DIO0", "charge", "duty", "Edge"];
         let nodes = scene.whole(vec![]);
         names.map(|name| {
             let of = nodes
@@ -313,7 +306,16 @@ fn nothing_in_the_tab_moves_as_b_comes_and_goes() {
     let alone = places(&mut capture);
     assert!(alone.iter().all(|of| !of.is_empty()), "{alone:?}");
     capture.cursors.place_at(96_000);
-    assert_eq!(places(&mut capture), alone);
+    let both = places(&mut capture);
+    for (both, alone) in both.iter().zip(&alone) {
+        assert!(both.starts_with(alone), "{both:?} {alone:?}");
+        let under = (both[alone.len()..].iter()).all(|p| p.y > alone.last().unwrap().y);
+        assert!(under, "{both:?}");
+    }
+    assert!(
+        both.concat().len() > alone.concat().len(),
+        "the card between them"
+    );
 }
 
 /// The tab scrolls what doesn't fit it: no line is cut in half at its foot but by the scroll, and
@@ -323,7 +325,6 @@ fn the_tab_scrolls_to_its_last_line() {
     let mut capture = Scene::energy(egui::vec2(1400.0, 500.0));
     capture.tabs.show(Tab::Measure);
     capture.cursors.place_at(48_000);
-    capture.cursors.place_at(96_000);
     capture.settled();
     let last = |scene: &mut Scene| {
         let nodes = scene.whole(vec![]);
@@ -340,7 +341,7 @@ fn the_tab_scrolls_to_its_last_line() {
 }
 
 /// The periods menu starts on the first lane, and choosing another gives its periods: SWDIO's
-/// over the selection are its periods from A to B over the same span.
+/// there are its periods from A to B.
 #[test]
 fn the_periods_menu_changes_the_periods_line() {
     if !generated("identify-swd.swd.jsonl") {
@@ -350,7 +351,6 @@ fn the_periods_menu_changes_the_periods_line() {
     let mut capture = Scene::measured(
         "identify-swd.tickwave",
         [span.start, span.end],
-        span,
         egui::vec2(1400.0, 900.0),
     );
     let last = |lines: Vec<String>| lines.last().unwrap().clone();
@@ -379,8 +379,7 @@ fn copy_off(output: &egui::FullOutput) -> bool {
 }
 
 /// Copy is off with nothing to copy, copies the cursor line alone with the tab shut, and with it
-/// open, every line it shows, in the web view's words. A span alone has its line to copy with the
-/// tab open, and none with it shut. At each step Copy is off exactly where the
+/// open, every line it shows, in the web view's words. At each step Copy is off exactly where the
 /// frame left nothing to copy.
 #[test]
 fn copy_copies_every_line_shown() {
@@ -414,14 +413,11 @@ fn copy_copies_every_line_shown() {
     assert_eq!(copy(&mut capture), ["A 376.000000\u{a0}ms"]);
     capture.tabs.show(Tab::Measure);
     capture.cursors.place_at(390_000_000);
-    capture.state.selection = Some(376_000_000..390_000_000);
     let lines = capture.settled();
     assert_eq!(lines.len(), 8);
     assert!(!off(&mut capture));
     assert_eq!(copy(&mut capture), [lines.join("\n")]);
     capture.cursors.clear();
-    assert!(!off(&mut capture));
-    capture.tabs.open = None;
     assert!(off(&mut capture));
 }
 
@@ -476,7 +472,7 @@ fn copy_in_the_frame_a_key_places_b_copies_what_that_frame_shows() {
 fn the_figures_line_gives_the_panels_reads_once() {
     let mut capture = Scene::energy(egui::vec2(1400.0, 1200.0));
     capture.tabs.show(Tab::Measure);
-    capture.state.selection = Some(0..96_000);
+    capture.place_cursors([0, 96_000]);
     capture.settled();
     let shown = capture.figures_line();
     let parts: Vec<&str> = shown.split(" ; ").collect();
@@ -503,7 +499,6 @@ fn each_figure_is_a_live_region() {
     capture.tabs.show(Tab::Measure);
     capture.cursors.place_at(48_000);
     capture.cursors.place_at(96_000);
-    capture.state.selection = Some(0..96_000);
     capture.settled();
     let output = capture.whole_output(vec![]);
     let update = output.platform_output.accesskit_update.as_ref().unwrap();
@@ -519,9 +514,9 @@ fn each_figure_is_a_live_region() {
         "low at least 5.00000\u{a0}ms",
         "1/width 960.000\u{a0}Hz",
         "fewer than two rising edges",
-        "Δt 1.00000\u{a0}ms",
-        "DIO0 2 edges",
-        "samples 100",
+        "Δt 500.00\u{a0}µs",
+        "DIO0 0 edges",
+        "samples 50",
     ] {
         assert!(live.iter().any(|l| l == figure), "{figure} in {live:?}");
     }
@@ -530,13 +525,12 @@ fn each_figure_is_a_live_region() {
 /// Over a span holding a gap, the readout says so beside the lane's edges, its periods and its
 /// periods from A to B: middle-gap's A, a 10 µs clock from 400 µs not known from 600 to
 /// 700 µs, holds 20 edges from 500 µs to the gap and 39 from 705 µs to 900 µs, and 9 periods
-/// before the gap and 19 after, with the one that ends on cursor B and as the selection does.
+/// before the gap and 19 after, with the one that ends on cursor B.
 #[test]
 fn a_gap_in_the_span_is_said() {
     let mut capture = Scene::measured(
         "middle-gap.tickwave",
         [500_000, 900_000],
-        500_000..900_000,
         egui::vec2(1400.0, 900.0),
     );
     let a = |n: u32| {
@@ -551,7 +545,7 @@ fn a_gap_in_the_span_is_said() {
         [
             format!("A from A to B {}", a(28)),
             "B from A to B fewer than two rising edges".into(),
-            "Selection 500.000\u{a0}µs to 900.000\u{a0}µs Δt 400.000\u{a0}µs".into(),
+            "A to B 500.000\u{a0}µs to 900.000\u{a0}µs Δt 400.000\u{a0}µs".into(),
             "A 59 edges, 1 gap in span B 0 edges".into(),
             format!("Periods of A {}", a(28)),
         ]
@@ -582,7 +576,7 @@ fn an_integral_over_nothing_measured_reads_none() {
     let mut capture = Scene::energy(egui::vec2(1400.0, 1200.0));
     capture.tabs.show(Tab::Measure);
     capture.cursors.clear();
-    capture.state.selection = Some(1_800_000..1_900_000);
+    capture.place_cursors([1_800_000, 1_900_000]);
     let lines = capture.settled();
     let analog: Vec<&String> = lines.iter().filter(|l| l.contains(" samples ")).collect();
     let none = |name: &str, integral: &str| {
@@ -605,7 +599,6 @@ fn a_paged_gap_list_is_counted() {
     let mut capture = Scene::measured(
         "paged-gaps.tickwave",
         [10_000, 50_000],
-        10_000..50_000,
         egui::vec2(1400.0, 900.0),
     );
     let a = "count 4 min 4.000\u{a0}µs median 4.000\u{a0}µs max 4.000\u{a0}µs clock \
@@ -616,12 +609,12 @@ fn a_paged_gap_list_is_counted() {
         [
             format!("A from A to B {a}"),
             "B from A to B fewer than two rising edges".into(),
-            "Selection 10.000\u{a0}µs to 50.000\u{a0}µs Δt 40.000\u{a0}µs".into(),
+            "A to B 10.000\u{a0}µs to 50.000\u{a0}µs Δt 40.000\u{a0}µs".into(),
             "A 20 edges, 5 gaps in span B 0 edges".into(),
             format!("Periods of A {a}"),
         ]
     );
-    capture.state.selection = Some(13_500..16_000);
+    capture.place_cursors([13_500, 16_000]);
     let lines = capture.settled();
     assert_eq!(lines[lines.len() - 2], "A 1 edge B 0 edges");
 }
