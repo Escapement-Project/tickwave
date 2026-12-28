@@ -220,8 +220,7 @@ fn a_stop_past_what_was_asked_for_says_nothing() {
             kinds: kinds.iter().map(|&k| k.to_owned()).collect(),
             from: from.map(|t| t.to_string()),
             to: to.map(|t| t.to_string()),
-            json: false,
-            list: false,
+            ..Asked::default()
         };
         let (lines, ended) = decoded(&path, tables, &asked);
         (lines, failed(ended).is_some())

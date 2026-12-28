@@ -173,8 +173,10 @@ impl Parts for One<'_, '_> {
             foot = foot.max(part(ui, at, &mut |ui| self.rest(ui, did)));
         }
         let (start, end) = self.form.ends();
+        let item = start..end.unwrap_or(start);
         let beam = Beam {
-            item: start..end.unwrap_or(start),
+            read: item.clone(),
+            item,
             cells: Some(cells),
             lit: None,
         };

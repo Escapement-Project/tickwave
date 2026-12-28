@@ -286,7 +286,8 @@ export class Decoding {
     if (!this.#host.element.isConnected) return;
     const d = l.annotations.decode;
     // No tables decode nothing, unless a decode of none was asked for, or a recipe waits for one.
-    const none = d.analyses.length === 0 && this.#bareFor !== l.src.href && this.#pendingRecipe === null;
+    if (d.analyses.length === 0 && this.#pendingRecipe !== null) this.#bareFor = l.src.href;
+    const none = d.analyses.length === 0 && this.#bareFor !== l.src.href;
     // The aliases without their places, which move as more of a bundled sidecar is read and bind
     // nothing: the lane takes them from the annotations as read (`annotationsOf`). With them, the
     // generators' names, which the session holds for an analysis a reader adds.
@@ -1077,11 +1078,11 @@ export class Decoding {
     }
   }
 
-  /** Selects the capture's first error, brought into view. */
+  /** Shows the capture's first error as a citation of it does. */
   async toFirstError(): Promise<void> {
     try {
       const first = (await this.#decode?.found(true, { group: null }, [0, 1], null))?.rows[0];
-      if (first && "key" in first) await this.select(first, true);
+      if (first && "citation" in first) await this.showCited(first.citation);
     } catch (e) {
       if (!isAbort(e)) this.#host.fail(e);
     }

@@ -170,6 +170,94 @@ test.describe("its height", () => {
   });
 });
 
+test.describe("what a citation or an error brings up", () => {
+  const FAR = `style=${encodeURIComponent("margin-block: 1500px; --tickwave-toolbar-top: 60px")}`;
+  const reveal = (view: Locator, id: string) => view.evaluate((v, id) => (v as unknown as { reveal(id: string): Promise<void> }).reveal(id), id);
+  /** The top of the rows' box and the foot of the card from the window's top, and the window's height. */
+  const stands = (view: Locator) => view.evaluate((v) => ({ top: v.shadowRoot!.querySelector(".viewer")!.getBoundingClientRect().top, foot: v.getBoundingClientRect().bottom, window: innerHeight, view: v.getBoundingClientRect().top }));
+  /** Has come to rest in sight, under the page's own header. */
+  const inSight = (view: Locator) => expect(async () => {
+    const at = await stands(view);
+    expect(at.top).toBeGreaterThanOrEqual(59);
+    expect(at.foot).toBeLessThanOrEqual(at.window + 1);
+  }).toPass({ timeout: 5000 });
+
+  for (const width of [1280, 390]) {
+    test(`at ${width}, a cited item's whole card is in sight with the rows, over the title where the window doesn't hold that too`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 1000 });
+      const view = await open(page, `src=${RECORD}&${FAR}`);
+      await reveal(view, TRANSFER);
+      await inSight(view);
+      const all = await stands(view);
+      for (const height of [all.foot - all.view + 70, all.foot - all.top + 70]) {
+        await page.setViewportSize({ width, height: Math.ceil(height) });
+        for (const from of [1500 - height * 0.8, 1500 + height / 2]) {
+          // From below, without the time an ease takes.
+          await page.emulateMedia({ reducedMotion: from < 1500 ? "no-preference" : "reduce" });
+          await view.evaluate((v) => void ((v as unknown as { open: boolean }).open = false));
+          await page.evaluate((y) => scrollTo(0, y), from);
+          await reveal(view, TRANSFER);
+          await inSight(view);
+        }
+      }
+    });
+  }
+
+  test("a press on the errors has the first one's wires and its row, the decoder's readers left out, and its card in sight; an item of one of those takes its place", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 1000 });
+    const view = await open(page, `src=${NAKS}&${FAR}`);
+    await view.evaluate((v, r) => void ((v as unknown as Viewer).recipe = r), `${BUS}\n[[decode]]\nid = "sm"\ndecoder = "smbus"\nversion = 1\ninputs = { transfers = { analysis = "bus" } }\n`);
+    const errors = view.locator('[part~="errors-button"]');
+    await expect(errors).toBeVisible({ timeout: 20_000 });
+    await settled(view);
+    const names = async () => (await rowNames(view)).join("; ");
+    expect(await names()).not.toContain("more");
+    await page.setViewportSize({ width: 390, height: 660 });
+    await view.evaluate((v) => scrollTo(0, scrollY + v.shadowRoot!.querySelector(".corner")!.getBoundingClientRect().top - 500));
+    await errors.click();
+    await expect(details(view).locator(".heading")).toHaveText("No answer from 0x48");
+    await inSight(view);
+    expect(await names()).toBe("SCL; SDA; I2C, notes; bits; 1 more, SMBus; TX");
+    await view.evaluate((v) => void ((v as unknown as { selectedItem: string }).selectedItem = "sm/message/100000"));
+    await expect.poll(() => picked(view)).toBe("sm/message/100000");
+    await settled(view);
+    expect(await names()).toBe("SCL; SDA; SMBus, messages; 1 more, I2C; TX");
+  });
+
+  test("the card is whole in sight though errors come, and rows with them, while the page is on its way to it", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
+    const view = await open(page, `src=${NAKS}&${FAR}`);
+    const clock = '[[decode]]\nid = "beat"\ndecoder = "clock"\nversion = 1\ninputs = { clock = "TX" }\n';
+    await view.evaluate((v, r) => Object.assign(v, { recipe: r, selectedItem: "beat/session/2034722" }), clock);
+    await expect(details(view)).toBeVisible();
+    await risen(view);
+    await settled(view);
+    await view.evaluate((v) => scrollTo({ top: scrollY + v.getBoundingClientRect().top - 560, behavior: "instant" }));
+    await view.evaluate(async (v, r) => {
+      // An annotation the view doesn't have leaves the card as it is.
+      void (v as unknown as { reveal(id: string): Promise<void> }).reveal("none");
+      await new Promise((f) => setTimeout(f, 60));
+      (v as unknown as Viewer).recipe = r;
+    }, `${clock}\n${BUS}`);
+    await expect(view.locator('[part~="errors-button"]')).toBeVisible({ timeout: 20_000 });
+    await expect(details(view)).toBeVisible();
+    await inSight(view);
+  });
+
+  test("its heading is whole, however long", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 900 });
+    const view = await open(page, `src=${IDENTIFY}`);
+    const id = /^recording_id = "(.*)"$/m.exec(readFileSync("fixtures/identify-swd.annotations.toml", "utf8"))![1];
+    const label = "Bursts at 33 ns: 33 ns 84%, 53 ns 9%, 93 ns 2% of their 10,572,860 periods";
+    await view.evaluate((v, text) => void ((v as unknown as Viewer).annotationsText = text), `format = "tickwave-annotations/1"\nrecording_id = "${id}"\n\n[[annotation]]\nid = "a"\nstart = 377095057\nend = 377100000\nlabel = "${label}"\n`);
+    await settled(view);
+    await show(view, "a");
+    const heading = details(view).locator(".heading");
+    await expect(heading).toHaveText(label);
+    expect(await heading.evaluate((h) => h.scrollHeight - h.clientHeight)).toBeLessThanOrEqual(1);
+  });
+});
+
 test.describe("the notes' lane", () => {
   /** How far under the axis the first row begins. */
   const lane = (view: Locator) => view.evaluate((v) => {
@@ -275,8 +363,22 @@ test.describe("the line of its axis", () => {
     const { start, end } = await windowOf(view);
     expect(first).toBeGreaterThanOrEqual(start);
     expect(first).toBeLessThan(end);
+    // As a citation shows it, over a good part of the plot: it lasts 22.5 us.
+    expect(end - start).toBeLessThan(60_000);
     // Nobody answers the capture's first address; its next is asked for at 143.75 us.
     expect(first).toBeLessThan(143_750);
+  });
+
+  test("goes with the plot past its foot, as the axis does, and never over the card", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 400 });
+    const view = await atRead(page, `&style=${encodeURIComponent("margin-bottom: 1500px; --tickwave-toolbar-top: 60px")}`);
+    for (const past of [30, 5, -40]) {
+      await view.evaluate((v, past) => scrollBy({ top: v.shadowRoot!.querySelector(".stage")!.getBoundingClientRect().bottom - 60 - past, behavior: "instant" }), past);
+      await expect(async () => {
+        const [line, foot] = await view.evaluate((v) => [".corner", ".stage"].map((s) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect().bottom));
+        expect(line).toBeLessThanOrEqual(foot + 0.5);
+      }).toPass({ timeout: 2000 });
+    }
   });
 
   test("on a phone stands over the axis once there is anything in it, and the rows stay where they are as it comes", async ({ page }) => {
@@ -295,6 +397,22 @@ test.describe("the line of its axis", () => {
     expect(low).toBeLessThanOrEqual(axis + 0.5);
   });
 
+  test("on a phone, errors found while a card is open leave its rows and the card where they are", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
+    const view = await open(page, `src=${NAKS}&style=${encodeURIComponent("margin-block: 200px 1500px")}`);
+    const clock = '[[decode]]\nid = "beat"\ndecoder = "clock"\nversion = 1\ninputs = { clock = "TX" }\n';
+    await view.evaluate((v, r) => Object.assign(v, { recipe: r, selectedItem: "beat/session/2034722" }), clock);
+    await expect(details(view)).toBeVisible();
+    await risen(view);
+    await settled(view);
+    await expect(moves(view)).toBeHidden();
+    const was = await laid(view);
+    await view.evaluate((v, r) => void ((v as unknown as Viewer).recipe = r), `${clock}\n${BUS}`);
+    await expect(errors(view)).toBeVisible({ timeout: 20_000 });
+    await settled(view);
+    expect((await laid(view)).rows).toBeCloseTo(was.rows, 0);
+  });
+
   test("on a phone, errors found bring it without scrolling the page, unless it comes in past the screen's top", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 700 });
     const tops = (view: Locator) => view.evaluate((v) => ({ view: v.getBoundingClientRect().top, plot: v.shadowRoot!.querySelector(".plot")!.getBoundingClientRect().top }));
@@ -310,6 +428,24 @@ test.describe("the line of its axis", () => {
       else expect(now.view).toBeCloseTo(was.view, 0);
     }
   });
+});
+
+test("the cells fill their box from the first's start to the last's end, though the item lasts longer", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 760 });
+  const view = await open(page, "src=fixtures/cjtag.record.tickwave");
+  await view.evaluate((v, r) => void ((v as unknown as Viewer).recipe = r), readFileSync("fixtures/cjtag.recipe.toml", "utf8"));
+  // Its first bit is read a clock before it, and its last ends 76 of its 451 ns before it does.
+  const id = "cjtag/frame/12225";
+  await view.evaluate((v, id) => void ((v as unknown as { selectedItem: string }).selectedItem = id), id);
+  await expect.poll(() => picked(view)).toBe(id);
+  await risen(view);
+  await settled(view);
+  const spare = await details(view).evaluate((d) => {
+    const box = d.querySelector(".cells .across")!.getBoundingClientRect();
+    const cells = [...d.querySelectorAll(".cells .cell")].map((c) => c.getBoundingClientRect());
+    return [Math.min(...cells.map((c) => c.left)) - box.left, box.right - Math.max(...cells.map((c) => c.right))];
+  });
+  for (const px of spare) expect(px).toBeLessThanOrEqual(1);
 });
 
 test.describe("a pressed part's bits", () => {
@@ -474,6 +610,35 @@ test.describe("opening", () => {
     await page.waitForTimeout(100);
     expect(await rose(page)).toEqual([]);
   });
+});
+
+test("the keys are said to a reader who comes by them, not on a phone", async ({ browser, browserName }) => {
+  test.skip(browserName !== "chromium", "only Chromium can be a phone");
+  for (const isMobile of [false, true]) {
+    const context = await browser.newContext({ hasTouch: isMobile, isMobile, viewport: { width: 390, height: 700 } });
+    const page = await context.newPage();
+    const view = await open(page, `src=${IDENTIFY}`);
+    await view.evaluate((v) => (v as HTMLElement).focus());
+    await expect(view.locator(".hint.shown")).toHaveCount(isMobile ? 0 : 1);
+    await context.close();
+  }
+});
+
+test("on the narrowest phone each button's words are on one line, and all are in the view", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.route("https://example.org/**", async (route) => {
+    const from = await route.fetch({ url: `${new URL(page.url()).origin}${new URL(route.request().url()).pathname}` });
+    await route.fulfill({ response: from, headers: { ...from.headers(), "access-control-allow-origin": "*", "access-control-expose-headers": "*" } });
+  });
+  const padding = "--tickwave-open-button-padding: 8px 14px; --tickwave-open-button-size: 14px";
+  const view = await open(page, `site=https://example.org&src=${RECORD}&download&style=${encodeURIComponent(padding)}`);
+  const [box, ...buttons] = await view.evaluate((v) => [v, ...v.shadowRoot!.querySelectorAll(".actions > :not([hidden])")].map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+  expect(buttons).toHaveLength(3);
+  for (const b of buttons) {
+    expect(b.height).toBeCloseTo(buttons.at(-1)!.height, 0);
+    expect(b.left).toBeGreaterThanOrEqual(box.left);
+    expect(b.right).toBeLessThanOrEqual(box.right);
+  }
 });
 
 test("on a phone the name and the facts have the whole width, and the buttons a line under them, where Open stands as Close does", async ({ page }) => {

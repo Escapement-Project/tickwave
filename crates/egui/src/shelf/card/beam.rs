@@ -17,6 +17,8 @@ const JOINED: f32 = 40.0;
 /// From an item to its cells.
 pub(in crate::shelf) struct Beam {
     pub item: Range<i64>,
+    /// What its cells were read from.
+    pub read: Range<i64>,
     /// Its cells across the card and their top: none where they are not in sight.
     pub cells: Option<Rect>,
     /// The cell the pointer or the focus is on.
@@ -35,10 +37,10 @@ impl Beam {
         meets.then(|| Rangef::new(from.max(plot.start), to.min(plot.end)))
     }
 
-    /// The ground and the lines from the item to its cells, over the shelf from its edge `top`
-    /// down: for under what the shelf holds.
+    /// The ground and the lines from what the cells were read from to them, over the shelf from
+    /// its edge `top` down: for under what the shelf holds.
     pub fn shapes(&self, shown: &Shown, top: f32, p: &Palette) -> Vec<Shape> {
-        let (Some(from), Some(cells)) = (Self::across(shown, &self.item), self.cells) else {
+        let (Some(from), Some(cells)) = (Self::across(shown, &self.read), self.cells) else {
             return Vec::new();
         };
         let lane = Rect::from_min_max(pos2(cells.left(), top), cells.right_top());
