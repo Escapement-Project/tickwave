@@ -1329,10 +1329,15 @@ pub fn set_in_form<S>(h: &mut Harness<'_, S>, label: &str, values: &[(&str, &str
 /// the last of its name, as a track's may be too.
 #[cfg(feature = "decode")]
 pub fn take_from_list<S>(h: &mut Harness<'_, S>, words: &str) {
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
     from_host(h, "Add decoder…");
-    (h.get_all_by_label(words))
-        .last()
+    // The channels named for a decoder go after its name; a preset's own has commas too.
+    let named = |label: String| match label.strip_prefix(words) {
+        Some(on) => on.is_empty() || on.strip_prefix(", ").is_some_and(|on| !on.contains(", ")),
+        None => false,
+    };
+    (h.get_all_by_role(egui::accesskit::Role::Button))
+        .rfind(|n| n.accesskit_node().label().is_some_and(named))
         .unwrap_or_else(|| panic!("the list's {words}"))
         .click();
     h.run_steps(2);

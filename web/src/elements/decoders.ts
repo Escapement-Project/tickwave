@@ -357,19 +357,13 @@ export class DecoderDialog {
 
   // Adding ---------------------------------------------------------------------------------------
 
-  /** What can be added: each hidden channel, each wire decoder, each decoder that reads an analysis
-   * here, and each preset, with its tables on the recording's channels as a form starts them. */
+  /** What can be added: each hidden channel, then the decoders and presets, the ones first that the
+   * recording's channels are named for (`Running::offers`). */
   #addable(a: Analyses): Addable[] {
-    const wire = a.add.wire.map((w) => ({ id: `wire ${a.decoders[w.decoder]?.name ?? w.label}`, label: w.label, title: `Add ${w.label}`, tables: w.tables, settings: w.settings }));
-    const fits = a.add.fits.map((f) => {
-      const decoder = a.decoders[f.decoder]?.label ?? f.table.decoder;
-      const on = a.analyses[f.analysis];
-      return { id: `fit ${f.table.decoder} ${on?.id ?? ""}`, label: `${decoder} on ${on?.label ?? ""}`, title: `Add ${decoder} on ${on?.label ?? ""}`, tables: [f.table], settings: [f.settings] };
-    });
-    const presets = a.add.presets.map((p) => ({ id: `preset ${p.name}`, label: p.name, hint: p.hint, title: `Add ${p.name}`, tables: p.tables, settings: p.settings }));
     const names = this.#host.names();
     const hidden = this.#host.hidden().map((c) => ({ id: `channel ${c}`, label: names.get(c) ?? c, hint: "hidden now", title: "", tables: [], settings: [], channel: c }));
-    return [...hidden, ...wire, ...fits, ...presets];
+    const offers = a.add.map((o) => ({ id: o.says, label: o.says, hint: o.hint ?? undefined, title: `Add ${o.says}`, tables: o.tables, settings: o.settings }));
+    return [...hidden, ...offers];
   }
 
   /** The list's choices for what is typed: ranked as every filter ranks, or, with nothing typed,

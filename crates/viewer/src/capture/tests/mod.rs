@@ -594,10 +594,10 @@ impl Scene {
     /// The decode of none, its dialog's SWD added and saved: a decoder change the sidecar
     /// takes.
     fn add_swd(&mut self) {
-        self.add_decoder("SWD");
+        self.add_decoder("SWD, SWCLK SWDIO");
     }
 
-    /// The decoder called `named` added through the rows' own menu, and the dialog saved.
+    /// The decoder the list calls `named` added through the rows' own menu, and the dialog saved.
     fn add_decoder(&mut self, named: &str) {
         // The rows move as the lane of notes comes over them.
         self.catalogued();
