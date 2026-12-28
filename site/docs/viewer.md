@@ -13,28 +13,31 @@ in `.tickwave`. If you only want a key, they're [all in one table](#keys). If a 
 
 This is a debug probe connecting to a chip:
 
-![identify-swd.tickwave with its sidecar, zoomed in on the probe attaching: the annotations' labels and spans above SWCLK and SWDIO, from "Attaching: line reset, select, line reset, then the first read" down to "request 0xA5" and "data", and on the toolbar the key, "probe drives" and "target drives"](img/viewer/annotations-day.webp)
+![identify-swd.tickwave with its sidecar, zoomed in on the probe attaching: the annotations' labels and spans above SWCLK and SWDIO, from "Attaching: line reset, select, line reset, then the first read" down to "request 0xA5" and "data", and by SWDIO's name its key, "probe" and "target"](img/viewer/annotations-day.webp)
 
-- **The strip** at the top is the whole capture, always. The raised piece of it is what you see under
-  it. [Drag it](#moving-and-zooming) to look elsewhere.
+- **The strip** at the top is the whole capture, always. The raised piece of it is what you see
+  under it. [Drag it](#moving-and-zooming) to look elsewhere.
 - **The rows** are the channels, one for each wire, with their names at the left. They share one
   time axis, over them, which stays in sight while they scroll.
 - **The notes** are over the rows, each with a bracket over the stretch it's about. tickwave calls
   them annotations. Click a note's label to go to its stretch.
-- **The toolbar** has the zoom, and ⋯ for everything else, such as saving a picture. The ‹ and › at
-  its end go from one note to the next.
+- **The corner** at the upper left, beside the strip, takes you back to what you saw before, and out
+  to the whole capture.
 - **Tracks** are the rows of a decoder, if there is one. They have [what the bus
   carried](#reading-the-tracks), in boxes, and the decoder's wires are in with them.
 - **The foot** is the line at the bottom. It says what the recording holds: how many errors, what
   each decoder found, and how many notes. [Press one](#the-lists) and its list opens over it. Press
   it again and the list shuts.
 
-On the Open page there's a bar over all that. Details says how long the recording is, what it was
-converted from and how finely it tells time apart. Share gives you a link to it, and Open… opens
-another.
+On the Open page, the corner has the recording's name as well. Press it to see how long the
+recording is, what it was converted from and how finely it tells time apart, and for everything else
+you can do with it: open another, save a picture, print it, or see the keys. Under the name, Note
+[writes a note](#editing-annotations), and Send it, the arrow out of a box beside it, [sends the
+recording](#sending-a-recording-to-somebody). In an article there's a ⋯ in the corner instead, with
+what you can do there.
 
 A recording takes the whole window there. If its rows don't fit, they scroll. In a window under 900
-pixels wide, as on a phone, the page scrolls instead.
+pixels wide, as on a phone, the page scrolls instead, and the time axis goes with it.
 
 ## Moving and zooming
 
@@ -61,8 +64,9 @@ To put a row somewhere else, drag it by the dots before its name.
 
 A recording can open on one stretch, or with some of its channels hidden, because [whoever made it
 set it up that way](../../ANNOTATIONS.md#the-stored-view). Home shows the rest of the time. For the
-rest of the channels, the ⋯ menu has Show 2 hidden channels, or however many there are. To bring
-back only one, press + Row under the last row's name and choose it.
+rest of the channels, press the recording's name, or the ⋯ in an article, and choose Show 2 hidden
+channels, or however many there are. To bring back only one, press + Row under the last row's name
+and choose it.
 
 ## Reading a channel
 
@@ -204,9 +208,10 @@ Press Every pair again to close the list. If you're merging captures, save the m
 
 ### Saving a picture
 
-To show somebody what you see, for example in a forum post, choose Save a picture from the ⋯ menu.
-You get a PNG of the plot with your cursors, the notes and every track. For an SVG, or for a picture
-of another width, use [`tickwave render`](render.md).
+To show somebody what you see, for example in a forum post, press the recording's name, or the ⋯ in
+an article, and choose Save a picture of this window. You get a PNG of the plot with your cursors,
+the notes and every track. For an SVG, or for a picture of another width, use [`tickwave
+render`](render.md).
 
 ### Sending only a part of it
 
@@ -285,7 +290,7 @@ A box or a stretch can look different from the rest:
 | shaded, as the channels are | the recording lost data here |
 | shaded from here to the end | the decoder stopped. Point at it to see why |
 
-A line can also be thinner or heavier along the way, by who's driving it. The key on the toolbar
+A line can also be thinner or heavier along the way, by who's driving it. The key by the wire's name
 says which is which. That comes from [the sidecar](../../ANNOTATIONS.md#roles), the text file of
 notes and decoders beside a recording.
 
@@ -324,8 +329,9 @@ again until you press it once more or reload the page. What's left is what you w
 The two sheets in the head copy the rows. The arrow into a tray downloads them as tab-separated
 text, for a spreadsheet or a script.
 
-A list holds 150,000 items at most. Where there are more, you get a drawing of where they are in the
-recording. Drag over a part of it, and the list has that part.
+A list goes from the first item to the last, even where there are millions. tickwave decodes the ones
+around those you see, so if you jump somewhere else, a row may only say about when it is for a moment.
+Copying or downloading a long list takes longer, and you can press the button again to stop it.
 
 **As text**, in the list of a decoder that reads bytes, joins them into lines. You can read a UART's
 console there, or a string that a debugger read from the chip's memory. A byte that doesn't print
@@ -350,9 +356,9 @@ press one to see only those. It stops at 10,000.
 
 ### Stepping through items
 
-Select an item, and ‹ and › at the end of the toolbar go to the one before and the next one of the
-same kind, however far away it is. That's how you get from one error to the next. While it looks,
-Escape stops it.
+Select an item, and ‹ and › on its card go to the one before and the next one of the same kind,
+however far away it is. That's how you get from one error to the next. While it looks, Escape stops
+it.
 
 ### Changing a decoder's settings
 
@@ -366,8 +372,9 @@ the capture is decoded again. Reset puts the defaults back.
 Remove, in the same form, takes the decoder away, with any that read it.
 
 Your changes last until you reload the page. To keep them, [save the recording or its
-sidecar](#keeping-your-notes). Use the recording's settings, in the toolbar's ⋯ menu, goes back
-to what the recording came with, and Use my settings brings yours back after that.
+sidecar](#keeping-your-notes). Use the recording's settings, under the recording's name or in the ⋯
+of an article, goes back to what the recording came with, and Use my settings brings yours back
+after that.
 
 ### Citing a decoded item
 
@@ -397,16 +404,16 @@ Point at a note for its time and its text, or click its label to go to it. If it
 opens under the rows, and on the Open page every note does. There, a short one also has what its wires
 and the decoders did at the same moment. For all the notes, press notes at the foot.
 
-‹ and › at the end of the toolbar go through the notes of one kind, such as every time the chip said
-WAIT. The dropdown beside them chooses the kind.
+‹ and › on a note's card go through the notes of its kind, such as every time the chip said WAIT.
 
 ### Editing annotations
 
 On the Open page, you write a note right under the plot, on the card that shows what you select.
 
-1. Select what the note is about: one of the boxes on a decoder's row, and press Note on its card. For
-   a stretch of your own, drag along the time axis over it, or click to put cursor A on a single point.
-   Then press Edit annotations, and New annotation.
+1. Select what the note is about: one of the boxes on a decoder's row, and press Note on its card.
+   For a stretch of your own, drag along the time axis over it, or click to put cursor A on a single
+   point. Then press Note, in the corner. On a phone it's under the recording's name, as Write a
+   note.
 2. Say what happens there.
 3. Press Add the note.
 
@@ -428,9 +435,8 @@ kind, such as fault, so that ‹ and › go from it to the next of its kind. Mor
 Cancel leaves everything as it was. So does Escape, but if you've written something, it asks first.
 
 To change a note, click it in the plot, or find it in the notes at the foot, and press the pencil on
-its card. The bin beside that takes the note out. When somebody opens the recording, ‹ and › go through
-the kind of the first note in the file, so move one of the kind that matters to the top: press Edit
-annotations, and then the arrows beside it.
+its card. The bin beside that takes the note out. To change the order they have in the file, choose
+Order the notes in the file under the recording's name, and press the arrows beside a note.
 
 Notes that a program wrote can't be changed here, because it would write over them the next time it
 runs. Press Note on the card of one, and you write your own beside it.
@@ -440,19 +446,21 @@ file stays as it was, comments and all.
 
 ### Keeping your notes
 
-Nothing is kept until you save it, and a reload loses it. What you can save depends on where the
-recording came from:
+Nothing is kept until you save it, and a reload loses it. While something isn't saved, Save stands
+beside the recording's name. What it gives you depends on where the recording came from:
 
-| You opened | To keep your notes and decoders |
+| You opened | Save gives you |
 |---|---|
-| a capture | Save, in the bar at the top |
-| a recording from this computer | Edit annotations, then Save |
-| a link | Edit annotations, then Download the sidecar |
-| [`tickwave open`](converter.md#opening-a-recording) | Edit annotations, then Save the sidecar, which writes it beside the recording |
+| a capture, or a recording from this computer | one `.tickwave` file with everything in it, which opens on the stretch you have on the screen |
+| a link | your notes and decoders in a sidecar, a file of their own |
+| [`tickwave open`](converter.md#opening-a-recording) | the sidecar, written beside the recording |
 
-Save gives you one `.tickwave` file with everything in it, and it opens on the stretch you have on
-the screen. The menu beside it has the sidecar on its own, for a page that keeps the two apart.
-Somebody you send a sidecar to has to open it together with its recording: both files at once.
+The ▾ beside it has Discard the changes, which puts back what you last saved. For a recording from
+this computer it can also save the notes and decoders on their own, for a page that keeps the two
+apart. Somebody you send a sidecar to has to open it together with its recording: both files at
+once.
+
+To have one file from a link too, press Send it and Download the file.
 
 ## Opening a recording
 
@@ -471,16 +479,18 @@ from your computer. Those stay in your browser, and nothing is uploaded.
   files can have the same name. If it holds several recordings, you get a list to choose from.
 - **An address** has to be on a site that lets other sites read its files. GitHub Pages does.
 
-You can drop another file on the page at any time. To put a second capture on the same time axis as
-the one you have, use Add… and line them up by hand.
+You can drop another file on the page at any time, or press the recording's name and Open another….
+To put a second capture on the same time axis as the one you have, choose Add a recording to this
+one… there, and line them up by hand.
 
 ## Sending a recording to somebody
 
-If you opened it from an address, Share gives you a link to it that opens at the stretch you have on
-screen.
+Press Send it in the corner, the arrow out of a box. There are two ways:
 
-If it's on your computer, [save it](#keeping-your-notes) with your notes in it, and send them the
-`.tickwave` file. They drop it on the Open page.
+- **A link to this window** opens the recording at the stretch you have on screen. It only works for
+  a recording you opened from an address. Your own notes aren't at that address, so they don't go
+  along.
+- **The file** has your notes and decoders in it. Whoever you send it to drops it on the Open page.
 
 If you found it in an article, look for Download beside its Open button. Not every page has one.
 
@@ -522,9 +532,10 @@ viewer](native-viewer.md). Then an agent on your computer can run `tickwave view
 recording you have open, the stretch you selected and what your decoders are set to. So you can
 select something and ask "what's happening here?".
 
-It can only look. From the first time a program asks, an eye stays beside Edit annotations until you
-close the page, and Details says when it was last read. A page on a website tells no program
-anything. [Reading what a viewer shows](converter.md#reading-what-a-viewer-shows) has the command.
+It can only look. From the first time a program asks, an eye stays beside the recording's name until
+you close the page. Press it, and it says when it was last read. A page on a website tells no
+program anything. [Reading what a viewer shows](converter.md#reading-what-a-viewer-shows) has the
+command.
 
 It can answer with [a note in the recording](converter.md#letting-an-agent-write-notes), at the place
 it's about. Reload the page to see it.
@@ -555,24 +566,25 @@ doc](../../ANNOTATIONS.md#persistence) has the rest, such as leaving some of the
 
 ### Opening one
 
-If a recording has any, the Open page's bar has a Persistence view dropdown. Choose one, and it
-takes the plot's place. None brings the plot back as you left it.
+If a recording has any, the foot has an entry for them, with what they're lined up by, such as SWCLK
+rises. Press it, and the persistence view takes the plot's place. Press it again, and the plot is
+back as you left it. If there are several, a dropdown over the plot chooses which.
 
-[![The Open page on the SWD example, its sidecar declaring the table above. The Persistence view dropdown in the bar goes from None to "SWCLK and SWDIO at each SWCLK rise", and the timeline gives way to the persistence view at the same height: SWCLK and SWDIO from −0.5 µs to 1.5 µs around each rise, a row each, and the key "share of 7,643 occurrences". Ctrl and the wheel then zoom in about the rise at 0, and SWDIO's changes just after it stand apart](img/viewer/persistence-open-day.webp)](img/viewer/persistence-open-day.mp4)
+[![The Open page on the SWD example, its sidecar declaring the table above. A press on "SWCLK rises" at the foot, and the timeline gives way to the persistence view at the same height: SWCLK and SWDIO from −0.5 µs to 1.5 µs around each rise, a row each, with its name and the key, from 1 to 7,643, over them. Ctrl and the wheel then zoom in about the rise at 0, and SWDIO's changes just after it stand apart](img/viewer/persistence-open-day.webp)](img/viewer/persistence-open-day.mp4)
 
 A link opens on it with `?persistence=rises`, and a page shows it with the view's
 [`persistence`](../../web/README.md#the-elements) attribute.
 
 ### Reading one
 
-![The persistence view of every SWCLK rise in the SWD example, from −0.5 µs to 1.5 µs. SWCLK is low before 0 and high from 0 in every occurrence, and most fall at 0.5 µs. Past that its strokes spread out to 1.4 µs, with a darker one at 1.0 µs, where most rise again. SWDIO holds its two levels, with bands of strokes where it changes, just after 0, 0.5 µs and 1.0 µs. The key on the toolbar reads "share of 7,643 occurrences", and the pointer on SWCLK's high level just past 0.5 µs reads "+554 ns from the anchor · 296 of 7,643 occurrences, 3.9 %"](img/viewer/persistence-day.webp)
+![The persistence view of every SWCLK rise in the SWD example, from −0.5 µs to 1.5 µs. SWCLK is low before 0 and high from 0 in every occurrence, and most fall at 0.5 µs. Past that its strokes spread out to 1.4 µs, with a darker one at 1.0 µs, where most rise again. SWDIO holds its two levels, with bands of strokes where it changes, just after 0, 0.5 µs and 1.0 µs. The key over it goes from 1 to 7,643, and the pointer on SWCLK's high level just past 0.5 µs reads "+506 ns from the anchor · 296 of 7,643 occurrences, 3.9 %"](img/viewer/persistence-day.webp)
 
 Each thing that's laid over the others is an occurrence, here one of 7,643 rises. Time counts from
 the anchor, at 0. The darker a trace is, the more of the occurrences pass there. Point at it for how
-many: here 296 of them were still high 554 ns after the rise. The shade is on a log scale, so a
+many: here 296 of them were still high 506 ns after the rise. The shade is on a log scale, so a
 single one still shows.
 
-It fills in from the start of the recording, and the key on the toolbar counts up as it goes. If it
+It fills in from the start of the recording, and the key over the plot counts up as it goes. If it
 lines up by decoded items, it waits for the decoder first. If a trace shares a row with others, the
 key says which is which.
 
@@ -726,14 +738,14 @@ When some of it is missing:
   capture. Open it with the recording it was made for.
 - **"The sidecar has problems, so the recording shows without what breaks a rule:"** The list under
   it says what to mend. If it says the sidecar is for another recording, you have the wrong one of
-  the two. If you're writing the sidecar yourself, its `recording_id` is the Content id under
-  Details.
+  the two. If you're writing the sidecar yourself, its `recording_id` is the Content id, which the
+  recording's name has under All details.
 - **"decode … does not bind: …"** The sidecar asks for a decoder that this tickwave doesn't have, or
   gives it a setting it doesn't take. A newer tickwave may have it. The other decoders carry on.
 - **A row says "unavailable to this version".** A newer tool wrote that channel. Open it in a newer
   tickwave.
 - **"persistence "…": the sidecar has no [[persistence]] table "…""** The link names a persistence
-  view that the sidecar doesn't have. The dropdown in the bar has those it does.
+  view that the sidecar doesn't have. The entry at the foot goes to those it does.
 - **"The decoders' change can't go into the sidecar: …"** You see the change, but it won't be saved.
   The rest of the line says why. Change the sidecar's `[[decode]]` tables by hand
   ([Decoding](../../ANNOTATIONS.md#decoding)).
@@ -754,8 +766,9 @@ steps.
 **How a view decodes.** A decoder has to start at the beginning, because what a bit means can depend
 on one long before it. So a view decodes the whole recording from its start, and draws the part on
 your screen ahead of that, pale and dashed. If the recording has a decode record, a copy of what the
-decoders found, there's nothing to wait for. The line over the plot says when it hasn't. For a long
-capture, [the command writes one](converter.md#writing-the-decode-into-the-recording).
+decoders found, there's nothing to wait for. A decoder's name says when it hasn't, as you point at
+it, and how far the decoder has come. For a long capture, [the command writes
+one](converter.md#writing-the-decode-into-the-recording).
 
 ## Where next
 

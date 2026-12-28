@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use escapement_tickwave_decode::{
-    Field, Id, Item, KindId, Label, LinkId, Schema, Status, Tick, Value,
+    Field, Id, Item, KindId, Label, LabelPiece, LinkId, LinkTo, Schema, Status, Tick, Value,
 };
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -34,6 +34,29 @@ impl Labels {
             .find(|(k, _)| *k == kind)
             .map_or_else(|| schema.labels(kind), |(_, l)| l.as_slice())
     }
+}
+
+/// The kinds that the labels of `schema`'s kinds `of` takes read a field of through a link.
+pub(crate) fn label_targets(schema: &Schema, of: impl Fn(KindId) -> bool) -> Vec<KindId> {
+    let mut out = vec![];
+    let kinds = schema.kinds.iter().enumerate();
+    for (_, k) in kinds.filter(|(n, _)| of(KindId(*n as u16))) {
+        for l in &k.labels {
+            for p in &l.0 {
+                let LabelPiece::Linked { link, .. } = p else {
+                    continue;
+                };
+                let to = k.links.get(usize::from(link.0)).map(|l| &l.to[..]);
+                if let Some([LinkTo::Own(n)]) = to
+                    && let Some(t) = schema.kind_id(n)
+                    && !out.contains(&t)
+                {
+                    out.push(t);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// What a view heads `item` with (`Schema::heading`), from the host's labels for its kind where

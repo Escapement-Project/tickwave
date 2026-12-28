@@ -35,7 +35,6 @@ pub const LIST: Place = Place("A list");
 pub const TEXT: Place = Place("A list as text");
 /// What each channel does from A to B.
 pub const TABLE: Place = Place("The list A to B");
-pub const STRETCH: Place = Place("The stretch of a long list");
 pub const FIND: Place = Place("The find's field");
 pub const NOTES: Place = Place("The list of notes");
 /// What the item selected holds, on its card.
@@ -431,7 +430,6 @@ pub static KEYS: Table = Table(&[
     ),
     keys(TABLE, PAGES, "scroll by a page"),
     keys(TABLE, ENDS, "scroll to the start, the end"),
-    keys(STRETCH, LEFT_RIGHT, "move it, faster with Shift"),
     keys(
         FIND,
         ENTER,

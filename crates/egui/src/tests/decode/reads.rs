@@ -6,7 +6,6 @@ use super::super::record::{self, JTAG, SPACING, decoded, swd_blocks};
 use super::*;
 use crate::decode::Listing;
 use escapement_tickwave_decode::{Id, Item, citation};
-use escapement_tickwave_present::decoding::SpanFor;
 use escapement_tickwave_present::decoding::{ReadOf, Search, SearchFor};
 use escapement_tickwave_present::find::Query;
 use escapement_tickwave_view::Bytes;
@@ -181,7 +180,7 @@ fn a_decode_whose_host_makes_its_reads_makes_none_and_decodes_the_same_from_the_
             per_second: 1e9,
         };
         run(&mut r, &asked, &noted, apart);
-        r.list_span(SpanFor::List, 0, span(200, 230)).unwrap();
+        r.list_span(0, span(200, 230)).unwrap();
         r.request_citation(&cited).unwrap();
         run(&mut r, &asked, &noted, apart);
         assert_eq!(r.listed(), Some(Listing::Listed));

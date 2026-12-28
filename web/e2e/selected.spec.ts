@@ -1,16 +1,16 @@
 // What is selected in a decoded view, on e2e/pages/view.html: SWD over the fixtures
 // scripts/generate.ts writes, with a decode record (decoding.record.tickwave) and without
 // (decoding.bundle.tickwave); an item in full in the shelf, the moves its links and its arrows
-// make, `selectedItem` set by citation, `decoders` and `tickwave-decode`, the toolbar as the page
-// scrolls, and the line on the decode record.
+// make, `selectedItem` set by citation, `decoders` and `tickwave-decode`, and what a decoder's name
+// says of the decode record.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { answered, holdable } from "./held-decode.ts";
-import { rowMiddle, traceMiddle } from "./rows.ts";
+import { recordSaid, rowMiddle, traceMiddle } from "./rows.ts";
 import { fromItemMenu, itemMenu, menuButton, menuItems } from "./menus.ts";
-import { arrow, details, openList, risen, shelf } from "./shelf.ts";
+import { arrow, details, risen, shelf } from "./shelf.ts";
 import type { LaneAnswer } from "../src/decode/protocol.ts";
 
 const VIEW = "/e2e/pages/view.html";
@@ -142,95 +142,6 @@ test.describe("on a phone", () => {
     expect(await shelf(view).evaluate((p) => p.getBoundingClientRect().top)).toBeGreaterThan(844 - 90);
   });
 });
-
-/** The box of the view's part `sel`, in the window. */
-const rectOf = (view: Locator, sel: string) => view.evaluate((v, s) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect().toJSON() as DOMRect, sel);
-
-test("the toolbar sticks under the page's offset while the plot is on screen, its height and controls as they were, and goes with the plot once its foot passes the toolbar's", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 700 });
-  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin-bottom: 1500px; --tickwave-toolbar-top: 40px")}`);
-  const [bar, fit] = [await rectOf(view, ".toolbar"), await rectOf(view, ".toolbar .menu-button")];
-  // The view's top 100 px past the offset: the toolbar at the offset, the plot still under it.
-  await page.evaluate((y) => window.scrollBy(0, y), bar.top - 40 + 100);
-  const stuck = await rectOf(view, ".toolbar");
-  expect([stuck.top, stuck.height]).toEqual([40, bar.height]);
-  expect((await rectOf(view, ".toolbar .menu-button")).top - stuck.top).toBe(fit.top - bar.top);
-  expect((await rectOf(view, ".plot")).bottom).toBeGreaterThan(stuck.bottom);
-  // The rows' foot 50 px past the toolbar's: the toolbar goes with it, hiding none of its rows.
-  await page.evaluate((y) => window.scrollBy(0, y), (await rectOf(view, ".scroll")).bottom - stuck.bottom + 50);
-  const [gone, plot] = [await rectOf(view, ".toolbar"), await rectOf(view, ".scroll")];
-  expect(gone.top).toBeLessThan(40);
-  expect(gone.bottom).toBeLessThanOrEqual(plot.bottom + 0.5);
-});
-
-test("the stuck toolbar has a hairline under it, taking no height: none at rest, there while rows pass under it, gone once the plot's foot carries it up", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 700 });
-  const style = "margin-bottom: 1500px; --tickwave-toolbar-top: 40px; --hair: rgb(200, 0, 0)";
-  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent(style)}`);
-  const shadow = () => view.evaluate((v) => getComputedStyle(v.shadowRoot!.querySelector(".toolbar")!).boxShadow);
-  const bar = await rectOf(view, ".toolbar");
-  expect(await shadow()).toBe("none");
-  await page.evaluate((y) => window.scrollBy(0, y), bar.top - 40 + 100);
-  await expect.poll(shadow).toContain("rgb(200, 0, 0)");
-  const stuck = await rectOf(view, ".toolbar");
-  expect([stuck.top, stuck.height]).toEqual([40, bar.height]);
-  await page.evaluate((y) => window.scrollBy(0, y), (await rectOf(view, ".plot")).bottom - stuck.bottom + 50);
-  await expect.poll(async () => (await rectOf(view, ".toolbar")).top).toBeLessThan(40);
-  await expect.poll(shadow).toBe("none");
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await expect.poll(async () => (await rectOf(view, ".toolbar")).top).toBe(bar.top);
-  await expect.poll(shadow).toBe("none");
-});
-
-test("--tickwave-toolbar-top: none keeps the toolbar in its place, top falling back to auto", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 700 });
-  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin-bottom: 1500px; --tickwave-toolbar-top: none")}`);
-  expect(await view.evaluate((v) => getComputedStyle(v.shadowRoot!.querySelector(".toolbar")!).top)).toBe("auto");
-  const bar = await rectOf(view, ".toolbar");
-  await page.evaluate((y) => window.scrollBy(0, y), bar.top + 100);
-  expect((await rectOf(view, ".toolbar")).top).toBeCloseTo(-100, 0);
-});
-
-test("the stuck toolbar takes the viewer's background, as a page sets it", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 700 });
-  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin-bottom: 1500px")}`);
-  await page.addStyleTag({ content: "body { background: rgb(250, 250, 250); } #v::part(viewer) { background: rgb(10, 20, 30); }" });
-  const bar = await rectOf(view, ".toolbar");
-  await page.evaluate((y) => window.scrollBy(0, y), bar.top + 100);
-  expect((await rectOf(view, ".toolbar")).top).toBe(0);
-  expect(await view.evaluate((v) => getComputedStyle(v.shadowRoot!.querySelector(".toolbar")!).backgroundColor)).toBe("rgb(10, 20, 30)");
-});
-
-// Narrower than where the recording takes the window, and the page scrolls.
-for (const [width, under] of [
-  [860, true],
-  [390, false],
-] as const) {
-  test(`on the Open page at ${width}, the toolbar ${under ? "sticks under the header" : "stays in its place, as the header scrolls away"}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 700 });
-    await page.goto(`/dist/site/open.html?src=fixtures/identify-swd.tickwave`);
-    const view = page.locator("tickwave-view");
-    await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
-    await settled(view);
-    // The header goes away, and the toolbar stops sticking under it, on the page's scroll event,
-    // which comes with the next frame: each reading waits for it.
-    const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-    await openList(view, "find");
-    await page.addStyleTag({ content: "body { padding-bottom: 1500px; }" });
-    await frames();
-    // Scrolled 20 px past where the toolbar would stick under the header, or at 390 past the
-    // toolbar itself: the plot, a short one, still under it. The project's base sheet keeps the
-    // toolbar in its place where the header scrolls away, since the header comes back over the
-    // window's top.
-    const header = await page.locator("header").evaluate((h) => h.getBoundingClientRect().height);
-    const bar = await rectOf(view, ".toolbar");
-    await page.evaluate((y) => window.scrollBy(0, y), bar.top - (under ? header : 0) + 20);
-    await frames();
-    const top = (await rectOf(view, ".toolbar")).top;
-    expect(top).toBeCloseTo(under ? await page.locator("header").evaluate((h) => h.getBoundingClientRect().bottom) : -20, 0);
-    expect((await rectOf(view, ".plot")).bottom).toBeGreaterThan((await rectOf(view, ".toolbar")).bottom);
-  });
-}
 
 test("the card's arrows step through the row of the selected item, moving the plot to an item off screen; a click on a track never moves it", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
@@ -427,43 +338,27 @@ test("decoders says where each analysis's result comes from, and tickwave-decode
   expect((await seen(page, "decodes")).length).toBe(2);
 });
 
-test("without a record, a line between the toolbar and the plot says so with the pass's progress, from the first frame, and stays as the pass finishes; with one, none", async ({ page }) => {
+test("without a record, a decoder's name says so on hover with the pass's progress, from the first frame; with one, it says nothing of it", async ({ page }) => {
   const record = await open(page, `src=${RECORD}`);
-  await expect(record.locator(".record-line")).toBeHidden();
+  expect(await recordSaid(record, "SWD")).toBe("");
 
   await page.goto("about:blank");
-  // Every frame from the first drawn: the line, and the view's height.
+  // What the decoder's name says in every frame from the first that has it.
   await page.addInitScript(() => {
-    const frames: [string, number][] = [];
+    const frames: string[] = [];
     (window as unknown as { frames: typeof frames }).frames = frames;
     const watch = () => {
       const v = document.querySelector("#v") as HTMLElement | null;
-      const root = v?.shadowRoot;
-      if (root && root.querySelector<HTMLCanvasElement>(".drawing")!.style.height !== "") {
-        const line = root.querySelector<HTMLElement>(".record-line")!;
-        frames.push([line.hidden ? "" : line.textContent!, v!.offsetHeight]);
-      }
+      const name = [...(v?.shadowRoot?.querySelectorAll<HTMLElement>(".track-name > button.name") ?? [])].find((b) => b.getAttribute("aria-label") === "SWD");
+      if (name) frames.push(name.title.split("\n").slice(1).join(" "));
       requestAnimationFrame(watch);
     };
     requestAnimationFrame(watch);
   });
   const plain = await open(page, `src=${BUNDLE}`);
-  const line = plain.locator(".record-line");
-  await expect(line).toHaveText("Decoded from the start, as the recording has no decode record", { timeout: 20_000 });
-  await expect(line).toHaveAttribute("title", "decode record: none; decoded");
-  await expect(line).not.toHaveAttribute("aria-live");
-  expect(await line.evaluate((l) => getComputedStyle(l).fontVariantNumeric)).toBe("tabular-nums");
-  const frames = await page.evaluate(() => (window as unknown as { frames: [string, number][] }).frames);
-  expect(frames[0][0]).toMatch(/^(Decoding from the start, \d+ %|Decoded from the start), as the recording has no decode record$/);
-  expect(new Set(frames.map(([, h]) => h)).size).toBe(1);
-  // Between the toolbar and the strip over the plot: the stage's, its column's laid out as its own.
-  const order = await plain.evaluate((v) => {
-    const flat = (e: Element): Element[] => [...e.children].flatMap((c) => (getComputedStyle(c).display === "contents" ? flat(c) : [c]));
-    return flat(v.shadowRoot!.querySelector(".stage")!).map((c) => c.className.split(" ")[0]);
-  });
-  expect(order.indexOf("record-line")).toBe(order.indexOf("toolbar") + 1);
-  expect(order.indexOf("over")).toBe(order.indexOf("record-line") + 1);
-  expect(order.indexOf("scroll")).toBe(order.indexOf("over") + 1);
+  await expect.poll(() => recordSaid(plain, "SWD"), { timeout: 20_000 }).toMatch(/^From the pass, as the recording has no decode record\. decoded: [\d,]+ items$/);
+  const frames = await page.evaluate(() => (window as unknown as { frames: string[] }).frames);
+  expect(frames[0]).toMatch(/^From the pass, as the recording has no decode record\. (decoding, \d+ %: [\d,]+ items so far|decoded: [\d,]+ items)$/);
 });
 
 const setItem = (view: Locator, to: string | { citation: string } | null) =>
@@ -1022,47 +917,37 @@ test("the ⋯ menu opens from its button by the arrows, moves by them, takes an 
     const a = v.shadowRoot!.activeElement as HTMLElement | null;
     return a?.getAttribute("role") === "menuitem" ? a.querySelector(".label")!.textContent : (a?.getAttribute("part") ?? null);
   });
-  for (const [place, first, last, name] of [
-    ["toolbar", "Zoom in", "Add decoder…", "More for the view"],
-  ] as const) {
-    const button = menuButton(view, place);
-    await expect(button).toHaveAccessibleName(name);
-    await expect(button).toHaveAttribute("aria-haspopup", "menu");
-    await button.focus();
-    await page.keyboard.press("ArrowDown");
-    await expect(button).toHaveAttribute("aria-expanded", "true");
-    await expect(view.locator(`[part~="${place}-menu"]`)).toHaveAttribute("role", "menu");
-    await expect(view.locator(`[part~="${place}-menu"]`)).toHaveAccessibleName(name);
-    const live = await menuItems(view, place).evaluateAll((es) => es.filter((e) => e.getAttribute("aria-disabled") !== "true").length);
-    if (live > 0) {
-      expect(await focused(), place).toBe(first);
-      await page.keyboard.press("End");
-      expect(await focused(), place).toBe(last);
-      await page.keyboard.press("ArrowDown");
-      expect(await focused(), place).toBe(first);
-    }
-    await page.keyboard.press("Escape");
-    await expect(button).toHaveAttribute("aria-expanded", "false");
-    await expect(button).toBeFocused();
-    await page.keyboard.press("ArrowUp");
-    if (live > 0) expect(await focused(), place).toBe(last);
-    await page.keyboard.press("Escape");
-  }
-  // The toolbar's items name their keys, and Enter takes one: Zoom in narrows the window.
-  await menuButton(view, "toolbar").focus();
+  const [button, menu] = [menuButton(view, "corner"), view.locator('[part~="corner-menu"]')];
+  const [first, last] = ["Save a picture of this window", "Keys"];
+  await expect(button).toHaveAccessibleName("More for the view");
+  await expect(button).toHaveAttribute("aria-haspopup", "menu");
+  await button.focus();
   await page.keyboard.press("ArrowDown");
-  expect(await menuItems(view, "toolbar").evaluateAll((es) => es.map((e) => e.getAttribute("aria-keyshortcuts")))).toEqual(["ArrowUp", "ArrowDown", null, null, null]);
-  expect(await menuItems(view, "toolbar").locator(".keys").allTextContents()).toEqual(["↑", "↓"]);
-  const before = await win(view);
-  expect(await focused()).toBe("Zoom in");
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await expect(menu).toHaveAttribute("role", "menu");
+  await expect(menu).toHaveAccessibleName("More for the view");
+  expect(await focused()).toBe(first);
+  await page.keyboard.press("End");
+  expect(await focused()).toBe(last);
+  await page.keyboard.press("ArrowDown");
+  expect(await focused()).toBe(first);
+  await page.keyboard.press("Escape");
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  await expect(button).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  expect(await focused()).toBe(last);
+  // Its item names its key, and Enter takes it.
+  expect(await menuItems(view, "corner").last().evaluate((e) => [e.getAttribute("aria-keyshortcuts"), e.querySelector(".keys")?.textContent])).toEqual(["?", "?"]);
   await page.keyboard.press("Enter");
-  await expect(menuButton(view, "toolbar")).toHaveAttribute("aria-expanded", "false");
-  await expect(menuButton(view, "toolbar")).toBeFocused();
-  await expect.poll(async () => { const w = await win(view); return w.end - w.start; }).toBeLessThan(before.end - before.start);
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  await expect(view.locator('[part~="keys-dialog"]')).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(view.locator('[part~="keys-dialog"]')).toBeHidden();
+  await expect(button).toBeFocused();
   // A press off the menu closes it.
-  await menuButton(view, "toolbar").click();
+  await button.click();
   await page.mouse.click(5, 5);
-  await expect(menuButton(view, "toolbar")).toHaveAttribute("aria-expanded", "false");
+  await expect(button).toHaveAttribute("aria-expanded", "false");
 });
 
 test.describe("at 390, every menu", () => {
@@ -1078,8 +963,8 @@ test.describe("at 390, every menu", () => {
       const rect = () => view.evaluate((v, s) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect().toJSON() as DOMRect, sel);
       await expect.poll(async () => { const r = await rect(); return r.width > 0 && r.left >= viewer.left && r.right <= viewer.right; }, { message: sel }).toBe(true);
     };
-    await menuButton(view, "toolbar").click();
-    await inside('[part~="toolbar-menu"]');
+    await menuButton(view, "corner").click();
+    await inside('[part~="corner-menu"]');
     await page.keyboard.press("Escape");
     await risen(view);
     await itemMenu(view);
@@ -1110,35 +995,19 @@ test("a span dragged over a decoded track starts on the channels' edge near it",
   await expect.poll(() => view.evaluate((v) => (v as unknown as { selection: { start: number } | null }).selection?.start)).toBe(start);
 });
 
-test("a recipe the page sets that the record no longer gives whole has its line on the record in place once the view settles, and nothing moves after", async ({ page }) => {
+test("a recipe the page sets that the record no longer gives whole moves nothing, and each decoder's name says what the record gives of it", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const sessions = '[[decode]]\nid = "sessions"\ndecoder = "swd-sessions"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n';
   const view = await open(page, `src=${RECORD}&window=377000000%20379000000`);
-  const placed = () =>
-    view.evaluate((v) => {
-      const line = v.shadowRoot!.querySelector<HTMLElement>(".record-line")!;
-      const plot = v.shadowRoot!.querySelector(".plot")!.getBoundingClientRect();
-      return { shown: !line.hidden && line.style.visibility !== "hidden", plot: Math.round(plot.top) };
-    });
-  const before = await placed();
-  expect(before.shown).toBe(false);
-  // Whether the line is laid out as the view says the change is made.
-  await view.evaluate((v) => {
-    v.addEventListener("tickwave-decode", () => {
-      const line = v.shadowRoot!.querySelector<HTMLElement>(".record-line")!;
-      (window as unknown as { lined: boolean[] }).lined = [...((window as unknown as { lined?: boolean[] }).lined ?? []), !line.hidden && line.style.visibility !== "hidden"];
-    });
-  });
+  const top = () => view.evaluate((v) => v.shadowRoot!.querySelector(".plot")!.getBoundingClientRect().top);
+  const before = await top();
   const recipe = await view.evaluate((v) => (v as unknown as { recipe: string }).recipe);
   await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), `${recipe}\n${sessions}`);
   await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(2);
-  expect(await page.evaluate(() => (window as unknown as { lined: boolean[] }).lined[0]), "laid out with the change").toBe(true);
   await settled(view);
-  const at = await placed();
-  expect(at.shown, "the line on the record, with the change").toBe(true);
-  expect(at.plot).toBeGreaterThan(before.plot);
-  await page.waitForTimeout(400);
-  expect(await placed()).toEqual(at);
+  expect(await recordSaid(view, "SWD")).toMatch(/^Its counts from the decode record, its items from the pass, as the decode record was made for other settings\. /);
+  expect(await recordSaid(view, "SWD sessions")).toMatch(/^From the pass, /);
+  expect(await top()).toBe(before);
 });
 
 async function openPending(page: Page) {
@@ -1235,6 +1104,8 @@ async function heldAnswer(page: Page, answer: () => void) {
   await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), { ...READ, end: READ.end + 100 });
   await expect(page.locator("body")).toHaveAttribute("data-held", "");
   await settled(view);
+  // The card tells a screen reader its heading a while after it shows it.
+  await expect(view.locator(".card:not(.kept) > .told")).not.toBeEmpty();
   await view.evaluate((v) => {
     const w = window as unknown as { draws: number; drawsBefore: number; changed: Node[]; itemBefore: unknown };
     w.drawsBefore = w.draws;

@@ -22,22 +22,24 @@ import type {
   FoundPage,
   FromDecodeWorker,
   GroupKey,
+  ItemAt,
   ItemKey,
   LaneAnswer,
+  ListAsk,
   ListPage,
+  Listed,
   MomentAnswer,
   Narrowed,
   PlacedKey,
   RowsOf,
+  RowsRead,
   Shape,
   PersistGiven,
   PersistGrid,
   PersistLook,
   Ranked,
   Selected,
-  SpanListed,
   Stretch,
-  Tally,
   TextPage,
   TypedOf,
 } from "./protocol.ts";
@@ -236,24 +238,29 @@ export class Decoding {
     return call({ op: "stretch", key: this.key, analysis, kind, at, next }, signal);
   }
 
-  /** Rows `rows` of analysis `analysis`'s List: over the span `listSpan` decoded where `span`,
-   * else over the window. */
-  list(
-    analysis: number,
-    hidden: readonly number[],
-    conditions: boolean,
-    rows: readonly [number, number],
-    item: ItemKey | null = null,
-    span = false,
-    signal?: AbortSignal,
-  ): Promise<ListPage> {
-    return call({ op: "list", key: this.key, analysis, hidden, conditions, rows, item, span }, signal);
+  /** The items of analysis `analysis` that meet the window, its kinds `hidden` left out. */
+  items(analysis: number, hidden: readonly number[], signal?: AbortSignal): Promise<ItemAt[]> {
+    return call({ op: "items", key: this.key, analysis, hidden }, signal);
   }
 
-  /** Has analysis `analysis`'s chain decode `span` for the List, or for the Text where `text`, or
-   * with null lets it go. */
-  listSpan(analysis: number, span: readonly [number, number] | null, text = false, signal?: AbortSignal): Promise<SpanListed> {
-    return call({ op: "listSpan", key: this.key, text, analysis, span }, signal);
+  /** Has a list as `ask` says, or with null none: where it stands once its rows are there, or null
+   * where another was asked for since. */
+  listOn(ask: ListAsk | null, signal?: AbortSignal): Promise<Listed | null> {
+    return call({ op: "listOn", key: this.key, ask }, signal);
+  }
+
+  /** Rows `rows` of part `n` of the list, and the row of `item`; null where it has no such part. */
+  list(n: number, rows: readonly [number, number], item: ItemKey | null = null, signal?: AbortSignal): Promise<ListPage | null> {
+    return call({ op: "list", key: this.key, n, rows, item }, signal);
+  }
+
+  listCounts(columns: number, signal?: AbortSignal): Promise<Float64Array> {
+    return call({ op: "listCounts", key: this.key, columns }, signal);
+  }
+
+  /** The next of all the list's rows for a file, from its first with "begin". */
+  listAll(go: "begin" | "on" | "stop", signal?: AbortSignal): Promise<RowsRead | null> {
+    return call({ op: "listAll", key: this.key, go }, signal);
   }
 
   /** Finds what `typed` spells among every analysis's items, with `notes`, where each note starts
@@ -278,19 +285,15 @@ export class Decoding {
     return call({ op: "spans", key: this.key, of }, signal);
   }
 
-  tally(analysis: number, columns: number, signal?: AbortSignal): Promise<Tally | null> {
-    return call({ op: "tally", key: this.key, analysis, columns }, signal);
-  }
-
   /** What stands at the view's foot, now and in each push of the progress from here on. */
   foot(notes: number, mayWrite: boolean): Promise<FootEntry[]> {
     return call({ op: "foot", key: this.key, notes, mayWrite });
   }
 
-  /** Rows `lines` of analysis `analysis`'s text, each line as rows of `columns` characters at most
-   * (0: a row a line). */
-  text(analysis: number, kind: number, lines: readonly [number, number], columns: number, signal?: AbortSignal): Promise<TextPage> {
-    return call({ op: "text", key: this.key, analysis, kind, lines, columns }, signal);
+  /** Rows `rows` of the text of part `n` of the list, each line as rows of `columns` characters at most
+   * (0: a row a line); null where it has no such part. */
+  text(n: number, rows: readonly [number, number], columns: number, signal?: AbortSignal): Promise<TextPage | null> {
+    return call({ op: "text", key: this.key, n, rows, columns }, signal);
   }
 
   aliasState(alias: string): Promise<AliasState | null> {

@@ -16,20 +16,49 @@
   if (asked.has("src")) document.documentElement.classList.add("opened");
 }
 </script>
-<div class="bar">
-  <span id="bar-open"></span>
-  <span id="adding" class="adding of-stage"><span class="split"><label class="button" title="Add a capture or recording to merge with this one, on one time axis. You can drop them on the recording too.">Add…<input id="add-files" type="file" multiple></label><span id="add-more"></span></span><input id="add-folder" type="file" webkitdirectory hidden></span>
-  <span id="saving" class="saving of-stage" hidden><button id="save" type="button" class="button primary"></button><span id="stage-more"></span></span>
-  <p class="shown of-stage"><b id="shown-name"></b> <span id="shown-facts" class="quiet"></span></p>
-  <span id="took" class="quiet of-stage"></span>
-  <span id="tables" class="tables of-stage" hidden><label for="table">Persistence view</label> <select id="table"></select></span>
-  <span id="edit-state" class="quiet of-stage" aria-live="polite"></span>
-  <button id="show-channels" type="button" class="button of-stage" aria-controls="settings" aria-expanded="true" hidden>Channels</button>
-  <button id="edit" type="button" class="button of-stage" aria-controls="editor" aria-expanded="false"><span class="swap"><span>Edit annotations</span><span class="off">Stop editing</span></span></button>
-  <span id="read-mark" class="read-mark of-stage" role="img"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.5 8Q8 .5 14.5 8 8 15.5 1.5 8Z" fill="none" stroke="currentColor" stroke-width="1.25"/><circle cx="8" cy="8" r="1.75" fill="currentColor"/></svg></span>
-  <details class="details drop-down of-stage"><summary class="button">Details</summary><div class="sheet"><dl id="facts" class="facts"></dl></div></details>
-  <details class="share-by drop-down of-stage"><summary class="button">Share</summary><div class="sheet"><p id="share" class="share"></p></div></details>
+<div id="corner" hidden>
+  <div id="corner-name" class="corner-name">
+    <button id="name" type="button" class="name mark" aria-haspopup="dialog" aria-expanded="false" aria-controls="about"><span id="shown-name"></span><i class="dot"></i></button>
+    <button id="read-mark" type="button" class="read-mark mark" aria-haspopup="dialog" aria-expanded="false" aria-controls="read-by"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.5 8Q8 .5 14.5 8 8 15.5 1.5 8Z" fill="none" stroke="currentColor" stroke-width="1.25"/><circle cx="8" cy="8" r="1.75" fill="currentColor"/></svg></button>
+    <span class="saving"><span id="edit-state" aria-live="polite"></span><span class="split"><button id="save" type="button" class="button primary" hidden>Save</button><span id="stage-more"></span></span></span>
+  </div>
+  <div id="corner-send" class="corner-send"><button id="send" type="button" class="mark" aria-label="Send it" title="Send it" aria-haspopup="dialog" aria-expanded="false" aria-controls="sending"></button></div>
 </div>
+<div id="about" class="pop" role="dialog" aria-labelledby="about-name" tabindex="-1" hidden>
+  <div class="top"><h2 id="about-name"></h2></div>
+  <dl id="brief" class="facts"></dl>
+  <p id="record-line" class="quiet" hidden></p>
+  <details class="all"><summary>All details</summary><dl id="facts" class="facts"></dl></details>
+  <div id="entries" class="entries"></div>
+  <p class="links"><a href="docs/viewer.html" target="_blank" rel="noopener">Documentation</a> <a href="./" target="_blank" rel="noopener">About tickwave</a></p>
+</div>
+<div id="another" class="pop wide" role="dialog" aria-label="Open another" tabindex="-1" hidden><div class="top"><h2>Open another</h2></div></div>
+<div id="read-by" class="pop" role="dialog" aria-label="Read by a program" tabindex="-1" hidden><div class="top"><h2>Read by a program</h2></div><p id="read-said"></p></div>
+<div id="sending" class="pop send" role="dialog" aria-labelledby="sending-title" tabindex="-1" hidden>
+  <div class="top"><h2 id="sending-title">Send it</h2></div>
+  <div class="ways">
+    <div id="by-link">
+      <svg viewBox="0 0 120 44" class="pic" aria-hidden="true"><path d="M4 30h14v-9h8v9h12v-9h6v9h22v-9h9v9h12v-9h7v9h22"/><rect x="42" y="11" width="30" height="26" rx="2.5"/><path class="noted left gone" d="M48 8V4h18v4"/><path class="noted left" d="M52.5 1.5l9 9M61.5 1.5l-9 9"/><path class="noted none" d="M12 40 108 4"/></svg>
+      <b>A link to this window</b>
+      <a id="share"></a>
+      <span id="link-says" class="quiet"></span>
+      <button id="copy-link" type="button" class="button"></button>
+    </div>
+    <div>
+      <svg viewBox="0 0 120 44" class="pic" aria-hidden="true"><path class="paper" d="M22 2h62l14 11v29H22z"/><path d="M30 34h10v-8h7v8h10v-8h6v8h15v-8h8v8h5"/><path class="noted along" d="M34 19v-4h16v4M58 19v-4h22v4"/></svg>
+      <b id="file-name"></b>
+      <span id="file-says" class="quiet"></span>
+      <button id="send-file" type="button" class="button primary"></button>
+    </div>
+  </div>
+  <div id="send-more" class="entries"></div>
+</div>
+<input id="add-files" type="file" multiple hidden aria-label="Add a recording to this one"><input id="add-folder" type="file" webkitdirectory hidden aria-label="Add a Logic 2 export to this one"><input id="setup-files" type="file" multiple accept=".tickwave,.toml,.jsonl" hidden aria-label="Take names and decoders from a recording">
+
+<fieldset id="pick" class="pick" hidden>
+  <legend id="pick-title"></legend>
+  <div id="pick-list"></div>
+</fieldset>
 
 <div id="forms">
 <details id="opener" class="opener drop-down" open>
@@ -65,27 +94,23 @@
   <p id="attached-share" class="share"></p>
 </section>
 
-<fieldset id="pick" class="pick" hidden>
-  <legend id="pick-title"></legend>
-  <div id="pick-list"></div>
-</fieldset>
-
+<div id="told" class="told">
 <div id="problem" class="problem" role="alert" hidden></div>
-
-
+<div id="found" class="found" role="status" hidden></div>
 <section id="running" class="running" aria-live="polite" hidden>
   <p><span id="pass"></span> <span id="count" class="quiet"></span></p>
   <progress id="bar"></progress>
   <p><button id="cancel" type="button" class="button">Cancel</button></p>
 </section>
+</div>
 
 <section id="stage" class="stage" aria-label="The recording" hidden>
-  <p id="found" class="found quiet" hidden></p>
   <div id="view"></div>
   <div class="side">
   <form id="settings" class="settings" aria-label="Channels" hidden>
     <h2 id="source"></h2>
     <p id="source-facts" class="quiet"></p>
+    <p id="took" class="quiet"></p>
     <p id="skipped" class="quiet" hidden></p>
     <p id="setup-said" class="quiet" aria-live="polite" hidden></p>
     <p><button id="take-all" type="button" class="button"><span class="swap"><span>Take none</span><span class="off">Take all</span></span></button></p>
@@ -119,10 +144,7 @@
     </details>
   </form>
   <section id="editor" class="editor" aria-labelledby="editor-title" hidden>
-    <h2 id="editor-title">Annotations</h2>
-    <p class="editor-save"><span class="split"><button id="sidecar-save" type="button" class="button" hidden></button><span id="sidecar-more"></span></span> <span id="sidecar-name" class="quiet"></span></p>
-    <p><button id="note-new" type="button" class="button">New annotation</button> <span class="quiet">from A to B, or at A alone, else about what is selected</span></p>
-    <div id="editor-problem" class="problem" role="alert" hidden></div>
+    <h2 id="editor-title">The notes in the file, in its order</h2>
     <ol id="notes" class="notes" aria-label="The sidecar's annotations, in its order"></ol>
   </section>
   </div>

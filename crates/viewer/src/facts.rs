@@ -1,5 +1,5 @@
-//! A recording's details as the Open page lists them under "Recording details" (site/facts.ts): a
-//! label and a value a row, both held to testdata/view/facts.json.
+//! A recording's details as the Open page lists them under "All details" (site/facts.ts): a label
+//! and a value a row, both held to testdata/view/facts.json.
 
 use std::collections::BTreeMap;
 

@@ -2388,8 +2388,14 @@ fn escape_in_the_shelf_gives_the_plot_the_focus() {
     assert!(!plot(&h));
     escape(&mut h);
     assert!(plot(&h), "from a button");
-    let row = h.get_all_by_role(Role::ListBoxOption).next().unwrap();
-    row.click();
+    let row = || by().role(Role::ListBoxOption);
+    let t = Instant::now();
+    while h.query_all(row()).next().is_none() {
+        assert!(t.elapsed() < Duration::from_secs(20), "never listed");
+        h.step();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    h.get_all(row()).next().unwrap().click();
     h.run_steps(2);
     let focused = h.query(by().predicate(|n| n.is_focused()));
     assert_eq!(
@@ -4224,11 +4230,16 @@ fn a_list_has_all_there_is_and_keeps_to_the_span_the_reader_says() {
 /// What a decoder's chain gives where a list holds too few to have them all: SWD's fixture with
 /// `at_most` of them, SWD's list open.
 fn too_many(at_most: u64) -> Harness<'static, Configuring> {
+    too_many_over(0..open().length(), at_most)
+}
+
+/// `too_many`, its list opened over `window`.
+fn too_many_over(window: Range<i64>, at_most: u64) -> Harness<'static, Configuring> {
     let options = DecodeOptions {
         list_at_most: at_most,
         ..DecodeOptions::default()
     };
-    let mut h = configuring_with(SWD, 0..open().length(), options);
+    let mut h = configuring_with(SWD, window, options);
     stepped(&mut h, "decoded", finished);
     let swd = List::Decoder("swd".to_owned());
     h.state_mut().shelf.open(Some(swd));
@@ -4236,51 +4247,363 @@ fn too_many(at_most: u64) -> Harness<'static, Configuring> {
     h
 }
 
-/// Where there are more than a list holds it says how many there are of each kind, and lists the
-/// stretch that fits, decoded for it alone.
-#[test]
-fn more_than_a_list_holds_are_counted_and_a_stretch_that_fits_is_listed() {
-    use egui::accesskit::Role;
-    use egui_kittest::kittest::by;
-    let mut h = too_many(100);
-    assert!(listed(&h.state().decode, 0).is_none(), "nothing decoded");
-    let all = kept();
-    let held = |id: &str| all.store(all.index(id).unwrap()).items().len() as u64;
-    let drawn = super::texts_of(&h.output().shapes);
-    let whole = escapement_tickwave_decode::grouped(held("swd") + held("adi"));
-    for says in ["a list holds 100", &*whole, "all"] {
-        assert!(drawn.iter().any(|t| t == says), "{says}: {drawn:?}");
-    }
-    h.get(by().role(Role::Button).label_contains("List "))
-        .click();
-    stepped(&mut h, "listed", |d| listed(d, 0).is_some());
-    h.run_steps(4);
-    let axis = match &h.state().decode.lock().phase {
-        Phase::Running(r) => r.list_axis().cloned().unwrap(),
-        _ => unreachable!(),
+/// The span decoded for the list, once it is and stays that.
+fn part_of(h: &mut Harness<'_, Configuring>) -> Range<i64> {
+    let (mut was, mut same) = (None, 0);
+    let now = |d: &Decode| match &d.lock().phase {
+        Phase::Running(r) => {
+            let listed = r.listed() == Some(escapement_tickwave_present::decoding::Listing::Listed);
+            r.list_axis().cloned().filter(|_| listed)
+        }
+        _ => None,
     };
-    let ours = listed(&h.state().decode, 0).unwrap();
-    assert_eq!(ours, meeting(&axis));
-    assert!((1..=100).contains(&ours.len()), "{} of them", ours.len());
-    assert!(axis.end - axis.start < open().length(), "{axis:?}");
-    assert!(!rows(&h).is_empty(), "its rows");
+    let t = Instant::now();
+    while same < 8 {
+        h.step();
+        let at = now(&h.state().decode);
+        same = if at.is_some() && at == was {
+            same + 1
+        } else {
+            0
+        };
+        was = at;
+        assert!(t.elapsed() < Duration::from_secs(20), "never settled");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    was.unwrap()
 }
 
-/// Where there are more than a list holds, a stretch from A to B that fits is decoded for the list
-/// alone.
+/// How many rows a list of a chain that isn't held whole has, before it has some of them alone.
+/// Two thirds of the fixture's 175 transfers are more.
+const MOST: u64 = 60;
+
+/// Turns the wheel by so many points where the pointer is.
+fn wheel(h: &mut Harness<'_, Configuring>, by: f32) {
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, by),
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::NONE,
+        source: egui::MouseWheelSource::Wheel,
+    });
+}
+
+/// A list too long to have all its rows opens at the window's own with nothing pressed, and says how
+/// many there are. The wheel goes through all of them, each once and in order, and only some of them
+/// are ever decoded for it.
+#[test]
+fn a_list_too_long_to_hold_is_scrolled_from_end_to_end() {
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let mut h = too_many(MOST);
+    let first = part_of(&mut h);
+    assert!(first.end < open().length() / 2 + transfers[0].1.start / 2 || first.start > 0);
+    let count = escapement_tickwave_decode::grouped(transfers.len() as u64);
+    let drawn = super::texts_of(&h.output().shapes);
+    assert!(drawn.contains(&count), "{count}: {drawn:?}");
+    assert!(!rows(&h).is_empty(), "with nothing pressed");
+    // To its first row, then on by less than what is in sight.
+    let mut seen: Vec<String> = Vec::new();
+    let place = h
+        .get_by_role(egui::accesskit::Role::ListBox)
+        .rect()
+        .center();
+    h.hover_at(place);
+    for _ in 0..2_000 {
+        part_of(&mut h);
+        let shown = rows(&h);
+        assert!(!shown.is_empty());
+        for (at, says) in &shown {
+            // Of one only partly in sight, whole in the next.
+            if !seen.contains(says) {
+                assert!(seen.is_empty() || at.top() > shown[0].0.top() || seen.len() == 1);
+                seen.push(says.clone());
+            }
+        }
+        if seen.len() == transfers.len() {
+            break;
+        }
+        wheel(&mut h, -80.0);
+        h.run_steps(12);
+        let held = listed(&h.state().decode, 0).map_or(0, |ids| ids.len());
+        assert!(held as u64 <= MOST, "{held}");
+    }
+    assert_eq!(seen.len(), transfers.len());
+    let time = |s: &String| s.split_whitespace().next().unwrap().parse::<f64>().unwrap();
+    assert!(
+        seen.windows(2).all(|w| time(&w[0]) <= time(&w[1])),
+        "in order"
+    );
+}
+
+/// The rows in sight stay where they are as others are decoded around them.
+#[test]
+fn the_rows_in_sight_stand_as_others_come() {
+    let mut h = too_many(MOST);
+    let mut was = part_of(&mut h);
+    let place = h
+        .get_by_role(egui::accesskit::Role::ListBox)
+        .rect()
+        .center();
+    h.hover_at(place);
+    let mut others = 0;
+    for _ in 0..60 {
+        wheel(&mut h, -60.0);
+        h.run_steps(12);
+        let before = rows(&h);
+        let now = part_of(&mut h);
+        others += usize::from(now != was);
+        was = now;
+        let after = rows(&h);
+        let moved = |(at, says): &(egui::Rect, String)| {
+            let still = after.iter().find(|(_, now)| now == says);
+            still.is_none_or(|(now, _)| (now.top() - at.top()).abs() > 0.6)
+        };
+        let gone: Vec<_> = before.iter().filter(|row| moved(row)).collect();
+        assert!(gone.is_empty(), "{gone:?} of {before:?}, {after:?}");
+    }
+    assert!(others > 2, "others came: {others}");
+}
+
+/// Home and End go to such a list's ends, whose rows are decoded then, and the arrows go on from
+/// there; N goes to the next item though its row is in another part; and an item selected elsewhere
+/// comes into sight.
+#[test]
+fn the_keys_go_through_a_list_too_long_to_hold() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::by;
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let mut h = too_many(MOST);
+    part_of(&mut h);
+    let selected = |h: &Harness<'_, Configuring>| {
+        let (_, id) = h.state().decoded.chosen.selected.unwrap();
+        transfers.iter().position(|(t, _)| *t == id).unwrap()
+    };
+    h.get(by().role(Role::ListBox)).focus();
+    h.run_steps(2);
+    let last = transfers.len() - 1;
+    for (key, n) in [
+        (egui::Key::End, last),
+        (egui::Key::ArrowUp, last - 1),
+        (egui::Key::Home, 0),
+        (egui::Key::ArrowDown, 1),
+    ] {
+        h.key_press(key);
+        h.run_steps(2);
+        part_of(&mut h);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert_eq!(selected(&h), n, "{key:?}");
+        h.get(by().role(Role::ListBox)).focus();
+        h.run_steps(2);
+    }
+    for n in 2..MOST as usize + 20 {
+        h.key_press(egui::Key::N);
+        h.run_steps(3);
+        part_of(&mut h);
+        assert_eq!(selected(&h), n, "N");
+    }
+    // One selected on the plot, far from the rows there are.
+    h.state_mut().decoded.chosen.selected = Some((0, transfers[last - 3].0));
+    h.run_steps(3);
+    part_of(&mut h);
+    let on = h.query_all_by_role(Role::ListBoxOption);
+    use egui_kittest::kittest::NodeT;
+    let on = on.filter(|n| n.accesskit_node().is_selected() == Some(true));
+    assert_eq!(on.count(), 1, "its row is in sight");
+}
+
+/// The parts of a transfer are counted together, and few of them may be of one kind: its list reads
+/// on until it has some, and fills all the same.
+#[test]
+fn a_long_list_of_a_kind_that_few_are_of_has_its_rows() {
+    // Over a stretch with none, in a low shelf.
+    let mut h = too_many_over(385_500_000..400_000_000, 80);
+    h.state_mut().shelf.set_height(Some(190.0));
+    h.run_steps(3);
+    kinds(&mut h, "turnaround");
+    kinds(&mut h, "transfer");
+    part_of(&mut h);
+    let has = |at: &Range<i64>| {
+        let every = of_kind(escapement_tickwave_decoders::swd::TURNAROUND_PART);
+        every.iter().filter(|(_, i)| at.contains(&i.start)).count()
+    };
+    let (asked, reaches) = match &h.state().decode.lock().phase {
+        Phase::Running(r) => (r.list_axis().cloned(), r.list_reaches().cloned()),
+        _ => unreachable!("it decodes"),
+    };
+    let (asked, reaches) = (has(&asked.unwrap()), has(&reaches.unwrap()));
+    assert!(asked < reaches, "it had enough: {asked} of {reaches}");
+    let shown = rows(&h);
+    let there = shown.iter().filter(|(_, says)| says.contains("Turnaround"));
+    assert!(there.count() > 3, "{shown:?}");
+}
+
+/// Dragged by its bar, such a list says about when the rows are that aren't there, and has them once
+/// the pointer rests.
+#[test]
+fn a_long_lists_bar_goes_anywhere_in_it() {
+    use egui_kittest::kittest::by;
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
+    let mut h = too_many(MOST);
+    part_of(&mut h);
+    let bar = by()
+        .role(egui::accesskit::Role::Slider)
+        .label("Where in the list");
+    let bar = h.get(bar).rect();
+    h.drag_at(egui::pos2(bar.center().x, bar.top() + 2.0));
+    h.run_steps(2);
+    h.hover_at(bar.center_bottom());
+    h.run_steps(1);
+    h.drop_at(bar.center_bottom());
+    h.run_steps(2);
+    let part = part_of(&mut h);
+    assert_eq!(part.end, open().length());
+    let (last, says) = rows(&h).pop().unwrap();
+    let start = transfers.last().unwrap().1.start;
+    assert!(part.contains(&start) && last.bottom() <= bar.bottom() + 0.6);
+    let time = escapement_tickwave_present::time(
+        &escapement_tickwave_view::format::mapping::Mapping::IDENTITY,
+        open().timebase(),
+        start,
+    );
+    assert!(says.trim_start().starts_with(&time), "{says}: {time}");
+}
+
+/// What the open list saves, all of it once that is read.
+fn saved(h: &mut Harness<'_, Configuring>) -> crate::shelf::Export {
+    h.state_mut().shelf.enable_export(true);
+    h.run_steps(2);
+    h.get_by_label("Save what it shows…").click();
+    let t = Instant::now();
+    loop {
+        h.step();
+        if let Some(export) = h.state_mut().shelf.take_export() {
+            return export;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "never saved");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Saved or copied, a list too long to have all its rows gives them all, as one that has them does.
+#[test]
+fn a_list_too_long_to_hold_saves_all_its_rows() {
+    let mut whole = too_many(u64::MAX);
+    list(&mut whole, "swd");
+    let want = saved(&mut whole);
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER).len();
+    assert_eq!(want.text.lines().count(), transfers + 1);
+    let mut h = too_many(MOST);
+    part_of(&mut h);
+    let shown = rows(&h);
+    let got = saved(&mut h);
+    assert_eq!((&got.filename, &got.text), (&want.filename, &want.text));
+    h.run_steps(3);
+    assert_eq!(rows(&h), shown, "the list stands as it was");
+    let name = |h: &Harness<'_, Configuring>, n| h.query_by_label_contains(n).is_some();
+    assert!(name(&h, "Save what it shows…") && !name(&h, "Stop saving"));
+    h.get_by_label("Copy what it shows").click();
+    let t = Instant::now();
+    let copied = loop {
+        h.step();
+        let out = h
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|c| match c {
+                egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            });
+        if let Some(text) = out {
+            break text;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "never copied");
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert_eq!(copied, want.text);
+
+    // Another list opened meanwhile saves nothing, and has nothing to stop.
+    h.get_by_label("Save what it shows…").click();
+    h.step();
+    h.state_mut().shelf.open(Some(List::Notes));
+    h.run_steps(3);
+    assert!(h.state_mut().shelf.take_export().is_none());
+    list(&mut h, "swd");
+    part_of(&mut h);
+    assert!(name(&h, "Save what it shows…") && !name(&h, "Stop saving"));
+}
+
+/// A long text goes by its lines, the first and the last of them whole, and is saved whole.
+#[test]
+fn a_text_too_long_to_hold_goes_by_its_lines() {
+    let lines = (0..300).map(|n| format!("line {n:04} of the log\r\n"));
+    // The last of them never ends.
+    let sent: String = lines.chain(["> ".to_owned()]).collect();
+    let end = 700_000_000;
+    let open = |most: u64| {
+        let options = DecodeOptions {
+            list_at_most: most,
+            ..DecodeOptions::default()
+        };
+        let (mut h, dir) = uart_with(&sent, end, UART_TX, options);
+        stepped(&mut h, "decoded", finished);
+        (h, dir)
+    };
+    let (mut whole, _dir) = open(u64::MAX);
+    reads_as(&mut whole, "tx", &["line 0003 of the log"]);
+    let want = saved(&mut whole);
+    assert_eq!(want.text.lines().count(), 301);
+    assert!(want.text.ends_with("> \n"), "{:?}", want.text);
+    let (mut h, _dir) = open(2_000);
+    reads_as(&mut h, "tx", &["line 0003 of the log"]);
+    part_of(&mut h);
+    let has = |h: &Harness<'_, Configuring>, line| h.query_by_label_contains(line).is_some();
+    assert!(has(&h, "line 0000 of the log") && !has(&h, "line 0299"));
+    let bytes = escapement_tickwave_decode::grouped(sent.len() as u64);
+    let drawn = super::texts_of(&h.output().shapes);
+    assert!(drawn.contains(&format!("{bytes} bytes")), "{drawn:?}");
+    h.get_by_label("Lines").focus();
+    h.run_steps(2);
+    for (key, line) in [
+        (egui::Key::End, "line 0299 of"),
+        (egui::Key::Home, "line 0000 of"),
+    ] {
+        h.key_press(key);
+        h.run_steps(2);
+        part_of(&mut h);
+        assert!(has(&h, line), "{key:?}");
+    }
+    // Down by pages, no line is left out or cut in two where one part ends.
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..40 {
+        part_of(&mut h);
+        use egui_kittest::kittest::NodeT;
+        for n in h.query_all_by_label_contains(" of the log\\n") {
+            let said = n.accesskit_node().label().unwrap();
+            seen.insert(said.split("line ").nth(1).unwrap()[..4].to_owned());
+        }
+        h.key_press(egui::Key::PageDown);
+        h.run_steps(2);
+    }
+    assert_eq!(seen.len(), 300, "{seen:?}");
+    let got = saved(&mut h);
+    assert_eq!((&got.filename, &got.text), (&want.filename, &want.text));
+}
+
+/// Where there are more than a list holds, a stretch from A to B of few enough is decoded for the
+/// list alone.
 #[test]
 fn a_to_b_of_more_than_a_list_holds_is_decoded_for_it_alone() {
     let first = of_kind(escapement_tickwave_decoders::swd::TRANSFER)[0]
         .1
         .start;
     let mut h = too_many(400);
-    assert!(listed(&h.state().decode, 0).is_none(), "nothing decoded");
     let marked = first - 1_000..first + 200_000;
     h.state_mut().cursors = Some((marked.start, marked.end));
     h.run_steps(2);
     keep_to(&mut h, "from A to B");
-    stepped(&mut h, "listed", |d| listed(d, 0).is_some());
-    h.run_steps(4);
+    assert_eq!(part_of(&mut h), marked);
     assert_eq!(listed(&h.state().decode, 0).unwrap(), meeting(&marked));
     assert_eq!(rows(&h).len(), transfers_over(&marked));
     // Shut, it lets that go.
@@ -5905,17 +6228,16 @@ inputs = { line = "TX" }
 /// is asked again.
 #[test]
 fn a_list_reads_all_the_text_whose_items_the_track_only_counts() {
-    use escapement_tickwave_present::decoding::SpanFor;
     let end = 2_000_000_000;
     let (mut h, _dir) = uart_decoding(TX.0, end, UART_TX);
     stepped(&mut h, "decoded", finished);
     let counted = |h: &Harness<'_, Configuring>| match &h.state().decode.lock().phase {
-        Phase::Running(r) => (r.source(0, &(0..end)).to_counts, r.list_tab()),
+        Phase::Running(r) => (r.source(0, &(0..end)).to_counts, r.list_lane()),
         _ => unreachable!(),
     };
     assert_eq!(counted(&h), (true, None));
     reads_as(&mut h, "tx", TX.1);
-    assert_eq!(counted(&h), (true, Some(SpanFor::List)));
+    assert_eq!(counted(&h), (true, Some(0)));
 
     let hello = |h: &Harness<'_, Configuring>| h.query_by_label_contains("hello from TX").is_some();
     let says = |h: &Harness<'_, Configuring>, words: &str| {

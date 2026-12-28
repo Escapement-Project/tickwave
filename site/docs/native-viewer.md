@@ -176,16 +176,16 @@ If you know the Open page, this is where its controls are:
 
 | On the Open page | In the app |
 |---|---|
-| Panel, and Add decoder… in the ⋯ menu | Decoders |
-| Fit the whole capture, and zooming, in the ⋯ menu | View |
-| Save a picture, in the ⋯ menu | File. The picture has the rows that the window shows, so make the window taller for more |
-| Export…, in the ⋯ menu | File, then Export as VCD or sigrok… |
-| Show 2 hidden channels, in the ⋯ menu | Channels |
-| Edit annotations | notes, at the foot: New… for a new one, or click a note and press the pencil |
-| Details | Recording |
-| Persistence view | Persistence, at the end of the toolbar. It's only there if the recording comes with one |
-| Use the setup of a recording…, beside Save | File, then Take names and decoders from a recording… |
-| Save, and Shape again beside it | the right end of the bottom row |
+| + Row | Decoders |
+| the last button beside the strip | View, which has the zoom too |
+| Save a picture of this window, under the recording's name | File. The picture has the rows that the window shows, so make the window taller for more |
+| Export as VCD or sigrok…, under the recording's name | File, then Export as VCD or sigrok… |
+| Show 2 hidden channels, under the recording's name | Channels |
+| Note | notes, at the foot: New… for a new one, or click a note and press the pencil |
+| the recording's name | Recording |
+| the persistence views' entry at the foot | Persistence, at the end of the toolbar. It's only there if the recording comes with one |
+| Take names and decoders from a recording…, under the capture's name | File, then Take names and decoders from a recording… |
+| Save, and Shape again under the recording's name | the right end of the bottom row |
 | the day and night switch | View. It follows your desktop until you choose Day or Night |
 
 [The keys](viewer.md#keys) are the same, except that Decoders has no tabs to go through, and that End

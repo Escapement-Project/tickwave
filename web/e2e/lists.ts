@@ -1,18 +1,18 @@
-// The Open page's lists beside the plot, a capture's channels and the notes' editor, of which it
-// shows one at a time.
+// The Open page's lists beside the plot, a capture's channels and the file's notes, of which it
+// shows one at a time. The recording's name has the entries that show and put them away.
 
 import { expect, type Page } from "@playwright/test";
+import { about } from "./corner.ts";
+
+async function beside(page: Page, button: string, list: string): Promise<void> {
+  if (await page.locator(list).isVisible()) return;
+  await about(page);
+  await page.locator(button).click();
+  await expect(page.locator(list)).toBeVisible();
+}
 
 /** Shows the capture's channels. */
-export async function channelsBeside(page: Page): Promise<void> {
-  const button = page.locator("#show-channels");
-  if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
-  await expect(page.locator("#settings")).toBeVisible();
-}
+export const channelsBeside = (page: Page) => beside(page, "#show-channels", "#settings");
 
-/** Shows the notes' editor. */
-export async function notesBeside(page: Page): Promise<void> {
-  const button = page.locator("#edit");
-  if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
-  await expect(page.locator("#editor")).toBeVisible();
-}
+/** Shows the notes in the file's order. */
+export const notesBeside = (page: Page) => beside(page, "#edit", "#editor");

@@ -11,7 +11,7 @@ import type { CountAt, PersistGiven, PersistLook, PersistState } from "../decode
 import { decodeTarget, withTail, type ViewDecode } from "../decode/tracks.ts";
 import { rgba, type Palette } from "../palette.ts";
 import { anchorsOf, keyWords, places, readingWords, readoutWords, rows, shade, tableLabel, unavailableWords, unreadableWords } from "../persistence.ts";
-import { formatMarksSaid } from "../readouts.ts";
+import { formatCount, formatMarksSaid } from "../readouts.ts";
 import {
   dashRuns,
   limits as overlayLimits,
@@ -42,8 +42,8 @@ export const PERSISTENCE_CSS = `
 .plot.persisting { overflow: hidden; }
 .plot.persisting > :not(.persistence, .hint) { visibility: hidden; }
 .plot.persisting > .hint { z-index: 3; }
-/* Its readout stands in the foot's place. */
-.viewer.persisting :is(.shelf, .foot, .further, .add-row) { display: none; }
+/* Its readout stands in the place of what adds a row. */
+.viewer.persisting :is(.shelf, .further, .add-row) { display: none; }
 .key .counted { font-variant-numeric: tabular-nums; }
 .key .held { display: inline-grid; justify-items: start; }
 .key .held > span { grid-area: 1 / 1; }
@@ -57,9 +57,11 @@ export interface PersistenceHost {
   readonly plotBox: HTMLElement;
   readonly viewer: HTMLElement;
   readonly key: HTMLElement;
-  /** What the readout of the cursors and the selection stands in place of, as tall; null where the host
-   * has none, and no cursors or selection either. */
-  readout(): HTMLElement | null;
+  /** Whether the key says its counts without their words, for a place that has little room. */
+  readonly brief: boolean;
+  /** What the readout of the cursors and the selection stands after, and its least height, CSS px;
+   * null where the host has none, and no cursors or selection either. */
+  readout(): { readonly after: HTMLElement; readonly height: number } | null;
   /** The height the plot's box keeps while a table shows, CSS px; null keeps the height the rows
    * first lay out at, each its kind's own. */
   height(): number | null;
@@ -79,6 +81,10 @@ export interface PersistenceHost {
   shownName(channel: string): string;
   /** The table's key says something of another width: the host fits it to its place. */
   fitKey(): void;
+  /** The table has folded `n` occurrences, of `total` where that is known, and all where `done`. */
+  counted(n: number, total: number | null, done: boolean): void;
+  /** The least its names column takes, CSS px. */
+  column(): number;
   /** The timeline's key, back in its place. */
   timelineKey(): void;
   /** The table is laid out, or has gone: its edges may be others. */
@@ -100,6 +106,8 @@ export interface PersistenceHost {
 const SETTLE_MS = 150;
 /** A key's swatch's height, CSS px. */
 const SWATCH_HEIGHT = 8;
+/** The swatch's width between the counts at its ends. */
+const BRIEF_SWATCH = 64;
 /** The pointer's reading, off the pointer. */
 const READING_GAP = 12;
 
@@ -417,8 +425,8 @@ export class PersistenceView {
       const before = this.#host.readout();
       this.#marks = before !== null;
       if (before) {
-        this.#readout.style.minHeight = `${before.getBoundingClientRect().height}px`;
-        before.after(this.#readout);
+        this.#readout.style.minHeight = `${before.height}px`;
+        before.after.after(this.#readout);
       }
       box.classList.add("persisting");
       this.#host.viewer.classList.add("persisting");
@@ -580,6 +588,7 @@ export class PersistenceView {
     const box = this.#host.plotBox;
     if (this.#follows) box.style.minHeight = "";
     const kept = this.#follows ? box.getBoundingClientRect().height : parseFloat(box.style.height);
+    this.#plot.column = this.#host.column();
     // Whole pixels, as the layout's own height is: rounded up past the box, it wouldn't fit it.
     let l = this.#plot.resize(box.clientWidth, Number.isFinite(kept) ? Math.floor(kept) : null);
     // The box keeps its height, but for a table it can't hold, which it grows to.
@@ -789,6 +798,7 @@ export class PersistenceView {
     if (!table || !p) return;
     const state = this.#shown?.state ?? null;
     const spanned = table.span !== null;
+    const { brief } = this.#host;
     const lines: string[] = [];
     // What sets the key's width: every form of every line, whatever its digits.
     const wide: string[] = [];
@@ -799,24 +809,34 @@ export class PersistenceView {
     const items = this.#anchors.anchors.map((anchor, a) => {
       const item = document.createElement("span");
       const folded = state?.folded[a] ?? 0;
-      this.#anchors.of.forEach((of, k) => {
-        if (of === a && !unavailable(table.traces[k].channel)) item.append(this.#swatch(k, folded, p));
-      });
       const total = state?.total[a] ?? null;
       const complete = state?.complete ?? false;
       const unreadable = anchor.by === "edge" && unavailable(anchor.channel) ? unreadableWords(this.#host.shownName(anchor.channel)) : null;
-      const said =
+      const counting =
         state?.refused ??
         (state?.failed ? `the decode failed: ${state.failed}` : null) ??
         unreadable ??
         state?.waiting ??
-        (state ? null : this.#before) ??
-        keyWords(folded, total, complete, spanned);
+        (state ? null : this.#before);
+      const said = counting ?? keyWords(folded, total, complete, spanned);
+      // The shade runs from one occurrence to all of them: a count at each end says it.
+      const figures = brief && counting === null && (folded > 0 || !complete);
+      if (figures) item.append(Object.assign(document.createElement("span"), { className: "one", textContent: "1" }));
+      const looks = new Set<string>();
+      this.#anchors.of.forEach((of, k) => {
+        if (of !== a || unavailable(table.traces[k].channel)) return;
+        const { colour, dash } = this.#plot.traces[k];
+        const look = brief ? `${colour} ${dash?.join(" ")}` : String(k);
+        if (!looks.has(look)) item.append(this.#swatch(k, folded, p, brief ? BRIEF_SWATCH : KEY_SWATCH));
+        looks.add(look);
+      });
       // Tabular figures: a number of as many digits takes as much room whatever its digits.
       const most = (n: number) => "9".repeat(String(n).length);
       const top = Number(most(Math.max(folded, total ?? 0)));
-      const forms = [said, keyWords(top, top, false, spanned), keyWords(top, top, true, spanned), keyWords(top, null, false, spanned)];
-      item.append(held(said, forms, "counted"));
+      const now = figures ? formatCount(folded) : said;
+      const forms = figures ? [now, formatCount(top)] : [said, keyWords(top, top, false, spanned), keyWords(top, top, true, spanned), keyWords(top, null, false, spanned)];
+      item.append(held(now, forms, figures ? "counted" : "counted words"));
+      if (brief) item.title = said;
       wide.push(...forms.map((f) => f.replace(/\d/g, "9")));
       lines.push(said);
       return item;
@@ -835,6 +855,10 @@ export class PersistenceView {
     this.#host.key.replaceChildren(...items);
     this.#keyWidth = width;
     if (!kept) this.#host.fitKey();
+    if (state) {
+      const all = (of: readonly (number | null)[]) => of.reduce<number | null>((sum, n) => (sum === null || n === null ? null : sum + n), 0);
+      this.#host.counted(all(state.folded)!, all(state.total), state.complete);
+    }
     // The name says where the fold stands as it starts and as it ends, not each count between,
     // which a screen reader would read out at every image.
     const counting = state !== null && !state.complete && state.refused === null && !state.failed;
@@ -848,13 +872,13 @@ export class PersistenceView {
 
   /** Trace `k`'s swatch: each column shaded as a pixel a share of `folded` occurrences passed
    * through, from one at its left to all at its right, cut by its dash; empty before any. */
-  #swatch(k: number, folded: number, p: Palette): HTMLCanvasElement {
+  #swatch(k: number, folded: number, p: Palette, width: number): HTMLCanvasElement {
     const t = this.#plot.traces[k];
     const d = Math.max(1, globalThis.devicePixelRatio || 1);
     const c = document.createElement("canvas");
-    const [w, h] = [Math.round(KEY_SWATCH * d), Math.round(SWATCH_HEIGHT * d)];
+    const [w, h] = [Math.round(width * d), Math.round(SWATCH_HEIGHT * d)];
     [c.width, c.height] = [w, h];
-    c.style.width = `${KEY_SWATCH}px`;
+    c.style.width = `${width}px`;
     c.style.height = `${SWATCH_HEIGHT}px`;
     c.setAttribute("aria-hidden", "true");
     if (folded === 0) return c;

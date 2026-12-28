@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-Share on the Open page gives a link to the stretch on screen. It gave the address the page was
-opened with.
+Send on the Open page gives a link to the stretch on screen, or the file to download, and says what
+goes along with each. Share gave the address the page was opened with.
 
 `tickwave convert csv` converts a table of text with a column of times, as oscilloscopes, Logic 2
 and many other tools export. A column of 0s, 1s and Xs is a digital channel, and one of other
@@ -53,10 +53,10 @@ On the Open page, a file that can't be opened leaves the recording you have open
 notes and your place in it: a recording, a capture or a `.zip`. The page says why above it. A large
 one says that it's being read, and Cancel stops that.
 
-On the Open page, a recording takes the whole window once it's open, under one bar: Open…, Add…,
-Save, its name, Edit annotations, Details and Share. A capture's channels and the notes' editor open
-beside the plot, one at a time, and rows that don't fit scroll. On a phone they stay under it. Press
-elsewhere, or Escape, and what a button of the bar dropped down goes.
+On the Open page, a recording takes the whole window once it's open. The corner at the upper left has
+its name, which drops down what the recording is and what you can do with it, Save while something
+isn't saved, and Send. A capture's channels and the notes' editor open beside the plot, one at a time,
+and rows that don't fit scroll. On a phone they stay under it.
 
 On a phone, a page with an unsaved capture no longer slides sideways: the bar that trims a channel's
 end stays on the screen.
@@ -94,6 +94,14 @@ to set a limit, and the pairs over it are red, a press away from a list of their
 bar, a row, or the shortest, the median or the longest goes to that pair, and the cursors stay where
 they are. "Time between two wires" at the foot opens the same list without cursors, on any two wires
 or on one, for a clock's periods. Copy and Download take the table.
+
+An open view has no toolbar. The corner at its upper left has the way back, the whole recording and
+Note. In an article, a ⋯ there has the picture, the export and the keys. What the decode record gives
+of a decoder shows as you point at the decoder's name.
+
+For pages that style the element, the parts `toolbar`, `toolbar-menu-button`, `toolbar-menu` and
+`record-line` are gone, and `corner`, `corner-menu-button`, `corner-menu`, `note-button` and
+`keys-dialog` are new. `--tickwave-toolbar-top` says how far under the window's top the strip stops.
 
 The stepper is gone from the web viewer's toolbar, with its dropdown of kinds. N and P, and the arrows
 on the card of what's selected, go to the one before and the one after.
@@ -133,8 +141,9 @@ In the web viewer, a line at the foot says what the recording holds: how many er
 decoder found, and how many notes. Press one, and its list opens over the foot at the time you're
 looking at, with a small trace beside each row of what a channel did just then. Press it again and the
 list shuts. These lists take the place of the panel and its button. Errors stand in groups by what
-went wrong, a UART's list has its text, and any list can keep to what's on screen. Where there are more
-items than a list holds, a drawing shows where they are, and you drag over the part you want.
+went wrong, a UART's list has its text, and any list can keep to what's on screen. A list has all
+a decoder found, however much that is: of a long one only the rows around those you see are decoded.
+Copy and Download still give every row.
 
 In the web viewer, press `/` to find something. It looks through every decoder's items, the notes and
 the channels' names at once, and takes a time such as "260.3 ms". N and P go to the next row of the open
@@ -189,7 +198,7 @@ the lanes a height to grow into.
 have open shows, in the native viewer and on the pages of `tickwave open`. It gives the recording,
 the window, what you selected, the cursors, the channels, and the decoders with the settings they
 run with, saved or not, as tables that `tickwave decode --recipe` takes. It only reads. Once a
-program has asked, an eye on the viewer's toolbar says so.
+program has asked, an eye beside the recording's name says so, or natively on the toolbar.
 
 `tickwave look` says what each channel of a capture does and what stands out, for a first look at one
 you don't know: its edges, the lengths of its pulses, its bursts or levels, which channel follows
@@ -403,8 +412,10 @@ you open it again.
 go to the next row of the open list and the one before. The rows of the list are marked on the strip
 over the time axis.
 
-Where a decoder found more than a list can hold, the list draws where in the recording they are, and you
-drag a stretch of it to list. It used to list what's on screen, and say to zoom in where that was too much.
+A decoder's list has all it found, however much that is, and opens at the time on screen. It used to list
+what's on screen, and say to zoom in where that was too much. In a long one only the rows around those you
+see are decoded, so a list of a million takes no more memory than one of a hundred thousand. Copy and Save still give
+every row.
 
 New… over the list of notes writes one, and Alt+↑ and Alt+↓ move one in its file. The list is in order of
 time, where it followed the file. "+ Row" under the rows brings a hidden channel back or adds a decoder.

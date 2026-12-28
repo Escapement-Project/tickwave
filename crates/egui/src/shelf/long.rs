@@ -1,340 +1,494 @@
-//! More than a list holds, drawn: how many there are of each row against how many it takes, and
-//! where in the recording they lie, with a stretch over them that the reader moves, as long as a
-//! list takes from there.
+//! A list too long to have all of its rows: it has those around the ones in sight, and the counts
+//! of the rest, which say how many there are, where the scroll stands among them, and where in the
+//! recording a row lies that isn't decoded. As the sight nears the end of what there is, the rows
+//! around it are asked for (`source::ask`), and the first in sight stays where it is as they come.
+//!
+//! What it scrolls by is a unit: a row, or of text a line of it that fits.
 
 use std::ops::Range;
 
 use egui::{
-    Align, Align2, CursorIcon, EventFilter, Key, Layout, Rect, Role, ScrollArea, Sense, Stroke, Ui,
-    WidgetInfo, pos2, vec2,
+    Align2, Color32, CursorIcon, Id, Rect, Sense, Stroke, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
-use escapement_tickwave_decode::grouped;
-use escapement_tickwave_present::Density;
-use escapement_tickwave_present::decoding::{Listing, Running, SearchFor};
+use escapement_tickwave_present::decoding::Running;
+use escapement_tickwave_present::find::RowsOf;
+use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
 
-use super::act::Act;
-use super::{Did, List, Narrow, Over, SIDE, Scene, ShelfState, within};
-use crate::draw::hatched;
-use crate::keys::{self, KEYS};
-use crate::modal::button_height;
-use crate::palette::Palette;
+use super::Scene;
+use super::rows::Key as RowKey;
 
-/// How tall a bar's row and the map are, and how wide the names of the bars.
-const ROW: f32 = 22.0;
-const MAP: f32 = 56.0;
-/// The room of the bars' line, over them and under.
-const LIMIT: f32 = 32.0;
-/// What lists the stretch stands beside the map in a room this wide, and then has this much of it.
-const BESIDE: f32 = 760.0;
-const LISTS: f32 = 300.0;
-const NAMES: f32 = 200.0;
-const COUNTS: f32 = 110.0;
-/// How wide a column of the map is.
-const COLUMN: f32 = 3.0;
+/// How wide the scroll's bar is, under the pointer and not, and the least it is tall.
+const BAR: f32 = 8.0;
+const THIN: f32 = 3.0;
+const LEAST: f32 = 24.0;
 
-/// Where the reader put the stretch, from its start.
-pub(super) type Dragged = Option<i64>;
-
-/// A bar: what it is of, how many there are after how many others, and what a press on it opens.
-struct Bar {
-    name: String,
-    after: u64,
-    count: u64,
-    opens: Option<List>,
+/// What a long list is of, by the counts.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Long {
+    pub rows: RowsOf,
+    /// All that the list is kept to, on the axis.
+    pub of: Range<i64>,
+    /// How many rows that has.
+    pub total: u64,
+    /// `total` is what it has: it is of the whole recording, and all its kinds are counted apart.
+    pub exact: bool,
+    /// It is of text, whose lines aren't counted.
+    pub text: bool,
 }
 
-/// Draws what there is of analysis `lane` in what `ui` has left; how tall it is.
-pub(super) fn show(
-    ui: &mut Ui,
-    state: &ShelfState,
-    scene: &Scene<'_>,
-    lane: Option<usize>,
-    did: &mut Did,
-) -> f32 {
-    let (Some(r), Some(lane)) = (scene.r, lane) else {
-        return 0.0;
-    };
-    let most = r.list_at_most();
-    let bars = bars(r, scene, lane);
-    let room = ui.available_rect_before_wrap();
-    let beside = room.width() >= BESIDE;
-    let button = if beside { 0.0 } else { button_height(ui) + 4.0 };
-    let (above, under) = (bars.len() as f32 * ROW + LIMIT, MAP + button + 6.0);
-    // The map keeps its room at the foot, and the bars scroll over it where they are many.
-    let edge = (room.top() + above).min(room.bottom() - under);
-    let mut over = within(ui, room.with_max_y(edge), "bars");
-    ScrollArea::vertical()
-        .auto_shrink(false)
-        .show(&mut over, |ui| against(ui, &bars, most, scene, did));
-    let ui = &mut within(ui, room.with_min_y(edge), "map");
-    map(ui, state, scene, (r, lane, most, beside), did);
-    above + under
+/// The rows there are of a long list: those that start in `at`, after `first` others.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Part {
+    pub at: Range<i64>,
+    pub first: u64,
 }
 
-/// How many items lane `k`'s row `row` starts in `at`; of every row with none.
-fn count(r: &Running, k: usize, row: Option<usize>, at: &Range<i64>) -> u64 {
-    let lane = &r.lanes[k];
-    let counts: &Density = lane.overview.as_ref().unwrap_or(&lane.tally);
-    (counts.rows().iter().enumerate())
-        .filter(|(_, of)| row.is_none_or(|row| row == **of))
-        .map(|(n, _)| (counts.row_count(n, counts.row_scale(n, 0.0), at.start, at.end)).0)
-        .sum()
+/// Where a list is to stand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Goal {
+    /// At the first row from this time on.
+    Time(i64),
+    /// With this one in the middle, which lies about there.
+    Row(RowKey, i64),
+    First,
+    Last,
 }
 
-/// How many items a list of lane `k` over `at` decodes: those of every analysis it reads or that
-/// reads what it does, parts included.
-pub(super) fn chain(r: &Running, k: usize, at: &Range<i64>) -> u64 {
-    let root = r.lanes[k].root;
-    (0..r.lanes.len())
-        .filter(|&j| r.lanes[j].root == root)
-        .map(|j| count(r, j, None, at))
-        .sum()
+/// The first unit in sight, and how much of it is past.
+#[derive(Clone, Copy, Debug)]
+enum Top {
+    /// Among those there are: before them where it is less than 0, and after them past the last.
+    At(f64),
+    /// By the counts, where none are there.
+    Away(f64),
 }
 
-/// How many items lane `k` may come to have of the kinds that `narrow` shows, with others of their
-/// rows: no telling while it is still counted.
-pub(super) fn shown(r: &Running, k: usize, narrow: Option<&Narrow>) -> u64 {
-    let lane = &r.lanes[k];
-    if lane.overview.is_none() && r.done(k).is_some() {
-        return u64::MAX;
-    }
-    let hides = |kind: usize| {
-        narrow.is_some_and(|n| n.hidden.iter().any(|hidden| usize::from(hidden.0) == kind))
-    };
-    let kinds = || lane.schema.kinds.iter().enumerate();
-    let shown = |row| kinds().any(|(n, kind)| kind.row == row && !hides(n));
-    (0..lane.schema.rows.len())
-        .filter(|&row| shown(row))
-        .map(|row| count(r, k, Some(row), &(0..r.recording.length())))
-        .sum()
+/// How a long list stands.
+#[derive(Clone, Debug)]
+pub(super) struct Reel {
+    top: Top,
+    pub goal: Option<Goal>,
+    /// The part whose units `top` is among, and the unit it stays with as another takes its place.
+    part: Option<Range<i64>>,
+    stays: Option<(Unit, f64)>,
+    /// How many are in sight, how many rows the counts have for each of them, and which of those
+    /// the first is.
+    pub shown: f64,
+    per: f64,
+    now: f64,
+    /// The sight nears an end of the part that isn't the list's.
+    nears: bool,
+    /// The row that was selected as it was last drawn.
+    pub on: Option<RowKey>,
+    /// Where the pointer took hold of the bar, and where the sight was then.
+    held: Option<(f32, f64)>,
 }
 
-/// All there are; then what they are, each row's after those before it, for a list decodes all of
-/// them whatever it shows; and what is short enough to list by itself.
-fn bars(r: &Running, scene: &Scene<'_>, lane: usize) -> Vec<Bar> {
-    let all = 0..scene.length;
-    let whole = match r.listed() {
-        Some(Listing::TooMany(n)) => n,
-        _ => chain(r, lane, &all),
-    };
-    let mut bars = vec![Bar {
-        name: "all".to_owned(),
-        after: 0,
-        count: whole,
-        opens: None,
-    }];
-    let mut after = 0;
-    let mut add = |name: String, count: u64| {
-        if count > 0 {
-            bars.push(Bar {
-                name,
-                after,
-                count,
-                opens: None,
-            });
-            after += count;
+impl Default for Reel {
+    fn default() -> Self {
+        Self {
+            top: Top::Away(0.0),
+            goal: None,
+            part: None,
+            stays: None,
+            shown: 0.0,
+            per: 1.0,
+            now: 0.0,
+            nears: false,
+            on: None,
+            held: None,
         }
-    };
-    let schema = scene.analyses[lane].schema;
-    for (row, name) in schema.rows.iter().enumerate() {
-        add(name.to_string(), count(r, lane, Some(row), &all));
     }
-    let root = r.lanes[lane].root;
-    for j in (0..r.lanes.len()).filter(|&j| j != lane && r.lanes[j].root == root) {
-        add(r.lanes[j].name.clone(), count(r, j, None, &all));
+}
+
+/// What a unit is, in whatever part it comes: a row, and which of its lines.
+pub(super) type Unit = (RowKey, usize);
+
+/// The units of the part there is.
+pub(super) struct Units<'a> {
+    pub len: usize,
+    pub tall: f32,
+    /// Where one starts on the axis.
+    pub start: &'a dyn Fn(usize) -> i64,
+    pub unit: &'a dyn Fn(usize) -> Option<Unit>,
+    pub place: &'a dyn Fn(Unit) -> Option<usize>,
+}
+
+/// A unit as it is drawn.
+pub(super) enum Rolled {
+    There(usize),
+    /// One that isn't there, and about when it is.
+    Counted(String),
+}
+
+impl Long {
+    pub fn is_of(&self, other: &Self) -> bool {
+        (&self.rows, &self.of, self.text) == (&other.rows, &other.of, other.text)
     }
-    if let Some(s) = r.search(SearchFor::Errors).filter(|s| s.count() > 0) {
-        bars.push(Bar {
-            name: "errors".to_owned(),
-            after: 0,
-            count: s.count() as u64,
-            opens: Some(List::Errors),
+
+    /// Where on the axis the item of `key` lies, where that is a row of the list; None too where
+    /// only its marks have rows, for `key` doesn't say whether it holds one.
+    pub fn lists(&self, r: &Running, key: RowKey) -> Option<i64> {
+        let RowKey::Item(lane, id) = key else {
+            return None;
+        };
+        let rows = &self.rows;
+        if lane != rows.lane || rows.marked || !rows.kinds.contains(&id.kind) {
+            return None;
+        }
+        let at = r.lanes[lane].map.axis_saturating(id.anchor);
+        self.of.contains(&at).then_some(at)
+    }
+
+    /// Whether `part` has its first rows, and its last.
+    pub fn ends(&self, part: Option<&Part>) -> (bool, bool) {
+        let is =
+            |has: fn(&Range<i64>, &Range<i64>) -> bool| part.is_some_and(|p| has(&p.at, &self.of));
+        (
+            is(|at, of| at.start <= of.start),
+            is(|at, of| at.end >= of.end),
+        )
+    }
+
+    /// About when row number `n` starts, to as many digits as the counts know.
+    fn about(&self, r: &Running, scene: &Scene<'_>, n: u64) -> String {
+        let at = self.place(r, n);
+        let own = scene.analyses[self.rows.lane].map.m();
+        let step = Ratio::new((at.end - at.start).unsigned_abs(), 1);
+        let step = step.filter(|step| own.less_than(*step)).unwrap_or(own);
+        format_interval(at.start.max(self.of.start), scene.timebase, step)
+    }
+
+    fn before(&self, r: &Running, at: i64) -> u64 {
+        r.rows_before(&self.rows, &self.of, at)
+    }
+
+    /// Where row number `n` lies, as closely as the counts say.
+    fn place(&self, r: &Running, n: u64) -> Range<i64> {
+        r.row_place(&self.rows, &self.of, n)
+    }
+
+    /// The span to ask for, where the sight isn't in `part`, which was asked for, or nears an end of
+    /// it. That says whether it is `ready` too: while it isn't, the sight may near its ends.
+    pub fn wants(
+        &self,
+        r: &Running,
+        reel: &Reel,
+        part: Option<(&Range<i64>, bool)>,
+    ) -> Option<Range<i64>> {
+        let before = |at: i64| self.before(r, at) as f64;
+        let n = match reel.goal {
+            Some(Goal::First) => 0.0,
+            Some(Goal::Last) => self.total as f64,
+            Some(Goal::Time(at)) => before(at),
+            Some(Goal::Row(_, at)) => before(at) - reel.above(),
+            None => reel.now,
+        };
+        let first = n.min(self.total as f64 - reel.seen()).max(0.0);
+        let (first, past) = (first as u64, (first + reel.seen()).ceil() as u64);
+        let around = || r.rows_around(&self.rows, &self.of, &(first..past), self.text);
+        let last = past.min(self.total).saturating_sub(1);
+        let there = part.filter(|(at, _)| {
+            let is = |n: u64| at.contains(&self.place(r, n).start.max(self.of.start));
+            is(first) && is(last)
         });
-    }
-    bars
-}
-
-/// The bars, against a line at how many a list takes.
-fn against(ui: &mut Ui, bars: &[Bar], most: u64, scene: &Scene<'_>, did: &mut Did) {
-    let p = scene.p;
-    ui.add_space(4.0);
-    let wide = ui.available_width() - 2.0 * SIDE;
-    let room = (wide - NAMES - COUNTS).max(40.0);
-    let widest = bars
-        .iter()
-        .map(|b| b.after + b.count)
-        .max()
-        .unwrap_or(1)
-        .max(most);
-    let left = ui.cursor().left() + SIDE;
-    let x = |n: u64| left + NAMES + room * (n as f32 / widest as f32);
-    let top = ui.cursor().top();
-    for bar in bars {
-        let (_, row) = ui.allocate_space(vec2(ui.available_width(), ROW));
-        let y = row.center().y;
-        let painter = ui.painter();
-        let (from, to) = (
-            x(bar.after),
-            x(bar.after + bar.count).max(x(bar.after) + 2.0),
-        );
-        let at = Rect::from_min_max(pos2(from, y - 6.0), pos2(to, y + 6.0));
-        let ink = if bar.opens.is_some() {
-            p.fault_ink
-        } else {
-            p.ink_2
+        let Some((at, ready)) = there else {
+            return Some(around());
         };
-        let line = x(most).clamp(from, to);
-        painter.rect_filled(at.with_max_x(line), 0.0, ink);
-        let past = at.with_min_x(line);
-        if past.width() > 0.0 {
-            let mut shapes = Vec::new();
-            hatched(past, past.left(), past.right(), p, &mut shapes);
-            painter.extend(shapes);
-            let edge = Stroke::new(1.0, p.grip);
-            painter.rect_stroke(past, 0.0, edge, egui::StrokeKind::Inside);
+        if !ready || !reel.nears {
+            return None;
         }
-        let count = pos2(left + wide, y);
-        let says = grouped(bar.count);
-        painter.text(count, Align2::RIGHT_CENTER, says, p.figures.clone(), p.ink);
-        let name = Rect::from_x_y_ranges(left..=left + NAMES - 12.0, row.y_range());
-        named(ui, name, bar, p, did);
-    }
-    let bottom = ui.cursor().top();
-    let line = [pos2(x(most), top), pos2(x(most), bottom + 4.0)];
-    let dashes = egui::Shape::dashed_line(&line, Stroke::new(1.0, p.ink), 4.0, 3.0);
-    ui.painter().extend(dashes);
-    let (_, row) = ui.allocate_space(vec2(ui.available_width(), 20.0));
-    let says = format!("a list holds {}", grouped(most));
-    let galley = (ui.painter()).layout_no_wrap(says, p.labels.clone(), p.ink_2);
-    let at = (x(most) + 6.0).min(left + wide - galley.size().x);
-    let y = row.center().y - galley.size().y / 2.0;
-    ui.painter().galley(pos2(at, y), galley, p.ink_2);
-}
-
-/// The name of `bar` in `at`, a link where it opens a list.
-fn named(ui: &mut Ui, at: Rect, bar: &Bar, p: &Palette, did: &mut Did) {
-    let Some(list) = &bar.opens else {
-        let (left, font) = (at.left_center(), p.labels.clone());
-        let painter = ui.painter().with_clip_rect(at);
-        painter.text(left, Align2::LEFT_CENTER, &bar.name, font, p.ink_2);
-        return;
-    };
-    let words = egui::RichText::new(&bar.name).underline().color(p.ink);
-    let link = egui::Label::new(words).sense(Sense::click());
-    let middle = Layout::left_to_right(Align::Center);
-    let build = egui::UiBuilder::new().max_rect(at).layout(middle);
-    let link = ui.scope_builder(build, |ui| ui.add(link)).inner;
-    link.widget_info(|| WidgetInfo::labeled(Role::Button, true, &bar.name));
-    if link.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-        did.acts.push(Act::Open(list.clone()));
+        Some(around()).filter(|span| r.rows_gained(&self.rows, at, span, self.text))
     }
 }
 
-/// How much each column of the map in `at` holds, against the one that holds the most.
-fn columns(painter: &egui::Painter, at: Rect, held: impl Fn(usize) -> u64, p: &Palette) {
-    let columns = (at.width() / COLUMN).ceil().max(1.0) as usize;
-    let counts: Vec<u64> = (0..columns).map(held).collect();
-    let top = counts.iter().copied().max().unwrap_or(1).max(1);
-    for (k, n) in counts.iter().enumerate().filter(|(_, n)| **n > 0) {
-        let tall = (at.height() * *n as f32 / top as f32).max(1.0);
-        let left = at.left() + k as f32 * COLUMN;
-        let corner = pos2(left, at.bottom() - tall);
-        let bar = Rect::from_min_size(corner, vec2(COLUMN - 1.0, tall));
-        painter.rect_filled(bar, 0.0, p.ink_2);
+impl Reel {
+    /// Whether it has yet to come to where it is to stand.
+    pub fn away(&self) -> bool {
+        self.goal.is_some() || matches!(self.top, Top::Away(_))
     }
-}
 
-/// How long the stretch from `from` is that a list still takes, of at most `most` items.
-fn holds(r: &Running, lane: usize, from: i64, most: u64) -> i64 {
-    let length = r.recording.length();
-    let (mut lo, mut hi) = (0, length - from);
-    if chain(r, lane, &(from..length)) <= most {
-        return hi;
+    /// The units in sight, whole.
+    pub fn sight(&self) -> Option<Range<usize>> {
+        let Top::At(top) = self.top else { return None };
+        let from = top.ceil().max(0.0) as usize;
+        Some(from..(top + self.shown).floor().max(from as f64) as usize)
     }
-    while hi - lo > (length >> 12).max(1) {
-        let mid = lo + (hi - lo) / 2;
-        match chain(r, lane, &(from..from + mid)) <= most {
-            true => lo = mid,
-            false => hi = mid,
+
+    /// How many rows are in sight, by the counts.
+    fn seen(&self) -> f64 {
+        self.shown * self.per
+    }
+
+    /// How many units there are over one in the middle.
+    fn above(&self) -> f64 {
+        ((self.shown - 1.0) / 2.0).floor().max(0.0)
+    }
+
+    /// Moves the sight by the least that has unit `k` in it.
+    pub fn shows(&mut self, k: usize) {
+        if let Top::At(top) = &mut self.top {
+            *top = top.min(k as f64).max(k as f64 + 1.0 - self.shown);
         }
     }
-    lo
-}
 
-/// Where the items lie, and over them the stretch, which drags; `beside` it or under it what lists
-/// that.
-fn map(
-    ui: &mut Ui,
-    state: &ShelfState,
-    scene: &Scene<'_>,
-    (r, lane, most, beside): (&Running, usize, u64, bool),
-    did: &mut Did,
-) {
-    let p = scene.p;
-    let length = scene.length.max(1);
-    let (_, row) = ui.allocate_space(vec2(ui.available_width(), MAP));
-    let at = row.shrink2(vec2(SIDE, 2.0));
-    let at = at.with_max_x(at.right() - if beside { LISTS } else { 0.0 });
-    let ticks = |x: f32| (f64::from((x - at.left()) / at.width()) * length as f64) as i64;
-    let x = |t: i64| at.left() + (t as f64 / length as f64) as f32 * at.width();
-    let painter = ui.painter_at(row);
-    let lead = scene.analyses[lane].schema.lead;
-    let edge = |k: usize| at.left() + k as f32 * COLUMN;
-    let held = |k| count(r, lane, Some(lead), &(ticks(edge(k))..ticks(edge(k + 1))));
-    columns(&painter, at, held, p);
-    painter.hline(at.x_range(), at.bottom(), Stroke::new(1.0, p.hair));
-    let from = state
-        .long
-        .unwrap_or(scene.window.start)
-        .clamp(0, length - 1);
-    let span = from..from + holds(r, lane, from, most).max(1);
-    let band = Rect::from_x_y_ranges(
-        x(span.start)..=x(span.end).max(x(span.start) + 3.0),
-        at.y_range(),
-    );
-    let id = ui.scope_id().with("stretch");
-    let response = ui.interact(band.expand2(vec2(4.0, 2.0)), id, Sense::click_and_drag());
-    let lit = response.hovered() || response.dragged() || response.has_focus();
-    painter.rect_filled(band, 0.0, p.wash);
-    let ink = if lit { p.ink } else { p.grip };
-    painter.rect_stroke(band, 2.0, Stroke::new(2.0, ink), egui::StrokeKind::Inside);
-    if lit {
-        ui.set_cursor_icon(CursorIcon::Grab);
+    /// Moves the sight by so many units.
+    pub fn by(&mut self, units: f64) {
+        self.goal = None;
+        match &mut self.top {
+            Top::At(top) | Top::Away(top) => *top += units,
+        }
     }
-    let step = scene.analyses[lane].map.m();
-    let time = |t| format_interval(t, scene.timebase, step);
-    let says = format!("{} to {}", time(span.start), time(span.end));
-    response.widget_info(|| WidgetInfo::labeled(Role::Slider, true, format!("Stretch {says}")));
-    let mut to = None;
-    if response.dragged() {
-        to = Some(from + ticks(at.left() + response.drag_delta().x));
-    }
-    if response.has_focus() {
-        let filter = EventFilter {
-            horizontal_arrows: true,
-            ..EventFilter::default()
+
+    /// Goes on with the sight as a frame begins, whose part and units may be others than the last
+    /// one's.
+    fn stand(&mut self, r: &Running, long: &Long, part: Option<&Part>, units: &Units<'_>) {
+        if self.part.as_ref() != part.map(|p| &p.at) {
+            self.part = part.map(|p| p.at.clone());
+            if let Top::At(_) = self.top {
+                let stays = self
+                    .stays
+                    .and_then(|(unit, by)| Some(((units.place)(unit)?, by)));
+                self.top = match stays {
+                    Some((k, by)) => Top::At(k as f64 + by),
+                    None => Top::Away(self.now),
+                };
+            }
+        }
+        let from = |at: i64| {
+            let (mut lo, mut hi) = (0, units.len);
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                match (units.start)(mid) < at {
+                    true => lo = mid + 1,
+                    false => hi = mid,
+                }
+            }
+            lo.min(units.len.saturating_sub(1)) as f64
         };
-        ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
-        for (key, far) in KEYS.taken(ui.ctx(), keys::STRETCH) {
-            let by = (length / if far { 10 } else { 100 }).max(1);
-            to = Some(from + if key == Key::ArrowLeft { -by } else { by });
+        let (starts, ends) = long.ends(part);
+        let has =
+            |at: i64| part.is_some_and(|p| (p.at.start <= at || starts) && (at < p.at.end || ends));
+        let above = self.above();
+        let to = match self.goal {
+            Some(Goal::First) => starts.then_some(0.0),
+            Some(Goal::Last) => ends.then_some(units.len as f64),
+            Some(Goal::Time(at)) => has(at).then(|| from(at)),
+            Some(Goal::Row(key, at)) => has(at).then(|| {
+                let k = (units.place)((key, 0));
+                k.map_or_else(|| from(at), |k| k as f64) - above
+            }),
+            None => match (self.top, part) {
+                (Top::Away(n), Some(p)) if long.exact => {
+                    let k = n - p.first as f64;
+                    let whole = k >= 0.0 && k + self.shown <= units.len as f64;
+                    (whole || k >= 0.0 && ends || k <= 0.0 && starts).then_some(k)
+                }
+                (Top::Away(n), Some(_)) => {
+                    let at = long.place(r, n.max(0.0) as u64).start.max(long.of.start);
+                    has(at).then(|| from(at))
+                }
+                _ => None,
+            },
+        };
+        match (to, self.goal) {
+            (Some(k), _) => (self.top, self.goal) = (Top::At(k), None),
+            (None, Some(goal)) => {
+                let before = |at: i64| long.before(r, at) as f64;
+                self.top = Top::Away(match goal {
+                    Goal::First => 0.0,
+                    Goal::Last => long.total as f64,
+                    Goal::Time(at) => before(at),
+                    Goal::Row(_, at) => before(at) - above,
+                });
+            }
+            (None, None) => {}
         }
     }
-    if let Some(to) = to {
-        did.acts.push(Act::Stretch(to.clamp(0, length - 1)));
+
+    /// Which row the sight begins at, by the counts.
+    fn count(&self, r: &Running, long: &Long, part: Option<&Part>, units: &Units<'_>) -> f64 {
+        match (self.top, part) {
+            (Top::Away(n), _) => n,
+            (Top::At(k), Some(p)) if long.exact => p.first as f64 + k,
+            (Top::At(k), Some(p)) if units.len > 0 => {
+                let on = (k.max(0.0) as usize).min(units.len - 1);
+                long.before(r, (units.start)(on)).max(p.first) as f64
+            }
+            (Top::At(_), _) => self.now,
+        }
     }
-    let button = match beside {
-        true => row.with_min_x(at.right() + SIDE),
-        false => Rect::from_x_y_ranges(at.x_range(), row.bottom() + 4.0..=ui.max_rect().bottom()),
-    };
-    let middle = Layout::left_to_right(if beside { Align::Center } else { Align::Min });
-    let build = egui::UiBuilder::new().max_rect(button).layout(middle);
-    if ui
-        .scope_builder(build, |ui| ui.button(format!("List {says}")))
-        .inner
-        .clicked()
-    {
-        did.acts.push(Act::Over(Over::Stretch(span)));
+
+    /// Scrolls in what `ui` has left, and has `draw` draw each unit in sight.
+    pub fn roll(
+        &mut self,
+        ui: &mut Ui,
+        scene: &Scene<'_>,
+        (long, part): (&Long, Option<&Part>),
+        units: &Units<'_>,
+        draw: &mut dyn FnMut(&mut Ui, Rolled),
+    ) {
+        let Some(r) = scene.r else { return };
+        let room = ui.available_rect_before_wrap();
+        let (was_away, was_near) = (self.away(), self.nears);
+        self.shown = f64::from((room.height() / units.tall).max(1.0));
+        if let Some(part) = part.filter(|_| long.text && units.len > 0) {
+            let held = r.rows_held(&long.rows, &part.at) as f64;
+            self.per = (held / units.len as f64).max(1.0);
+        }
+        self.stand(r, long, part, units);
+        let id = ui.scope_id().with("reel");
+        let mut by = 0.0;
+        if ui.rect_contains_pointer(room) {
+            by = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
+        }
+        if ui.input(|i| i.has_touch_screen()) {
+            by += (ui.interact(room, id.with("drag"), Sense::drag()))
+                .drag_delta()
+                .y;
+        }
+        if by != 0.0 {
+            self.by(f64::from(-by / units.tall));
+        }
+        let total = long.total as f64;
+        let bar = room.with_min_x(room.right() - BAR);
+        self.now = self.count(r, long, part, units);
+        let to = self.bar(ui, id, bar, total);
+        if let Some(to) = to {
+            let rest = total - self.seen();
+            self.goal = match to {
+                n if n <= 0.0 => Some(Goal::First),
+                n if n >= rest => Some(Goal::Last),
+                _ => None,
+            };
+            self.top = Top::Away(to);
+            self.stand(r, long, part, units);
+        }
+        self.held_to(long, part, units.len as f64);
+
+        let shown = self.shown;
+        let (top, there) = match self.top {
+            Top::At(k) => (k, true),
+            Top::Away(n) => (n / self.per, false),
+        };
+        let first = part.filter(|_| there).map_or(0, |p| p.first as i64);
+        let mut inner = ui.new_child(UiBuilder::new().max_rect(room).id_salt("units"));
+        inner.shrink_clip_rect(room);
+        inner.spacing_mut().item_spacing.y = 0.0;
+        for k in top.floor() as i64..(top + shown).ceil() as i64 {
+            let y = room.top() + (k as f64 - top) as f32 * units.tall;
+            let at = Rect::from_min_size(pos2(room.left(), y), vec2(room.width(), units.tall));
+            let n = first + (k as f64 * self.per) as i64;
+            let is = match usize::try_from(k).ok().filter(|k| there && *k < units.len) {
+                Some(k) => Rolled::There(k),
+                None if n < 0 || n >= long.total as i64 => continue,
+                None => Rolled::Counted(long.about(r, scene, n as u64)),
+            };
+            let build = UiBuilder::new().max_rect(at).id_salt((there, first + k));
+            draw(&mut inner.new_child(build), is);
+        }
+        // Over what a row draws, which the pointer finds first there.
+        self.draws_bar(ui, id, bar, total);
+        self.now = self.count(r, long, part, units);
+        self.stays = match self.top {
+            Top::At(k) if units.len > 0 => {
+                let on = (k.max(0.0) as usize).min(units.len - 1);
+                (units.unit)(on).map(|unit| (unit, k - on as f64))
+            }
+            _ => None,
+        };
+        if (self.away(), self.nears) != (was_away, was_near) || to.is_some() {
+            // The rows are asked for as a frame begins.
+            ui.ctx().request_repaint();
+        }
     }
+
+    /// Goes no further than the list does, and sees whether it nears an end of the `part`, of `len`
+    /// units, that isn't the list's.
+    fn held_to(&mut self, long: &Long, part: Option<&Part>, len: f64) {
+        let (total, shown, seen) = (long.total as f64, self.shown, self.seen());
+        let first = part.map_or(0.0, |p| p.first as f64) / self.per;
+        let after = total / self.per - first;
+        let (starts, ends) = long.ends(part);
+        self.nears = false;
+        match &mut self.top {
+            Top::Away(n) => *n = n.min(total - seen).max(0.0),
+            Top::At(k) => {
+                let least = if starts { 0.0 } else { -first };
+                let most = if ends { len } else { len.max(after) } - shown;
+                *k = k.min(most).max(least);
+                let margin = (len / 4.0).max(shown);
+                self.nears = !starts && *k < margin || !ends && *k + shown > len - margin;
+            }
+        }
+    }
+
+    /// Where the bar's thumb is in `at`, of `total` rows, and how many there are before the last
+    /// sight.
+    fn thumb(&self, at: Rect, total: f64) -> Option<(Rect, f64)> {
+        let rest = total - self.seen();
+        if rest <= 0.0 {
+            return None;
+        }
+        let tall = (at.height() * (self.seen() / total) as f32).max(LEAST.min(at.height()));
+        let down = (self.now / rest).clamp(0.0, 1.0) as f32 * (at.height() - tall);
+        let from = pos2(at.left(), at.top() + down);
+        Some((Rect::from_min_size(from, vec2(at.width(), tall)), rest))
+    }
+
+    /// Which row the reader has the first in sight be by the bar at the right.
+    fn bar(&mut self, ui: &Ui, id: Id, at: Rect, total: f64) -> Option<f64> {
+        let (thumb, rest) = self.thumb(at, total)?;
+        let r = ui.interact(at, id, Sense::click_and_drag());
+        r.widget_info(|| WidgetInfo::slider(true, self.now, "Where in the list"));
+        if !r.is_pointer_button_down_on() {
+            self.held = None;
+            return None;
+        }
+        let y = r.interact_pointer_pos()?.y;
+        let room = f64::from((at.height() - thumb.height()).max(1.0));
+        let (from, was) = *self.held.get_or_insert_with(|| {
+            // Pressed beside the thumb, it comes there with its middle.
+            match thumb.y_range().contains(y) {
+                true => (y, self.now),
+                false => {
+                    let top = f64::from(y - thumb.height() / 2.0 - at.top());
+                    (y, (top / room * rest).clamp(0.0, rest))
+                }
+            }
+        });
+        let to = (was + f64::from(y - from) / room * rest).clamp(0.0, rest);
+        (to != self.now).then_some(to)
+    }
+
+    fn draws_bar(&self, ui: &mut Ui, id: Id, at: Rect, total: f64) {
+        let Some((thumb, _)) = self.thumb(at, total) else {
+            return;
+        };
+        // Taken again, so that it lies over the rows drawn since.
+        let r = ui.interact(at, id, Sense::click_and_drag());
+        let lit = r.hovered() || self.held.is_some();
+        let widgets = &ui.visuals().widgets;
+        let (wide, ink): (f32, Color32) = match lit {
+            true => (BAR, widgets.hovered.fg_stroke.color),
+            false => (THIN, widgets.inactive.fg_stroke.color.gamma_multiply(0.5)),
+        };
+        let thumb = thumb.with_min_x(at.right() - wide);
+        ui.painter().rect_filled(thumb, wide / 2.0, ink);
+        if lit {
+            ui.set_cursor_icon(CursorIcon::Default);
+        }
+    }
+}
+
+/// A row that isn't there yet, `time` about when it is.
+pub(super) fn counted(ui: &Ui, scene: &Scene<'_>, dx: f32, time: String) {
+    let (at, p) = (ui.max_rect(), scene.p);
+    let from = pos2(at.left() + dx, at.center().y);
+    let quiet = p.ink_2.gamma_multiply(0.6);
+    let painter = ui.painter();
+    painter.text(from, Align2::LEFT_CENTER, time, p.figures.clone(), quiet);
+    let hair = Stroke::new(1.0, p.hair.gamma_multiply(0.6));
+    painter.hline(at.x_range(), at.bottom() - 0.5, hair);
 }

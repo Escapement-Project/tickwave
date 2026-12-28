@@ -5,7 +5,6 @@
 import { readFileSync } from "node:fs";
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { fromMenu } from "./menus.ts";
 import { filled, flag, measure, openMeasure } from "./measures.ts";
 import { list, openList, place, says } from "./shelf.ts";
 
@@ -148,13 +147,13 @@ test("a view showing some of a recording's channels goes only as far as they end
   await view.evaluate((v) => v.setAttribute("channels", "SWCLK SWDIO"));
   await expect.poll(shown).toEqual({ start: 0, end: 50_000 });
   // Zooming out stops there, and Home comes back to it.
-  await fromMenu(view, "toolbar", /^Zoom in/);
-  await fromMenu(view, "toolbar", /^Zoom out/);
-  await fromMenu(view, "toolbar", /^Zoom out/);
+  const plot = view.locator(".plot");
+  await plot.press("ArrowUp");
+  await plot.press("ArrowDown");
+  await plot.press("ArrowDown");
   await expect.poll(shown).toEqual({ start: 0, end: 50_000 });
-  await fromMenu(view, "toolbar", /^Zoom in/);
-  await view.locator(".plot").focus();
-  await page.keyboard.press("Home");
+  await plot.press("ArrowUp");
+  await plot.press("Home");
   await expect.poll(shown).toEqual({ start: 0, end: 50_000 });
 });
 

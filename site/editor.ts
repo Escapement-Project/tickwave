@@ -14,7 +14,6 @@ import { fileNameOf } from "../web/src/names.ts";
 import { formatInterval } from "../web/src/readouts.ts";
 import { readingStep } from "../web/src/source.ts";
 import { CHANGING } from "../web/src/elements/changing.ts";
-import { Menu } from "../web/src/elements/menu.ts";
 import { WRITING, type WrittenNote } from "../web/src/elements/writing.ts";
 import type { Note } from "./carry.ts";
 import { timeText } from "./editor-fields.ts";
@@ -38,25 +37,33 @@ export interface Sidecar {
   held?: boolean;
   /** `file` was written here and is saved nowhere: the editor reads it at once. */
   written?: boolean;
-  /** The page's Save puts the file in the recording it saves. */
-  pageSaves?: boolean;
-  /** Where the page holds the recording as it came: saves it with the file in it, which the editor's
-   * button does, the file alone in its menu. */
-  bundle?: () => void;
+}
+
+/** What the editor has to say, where the page's Save is. */
+export interface EditorTells {
+  /** What there is to save has changed, or been saved. */
+  changed(): void;
+  /** What a save did: a word, and the whole of it. */
+  done(says: string, whole: string): void;
+  /** Why something couldn't be done, and a line for each part of it. */
+  refused(lead: string, items?: readonly string[]): void;
 }
 
 export interface Editor {
   /** Whether there are changes not yet saved or downloaded, a note being written among them; with
    * `held`, whether there are notes. */
   readonly unsaved: boolean;
+  /** Whether the file holds something that isn't saved: what `save` would write. */
+  readonly differs: boolean;
+  /** What it holds that the file as it came doesn't, by what a reader calls that; null for nothing. */
+  readonly added: "notes" | "decoders" | null;
   /** The hand-written file as edited; null until the editor has read it. */
   readonly text: string | null;
   /** The hand-written file's notes, each with its ticks as the file holds them. */
   notes(): Note[];
   /** The file's `[[decode]]` tables, which take the view's decoders as the reader changes them. */
   tables(): readonly Analysis[];
-  /** Puts `tables` in place of the file's decoders, which the view then runs. Where they can't go
-   * in, the line beside Edit annotations says why. */
+  /** Puts `tables` in place of the file's decoders, which the view then runs. */
   decode(tables: readonly Analysis[]): Promise<void>;
   /** The file's notes, and its notes and `[[decode]]` tables as last saved, none of either where it
    * never was; null until the editor has read it. */
@@ -70,8 +77,12 @@ export interface Editor {
   /** Resolves once every change the reader has made, of the notes or of the view's decoders, is in
    * the file or refused. The first waits for the file to be read, and for the worker that edits it. */
   settled(): Promise<void>;
+  /** Saves the hand-written file: back where `tickwave open` serves it, else as a download. */
+  save(): Promise<void>;
   /** Downloads the hand-written file alone. */
-  download(): void;
+  download(): Promise<void>;
+  /** Puts the file back as it was last saved. */
+  discard(): Promise<void>;
   /** The hand-written file's text once `settled`, reading it first where the editor hasn't; null
    * where it can't. */
   read(): Promise<string | null>;
@@ -140,14 +151,8 @@ export async function newSidecar(recording: string, id: string, notes: readonly 
   }
 }
 
-/** The editor for the recording `info` shown in `view`: its Edit button opens it. */
-export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: Sidecar): Editor {
-  const toggle = byId<HTMLButtonElement>("edit");
-  const state = byId("edit-state");
-  const panel = byId("editor");
-  const problem = byId("editor-problem");
-  const saveButton = byId<HTMLButtonElement>("sidecar-save");
-  const nameLine = byId("sidecar-name");
+/** The editor for the recording `info` shown in `view`. */
+export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: Sidecar, tell: EditorTells): Editor {
   const list = byId("notes");
   const tb = info.timebase;
   const worker = new EditWorker();
@@ -161,6 +166,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** What `saved` holds. */
   const nothing = { notes: [] as readonly HandAnnotation[], tables: [] as readonly Analysis[] };
   let savedHolds = nothing;
+  /** The file as it came, and its notes. */
+  let came: { text: string | null; notes: readonly HandAnnotation[] } = { text: null, notes: [] };
   /** What the text `read` last gave holds, which the reader can have changed by the time it's saved. */
   let readHolds = nothing;
   const holds = () => ({ notes: hand, tables: decodeTables });
@@ -190,39 +197,13 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
 
   const at = sidecar.save ?? sidecar.annotations;
   const ownName = sidecar.file?.name ?? ((at && fileNameOf(new URL(at, location.href))) || `${sidecar.recording.replace(/\.tickwave$/i, "")}.annotations.toml`);
-  const swap = (button: HTMLElement, second: boolean) => {
-    const [a, b] = button.querySelectorAll(".swap > span");
-    a.classList.toggle("off", second);
-    b.classList.toggle("off", !second);
-  };
-  const say = (box: HTMLElement, lead: string | null, items: string[] = []) => {
-    box.replaceChildren();
-    box.hidden = lead === null;
-    if (lead === null) return;
-    box.append(Object.assign(document.createElement("p"), { textContent: lead }));
-    if (items.length > 0) {
-      const ul = document.createElement("ul");
-      for (const i of items) ul.append(Object.assign(document.createElement("li"), { textContent: i }));
-      box.append(ul);
-    }
-  };
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
   /** Where the file's tables can't take the view's, as in a file whose `decode` is an inline
    * array, and why, in the edit's or the check's words: the change stays in the view. */
-  const unwritten = (why: readonly string[]) => `The decoders' change can't go into the sidecar: ${why.join("; ")}`;
-  /** What the last save said it did, until the next change. */
-  let done: string | null = null;
-  /** Save puts the file in the recording, whichever Save it is. */
-  const bundling = sidecar.bundle;
-  const inRecording = sidecar.pageSaves === true || bundling !== undefined;
-  // A new file reads as one not saved yet until its first save, not as one with changes.
-  const showState = () => {
-    const changed = inRecording ? "Changes not saved: Save puts them in the recording" : saved === null ? "New sidecar, not saved yet" : "Changes not saved";
-    state.textContent = text === null || sidecar.held ? "" : !differs() ? (done ?? "") : changed;
-  };
-  /** A new file that holds nothing yet. */
-  const blank = () => saved === null && hand.length === 0 && decodeTables.length === 0;
-  const differs = () => text !== null && (sidecar.held ? hand.length > 0 || decodeTables.length > 0 : text !== saved && !(inRecording && blank()));
+  const unwritten = (why: readonly string[]) => tell.refused(`The decoders' change can't go into the sidecar: ${why.join("; ")}`);
+  const blank = () => hand.length === 0 && decodeTables.length === 0;
+  // A new file that holds nothing is nothing to save.
+  const differs = () => text !== null && (sidecar.held ? !blank() : text !== saved && !(saved === null && blank()));
   const unsaved = () => writing.unfinished || taking.size > 0 || differs();
   const warnOnLeave = (e: BeforeUnloadEvent) => {
     if (unsaved()) e.preventDefault();
@@ -231,21 +212,16 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   const moved = (channels: readonly string[] | null | undefined) => sidecar.moved?.(channels ?? []) ?? 0;
   on(window, "beforeunload" as keyof HTMLElementEventMap, warnOnLeave as (e: Event) => void);
 
-  saveButton.textContent = bundling ? `Save ${sidecar.recording}` : sidecar.save ? "Save the sidecar" : "Download the sidecar";
-  // The page's own Save, over the view, puts the notes in the recording it writes.
-  const pages = sidecar.held === true || sidecar.pageSaves === true;
-  saveButton.hidden = pages;
-  const others = bundling ? new Menu("sidecar", "More ways to save the notes", () => [{ label: "Download the sidecar", run: () => void save() }], () => null) : null;
-  if (others) {
-    others.button.textContent = "▾";
-    others.button.classList.add("button");
+  /** Why the file couldn't be read, once that was tried. */
+  let unread = "";
+  /** An empty file for the recording. */
+  async function begun(): Promise<string> {
+    if (!info.contentId) throw new Error("the recording states no content id for a sidecar to pin");
+    return (await worker.run("", { op: "start", recording: sidecar.recording, recording_id: info.contentId })).text;
   }
-  byId("sidecar-more").replaceChildren(...(others ? [others.button, others.list] : []));
-  nameLine.textContent = pages ? "Save puts the notes in the recording it writes." : bundling ? "with the notes in it" : sidecar.save ? `to ${ownName}, beside the recording` : `as ${ownName}`;
 
   /** Reads the file to edit, or starts one. */
   async function start(): Promise<boolean> {
-    state.textContent = "Reading the sidecar";
     try {
       let from: string | null = null;
       if (sidecar.save && sidecar.annotations) {
@@ -261,10 +237,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       // A recording that carries its sidecar: its hand-written file, whose includes it carries too.
       const bundled = from === null && info.bundled === true ? await bundledSidecar(sidecar.src) : null;
       if (bundled) from = bundled.text;
-      if (from === null) {
-        if (!info.contentId) throw new Error("the recording states no content id for a sidecar to pin");
-        from = (await worker.run("", { op: "start", recording: sidecar.recording, recording_id: info.contentId })).text;
-      }
+      from ??= await begun();
       const read = await worker.run(from, null);
       const whole = await readSidecar(sidecar.src, read.text, sidecar.annotations);
       [resolved, decodeTables] = [whole.annotations, whole.analyses ?? []];
@@ -273,9 +246,10 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       saved = (sidecar.annotations || sidecar.file || bundled) && !sidecar.written ? read.text : null;
       hand = read.hand;
       savedHolds = saved === null ? nothing : holds();
+      came = { text: saved, notes: savedHolds.notes };
     } catch (e) {
-      // Said beside the button: the panel stays closed.
-      state.textContent = `The sidecar can't be edited here: ${message(e)}`;
+      unread = `The sidecar can't be edited here: ${message(e)}`;
+      tell.refused(unread);
       starting = null;
       return false;
     }
@@ -284,8 +258,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     const unwrittenWhy = await takeRecipe(tables);
     view.annotationsText = text;
     renderList();
-    showState();
-    if (unwrittenWhy) state.textContent = unwritten(unwrittenWhy);
+    tell.changed();
+    if (unwrittenWhy) unwritten(unwrittenWhy);
     return true;
   }
 
@@ -293,7 +267,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   const read = () => (text !== null ? Promise.resolve(true) : (starting ??= start()));
 
   /** The view's decoders as a reader changed them, into the file's `[[decode]]` tables: null where
-   * they went in, else why not, which the line beside Edit annotations says. Where the file isn't
+   * they went in, else why not, which the page says. Where the file isn't
    * read yet, reading it writes them in and says so itself. */
   async function takeRecipe(tables: string | null): Promise<readonly string[] | null> {
     if (tables === null) return null;
@@ -303,13 +277,13 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       return null;
     }
     const refused = await attempt(() => ({ op: "decode", recipe: tables }));
-    if (refused) state.textContent = unwritten(refused.why);
+    if (refused) unwritten(refused.why);
     return refused?.why ?? null;
   }
 
   /** Applies `edit`, as `attempt` does: null, else why it can't be made, as lines. */
   async function change(edit: () => Edit | null): Promise<string[] | null> {
-    if (!(await read())) return [state.textContent];
+    if (!(await read())) return [unread];
     const refused = await take(attempt(edit));
     if (!refused) return null;
     return refused.checked ? ["The sidecar wouldn't check with that change:", ...refused.why] : [`That change can't be made: ${refused.why.join("; ")}`];
@@ -345,14 +319,10 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     } catch (e) {
       return { checked: true, why: message(e).split("\n").filter(Boolean) };
     }
-    text = next.text;
-    hand = next.hand;
-    done = null;
-    resolved = list;
-    decodeTables = tables;
+    [text, hand, resolved, decodeTables] = [next.text, next.hand, list, tables];
     view.annotationsText = text;
     renderList();
-    showState();
+    tell.changed();
     return null;
   }
 
@@ -388,7 +358,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
               const from = placeOf(a.id);
               return from < 0 || hand[from + by] === undefined ? null : { op: "move", from, to: from + by };
             });
-            if (why) say(problem, why[0], why.slice(1));
+            if (why) tell.refused(why[0], why.slice(1));
             else list.querySelectorAll<HTMLButtonElement>(".move")[2 * placeOf(a.id) + (by < 0 ? 0 : 1)]?.focus();
           });
           li.append(b);
@@ -435,27 +405,36 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     remove: (id) => change(() => (placeOf(id) < 0 ? null : { op: "remove", index: placeOf(id) })),
   });
 
-  on(byId("note-new"), "click", () => writing.write());
   on(view, "tickwave-recipe" as keyof HTMLElementEventMap, ((e: CustomEvent<{ recipe: string | null }>) => {
     void take(takeRecipe(e.detail.recipe));
   }) as (e: Event) => void);
-  /** Saves the file: back where `tickwave open` serves it, else as a download. */
+  /** Downloads the file: null where there is none, else its text. */
+  async function download(): Promise<string | null> {
+    await read();
+    await settled();
+    if (text === null) return null;
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([text], { type: "application/toml" })), download: ownName });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 0);
+    return text;
+  }
+
+  async function downloaded(): Promise<void> {
+    const body = await download();
+    // Where it has a place beside the recording, a copy elsewhere leaves that as it was.
+    if (body === null || sidecar.save || sidecar.held) return;
+    [saved, savedHolds] = [body, holds()];
+    tell.changed();
+    if (!differs()) tell.done("Saved", `Downloaded ${ownName}`);
+  }
+
   async function save(): Promise<void> {
+    if (!sidecar.save) return downloaded();
     await read();
     await settled();
     if (text === null) return;
-    say(problem, null);
     const body = text;
     const held = holds();
-    if (!sidecar.save) {
-      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([body], { type: "application/toml" })), download: ownName });
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 0);
-      [saved, savedHolds] = [body, held];
-      done = `Downloaded ${ownName}`;
-      showState();
-      return;
-    }
     let r: Response;
     try {
       r = await fetch(sidecar.save, {
@@ -464,14 +443,14 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
         body,
       });
     } catch (e) {
-      say(problem, `${ownName} wasn't saved: the server gave no answer, so tickwave open may have stopped (${message(e)}).`);
+      tell.refused(`${ownName} wasn't saved: the server gave no answer, so tickwave open may have stopped (${message(e)}).`);
       return;
     }
     if (r.ok) {
       etag = r.headers.get("ETag");
       [saved, savedHolds] = [body, held];
-      done = `Saved ${ownName}`;
-      showState();
+      tell.changed();
+      if (!differs()) tell.done("Saved", `Saved ${ownName}`);
       if (!sidecar.annotations) {
         // The file is there now: the address names it, so the page opens with it again.
         sidecar.annotations = sidecar.save;
@@ -482,33 +461,36 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       return;
     }
     const why = (await r.text()).trim();
-    if (r.status === 412) say(problem, `${ownName} changed on disk since this page read it, so it wasn't saved over. Download your version to compare, or reload the page to edit the one on disk.`);
-    else if (r.status === 400) say(problem, `${ownName} wasn't saved: it doesn't check.`, why.split("\n").filter(Boolean));
-    else say(problem, `${ownName} wasn't saved: the server answered ${r.status}${why ? `: ${why}` : ""}.`);
+    if (r.status === 412) tell.refused(`${ownName} changed on disk since this page read it, so it wasn't saved over. Download your version to compare, or reload the page to edit the one on disk.`);
+    else if (r.status === 400) tell.refused(`${ownName} wasn't saved: it doesn't check.`, why.split("\n").filter(Boolean));
+    else tell.refused(`${ownName} wasn't saved: the server answered ${r.status}${why ? `: ${why}` : ""}.`);
   }
 
-  on(saveButton, "click", () => (bundling ? bundling() : void save()));
+  /** The file as last saved, or an empty one, and with it the decoders the view has. */
+  async function discard(): Promise<void> {
+    await settled();
+    if (text === null) return;
+    const next = await worker.run(saved ?? (await begun()), null);
+    const whole = await readSidecar(sidecar.src, next.text, sidecar.annotations);
+    [text, hand, resolved, decodeTables] = [next.text, next.hand, whole.annotations, whole.analyses ?? []];
+    view.annotationsText = text;
+    renderList();
+    tell.changed();
+  }
 
-  on(toggle, "click", async () => {
-    const opening = panel.hidden === true;
-    if (opening && !(await read())) return;
-    panel.hidden = !opening;
-    toggle.setAttribute("aria-expanded", String(opening));
-    swap(toggle, opening);
-  });
-
-  toggle.hidden = false;
-  panel.hidden = true;
-  toggle.setAttribute("aria-expanded", "false");
-  swap(toggle, false);
   list.replaceChildren();
-  say(problem, null);
-  state.textContent = "";
   if (sidecar.written) void read();
 
   return {
     get unsaved() {
       return unsaved();
+    },
+    get differs() {
+      return differs();
+    },
+    get added() {
+      if (text === null || text === came.text || (came.text === null && blank())) return null;
+      return JSON.stringify(hand) === JSON.stringify(came.notes) ? "decoders" : "notes";
     },
     get text() {
       return text;
@@ -521,12 +503,12 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     },
     bundled(kept, recording) {
       [saved, savedHolds] = [kept, readHolds];
-      done = text === kept ? `Saved in ${recording}` : null;
-      showState();
+      tell.changed();
+      if (text === kept) tell.done("Saved", `Saved in ${recording}`);
     },
-    download() {
-      void save();
-    },
+    save,
+    download: downloaded,
+    discard,
     settled,
     async read() {
       await read();
@@ -537,7 +519,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     async decode(tables) {
       if (!(await read())) return;
       const refused = await take(attempt(() => ({ op: "decode", tables })));
-      if (refused) state.textContent = unwritten(refused.why);
+      if (refused) unwritten(refused.why);
     },
     shaped() {
       if (text !== null) renderList();
@@ -555,11 +537,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     },
     close() {
       abort.abort();
-      others?.close(false);
       view[WRITING](null);
       worker.end();
-      panel.hidden = true;
-      state.textContent = "";
     },
   };
 }

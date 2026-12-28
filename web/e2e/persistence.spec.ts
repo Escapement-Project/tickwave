@@ -11,7 +11,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { fromMenu } from "./menus.ts";
 
 const BUNDLE = "fixtures/persistence.bundle.tickwave";
 
@@ -41,7 +40,7 @@ async function open(page: Page): Promise<Locator> {
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await view.evaluate((v) => (v as View).settled());
   await expect.poll(() => view.evaluate((v) => (v as View).persistences.length), { timeout: 20_000 }).toBe(3);
-  // What the view says from here on, the key's words each time they change.
+  // What the view says from here on, the key's words, in full on hover, each time they change.
   await view.evaluate((v) => {
     const seen: Seen = { events: [], keys: [], errors: [], windows: 0, cursors: 0 };
     (window as unknown as { seen: Seen }).seen = seen;
@@ -49,14 +48,14 @@ async function open(page: Page): Promise<Locator> {
     v.addEventListener("tickwave-error", (e) => seen.errors.push((e as CustomEvent).detail.message));
     v.addEventListener("tickwave-window", () => seen.windows++);
     v.addEventListener("tickwave-cursor", () => seen.cursors++);
-    const key = v.shadowRoot!.querySelector(".key")!;
+    const folds = v.shadowRoot!.querySelector(".folds")!;
     new MutationObserver(() => {
-      const words = key.querySelector(".counted");
+      const words = folds.querySelector(".key .counted");
       if (!words) return;
-      const text = words.firstElementChild!.textContent!;
+      const text = (words.parentElement as HTMLElement).title;
       const last = seen.keys[seen.keys.length - 1];
       if (last?.text !== text) seen.keys.push({ text, width: words.getBoundingClientRect().width });
-    }).observe(key, { childList: true, subtree: true, characterData: true });
+    }).observe(folds, { childList: true, subtree: true, characterData: true, attributeFilter: ["title"] });
   });
   return view;
 }
@@ -65,7 +64,7 @@ const seen = (page: Page) => page.evaluate(() => (window as unknown as { seen: S
 
 /** The view's height and that of the box its rows scroll in, CSS px. */
 const heights = (view: Locator) =>
-  view.evaluate((v) => [v.getBoundingClientRect().height, v.shadowRoot!.querySelector(".scroll")!.getBoundingClientRect().height]);
+  view.evaluate((v) => [v.getBoundingClientRect().height, v.shadowRoot!.querySelector(".plot")!.getBoundingClientRect().height]);
 
 /** What the persistence view's canvas draws, as a hash of its pixels. */
 function drawn(view: Locator): Promise<number> {
@@ -118,7 +117,6 @@ test("a view shows a persistence table in its plot's place, its key counting in 
   const view = await open(page);
   const before = await heights(view);
   const window = await view.evaluate((v) => (v as View).window);
-  const roles = await view.evaluate((v) => v.shadowRoot!.querySelector(".key")!.textContent);
   const plot = view.locator('[part="plot"]');
   const timeline = await plot.getAttribute("aria-label");
 
@@ -135,6 +133,7 @@ test("a view shows a persistence table in its plot's place, its key counting in 
   expect(done.total).toEqual([n]);
   const all = n.toLocaleString("en-US");
   expect(s.keys[s.keys.length - 1].text).toBe(`share of ${all} occurrences`);
+  await expect(view.locator(".key .counted > span").first()).toHaveText(all);
   // It grew: the key counted some of them before all, and once it knew how many, held its width.
   const growing = s.keys.filter((k) => k.text.endsWith(` so far, of ${all}`));
   expect(growing.length, JSON.stringify(s.keys)).toBeGreaterThan(0);
@@ -148,9 +147,11 @@ test("a view shows a persistence table in its plot's place, its key counting in 
   await expect(plot).toHaveAttribute("aria-label", /Home fits the window around each occurrence;/);
   // The plot names the table and says its key.
   expect(await plot.getAttribute("aria-label")).toMatch(new RegExp(`^Persistence view of Both lines about each SWCLK rise, share of ${all} occurrences\\. Left and right arrows pan`));
-  // The timeline's parts are hidden, and the readout stands in the foot's place.
+  // The timeline's parts are hidden, the readout in the place of what adds a row; the foot stays,
+  // the way back.
   expect(await view.evaluate((v) => getComputedStyle(v.shadowRoot!.querySelector(".plot > canvas")!).visibility)).toBe("hidden");
-  await expect(view.locator('[part~="foot"]')).toBeHidden();
+  await expect(view.locator('[part~="add-row"]')).toBeHidden();
+  await expect(view.locator('[part~="foot"]')).toBeVisible();
 
   await view.evaluate((v) => ((v as View).persistence = "data"));
   await view.evaluate((v) => (v as View).settled());
@@ -166,7 +167,7 @@ test("a view shows a persistence table in its plot's place, its key counting in 
   await view.evaluate((v) => (v as View).settled());
   expect(await heights(view)).toEqual(before);
   expect(await view.evaluate((v) => (v as View).window)).toEqual(window);
-  expect(await view.evaluate((v) => v.shadowRoot!.querySelector(".key")!.textContent)).toBe(roles);
+  await expect(view.locator(".folds")).toBeHidden();
   expect(await plot.getAttribute("aria-label")).toBe(timeline);
   await expect(whole).toHaveAccessibleName("The whole capture");
   expect(await view.evaluate((v) => getComputedStyle(v.shadowRoot!.querySelector(".plot > canvas")!).visibility)).toBe("visible");
@@ -416,11 +417,11 @@ test("a persistence view's mouse: the wheel zooms and pans, a drag pans, a drag 
   expect(b2).toBeLessThan(b);
   expect(ba).toBe(b2 - a2);
 
-  // The menu's zoom and the button that fits act on it as the keys do.
+  // The button that fits undoes what the keys zoomed.
   await page.keyboard.press("Escape");
   await expect(readout(view)).toHaveText("");
   const before = await drawn(view);
-  await fromMenu(view, "toolbar", /^Zoom in/);
+  await view.locator(".plot").press("ArrowUp");
   await expect.poll(() => drawn(view)).not.toBe(before);
   await settled();
   await view.getByRole("button", { name: "Fit the window around each occurrence" }).click();
@@ -645,7 +646,7 @@ test("a table's analog traces share a row on their scale, its digital one a row 
     { id: "load", folded: [0], total: [null], complete: false },
     { id: "load", folded: [1], total: [1], complete: true },
   ]);
-  await expect(view.locator(".key .counted > span").first()).toHaveText("share of 1 occurrence");
+  await expect(view.locator(".key > span").first()).toHaveAttribute("title", "share of 1 occurrence");
   expect(await shaded(view)).toBeGreaterThan(500);
   expect(await heights(view)).toEqual(before);
 });
@@ -920,7 +921,7 @@ for (const when of ["folding", "folded"]) {
     // the capture's own 1 gives 4,003 (`tickwave decode` of swd-long).
     const view = await open(page);
     await view.evaluate((v) => v.setAttribute("persistence", "transfers"));
-    const key = () => view.evaluate((v) => v.shadowRoot!.querySelector(".key .counted")?.firstElementChild?.textContent ?? null);
+    const key = () => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>(".key > span")?.title ?? null);
     if (when === "folded") await expect.poll(key, { timeout: 30_000 }).toBe("share of 4,003 occurrences");
     // The worker's fold walking the decode: waiting on it, in the decode's own words, or counting
     // what it walked. "share of 0 so far" comes before the walk starts.
@@ -988,7 +989,7 @@ test("a host's sidecar gives its tables: a span its annotation or its alias name
   await view.evaluate((v) => v.setAttribute("persistence", "kind"));
   await view.evaluate((v) => (v as View).settled());
   const why = 'anchor "swd/transfr": decoder swd declares no kind "transfr"';
-  await expect(view.locator(".key .counted > span").first()).toHaveText(why);
+  await expect(view.locator(".key > span").first()).toHaveAttribute("title", why);
   await expect.poll(() => errors).toEqual([`persistence "kind": ${why}`]);
   await expect(view.locator('[part="notice"]')).toContainText(why);
 });
@@ -1082,17 +1083,17 @@ test("a view given another src while a table's first fold is under way shows the
   await expect.poll(() => view.evaluate((v) => (v as View).persistences.length), { timeout: 20_000 }).toBe(2);
   await view.evaluate((v) => (v as View).settled());
   await expect(view.locator(".persistence")).toBeVisible();
-  await expect(view.locator(".key .counted > span").first()).toHaveText(/^share of [\d,]+ occurrences?$/);
+  await expect(view.locator(".key > span").first()).toHaveAttribute("title", /^share of [\d,]+ occurrences?$/);
   expect(await page.evaluate(() => (window as unknown as { problems: string[] }).problems)).toEqual([]);
   // Another src once the fold is complete: the key counts none until the new recording's fold.
   const meanwhile = await view.evaluate(async (v) => {
     v.setAttribute("src", `${v.getAttribute("src")}x`);
     // After the update the attribute queued, before anything is read.
     await Promise.resolve();
-    return v.shadowRoot!.querySelector(".key .counted > span")!.textContent;
+    return v.shadowRoot!.querySelector<HTMLElement>(".key > span")!.title;
   });
   expect(meanwhile).toBe("share of 0 so far");
-  await expect(view.locator(".key .counted > span").first()).toHaveText(/^share of [\d,]+ occurrences?$/);
+  await expect(view.locator(".key > span").first()).toHaveAttribute("title", /^share of [\d,]+ occurrences?$/);
 });
 
 test("a shaped view's persistence view refuses while a channel is moved or trimmed, said in the key and the notice and folding nothing; folds as before once none is; and one folding as a channel is shaped turns to the refusal", async ({ page }) => {
@@ -1106,13 +1107,13 @@ test("a shaped view's persistence view refuses while a channel is moved or trimm
   type Shape = Record<string, { offset: number; keep: { from: number; to: number } | null }>;
   const shape = (s: Shape) => view.evaluate((v, s) => void ((v as unknown as { shape: Shape }).shape = s), s);
   const settled = () => view.evaluate((v) => (v as View).settled());
-  const key = view.locator(".key .counted > span").first();
+  const key = view.locator(".key > span").first();
   const why = "it folds the capture as converted: Save the capture to fold its channels moved or trimmed";
   // Moved first, then the table shown: refused.
   await shape({ SWDIO: { offset: 1000, keep: null } });
   await view.evaluate((v) => v.setAttribute("persistence", "clock"));
   await settled();
-  await expect(key).toHaveText(why);
+  await expect(key).toHaveAttribute("title", why);
   await expect.poll(() => errors).toEqual([`persistence "clock": ${why}`]);
   await expect(view.locator('[part="notice"]')).toContainText(why);
   // The plot's own lines, with no fold shaded over them.
@@ -1120,18 +1121,18 @@ test("a shaped view's persistence view refuses while a channel is moved or trimm
   // Unmoved again: it folds every rise, as an unshaped view does.
   await shape({ SWDIO: { offset: 0, keep: null } });
   await settled();
-  await expect(key).toHaveText(/^share of [\d,]+ occurrences$/);
+  await expect(key).toHaveAttribute("title", /^share of [\d,]+ occurrences$/);
   const folded = await shaded(view);
   expect(folded).toBeGreaterThan(10 * bare);
   // Folded, then a channel moved, or trimmed alone: the refusal takes the fold's place.
   for (const s of [{ offset: -40, keep: null }, { offset: 0, keep: { from: 1000, to: 1e15 } }]) {
     await shape({ SWCLK: s });
     await settled();
-    await expect(key).toHaveText(why);
+    await expect(key).toHaveAttribute("title", why);
     expect(await shaded(view)).toBe(bare);
     await shape({ SWCLK: { offset: 0, keep: null } });
     await settled();
-    await expect(key).toHaveText(/^share of [\d,]+ occurrences$/);
+    await expect(key).toHaveAttribute("title", /^share of [\d,]+ occurrences$/);
     expect(await shaded(view)).toBe(folded);
   }
 });
@@ -1204,25 +1205,16 @@ for (const first of ["the text", "the file"])
     expect(await said.jsonValue()).toEqual(["tickwave-ready "]);
   });
 
-test("the key goes back to the toolbar's line once its words fit there", async ({ page }) => {
-  const view = await open(page);
-  const toolbar = () => view.evaluate((v) => v.shadowRoot!.querySelector(".toolbar")!.getBoundingClientRect().height);
-  await view.evaluate((v) => ((v as View).persistence = "clock"));
-  await view.evaluate((v) => (v as View).settled());
-  const line = await toolbar();
-  // As a long wait on the decoder leaves it, which passes too quickly here to be waited for: words
-  // that need a line of their own, and have it.
-  await view.locator(".key").evaluate(async (k) => {
-    const words = document.createElement("span");
-    words.textContent = "waiting for the decode";
-    words.style.minWidth = `${k.clientWidth + 40}px`;
-    k.replaceChildren(words);
-    k.classList.add("alone");
-    for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
-  });
-  expect(await toolbar()).toBeGreaterThan(line);
-  await view.evaluate((v) => ((v as View).persistence = "data"));
-  await expect(view.locator(".key")).toContainText("share of");
-  await view.evaluate((v) => (v as View).settled());
-  expect(await toolbar()).toBe(line);
+test("on a phone the key keeps its room beside the dropdown, which gives way", async ({ page }) => {
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const view = await open(page);
+    await view.evaluate((v) => v.setAttribute("persistence", "data"));
+    await view.evaluate((v) => (v as View).settled());
+    const line = view.locator(".folds");
+    await expect(line.locator(".key .counted").first(), `${width} px`).toBeVisible();
+    const [select, key, all] = [await line.locator("select").boundingBox(), await line.locator(".key .counted").first().boundingBox(), await line.boundingBox()];
+    expect(key!.x, `${width} px`).toBeGreaterThan(select!.x + select!.width);
+    expect(key!.x + key!.width, `${width} px`).toBeLessThanOrEqual(all!.x + all!.width);
+  }
 });

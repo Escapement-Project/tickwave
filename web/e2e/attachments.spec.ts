@@ -4,6 +4,8 @@
 
 import { test, expect, type Page } from "@playwright/test";
 import { join } from "node:path";
+import { another, facts } from "./corner.ts";
+import { notesBeside } from "./lists.ts";
 import { addNote } from "./note.ts";
 import { noted } from "./shelf.ts";
 
@@ -11,17 +13,6 @@ const PAGE = "/dist/site/open.html";
 const ZIPS = "fixtures/zip";
 const IDENTIFY_ID = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
 const ATTACHMENT = "https://github.com/user-attachments/files/30440851/identify-swd.zip";
-
-/** The facts list beside the view, as [term, value] pairs. */
-async function facts(page: Page): Promise<Record<string, string>> {
-  await expect(page.locator("#stage")).toBeVisible();
-  return page.locator("#facts").evaluate((dl) => {
-    const out: Record<string, string> = {};
-    const items = [...dl.children];
-    for (let i = 0; i + 1 < items.length; i += 2) out[items[i].textContent!] = items[i + 1].textContent!;
-    return out;
-  });
-}
 
 /** Fails the test on any request to GitHub: the page must not try to read an attachment. */
 async function noGitHub(page: Page): Promise<string[]> {
@@ -36,7 +27,7 @@ async function noGitHub(page: Page): Promise<string[]> {
 test("a zip opens as its files would, its files stored or deflated", async ({ page }) => {
   await page.goto(PAGE);
   for (const zip of ["stored.zip", "deflated.zip"]) {
-    if (await page.locator("#opener").evaluate((d: HTMLDetailsElement) => !d.open)) await page.locator("#opener > summary").click();
+    if (await page.locator("#name").isVisible()) await another(page);
     // The one before stays until the next has been read, and both hold the same.
     const was = page.locator("tickwave-view[data-was]");
     await page.evaluate(() => document.querySelector("tickwave-view")?.setAttribute("data-was", ""));
@@ -97,7 +88,8 @@ test("a zip added to a recording with a note that isn't saved asks about it once
     await view.locator('[part="plot"]').press("Enter");
     expect(await view.evaluate((v) => (v as unknown as { cursors: { a: number | null } }).cursors.a)).not.toBeNull();
   }).toPass();
-  await addNote(page, view, "added");
+  await addNote(view, "added");
+  await notesBeside(page);
   await expect(page.locator("#notes li", { hasText: "added" })).toBeVisible();
   await page.locator("#add-files").setInputFiles(join(ZIPS, "encrypted.zip"));
   await expect(page.locator("#problem")).toHaveText("encrypted.zip couldn't be unzipped: identify-swd.tickwave is encrypted.");

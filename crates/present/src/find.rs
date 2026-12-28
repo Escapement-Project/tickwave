@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use escapement_tickwave_decode::{Id, Item, KindDecl, KindId, Schema, Tick, Value};
+use escapement_tickwave_decode::{Id, Item, KindDecl, KindId, Schema, Store, Tick, Value};
 
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -270,21 +270,53 @@ struct Row {
     showing: Vec<usize>,
 }
 
+/// Which items a list has rows of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowsOf {
+    /// The place of their analysis.
+    pub lane: usize,
+    pub kinds: Vec<KindId>,
+    /// Only those that hold a condition (`condition`).
+    pub marked: bool,
+}
+
+impl RowsOf {
+    /// Every item of the analysis at place `lane`, of so many kinds.
+    pub fn every(lane: usize, kinds: usize) -> Self {
+        Self {
+            lane,
+            kinds: (0..kinds).map(|n| KindId(n as u16)).collect(),
+            marked: false,
+        }
+    }
+}
+
 /// What a finder looks for.
 #[derive(Clone, Debug)]
 pub(crate) enum Question {
     /// Items of an error kind (`KindDecl::error`).
     Errors,
     Words(Query),
+    /// The items that a list has rows of, which `Finder::kept` has, and all of these kinds, which
+    /// their labels name.
+    Rows(RowsOf, Vec<KindId>),
 }
 
 impl Question {
-    /// Whether an item of kind `kind` may be, or be part of, what it looks for.
-    pub fn asks(&self, kind: &KindDecl) -> bool {
+    /// Whether an item of `schema`'s kind `id` may be, or be part of, what it looks for.
+    pub fn asks(&self, schema: &Schema, id: KindId) -> bool {
         match self {
-            Self::Errors => kind.error,
+            Self::Errors => schema.kind(id).is_some_and(|kind| kind.error),
             Self::Words(_) => true,
+            Self::Rows(rows, named) => rows.kinds.contains(&id) || named.contains(&id),
         }
+    }
+
+    /// The kinds of `schema` it asks for.
+    pub fn asked<'a>(&'a self, schema: &'a Schema) -> impl Iterator<Item = &'a KindDecl> {
+        (schema.kinds.iter().enumerate())
+            .filter(|(k, _)| self.asks(schema, KindId(*k as u16)))
+            .map(|(_, kind)| kind)
     }
 }
 
@@ -293,6 +325,8 @@ pub(crate) struct Finder {
     question: Question,
     rows: HashMap<usize, Row>,
     found: Vec<Match>,
+    /// The items of `Question::Rows`.
+    kept: Store,
     /// The errors a reader expects, which aren't among those found, each with how many came by.
     expected: Vec<(Expected, usize)>,
 }
@@ -319,8 +353,35 @@ impl Finder {
             question,
             rows: HashMap::new(),
             found: vec![],
+            kept: Store::default(),
             expected: vec![],
         }
+    }
+
+    /// The items of the kinds asked for, where the question is of those.
+    pub fn kept(&self) -> &Store {
+        &self.kept
+    }
+
+    /// Those, which it lets go of.
+    pub fn take_kept(&mut self) -> Store {
+        std::mem::take(&mut self.kept)
+    }
+
+    /// Keeps `item`, of a piece that ends at `end`. One longer than a piece comes open, and is kept
+    /// as though it ended with it. Its elements, of which a piece holds only its own, are left out.
+    pub fn keep(&mut self, item: &Item, end: Tick) {
+        if let Question::Rows(rows, named) = &self.question
+            && rows.marked
+            && !condition(item)
+            && !named.contains(&item.id.kind)
+        {
+            return;
+        }
+        let mut item = item.clone();
+        item.seqs = vec![];
+        item.end.get_or_insert(end.max(item.start));
+        self.kept.put_closed(item);
     }
 
     /// Lets go of the errors found that `of` holds, and passes over those to come.

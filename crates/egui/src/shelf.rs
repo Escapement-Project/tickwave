@@ -29,6 +29,7 @@ mod source;
 mod table;
 mod text;
 mod trace;
+mod whole;
 mod writing;
 
 use std::collections::BTreeMap;
@@ -42,7 +43,7 @@ use egui::{
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{KindId, Span};
 use escapement_tickwave_present::decoding::{Common, Entry, Group, Opens, Running, SearchFor};
-use escapement_tickwave_present::find::Query;
+use escapement_tickwave_present::find::{Query, RowsOf};
 use escapement_tickwave_present::{self as present, Index};
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
@@ -122,8 +123,6 @@ enum Over {
     Cursors,
     /// The selected summary's span, by its kind's name.
     Item(String, Range<i64>),
-    /// A stretch chosen where all are too many to list.
-    Stretch(Range<i64>),
 }
 
 /// How the reader narrows a decoder's list.
@@ -142,7 +141,7 @@ struct Narrow {
 /// The span a decode was asked for the list, and the shelf's reading of its items; or why the
 /// decode refused it.
 struct Asked {
-    lane: usize,
+    rows: RowsOf,
     axis: Range<i64>,
     refused: Option<String>,
     index: Index,
@@ -247,11 +246,17 @@ pub struct ShelfState {
     find: Finding,
     view: View,
     asked: Option<Asked>,
+    /// What the open list has the rows of until those `asked` for have come (`Running::list_rows`).
+    behind: Option<Asked>,
+    /// What the open list is of, where that is too much to have all of its rows; and whether it has
+    /// yet to come to where it is to stand in it.
+    long: Option<long::Long>,
+    away: bool,
+    /// All its rows, as they are read for a copy or a file.
+    whole: Option<whole::Whole>,
     /// The errors' entry stood in the foot before anybody had looked for them: it keeps the room of
     /// as many as there can be.
     unsearched: bool,
-    /// The lane whose items over the whole recording are too many to list.
-    full: Option<usize>,
     traces: trace::Traces,
     marks: Marks,
     /// How many notes there are of each kind, for the rows of this generation.
@@ -284,7 +289,6 @@ pub struct ShelfState {
     grouped: Grouped,
     /// How the text last counted reads.
     bytes: text::Counted,
-    long: long::Dragged,
     table: Table,
     /// The window as the last frame had it.
     stood: Range<i64>,
@@ -878,7 +882,7 @@ impl<'a> Shelf<'a> {
         let stands = self.state.stood == *window;
         if !stands {
             self.state.stood = window.clone();
-            if self.state.full.is_some() && self.state.over == Over::Window {
+            if self.state.asked.is_some() && self.state.over == Over::Window {
                 ctx.request_repaint();
             }
         }
@@ -886,10 +890,11 @@ impl<'a> Shelf<'a> {
         let cursors = &self.cursors;
         let spans = |over: &Over| match over {
             Over::Cursors => cursors.clone(),
-            Over::Item(_, span) | Over::Stretch(span) => Some(span.clone()),
+            Over::Item(_, span) => Some(span.clone()),
             Over::All | Over::Window => None,
         };
-        let works = source::ask(self.state, r, (window, stands), counted, &spans);
+        let mut works = source::ask(self.state, r, (window, stands), counted, &spans);
+        works |= self.state.takes_whole(r);
         // Errors nobody looked for are looked for once the reader has their list open.
         if self.state.open == Some(List::Errors) && r.search(SearchFor::Errors).is_none() {
             r.find_errors();
@@ -975,10 +980,6 @@ impl<'a> Shelf<'a> {
         let ids = foot::ids(entries, r);
         // While the decoders are bound again their lists wait.
         let binding = self.decoded.is_some() && r.is_none();
-        if binding {
-            // Set up otherwise, a decoder may give few enough.
-            self.state.full = None;
-        }
         if self.state.open == Some(List::Cursors) {
             if !Table::has(self.shown) {
                 self.state.open(None);
@@ -1209,6 +1210,7 @@ impl<'a> Shelf<'a> {
                 }
                 if selected || matches!(self.state.open, Some(List::Decoder(_))) {
                     let (asked, chosen) = (self.state.asked.as_mut(), &mut state.chosen);
+                    let asked = (asked, self.state.behind.as_mut());
                     source::read(ui.ctx(), asked, chosen, held, (&analyses, &window));
                 }
                 let around = r.map(|r| state.around(r, &window));

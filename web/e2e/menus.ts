@@ -1,7 +1,6 @@
-// A view's ⋯ menus as a reader uses them: each ⋯ names its place in its part (toolbar), and so does
+// A view's ⋯ menus as a reader uses them: each ⋯ names its place in its part (corner), and so does
 // its list; what a right click opens is the place "context". The Open page's menus are the view's,
-// in its own document: `page.locator("body")` reaches them, by their places (choose, save, stage,
-// add).
+// in its own document: `page.locator("body")` reaches them, by their places (choose, stage).
 
 import type { Locator, Page } from "@playwright/test";
 

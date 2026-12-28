@@ -11,7 +11,7 @@ import { isAbort, named } from "../source.ts";
 import type { Loaded } from "./base.ts";
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type DecodeTarget, type Shown } from "../decode/tracks.ts";
 import { sameKey, countedAt, stoppedAt, NOTHING_DECODED, type Box, type Picked } from "../render/decoded.ts";
-import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, Expected, GroupKey, ItemAt, ListPage, RecordLine, Selected, Shape } from "../decode/protocol.ts";
+import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, Expected, GroupKey, ItemAt, RecordLine, Selected, Shape } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
 import { isMergePreview } from "../merge-preview.ts";
 import type { DecoderDialog } from "./decoders.ts";
@@ -36,10 +36,6 @@ export const DECODING_CSS = `.column-wash, .item-wash, .cell-wash, .figure-wash 
 .outline.open::before, .outline.open::after { content: ""; position: absolute; right: 0; top: 0; width: 2px; height: calc(50% - 3px); background: var(--ink, CanvasText); }
 .outline.open::after { top: auto; bottom: 0; }
 .outline.solid { border: 0; background: var(--ink, CanvasText); }
-/* Why the decode record doesn't give every analysis, and the passes' progress: one line, its
-   figures tabular so a count going up moves nothing. */
-.record-line { flex: none; padding: 0 14px 4px; font-size: 12px; color: var(--ink-2, GrayText); font-variant-numeric: tabular-nums;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 `;
 
 /** What the decoding needs of the view it decodes for. */
@@ -75,6 +71,8 @@ export interface DecodingHost {
   decodersChanged(): void;
   /** Another item is selected, or none, and the plot stays as it is drawn. */
   reselected(): void;
+  /** The passes went on. */
+  progressed(): void;
   /** The pair of edges selected. */
   pair(): { readonly start: number; readonly end: number } | null;
   say(text: string): void;
@@ -216,7 +214,6 @@ export class Decoding {
   readonly #changing = new Set<Promise<void>>();
   /** What a reference has asked to hear of alias changes (`WATCH`). */
   readonly #watchers = new Set<() => void>();
-  readonly #recordLine: HTMLElement;
   /** Why each analysis left out of the decode was, as last said. */
   #leftOut: readonly string[] = [];
   /** The shape the decode reads the recording with, as bound or last given, as JSON. */
@@ -235,7 +232,6 @@ export class Decoding {
     [this.#columnWash, this.#itemWash, this.#cellWash, this.#figureWash] = [wash(".column-wash"), wash(".item-wash"), wash(".cell-wash"), wash(".figure-wash")];
     this.#boxWash = this.#root.querySelector(".box-wash")!;
     this.#outline = this.#root.querySelector(".outline")!;
-    this.#recordLine = this.#root.querySelector(".record-line")!;
     this.#plot.trackSource = {
       need: (w, width, columns, bit) => this.#decode?.ask(w, width, columns, bit),
       prune: (drawn) => {
@@ -321,7 +317,6 @@ export class Decoding {
     this.#trackIds = [];
     this.hover(null);
     this.selectItem(null);
-    this.#showRecordLine(null, true);
     this.#merged = null;
     this.#plot.annotate(l.annotations);
   }
@@ -344,9 +339,9 @@ export class Decoding {
       },
       progressed: () => {
         if (this.#decode !== decode) return;
-        this.#showRecordLine(decode.line);
         this.#shelf.progressed();
         this.#dialog.refresh();
+        this.#host.progressed();
         if (decode.errors?.ticks === plot.decoded.errors) return;
         plot.decoded = { ...plot.decoded, errors: decode.errors?.ticks };
         plot.invalidate();
@@ -372,7 +367,6 @@ export class Decoding {
     void decode.ready.then(async (bound) => {
       if (this.#decode !== decode) return;
       if (again && bound) {
-        this.#showRecordLine(decode.line);
         if (!(await this.#applyRecipe())) this.#decodersChanged(decode, true);
         if (this.#decode !== decode) return;
         this.#shelf.decodeChanged();
@@ -387,7 +381,6 @@ export class Decoding {
       if (bound) {
         plot.decoded = { ...plot.decoded, specs: decode.specs, order: decode.order, answers: decode.answers };
         this.#trackIds = bound.analyses.analyses.map((a) => a.id);
-        this.#showRecordLine(decode.line);
         this.#shelf.tracksChanged(() => null);
       } else this.#shelf.foots();
       plot.decodeHeld = false;
@@ -623,9 +616,7 @@ export class Decoding {
   /** A reader's change, from the decoder dialog or a track's name: fires `tickwave-recipe` once
    * made. One refused changes nothing; the dialog says why of a change it sent. Nor does one of an
    * analysis gone meanwhile, as where Remove is pressed again before the first press is answered.
-   * The shelf keeps its place on screen: the record line takes its room at once, as the change may
-   * have the record give less, and the page scrolls by what grew above it, a track added or the
-   * line. */
+   * The shelf keeps its place on screen: the page scrolls by what a track added grew above it. */
   readerChange(make: (d: ViewDecode) => Promise<boolean>): Promise<void> {
     return this.#underWay(this.#readerChange(make));
   }
@@ -647,16 +638,6 @@ export class Decoding {
     const { el } = this.#shelf;
     const place = () => (el.hidden ? 0 : this.#shelf.top);
     const top = place();
-    if (this.#recordLine.hidden) {
-      this.#recordLine.hidden = false;
-      this.#recordLine.style.visibility = "hidden";
-      // A line's height before it has its words.
-      if (this.#recordLine.textContent === "") this.#recordLine.textContent = "\u00a0";
-      // Made up for at once, not with the rest once the change is made: the frames meanwhile would
-      // show the shelf a line lower.
-      const lined = place() - top;
-      if (lined !== 0) scroller(this.#host.element)?.scrollBy(0, lined);
-    }
     let made: boolean;
     try {
       made = await make(decode);
@@ -698,19 +679,9 @@ export class Decoding {
     return () => this.#watchers.delete(f);
   }
 
-  /** The line on the decode record, where it doesn't give every analysis whole: shown from the
-   * first frame, as the decode binds before it. Once shown, it keeps its room for this decode: a
-   * change that has the record give every analysis again moves nothing under the reader. */
-  #showRecordLine(line: RecordLine | null, fresh = false): void {
-    if (fresh) this.#recordLine.hidden = true;
-    if (line === null) {
-      this.#recordLine.style.visibility = "hidden";
-      return;
-    }
-    this.#recordLine.hidden = false;
-    this.#recordLine.style.visibility = "";
-    if (this.#recordLine.textContent !== line.said) this.#recordLine.textContent = line.said;
-    this.#recordLine.title = line.worker;
+  /** The line on the decode record; null where it gives every analysis whole. */
+  get recordLine(): RecordLine | null {
+    return this.#decode?.line ?? null;
   }
 
   /** The view's `decoders`. */
@@ -761,7 +732,7 @@ export class Decoding {
     }
   }
 
-  /** Why the view can't decode what it shows, beside "Add decoder…" in the menu; null where it can, or
+  /** Why the view can't decode what it shows, which `+ Row` says; null where it can, or
    * shows nothing. The decode worker reads one file, and a merge's preview is in none. */
   get cannot(): string | null {
     const src = this.#host.loaded()?.src;
@@ -1014,7 +985,7 @@ export class Decoding {
       shown = this.#plot.target;
     };
     const seek = new Seek(which, from, length, sel.start);
-    let rows: ListPage["rows"] = [];
+    let items: readonly ItemAt[] = [];
     // Each window it shows is settled without the card of an item it leaves.
     const resting = this.#stopResting();
     try {
@@ -1025,9 +996,8 @@ export class Decoding {
           return false;
         }
         if ("found" in step) {
-          const row = rows[step.found];
           show(step);
-          await this.select({ analysis: k, key: row.key, start: row.start, end: row.end, frameEnd: row.frameEnd }, true);
+          await this.select(items[step.found], true);
           return true;
         }
         if (step.ask === "stretch") {
@@ -1040,11 +1010,9 @@ export class Decoding {
           if (!look.on()) return true;
           step = seek.shown(!!this.#plot.decoded.answers[k]?.lane.density);
         } else {
-          const first = await decode.list(k, hidden, false, [0, 1], null);
-          const page = first && first.total > 0 ? await decode.list(k, hidden, false, [0, first.total], null) : null;
+          items = await decode.items(k, hidden);
           if (!look.on()) return true;
-          rows = page?.rows ?? [];
-          step = seek.listed(rows.map((r) => ({ start: r.start, end: r.frameEnd })));
+          step = seek.listed(items.map((i) => ({ start: i.start!, end: i.frameEnd! })));
         }
       }
     } finally {
