@@ -1,13 +1,13 @@
 //! The capture's tests, by what they cover, and what more than one of them uses: a capture on a
 //! screen, driven a frame at a time.
 
-mod annotations_panel;
 mod decoding;
 mod editing;
 mod following;
 mod going;
 mod grounds;
 mod navigating;
+mod notes;
 mod opening;
 mod pairs;
 mod panel;
@@ -15,6 +15,7 @@ mod persistence;
 mod picture;
 mod readout;
 mod right_click;
+mod shelved;
 mod showing;
 mod viewing;
 
@@ -24,6 +25,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use escapement_tickwave_desktop::KeptFace;
+use escapement_tickwave_egui::shelf::List;
 use escapement_tickwave_import::sidecar;
 
 use super::*;
@@ -102,7 +104,7 @@ fn window(
         };
         menus.show(ui, on, &mut pressed);
         ui.separator();
-        capture.controls(ui, palette);
+        capture.controls(ui);
     });
     capture.sidecar_problems(ui);
     let body = capture.body(ui, palette, panel, FOOT, ("", false));
@@ -290,6 +292,21 @@ impl Scene {
         }
     }
 
+    /// Whole frames until one draws a text that `starts` so; where.
+    fn drawn(&mut self, starts: &str) -> egui::Pos2 {
+        let t = Instant::now();
+        loop {
+            let out = self.whole_output(vec![]);
+            let at = text_at(&out, starts);
+            out.drop_without_applying_deltas();
+            if let Some(at) = at {
+                return at;
+            }
+            assert!(t.elapsed() < HANGS, "{starts} drawn");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     /// Whole frames until what one says, as `heard` gives it, is `done`.
     fn heard_until(&mut self, what: &str, done: impl Fn(&[String]) -> bool) {
         let t = Instant::now();
@@ -312,26 +329,11 @@ impl Scene {
         }
     }
 
-    /// Frames until the stepper has read the catalog as it stands; the nodes the last gave.
+    /// Frames until the catalog is read as it stands; the nodes the last gave.
     fn catalogued(&mut self) -> Vec<(String, egui::Rect)> {
-        let t = Instant::now();
-        while !self.navigating.stepper.ready(&self.navigating.navigation) {
-            assert!(t.elapsed() < HANGS, "the catalog read");
-            self.whole(vec![]);
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        self.until("the catalog read", |s| !s.navigating.navigation.reading());
         self.whole(vec![]);
         self.whole(vec![])
-    }
-
-    /// Ringed frames until the stepper has read the catalog as it stands.
-    fn ringed_catalogued(&mut self) {
-        let t = Instant::now();
-        while !self.navigating.stepper.ready(&self.navigating.navigation) {
-            assert!(t.elapsed() < HANGS, "the catalog read");
-            self.ringed(vec![]);
-            std::thread::sleep(Duration::from_millis(2));
-        }
     }
 
     /// Presses `key` until the focus is on the node labelled `on`, in ringed frames.
@@ -394,11 +396,11 @@ impl Scene {
         self.click(node.rect.center());
     }
 
-    /// The Annotations tab shown, with room for the whole form under the list, and frames until its
+    /// The list of notes open, in a shelf with room for the whole form, and frames until its
     /// document has read the sidecar and the list the recording's annotations.
     fn annotations(&mut self) {
-        self.tabs.show(Tab::Annotations);
-        self.panel.split.height = 560.0;
+        self.shelf.open(Some(List::Notes));
+        self.panel.shelf = Some(560.0);
         self.until("the sidecar read", |s| {
             s.annotating.editing.document().is_some()
         });
@@ -421,23 +423,66 @@ impl Scene {
         self.whole(vec![]);
     }
 
-    /// The list's row of annotation `id`, turned into sight where it isn't.
-    fn show_row(&mut self, id: &str) -> Node {
-        let tick = (self.timebase, self.cursor_step);
-        let search = *at(&self.whole(vec![]), "Go");
-        let list = egui::pos2(search.left() - 100.0, search.bottom() + 60.0);
-        for _ in 0..20 {
-            let row = self.navigating.navigation.row(id, tick);
-            let (top, turned, says) = row.unwrap_or_else(|| panic!("{id} in the list"));
-            let nodes = self.seen().0;
-            let is = |n: &Node| n.label == says[0] && n.says.replace('\u{a0}', " ") == says[1];
-            let whole = |n: &Node| (turned..=turned + 100.0).contains(&top) || !is(n);
-            if let Some(row) = nodes.into_iter().find(|n| is(n) && whole(n)) {
-                return row;
+    /// The rows of the list open that are in sight, in order.
+    fn rows_in_sight(&mut self) -> Vec<Node> {
+        use egui::accesskit::Role;
+        let mut nodes = self.seen().0;
+        let Some(list) = nodes.iter().find(|n| n.role == Role::ListBox) else {
+            return vec![];
+        };
+        let list = list.rect.expand(0.5);
+        nodes.retain(|n| n.role == Role::ListBoxOption && list.contains_rect(n.rect));
+        nodes
+    }
+
+    /// The first row in sight: its time and its label, for the value there is read after the row.
+    fn top_row(&mut self) -> Vec<String> {
+        let row = self.rows_in_sight().remove(0).label;
+        row.split("  ").take(2).map(str::to_owned).collect()
+    }
+
+    /// The row of the list open that says `words`, once it's in sight.
+    fn row_that_says(&mut self, words: &str) -> Node {
+        let t = Instant::now();
+        loop {
+            let mut rows = self.rows_in_sight();
+            if let Some(at) = rows.iter().position(|n| n.label.contains(words)) {
+                return rows.swap_remove(at);
             }
-            self.turn(list, turned - (top - 20.0).max(0.0));
+            assert!(t.elapsed() < HANGS, "{words} in {rows:?}");
+            std::thread::sleep(Duration::from_millis(2));
         }
-        panic!("{id}'s row never in sight");
+    }
+
+    /// The row of annotation `id` in the list of all the notes, turned into sight.
+    fn show_row(&mut self, id: &str) -> Node {
+        let navigation = &self.navigating.navigation;
+        let row = (0..navigation.notes().len()).find(|&k| navigation.id_at(k) == Some(id));
+        let row = row.unwrap_or_else(|| panic!("{id} in the list"));
+        let words = navigation.notes()[row].words.clone();
+        let first = self.rows_in_sight()[0].rect;
+        self.turn(first.center(), 1e6);
+        let top = self.rows_in_sight()[0].rect;
+        let down = row as f32 * top.height();
+        self.turn(first.center(), -(down - 60.0).max(0.0));
+        // How far that went, which the end of the list may have stopped short of there.
+        let nodes = self.seen().0;
+        let list = nodes
+            .iter()
+            .find(|n| n.role == egui::accesskit::Role::ListBox);
+        let list = list.unwrap().rect.height();
+        let all = self.navigating.navigation.notes().len() as f32 * top.height();
+        let turned = (down - 60.0).min(all - list).max(0.0);
+        let at = top.top() + down - turned;
+        let row = (self.rows_in_sight().into_iter())
+            .min_by_key(|n| (n.rect.top() - at).abs() as i32)
+            .unwrap();
+        assert!(
+            row.label.contains(&words),
+            "{id}'s row {} says {words:?}",
+            row.label
+        );
+        row
     }
 
     /// Clicks the list's row of annotation `id`.
@@ -494,15 +539,23 @@ impl Scene {
         }
     }
 
-    /// Frames until the catalog the stepper and the Annotations panel read holds `id`: read
-    /// again after the change, a decoded alias resolved.
+    /// Frames until the catalog of notes holds `id` with a place of its own: read again after the
+    /// change, a decoded alias resolved.
     fn catalog_holds(&mut self, id: &str) {
-        self.until(&format!("{id} in the catalog"), |s| {
-            s.navigating.navigation.marks().is_some_and(|m| {
-                m.markers.iter().any(|m| m.id == id)
-                    || m.aliases.iter().any(|(_, a)| a.id == id && a.end.is_some())
-            })
-        });
+        self.until(&format!("{id} in the catalog"), |s| s.note_at(id).is_some());
+    }
+
+    /// Where the catalog has the note `id`, once it has a place.
+    fn note_at(&self, id: &str) -> Option<Range<i64>> {
+        let navigation = &self.navigating.navigation;
+        let mut notes = navigation.notes().iter().enumerate();
+        let (_, note) = notes.find(|(k, _)| navigation.id_at(*k) == Some(id))?;
+        note.at.clone()
+    }
+
+    /// The decoded item selected.
+    fn item(&self) -> Option<(usize, escapement_tickwave_decode::Id)> {
+        self.decoding.decode.as_ref()?.1.chosen.selected
     }
 
     /// The form's title, over its first field.
@@ -541,10 +594,17 @@ impl Scene {
     /// The decode of none, its dialog's SWD added and saved: a decoder change the sidecar
     /// takes.
     fn add_swd(&mut self) {
-        self.tabs.show(Tab::Decoders);
-        self.press("Add decoder…");
-        self.heard_until("the dialog", |said| said.iter().any(|l| l == "SWD"));
-        self.press("SWD");
+        self.add_decoder("SWD");
+    }
+
+    /// The decoder called `named` added through the rows' own menu, and the dialog saved.
+    fn add_decoder(&mut self, named: &str) {
+        // The rows move as the lane of notes comes over them.
+        self.catalogued();
+        self.until("the view", |s| s.viewer_answered() && !s.viewer_busy());
+        self.choose("+ Row", "Decoder…");
+        self.heard_until("the dialog", |said| said.iter().any(|l| l == named));
+        self.press(named);
         self.press("Save");
     }
 
@@ -594,19 +654,6 @@ fn wheel(at: egui::Pos2, delta: egui::Vec2) -> Vec<egui::Event> {
             modifiers: egui::Modifiers::NONE,
         },
     ]
-}
-
-/// The stepper's count in `nodes`, between its ‹ and ›, without the room it holds.
-fn count(nodes: &[(String, egui::Rect)]) -> String {
-    let (before, after) = (at(nodes, "\u{2039}"), at(nodes, "\u{203a}"));
-    (nodes.iter())
-        .find(|(_, r)| {
-            r.center().x > before.right()
-                && r.center().x < after.left()
-                && (r.center().y - before.center().y).abs() < before.height()
-        })
-        .map(|(l, _)| l.trim_end_matches('\u{a0}').to_owned())
-        .unwrap_or_else(|| panic!("no count in {nodes:?}"))
 }
 
 /// Where the text `starts` begins a galley of in `output`'s shapes.
@@ -676,7 +723,8 @@ fn field<'a>(nodes: &'a [Node], label: &str) -> &'a Node {
                 && n.rect.top() <= y + 12.0
                 && n.rect.bottom() >= y - 12.0
         })
-        .min_by(|a, b| a.rect.left().total_cmp(&b.rect.left()))
+        // One on the label's own line before one near it: a list's chips go on under the form.
+        .min_by_key(|n| ((n.rect.center().y - y).abs() > 3.0, n.rect.left() as i32))
         .unwrap_or_else(|| panic!("{label}'s field"))
 }
 
@@ -701,12 +749,8 @@ fn copied(capture: &Capture) -> Vec<String> {
 
 /// The lowest row's height handle: where the graph's foot is.
 fn foot(nodes: &[(String, egui::Rect)]) -> f32 {
-    let panels = [
-        "Height of the item selected",
-        "Height of the annotation chosen",
-    ];
     (nodes.iter())
-        .filter(|(l, _)| l.starts_with("Height of") && !panels.contains(&l.as_str()))
+        .filter(|(l, _)| l.starts_with("Height of") && l != "Height of the shelf")
         .map(|(_, r)| r.center().y)
         .fold(f32::NEG_INFINITY, f32::max)
 }

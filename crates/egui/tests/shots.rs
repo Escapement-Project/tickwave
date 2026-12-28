@@ -365,12 +365,13 @@ fn views() {
 #[ignore = "renders decoded tracks with wgpu into TICKWAVE_SHOTS"]
 fn decoded() {
     use escapement_tickwave_decode::recipe::Recipe;
-    use escapement_tickwave_egui::{Decode, DecodeOptions, DecodeState, Place, Progress};
+    use escapement_tickwave_egui::{Decode, DecodeOptions, DecodeState, Progress, shelf};
     use std::sync::Arc;
     struct Decoded {
         host: Host,
         decode: Decode,
         decoded: DecodeState,
+        shelf: shelf::ShelfState,
     }
     let dir = PathBuf::from(std::env::var("TICKWAVE_SHOTS").expect("TICKWAVE_SHOTS"));
     std::fs::create_dir_all(&dir).unwrap();
@@ -436,13 +437,14 @@ fn decoded() {
                         .motion(false)
                         .lanes(&d.host.lanes)
                         .decoded(&d.decode, &mut d.decoded)
-                        .panel(Place::Beside(360.0));
+                        .shelf(&mut d.shelf);
                     ui.add(graph);
                 },
                 Decoded {
                     host,
                     decode,
                     decoded: DecodeState::default(),
+                    shelf: shelf::ShelfState::default(),
                 },
             );
         let viewer = Viewer::open(&h.ctx, &path).unwrap();

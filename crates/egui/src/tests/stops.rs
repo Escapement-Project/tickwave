@@ -183,10 +183,11 @@ fn the_list_and_the_line_above_the_plot_say_where_a_decoder_stopped() {
     let line = h.state().decode.record_line().unwrap();
     assert_eq!((&*line.said, line.worker), (WHEN, format!("{WHEN}: {WHY}")));
 
-    h.state_mut().decoded.panel.text = false;
+    let list = crate::shelf::List::Decoder("b".to_owned());
+    h.state_mut().shelf.open(Some(list));
     h.run_steps(3);
     assert!(says(&h, &format!("{WHEN}: {WHY}")));
-    assert!(!says(&h, "No items here."));
+    assert!(!says(&h, "It found nothing."));
 }
 
 /// On a phone's width, where the whole of it takes two lines: a line that grew as the decoder

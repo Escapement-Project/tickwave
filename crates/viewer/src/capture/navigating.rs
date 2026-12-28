@@ -1,26 +1,28 @@
 //! Going to an annotation or a decoded item in a capture, from wherever it is asked: `--at`, the
-//! stepper, the Annotations panel, a note's click, the editor.
+//! shelf, a note's click, the editor.
 
 use escapement_tickwave_egui::{Decode, DecodeState, ViewState, Window};
 
 use crate::navigation::{self, Destination, Navigation, READING};
-use crate::stepper::Stepper;
+
+/// What the shelf is to show at its right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Went {
+    Note,
+    Item,
+}
 
 /// The catalog of what can be gone to, and what was asked for and isn't shown yet.
 #[derive(Default)]
 pub(super) struct Navigating {
     pub(super) navigation: Navigation,
-    /// The annotation chosen has the list's place, where the panel is too low for both: from when
-    /// the reader chooses one until they go back.
-    pub(super) in_front: bool,
-    /// The height of what is over the list, as last drawn.
-    pub(super) head: f32,
-    /// The toolbar's stepper, through one kind of annotation or the selected decoded item's kind.
-    pub(super) stepper: Stepper,
-    /// An annotation or a citation asked for by ID (`--at`, the panel's Go), shown once the
-    /// catalog is read.
+    /// What was gone to, which the shelf shows from when it is next laid out.
+    pub(super) went: Option<Went>,
+    /// An annotation or a citation asked for by ID (`--at`), shown once the catalog is read.
     pub(super) target: Option<String>,
     pub(super) citation: Option<String>,
+    /// The citation is that of the annotation selected, which shows in place of the item.
+    of_note: bool,
     /// `--at`'s target opens in the window `--window` gave: the next framing keeps the window.
     pub(super) keep_window: bool,
     pub(super) problem: Option<String>,
@@ -47,19 +49,18 @@ impl Navigating {
             .sync_aliases(decode.as_ref().map(|(decode, _)| decode));
         if let Some(id) = self.target.take() {
             match self.navigation.locate(&id) {
-                // An annotation, which locating selects in the panel.
+                // An annotation, which locating selects.
                 Some(Ok(to)) if self.navigation.selected_id().as_deref() == Some(id.as_str()) => {
-                    // Here the line holds only this request's own problem, why `--window`
-                    // couldn't be taken, and it stays; the panel's Go clears the line as it asks.
+                    // The line holds only this request's own problem, why `--window` couldn't be
+                    // taken, and it stays.
                     let problem = self.problem.take();
                     self.show(state, &id, Some(to), length);
                     self.problem = problem;
                 }
                 // A decoded item's citation that no annotation names.
                 Some(Ok(to)) => {
-                    self.stepper.show(&self.navigation, &id);
                     if let Destination::Citation(citation) = to {
-                        self.citation = Some(citation);
+                        (self.citation, self.of_note) = (Some(citation), false);
                     }
                 }
                 Some(Err(problem)) => {
@@ -79,6 +80,9 @@ impl Navigating {
         match result {
             Ok(Some(span)) => {
                 self.citation = None;
+                if !self.of_note {
+                    self.went = Some(Went::Item);
+                }
                 self.focus(state, span, length);
             }
             Err(error) => {
@@ -90,9 +94,8 @@ impl Navigating {
         }
     }
 
-    /// Shows annotation `id`, as the web view's `show`, from wherever it was asked: the stepper
-    /// takes its kind and place, the Annotations panel selects it, the plot focuses its note, the
-    /// problem line clears, and the window goes to `to`, or the decode finds the item an alias
+    /// Shows annotation `id`, from wherever it was asked: it is selected, the plot focuses its note,
+    /// the problem line clears, and the window goes to `to`, or the decode finds the item an alias
     /// cites there. With no `to` the window stays: a note's click, which the graph has framed.
     pub(super) fn show(
         &mut self,
@@ -101,19 +104,16 @@ impl Navigating {
         to: Option<Destination>,
         length: i64,
     ) {
-        self.stepper.show(&self.navigation, id);
-        // Selected already where the panel's pick or locating chose it: selecting again would
-        // scroll the list to it.
-        if self.navigation.selected_id().as_deref() != Some(id) {
-            self.navigation.select_id(id);
-        }
+        self.navigation.select_id(id);
         state.note = Some(id.to_owned());
-        self.in_front = true;
+        self.went = Some(Went::Note);
         self.problem = None;
         self.citation = None;
         match to {
             Some(Destination::Marker(span)) => self.focus(state, span, length),
-            Some(Destination::Citation(citation)) => self.citation = Some(citation),
+            Some(Destination::Citation(citation)) => {
+                (self.citation, self.of_note) = (Some(citation), true);
+            }
             None => {}
         }
     }

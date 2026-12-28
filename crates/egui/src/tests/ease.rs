@@ -202,7 +202,7 @@ mod decoded {
     use egui::{Rect, Shape};
     use egui_kittest::Harness;
 
-    use crate::decode::{Decode, DecodeState, Phase, Place};
+    use crate::decode::{Decode, DecodeState, Phase};
     use crate::graph::Shown;
     use crate::tests::decode::{SWD, decoding, fixture};
     use crate::tests::finished;
@@ -237,8 +237,7 @@ mod decoded {
                         Graph::lanes_only(&v.viewer, &mut v.state, &palette)
                             .lanes(&v.lanes)
                             .motion(true)
-                            .decoded(&v.decode, &mut v.decoded)
-                            .panel(Place::Nowhere),
+                            .decoded(&v.decode, &mut v.decoded),
                     );
                     v.shown = Graph::shown(&r);
                     v.rect = r.rect;

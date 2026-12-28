@@ -243,14 +243,14 @@ fn home_fits_the_capture_unless_a_text_field_has_the_focus() {
                 .push(pressed_with(egui::Key::Home, egui::Modifiers::NONE));
         }
         ctx.run_ui(input, |ui| {
-            capture.controls(ui, &palette);
+            capture.controls(ui);
             let edit = ui.add(egui::TextEdit::singleline(&mut text).id_salt("search"));
             if focus {
                 edit.request_focus();
             } else {
                 edit.surrender_focus();
             }
-            capture.show(ui, &palette, None);
+            capture.show(ui, &palette, 0.0);
             capture.home(ui.ctx());
         })
         .drop_without_applying_deltas();
@@ -355,9 +355,9 @@ channels = ["I", "range", "under_range", "DIO0"]
             };
             ctx.run_ui(input, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    capture.controls(ui, &palette);
+                    capture.controls(ui);
                 });
-                capture.show(ui, &palette, None);
+                capture.show(ui, &palette, 0.0);
                 capture.home(ui.ctx());
                 escapement_tickwave_desktop::focus_ring(ui.ctx());
             })
@@ -602,7 +602,7 @@ fn home_on_a_focused_value_scale_is_the_scales() {
 /// leaves; over the plot it zooms time and moves no row.
 #[test]
 fn the_wheel_over_a_lanes_name_scrolls_the_rows_and_over_a_scale_or_the_plot_zooms() {
-    let size = egui::vec2(1000.0, 400.0);
+    let size = egui::vec2(1000.0, 440.0);
     let mut capture = Scene::energy(size);
     // One trace, so the first lane's name is in sight under its scale, the rows still running
     // past the window.

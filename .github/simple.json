@@ -22,6 +22,10 @@
    "cjtag -> jtag",
    "jtag -> cjtag"
   ],
+  "egui": [
+   "decode -> shelf",
+   "shelf -> decode"
+  ],
   "import": [
    "capture -> convert",
    "capture -> csv",
@@ -135,9 +139,7 @@
   "crates/decoders/src/swd.rs schema": 113,
   "crates/decoders/src/uart.rs Uart::byte": 92,
   "crates/egui/src/decode.rs dialog": 110,
-  "crates/egui/src/decode.rs panel": 88,
-  "crates/egui/src/decode.rs tracked": 81,
-  "crates/egui/src/decode.rs work": 155,
+  "crates/egui/src/decode.rs work": 137,
   "crates/egui/src/dialog.rs Dialog::add_page": 81,
   "crates/egui/src/dialog.rs Dialog::fields": 83,
   "crates/egui/src/dialog.rs Dialog::ports": 94,
@@ -146,7 +148,7 @@
   "crates/egui/src/graph.rs Graph::cursor_input": 94,
   "crates/egui/src/graph.rs Graph::handles": 137,
   "crates/egui/src/graph.rs Graph::scale_gestures": 86,
-  "crates/egui/src/graph.rs Widget for Graph::ui": 275,
+  "crates/egui/src/graph.rs Widget for Graph::ui": 273,
   "crates/egui/src/graph/persistence.rs Graph::laid_table": 83,
   "crates/egui/src/graph/persistence.rs Graph::persistence_ui": 150,
   "crates/egui/src/graph/persistence/controls.rs Graph::persist_input": 119,
@@ -155,11 +157,7 @@
   "crates/egui/src/graph/shaping.rs Graph::row_bar": 97,
   "crates/egui/src/graph/shaping.rs Graph::row_grip": 83,
   "crates/egui/src/notes.rs Lane::lay_out": 84,
-  "crates/egui/src/panel.rs Panel::lines": 96,
-  "crates/egui/src/panel.rs Panel::list_box": 117,
-  "crates/egui/src/panel.rs Panel::show": 96,
-  "crates/egui/src/panel.rs Panel::text_row": 92,
-  "crates/egui/src/panel/pick.rs filtered": 98,
+  "crates/egui/src/pick.rs filtered": 98,
   "crates/egui/src/probe.rs place": 101,
   "crates/egui/src/probe.rs read": 84,
   "crates/egui/src/probe.rs read_lane": 152,
@@ -258,14 +256,10 @@
   "crates/viewer/src/annotation_edit/form.rs Draft::show": 88,
   "crates/viewer/src/annotation_edit/form.rs kind_field": 98,
   "crates/viewer/src/capture.rs Capture::open_source": 111,
-  "crates/viewer/src/capture.rs Capture::show": 137,
-  "crates/viewer/src/capture/notes_tab.rs Capture::annotations_tab": 84,
   "crates/viewer/src/capture_list.rs Shaping::draw": 85,
   "crates/viewer/src/capture_list.rs row_ui": 95,
   "crates/viewer/src/derive_form.rs Form::show": 81,
-  "crates/viewer/src/navigation.rs Catalog::take": 82,
   "crates/viewer/src/pairs.rs EveryPair::lines": 118,
-  "crates/viewer/src/save.rs save_merge": 83,
-  "crates/viewer/src/stepper.rs Stepper::ui": 135
+  "crates/viewer/src/save.rs save_merge": 83
  }
 }

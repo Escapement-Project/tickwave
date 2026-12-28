@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
+use escapement_tickwave_egui::shelf::List;
 use escapement_tickwave_egui::view::format::annotations::{Analysis, View};
 use escapement_tickwave_egui::view::{ChannelInfo, Recording};
 use escapement_tickwave_egui::{Window, Y};
@@ -12,7 +13,8 @@ use escapement_tickwave_egui::{Window, Y};
 use super::rows::Rows;
 use super::{Capture, Stage, bundled_hand};
 use crate::carry;
-use crate::left::{Changed, Leaving, Left};
+use crate::left::{Changed, Leaving, Left, Lists};
+#[cfg(test)]
 use crate::side::Tab;
 
 pub const AS_SAVED: &str = "Reset the view to how it was saved";
@@ -106,11 +108,6 @@ fn merged(left: &Changed<Vec<Analysis>>, now: &[Analysis]) -> Vec<Analysis> {
     kept.chain(new).cloned().collect()
 }
 
-/// The tab a recording opens with, by the decoders `saved` with it.
-pub(super) fn own_tab(saved: &Recipe) -> Option<Tab> {
-    (!saved.analyses.is_empty()).then_some(Tab::Decoders)
-}
-
 impl Capture {
     /// The recording as it stands, to be kept; none for a capture or a merge, which has no content
     /// id until it's saved, or for one still being written.
@@ -141,7 +138,7 @@ impl Capture {
         self.changes() == Left::default()
     }
 
-    /// What that entry does. The notes, the cursors and the panel stay.
+    /// What that entry does. The notes, the cursors, the panel and the shelf stay.
     pub fn go_back(&mut self, ctx: &egui::Context) {
         let changes = self.changes();
         let to = match changes == Left::default() {
@@ -160,7 +157,7 @@ impl Capture {
         Left {
             cursors: [None; 2],
             tab: None,
-            panel_shut: false,
+            lists: None,
             ..self.stands()
         }
     }
@@ -209,7 +206,6 @@ impl Capture {
         };
         let now = Stored { shown, stretch };
         let (mine, saved) = (self.decoding.running(), self.decoding.saved_recipe());
-        let own = own_tab(&saved);
         let is = |id: &String| mine.analyses.iter().any(|a| a.id == *id);
         let opened = self.decoding.opened().iter().filter(|id| is(id));
         Left {
@@ -236,8 +232,12 @@ impl Capture {
                 saved: self.decoding.saved.to_vec(),
                 mine: mine.to_tables(),
             }),
-            tab: self.tabs.open.filter(|_| self.tabs.open != own),
-            panel_shut: self.tabs.open.is_none() && own.is_some() && !self.tabs.unasked,
+            tab: self.tabs.open,
+            lists: match self.shelf.opened() {
+                Some(List::Decoder(id)) => Some(Lists::Decoder(id.clone())),
+                Some(List::Notes) => Some(Lists::Notes),
+                Some(List::Find | List::Errors) | None => None,
+            },
         }
     }
 
@@ -245,11 +245,13 @@ impl Capture {
     pub fn open_as(&mut self, ctx: &egui::Context, left: Left) {
         self.stand(&left);
         self.decode_as(ctx, &left);
-        match left.tab {
-            Some(tab) => self.tabs.show(tab),
-            None if left.panel_shut => self.tabs.close(),
-            None => {}
+        if let Some(tab) = left.tab {
+            self.tabs.show(tab);
         }
+        self.shelf.open(left.lists.clone().map(|list| match list {
+            Lists::Decoder(id) => List::Decoder(id),
+            Lists::Notes => List::Notes,
+        }));
         let [a, b] = left.cursors;
         if let Some(a) = a {
             self.cursors.place_a_at(a);

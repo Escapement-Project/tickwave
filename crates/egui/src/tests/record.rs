@@ -4,10 +4,11 @@
 //! doesn't give, stale, broken or missing, decoded as without it.
 
 use super::{finished, palette, until};
-use crate::decode::{Decode, DecodeOptions, DecodeState, Phase, Place, Progress, Record, Running};
+use crate::decode::{Decode, DecodeOptions, DecodeState, Phase, Progress, Record, Running};
+use crate::shelf::ShelfState;
 use crate::{Graph, ViewState, Viewer, Window};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{Queryable, by};
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, Options};
 use escapement_tickwave_decode::{AnalysisId, Host, HostOptions, Id, Item, Span, Tick};
@@ -223,12 +224,13 @@ pub(super) fn kept(file: &[u8], recipe: &str) -> Host {
     h
 }
 
-/// A decoded graph with its panel beside it.
+/// A decoded graph with its shelf under it.
 pub(super) struct View {
     pub(super) viewer: Viewer,
     pub(super) state: ViewState,
     pub(super) decode: Decode,
     pub(super) decoded: DecodeState,
+    pub(super) shelf: ShelfState,
     pub(super) lanes: Vec<usize>,
     /// The plot as the last frame laid it out.
     pub(super) plot: Option<egui::Rect>,
@@ -305,7 +307,7 @@ pub(super) fn view_through(
     let decode = start(&ctx);
     let decoded = super::decode::all_open(decode.recipe());
     Harness::builder()
-        .with_size(egui::vec2(width, 700.0))
+        .with_size(egui::vec2(width, 1100.0))
         .build_ui_state(
             |ui, v: &mut View| {
                 let palette = palette();
@@ -314,11 +316,7 @@ pub(super) fn view_through(
                 if let Some(words) = v.empty_notes {
                     graph = graph.empty_notes(words);
                 }
-                let r = ui.add(
-                    graph
-                        .decoded(&v.decode, &mut v.decoded)
-                        .panel(Place::Beside(360.0)),
-                );
+                let r = ui.add(graph.decoded(&v.decode, &mut v.decoded).shelf(&mut v.shelf));
                 let shown = Graph::shown(&r);
                 v.plot = shown.as_ref().map(|s| s.layout.traced());
                 v.clicked_note = shown.and_then(|s| s.clicked_note);
@@ -332,6 +330,7 @@ pub(super) fn view_through(
                 },
                 decode,
                 decoded,
+                shelf: ShelfState::default(),
                 lanes,
                 plot: None,
                 empty_notes: None,
@@ -389,7 +388,13 @@ fn drawn(v: &View) -> bool {
 /// Every shape the last frame painted, a text by its words, place and look rather than its
 /// glyphs, whose places in the font atlas depend on what each context drew before.
 pub(super) fn shapes(h: &Harness<'_, View>) -> Vec<String> {
+    shapes_over(h, f32::INFINITY)
+}
+
+/// `shapes` of what is clipped to a place that starts over `bottom`.
+fn shapes_over(h: &Harness<'_, View>, bottom: f32) -> Vec<String> {
     (super::flat(&h.output().shapes).iter())
+        .filter(|s| s.clip_rect.top() < bottom)
         .map(|s| match &s.shape {
             egui::Shape::Text(t) => format!(
                 "{:?} text {:?} at {:?} size {:?} in {:?} {:?}",
@@ -463,7 +468,7 @@ fn a_view_draws_from_the_record_what_it_draws_from_the_pass() {
             JTAG,
             &["TCK", "TMS", "TDI"],
             window,
-            1400.0,
+            1040.0,
             spacing,
             derives,
         )
@@ -472,13 +477,13 @@ fn a_view_draws_from_the_record_what_it_draws_from_the_pass() {
         // The whole recording over a plot too narrow to draw its 175 transfers apart: the
         // counts, the overview's and the tally's. Over a wider one, the record derives it, the
         // overview knowing no lengths, and its chain's counts draw.
-        on_swd(0..523_583_100, 900.0, SPACING, false),
-        on_swd(0..523_583_100, 1400.0, SPACING, true),
+        on_swd(0..523_583_100, 540.0, SPACING, false),
+        on_swd(0..523_583_100, 1040.0, SPACING, true),
         // Before the first checkpoint at 382.0 ms, four times as far apart; between those at
         // 377.5 and 380.0 ms, and from the one at 380.0 ms.
-        on_swd(377_300_000..377_600_000, 1400.0, 4 * SPACING, true),
-        on_swd(378_200_000..378_500_000, 1400.0, SPACING, true),
-        on_swd(at(380 * MS, 200_000), 1400.0, SPACING, true),
+        on_swd(377_300_000..377_600_000, 1040.0, 4 * SPACING, true),
+        on_swd(378_200_000..378_500_000, 1040.0, SPACING, true),
+        on_swd(at(380 * MS, 200_000), 1040.0, SPACING, true),
         // JTAG's whole recording; before its first checkpoint at 384.0 ms, four times as far
         // apart; between those at 380.2 and 384.0 ms, and from the one at 384.0 ms.
         on_jtag(0..626_263_880, SPACING, false),
@@ -504,7 +509,7 @@ fn a_view_draws_from_the_record_what_it_draws_from_the_pass() {
         );
         // The overview knows no item's length, so where the tally finds the items too short to
         // draw apart, the record's chain derives the window for its items to say so. The tracks
-        // draw the same, and the panel lists that chain's items.
+        // draw the same, and the shelf shows an item of that chain's.
         let derived = (drawn(a.state()), drawn(b.state()));
         assert_eq!(
             derived.0, derives,
@@ -529,16 +534,26 @@ fn a_view_draws_from_the_record_what_it_draws_from_the_pass() {
             let id = first(a.state()).unwrap_or_else(|| panic!("case {k}: an item in the window"));
             assert_eq!(first(b.state()), Some(id), "case {k}");
             for h in [&mut a, &mut b] {
-                h.state_mut().decoded.panel.selected = Some((0, id));
+                h.state_mut().decoded.chosen.selected = Some((0, id));
+                h.state_mut().shelf.show_item();
             }
         }
         for h in [&mut a, &mut b] {
-            h.state_mut().decoded.panel.collapsed = derived.0 != derived.1;
             h.run_steps(3);
             // The plot takes the panel's room, and asks again for columns of its new width.
             stepped(h, "drawn beside the panel", settled);
         }
-        let (x, y) = (shapes(&a), shapes(&b));
+        // The foot keeps room for what a pass may have come to count, and says the same.
+        let above = |h: &Harness<'_, View>| -> Vec<String> {
+            let find = by().role(egui::accesskit::Role::Button).label("find");
+            shapes_over(h, h.get(find).rect().top() - 8.0)
+        };
+        assert_eq!(
+            super::texts_of(&a.output().shapes),
+            super::texts_of(&b.output().shapes),
+            "case {k}"
+        );
+        let (x, y) = (above(&a), above(&b));
         assert!(
             x == y,
             "case {k} ({window:?}): what the record draws is what the pass draws: {}",
@@ -830,7 +845,7 @@ fn zoomed_out_the_errors_row_draws_its_fault_and_parity_error_from_the_record_an
             true => decoded(&file, SWD, SPACING),
             false => file.clone(),
         };
-        let mut h = view(&file, SWD, &["SWCLK", "SWDIO"], 0..length, 1200.0);
+        let mut h = view(&file, SWD, &["SWCLK", "SWDIO"], 0..length, 840.0);
         stepped(&mut h, "zoomed out", quiet);
         let plot = h.state().plot.expect("a plot laid out");
         let x = |t: i64| plot.left() + plot.width() * (t as f32 / length as f32);
@@ -1063,7 +1078,7 @@ fn the_summaries_show_at_once_and_a_window_closes_its_session_from_the_record_or
     let window = 380_300_000..380_500_000;
     let mut labels = vec![];
     for file in [&with, &swd] {
-        let mut h = view(file, SESSIONS, &["SWCLK", "SWDIO"], window.clone(), 1400.0);
+        let mut h = view(file, SESSIONS, &["SWCLK", "SWDIO"], window.clone(), 1040.0);
         stepped(&mut h, "drawn", settled);
         let (held, transfer, session) = {
             let g = h.state().decode.lock();
@@ -1099,13 +1114,13 @@ fn the_summaries_show_at_once_and_a_window_closes_its_session_from_the_record_or
                 .expect("the session");
             (r.held(0), transfer, session)
         };
-        h.state_mut().decoded.panel.text = false;
-        h.state_mut().decoded.panel.selected = Some((1, transfer));
+        h.state_mut().shelf.show_item();
+        h.state_mut().decoded.chosen.selected = Some((1, transfer));
         h.run_steps(3);
         let texts = super::texts_of(&h.output().shapes);
         let counted = texts.iter().any(|t| t.contains("(one of "));
-        // The session in the panel, closed, with its span.
-        h.state_mut().decoded.panel.selected = Some((1, session));
+        // The session in the shelf, closed, with its span.
+        h.state_mut().decoded.chosen.selected = Some((1, session));
         h.run_steps(3);
         let texts = super::texts_of(&h.output().shapes);
         let spanned = texts.iter().any(|t| t.starts_with("175 transfers, 159 OK"))
@@ -1191,7 +1206,7 @@ fn a_setting_changed_falls_back_for_its_chain_alone_and_changed_back_takes_the_r
     let swd = fixture("identify-swd.tickwave");
     let with = decoded(&swd, &two(1), SPACING);
     let window = 378_200_000..378_500_000;
-    let mut h = view(&with, &two(1), &["SWCLK", "SWDIO"], window.clone(), 1600.0);
+    let mut h = view(&with, &two(1), &["SWCLK", "SWDIO"], window.clone(), 1240.0);
     stepped(&mut h, "drawn from the record", settled);
     let all =
         |l: &[(bool, bool, Tick)]| l.iter().all(|&(held, o, at)| held && o && at == Tick::MIN);
@@ -1284,8 +1299,8 @@ fn a_stale_or_missing_record_decodes_as_without_one() {
         SPACING,
     );
     let window = 378_200_000..378_500_000;
-    let mut a = view(&stale, SWD, &["SWCLK", "SWDIO"], window.clone(), 1400.0);
-    let mut b = view(&swd, SWD, &["SWCLK", "SWDIO"], window.clone(), 1400.0);
+    let mut a = view(&stale, SWD, &["SWCLK", "SWDIO"], window.clone(), 1040.0);
+    let mut b = view(&swd, SWD, &["SWCLK", "SWDIO"], window.clone(), 1040.0);
     stepped(&mut a, "decoded with a stale record", settled);
     stepped(&mut b, "decoded with none", settled);
     for h in [&a, &b] {
@@ -1433,7 +1448,7 @@ fn an_output_only_setting_changed_keeps_the_records_checkpoints() {
     let window = length * 3 / 4..length * 3 / 4 + 900;
     let lines = ["TCKC", "TMSC"];
     let file = decoded(&raw, CJTAG, 1 << 9);
-    let mut a = view(&file, CJTAG, &lines, window.clone(), 1400.0);
+    let mut a = view(&file, CJTAG, &lines, window.clone(), 1040.0);
     stepped(&mut a, "decoded from the record", settled);
     let before = shapes(&a);
     let change = {
@@ -1454,7 +1469,7 @@ fn an_output_only_setting_changed_keeps_the_records_checkpoints() {
         s[0].starts_with("decode record: checkpoints only, stale, "),
         "{s:?}"
     );
-    let mut b = view(&raw, &changed, &lines, window.clone(), 1400.0);
+    let mut b = view(&raw, &changed, &lines, window.clone(), 1040.0);
     stepped(&mut b, "decoded without a record", settled);
     let (got, want) = (shapes(&a), shapes(&b));
     assert!(got == want, "{}", differ(&got, &want));
@@ -1553,7 +1568,7 @@ fn a_chain_of_summaries_alone_draws_its_pass_without_a_record() {
 fn a_decoder_added_falls_back_for_its_chain_and_removed_takes_the_record_again() {
     let swd = fixture("identify-swd.tickwave");
     let with = decoded(&swd, SWD, SPACING);
-    let mut h = view(&with, SWD, &["SWCLK", "SWDIO"], 0..523_583_100, 900.0);
+    let mut h = view(&with, SWD, &["SWCLK", "SWDIO"], 0..523_583_100, 540.0);
     stepped(&mut h, "drawn from the record", settled);
     assert!(lanes(&h.state().decode).iter().all(|l| l.0 && l.1));
     assert!(!drawn(h.state()), "no window derived");
@@ -1644,7 +1659,7 @@ impl Timed {
             false => Arc::clone(&self.without),
         };
         let channels: Vec<&str> = self.channels.iter().map(String::as_str).collect();
-        view_of(bytes, &self.recipe, &channels, window, 1920.0)
+        view_of(bytes, &self.recipe, &channels, window, 1560.0)
     }
 }
 
@@ -1948,7 +1963,7 @@ fn shots() {
                         Graph::lanes_only(&v.viewer, &mut v.state, &palette)
                             .lanes(&v.lanes)
                             .decoded(&v.decode, &mut v.decoded)
-                            .panel(Place::Beside(400.0)),
+                            .shelf(&mut v.shelf),
                     );
                     super::host_menu(ui, &v.decode, &mut v.decoded);
                 },
@@ -1960,6 +1975,7 @@ fn shots() {
                     },
                     decode: decode(&ctx, bytes, recipe),
                     decoded: DecodeState::default(),
+                    shelf: ShelfState::default(),
                     lanes,
                     plot: None,
                     empty_notes: None,
@@ -1990,8 +2006,8 @@ fn shots() {
             .map(|i| i.id)
             .unwrap()
     };
-    h.state_mut().decoded.panel.selected = Some((0, id));
-    h.state_mut().decoded.panel.text = false;
+    h.state_mut().decoded.chosen.selected = Some((0, id));
+    h.state_mut().shelf.show_item();
     shoot(&mut h, "3-window-from-the-record.png");
     super::set_in_form(&mut h, "SWD", &[("Turnaround cycles", "2")]);
     // Its dialog again, which says what the chain takes from the record now.
@@ -2016,7 +2032,7 @@ fn shots() {
             .map(|i| i.id)
             .unwrap()
     };
-    h.state_mut().decoded.panel.selected = Some((1, id));
+    h.state_mut().decoded.chosen.selected = Some((1, id));
     shoot(&mut h, "5-sessions-closed-from-the-record.png");
 }
 

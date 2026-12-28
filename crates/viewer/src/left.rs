@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use eframe::egui::Context;
 use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_format::annotations::{Analysis, View};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::side::Tab;
@@ -56,12 +56,28 @@ pub struct Left {
     /// The decoders, as their `[[decode]]` tables.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decoders: Option<Changed<Vec<Analysis>>>,
-    /// The panel's tab, where another is open than it opens with by itself, and whether none is
-    /// where it opens with one.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The panel's tab open.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "tab")]
     pub tab: Option<Tab>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub panel_shut: bool,
+    /// The list open in the shelf.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lists: Option<Lists>,
+}
+
+/// A list that opens with nothing read for it: neither a find nor the errors, which are looked for
+/// as the reader asks.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lists {
+    /// The decoder's of this id.
+    Decoder(String),
+    Notes,
+}
+
+/// None for a tab that an older viewer had.
+fn tab<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Tab>, D::Error> {
+    let there = Option::<Value>::deserialize(from)?;
+    Ok(there.and_then(|tab| serde_json::from_value(tab).ok()))
 }
 
 /// A recording as it stands, to be kept.
@@ -352,7 +368,7 @@ mod tests {
                 mine: vec![],
             }),
             tab: Some(Tab::Measure),
-            panel_shut: true,
+            lists: Some(Lists::Decoder("swd".into())),
         };
         assert_eq!(open(&path, "a"), None);
         let had = keep(&path, &leaving("a", left.clone(), Left::default())).unwrap();
@@ -408,6 +424,28 @@ mod tests {
             "2",
             "1 went, though it was written since"
         );
+    }
+
+    /// A recording left by a viewer that had the decoders in a tab keeps the rest of what it was
+    /// left as.
+    #[test]
+    fn a_tab_of_an_older_viewer_costs_the_tab_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("left.json");
+        let old = r#"{"version": 1, "recordings": [
+            {"id": "a", "cursors": [3, null], "tab": "decoders", "panel_shut": true},
+            {"id": "b", "cursors": [4, null], "tab": "recording"}]}"#;
+        std::fs::write(&path, old).unwrap();
+        let left = |at, tab| {
+            let cursors = [Some(at), None];
+            Some(Left {
+                cursors,
+                tab,
+                ..Left::default()
+            })
+        };
+        assert_eq!(open(&path, "a"), left(3, None));
+        assert_eq!(open(&path, "b"), left(4, Some(Tab::Recording)));
     }
 
     /// A file that doesn't read is begun again, one entry that doesn't costs that recording alone,

@@ -59,15 +59,11 @@ fn content_id(name: &str) -> String {
 
 /// A recording added to the one shown merges with it: the preview is the CLI's merge of every
 /// channel of both (merged.json), with none of their annotations, named for both; a third, of a
-/// name the merge has, comes in as `name (2)`, its channels named apart by its stem. Edit is off
-/// on the preview, saying why on hover, and a drop opens what it drops, as before.
+/// name the merge has, comes in as `name (2)`, its channels named apart by its stem. No note can be
+/// written on the preview, and a drop opens what it drops, as before.
 #[test]
 fn a_recording_added_merges_with_the_one_shown() {
     let ctx = desktop_context();
-    ctx.global_style_mut(|s| {
-        s.interaction.tooltip_delay = 0.0;
-        s.interaction.show_tooltips_only_when_still = false;
-    });
     let dir = copies(&[
         ("identify-swd.tickwave", "identify-swd.tickwave"),
         ("energy.tickwave", "energy.tickwave"),
@@ -92,24 +88,17 @@ fn a_recording_added_merges_with_the_one_shown() {
     let bundled = (capture.viewer()).recording(|r| r.bundled_sidecar(1 << 20).unwrap());
     assert!(bundled.is_none(), "the preview carries no annotations");
 
-    open_tab(&mut app, Tab::Annotations);
-    let out = frame(&mut app, &ctx, vec![], false, None);
-    let nodes = crate::testing::nodes_of(&out);
-    out.drop_without_applying_deltas();
-    let new = nodes.iter().find(|n| n.label == "New…").unwrap();
-    assert!(new.off, "no new annotation on a merge being made");
-    frame(
-        &mut app,
-        &ctx,
-        vec![egui::Event::PointerMoved(new.rect.center())],
-        false,
-        None,
-    )
-    .drop_without_applying_deltas();
+    // The foot has no notes to open: there are none, and none can be written on it.
+    open_list(&mut app, List::Notes);
     let said = quiet(&mut app, &ctx);
     assert!(
-        said.iter()
-            .any(|(l, _)| l == crate::capture::MERGE_UNEDITED),
+        !app.capture.as_mut().unwrap().shelf_mut().shows(),
+        "{said:?}"
+    );
+    assert!(
+        !said
+            .iter()
+            .any(|(l, _)| l == "New…" || l.ends_with("notes")),
         "{said:?}"
     );
     // Nor does a right click offer a note.

@@ -96,8 +96,9 @@ impl Written {
     /// Frames until the list has `ids`, in this order.
     fn lists(&mut self, ids: &[&str]) {
         self.until(&format!("{ids:?} listed"), |s| {
-            let marks = s.navigating.navigation.marks();
-            marks.is_some_and(|m| m.markers.iter().map(|m| &*m.id).eq(ids.iter().copied()))
+            let navigation = &s.navigating.navigation;
+            let listed = (0..navigation.notes().len()).map_while(|k| navigation.id_at(k));
+            listed.eq(ids.iter().copied())
         });
     }
 
@@ -147,8 +148,8 @@ fn owned((id, label): (&str, &str)) -> (String, String) {
     (id.into(), label.into())
 }
 
-/// The writer's notes and the reader's are in the list and the lane as they come, whichever came
-/// first, and the reader's stand before the writer's, as they will in the finished recording.
+/// The writer's notes and the reader's are in the list and the lane as they come, by time whichever
+/// came first.
 #[test]
 fn the_writers_notes_and_the_readers_show_as_they_come() {
     let mut w = Written::new();
@@ -156,12 +157,12 @@ fn the_writers_notes_and_the_readers_show_as_they_come() {
     w.mark("sync", 7_000);
     w.has(&[MARK]);
     w.note("Mine", 1_000_000);
-    w.has(&["mine", MARK]);
+    w.has(&[MARK, "mine"]);
     w.mark("late", 9_000);
-    w.has(&["mine", MARK, "recorder/late"]);
+    w.has(&[MARK, "recorder/late", "mine"]);
     w.finish(None);
     w.finished();
-    w.has(&["mine", MARK, "recorder/late"]);
+    w.has(&[MARK, "recorder/late", "mine"]);
 }
 
 /// The form is for the reader's notes while the recording is written: one of its writer's shows in
@@ -200,7 +201,8 @@ fn the_form_takes_a_writers_note_once_it_is_finished() {
     w.press_row("other");
     w.whole(vec![pressed_with(egui::Key::ArrowUp, egui::Modifiers::ALT)]);
     w.landed();
-    w.lists(&["other", "mine", MARK]);
+    let ids: Vec<String> = w.labelled().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(ids, ["other", "mine"], "in their file");
 
     w.press_row(MARK);
     w.finish(None);
@@ -227,15 +229,11 @@ fn the_form_goes_to_the_finished_recording_as_it_is() {
     w.retype("Label", "Half");
     let list = w.show_row("mine").rect.center();
     w.turn(list, -300.0);
-    let place = |w: &Written| {
-        let tick = (w.timebase, w.cursor_step);
-        w.navigating.navigation.row("mine", tick).unwrap().1
-    };
-    let was = place(&w);
-    assert!(was > 100.0, "{was}");
+    let was = w.top_row();
+    assert_ne!(was[1], "Mine");
     w.finish(None);
     w.finished();
-    assert_eq!(place(&w), was);
+    assert_eq!(w.top_row(), was);
     assert_eq!(w.chosen().as_deref(), Some("mine"));
     assert_eq!(w.title(), "mine");
     assert_eq!(field(&w.seen().0, "Label").value, "Half");
@@ -334,7 +332,7 @@ fn discard_takes_back_what_the_reader_put_on_it() {
         w.note("Mine", 1_000_000);
         let ctx = w.ctx.clone();
         w.decode_with(&ctx, Recipe::parse(UART).unwrap());
-        w.has(&["mine", MARK]);
+        w.has(&[MARK, "mine"]);
         w.landed();
         assert!(w.document().text().contains("id = \"uart\""));
         if finished {
@@ -361,7 +359,7 @@ fn discard_takes_back_what_the_reader_put_on_it() {
 #[test]
 fn save_puts_them_in_the_finished_recording_or_its_sidecar() {
     let its = "# Its own.\n[[annotation]]\nid = \"its\"\nstart = 5000\n";
-    for (tables, ids) in [(None, ["mine", MARK]), (Some(its), ["its", "mine"])] {
+    for (tables, ids) in [(None, [MARK, "mine"]), (Some(its), ["its", "mine"])] {
         let mut w = Written::new();
         w.annotations();
         w.mark("sync", 7_000);

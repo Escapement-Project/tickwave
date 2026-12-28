@@ -90,7 +90,7 @@ impl Capture {
             window: self.state.window.resolve(Some(&extent), None),
             selection: self.state.selection.clone(),
             item: decode
-                .filter(|(_, state)| state.panel.selected.is_some())
+                .filter(|(_, state)| state.chosen.selected.is_some())
                 .map(|(decode, state)| Selected {
                     citation: decode.cited(state),
                     item: decode.selected(state),

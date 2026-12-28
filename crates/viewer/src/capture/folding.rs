@@ -86,6 +86,7 @@ impl Folding {
         if self.tables.is_empty() {
             return;
         }
+        ui.separator();
         let font = egui::TextStyle::Button.resolve(ui.style());
         let width = |text: &str| {
             let galley =

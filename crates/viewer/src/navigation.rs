@@ -1,18 +1,15 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
-use eframe::egui::{self, vec2};
+use eframe::egui;
 use escapement_tickwave_desktop::{Pending, Stopped};
+use escapement_tickwave_egui::shelf::Note;
 use escapement_tickwave_egui::view::format::annotations::{Citation, Measure};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::readouts::{format_count, format_interval};
 use escapement_tickwave_egui::view::time::{TimeSpec, parse_span, to_ticks};
-use escapement_tickwave_egui::{Aliased, Decode, Look, Palette, Viewer};
-
-use crate::keys;
-use crate::look;
-use crate::steps::Mark;
+use escapement_tickwave_egui::{Aliased, Decode, Look, Viewer};
 
 #[derive(Default)]
 pub struct OpenAt {
@@ -56,7 +53,6 @@ pub fn around(span: Range<i64>, length: i64) -> Range<i64> {
 struct Entry {
     id: String,
     title: String,
-    search: String,
     kind: Option<String>,
     place: u64,
     target: EntryTarget,
@@ -162,14 +158,6 @@ impl Entry {
         }
     }
 
-    /// What its row says under its title: its kind and its times.
-    fn under(&self, tick: Tick) -> String {
-        let times = self.times(tick);
-        let says = [self.kind().unwrap_or_default(), &times];
-        let says: Vec<&str> = says.into_iter().filter(|s| !s.is_empty()).collect();
-        says.join(" · ")
-    }
-
     fn channels(&self) -> &[String] {
         self.decoded()
             .map_or(&self.channels, |alias| &alias.annotation.channels)
@@ -193,39 +181,50 @@ impl Entry {
         }
     }
 
+    /// Its row in a list, which a find looks through by its id, its words and what it cites too.
+    fn note(&self) -> Note {
+        let looks = [
+            Some(&*self.id),
+            Some(self.title()),
+            self.kind(),
+            self.text(),
+            self.citation(),
+        ];
+        let looks: Vec<&str> = looks.into_iter().flatten().collect();
+        Note {
+            id: Some(egui::Id::unique(&self.id)),
+            words: self.title().to_owned(),
+            searched: looks.join(" "),
+            kind: self.kind().map(str::to_owned),
+            at: self.drawn(),
+        }
+    }
+
+    /// Whether its place in time changed, then whether anything a list has of it did.
     fn update_alias(&mut self, update: Option<Aliased>) -> (bool, bool) {
         if self.decoded() == update.as_ref() {
             return (false, false);
         }
-        let next = update.as_ref();
-        let start = next
-            .filter(|alias| alias.look == Look::Current)
-            .map(|alias| alias.annotation.start);
-        let order_changed = self.start() != start || self.kind() != self.kind_by(next);
-        let title_changed = self.title() != self.title_by(next);
+        let (start, was) = (self.start(), self.note());
         if let EntryTarget::Alias { decoded, .. } = &mut self.target {
             *decoded = update.map(Box::new);
         }
-        (order_changed, title_changed)
+        (start != self.start(), was != self.note())
     }
 }
 
 #[derive(Default)]
 struct Catalog {
     entries: Vec<Entry>,
-    /// The markers in sidecar order, as the stepper reads them, before the aliases a decode
-    /// resolves join them.
-    marks: Arc<[Mark]>,
     /// The annotations reading the markers left out, each with why (`markers_left_out`).
     left_out: Vec<String>,
     /// The entries' ids, where some were left out.
     ids: HashSet<String>,
     aliases: BTreeMap<String, usize>,
+    /// The entries in order of time, those that wait last.
     order: Vec<usize>,
-    kinds: BTreeSet<String>,
     bound: bool,
-    /// `order` and `kinds` hold for the entries as they stand: an alias's change leaves them
-    /// until the panel next reads them.
+    /// `order` holds for the entries as they stand.
     sorted: bool,
 }
 
@@ -248,12 +247,9 @@ impl Catalog {
     /// The annotations that the recordings of the viewers `from` have, one's after another's.
     fn read(from: &[Arc<Viewer>]) -> Result<Self, String> {
         let mut catalog = Self::default();
-        let mut marks = vec![];
         for viewer in from {
-            catalog.take(viewer, &mut marks)?;
+            catalog.take(viewer)?;
         }
-        marks.sort_by_key(|(place, _)| *place);
-        catalog.marks = marks.into_iter().map(|(_, m)| m).collect();
         if !catalog.left_out.is_empty() {
             catalog.ids = catalog.entries.iter().map(|e| e.id.clone()).collect();
         }
@@ -261,9 +257,8 @@ impl Catalog {
         Ok(catalog)
     }
 
-    /// Takes in the annotations of `viewer`'s recording after those it has, and each as the stepper
-    /// has it, by its place, into `marks`.
-    fn take(&mut self, viewer: &Viewer, marks: &mut Vec<(u64, Mark)>) -> Result<(), String> {
+    /// Takes in the annotations of `viewer`'s recording after those it has.
+    fn take(&mut self, viewer: &Viewer) -> Result<(), String> {
         #[cfg(test)]
         crate::testing::gate(viewer, "catalog");
         let before = self.entries.len();
@@ -279,7 +274,6 @@ impl Catalog {
                     .map_err(|why| why.to_string())?;
                 for marker in page.entries {
                     let place = first + marker.cursor.arrival;
-                    marks.push((place, Mark::from(&marker.annotation)));
                     let a = marker.annotation;
                     let title = a
                         .label
@@ -290,7 +284,6 @@ impl Catalog {
                     }
                     let from = [("From", a.source), ("Names", a.target)];
                     self.entries.push(Entry {
-                        search: format!("{} {title}", a.id).to_lowercase(),
                         title,
                         id: a.id,
                         kind: a.kind,
@@ -327,7 +320,6 @@ impl Catalog {
                     .unwrap_or_else(|| alias.id.clone());
                 self.aliases.insert(alias.id.clone(), self.entries.len());
                 self.entries.push(Entry {
-                    search: format!("{} {title} {}", alias.id, alias.citation).to_lowercase(),
                     title,
                     id: alias.id,
                     kind,
@@ -357,12 +349,6 @@ impl Catalog {
         let mut order: Vec<_> = (0..self.entries.len()).collect();
         order.sort_unstable_by_key(|&index| self.key(index));
         self.order = order;
-        self.kinds.clear();
-        for kind in self.entries.iter().filter_map(Entry::kind) {
-            if !self.kinds.contains(kind) {
-                self.kinds.insert(kind.to_owned());
-            }
-        }
         self.sorted = true;
     }
 
@@ -402,28 +388,28 @@ impl Catalog {
     }
 
     fn alias_changes(&mut self, changes: Option<Vec<Aliased>>) -> bool {
-        let (mut order_changed, mut title_changed) = (false, false);
+        let (mut order_changed, mut note_changed) = (false, false);
         if let Some(changes) = changes {
             self.bound = true;
             for alias in changes {
                 let Some(&index) = self.aliases.get(&alias.annotation.id) else {
                     continue;
                 };
-                let (order, title) = self.entries[index].update_alias(Some(alias));
+                let (order, note) = self.entries[index].update_alias(Some(alias));
                 order_changed |= order;
-                title_changed |= title;
+                note_changed |= note;
             }
         } else if std::mem::take(&mut self.bound) {
             for &index in self.aliases.values() {
-                let (order, title) = self.entries[index].update_alias(None);
+                let (order, note) = self.entries[index].update_alias(None);
                 order_changed |= order;
-                title_changed |= title;
+                note_changed |= note;
             }
         }
         if order_changed {
             self.sorted = false;
         }
-        order_changed || title_changed
+        order_changed || note_changed
     }
 }
 
@@ -449,23 +435,17 @@ enum List {
 #[derive(Default)]
 pub struct Navigation {
     list: List,
-    /// An alias's change since the panel last filtered the list.
-    unfiltered: bool,
     /// The catalog read again after the recording's annotations changed: the list shows the one
     /// it has until this lands.
     next: Option<Reading>,
-    /// Counts each change to what `marks` gives: the catalog read, an alias resolved or let go.
+    /// Counts each change to `notes`: the catalog read, an alias resolved or let go, a channel
+    /// moved.
     generation: u64,
-    text: String,
-    kind: Option<String>,
-    matching: Vec<usize>,
+    /// The notes of `generation`, in the catalog's order.
+    notes: Vec<Note>,
     selected: Option<usize>,
     /// One selected that the catalog hasn't yet: selected as it lands.
     awaited: Option<String>,
-    /// The row to bring into sight once the list is drawn, where it doesn't show it.
-    scroll_to: Option<usize>,
-    /// How far the list was scrolled as it last drew.
-    offset: f32,
     decoder_active: bool,
     /// Each moved channel's move, by its name.
     moves: Vec<(String, i64)>,
@@ -524,9 +504,8 @@ impl Navigation {
             (Ok(catalog), _) => List::Ready(catalog),
             (Err(problem), _) => List::Failed(problem),
         };
-        (self.selected, self.scroll_to) = (None, None);
+        self.selected = None;
         self.landed();
-        // By id, the list left where the reader has it: it may be turned away from the row.
         if self.selected.is_none()
             && let Some(id) = selected
         {
@@ -535,18 +514,59 @@ impl Navigation {
     }
 
     fn landed(&mut self) {
-        self.generation += 1;
         if let List::Ready(catalog) = &mut self.list
             && !self.moves.is_empty()
         {
             catalog.take_moves(&self.moves);
         }
-        self.filter();
+        self.changed();
         if let Some(id) = &self.awaited
             && let Some(place) = self.place(id)
         {
-            self.awaited = None;
-            (self.selected, self.scroll_to) = (Some(place), Some(place));
+            (self.selected, self.awaited) = (Some(place), None);
+        }
+    }
+
+    /// Lists the notes as the catalog has them now.
+    fn changed(&mut self) {
+        self.generation += 1;
+        self.notes = match &mut self.list {
+            List::Ready(catalog) => {
+                catalog.sort();
+                let entries = catalog.order.iter().map(|&i| &catalog.entries[i]);
+                entries.map(Entry::note).collect()
+            }
+            _ => Vec::new(),
+        };
+    }
+
+    /// The notes in order of time, those that wait for a decoder last: none until the catalog is
+    /// read.
+    pub fn notes(&self) -> &[Note] {
+        &self.notes
+    }
+
+    /// The id of the note at `row` of `notes`.
+    pub fn id_at(&self, row: usize) -> Option<&str> {
+        let catalog = self.catalog()?;
+        Some(&catalog.entries[*catalog.order.get(row)?].id)
+    }
+
+    /// Where the annotation selected is in `notes`.
+    pub fn selected_row(&self) -> Option<usize> {
+        let (catalog, selected) = (self.catalog()?, self.selected?);
+        let key = catalog.key(selected);
+        (catalog
+            .order
+            .binary_search_by_key(&key, |&i| catalog.key(i)))
+        .ok()
+    }
+
+    /// Why the annotations couldn't be read, where they couldn't.
+    pub fn failed(&self) -> Option<&str> {
+        match &self.list {
+            List::Failed(why) => Some(why),
+            _ => None,
         }
     }
 
@@ -563,13 +583,12 @@ impl Navigation {
         self.moves = moves.to_vec();
         if let List::Ready(catalog) = &mut self.list {
             catalog.take_moves(moves);
-            self.unfiltered = true;
+            self.changed();
         }
     }
 
     /// Reads the catalog again, as `load` does, the recording's annotations having changed. The
-    /// panel and the stepper keep the one they have until it lands; the panel keeps its search,
-    /// its kind and its selection, by id.
+    /// list keeps the one it has until it lands, and what is selected, by id.
     pub fn reload(&mut self, ctx: &egui::Context, from: Vec<Arc<Viewer>>) {
         if matches!(self.list, List::Idle | List::Loading(_)) {
             self.list = List::Idle;
@@ -579,24 +598,9 @@ impl Navigation {
         self.next = Reading::start(ctx, from).ok();
     }
 
-    /// What changes when `marks` gives another list.
+    /// What changes when `notes` gives another list.
     pub fn generation(&self) -> u64 {
         self.generation
-    }
-
-    /// The stepper's list (`steps`) as it stands, to read on a worker: the markers in sidecar
-    /// order, and each alias a decode resolves with its place, as the decode gives it, a pending
-    /// one as a point at its anchor. None until the catalog is read.
-    pub fn marks(&self) -> Option<Marks> {
-        let catalog = self.catalog()?;
-        let aliases = (catalog.aliases.values())
-            .filter_map(|&i| catalog.entries[i].decoded())
-            .map(|a| (a.place, Mark::from(&a.annotation)))
-            .collect();
-        Some(Marks {
-            markers: Arc::clone(&catalog.marks),
-            aliases,
-        })
     }
 
     /// The catalog read holds an annotation, on any channel, its aliases of decoded items among
@@ -623,8 +627,7 @@ impl Navigation {
         }
     }
 
-    /// The annotation picked in the panel, shown by the stepper or clicked in the lane, its times
-    /// as the list has them.
+    /// The annotation selected, in the list, by a step or in the lane.
     pub fn selected(&self, tick: Tick) -> Option<Selected<'_>> {
         let entry = self.catalog()?.entries.get(self.selected?)?;
         Some(Selected {
@@ -664,12 +667,11 @@ impl Navigation {
         ))
     }
 
-    /// Selects the annotation `id` in the panel's list, and brings its row into view. Where the
-    /// list has none of that id, none is selected until it does.
+    /// Selects the annotation `id`. Where the list has none of that id, none is selected until it
+    /// does.
     pub fn select_id(&mut self, id: &str) {
         self.selected = self.place(id);
         self.awaited = self.selected.is_none().then(|| id.to_owned());
-        self.scroll_to = self.selected;
     }
 
     /// Whether the list is read, or read again: one selected that it hasn't may come with it.
@@ -681,40 +683,6 @@ impl Navigation {
         (self.selected, self.awaited) = (None, None);
     }
 
-    /// Where the row of annotation `id` is in the list, how far that is scrolled, and what the row
-    /// says: its title, and under it.
-    #[cfg(test)]
-    pub fn row(&self, id: &str, tick: Tick) -> Option<(f32, f32, [String; 2])> {
-        let index = self.place(id)?;
-        let row = self.matching.iter().position(|&i| i == index)?;
-        let entry = &self.catalog()?.entries[index];
-        let under = [&entry.under(tick), entry.waits(self.decoder_active)].join(" ");
-        let says = [entry.title(), under.trim()].map(|s| s.replace('\u{a0}', " "));
-        Some((row as f32 * ROW, self.offset, says))
-    }
-
-    /// The left-out list at the head of the panel, its height bounded, and at its right what `add`
-    /// lays out.
-    pub fn left_out_ui(&self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-        let left = self.left_out();
-        if left.is_empty() {
-            return;
-        }
-        look::band(ui, |ui| {
-            let says = format!("{}:", left_out_words(left.len()));
-            look::ends(ui, egui::RichText::new(says), None, add);
-            egui::ScrollArea::vertical()
-                .id_salt("left out")
-                .max_height(LEFT_OUT_HEIGHT)
-                .min_scrolled_height(LEFT_OUT_HEIGHT)
-                .show(ui, |ui| {
-                    for line in left {
-                        ui.label(line);
-                    }
-                });
-        });
-    }
-
     pub fn locate(&mut self, id: &str) -> Option<Result<Destination, String>> {
         let catalog = match &self.list {
             List::Ready(catalog) => catalog,
@@ -724,9 +692,6 @@ impl Navigation {
         if let Some((index, entry)) = catalog.entries.iter().enumerate().find(|(_, m)| m.id == id) {
             let destination = entry.destination();
             (self.selected, self.awaited) = (Some(index), None);
-            self.text.clear();
-            self.filter();
-            self.scroll_to = Some(index);
             return Some(Ok(destination));
         }
         Some(if Citation::parse(id).is_ok() {
@@ -734,32 +699,6 @@ impl Navigation {
         } else {
             Err(format!("No annotation named {id:?}."))
         })
-    }
-
-    fn filter(&mut self) {
-        if let List::Ready(catalog) = &mut self.list {
-            catalog.sort();
-            let needle = self.text.trim().to_lowercase();
-            if needle.is_empty() && self.kind.is_none() {
-                self.matching.clone_from(&catalog.order);
-                return;
-            }
-            self.matching = catalog
-                .order
-                .iter()
-                .copied()
-                .filter(|&index| {
-                    let entry = &catalog.entries[index];
-                    self.kind
-                        .as_deref()
-                        .is_none_or(|kind| entry.kind() == Some(kind))
-                        && (entry.search.contains(&needle)
-                            || entry
-                                .decoded()
-                                .is_some_and(|_| entry.title().to_lowercase().contains(&needle)))
-                })
-                .collect();
-        }
     }
 
     pub fn sync_aliases(&mut self, decoder: Option<&Decode>) {
@@ -771,215 +710,18 @@ impl Navigation {
         }
         self.decoder_active = decoder.is_some_and(|decoder| decoder.failure().is_none());
         if catalog.alias_changes(decoder.and_then(Decode::take_alias_changes)) {
-            self.generation += 1;
-            self.unfiltered = true;
+            self.changed();
         }
     }
 
+    /// Whether an annotation is selected, or one is to be once it is read.
     pub fn chosen(&self) -> bool {
-        self.selected.is_some()
+        self.selected.is_some() || self.awaited.is_some()
     }
-
-    /// Whether the catalog is read and holds no annotation.
-    pub fn is_empty(&self) -> bool {
-        self.catalog()
-            .is_some_and(|catalog| catalog.entries.is_empty())
-    }
-
-    /// The row the list is looked through with: the search box with its Go, and the kinds. The id
-    /// Go was pressed for.
-    pub fn search(&mut self, ui: &mut egui::Ui) -> Option<String> {
-        let (mut go, mut filter) = (false, std::mem::take(&mut self.unfiltered));
-        let ready = self.catalog().is_some();
-        ui.add_enabled_ui(ready, |ui| {
-            look::band(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let gap = ui.spacing().item_spacing.x;
-                    let go_wide = 40.0;
-                    let search = egui::TextEdit::singleline(&mut self.text)
-                        .hint_text("Search or enter an ID");
-                    let room = ui.available_width() - go_wide - KINDS - 2.0 * gap;
-                    let search = ui.add_sized([room, look::TALL], search);
-                    filter |= search.changed();
-                    let given = !self.text.trim().is_empty();
-                    let button = egui::Button::new("Go").min_size([go_wide, look::TALL].into());
-                    go = (search.lost_focus()
-                        && keys::APP.pressed(ui.ctx(), keys::SEARCH, egui::Key::Enter))
-                        || ui.add_enabled(given, button).clicked();
-                    let shown = self.kind.clone();
-                    egui::ComboBox::from_id_salt("annotation kind")
-                        .width(KINDS)
-                        .truncate()
-                        .selected_text(shown.as_deref().unwrap_or("All kinds"))
-                        .show_ui(ui, |ui| {
-                            let kinds = match &self.list {
-                                List::Ready(catalog) => &catalog.kinds,
-                                _ => &BTreeSet::new(),
-                            };
-                            let kinds = (kinds.iter()).map(|kind| (Some(kind), kind.as_str()));
-                            for (kind, words) in [(None, "All kinds")].into_iter().chain(kinds) {
-                                filter |= ui
-                                    .selectable_value(&mut self.kind, kind.cloned(), words)
-                                    .changed();
-                            }
-                        });
-                });
-            });
-        });
-        if filter {
-            self.filter();
-        }
-        (go && !self.text.trim().is_empty()).then(|| self.text.trim().to_owned())
-    }
-
-    /// The list, in what is left of `ui`: two lines a row, its title, then its kind and its times.
-    /// What was asked of it.
-    pub fn rows(&mut self, ui: &mut egui::Ui, palette: &Palette, tick: Tick) -> Option<Asked> {
-        let says = |ui: &mut egui::Ui, words: &str| {
-            look::band(ui, |ui| ui.weak(words));
-        };
-        let catalog = match &self.list {
-            List::Ready(catalog) => catalog,
-            List::Failed(why) => {
-                let why = egui::RichText::new(why).color(ui.visuals().error_fg_color);
-                look::band(ui, |ui| ui.add(egui::Label::new(why).wrap()));
-                return None;
-            }
-            _ => {
-                says(ui, READING);
-                return None;
-            }
-        };
-        if self.matching.is_empty() {
-            let none = catalog.entries.is_empty();
-            says(
-                ui,
-                ["No matching annotations.", "No annotations yet."][usize::from(none)],
-            );
-            return None;
-        }
-        let mut scroll = egui::ScrollArea::vertical()
-            .id_salt("the annotations")
-            .auto_shrink([false, false]);
-        if let Some(index) = self.scroll_to.take()
-            && let Ok(row) = self
-                .matching
-                .binary_search_by_key(&catalog.key(index), |&i| catalog.key(i))
-        {
-            let (top, room) = (row as f32 * ROW, ui.available_height());
-            if top < self.offset || top + ROW > self.offset + room {
-                scroll = scroll.vertical_scroll_offset((top - (room - ROW) / 2.0).max(0.0));
-            }
-        }
-        let mut asked = None;
-        let shown = scroll.show_rows(ui, ROW, self.matching.len(), |ui, rows| {
-            for &index in &self.matching[rows] {
-                let entry = &catalog.entries[index];
-                let on = self.selected == Some(index);
-                let waits = entry.waits(self.decoder_active);
-                let row = row(ui, palette, entry, (waits, tick), on);
-                let id = || entry.id.clone();
-                if row.clicked() {
-                    row.request_focus();
-                    asked = Some(Asked::Show(id()));
-                }
-                let key =
-                    |press| row.has_focus() && keys::APP.take(ui.ctx(), keys::ANNOTATIONS, press);
-                if row.secondary_clicked()
-                    && let Some(at) = row.interact_pointer_pos()
-                {
-                    asked = Some(Asked::Menu(id(), at));
-                } else if keys::ITS_MENU.iter().any(|&press| key(press)) {
-                    asked = Some(Asked::Menu(id(), row.rect.left_bottom()));
-                }
-                for (press, up) in [(keys::UP, true), (keys::DOWN, false)] {
-                    if key(press) {
-                        asked = Some(Asked::Move { id: id(), up });
-                    }
-                }
-                row.on_hover_ui(|ui| {
-                    ui.label(&entry.id);
-                    for (what, of) in &entry.from {
-                        ui.label(format!("{what} {of}"));
-                    }
-                    if let Some(alias) = entry.decoded() {
-                        ui.label(&alias.state);
-                    }
-                });
-            }
-        });
-        self.offset = shown.state.clamped_offset().y;
-        asked
-    }
-}
-
-/// A row of the list, filled with ink where it is `on`: `entry`'s title, and at its right what it
-/// `waits` for; under them its kind and its times.
-fn row(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    entry: &Entry,
-    (waits, tick): (&str, Tick),
-    on: bool,
-) -> egui::Response {
-    let size = vec2(ui.available_width(), ROW);
-    let (at, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let under = entry.under(tick);
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, entry.title())
-    });
-    ui.ctx().accesskit_node_builder(response.id, |node| {
-        let says = [under.as_str(), waits].join(" ");
-        node.set_description(says.trim());
-    });
-    let painter = ui.painter();
-    let ground = ui.visuals().panel_fill;
-    let (ink, quiet) = match on {
-        true => (ground, ground),
-        false => (palette.ink, palette.ink_2),
-    };
-    if on {
-        painter.rect_filled(at, 0.0, palette.ink);
-    } else {
-        if response.hovered() || response.has_focus() {
-            painter.rect_filled(at, 0.0, palette.wash);
-        }
-        let faint = egui::Stroke::new(1.0, palette.hair.gamma_multiply(0.6));
-        painter.hline(at.x_range(), at.bottom() - 0.5, faint);
-    }
-    let inside = at.shrink2(vec2(f32::from(look::SIDES), 7.0));
-    let line = |text: egui::RichText, colour, room: f32| {
-        egui::WidgetText::from(text.color(colour)).into_galley(
-            ui,
-            Some(egui::TextWrapMode::Truncate),
-            room,
-            egui::TextStyle::Body,
-        )
-    };
-    let mut room = inside.width();
-    if !waits.is_empty() {
-        let waits = line(look::quiet(ui, waits), quiet, room);
-        let from = inside.right_top() - vec2(waits.size().x, 0.0);
-        room -= waits.size().x + 8.0;
-        painter.galley(from, waits, quiet);
-    }
-    let title = line(egui::RichText::new(entry.title()), ink, room.max(0.0));
-    painter.galley(inside.left_top(), title, ink);
-    let under = line(look::quiet(ui, under), quiet, inside.width());
-    let from = inside.left_bottom() - vec2(0.0, under.size().y);
-    painter.galley(from, under, quiet);
-    response
 }
 
 /// The timebase times are given at, and the finest source's tick, their last digit.
 pub type Tick = (Ratio, Ratio);
-
-/// The height of the list's rows.
-const ROW: f32 = 50.0;
-/// The width of the dropdown of the kinds.
-const KINDS: f32 = 116.0;
-/// The most of the panel's height the left-out list takes; past it, it scrolls.
-const LEFT_OUT_HEIGHT: f32 = 64.0;
 
 /// "3 left out of the annotations", the count thousands separated: one form for one and for
 /// many, as the list holds later versions' notes as well as annotations.
@@ -1001,25 +743,6 @@ pub struct Selected<'a> {
     pub at: Destination,
 }
 
-/// What `Navigation::marks` gives.
-pub struct Marks {
-    pub markers: Arc<[Mark]>,
-    /// The aliases, each with its place in the list.
-    pub aliases: Vec<(usize, Mark)>,
-}
-
-/// What was asked of the list, of the annotation of an id.
-pub enum Asked {
-    Show(String),
-    /// Its menu, the corner of that there.
-    Menu(String, egui::Pos2),
-    /// Moved before the one above it in the file, or after the one below.
-    Move {
-        id: String,
-        up: bool,
-    },
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1033,7 +756,6 @@ mod tests {
             catalog.entries.push(Entry {
                 id: index.to_string(),
                 title: index.to_string(),
-                search: index.to_string(),
                 kind: Some("transfer".into()),
                 place: index as u64,
                 target: EntryTarget::Marker(tick..tick),
@@ -1049,7 +771,6 @@ mod tests {
         catalog.entries.push(Entry {
             id: "read".into(),
             title: "Read".into(),
-            search: "read".into(),
             kind: Some("transfer".into()),
             place: 2,
             target: EntryTarget::Alias {
@@ -1107,7 +828,6 @@ mod tests {
             catalog.entries.push(Entry {
                 id: id.into(),
                 title: id.into(),
-                search: id.into(),
                 kind: Some("transfer".into()),
                 place: place as u64,
                 target: EntryTarget::Alias {

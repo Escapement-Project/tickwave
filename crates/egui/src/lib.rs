@@ -12,6 +12,7 @@
 
 mod cells;
 mod column;
+pub mod controls;
 mod cursors;
 #[cfg(feature = "decode")]
 mod decode;
@@ -27,10 +28,11 @@ pub mod modal;
 mod notes;
 mod palette;
 #[cfg(feature = "decode")]
-pub mod panel;
+pub mod pick;
 mod probe;
 mod rows;
-pub mod split;
+#[cfg(feature = "decode")]
+pub mod shelf;
 mod state;
 mod strip;
 mod sync;
@@ -44,8 +46,8 @@ mod tests;
 pub use cursors::Cursors;
 #[cfg(feature = "decode")]
 pub use decode::{
-    AHEAD_AT_MOST, Aliased, BindFailure, Bound, Decode, DecodeOptions, DecodeState, DecodedGraph,
-    ItemMenu, Look, Place, Progress, Reached, RecordLine, SelectedItem, Settings, UNDER,
+    AHEAD_AT_MOST, Aliased, BindFailure, Bound, Chosen, Decode, DecodeOptions, DecodeState,
+    DecodedGraph, ItemMenu, Look, Progress, Reached, RecordLine, SelectedItem, Settings,
     WINDOW_ITEMS_AT_MOST,
 };
 pub use draw::DecodedPaint;

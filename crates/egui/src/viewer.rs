@@ -29,12 +29,16 @@ use crate::sync::{cancel, unpoisoned};
 
 mod edge;
 mod fold;
+#[cfg(feature = "decode")]
+mod small;
 
 pub(crate) use edge::{Found, PendingSeek, Seek};
 use edge::{SeekJob, Seeks, seek_job};
 #[cfg(feature = "decode")]
 pub(crate) use fold::{Fed, FoldPost};
 pub(crate) use fold::{FoldAsk, FoldState, Folding};
+#[cfg(feature = "decode")]
+pub(crate) use small::{Ask as SmallAsk, PendingSmalls, Small, Value};
 
 /// Decoded data a viewer keeps by default: one step in on a synthetic hour at 100k pairs a second,
 /// `around` decodes about 80 MB.
@@ -379,6 +383,8 @@ struct Slot {
     /// The file is let go of until `reopen`: the query thread runs nothing.
     released: bool,
     seeks: Seeks,
+    #[cfg(feature = "decode")]
+    smalls: small::SmallSlot,
     /// The newest pulse a graph asked to have measured, not yet started, by its ask's number.
     measure: Option<(u64, Measure)>,
     /// The measurement running, which a newer ask or `cancel_measure` cancels.
@@ -433,6 +439,8 @@ impl Slot {
         self.seeks.cancel();
         cancel(self.running.as_ref());
         self.fold.cancel();
+        #[cfg(feature = "decode")]
+        self.smalls.cancel();
     }
 
     /// Drops the measurement not yet started and cancels the one under way.
@@ -768,6 +776,8 @@ impl Viewer {
                 released: false,
                 measure: None,
                 seeks: Seeks::default(),
+                #[cfg(feature = "decode")]
+                smalls: Default::default(),
                 measuring: None,
                 measured: None,
                 measures: 0,
@@ -996,6 +1006,8 @@ impl Viewer {
         slot.asked = Some(Arc::clone(&moves));
         slot.moving = Some(moves);
         slot.seeks.cancel();
+        #[cfg(feature = "decode")]
+        slot.smalls.cancel();
         slot.cancel_measure();
         cancel(slot.running.as_ref());
         slot.sent = None;
@@ -1137,6 +1149,33 @@ impl Viewer {
         drop(slot);
         self.shared.wake.notify_all();
         PendingSeek { answer, cancel }
+    }
+
+    /// Reads the small traces beside a list's rows, once nothing the graph asked for waits, in the
+    /// place of those asked before.
+    #[cfg(feature = "decode")]
+    pub(crate) fn smalls(&self, ask: SmallAsk) -> PendingSmalls {
+        let (send, answer) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut slot = self.shared.slot();
+        if !slot.released && slot.replace.is_none() {
+            slot.smalls.pending = Some(small::SmallJob {
+                ask,
+                cancel: Arc::clone(&cancel),
+                answer: send,
+            });
+        }
+        drop(slot);
+        self.shared.wake.notify_all();
+        PendingSmalls::new(answer, cancel)
+    }
+
+    /// What tells the recording read now from one with its channels moved otherwise, or another in
+    /// its place: what was read of one says nothing of the other.
+    #[cfg(feature = "decode")]
+    pub(crate) fn read_as(&self) -> (u64, u64, Vec<(usize, i64)>) {
+        let slot = self.shared.slot();
+        (self.id, slot.replaced, slot.moves.to_vec())
     }
 
     /// Told apart from every other viewer in the process.
@@ -1324,6 +1363,11 @@ fn answer(shared: &Shared) {
                 if let Some(job) = slot.pending.take() {
                     slot.running = Some(Arc::clone(&job.cancel));
                     break (job, slot.facts.live);
+                }
+                #[cfg(feature = "decode")]
+                if let Some(job) = slot.smalls.pending.take() {
+                    slot = small::small_job(shared, slot, job);
+                    continue;
                 }
                 if slot.fold.due() {
                     slot = fold::fold_job(shared, slot);
@@ -1697,6 +1741,8 @@ mod tests {
             no_sketch: false,
             released: false,
             seeks: Seeks::default(),
+            #[cfg(feature = "decode")]
+            smalls: Default::default(),
             measure: None,
             measuring: None,
             measured: None,

@@ -1,3 +1,4 @@
+mod add_row;
 mod annotating;
 mod channels;
 mod cursor_time;
@@ -9,13 +10,14 @@ mod handed;
 mod left;
 pub mod made;
 mod navigating;
-mod notes_tab;
+mod noted;
 mod off;
 pub mod panel;
 mod readout;
 mod right_click;
 mod rows;
 mod saving;
+mod shelved;
 mod showing;
 mod stage;
 
@@ -27,15 +29,15 @@ use std::time::SystemTime;
 
 use eframe::egui;
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
-use escapement_tickwave_egui::panel::Export;
+use escapement_tickwave_egui::shelf::{Export, ShelfState};
 use escapement_tickwave_egui::view::format::annotations::{self, Analysis};
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Cursors, Graph, Notes, Overview, Palette, Place, ShapeChange, Shown, ViewState, Viewer,
-    ViewerOptions, Window, Y,
+    Cursors, Graph, Notes, Overview, Palette, ShapeChange, Shown, ViewState, Viewer, ViewerOptions,
+    Window, Y,
 };
 use escapement_tickwave_present::trail::Trail;
 
@@ -54,6 +56,7 @@ pub use self::off::{NO_SETUP, Offer, Saves};
 use self::right_click::RightClick;
 use self::rows::Rows;
 use self::saving::Saving;
+use self::shelved::Reveal;
 pub use self::showing::Showing;
 pub use self::stage::{Saved, Stage};
 use crate::annotation_edit::{self, Document, Editing, Elsewhere, FormOn, Landed};
@@ -67,14 +70,13 @@ use crate::left::Left;
 use crate::look;
 use crate::measurements::Measurements;
 use crate::merge::{Input, Merging, stem_of};
-use crate::navigation::{self, Destination, OpenAt};
+use crate::navigation::{self, OpenAt};
 use crate::pairs::Went;
 use crate::picture::Picture;
 use crate::row::drags;
 use crate::side::{MARGIN, Tab, Tabs};
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
-use crate::stepper::Go;
 
 /// Seconds of input time an open, or the plot's data, may take before the toolbar says it is
 /// still loading: the web's `STALL_MS`.
@@ -107,9 +109,11 @@ pub struct Capture {
     /// The time being typed for a cursor, in the readout.
     typing: Option<Typing>,
     measurements: Measurements,
-    /// The panel's tabs, and the one that something on the plot brings up from the next frame.
     tabs: Tabs,
-    brings: Option<Tab>,
+    shelf: ShelfState,
+    /// Where the rows scroll to as they are next drawn, and the row that comes into sight.
+    scroll: Option<f32>,
+    reveal: Option<Reveal>,
     /// The focus was in the panel as the last frame ended.
     in_panel: bool,
     /// The least height a panel under the plot leaves it, as last drawn.
@@ -181,6 +185,29 @@ impl Opened {
             size: None,
         }
     }
+}
+
+/// What `Capture::show` drew.
+struct Drawn {
+    /// The graph, where there is one.
+    plot: Option<egui::Response>,
+    shown: Shown,
+    /// What takes the focus from the shelf.
+    focus: egui::Id,
+}
+
+/// The timing log's line of what the graph drew in `rect`: the window, each trace's range, and
+/// where a driver points, the plot's span across and the graph's top and foot.
+#[cfg(feature = "figures")]
+fn figures_of(shown: &Shown, rect: egui::Rect) -> String {
+    use std::fmt::Write as _;
+    let mut out = format!("{}..{}", shown.window.start, shown.window.end);
+    for (_, (lo, hi)) in &shown.traces {
+        let _ = write!(out, " {lo}..{hi}");
+    }
+    let (p, top, foot) = (&shown.plot, rect.top(), rect.bottom());
+    let _ = write!(out, " ; {} {} {top} {foot}", p.start, p.end);
+    out
 }
 
 /// The `[[decode]]` tables `r` is read with, the decoders they ask for, and why others aren't.
@@ -400,8 +427,10 @@ impl Capture {
             cursors: Cursors::default(),
             typing: None,
             measurements: Measurements::default(),
-            tabs: Tabs::new(left::own_tab(&recipe)),
-            brings: None,
+            tabs: Tabs::default(),
+            shelf: ShelfState::default(),
+            scroll: None,
+            reveal: None,
             in_panel: false,
             keeps: ROWS_LEAST,
             right_click: RightClick::default(),
@@ -434,7 +463,7 @@ impl Capture {
     }
 
     /// Starts what is read of the recording from the first frame: the decoders of `recipe`, the
-    /// persistence tables, and the catalog the stepper and the Annotations panel read.
+    /// persistence tables, and the catalog of the annotations.
     fn begin(&mut self, ctx: &egui::Context, recipe: Recipe) {
         if !recipe.analyses.is_empty() {
             self.decode(ctx, recipe);
@@ -483,10 +512,10 @@ impl Capture {
             .poll(&mut self.state, &mut self.decoding.decode, self.length);
     }
 
-    /// The document's changes as they land, which the viewer already reads: the catalog the stepper
-    /// and the Annotations tab read is read again, and a decode binds again where the decoded
-    /// items' aliases changed. The decoders as the reader changed them go into the document, read
-    /// first where it isn't. Called every frame, whichever tab is open.
+    /// The document's changes as they land, which the viewer already reads: the catalog is read
+    /// again, and a decode binds again where the decoded items' aliases changed. The decoders as
+    /// the reader changed them go into the document, read first where it isn't. Called every frame,
+    /// whatever is open.
     pub(super) fn follow_document(&mut self, ctx: &egui::Context) {
         self.take_recipe(ctx);
         if let Some(shaping) = self.stage.shaping() {
@@ -533,7 +562,7 @@ impl Capture {
             None => {}
         }
         let navigation = &mut self.navigating.navigation;
-        // One deleted goes from the panel at once, not once the catalog is read again.
+        // One deleted goes from the shelf at once, not once the catalog is read again.
         if let (Some(document), Some(id)) = (self.annotating.editing.document(), chosen)
             && !document.has(&id)
         {
@@ -739,6 +768,7 @@ impl Capture {
         if let Some(span) = &span {
             self.navigating
                 .focus(&mut self.state, span.clone(), self.length);
+            self.shelf.show_item();
         }
         Ok(span)
     }
@@ -843,63 +873,15 @@ impl Capture {
 
     /// The annotation document while its form, which says what went wrong, isn't shown.
     fn unseen(&self) -> Option<&Document> {
-        let shown = self.annotating.editor_open && self.tabs.open == Some(Tab::Annotations);
+        let shown = self.annotating.editor_open && self.shelf.notes_stand();
         (self.annotating.editing.document()).filter(|_| !shown)
     }
 
-    /// The bar's controls of the capture: what a drag does, the stepper, and the persistence views
-    /// where there are any.
-    pub fn controls(&mut self, ui: &mut egui::Ui, palette: &Palette) {
+    /// The bar's controls of the capture: what a drag does, and the persistence views where there
+    /// are any.
+    pub fn controls(&mut self, ui: &mut egui::Ui) {
         drags(ui, Ok(&mut self.state.select_mode));
-        ui.separator();
-        let decoded = self.decoding.selected();
-        let window = self.state.window.resolve(Some(&(0..self.length)), None);
-        // Under a persistence view the stepper keeps its room and takes nothing: it steps the
-        // timeline's window.
-        let shown = self.folding.persistence.is_none();
-        let pairs = (self.measurements.pairs.open())
-            .then(|| self.readout(None).steps(&self.measurements))
-            .flatten();
-        let go = crate::row::group(ui, "stepper", |ui| {
-            let builder = match shown {
-                true => egui::UiBuilder::new(),
-                false => egui::UiBuilder::new().invisible(),
-            };
-            ui.scope_builder(builder, |ui| {
-                (self.navigating.stepper).ui(
-                    ui,
-                    palette,
-                    &self.navigating.navigation,
-                    (&decoded, pairs.as_ref()),
-                    &window,
-                )
-            })
-            .inner
-        });
-        // Last: as it comes and goes with the sidecar's tables, no control moves.
         self.folding.picker(ui);
-        match go {
-            Some(Go::Annotation { id, span }) => self.navigating.show(
-                &mut self.state,
-                &id,
-                Some(Destination::Marker(span)),
-                self.length,
-            ),
-            Some(Go::Item(step)) => {
-                if let Some((decode, state)) = &mut self.decoding.decode {
-                    decode.step(state, step);
-                }
-            }
-            Some(Go::Pair(step)) => {
-                let mut measurements = std::mem::take(&mut self.measurements);
-                let went = measurements.step_pair(step, &self.readout(None));
-                self.measurements = measurements;
-                if let Some(went) = went {
-                    self.go_to_pair(went);
-                }
-            }
-            None => {}
-        }
     }
 
     /// Puts the cursors on a pair, or A alone on an edge in none, in a window around it.
@@ -913,7 +895,6 @@ impl Capture {
         let half = (end - from) / 2;
         let span = from.saturating_sub(half)..end.saturating_add(half);
         self.state.window = Window::At(navigation::around(span, self.length));
-        self.navigating.stepper.show_pairs();
     }
 
     /// The View menu's entries that press a key of the plot, each with its words.
@@ -1161,8 +1142,7 @@ impl Capture {
         self.state.heights = heights;
         self.rows = rows;
         self.cursors = std::mem::take(&mut shown.cursors);
-        self.tabs = shown.tabs;
-        self.decoding.open(shown.decoding.opened().to_vec());
+        self.carry_view(shown);
         self.annotating.editor_open = shown.annotating.editor_open;
         if self.annotating.editor_open || self.annotating.sidecar.is_some() {
             self.open_document(ctx);
@@ -1223,10 +1203,11 @@ impl Capture {
         }
     }
 
-    /// Has the panel as `shown` was left with it, and its decoders opened, as it gives this capture
-    /// its place.
+    /// Has the panel and the shelf as `shown` was left with them, and its decoders opened, as
+    /// it gives this capture its place.
     pub fn carry_view(&mut self, shown: &Capture) {
         self.tabs = shown.tabs;
+        self.shelf.carry(&shown.shelf);
         self.decoding.open(shown.decoding.opened().to_vec());
     }
 
@@ -1317,9 +1298,7 @@ impl Capture {
     }
 
     pub fn enable_export(&mut self, enabled: bool) {
-        if let Some((_, state)) = &mut self.decoding.decode {
-            state.panel.enable_export(enabled);
-        }
+        self.shelf.enable_export(enabled);
     }
 
     /// The decoders its tables may name are `registry`'s.
@@ -1340,7 +1319,7 @@ impl Capture {
     }
 
     pub fn take_export(&mut self) -> Option<Export> {
-        self.decoding.decode.as_mut()?.1.panel.take_export()
+        self.shelf.take_export()
     }
 
     /// The stretch of the recording selected. A persistence view shows no one stretch of it.
@@ -1373,14 +1352,9 @@ impl Capture {
         self.rows.none() && self.folding.persistence.is_none()
     }
 
-    /// Draws the plot in `ui`, and gives the graph, where there is one. `tab` is the panel's, open
-    /// beside it or over it.
-    fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        palette: &Palette,
-        tab: Option<Tab>,
-    ) -> Option<egui::Response> {
+    /// Draws the rows in `ui`, as though it reached `covered` points further down, where the shelf
+    /// lies over them: they stand where they stood as that comes and goes.
+    fn show(&mut self, ui: &mut egui::Ui, palette: &Palette, covered: f32) -> Drawn {
         self.watch_busy(ui.ctx());
         if let Some(shaping) = self.stage.shaping() {
             self.decoding
@@ -1390,139 +1364,161 @@ impl Capture {
         let press = self.press.take();
         if self.nothing_shown() {
             self.cursors.poll();
-            ui.centered_and_justified(|ui| ui.label("Choose a channel to display."));
-            return None;
+            let window = (self.state.window).resolve(Some(&(0..self.length)), None);
+            let across = ui.available_rect_before_wrap().x_range();
+            return Drawn {
+                plot: None,
+                shown: Shown::new(window, across.min..across.max),
+                focus: self.no_rows(ui, palette),
+            };
         }
-        let hidden = match self.folding.persistence {
-            Some(_) => 0,
-            None => (0..self.channels.len())
-                .filter(|&c| self.saves(c) && !self.rows.shows(c))
-                .count(),
-        };
+        let folded = self.folding.persistence.is_some();
         let whole = ui.available_height();
+        let hidden = if folded { 0 } else { self.hidden().len() };
         self.decoding.record_line(ui, palette, hidden);
-        let has_trace = !self.rows.traces.is_empty();
-        let height = ui.available_height().max(0.0);
+        let view = ui.available_height().max(0.0);
         let around = whole - ui.available_height() + 2.0 * MARGIN;
         let ground = ui.painter().add(egui::Shape::Noop);
-        let mut overview = Overview::default();
-        overview.leads = self.trail.leads();
-        overview.says = self.end_says();
         // The graph takes the wheel over its plot for time; over the names column the wheel
         // scrolls the rows (`scroll_names`), and so does the scrollbar.
-        let plot = egui::ScrollArea::both()
+        let mut area = egui::ScrollArea::both()
             .id_salt(self.path())
-            .max_height(height)
+            .max_height(view)
             .auto_shrink([true, false])
-            .scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR)
-            .show(ui, |ui| {
-                let place = match self.decoding.running().analyses.is_empty() {
-                    true => Place::Nowhere,
-                    false => Place::Host {
-                        drawn: tab == Some(Tab::Decoders),
-                    },
-                };
-                let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
-                let names: Vec<(usize, &str)> =
-                    typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
-                let mut graph = Graph::traces(
-                    &self.viewer,
-                    &mut self.state,
-                    palette,
-                    &mut self.rows.traces,
-                )
-                .lanes(&self.rows.lanes)
-                .order(&self.rows.order)
-                .names_column(true)
-                .overview(overview)
-                .cursors(&mut self.cursors)
-                .press(press)
-                .motion(escapement_tickwave_desktop::motion(ui.ctx()))
-                .window_statistics(false)
-                .value_gestures(!self.fitted)
-                .persistence(self.folding.persistence.as_deref())
-                .grips(!self.picture.next())
-                .follow_zoomed(false);
-                if let Some(shaping) = self.stage.shaping_mut() {
-                    graph = graph.shaping(&mut shaping.shape).names(&names);
-                }
-                graph = graph.lanes_fill(height).reaches(height);
-                if has_trace {
-                    graph = graph.height(height);
-                }
-                // While the form is open, the lane stays, saying so where it holds nothing. Closed,
-                // it stays while the annotations hold any: `Notes::Annotated` alone keeps its first
-                // layout's decision, so a capture opened with none would lose the lane as the form
-                // that gave it its first note closes.
-                if self.annotating.editor_open {
-                    graph = graph.notes(Notes::Always);
-                    // A picture says nothing of where a note could go.
-                    if !self.picture.next() {
-                        graph = graph.empty_notes(EMPTY_LANE);
-                    }
-                } else if self.navigating.navigation.annotated() {
-                    graph = graph.notes(Notes::Always);
-                }
-                self.keeps = around + graph.round_rows(ui.ctx()) + ROWS_LEAST;
-                let response = if let Some((decode, state)) = &mut self.decoding.decode {
-                    ui.add(graph.decoded(decode, state).panel(place))
-                } else {
-                    ui.add(graph)
-                };
-                self.right_clicked(&response);
-                let shown = Graph::shown(&response);
-                self.folding.folded = shown.as_ref().and_then(|s| s.persistence.clone());
-                self.last_trim = shown.as_ref().and_then(|s| s.last_trim);
-                if let Some(shown) = shown {
-                    scroll_names(ui, &shown);
-                    self.going(ui.ctx(), &shown);
-                    if let Some(change) = shown.shape_change {
-                        self.follow_shape(change);
-                    }
-                    if let Some(moved) = &shown.rows_moved {
-                        self.rows.move_to(&moved.channels, moved.before);
-                    }
-                    if let Some(note) = &shown.clicked_note {
-                        self.navigating
-                            .show(&mut self.state, &note.id, None, self.length);
-                        self.bring(ui.ctx(), Tab::Annotations);
-                        // While editing, the form takes it, asking first where it has changes.
-                        if self.annotating.editor_open {
-                            let pick = FormOn::Pick(note.id.clone(), false);
-                            self.annotating.editing.form_on(pick);
-                        }
-                    }
-                    #[cfg(feature = "figures")]
-                    {
-                        use std::fmt::Write as _;
-                        let w = &shown.window;
-                        self.drawn = format!("{}..{}", w.start, w.end);
-                        for (_, (lo, hi)) in &shown.traces {
-                            let _ = write!(self.drawn, " {lo}..{hi}");
-                        }
-                        // Where a driver points: the plot's span across, and the graph's top
-                        // and foot.
-                        let r = response.rect;
-                        let (p, top, foot) = (&shown.plot, r.top(), r.bottom());
-                        let _ = write!(self.drawn, " ; {} {} {top} {foot}", p.start, p.end);
-                    }
-                }
-                response
-            });
-        let picked = (self.decoding.decode.as_mut()).is_some_and(|(_, state)| state.take_picked());
-        if picked {
-            self.bring(ui.ctx(), Tab::Decoders);
+            .scroll_source(egui::scroll_area::ScrollSource::SCROLL_BAR);
+        if let Some(offset) = self.scroll.take() {
+            area = area.vertical_scroll_offset(offset);
         }
-        let shown = Graph::shown(&plot.inner);
+        let adds = if folded { 0.0 } else { add_row::TALL };
+        let height = (view + covered - adds).max(0.0);
+        let plot = area.show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let response = self.graph(ui, palette, (height, around + adds), press);
+            if !folded {
+                let line = egui::vec2(ui.available_width(), add_row::TALL);
+                let layout = egui::Layout::left_to_right(egui::Align::Center);
+                ui.allocate_ui_with_layout(line, layout, |ui| self.add_row(ui, palette));
+            }
+            response
+        });
+        let (response, shown) = plot.inner;
+        let mut drawn = response.rect;
         if let Some(shown) = &shown {
             let at = shown.ground.with_max_y(plot.inner_rect.bottom());
             ui.painter().set(ground, look::sheet(palette, at));
+            self.covered(
+                ui,
+                palette,
+                shown,
+                (plot.inner_rect, plot.state.clamped_offset().y),
+            );
+            if shown.persistence.is_none() {
+                drawn = shown.picture;
+            }
         }
         // As far as the window shows them.
-        let drawn =
-            (shown.filter(|s| s.persistence.is_none())).map_or(plot.inner.rect, |s| s.picture);
         (self.picture).drawn(ui.ctx(), drawn.intersect(plot.inner_rect));
-        Some(plot.inner)
+        let across = response.rect.x_range();
+        let window = || (self.state.window).resolve(Some(&(0..self.length)), None);
+        Drawn {
+            focus: response.id,
+            shown: shown.unwrap_or_else(|| Shown::new(window(), across.min..across.max)),
+            plot: Some(response),
+        }
+    }
+
+    /// The graph, `height` tall, with `around` points round it that aren't its own, and what it drew.
+    fn graph(
+        &mut self,
+        ui: &mut egui::Ui,
+        palette: &Palette,
+        (height, around): (f32, f32),
+        press: Option<egui::Key>,
+    ) -> (egui::Response, Option<Shown>) {
+        let mut overview = Overview::default();
+        overview.leads = self.trail.leads();
+        overview.says = self.end_says();
+        overview.listed = self.shelf.marks();
+        let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
+        let names: Vec<(usize, &str)> = typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
+        let has_trace = !self.rows.traces.is_empty();
+        let mut graph = Graph::traces(
+            &self.viewer,
+            &mut self.state,
+            palette,
+            &mut self.rows.traces,
+        )
+        .lanes(&self.rows.lanes)
+        .order(&self.rows.order)
+        .names_column(true)
+        .overview(overview)
+        .cursors(&mut self.cursors)
+        .press(press)
+        .motion(escapement_tickwave_desktop::motion(ui.ctx()))
+        .window_statistics(false)
+        .value_gestures(!self.fitted)
+        .persistence(self.folding.persistence.as_deref())
+        .grips(!self.picture.next())
+        .follow_zoomed(false);
+        if let Some(shaping) = self.stage.shaping_mut() {
+            graph = graph.shaping(&mut shaping.shape).names(&names);
+        }
+        graph = graph.lanes_fill(height).reaches(height);
+        if has_trace {
+            graph = graph.height(height);
+        }
+        // While the form is open, the lane stays, saying so where it holds nothing. Closed, it stays
+        // while the annotations hold any: `Notes::Annotated` alone keeps its first layout's
+        // decision, so a capture opened with none would lose the lane as the form that gave it its
+        // first note closes.
+        if self.annotating.editor_open {
+            graph = graph.notes(Notes::Always);
+            // A picture says nothing of where a note could go.
+            if !self.picture.next() {
+                graph = graph.empty_notes(EMPTY_LANE);
+            }
+        } else if self.navigating.navigation.annotated() {
+            graph = graph.notes(Notes::Always);
+        }
+        self.keeps = around + graph.round_rows(ui.ctx()) + ROWS_LEAST;
+        let response = if let Some((decode, state)) = &mut self.decoding.decode {
+            ui.add(graph.decoded(decode, state).shelved())
+        } else {
+            ui.add(graph)
+        };
+        self.right_clicked(&response);
+        let shown = Graph::shown(&response);
+        self.folding.folded = shown.as_ref().and_then(|s| s.persistence.clone());
+        self.last_trim = shown.as_ref().and_then(|s| s.last_trim);
+        if let Some(shown) = &shown {
+            scroll_names(ui, shown);
+            self.drew(ui.ctx(), shown);
+            #[cfg(feature = "figures")]
+            {
+                self.drawn = figures_of(shown, response.rect);
+            }
+        }
+        (response, shown)
+    }
+
+    /// Follows what the reader did on the graph `shown` drew.
+    fn drew(&mut self, ctx: &egui::Context, shown: &Shown) {
+        self.going(ctx, shown);
+        if let Some(change) = shown.shape_change {
+            self.follow_shape(change);
+        }
+        if let Some(moved) = &shown.rows_moved {
+            self.rows.move_to(&moved.channels, moved.before);
+        }
+        if let Some(note) = &shown.clicked_note {
+            self.navigating
+                .show(&mut self.state, &note.id, None, self.length);
+            // While editing, the form takes it, asking first where it has changes.
+            if self.annotating.editor_open {
+                let pick = FormOn::Pick(note.id.clone(), false);
+                self.annotating.editing.form_on(pick);
+            }
+        }
     }
 
     /// The recording's channels under the names their rows show: a name typed for one counts before

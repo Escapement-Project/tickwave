@@ -4,10 +4,11 @@
 use super::super::{Gate, Gated, Opens};
 use super::reads::{Noted, paged};
 use super::*;
-use crate::decode::{Chain, Listing, SpanFor};
+use crate::decode::{Chain, Listing};
 use crate::viewer::RETRY;
 use escapement_tickwave_decode::citation;
 use escapement_tickwave_decoders::swd::TURNAROUND;
+use escapement_tickwave_present::decoding::SpanFor;
 use escapement_tickwave_present::decoding::{Hit, SearchFor};
 use escapement_tickwave_present::find::{Match, Query};
 use escapement_tickwave_view::Bytes;

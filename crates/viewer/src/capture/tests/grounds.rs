@@ -87,8 +87,8 @@ fn the_capture_alone_is_on_the_sheet() {
     assert_eq!(day.under(flag), DAY.page, "beside A's flag");
 }
 
-/// The panel is raised, and the strip and the row at the foot are on the page with what is round
-/// the sheet, which stands off all three as far.
+/// The panel and the shelf are raised, and the strip and the rows at the foot are on the page with
+/// what is round the sheet, which stands off all of them as far.
 #[test]
 fn the_sheet_stands_off_the_panel_and_the_foot() {
     if !generated("decoding.bundle.tickwave") {
@@ -101,12 +101,17 @@ fn the_sheet_stands_off_the_panel_and_the_foot() {
             matches!(d.progress(), escapement_tickwave_egui::Progress::Running(_))
         })
     });
+    scene.tabs.show(Tab::Recording);
+    scene.shelf.open(Some(List::Notes));
+    scene.quiet();
     let day = day(&mut scene, vec![]);
+    let head = "decoding.bundle.tickwave";
     for (on, ground) in [
-        ("Add decoder…", DAY.raised),
-        ("Text", DAY.raised),
+        (head, DAY.raised),
+        ("this window", DAY.raised),
         ("SWD", DAY.page),
-        ("Recording", DAY.page),
+        ("find", DAY.page),
+        ("Measure", DAY.page),
         ("Clear", DAY.page),
     ] {
         assert_eq!(day.under(day.beside(on)), ground, "{on}");
@@ -116,7 +121,7 @@ fn the_sheet_stands_off_the_panel_and_the_foot() {
         .max_by(|a, b| a.1.area().total_cmp(&b.1.area()))
         .expect("the sheet")
         .1;
-    let head = day.beside("Text");
+    let head = day.beside(head);
     let raised = (day.boxes.iter())
         .find(|(fill, at)| *fill == DAY.raised && at.contains(head))
         .expect("the panel")

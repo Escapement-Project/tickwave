@@ -16,7 +16,7 @@ escapement-tickwave-egui = { git = "https://github.com/Escapement-Project/tickwa
 ```
 
 It draws with egui 0.37, so you build against that egui too. The `decode` feature adds protocol
-decoders' rows and the side panel ([Decoding](#decoding)). The `live` feature, on by default,
+decoders' rows, and the shelf that lists what a recording holds ([Decoding](#decoding)). The `live` feature, on by default,
 follows a recording a writer in the same process is still writing ([A recording being
 written](#a-recording-being-written)). If you only open finished files, leave it out with
 `default-features = false`. The `face` feature adds a palette in the Escapement Project's desktop
@@ -206,8 +206,8 @@ neither.
 
 A table whose anchor, `paint` or `@<id>` span needs decoded items folds only under a `DecodedGraph`
 ([Decoding](#decoding)). The decode's worker feeds the fold what it decodes, and the fold starts
-again when the decode starts again. The decoders' rows keep their room and draw nothing, and the
-panel draws as it is. A plain `Graph` refuses such a table in the view crate's `NO_DECODE` words. A
+again when the decode starts again. The decoders' rows keep their room and draw nothing, and a
+shelf draws as it is. A plain `Graph` refuses such a table in the view crate's `NO_DECODE` words. A
 graph that `shaping` shows with a channel moved refuses any table in its `MOVED` words, since the
 fold reads the recording as converted. A table whose grid is past the side a texture holds refuses
 too, and says so.
@@ -544,7 +544,7 @@ stays inside the plot, and may cross the other. It snaps to an edge within 6 poi
 of the digital row under the pointer, or, held by its flag with the pointer up there, of any digital
 row. Escape puts it back. Shift or `select_mode` selects over a
 cursor as anywhere else. The response is `changed()` as the cursor goes. `Shown::cursor_span`, and
-so what the panel's List offers from A to B, stays as the drag found it until the search after the
+so the span between them that a list offers, stays as the drag found it until the search after the
 release is done, and `Cursors::moving` is true until then.
 
 With `Graph::overview`, a flag carries its cursor's time. Two stand outside the stretch between them,
@@ -769,8 +769,8 @@ rule colour, the design system's `--rule`, or from `from_visuals` the text colou
 panel's, further toward the text than `hair`.
 
 `grip` draws what the pointer drags, at rest. It has to stand out on whatever your window puts under the
-graph's names, so pick one with 3:1 against that and against `surface`. `raised` is the ground of the
-side panel's head. A window that puts the graph on another colour than `surface` can fill
+graph's names, so pick one with 3:1 against that and against `surface`. `raised` is the ground of what
+stands out from the window, such as a button. A window that puts the graph on another colour than `surface` can fill
 `Shown::ground` with that first, as the native viewer does: it's the notes, the rows and the time axis,
 without the names or the cursors' flags.
 
@@ -802,7 +802,7 @@ by `query` where it can't.
 With the `decode` feature, a graph draws protocol decoders' items in rows among its channels', one
 decoder for each analysis, on the graph's time axis. `escapement-tickwave-decode` runs the decoders, and
 `escapement-tickwave-decoders` holds the reference ones and their registry. What the rows and the
-side panel write of an item, the fullest of its labels that fits a box (`first_fitting`), the
+shelf write of an item, the fullest of its labels that fits a box (`first_fitting`), the
 density a zoomed-out row draws, and the analyses a `Decode` runs on its worker come from
 `escapement-tickwave-present`, which has no drawing in it and builds for wasm32.
 
@@ -824,7 +824,7 @@ start washes it under a zoom-in cursor, and a click there zooms in on it until t
 items as boxes (`Track::zoomed`, `Running::window_apart`).
 
 Zoomed in, the window on screen and a width either side are decoded again from the nearest
-checkpoint before them, and the rows and the panel read those items. Each lane reads them once its
+checkpoint before them, and the rows and the shelf read those items. Each lane reads them once its
 own decoder has decoded past them, the wire's first, and a lane stacked on it keeps what it drew
 until then. A window the pass hasn't reached yet is decoded from its own start, and draws pale with
 dashed outlines until the pass gets there, its analysis's paint on the wire too: each `DecodedPaint`
@@ -857,14 +857,11 @@ and the pointer resting on it says where it stands.
 `Graph::decoded` draws a graph with a decode's rows among its own, from a `DecodeState` you keep as
 you keep the `ViewState`. A channel on a port that several drivers take turns on, such as SWD's SWDIO,
 is drawn in the look of the role that drives each part of its analysis's items;
-`DecodedGraph::painted` names other channels. `DecodedGraph::panel` places the side panel beside the
-plot, or under it where the plot would be left too narrow. With `Place::Host` it goes in room of your
-own: draw it there with `Decode::panel`, after the graph and in the same frame. Say in `drawn` whether
-you do, as one that isn't drawn costs a frame nothing until an item is selected. For a list of the
-decoders beside it, `Decode::analyses` has what each reads, `DecodeState::edit_decoder` opens one's
-settings, and `Decode::settings` and `Decode::switch_settings` go between the recording's and the
-reader's. `DecodeState::take_picked` says when the reader has gone to an item on a row, for a host
-that brings its panel up on it. `Decode::release` and `Decode::reopen`
+`DecodedGraph::painted` names other channels. `DecodedGraph::shelf` puts what lists the items under it
+(below). For a list of the decoders, `Decode::analyses` has what each reads, `DecodeState::edit_decoder`
+opens one's settings, and `Decode::settings` and `Decode::switch_settings` go between the recording's and
+the reader's. `DecodeState::take_picked` says when the reader has gone to an item on a row, for a host
+that shows what is selected itself. `Decode::release` and `Decode::reopen`
 let go of the file and open it again, as the viewer's do, and dropping a `Decode` waits for no read
 either. A read that fails is made again as a failed query is: three seconds later, or at once for
 another window. What doesn't need those bytes decodes on. `Decode::failure` says why until one
@@ -874,13 +871,13 @@ such as moved (`Recording::moved`). What the decode started with, the reader's a
 "Use my settings", the window asked for and the `DecodeState` stay. The selection is read again as
 after a change of the decoders (below).
 
-Nothing in the graph or the side panel adds a decoder, so place `Decode::menu` in a menu of your
+Nothing in the graph or the shelf adds a decoder, so place `Decode::menu` in a menu of your
 own, as the demo does in its top bar. It adds "Add decoder…" and "Use the recording's settings" to
 that menu. Its "Add decoder…" calls `DecodeState::add_decoder`, which a control of your own may call
 too. That opens the decoder dialog on what can be added, as the decode view next draws with its
 decode bound, and as the dialog closes the focus goes back to what had it outside the menu. Before
 you have a decode, start one with no analyses and call `add_decoder` in the same press, as the
-viewer's Decoders tab does: the dialog opens once it binds.
+viewer's + Row does: the dialog opens once it binds.
 
 A decoder is shut at first: one row stands for it, in the place of the wires it reads, with their
 names after its own. The row draws the items of the kind the decoder's schema leads with, and items
@@ -910,17 +907,54 @@ couldn't know, is marked at every zoom. The pointer resting on a box shows its f
 start and length, and a click selects it, outlined in ink. A double click zooms to it, as Zoom to it
 does.
 
-Where the side panel is placed, a decoder's name is a button that opens its analysis's decoder
+Under a shelf, a decoder's name is a button that opens its analysis's decoder
 dialog (below), which also removes it. The grip before the first row moves the decoder with its wires
-and everything on them (`Shown::rows_moved`), and nothing decodes again. With `Place::Nowhere`, the
+and everything on them (`Shown::rows_moved`), and nothing decodes again. Without one, the
 names are plain text.
 
-The side panel holds the decode's results: an analysis's items as a list, or their text, and under it
-the item selected. Items or Text, at its head, says which of the two the list is, and a grip between the
-parts sets how much of the room each has (`PanelState::split`). Where the panel is too low for both, an
-item takes the list's place as the reader selects it, with the way back at its head. With nothing
-selected, a line says how to select something, and the text has all of the room.
+### The foot and the shelf
 
+The foot is one line under the rows that says what the recording holds: how many items each decoder found,
+of the kind its schema leads with, how many errors, how many notes, and the way to find something. Press an
+entry and the shelf over the foot lists it. Press it again and the shelf shuts. A decoder whose list is
+lines of text says no count, only a 0 where nothing was sent. A count that still grows has the room of the
+largest it can come to, and where the entries don't all fit, their names go before their figures do.
+
+`DecodedGraph::shelf` draws both from a `ShelfState` you keep. For notes, or a recording with nothing to
+decode, draw a `Shelf` yourself. `ShelfState::room` divides the view's height before the graph is drawn,
+the graph goes in `Room::above`, with `DecodedGraph::shelved` where it has decoders, and
+`Shelf::show` draws the rest after it. `Shelf::notes` takes your notes as rows, and the `Asks` it returns
+say what the reader wants of you: to go to a note, to write one, to bring a row the shelf covers into sight,
+or a rectangle to draw the chosen note in.
+An open shelf covers the lowest rows, and the others stay where they were. `ShelfState::marks` has the times
+of the rows listed, for `Graph::overview`.
+
+The shelf is as tall as what it holds, up to a bit under half the view. Its upper edge drags, and
+`ShelfState::height` is what the reader set. The list is at its left and what's selected at its right. Under
+760 points wide, what's selected takes the list's place, with a way back.
+
+- **A list** has all there is, in time order, or what meets the window, the graph's selection, the
+  span between the cursors (`Shelf::marked`) or the selected session. The chips over it narrow it: by kind
+  for items and notes, and by their words for errors. It opens at the time the plot shows, and then moves
+  only for its reader. A decode's items are decoded for the list alone, on the decode's worker, and the list
+  says how far that has come. Its Copy gives the rows shown, tab-separated: each one's start in milliseconds
+  as a plain number, its kind where the list names it, its label, and "!" where its row marks it.
+- **A small trace** in each row shows what one channel did around the item, on the scale that the channel's
+  whole range has on the plot, and its value there. The channel is chosen over the list. Only the rows in
+  sight are read.
+- **More than a list holds**, 150,000 items with those of every analysis of its chain and their parts
+  (`DecodeOptions::list_at_most`), shows as a map of where in the recording they are, with a stretch to
+  drag. Press what it says, and the list has that stretch.
+- **Text**: a decoder whose schema declares a kind's text lists its lines, joined from its items'
+  bytes, each kind apart where there are several. "As text" shows them as one text. MEM-AP's reads give
+  theirs, each read's bytes in memory order, and so do a UART's bytes, in the order its line sent them,
+  an I2C bus's data bytes, those written among those read, and an SPI bus's words of 8 bits, MOSI's,
+  MISO's and those on several lines each a text of its own. The characters of an item whose row marks it,
+  or with a field at the name its declaration calls wrong (`FieldDecl::with_wrong`), are underlined in the
+  attention ink.
+- **The find** looks through every decoder's items, the notes and the channels' names, and lists what it
+  finds in time order. A time typed there, such as "260.3 ms", is somewhere to go, and so is an item's
+  citation.
 - **The item selected**, in full: its label, time, duration where known, status, fields,
   spanned fields as sections that open to their bits, the values it couldn't know and why, its
   links, each named by its item ("the SWD transfer Read AP 0x0C: OK") with its citation on hover,
@@ -930,57 +964,26 @@ selected, a line says how to select something, and the text has all of the room.
   span. Its ⋯ menu copies its citation, or what is shown of it as text, to the clipboard, and Zoom to it fits
   the window to the item with a quarter of its length either side, no closer than the closest zoom
   and inside the recording, eased as a zoom step is.
-- **Items**, the List: an analysis's items as rows in time order, the analysis chosen from a dropdown where
-  there are several: those that meet the window, from the window's own decode zoomed in, and zoomed
-  out, the summaries the decode record holds or the pass keeps. A second dropdown says what it lists: the window, or the graph's selection, the span from the host's cursor A
-  to its B (`DecodedGraph::cursors`), or the selected session or other item of a summary kind, each
-  offered while it exists. A span is decoded for the List alone, exactly, wherever the window is, on
-  the decode's worker. The List says how far it has come, or that it waits for the pass to reach the
-  span's end, as nothing counts its items until then. A span of more than 150,000 items, those of
-  every analysis of its chain and their parts counted (`DecodeOptions::list_at_most`), isn't
-  decoded: the List says about how many it holds. Going back to the window, choosing another span or
-  collapsing the panel lets the span's decode go. Its Kinds button opens a list of the analysis's
-  kinds, filtered as you type and ranked as the web viewer's lists are, each ticked while the List
-  shows it, and "marked only" at its top, which shows the items their rows mark alone: those
-  decoding cut short, or that hold a value it couldn't know. The button says how many are shown, as
-  "3 of 12 kinds", as wide as the widest it can say. A protocol's own errors, such as SWD's WAIT,
-  are kinds of their own. A click selects one. Its ⋯ menu's Copy the rows copies the rows shown as
-  text: a line naming each column, then a row a line, its start in milliseconds as a plain number,
-  its kind where the List names it, its label, and "!" where its row marks it, tab-separated, as
-  the web viewer's List copies them.
-- **Text**: the bytes of an analysis whose schema declares a kind's text, joined into lines, the
-  analysis chosen from a dropdown where there are several, and each kind apart where one has several: MEM-AP's reads give theirs, each read's
-  bytes in memory order, and so do a UART's bytes, in the order its line sent them, an I2C bus's data
-  bytes, those written among those read, and an SPI bus's words of 8 bits, MOSI's, MISO's and those
-  on several lines each a text of its own. The
-characters of an item whose row marks it, or with a field at the name its declaration calls
-  wrong (`FieldDecl::with_wrong`), are underlined in the attention ink, and their row marked with
-  "!". Where the rows count the window's items, the window is decoded for the Text alone once it
-  has stood still for a frame, as a span is for the List and within the same bound. The two take
-  turns: the List's span is decoded again when the items come back. Its ⋯ menu copies the lines, each after its start, with "!" after one that is marked.
 
-With nothing decoded, the panel says to add a decoder with "Add decoder…".
+Where you turn saving on (`ShelfState::enable_export`), what copies can be saved too, for you to write
+where the reader picks (`ShelfState::take_export`), offering a name after the analysis's id, as the web
+viewer names its downloads: a list's rows as `swd.tsv`, the lines of text as `mem.txt`, with the kind after
+the id where the analysis has several, the selected item as `swd-item.txt`. An analysis with no id gives
+`items.tsv`, `text.txt` and `item.txt`.
 
-Where you turn saving on (`PanelState::enable_export`), each ⋯ menu saves what it copies too,
-for you to write where the reader picks (`PanelState::take_export`), offering a name after the
-analysis's id, as the web viewer names its downloads: the List's rows as `swd.tsv`, the Text's lines
-as `mem.txt`, with the kind after the id where the analysis has several, the selected item as `swd-item.txt`. An analysis with no id gives `items.tsv`,
-`text.txt` and `item.txt`.
-
-The panel's keys are the web viewer's. The List is one Tab stop, a list
-box: ↑ ↓ Page Up Page Down Home End move its active row, from the selected item's row where none is
-active, and stop at either end, and Enter selects the active row as a click does. The Text is one
-Tab stop, which the same keys scroll. Escape in the panel gives the plot the focus, unless it closes
-a menu or a dropdown in the panel.
+`/` opens the find with the caret in it, and N and P go to the next row of the open list and the one before.
+All three work wherever the focus is but in a field. A list is one Tab stop: ↑ ↓ Page Up Page Down Home End
+move its active row, and Enter goes to it. Escape in the shelf gives the plot the focus, unless it closes a
+menu. `keys::KEYS` has them all.
 
 `Decode::selected` returns a `SelectedItem` with the item's citation, kind, start and end in
 axis ticks. Its `end` is `None` while the item is open. Once the decode finds the end, the
 next call gives `Some(tick)`. If a gap or the recording's end cuts the item short, its
 end stays `None`. With no item selected or held, the call itself returns `None`.
 
-`Decode::step` steps from the selected item as the panel's previous and next do.
+`Decode::step` steps from the selected item as the shelf's previous and next do.
 For a stepper of your own, `Decode::can_step` tells you whether a step is available.
-A step shows the item, and opens the panel. Where the window holds no other item
+A step shows the item, in the shelf where there is one. Where the window holds no other item
 of its kind, a step looks past the window over
 the frames that follow: one window after another where its row's counts say items start, 24 at
 most. The one found is selected and centred at the window's width. Where none turns up, the window
@@ -1005,10 +1008,9 @@ added later lies right under the one it reads.
 
 `modal` draws a dialog of your own as this one is: `show` for the dialog, with a `title`, `Rows` for a
 form's names and fields, `inset` for what it says of the thing it's about, and its `buttons`, `primary`
-for the one it's for. `split::Split` puts a grip between a list and what's chosen in it, and
-`panel::either` joins two buttons of which one is on.
+for the one it's for. `controls::either` joins two buttons of which one is on.
 
-The filtered list is yours to use behind a button of your own, from `panel::pick`: `pick` draws
+The filtered list is yours to use behind a button of your own, from `pick`: `pick::pick` draws
 the button a `Pick` describes and, while it is open, the field and the `Choice`s that match what is
 typed, each a checkbox where the list takes several at once. It gives the place of the choice taken
 that frame.
@@ -1032,7 +1034,7 @@ window on screen at once, provisional until the pass reaches it; changed back to
 holds, the chain takes the record again.
 
 A change keeps the selection while its analysis decodes again. Once the decode has settled where
-the window holds the item, and the item isn't there, nothing is selected, and the panel says "The
+the window holds the item, and the item isn't there, nothing is selected, and the shelf says "The
 change leaves no such item here." A change that binds the analyses afresh, one removed or a port
 moved, keeps the selection where an analysis of its id is still bound, at its place there.
 
@@ -1064,8 +1066,8 @@ closes the window S seconds after its first frame. For measuring a frame, `--win
 at a window, in seconds, and `--repaint` draws every frame though nothing changes. As it exits, the
 demo logs its peak resident set where the system gives one.
 
-`--recipe FILE` decodes the recording as the file's `[[decode]]` tables say, with the side panel
-beside the plot and the decoders' menu items (`Decode::menu`) in the ⋯ menu of its top bar.
+`--recipe FILE` decodes the recording as the file's `[[decode]]` tables say, with the foot and the shelf
+under the plot and the decoders' menu items (`Decode::menu`) in the ⋯ menu of its top bar.
 `--decode` opens it with nothing decoded yet, to add decoders from there.
 The decoders' recipes are in `crates/decoders/recipes/`:
 

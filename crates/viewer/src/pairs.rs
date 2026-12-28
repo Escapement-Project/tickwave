@@ -1,7 +1,7 @@
 //! Every pair of edges like the one the cursors are on, in the Measure tab, in the web view's words
 //! (web/src/elements/pair-readout.ts): the rule they were found by, how many, the shortest, the
 //! median and the longest, how many a typed limit parts, and the edges in no pair. A figure takes
-//! the cursors to its pair, and the toolbar's stepper walks the rest.
+//! the cursors to its pair, and ‹ and › go on from there.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -38,7 +38,7 @@ const MENU: f32 = 68.0;
 /// How often figures still being read are shown.
 const EVERY: Duration = Duration::from_millis(80);
 
-/// The lists the stepper walks.
+/// The lists ‹ and › walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Walk {
     Shortest,
@@ -55,6 +55,8 @@ enum Walk {
 enum Place {
     Count,
     Median,
+    /// Where the pair gone to is in its list.
+    Walked,
     Go(Walk),
 }
 
@@ -72,14 +74,22 @@ enum Cell {
     Limit,
 }
 
-/// What a stepper shows of the list walked.
+/// The list walked.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PairSteps {
-    pub words: String,
-    /// Which one the cursors are on, of how many, of which the first `listed` can be stepped to.
-    pub at: Option<usize>,
-    pub count: usize,
-    pub listed: usize,
+struct PairSteps {
+    words: String,
+    /// Which one the cursors are on, of how many, of which the first `listed` can be gone to.
+    at: Option<usize>,
+    count: usize,
+    listed: usize,
+}
+
+impl PairSteps {
+    /// "3 of 16", or "– of 16" at none.
+    fn says(&self) -> String {
+        let place = (self.at).map_or_else(|| NONE.to_owned(), |at| format_count(at as i64 + 1));
+        format!("{place} of {}", format_count(self.count as i64))
+    }
 }
 
 /// Where the cursors go: onto a pair, or A alone onto an edge in none.
@@ -263,7 +273,7 @@ impl EveryPair {
         }
     }
 
-    /// What the stepper calls a list.
+    /// What the row that walks a list calls it.
     fn words(&self, of: Walk, reads: &Reads) -> String {
         let limit = self.limit.as_ref().map_or("", |(_, text)| text);
         let left = |end: usize| match self.ends {
@@ -288,8 +298,8 @@ impl EveryPair {
         }
     }
 
-    /// The list the stepper walks; None where the reader has gone to no pair.
-    pub fn steps(&self, reads: &Reads) -> Option<PairSteps> {
+    /// The list walked; None where the reader has gone to no pair.
+    fn steps(&self, reads: &Reads) -> Option<PairSteps> {
         let (of, went) = self.walk?;
         let (count, listed) = self.counts(of, reads.timebase);
         Some(PairSteps {
@@ -301,7 +311,7 @@ impl EveryPair {
     }
 
     /// Goes to the pair before or after in the list walked, its first from a pair no longer in it.
-    pub fn step(&mut self, step: Step, reads: &Reads) -> Option<Went> {
+    fn step(&mut self, step: Step, reads: &Reads) -> Option<Went> {
         let at = self.steps(reads)?.at;
         let to = match (at, step) {
             (None, _) => 0,
@@ -467,6 +477,8 @@ impl EveryPair {
         let mut went = None;
         for (k, line) in self.lines(reads).into_iter().enumerate() {
             if k == FOUND {
+                // Over the figures that go to a pair, so that it's in sight as one is pressed.
+                went = self.walked(ui, palette, reads).or(went);
                 went = self.columns(ui, palette, reads, line).or(went);
                 continue;
             }
@@ -480,6 +492,45 @@ impl EveryPair {
             let id = ui.label(problem).id;
             live(ui, id);
         }
+        went
+    }
+
+    /// ‹, where the pair gone to is in its list, ›, and what the list is of: off until the reader
+    /// has gone to one.
+    fn walked(&mut self, ui: &mut egui::Ui, palette: &Palette, reads: &Reads) -> Option<Went> {
+        let steps = self.steps(reads);
+        let (at, listed) = (steps.as_ref()).map_or((None, 0), |s| (s.at, s.listed));
+        let can = [
+            listed > 0 && at != Some(0),
+            at.map_or(0, |at| at + 1) < listed,
+        ];
+        let says = steps
+            .as_ref()
+            .map_or_else(|| NONE.to_owned(), PairSteps::says);
+        let mut went = None;
+        ui.horizontal(|ui| {
+            let ways = [
+                (Step::Previous, "‹", "The pair before"),
+                (Step::Next, "›", "The next pair"),
+            ];
+            for ((step, sign, name), can) in ways.into_iter().zip(can) {
+                let button = ui.add_enabled(can, egui::Button::new(sign));
+                crate::lines::named(ui, &button, name);
+                if button.on_hover_text(name).clicked() {
+                    went = self.step(step, reads);
+                }
+                if step == Step::Previous {
+                    let widest = self.widths.entry(Place::Walked).or_default();
+                    *widest = (*widest).max(says.chars().count());
+                    let figures = RichText::new(format!("{says:^0$}", *widest));
+                    let id = ui.label(figures.font(palette.figures.clone())).id;
+                    live(ui, id);
+                }
+            }
+            if let Some(steps) = &steps {
+                ui.label(look::quiet(ui, steps.words.as_str()));
+            }
+        });
         went
     }
 

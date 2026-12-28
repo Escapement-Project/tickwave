@@ -11,6 +11,7 @@ use super::converting::{data, settled};
 use super::shaping::nodes;
 use super::*;
 use crate::annotation_edit::HELD;
+use eframe::egui::accesskit::Role;
 
 /// `capture` dropped on the window and converted, Save writing to `to`.
 pub(super) fn shaped(capture: &Path, to: &Path) -> (Context, App) {
@@ -97,28 +98,32 @@ fn the_editor_on_a_shaped_capture_holds_its_notes() {
         note(0, "a-note", (2000, 3000), &["analog_0"]),
     );
     assert!(capture(&mut app).unsaved(), "a note to lose");
-    until_drawn(&mut app, &ctx, "a-note");
     // The list shows the note where the plot draws it: with analog_0 moved, moved.
-    let row = |app: &mut App| {
-        let nodes = nodes(app, &ctx);
-        let button = egui::accesskit::Role::Button;
-        let row = nodes
-            .iter()
-            .find(|n| n.label == "a-note" && n.role == button);
-        row.expect("its row").says.replace('\u{a0}', " ")
+    let row = |app: &mut App, at: &str| {
+        let (words, t) = (format!("{at}  a-note"), std::time::Instant::now());
+        loop {
+            let nodes = nodes(app, &ctx);
+            let rows = nodes.iter().filter(|n| n.role == Role::ListBoxOption);
+            let rows: Vec<_> = rows
+                .map(|n| (n.label.replace('\u{a0}', " "), n.rect))
+                .collect();
+            if let Some((_, rect)) = rows.iter().find(|(l, _)| l.starts_with(&words)) {
+                return rect.center();
+            }
+            assert!(t.elapsed() < crate::testing::HANGS, "{words} in {rows:?}");
+        }
     };
     let tb = capture(&mut app).viewer().recording(|r| r.timebase());
     let at = |t| {
         escapement_tickwave_egui::view::readouts::format_interval(t, tb, Ratio::ONE)
             .replace('\u{a0}', " ")
     };
-    assert_eq!(row(&mut app), format!("{} to {}", at(2000), at(3000)));
+    row(&mut app, &at(2000));
     let list = capture(&mut app).stage.shaping_mut().unwrap();
     let (a0, _) = list.channel_named("analog_0").unwrap();
     list.shape.set_offset(a0, 1000);
-    quiet(&mut app, &ctx);
-    assert_eq!(row(&mut app), format!("{} to {}", at(3000), at(4000)));
-    press(&mut app, &ctx, "a-note");
+    let on = row(&mut app, &at(3000));
+    click(&mut app, &ctx, on);
     press(&mut app, &ctx, "Edit");
     let nodes = quiet(&mut app, &ctx);
     assert!(nodes.iter().any(|(l, _)| l == HELD), "{nodes:?}");
@@ -536,7 +541,7 @@ fn notes_saved_since_are_asked_about_as_the_capture_is_shaped_again() {
         !app.capture.as_ref().unwrap().unsaved()
     });
     let held = |app: &mut App| {
-        open_tab(app, Tab::Annotations);
+        annotations(app, &ctx);
         ["first", "second"].map(|note| says(app, &ctx, note))
     };
     let mut other = super::adding::showing(&ctx, &to);
@@ -587,13 +592,4 @@ fn shape_again_keeps_its_place_as_save_comes_in_a_narrow_window() {
     assert!(said.right() < again.left(), "{said:?}");
     assert_eq!(at(&mut app, "Shape again"), again);
     assert!(at(&mut app, "Save").left() > again.right());
-}
-
-/// Frames until a node labelled `label` is drawn, for at most 20 s.
-fn until_drawn(app: &mut App, ctx: &Context, label: &str) {
-    let t = std::time::Instant::now();
-    while !quiet(app, ctx).iter().any(|(l, _)| l == label) {
-        assert!(t.elapsed() < std::time::Duration::from_secs(20), "{label}");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
 }

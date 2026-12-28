@@ -1,15 +1,10 @@
 //! The capture as the window lays it out: the plot, the panel beside it with what each of its tabs
-//! holds, and the strip of tabs.
+//! holds, the strip of tabs, and under them the shelf and the foot.
 
 use eframe::egui::{self, Id, Key, Popup, Rect, Response, Ui, UiBuilder};
-use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::Palette;
-use escapement_tickwave_egui::panel::menu_item;
-use escapement_tickwave_egui::split::Split;
 
-use super::Capture;
-use super::right_click::On;
-use crate::annotation_edit::Document;
+use super::{Capture, Drawn};
 use crate::capture_list::Listed;
 use crate::keys::{self, APP};
 use crate::look;
@@ -17,22 +12,17 @@ use crate::side::{MARGIN, Room, Seat, Size, Tab};
 
 /// The details' label for the same.
 pub const READ_BY: &str = "Read by programs";
-/// A decoder's row, and how many of them show at most: past that they scroll. A low panel shows
-/// fewer, as many as this share of it holds.
-const ROW: f32 = 34.0;
-const ROWS: usize = 4;
-const SHARE: f32 = 0.35;
 /// The details' rows whose values are figures alone, set in the figures font.
 const FIGURES: [&str; 4] = ["Length", "One tick", "Size", "Content id"];
 
 /// What `Capture::body` laid out.
 pub struct Body {
-    /// Left for the row at the foot.
+    /// Left under all of it, for the window's own row.
     pub foot: Rect,
     /// The graph, where it draws the timeline or a persistence view.
     pub plot: Option<Response>,
     pub listed: Listed,
-    /// The reader has just set the panel's width.
+    /// The reader has just set the panel's width or the shelf's height.
     pub resized: bool,
 }
 
@@ -47,10 +37,11 @@ impl Capture {
         self.tabs.press(tab);
     }
 
-    /// Lays the capture out in `ui`, over a row `foot` tall at its foot: the plot, the strip of
-    /// tabs at the right, and the open tab's panel between them in the `size` the reader gave it,
-    /// or under the plot or over it where the window is too small for both. `read` says when a
-    /// program read what the viewer shows. What a tab holds takes nothing while `converting`.
+    /// Lays the capture out in `ui`, over a row `foot` tall that it leaves: its own foot and the
+    /// shelf over that, and above them the plot, the strip of tabs at the right, and the open tab's
+    /// panel between them in the `size` the reader gave it, or under the plot or over it where the
+    /// window is too small for both. `read` says when a program read what the viewer shows. What a
+    /// tab holds takes nothing while `converting`.
     pub fn body(
         &mut self,
         ui: &mut Ui,
@@ -63,19 +54,15 @@ impl Capture {
         // One that is open takes this frame's Escape.
         let popup = Popup::is_any_open(&ctx) || ctx.memory(|m| m.top_modal_layer().is_some());
         self.follow_document(&ctx);
-        if let Some(tab) = self.brings.take() {
-            self.tabs.show(tab);
-        }
+        self.stand_note();
+        self.shelf.set_height(size.shelf);
         self.tabs.take_press(&ctx);
         let all = ui.available_rect_before_wrap();
-        let mut room = |open| size.room(&ctx, all, foot, open, self.keeps);
+        let below = all.with_min_y((all.bottom() - foot).max(all.top()));
+        let parts = self.shelf.room(all.with_max_y(below.top()));
+        let mut room = |open| size.room(&ctx, parts.above, 0.0, open, self.keeps);
         let (mut at, resized) = room(self.tabs.open.is_some());
         let over = |at: &Room| matches!(at.panel, Some((Seat::Over, ..)));
-        // A recording opens on its plot.
-        if over(&at) && self.tabs.unasked {
-            self.tabs.open = None;
-            at = room(false).0;
-        }
         // A picture is of the plot, which the panel would lie over.
         if over(&at) && self.picture.next() {
             at = room(false).0;
@@ -88,8 +75,8 @@ impl Capture {
         if over(&at) {
             plot = plot.invisible();
         }
-        let plot = ui
-            .scope_builder(plot, |ui| self.show(ui, palette, tab))
+        let Drawn { plot, shown, focus } = ui
+            .scope_builder(plot, |ui| self.show(ui, palette, parts.shelf.height()))
             .inner;
         self.measure(&ctx, plot.as_ref(), tab);
         self.tabs.strip(ui, palette, at.strip, None);
@@ -109,40 +96,25 @@ impl Capture {
             panel.spacing_mut().item_spacing.y = 0.0;
             match tab {
                 Tab::Channels => listed = self.channels_tab(panel, palette, converting),
-                Tab::Decoders => self.decoders_tab(panel, palette, &mut size.split),
-                Tab::Annotations => self.annotations_tab(panel, palette, &mut size.split),
                 Tab::Measure => self.measure_tab(panel, palette),
                 Tab::Recording => self.recording_tab(panel, palette, read),
             }
         }
-        if tab != Some(Tab::Annotations) {
-            self.annotating.together = None;
-        }
+        let dragged = self.shelved(ui, palette, parts, (&shown, focus));
+        size.shelf = self.shelf.height();
         self.annotating.editing.ask(&ctx, palette);
         self.leave_panel(ui, plot.as_ref(), within, over(&at), popup);
         self.right_click_menu(&ctx);
         Body {
-            foot: at.foot,
+            foot: below,
             plot,
             listed,
-            resized,
+            resized: resized || dragged,
         }
     }
 
-    /// Brings `tab` up in the panel, where one is open: from the next frame, as this one has laid
-    /// the panel out. A note's form with changes in it stays.
-    pub(super) fn bring(&mut self, ctx: &egui::Context, tab: Tab) {
-        let form = self.annotating.editor_open && self.tabs.open == Some(Tab::Annotations);
-        let occupied = || (self.annotating.editing.document()).and_then(Document::occupied);
-        let stays = form && occupied().is_some();
-        if !stays && self.tabs.open.is_some_and(|open| open != tab) {
-            self.brings = Some(tab);
-            ctx.request_repaint();
-        }
-    }
-
-    /// Escape with the focus in the `panel` gives it to `plot`, as the decoder panel's does, and
-    /// puts away a panel that lies `over` that. Not where something `popup` took the key.
+    /// Escape with the focus in the `panel` gives it to `plot`, as the shelf's does, and puts away a
+    /// panel that lies `over` that. Not where something `popup` took the key.
     fn leave_panel(
         &mut self,
         ui: &Ui,
@@ -156,12 +128,8 @@ impl Capture {
         let (Some(panel), Some(plot)) = (panel, plot) else {
             return;
         };
-        let left = match focus {
-            // The decoder panel has given it already.
-            Some(focus) => over && focus == plot.id,
-            None => was_in && !popup && APP.take(ui.ctx(), keys::TAB, Key::Escape),
-        };
-        if left {
+        let left = focus.is_none() && was_in && !popup;
+        if left && APP.take(ui.ctx(), keys::TAB, Key::Escape) {
             if over {
                 self.tabs.close();
             }
@@ -170,101 +138,6 @@ impl Capture {
             return;
         }
         self.in_panel = focus.is_some_and(|focus| holds(ui.ctx(), panel, focus));
-    }
-
-    /// The decoders: Add decoder…, a row an analysis with its Settings…, and under them what the
-    /// analyses found: the items, and the one selected under those, `split` between them.
-    fn decoders_tab(&mut self, ui: &mut Ui, palette: &Palette, split: &mut Split) {
-        let failed = (self.decoding.decode.as_ref()).is_some_and(|(d, _)| d.failure().is_some());
-        let settings = (self.decoding.decode.as_ref()).and_then(|(d, _)| d.settings());
-        let (mut start, mut switch) = (false, false);
-        look::head(ui, "Decoders", None, |ui| {
-            if let Some(settings) = settings {
-                let more = ui.menu_button("⋯", |ui| {
-                    let words = egui::Button::new(settings.switch);
-                    switch = menu_item(ui, settings.can_switch, words);
-                });
-                crate::lines::named(ui, &more.response, "More for the decoders");
-            }
-            if failed {
-                start = ui.button("Start with no decoders").clicked();
-                return;
-            }
-            // One that is still being bound takes none yet.
-            let ready = self.decoding.decode.is_none() || settings.is_some();
-            let add = ui.add_enabled(ready, egui::Button::new("Add decoder…"));
-            if add.clicked() {
-                self.add_decoder(ui);
-            }
-        });
-        if start {
-            self.decoding.problem = None;
-            self.decode(ui.ctx(), Recipe::default());
-        }
-        let Some((decode, state)) = &mut self.decoding.decode else {
-            look::band(ui, |ui| ui.label(look::quiet(ui, "No decoders yet.")));
-            return;
-        };
-        if switch {
-            decode.switch_settings(state);
-        }
-        let analyses = decode.analyses();
-        if analyses.is_empty() {
-            if !decode.busy() && !failed {
-                look::band(ui, |ui| ui.label(look::quiet(ui, "No decoders yet.")));
-            }
-            return;
-        }
-        let fit = (ui.available_height() * SHARE / ROW) as usize;
-        let shown = analyses.len().min(ROWS).min(fit.max(1)) as f32;
-        let most = shown * ROW + (shown - 1.0);
-        look::boxed_rows(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("the decoders")
-                .max_height(most)
-                .min_scrolled_height(most)
-                .show(ui, |ui| {
-                    for (k, bound) in analyses.iter().enumerate() {
-                        if k > 0 {
-                            look::rule(ui);
-                        }
-                        let on = match &bound.on {
-                            Some(on) => format!("on {on}"),
-                            None => bound.channels.join(", "),
-                        };
-                        let name = &bound.name;
-                        let edit = look::titled_row(ui, palette, ROW, (name, &on), |ui| {
-                            let button = ui.button("Settings…");
-                            crate::lines::named(ui, &button, &format!("Settings of {name}"));
-                            button
-                        });
-                        if edit.clicked() {
-                            state.edit_decoder(&bound.id, &edit);
-                        }
-                    }
-                });
-        });
-        look::rule(ui);
-        // The parts of the decoder panel stand as far apart as in any other window.
-        ui.spacing_mut().item_spacing = ui.ctx().global_style().spacing.item_spacing;
-        ui.spacing_mut().interact_size.y = look::TALL;
-        state.panel.split = *split;
-        decode.panel(ui, state, palette);
-        *split = state.panel.split;
-        if let Some(menu) = state.take_menu() {
-            self.right_click.ask(menu.at, On::Item(menu.item));
-        }
-    }
-
-    /// Opens the decoder dialog on what can be added, over a decode of none where nothing decodes.
-    fn add_decoder(&mut self, ui: &mut Ui) {
-        if self.decoding.decode.is_none() {
-            self.decoding.problem = None;
-            self.decode(ui.ctx(), Recipe::default());
-        }
-        if let Some((_, state)) = &mut self.decoding.decode {
-            state.add_decoder(ui);
-        }
     }
 
     /// The recording's details, a label and a value a row, the last saying when a program `read`

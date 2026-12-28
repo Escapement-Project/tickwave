@@ -18,13 +18,13 @@ use escapement_tickwave_egui::view::{
     ChannelInfo, ChannelKind, ChannelStatistics, Error, Periods, Recording, Resolution,
     statistics_names, total_name,
 };
-use escapement_tickwave_egui::{Palette, Step, Viewer};
+use escapement_tickwave_egui::{Palette, Viewer};
 
 use crate::lines::{
     FEWER, Line, NONE, Part, WAITING, figures, gap_note, item, live, period_items, words,
 };
 use crate::look;
-use crate::pairs::{EveryPair, PairSteps, Reads, Went};
+use crate::pairs::{EveryPair, Reads, Went};
 use crate::read::Read;
 
 /// Between a card's lines.
@@ -127,11 +127,6 @@ impl Shown<'_> {
         })
     }
 
-    /// The list of pairs the stepper walks.
-    pub fn steps(&self, measurements: &Measurements) -> Option<PairSteps> {
-        self.pairs(|reads| measurements.pairs.steps(reads))
-    }
-
     pub fn digital(&self) -> Vec<usize> {
         let digital = |c: &&usize| self.channels[**c].kind == ChannelKind::Digital;
         self.lanes.iter().filter(digital).copied().collect()
@@ -155,9 +150,8 @@ pub struct Did {
 type Named = (String, String);
 
 impl Measurements {
-    /// Reads what this frame's marks ask, where the tab is `open`, and the pairs, which the stepper
-    /// walks while it isn't. What the plot is to say, where the pairs' button found the cursors on
-    /// no edge.
+    /// Reads what this frame's marks ask, where the tab is `open`, and the pairs. What the plot is
+    /// to say, where the pairs' button found the cursors on no edge.
     pub fn update(
         &mut self,
         ctx: &egui::Context,
@@ -227,11 +221,6 @@ impl Measurements {
     #[cfg(test)]
     pub fn pairs_text(&self, shown: &Shown) -> Vec<String> {
         shown.pairs(|reads| self.pairs.text(reads))
-    }
-
-    /// Goes to the pair before or after in the list the stepper walks.
-    pub fn step_pair(&mut self, step: Step, shown: &Shown) -> Option<Went> {
-        shown.pairs(|reads| self.pairs.step(step, reads))
     }
 
     /// The channel the selection's periods are of: the chosen one where shown, else the first

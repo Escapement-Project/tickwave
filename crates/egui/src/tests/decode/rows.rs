@@ -63,8 +63,7 @@ fn annotated(recipe: &str, annotations: &str) -> Harness<'static, Arranged> {
                 if v.over {
                     graph = graph.overview(crate::Overview::default());
                 }
-                let graph = (graph.decoded(&v.decode, &mut v.decoded))
-                    .panel(crate::Place::Host { drawn: false });
+                let graph = (graph.decoded(&v.decode, &mut v.decoded)).shelved();
                 v.shown = Graph::shown(&ui.add(graph));
                 if let Some(m) = v.shown.as_ref().and_then(|s| s.rows_moved.clone()) {
                     v.order.retain(|c| !m.channels.contains(c));
@@ -552,7 +551,7 @@ fn the_names_read_the_selected_item_while_the_pointer_is_elsewhere() {
             .collect()
     };
     assert_eq!(washed(&h), []);
-    h.state_mut().decoded.panel.selected = Some((0, item.id));
+    h.state_mut().decoded.chosen.selected = Some((0, item.id));
     h.run_steps(3);
     assert_eq!(said(&h, "SWD"), ["Write DP 0x08: OK"]);
     assert_eq!(
@@ -597,7 +596,7 @@ fn what_is_selected_is_marked_in_the_whole_recording() {
             .collect()
     };
     assert_eq!(marks(&h), []);
-    h.state_mut().decoded.panel.selected = Some((0, item.id));
+    h.state_mut().decoded.chosen.selected = Some((0, item.id));
     h.run_steps(3);
     let layout = &h.state().shown.as_ref().unwrap().layout;
     let width = f64::from(layout.overview.unwrap().width());

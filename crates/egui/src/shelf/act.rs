@@ -1,0 +1,217 @@
+//! What the reader does in a shelf, done once all of a frame is drawn: what drew it only read.
+
+use std::ops::Range;
+
+use egui::{Id, Pos2, Ui};
+use escapement_tickwave_decode::Id as ItemId;
+use escapement_tickwave_present::decoding::{Common, Running, bring};
+
+use super::rows::{Key as RowKey, Told};
+use super::{Asks, Cited, Did, Export, List, Narrow, Over, Shelf, Stands};
+use crate::state::Step;
+
+pub(super) enum Act {
+    /// Opens a list, and one that is open takes the focus.
+    Open(List),
+    /// Opens a list, or shuts it where it is open.
+    Toggle(List),
+    /// Of what the open list is.
+    Over(Over),
+    Group(Option<Common>),
+    /// Where the stretch over what is too much to list starts.
+    Stretch(i64),
+    /// How the open decoder's list is narrowed.
+    Narrow(Narrow),
+    /// The channel of the small traces.
+    Trace(usize),
+    /// The decoder dialog on the analysis of this id, for the control that asked.
+    SetUp(String, Id),
+    /// To what a row stands for, which lies there.
+    Go(RowKey, Range<i64>),
+    /// To an item that a link of the selected one names.
+    Link(usize, ItemId),
+    /// To the next of the selected item's kind, or the previous.
+    Step(bool),
+    /// To the next note in time, or the one before.
+    NoteStep(bool),
+    Frame,
+    Menu(Pos2, RowKey, Option<Told>),
+    /// Moves a note among those of its file, up or down.
+    Move(usize, bool),
+    /// Shuts what stands at the right.
+    Unselect,
+    /// From what is selected to the list it has the place of.
+    Back,
+    Export(Export),
+    NewNote,
+    NotesMenu(Pos2),
+}
+
+impl Shelf<'_> {
+    /// Does what the reader did.
+    pub(super) fn act(&mut self, ui: &Ui, mut r: Option<&mut Running>, did: Did, asks: &mut Asks) {
+        if let Some((_, state)) = &mut self.decoded {
+            state.chosen.lit = did.lit;
+        }
+        if did.acts.is_empty() {
+            return;
+        }
+        for act in did.acts {
+            self.one(r.as_deref_mut(), act, asks);
+        }
+        // Drawn again, for what this frame drew is what was there before.
+        ui.ctx().request_discard("the shelf was pressed");
+        ui.ctx().request_repaint();
+    }
+
+    fn one(&mut self, r: Option<&mut Running>, act: Act, asks: &mut Asks) {
+        match act {
+            Act::Open(list) => {
+                self.state.find.focus |= list == List::Find;
+                self.state.open(Some(list));
+            }
+            Act::Toggle(list) => {
+                let shut = self.state.open.as_ref() == Some(&list);
+                self.state.open((!shut).then_some(list));
+            }
+            Act::Over(over) => {
+                self.state.over = over;
+                self.state.view.again();
+            }
+            Act::Group(group) => {
+                self.state.group = group;
+                self.state.view.again();
+            }
+            Act::Stretch(from) => self.state.long = Some(from),
+            Act::Narrow(narrow) => {
+                if let Some(List::Decoder(id)) = &self.state.open {
+                    self.state.narrow.insert(id.clone(), narrow);
+                    self.state.traces.settle_again();
+                    self.state.view.again();
+                }
+            }
+            Act::Trace(channel) => self.state.channel = Some(channel),
+            Act::SetUp(id, opener) => {
+                if let Some((_, state)) = &mut self.decoded {
+                    state.set_up(&id, opener);
+                }
+            }
+            Act::Go(RowKey::Item(k, id), at) => self.go(r, (k, id), Some(at)),
+            Act::Link(k, id) => self.go(r, (k, id), None),
+            Act::Go(RowKey::Note(n), _) => {
+                asks.note = Some(n);
+                self.state.stand(Stands::Note);
+            }
+            Act::Go(RowKey::Channel(c), _) => asks.channel = Some(c),
+            Act::Go(RowKey::Time(t), _) => {
+                let long = self.shown.window.end - self.shown.window.start;
+                let from = t.saturating_sub(long / 2);
+                asks.time = Some(from..from.saturating_add(long));
+            }
+            Act::Go(RowKey::Cited, _) => {
+                let citation = self.state.find.typed.trim().to_owned();
+                self.state.find.cited = Some(Cited {
+                    citation,
+                    missing: None,
+                });
+            }
+            Act::Step(next) => {
+                let step = if next { Step::Next } else { Step::Previous };
+                if let (Some(r), Some((_, state))) = (r, &mut self.decoded) {
+                    self.state.goes = Some(false);
+                    state.step_on(r, step);
+                }
+            }
+            Act::NoteStep(next) => asks.note = self.note_beside(next).or(asks.note),
+            Act::Frame => {
+                if let (Some(r), Some((_, state))) = (r, &mut self.decoded) {
+                    state.frame_selected(r, &self.shown.window);
+                }
+            }
+            Act::Menu(at, key, told) => self.menu(r, (at, key), told, asks),
+            Act::Move(n, up) => asks.note_moves = Some((n, up)),
+            Act::Unselect => self.unselect(asks),
+            Act::Back => self.state.in_front = false,
+            Act::Export(export) => self.state.export = Some(export),
+            Act::NewNote => asks.new_note = true,
+            Act::NotesMenu(at) => asks.notes_menu = Some(at),
+        }
+    }
+
+    fn unselect(&mut self, asks: &mut Asks) {
+        match self.state.stands.take() {
+            Some(Stands::Note) => asks.note_shut = true,
+            _ => {
+                if let Some((_, state)) = &mut self.decoded {
+                    state.chosen.selected = None;
+                    state.chosen.gone = false;
+                }
+            }
+        }
+        self.state.in_front = false;
+    }
+
+    /// Selects an item and brings it into view, `at` where its row says it lies: of a window that
+    /// only counts its items, the view zooms to it, for panned there it would hold none to show.
+    pub(super) fn go(
+        &mut self,
+        r: Option<&mut Running>,
+        item: (usize, ItemId),
+        at: Option<Range<i64>>,
+    ) {
+        let Some((_, state)) = &mut self.decoded else {
+            return;
+        };
+        state.chosen.selected = Some(item);
+        self.state.stand(Stands::Item);
+        self.state.goes = Some(false);
+        let Some(r) = r else { return };
+        let (window, width) = (
+            &self.shown.window,
+            self.shown.plot.end - self.shown.plot.start,
+        );
+        let counted = || {
+            r.source(item.0, window).counted(window, width)
+                && r.item_in(item.0, window, &item.1).is_none()
+        };
+        let framed = at.is_some() && counted();
+        let Some(at) = at.or_else(|| crate::decode::place(r, window, item)) else {
+            return;
+        };
+        match framed {
+            true => state.zoom_to(at),
+            false => {
+                if let Some(to) = bring(window, at) {
+                    state.jump_to(to);
+                }
+            }
+        }
+    }
+
+    /// A menu is of what its row stands for, which it selects where the window stands.
+    fn menu(
+        &mut self,
+        r: Option<&mut Running>,
+        (at, key): (Pos2, RowKey),
+        told: Option<Told>,
+        asks: &mut Asks,
+    ) {
+        match key {
+            RowKey::Item(k, id) => {
+                if let (Some(r), Some((_, state)), Some(told)) = (r, &mut self.decoded, told) {
+                    state.chosen.selected = Some((k, id));
+                    state.ask_menu(r, at, (k, id), told);
+                }
+            }
+            RowKey::Note(n) => asks.note_menu = Some((n, at)),
+            RowKey::Channel(_) | RowKey::Time(_) | RowKey::Cited => {}
+        }
+    }
+
+    /// The note after the one chosen in time, or before it.
+    fn note_beside(&self, next: bool) -> Option<usize> {
+        let at = self.notes.chosen?;
+        let to = if next { at + 1 } else { at.checked_sub(1)? };
+        (to < self.notes.rows.len()).then_some(to)
+    }
+}

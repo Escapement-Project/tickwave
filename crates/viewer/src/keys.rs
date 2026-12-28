@@ -3,16 +3,13 @@
 
 use eframe::egui::Key;
 pub use escapement_tickwave_egui::keys::{
-    CHOICES, FORM, ITS_MENU, KEYS as VIEWS, MENU, Place, TIME,
+    CHOICES, FORM, ITS_MENU, KEYS as VIEWS, LIST, MENU, Place, TIME,
 };
 use escapement_tickwave_egui::keys::{Keys, Press, Table};
 
 /// Whatever has the focus.
 pub const ANYWHERE: Place = Place("Anywhere");
 pub const HELP: Place = Place("The Keys and About windows");
-/// Where an annotation is looked for, or its ID given.
-pub const SEARCH: Place = Place("The annotations' search box");
-pub const ANNOTATIONS: Place = Place("The annotations' list");
 /// The strip that opens the panel.
 pub const SIDE: Place = Place("The tabs at the right");
 /// The panel they open.
@@ -36,7 +33,7 @@ pub const FOLLOW: Press = Press::Key(Key::End);
 pub const BACK: Press = Press::Key(Key::Backspace);
 pub const FORWARD: Press = Press::Shift(Key::Backspace);
 
-/// Moves an annotation among those of its file.
+/// The shelf's, which move a note among those of its file, as its menu does.
 pub const UP: Press = Press::Alt(Key::ArrowUp);
 pub const DOWN: Press = Press::Alt(Key::ArrowDown);
 
@@ -132,21 +129,6 @@ pub static APP: Table = Table(&[
         place: HELP,
         presses: &[Press::Key(Key::Escape)],
         does: "close it",
-    },
-    Keys {
-        place: SEARCH,
-        presses: &[Press::Key(Key::Enter)],
-        does: "go to what it finds",
-    },
-    Keys {
-        place: ANNOTATIONS,
-        presses: ITS_MENU,
-        does: "open the annotation's menu",
-    },
-    Keys {
-        place: ANNOTATIONS,
-        presses: &[UP, DOWN],
-        does: "move the annotation up, down in its file",
     },
     Keys {
         place: SIDE,
