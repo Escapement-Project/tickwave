@@ -9,11 +9,16 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{format_brief, format_count};
 
 use crate::selected::Panelled;
+use crate::stretch::Stretch;
 use crate::{Lines, candidates, heading};
 
 /// How many times as long as the item the stretch may reach to either side of it, for what lies
-/// nearest there.
+/// nearest there (`reach`).
 const REACH: i64 = 60;
+
+/// An instant is taken for this share of the recording: as wide in what is drawn around it as in a
+/// list of instants (`stretch`).
+const INSTANT: i64 = 200 * 16;
 
 /// What the other decoders found, and the stretch of the axis to draw it over.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +42,18 @@ pub struct Beside {
     /// When it is, or how many there are: "1.2 ms before", "3 times", "and 2 more". Empty where it
     /// is there with the item and alone.
     pub when: String,
+    /// Where its items spell text, the lines of it in the stretch, which a row draws in their place:
+    /// a letter is seldom wide enough there to read.
+    pub lines: Vec<Line>,
+}
+
+/// A line of text, without the end it was sent with, and where it lies on the axis.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub at: Range<i64>,
+    pub text: String,
+    /// The item it begins with.
+    pub first: Id,
 }
 
 /// One thing a decoder found: an item, or a line of the text its items spell.
@@ -47,17 +64,36 @@ struct Thing<'a> {
     at: Range<i64>,
 }
 
+/// How long `span` is taken for: an instant for a share of `extent`, the whole recording.
+fn length(span: &Range<i64>, extent: &Range<i64>) -> i64 {
+    let whole = extent.end.saturating_sub(extent.start);
+    match span.end.saturating_sub(span.start) {
+        ..=0 => (whole / INSTANT).max(1),
+        long => long,
+    }
+}
+
+/// How far around `span`, an item's, what `moment` says of it may lie: a view that holds the other
+/// decoders' items over all of it has them all.
+pub fn reach(span: &Range<i64>, extent: &Range<i64>) -> Range<i64> {
+    let by = length(span, extent).saturating_mul(REACH);
+    let start = span.start.saturating_sub(by).max(extent.start);
+    start..span.end.saturating_add(by).min(extent.end).max(start)
+}
+
 /// What each of `analyses` found around `span`, an item's of analysis `a`, on an axis of
-/// `timebase`'s ticks. An instant is taken for `least` long. Of the analyses on `a`'s own wires,
-/// only the one it reads and those that read it. The stretch lies inside `extent`, and reaches to
-/// what each found nearest.
+/// `timebase`'s ticks. Of the analyses on `a`'s own wires, only the one it reads and those that read
+/// it. The stretch lies inside `extent`, the whole recording, and reaches to what each found
+/// nearest; around an item that went `wrong`, as far as beside its row in the list of errors too.
+/// An error of an analysis, by its place, is one that `is_error` says (`Running::is_error`).
 pub fn moment(
     analyses: &[Panelled<'_>],
     a: usize,
     span: &Range<i64>,
-    least: i64,
+    wrong: bool,
     extent: &Range<i64>,
     timebase: Ratio,
+    is_error: impl Fn(usize, &Item) -> bool,
 ) -> Moment {
     let root = |mut k: usize| {
         while let Some(under) = analyses[k].reads {
@@ -66,16 +102,22 @@ pub fn moment(
         k
     };
     let near = |k: usize| analyses[a].reads == Some(k) || analyses[k].reads == Some(a);
-    let len = (span.end.saturating_sub(span.start)).max(least).max(1);
-    let to = |lengths: i64| {
-        let by = len.saturating_mul(lengths);
-        span.start.saturating_sub(by)..span.end.saturating_add(by)
-    };
-    let (mut stretch, reach) = (to(1), to(REACH));
-    let beside = (0..analyses.len())
+    let (len, reach) = (length(span, extent), reach(span, extent));
+    let mut stretch = span.start.saturating_sub(len)..span.end.saturating_add(len);
+    if wrong {
+        let whole = extent.end.saturating_sub(extent.start);
+        let around = Stretch::around_errors([Some(len)], whole).around(span.start);
+        stretch.start = stretch.start.min(around.start);
+        stretch.end = stretch.end.max(around.end);
+    }
+    let mut found: Vec<Beside> = (0..analyses.len())
         .filter(|&k| k != a && (root(k) != root(a) || near(k)))
         .map(|k| {
-            let (beside, at) = beside(&analyses[k], k, span, &reach, timebase);
+            let is_error = |i: &Item| is_error(k, i);
+            let all = lead(&analyses[k]);
+            let (mut beside, at) =
+                beside(&analyses[k], k, &all, (span, &reach), timebase, is_error);
+            beside.lines = all.into_iter().filter_map(Thing::spelled).collect();
             if let Some(at) = at {
                 stretch.start = stretch.start.min(at.start.max(reach.start));
                 stretch.end = stretch.end.max(at.end.min(reach.end));
@@ -84,9 +126,13 @@ pub fn moment(
         })
         .collect();
     let start = stretch.start.max(extent.start).min(extent.end);
+    let stretch = start..stretch.end.clamp(start, extent.end);
+    for b in &mut found {
+        (b.lines).retain(|l| l.at.start < stretch.end && stretch.start < l.at.end);
+    }
     Moment {
-        stretch: start..stretch.end.clamp(start, extent.end),
-        beside,
+        stretch,
+        beside: found,
     }
 }
 
@@ -119,14 +165,15 @@ pub fn wire_did(level: bool, edges: u64, clock: bool, drivers: Option<&[&str]>) 
     }
 }
 
-/// What `an` says it found at `span`, and where the nearest of it lies where that is apart from
+/// What `an`, whose row is of `all`, says it found at `span`, and where the nearest of it lies where that is apart from
 /// `span` and in `reach`.
 fn beside(
     an: &Panelled<'_>,
     analysis: usize,
-    span: &Range<i64>,
-    reach: &Range<i64>,
+    all: &[Thing<'_>],
+    (span, reach): (&Range<i64>, &Range<i64>),
     timebase: Ratio,
+    is_error: impl Fn(&Item) -> bool,
 ) -> (Beside, Option<Range<i64>>) {
     let brief = |ticks: i64| format_brief(ticks, timebase, an.map.m());
     let row = |thing: Option<&Thing<'_>>, wrong, when| Beside {
@@ -135,6 +182,7 @@ fn beside(
         wrong,
         texts: thing.map_or(vec![], |t| t.texts(an)),
         when,
+        lines: vec![],
     };
     let times = |n: usize| match n {
         1 => String::new(),
@@ -144,11 +192,13 @@ fn beside(
         |t: &&Thing<'_>| t.at.start < span.end.max(span.start + 1) && t.at.end > span.start;
     // What went wrong says more than what went on.
     let errors = of_kinds(an, |k| k.error);
-    let errors: Vec<&Thing<'_>> = errors.iter().filter(during).collect();
+    let errors: Vec<&Thing<'_>> = (errors.iter())
+        .filter(during)
+        .filter(|t| is_error(t.item))
+        .collect();
     if let Some(first) = errors.first() {
         return (row(Some(first), true, times(errors.len())), None);
     }
-    let all = lead(an);
     let there: Vec<&Thing<'_>> = all.iter().filter(during).collect();
     if let [first, others @ ..] = &there[..] {
         let late = first.at.start.saturating_sub(span.start);
@@ -227,6 +277,15 @@ fn lies(an: &Panelled<'_>, item: &Item) -> Range<i64> {
 }
 
 impl Thing<'_> {
+    fn spelled(self) -> Option<Line> {
+        let first = self.item.id;
+        self.line.map(|text| Line {
+            at: self.at,
+            text,
+            first,
+        })
+    }
+
     fn says(&self, an: &Panelled<'_>) -> String {
         let heading = || heading(an.schema, an.labels, an.items, self.item);
         self.line.clone().unwrap_or_else(heading)
@@ -304,6 +363,15 @@ mod tests {
 
     /// What a bus of `items` says beside an item over `span`, at 1 MHz.
     fn says(items: &[Item], span: Range<i64>) -> (String, String, bool) {
+        says_but(items, span, |_| true)
+    }
+
+    /// `says`, where only what `is_error` says is an error.
+    fn says_but(
+        items: &[Item],
+        span: Range<i64>,
+        is_error: impl Fn(&Item) -> bool,
+    ) -> (String, String, bool) {
         let (schema, labels) = (bus(), Labels::default());
         let none = BTreeMap::new();
         let items: BTreeMap<Id, Item> = items.iter().map(|i| (i.id, i.clone())).collect();
@@ -318,7 +386,10 @@ mod tests {
         };
         let analyses = [panelled("own", &none), panelled("other", &items)];
         let mhz = Ratio::integer(1_000_000).unwrap();
-        let beside = moment(&analyses, 0, &span, 100, &(0..200_000), mhz).beside;
+        let beside = moment(&analyses, 0, &span, false, &(0..200_000), mhz, |_, i| {
+            is_error(i)
+        })
+        .beside;
         assert_eq!(beside.len(), 1);
         let b = &beside[0];
         assert_eq!(b.item.is_none(), b.texts.is_empty());
@@ -405,6 +476,12 @@ mod tests {
             let expected = (text.to_owned(), when.to_owned(), wrong);
             assert_eq!(says(items, 1_000..2_000), expected, "case {k}");
         }
+        // An error that a reader expects isn't what went wrong: the bus says what else it did.
+        let items = [transfer(900, 1_100, 0x48), refused(1_500), refused(1_700)];
+        let one_expected = says_but(&items, 1_000..2_000, |i| i.start == 1_700);
+        assert_eq!(one_expected, ("Refused".into(), String::new(), true));
+        let expected = says_but(&items, 1_000..2_000, |_| false);
+        assert_eq!(expected, ("to 0x48".into(), String::new(), false));
         // At an instant, what holds then.
         let at = says(
             &[transfer(900, 1_100, 0x48), transfer(1_100, 1_200, 0x49)],
@@ -430,7 +507,7 @@ mod tests {
             });
         let of = |a| -> Vec<usize> {
             let mhz = Ratio::integer(1_000_000).unwrap();
-            let m = moment(&analyses, a, &(0..1), 1, &(0..6), mhz);
+            let m = moment(&analyses, a, &(0..1), false, &(0..6), mhz, |_, _| true);
             m.beside.iter().map(|b| b.analysis).collect()
         };
         assert_eq!(of(0), [1, 4, 5, 6]);
@@ -440,7 +517,7 @@ mod tests {
     }
 
     /// What the stretch is around an item over `span`, beside a bus of `items`, in 100,000 ticks.
-    fn stretch(span: Range<i64>, least: i64, items: &[Item]) -> Range<i64> {
+    fn stretch(span: Range<i64>, wrong: bool, items: &[Item]) -> Range<i64> {
         let (schema, labels) = (bus(), Labels::default());
         let items: BTreeMap<Id, Item> = items.iter().map(|i| (i.id, i.clone())).collect();
         let analyses = [(None, "own"), (None, "other")].map(|(reads, id)| Panelled {
@@ -453,32 +530,59 @@ mod tests {
             map: Mapping::IDENTITY,
         });
         let mhz = Ratio::integer(1_000_000).unwrap();
-        moment(&analyses, 0, &span, least, &(0..100_000), mhz).stretch
+        moment(&analyses, 0, &span, wrong, &(0..100_000), mhz, |_, _| true).stretch
     }
 
     #[test]
     fn the_stretch_reaches_what_lies_nearest_and_stays_in_the_recording() {
-        assert_eq!(stretch(10_000..11_000, 0, &[]), 9_000..12_000);
-        assert_eq!(stretch(10_000..10_000, 500, &[]), 9_500..10_500);
-        assert_eq!(stretch(200..1_200, 0, &[]), 0..2_200);
-        assert_eq!(stretch(99_500..100_000, 0, &[]), 99_000..100_000);
+        assert_eq!(stretch(10_000..11_000, false, &[]), 9_000..12_000);
+        assert_eq!(stretch(10_000..10_000, false, &[]), 9_969..10_031);
+        assert_eq!(stretch(200..1_200, false, &[]), 0..2_200);
+        assert_eq!(stretch(99_500..100_000, false, &[]), 99_000..100_000);
         // The whole of the nearest, and only that one.
         let before = item(1, 5_000, 5_100, 0);
         let after = item(1, 20_000, 21_000, 0);
         let both = [before, after];
-        assert_eq!(stretch(10_000..11_000, 0, &both), 5_000..12_000);
-        assert_eq!(stretch(15_000..16_000, 0, &both), 14_000..21_000);
+        assert_eq!(stretch(10_000..11_000, false, &both), 5_000..12_000);
+        assert_eq!(stretch(15_000..16_000, false, &both), 14_000..21_000);
         // As far as it may reach, of one that goes on past that, or lies past it.
         let long = [item(1, 11_500, 90_000, 0)];
-        assert_eq!(stretch(10_000..11_000, 0, &long), 9_000..71_000);
-        assert_eq!(stretch(10_000..10_010, 0, &long), 9_990..10_020);
+        assert_eq!(stretch(10_000..11_000, false, &long), 9_000..71_000);
+        assert_eq!(stretch(10_000..10_010, false, &long), 9_990..10_020);
         let long = [item(1, 0, 79_500, 0)];
-        assert_eq!(stretch(80_000..81_000, 0, &long), 20_000..82_000);
+        assert_eq!(stretch(80_000..81_000, false, &long), 20_000..82_000);
         // What lies in the item itself needs no more room.
         assert_eq!(
-            stretch(10_000..11_000, 0, &[item(1, 0, 50_000, 0)]),
+            stretch(10_000..11_000, false, &[item(1, 0, 50_000, 0)]),
             9_000..12_000
         );
+    }
+
+    /// What went wrong shows what led to it and what came of it, as far as its row in the list of
+    /// errors does, and further where something nearest lies past that.
+    #[test]
+    fn an_errors_moment_reaches_as_far_as_beside_its_row_in_the_list() {
+        let row = Stretch::around_errors([Some(100)], 100_000).around(10_000);
+        assert_eq!(stretch(10_000..10_100, true, &[]), row);
+        assert_eq!(stretch(200..300, true, &[]), 0..5_400);
+        let after = [item(1, 15_500, 15_600, 0)];
+        let further = stretch(10_000..10_100, true, &after);
+        assert_eq!(further, row.start..15_600);
+    }
+
+    /// It holds the stretch, wherever that reaches.
+    #[test]
+    fn the_reach_is_all_that_the_stretch_may_hold() {
+        let all = 0..100_000;
+        assert_eq!(reach(&(10_000..10_100), &all), 4_000..16_100);
+        assert_eq!(reach(&(50_000..50_000), &all), 48_140..51_860);
+        assert_eq!(reach(&(200..99_000), &all), all);
+        let near = [item(1, 0, 90_000, 0)];
+        let wrong = stretch(10_000..10_100, true, &near);
+        let held = reach(&(10_000..10_100), &all);
+        assert!(held.start <= wrong.start && wrong.end <= held.end);
+        let far = [item(1, 10_200, 90_000, 0)];
+        assert_eq!(stretch(10_000..10_100, false, &far).end, held.end);
     }
 
     /// A decoder of text says the line, without the end it was sent with, and counts lines.
@@ -506,7 +610,7 @@ mod tests {
         let analyses = [panelled(&none), panelled(&items)];
         let mhz = Ratio::integer(1_000_000).unwrap();
         let of = |span| {
-            let m = moment(&analyses, 0, &span, 1, &(0..10_000), mhz);
+            let m = moment(&analyses, 0, &span, false, &(0..10_000), mhz, |_, _| true);
             let b = m.beside.into_iter().next().unwrap();
             (b.texts, b.item.map(|i| i.anchor), b.when)
         };
@@ -517,5 +621,18 @@ mod tests {
         );
         assert_eq!(of(500..600), (err(), Some(200), String::new()));
         assert_eq!(of(500..1_500), (err(), Some(200), "and 1 more".to_owned()));
+
+        // Drawn are those in the stretch, also of one that says nothing of itself there.
+        let drawn = |span| {
+            let m = moment(&analyses, 0, &span, false, &(0..10_000), mhz, |_, _| true);
+            let lines = m.beside.into_iter().next().unwrap().lines;
+            let of = |l: Line| (l.at, l.text, l.first.anchor);
+            lines.into_iter().map(of).collect::<Vec<_>>()
+        };
+        let line = |at: Range<i64>, text: &str| (at.clone(), text.to_owned(), at.start);
+        let (err, retry) = (line(200..1_090, "ERR i2c"), line(1_100..1_590, "retry"));
+        assert_eq!(drawn(500..600), std::slice::from_ref(&err));
+        assert_eq!(drawn(500..1_100), [err, retry.clone()]);
+        assert_eq!(drawn(1_500..1_600), [retry]);
     }
 }

@@ -206,6 +206,11 @@ impl Search {
         &self.groups
     }
 
+    /// The group that the row `hit` is of.
+    pub fn group_of(&self, hit: &Hit<'_>) -> Option<&Group> {
+        self.groups.iter().find(|g| g.of.holds(hit))
+    }
+
     /// The stretch its rows' small traces share, settled by the first rows it had: None until
     /// there are any.
     pub fn stretch(&self) -> Option<Stretch> {
@@ -448,6 +453,29 @@ impl Running {
             let says = heading(&lane.schema, &lane.labels, items, item);
             !expected.any(|of| of.holds(item.id.kind, &says))
         }
+    }
+
+    /// What a reader who expects `item`, an error among `items` of lane `k`, expects with it, and
+    /// whether they do: what takes it in already, else its group among the errors found, else its
+    /// words. None where it is no error.
+    pub fn expects_with(
+        &self,
+        k: usize,
+        items: &BTreeMap<Id, Item>,
+        item: &Item,
+    ) -> Option<(Common, bool)> {
+        let lane = &self.lanes[k];
+        let kind = item.id.kind;
+        (lane.schema.kind(kind)).filter(|kind| kind.error)?;
+        let words = heading(&lane.schema, &lane.labels, items, item);
+        let takes = |of: &&Common| of.of_lane(k).is_some_and(|of| of.holds(kind, &words));
+        if let Some(of) = self.expected.iter().find(takes) {
+            return Some((of.clone(), true));
+        }
+        let found = self.search(SearchFor::Errors);
+        let group = found.and_then(|s| s.groups.iter().map(|g| &g.of).find(takes));
+        let of = group.cloned();
+        Some((of.unwrap_or(Common::Words(words)), false))
     }
 
     fn look(
@@ -1379,6 +1407,15 @@ settings = { baud = 10000000, parity = "even" }
         let items = r.listed_store(0).unwrap().items();
         let marked = items.values().filter(|i| r.is_error(0, items, i));
         assert_eq!(marked.count(), 13);
+        let with = items.values().map(|i| r.expects_with(0, items, i));
+        let with: Vec<_> = with.collect();
+        let of = |of: &Common, expected| {
+            let is = |w: &&(Common, bool)| w.0 == *of && w.1 == expected;
+            with.iter().flatten().filter(is).count()
+        };
+        let known = (of(&often, true), of(&rare, false));
+        assert_eq!(known, (106, 13));
+        assert_eq!(with.iter().flatten().count(), 119, "no transfer is one");
         for after in [None, Some(0), Some(4), Some(usize::MAX)] {
             let mut r = bound_to(&rec, WIRE, &pieces_of(60));
             if after.is_none() {
@@ -1457,12 +1494,21 @@ settings = { baud = 10000000, parity = "even" }
         look_for_errors(&mut r, false);
         found_all(&mut r, |_| ());
         let kind = errors(&r).rows(None).next().unwrap();
-        let Hit::Item(0, Match { id, .. }) = kind else {
+        let Hit::Item(0, &Match { id, .. }) = kind else {
             panic!("{kind:?}");
         };
         let all = Common::Kind(0, id.kind);
         assert_eq!(grouped(&r), [(all.clone(), 36, false)]);
+        let mut whole = bound_to(&rec, WIRE, &pieces_of(u64::MAX));
+        whole.list_span(SpanFor::List, 0, 0..rec.length()).unwrap();
+        while whole.listed() != Some(Listing::Listed) {
+            assert!(step(&mut whole) || whole.listed() == Some(Listing::Listed));
+        }
+        let one = whole.listed_store(0).unwrap().items();
+        let with = |r: &Running| r.expects_with(0, one, &one[&id]);
+        assert_eq!(with(&r), Some((all.clone(), false)), "as its group goes");
         r.expect(all.clone(), true);
+        assert_eq!(with(&r), Some((all.clone(), true)));
         assert_eq!(grouped(&r), [(all, 36, true)]);
         assert_eq!(errors(&r).count(), 0);
     }
