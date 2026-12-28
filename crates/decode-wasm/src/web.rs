@@ -506,6 +506,12 @@ impl DecodeSession {
         self.s.errors().to_string()
     }
 
+    /// Where each error of analysis `analysis` starts (`Session::error_ticks`).
+    #[wasm_bindgen(js_name = errorTicks)]
+    pub fn error_ticks(&self, analysis: usize) -> Vec<f64> {
+        self.s.error_ticks(analysis)
+    }
+
     /// Rows `from..to` of the errors (`Session::error_rows`).
     #[wasm_bindgen(js_name = errorRows)]
     pub fn error_rows(&self, from: usize, to: usize) -> String {

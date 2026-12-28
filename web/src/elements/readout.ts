@@ -14,7 +14,6 @@ import { held, lineOf } from "./dom.ts";
 import { PairReadout, type PairsHost } from "./pair-readout.ts";
 import type { Trimmed } from "./shaping.ts";
 import type { PairEnd } from "../pairs.ts";
-import { toTicks, typedTime } from "../time.ts";
 
 /** An analog channel's line where the recording gives its values no unit. */
 export const NO_UNIT = "no unit";
@@ -36,9 +35,6 @@ export interface ReadoutHost {
   trimmed(): Trimmed | null;
   /** Gives the focus back to the plot. */
   back(): void;
-  /** Moves a cursor to `tick` and shows it there; or where the recording doesn't reach it, says so
-   * and gives false. */
-  moveCursor(which: "a" | "b", tick: number): boolean;
   /** Says `text` over the plot. */
   say(text: string): void;
   emit(name: string, detail: unknown): void;
@@ -229,8 +225,6 @@ export class Readout {
   #pairsRoom = 0;
   /** Its room was taken before the recording's footer came, with a stand-in time. */
   #early = false;
-  /** A cursor's time is being typed: the lines stay as they are until it is done. */
-  #typing = false;
   /** A cursor is being dragged: whether it has moved since the lines now being read were asked for,
    * or null where none are. */
   #moved: boolean | null = null;
@@ -260,7 +254,6 @@ export class Readout {
   /** Empties it, and stops any readout under way. */
   clear(): void {
     this.#seq++;
-    this.#typing = false;
     this.#selected.stop();
     this.#between.stop();
     this.pairs.close();
@@ -407,9 +400,9 @@ export class Readout {
     const tb = l.info.timebase;
     // Cursors are tied to no channel: the finest source's tick.
     const free = readingStep(l.info);
-    const parts: (string | Node)[] = [item("A", this.#time("a", formatInterval(a, tb, free), tb))];
+    const parts: (string | Node)[] = [item("A", formatInterval(a, tb, free))];
     if (b !== null) {
-      parts.push(item("B", this.#time("b", formatInterval(b, tb, free), tb)));
+      parts.push(item("B", formatInterval(b, tb, free)));
       const dt = b - a;
       const rate = formatRate(1, Math.abs(dt), tb, 1, free);
       parts.push(item("Δt", formatInterval(dt, tb, free) + (rate ? ` (${rate})` : "")));
@@ -514,52 +507,6 @@ export class Readout {
     return { places, read };
   }
 
-  /** Cursor `which`'s time, `shown`: a button that turns into a box to type another in, which moves
-   * the cursor there. */
-  #time(which: "a" | "b", shown: string, tb: Ratio): HTMLElement {
-    const button = Object.assign(document.createElement("button"), { type: "button", className: "time", textContent: shown, title: "Type a time" });
-    button.setAttribute("part", "cursor-time");
-    button.addEventListener("click", () => {
-      const box = Object.assign(document.createElement("input"), { type: "text", className: "time", value: shown, spellcheck: false, autocomplete: "off" });
-      box.setAttribute("part", "cursor-time");
-      box.setAttribute("aria-label", `Time of cursor ${which.toUpperCase()}`);
-      box.style.width = `${button.getBoundingClientRect().width}px`;
-      const close = (back: boolean) => {
-        if (!this.#typing) return;
-        this.#typing = false;
-        void this.render();
-        if (back) this.#host.back();
-      };
-      /** Whether the cursor went where the box says. */
-      const take = (): boolean => {
-        const t = typedTime(box.value, shown);
-        if (!t) this.#host.say('Write a time as "12.4 ms"');
-        return t !== null && this.#host.moveCursor(which, toTicks(t, tb));
-      };
-      box.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") close(true);
-        else if (e.key === "Enter") {
-          if (box.value === shown || take()) close(true);
-          else box.setAttribute("aria-invalid", "true");
-        } else return;
-        e.preventDefault();
-        e.stopPropagation();
-      });
-      box.addEventListener("input", () => box.removeAttribute("aria-invalid"));
-      // A phone's keyboard put away takes the time as Enter does. The focus going to something else
-      // leaves the cursor where it is: a press on the plot has its own place in mind.
-      box.addEventListener("blur", (e) => {
-        if (this.#typing && e.relatedTarget === null && box.value !== shown) take();
-        close(false);
-      });
-      this.#typing = true;
-      button.replaceWith(box);
-      box.focus();
-      box.select();
-    });
-    return button;
-  }
-
   /** The selection's span, then its edge counts by channel and the periods of the one chosen, and
    * each analog channel's statistics, each waiting where its figures go, shown by `show`, until
    * they are read: an analog channel's come in their own time. What `tickwave-select` gives but for
@@ -649,7 +596,6 @@ export class Readout {
   /** Puts `lines` in place of those there, with the pairs' answer after `head` while it is open: that
    * stays where it is, as the focus may be in it. */
   #set(lines: HTMLElement[], head: HTMLElement | null = null): void {
-    if (this.#typing) return;
     this.#head = head;
     const pairs = this.pairs.el;
     if (this.pairs.open && head) {

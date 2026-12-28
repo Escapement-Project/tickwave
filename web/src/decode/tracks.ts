@@ -20,6 +20,7 @@ import {
   type Cited,
   type Columns,
   type DecodePush,
+  type Errors,
   type Finding,
   type FoundPage,
   type ItemKey,
@@ -95,6 +96,7 @@ export class ViewDecode {
   #line: RecordLine | null = null;
   #listing: SpanListed | null = null;
   #finding: Finding | null = null;
+  #errors: Errors | null = null;
   #answers: (TrackAnswer | null)[] = [];
   /** The answers drawn before the last window answered, newest first, while the view may still
    * show what they drew outside it; none once the analyses change. */
@@ -203,6 +205,11 @@ export class ViewDecode {
   /** Where the List's find stands, as last told; null where it looks for nothing. */
   get finding(): Finding | null {
     return this.#finding;
+  }
+
+  /** Where the search for the capture's errors stands, as last told; null where none runs. */
+  get errors(): Errors | null {
+    return this.#errors;
   }
 
   /** Whether every analysis's pass is over, or the record gives it whole. */
@@ -380,6 +387,7 @@ export class ViewDecode {
       this.#line = p.line;
       this.#listing = p.listing;
       this.#finding = p.finding;
+      this.#errors = p.errors;
       this.#hooks.progressed?.();
       if (!was && this.over) this.#hooks.decoders?.(false);
       this.#askAgain();
@@ -656,5 +664,5 @@ export function decodeTarget(src: URL): DecodeTarget | null {
 export function specOf(a: AnalysisInfo): TrackSpec {
   const rows = a.listed.flatMap(([lane, , name]) => (name === null ? [] : [[lane, name] as const]));
   const spans = a.listed.flatMap(([lane, lanes]) => (lanes > 1 ? [[lane, lanes] as const] : []));
-  return { id: a.id, label: a.label, lanes: a.lanes, bits: a.bits, rows, spans, roles: a.roles };
+  return { id: a.id, label: a.label, lanes: a.lanes, bits: a.bits, rows, spans, lead: a.listed[a.lead]?.[0] ?? 0, roles: a.roles };
 }

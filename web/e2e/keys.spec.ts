@@ -49,6 +49,8 @@ test("the keyboard bringing the focus to the plot shows its keys over it until a
   await plot.click();
   await expect(plot).toBeFocused();
   await expect(hint).not.toHaveClass(/shown/);
+  // The click placed a cursor, whose time is a stop before the plot once it shows.
+  await expect(view.getByLabel("Time of cursor A", { exact: true })).toBeVisible();
   // Away and back by the keyboard, on a wide page and a phone's.
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 800 });

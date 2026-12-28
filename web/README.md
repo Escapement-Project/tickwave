@@ -889,6 +889,7 @@ browser's own colours for any that your page doesn't set:
 | `--hair`, `--rule` | dividers; the outlines of controls |
 | `--wash` | what the pointer is on |
 | `--attention-ink` | a line that says something's wrong |
+| `--fault-ink`, `--fault-fill` | an error in a decoder's row and on the strip: its words, and its marks. `--attention-ink` unless you set them |
 | `--series-<name>` | the traces, with `series="<name>"`, and a trace in a shared row whose sidecar names that series |
 | `--font-text`, `--font-figures` | labels; the readouts' figures |
 | `--tickwave-line-weight` | how thick the traces are, in pixels, 1.5 unless you set it. The chart doesn't read it |
@@ -940,7 +941,7 @@ For anything else, each piece has a name that `::part()` takes, such as
 give it.
 
 - **A closed view**: `summary`, `title`, `facts` (each fact in it is a `fact`, and also `fact-length`, `fact-channels` or `fact-size`, with a `fact-separator` between two), `open-button`, `download-button`, `download-menu-button`, `download-menu`, `download-link` and `download-note`.
-- **An open view**: `viewer`, `toolbar`, `key`, `steps`, `record-line`, `plot`, `hint`, `reading` (the label at the pointer), `row-name` (what stands before a row's trace, with its `row-grip`, `fold-button` and `row-reading`), `row-handle`, `readout`, `cursor-time`, `pairs-button`, `pairs` and `notice`.
+- **An open view**: `viewer`, `toolbar`, `key`, `steps`, `record-line`, `strip` (the whole recording, over the time axis), `cursor-flag` and in it `cursor-time` (the field with its time), `plot`, `hint`, `reading` (the label at the pointer), `row-name` (what stands before a row's trace, with its `row-grip`, `fold-button` and `row-reading`), `row-handle`, `readout`, `pairs-button`, `pairs` and `notice`.
 - **A view's panel**: `panel`, `panel-bar` (its tabs), `panel-body`, `list-find`, `list-picker-button` and `list-picker`.
 - **A view's decoders**: `track-name`, a decoder's `row-name`, with its `track-grip` and `track-name-button`; `decoder-dialog`, `decoder-dialog-find` and `decoder-dialog-options`.
 - **Buttons and menus**: every button is a `button`, every ⋯ a `menu-button` and its list a `menu`, and every button with a filtered list a `picker-button` and its list a `picker`. A ⋯ and its list also have a name for their place: `toolbar-menu-button` and `toolbar-menu`, then the same with `selected-`, `list-` and `text-`.
@@ -1097,8 +1098,8 @@ with an `ETag` and a date of its own.
   says that a window starts past the recording's end.
 - `values="fit"` has each analog row's scale follow the window as it moves and data as it arrives. The
   scales take no wheel, pinch, drag, double click or key, and aren't Tab stops. A drag on a trace moves
-  along the capture only, and Fit the whole capture fits time only. Removed, each scale keeps the range
-  it shows.
+  along the capture only, and the button for the whole capture fits time only. Removed, each scale keeps
+  the range it shows.
 - `wheel="zoom"` zooms the values over an analog channel's scale, and over the other names at the left
   it still scrolls the page. Any other value of `values` or `wheel` is as if it weren't there.
 - `persistence` removed gives the timeline back as it was.
@@ -1141,12 +1142,12 @@ canvas redraws in that frame, while a chart's colours follow the page's CSS with
 
 A whole recording. Closed, it shows the recording's title and, under it, the recording's length to
 three significant figures, its channels and its size, with an Open button beside them. A view of
-some of the channels names those out of the recording's, as "2 of 3 channels: TCKC, TMSC", and
-gives the length they span. Once it scrolls into view, it fetches the recording's footer and, where
-the page names no channels, the stored view a sidecar or a bundle may give, and nothing else. Open,
-all of that stays, and the button reads Close. Below it come the time axis, the annotations, the rows
-(The rows, below), and a readout under them. The button keeps the focus, and names its recording to a
-screen reader.
+some of the channels names those out of the recording's, as "2 of 3 channels: TCKC, TMSC", and gives
+the length they span. Once it scrolls into view, it fetches the recording's footer and, where the
+page names no channels, the stored view a sidecar or a bundle may give, and nothing else. Open, all
+of that stays, and the button reads Close. Below it come a strip with the whole recording (The
+strip, below), the time axis, the annotations, the rows (The rows, below), and a readout under them.
+The button keeps the focus, and names its recording to a screen reader.
 
 A page can write the title and the facts itself, as spans with `slot="title"` and `slot="facts"`
 (The title and the facts, above), and the view shows the page's text in place of its own. Once the footer is in, it
@@ -1192,11 +1193,11 @@ file holds, has no links.
 The reader zooms with Ctrl or Cmd and the wheel, a trackpad pinch, or two fingers. Once they've
 pressed in the plot, the plain wheel zooms too, until the pointer leaves it. Before that it scrolls
 the page, so a view doesn't trap a reader scrolling past it, and the view says how to zoom. Shift
-with the wheel, a sideways swipe, a drag or the left and right arrow keys move along the capture,
-an arrow by an eighth of the span shown, or half of it with Shift. With the view focused, the up
-and down arrows, or plus and minus, zoom in and out. Home shows the whole capture, or all of the
-channels the view shows, with each analog channel's whole range. The toolbar's ⋯ menu, beside
-Panel, does the same three as Fit the whole capture, Zoom in and Zoom out, each naming its key.
+with the wheel, a sideways swipe, a drag or the left and right arrow keys move along the capture, an
+arrow by an eighth of the span shown, or half of it with Shift. With the view focused, the up and
+down arrows, or plus and minus, zoom in and out. Home shows the whole capture, or all of the
+channels the view shows, with each analog channel's whole range, and so does the last of the buttons
+beside the strip. The toolbar's ⋯ menu, beside Panel, has Zoom in and Zoom out, each naming its key.
 Escape clears the cursors and the selection, and so does Clear, at the end of the readout's first
 line while either is placed. Where the keyboard brings the focus to the plot, the plot shows these
 keys over itself for a few seconds, or until a key is pressed there, and its accessible name gives
@@ -1232,6 +1233,12 @@ At the column's right, each row reads at the pointer, or where the selected item
 pointer is elsewhere: a channel its level or its value, or the greatest and the least where one pixel
 covers several samples, and a decoder's row the item there in words. A row that can't say one, such
 as one with several edges in the pixel, says nothing. An overlaid row leaves it to the label.
+
+A decoder's row marks what went wrong with what it shows, whose own rows are shut away at first. The
+item has the fault colour along its foot, and its words say the error with its own, as "Write 0x48,
+0 bytes: No answer from 0x48", or the error's alone where both don't fit. The names column says the
+error first too. An error with no item at its time is drawn in the row itself. Where the row only
+counts its items, it has a mark at its foot at each error the strip shows.
 
 The dots before a name move its row among the others, a decoder with its wires and all that stands on
 it. Drag them, or focus them and press the up and down arrows. Escape puts back what is being
@@ -1340,6 +1347,39 @@ shut, so opening one moves none of the rows over it, and rows that need more tha
 A row whose height the reader has set stays as it is, and as they set it, so do the rows over it. A
 click or a drag under the rows does what it does on them.
 
+### The strip
+
+Over the time axis, on the plot's edges, a strip shows the whole recording, however far in the view
+is. It has a column for every 2 pixels, taller the more edges the digital channels shown have in it,
+and the first analog channel shown as a line above them. A digital channel's columns come from what
+its row reads for the whole recording: its edges, or its overview where that is as fine as a column.
+A view that opens zoomed in reads those too, once its rows have theirs. An inset, a reference and a
+chart have no strip.
+
+What the view shows is a raised piece of the strip, at least 10 pixels wide, with a curve from each
+of its ends to that end of the plot. Drag the piece to move along the capture, or an end of it to
+change where the view starts or ends. A press beside it brings the view there, and goes on as a
+drag. The wheel over the strip does what it does over the plot, about the time under the pointer: in
+an article it scrolls the page until the reader has pressed in the view. A finger takes the piece
+and its ends too, and one that starts beside it and moves up or down scrolls the page.
+
+The strip is one Tab stop, a slider to a screen reader, whose value reads "259.900 ms to 260.700 ms
+of 1.250 s". With the focus on it, the left and right arrows move by a tenth of what's shown, or by
+all of it with Shift. Home and End go to the start and the end of the recording, and plus and minus
+zoom.
+
+It marks the cursors with dashed lines, and the selection and the item selected in a decoder's row
+with bars along its top. Along its foot is every error of the capture, a mark each, or one for all
+those within a pixel. The view looks for them once the window's decoded, and the foot is hatched
+where it hasn't yet. With a decode record it reads only the blocks around them. It keeps the first
+10,000, and past those the foot stays hatched.
+
+Beside the strip are three buttons: back to the window before, forward again, and the whole capture.
+In a view under 640 pixels wide they're on the toolbar. Back goes to where the view last rested for
+half a second or so, and Backspace does the same with the view focused, as Shift+Backspace goes
+forward. They move the window only, not the cursors, the selection or the rows. In a persistence
+view (below), the strip stays on the timeline's whole recording and takes no press.
+
 ### Cursors and spans
 
 A click places cursor A, and the next click cursor B. A tap does the same, and until B is placed,
@@ -1352,11 +1392,16 @@ B at the middle of the view, or A where none is placed, on any view. A click's c
 edge within 6 pixels on the row clicked. A click on the annotation lane, between its notes, places a
 cursor too, on no row's edges.
 
-A drag that starts within 4 pixels of a cursor's rule, or on its flag in the axis band, moves the
-cursor. It snaps as a click does, to the edges of the row the pointer is on, and on the axis band to
-those of any row. Escape puts it back. A finger takes only the flag, within 14 pixels, as it pans
-over the rows. `tickwave-cursor` fires as the cursor goes, and the readout follows, read out only once
-it's let go. The panel's List of what lies between the cursors waits for that too.
+Each cursor has a flag over the time axis, with its letter and its time. With both placed, the flags
+stand outside what's between them, and the interval stands between, or beside them where they're too
+close. A cursor out of the view leaves its flag at that edge, with an arrow, and a press on it
+brings the cursor into view.
+
+A drag that starts within 4 pixels of a cursor's rule, or on its flag, moves the cursor. It snaps as
+a click does, to the edges of the row the pointer is on, and on the axis band and over it to those
+of any row. Escape puts it back. A finger takes only the flag, as it pans over the rows.
+`tickwave-cursor` fires as the cursor goes, and the readout follows, read out only once it's let go.
+The panel's List of what lies between the cursors waits for that too.
 
 With the view focused, `.` and `,` take cursor A to the next edge and the one before, and `>` and `<`
 cursor B. They go along the digital channel a cursor was last placed or dragged on, or the first one
@@ -1365,10 +1410,11 @@ changes. A step starts from the cursor, or from A where B isn't placed, and from
 view where that isn't in it. The view pans to an edge outside it. The search reads the overview
 first, so a long quiet stretch downloads little.
 
-A cursor's time in the readout is a button (`::part(cursor-time)`) that turns into a box in the same
-place. Enter takes a time such as `12.4 ms`, or a number alone in the unit the time had, moves the
-cursor there and pans to it. The box stays, with `aria-invalid`, for what isn't a time or lies
-outside the capture.
+A cursor's time on its flag is a field (`::part(cursor-time)`) and a Tab stop, and a press on the
+flag goes to it. Enter takes a time such as `12.4 ms`, a number alone in the unit the time had, or
+`1234 ticks`, moves the cursor there and pans to it. What isn't a time, or lies outside the capture,
+moves nothing: the field keeps it, with `aria-invalid`, and the flag says why. Escape puts the
+cursor's time back.
 
 The readout gives both cursors' times, the interval between them, and each analog channel's value
 at each. That value is the sample whose time holds the cursor, to the digit one code step carries.
@@ -1782,9 +1828,9 @@ how many of the occurrences passed through that pixel, with their share, as "+55
 anchor · 296 of 7,643 occurrences, 3.9 %".
 
 The view's gestures and keys are the timeline's, inside the table's window around each occurrence:
-it zooms in as close as the timeline does, and no further out or along than that window. A zoom or
-a move draws the last image moved and stretched at once, then folds again once the gesture ends, or
-once the wheel and the keys have rested for 150 ms. Home, and the ⋯ menu's first item, which reads
+it zooms in as close as the timeline does, and no further out or along than that window. A zoom or a
+move draws the last image moved and stretched at once, then folds again once the gesture ends, or
+once the wheel and the keys have rested for 150 ms. Home, and the button beside the strip, which is
 "Fit the window around each occurrence" while a table shows, show that whole window, with each
 analog trace's whole range. Zoom in and Zoom out step about the middle. A click or a tap on a row
 places cursor A, then B, at the time there, with no snap to an edge. Enter places them at the middle

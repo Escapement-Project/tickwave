@@ -12,9 +12,11 @@ const SPI = "fixtures/spi.tickwave";
 /** SWD, its sessions, and a clock on SWCLK. */
 const SESSIONS = "fixtures/sessions.bundle.tickwave";
 const RECORD = "fixtures/decoding.record.tickwave";
+/** A bus on which nobody answers at 0x2C, and a byte after that is refused. */
+const I2C = "fixtures/i2c.tickwave";
 const READ = { start: 377_000_000, end: 377_150_000 };
 
-test.skip(![SPI, SESSIONS, RECORD].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it");
+test.skip(![SPI, SESSIONS, RECORD, I2C].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it");
 
 const settled = (view: Locator) => view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
 
@@ -210,7 +212,7 @@ test("each row reads at the pointer, a channel its level and a decoder its item,
   expect(await all()).toEqual(["", "", ""]);
   // In the read's data, over another row than those that read.
   const x = await view.evaluate((v, t) => {
-    const r = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const r = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
     const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(r.x + x);
     const [a, b] = [tickAt(r.width * 0.5), tickAt(r.width * 0.75)];
     return r.x + r.width * (0.5 + (0.25 * (t - a)) / (b - a));
@@ -306,9 +308,11 @@ test.describe("of more rows than it is high", () => {
     expect((await box(view)).high).toBe(0);
     await page.evaluate((y) => scrollTo(0, scrollY + y), (await plotTop(view)) + 60);
     await expect.poll(async () => (await head(view))?.ink ?? 0).toBeGreaterThan(100);
-    const { top } = (await head(view))!;
-    expect(top).toBeGreaterThanOrEqual(0);
-    expect(top).toBeLessThan(60);
+    // The toolbar, the strip and the axis under each other, from the window's top.
+    const over = (await view.locator(".over").boundingBox())!;
+    expect(over.y).toBeGreaterThanOrEqual(0);
+    expect(over.y).toBeLessThan(60);
+    expect((await head(view))!.top).toBeCloseTo(over.y + over.height, 0);
   });
 });
 
@@ -337,7 +341,7 @@ test.describe("a cited item", () => {
   });
 
   test("keeps its row where it is on screen as the rest opens over it, and as that shuts", async ({ page }) => {
-    await page.setViewportSize({ width: 1000, height: 420 });
+    await page.setViewportSize({ width: 1000, height: 480 });
     const view = await open(page, `src=${SESSIONS}`);
     await reveal(view, "sessions/session/377095057");
     await settled(view);
@@ -380,4 +384,46 @@ test("under 640 px a name stands over its row, and the trace takes the width", a
   await settled(view);
   await expect.poll(async () => Math.round(await plotLeft())).toBe(232);
   expect(await apart()).toBeLessThan(over - 15);
+});
+
+test("a bus that nobody answered says so in its shut row and beside its name, and nothing does where all went well", async ({ page }) => {
+  const view = await open(page, `src=${I2C}&wheel=zoom&style=${encodeURIComponent("--fault-fill: rgb(255, 0, 254)")}`);
+  await view.evaluate((v) => void ((v as unknown as { recipe: string }).recipe = '[[decode]]\nid = "i2c"\ndecoder = "i2c"\nversion = 1\ninputs = { SCL = "SCL", SDA = "SDA" }\n'));
+  await expect.poll(() => rowNames(view)).toEqual(["I2C, SCL SDA"]);
+  await settled(view);
+  /** The stretches of the row's foot in the fault colour, CSS px from the plot's left edge. */
+  const middle = await rowMiddle(view, "I2C, SCL SDA");
+  const marked = () =>
+    view.evaluate((v, middle) => {
+      const c = v.shadowRoot!.querySelector<HTMLCanvasElement>("canvas.drawing")!;
+      const s = c.width / c.getBoundingClientRect().width;
+      const [h, w] = [Math.round(40 * s), c.width];
+      const d = c.getContext("2d")!.getImageData(0, Math.round((middle - 20) * s), w, h).data;
+      const at = (x: number) => Array.from({ length: h }, (_, y) => 4 * (y * w + x)).some((i) => d[i] === 255 && d[i + 1] === 0 && d[i + 2] === 254);
+      const out: [number, number][] = [];
+      for (let x = 0; x < w; x++) {
+        const last = out.at(-1);
+        if (!at(x)) continue;
+        if (last && last[1] === x / s) last[1] = (x + 1) / s;
+        else out.push([x / s, (x + 1) / s]);
+      }
+      return out;
+    }, middle);
+  await expect.poll(async () => (await marked()).length).toBe(2);
+  const [nobody, refused] = await marked();
+  const box = (await view.locator(".plot").boundingBox())!;
+  const over = (x: number) => page.mouse.move(box.x + x, box.y + middle);
+  const reading = () => readingOf(view, "I2C, SCL SDA");
+  await over((nobody[0] + nobody[1]) / 2);
+  await expect.poll(reading).toMatch(/^No answer/);
+  await over((refused[0] + refused[1]) / 2);
+  await expect.poll(reading).toMatch(/refused/i);
+  // The sensor's read, before either.
+  await over(nobody[0] - 80);
+  await expect.poll(reading).toMatch(/^Read 0x48/);
+  await page.mouse.move(1, 1);
+  const ticks = await view.evaluate((v, xs) => xs.map((x) => (v as unknown as { tickAt(x: number): number }).tickAt(x)), nobody.map((x) => box.x + x));
+  await view.evaluate((v, [a, b]) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(a - (b - a) / 2, b + (b - a) / 2), ticks);
+  await settled(view);
+  await expect.poll(async () => (await marked()).length).toBe(1);
 });

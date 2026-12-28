@@ -10,9 +10,9 @@ type View = HTMLElement & { settled(): Promise<void>; tickAt(x: number): number 
 const settled = (view: Locator) => view.evaluate((v) => (v as View).settled());
 
 /** The picture the menu saves, how much larger it is than `canvas`, how many of its pixels differ
- * from `canvas` drawn over the viewer's background, their last pixels together, and its first
- * pixel. */
-async function saved(page: Page, view: Locator, canvas: string): Promise<{ png: Buffer; name: string; size: [number, number]; differ: number; corner: number[] }> {
+ * from `canvas` drawn over the viewer's background, their last pixels together, in the time axis and
+ * under it, and its first pixel. */
+async function saved(page: Page, view: Locator, canvas: string): Promise<{ png: Buffer; name: string; size: [number, number]; axis: number; differ: number; corner: number[] }> {
   const [d] = await Promise.all([page.waitForEvent("download"), fromMenu(view, "toolbar", "Save a picture")]);
   const png = readFileSync((await d.path())!);
   // The pointer goes where it adds nothing, so the canvas is the plot alone.
@@ -41,9 +41,12 @@ async function saved(page: Page, view: Locator, canvas: string): Promise<{ png: 
         ctx.fillRect(0, 0, plot.width, axis);
         ctx.drawImage(plot, 0, 0, plot.width, axis, x, 0, plot.width, axis);
       });
+      const under = (24 * plot.width * img.naturalWidth) / plot.getBoundingClientRect().width;
+      const differs = [...got].flatMap((p, i) => (p === want[i] ? [] : [i]));
       return {
         size: [img.naturalWidth - plot.width, img.naturalHeight - plot.height] as [number, number],
-        differ: got.filter((p, i) => p !== want[i]).length,
+        axis: differs.filter((i) => i < under).length,
+        differ: differs.filter((i) => i >= under).length,
         corner: [...new Uint8Array(got.buffer, 0, 4)],
       };
     },
@@ -77,6 +80,8 @@ test("the plot is saved as it stands on the viewer's background, without the poi
   await expect.poll(plot).toBe(lit);
   const again = await saved(page, view, ".plot > canvas");
   expect(again).toMatchObject({ name: "identify-swd.4k.png", size: [0, 0], differ: 0, corner: [20, 40, 60, 255] });
+  // The cursors' flags are elements over the plot, and the picture draws them.
+  expect(again.axis).toBeGreaterThan(1000);
   expect(underPointer.equals(again.png)).toBe(true);
 });
 
@@ -84,7 +89,7 @@ test("a persistence view is saved as its fold stands", async ({ page }) => {
   await page.goto("/e2e/pages/view.html?open&src=fixtures/persistence-analog.bundle.tickwave&persistence=rails");
   const view = page.locator("#v");
   await settled(view);
-  expect(await saved(page, view, ".persistence > canvas")).toMatchObject({ name: "persistence-analog.bundle.png", size: [0, 0], differ: 0 });
+  expect(await saved(page, view, ".persistence > canvas")).toMatchObject({ name: "persistence-analog.bundle.png", size: [0, 0], axis: 0, differ: 0 });
 });
 
 test("the room for the grips and a lane that holds no note stay out of the picture", async ({ page }) => {
@@ -97,10 +102,10 @@ test("the room for the grips and a lane that holds no note stay out of the pictu
   await expect.poll(height).toBeGreaterThan(bare);
   await settled(view);
   const lane = (await height()) - bare;
-  const { size, differ } = await saved(page, view, ".plot > canvas");
+  const { size, axis, differ } = await saved(page, view, ".plot > canvas");
   const ratio = await page.evaluate(() => devicePixelRatio);
   expect(size[0]).toBe(-14 * ratio);
   expect(size[1]).toBeLessThan(-lane + 4 * ratio);
   expect(size[1]).toBeGreaterThanOrEqual(-lane - 4 * ratio);
-  expect(differ).toBe(0);
+  expect([axis, differ]).toEqual([0, 0]);
 });

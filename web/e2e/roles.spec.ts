@@ -13,7 +13,7 @@ const ROLES = "fixtures/roles.annotations.toml";
 const BUNDLE = "fixtures/roles.bundle.tickwave";
 
 async function ready(view: Locator): Promise<void> {
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
 }
 
@@ -53,7 +53,7 @@ test("the channels a stored view hides show from the menu, under its own, and hi
   const view = page.locator("#v");
   await ready(view);
   await expect.poll(() => window_(view)).toEqual({ start: 377_090_000, end: 377_250_000 });
-  const height = () => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect().height);
+  const height = () => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect().height);
   const one = await height();
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_100_000, 377_200_000));
   await fromMenu(view, "toolbar", "Show 1 hidden channel");
@@ -179,7 +179,7 @@ test("a collapsed view's facts count the stored view's channels", async ({ page 
 /** How many separate runs of columns hold a pixel near `rgb` in the plot's canvas. */
 function runsOf(page: Page, rgb: [number, number, number]): Promise<number> {
   return page.locator("#v").evaluate((v, rgb) => {
-    const canvas = v.shadowRoot!.querySelector("canvas")!;
+    const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
     const { data, width, height } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
     let runs = 0;
     let inRun = false;
@@ -227,7 +227,7 @@ test("a downloaded bundle opened with no attributes shows the stored view and th
   });
   await page.goto(`/e2e/pages/view.html?open&firstRead=256&src=${BUNDLE}`);
   const view = page.locator("#v");
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   expect(await facts(view)).toContain("2 channels: SWDIO, SWCLK");
   expect(await window_(view)).toEqual({ start: 377_090_000, end: 377_250_000 });
   // Every role the bundle declares keys from the first frame, in its look.
@@ -331,7 +331,7 @@ test("a paint naming a role its sidecar doesn't declare draws as none and keys n
 function runsAlong(page: Page, rgb: [number, number, number], y: number, from: number, to: number): Promise<{ runs: number[]; gaps: number[]; first: number }> {
   return page.locator("#v").evaluate(
     (v, [rgb, y, from, to]) => {
-      const canvas = v.shadowRoot!.querySelector("canvas")!;
+      const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
       const { data } = canvas.getContext("2d")!.getImageData(0, y as number, canvas.width, 1);
       const [r, g, b] = rgb as number[];
       const runs: number[] = [];
@@ -385,7 +385,7 @@ test("a dashed role's dash runs on along each stretch from where it starts, acro
   await ready(view);
   // The row of pixels the high level's line is drawn along: the one with the most green.
   const y = await view.evaluate((v) => {
-    const canvas = v.shadowRoot!.querySelector("canvas")!;
+    const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
     const { data, width, height } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
     let best = [0, -1];
     for (let y = 0; y < height; y++) {
@@ -401,7 +401,7 @@ test("a dashed role's dash runs on along each stretch from where it starts, acro
   const column = (ms: number) =>
     view.evaluate(
       (v, [ms, dpr]) => {
-        const canvas = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+        const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
         const e = v as unknown as { tickAt(x: number): number };
         const [x0, x1] = [canvas.left + 100, canvas.left + 600];
         const [t0, t1] = [e.tickAt(x0), e.tickAt(x1)];

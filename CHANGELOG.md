@@ -62,6 +62,28 @@ wires. Drag any row by the dots before its name, or press the arrow keys on them
 Each row says at the right of its name what it reads at the pointer, or at the item you've selected.
 The time axis and the notes are over the rows, and stay in sight while the rows scroll.
 
+In the web viewer, a strip over the time axis has the whole recording, with what's on screen as a
+raised piece of it. Drag that piece to move, drag an end of it to zoom, or press elsewhere on the strip
+to go there. It shows how much happens on the digital channels, with the first analog channel above
+them, and marks your cursors, the selection and the item selected.
+
+Beside the strip, two arrows go back to what was on screen before and forward again, as Backspace and
+Shift+Backspace do. The button after them shows the whole capture, and Fit the whole capture is gone
+from the ⋯ menu.
+
+In the web viewer, the flags of cursors A and B have their times on them, and the time between them
+stands between the two. Press a flag and type another time, such as "5.2 ms", where the readout under
+the plot took it before. A cursor that's out of sight leaves its flag at that edge, and a press on it
+brings the cursor into view.
+
+In the web viewer, a decoder's row shows its errors, whose own rows are shut away at first. The transfer
+that nobody answered is marked in red and says "No answer from 0x48". The strip marks every error of
+the capture along its foot, wherever you are in it.
+
+For pages that style the parts, `strip` and `cursor-flag` are new, and `cursor-time` is the time on a
+flag. `--fault-ink` and `--fault-fill` colour an error's words and its marks, `--attention-ink` unless
+a page sets them.
+
 An analog row's scale in the web viewer holds still, with the greatest and the least of the whole
 recording at the row's edge. Press it to fit the row to what's on screen, and again to go back.
 

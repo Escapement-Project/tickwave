@@ -15,7 +15,7 @@ const RED: Rgb = [255, 0, 0];
 type Rgb = [number, number, number];
 
 async function ready(el: Locator): Promise<void> {
-  await expect.poll(() => el.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => el.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
   await el.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
 }
 
@@ -25,7 +25,7 @@ async function ready(el: Locator): Promise<void> {
 function count(el: Locator, rgb: Rgb, box: { x0: number; x1: number; y0: number; y1: number }): Promise<number> {
   return el.evaluate(
     (v, [rgb, box]) => {
-      const canvas = v.shadowRoot!.querySelector("canvas")!;
+      const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!;
       const scale = canvas.width / canvas.clientWidth;
       const at = (n: number, whole: number) => Math.round((n <= 1 ? n * whole : n) * scale);
       const [x0, x1] = [at(box.x0, canvas.clientWidth), at(box.x1, canvas.clientWidth)];
@@ -47,7 +47,7 @@ function count(el: Locator, rgb: Rgb, box: { x0: number; x1: number; y0: number;
 function cover(el: Locator, rgb: Rgb, box: { x0: number; x1: number; y0: number; y1: number }): Promise<number> {
   return el.evaluate(
     (v, [rgb, box]) => {
-      const canvas = v.shadowRoot!.querySelector("canvas")!;
+      const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!;
       const scale = canvas.width / canvas.clientWidth;
       const at = (n: number, whole: number) => Math.round((n <= 1 ? n * whole : n) * scale);
       const [x0, x1] = [at(box.x0, canvas.clientWidth), at(box.x1, canvas.clientWidth)];
@@ -145,7 +145,7 @@ test("the probe on an overlaid row reads every trace it shows, a line each with 
   const view = page.locator("#v");
   await ready(view);
   const [rails] = await rows(view);
-  const canvas = (await view.locator("canvas").boundingBox())!;
+  const canvas = (await view.locator(".drawing").boundingBox())!;
   await page.mouse.move(canvas.x + canvas.width * 0.6, canvas.y + (rails.top + rails.bottom) / 2);
   const reading = view.locator(".reading");
   await expect(reading).toBeVisible();
@@ -172,7 +172,7 @@ test("a shared scale moves its traces as one and an own scale each by the same s
   expect(railsWhole).toBe("Scale of Rails, 1 V to 6 V");
   expect(loadWhole).toMatch(/^Scale of I \/ P, I .+ to .+, P .+ to .+$/);
   // Where each rail is drawn at one place along the plot: the marks the pointer puts on its traces.
-  const canvas = (await view.locator("canvas").boundingBox())!;
+  const canvas = (await view.locator(".drawing").boundingBox())!;
   const [row] = await rows(view);
   const places = async () => {
     await page.mouse.move(0, 0);
@@ -263,7 +263,7 @@ test("a reading of one line is written only when its words change, though placem
   const view = page.locator("#v");
   await ready(view);
   const [row] = await rows(view);
-  const canvas = (await view.locator("canvas").boundingBox())!;
+  const canvas = (await view.locator(".drawing").boundingBox())!;
   const x = Math.round(canvas.x + canvas.width * 0.5);
   const y = canvas.y + (row.top + row.bottom) / 2;
   await page.mouse.move(x, y);

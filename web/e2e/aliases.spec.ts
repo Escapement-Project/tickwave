@@ -77,7 +77,7 @@ async function band(view: Locator, row: "lane" | "errors" | { top: number; heigh
   const middle = typeof row === "string" ? await rowMiddle(view, row === "lane" ? null : row) : 0;
   return view.evaluate(
     (v, [row, colours, middle, axis]) => {
-      const c = v.shadowRoot!.querySelector("canvas")!;
+      const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
       const r = c.getBoundingClientRect();
       const s = c.width / r.width;
       const [top, height, left] =
@@ -112,7 +112,7 @@ async function band(view: Locator, row: "lane" | "errors" | { top: number; heigh
 /** The canvas x of tick `t`, from the view's own mapping (`tickAt`). */
 async function xOf(view: Locator, t: number): Promise<number> {
   return view.evaluate((v, t) => {
-    const r = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const r = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
     const at = (x: number) => (v as unknown as { tickAt(x: number): number | null }).tickAt(r.x + x)!;
     const [a, b] = [r.width * 0.4, r.width * 0.6];
     const [ta, tb] = [at(a), at(b)];

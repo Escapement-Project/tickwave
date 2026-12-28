@@ -467,6 +467,9 @@ export class Plot {
   /** How long the last three draws took, in milliseconds, the last first. */
   #drawn = [0, 0, 0];
   cursors: { readonly a: number | null; readonly b: number | null } = { a: null, b: null };
+  /** The view stands flags of its own over the axis, so the cursors' rules start at its top, and only
+   * a picture has flags drawn. */
+  flagsOver = false;
   selection: { readonly start: number; readonly end: number } | null = null;
   hoverRow: number | null = null;
   /** A row tall enough for the reading inside it, which the pointer doesn't wash. */
@@ -1381,9 +1384,8 @@ export class Plot {
   #need(): void {
     const l = this.layout;
     if (!l || !this.info) return;
-    const ncols = Math.max(1, Math.round((l.plotRight - l.plotLeft) * this.#dpr));
     const to = this.target;
-    const per = (to.end - to.start) / ncols;
+    const per = (to.end - to.start) / this.columns;
     this.#most = shareOf(this.drawn.map((t) => t.wants(to.start, to.end, per)));
     for (const t of this.drawn) t.need(to.start, to.end, per, this.#most);
     if (this.trackSource && this.decoded.specs.length > 0) {
@@ -1407,22 +1409,26 @@ export class Plot {
     });
   }
 
-  #perColumn(): number {
+  /** The columns a row reads and draws in: a device pixel each. */
+  get columns(): number {
     const l = this.layout;
-    if (!l) return 1;
-    return (this.view.end - this.view.start) / Math.max(1, Math.round((l.plotRight - l.plotLeft) * this.#dpr));
+    return l ? Math.max(1, Math.round((l.plotRight - l.plotLeft) * this.#dpr)) : 1;
+  }
+
+  #perColumn(): number {
+    return this.layout ? (this.view.end - this.view.start) / this.columns : 1;
   }
 
   /** The plot as it stands over `colours` (`onColours`), without what the pointer adds to it, the
    * room kept for the view's grips, and a lane that shows no note. */
   picture(colours: readonly string[]): HTMLCanvasElement {
-    const { hoverRow, hoverNote, pulseMark, readings } = this;
-    Object.assign(this, { hoverRow: null, hoverNote: null, pulseMark: null, readings: new Map() });
+    const { hoverRow, hoverNote, pulseMark, readings, flagsOver } = this;
+    Object.assign(this, { hoverRow: null, hoverNote: null, pulseMark: null, readings: new Map(), flagsOver: false });
     this.drawNow();
     const l = this.layout;
     const bare = l && l.laneHeight > 0 && this.#notes.length === 0 ? [l.laneTop, l.laneTop + l.laneHeight] : [0, 0];
     const picture = onColours(this.canvas, colours, Math.round(this.grip * this.#dpr), bare.map((y) => Math.round(y * this.#dpr)));
-    Object.assign(this, { hoverRow, hoverNote, pulseMark, readings });
+    Object.assign(this, { hoverRow, hoverNote, pulseMark, readings, flagsOver });
     this.drawNow();
     return picture;
   }
@@ -1509,6 +1515,7 @@ export class Plot {
             rows: l.decoded,
             answers: this.decoded.answers,
             kept: this.decoded.kept,
+            errors: this.decoded.errors,
             plotLeft: l.plotLeft,
             plotRight: l.plotRight,
             dpr,
@@ -2678,7 +2685,7 @@ export class Plot {
 
   /** Where the cursor flags go: an ink fill with page text, in the axis band. */
   #flags(): Flag[] {
-    return flagsOf(this, this.layout!, this.#font(AXIS_PX, 600));
+    return flagsOf(this, this.layout!, this.flagsOver ? null : this.#font(AXIS_PX, 600));
   }
 
   /** The cursor a press at (x, y) takes hold of (`heldAt`). */
@@ -2688,10 +2695,10 @@ export class Plot {
 
   #drawMarks(): void {
     const l = this.layout!;
-    const flags = this.config.axis ? { flags: this.#flags(), font: this.#font(AXIS_PX, 600) } : null;
+    const flags = this.config.axis && !this.flagsOver ? { flags: this.#flags(), font: this.#font(AXIS_PX, 600) } : null;
     // From the flags, wherever the axis is, across the rows.
     const [top, bottom] = this.list ? [l.axisTop + AXIS_HEIGHT - SELECTION_BAR, l.height] : [l.laneTop + l.laneHeight, this.config.axis ? l.axisTop : l.height];
-    drawMarks(this.#ctx, this.palette!, this, l, top, bottom, flags);
+    drawMarks(this.#ctx, this.palette!, this, l, top, bottom, flags, this.flagsOver ? l.axisTop : top);
   }
 }
 

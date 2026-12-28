@@ -26,6 +26,7 @@ import {
   type DecodeReply,
   type DecodeRequest,
   type Fetched,
+  type Errors,
   type Finding,
   type FoundPage,
   type FromDecodeWorker,
@@ -279,7 +280,7 @@ interface Open extends Reader {
   /** The highest window generation asked for, and what stops its request while it is out. */
   gen: number;
   window: AbortController | null;
-  /** Stops the fetch of the find's next piece while it is out. */
+  /** Stops the fetch of the find's or the errors' next piece while it is out. */
   feeding: AbortController | null;
   /** The generation last answered, whose changes are pushed. */
   answered: number;
@@ -298,7 +299,7 @@ interface Open extends Reader {
   closed: boolean;
   waiters: Set<Waiter>;
   pushedAt: number;
-  pushed: { progress: string; line: string; listing: string; finding: string; analyses: string };
+  pushed: { progress: string; line: string; listing: string; finding: string; errors: string; analyses: string };
   /** Stops the wait for the List's span asked for last: a later one lets it go. */
   listed: AbortController | null;
   last: Fetched["lastWindow"];
@@ -684,7 +685,7 @@ function openOver(key: string, store: Store, shared: Shared, session: DecodeSess
     closed: false,
     waiters: new Set(),
     pushedAt: -Infinity,
-    pushed: { progress: "", line: "", listing: "null", finding: "null", analyses: "" },
+    pushed: { progress: "", line: "", listing: "null", finding: "null", errors: "null", analyses: "" },
     listed: null,
     last: null,
   };
@@ -744,24 +745,27 @@ function pushAliases(o: Open): void {
   post({ push: "aliases", key: o.key, changed: JSON.parse(changed) as AliasChange[] });
 }
 
-/** Pushes the passes' progress, the line on the decode record and where the List's span and its
- * find stand, where any changed since last pushed; whether what a window draws may have changed
- * with it, as it hasn't where only the find went on. */
+/** Pushes the passes' progress, the line on the decode record and where the List's span, its find
+ * and the errors stand, where any changed since last pushed; whether what a window draws may have
+ * changed with it, as it hasn't where only the find or the errors went on. */
 function pushProgress(o: Open): boolean {
   const progress = o.session.progress();
   const line = o.session.recordLine();
   const listing = o.session.listing();
   const finding = o.session.finding();
   const moved = progress !== o.pushed.progress || line !== o.pushed.line || listing !== o.pushed.listing;
-  if (!moved && finding === o.pushed.finding) return false;
-  [o.pushed.progress, o.pushed.line, o.pushed.listing, o.pushed.finding] = [progress, line, listing, finding];
+  const errors = o.session.errors();
+  if (!moved && finding === o.pushed.finding && errors === o.pushed.errors) return false;
+  Object.assign(o.pushed, { progress, line, listing, finding, errors });
+  const passes = JSON.parse(progress) as Progress[];
   post({
     push: "progress",
     key: o.key,
-    progress: JSON.parse(progress) as Progress[],
+    progress: passes,
     line: JSON.parse(line) as RecordLine | null,
     listing: JSON.parse(listing) as SpanListed | null,
     finding: JSON.parse(finding) as Finding | null,
+    errors: errors === "null" ? null : { ...(JSON.parse(errors) as Omit<Errors, "ticks">), ticks: passes.map((_, k) => o.session.errorTicks(k)) },
   });
   return moved;
 }
@@ -863,24 +867,39 @@ function fail(o: Open, e: unknown): void {
   post({ push: "failed", key: o.key, name: err.name, message: err.message, again: false });
 }
 
-/** Fetches what `o`'s find reads next, and has it read that. A window goes first: it stops this
- * fetch, and nothing is fetched or read for the find until it is answered. */
+/** What reads the recording behind the windows asked for, a piece at a time, the first first: where
+ * each stands, the piece it reads next, and what has it read that. */
+const BEHIND: readonly {
+  readonly waits: (s: DecodeSession) => boolean;
+  readonly stands: (s: DecodeSession) => string;
+  readonly plan: (s: DecodeSession) => string;
+  readonly on: (s: DecodeSession, to: number, analysis: number) => void;
+}[] = [
+  { waits: (s) => s.findWaits(), stands: (s) => s.finding(), plan: (s) => s.findPlan(), on: (s, to) => s.findOn(to) },
+  { waits: (s) => s.errorsWait(), stands: (s) => s.errors(), plan: (s) => s.errorsPlan(), on: (s, to, analysis) => s.errorsOn(analysis, to) },
+];
+
+/** Fetches what `o`'s find or its errors read next, and has them read that. A window goes first: it
+ * stops this fetch, and nothing is fetched or read for them until it is answered. */
 async function feed(o: Open): Promise<void> {
-  if (o.feeding || o.window || o.failed || o.closed || !o.session.findWaits()) return;
+  if (o.feeding || o.window || o.failed || o.closed) return;
+  const next = BEHIND.find((b) => b.waits(o.session));
+  if (!next) return;
+  const count = () => (JSON.parse(next.stands(o.session)) as { n: number } | null)?.n;
   const stop = (o.feeding = new AbortController());
   const { signal: stands } = o.wants.stop;
   const wanted = AbortSignal.any([stop.signal, stands]);
   try {
     for (let round = 0; round < ROUNDS; round++) {
-      const { n } = JSON.parse(o.session.finding()) as Finding;
-      const plan = JSON.parse(o.session.findPlan()) as { ready: boolean; to: number | null; ranges: [number, number][] };
+      const n = count();
+      const plan = JSON.parse(next.plan(o.session)) as { ready: boolean; to: number | null; analysis?: number; ranges: [number, number][] };
       await readAhead(o, o.store, plan.ranges, stop.signal, wanted);
       if (o.closed || o.window) return;
-      // Another find since, or this one started over: it reads elsewhere.
-      if ((JSON.parse(o.session.finding()) as Finding | null)?.n !== n) return;
+      // Another find since, or this one or the errors started over: they read elsewhere.
+      if (count() !== n) return;
       if (!plan.ready) continue;
       if (plan.to === null) return;
-      o.session.findOn(plan.to);
+      next.on(o.session, plan.to, plan.analysis ?? 0);
       step(o);
       return;
     }
@@ -1077,6 +1096,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
         progress: JSON.parse(progress) as Progress[],
         line: JSON.parse(line) as RecordLine | null,
       };
+      if (m.errors) s.session.findErrors();
       step(s);
       return bound;
     }
@@ -1087,7 +1107,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       // A newer window stops this one's fetches and its wait.
       o.window?.abort();
       const stop = (o.window = new AbortController());
-      // And a find's: it asks again for what didn't come once this is answered.
+      // And a find's or the errors': they ask again for what didn't come once this is answered.
       o.feeding?.abort();
       const both = AbortSignal.any([signal, stop.signal]);
       const window = JSON.stringify(m.window);

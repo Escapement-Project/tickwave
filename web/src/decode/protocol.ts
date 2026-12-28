@@ -153,6 +153,7 @@ export type DecodeRequest =
       ladders?: boolean;
       generators?: readonly string[];
       shape?: Shape;
+      errors?: boolean;
     }
   /** The window a view shows, numbered `gen`: a higher one replaces it. Answers `LaneAnswer[]`
    * once its chains have derived it, or an AbortError where a higher one came first. */
@@ -279,8 +280,8 @@ export type DecodeReply =
 /** What the worker sends unasked, as a bound recording's passes run. */
 export type DecodePush =
   /** How far each analysis's pass has gone, the view's line on the decode record, and where the
-   * List's span and its find stand, at most every 100 ms while one runs. */
-  | { push: "progress"; key: string; progress: Progress[]; line: RecordLine | null; listing: SpanListed | null; finding: Finding | null }
+   * List's span, its find and the errors stand, at most every 100 ms while one runs. */
+  | { push: "progress"; key: string; progress: Progress[]; line: RecordLine | null; listing: SpanListed | null; finding: Finding | null; errors: Errors | null }
   /** The aliases that changed, each in place in the arrays of the bind's `aliases` (`withChanged`). */
   | { push: "aliases"; key: string; changed: readonly AliasChange[] }
   /** The analyses, when what they take from the record changes. */
@@ -445,6 +446,22 @@ export interface Finding {
   readonly over: boolean;
 }
 
+/** Where the search of the whole capture for its errors stands (`bind`'s `errors`). */
+export interface Errors {
+  /** Changes where some of it starts over. */
+  readonly n: number;
+  readonly found: number;
+  /** It holds as many as it takes, and looks for no more. */
+  readonly full: boolean;
+  /** How far on the axis every one is found. */
+  readonly at: number;
+  readonly over: boolean;
+  /** Why some may be missing, once it is over. */
+  readonly says: string | null;
+  /** Where each analysis's start, in order of time, by its place. */
+  readonly ticks: readonly Float64Array[];
+}
+
 /** Choices ranked against what was typed: their places, best first, and the characters of each
  * that matched, by their places in it. */
 export interface Ranked {
@@ -605,6 +622,20 @@ export interface ItemAnswer {
   readonly labels: readonly string[];
   readonly hover: string;
   readonly parts: readonly PartAnswer[];
+  /** Left out where nothing went wrong with it. */
+  readonly wrong?: Wrong;
+}
+
+/** What went wrong with an item that stands for others: the first error that happened to it. Or that
+ * the item is an error itself. */
+export interface Wrong {
+  /** Its own words and the error's; null of an error, whose labels say it. */
+  readonly both: string | null;
+  /** The error's labels, fullest first. */
+  readonly error: readonly string[];
+  /** An error that happened to nothing in the row that stands for its decoder: that row draws it
+   * itself. */
+  readonly apart: boolean;
 }
 
 /** One row's columns where its analysis's items crowd: the lanes it takes, from the first, how many

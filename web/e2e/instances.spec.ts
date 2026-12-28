@@ -51,7 +51,7 @@ function capped(wasm: Buffer, pages: number): Buffer {
 }
 
 const notice = (page: Page, id = "v") => page.locator(`#${id} [part="notice"]`);
-const drew = (page: Page, id = "v") => expect.poll(() => page.locator(`#${id}`).evaluate((v) => v.shadowRoot!.querySelector("canvas")?.style.height ?? ""), { timeout: 20_000 }).not.toBe("");
+const drew = (page: Page, id = "v") => expect.poll(() => page.locator(`#${id}`).evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")?.style.height ?? ""), { timeout: 20_000 }).not.toBe("");
 const settled = (page: Page, id = "v") => page.locator(`#${id}`).evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
 const show = (page: Page, id: string, start: number, end: number) =>
   page.locator(`#${id}`).evaluate((v, [a, b]) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(a, b), [start, end] as const);
@@ -102,13 +102,14 @@ test("a recording closes a while after nothing shows it, and reads on when it is
   expect(await closes()).toBe(0);
   await page.locator("#v").evaluate((v) => v.removeAttribute("open"));
   await expect.poll(closes, { timeout: 15_000 }).toBe(1);
+  const read = (await log()).length;
   // A view of its own, as the one before kept what it drew.
   await add(page, "fixtures/identify-swd.tickwave");
   await drew(page, "other");
   await show(page, "other", 380_000_000, 380_100_000);
   await settled(page, "other");
   await expect(notice(page, "other")).toBeHidden();
-  expect((await log()).at(-1)!.op).toBe("edges");
+  expect((await log()).slice(read).map((m) => m.op)).toContain("edges");
 });
 
 test("a reference's popover holds its recording open only while it shows", async ({ page }) => {

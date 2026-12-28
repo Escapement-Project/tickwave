@@ -48,7 +48,7 @@ async function open(page: Page, query: string, beside = false): Promise<Locator>
   await page.goto(`${VIEW}?open&${query}`);
   const view = page.locator("#v");
   if (!beside) await view.evaluate((v) => (v as HTMLElement).style.setProperty("--tickwave-panel-beside", "none"));
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await settled(view);
   return view;
 }
@@ -70,7 +70,7 @@ const active = (view: Locator) => view.evaluate((v) => {
 /** Clicks SWD's row at tick `t`. */
 async function clickTrack(page: Page, view: Locator, t: number): Promise<void> {
   const at = await view.evaluate((v, [t, y]) => {
-    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
     const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
     const [a, b] = [c.width * 0.4, c.width * 0.6];
     const [ta, tb] = [tickAt(a), tickAt(b)];
@@ -85,7 +85,7 @@ async function picked(view: Locator): Promise<{ citation: string; kind: string; 
   return closedItem(view);
 }
 
-const canvasTop = (view: Locator) => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect().top);
+const canvasTop = (view: Locator) => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect().top);
 
 test("a click on a box opens the panel under the rows at the item, which stays put as the view grows; its copies take the citation and the tab", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
@@ -312,12 +312,12 @@ test.describe("on a phone", () => {
 
   test("a tap on a box keeps the page where it is and says the details are below; the Panel button brings the panel into sight", async ({ page }) => {
     // Low on the page, as under a page's prose: its tracks on screen, its panel under the foot.
-    const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin-top: 480px")}`);
+    const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("margin-top: 396px")}`);
     const scrolled = () => page.evaluate(() => window.scrollY);
     const before = await scrolled();
     // The read's box in SWD's row.
     const at = await view.evaluate((v, [t, y]) => {
-      const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+      const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
       const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
       const [a, b] = [c.width * 0.4, c.width * 0.6];
       const [ta, tb] = [tickAt(a), tickAt(b)];
@@ -415,7 +415,7 @@ for (const [width, under] of [
     await page.setViewportSize({ width, height: 700 });
     await page.goto(`/dist/site/open.html?src=fixtures/identify-swd.tickwave`);
     const view = page.locator("tickwave-view");
-    await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+    await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
     await settled(view);
     // The header goes away, and the toolbar stops sticking under it, on the page's scroll event,
     // which comes with the next frame: each reading waits for it.
@@ -717,7 +717,7 @@ test("without a record, a line between the toolbar and the plot says so with the
     const watch = () => {
       const v = document.querySelector("#v") as HTMLElement | null;
       const root = v?.shadowRoot;
-      if (root && root.querySelector("canvas")!.style.height !== "") {
+      if (root && root.querySelector<HTMLCanvasElement>(".drawing")!.style.height !== "") {
         const line = root.querySelector<HTMLElement>(".record-line")!;
         frames.push([line.hidden ? "" : line.textContent!, v!.offsetHeight]);
       }
@@ -734,13 +734,14 @@ test("without a record, a line between the toolbar and the plot says so with the
   const frames = await page.evaluate(() => (window as unknown as { frames: [string, number][] }).frames);
   expect(frames[0][0]).toMatch(/^(Decoding from the start, \d+ %|Decoded from the start), as the recording has no decode record$/);
   expect(new Set(frames.map(([, h]) => h)).size).toBe(1);
-  // Between the toolbar and the plot: the stage's, its column's laid out as its own.
+  // Between the toolbar and the strip over the plot: the stage's, its column's laid out as its own.
   const order = await plain.evaluate((v) => {
     const flat = (e: Element): Element[] => [...e.children].flatMap((c) => (getComputedStyle(c).display === "contents" ? flat(c) : [c]));
     return flat(v.shadowRoot!.querySelector(".stage")!).map((c) => c.className.split(" ")[0]);
   });
   expect(order.indexOf("record-line")).toBe(order.indexOf("toolbar") + 1);
-  expect(order.indexOf("scroll")).toBe(order.indexOf("record-line") + 1);
+  expect(order.indexOf("over")).toBe(order.indexOf("record-line") + 1);
+  expect(order.indexOf("scroll")).toBe(order.indexOf("over") + 1);
 });
 
 const setItem = (view: Locator, to: string | { citation: string } | null) =>
@@ -1111,7 +1112,7 @@ for (const act of ["a drag", "Escape"])
     await expect.poll(moves).toBe(1);
     if (act === "Escape") await view.locator(".plot").press("Escape");
     else {
-      const box = (await view.locator("canvas").first().boundingBox())!;
+      const box = (await view.locator(".drawing").boundingBox())!;
       const y = box.y + (await rowMiddle(view, null));
       await page.mouse.move(box.x + 600, y);
       await page.mouse.down();
@@ -1191,7 +1192,7 @@ test("Enter on the plot selects the decoded item under cursor A, placing A at th
   await setWindow(READ.start, READ.end);
   await settled(whole);
   const at = await whole.evaluate((v) => {
-    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
     const tickAt = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
     const [a, b] = [c.width * 0.4, c.width * 0.6];
     const [ta, tb] = [tickAt(a), tickAt(b)];
@@ -1361,7 +1362,7 @@ test("a double click on an item's box zooms to it, a quarter of its length eithe
   await expect(view.getByRole("menuitem", { name: /^Zoom to it/ })).toContainText("double-click");
   await page.keyboard.press("Escape");
   const at = await view.evaluate((v, t) => {
-    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
     const handles = [...v.shadowRoot!.querySelectorAll<HTMLElement>('[part="row-handle"]')];
     const x = (v as unknown as { tickAt(x: number): number }).tickAt(c.x + 100);
     const y = (v as unknown as { tickAt(x: number): number }).tickAt(c.x + 200);
@@ -1431,7 +1432,7 @@ test("every ⋯ menu opens from its button by the arrows, moves by them, takes a
     return a?.getAttribute("role") === "menuitem" ? a.querySelector(".label")!.textContent : (a?.getAttribute("part") ?? null);
   });
   for (const [place, tab, first, last, name] of [
-    ["toolbar", null, "Fit the whole capture", "Add decoder…", "More for the view"],
+    ["toolbar", null, "Zoom in", "Add decoder…", "More for the view"],
     ["selected", "selected", "Copy the citation", "Zoom to it", "More for the selected item"],
     ["list", "list", "Copy the rows", "Download as wire.tsv", "More for the List"],
   ] as const) {
@@ -1462,10 +1463,9 @@ test("every ⋯ menu opens from its button by the arrows, moves by them, takes a
   // The toolbar's items name their keys, and Enter takes one: Zoom in narrows the window.
   await menuButton(view, "toolbar").focus();
   await page.keyboard.press("ArrowDown");
-  expect(await menuItems(view, "toolbar").evaluateAll((es) => es.map((e) => e.getAttribute("aria-keyshortcuts")))).toEqual(["Home", "ArrowUp", "ArrowDown", null, null, null]);
-  expect(await menuItems(view, "toolbar").locator(".keys").allTextContents()).toEqual(["Home", "↑", "↓"]);
+  expect(await menuItems(view, "toolbar").evaluateAll((es) => es.map((e) => e.getAttribute("aria-keyshortcuts")))).toEqual(["ArrowUp", "ArrowDown", null, null, null]);
+  expect(await menuItems(view, "toolbar").locator(".keys").allTextContents()).toEqual(["↑", "↓"]);
   const before = await win(view);
-  await page.keyboard.press("ArrowDown");
   expect(await focused()).toBe("Zoom in");
   await page.keyboard.press("Enter");
   await expect(menuButton(view, "toolbar")).toHaveAttribute("aria-expanded", "false");
@@ -1509,7 +1509,7 @@ test.describe("at 1280, a view wider than --tickwave-panel-beside", () => {
   /** Axis ticks a point of the plot's traces. */
   const scale = (view: Locator) => view.evaluate((v) => {
     const w = (v as unknown as { window: { start: number; end: number } }).window;
-    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
     const at = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
     return { per: at(c.width / 2 + 100) - at(c.width / 2), start: w.start, end: w.end };
   });
@@ -1571,14 +1571,14 @@ test.describe("at 1280, a view wider than --tickwave-panel-beside", () => {
     const height = async (of: string) => (await view.locator(of).first().boundingBox())!.height;
     await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(1);
     await settled(view);
-    const before = await height("canvas");
+    const before = await height(".drawing");
     await view.locator(".panel-open").click();
     await view.locator("[role=tab]", { hasText: "List" }).click();
     await expect.poll(() => height('[part~="panel"]')).toBeGreaterThan(before + 60);
     // Laid out anew, they don't take the panel's height for the page's.
     const row = view.locator('[part="row-handle"]').first();
     await row.press("Enter");
-    expect(await height("canvas")).toBe(before);
+    expect(await height(".drawing")).toBe(before);
     // The panel grows and shrinks with them.
     const least = await height('[part~="panel"]');
     await row.press("End");
@@ -1621,7 +1621,7 @@ test("a span dragged over a decoded track starts on the channels' edge near it",
   await settled(view);
   const track = (await view.locator('[part="row-handle"]').last().boundingBox())!;
   const x = await view.evaluate((v, t) => {
-    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
     const at = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(x);
     const [a, b] = [c.x + c.width * 0.4, c.x + c.width * 0.6];
     return a + ((t - at(a)) / (at(b) - at(a))) * (b - a);
@@ -1641,7 +1641,7 @@ test("the List lists the selection's items, decoded for it whatever the window; 
   // A selection from 377.5 to 378.5 ms by a Shift-drag across the plot.
   const box = (await view.locator(".plot").boundingBox())!;
   const xAt = (t: number) => view.evaluate((v, t) => {
-    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
     const at = (x: number) => (v as unknown as { tickAt(x: number): number }).tickAt(c.x + x);
     const [a, b] = [c.width * 0.4, c.width * 0.6];
     return c.x + a + ((t - at(a)) / (at(b) - at(a))) * (b - a);
@@ -2068,7 +2068,7 @@ for (const when of ["its recording is read", "its sidecar is read", "its decode 
       if (when === "its decode is bound") await hold(page);
       await view.evaluate((v) => v.setAttribute("open", ""));
       if (when === "its decode is bound") await expect.poll(() => waiting(page)).toBeGreaterThan(0);
-      if (when === "its sidecar is read") await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height)).not.toBe("");
+      if (when === "its sidecar is read") await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height)).not.toBe("");
       await press(view);
       expect(await shown(view)).not.toEqual(want);
       if (when === "its decode is bound") await letGo(page);

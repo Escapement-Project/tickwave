@@ -72,7 +72,7 @@ async function ready(page: Page, src?: string): Promise<Locator> {
   await addTall(page);
   await page.goto(`/e2e/pages/view.html?open&style=${encodeURIComponent(FONTS)}${src ? `&src=${src}` : ""}`);
   const view = page.locator("#v");
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   await page.evaluate(() => document.fonts.ready);
   return view;
@@ -167,7 +167,7 @@ test("an open view's readout has a cursor's line of room in the update that show
   }, FONTS);
   expect(early.height, "a line's room before any frame").toBeGreaterThan(early.pad + 10);
   const view = page.locator("#w");
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   const after = await view.evaluate((v) => v.shadowRoot!.querySelector(".readout")!.getBoundingClientRect().height);
   expect(after, "the room once the footer is in").toBe(early.height);

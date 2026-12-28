@@ -44,7 +44,7 @@ async function many(page: Page, n: number, element: "view" | "inset" = "view"): 
 /** The element's canvas: its size in CSS pixels and its own, and whether its last row is drawn. */
 const canvas = (page: Page) =>
   page.locator("#many").evaluate((v) => {
-    const c = v.shadowRoot!.querySelector("canvas")!;
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!;
     const ratio = c.width / c.clientWidth;
     // The last row's name, at the left of the 26 px above the axis.
     const d = c.getContext("2d")!.getImageData(0, Math.round(c.height - 62 * ratio), Math.round(60 * ratio), Math.round(34 * ratio)).data;

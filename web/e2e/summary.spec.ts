@@ -227,7 +227,7 @@ test("a bundled recording that stores its channels, with the page's facts for th
   expect(met()).toBeGreaterThan(0);
   // Opening reads the sidecar again, and says nothing new.
   await page.locator("#v .toggle").click();
-  await expect.poll(() => page.locator("#v").evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => page.locator("#v").evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   expect(await summaries()).toHaveLength(1);
   expect(warnings).toEqual([]);
 });

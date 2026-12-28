@@ -12,8 +12,8 @@ const SIDECAR = "../../fixtures/identify-swd.annotations.toml";
 
 /** The view's canvas height once the plot has laid it out: a canvas is 150 px before then. */
 async function drawn(view: Locator): Promise<number> {
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
-  return view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect().height);
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  return view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!.getBoundingClientRect().height);
 }
 const readout = (view: Locator) => view.locator(".readout");
 const notice = (view: Locator) => view.locator('[part="notice"]');
@@ -379,7 +379,7 @@ async function revealedAtTheFoot(page: Page, tap: boolean): Promise<{ plot: numb
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   return view.evaluate((v) => {
-    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
     const p = v.shadowRoot!.querySelector(".panel")!.getBoundingClientRect();
     return { plot: [Math.round(c.top), Math.round(c.bottom)], panel: Math.round(p.top), screen: window.innerHeight };
   });
@@ -645,7 +645,7 @@ async function openWith(page: Page, channels: string): Promise<Locator> {
 async function laneInk(view: Locator, f0 = 0, f1 = 1): Promise<{ ink: [number, number] | null; dpr: number; words: number }> {
   return view.evaluate(
     (v, [f0, f1, words]) => {
-      const canvas = v.shadowRoot!.querySelector("canvas")!;
+      const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
       const dpr = canvas.width / canvas.getBoundingClientRect().width;
       // The lane sits 2 px below the 24 px axis, its first sub-lane 2 px below that, 18 px tall.
       const y0 = Math.round(28 * dpr);
@@ -802,7 +802,7 @@ test("the view and inset follow pixel ratio changes at the same CSS size", async
   }));
   await drawn(page.locator("#ratio"));
   const initial = await sizes();
-  expect(initial).toHaveLength(2);
+  expect(initial).toHaveLength(3);
   // CDP changes the ratio silently until a viewport change makes Chromium evaluate media queries.
   const cdp = browserName === "chromium" ? await page.context().newCDPSession(page) : null;
   for (const ratio of [1.5, 1, 2]) {
