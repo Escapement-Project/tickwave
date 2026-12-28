@@ -4,6 +4,8 @@
 
 mod text;
 
+pub use text::says;
+
 use std::io::{self, BufWriter, IsTerminal, Write};
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
@@ -28,7 +30,7 @@ use crate::words::{Values, json};
 use crate::{EdgesArgs, TARGET};
 
 /// How much is read at a time. Its blocks are left out of the cache, as each is read once.
-const BATCH: Budget = Budget {
+pub const BATCH: Budget = Budget {
     items: 4096,
     block_bytes: u32::MAX,
     keep: false,
@@ -453,19 +455,7 @@ fn lines<'a>(
     for (c, which) in channels {
         let place = rec.known(c)?;
         let cursor = DigitalCursor::seek(rec, c, span.start, &BATCH, cancel)?;
-        let mut first = Vec::new();
-        cursor.clone().next(
-            rec,
-            span.start.saturating_add(1),
-            &BATCH,
-            cancel,
-            &mut first,
-        )?;
-        let starts = match first.first() {
-            _ if place.start() >= place.end() => None,
-            Some(seen @ (Seen::Known { .. } | Seen::Unknown { .. })) => level(seen),
-            _ => cursor.level(),
-        };
+        let starts = starts(rec, c, &cursor, span.start, cancel)?;
         lines.push(Line {
             channel: c,
             name: &rec.channels()[c].name,
@@ -483,6 +473,24 @@ fn lines<'a>(
         cursors.push(cursor);
     }
     Ok((lines, cursors))
+}
+
+/// The level of channel `c` at tick `start`, which `cursor` stands at, before an edge that lies there.
+pub fn starts(
+    rec: &Recording,
+    c: usize,
+    cursor: &DigitalCursor,
+    start: i64,
+    cancel: &AtomicBool,
+) -> Result<Option<bool>, Error> {
+    let (place, mut first) = (rec.known(c)?, Vec::new());
+    let until = start.saturating_add(1);
+    (cursor.clone()).next(rec, until, &BATCH, cancel, &mut first)?;
+    Ok(match first.first() {
+        _ if place.start() >= place.end() => None,
+        Some(seen @ (Seen::Known { .. } | Seen::Unknown { .. })) => level(seen),
+        _ => cursor.level(),
+    })
 }
 
 /// The source tick of channel `c`'s last edge before tick `start`, where it's known from there to
@@ -511,7 +519,7 @@ fn edge_before(
 }
 
 /// The level from an observation on.
-fn level(seen: &Seen) -> Option<bool> {
+pub fn level(seen: &Seen) -> Option<bool> {
     match *seen {
         Seen::Edge(e) => Some(e.level),
         Seen::Known { level, .. } => Some(level),

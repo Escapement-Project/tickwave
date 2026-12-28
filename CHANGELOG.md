@@ -271,7 +271,8 @@ after it were read one to the left.
 `tickwave measure` times a clock's periods, how long after one channel's edges another's come, and how
 long an analog channel takes from one value to another. It gives the shortest, the median, the longest
 and the mean, says so where no one of them stands for the rest, and lists each length with where it first
-comes. `tickwave viewing` ends with the commands that ask more of what you've selected.
+comes. `--level-of BUSY` has them in two rows, those that begin with BUSY low and those with it high.
+`tickwave viewing` ends with the commands that ask more of what you've selected.
 
 `tickwave render --lengths LOG` draws a row under a channel with a dot for each of its pulses: where it
 starts, and how long it lasts. In a long capture of a busy line, a single bad pulse shows below the

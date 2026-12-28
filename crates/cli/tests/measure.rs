@@ -77,7 +77,7 @@ fn a_clocks_periods_are_rise_to_rise() {
     let end = 1365;
     assert_eq!(
         all.asked,
-        json!({"channel": "CLK", "edge": "rise", "after": null, "between": null, "span": [0, end]})
+        json!({"channel": "CLK", "edge": "rise", "after": null, "between": null, "level_of": null, "span": [0, end]})
     );
     let class = |count, long, first| json!({"count": count, "least": long, "most": long, "median": long, "total": count * long, "first": first});
     assert_eq!(
@@ -140,6 +140,102 @@ fn a_delay_is_from_the_last_edge_of_the_other_channel() {
     let falls = whole(&[&file, "D:fall", "--after", "CLK:edge"]);
     assert_eq!(falls.asked["after"]["edge"], "edge");
     assert_eq!(figures(&falls.rows[0]), json!([3, 10, 12, 20, 14]));
+}
+
+/// Delays told apart by the level another channel has where each begins: a row for each level, and one for
+/// those where it isn't known. One that changes in the same tick as the edge changes after it.
+#[test]
+fn delays_are_told_apart_by_another_channels_level() {
+    let dir = tempfile::tempdir().unwrap();
+    // IRQ rises every 1000 from 1000 on. ISR answers after 20, but after 300 or 310 where ERASE is
+    // high. ERASE rises with the third IRQ, falls after the fifth, and is lost over the eighth.
+    let mut isr = vec![];
+    for (k, late) in [20, 20, 20, 300, 310, 20, 20, 20].into_iter().enumerate() {
+        let at = 1000 * (k as u64 + 1) + late;
+        isr.extend([at, at + 50]);
+    }
+    let steps: Vec<u64> = isr.windows(2).map(|w| w[1] - w[0]).collect();
+    let file = draw(
+        &dir,
+        json!({
+            "IRQ": {"from": 1000, "wave": [[8, 500, 500]]},
+            "ISR": {"from": 1020, "wave": steps},
+            "ERASE": {"from": 3000, "wave": [2100, 2400, {"lost": [10, 1000, 40]}, 100]},
+        }),
+    );
+    let args = [
+        &*file,
+        "ISR:rise",
+        "--after",
+        "IRQ:rise",
+        "--level-of",
+        "ERASE",
+    ];
+    let all = whole(&args);
+    assert_eq!(all.asked["level_of"], "ERASE");
+    let row = |row: &Value| json!([row["level"], figures(row)]);
+    assert_eq!(
+        all.rows.iter().map(row).collect::<Vec<_>>(),
+        [
+            json!([false, [5, 20, 20, 20, 20]]),
+            json!([true, [2, 300, 300, 310, 305]]),
+            json!([null, [1, 20, 20, 20, 20]]),
+        ]
+    );
+    let told = &all.closing["channels"][2];
+    assert_eq!(
+        (&told["name"], &told["starts"]),
+        (&json!("ERASE"), &json!(false))
+    );
+    let text = said(&args);
+    let row = |level: &str| {
+        let row = text.lines().find(|l| l.starts_with(level)).unwrap();
+        row.split_whitespace().take(3).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(
+        ["low", "high", "?"].map(row),
+        ["low 5 20", "high 2 300", "? 1 20"]
+    );
+    assert!(
+        line(&text, "# ERASE: low at the start, ").is_some(),
+        "{text}"
+    );
+    // Without it they're one row, as before.
+    let one = whole(&args[..4]);
+    assert_eq!((one.rows.len(), one.rows[0].get("level")), (1, None));
+    assert_eq!(one.asked["level_of"], Value::Null);
+    assert_eq!(figures(&one.rows[0]), json!([8, 20, 20, 310, 91.25]));
+    // A clock's periods are told apart too, by the level where each begins.
+    let periods = whole(&[&file, "IRQ", "--level-of", "ERASE", "--window", "0..7500"]);
+    let counts: Vec<&Value> = periods.rows.iter().map(|r| &r["count"]).collect();
+    assert_eq!(
+        counts,
+        [4, 2],
+        "none where the level isn't known, and no row for them"
+    );
+}
+
+/// The level is followed over many reads of the channel, and from a window's start on.
+#[test]
+fn a_level_is_followed_through_a_long_capture() {
+    let dir = tempfile::tempdir().unwrap();
+    // The gate changes after every period, 25 before the next begins.
+    let file = draw(
+        &dir,
+        json!({
+            "CLK": {"from": 100, "wave": [[20_000, 50, 50]]},
+            "GATE": {"from": 75, "wave": [[10_000, 100, 100]]},
+        }),
+    );
+    let counts = |more: &[&str]| -> Vec<Value> {
+        let all = whole(&[&[&file, "CLK", "--level-of", "GATE"], more].concat());
+        all.rows.iter().map(|r| r["count"].clone()).collect()
+    };
+    assert_eq!(counts(&[]), [json!(10_000), json!(10_000)]);
+    // The first begins at 300, where the gate has been high since 275.
+    assert_eq!(counts(&["--window", "250..651"]), [json!(1), json!(2)]);
+    // Here at 200, and the gate has been low since before the window.
+    assert_eq!(counts(&["--window", "180..451"]), [json!(1), json!(1)]);
 }
 
 /// Nothing is measured across lost samples, and how much was left out for them is said.
@@ -794,6 +890,17 @@ fn what_is_not_there_exits_with_5_and_what_cannot_be_told_with_6() {
         (&[ENERGY, "V", "--between", "2V"], 2, "expected LOW..HIGH"),
         (
             &[ENERGY, "V", "--after", "DIO0:rise", volts[0], volts[1]],
+            2,
+            "cannot be used with",
+        ),
+        (&[SWD, "SWCLK", "--level-of", "D"], 5, "no channel \"D\";"),
+        (
+            &[ENERGY, "DIO0", "--level-of", "V"],
+            6,
+            "channel \"V\" is analog: --level-of tells them apart by a digital channel's level",
+        ),
+        (
+            &[ENERGY, "V", "--level-of", "DIO0", volts[0], volts[1]],
             2,
             "cannot be used with",
         ),

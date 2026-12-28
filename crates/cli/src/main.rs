@@ -170,9 +170,10 @@ enum Command {
     ///
     /// CHANNEL alone is timed from each rise to the next, as a clock's periods are, and CHANNEL:fall
     /// from fall to fall. With --after, each of the channel's edges is timed from the other channel's
-    /// edge before it: the two are a pair where no other edge of either kind lies between them. With --between, an analog channel is timed from its last sample
-    /// at one value to its first at the other. One that turns back on the way is counted apart, with how
-    /// far it got.
+    /// edge before it: the two are a pair where no other edge of either kind lies between them. With
+    /// --level-of, those that begin with a third channel low are told apart from those that begin with it
+    /// high. With --between, an analog channel is timed from its last sample at one value to its first at
+    /// the other. One that turns back on the way is counted apart, with how far it got.
     ///
     /// It says how many lengths there are, the shortest, the median and the longest, from where to
     /// where the middle nine tenths of them lie, and the mean of them all, pauses with them. Where no
@@ -452,6 +453,10 @@ struct MeasureArgs {
         allow_hyphen_values = true
     )]
     between: Option<measure::Between>,
+    /// Tell them apart by the level this digital channel has where each begins: just before the edge it
+    /// is timed from. One that changes at the very same time changes after it.
+    #[arg(long, value_name = "CHANNEL", conflicts_with = "between")]
+    level_of: Option<String>,
     /// Print it as JSON, an object a line: the question, each row, and last the `closing`, which only
     /// a whole answer has. Its times are in the recording's ticks. Its keys:
     /// <https://escapement-project.github.io/tickwave/docs/answers.html>
