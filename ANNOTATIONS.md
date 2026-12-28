@@ -57,7 +57,8 @@ feed, whether the file ends its lines in LF or CRLF.
 A file that uses what version 1.1 adds says so, with `format = "tickwave-annotations/1.1"`. Its
 `[[decode]]` tables and its refs to decoded items are described below. A file that overlays
 channels names version 1.2, `format = "tickwave-annotations/1.2"`, for its `[[overlay]]` tables, and
-a file that holds persistence views names version 1.3, for its `[[persistence]]` tables.
+a file that holds persistence views names version 1.3, for its `[[persistence]]` tables. One whose
+`[view]` lists errors that are expected names version 1.4.
 
 ## A generator's file
 
@@ -180,9 +181,19 @@ colour = ["#d9480f", "#ff8a50"]
 | `channels` | The channels a view shows, in this order. Every channel where it is left out. |
 | `start`, `end` | The span a view shows first: times, as annotations' are. The capture's start and end where they are left out. |
 | `colour` | The trace's colour, `"#rrggbb"` or a `[day, night]` pair, under the page's `series` colour. Ink where it is left out. |
+| `expected` | Errors that are no news in this recording, each by what it says, such as `"No answer from 0x50"`. In a file of version 1.4 or later. |
+| `expected_kinds` | Kinds of which every error is no news, each `"<analysis>/<kind>"`, such as `"i2c/nack"`. In a file of version 1.4 or later. |
 
 Each channel is the recording's, a derived channel included, and named once, and `channels` lists
 at least one. The span lies in the capture and ends after it starts. The table takes no other field.
+
+A memory on I2C doesn't answer while it writes, and software asks until it does. A decoder reports
+each of those as an error, because it can't know that they were meant. A view doesn't mark an error
+that is expected, and leaves it out of the errors it counts and lists. It says how many it left out,
+and the item itself still says what happened. An error's words are those a viewer shows for it, of
+whichever analysis, compared as they are written. They are the decoder's, and a later version of one
+may say it otherwise: the error is then marked again. So an entry that fits no error isn't a problem,
+and neither is a kind of an analysis the file doesn't have. Each list holds at most 64.
 
 ## Overlays
 
@@ -617,6 +628,10 @@ a 1.2 file, with a note, and draws each channel in a row of its own.
 Version 1.3 adds `[[persistence]]` tables. A file that names minor version 0, 1 or 2 and holds
 `[[persistence]]` tables is a problem, and its tables aren't read. A 1.2 reader leaves out
 `persistence` in a 1.3 file, with a note, and reads everything else.
+
+Version 1.4 adds `expected` and `expected_kinds` to `[view]`. In a file that names an earlier minor
+version, either is a problem, as a field the table doesn't take is, and the view isn't read. A 1.3
+reader leaves both out of a 1.4 file, with a note, and marks every error.
 
 A tool that writes these files again carries what it doesn't know rather than leaving it out. A
 re-cut and repair carry an annotation's keys and `measure`s they don't know, whatever its file's

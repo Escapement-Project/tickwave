@@ -667,7 +667,7 @@ fn a_note_on_a_programs_note_names_it() {
 fn a_names_empty_fields_are_its_own() {
     let (_dir, recording) = events_copy();
     let path = sidecar::beside(&recording);
-    let hand = (fs::read_to_string(&path).unwrap()).replace("annotations/1\"", "annotations/1.4\"")
+    let hand = (fs::read_to_string(&path).unwrap()).replace("annotations/1\"", "annotations/1.9\"")
         + "\n[[annotation]]\nid = \"quiet\"\nref = \"events/ready\"\nlabel = \"\"\nkind = \"\"\n\
            text = \"\"\nmeasure = { what = \"ripple\", of = \"SWCLK\" }\n";
     fs::write(&path, &hand).unwrap();

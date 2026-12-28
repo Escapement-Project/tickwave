@@ -77,7 +77,8 @@ pub enum Op {
     },
     /// The file's `[view]` table shows `start` to `end`, each the recording's own where it isn't
     /// given, and `channels` in their order: every channel where none are listed, and those the
-    /// file shows where `channels` isn't given. Its `colour` stays, and a table left with nothing
+    /// file shows where `channels` isn't given. `expected` and `expected_kinds` are set where they
+    /// are given, and a file given one names 1.4. Its `colour` stays, and a table left with nothing
     /// goes. A new one stands before the file's first table.
     View {
         #[serde(default)]
@@ -86,6 +87,10 @@ pub enum Op {
         start: Option<Time>,
         #[serde(default)]
         end: Option<Time>,
+        #[serde(default)]
+        expected: Option<Vec<String>>,
+        #[serde(default)]
+        expected_kinds: Option<Vec<String>>,
     },
     /// `file` goes last in the file's `include`, or in a new `include` on a line of its own below
     /// `recording_id`. Every other byte stays, and one that's listed already changes nothing.
@@ -172,8 +177,8 @@ fn annotation_tables(item: &Item) -> Result<&ArrayOfTables, Error> {
     }
 }
 
-fn names(channels: &[String]) -> Value {
-    Value::Array(channels.iter().map(String::as_str).collect::<Array>())
+fn names(texts: &[String]) -> Value {
+    Value::Array(texts.iter().map(String::as_str).collect::<Array>())
 }
 
 fn time(t: &Time) -> Value {
@@ -391,25 +396,7 @@ pub fn edit(text: &str, op: &Op) -> Result<String, Error> {
                 &tables.map_err(|p| Error(p.join("; ")))?,
             )
         }
-        Op::View {
-            channels,
-            start,
-            end,
-        } => {
-            let shown = channels.as_deref().filter(|c| !c.is_empty());
-            let given: Vec<(&str, Value)> = [
-                ("channels", shown.map(names)),
-                ("start", start.as_ref().map(time)),
-                ("end", end.as_ref().map(time)),
-            ]
-            .into_iter()
-            .filter_map(|(k, v)| Some((k, v?)))
-            .collect();
-            view(text, parsed, &layout, &given, |key| match key {
-                "channels" => channels.is_some(),
-                key => key != "colour",
-            })
-        }
+        Op::View { .. } => opens(text, parsed, &layout, op),
     }
 }
 
@@ -478,8 +465,45 @@ fn include(text: &str, parsed: &Document<&str>, file: &str) -> Result<String, Er
     Ok(text[..at].to_owned() + &new + &text[at..])
 }
 
-/// `Op::View`: `parsed`, the file `text`, with its `[view]` table's keys `given`, and without the
-/// others of them that `goes` names.
+/// `Op::View`, which `op` is.
+fn opens(text: &str, parsed: Document<&str>, layout: &Layout, op: &Op) -> Result<String, Error> {
+    let Op::View {
+        channels,
+        start,
+        end,
+        expected,
+        expected_kinds,
+    } = op
+    else {
+        unreachable!("the caller has matched it")
+    };
+    let some = |list: &Option<Vec<String>>| (list.as_deref()).filter(|l| !l.is_empty()).map(names);
+    let given: Vec<(&str, Value)> = [
+        ("channels", some(channels)),
+        ("start", start.as_ref().map(time)),
+        ("end", end.as_ref().map(time)),
+        ("expected", some(expected)),
+        ("expected_kinds", some(expected_kinds)),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| Some((k, v?)))
+    .collect();
+    let later = given.iter().any(|(key, _)| key.starts_with("expected"));
+    let out = view(text, parsed, layout, &given, |key| match key {
+        "channels" => channels.is_some(),
+        "expected" => expected.is_some(),
+        "expected_kinds" => expected_kinds.is_some(),
+        key => key != "colour",
+    })?;
+    if later {
+        at_least(&out, 4, "errors that are expected")
+    } else {
+        Ok(out)
+    }
+}
+
+/// `parsed`, the file `text`, with its `[view]` table's keys `given`, and without the others of them
+/// that `goes` names.
 fn view(
     text: &str,
     parsed: Document<&str>,
@@ -622,30 +646,7 @@ fn decode(
         block += &piece;
     }
     let first = layout.tables.first().map_or(layout.end, |&(s, _)| s);
-    let mut head = text[..first].to_owned();
-    if !tables.is_empty() {
-        let format = parsed.as_table().get("format").and_then(Item::as_value);
-        match format {
-            Some(Value::String(f)) => match minor(f.value()) {
-                Some(0) => {
-                    let span = f.span().expect("a parsed value has a span");
-                    head.replace_range(span, &format!("\"{FORMAT}.1\""));
-                }
-                Some(_) => {}
-                None => {
-                    return Err(Error(format!(
-                        "the file's format is {:?}, not {FORMAT}",
-                        f.value()
-                    )));
-                }
-            },
-            _ => {
-                return Err(Error(format!(
-                    "the file names no format, and [[decode]] tables need \"{FORMAT}.1\""
-                )));
-            }
-        }
-    }
+    let head = text[..first].to_owned();
     let gone: Vec<usize> = ranges.iter().flatten().map(|r| r.start).collect();
     let at = match ranges.first().and_then(|r| r.first()) {
         Some(r) => Some(r.start),
@@ -671,6 +672,35 @@ fn decode(
         place(&mut out);
     }
     out.push_str(&text[layout.end..]);
+    if tables.is_empty() {
+        return Ok(out);
+    }
+    at_least(&out, 1, "[[decode]] tables")
+}
+
+/// The file `text`, naming minor version `least` where it named an earlier one, as `what` needs.
+fn at_least(text: &str, least: u32, what: &str) -> Result<String, Error> {
+    let parsed = Document::parse(text).map_err(|e| Error(e.to_string()))?;
+    let format = parsed.as_table().get("format").and_then(Item::as_value);
+    let Some(Value::String(f)) = format else {
+        return Err(Error(format!(
+            "the file names no format, and {what} need \"{FORMAT}.{least}\""
+        )));
+    };
+    let mut out = text.to_owned();
+    match minor(f.value()) {
+        Some(m) if m < least => {
+            let span = f.span().expect("a parsed value has a span");
+            out.replace_range(span, &format!("\"{FORMAT}.{least}\""));
+        }
+        Some(_) => {}
+        None => {
+            return Err(Error(format!(
+                "the file's format is {:?}, not {FORMAT}",
+                f.value()
+            )));
+        }
+    }
     Ok(out)
 }
 

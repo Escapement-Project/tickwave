@@ -1,16 +1,28 @@
 //! A recording's stored view (ANNOTATIONS.md, "The stored view"): the hand-written file's
 //! `[view]` table, the channels a view of the recording shows and the span it starts at where the
-//! page or host gives neither, and the trace's colour.
+//! page or host gives neither, the trace's colour, and the errors that are no news.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
+use super::persistence::Anchor;
 use super::roles::{Colour, colour_field};
+use super::{FORMAT, minor};
 use crate::header::Header;
 use crate::times::{Time, ticks};
 
 /// The `[view]` table's keys.
-pub(crate) const KEYS: [&str; 4] = ["channels", "start", "end", "colour"];
+pub(crate) const KEYS: [&str; 6] = [
+    "channels",
+    "start",
+    "end",
+    "colour",
+    "expected",
+    "expected_kinds",
+];
+
+/// The most errors a table names as expected by what they say, and the most kinds of them.
+pub const EXPECTED_AT_MOST: usize = 64;
 
 /// The `[view]` table, held to the recording: its times in ticks.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -24,6 +36,12 @@ pub struct View {
     pub end: Option<i64>,
     /// The trace's colour, under a page's own.
     pub colour: Option<Colour>,
+    /// What the errors say that a reader of the recording expects, which a view doesn't mark.
+    #[serde(default)]
+    pub expected: Vec<String>,
+    /// The kinds of which a reader expects every error: each an analysis's id and the kind's name.
+    #[serde(default)]
+    pub expected_kinds: Vec<(String, String)>,
 }
 
 impl View {
@@ -54,17 +72,90 @@ impl View {
         self.colour = colour;
         self
     }
+
+    /// The errors a reader expects, by what they say.
+    #[must_use]
+    pub fn with_expected(mut self, says: Vec<String>) -> Self {
+        self.expected = says;
+        self
+    }
+
+    /// The kinds of which a reader expects every error, each an analysis's id and the kind.
+    #[must_use]
+    pub fn with_expected_kinds(mut self, kinds: Vec<(String, String)>) -> Self {
+        self.expected_kinds = kinds;
+        self
+    }
 }
 
-/// `[view]` as the hand-written file gives it, held to `header`, or every problem with it.
-pub(crate) fn view(v: &Value, header: &Header) -> Result<View, Vec<String>> {
+/// The texts `fields` lists as `key`, each as `read` takes it, with every problem in `problems`.
+fn listed<T>(
+    fields: &Map<String, Value>,
+    key: &str,
+    read: impl Fn(&str) -> Result<T, String>,
+    problems: &mut Vec<String>,
+) -> Vec<T> {
+    let list = match fields.get(key) {
+        None => return vec![],
+        Some(Value::Array(list)) if list.len() <= EXPECTED_AT_MOST => list,
+        Some(Value::Array(list)) => {
+            let n = list.len();
+            problems.push(format!(
+                "view: {key} lists {n}, more than {EXPECTED_AT_MOST}"
+            ));
+            return vec![];
+        }
+        Some(_) => {
+            problems.push(format!("view: {key} is a list of texts"));
+            return vec![];
+        }
+    };
+    let mut out = Vec::new();
+    for v in list {
+        match v.as_str().map(&read) {
+            Some(Ok(t)) => out.push(t),
+            Some(Err(why)) => problems.push(format!("view: {key}: {why}")),
+            None => problems.push(format!("view: {key} is a list of texts")),
+        }
+    }
+    out
+}
+
+/// `expected` and `expected_kinds`, which a file has from version 1.4 on.
+fn errors_expected(
+    fields: &Map<String, Value>,
+    format: &str,
+    problems: &mut Vec<String>,
+) -> (Vec<String>, Vec<(String, String)>) {
+    if let Some(key) = (KEYS[4..].iter()).find(|k| fields.contains_key(**k))
+        && minor(format).is_some_and(|m| m < 4)
+    {
+        problems.push(format!("view: {key} needs format \"{FORMAT}.4\""));
+    }
+    let says = |t: &str| match t {
+        "" => Err("one says nothing".to_owned()),
+        t => Ok(t.to_owned()),
+    };
+    let of_kind = |t: &str| match Anchor::parse(t) {
+        Ok(Anchor::Decoded { analysis, kind }) => Ok((analysis, kind)),
+        _ => Err(format!("{t:?} is not <analysis>/<kind>")),
+    };
+    (
+        listed(fields, "expected", says, problems),
+        listed(fields, "expected_kinds", of_kind, problems),
+    )
+}
+
+/// `[view]` as a hand-written file of `format` gives it, held to `header`, or every problem with it.
+pub(crate) fn view(v: &Value, format: &str, header: &Header) -> Result<View, Vec<String>> {
     let Some(fields) = v.as_object() else {
         return Err(vec!["view: not a table".into()]);
     };
     let mut problems = Vec::new();
     if let Some(key) = fields.keys().find(|k| !KEYS.contains(&k.as_str())) {
         problems.push(format!(
-            "view: unknown field {key:?}; a view takes channels, start, end and colour"
+            "view: unknown field {key:?}; a view takes channels, start, end, colour, expected and \
+             expected_kinds"
         ));
     }
     let channels = match fields.get("channels") {
@@ -120,20 +211,19 @@ pub(crate) fn view(v: &Value, header: &Header) -> Result<View, Vec<String>> {
     } else if to <= from {
         problems.push("view: ends before it starts".into());
     }
-    let colour = match fields.get("colour").map(colour_field) {
-        None => None,
-        Some(Ok(c)) => Some(c),
-        Some(Err(problem)) => {
-            problems.push(format!("view: {problem}"));
-            None
-        }
-    };
+    let colour = fields.get("colour").and_then(|c| {
+        let c = colour_field(c).map_err(|problem| problems.push(format!("view: {problem}")));
+        c.ok()
+    });
+    let (expected, expected_kinds) = errors_expected(fields, format, &mut problems);
     if problems.is_empty() {
         Ok(View {
             channels,
             start,
             end,
             colour,
+            expected,
+            expected_kinds,
         })
     } else {
         Err(problems)

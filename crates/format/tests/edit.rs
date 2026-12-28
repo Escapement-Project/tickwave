@@ -1063,6 +1063,28 @@ fn view_changes_the_table_the_file_has() {
     assert_eq!(viewed(&plain, r#"{"op": "view"}"#), with(""));
 }
 
+/// The errors that are expected are set where the edit gives them, and stay where it doesn't. A file
+/// given some names 1.4, and keeps that once it has none.
+#[test]
+fn view_lists_the_errors_that_are_expected() {
+    let with = |head: &str, view: &str| [head, view, A, B, C, TAIL].concat();
+    let later = HEAD.replace("annotations/1\"", "annotations/1.4\"");
+    assert_ne!(later, HEAD);
+    let op = r#"{"op": "view", "start": 3, "expected": ["No \"answer\""], "expected_kinds": ["i2c/nack"]}"#;
+    let view =
+        "\n[view]\nstart = 3\nexpected = ['No \"answer\"']\nexpected_kinds = [\"i2c/nack\"]\n";
+    let out = viewed(&fixture(), op);
+    assert_eq!(out, with(&later, view));
+    let moved = viewed(&out, r#"{"op": "view", "start": 5}"#);
+    assert_eq!(moved, with(&later, &view.replace('3', "5")));
+    let none = r#"{"op": "view", "expected": [], "expected_kinds": []}"#;
+    assert_eq!(viewed(&moved, none), with(&later, ""));
+    assert_eq!(viewed(&fixture(), none), fixture());
+    let newer = with(&HEAD.replace("annotations/1\"", "annotations/1.7\""), "");
+    assert!(viewed(&newer, op).contains("annotations/1.7\""));
+    refused(&fixture().replace("annotations/1\"", "notes/1\""), op);
+}
+
 /// A table under `[view]`, as a later version may write, stays where it stands, and stays the only
 /// one of its name.
 #[test]
