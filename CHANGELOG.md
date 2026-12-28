@@ -234,9 +234,6 @@ the window, what you selected, the cursors, the channels, and the decoders with 
 run with, saved or not, as tables that `tickwave decode --recipe` takes. It only reads. Once a
 program has asked, an eye beside the recording's name says so, or natively on the toolbar.
 
-`tickwave look` says how far apart the pulses are that it counts together, if one figure doesn't stand
-for them: `1.485 ms (698.8 us to 2.298 ms) × 2,598`, where it had only the first.
-
 `tickwave look` says what each channel of a capture does and what stands out, for a first look at one
 you don't know: its edges, the lengths of its pulses, its bursts or levels, which channel follows
 which, and what's unlike the rest, with the channels whose edges are beside it. Where a line reads as
