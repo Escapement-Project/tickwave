@@ -22,6 +22,7 @@ mod pending;
 pub mod picker;
 mod settings;
 mod style;
+mod switch;
 #[cfg(test)]
 mod tests;
 mod turn;
