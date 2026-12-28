@@ -353,6 +353,8 @@ pub struct Running {
     /// What a reader typed finds (`find_matches`) and the capture's errors (`find_errors`), by `SearchFor`,
     /// where its host asked for them.
     searches: [Option<Search>; 2],
+    /// The errors a reader expects (`expect`): each group in the order it was named.
+    expected: Vec<Common>,
     /// Whether its host fetches the recording's bytes ahead (`DecodeOptions::fetches`).
     fetches: bool,
     /// The analyses as bound, and the registry they bind through: what an alias's channels and
@@ -599,6 +601,7 @@ impl Running {
             listing: None,
             walk: None,
             searches: [None, None],
+            expected: vec![],
             fetches: options.fetches,
             recipe: recipe.clone(),
             registry: registry.clone(),

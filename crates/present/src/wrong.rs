@@ -16,12 +16,17 @@ pub struct Wrong {
     pub apart: Vec<Id>,
 }
 
-/// The errors among `items`, an analysis's by `schema`, for a view that shows its row `row`.
-pub fn wrong(schema: &Schema, items: &BTreeMap<Id, Item>, row: usize) -> Wrong {
+/// The errors among `items`, an analysis's by `schema`, for a view that shows its row `row`: those
+/// `is_error` says (`Running::is_error`).
+pub fn wrong(
+    schema: &Schema,
+    items: &BTreeMap<Id, Item>,
+    row: usize,
+    is_error: impl Fn(&Item) -> bool,
+) -> Wrong {
     let mut wrong = Wrong::default();
     let on_row = |id: &Id| schema.kind(id.kind).is_some_and(|k| k.row == row);
-    let is_error = |i: &&Item| schema.kind(i.id.kind).is_some_and(|k| k.error);
-    for error in items.values().filter(is_error) {
+    for error in items.values().filter(|i| is_error(i)) {
         match error
             .parent
             .filter(|id| on_row(id) && items.contains_key(id))
@@ -59,7 +64,8 @@ mod tests {
         let items = bound.host.store(a).items();
         let says = |id: &Id| crate::heading(schema, &Labels::default(), items, &items[id]);
         let row = row.unwrap_or(schema.lead);
-        let wrong = wrong(schema, items, row);
+        let is_error = |i: &Item| schema.kind(i.id.kind).is_some_and(|k| k.error);
+        let wrong = wrong(schema, items, row, is_error);
         (
             (wrong.items.iter())
                 .map(|(id, by)| format!("{}: {}", says(id), says(by)))

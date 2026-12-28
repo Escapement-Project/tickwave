@@ -4941,6 +4941,26 @@ fn the_errors_rows_name_their_analysis() {
     assert_eq!(found["rows"][0], page["rows"][0]);
 }
 
+/// Errors that a reader expects have no rows, and the page still hears how many came by.
+#[test]
+fn errors_a_reader_expects_have_a_group_and_no_rows() {
+    let (served, held, mut s) =
+        errors_of(&faulted(600, &[100, 400]), &twice(), BindWith::default());
+    errors_over(&mut s, &held, &served.bytes);
+    let page = |s: &Session| s.found(Errors, Narrowed::default(), 0..100, None);
+    let all = page(&s);
+    assert_eq!(all["total"], 4);
+    let of = &all["groups"][0]["of"];
+    s.expect(serde_json::from_value(of.clone()).unwrap(), true);
+    let none = page(&s);
+    assert_eq!((&none["total"], &none["rows"]), (&json!(0), &json!([])));
+    let group = json!([{"of": of, "count": 4, "expected": true}]);
+    assert_eq!(none["groups"], group);
+    s.expect(serde_json::from_value(of.clone()).unwrap(), false);
+    errors_over(&mut s, &held, &served.bytes);
+    assert_eq!(page(&s)["rows"], all["rows"]);
+}
+
 /// A find over every analysis: the rows of both in order of time, with the notes that match among
 /// them, and what narrows them to a kind of one, to the notes, or for the errors to what they say.
 /// The page gives a group back as it came.
@@ -4986,7 +5006,7 @@ fn a_find_over_every_analysis_narrows_to_its_groups() {
     let says = errors["rows"][0]["label"].clone();
     assert_eq!(
         errors["groups"],
-        json!([{"of": {"words": says}, "count": 4}])
+        json!([{"of": {"words": says}, "count": 4, "expected": false}])
     );
     assert_eq!(page(Errors, &json!({"words": says}))["total"], 4);
     assert_eq!(page(Errors, &json!({"words": "none"}))["total"], 0);

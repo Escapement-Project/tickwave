@@ -1084,6 +1084,11 @@ impl Session {
         self.running.find_errors();
     }
 
+    /// A reader `expects` the errors of group `of`, or does no longer (`Running::expect`).
+    pub fn expect(&mut self, of: GroupKey, expects: bool) {
+        self.running.expect(of.into(), expects);
+    }
+
     /// Whether the search `which` waits for the bytes its next piece reads. The errors don't while
     /// the window, the List or the find reads, which the worker fetches for first.
     pub fn search_waits(&self, which: SearchFor) -> bool {
@@ -1135,7 +1140,8 @@ impl Session {
     /// Rows `rows` of the search `which`, in order of time: each an item as `list` gives one, with
     /// the place of its `analysis`, or a `note` by its place among those the find was given. Those
     /// that `narrowed` leaves, `total` in all, and which `row` the item `at` is. `groups` are what a
-    /// view may narrow them to, each with its count of all there are (`Search::groups`), and
+    /// view may narrow them to, each with its count of all there are, and whether a reader
+    /// expects those errors, so that no row has them (`Search::groups`), and
     /// `stretch` what the rows' small traces cover, `[before, length]` (`Search::stretch`). `line`
     /// is what stands over a find's rows. Null where there is no such search.
     pub fn found(
@@ -1184,7 +1190,7 @@ impl Session {
         });
         let groups = s.groups().iter();
         let groups: Vec<Json> = groups
-            .map(|g| json!({"of": GroupKey::from(&g.of), "count": g.count}))
+            .map(|g| json!({"of": GroupKey::from(&g.of), "count": g.count, "expected": g.expected}))
             .collect();
         let line = (which == SearchFor::Find).then(|| r.find_line(shown.len()));
         let page = json!({
