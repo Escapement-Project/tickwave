@@ -47,7 +47,7 @@ async function merging(page: Page): Promise<Locator> {
   await page.locator("#files").setInputFiles(["identify-swd.tickwave", "identify-swd.annotations.toml", "identify-swd.swd.jsonl"].map((f) => join(FIXTURES, f)));
   await expect(page.locator("#name")).toBeVisible();
   await page.locator("#add-files").setInputFiles(join(FIXTURES, "energy.tickwave"));
-  await expect(page.locator("#channels tr.input")).toHaveCount(2);
+  await expect(page.locator(".take-head")).toHaveCount(2);
   const view = page.locator("tickwave-view");
   await expect(view).toHaveAttribute("shaping", "");
   await drawn(view);
@@ -61,13 +61,13 @@ test("a recording added merges with the one shown, each under its head, lined up
     ["energy.tickwave", ["V", "I", "range", "under_range", "DIO0", "P"]],
   ]);
   // P, derived from I and V, has no row of its own: it comes with them.
-  await expect(page.locator("#channels tr[data-source]")).toHaveCount(7);
+  await expect(page.locator(".take-row[data-source]")).toHaveCount(7);
   const align = page.getByLabel("Align energy.tickwave by");
   await align.fill("1 ms");
   await align.press("Tab");
   expect((await view.evaluate((v) => (v as unknown as Grouped).aligns))["energy.tickwave"]).toBe(12_000_000);
   await page.getByLabel("Take under_range").uncheck();
-  await expect(view).toHaveAttribute("channels", "SWCLK SWDIO V I P range DIO0");
+  await expect(view).toHaveAttribute("channels", "SWCLK SWDIO V I P range under_range DIO0");
   // A channel's move goes to the merge in its own instrument's ticks: 1 µs is 12,000 merged ticks,
   // and 96 of the energy fixture's 96 MHz ones.
   const move = page.getByLabel("Move DIO0 by");
@@ -97,7 +97,7 @@ test("a recording added merges with the one shown, each under its head, lined up
   await expect(view).not.toHaveAttribute("shaping");
   await factsSay(page, "Written", "merged in");
   await fromName(page, "Shape again");
-  await expect(page.locator("#channels tr.input")).toHaveCount(2);
+  await expect(page.locator(".take-head")).toHaveCount(2);
   await expect(page.getByLabel("Take under_range")).not.toBeChecked();
   await drawn(page.locator("tickwave-view"));
   expect((await page.locator("tickwave-view").evaluate((v) => (v as unknown as Grouped).aligns))["energy.tickwave"]).toBe(12_000_000);
@@ -155,7 +155,7 @@ test("an alignment that doesn't read marks its field aria-invalid=\"true\"; put 
 test("Remove takes a recording out, and with one left the page shows it alone", async ({ page }) => {
   await merging(page);
   await page.getByRole("button", { name: "Remove energy.tickwave" }).click();
-  await expect(page.locator("#channels tr.input")).toHaveCount(0);
+  await expect(page.locator(".take-head")).toHaveCount(0);
   const view = page.locator("tickwave-view");
   await drawn(view);
   await expect(view).not.toHaveAttribute("shaping");
@@ -169,17 +169,17 @@ test("a capture added converts whole first, and a capture being shaped takes a r
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
   await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
   // The capture's table, as converted, carries over as its rows in the merge.
-  const first = page.locator("#channels tr[data-source]").first();
+  const first = page.locator(".take-row[data-source]").first();
   const name = await first.getAttribute("data-source");
   await first.locator("input.name").fill("RENAMED");
   await page.locator("#add-files").setInputFiles(join(FIXTURES, "middle-gap.tickwave"));
-  await expect(page.locator("#channels tr.input")).toHaveCount(2);
-  await expect(page.locator(`#channels tr[data-source="${name}"] input.name`)).toHaveValue("RENAMED");
-  await expect(page.locator("#channels tr.input th").first()).toContainText("demo-logic.vcd");
+  await expect(page.locator(".take-head")).toHaveCount(2);
+  await expect(page.locator(`.take-row[data-source="${name}"] input.name`)).toHaveValue("RENAMED");
+  await expect(page.locator(".take-head").first()).toContainText("demo-logic.vcd");
   // Adding a capture to the merge converts it, and it joins as a third recording.
   await page.locator("#add-files").setInputFiles(join(DATA, "import/marker.vcd"));
-  await expect(page.locator("#channels tr.input")).toHaveCount(3, { timeout: 30_000 });
-  await expect(page.locator("#channels tr.input th").nth(2)).toContainText("marker.vcd");
+  await expect(page.locator(".take-head")).toHaveCount(3, { timeout: 30_000 });
+  await expect(page.locator(".take-head").nth(2)).toContainText("marker.vcd");
 });
 
 test("a capture left alone by Remove doesn't take the notes of the one removed", async ({ page }) => {
@@ -197,9 +197,9 @@ test("a capture left alone by Remove doesn't take the notes of the one removed",
   await fromName(page, "Shape again");
   await expect(view).toHaveAttribute("shaping", "");
   await page.locator("#add-files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
-  await expect(page.locator("#channels tr.input")).toHaveCount(2, { timeout: 30_000 });
+  await expect(page.locator(".take-head")).toHaveCount(2, { timeout: 30_000 });
   await page.getByRole("button", { name: "Remove demo-logic" }).click();
-  await expect(page.locator("#source")).toHaveText("demo-mixed.sr");
+  await expect(page.locator("#save-as")).toHaveValue("demo-mixed");
   await expect(save).toBeFocused({ timeout: 30_000 });
   await about(page);
   await expect(inName(page, "Order the notes in the file")).toHaveCount(0);
@@ -220,9 +220,9 @@ test("a capture added says what its reader left out, by the capture's name, and 
   const problem = page.locator("#problem");
   await expect(problem).toContainText("uneven.csv has no channels tickwave can take.");
   await expect(problem).toContainText("A: its samples do not lie evenly in time");
-  await expect(page.locator("#channels tr.input")).toHaveCount(0);
+  await expect(page.locator(".take-head")).toHaveCount(0);
   await page.locator("#add-files").setInputFiles(table("scope.csv", "0,1.5,0\n1,2.5,1\n5,1.5,1\n9,2.5,0\n"));
-  await expect(page.locator("#channels tr.input")).toHaveCount(2, { timeout: 30_000 });
+  await expect(page.locator(".take-head")).toHaveCount(2, { timeout: 30_000 });
   await expect(page.locator("#skipped")).toHaveText("Left out: A in scope.csv: its samples do not lie evenly in time, and an analog channel's have to.");
 });
 
@@ -243,7 +243,7 @@ test("an export whose files start at different times says so, alone and added to
   await page.locator("#files").setInputFiles(join(FIXTURES, "middle-gap.tickwave"));
   await expect(page.locator("#name")).toBeVisible();
   await page.locator("#add-files").setInputFiles(["digital_3_0.bin", "digital_4_0.bin"].map((f) => join(export_, f)));
-  await expect(page.locator("#channels tr.input")).toHaveCount(2, { timeout: 30_000 });
+  await expect(page.locator(".take-head")).toHaveCount(2, { timeout: 30_000 });
   await expect(skipped).toHaveText(new RegExp(`^In .+, ${says.replaceAll(".", "\\.")}$`));
 });
 
@@ -310,7 +310,7 @@ test("a merged recording's lost span moves with it, by its alignment field and b
   await page.locator("#files").setInputFiles(join(FIXTURES, "energy.tickwave"));
   await expect(page.locator("#name")).toBeVisible();
   await page.locator("#add-files").setInputFiles(analyser);
-  await expect(page.locator("#channels tr.input")).toHaveCount(2);
+  await expect(page.locator(".take-head")).toHaveCount(2);
   const view = page.locator("tickwave-view");
   await drawn(view);
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(108_000_000, 168_000_000));
@@ -343,7 +343,7 @@ test("a merged recording's lost span moves with it, by its alignment field and b
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test("the merge's table stacks each channel's fields and wraps each head, so the page doesn't scroll sideways", async ({ page }) => {
+  test("a merge's rows and heads keep their fields on the screen, and so does a channel's sheet", async ({ page }) => {
     const dir = scratch("tickwave-narrow-");
     const analyser = join(dir, "analyser.tickwave");
     tickwave(["merge", join(FIXTURES, "energy.tickwave"), join(FIXTURES, "identify-swd.tickwave"), "--channel", "1:DIO0", "--channel", "2:SWCLK", "--channel", "2:SWDIO", "--align", "1=1.5ms", "--title", "analyser", "-o", analyser]);
@@ -351,17 +351,17 @@ test.describe("on a phone", () => {
     await page.locator("#files").setInputFiles(join(FIXTURES, "energy.tickwave"));
     await expect(page.locator("#name")).toBeVisible();
     await page.locator("#add-files").setInputFiles(analyser);
-    await expect(page.locator("#channels tr.input")).toHaveCount(2);
+    await expect(page.locator(".take-head")).toHaveCount(2);
     await drawn(page.locator("tickwave-view"));
     const widths = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, page: innerWidth }));
     expect(widths.scroll).toBeLessThanOrEqual(widths.page);
-    // Every field and button in the table is on the page, each field under its column's name.
-    const rights = await page.locator("#channels input, #channels button").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
+    // Every field and button of the rows is on the page.
+    const rights = await page.locator(".take-row input, .take-row button, .take-head input, .take-head button, #channel input").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
     expect(rights.length).toBeGreaterThan(0);
     expect(Math.max(...rights)).toBeLessThanOrEqual(widths.page);
     await openTimes(page, "analyser/DIO0");
     await expect(page.getByLabel("Move analyser/DIO0 by")).toBeVisible();
-    const after = await page.locator("#channels input, #channels button").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
+    const after = await page.locator(".take-row input, .take-row button, .take-head input, .take-head button, #channel input").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
     expect(Math.max(...after)).toBeLessThanOrEqual(widths.page);
     const said = await page.getByLabel("Move analyser/DIO0 by").evaluate((f) => f.parentElement!.firstChild!.textContent);
     expect(said).toBe("Moved by");
@@ -377,11 +377,12 @@ test("a recording's grip snaps it onto the other's edges when let go within 24 p
   await page.locator("#files").setInputFiles(join(FIXTURES, "energy.tickwave"));
   await expect(page.locator("#name")).toBeVisible();
   await page.locator("#add-files").setInputFiles(join(dir, "copy.tickwave"));
-  await expect(page.locator("#channels tr.input")).toHaveCount(2);
-  for (const tr of await page.locator("#channels tr[data-source]").all()) if (!(await tr.getAttribute("data-source"))!.endsWith("DIO0")) await tr.locator("input.take").uncheck();
+  await expect(page.locator(".take-head")).toHaveCount(2);
+  for (const tr of await page.locator(".take-row[data-source]").all()) if (!(await tr.getAttribute("data-source"))!.endsWith("DIO0")) await tr.locator("input.take").uncheck();
   const view = page.locator("tickwave-view");
-  // Room to drag the grip to the left: Firefox tells of no move past the window's edge.
-  await page.addStyleTag({ content: "#view { position: relative; left: 80px; }" });
+  // Room to drag the grip to the left, and the plot's right edge in the window: Firefox tells of no
+  // move past the window's edge.
+  await page.addStyleTag({ content: "#view { position: relative; left: 80px; width: calc(100% - 90px); }" });
   await drawn(view);
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(0, 800_000));
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());

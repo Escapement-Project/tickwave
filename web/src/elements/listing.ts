@@ -12,6 +12,8 @@ const WIDE = { at: 860, column: 232 } as const;
 const BESIDE_AT = 640;
 const COLUMN = 176;
 const BAND = 22;
+/** A band that fields a finger can press stand in. */
+const GIVEN_BAND = 42;
 const OVER_COLUMN = 10;
 
 /** What the rows are made from. Channels are by their place in the recording. */
@@ -33,6 +35,9 @@ export interface Listing {
    * has asked for the rest of its rows. */
   readonly cited: { readonly analysis: string; readonly lane: number; readonly all: boolean } | null;
   readonly wires: boolean;
+  /** Where the page writes the channels' names itself (capture.ts): what long ones add to the names
+   * column, CSS px. */
+  readonly given: number | null;
   /** The plot's width, and the view's: the panel opening beside the plot takes from the plot's, and
    * leaves the names column as wide as it was. */
   readonly width: number;
@@ -106,8 +111,8 @@ export function listOf(from: Listing): Listed {
       rows,
       folded: tops.flatMap((top) => rowsIn(top, { ...open, analyses: new Set() })),
       heads: new Map(heads),
-      column: !wide ? OVER_COLUMN : from.view >= WIDE.at ? WIDE.column : COLUMN,
-      band: wide ? 0 : BAND,
+      column: !wide ? OVER_COLUMN : from.given !== null ? WIDE.column + from.given : from.view >= WIDE.at ? WIDE.column : COLUMN,
+      band: wide ? 0 : from.given !== null ? GIVEN_BAND : BAND,
       moving: null,
     },
     blocks: tops.map((top) => ({ channels: wiresOf(top, table).map((w) => channels[w]), group: groupOf(top) })),

@@ -26,8 +26,15 @@ export async function fromItemMenu(view: Locator, label: string | RegExp): Promi
 /** On the Open page, the item `label` of the menu of `place` taken. */
 export const fromPageMenu = (page: Page, place: string, label: string | RegExp) => fromMenu(page.locator("body"), place, label);
 
-/** On the Open page, channel `channel`'s Time opened, which holds its exact times. */
+/** On the Open page, the names of a capture's channels in the capture, as their rows stand. */
+export const rowOrder = (page: Page) =>
+  page.locator(".take-row").evaluateAll((es) => [...es].sort((a, b) => a.getBoundingClientRect().y - b.getBoundingClientRect().y).map((e) => (e as HTMLElement).dataset.source!));
+
+/** On the Open page, the sheet of channel `channel` opened at its row, which holds its exact times.
+ * Another's may stand over the row, and is shut first. */
 export async function openTimes(page: Page, channel: string): Promise<void> {
-  const b = page.getByRole("button", { name: `Time of ${channel}`, exact: true });
-  if ((await b.getAttribute("aria-expanded")) !== "true") await b.click();
+  const own = page.locator(`.take-row[data-source="${channel}"] .own`);
+  if ((await own.getAttribute("aria-expanded")) === "true") return;
+  if (await page.locator("#channel").isVisible()) await page.keyboard.press("Escape");
+  await own.click();
 }

@@ -8,7 +8,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { rowMiddle, unfold } from "./rows.ts";
 import { about, entry, factsSay } from "./corner.ts";
-import { fromMenu, openTimes } from "./menus.ts";
+import { openTimes, rowOrder } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -524,7 +524,7 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   // A grip's keys move it, and the table shows where to.
   await view.locator(".grip").nth(1).focus();
   await page.keyboard.press("ArrowUp");
-  await expect(page.locator("#channels tr[data-source]").first()).toHaveAttribute("data-source", "digital_3_1");
+  await expect.poll(async () => (await rowOrder(page))[0]).toBe("digital_3_1");
   // Every channel to A to B, each in its own time.
   await show(view, 376_700_000, 376_760_000);
   const box = (await view.locator(".plot canvas").boundingBox())!;
@@ -533,18 +533,22 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await page.mouse.move(box.x + box.width * 0.6, box.y + 12, { steps: 6 });
   await page.mouse.up();
   const sel = (await view.evaluate((v) => (v as unknown as { selection: { start: number; end: number } }).selection))!;
-  await fromMenu(view, "cursor-tools", "Keep only A to B of every channel");
+  await view.getByRole("button", { name: "Keep only A to B of every channel" }).click();
+  const order = ["digital_3_1", "digital_3_0", "digital_3_2"];
+  const flags = order.flatMap((c) => ["--channel", `${c}=${c}`]);
   const s = await shape(view);
   expect(s.digital_3_0.keep).toEqual({ from: sel.start, to: sel.end });
   expect(s.digital_3_1.keep).toEqual({ from: sel.start + 40, to: sel.end + 40 });
+  await openTimes(page, "digital_3_1");
   await expect(page.getByLabel("Keep digital_3_1 from")).toHaveValue(`${((sel.start + 40) / 1e6).toFixed(6)} ms`);
+  flags.push("--offset", `digital_3_1=${await moved.inputValue()}`);
   // Over the table, how much of the capture that leaves, in the place of its size.
   await expect(page.locator("#took")).toHaveText(new RegExp(`^Save writes ${((sel.end - sel.start) / 1e3).toFixed(3)} µs of 523\\.\\d+ ms$`));
   // Save converts with the moves, the trims and the order, as the CLI does with the same times.
-  const order = ["digital_3_1", "digital_3_0", "digital_3_2"];
-  const flags = order.flatMap((c) => ["--channel", `${c}=${c}`]);
-  flags.push("--offset", `digital_3_1=${await moved.inputValue()}`);
-  for (const c of order) flags.push("--keep", `${c}=${await page.getByLabel(`Keep ${c} from`).inputValue()}..${await page.getByLabel(`Keep ${c} to`).inputValue()}`);
+  for (const c of order) {
+    await openTimes(page, c);
+    flags.push("--keep", `${c}=${await page.getByLabel(`Keep ${c} from`).inputValue()}..${await page.getByLabel(`Keep ${c} to`).inputValue()}`);
+  }
   const [download] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), page.locator("#save").click()]);
   const saved = readFileSync((await download.path())!);
   expect(saved.equals(cli(["saleae", join(DATA, "saleae/identify-swd"), ...flags])), `the saved recording is the CLI's with ${flags.join(" ")}`).toBe(true);

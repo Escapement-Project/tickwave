@@ -85,6 +85,11 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .corner-name .name { flex: 0 1 auto; min-width: 0; gap: 5px; padding: 0 4px 0 6px; font-weight: 600; }
 .name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .name .ic { width: 13px; height: 13px; }
+/* A capture's: the name to save it as is typed, and its arrow keeps the sheet. */
+.corner-name input { flex: 1 1 0; width: 0; min-width: 0; height: 28px; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--ink); font: inherit; font-weight: 600; }
+.corner-name input[hidden] { display: none; }
+.name.making { padding: 0 6px; }
+.name.making > span { display: none; }
 .name .dot { display: none; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--attention-fill); }
 .name.unsaved .dot { display: block; }
 .mark[hidden] { display: none; }
@@ -151,11 +156,11 @@ button.primary:hover, .button:hover { background: var(--wash); }
 /* What the page has to say: over the recording by its name once one shows, else in the page. */
 .told > * { position: relative; }
 .told .close { position: absolute; right: 4px; top: 4px; }
-.told > :not(.running):not([hidden]) { padding-right: 40px; }
 .told:not(:has(> :not([hidden]))) { display: none; }
-main:has(> .stage:not([hidden])) .told:has(> :not([hidden])) { position: fixed; z-index: 5; box-sizing: border-box; width: 420px; max-width: calc(100vw - 16px); overflow: auto; display: grid; align-content: start; gap: 8px; padding: 1px; font-size: 14px; }
+main:has(> .stage:not([hidden])) .told:has(> :not([hidden])) { position: fixed; z-index: 7; box-sizing: border-box; width: 420px; max-width: calc(100vw - 16px); overflow: auto; display: grid; align-content: start; gap: 8px; padding: 1px; font-size: 14px; }
 main:has(> .stage:not([hidden])) .told > * { margin: 0; padding: 10px 14px; background: var(--raised); border-radius: 8px; box-shadow: inset 0 0 0 1px var(--rule); overflow-wrap: anywhere; }
 main:has(> .stage:not([hidden])) .told > [hidden] { display: none; }
+main .told > :not(.running):not([hidden]) { padding-right: 40px; }
 main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px var(--rule), inset 4px 0 var(--attention-ink); border-left: 0; }
 .told p { margin: 0 0 6px; }
 .told p:last-child { margin: 0; }
@@ -170,6 +175,7 @@ main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px va
   .pop .close, .told .close { width: 40px; height: 40px; }
   .entries button { min-height: 44px; }
   .pop.send .button { min-height: 42px; }
+  .corner-name input { height: 38px; font-size: 15px; }
   main:has(> .stage:not([hidden])) .told { left: 0; right: 0; bottom: 56px; width: auto; max-height: 60dvh; margin: 0 8px; }
 }
 
@@ -179,10 +185,9 @@ main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px va
 .opened tickwave-view::part(summary) { display: none; }
 .opened tickwave-view::part(viewer) { border: 0; border-radius: 0; }
 .opened #view { border-bottom: 1px solid var(--hair); }
-/* The channels' table and the notes' list, the one or the other. */
+/* The notes' list. */
 .side { container: side / inline-size; padding: 14px 16px; }
-.side:not(:has(> .settings:not([hidden], .shut), > .editor:not([hidden]))) { display: none; }
-.settings.shut { display: none; }
+.side:not(:has(> .editor:not([hidden]))) { display: none; }
 .side > .editor { border-top: 0; padding: 0; margin: 0; }
 .side h2 { margin-top: 0; }
 .side > * > .close { float: right; }
@@ -249,54 +254,52 @@ tickwave-view { margin: 12px 0; }
 
 /* The converter. */
 .drop .choose { display: flex; flex-wrap: wrap; gap: 10px; }
-.settings input[type="text"], .settings input[type="number"], .settings textarea { font: inherit; font-size: 15px; color: var(--ink); background: var(--raised); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 8px; max-width: 100%; box-sizing: border-box; }
-.settings #title, .settings textarea { width: min(100%, 32em); }
-.settings input[type="number"] { width: 7em; }
-.settings label { font-size: 15px; }
-.settings details { margin: 0 0 14px; }
-.settings summary { cursor: pointer; font-size: 15px; }
-.channels td { vertical-align: middle; }
-/* A channel's exact times, in a row of their own under it while its Time is open. */
-.channels .time { font-size: 14px; padding: 2px 10px; }
-.channels tr.times[hidden] { display: none; }
-.channels tr.times td { padding: 0 0 8px; }
-.channels tr.times td > div { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px 12px; }
-.channels tr.times label { display: grid; gap: 2px; font-size: 13px; color: var(--ink-2); }
-.channels td:nth-child(3) input { width: 14em; }
-#derive-open { margin: 14px 0 6px; }
-.derive { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 14px; margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--rule); border-radius: 8px; }
-.derive[hidden], .derive [hidden] { display: none; }
-.derive label { display: grid; gap: 2px; font-size: 13px; color: var(--ink-2); }
-.derive input, .derive select { box-sizing: border-box; height: 34px; font: inherit; font-size: 15px; color: var(--ink); background: var(--raised); border: 1px solid var(--rule); border-radius: 6px; padding: 4px 8px; }
-.derive .run { display: flex; gap: 8px; align-items: end; }
-.derive .is { padding-bottom: 6px; }
-.derive .problem { flex: 1 1 100%; margin: 0; }
-.channels td:nth-child(4) input { width: 4.5em; }
-/* In a narrow column, and on a phone, each channel's row stacks: its take box and where it comes
-   from on a line, then its fields, each under its column's name, wrapping as the width allows. The
-   table is never wider than its column. */
-@container side (max-width: 560px) {
-  .channels thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .channels tr[data-source] { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
-  .channels td { padding: 0; border: 0; text-align: left; }
-  .channels td:empty { display: none; }
-  .channels td:nth-child(2) { flex: 1 1 70%; min-width: 0; overflow-wrap: anywhere; }
-  /* The name as wide as there is room, its unit and its Time on its line. */
-  .channels td:nth-child(3) { flex: 1 1 0; min-width: 8em; }
-  .channels td:nth-child(3) input { width: 100%; min-width: 5em; }
-  .channels td:last-child { align-self: end; }
-  .channels td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; color: var(--ink-2); }
+/* The fields of a sheet: each beside its name. */
+.fields { display: grid; gap: 8px; }
+.fields[hidden], .fields [hidden] { display: none; }
+.fields :is(details, .fields) { margin: 0; }
+.fields summary { cursor: pointer; }
+.fields summary + .fields { margin-top: 8px; }
+.fields label { display: grid; grid-template-columns: 8.5em minmax(0, 1fr); align-items: center; gap: 10px; }
+.fields label[for="meta"] { display: block; }
+.fields :is(input, select, textarea), .take-head input { box-sizing: border-box; width: 100%; min-width: 0; height: 30px; padding: 2px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--ink); font: inherit; }
+.fields textarea { height: auto; padding: 6px 8px; }
+.fields .problem { margin: 0; }
+.fields .button { justify-self: start; padding: 5px 12px; font-size: inherit; }
+.times { display: grid; gap: 8px; }
+.times input { font-family: var(--font-figures); }
+/* A capture's channels, each in its row of the view (web/src/elements/capture.ts). */
+.take-row { display: grid; grid-template-columns: 16px calc(var(--own, 28px) + 12px) minmax(0, 76px) minmax(0, 1fr); align-items: center; height: 100%; font-size: 13.5px; line-height: 1.2; color: var(--ink); }
+:is(.take-row, .take-all) input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); }
+.take-row .own { margin: 0 4px 0 8px; padding: 3px 0; border: 0; border-radius: 4px; background: none; color: inherit; font: 600 13px/18px var(--font-figures); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.take-row .own:is(:hover, [aria-expanded="true"]) { background: var(--wash); }
+.take-row :is(.name, input.unit) { box-sizing: border-box; min-width: 0; width: 100%; height: 100%; padding: 0 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--raised); color: var(--ink); font: inherit; }
+.take-row .unit.unit { justify-self: end; width: 52px; }
+.take-row .says { justify-self: end; font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
+.take-row .says.moved { font: 500 11.5px/18px var(--font-figures); color: var(--ink); }
+.take-row.analog { position: relative; }
+.take-row.analog .says { position: absolute; left: calc(var(--own, 28px) + 28px); bottom: 100%; }
+.take-row.off .own { color: var(--ink-2); }
+.take-all { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.take-head { display: flex; align-items: center; gap: 10px; max-width: 100%; font-size: 13px; }
+/* Beside the plot the view writes its name. */
+.take-head b { display: none; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.take-head label { flex: none; display: flex; align-items: center; gap: 6px; color: var(--ink-2); }
+/* A time earlier than recorded, to a tick of a merge's clock: "-27.874876667 ms". */
+.take-head input { width: calc(16ch + 18px); height: 24px; font: 12.5px var(--font-figures); }
+.take-head .button { flex: none; padding: 1px 8px; font-size: 13px; }
+@media (max-width: 640px) {
+  .fields :is(input, select), .fields .button { height: 42px; }
+  .take-row { grid-template-columns: 22px calc(var(--own, 28px) + 12px) minmax(0, 1fr) 88px; font-size: 15px; }
+  :is(.take-row, .take-all) input[type="checkbox"] { width: 22px; height: 22px; }
+  .take-row .unit.unit { width: 60px; }
+  .take-head { width: 100%; }
+  .take-head b { display: block; }
 }
-.channels td:first-child, .channels th:first-child { text-align: center; }
-/* A merge's recording heads its rows: its name, its alignment and Remove, across the table. */
-.channels tr.input th { text-align: left; padding-top: 14px; overflow-wrap: anywhere; }
-.channels tr.input .quiet, .channels tr.input label { font-weight: 400; }
-.channels tr.input label { margin-left: 10px; white-space: nowrap; }
-.channels tr.input .align { width: 9em; margin-left: 4px; }
-.channels tr.input .button { margin-left: 10px; font-size: 14px; padding: 2px 10px; }
-/* Its alignment and Remove keep together, the field narrower on a phone so they fit. */
-.channels tr.input .controls { white-space: nowrap; overflow-wrap: normal; }
-@container side (max-width: 560px) { .channels tr.input .align { width: 6em; } }
+.beneath { font-size: 13px; line-height: 1.45; }
+.beneath p { margin: 0 0 2px; max-width: 70em; }
+.beneath .link { border: 0; padding: 0; background: none; color: var(--ink); font: inherit; text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
+:is(.fields, .take-row, .take-head) [aria-invalid=true] { border-color: var(--fault-ink); }
 .stage.over { outline: 2px dashed var(--ink); outline-offset: 4px; }
 .running progress { width: min(100%, 32em); height: 10px; accent-color: var(--ink); }
 .result { margin-top: 22px; }

@@ -43,6 +43,7 @@ const listing = (over: Partial<Listing> = {}): Listing => ({
   shown,
   groups: new Map(),
   analyses,
+  given: null,
   order: null,
   open: new Set(),
   cited: null,

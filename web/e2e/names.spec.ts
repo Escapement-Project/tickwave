@@ -113,7 +113,7 @@ test("channels whose names hold spaces show, in the order a page or a reader put
   await page.locator("#files").setInputFiles(file("gap.tickwave"));
   await expect(page.locator("#name")).toBeVisible();
   await page.locator("#add-files").setInputFiles(file("gap (1).tickwave"));
-  await expect(page.locator("#channels tr.input")).toHaveCount(2);
+  await expect(page.locator(".take-head")).toHaveCount(2);
   const view = page.locator("tickwave-view");
   const rows = () => view.locator('[part="row-handle"]').evaluateAll((hs) => hs.map((h) => h.getAttribute("aria-label")!.replace("Height of ", "")));
   await expect.poll(rows).toEqual(["A", "B", "gap (1)/A", "gap (1)/B"]);

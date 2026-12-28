@@ -270,14 +270,20 @@ beginning.
 
 ![The Open page on identify-swd's Saleae export, converted: its name in the corner with Save beside it, the view of SWCLK and SWDIO, each with a grip at the left of its name, and beside it the list of the export's channels, each with its name and its Time. digital_3_0 is named SWCLK and digital_3_1 SWDIO, and digital_3_2, with 0 edges, is left out](img/converter/convert-day.webp)
 
-What you'd type as an option is in the list of channels: which to take, their names and units, and
-the title. For [a sensor, a power or a difference](#a-current-a-power-or-a-difference), press Add a
-channel worked out from these. If an export doesn't say its sample rate, there's a field for it, and
-you can leave that empty to have it worked out.
+What you'd type as an option is at the rows. Untick a channel to leave it out, and its row goes
+pale. Type its name beside the one it has in the capture, and an analog channel's unit after that.
+Each row says how many edges the channel has, so you can see which ones never moved. The box over
+the rows takes all of them, or none.
 
-Save writes the recording, with the same code as the command has in it. It then opens in place of
-the capture. Shape again, under the recording's name, takes you back to the capture with your
-settings as they were.
+The rest is under the ▾ beside the recording's name: the title, and under Encoding how hard the file
+is packed and facts of your own. For [a sensor, a power or a
+difference](#a-current-a-power-or-a-difference), choose Add a channel worked out from these… there.
+If an export doesn't say its sample rate, a line under the rows tells you, and Give it… leads to the
+field for it. You can leave that empty to have it worked out.
+
+Type what the file should be called in the corner, and press Save. It's written with the same code
+as the command has in it, and opens in place of the capture. Shape again, under the recording's
+name, takes you back to the capture with your settings as they were.
 
 ### Moving and trimming in the view
 
@@ -287,18 +293,23 @@ settings as they were.
   enough to see edges, it catches on another row's edge as it gets near. Hold Alt to stop it doing
   that.
 - **Put it on another row** by dragging the grip up or down.
-- **Trim it** by dragging the bar at either end of its data. The rest fades, and nothing is gone
-  until you save. Escape takes back the last trim.
-- **Trim all of them at once** by dragging along the time axis over what you want to keep, then
-  pressing the scissors between the flags. Press them again to put back what was there.
-- **Type an exact time** under Time, in the list.
+- **Trim the capture** by dragging the thick bar at either end of the strip. It catches on edges, and
+  Alt stops that too. What goes is hatched on the strip, and nothing is gone until you save. Escape
+  takes back the last trim.
+- **Trim to A and B** by putting [the two cursors](viewer.md#between-two-points) around what you want
+  to keep, then pressing the scissors between their flags. Press them again to put back what was
+  there.
+- **Trim one channel** by pressing its name. Its row then has a bar at either end of its data, which
+  you drag in the same way.
+- **Type an exact time** over the one at either end of the strip. A channel's name has its own: how
+  far it's moved, and what's kept of it.
 
 ### Setting it up like the last one
 
 If you capture the same board again, you don't have to name everything a second time. Press the
 capture's name, choose Take names and decoders from a recording…, and pick one you saved before. The
 capture takes over its names, units, order and decoders. It matches channels by what the instrument
-calls them, such as `digital_3`, and the page says how many it knew.
+calls them, such as `digital_3`, and a line under the rows says how many it knew.
 
 ### Notes and decoders on a capture
 
@@ -312,9 +323,9 @@ items their names once you've saved.
 
 Press the capture's name and choose Add a recording to this one…, or drop the file on the view. A
 folder has an entry of its own, Add a Logic 2 export to this one…. Both are then on the same time
-axis. Drag the grip by its name to line it up with the first, or type a time under Aligned by. Save
-then [merges](#merging-recordings) them. If you want a decoder on the result, save first, because
-the page decodes one file at a time.
+axis, each under a line of its own. Drag the grip there to line it up with the first, or type a time
+in Aligned by. Remove, in the same line, takes it out again. Save then [merges](#merging-recordings)
+them. If you want a decoder on the result, save first, because the page decodes one file at a time.
 
 ### Large captures
 

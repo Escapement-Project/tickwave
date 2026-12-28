@@ -35,6 +35,15 @@ export const channelAbout = (analog: boolean, n: number | null) => `${analog ? "
  * where it states no unit, or "digital". */
 export const recordingAbout = (analog: boolean, unit: string | null) => (analog ? `analog${unit ? `, ${unit}` : ""}` : "digital");
 
+/** How many edges a channel has, at its row: exact below a million, which its sheet is above it too. */
+export const edgesSaid = (n: number) => (n === 0 ? "still" : n === 1 ? "1 edge" : n < 1e6 ? `${count(n)} edges` : `${(Math.floor(n / 1e5) / 10).toFixed(1)}M edges`);
+
+/** How many of a capture's channels are kept. */
+export const keptSaid = (taken: number, of: number) => `${count(taken)} of ${count(of)} kept`;
+
+/** How far a channel is moved, later or earlier, at its row. */
+export const movedSaid = (ticks: number, tb: Ratio) => `↔ ${ticks < 0 ? "−" : "+"}${timeOf(Math.abs(ticks), tb).replace(" ", "\u00a0")}`;
+
 /** The files and signals the reader left out, each with why; empty where it left none. */
 export const leftOut = (skipped: readonly (readonly [string, string])[]) => (skipped.length ? `Left out: ${skipped.map(([name, why]) => `${name}: ${why}`).join("; ")}.` : "");
 

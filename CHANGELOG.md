@@ -36,8 +36,7 @@ against the table. For Rust hosts, `import::csv` reads one, and `capture::Captur
 it.
 
 Both viewers open CSV files. Choose or drop one, and it converts first, as a VCD file does. A table
-that can't be read says which row and column stopped it, and the list of channels names each column
-left out, with why.
+that can't be read says which row and column stopped it, and each column left out is named, with why.
 
 A time before the start can be written as `--from -1ms` in every command. `decode`, `open`, and the
 `--keep` of `convert` and `merge` took it with an equals sign only.
@@ -61,8 +60,9 @@ The web viewer saves a part of a recording as a recording of its own, as `tickwa
 cursors A and B on its ends and press the scissors between their flags. It has the notes and decoders
 from A to B, even those you haven't saved, and the form says how many notes came along.
 
-In both viewers, what was left out of a capture shows above its list of channels, where it came
-after them, and a capture you add to a merge says what was left out of it too.
+What was left out of a capture shows under its rows in the web viewer, and above its list of channels
+in the native one, where it came after them. A capture you add to a merge says what was left out of it
+too.
 
 Drop a DSView `.dsl` file on either viewer, or give it to a command, and it says how to export one
 that tickwave reads, or what to ask whoever sent it for.
@@ -73,8 +73,19 @@ one says that it's being read, and Cancel stops that.
 
 On the Open page, a recording takes the whole window once it's open. The corner at the upper left has
 its name, which drops down what the recording is and what you can do with it, Save while something
-isn't saved, and Send. A capture's channels and the notes' editor open beside the plot, one at a time,
-and rows that don't fit scroll. On a phone they stay under it.
+isn't saved, and Send. The notes' editor opens beside the plot, under it on a phone, and rows that
+don't fit scroll.
+
+On the Open page, you set up a capture in its rows. Each has a box to take the channel or leave it
+out, the name it gets, its unit and how many edges it has, and a channel you leave out goes pale.
+The list of channels beside the plot is gone. Press a channel's own name to move it or cut it to an
+exact time.
+
+Cut a capture by the bars at the two ends of the strip, or type a time over the one that stands
+there. What goes is hatched. They catch on edges, and Escape takes the last cut back.
+
+Type the name to save under beside Save. The title, the block size and facts of your own are under
+the ▾ there. If Save refuses one of those, it opens at the field.
 
 On a phone, a page with an unsaved capture no longer slides sideways: the bar that trims a channel's
 end stays on the screen.
