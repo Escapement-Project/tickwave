@@ -443,6 +443,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "toml_edit",
  "zip",
  "zmij",
 ]

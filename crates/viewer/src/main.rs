@@ -927,7 +927,13 @@ impl App {
             return;
         };
         let saves = match to {
-            Some(_) => capture.off(Offer::CopyNotes).map_or(Ok(Saves::Notes), Err),
+            Some(to) => {
+                let offer = match to {
+                    Elsewhere::Stretch { .. } => Offer::Trim,
+                    _ => Offer::CopyNotes,
+                };
+                capture.off(offer).map_or(Ok(Saves::Notes), Err)
+            }
             None => capture.to_save(),
         };
         match asked.map_or(saves, Err) {
@@ -1574,6 +1580,9 @@ impl App {
             && let Some((name, contents)) = self.capture.as_mut().and_then(exported)
         {
             self.save_export(ctx, frame, name, contents);
+        }
+        if let Some(to) = self.capture.as_mut().and_then(Capture::take_stretch) {
+            self.save(ctx, frame, Some(to));
         }
         if let Some(serve) = self.capture.as_mut().and_then(Capture::take_serve) {
             match serve.start(ctx) {

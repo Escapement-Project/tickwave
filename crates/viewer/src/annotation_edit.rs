@@ -211,6 +211,8 @@ enum Outcome {
         tables: Vec<Analysis>,
     },
     Copied(PathBuf),
+    /// A stretch saved, and what to say of it.
+    Trimmed(String),
 }
 
 struct Applied {
@@ -1206,6 +1208,7 @@ impl Document {
             Ok(Ok(Outcome::Copied(path))) => {
                 self.notice = Some(format!("Saved {}", path.display()))
             }
+            Ok(Ok(Outcome::Trimmed(said))) => self.notice = Some(said),
             Ok(Ok(Outcome::Applied(applied))) => {
                 let shown = applied.map(|applied| {
                     self.hand = applied.hand;
