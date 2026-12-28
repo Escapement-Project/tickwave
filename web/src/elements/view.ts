@@ -2066,11 +2066,11 @@ export class TickwaveView extends TickwaveElement {
     const sight = (this.#sight = new AbortController());
     const { signal } = sight;
     // The reader's own scroll: the wheel, a finger, the keys that scroll, or a press, as on the
-    // scrollbar.
+    // scrollbar; and a click without one, as a screen reader's, which may open rows.
     const scrolled = (e: Event) => {
       if (!(e instanceof KeyboardEvent) || SCROLL_KEYS.has(e.key)) sight.abort();
     };
-    for (const k of ["wheel", "touchmove", "keydown", "pointerdown"]) addEventListener(k, scrolled, { capture: true, passive: true, signal });
+    for (const k of ["wheel", "touchmove", "keydown", "pointerdown", "click"]) addEventListener(k, scrolled, { capture: true, passive: true, signal });
     const grows = new ResizeObserver(() => this.#toSight());
     signal.addEventListener("abort", () => grows.disconnect());
     try {
