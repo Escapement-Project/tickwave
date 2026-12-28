@@ -287,10 +287,10 @@ impl Session {
     fn part(&self, n: u64) -> Option<(&Part, &Store)> {
         let r = &self.running;
         let there = r.listed() == Some(Listing::Listed);
-        let listed = self.listed.as_ref().filter(|p| p.n == n && there);
+        let listed = (self.listed.as_ref()).filter(|p| p.n == n && there && p.index.current());
         let behind = self.behind.as_ref().filter(|p| p.n == n);
         match (listed, behind) {
-            (Some(p), _) => Some((p, r.listed_store(p.lane())?)).filter(|_| p.index.current()),
+            (Some(p), _) => Some((p, r.listed_store(p.lane())?)),
             (None, Some(p)) => Some((p, r.behind_store(p.lane())?)),
             _ => None,
         }
