@@ -1,36 +1,36 @@
-//! The panel in room of its host's own (`Place::Host`, `Decode::panel`), and what a host reads to
-//! draw a list of the decoders and to bring its panel up.
+//! A shelf that its host draws itself (`DecodedGraph::shelved`), and what a host reads to draw a list
+//! of the decoders and to show an item its own way.
 
 use super::{
-    Decode, DecodeState, Duration, Graph, Harness, Instant, Phase, Place, Queryable, Range, SWD,
-    ViewState, Viewer, Window, decoding, finished, fixture, of_kind, open, palette,
+    Decode, DecodeState, Duration, Graph, Harness, Instant, Phase, Queryable, Range, SWD,
+    ViewState, Viewer, Window, decoding, finished, fixture, listed, of_kind, open, palette,
 };
 use super::{first_row, opened};
 use crate::Step;
 use crate::decode::Bound;
+use crate::shelf::{List, Shelf, ShelfState};
 use egui::accesskit::Role;
-
-/// The host's room: down the right of the window, under a row of its own.
-const ROOM: egui::Rect = egui::Rect {
-    min: egui::pos2(1000.0, 60.0),
-    max: egui::pos2(1400.0, 560.0),
-};
 
 struct Hosted {
     viewer: Viewer,
     state: ViewState,
     decode: Decode,
     decoded: DecodeState,
+    shelf: ShelfState,
     lanes: Vec<usize>,
-    /// Whether the host shows its panel.
+    /// Whether the host draws a shelf.
     open: bool,
     drawn: Option<(crate::Shown, f32)>,
+    /// The shelf's height in each frame that asked for the item's row.
+    brought: Vec<f32>,
+    /// Its height in the last frame.
+    tall: f32,
     /// The host's own control for the first decoder's settings is pressed.
     settings: bool,
 }
 
-/// SWCLK and SWDIO over the first three transfers, decoded, the host's panel shown where `open`.
-fn hosted(open_panel: bool) -> Harness<'static, Hosted> {
+/// SWCLK and SWDIO over the first three transfers, decoded, with a shelf where `shelf`.
+fn hosted(shelf: bool) -> Harness<'static, Hosted> {
     let rec = open();
     let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
     let window = transfers[0].1.start - 10_000..transfers[2].1.end + 10_000;
@@ -44,13 +44,16 @@ fn hosted(open_panel: bool) -> Harness<'static, Hosted> {
         },
         decode: decoding(&ctx, SWD),
         decoded: opened(SWD),
+        shelf: ShelfState::default(),
         lanes,
-        open: open_panel,
+        open: shelf,
         drawn: None,
+        brought: Vec::new(),
+        tall: 0.0,
         settings: false,
     };
     let mut h = Harness::builder()
-        .with_size(egui::vec2(1400.0, 700.0))
+        .with_size(egui::vec2(1000.0, 1100.0))
         .build_ui_state(draw, v);
     frames_until(&mut h, |v| {
         let g = v.decode.lock();
@@ -63,24 +66,28 @@ fn hosted(open_panel: bool) -> Harness<'static, Hosted> {
 
 fn draw(ui: &mut egui::Ui, v: &mut Hosted) {
     let palette = palette();
-    let left = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(ROOM.left(), 700.0));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
-        let r = ui.add(
-            Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+    let room = v.shelf.room(ui.max_rect());
+    let r = ui
+        .scope_builder(egui::UiBuilder::new().max_rect(room.above), |ui| {
+            let graph = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
                 .lanes(&v.lanes)
-                .motion(false)
-                .decoded(&v.decode, &mut v.decoded)
-                .panel(Place::Host { drawn: v.open }),
-        );
-        v.drawn = Graph::shown(&r).map(first_row);
-        if std::mem::take(&mut v.settings) {
-            v.decoded.edit_decoder("swd", &r);
+                .motion(false);
+            ui.add(graph.decoded(&v.decode, &mut v.decoded).shelved())
+        })
+        .inner;
+    let shown = Graph::shown(&r);
+    v.drawn = shown.clone().map(first_row);
+    if std::mem::take(&mut v.settings) {
+        v.decoded.edit_decoder("swd", &r);
+    }
+    if let (true, Some(shown)) = (v.open, shown) {
+        let asks = Shelf::new(&palette, &mut v.shelf, &v.viewer, &shown, r.id)
+            .decoded(&v.decode, &mut v.decoded)
+            .show(ui, room);
+        v.tall = room.shelf.height();
+        if asks.item {
+            v.brought.push(v.tall);
         }
-    });
-    if v.open {
-        ui.scope_builder(egui::UiBuilder::new().max_rect(ROOM), |ui| {
-            v.decode.panel(ui, &mut v.decoded, &palette);
-        });
     }
 }
 
@@ -102,73 +109,76 @@ fn on_track(h: &Harness<'static, Hosted>, item: &Range<i64>) -> egui::Pos2 {
     egui::pos2(shown.plot.start + middle as f32 / per, top + 12.0)
 }
 
-/// The panel is drawn once, in the host's room and filling it, with no control of its own to put it
-/// away: one a graph's own panel had put away shows here too. The names have their controls.
+/// With only the foot of a shelf there, nothing is read of the stores until an item is selected.
+/// Then a step goes to the next, and the shelf comes and has the item at once.
 #[test]
-fn a_panel_in_the_hosts_room_fills_it_and_has_no_control_to_put_it_away() {
-    let mut h = hosted(true);
-    h.state_mut().decoded.panel.collapsed = true;
-    h.run_steps(2);
-    let edge = h.get_by_label("Height of the item selected").rect();
-    let list = h.get_by_role(Role::ListBox).rect();
-    assert_eq!(edge.x_range(), ROOM.x_range(), "the edge goes across it");
-    assert!(ROOM.contains_rect(list), "{list:?}");
-    for sign in ["⇤", "⇥"] {
-        assert!(h.query_by_label(sign).is_none(), "{sign}");
-    }
-    assert!(h.query_by_label("SWD").is_some(), "a name's control");
-    h.state_mut().open = false;
-    h.run_steps(2);
-    let left = h.query_by_role(Role::ListBox);
-    assert!(left.is_none(), "nothing in its place");
-}
-
-/// With the host's panel not shown, nothing is read of the stores until an item is selected. Then a
-/// step goes to the next and the panel, once shown, has the item at once.
-#[test]
-fn a_step_goes_on_while_the_hosts_panel_is_not_shown() {
+fn a_step_goes_on_while_no_shelf_shows() {
     let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
-    let mut h = hosted(false);
+    let mut h = hosted(true);
     h.run_steps(5);
     let near = |h: &Harness<'static, Hosted>, k: usize| {
-        h.state().decoded.panel.neighbours((0, transfers[k].0))
+        h.state().decoded.chosen.neighbours((0, transfers[k].0))
     };
     assert_eq!(near(&h, 1), (None, None), "nothing selected, nothing read");
-    h.state_mut().decoded.panel.selected = Some((0, transfers[0].0));
+    h.state_mut().decoded.chosen.selected = Some((0, transfers[0].0));
     h.run_steps(3);
     assert_eq!(near(&h, 1), (Some(transfers[0].0), Some(transfers[2].0)));
+    assert!(!h.state().shelf.shows());
     let v = h.state_mut();
     assert!(v.decode.can_step(&v.decoded, Step::Next));
-    assert!(!v.decoded.take_picked());
     v.decode.step(&mut v.decoded, Step::Next);
-    assert!(v.decoded.take_picked(), "a step goes to an item");
-    assert_eq!(v.decoded.panel.selected, Some((0, transfers[1].0)));
-    h.state_mut().open = true;
+    assert_eq!(v.decoded.chosen.selected, Some((0, transfers[1].0)));
     h.step();
+    assert!(h.state().shelf.shows(), "a step goes to an item");
     assert!(h.query_by_label("next transfer \u{25b8}").is_some());
 }
 
-/// The span the pointer rests on in the panel is lit on the tracks, and no longer once the host has
-/// put the panel away from under it.
+/// The host is asked for the row of an item gone to once the shelf is as tall as the item makes it,
+/// and not again. One clicked on the plot asks for nothing: its row is under the pointer.
 #[test]
-fn what_the_hosts_panel_lit_goes_out_with_it() {
+fn an_items_row_is_asked_for_at_the_shelfs_full_height() {
+    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
     let mut h = hosted(true);
-    h.state_mut().decoded.panel.text = false;
+    let v = h.state_mut();
+    v.decoded.chosen.selected = Some((0, transfers[0].0));
+    v.shelf.show_item();
+    frames_until(&mut h, |v| {
+        v.decoded
+            .chosen
+            .shown()
+            .is_some_and(|k| k.at == (0, transfers[0].0))
+    });
+    h.run_steps(5);
+    let brought = std::mem::take(&mut h.state_mut().brought);
+    assert_eq!(brought.last(), Some(&h.state().tall), "{brought:?}");
+    h.run_steps(5);
+    assert!(h.state().brought.is_empty(), "asked for again");
+    let at = on_track(&h, &transfers[1].1);
+    super::super::click(&mut h, at);
+    h.run_steps(5);
+    assert_eq!(h.state().decoded.chosen.selected, Some((0, transfers[1].0)));
+    assert!(h.state().brought.is_empty(), "asked for one clicked");
+}
+
+/// The span the pointer rests on in the list is lit on the tracks, and no longer once that is shut
+/// from under it.
+#[test]
+fn what_the_list_lit_goes_out_with_it() {
+    let mut h = hosted(true);
+    let swd = List::Decoder("swd".to_owned());
+    h.state_mut().shelf.open(Some(swd));
+    frames_until(&mut h, |v| listed(&v.decode, 0).is_some());
     h.run_steps(3);
-    let at = h
-        .get_all_by_role(Role::ListBoxOption)
-        .next()
-        .unwrap()
-        .rect();
+    let at = (h.get_all_by_role(Role::ListBoxOption).next().unwrap()).rect();
     h.event(egui::Event::PointerMoved(at.center()));
     h.run_steps(2);
     assert!(
-        h.state().decoded.panel.lit.is_some(),
+        h.state().decoded.chosen.lit.is_some(),
         "lit under the pointer"
     );
-    h.state_mut().open = false;
-    h.step();
-    assert_eq!(h.state().decoded.panel.lit, None);
+    h.state_mut().shelf.open(None);
+    h.run_steps(2);
+    assert_eq!(h.state().decoded.chosen.lit, None);
 }
 
 /// A host is told of each item the reader goes to on the tracks, the one already selected too, and
@@ -176,7 +186,7 @@ fn what_the_hosts_panel_lit_goes_out_with_it() {
 #[test]
 fn a_host_is_told_of_an_item_the_reader_goes_to() {
     let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
-    let mut h = hosted(true);
+    let mut h = hosted(false);
     let click = |h: &mut Harness<'static, Hosted>, at| {
         for pressed in [true, false] {
             h.event(egui::Event::PointerMoved(at));
@@ -191,7 +201,7 @@ fn a_host_is_told_of_an_item_the_reader_goes_to() {
     };
     let at = on_track(&h, &transfers[1].1);
     super::super::right_click(&mut h, at);
-    assert_eq!(h.state().decoded.panel.selected, Some((0, transfers[1].0)));
+    assert_eq!(h.state().decoded.chosen.selected, Some((0, transfers[1].0)));
     assert!(!h.state_mut().decoded.take_picked(), "a right click");
     for case in ["the one selected", "again"] {
         click(&mut h, at);

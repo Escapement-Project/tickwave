@@ -266,8 +266,7 @@ fn swd(dir: &Path) -> PathBuf {
 /// The decoder `named` added in the dialog as it offers it, and in the document.
 fn add_decoder(app: &mut App, ctx: &Context, named: &str) {
     let before = capture(app).decoders().0.len();
-    open_tab(app, Tab::Decoders);
-    press(app, ctx, "Add decoder…");
+    from_menu(app, ctx, "+ Row", "Decoder…");
     let t = std::time::Instant::now();
     while !quiet(app, ctx).iter().any(|(l, _)| l == named) {
         assert!(t.elapsed() < crate::testing::HANGS, "the dialog");
@@ -356,6 +355,23 @@ fn a_decoder_added_is_kept_without_asking() {
     assert!(!capture(&mut app).editing_changed());
 }
 
+/// A recording left with its notes open opens with them open, and has them read.
+#[test]
+fn a_recording_opens_on_the_list_it_was_left_with() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let path = swd(dir.path());
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    assert_eq!(capture(&mut app).shelf_mut().opened(), None);
+    annotations(&mut app, &ctx);
+    drop(app);
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    assert_eq!(capture(&mut app).shelf_mut().opened(), Some(&List::Notes));
+    until(&mut app, &ctx, "the notes' document", |app| {
+        app.capture.as_ref().unwrap().document().is_some()
+    });
+}
+
 /// A decoder the reader changed, kept without a Save: the recording opens with it, its form shows the
 /// recording's own setting beside it, and the Decoders menu puts the recording's back.
 #[test]
@@ -390,11 +406,11 @@ fn a_decoder_kept_is_marked_against_the_recordings() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     };
-    shows(&mut app, "Settings of SWD");
-    press(&mut app, &ctx, "Settings of SWD");
+    shows(&mut app, "SWD");
+    press(&mut app, &ctx, "SWD");
     shows(&mut app, "recording's: 1");
     press(&mut app, &ctx, "Cancel");
-    press(&mut app, &ctx, "More for the decoders");
+    press(&mut app, &ctx, "+ Row");
     press(&mut app, &ctx, "Use the recording's settings");
     until(&mut app, &ctx, "the recording's", |app| {
         !app.capture.as_ref().unwrap().editing_changed()

@@ -70,7 +70,7 @@ fn a_decode_made_again_takes_the_place_of_the_one_drawn() {
     let (mut h, growing, _dir) = showing();
     let first = sent(&h.state().decode);
     assert_eq!(first.len(), 4, "{first:?}");
-    h.state_mut().decoded.panel.selected = Some((0, first[2]));
+    h.state_mut().decoded.chosen.selected = Some((0, first[2]));
     h.run_steps(2);
     *growing.lock().unwrap() = uart_lines(GROWN.0, GROWN.1);
     let later = h.state().decode.again();
@@ -85,24 +85,25 @@ fn a_decode_made_again_takes_the_place_of_the_one_drawn() {
     h.run_steps(3);
     let all = sent(&h.state().decode);
     assert_eq!((all.len(), &all[..4]), (GROWN.0.len(), &first[..]));
-    let selected = h.state().decoded.panel.selected;
+    let selected = h.state().decoded.chosen.selected;
     assert_eq!(selected, Some((0, first[2])), "selected still");
 }
 
-/// Where what is selected isn't there in the later one, nothing is, and the panel says so.
+/// Where what is selected isn't there in the later one, nothing is, and the shelf says so.
 #[test]
 fn a_selection_a_decode_made_again_lacks_is_let_go() {
     let (mut h, growing, _dir) = showing();
     let last = *sent(&h.state().decode).last().unwrap();
-    h.state_mut().decoded.panel.selected = Some((0, last));
+    h.state_mut().decoded.chosen.selected = Some((0, last));
+    h.state_mut().shelf.show_item();
     h.run_steps(2);
     *growing.lock().unwrap() = uart_lines("t", SENT.1);
     let later = h.state().decode.again();
     stepped(&mut h, "decoded", |_| finished(&later) && !later.busy());
     assert!(take_over(&mut h, later));
     h.run_steps(5);
-    let panel = &h.state().decoded.panel;
-    assert_eq!((panel.selected, panel.gone), (None, true));
+    assert_eq!(h.state().decoded.chosen.selected, None);
+    h.get_by_label("The change leaves no such item here.");
 }
 
 /// Where the reader changed the analyses while the later one decoded, theirs stay.
@@ -189,7 +190,6 @@ fn what_a_recording_has_grown_by_is_hatched_until_it_is_decoded() {
             .filter_map(slant)
             .reduce(f32::min)
     };
-    let says = |h: &Harness<'_, Configuring>, words: &str| h.query_by_label(words).is_some();
     let past = Window::At(SENT.1 + 100_000..GROWN.1);
     assert_eq!(hatched(&h), None);
     let bytes = uart_lines(GROWN.0, GROWN.1);
@@ -206,15 +206,13 @@ fn what_a_recording_has_grown_by_is_hatched_until_it_is_decoded() {
     );
     h.state_mut().state.window = past.clone();
     h.run_steps(3);
-    assert!(says(&h, "Still reading the decode."));
+    let from = hatched(&h).unwrap();
+    assert!(from < 0.02, "all of it hatched, from {from}");
     let later = h.state().decode.again();
     stepped(&mut h, "matched", |d| {
         finished(&later) && !later.busy() && d.matched_by(&later)
     });
     assert!(take_over(&mut h, later));
     h.run_steps(5);
-    assert_eq!(
-        (hatched(&h), says(&h, "Still reading the decode.")),
-        (None, false)
-    );
+    assert_eq!(hatched(&h), None);
 }

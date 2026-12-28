@@ -1,0 +1,798 @@
+//! An open list: its head, what narrows it, and its rows under them. The head has the mark and the
+//! name, what a decoder's list is of, `all | this window`, a decoder's settings, copy and what shuts
+//! it. Under it are the groups the rows come in, how many show, and what the small traces are of.
+
+use std::ops::Range;
+
+use egui::{
+    Align, Button, Key, Label, Layout, Rect, Response, RichText, ScrollArea, Stroke, TextEdit, Ui,
+    UiBuilder, pos2, vec2,
+};
+use escapement_tickwave_decode::{KindId, grouped};
+use escapement_tickwave_present::decoding::Common;
+use escapement_tickwave_present::text_file;
+use escapement_tickwave_view::readouts::format_marks;
+use escapement_tickwave_view::scale::Rounded;
+
+use super::act::Act;
+use super::icons::{self, Mark};
+use super::list::{self, Boxed, Columns, ROW, View};
+use super::rows::Key as RowKey;
+use super::source::{self, Body, kind};
+use super::trace::{self, Traces};
+use super::{
+    BOTH, Did, Export, Finding, List, Marks, MarksOf, Narrow, Over, SIDE, Scene, ShelfState,
+    Stands, foot, long, placed, text, within,
+};
+use crate::controls::{end, joined, menu_item, signed, signed_width};
+use crate::keys::{self, KEYS, Press};
+use crate::modal::button_height;
+use crate::pick::{self, Choice, Pick};
+
+/// The room over and under the head's controls.
+const PAD: f32 = 4.0;
+/// How tall the line under them is.
+const UNDER: f32 = 30.0;
+/// How wide the find's field is at most, and the bar that says how far a list has come.
+const FIELD: f32 = 420.0;
+const BAR: f32 = 120.0;
+/// The least width at which the head's controls stand in one row.
+const ROOMY: f32 = 600.0;
+
+/// What the find takes, as its field and its tip say.
+const FIND_HINT: &str = "Find anything, or a time: 260.3 ms";
+const FIND_TAKES: &str = "Words of an item, a note or a channel. Values side by side, such as \
+                          0x1A 0x20. \"Text\" in quotes is its bytes. A time with its unit.";
+
+/// Draws the list `open` in `at` where it `draws`, and goes to the row `step` says, after the
+/// selected one or before it. How tall what it holds is.
+pub(super) fn list(
+    ui: &mut Ui,
+    (at, draws): (Rect, bool),
+    state: &mut ShelfState,
+    scene: &Scene<'_>,
+    (open, step): (&List, Option<bool>),
+    did: &mut Did,
+) -> f32 {
+    let mut view = std::mem::take(&mut state.view);
+    let mut traces = std::mem::take(&mut state.traces);
+    let mut find = std::mem::take(&mut state.find);
+    let focus = std::mem::take(&mut find.focus);
+    let step = step.or_else(|| asked(ui, &mut find, &mut view));
+    let body = source::body(state, &find, scene, (open, true));
+    let marks = marks(state, &find, scene, open, &body);
+    let lane = analysis(open, scene);
+    let channel = state.channel.or_else(|| trace::first(scene, lane));
+    traces.begin(channel, (body.rows.as_ref(), body.stretch), scene);
+    let head = Head {
+        state,
+        scene,
+        open,
+        lane,
+        body: &body,
+        kinds: kinds(state, scene, open, lane),
+    };
+    let on = selected(state, scene);
+    let named = (head.kinds && at.width() >= BOTH).then(|| names(scene, lane));
+    let boxed = body.rows.as_ref().map(|rows| Boxed {
+        name: head.name(),
+        rows,
+        columns: Columns::of(ui, at.width(), scene, &traces, named.as_deref()),
+        kinds: head.kinds,
+        on,
+        more: body.done.is_some(),
+    });
+    if let (Some(next), Some(boxed)) = (step, &boxed) {
+        boxed.step(&mut view, scene, next, did);
+    }
+    let mut needs = 0.0;
+    let mut typed = find.typed.clone();
+    let mut focused = find.focused;
+    if draws {
+        let ui = &mut within(ui, at, "list");
+        view.waits(ui);
+        head.controls(ui, (&mut typed, &mut focused, focus), did);
+        let as_text = lane.zip(head.narrow().filter(|n| n.as_text).and_then(|n| n.lines));
+        let rows = boxed.as_ref().filter(|_| as_text.is_none());
+        head.under(ui, rows.map(|b| b.columns), &traces, did);
+        let from = ui.cursor().top() - at.top();
+        let rows = match (&boxed, as_text) {
+            (Some(b), Some((lane, _))) => text::show(ui, b.rows, lane, &mut view, scene, did),
+            (Some(b), None) if b.rows.len() > 0 => {
+                b.show(ui, &mut view, scene, &mut traces, did);
+                b.rows.len() as f32 * ROW
+            }
+            _ if body.long => long::show(ui, state, scene, lane, did),
+            _ => 0.0,
+        };
+        if let Some(says) = body.says.as_ref().filter(|_| body.len() == 0) {
+            in_place(ui, scene, says);
+        }
+        needs = from + rows.max(body.coming as f32 * ROW).max(2.0 * ROW) + 2.0;
+    }
+    if *open == List::Find {
+        // At once as tall as it gets, or its field would move as the first rows come.
+        needs = f32::MAX;
+    }
+    if typed != find.typed {
+        find.cited = None;
+        // Looked for in this frame yet, which else says what became of the words before.
+        ui.ctx().request_discard("another find was typed");
+    }
+    (find.typed, find.focused) = (typed, focused);
+    (state.view, state.traces, state.find) = (view, traces, find);
+    if let Some(marks) = marks {
+        state.marks = marks;
+    }
+    needs
+}
+
+/// What it says in place of rows.
+fn in_place(ui: &mut Ui, scene: &Scene<'_>, says: &str) {
+    ui.add_space(PAD);
+    ui.horizontal(|ui| {
+        ui.add_space(SIDE);
+        ui.label(RichText::new(says).color(scene.p.ink_2));
+    });
+}
+
+/// The place of the analysis whose list is `open`.
+fn analysis(open: &List, scene: &Scene<'_>) -> Option<usize> {
+    match open {
+        List::Decoder(id) => scene.lane(id),
+        _ => None,
+    }
+}
+
+/// The row of what is selected.
+fn selected(state: &ShelfState, scene: &Scene<'_>) -> Option<RowKey> {
+    match state.stands {
+        Some(Stands::Note) => scene.notes.chosen.map(RowKey::Note),
+        _ => (scene.chosen.selected).map(|(k, id)| RowKey::Item(k, id)),
+    }
+}
+
+/// Whether the rows of the list `open` say what kind each is.
+fn kinds(state: &ShelfState, scene: &Scene<'_>, open: &List, lane: Option<usize>) -> bool {
+    match open {
+        List::Find => true,
+        List::Errors => scene.analyses.len() > 1,
+        List::Notes => false,
+        List::Decoder(id) => {
+            let all = lane.map_or(0, |k| scene.analyses[k].schema.kinds.len());
+            let hidden = state.narrow.get(id).map_or(0, |n| n.hidden.len());
+            all.saturating_sub(hidden) > 1
+        }
+    }
+}
+
+/// What the rows of a list say they are, of analysis `lane` or of all there is.
+fn names<'s>(scene: &'s Scene<'_>, lane: Option<usize>) -> Vec<&'s str> {
+    match lane {
+        Some(k) => (scene.analyses[k].schema.kinds.iter())
+            .map(|k| &*k.name)
+            .collect(),
+        None => (scene.analyses.iter().map(|a| a.name))
+            .chain(["note", "channel", "time"])
+            .collect(),
+    }
+}
+
+/// The find's keys but Escape, while its field has the focus: Enter gives the row to go to, the
+/// next or the one before, and ↓ gives the list the focus.
+fn asked(ui: &Ui, find: &mut Finding, view: &mut View) -> Option<bool> {
+    if !find.focused {
+        return None;
+    }
+    if KEYS.take(ui.ctx(), keys::FIND, Key::ArrowDown) {
+        ui.memory_mut(|m| m.stop_text_input());
+        (view.focus, find.focused) = (true, false);
+    }
+    [
+        (Press::Shift(Key::Enter), false),
+        (Press::Key(Key::Enter), true),
+    ]
+    .into_iter()
+    .find_map(|(press, next)| KEYS.take(ui.ctx(), keys::FIND, press).then_some(next))
+}
+
+/// Where the rows of the list `open` start on the axis, whatever span the reader keeps it to, where
+/// that is another list than the marks there are.
+fn marks(
+    state: &ShelfState,
+    find: &Finding,
+    scene: &Scene<'_>,
+    open: &List,
+    body: &Body<'_>,
+) -> Option<Marks> {
+    let narrow = match open {
+        List::Decoder(id) => state.narrow.get(id),
+        _ => None,
+    };
+    let of = MarksOf {
+        list: open.clone(),
+        narrow: narrow.map(|n| (n.lines, n.hidden.clone(), n.marked)),
+        group: state.group.clone(),
+        sought: find.sought.clone().filter(|_| *open == List::Find),
+        notes: scene.notes.generation,
+        of: body.of,
+        read: body.rows.is_some(),
+    };
+    if state.marks.of.as_ref() == Some(&of) {
+        return None;
+    }
+    let all = match state.over {
+        Over::All => None,
+        _ => Some(source::body(state, find, scene, (open, false))),
+    };
+    let rows = all.as_ref().unwrap_or(body).rows.as_ref();
+    let mut at = rows.map_or_else(Vec::new, |rows| rows.starts(0..rows.len(), scene));
+    // No strip is wide enough to tell more of them apart.
+    let per = (scene.length / 8192).max(1);
+    at.dedup_by_key(|t| *t / per);
+    Some(Marks { of: Some(of), at })
+}
+
+/// The head of an open list.
+struct Head<'s> {
+    state: &'s ShelfState,
+    scene: &'s Scene<'s>,
+    open: &'s List,
+    /// The place of the analysis it is of.
+    lane: Option<usize>,
+    body: &'s Body<'s>,
+    kinds: bool,
+}
+
+impl Head<'_> {
+    fn name(&self) -> &str {
+        match self.open {
+            List::Find => "found",
+            List::Errors => "errors",
+            List::Notes => "notes",
+            List::Decoder(_) => self.lane.map_or("", |k| self.scene.analyses[k].name),
+        }
+    }
+
+    fn mark(&self) -> Mark {
+        match self.open {
+            List::Find => Mark::Find,
+            List::Errors => Mark::Error,
+            List::Notes => Mark::Note,
+            List::Decoder(_) if self.narrow().is_some_and(|n| n.lines.is_some()) => Mark::Text,
+            List::Decoder(_) => Mark::Decoder,
+        }
+    }
+
+    fn narrow(&self) -> Option<&Narrow> {
+        match self.open {
+            List::Decoder(id) => self.state.narrow.get(id),
+            _ => None,
+        }
+    }
+
+    fn controls(&self, ui: &mut Ui, field: (&mut String, &mut bool, bool), did: &mut Did) {
+        let tall = button_height(ui);
+        ui.add_space(PAD);
+        let room = ui.available_rect_before_wrap().shrink2(vec2(SIDE, 0.0));
+        if room.width() < ROOMY && *self.open != List::Find {
+            let row = UiBuilder::new().max_rect(room);
+            ui.scope_builder(row, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    self.what(ui, field, did);
+                    self.ends(ui, false, did);
+                });
+            });
+        } else {
+            let row = room.with_max_y(room.top() + tall);
+            let left = UiBuilder::new()
+                .max_rect(row)
+                .layout(Layout::right_to_left(Align::Center));
+            ui.scope_builder(left, |ui| {
+                self.ends(ui, true, did);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    self.what(ui, field, did);
+                });
+            });
+        }
+        ui.add_space(PAD);
+    }
+
+    /// What the list is of, from the left.
+    fn what(
+        &self,
+        ui: &mut Ui,
+        (typed, focused, focus): (&mut String, &mut bool, bool),
+        did: &mut Did,
+    ) {
+        let p = self.scene.p;
+        let (_, at) = ui.allocate_space(vec2(icons::ROOM, button_height(ui)));
+        let fault = *self.open == List::Errors && self.body.of > 0;
+        let ink = if fault { p.fault_ink } else { p.ink_2 };
+        icons::draw(ui.painter(), self.mark(), at.center(), ink);
+        if *self.open == List::Find {
+            field(ui, typed, focused, focus);
+            return;
+        }
+        ui.add(Label::new(RichText::new(self.name()).color(p.ink).strong()));
+        if let (Some(narrow), Some(lane)) = (self.narrow(), self.lane) {
+            self.narrowed(ui, narrow, lane, did);
+            if narrow.lines.is_some() {
+                let on = Button::selectable(narrow.as_text, "As text").frame_when_inactive(true);
+                if ui.add(on).clicked() {
+                    did.acts.push(Act::Narrow(Narrow {
+                        as_text: !narrow.as_text,
+                        ..narrow.clone()
+                    }));
+                }
+            }
+        }
+        if let (List::Notes, Some(may)) = (self.open, self.scene.notes.may_write) {
+            let new = ui.add_enabled(may.is_ok(), Button::new("New…"));
+            if new.clicked() {
+                did.acts.push(Act::NewNote);
+            }
+            if let Err(why) = may {
+                new.on_disabled_hover_text(why);
+            }
+        }
+        if let (List::Notes, Some(more)) = (self.open, self.scene.notes.more) {
+            let button = ui.add(Button::new(signed(ui, format!("{more} ▾"))));
+            if button.clicked() {
+                did.acts.push(Act::NotesMenu(list::below(&button)));
+            }
+        }
+    }
+
+    /// What there is to do with the list, laid out from the right where `from_right`.
+    fn ends(&self, ui: &mut Ui, from_right: bool, did: &mut Did) {
+        let p = self.scene.p;
+        let shut = |ui: &mut Ui, did: &mut Did| {
+            if icons::button(ui, p, Mark::Shut, "Shut the list").clicked() {
+                did.acts.push(Act::Toggle(self.open.clone()));
+            }
+        };
+        let rest = |ui: &mut Ui, did: &mut Did| {
+            self.output(ui, did);
+            if let (List::Decoder(id), Some(_)) = (self.open, self.lane) {
+                let set = ui.add(Button::new("Set up"));
+                if set.clicked() {
+                    did.acts.push(Act::SetUp(id.clone(), set.id));
+                }
+            }
+        };
+        if from_right {
+            shut(ui, did);
+            rest(ui, did);
+            // Its two parts read from the left.
+            let row = Layout::left_to_right(Align::Center);
+            let wide = ui.available_width().min(self.over_wide(ui));
+            ui.allocate_ui_with_layout(vec2(wide, button_height(ui)), row, |ui| {
+                self.over(ui, did);
+            });
+        } else {
+            self.over(ui, did);
+            rest(ui, did);
+            shut(ui, did);
+        }
+    }
+
+    /// The spans besides the window that there are to keep the list to, each with its words.
+    fn spans(&self) -> Vec<(Over, String)> {
+        let s = self.scene;
+        let mut spans = Vec::new();
+        if s.selection.is_some() {
+            spans.push((Over::Selection, "in the selection".to_owned()));
+        }
+        if s.cursors.is_some() {
+            spans.push((Over::Cursors, "from A to B".to_owned()));
+        }
+        if let Some((kind, span)) = &s.session {
+            let over = Over::Item(kind.clone(), span.clone());
+            spans.push((over, format!("in the {kind}")));
+        }
+        match &self.state.over {
+            Over::Stretch(span) => {
+                spans.push((Over::Stretch(span.clone()), "a stretch".to_owned()));
+            }
+            Over::Item(kind, span) if s.session.as_ref().is_none_or(|(_, at)| at != span) => {
+                let over = Over::Item(kind.clone(), span.clone());
+                spans.push((over, format!("in the {kind}")));
+            }
+            _ => {}
+        }
+        spans
+    }
+
+    fn over_wide(&self, ui: &Ui) -> f32 {
+        let wide = |words: &str| signed_width(ui, words);
+        let spans = self.spans();
+        let on = spans.iter().find(|(over, _)| *over == self.state.over);
+        let third = match on {
+            Some((_, words)) => wide(&format!("{words} ▾")),
+            None if spans.is_empty() => 0.0,
+            None => wide("▾"),
+        };
+        wide("all") + wide("this window") + third + 4.0
+    }
+
+    /// `all | this window`, and where there are others to keep it to, a menu of them.
+    fn over(&self, ui: &mut Ui, did: &mut Did) {
+        let now = &self.state.over;
+        let spans = self.spans();
+        let corner = |ui: &Ui, first: bool, last: bool| match (first, last) {
+            (true, _) => end(ui, true),
+            (_, true) => end(ui, false),
+            _ => egui::CornerRadius::ZERO,
+        };
+        joined(ui, |ui| {
+            for (over, words) in [(Over::All, "all"), (Over::Window, "this window")] {
+                let (first, on) = (over == Over::All, over == *now);
+                let last = !first && spans.is_empty();
+                let button = Button::selectable(on, words)
+                    .frame_when_inactive(true)
+                    .corner_radius(corner(ui, first, last));
+                if ui.add(button).clicked() {
+                    let to = if on { Over::All } else { over };
+                    did.acts.push(Act::Over(to));
+                }
+            }
+            if spans.is_empty() {
+                return;
+            }
+            let on = spans.iter().find(|(over, _)| over == now);
+            let words = on.map_or("▾".to_owned(), |(_, words)| format!("{words} ▾"));
+            let words = signed(ui, words);
+            let button = Button::selectable(on.is_some(), words)
+                .frame_when_inactive(true)
+                .corner_radius(corner(ui, false, true));
+            let menu = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+                for (over, words) in &spans {
+                    if menu_item(ui, true, Button::new(words)) {
+                        did.acts.push(Act::Over(over.clone()));
+                    }
+                }
+            });
+            let named = on.map_or("Other spans".to_owned(), |(_, words)| {
+                format!("Other spans: {words}")
+            });
+            icons::named(&menu.0, &named);
+        });
+    }
+
+    /// Copies the rows, and where the host can, saves them.
+    fn output(&self, ui: &mut Ui, did: &mut Did) {
+        let some = self.body.len() > 0;
+        let p = self.scene.p;
+        ui.add_enabled_ui(some, |ui| {
+            if self.scene.exports
+                && icons::button(ui, p, Mark::Save, "Save what it shows…").clicked()
+                && let Some((filename, text)) = self.written()
+            {
+                did.acts.push(Act::Export(Export { filename, text }));
+            }
+            if icons::button(ui, p, Mark::Copy, "Copy what it shows").clicked()
+                && let Some((_, text)) = self.written()
+            {
+                ui.ctx().copy_text(text);
+            }
+        });
+    }
+
+    /// The rows as text, and the name of a file of them.
+    fn written(&self) -> Option<(String, String)> {
+        let rows = self.body.rows.as_ref()?;
+        let all: Range<usize> = 0..rows.len();
+        if let (Some(kind), Some(lane)) = (self.narrow().and_then(|n| n.lines), self.lane) {
+            let an = &self.scene.analyses[lane];
+            let name = text_file(an.id, an.schema, kind) + ".txt";
+            return Some((name, text::written(rows, self.scene, lane)));
+        }
+        let name = match self.open {
+            List::Decoder(id) => format!("{id}.tsv"),
+            _ => format!("{}.tsv", self.name()),
+        };
+        Some((name, list::text(rows, all, self.scene, self.kinds)))
+    }
+
+    /// What a decoder's list is of: its lines where it reads as text, and its kinds, those of the
+    /// row that stands for it first.
+    fn narrowed(&self, ui: &mut Ui, narrow: &Narrow, lane: usize, did: &mut Did) {
+        let an = &self.scene.analyses[lane];
+        let schema = an.schema;
+        let texts = source::texts(an);
+        let count = schema.kinds.len();
+        if count < 2 && texts.is_empty() {
+            return;
+        }
+        let mut order: Vec<usize> = (0..count).collect();
+        order.sort_by_key(|&k| schema.kinds[k].row != schema.lead);
+        let mut choices: Vec<(String, bool, Pressed)> = (texts.iter())
+            .map(|(k, name)| (name.clone(), narrow.lines == Some(*k), Pressed::Lines(*k)))
+            .collect();
+        let shows = |k: usize| narrow.lines.is_none() && !narrow.hidden.contains(&kind(k));
+        choices.extend((order.iter()).map(|&k| {
+            let name = schema.kinds[k].name.to_string();
+            (name, shows(k), Pressed::Kind(kind(k)))
+        }));
+        let all = narrow.lines.is_none() && narrow.hidden.is_empty();
+        choices.push(("all kinds".to_owned(), all, Pressed::All));
+        choices.push(("marked only".to_owned(), narrow.marked, Pressed::Marked));
+        let said = said(narrow, &choices, (0..count).filter(|&k| shows(k)).count());
+        let listed: Vec<Choice<'_>> = (choices.iter())
+            .map(|(name, on, _)| Choice::new(name).ticked(*on))
+            .collect();
+        let widest: Vec<String> = (choices.iter())
+            .map(|(name, ..)| name.clone())
+            .chain([format!("{count} of {count} kinds")])
+            .collect();
+        let choose = Pick::new(ui.scope_id().with("kinds"), &*said, "Kinds", &listed)
+            .width(pick::width(ui, &widest))
+            .multi(true);
+        let (button, taken) = pick::pick(ui, self.scene.p, &choose);
+        icons::named(&button, &format!("Kinds: {said}"));
+        button.on_hover_text("What the list shows");
+        if let Some((_, _, pressed)) = taken.map(|k| &choices[k]) {
+            did.acts.push(Act::Narrow(pressed.on(narrow, count)));
+        }
+    }
+
+    /// The groups the rows come in, how many show and how far they have come; and over the traces,
+    /// what those are of, where a list has the `columns` for them.
+    fn under(&self, ui: &mut Ui, columns: Option<Columns>, traces: &Traces, did: &mut Did) {
+        let p = self.scene.p;
+        let (_, row) = ui.allocate_space(vec2(ui.available_width(), UNDER));
+        let hair = Stroke::new(1.0, p.hair);
+        ui.painter().hline(row.x_range(), row.bottom() - 0.5, hair);
+        let mut left = row.shrink2(vec2(SIDE, 2.0));
+        if let Some((from, to)) = columns.and_then(|c| c.trace) {
+            let at = Rect::from_x_y_ranges(row.left() + from..=row.left() + to, left.y_range());
+            traced(&mut row_in(ui, at, "traced"), self.scene, traces, did);
+            left.max.x = at.left() - SIDE;
+        }
+        let groups = !self.body.groups.is_empty();
+        if groups {
+            // At the right, the chips running on under none of it.
+            let layout = Layout::right_to_left(Align::Center);
+            let ui = &mut laid_in(ui, left, "counts", layout);
+            self.counts(ui);
+            left.max.x = ui.min_rect().left().min(left.right()) - PAD;
+        }
+        let ui = &mut row_in(ui, left, "groups");
+        ScrollArea::horizontal()
+            .auto_shrink(false)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    self.groups(ui, did);
+                    if !groups {
+                        self.counts(ui);
+                    }
+                });
+            });
+    }
+
+    fn groups(&self, ui: &mut Ui, did: &mut Did) {
+        let p = self.scene.p;
+        if self.body.groups.is_empty() {
+            return;
+        }
+        let mut chip = |ui: &mut Ui, words: &str, count: usize, to: Option<&Common>| {
+            let on = self.state.group.as_ref() == to;
+            let mut job = egui::text::LayoutJob::default();
+            let ink = if on { ui.visuals().panel_fill } else { p.ink };
+            let quiet = if on { ink } else { p.ink_2 };
+            let format = |font: &egui::FontId, ink| egui::TextFormat::simple(font.clone(), ink);
+            job.append(
+                words,
+                0.0,
+                format(&p.labels, if to.is_some() { ink } else { quiet }),
+            );
+            job.append(&grouped(count as u64), 6.0, format(&p.figures, quiet));
+            let mut button = Button::selectable(on, job)
+                .corner_radius(12.0)
+                .min_size(vec2(0., 22.));
+            if on {
+                button = button.fill(p.ink);
+            } else if to.is_some() {
+                button = button.frame_when_inactive(true);
+            }
+            let response = ui.add(button);
+            if response.gained_focus() {
+                response.scroll_to_me(None);
+            }
+            if response.clicked() {
+                // The one chosen pressed again goes back to all.
+                let to = if on { None } else { to.cloned() };
+                did.acts.push(Act::Group(to));
+            }
+        };
+        // The way back stays where it is however many groups come.
+        chip(ui, "all", self.body.of, None);
+        for group in self.body.groups {
+            chip(ui, &self.common(&group.of), group.count, Some(&group.of));
+        }
+    }
+
+    fn common(&self, of: &Common) -> String {
+        match of {
+            Common::Words(words) => words.clone(),
+            Common::Notes => "notes".to_owned(),
+            Common::Kind(lane, kind) => {
+                let an = self.scene.analyses.get(*lane);
+                let kind = an.and_then(|an| an.schema.kind(*kind));
+                let kind = kind.map_or(String::new(), |k| k.name.to_string());
+                format!("{} {kind}", an.map_or("", |an| an.name))
+            }
+        }
+    }
+
+    /// How many show of how many there are, how far that has come, and why some may be missing.
+    fn counts(&self, ui: &mut Ui) {
+        let p = self.scene.p;
+        if let Some(rows) = self
+            .body
+            .rows
+            .as_ref()
+            .filter(|_| self.narrow().is_some_and(|n| n.as_text))
+            && let Some(counts) = text::counts(rows, &self.state.bytes)
+        {
+            text::legend(ui, self.scene, counts);
+        }
+        let (n, of) = (self.body.len(), self.body.of);
+        let figure = |n: usize| grouped(n as u64);
+        let says = match self.body.rows.is_some() {
+            false => String::new(),
+            true if n < of => format!("{} of {}", figure(n), figure(of)),
+            true if self.body.groups.is_empty() && of > 0 => figure(of),
+            true => String::new(),
+        };
+        if !says.is_empty() {
+            let says = RichText::new(says).font(p.figures.clone()).color(p.ink_2);
+            ui.add(Label::new(says).extend());
+        }
+        if let Some(done) = self.body.done.filter(|_| !self.body.long) {
+            let (_, at) = ui.allocate_space(vec2(BAR, 6.0));
+            foot::growing(ui.painter(), at, done, p, p.ink);
+            let says = RichText::new(format!("{:.0} %", (done * 100.0).floor()));
+            ui.add(Label::new(says.font(p.figures.clone()).color(p.ink_2)).extend());
+        }
+        if let Some(short) = &self.body.short {
+            let (_, at) = ui.allocate_space(vec2(icons::ROOM, icons::ROOM));
+            icons::draw(ui.painter(), Mark::Stop, at.center(), p.attention_ink);
+            ui.add(Label::new(RichText::new(short).color(p.ink_2)).extend());
+        }
+    }
+}
+
+/// What a choice of what a list is of does.
+enum Pressed {
+    Lines(KindId),
+    Kind(KindId),
+    All,
+    Marked,
+}
+
+impl Pressed {
+    /// How a list narrowed as `now` is narrowed once it is pressed, of a schema of `count` kinds.
+    fn on(&self, now: &Narrow, count: usize) -> Narrow {
+        let mut to = now.clone();
+        let every = || (0..count).map(kind);
+        match self {
+            Self::Lines(k) => {
+                (to.lines, to.marked) = (Some(*k), false);
+            }
+            Self::Kind(k) => {
+                if to.lines.take().is_some() {
+                    to.hidden = every().filter(|other| other != k).collect();
+                } else if let Some(at) = to.hidden.iter().position(|h| h == k) {
+                    to.hidden.remove(at);
+                } else {
+                    to.hidden.push(*k);
+                }
+                to.as_text = false;
+            }
+            Self::All => {
+                (to.lines, to.as_text) = (None, false);
+                to.hidden.clear();
+            }
+            Self::Marked => {
+                (to.lines, to.as_text) = (None, false);
+                to.marked = !to.marked;
+            }
+        }
+        to.hidden.sort_unstable();
+        to
+    }
+}
+
+/// What the control says that a list is of: the one choice taken of `choices`, else how many kinds
+/// of them it `shows`.
+fn said(narrow: &Narrow, choices: &[(String, bool, Pressed)], shows: usize) -> String {
+    let kinds = choices
+        .iter()
+        .filter(|(_, _, p)| matches!(p, Pressed::Kind(_)))
+        .count();
+    let one = (choices.iter()).find(|(_, on, p)| *on && !matches!(p, Pressed::Marked));
+    let says = match one {
+        _ if shows == kinds => "all kinds".to_owned(),
+        Some((name, ..)) if shows <= 1 => name.clone(),
+        _ => format!("{shows} of {kinds} kinds"),
+    };
+    match narrow.marked {
+        true => format!("marked, {says}"),
+        false => says,
+    }
+}
+
+/// What the small traces are of, a channel the reader chooses, and their scale.
+fn traced(ui: &mut Ui, scene: &Scene<'_>, traces: &Traces, did: &mut Did) {
+    let p = scene.p;
+    let Some(now) = traces.of() else { return };
+    let channels = &scene.facts.channels;
+    let read: Vec<usize> = (0..channels.len())
+        .filter(|&c| channels[c].unavailable.is_none())
+        .collect();
+    let choices: Vec<Choice<'_>> = (read.iter())
+        .map(|&c| Choice::new(scene.channel(c)))
+        .collect();
+    let id = ui.scope_id().with("trace");
+    let choose = Pick::new(id, scene.channel(now), "Channel", &choices);
+    let (button, taken) = pick::pick(ui, p, &choose);
+    icons::named(&button, &format!("Channel: {}", scene.channel(now)));
+    button.on_hover_text("The channel of the small traces");
+    if let Some(k) = taken {
+        did.acts.push(Act::Trace(read[k]));
+    }
+    if let Some(says) = traces.scale().and_then(|s| ranged(&channels[now].unit, s)) {
+        let says = RichText::new(says).font(p.figures.clone()).color(p.ink_2);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add(Label::new(says).truncate());
+        });
+    }
+}
+
+/// From the least to the greatest value of `scale`, as its channel's row marks them, their `unit`
+/// once: "2.4–3.4 V".
+fn ranged(unit: &str, scale: Rounded) -> Option<String> {
+    let (hi, lo) = format_marks(scale.hi, scale.lo, scale.place, unit)?;
+    let least = match lo.rsplit_once(char::is_whitespace) {
+        Some((least, _)) => least,
+        None => &lo,
+    };
+    Some(format!("{least}–{hi}"))
+}
+
+/// The find's field: Escape empties it, and with nothing in it is left for the plot.
+fn field(ui: &mut Ui, typed: &mut String, focused: &mut bool, focus: bool) {
+    let id = ui.scope_id().with("the find's field");
+    if *focused && !typed.is_empty() && KEYS.take(ui.ctx(), keys::FIND, Key::Escape) {
+        typed.clear();
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    if focus {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    let edit = TextEdit::singleline(typed)
+        .id(id)
+        .hint_text(FIND_HINT)
+        .desired_width(ui.available_width().min(FIELD))
+        .return_key(None);
+    let field: Response = ui.add(edit).on_hover_text(FIND_TAKES);
+    (ui.ctx()).accesskit_node_builder(field.id, |n| {
+        n.set_label("Find");
+        n.set_description(FIND_TAKES);
+    });
+    *focused = field.has_focus();
+}
+
+/// `ui`'s child at `at`, a row laid out from the left.
+fn row_in(ui: &mut Ui, at: Rect, salt: &str) -> Ui {
+    laid_in(ui, at, salt, Layout::left_to_right(Align::Center))
+}
+
+fn laid_in(ui: &mut Ui, at: Rect, salt: &str, layout: Layout) -> Ui {
+    let mut ui = ui.new_child(placed(ui, at, salt).layout(layout));
+    ui.shrink_clip_rect(Rect::from_min_max(at.min, pos2(at.right(), at.bottom())));
+    ui
+}

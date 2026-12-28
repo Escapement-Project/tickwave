@@ -126,7 +126,7 @@ fn a_picture_has_no_grips() {
 }
 
 #[test]
-fn a_picture_takes_the_decoded_tracks_and_leaves_the_panel() {
+fn a_picture_takes_the_decoded_tracks_and_leaves_the_shelf() {
     if !generated("decoding.bundle.tickwave") {
         return;
     }
@@ -141,11 +141,18 @@ fn a_picture_takes_the_decoded_tracks_and_leaves_the_panel() {
     // The decoder's every row, which start folded into one.
     let (_, state) = scene.decoding.decode.as_mut().unwrap();
     state.open(vec!["wire".to_string()]);
+    scene.shelf.open(Some(List::Decoder("wire".into())));
+    scene.panel.shelf = Some(200.0);
     let t = taken(&mut scene);
     for track in ["SWD", "transfers", "errors"] {
         assert_eq!(t.holds(track), Some(true), "{track} in {:?}", t.of);
     }
-    assert_eq!(t.holds("Items"), Some(false), "the panel in {:?}", t.of);
+    assert_eq!(
+        t.holds("this window"),
+        Some(false),
+        "the shelf in {:?}",
+        t.of
+    );
 }
 
 /// While editing, a recording without notes has a lane that says so: its picture doesn't.
@@ -154,6 +161,7 @@ fn a_picture_doesnt_say_that_the_lane_holds_no_notes() {
     let (_dir, recording) = identify_copy(false);
     let mut scene = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     scene.annotations();
+    scene.panel.shelf = Some(300.0);
     scene.state.selection = Some(377_000_000..377_100_000);
     scene.press("New…");
     scene.until("the view's answer", |s| {

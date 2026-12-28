@@ -9,9 +9,7 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::view::format::annotations::Analysis;
 use escapement_tickwave_egui::view::shape::ChannelShape;
 use escapement_tickwave_egui::view::{Cache, Recording};
-use escapement_tickwave_egui::{
-    Decode, DecodeOptions, DecodeState, Palette, Progress, Reached, Step,
-};
+use escapement_tickwave_egui::{Decode, DecodeOptions, DecodeState, Palette, Progress, Reached};
 
 use super::annotating::Viewed;
 use crate::capture_list::Shaping;
@@ -19,7 +17,6 @@ use crate::following::Copied;
 use crate::measurements;
 use crate::read;
 use crate::source::Source;
-use crate::stepper;
 
 const DECODE_CACHE_BYTES: usize = 64 << 20;
 /// The keys that move a grip or a trim bar of a shaped capture's rows while held.
@@ -230,7 +227,7 @@ impl Decoding {
     }
 
     /// Binds the decode again in place (`Decode::restart`): its opener reads the sidecar and the
-    /// shape as they are now, and the panel, the dialog and what the decode started with stay. The
+    /// shape as they are now, and the shelf, the dialog and what the decode started with stay. The
     /// item selected stays where the recording opened now holds it.
     pub(super) fn restart(&mut self) {
         if let Some((decode, state)) = &mut self.decode {
@@ -297,22 +294,6 @@ impl Decoding {
         }
     }
 
-    /// The item selected, as the stepper reads it.
-    pub(super) fn selected(&self) -> stepper::Decoded {
-        match &self.decode {
-            Some((decode, state)) if state.panel.selected.is_some() => stepper::Decoded {
-                selected: decode.selected(state),
-                any: true,
-                can: [Step::Previous, Step::Next].map(|s| decode.can_step(state, s)),
-            },
-            _ => stepper::Decoded {
-                selected: None,
-                any: false,
-                can: [false; 2],
-            },
-        }
-    }
-
     /// The decode record line, as the web view's: why the decode record doesn't give every
     /// analysis and how far the pass has come, in plain words, with the record's own words as its
     /// hover text. At its other end, how many channels are `hidden`, where any are.
@@ -332,7 +313,7 @@ impl Decoding {
                     if hidden == 1 { "" } else { "s" }
                 );
                 ui.weak(said)
-                    .on_hover_text("Channels, at the right, shows them");
+                    .on_hover_text("+ Row, under the last name, shows them");
             }
             let layout = egui::Layout::left_to_right(egui::Align::Center);
             ui.with_layout(layout, |ui| {

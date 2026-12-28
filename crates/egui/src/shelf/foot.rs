@@ -1,0 +1,273 @@
+//! The line at the foot of a view: an entry for each list there is to open, a mark, how many and a
+//! name.
+
+use egui::{
+    Align2, Color32, Galley, Id, Rect, Response, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui,
+    WidgetInfo, pos2, vec2,
+};
+use escapement_tickwave_decode::grouped;
+use escapement_tickwave_present::decoding::{Count, Entry, Opens, Running, SearchFor};
+use escapement_tickwave_present::find::FOUND_AT_MOST;
+use std::sync::Arc;
+
+use super::act::Act;
+use super::icons::{self, Mark};
+use super::{Did, List, SIDE, ShelfState, within};
+use crate::draw::hatched;
+use crate::palette::Palette;
+
+/// How tall an entry is, and the room between two, at its sides and between its parts.
+const TALL: f32 = 28.0;
+const BETWEEN: f32 = 4.0;
+const PAD: f32 = 10.0;
+const GAP: f32 = 7.0;
+/// The key that opens the find, as its entry draws it.
+const KEY: f32 = 18.0;
+
+/// What each of `entries` opens.
+pub(super) fn ids(entries: &[Entry], r: Option<&Running>) -> Vec<List> {
+    let id = |k: usize| r.map_or(String::new(), |r| r.host.name(r.lanes[k].id).to_owned());
+    (entries.iter())
+        .map(|e| match e.opens {
+            Opens::Find => List::Find,
+            Opens::Errors => List::Errors,
+            Opens::Decoder(k) => List::Decoder(id(k)),
+            Opens::Notes => List::Notes,
+        })
+        .collect()
+}
+
+/// The marks of the `count` analyses that `entries` list.
+pub(super) fn marks(entries: &[Entry], count: usize) -> Vec<Mark> {
+    let mut marks = vec![Mark::Decoder; count];
+    for e in entries {
+        if let Opens::Decoder(k) = e.opens
+            && let Some(m) = marks.get_mut(k)
+        {
+            *m = mark(e.opens, e.text);
+        }
+    }
+    marks
+}
+
+/// The mark of what `opens`, whose items are lines where `text`.
+fn mark(opens: Opens, text: bool) -> Mark {
+    match opens {
+        Opens::Find => Mark::Find,
+        Opens::Errors => Mark::Error,
+        Opens::Decoder(_) if text => Mark::Text,
+        Opens::Decoder(_) => Mark::Decoder,
+        Opens::Notes => Mark::Note,
+    }
+}
+
+/// How many `e` says it has. A list of lines says none, since what is counted is the bytes they are
+/// of, but a 0 once there turn out to be none.
+fn counted(e: &Entry) -> Option<&Count> {
+    (e.count.as_ref()).filter(|c| !e.text || (c.says == "0" && !c.grows))
+}
+
+/// An entry's words as laid out: its count, in the room of the widest it may come to say, and its
+/// name.
+struct Laid {
+    count: Option<(Arc<Galley>, f32)>,
+    name: Arc<Galley>,
+}
+
+impl Laid {
+    fn of(ui: &Ui, p: &Palette, e: &Entry, unsearched: bool) -> Self {
+        let lay = |s: &str, font: &egui::FontId| {
+            (ui.painter()).layout_no_wrap(s.to_owned(), font.clone(), Color32::PLACEHOLDER)
+        };
+        let most = (unsearched && e.opens == Opens::Errors)
+            .then(|| grouped(FOUND_AT_MOST as u64) + "+")
+            .map_or(0.0, |most| lay(&most, &p.figures).size().x);
+        let room = |c: &Count| lay(&c.widest, &p.figures).size().x.max(most);
+        Self {
+            count: match counted(e) {
+                Some(c) => Some((lay(&c.says, &p.figures), room(c))),
+                None if most > 0.0 => Some((lay("", &p.figures), most)),
+                None => None,
+            },
+            name: lay(&e.name, &p.labels),
+        }
+    }
+
+    /// Whether it says its name where there is no room for all of them: one with no count does.
+    fn named(&self, names: bool) -> bool {
+        names || self.count.is_none()
+    }
+
+    fn wide(&self, opens: Opens, names: bool) -> f32 {
+        let count = self.count.as_ref().map_or(0.0, |(_, wide)| wide + GAP);
+        let name = if self.named(names) {
+            self.name.size().x + GAP
+        } else {
+            0.0
+        };
+        let key = if opens == Opens::Find { KEY + GAP } else { 0.0 };
+        2.0 * PAD + icons::ROOM + count + name + key
+    }
+}
+
+/// Draws the foot in `at`. Where the entries don't fit, the names go before the figures do, and then
+/// it scrolls sideways.
+pub(super) fn show(
+    ui: &mut Ui,
+    p: &Palette,
+    at: Rect,
+    entries: &[Entry],
+    (lists, r): (&[List], Option<&Running>),
+    state: &ShelfState,
+    did: &mut Did,
+) {
+    let painter = ui.painter();
+    painter.rect_filled(at, 0.0, ui.visuals().panel_fill);
+    painter.hline(at.x_range(), at.top() + 0.5, Stroke::new(1.0, p.hair));
+    let unsearched = state.unsearched;
+    let laid: Vec<Laid> = entries
+        .iter()
+        .map(|e| Laid::of(ui, p, e, unsearched))
+        .collect();
+    let all: f32 = (entries.iter().zip(&laid))
+        .map(|(e, l)| l.wide(e.opens, true) + BETWEEN)
+        .sum();
+    let names = all <= at.width() - 2.0 * SIDE;
+    let ui = &mut within(ui, at.shrink2(vec2(SIDE - PAD, 0.0)), "foot");
+    ui.style_mut().always_scroll_the_only_direction = true;
+    ScrollArea::horizontal()
+        .auto_shrink(false)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = BETWEEN;
+                for ((e, laid), list) in entries.iter().zip(&laid).zip(lists) {
+                    let on = state.open.as_ref() == Some(list);
+                    let response = entry(ui, p, (e, laid), (names, on), r);
+                    if response.gained_focus() {
+                        response.scroll_to_me(None);
+                    }
+                    if response.clicked() {
+                        did.acts.push(Act::Toggle(list.clone()));
+                    }
+                }
+            });
+        });
+}
+
+/// The id an entry's button has, for what opens beside it.
+fn id(ui: &Ui, opens: Opens) -> Id {
+    ui.scope_id().with(("foot", opens_salt(opens)))
+}
+
+fn opens_salt(opens: Opens) -> usize {
+    match opens {
+        Opens::Find => 0,
+        Opens::Errors => 1,
+        Opens::Notes => 2,
+        Opens::Decoder(k) => 3 + k,
+    }
+}
+
+fn entry(
+    ui: &mut Ui,
+    p: &Palette,
+    (e, laid): (&Entry, &Laid),
+    (names, on): (bool, bool),
+    r: Option<&Running>,
+) -> Response {
+    let size = vec2(laid.wide(e.opens, names), TALL);
+    let (_, rect) = ui.allocate_space(size);
+    let response = ui.interact(rect, id(ui, e.opens), Sense::click());
+    let stopped = match e.opens {
+        Opens::Decoder(k) => r.and_then(|r| r.stopped_before(k, &(0..r.recording.length()))),
+        _ => None,
+    };
+    let said = match counted(e) {
+        Some(c) => format!("{} {}", c.says, e.name),
+        None => e.name.clone(),
+    };
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &said));
+    let painter = ui.painter_at(rect);
+    let ground = ui.visuals().panel_fill;
+    let fault = e.opens == Opens::Errors && e.count.as_ref().is_some_and(|c| c.says != "0");
+    // The mark stays by the figure: what room that has to grow into is before both.
+    let slack = laid
+        .count
+        .as_ref()
+        .map_or(0.0, |(count, wide)| wide - count.size().x);
+    let filled = rect.with_min_x(rect.left() + slack);
+    if on {
+        painter.rect_filled(filled, 4.0, p.ink);
+    } else if response.hovered() || response.is_pointer_button_down_on() {
+        painter.rect_filled(filled, 4.0, p.wash);
+    }
+    let (words, quiet) = match (on, fault) {
+        (true, _) => (ground, ground),
+        (_, true) => (p.fault_ink, p.ink_2),
+        _ => (p.ink, p.ink_2),
+    };
+    let y = rect.center().y;
+    let mut x = rect.left() + PAD;
+    let (mark, ink) = match (&stopped, fault) {
+        (Some(_), _) => (Mark::Stop, if on { ground } else { p.attention_ink }),
+        (None, true) => (Mark::Error, words),
+        (None, false) => (mark(e.opens, e.text), quiet),
+    };
+    icons::draw(&painter, mark, pos2(x + slack + icons::ROOM / 2.0, y), ink);
+    let left = x;
+    x += icons::ROOM + GAP;
+    if e.count.as_ref().is_some_and(|c| c.grows) {
+        let (top, bottom) = (rect.bottom() - 4.0, rect.bottom() - 1.0);
+        let room = Rect::from_min_max(pos2(left + slack, top), pos2(rect.right() - PAD, bottom));
+        growing(&painter, room, share(e.opens, r), p, words);
+    }
+    if let Some((count, wide)) = &laid.count {
+        let top = y - count.size().y / 2.0;
+        painter.galley(pos2(x + wide - count.size().x, top), count.clone(), words);
+        x += wide + GAP;
+    }
+    if laid.named(names) {
+        let top = y - laid.name.size().y / 2.0;
+        painter.galley(pos2(x, top), laid.name.clone(), quiet);
+        x += laid.name.size().x + GAP;
+    }
+    if e.opens == Opens::Find {
+        let key = Rect::from_center_size(pos2(x + KEY / 2.0, y), vec2(KEY, KEY));
+        painter.rect_stroke(key, 3.0, Stroke::new(1.0, p.hair), StrokeKind::Inside);
+        painter.text(
+            key.center(),
+            Align2::CENTER_CENTER,
+            "/",
+            p.labels.clone(),
+            quiet,
+        );
+    }
+    let tip = stopped.or_else(|| (!laid.named(names)).then_some(said));
+    match tip {
+        Some(tip) => response.on_hover_text(tip),
+        None => response,
+    }
+}
+
+/// The share of the recording that the count of what `opens` is of so far.
+fn share(opens: Opens, r: Option<&Running>) -> f32 {
+    let share = r.and_then(|r| match opens {
+        Opens::Decoder(k) => r.done(k),
+        Opens::Errors => {
+            let through = r.search(SearchFor::Errors)?.through();
+            Some(through as f64 / r.recording.length().max(1) as f64)
+        }
+        _ => None,
+    });
+    share.unwrap_or(1.0).clamp(0.0, 1.0) as f32
+}
+
+/// How far something has come, in `room`: ink as far as it has, and hatched past there.
+pub(super) fn growing(painter: &egui::Painter, room: Rect, share: f32, p: &Palette, ink: Color32) {
+    let x = room.left() + room.width() * share;
+    let mut rest = Vec::new();
+    hatched(room, x, room.right(), p, &mut rest);
+    painter.extend(rest);
+    painter.rect_filled(room.with_max_x(x), 0.0, ink);
+}

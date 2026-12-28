@@ -4,27 +4,27 @@
 //! them. `Graph::decoded` draws the analyses in rows among a graph's own, and the decoder dialog
 //! changes them, opened from a decoder's name or the host's menu (`Decode::menu`): a setting changed
 //! decodes the analysis's chain again, a decoder added joins the host, and one removed binds the
-//! recipe again without it. A span the panel's List asks for is decoded on the same worker, in a
+//! recipe again without it. A span the shelf's list asks for is decoded on the same worker, in a
 //! chain of its own (`Running::list_span`).
 
+mod chosen;
 mod errors;
 mod rows;
 mod seek;
 
 use crate::column::Moment;
+use crate::controls::menu_item;
 use crate::dialog::{Configured, Dialog, DialogState, Stack};
 use crate::draw::DecodedPaint;
 use crate::graph::{self as graphs, Graph, Shown};
 use crate::notes::{CitedLook, CitedMarker};
 use crate::palette::Palette;
-use crate::panel::{
-    Analysis as PanelAnalysis, Panel, PanelState, Requests, Seat, Sought, Spans, menu_item,
-};
+use crate::shelf::{Shelf, ShelfState, Told};
 use crate::state::{Step, Window};
 use crate::sync::unpoisoned;
 use crate::track::{Track, Under, decoder_roles, driver_paints};
 use crate::viewer::{Facts, Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_under};
-use egui::{Button, CursorIcon, Id, Pos2, Rect, Response, Shape, Ui, Widget};
+use egui::{Button, CursorIcon, Id, Pos2, Rect, Response, Shape, Ui, UiBuilder, Widget};
 use escapement_tickwave_decode::recipe::{Input, Recipe, Registry};
 use escapement_tickwave_decode::{AnalysisId, Id as ItemId, Item, Tick, citation};
 use escapement_tickwave_present::decoding::cite::Marker;
@@ -47,12 +47,14 @@ use errors::Errors;
 use rows::{Laid, Listed, Naming, Of, Shows, Wrongs};
 use seek::{Ask, Counted, Planner};
 
+pub(crate) use chosen::Analysis;
+pub use chosen::Chosen;
 pub use escapement_tickwave_present::decoding::cite::{Aliased, Look};
 pub use escapement_tickwave_present::decoding::{
     AHEAD_AT_MOST, BindFailure, DecodeOptions, Reached, WINDOW_ITEMS_AT_MOST,
 };
 pub(crate) use escapement_tickwave_present::decoding::{
-    Asked, Change, Hit, Running, SearchFor, SpanFor, bring, tab_added, why_none_shown,
+    Asked, Change, Running, SearchFor, bring, tab_added, why_none_shown,
 };
 #[cfg(test)]
 pub(crate) use escapement_tickwave_present::decoding::{Chain, Lane, Listing, Record, cite};
@@ -316,10 +318,10 @@ impl Decode {
     /// moved. What the decode started with, the reader's analyses kept aside for "Use my
     /// settings", and the window asked for stay, and so does the decode view's `state`. Its
     /// selection is read again as a change of the decoders reads it: where the recording opened
-    /// now holds no such item, it goes, and the panel says so.
+    /// now holds no such item, it goes, and the shelf says so.
     pub fn restart(&self, state: &mut DecodeState) {
         if let Phase::Running(r) = &self.lock().phase
-            && let Some(carried) = carry(r, &state.panel)
+            && let Some(carried) = carry(r, &state.chosen)
         {
             state.reselect = Some(carried);
         }
@@ -387,7 +389,7 @@ impl Decode {
                 return false;
             }
             if let Phase::Running(r) = &g.phase
-                && let Some(carried) = carry(r, &state.panel)
+                && let Some(carried) = carry(r, &state.chosen)
             {
                 state.reselect = Some(carried);
             }
@@ -557,24 +559,23 @@ impl Decode {
             self.wake();
         }
         if let Some((span, lane, item)) = target {
-            state.panel.pick((lane, item));
-            state.panel.collapsed = false;
+            state.chosen.selected = Some((lane, item));
             Ok(Some(span))
         } else {
             Ok(None)
         }
     }
 
-    /// The decoded item selected, as the panel shows it: None with none selected, or one the
+    /// The decoded item selected, as a shelf shows it: None with none selected, or one the
     /// window's decode doesn't hold.
     pub fn selected(&self, state: &DecodeState) -> Option<SelectedItem> {
-        let at @ (k, _) = state.panel.selected?;
+        let at @ (k, _) = state.chosen.selected?;
         let window = &state.shown.as_ref()?.window;
         let g = self.lock();
         let Phase::Running(r) = &g.phase else {
             return None;
         };
-        let item = selected_item(r, &state.panel, window, at)?;
+        let item = selected_item(r, &state.chosen, window, at)?;
         let lane = &r.lanes[k];
         let label = present::label(&lane.schema, &lane.labels, r.source(k, window).items, item);
         told(r, at, label, item.start, item.recorded_end())
@@ -583,7 +584,7 @@ impl Decode {
     /// The selected item's citation, whether or not the window's decode holds it: where `selected`
     /// gives none, one is selected still. None with none selected, and while the decoders bind.
     pub fn cited(&self, state: &DecodeState) -> Option<String> {
-        let (k, id) = state.panel.selected?;
+        let (k, id) = state.chosen.selected?;
         let g = self.lock();
         let Phase::Running(r) = &g.phase else {
             return None;
@@ -593,7 +594,7 @@ impl Decode {
     }
 
     /// Selects the item before or after the selected one, of its kind, as the decode view next
-    /// draws, and shows it: the panel opens. One among the window's items is brought
+    /// draws, and shows it, in a shelf where the host has one. One among the window's items is brought
     /// into view. Else the view looks past the window over the frames that follow: one window
     /// after another where its row's counts say items start, 24 at most. The one found is
     /// selected, shown and centred at the window's width. Where none turns up, the window goes
@@ -690,6 +691,16 @@ impl Drop for Decode {
 }
 
 pub(crate) struct InnerGuard<'a>(MutexGuard<'a, Inner>);
+
+impl Inner {
+    /// The decode, and the recipe it was bound from: none while there is none bound.
+    pub(crate) fn bound(&mut self) -> Option<(&mut Running, &Recipe)> {
+        match &mut self.phase {
+            Phase::Running(r) => Some((r, &self.recipe)),
+            _ => None,
+        }
+    }
+}
 
 impl std::ops::Deref for InnerGuard<'_> {
     type Target = Inner;
@@ -826,30 +837,7 @@ fn work(
         };
         let mut ran = false;
         if let Some(read) = made.take() {
-            let of = read.of();
-            let at = failed.iter().position(|f| f.of == of);
-            match r.take_read(read) {
-                Ok(had) => {
-                    ran = had;
-                    if let Some(k) = at {
-                        failed.remove(k);
-                    }
-                }
-                Err(e) => {
-                    let gone = e.error.inner().downcast_ref().is_some_and(replaced_under);
-                    let f = Failed {
-                        of,
-                        why: e.why,
-                        due: (!gone).then(|| Instant::now() + retry),
-                        needed: true,
-                    };
-                    // In its place, so that of several the one said stays.
-                    match at {
-                        Some(k) => failed[k] = f,
-                        None => failed.push(f),
-                    }
-                }
-            }
+            ran = hand_back(r, read, &mut failed);
         }
         let mut moved = false;
         let asked = shared.asked().take();
@@ -919,6 +907,36 @@ fn work(
     }
 }
 
+/// Hands `read` back to the decode `r`, which it is one of the `failed` reads of while it fails.
+/// Whether the decode ran on for it.
+fn hand_back(r: &mut Running, read: Read, failed: &mut Vec<Failed>) -> bool {
+    let of = read.of();
+    let at = failed.iter().position(|f| f.of == of);
+    match r.take_read(read) {
+        Ok(ran) => {
+            if let Some(k) = at {
+                failed.remove(k);
+            }
+            ran
+        }
+        Err(e) => {
+            let gone = e.error.inner().downcast_ref().is_some_and(replaced_under);
+            let f = Failed {
+                of,
+                why: e.why,
+                due: (!gone).then(|| Instant::now() + Duration::from_secs_f64(RETRY)),
+                needed: true,
+            };
+            // In its place, so that of several the one said stays.
+            match at {
+                Some(k) => failed[k] = f,
+                None => failed.push(f),
+            }
+            false
+        }
+    }
+}
+
 /// Feeds the fold of the decoded graph's persistence view what the decode `r`, of run `run`, has
 /// given since the last step, where a fold is fed from this run; lets the feed go once the graph
 /// asks for another fold. Whether it fed anything, or fed for the first time: either way the
@@ -954,25 +972,22 @@ fn lock(shared: &Shared) -> MutexGuard<'_, Inner> {
 /// A decode view's state, which its host owns, as it owns a graph's `ViewState`.
 #[derive(Clone, Debug, Default)]
 pub struct DecodeState {
-    pub panel: PanelState,
+    /// The decoded item selected.
+    pub chosen: Chosen,
     /// The decoder dialog, and what a track's name or the host's menu asked of the decode.
     pub(crate) dialog: DialogState,
     /// What the graph drew last frame, where this frame's decoded paint comes from.
     shown: Option<Shown>,
-    /// The window a panel control asked for, to bring its item into view: set on the graph's view
+    /// The window a step or the shelf asked for, to bring its item into view: set on the graph's view
     /// state before the graph draws again.
     jump: Option<Range<i64>>,
     /// A decoded item's span on the axis, which the graph zooms to as it draws again: a double
-    /// click on its box, or the panel's Zoom to it.
+    /// click on its box, or its menu's Zoom to it.
     framing: Option<Range<i64>>,
     /// The menu the reader asked for on a decoded item this frame (`take_menu`).
     menu: Option<ItemMenu>,
     /// The reader went to an item on the tracks since `take_picked` last told.
     picked: bool,
-    /// What the graph last drew gives a panel in the host's own room (`Place::Host`).
-    marks: Marks,
-    /// The plot, which Escape in that panel gives the focus.
-    back: Option<Id>,
     /// A column a click on a crowded track asked to zoom in on, while it does.
     zoom: Option<Zoom>,
     /// Enter on the plot, while it looks for the decoded item under its tick.
@@ -1123,7 +1138,7 @@ impl DecodeState {
     }
 
     /// The menu the reader asked for on a decoded item in the frame just drawn, for the host to
-    /// open: by a right click on its box or its row in the List, or with the List's key for one. The
+    /// open: by a right click on its box or its row in a list, or with the list's key for one. The
     /// item is selected, and the window stays. Given once.
     pub fn take_menu(&mut self) -> Option<ItemMenu> {
         self.menu.take()
@@ -1142,8 +1157,8 @@ impl DecodeState {
     }
 
     /// Whether the reader has gone to an item since the last call, by a click on its box, Enter on
-    /// the plot or a step, the one already selected included, for a host that brings its own panel
-    /// up on it. A right click isn't one.
+    /// the plot or a step, the one already selected included: a `Shelf` takes it and shows the item,
+    /// and a host with none can bring up what it has. A right click isn't one.
     pub fn take_picked(&mut self) -> bool {
         std::mem::take(&mut self.picked)
     }
@@ -1188,7 +1203,7 @@ impl DecodeState {
 
     /// The selection held while a change made in place decodes its lane again (`reselect`).
     fn hold_selection(&mut self) {
-        if let Some((k, id)) = self.panel.selected {
+        if let Some((k, id)) = self.chosen.selected {
             self.reselect = Some(Reselect::Decoding(k, id));
         }
     }
@@ -1206,25 +1221,6 @@ impl DecodeState {
     }
 }
 
-/// Where a decode view puts its side panel.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Place {
-    /// Nowhere: the tracks alone. A click still selects an item.
-    #[default]
-    Nowhere,
-    /// Beside the plot at this width, or under it, `UNDER` tall, where the width does not fit.
-    Beside(f32),
-    /// Under the plot, this tall.
-    Under(f32),
-    /// In room of the host's own, which draws it there after the graph with `Decode::panel`, in the
-    /// frames where it's `drawn`. In the others it costs a frame nothing until an item is selected,
-    /// which is then still read for `Decode::step`.
-    Host { drawn: bool },
-}
-
-/// How tall a panel that does not fit beside the plot is under it.
-pub const UNDER: f32 = 240.0;
-
 impl<'a> Graph<'a> {
     /// This graph with `decode`'s rows among its channels', arranged as `names_column` has them.
     pub fn decoded(self, decode: &'a Decode, state: &'a mut DecodeState) -> DecodedGraph<'a> {
@@ -1232,37 +1228,61 @@ impl<'a> Graph<'a> {
             graph: self,
             decode,
             state,
-            place: Place::Nowhere,
+            shelf: None,
+            named: false,
             painted: None,
             cursors: None,
         }
     }
 }
 
-/// A graph with a recording's decoders among its rows and, where the host places it, the side
-/// panel: `Graph::decoded`. Its response is the graph's, so `Graph::shown` reads it.
+/// The channels analysis `k` reads, by their places among `facts`'s, in the order it names them.
+pub(crate) fn wires(r: &Running, recipe: &Recipe, facts: &Facts, k: usize) -> Vec<usize> {
+    let of = Of {
+        r,
+        recipe,
+        facts,
+        names: &[],
+    };
+    of.wires(k)
+}
+
+/// A graph with a recording's decoders among its rows and, with `shelf`, what lists them under it:
+/// `Graph::decoded`. Its response is the graph's, so `Graph::shown` reads it.
 ///
 /// A decoder has one row until the chevron before its name opens it, and takes the place of the
 /// wires it reads alone, which show under it then. Decoders that share wires stand as a tree under
 /// them. A grip moves a decoder's rows as one (`Shown::rows_moved`).
 ///
-/// An item chosen in the panel that the window does not show whole comes into view in the same
+/// An item chosen in a shelf that the window does not show whole comes into view in the same
 /// frame, drawn in a second pass: the window keeps its span with the item in its middle, or fits
 /// an item longer than it with a quarter of the item's length either side. It jumps there,
 /// without easing. A click on a track selects what the plot already shows, and moves nothing; a
-/// double click zooms to the item, as the panel's Zoom to it does (`Graph::frame`).
+/// double click zooms to the item, as a shelf's Zoom to it does (`Graph::frame`).
 pub struct DecodedGraph<'a> {
     graph: Graph<'a>,
     decode: &'a Decode,
     state: &'a mut DecodeState,
-    place: Place,
+    shelf: Option<&'a mut ShelfState>,
+    /// A decoder's name opens its settings.
+    named: bool,
     painted: Option<&'a [String]>,
     cursors: Option<Range<i64>>,
 }
 
 impl<'a> DecodedGraph<'a> {
-    pub fn panel(mut self, place: Place) -> Self {
-        self.place = place;
+    /// With the foot under it and the shelf over that, as `state` has them, in the room `ui` has: for
+    /// a view whose host draws no `Shelf` of its own. An open shelf covers the rows under it.
+    pub fn shelf(mut self, state: &'a mut ShelfState) -> Self {
+        self.shelf = Some(state);
+        self.named = true;
+        self
+    }
+
+    /// For a host that draws a `Shelf` after it: a decoder's name opens its settings, as it does
+    /// with `shelf`.
+    pub fn shelved(mut self) -> Self {
+        self.named = true;
         self
     }
 
@@ -1275,8 +1295,8 @@ impl<'a> DecodedGraph<'a> {
         self
     }
 
-    /// The host's cursors A and B on the axis, where it has both: the panel's List offers the span
-    /// between them, "A to B", where they are apart.
+    /// The host's cursors A and B on the axis, where it has both: a list can be of what lies between
+    /// them.
     pub fn cursors(mut self, a: i64, b: i64) -> Self {
         self.cursors = (a != b).then(|| a.min(b)..a.max(b));
         self
@@ -1354,11 +1374,15 @@ impl Widget for DecodedGraph<'_> {
             mut graph,
             decode,
             state,
-            place,
+            shelf,
+            named,
             painted,
             cursors,
         } = self;
-        state.menu = None;
+        // One asked for in a pass drawn again stands until the host has had a frame to take it.
+        if ui.ctx().current_pass_index() == 0 {
+            state.menu = None;
+        }
         if let Some(window) = state.jump.take() {
             graph.state_mut().window = Window::At(window);
         }
@@ -1369,60 +1393,33 @@ impl Widget for DecodedGraph<'_> {
         if persisting {
             graph = graph.fed();
         }
-        // What the panel's List can list besides the window, as the graph had them last frame.
+        // As the graph had it last frame.
         let selection = graph.state_mut().selection.clone();
         let (viewer, palette) = graph.borrows();
-        let marks = Marks {
-            selection,
-            cursors,
-            length: viewer.recording(|r| r.length()),
-        };
         let names = graph.shown_names();
-        let place = match place {
-            Place::Beside(w) if !Panel::fits_beside(ui.available_width(), w) => Place::Under(UNDER),
-            p => p,
-        };
-        // A decoder's name opens its settings where the panel shows: the rows alone keep it plain.
-        let named = place != Place::Nowhere;
-        if let Place::Host { drawn: false } = place {
-            state.panel.lit = None;
-        }
-        let response = match place {
-            Place::Beside(w) => {
-                ui.horizontal_top(|ui| {
-                    let reserved = Panel::reserved(&state.panel, w);
-                    let gap = ui.spacing().item_spacing.x;
-                    let response = (ui.vertical(|ui| {
-                        ui.set_width(ui.available_width() - reserved - gap);
-                        tracked(ui, graph, decode, state, painted, named)
-                    }))
-                    .inner;
-                    let marks = marks.with_graph_cursors(state.shown.as_ref());
-                    let back = response.id;
-                    panel(ui, decode, state, palette, Seat::Beside(w), marks, back);
-                    response
-                })
-                .inner
-            }
-            Place::Under(h) => {
-                let response = tracked(ui, graph, decode, state, painted, named);
-                let marks = marks.with_graph_cursors(state.shown.as_ref());
-                let back = response.id;
-                panel(ui, decode, state, palette, Seat::Under(h), marks, back);
-                response
-            }
-            Place::Host { drawn } => {
-                let response = tracked(ui, graph, decode, state, painted, named);
-                let marks = marks.with_graph_cursors(state.shown.as_ref());
-                if drawn {
-                    (state.marks, state.back) = (marks, Some(response.id));
-                } else if state.panel.selected.is_some() {
-                    let back = response.id;
-                    panel(ui, decode, state, palette, Seat::Unseen, marks, back);
+        let response = match shelf {
+            None => tracked(ui, graph, decode, state, painted, named),
+            Some(shelf) => {
+                let room = shelf.room(ui.available_rect_before_wrap());
+                // Its rows stay where they stood as a shelf opens over them.
+                let above = UiBuilder::new().max_rect(room.above.union(room.shelf));
+                let graph = |ui: &mut Ui| {
+                    ui.shrink_clip_rect(room.above);
+                    tracked(ui, graph, decode, state, painted, named)
+                };
+                let response = ui.scope_builder(above, graph).inner;
+                if let Some(shown) = state.shown.clone() {
+                    let cursors = cursors.or_else(|| shown.cursor_span.clone());
+                    let asks = Shelf::new(palette, shelf, viewer, &shown, response.id)
+                        .decoded(decode, state)
+                        .names(names)
+                        .marked(selection, cursors)
+                        .show(ui, room);
+                    state.jump = asks.time.or(state.jump.take());
                 }
+                ui.advance_cursor_after_rect(room.shelf.union(room.foot));
                 response
             }
-            Place::Nowhere => tracked(ui, graph, decode, state, painted, named),
         };
         dialog(ui, decode, state, palette, (viewer, names));
         decode.feed_fold(viewer, persisting);
@@ -1501,14 +1498,8 @@ fn tracked(
         }
         let taken = g.shown.as_ref().is_some_and(|a| a.window == shown.window);
         let none = NO_ITEM[usize::from(cursors)];
-        if let Some(said) = go_on(r, state, &asked, taken, found, none) {
-            graphs::say(ui.ctx(), response.id, &said, graphs::HINT_SHOWN);
-        }
-        if state.jump.is_some() {
-            ui.ctx()
-                .request_discard("a step or a click on a column moved the window");
-            ui.ctx().request_repaint();
-        }
+        let said = go_on(r, state, &asked, taken, found, none);
+        moved_on(ui.ctx(), response.id, state, said);
     }
     drop(g);
     if state.zoom.is_some() {
@@ -1516,6 +1507,18 @@ fn tracked(
     }
     state.shown = Some(shown);
     response
+}
+
+/// Has the graph `id` say what a step or a seek has `said`, and drawn again in the same frame where
+/// one of them has moved its window.
+fn moved_on(ctx: &egui::Context, id: Id, state: &DecodeState, said: Option<String>) {
+    if let Some(said) = said {
+        graphs::say(ctx, id, &said, graphs::HINT_SHOWN);
+    }
+    if state.jump.is_some() {
+        ctx.request_discard("a step or a click on a column moved the window");
+        ctx.request_repaint();
+    }
 }
 
 /// Lists the decode's rows in `state` as `shows` has the graph's, every decoder open where `all`:
@@ -1599,9 +1602,9 @@ fn laid<'a>(listed: Option<&'a Listed>, shown: &'a Shown, run: u64) -> Option<La
 
 /// What the names read at while the pointer is on no row: the item selected.
 fn moment(r: &Running, state: &DecodeState) -> Option<Moment> {
-    let at = state.panel.selected?;
+    let at = state.chosen.selected?;
     let window = &state.shown.as_ref()?.window;
-    let item = selected_item(r, &state.panel, window, at)?;
+    let item = selected_item(r, &state.chosen, window, at)?;
     Some(rows::moment(r, at.0, item, r.recording.timebase()))
 }
 
@@ -1619,6 +1622,10 @@ fn decoded_rows(ui: &mut Ui, rows: &Rows<'_>, laid: &Laid<'_>, state: &mut Decod
     state
         .kept
         .retain(|id, _| r.lanes.iter().any(|l| l.id == *id));
+    state.chosen.row = state.chosen.selected.and_then(|(k, id)| {
+        let schema = &r.lanes.get(k)?.schema;
+        laid.row_of(schema, k, id.kind)
+    });
     let mut found = Found::default();
     let mut shapes = Vec::new();
     for k in r.stack_order() {
@@ -1758,8 +1765,8 @@ fn start_seek(state: &mut DecodeState, shown: &Shown) -> Option<f32> {
 
 /// The selected item, by its analysis's id, to find at its place once the analyses are bound
 /// afresh.
-fn carry(r: &Running, panel: &PanelState) -> Option<Reselect> {
-    let (k, id) = panel.selected?;
+fn carry(r: &Running, chosen: &Chosen) -> Option<Reselect> {
+    let (k, id) = chosen.selected?;
     let lane = r.lanes.get(k)?;
     Some(Reselect::Rebinding(r.host.name(lane.id).to_owned(), id))
 }
@@ -1768,7 +1775,7 @@ fn carry(r: &Running, panel: &PanelState) -> Option<Reselect> {
 /// afresh, it goes to the place of the analysis of its id, or is let go where none is bound. Then
 /// it is kept while its lane decodes again, until the decode has settled on the window `window`
 /// holding the item's anchor, and the lane has decoded past it. Where the item isn't there then,
-/// nothing is selected, and the panel says the change left none (`PanelState::gone`).
+/// nothing is selected, and the shelf says the change left none (`Chosen::gone`).
 fn reselect(r: &Running, state: &mut DecodeState, window: &Range<i64>, settled: bool) {
     let Some(kept) = state.reselect.take() else {
         return;
@@ -1778,13 +1785,13 @@ fn reselect(r: &Running, state: &mut DecodeState, window: &Range<i64>, settled: 
             let Some(k) = (0..r.lanes.len()).find(|&k| r.host.name(r.lanes[k].id) == name) else {
                 return;
             };
-            state.panel.selected.get_or_insert((k, id));
+            state.chosen.selected.get_or_insert((k, id));
             (k, id)
         }
         Reselect::Decoding(k, id) => (k, id),
     };
     // Another item selected meanwhile ends it.
-    if state.panel.selected != Some((k, id)) {
+    if state.chosen.selected != Some((k, id)) {
         return;
     }
     let Some(lane) = r.lanes.get(k) else {
@@ -1797,8 +1804,8 @@ fn reselect(r: &Running, state: &mut DecodeState, window: &Range<i64>, settled: 
     if !(held && decoded) {
         state.reselect = Some(Reselect::Decoding(k, id));
     } else if !src.store.items().contains_key(&id) {
-        state.panel.selected = None;
-        state.panel.gone = true;
+        state.chosen.selected = None;
+        state.chosen.gone = true;
     }
 }
 
@@ -1811,60 +1818,57 @@ fn beyond(r: &Running, state: &DecodeState, at: (usize, ItemId), start: i64) -> 
     [before && !vain[0], after && !vain[1]]
 }
 
-/// The selected item `at` as `window` holds it, else as the panel last had it.
+/// The selected item `at` as `window` holds it, else as one last did (`Chosen::kept`).
 fn selected_item<'a>(
     r: &'a Running,
-    panel: &'a PanelState,
+    chosen: &'a Chosen,
     window: &Range<i64>,
     at @ (k, id): (usize, ItemId),
 ) -> Option<&'a Item> {
     r.lanes.get(k)?;
-    r.item_in(k, window, &id).or_else(|| panel.kept(at))
+    r.item_in(k, window, &id).or_else(|| chosen.kept(at))
 }
 
 /// The items of its kind before and after item `at` among those `window` holds, where it holds
 /// `at` too: past its ends, others may lie between.
 fn neighbours(
     r: &Running,
-    panel: &PanelState,
+    chosen: &Chosen,
     window: &Range<i64>,
     at @ (k, id): (usize, ItemId),
 ) -> [Option<ItemId>; 2] {
     if !r.source(k, window).store.items().contains_key(&id) {
         return [None; 2];
     }
-    let (previous, next) = panel.neighbours(at);
+    let (previous, next) = chosen.neighbours(at);
     [previous, next]
 }
 
 /// `Decode::can_step` on the decode `r`.
 fn can_step_with(r: &Running, state: &DecodeState, step: Step) -> bool {
-    let (Some(shown), Some(at)) = (&state.shown, state.panel.selected) else {
+    let (Some(shown), Some(at)) = (&state.shown, state.chosen.selected) else {
         return false;
     };
-    let Some(item) = selected_item(r, &state.panel, &shown.window, at) else {
+    let Some(item) = selected_item(r, &state.chosen, &shown.window, at) else {
         return false;
     };
-    let near = neighbours(r, &state.panel, &shown.window, at);
+    let near = neighbours(r, &state.chosen, &shown.window, at);
     near[step.index()].is_some() || beyond(r, state, at, item.start)[step.index()]
 }
 
-/// Selects item `at`, a step's, and shows it in the panel, open, as the web view's `select` with
-/// `move` does.
+/// Selects item `at`, a step's, as the web view's `select` with `move` does.
 fn stepped_to(state: &mut DecodeState, at: (usize, ItemId)) {
     state.picked = true;
-    let panel = &mut state.panel;
-    panel.pick(at);
-    panel.lit = None;
-    panel.collapsed = false;
+    state.chosen.selected = Some(at);
+    state.chosen.lit = None;
 }
 
-/// `Decode::step` on the decode `r`: the neighbour the panel's index holds, brought into view, else
-/// a look past the window, which `stepped` takes on frame by frame.
+/// `Decode::step` on the decode `r`: the neighbour the window holds, brought into view, else a look
+/// past the window, which `stepped` takes on frame by frame.
 fn step_with(r: &Running, state: &mut DecodeState, step: Step) {
     let (Some(window), Some(at)) = (
         state.shown.as_ref().map(|s| &s.window),
-        state.panel.selected,
+        state.chosen.selected,
     ) else {
         return;
     };
@@ -1872,13 +1876,13 @@ fn step_with(r: &Running, state: &mut DecodeState, step: Step) {
         return;
     }
     state.stepping = None;
-    let Some(item) = selected_item(r, &state.panel, window, at) else {
+    let Some(item) = selected_item(r, &state.chosen, window, at) else {
         return;
     };
     let start = item.start;
     let (k, id) = at;
     let lane = &r.lanes[k];
-    if let Some(near) = neighbours(r, &state.panel, window, at)[step.index()] {
+    if let Some(near) = neighbours(r, &state.chosen, window, at)[step.index()] {
         let items = r.source(k, window).store.items();
         let to = (items.get(&near)).and_then(|i| bring(window, on_axis(&lane.map, i.start, i.end)));
         stepped_to(state, (k, near));
@@ -1912,13 +1916,13 @@ fn step_with(r: &Running, state: &mut DecodeState, step: Step) {
 /// the reader moving it or a host setting one gives, or another item selected, ends it where it
 /// is, nothing said. Where it ends finding none, what the plot says.
 fn stepped(r: &Running, state: &mut DecodeState, asked: &Asked, settled: bool) -> Option<String> {
-    if (state.vain).is_some_and(|(at, _)| state.panel.selected != Some(at)) {
+    if (state.vain).is_some_and(|(at, _)| state.chosen.selected != Some(at)) {
         state.vain = None;
     }
     let mut s = state.stepping.take()?;
     let (k, id) = s.item;
     let window = &asked.window;
-    if state.panel.selected != Some(s.item) || *window != s.seen || k >= r.lanes.len() {
+    if state.chosen.selected != Some(s.item) || *window != s.seen || k >= r.lanes.len() {
         return None;
     }
     let map = r.lanes[k].map;
@@ -2018,7 +2022,7 @@ fn decoder_rows(
     let src = r.source(k, &shown.window);
     let settled =
         read_to(r, length).map_or(src.settled, |to| src.settled.min(lane.map.first_at(to)));
-    let selected = (state.panel.selected)
+    let selected = (state.chosen.selected)
         .filter(|(s, _)| *s == k)
         .map(|(_, id)| id);
     let wrong = rows::wrongs(&mut state.wrong, lane, src.store);
@@ -2042,7 +2046,7 @@ fn decoder_rows(
     .wrong(Some(wrong))
     .errors(state.errors.lanes.get(k).map_or(&[], Vec::as_slice))
     .selected(selected)
-    .lit(state.panel.lit)
+    .lit(state.chosen.lit)
     .timebase(tb)
     .kept(state.kept.entry(lane.id).or_default())
     .under(seek_x);
@@ -2081,7 +2085,7 @@ fn pressed(
             .find_map(|items| Some((items, items.get(&id)?)))
     };
     if let Some(id) = Track::clicked(t) {
-        state.panel.pick((k, id));
+        state.chosen.selected = Some((k, id));
         state.picked |= !t.secondary_clicked();
         state.menu = (t.interact_pointer_pos().filter(|_| t.secondary_clicked()))
             .zip(held(id))
@@ -2121,7 +2125,7 @@ fn resolve_seek(
         seek.seen = window.clone();
         match (item, column) {
             (Some(found), _) => {
-                state.panel.pick(found);
+                state.chosen.selected = Some(found);
                 state.picked = true;
                 state.zoom = None;
             }
@@ -2181,213 +2185,96 @@ fn zoomed(
     Some(z)
 }
 
-/// The marks on the graph the panel's List can list the span of: the graph's selection, and the
-/// host's cursors, from A to B. And how long the recording the graph draws is.
-#[derive(Clone, Debug, Default)]
-struct Marks {
-    selection: Option<Range<i64>>,
-    cursors: Option<Range<i64>>,
-    length: i64,
-}
-
-impl Marks {
-    fn with_graph_cursors(mut self, shown: Option<&Shown>) -> Self {
-        self.cursors = self.cursors.or_else(|| shown?.cursor_span.clone());
-        self
-    }
-}
-
 /// Where what `r` decodes ends, of a recording that is `length` long by now: None where that is all
 /// of it. One that grows does so while its analyses are decoded (`Decode::again`).
 fn read_to(r: &Running, length: i64) -> Option<i64> {
     Some(r.recording.length()).filter(|&to| to < length)
 }
 
-/// The side panel over what the tracks drew, in its `seat`, Escape in it giving the focus to the
-/// plot, `back`; then what a control in it asked for.
-fn panel(
-    ui: &mut Ui,
-    decode: &Decode,
-    state: &mut DecodeState,
-    palette: &Palette,
-    seat: Seat,
-    marks: Marks,
-    back: Id,
-) {
-    let mut g = decode.lock();
-    let Phase::Running(r) = &mut g.phase else {
-        return;
-    };
-    let Some(shown) = &state.shown else {
-        return;
-    };
-    let (window, width) = (shown.window.clone(), shown.plot.end - shown.plot.start);
-    let analyses: Vec<_> = (0..r.lanes.len())
-        .map(|k| {
-            let lane = &r.lanes[k];
-            PanelAnalysis {
-                id: r.host.name(lane.id),
-                name: &lane.name,
-                schema: &lane.schema,
-                labels: &lane.labels,
-                store: r.source(k, &window).store,
-                reads: lane.reads,
-                map: lane.map,
-            }
-        })
-        .collect();
-    let selected = (state.panel.selected)
-        .and_then(|at| Some((at, selected_item(r, &state.panel, &window, at)?)));
-    // Its span, where it is a summary with a length, as the List's dropdown offers it: a session,
-    // say.
-    let item = selected.and_then(|((k, id), item)| {
-        let lane = &r.lanes[k];
-        let kind = lane.schema.kind(id.kind).filter(|k| k.summary)?;
-        let span = on_axis(&lane.map, item.start, Some(item.recorded_end()?));
-        (span.end > span.start).then(|| (kind.name.to_string(), span))
-    });
-    let counted: Vec<bool> = (0..r.lanes.len())
-        .map(|k| r.source(k, &window).counted(&window, width))
-        .collect();
-    let spans = Spans {
-        window: window.clone(),
-        held: (state.panel.selected)
-            .filter(|(k, _)| *k < r.lanes.len())
-            .and_then(|(k, id)| r.item_in(k, &window, &id)),
-        selection: marks.selection,
-        cursors: marks.cursors,
-        item,
-        tab: r.list_tab(),
-        listing: r.listed(),
-        store: r.list_lane().and_then(|k| r.listed_store(k)),
-        at_most: r.list_at_most(),
-        counted: &counted,
-        behind: read_to(r, marks.length).is_some_and(|to| to < window.end),
-        stopped: (0..r.lanes.len())
-            .map(|k| r.stopped_before(k, &window))
-            .collect(),
-        span_stopped: (state.panel.span.as_ref())
-            .and_then(|s| r.stopped_before(s.lane, r.list_axis()?)),
-        finding: r.search(SearchFor::Find),
-        find_line: &|rows| r.find_line(rows),
-        find_short: r.search_short(SearchFor::Find),
-        beyond: selected
-            .map(|(at, item)| beyond(r, state, at, item.start))
-            .unwrap_or_default(),
-        selected_provisional: state
-            .panel
+/// What there is around the selected item for a shelf.
+#[derive(Default)]
+pub(crate) struct Around {
+    /// The item itself where it is a summary with a length, a session, say: its kind's name, and its
+    /// span on the axis.
+    pub session: Option<(String, Range<i64>)>,
+    /// Whether a step to the previous, then the next, may look past the window.
+    pub beyond: [bool; 2],
+}
+
+/// What a shelf asks of the view, done as the graph next draws.
+impl DecodeState {
+    pub(crate) fn around(&self, r: &Running, window: &Range<i64>) -> Around {
+        let item = self
+            .chosen
             .selected
-            .is_some_and(|(k, _)| r.lanes.get(k).is_some() && r.source(k, &window).provisional),
-        back,
-    };
-    let timebase = r.recording.timebase();
-    let p = Panel::new(palette, &mut state.panel, &analyses, 0.0, timebase)
-        .seat(seat)
-        .length(r.recording.length())
-        .spans(&spans);
-    if seat == Seat::Unseen {
-        p.take_in(ui.ctx());
-        return;
+            .and_then(|at| Some((at, selected_item(r, &self.chosen, window, at)?)));
+        let Some((at @ (k, id), item)) = item else {
+            return Around::default();
+        };
+        let lane = &r.lanes[k];
+        let summary = lane.schema.kind(id.kind).filter(|k| k.summary);
+        let span = item
+            .recorded_end()
+            .map(|end| on_axis(&lane.map, item.start, Some(end)));
+        Around {
+            session: (summary.zip(span))
+                .filter(|(_, span)| span.end > span.start)
+                .map(|(kind, span)| (kind.name.to_string(), span)),
+            beyond: beyond(r, self, at, item.start),
+        }
     }
-    let went = Panel::went(&ui.add(p));
-    let requests = std::mem::take(&mut state.panel.requests);
-    if panel_asked(ui.ctx(), r, state, (&window, width), went, requests) {
-        decode.wake();
+
+    /// Opens the decoder dialog on the analysis of this `id`, for the control `opener`.
+    pub(crate) fn set_up(&mut self, id: &str, opener: Id) {
+        self.dialog.edit(id, opener);
+    }
+
+    pub(crate) fn step_on(&mut self, r: &Running, step: Step) {
+        step_with(r, self, step);
+    }
+
+    /// Zooms to the selected item, as the graph frames it (`Graph::frame`).
+    pub(crate) fn frame_selected(&mut self, r: &Running, window: &Range<i64>) {
+        let Some(at) = self.chosen.selected else {
+            return;
+        };
+        if let Some(item) = selected_item(r, &self.chosen, window, at) {
+            self.framing = Some(on_axis(&r.lanes[at.0].map, item.start, item.end));
+        }
+    }
+
+    pub(crate) fn zoom_to(&mut self, item: Range<i64>) {
+        self.framing = Some(item);
+    }
+
+    pub(crate) fn jump_to(&mut self, window: Range<i64>) {
+        self.jump = Some(window);
+    }
+
+    /// Asks for the menu of an item, by its words and its ends, at `at` (`take_menu`).
+    pub(crate) fn ask_menu(
+        &mut self,
+        r: &Running,
+        at: Pos2,
+        item: (usize, ItemId),
+        (label, start, end): Told,
+    ) {
+        self.menu = told(r, item, label, start, end).map(|item| ItemMenu { at, item });
     }
 }
 
-/// Does what the reader asked for in the panel over `window`, on a plot `width` wide: goes to the
-/// item that a control in it chose, `went`, and what else it `requests`. Whether the decode's
-/// worker has more to do.
-fn panel_asked(
-    ctx: &egui::Context,
-    r: &mut Running,
-    state: &mut DecodeState,
-    (window, width): (&Range<i64>, f32),
-    went: Option<(usize, ItemId)>,
-    requests: Requests,
-) -> bool {
-    if let Some((at, (label, start, end))) = requests.menu {
-        state.menu = (state.panel.selected)
-            .and_then(|on| told(r, on, label, start, end))
-            .map(|item| ItemMenu { at, item });
-    }
-    // An item a panel control chose, where the window does not show it whole: the window that
-    // brings it into view, set before the graph draws again. The panel draws after the graph, so
-    // this frame is drawn once more, which sends the new window's queries a frame sooner; a host
-    // that allows egui one pass gets it next frame.
-    let chosen = went.and_then(|at| place(r, window, at));
-    // A row the List took from elsewhere than a window that only counts its items: the window
-    // zooms to it, for panned there it would hold no item to show.
-    let uncounted = went.is_some_and(|(k, id)| {
-        let src = r.source(k, window);
-        requests.from_list && src.counted(window, width) && r.item_in(k, window, &id).is_none()
-    });
-    // Zoomed to the selected item, as the graph frames it (`Graph::frame`).
-    let framed = (state.panel.selected.filter(|_| requests.frame)).and_then(|at| {
-        let item = selected_item(r, &state.panel, window, at)?;
-        Some(on_axis(&r.lanes[at.0].map, item.start, item.end))
-    });
-    if let Some(item) = framed.or(chosen.clone().filter(|_| uncounted)) {
-        state.framing = Some(item);
-    } else if let Some(to) = chosen.and_then(|item| bring(window, item)) {
-        state.jump = Some(to);
-    }
-    if let Some(step) = requests.step {
-        step_with(r, state, step);
-        ctx.request_repaint();
-    }
-    if state.framing.is_some() || state.jump.is_some() {
-        ctx.request_discard("a panel control moved the window");
-        ctx.request_repaint();
-    }
-    let works = requests.find.is_some() || requests.span.is_some();
-    if let Some(sought) = requests.find {
-        match sought {
-            Some(Sought { query, lane, axis }) => r.find_matches(query, Some(lane), axis, vec![]),
-            None => r.drop_search(SearchFor::Find),
-        }
-        // Drawn again, for this frame's List is still the last find's.
-        ctx.request_discard("the Find box asked for another find");
-    }
-    match requests.span {
-        Some(Some((tab, k, axis))) => {
-            if r.list_span(tab, k, axis).is_err() {
-                r.drop_list();
-                match tab {
-                    SpanFor::List => state.panel.span = None,
-                    SpanFor::Text => {
-                        (state.panel.windowed.iter_mut()).for_each(|t| t.refused = true);
-                    }
-                }
-            }
-        }
-        Some(None) => r.drop_list(),
-        None => {}
-    }
-    if works {
-        ctx.request_repaint();
-    }
-    works
-}
-
-/// Where item `id` of lane `k`, which the panel went to, lies on the axis. A row of the List's span
-/// may lie outside the window's items, as one of its Find box may, and an item that a link names
-/// may be in none of them: its id says where it is.
-fn place(r: &Running, window: &Range<i64>, (k, id): (usize, ItemId)) -> Option<Range<i64>> {
+/// Where item `id` of lane `k`, which a link in a shelf names, lies on the axis: the window or the
+/// list may hold it, else its id says where it is.
+pub(crate) fn place(
+    r: &Running,
+    window: &Range<i64>,
+    (k, id): (usize, ItemId),
+) -> Option<Range<i64>> {
     let lane = r.lanes.get(k)?;
     let item = (r.source(k, window).store.items().get(&id))
         .or_else(|| r.listed_store(k)?.items().get(&id))
         .map(|i| (i.start, i.end));
-    let found = || {
-        r.search(SearchFor::Find)?
-            .rows(None)
-            .find_map(|hit| match hit {
-                Hit::Item(lane, m) if (lane, m.id) == (k, id) => Some((m.start, m.end)),
-                _ => None,
-            })
-    };
-    let (start, end) = item.or_else(found).unwrap_or((id.anchor, None));
+    let (start, end) = item.unwrap_or((id.anchor, None));
     Some(on_axis(&lane.map, start, end))
 }
 
@@ -2464,7 +2351,7 @@ fn dialog(
         };
         if let Some(to) = to {
             let theirs = recipe.clone();
-            let carried = carry(r, &state.panel);
+            let carried = carry(r, &state.chosen);
             let afresh = r.take_recipe(recipe, &to, refused, registry);
             let made = refused.is_none() && afresh.is_none() && *recipe != theirs;
             if refused.is_none() {
@@ -2496,7 +2383,7 @@ fn dialog(
         other => other,
     };
     let unchanged = r.unchanged(&change);
-    let carried = carry(r, &state.panel);
+    let carried = carry(r, &state.chosen);
     let rebound = r.apply(change, recipe, refused, registry);
     let made = refused.is_none() && !unchanged;
     // A change of the reader's own lets go of what "Use the recording's settings" kept.
@@ -2522,7 +2409,7 @@ impl Decode {
     ) {
         state.errors = Errors::default();
         if let Some(recipe) = afresh {
-            state.panel.forget();
+            state.chosen.forget();
             state.reselect = carried;
             self.rebuild(recipe);
         } else {
@@ -2613,14 +2500,6 @@ impl Decode {
             }
         };
         r.stack_order().into_iter().map(bound).collect()
-    }
-
-    /// The side panel in room of the host's own, which it fills: after the graph drew with
-    /// `Place::Host`, in the same frame. It has no control to put it away, which is the host's.
-    /// An item chosen in it comes into view as one in a panel the graph places does.
-    pub fn panel(&self, ui: &mut Ui, state: &mut DecodeState, palette: &Palette) {
-        let (marks, back) = (state.marks.clone(), state.back.unwrap_or(ui.scope_id()));
-        panel(ui, self, state, palette, Seat::Filling, marks, back);
     }
 }
 

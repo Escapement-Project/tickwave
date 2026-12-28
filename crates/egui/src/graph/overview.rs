@@ -44,8 +44,9 @@ const BESIDE: f32 = 5.0;
 /// The least width of a lens that shows its grips.
 const GRIPPED: f32 = 40.0;
 
-/// An error's mark, what is selected's, and the hatch over what isn't searched yet.
+/// An error's mark, a listed row's, what is selected's, and the hatch over what isn't searched yet.
 const ERROR: Vec2 = vec2(3.0, 6.0);
+const LISTED: Vec2 = vec2(1.5, 6.0);
 const SELECTED: Vec2 = vec2(3.0, 13.0);
 const UNSEARCHED: f32 = 8.0;
 
@@ -74,6 +75,8 @@ pub struct Overview<'a> {
     pub errors: &'a [i64],
     /// How far the search for them has come; None where there is none, or it is done.
     pub searched: Option<i64>,
+    /// Where the rows of a list the host has open start, in axis ticks, in order.
+    pub listed: &'a [i64],
     /// What the strip's end says of a recording still being written, and whether nothing comes.
     pub says: Option<(&'a str, bool)>,
 }
@@ -152,6 +155,7 @@ struct Picture {
 struct Marked {
     by: Drawing,
     errors: Arc<[i64]>,
+    listed: Arc<[i64]>,
     searched: Option<i64>,
     mesh: Arc<Mesh>,
 }
@@ -695,14 +699,15 @@ impl<'a> Graph<'a> {
         });
     }
 
-    /// The errors along the strip's foot, two in one of its columns as one, and what isn't searched
-    /// for them yet hatched, as `kept` has them or drawn again.
+    /// The errors along the strip's foot and the rows listed along its top, two in one of its columns
+    /// as one, and what isn't searched for errors yet hatched, as `kept` has them or drawn again.
     fn draw_marks(&self, ui: &Ui, lies: &Lies, by: Drawing, kept: &mut Option<Marked>) {
         let Some(o) = &self.overview else { return };
         if let Some(k) = kept
             && k.by == by
             && k.searched == o.searched
             && *k.errors == *o.errors
+            && *k.listed == *o.listed
         {
             return;
         }
@@ -716,20 +721,26 @@ impl<'a> Graph<'a> {
             shapes.push(Shape::vline(from, foot.y_range(), Stroke::new(1.5, p.ink)));
             draw::tessellated(ui, shapes, &mut mesh);
         }
-        let mut last = None;
-        for &t in o.errors {
-            let column = ((lies.x(t) - strip.left()) / EVERY) as i64;
-            if last.replace(column) == Some(column) {
-                continue;
+        let along = |ticks: &[i64], size: Vec2, y: f32, ink: Color32, mesh: &mut Mesh| {
+            let mut last = None;
+            for &t in ticks {
+                let column = ((lies.x(t) - strip.left()) / EVERY) as i64;
+                if last.replace(column) == Some(column) {
+                    continue;
+                }
+                let x = strip.left() + column as f32 * EVERY + EVERY / 2.0;
+                let x = x.clamp(strip.left() + size.x / 2.0, strip.right() - size.x / 2.0);
+                mesh.add_colored_rect(Rect::from_center_size(pos2(x, y), size), ink);
             }
-            let x = strip.left() + column as f32 * EVERY + EVERY / 2.0;
-            let x = x.clamp(strip.left() + ERROR.x / 2.0, strip.right() - ERROR.x / 2.0);
-            let at = pos2(x, strip.bottom() - ERROR.y / 2.0);
-            mesh.add_colored_rect(Rect::from_center_size(at, ERROR), p.fault_fill);
-        }
+        };
+        let foot = strip.bottom() - ERROR.y / 2.0;
+        along(o.errors, ERROR, foot, p.fault_fill, &mut mesh);
+        let top = strip.top() + LISTED.y / 2.0;
+        along(o.listed, LISTED, top, p.ink, &mut mesh);
         *kept = Some(Marked {
             by,
             errors: o.errors.into(),
+            listed: o.listed.into(),
             searched: o.searched,
             mesh: mesh.into(),
         });

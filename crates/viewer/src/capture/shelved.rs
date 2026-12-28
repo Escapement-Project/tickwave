@@ -1,0 +1,244 @@
+//! The foot of the capture and the shelf over it: the notes it lists, and what the reader asks for
+//! in it.
+
+use eframe::egui::accesskit::Role;
+use eframe::egui::{
+    self, Button, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
+};
+use escapement_tickwave_egui::controls::menu_item;
+use escapement_tickwave_egui::shelf::{Asks, List, Notes, Room, Shelf};
+use escapement_tickwave_egui::view::readouts::format_count;
+use escapement_tickwave_egui::{Palette, Shown, Window};
+
+use super::right_click::On;
+use super::{Capture, Offer};
+use crate::annotation_edit::Document;
+use crate::capture_list::Shaping;
+use crate::navigation;
+
+/// How tall the button is that says how many rows the shelf covers, and how far from the edges.
+const PILL: f32 = 26.0;
+const PILL_IN: f32 = 10.0;
+/// The room of its arrow.
+const ARROW: f32 = 16.0;
+
+/// A row that is to come into sight.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Reveal {
+    Channel(usize),
+    /// That of the decoded item selected.
+    Item,
+}
+
+impl Capture {
+    /// Draws the shelf and the foot in `room`, over what the graph `shown` drew, `plot` its id.
+    /// Whether the reader has just set the shelf's height.
+    pub(super) fn shelved(
+        &mut self,
+        ui: &mut Ui,
+        palette: &Palette,
+        room: Room,
+        (shown, plot): (&Shown, egui::Id),
+    ) -> bool {
+        let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
+        let names: Vec<(usize, &str)> = typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
+        let [a, b] = self.cursors.resolved_ticks();
+        let cursors = a.zip(b).map(|(a, b)| a.min(b)..a.max(b));
+        let mut state = std::mem::take(&mut self.shelf);
+        let mut decode = self.decoding.decode.take();
+        let more = self.more_of_notes();
+        let notes = self.listed_notes(more.as_deref());
+        let mut shelf = Shelf::new(palette, &mut state, &self.viewer, shown, plot);
+        if let Some((decode, state)) = &mut decode {
+            shelf = shelf.decoded(decode, state);
+        }
+        let asks = (shelf.names(&names).notes(notes))
+            .marked(self.state.selection.clone(), cursors)
+            .show(ui, room);
+        (self.shelf, self.decoding.decode) = (state, decode);
+        if self.shelf.opened() == Some(&List::Notes) {
+            self.read_notes(ui.ctx());
+        }
+        if let Some(at) = asks.detail {
+            self.chosen(ui, palette, at);
+        }
+        let resized = asks.resized;
+        self.asked_in_shelf(ui.ctx(), asks);
+        let item = (self.decoding.decode.as_mut()).and_then(|(_, state)| state.take_menu());
+        if let Some(menu) = item {
+            self.right_click.ask(menu.at, On::Item(menu.item));
+        }
+        resized
+    }
+
+    /// What there is to say of the notes besides their list.
+    fn more_of_notes(&self) -> Option<String> {
+        let navigation = &self.navigating.navigation;
+        match (navigation.failed(), navigation.left_out().len()) {
+            (Some(_), _) => Some("Could not be read".into()),
+            (None, 0) => None,
+            (None, n) => Some(format!("{} left out", format_count(n as i64))),
+        }
+    }
+
+    /// The notes as the shelf lists them.
+    fn listed_notes<'a>(&'a self, more: Option<&'a str>) -> Notes<'a> {
+        let navigation = &self.navigating.navigation;
+        Notes {
+            rows: navigation.notes(),
+            generation: navigation.generation(),
+            chosen: navigation.selected_row(),
+            may_write: (self.off(Offer::Annotate).is_none())
+                .then(|| self.off(Offer::NewNote).map_or(Ok(()), Err)),
+            more,
+        }
+    }
+
+    /// Does what the reader asked for in the shelf.
+    fn asked_in_shelf(&mut self, ctx: &egui::Context, asks: Asks) {
+        let id = |row: usize| self.navigating.navigation.id_at(row).map(str::to_owned);
+        let (gone_to, menu) = (asks.note.and_then(id), asks.note_menu);
+        let menu = menu.and_then(|(row, at)| Some((id(row)?, at)));
+        let moves = asks.note_moves.and_then(|(row, up)| Some((id(row)?, up)));
+        if let Some(id) = gone_to {
+            self.show_note(&id);
+        }
+        if let Some((id, at)) = menu {
+            self.right_click.ask(at, On::Note(id));
+        }
+        if let (Some((id, up)), Some(document)) = (moves, self.annotating.editing.document_mut()) {
+            document.reorder(ctx, &id, up);
+        }
+        if asks.new_note {
+            self.new_note(ctx);
+        }
+        if let Some(at) = asks.notes_menu {
+            self.right_click.ask(at, On::LeftOut);
+        }
+        // An item in the note's place leaves it as ✕ does.
+        if asks.note_shut || (self.annotating.editor_open && !self.shelf.notes_stand()) {
+            self.leave_note();
+        }
+        if let Some(channel) = asks.channel {
+            self.rows.set(channel, true);
+            self.reveal = Some(Reveal::Channel(channel));
+            ctx.request_repaint();
+        }
+        if asks.item {
+            self.reveal = Some(Reveal::Item);
+            ctx.request_repaint();
+        }
+        if let Some(span) = asks.time {
+            self.state.window = Window::At(navigation::around(span, self.length));
+            ctx.request_repaint();
+        }
+    }
+
+    /// The menu of what reading the notes left out, or why it failed.
+    pub(super) fn left_out_items(&mut self, ui: &mut Ui) {
+        let navigation = &self.navigating.navigation;
+        ui.set_max_width(420.0);
+        let failed = navigation.failed().map(str::to_owned);
+        for line in failed.iter().chain(navigation.left_out()) {
+            ui.add(egui::Label::new(line).wrap());
+        }
+        let own = self.annotating.editing.document().into_iter();
+        let ids: Vec<String> = (navigation.unlisted(own.flat_map(Document::own)))
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        ui.separator();
+        ui.menu_button("Edit one…", |ui| {
+            for id in &ids {
+                let says = if id.is_empty() {
+                    "The one with no ID"
+                } else {
+                    id
+                };
+                if menu_item(ui, true, Button::new(says)) {
+                    self.edit_note(ui.ctx(), id);
+                }
+            }
+        });
+    }
+
+    /// Says how many rows of `shown` the shelf covers, below `view`, where it covers any: pressed,
+    /// it brings them into sight. How far `view` is scrolled now is `offset`.
+    pub(super) fn covered(
+        &mut self,
+        ui: &mut Ui,
+        palette: &Palette,
+        shown: &Shown,
+        (view, offset): (Rect, f32),
+    ) {
+        // What stands over the rows stays as they scroll.
+        let top = (shown.rows.first()).map_or(view.top(), |(_, at)| at.min + offset);
+        let revealed = self.reveal.and_then(|row| match row {
+            Reveal::Channel(c) => {
+                (shown.rows.iter()).find_map(|(of, at)| (*of == Some(c)).then_some(*at))
+            }
+            Reveal::Item => self.decoding.decode.as_ref()?.1.chosen.row,
+        });
+        if let Some(at) = revealed {
+            self.reveal = None;
+            // Its foot, where there is no room for all of it.
+            let top = top.min(view.bottom() - at.span());
+            let out = (at.max - view.bottom()).max(0.0) + (at.min - top).min(0.0);
+            self.scroll = (out != 0.0).then_some((offset + out).max(0.0));
+            ui.ctx().request_repaint();
+        }
+        if !self.shelf.shows() {
+            return;
+        }
+        let below = |at: &egui::Rangef| at.center() > view.bottom();
+        let mut covered = shown.rows.iter().map(|(_, at)| *at).filter(below);
+        let Some(first) = covered.next() else {
+            return;
+        };
+        let (n, last) = covered.fold((1, first), |(n, _), at| (n + 1, at));
+        let words = format!("{n} more row{}", if n == 1 { "" } else { "s" });
+        if pill(
+            ui,
+            palette,
+            view.right_bottom() - vec2(PILL_IN, PILL_IN),
+            &words,
+        ) {
+            let to = (last.max - view.bottom()).min(first.min - top);
+            self.scroll = Some(offset + to.max(0.0));
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// A round button whose lower right corner is at `at`, which says `words` after an arrow down.
+/// Whether it was pressed.
+fn pill(ui: &Ui, palette: &Palette, at: Pos2, words: &str) -> bool {
+    let (ground, ink) = (ui.visuals().panel_fill, palette.ink);
+    let font = palette.labels.clone();
+    let galley = ui.painter().layout_no_wrap(words.to_owned(), font, ground);
+    let size = vec2(galley.size().x + ARROW + 2.0 * PILL_IN, PILL);
+    let rect = Rect::from_min_size(at - size, size);
+    let response = ui.interact(rect, ui.unique_id().with("rows covered"), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, words));
+    let painter = ui.painter();
+    painter.rect_filled(rect, PILL / 2.0, ink);
+    if response.has_focus() {
+        let ring = Stroke::new(1.5, ink);
+        painter.rect_stroke(rect.expand(3.0), PILL / 2.0 + 3.0, ring, StrokeKind::Inside);
+    }
+    let (x, y) = (rect.left() + PILL_IN + 5.0, rect.center().y);
+    let arrow = vec![
+        pos2(x - 4.0, y - 2.0),
+        pos2(x, y + 2.0),
+        pos2(x + 4.0, y - 2.0),
+    ];
+    painter.add(Shape::line(arrow, Stroke::new(1.5, ground)));
+    let left = pos2(rect.left() + PILL_IN + ARROW, y - galley.size().y / 2.0);
+    painter.galley(left, galley, ground);
+    let clicked = response.clicked();
+    response.on_hover_text("Scroll to the rows the list covers");
+    clicked
+}

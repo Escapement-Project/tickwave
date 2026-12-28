@@ -817,6 +817,10 @@ pub struct Shown {
     /// wheel over the names column leaves these out. None with `value_gestures` off, when the
     /// wheel over a scale is the host's.
     pub scales: Vec<Rect>,
+    /// Where the rows lie down the graph, in points and from the top, each with its channel: none for
+    /// one of a decode's, and for an overlaid row its first trace's. A host that shows less than
+    /// all of the graph can say how many it leaves out, and bring one into sight.
+    pub rows: Vec<(Option<usize>, egui::Rangef)>,
     /// The persistence view drawn in place of the rows, where one was.
     pub persistence: Option<Folded>,
     /// The note clicked in the lane of notes in that frame, which the graph shows.
@@ -900,6 +904,7 @@ impl Shown {
             reading: None,
             cursor_span: None,
             scales: Vec::new(),
+            rows: Vec::new(),
             clicked_note: None,
             menu_note: None,
             menu_row: None,
@@ -3136,10 +3141,8 @@ impl Widget for Graph<'_> {
         memory.shown = Some(Shown {
             reading: probed.map(|x| x.reading),
             cursor_span: self.cursors.as_ref().and_then(|c| c.span()),
-            scales: (scales.iter())
-                .filter(|_| self.values)
-                .map(|(_, s)| s.rect)
-                .collect(),
+            scales: self.scales_at(&scales),
+            rows: self.rows_at(&layout),
             clicked_note,
             menu_note,
             menu_row,
@@ -3230,6 +3233,24 @@ impl Graph<'_> {
             let room = rect.width() - 4.0;
             grip::bar(self.palette, &painter, grip::ROW, at, false, room, lit);
         }
+    }
+
+    /// The value scales for a host that scrolls with the wheel.
+    fn scales_at(&self, scales: &[(usize, Response)]) -> Vec<Rect> {
+        let zoomed = scales.iter().filter(|_| self.values);
+        zoomed.map(|(_, s)| s.rect).collect()
+    }
+
+    /// Its rows for a host, from the top.
+    fn rows_at(&self, layout: &Layout) -> Vec<(Option<usize>, egui::Rangef)> {
+        let channel = |r| match r {
+            Row::Trace(i) => self.trace_channels().nth(i),
+            Row::Lane(k) => Some(self.lanes[k]),
+            Row::Held(_) => None,
+        };
+        (layout.order.iter())
+            .map(|&r| (channel(r), layout.row(r).y_range()))
+            .collect()
     }
 
     /// What a picture of the graph shows of it: all but the grips' column and the bars', and at the

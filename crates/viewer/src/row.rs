@@ -2,8 +2,8 @@
 //! menu's entries.
 
 use eframe::egui::{self, Button, Ui, Widget};
+use escapement_tickwave_egui::controls::{either, menu_item};
 use escapement_tickwave_egui::keys::Press;
-use escapement_tickwave_egui::panel::{either, menu_item};
 
 /// What `add` lays out, as one group of a wrapping row: its controls stay on one row, lined up
 /// with the row's controls so far. Where the room left on the row is less than the group took as

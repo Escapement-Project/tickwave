@@ -122,27 +122,19 @@ fn the_picker_shows_the_sidecars_tables_and_none_goes_back() {
     assert!(scene.folding.folded.is_none());
 }
 
-/// While a table shows, the stepper and the strip keep their room and draw nothing: the picker
-/// after the stepper and the readout row under the strip stay where they were. The View menu's
-/// Fit item says the web's words.
+/// While a table shows, the strip keeps its room and draws nothing: the picker and the readout row
+/// under the strip stay where they were. The View menu's Fit item says the web's words.
 #[test]
-fn the_stepper_and_strip_keep_their_room_under_a_table() {
+fn the_strip_keeps_its_room_under_a_table() {
     let dir = tempfile::tempdir().unwrap();
     let mut scene = tabled(dir.path());
     scene.catalogued();
-    let combos = |nodes: &[Node]| {
-        (nodes.iter())
-            .filter(|n| n.role == egui::accesskit::Role::ComboBox)
-            .count()
-    };
     let (nodes, texts) = scene.seen();
     let picker = drawn_text(&texts, PERSISTENCE).unwrap();
     let clear = at_node(&nodes, "Clear");
-    assert_eq!(combos(&nodes), 2, "the stepper's kind and the picker");
     scene.folding.show_table(Some("en".into()));
     folded_whole(&mut scene);
     let (nodes, texts) = scene.seen();
-    assert_eq!(combos(&nodes), 1, "the stepper draws nothing");
     assert_eq!(
         drawn_text(&texts, "EN").map(|r| r.left()),
         Some(picker.left())

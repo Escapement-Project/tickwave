@@ -2,7 +2,7 @@
 //! can type over, and the Measure tab.
 
 use eframe::egui::{self, Rect, Response, Ui, vec2};
-use escapement_tickwave_egui::panel::{end, joined};
+use escapement_tickwave_egui::controls::{end, joined};
 use escapement_tickwave_egui::view::Answer;
 use escapement_tickwave_egui::view::readouts::{format_interval, format_rate};
 use escapement_tickwave_egui::{Graph, Palette};
@@ -101,8 +101,8 @@ impl Capture {
         lines.join("\n")
     }
 
-    /// Reads what the Measure tab shows where it is the open `tab`, and what the stepper walks. A
-    /// persistence view has none of either.
+    /// Reads what the Measure tab shows, where it is the open `tab`, and the pairs asked for in it. A
+    /// persistence view has neither.
     pub(super) fn measure(
         &mut self,
         ctx: &egui::Context,

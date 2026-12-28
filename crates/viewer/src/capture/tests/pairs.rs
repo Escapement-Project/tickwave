@@ -94,17 +94,48 @@ fn answer(scene: &mut Scene) -> Vec<String> {
     }
 }
 
-fn steps(scene: &Scene) -> Option<(String, Option<usize>, usize)> {
-    let steps = scene.readout(None).steps(&scene.measurements)?;
-    Some((steps.words, steps.at, steps.count))
+const BEFORE: &str = "The pair before";
+const NEXT: &str = "The next pair";
+
+/// What the row that walks a list says: what the list is of, and which the cursors are on of how
+/// many. None where the reader has gone to no pair.
+fn steps(scene: &mut Scene) -> Option<(String, String)> {
+    let nodes = scene.seen().0;
+    let place = |name: &str| nodes.iter().find(|n| n.label == name).unwrap().rect;
+    let (before, next) = (place(BEFORE), place(NEXT));
+    let says = |from: f32, to: f32| {
+        let on = |n: &&Node| {
+            let at = n.rect.center();
+            n.role == egui::accesskit::Role::Label
+                && before.y_range().contains(at.y)
+                && (from..to).contains(&at.x)
+        };
+        nodes.iter().find(on).map(|n| n.value.trim().to_owned())
+    };
+    let (at, of) = (
+        says(before.right(), next.left()),
+        says(next.right(), f32::MAX),
+    );
+    Some((of?, at?))
+}
+
+fn walks(list: &str, at: &str) -> Option<(String, String)> {
+    Some((list.to_owned(), at.to_owned()))
 }
 
 /// Presses the figure that reads `text`, held as wide as it has been.
 fn press_figure(scene: &mut Scene, text: &str) {
-    let nodes = scene.whole(vec![]);
-    let (_, at) = (nodes.iter())
-        .find(|(l, _)| l.replace('\u{a0}', " ") == text)
-        .unwrap_or_else(|| panic!("{text} in {nodes:?}"));
+    let place = |scene: &mut Scene| {
+        let nodes = scene.whole(vec![]);
+        let found = nodes.iter().find(|(l, _)| l.replace('\u{a0}', " ") == text);
+        found.unwrap_or_else(|| panic!("{text} in {nodes:?}")).1
+    };
+    let under = place(scene).bottom() - (scene.size.y - 90.0);
+    if under > 0.0 {
+        let on = egui::pos2(place(scene).center().x, 0.5 * scene.size.y);
+        scene.turn(on, -under);
+    }
+    let at = place(scene);
     scene.click(at.center());
 }
 
@@ -247,12 +278,12 @@ fn the_button_waits_for_both_cursors() {
 }
 
 #[test]
-fn a_figure_takes_the_cursors_to_its_pair_and_the_stepper_walks_the_rest() {
+fn a_figure_takes_the_cursors_to_its_pair_and_the_row_over_it_walks_the_rest() {
     let dir = tempfile::tempdir().unwrap();
     let mut scene = placed(&dir, [1000, 1010], SIZE);
     scene.press(BUTTON);
     answer(&mut scene);
-    assert_eq!(steps(&scene), None);
+    assert_eq!(steps(&mut scene), None);
     let top = *at(&scene.whole(vec![]), "Which edges of REQ");
     press_figure(&mut scene, "300 µs");
     assert_eq!(scene.cursors.ticks(), [Some(12_000), Some(12_300)]);
@@ -263,30 +294,27 @@ fn a_figure_takes_the_cursors_to_its_pair_and_the_stepper_walks_the_rest() {
         window.start < 12_000 && window.end > 12_300 && window.end - window.start < 2_000,
         "{window:?}"
     );
-    assert_eq!(steps(&scene), Some(("longest pairs".into(), Some(0), 38)));
+    assert_eq!(steps(&mut scene), walks("longest pairs", "1 of 38"));
     assert_eq!(
         *at(&scene.whole(vec![]), "Which edges of REQ"),
         top,
         "the answer stays in place"
     );
     // The second longest is request 20's.
-    scene.press("›");
+    scene.press(NEXT);
     assert_eq!(scene.cursors.ticks(), [Some(20_000), Some(20_045)]);
-    assert_eq!(steps(&scene), Some(("longest pairs".into(), Some(1), 38)));
-    scene.press("‹");
+    assert_eq!(steps(&mut scene), walks("longest pairs", "2 of 38"));
+    scene.press(BEFORE);
     assert_eq!(scene.cursors.ticks(), [Some(12_000), Some(12_300)]);
     // An edge in no pair takes A alone.
     press_figure(&mut scene, "1 rise of REQ");
     assert_eq!(scene.cursors.ticks(), [Some(25_000), None]);
-    assert_eq!(
-        steps(&scene),
-        Some(("rises of REQ left out".into(), Some(0), 1))
-    );
+    assert_eq!(steps(&mut scene), walks("rises of REQ left out", "1 of 1"));
 }
 
-/// A list with no room to count in the toolbar gives the place alone, and nothing there moves.
+/// The count of a long list moves nothing beside it.
 #[test]
-fn a_long_lists_count_keeps_the_toolbar_in_place() {
+fn a_long_lists_count_keeps_its_buttons_in_place() {
     let dir = tempfile::tempdir().unwrap();
     let mut scene = Scene::open(requests(&dir, 1500), None, SIZE);
     scene.cursors.place_at(1000);
@@ -295,17 +323,13 @@ fn a_long_lists_count_keeps_the_toolbar_in_place() {
     scene.settled();
     scene.press(BUTTON);
     answer(&mut scene);
-    let next = *at(&scene.whole(vec![]), "›");
     press_figure(&mut scene, "300 µs");
-    assert_eq!(steps(&scene), Some(("longest pairs".into(), Some(0), 1498)));
-    scene.press("›");
+    let next = *at(&scene.whole(vec![]), NEXT);
+    assert_eq!(steps(&mut scene), walks("longest pairs", "1 of 1,498"));
+    scene.press(NEXT);
     assert_eq!(scene.cursors.ticks(), [Some(20_000), Some(20_045)]);
-    let nodes = scene.whole(vec![]);
-    assert_eq!(*at(&nodes, "›"), next);
-    assert!(
-        !nodes.iter().any(|(l, _)| l.contains(" of 1,")),
-        "{nodes:?}"
-    );
+    assert_eq!(*at(&scene.whole(vec![]), NEXT), next);
+    assert_eq!(steps(&mut scene), walks("longest pairs", "2 of 1,498"));
 }
 
 #[test]
@@ -325,17 +349,17 @@ fn a_limit_parts_the_pairs() {
         "count 38 min 3 µs median 10 µs max 300 µs Limit 10 µs 1 under 2 over"
     );
     press_figure(&mut scene, "2 over");
-    assert_eq!(steps(&scene), Some(("over 10 µs".into(), Some(0), 2)));
+    assert_eq!(steps(&mut scene), walks("over 10 µs", "1 of 2"));
     // The list ends with the last pair past the limit: those at it aren't stepped to.
-    scene.press("›");
+    scene.press(NEXT);
     assert_eq!(scene.cursors.ticks(), [Some(20_000), Some(20_045)]);
-    scene.press("›");
+    scene.press(NEXT);
     assert_eq!(scene.cursors.ticks(), [Some(20_000), Some(20_045)]);
     press_figure(&mut scene, "1 under");
     assert_eq!(scene.cursors.ticks(), [Some(7_000), Some(7_003)]);
-    scene.press("›");
+    scene.press(NEXT);
     assert_eq!(scene.cursors.ticks(), [Some(7_000), Some(7_003)]);
-    assert_eq!(steps(&scene), Some(("under 10 µs".into(), Some(0), 1)));
+    assert_eq!(steps(&mut scene), walks("under 10 µs", "1 of 1"));
     // Another limit parts them otherwise, and those under the last aren't stepped any more.
     let lines = limit(&mut scene, "0.25 ms");
     assert!(
@@ -346,7 +370,7 @@ fn a_limit_parts_the_pairs() {
         lines[3],
         "With each edge of REQ: count 39, min 3 µs, 38 under"
     );
-    assert_eq!(steps(&scene), None);
+    assert_eq!(steps(&mut scene), None);
     // Text that is no time leaves the limit as it was.
     let lines = limit(&mut scene, "soon");
     assert!(lines[1].contains("Limit 0.25 ms"), "{lines:?}");
@@ -365,11 +389,11 @@ fn a_selection_and_another_kind_read_the_pairs_again() {
     scene.press(BUTTON);
     answer(&mut scene);
     press_figure(&mut scene, "300 µs");
-    assert!(steps(&scene).is_some());
+    assert!(steps(&mut scene).is_some());
     scene.state.selection = Some(10_000..20_500);
     let lines = answer(&mut scene);
     assert_eq!(
-        steps(&scene),
+        steps(&mut scene),
         None,
         "another answer's list isn't walked yet"
     );

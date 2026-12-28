@@ -3,8 +3,8 @@
 use super::*;
 
 /// The list holds every annotation, the hand-written file's and the generator's, by time: each by
-/// its label, with its kind and its times under it. What it is from, and an alias's or a named
-/// one's other, is said of the one chosen. The words are identify-swd.annotations.toml's and
+/// its label, after where it starts. What it is from, and an alias's or a named one's other, is said
+/// of the one chosen. The words are identify-swd.annotations.toml's and
 /// identify-swd.swd.jsonl's, read by hand.
 #[test]
 fn the_list_holds_the_files_annotations_and_the_generators() {
@@ -14,23 +14,20 @@ fn the_list_holds_the_files_annotations_and_the_generators() {
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.annotations();
-    let row = |capture: &mut Scene, id: &str| {
-        let row = capture.show_row(id);
-        (row.label, row.says.replace('\u{a0}', " "))
-    };
-    let attach = row(&mut capture, "attach");
-    let reset = row(&mut capture, "swd/reset/376719436");
-    let first = "Attaching: line reset, select, line reset, then the first read";
-    let times = "attach · 376.719436 ms to 377.140560 ms";
-    assert_eq!((attach.0.as_str(), attach.1.as_str()), (first, times));
-    let times = "reset · 376.719436 ms to 376.774581 ms";
-    assert_eq!(
-        (reset.0.as_str(), reset.1.as_str()),
-        ("line reset, 51 clocks", times)
+    let attach = capture.show_row("attach").label;
+    let says = "376.719436 ms  Attaching: line reset, select, line reset, then the first read";
+    assert!(attach.starts_with(says), "{attach}");
+    let reset = capture.show_row("swd/reset/376719436").label;
+    assert!(
+        reset.starts_with("376.719436 ms  line reset, 51 clocks"),
+        "{reset}"
     );
-    // By time: first-wait is the file's first, and the last of these.
-    let tick = (capture.timebase, capture.cursor_step);
-    let at = |id| capture.navigating.navigation.row(id, tick).unwrap().0;
+    let at = |id| {
+        let navigation = &capture.navigating.navigation;
+        (0..navigation.notes().len())
+            .position(|k| navigation.id_at(k) == Some(id))
+            .unwrap()
+    };
     assert!(at("attach") < at("reset-clock") && at("reset-clock") < at("first-wait"));
     let mut says = |id: &str| {
         capture.press_row(id);
@@ -40,7 +37,7 @@ fn the_list_holds_the_files_annotations_and_the_generators() {
             .filter(|n| n.role == egui::accesskit::Role::Label && n.rect.left() >= edit.left())
             .filter(|n| n.rect.bottom() < edit.top())
             .collect();
-        let grip = (nodes.iter()).find(|n| n.label == "Height of the annotation chosen");
+        let grip = (nodes.iter()).find(|n| n.label == "Height of the shelf");
         said.retain(|n| n.rect.top() > grip.unwrap().rect.top());
         said.sort_by(|a, b| {
             let place = |n: &Node| (n.rect.center().y.round(), n.rect.left());
@@ -287,6 +284,8 @@ fn a_change_to_one_field_leaves_every_other_as_the_file_has_it() {
         if note != on {
             // Its measure is of a channel this version can't read, so no list shows it.
             if note == "of-e" {
+                let n = capture.navigating.navigation.left_out().len();
+                capture.press(&format!("{n} left out ▾"));
                 capture.press("Edit one…");
                 capture.press(note);
             } else {
@@ -564,10 +563,7 @@ fn a_notes_click_fills_the_form_and_a_rows_click_shows_it_in_the_plot() {
     capture.until("the lane's notes", |s| {
         s.viewer_answered() && !s.viewer_busy()
     });
-    let out = capture.whole_output(vec![]);
-    let note = text_at(&out, "ABORT write");
-    out.drop_without_applying_deltas();
-    let note = note.expect("a generated note drawn");
+    let note = capture.drawn("ABORT write");
     capture.click(note);
     let id = capture.title();
     assert!(id.starts_with("swd/write/"), "{id}");
@@ -588,10 +584,10 @@ fn a_notes_click_fills_the_form_and_a_rows_click_shows_it_in_the_plot() {
 const PLOT: &str = "Plot. ← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, . takes A to the \
     next edge and > B, Esc clears";
 
-/// Edit turns the part under the list into the form, and Done turns it back: the list stays where
-/// it is. With nothing chosen that part says what to do.
+/// Edit turns the note beside the list into the form, and Done turns it back: the list stays where
+/// it is.
 #[test]
-fn edit_turns_the_part_under_the_list_into_the_form_and_done_goes_back() {
+fn edit_turns_the_note_into_the_form_and_done_goes_back() {
     if !generated("identify-swd.swd.jsonl") {
         return;
     }
@@ -602,10 +598,9 @@ fn edit_turns_the_part_under_the_list_into_the_form_and_done_goes_back() {
         let nodes = capture.seen().0;
         nodes.iter().any(|n| n.label == words || n.value == words)
     };
-    let hint = "Click a note in the list or over the plot.";
-    assert!(says(&mut capture, hint) && !says(&mut capture, "Edit"));
+    assert!(!says(&mut capture, "Edit"), "nothing chosen");
     capture.press_row("attach");
-    assert!(!says(&mut capture, hint) && !says(&mut capture, "Done"));
+    assert!(!says(&mut capture, "Done"));
     let row = capture.show_row("attach").rect;
     capture.press("Edit");
     assert_eq!(capture.title(), "attach");
@@ -916,20 +911,7 @@ fn a_lane_given_its_first_note_in_the_editor_stays_once_it_closes() {
     capture.landed();
     capture.catalog_holds("idle-before-the-read");
     capture.press("Done");
-    let drawn = |capture: &mut Scene| {
-        let out = capture.whole_output(vec![]);
-        let note = text_at(&out, "Idle before the read");
-        out.drop_without_applying_deltas();
-        note
-    };
-    let t = Instant::now();
-    while drawn(&mut capture).is_none() {
-        assert!(
-            t.elapsed() < Duration::from_secs(20),
-            "the note in the lane"
-        );
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    capture.drawn("Idle before the read");
     assert!(!capture.annotating.editor_open);
     assert!(
         capture.first_row().top() > bare.top(),
@@ -970,8 +952,7 @@ fn the_form_scrolls_over_its_acts() {
     let size = egui::vec2(1600.0, 600.0);
     let mut capture = Scene::open(recording, None, size);
     capture.annotations();
-    capture.navigating.navigation.select_id("attach");
-    capture.press("Edit");
+    capture.edit("attach");
     // A start that doesn't read: Apply says why, under the form.
     let nodes = capture.whole(vec![]);
     let start = at(&nodes, "Start");

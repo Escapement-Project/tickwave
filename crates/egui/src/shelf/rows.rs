@@ -1,0 +1,363 @@
+//! What the rows of an open list are, whichever list it is: a decoder's items, its lines of text, or
+//! what a search or a host's notes give. The one list (`list`) draws them all.
+
+use std::ops::Range;
+
+use escapement_tickwave_decode::{Id, Item, Store, Tick};
+use escapement_tickwave_present::find::Match;
+use escapement_tickwave_present::{self as present, Line, Row, Shown};
+use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_view::readouts::{format_interval, plain_interval};
+
+use super::{Note, Scene, icons::Mark};
+
+/// What a row stands for, which is what a press on it goes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Key {
+    /// An item of an analysis, by the analysis's place.
+    Item(usize, Id),
+    /// A note, by its place among the host's.
+    Note(usize),
+    /// A channel of the recording.
+    Channel(usize),
+    /// A tick of the axis.
+    Time(i64),
+    /// The item whose citation is typed.
+    Cited,
+}
+
+/// A row of a list that isn't of one analysis's items.
+pub(super) enum Found<'s> {
+    Time(i64),
+    /// An item of the analysis at this place, by its citation, and how going to it stands.
+    Cited(usize, &'s str),
+    Channel(usize),
+    Item(usize, &'s Match),
+    Note(usize),
+}
+
+/// The rows of a list, in the order it shows them.
+pub(super) enum Rows<'s> {
+    /// Items of the analysis at place `lane`, held by `store`.
+    Items {
+        lane: usize,
+        shown: Shown<'s>,
+        store: &'s Store,
+    },
+    /// Lines of the text of the analysis at place `lane`.
+    Lines {
+        lane: usize,
+        lines: &'s [Line],
+    },
+    Found(Vec<Found<'s>>),
+}
+
+/// A row as it is drawn.
+pub(super) struct Written {
+    pub key: Key,
+    pub mark: Mark,
+    /// What its kind is: for a list of several kinds, or of several decoders'.
+    pub row: Row,
+    /// Where it lies on the axis.
+    pub span: Range<i64>,
+    /// Its item's span on the item's own timeline, which lights on the tracks.
+    pub lights: Option<(Tick, Tick)>,
+    /// The note waits for a decoder to say where it is.
+    pub waits: bool,
+}
+
+/// What a menu on a row is of: its words and the ends of what it names, the last where that is
+/// recorded.
+pub(crate) type Told = (String, Tick, Option<Tick>);
+
+impl Rows<'_> {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Items { shown, .. } => shown.len(),
+            Self::Lines { lines, .. } => lines.len(),
+            Self::Found(found) => found.len(),
+        }
+    }
+
+    pub fn key(&self, k: usize) -> Option<Key> {
+        match self {
+            Self::Items { lane, shown, .. } => {
+                let id = shown.rows(k..k + 1).first().copied()?;
+                Some(Key::Item(*lane, id))
+            }
+            // A line is selected by the item its first character came from.
+            Self::Lines { lane, lines } => Some(Key::Item(*lane, lines.get(k)?.at.0)),
+            Self::Found(found) => Some(match found.get(k)? {
+                Found::Time(at) => Key::Time(*at),
+                Found::Cited(..) => Key::Cited,
+                Found::Channel(c) => Key::Channel(*c),
+                Found::Item(lane, m) => Key::Item(*lane, m.id),
+                Found::Note(n) => Key::Note(*n),
+            }),
+        }
+    }
+
+    /// The row that `key` is of.
+    pub fn place(&self, key: Key) -> Option<usize> {
+        match (self, key) {
+            (Self::Items { lane, shown, .. }, Key::Item(l, id)) if l == *lane => shown.row(id),
+            (Self::Lines { lane, lines }, Key::Item(l, id)) if l == *lane => {
+                // The line that holds the item's text, which may start after another's.
+                let past = lines.partition_point(|line| line.at.0 <= id);
+                let k = past.checked_sub(1)?;
+                (lines[k].at.0 == id || lines[k].from.contains(&id)).then_some(k)
+            }
+            (Self::Found(_), key) => (0..self.len()).find(|&k| self.key(k) == Some(key)),
+            _ => None,
+        }
+    }
+
+    /// The first row at or after tick `at` of the axis, or the last where none is.
+    pub fn from(&self, at: i64, of: &Scene<'_>) -> usize {
+        let (mut lo, mut hi) = (0, self.len());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            match self.start(mid, of).is_some_and(|start| start < at) {
+                true => lo = mid + 1,
+                false => hi = mid,
+            }
+        }
+        lo.min(self.len().saturating_sub(1))
+    }
+
+    /// Where row `k` starts on the axis. A channel is at no time, and comes before all that are.
+    pub fn start(&self, k: usize, of: &Scene<'_>) -> Option<i64> {
+        let on = |lane: usize, tick| of.analyses[lane].map.axis_saturating(tick);
+        match self {
+            Self::Items { lane, shown, store } => {
+                let id = *shown.rows(k..k + 1).first()?;
+                Some(on(*lane, store.items().get(&id)?.start))
+            }
+            Self::Lines { lane, lines } => Some(on(*lane, lines.get(k)?.start)),
+            Self::Found(found) => match found.get(k)? {
+                Found::Time(_) | Found::Cited(..) | Found::Channel(_) => None,
+                Found::Item(lane, m) => Some(on(*lane, m.start)),
+                Found::Note(n) => Some(of.notes.rows[*n].at.as_ref()?.start),
+            },
+        }
+    }
+
+    /// Where rows `range` start on the axis.
+    pub fn starts(&self, range: Range<usize>, of: &Scene<'_>) -> Vec<i64> {
+        match self {
+            // Its ids at once: a row at a time looks each up anew.
+            Self::Items { lane, shown, store } => {
+                let map = &of.analyses[*lane].map;
+                (shown.rows(range).iter())
+                    .filter_map(|id| Some(map.axis_saturating(store.items().get(id)?.start)))
+                    .collect()
+            }
+            _ => range.filter_map(|k| self.start(k, of)).collect(),
+        }
+    }
+
+    /// How long rows `range` last, None where the end of one isn't known.
+    pub fn lengths(&self, range: Range<usize>, of: &Scene<'_>) -> Vec<Option<i64>> {
+        (self.written(range, of, false).into_iter())
+            .map(|(_, w)| {
+                w.lights
+                    .map_or(Some(0), |_| Some(w.span.end - w.span.start))
+            })
+            .collect()
+    }
+
+    /// Rows `range`, each with its place, with what kind each is where `kinds`.
+    pub fn written(
+        &self,
+        range: Range<usize>,
+        of: &Scene<'_>,
+        kinds: bool,
+    ) -> Vec<(usize, Written)> {
+        let range = range.start.min(self.len())..range.end.min(self.len());
+        match self {
+            Self::Items { lane, shown, store } => {
+                let ids = range.clone().zip(shown.rows(range));
+                ids.filter_map(|(k, id)| {
+                    let item = store.items().get(&id)?;
+                    Some((k, of.item_written(*lane, store, item, kinds)))
+                })
+                .collect()
+            }
+            Self::Lines { lane, lines } => (range.clone().zip(&lines[range]))
+                .map(|(k, line)| (k, of.line_written(*lane, line)))
+                .collect(),
+            Self::Found(found) => (range.clone().zip(&found[range]))
+                .map(|(k, f)| (k, of.found_written(f, kinds)))
+                .collect(),
+        }
+    }
+
+    /// What a menu on row `k` is of.
+    pub fn told(&self, k: usize, of: &Scene<'_>) -> Option<Told> {
+        match self {
+            Self::Items { lane, store, .. } => {
+                let (an, items) = (&of.analyses[*lane], store.items());
+                let Key::Item(_, id) = self.key(k)? else {
+                    return None;
+                };
+                let i = items.get(&id)?;
+                let label = present::label(an.schema, an.labels, items, i);
+                Some((label, i.start, i.recorded_end()))
+            }
+            Self::Lines { lines, .. } => {
+                let line = lines.get(k)?;
+                Some((line.text.clone(), line.start, None))
+            }
+            Self::Found(found) => match found.get(k)? {
+                Found::Item(_, m) => Some((m.says.clone(), m.start, m.end)),
+                _ => None,
+            },
+        }
+    }
+}
+
+impl Scene<'_> {
+    fn item_written(&self, lane: usize, store: &Store, item: &Item, kinds: bool) -> Written {
+        let (an, tb) = (&self.analyses[lane], self.timebase);
+        let error = an.schema.kind(item.id.kind).is_some_and(|k| k.error);
+        Written {
+            key: Key::Item(lane, item.id),
+            mark: if error { Mark::Error } else { self.marks[lane] },
+            row: Row::of(
+                an.schema,
+                an.labels,
+                store.items(),
+                item,
+                &an.map,
+                tb,
+                kinds,
+            ),
+            span: an.on_axis(item.start, item.end),
+            lights: Some((item.start, item.end.unwrap_or(item.start))),
+            waits: false,
+        }
+    }
+
+    fn line_written(&self, lane: usize, line: &Line) -> Written {
+        let an = &self.analyses[lane];
+        // Its last character's item starts it no later than this.
+        let last = line.from.last().map_or(line.start, |id| id.anchor);
+        let at = an.map.axis_saturating(line.start);
+        Written {
+            key: Key::Item(lane, line.at.0),
+            mark: self.marks[lane],
+            row: Row {
+                label: line.text.clone(),
+                marked: !line.doubted.is_empty(),
+                ..self.timed(at, &an.map)
+            },
+            span: an.on_axis(line.start, Some(last.max(line.start))),
+            lights: Some((line.start, last.max(line.start))),
+            waits: false,
+        }
+    }
+
+    fn found_written(&self, found: &Found<'_>, kinds: bool) -> Written {
+        let kind = |words: &str| kinds.then(|| words.to_owned());
+        match found {
+            Found::Item(lane, m) => {
+                let an = &self.analyses[*lane];
+                let error = an.schema.kind(m.id.kind).is_some_and(|k| k.error);
+                Written {
+                    key: Key::Item(*lane, m.id),
+                    mark: if error {
+                        Mark::Error
+                    } else {
+                        self.marks[*lane]
+                    },
+                    row: Row {
+                        kind: kind(an.name),
+                        ..m.row(an.schema, &an.map, self.timebase, false)
+                    },
+                    span: an.on_axis(m.start, m.end),
+                    lights: Some((m.start, m.end.unwrap_or(m.start))),
+                    waits: false,
+                }
+            }
+            Found::Note(n) => {
+                let note = &self.notes.rows[*n];
+                self.other(
+                    Key::Note(*n),
+                    Mark::Note,
+                    note.at.clone(),
+                    Row {
+                        label: note.words.clone(),
+                        kind: kind("note"),
+                        ..self.note_timed(note)
+                    },
+                )
+            }
+            Found::Channel(c) => {
+                let row = Row {
+                    label: self.channel(*c).to_owned(),
+                    kind: kind("channel"),
+                    ..untimed()
+                };
+                self.other(Key::Channel(*c), Mark::Channel, None, row)
+            }
+            Found::Cited(lane, says) => self.cited_written(*lane, says, kinds),
+            Found::Time(at) => {
+                let row = Row {
+                    label: "Go to this time".to_owned(),
+                    kind: kind("time"),
+                    ..self.timed(*at, &Mapping::IDENTITY)
+                };
+                self.other(Key::Time(*at), Mark::Time, Some(*at..*at), row)
+            }
+        }
+    }
+
+    /// What is typed is a citation: `says` is how going to it stands.
+    fn cited_written(&self, lane: usize, says: &str, kinds: bool) -> Written {
+        let row = Row {
+            label: says.to_owned(),
+            kind: kinds.then(|| self.analyses[lane].name.to_owned()),
+            ..untimed()
+        };
+        self.other(Key::Cited, self.marks[lane], None, row)
+    }
+
+    fn other(&self, key: Key, mark: Mark, at: Option<Range<i64>>, row: Row) -> Written {
+        Written {
+            key,
+            mark,
+            row,
+            waits: matches!(key, Key::Note(_)) && at.is_none(),
+            span: at.unwrap_or_default(),
+            lights: None,
+        }
+    }
+
+    fn note_timed(&self, note: &Note) -> Row {
+        match &note.at {
+            Some(at) => self.timed(at.start, &Mapping::IDENTITY),
+            None => untimed(),
+        }
+    }
+
+    /// A row at tick `at` of the axis, to the resolution of what `map` places there, that says
+    /// nothing yet.
+    fn timed(&self, at: i64, map: &Mapping) -> Row {
+        let (tb, step) = (self.timebase, map.m());
+        Row {
+            time: format_interval(at, tb, step),
+            ms: plain_interval(at, tb, step, "ms").unwrap_or_default(),
+            ..untimed()
+        }
+    }
+}
+
+fn untimed() -> Row {
+    Row {
+        time: String::new(),
+        ms: String::new(),
+        kind: None,
+        label: String::new(),
+        marked: false,
+    }
+}

@@ -149,7 +149,7 @@ fn the_reader_is_told_that_a_program_read_it() {
     let place = |nodes: &[(String, egui::Rect)], label: &str| {
         (nodes.iter().find(|(l, _)| l == label)).map(|(_, rect)| *rect)
     };
-    for label in ["File", "View", "Channels", "Annotations"] {
+    for label in ["File", "View", "Channels", "find"] {
         assert!(place(&before, label).is_some(), "{label}");
         assert_eq!(place(&before, label), place(&after, label), "{label}");
     }

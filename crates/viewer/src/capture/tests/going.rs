@@ -65,10 +65,8 @@ fn backspace_in_a_field_takes_a_letter_and_leaves_the_window() {
     scene.whole(vec![pressed(egui::Key::Backspace)]);
     assert_eq!(scene.trail.leads(), [true, true]);
     let shown = scene.state.window.clone();
-    scene.annotations();
-    let nodes = scene.seen().0;
-    let field = nodes.iter().find(|n| n.role == Role::TextInput);
-    scene.click(field.expect("the search box").rect.center());
+    scene.whole(vec![egui::Event::Text("/".into())]);
+    scene.whole(vec![]);
     scene.whole(vec![egui::Event::Text("abc".into())]);
     // One of each: the two together would bring the window back to where it was.
     for press in [pressed(egui::Key::Backspace), shift_backspace()] {
@@ -77,7 +75,7 @@ fn backspace_in_a_field_takes_a_letter_and_leaves_the_window() {
     }
     let nodes = scene.seen().0;
     let field = nodes.iter().find(|n| n.role == Role::TextInput);
-    assert_eq!(field.expect("the search box").value, "a");
+    assert_eq!(field.expect("the find").value, "a");
 }
 
 /// A press on a cursor's flag opens the field of its time over the whole flag, with the keys, and

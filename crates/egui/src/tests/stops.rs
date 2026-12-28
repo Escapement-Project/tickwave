@@ -1,6 +1,8 @@
 //! A decoder that broke a rule and was stopped, as the view shows it: the track shaded from there
 //! on, with a tip that says why, and the same on the dialog's line and in the List.
 
+use std::time::{Duration, Instant};
+
 use super::record::{View, opening_with, stepped, texts_of_view, view_through};
 use super::{open_form, palette};
 use crate::decode::{Decode, DecodeOptions, Phase};
@@ -183,10 +185,15 @@ fn the_list_and_the_line_above_the_plot_say_where_a_decoder_stopped() {
     let line = h.state().decode.record_line().unwrap();
     assert_eq!((&*line.said, line.worker), (WHEN, format!("{WHEN}: {WHY}")));
 
-    h.state_mut().decoded.panel.text = false;
-    h.run_steps(3);
-    assert!(says(&h, &format!("{WHEN}: {WHY}")));
-    assert!(!says(&h, "No items here."));
+    let list = crate::shelf::List::Decoder("b".to_owned());
+    h.state_mut().shelf.open(Some(list));
+    let (t, line) = (Instant::now(), format!("{WHEN}: {WHY}"));
+    while !says(&h, &line) {
+        assert!(t.elapsed() < Duration::from_secs(20), "the list says so");
+        h.step();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!says(&h, "It found nothing."));
 }
 
 /// On a phone's width, where the whole of it takes two lines: a line that grew as the decoder
