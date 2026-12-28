@@ -50,7 +50,9 @@ shows (`overlay::rows`). A decoder has its row among them, as `present::rows` li
 place of its first wire, under its wires, and those stacked on it under that. What went wrong is
 marked in that row, but for the errors the recording says its reader expects. An analog row's marks
 never carry a digit finer than its channel's resolution, as the view crate's `scale` gives them. A
-channel this version can't read keeps its row and says so.
+wire's line is in the look of the role that drives it, as the sidecar's paint and the decoders say,
+and a key of those roles stands under its name unless they all look alike. A channel this version
+can't read keeps its row and says so.
 
 A view holds room so that nothing moves as its reader pans, and a figure, being still, doesn't. The
 notes, annotations and a decode's aliases of decoded items, lie in as few sub-lanes as give each the

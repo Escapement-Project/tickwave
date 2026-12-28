@@ -8,9 +8,10 @@ use std::ops::Range;
 use escapement_tickwave_view::axis::time_axis;
 use escapement_tickwave_view::columns::{DigitalColumns, State};
 use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::roles::length_at;
 use escapement_tickwave_view::shade::{self, Look};
 
-use crate::scene::{Item, Paint};
+use crate::scene::{self, Item, Paint, Stroke};
 use crate::text::{Face, Text, fit_name};
 
 /// The names' size, `labelPx`, and the axis labels', `AXIS_PX`, in CSS px.
@@ -228,6 +229,7 @@ pub(crate) fn lane(
     known: &[Range<i64>],
     extent: Range<i64>,
     gaps: &[Range<i64>],
+    strokes: &[Stroke],
     s: f64,
     out: &mut Vec<Item>,
 ) {
@@ -253,37 +255,17 @@ pub(crate) fn lane(
             .filter_map(|k| v.across((x0, x1), k, s))
             .map(|(a, b)| (a, top * s, b - a, height * s))
             .collect();
-        let mut drawn = Vec::new();
-        if let Some(fills) = fills {
-            let h = lw / 2.0;
-            let layers = [
-                (band.high + h, band.low - band.high - lw, &fills.band),
-                (band.high - h, lw, &fills.high),
-                (band.low - h, lw, &fills.low),
-            ];
-            for (y, depth, alpha) in layers {
-                if depth > 0.0 && alpha.iter().any(|&a| a > 0) {
-                    drawn.push(Item::Strip {
-                        left: band.left,
-                        y,
-                        depth,
-                        alpha: alpha.clone(),
-                        paint: Paint::Trace,
-                    });
-                }
+        for stroke in strokes {
+            let columns = (band.left + stroke.from as f64, band.left + stroke.to as f64);
+            let inside = |&(x, y, w, h): &(f64, f64, f64, f64)| {
+                let (a, b) = (x.max(columns.0), (x + w).min(columns.1));
+                (b > a).then_some((a, y, b - a, h))
+            };
+            let rects: Vec<_> = rects.iter().filter_map(inside).collect();
+            if !rects.is_empty() {
+                let items = band.stroked(fills.as_ref(), &line, stroke, s);
+                out.push(Item::Clip { rects, items });
             }
-        }
-        drawn.push(Item::Path {
-            runs: line.runs,
-            width: lw,
-            paint: Paint::Trace,
-            dash: None,
-        });
-        if !rects.is_empty() {
-            out.push(Item::Clip {
-                rects,
-                items: drawn,
-            });
         }
     }
     // Where the level wasn't known, inside the channel's extent.
@@ -312,6 +294,77 @@ struct Band {
     lw: f64,
 }
 
+impl Band {
+    /// The columns of `stroke`, in its pen: their `fills`, and what lies in them of the `line`.
+    fn stroked(&self, fills: Option<&Fills>, line: &Pen, stroke: &Stroke, s: f64) -> Vec<Item> {
+        let (paint, columns) = (stroke.pen.paint, stroke.from..stroke.to);
+        let width = ((LINE_WEIGHT + stroke.pen.weight) * s).round().max(1.0);
+        let mut drawn = Vec::new();
+        if let Some(fills) = fills {
+            let h = self.lw / 2.0;
+            let layers = [
+                (self.high + h, self.low - self.high - self.lw, &fills.band),
+                (self.high - h, self.lw, &fills.high),
+                (self.low - h, self.lw, &fills.low),
+            ];
+            for (y, depth, alpha) in layers {
+                let alpha = &alpha[columns.clone()];
+                if depth > 0.0 && alpha.iter().any(|&a| a > 0) {
+                    drawn.push(Item::Strip {
+                        left: self.left + stroke.from as f64,
+                        y,
+                        depth,
+                        alpha: alpha.to_vec(),
+                        paint,
+                    });
+                }
+            }
+        }
+        let from = self.left + stroke.from as f64;
+        let path = |runs, dash| Item::Path {
+            runs,
+            width,
+            paint,
+            dash,
+        };
+        // Past its columns by as much as a corner reaches: what lies there is clipped.
+        let runs = line.within(from - width, self.left + stroke.to as f64 + width);
+        match &stroke.pen.dash {
+            None => drawn.push(path(runs.into_iter().map(|(run, _)| run).collect(), None)),
+            Some(dash) => {
+                let pattern: Vec<f64> = dash.iter().map(|d| d * width).collect();
+                let paths: Vec<Vec<f64>> = (runs.iter())
+                    .map(|(run, start)| along(run, *start))
+                    .collect();
+                let origin = length_at(&paths, from);
+                drawn.extend(runs.into_iter().map(|(run, start)| {
+                    let dash = scene::Dash {
+                        pattern: pattern.clone(),
+                        offset: start - origin,
+                    };
+                    path(vec![run], Some(dash))
+                }));
+            }
+        }
+        drawn
+    }
+}
+
+/// A line's points' x and its length along it to each from `start`, flat, as `roles::length_at`
+/// takes a path.
+pub(crate) fn along(line: &[(f64, f64)], start: f64) -> Vec<f64> {
+    let mut flat = Vec::with_capacity(2 * line.len());
+    let mut length = start;
+    for (k, &(x, y)) in line.iter().enumerate() {
+        if k > 0 {
+            let (px, py) = line[k - 1];
+            length += (x - px).hypot(y - py);
+        }
+        flat.extend([x, length]);
+    }
+    flat
+}
+
 /// A trace's line as runs of points.
 #[derive(Default)]
 struct Pen {
@@ -328,6 +381,29 @@ impl Pen {
             Some(run) => run.push((x, y)),
             None => self.runs.push(vec![(x, y)]),
         }
+    }
+
+    /// What lies from `from` to `to` across, each run with the line's length where it starts. A run
+    /// is level and upright by turns, and goes right.
+    fn within(&self, from: f64, to: f64) -> Vec<(Vec<(f64, f64)>, f64)> {
+        let mut out: Vec<(Vec<(f64, f64)>, f64)> = Vec::new();
+        let mut length = 0.0;
+        for run in &self.runs {
+            let mut open = false;
+            for pair in run.windows(2) {
+                let [(x0, y0), (x1, y1)] = [pair[0], pair[1]];
+                let (a, b) = (x0.max(from), x1.min(to));
+                if b >= a {
+                    if !open {
+                        out.push((vec![(a, y0)], length + a - x0));
+                    }
+                    out.last_mut().expect("pushed").0.push((b, y1));
+                    open = true;
+                }
+                length += (x1 - x0) + (y1 - y0).abs();
+            }
+        }
+        out
     }
 }
 

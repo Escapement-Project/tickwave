@@ -19,7 +19,7 @@ use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
 use escapement_tickwave_view::{AnalogColumns, Drawn, Oversample, Point, Recording};
 
 use crate::Error;
-use crate::plot::{AXIS_PX, LINE_WEIGHT, Layout, View, WASH};
+use crate::plot::{AXIS_PX, LINE_WEIGHT, Layout, View, WASH, along};
 use crate::scene::{Dash, Item, Paint};
 use crate::text::{Face, Text};
 
@@ -411,21 +411,6 @@ pub(crate) fn trace(
 
 /// A line's points, and their x and the length along its span to each, flat (`along`).
 type Measured = (Vec<(f64, f64)>, Vec<f64>);
-
-/// A line's points' x and its length along it to each from `start`, flat, as `roles::length_at`
-/// takes a path.
-fn along(line: &[(f64, f64)], start: f64) -> Vec<f64> {
-    let mut flat = Vec::with_capacity(2 * line.len());
-    let mut length = start;
-    for (k, &(x, y)) in line.iter().enumerate() {
-        if k > 0 {
-            let (px, py) = line[k - 1];
-            length += (x - px).hypot(y - py);
-        }
-        flat.extend([x, length]);
-    }
-    flat
-}
 
 /// The columns, a device px each from `x0`, whose band is taller than two lines `lw` wide: its
 /// values' span more than a line's width, at `y`. Neighbours are joined.

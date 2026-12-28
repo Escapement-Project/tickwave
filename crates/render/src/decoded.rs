@@ -295,17 +295,13 @@ impl Decode {
         self.running.aliased()
     }
 
-    /// What each analysis draws over `v`'s window: the decode asked for it, as a view asks for the
-    /// window it shows, and settled.
-    pub(crate) fn answers(
+    /// Has it read `window`, drawn `width` px wide, as a view asks for the one it shows.
+    pub(crate) fn read(
         &mut self,
-        v: &View,
-        text: &Text,
+        window: &Range<i64>,
+        width: f64,
         cancel: &AtomicBool,
-    ) -> Result<Vec<Answer>, Error> {
-        let l = v.layout;
-        let window = v.window.clone();
-        let width = l.right - l.left;
+    ) -> Result<(), Error> {
         let tb = self.running.recording.timebase();
         let asked = Asked {
             window: window.clone(),
@@ -313,7 +309,18 @@ impl Decode {
             per_second: tb.num() as f64 / tb.den() as f64,
         };
         self.running.ask(&asked).map_err(Error::Decode)?;
-        settle(&mut self.running, cancel)?;
+        settle(&mut self.running, cancel)
+    }
+
+    /// What each analysis draws over `v`'s window.
+    pub(crate) fn answers(
+        &mut self,
+        v: &View,
+        text: &Text,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<Answer>, Error> {
+        let (window, width) = (v.window.clone(), v.layout.right - v.layout.left);
+        self.read(&window, width, cancel)?;
         let r = &self.running;
         let crowded = (0..r.lanes.len()).any(|k| {
             let fails = r.lanes[k].schema.kinds.iter().any(|kind| kind.error);
