@@ -346,6 +346,13 @@ impl DecodeSession {
         Ok(self.s.select(analysis, key).to_string())
     }
 
+    /// What happened over ticks [`start`, `end`), a note's on `channels` (`Session::note_moment`).
+    #[wasm_bindgen(js_name = noteMoment)]
+    pub fn note_moment(&self, start: f64, end: f64, channels: Vec<String>) -> String {
+        let span = start as i64..end as i64;
+        self.s.note_moment(span, &channels).to_string()
+    }
+
     /// The item `citation` names (`Session::cite`), its window narrowed from `shown`, the
     /// window the view shows as `window` takes one, where given.
     pub fn cite(&self, citation: &str, shown: Option<String>) -> Result<String, JsError> {

@@ -111,14 +111,24 @@ place on the plot, and beside them is what the wires, the analog channels and th
 the same moment. From the card you step to the next item, put A and B on its ends, or pin it beside the
 one you select next. A right click on an item copies its value, its citation or a phrase for a page.
 
+On the Open page, you write a note on that card, under the plot. Press Note on what you've selected, and
+the note starts with its stretch and its wires. Cursors A and B are the note's ends while you write, so
+you drag them to move it, and it shows over the plot as you type. The pencil on a note's card changes it
+and the bin takes it out. The form beside the plot is gone, and its list of the notes stays under Edit
+annotations.
+
+A short note's card in the web viewer shows what its wires, the analog channels and the decoders did at
+the same moment, as an item's does.
+
 In the web viewer, say which errors you expect, such as the NAKs of a bus scan, with the crossed-out
 cross at their group's end or with a right click on one. They don't count as errors then, so the ones
 that matter stand out. That lasts until you reload the page.
 
 For pages that style the parts, `foot`, `foot-button`, `shelf`, `list`, `list-kinds`, `list-rows`,
 `details`, `kept`, `context-menu`, `add-row` and `rows-below` are new. `panel`, `panel-bar`,
-`panel-body`, `list-picker-button`, `list-picker`, and the `list-`, `text-` and `selected-` menus with
-their buttons are gone, and so are `--tickwave-panel-lines` and `--tickwave-panel-beside`.
+`panel-body`, `list-picker-button`, `list-picker`, `picker-button`, `picker`, and the `list-`, `text-`
+and `selected-` menus with their buttons are gone, and so are `--tickwave-panel-lines` and
+`--tickwave-panel-beside`.
 
 A decoder is removed in its own dialog, where its track's ⋯ menu did it. For pages that style the
 parts, `track-menu-button` and `track-menu` are gone, and `row-name`, `row-grip`, `fold-button` and

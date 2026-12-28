@@ -25,6 +25,7 @@ import type {
   ItemKey,
   LaneAnswer,
   ListPage,
+  MomentAnswer,
   Narrowed,
   PlacedKey,
   RowsOf,
@@ -209,6 +210,12 @@ export class Decoding {
 
   select(analysis: number, item: ItemKey, signal?: AbortSignal): Promise<Selected | null> {
     return call({ op: "select", key: this.key, analysis, item }, signal);
+  }
+
+  /** What happened over a note's ticks [`start`, `end`) on the `channels` it names, or null where
+   * that is too long to say it of. */
+  noteMoment(start: number, end: number, channels: readonly string[], signal?: AbortSignal): Promise<MomentAnswer | null> {
+    return call({ op: "noteMoment", key: this.key, start, end, channels }, signal);
   }
 
   /** The item `citation` names, and where the window last asked for doesn't hold it, the window

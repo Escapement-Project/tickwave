@@ -3,7 +3,8 @@
 // stretch of the plot they were read from, its figures, and what else happened then (moment.ts).
 // The words come from the decode worker's answer.
 
-import type { GroupKey, ItemAt, Selected } from "../decode/protocol.ts";
+import type { GroupKey, ItemAt, MomentAnswer, Selected } from "../decode/protocol.ts";
+import { Ask } from "./ask.ts";
 import { Cells, CELLS_CSS, saysItself, type CellsHost } from "./cells.ts";
 import { CUT_WORDS } from "./ends.ts";
 import { el } from "./dom.ts";
@@ -11,13 +12,18 @@ import { icon, iconButton, type IconName } from "./icons.ts";
 import { itemOf, type ItemOf } from "./item-menu.ts";
 import { asksForMenu, placeAt, type Point } from "./menu.ts";
 import { Moment, MOMENT_CSS, type MomentHost } from "./moment.ts";
+import { NOTE_FORM_CSS, type NoteForm } from "./note-form.ts";
+import type { NoteSpan } from "./note-moment.ts";
 
 /** An annotation as its card shows it: its label, or its id where it has none, when it starts and
  * how long it lasts, and its text. */
 export interface NoteShown {
   readonly id: string;
+  /** It is in the hand-written file, where a reader can change it. */
+  readonly own: boolean;
   readonly heading: string;
   readonly when: readonly [string, string | null];
+  readonly span: NoteSpan;
   readonly text: string | null;
   /** Its id where that isn't its heading, its kind, its channels, and the program that wrote it. */
   readonly about: readonly (readonly [string, string])[];
@@ -61,6 +67,12 @@ export interface CardHost extends MomentHost, Omit<CellsHost, "go" | "lit" | "re
   /** What note `id` measures, in words. */
   readsOf(id: string): Promise<string | null>;
   openNote(id: string): void;
+  /** Whether a reader can write notes. */
+  mayWrite(): boolean;
+  /** Begins a note about note `id`, or with null about the item selected. */
+  writeNote(id: string | null): void;
+  editNote(id: string): void;
+  removeNote(id: string): void;
   /** Opens the menu of an item at a point on screen, `back` giving the focus back. */
   menu(of: ItemOf, at: Point, back: () => void): void;
   /** The left edge of the plot's box on screen. */
@@ -128,6 +140,8 @@ export const CARD_CSS = `
 .card > .what { display: flex; flex-direction: column; gap: 9px; min-width: 0; min-height: 0; box-sizing: border-box; padding: ${BEAM}px 42px 8px 0; overflow: hidden auto; scrollbar-width: thin; }
 .card > .told { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .card.of-note .figures { order: 1; }
+.card.of-note .moment { order: 2; }
+.card.of-note .named { font-family: inherit; }
 .card > .shut { position: absolute; right: 7px; top: 14px; z-index: 3; }
 .card > .to-list { position: absolute; left: 6px; top: 12px; z-index: 3; }
 .card:has(> .to-list:not([hidden])) > .who { padding-left: 40px; }
@@ -177,7 +191,16 @@ export const CARD_CSS = `
 .narrow .card .parent { order: 4; height: 38px; margin-bottom: 12px; align-self: flex-start; }
 .narrow .card > .what > :not(.moment) { margin-bottom: 8px; }
 .narrow .card .acts .pin { display: none; }
-${CELLS_CSS}${MOMENT_CSS}`;
+.narrow .card .acts .sq { width: 42px; height: 42px; border-color: var(--rule, GrayText); }
+/* On a phone what a reader writes with stands beside the arrows, the first line of a card. */
+.narrow .card .acts :is([data-key=note], [data-key=edit], [data-key=remove]) { position: absolute; top: 2px; right: 48px; height: 40px; }
+.narrow .card .acts :is([data-key=edit], [data-key=remove]) { width: 38px; border-color: transparent; }
+.narrow .card .acts [data-key=edit] { right: 88px; }
+.narrow .card.takes-note .stepper { margin-right: 132px; }
+/* The way back to a list and these marks leave the narrowest phone no room for it in one line. */
+.narrow .card .stepper .place { white-space: normal; line-height: 14px; }
+.card.writing > :is(.who, .what):not(.of-form), .card.writing > :is(.shut, .to-list) { display: none; }
+${CELLS_CSS}${MOMENT_CSS}${NOTE_FORM_CSS}`;
 
 /** An item's time in its two words: when it starts, and how long it lasts where its end is known. */
 export function timesOf(when: string): readonly [string, string | null] {
@@ -205,7 +228,11 @@ export class Card {
   readonly #told = el("span", "told");
   #telling: ReturnType<typeof setTimeout> | undefined;
   readonly #stepsBox = el("div", "stepper");
+  readonly #note: HTMLButtonElement;
+  readonly #edit: HTMLButtonElement;
+  readonly #remove: HTMLButtonElement;
   readonly #measure: HTMLButtonElement;
+  readonly #ask: Ask;
   readonly #pin: HTMLButtonElement;
   readonly #parent = el("button", "parent");
   readonly #back: HTMLButtonElement;
@@ -220,7 +247,11 @@ export class Card {
   readonly #one = document.createElementNS(SVG, "path");
   #selected: Selected | null = null;
   /** The note shown since an item was last selected, which stands in the item's place. */
-  #note: NoteShown | null = null;
+  #noted: NoteShown | null = null;
+  /** The form of the note being written, which stands in place of what is selected. */
+  #form: NoteForm | null = null;
+  /** What happened while the note lasted, as far as that has been said. */
+  #meanwhile: MomentAnswer | null = null;
   /** Why nothing is selected, where a selection asked for found nothing: Rust's words. */
   #why: string | null = null;
   /** What it last showed, so that an answer equal to it changes nothing. */
@@ -234,6 +265,7 @@ export class Card {
   #column = 0;
   /** How far what stands on it is scrolled, as the last scroll said. */
   #down = 0;
+  readonly #fits = new ResizeObserver(() => this.#fit());
 
   constructor(host: CardHost, kept = false) {
     [this.#host, this.#kept] = [host, kept];
@@ -245,7 +277,7 @@ export class Card {
     this.#heading.tabIndex = 0;
     this.#heading.setAttribute("aria-haspopup", "menu");
     asksForMenu(this.#title, (at) => {
-      if (!this.#selected || this.#note) return false;
+      if (!this.#selected || this.#noted) return false;
       host.menu(itemOf(this.#selected), at ?? placeAt(this.#heading), () => this.#heading.focus({ preventScroll: true }));
       return true;
     });
@@ -273,16 +305,20 @@ export class Card {
     };
     this.#steps = { previous: step("previous", "P"), next: step("next", "N") };
     this.#stepsBox.append(this.#steps.previous, this.#place, this.#steps.next);
-    this.#measure = act("marks", "Measure", "measure", "Put A and B on its ends", () => this.#selected && host.measure(this.#selected.start, this.#selected.frameEnd));
+    this.#note = act("addnote", "Note", "note", "", () => host.writeNote(this.#noted?.id ?? null));
+    this.#edit = iconButton("edit", "Change the note", "edit", () => this.#noted && host.editNote(this.#noted.id));
+    this.#remove = iconButton("bin", "Remove the note", "remove", () => this.#askRemove());
+    this.#measure = act("marks", "Measure", "measure", "Put A and B on its ends", () => this.#ends && host.measure(...this.#ends));
     this.#pin = iconButton("pin", kept ? "Let it go" : "Keep it beside the next one", "pin", () => host.pin());
     this.#pin.classList.add("pin");
     this.#pin.setAttribute("aria-pressed", String(kept));
     const acts = el("div", "acts");
-    acts.append(this.#measure, this.#pin);
+    acts.append(this.#note, this.#edit, this.#remove, this.#measure, this.#pin);
+    this.#ask = new Ask(acts);
     this.#parent.type = "button";
     this.#parent.dataset.key = "parent";
     this.#parent.addEventListener("click", () => this.#selected?.parent && host.go(this.#selected.parent.at));
-    this.#who.append(this.#title, when, this.#stepsBox, acts, this.#parent);
+    this.#who.append(this.#title, when, this.#stepsBox, acts, this.#ask.el, this.#parent);
     this.#cells = new Cells({
       palette: () => host.plot().palette,
       measure: (text, font) => host.plot().measure(text, font),
@@ -315,17 +351,16 @@ export class Card {
     this.#told.setAttribute("role", "status");
     if (kept) this.#stepsBox.hidden = true;
     card.append(this.#beam, this.#back, this.#who, this.#what, ...(kept ? [] : [shut, this.#told]));
-    const fits = new ResizeObserver(() => this.#fit());
-    for (const part of [card, this.#who, this.#what, this.#cells.el, this.#moment.el]) fits.observe(part);
+    for (const part of [card, this.#who, this.#what, this.#cells.el, this.#moment.el]) this.#fits.observe(part);
   }
 
   /** Whether anything stands on it. */
   get full(): boolean {
-    return this.#selected !== null || this.#note !== null || this.#why !== null;
+    return this.#selected !== null || this.#noted !== null || this.#why !== null;
   }
 
   get selected(): Selected | null {
-    return this.#note ? null : this.#selected;
+    return this.#noted ? null : this.#selected;
   }
 
   /** The citation of the item selected, if any. */
@@ -335,11 +370,39 @@ export class Card {
 
   /** Whether it shows a note. */
   get noted(): boolean {
-    return this.#note !== null;
+    return this.#noted !== null;
+  }
+
+  /** When the note it shows lies, if it shows one. */
+  get span(): NoteSpan | null {
+    return this.#noted?.span ?? null;
   }
 
   shows(id: string): boolean {
-    return this.#note?.id === id;
+    return this.#noted?.id === id;
+  }
+
+  /** Has form `f` stand in place of what is selected, or with null, that again. */
+  set form(f: NoteForm | null) {
+    if (this.#form) {
+      this.#fits.unobserve(this.#form.fields);
+      this.#form.who.remove();
+      this.#form.what.remove();
+    }
+    this.#form = f;
+    this.#ask.shut();
+    this.el.classList.toggle("writing", f !== null);
+    this.el.setAttribute("aria-label", f ? "A note" : "Selected");
+    this.#down = f ? 0 : this.#what.scrollTop;
+    if (f) {
+      f.what.addEventListener("scroll", () => {
+        this.#down = f.what.scrollTop;
+        this.follow();
+      }, { passive: true });
+      this.el.append(f.who, f.what);
+      this.#fits.observe(f.fields);
+    }
+    this.#fit();
   }
 
   /** Where a list lies behind it, as on a phone, it says the way back to it. */
@@ -356,16 +419,24 @@ export class Card {
     this.#selected = s;
     this.#why = s ? null : why;
     // Why an item asked for isn't there is said over a note, too.
-    if (this.#why !== null) this.#note = null;
+    if (this.#why !== null) this.#noted = null;
     if (JSON.stringify([s, this.#why]) !== this.#shown) this.render();
     else this.steps();
   }
 
   /** The note shown on the plot, in the selected item's place, or none. */
   setNote(n: NoteShown | null): void {
-    if (JSON.stringify(n) === JSON.stringify(this.#note)) return;
-    this.#note = n;
+    if (JSON.stringify(n) === JSON.stringify(this.#noted)) return;
+    if (this.#noted?.id !== n?.id) this.#ask.shut();
+    [this.#noted, this.#meanwhile] = [n, null];
     this.render();
+  }
+
+  setMoment(m: MomentAnswer | null): void {
+    this.#meanwhile = m;
+    if (!this.#noted) return;
+    this.#sayMoment();
+    this.#moment.drawn();
   }
 
   /** The analyses as bound changed: the item's is at another place, or gone. */
@@ -376,7 +447,8 @@ export class Card {
   }
 
   empty(): void {
-    this.#selected = this.#note = this.#why = null;
+    this.#ask.shut();
+    this.#selected = this.#noted = this.#why = null;
     this.#shown = "";
     this.render();
   }
@@ -403,13 +475,31 @@ export class Card {
 
   /** The cursors changed: whether A and B are on its ends. */
   marksChanged(): void {
-    const s = this.selected;
-    press(this.#measure, s !== null && this.#host.measured(s.start, s.frameEnd));
+    const ends = this.#ends;
+    press(this.#measure, ends !== null && this.#host.measured(...ends));
+    if (this.#form) this.follow();
+  }
+
+  /** The ends of what it shows, where that lasts. */
+  get #ends(): readonly [number, number] | null {
+    const [s, n] = [this.selected, this.#noted];
+    if (n) return n.span.end > n.span.start ? [n.span.start, n.span.end] : null;
+    return s && [s.start, s.frameEnd];
+  }
+
+  #askRemove(): void {
+    const n = this.#noted;
+    if (!n) return;
+    this.#ask.ask(
+      "Remove this note?",
+      { says: "Remove it", run: () => this.#host.removeNote(n.id) },
+      { says: "Keep it", run: () => this.#remove.focus({ preventScroll: true }) },
+    );
   }
 
   /** What stands on it, drawn again: the control the focus is on keeps it, by its name. */
   render(): void {
-    const n = this.#note;
+    const n = this.#noted;
     const s = this.selected;
     const active = (this.el.getRootNode() as ShadowRoot | Document).activeElement as HTMLElement | null;
     const focused = active && this.el.contains(active) ? (active.dataset.key ?? null) : null;
@@ -435,7 +525,12 @@ export class Card {
     const [start, long] = n?.when ?? timesOf(s?.when ?? "");
     write(this.#start, start);
     write(this.#long, long ?? "");
-    for (const [part, shows] of [[this.#start, start !== ""], [this.#measure, s !== null], [this.#pin, s !== null], [this.#parent, !!s?.parent]] as const) {
+    const writes = this.#host.mayWrite();
+    const [notes, changes] = [writes && (s !== null || n?.own === false), writes && n?.own === true];
+    this.el.classList.toggle("takes-note", notes || changes);
+    const about = n ? "Write one of your own about it: its program writes this one again each time it runs" : "Write a note about it";
+    if (this.#note.title !== about) this.#note.title = about;
+    for (const [part, shows] of [[this.#start, start !== ""], [this.#note, notes], [this.#edit, changes], [this.#remove, changes], [this.#measure, this.#ends !== null], [this.#pin, s !== null], [this.#parent, !!s?.parent]] as const) {
       if (part.hidden === shows) part.hidden = !shows;
     }
     this.#put(this.#parent, s?.parent?.says, () => (s?.parent ? [icon("up"), el("span", null, s.parent.says)] : []));
@@ -493,8 +588,15 @@ export class Card {
       return p;
     }));
     this.#put(this.#linked, s && [s.links, s.readers, s.moreReaders], () => (s ? this.#links(s) : []));
-    const span: readonly [number, number] = s ? [s.start, s.frameEnd] : [0, 0];
-    if (this.#differs(this.#moment.el, [s?.moment, span])) this.#moment.show(s?.moment ?? null, span);
+    this.#sayMoment();
+  }
+
+  #sayMoment(): void {
+    const [s, n] = [this.selected, this.#noted];
+    const m = n ? this.#meanwhile : (s?.moment ?? null);
+    const span: readonly [number, number] = n ? [n.span.start, n.span.end] : s ? [s.start, s.frameEnd] : [0, 0];
+    const wrong = s?.error != null;
+    if (this.#differs(this.#moment.el, [m, span, wrong])) this.#moment.show(m, span, wrong);
   }
 
   /** What each part was last drawn from. */
@@ -563,7 +665,9 @@ export class Card {
     const narrowed = !narrow && (this.#kept || this.el.classList.contains("beside-kept") || width < BESIDE);
     card.classList.toggle("narrowed", narrowed);
     card.style.setProperty("--names", `${(this.#column = this.#names())}px`);
-    const beamed = !narrow && !narrowed && !this.#cells.el.hidden;
+    // What the lines from the plot go to: the form's fields, or an item's cells.
+    const joined = this.#form?.fields ?? this.#cells.el;
+    const beamed = !narrow && !narrowed && !joined.hidden;
     card.classList.toggle("beamed", beamed);
     const inner = this.#what.checkVisibility() && !narrow ? this.#what : card;
     const style = getComputedStyle(this.#what);
@@ -571,9 +675,9 @@ export class Card {
     const room = Math.max(0, inner.clientWidth - pad);
     this.#cells.fit(room - 2);
     this.#moment.el.style.minHeight = "";
-    const box = this.#cells.el.getBoundingClientRect();
+    const box = joined.getBoundingClientRect();
     const at = card.getBoundingClientRect().left;
-    this.#box = beamed ? { left: box.left + 1 - at, width: room - 2, off: this.#host.plotAt() - at } : null;
+    this.#box = beamed ? { left: box.left + 1 - at, width: this.#form ? box.width - 2 : room - 2, off: this.#host.plotAt() - at } : null;
     this.#moment.fit(room, this.#moment.el.clientHeight, narrow);
     this.follow();
   }
@@ -585,8 +689,8 @@ export class Card {
 
   /** The colours, the fonts, the rows' scales or the channels shown changed. */
   recoloured(): void {
-    if (!this.selected) return;
-    this.#cells.recoloured();
+    if (this.selected) this.#cells.recoloured();
+    else if (!this.#noted) return;
     this.#moment.redraw();
   }
 
@@ -601,9 +705,9 @@ export class Card {
   /** The plot drew: the lines from the item's ends to the cells follow it. */
   follow(): void {
     if (this.#box && this.#names() !== this.#column) return this.#fit();
-    const s = this.selected;
+    const ends = this.#form?.ends ?? (this.selected && this.#ends);
     const box = this.#box;
-    const [spread, one] = s && box ? this.#lines(s, box) : ["", ""];
+    const [spread, one] = ends && box ? this.#lines(ends, box) : ["", ""];
     const says = `${spread}|${one}`;
     if (says === this.#drawn) return;
     this.#drawn = says;
@@ -611,14 +715,14 @@ export class Card {
     this.#one.setAttribute("d", one);
   }
 
-  #lines(s: Selected, box: { readonly left: number; readonly width: number; readonly off: number }): [string, string] {
+  #lines(ends: readonly [number, number], box: { readonly left: number; readonly width: number; readonly off: number }): [string, string] {
     const plot = this.#host.plot();
     const l = plot.layout;
     if (!l) return ["", ""];
     const [left, right] = [l.plotLeft + box.off, l.plotRight + box.off];
     const down = this.#down;
     const x = (tick: number) => plot.xAt(tick) + box.off;
-    const [x0, x1] = [x(s.start), x(s.frameEnd)];
+    const [x0, x1] = [x(ends[0]), x(ends[1])];
     if (x1 < left || x0 > right || down >= BEAM) return ["", ""];
     const within = (v: number) => Math.max(left, Math.min(right, v));
     const beam = (from: number, to: number, l: number, r: number) => {
@@ -627,7 +731,7 @@ export class Card {
       return `M${f} 0C${f} ${n(d * 0.7)} ${n(l)} ${n(d * 0.3)} ${n(l)} ${n(d)}H${n(r)}C${n(r)} ${n(d * 0.3)} ${t} ${n(d * 0.7)} ${t} 0Z`;
     };
     const spread = beam(x0, Math.max(x1, x0 + 1), box.left, box.left + box.width);
-    const edge = this.#lit === null ? undefined : this.#cells.edges().get(this.#lit);
+    const edge = this.#lit === null || this.#form ? undefined : this.#cells.edges().get(this.#lit);
     if (!edge || x1 - x0 < JOINED) return [spread, ""];
     return [spread, beam(x(edge.start), x(edge.end), box.left + edge.x0, box.left + edge.x1)];
   }
@@ -706,5 +810,6 @@ function moved(s: Selected, place: (k: number) => number | null): Selected | nul
     }),
     previous: at(s.previous),
     next: at(s.next),
+    inRow: { previous: at(s.inRow.previous), next: at(s.inRow.next) },
   };
 }

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromPageMenu } from "./menus.ts";
 import { channelsBeside } from "./lists.ts";
+import { addNote } from "./note.ts";
 import { tickwaveCommand } from "../test/cli.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -121,11 +122,7 @@ test("the window, a trim, a note and a decoder stay as a channel is added", asyn
   await expect.poll(() => view.evaluate((v) => (v as unknown as { window: { start: number } }).window.start)).toBe(1000);
   await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Edit annotations" }).click();
-  await page.getByRole("button", { name: "New annotation" }).click();
-  await page.locator("#note-label").fill("here");
-  await page.locator("#note-start").fill("20 µs");
-  await page.locator("#note-apply").click();
+  await addNote(page, view, "here");
   await expect(page.locator("#notes")).toContainText("here");
   await channelsBeside(page);
   await amps(page);

@@ -1,6 +1,6 @@
-//! What the rest of a capture's decoders found while an item lasted: of each, what to draw beside
-//! it on one stretch of time, and in a few words what it is and when. A card shows it, so that
-//! somebody who looks at a bus error sees what else went on.
+//! What the rest of a capture's decoders found while an item or a note lasted: of each, what to
+//! draw beside it on one stretch of time, and in a few words what it is and when. A card shows it,
+//! so that somebody who looks at a bus error sees what else went on.
 
 use std::ops::Range;
 
@@ -81,14 +81,22 @@ pub fn reach(span: &Range<i64>, extent: &Range<i64>) -> Range<i64> {
     start..span.end.saturating_add(by).min(extent.end).max(start)
 }
 
-/// What each of `analyses` found around `span`, an item's of analysis `a`, on an axis of
-/// `timebase`'s ticks. Of the analyses on `a`'s own wires, only the one it reads and those that read
-/// it. The stretch lies inside `extent`, the whole recording, and reaches to what each found
-/// nearest; around an item that went `wrong`, as far as beside its row in the list of errors too.
-/// An error of an analysis, by its place, is one that `is_error` says (`Running::is_error`).
+/// Whether a note over `span` is short enough for its card to say what happened meanwhile: 0.4 s.
+/// Over more than that a decoder has too much to say in a row.
+pub fn of_note(span: &Range<i64>, timebase: Ratio) -> bool {
+    let long = i128::from(span.end) - i128::from(span.start);
+    long * i128::from(timebase.den()) * 5 <= i128::from(timebase.num()) * 2
+}
+
+/// What each of `analyses` found around `span`, on an axis of `timebase`'s ticks: an item's of
+/// analysis `a`, or a note's, which is of none. Of the analyses on `a`'s own wires, only the one it
+/// reads and those that read it. The stretch lies inside `extent`, the whole recording, and reaches
+/// to what each found nearest; around an item that went `wrong`, as far as beside its row in the
+/// list of errors too. An error of an analysis, by its place, is one that `is_error` says
+/// (`Running::is_error`).
 pub fn moment(
     analyses: &[Panelled<'_>],
-    a: usize,
+    a: impl Into<Option<usize>>,
     span: &Range<i64>,
     wrong: bool,
     extent: &Range<i64>,
@@ -101,7 +109,14 @@ pub fn moment(
         }
         k
     };
-    let near = |k: usize| analyses[a].reads == Some(k) || analyses[k].reads == Some(a);
+    let of = a.into();
+    let is_beside = |k: usize| {
+        let Some(a) = of else {
+            return true;
+        };
+        let near = analyses[a].reads == Some(k) || analyses[k].reads == Some(a);
+        k != a && (root(k) != root(a) || near)
+    };
     let (len, reach) = (length(span, extent), reach(span, extent));
     let mut stretch = span.start.saturating_sub(len)..span.end.saturating_add(len);
     if wrong {
@@ -111,7 +126,7 @@ pub fn moment(
         stretch.end = stretch.end.max(around.end);
     }
     let mut found: Vec<Beside> = (0..analyses.len())
-        .filter(|&k| k != a && (root(k) != root(a) || near(k)))
+        .filter(|&k| is_beside(k))
         .map(|k| {
             let is_error = |i: &Item| is_error(k, i);
             let all = lead(&analyses[k]);
@@ -141,7 +156,8 @@ const NOBODY: &str = "neither";
 
 /// What a wire did while an item lasted, in a few words, from its `level` as the item begins and how
 /// many `edges` it has until the end; as many clocks as it rises where the decoder reads it as its
-/// `clock`. `drivers` are who drove it, stretch after stretch (`Running::drivers`). The cases are in testdata/view/wire.json.
+/// `clock`. `drivers` are who drove it, stretch after stretch (`Running::drivers`). The cases are
+/// in testdata/view/wire.json.
 pub fn wire_did(level: bool, edges: u64, clock: bool, drivers: Option<&[&str]>) -> String {
     if let Some(drivers) = drivers {
         let mut turns = drivers.to_vec();
@@ -165,8 +181,8 @@ pub fn wire_did(level: bool, edges: u64, clock: bool, drivers: Option<&[&str]>) 
     }
 }
 
-/// What `an`, whose row is of `all`, says it found at `span`, and where the nearest of it lies where that is apart from
-/// `span` and in `reach`.
+/// What `an`, whose row is of `all`, says it found at `span`, and where the nearest of it lies
+/// where that is apart from `span` and in `reach`.
 fn beside(
     an: &Panelled<'_>,
     analysis: usize,
@@ -505,15 +521,29 @@ mod tests {
                 reads,
                 map: Mapping::IDENTITY,
             });
-        let of = |a| -> Vec<usize> {
+        let of = |a: Option<usize>| -> Vec<usize> {
             let mhz = Ratio::integer(1_000_000).unwrap();
             let m = moment(&analyses, a, &(0..1), false, &(0..6), mhz, |_, _| true);
             m.beside.iter().map(|b| b.analysis).collect()
         };
-        assert_eq!(of(0), [1, 4, 5, 6]);
-        assert_eq!(of(1), [0, 2, 5, 6]);
-        assert_eq!(of(3), [2, 5, 6]);
-        assert_eq!(of(5), [0, 1, 2, 3, 4, 6]);
+        assert_eq!(of(Some(0)), [1, 4, 5, 6]);
+        assert_eq!(of(Some(1)), [0, 2, 5, 6]);
+        assert_eq!(of(Some(3)), [2, 5, 6]);
+        assert_eq!(of(Some(5)), [0, 1, 2, 3, 4, 6]);
+        assert_eq!(of(None), [0, 1, 2, 3, 4, 5, 6], "a note is of none");
+    }
+
+    /// To the tick, also where 0.4 s is no whole number of them and past what a float holds.
+    #[test]
+    fn a_note_of_up_to_four_tenths_of_a_second_has_its_moment() {
+        let short = |ticks, rate: Ratio| of_note(&(7..7 + ticks), rate);
+        let mhz = Ratio::integer(1_000_000).unwrap();
+        assert!(short(0, mhz) && short(400_000, mhz) && !short(400_001, mhz));
+        let odd = Ratio::new(1_000_001, 3).unwrap();
+        assert!(short(133_333, odd) && !short(133_334, odd));
+        let fine = Ratio::integer(1 << 55).unwrap();
+        let most = (1_i64 << 56) / 5;
+        assert!(short(most, fine) && !short(most + 1, fine));
     }
 
     /// What the stretch is around an item over `span`, beside a bus of `items`, in 100,000 ticks.

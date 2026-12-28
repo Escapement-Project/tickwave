@@ -2,6 +2,8 @@
 // where its notes lie, labels cut to their room, which annotations it takes, their order and
 // text, and the ticks a view shows an annotation over.
 
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import { around, byTime, insetWindow, laneTakes, noteText, type Annotation } from "../src/annotations.ts";
 import { elide } from "../src/render/fit.ts";
 import { layoutNotes, type NoteIn } from "../src/render/notes.ts";
@@ -60,4 +62,24 @@ runTable("notes", {
     const r = insetWindow(a.start, a.end ?? null, a.length, pad);
     return [Math.floor(r.start), Math.ceil(r.end)];
   },
+});
+
+test("a note being written has the first lane to itself where it lies, whatever starts before it", () => {
+  const layout = (first: boolean) =>
+    Object.fromEntries(
+      layoutNotes(
+        [
+          { id: "long", start: 0, end: 500, label: null },
+          { id: "early", start: 0, end: 90, label: null },
+          { id: "draft", start: 200, end: 300, label: "new", first },
+        ],
+        (t) => t,
+        0,
+        1000,
+        3,
+        (s) => s.length * 7,
+      ).map((n) => [n.id, n.lane]),
+    );
+  assert.equal(layout(false).long, 0);
+  assert.deepEqual(layout(true), { long: 1, early: 0, draft: 0 });
 });

@@ -2,7 +2,7 @@
 // selected at its right, side by side where the view is wide enough and else one at a time. It
 // stands in the view's own column, so the rows give it their room and stay where they stood.
 
-import type { ItemAt, Selected } from "../decode/protocol.ts";
+import type { ItemAt, MomentAnswer, Selected } from "../decode/protocol.ts";
 import type { ViewDecode } from "../decode/tracks.ts";
 import { sameKey } from "../render/decoded.ts";
 import { DRAG_PX } from "./base.ts";
@@ -12,6 +12,8 @@ import { el } from "./dom.ts";
 import { Foot, FOOT_CSS, type Entry } from "./foot.ts";
 import { decoderIcon, ICON_CSS } from "./icons.ts";
 import { List, LIST_CSS } from "./list.ts";
+import type { NoteSpan } from "./note-moment.ts";
+import type { NoteForm } from "./note-form.ts";
 import { DecoderList, ErrorsList, FindList, MarksList, NotesList, type AnyList, type ListsHost } from "./lists.ts";
 import { MANY_CSS } from "./many.ts";
 import { halted } from "./pass-line.ts";
@@ -38,8 +40,8 @@ export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "a
   notePlace(): readonly [number, number] | null;
   /** The entry for the readout, by what is set: null while nothing is. */
   marksName(): string | null;
-  /** Whether a reader can write notes here, so the foot counts them before there are any. */
-  mayWrite(): boolean;
+  /** Runs `then` once the note being written is let go, asking first where that loses words. */
+  leaving(then: () => void): void;
   /** Whether more notes than those read may be in the recording. */
   partial(): boolean;
   copy(text: string): void;
@@ -48,6 +50,8 @@ export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "a
   /** Makes the change `make` to what stands over the foot: the rows stay where they are, and
    * `pressed`, where it is one, under the pointer. */
   changing(make: () => void, pressed: HTMLElement | null): void;
+  /** The reader sees note `of` in it, or none: what happened meanwhile comes to `setMoment`. */
+  noteShown(of: NoteSpan | null): void;
   /** Its height changed. */
   sized(): void;
   /** What its list lists changed: the marks over the recording follow. */
@@ -61,6 +65,8 @@ export const SHELF_CSS = `
   border-top: 1px solid var(--rule, GrayText); animation: shelf-rise .16s ease-out; }
 .shelf[hidden], .shelf > [hidden] { display: none; }
 @keyframes shelf-rise { from { transform: translateY(24px); opacity: 0; } }
+/* As far as it rises: a page that scrolls to it meanwhile has all of it in sight in the end. */
+.shelf, .shelf .who { scroll-margin-top: 24px; }
 @media (prefers-reduced-motion: reduce) { .shelf { animation: none; } }
 .shelf > .list { flex: 1 1 0; }
 .shelf.both > .list { flex: none; width: clamp(600px, 47%, 900px); }
@@ -97,6 +103,8 @@ export class Shelf {
   /** The list open, by its entry in the foot. */
   #open: string | null = null;
   #detailed = false;
+  /** The form of the note being written, and which of the two stood in front before it. */
+  #form: { readonly form: NoteForm; readonly front: "list" | "details" } | null = null;
   /** Where there is room for one of them alone, whether that is what is selected. */
   #front: "list" | "details" = "list";
   #wide = true;
@@ -137,6 +145,7 @@ export class Shelf {
       time: (ticks) => host.time(ticks),
       back: () => host.back(),
       shut: () => this.shutList(),
+      leaving: (then) => host.leaving(then),
       copy: (text) => host.copy(text),
       marked: () => host.marked(),
       placed: () => {
@@ -176,6 +185,7 @@ export class Shelf {
       ...card,
       step() {},
       canStep: () => false,
+      mayWrite: () => false,
       place: () => null,
       light() {},
       pin: () => {
@@ -258,7 +268,7 @@ export class Shelf {
   shutList(pressed: HTMLElement | null = null): void {
     const key = this.#open;
     if (key === null) return;
-    const focused = this.el.contains((this.el.getRootNode() as ShadowRoot).activeElement);
+    const { focused } = this;
     this.#open = null;
     this.#front = "details";
     this.#stand(pressed, () => this.#list.open(null));
@@ -326,6 +336,11 @@ export class Shelf {
     this.#list.selectionMoved();
   }
 
+  /** What happened while the note on the card lasted. */
+  setMoment(m: MomentAnswer | null): void {
+    this.#card.setMoment(m);
+  }
+
   /** The item the reader keeps a card of, which may be read again. */
   get kept(): Selected | null {
     return this.#pinned;
@@ -343,6 +358,39 @@ export class Shelf {
     if (beside) this.#kept.setSelected(kept, null);
     this.#card.pinned = kept !== null && !beside;
     this.#stand(null);
+    this.#sayNote();
+  }
+
+  #sayNote(): void {
+    this.#host.noteShown(this.#detailed ? this.#card.span : null);
+  }
+
+  /** Has the form of a note stand in place of what is selected, or with null, puts it away: what
+   * stood there does again. */
+  setForm(form: NoteForm | null): void {
+    const front = form ? "details" : (this.#form?.front ?? this.#front);
+    this.#form = form && { form, front: this.#form?.front ?? this.#front };
+    this.#front = front;
+    this.#stand(null, () => (this.#card.form = form));
+    this.#card.steps();
+  }
+
+  /** Brings the form in front of the list, where one of them has the room. */
+  showForm(): void {
+    this.#front = "details";
+    this.#stand(null);
+  }
+
+  /** Whether the focus is in it. */
+  get focused(): boolean {
+    return this.el.contains((this.el.getRootNode() as ShadowRoot).activeElement);
+  }
+
+  /** The focus goes to what is selected, or where nothing is, to the list or the plot. */
+  focusCard(): void {
+    if (!this.#card.el.hidden) this.#card.el.focus({ preventScroll: true });
+    else if (this.#open !== null) this.#list.focus();
+    else this.#host.back();
   }
 
   /** Opens what is selected, as a press on a note does. */
@@ -351,6 +399,7 @@ export class Shelf {
     this.#detailed = true;
     this.#front = "details";
     this.#stand(null);
+    this.#sayNote();
   }
 
   /** Shuts the details: nothing is selected then. */
@@ -359,15 +408,18 @@ export class Shelf {
     this.#front = "list";
     this.#card.empty();
     this.#stand(null, () => this.#host.letGo());
+    this.#sayNote();
     if (this.#open !== null) this.#list.focus();
     else this.#host.back();
   }
 
   shut(): void {
-    if (this.#open !== null) this.shutList();
-    this.#pinned = null;
-    if (this.#detailed) this.shutDetails();
-    else this.#keep();
+    this.#host.leaving(() => {
+      if (this.#open !== null) this.shutList();
+      this.#pinned = null;
+      if (this.#detailed) this.shutDetails();
+      else this.#keep();
+    });
   }
 
   /** Nothing stands in it, nor will as it did: another recording. */
@@ -390,12 +442,14 @@ export class Shelf {
    * over from a part that gives its place to the other. */
   #stand(pressed: HTMLElement | null, make: () => void = () => {}): void {
     const listed = this.#open !== null;
-    const pinned = this.#pinned !== null && this.#pinned.citation !== this.#card.selected?.citation && !this.#narrow;
-    const cards = this.#detailed || pinned;
+    const writing = this.#form !== null;
+    const pinned = this.#pinned !== null && this.#pinned.citation !== this.#card.selected?.citation && !this.#narrow && !writing;
+    const detailed = this.#detailed || writing;
+    const cards = detailed || pinned;
     const both = this.#wide && listed && cards;
     const list = listed && (both || !cards || (!this.#wide && this.#front === "list"));
     const details = cards && (both || !list);
-    const now = [list, details, this.#detailed, pinned, listed, this.#open === "marks"].join();
+    const now = [list, details, detailed, pinned, listed, this.#open === "marks"].join();
     if (now === this.el.dataset.as) {
       make();
       return;
@@ -404,7 +458,7 @@ export class Shelf {
     const focused = (this.el.getRootNode() as ShadowRoot).activeElement;
     this.#host.changing(() => {
       this.#list.el.hidden = !list;
-      this.#card.el.hidden = !details || !this.#detailed;
+      this.#card.el.hidden = !details || !detailed;
       this.#kept.el.hidden = !details || !pinned;
       this.#card.el.classList.toggle("beside-kept", pinned);
       this.#card.behind = listed && !both;
@@ -526,6 +580,7 @@ export class Shelf {
 
   /** The notes read, or their words, are others. */
   notesChanged(): void {
+    this.#card.render();
     if (this.#open === "notes") this.#list.reload();
     if (this.#open === "find") {
       this.#sources.get("find")?.stale();
@@ -588,7 +643,7 @@ export class Shelf {
 
   /** Whether N and P have anything to step through. */
   get steps(): boolean {
-    return this.#detailed || (this.#open !== null && this.#list.source?.stand === null);
+    return this.#form === null && (this.#detailed || (this.#open !== null && this.#list.source?.stand === null));
   }
 
   // Its height -----------------------------------------------------------------------------------

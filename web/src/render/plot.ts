@@ -286,6 +286,9 @@ export class Plot {
   shownNames: ReadonlyMap<string, string> = new Map();
   #annotations: Resolved | null = null;
   #aliasNotes: AliasNotes = new Map();
+  /** A note as it is being written, which stands in the lane before any other, and the annotations
+   * it stands for, which aren't drawn. */
+  draft: { readonly note: Annotation; readonly instead: readonly string[] } | null = null;
   /** The annotation lane shows even with nothing in it, as while a page edits the annotations. */
   keepLane = false;
   /** The view's rows, in the order they stand, with the axis and the lane over them. Null draws
@@ -550,16 +553,27 @@ export class Plot {
   }
 
   /** Annotations the lane draws. */
-  laneNotes(): Annotation[] {
+  laneNotes(): readonly Annotation[] {
     const r = this.annotations;
     if (!r) return [];
-    return laneAnnotations(r, new Set(this.tracks.map((t) => t.channel.name)), this.laneFilter);
+    const lane = laneAnnotations(r, new Set(this.tracks.map((t) => t.channel.name)), this.laneFilter);
+    return this.#withDraft(lane, (a, note) => a.start > note.start);
+  }
+
+  /** `list` with the note being written before the first that is `after` it. */
+  #withDraft(list: readonly Annotation[], after: (a: Annotation, note: Annotation) => boolean): readonly Annotation[] {
+    const d = this.draft;
+    if (!d) return list;
+    const rest = list.filter((a) => !d.instead.includes(a.id));
+    const at = rest.findIndex((a) => after(a, d.note));
+    rest.splice(at < 0 ? rest.length : at, 0, d.note);
+    return rest;
   }
 
   /** The lane's notes as it lays them out: each annotation's text (`noteText`), an alias of a
    * decoded item at its anchor. */
   noteIns(lane: readonly Annotation[]): NoteIn[] {
-    return lane.map((a) => ({ id: a.id, start: a.start, end: a.end, label: noteText(a) || null, at: this.#aliasNotes.get(a.id)?.anchor }));
+    return lane.map((a) => ({ id: a.id, start: a.start, end: a.end, label: noteText(a) || null, at: this.#aliasNotes.get(a.id)?.anchor, first: a === this.draft?.note }));
   }
 
   /** What the lane says for itself: `emptyLane` where no annotation, drawn in the lane or painting
@@ -1787,7 +1801,7 @@ export class Plot {
     }
     const declared = this.annotations?.declared.roles ?? [];
     if (declared.length > 0) {
-      for (const a of this.annotations?.list ?? []) {
+      for (const a of this.#withDraft(this.annotations?.list ?? [], () => false)) {
         if (a.paint === null || a.end === null || !covers(a, channel)) continue;
         spans.push({ from: Math.round(pxAt(a.start)), to: Math.round(pxAt(a.end)), role: a.paint });
       }
@@ -2058,7 +2072,7 @@ export class Plot {
   // Annotations, axis, marks -------------------------------------------------------------------
 
   /** Hair rules at note boundaries: every note in the inset, the emphasised one in a view. */
-  #drawRules(lane: Annotation[], revealX: number): void {
+  #drawRules(lane: readonly Annotation[], revealX: number): void {
     const l = this.layout!;
     const ctx = this.#ctx;
     const shown = this.config.noteRules ? lane : lane.filter((a) => a.id === this.focus || a.id === this.hoverNote);
@@ -2095,7 +2109,7 @@ export class Plot {
     for (const n of this.notes) {
       if (n.left > revealX) continue;
       const y = l.laneTop + 2 + n.lane * LANE_ROW;
-      const emphasised = n.id === this.focus;
+      const emphasised = n.id === (this.draft?.note.id ?? this.focus);
       if (n.id === this.hoverNote) {
         ctx.fillStyle = p.wash;
         ctx.fillRect(n.left - 3, y, n.right - n.left + 6, LANE_ROW);

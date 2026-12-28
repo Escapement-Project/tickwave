@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromPageMenu, menuItems, openTimes } from "./menus.ts";
+import { addNote } from "./note.ts";
 import { tickwaveCommand } from "../test/cli.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -188,11 +189,7 @@ test("a capture left alone by Remove doesn't take the notes of the one removed",
   await expect(save).toBeFocused({ timeout: 30_000 });
   await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
-  await page.locator("#edit").click();
-  await page.getByRole("button", { name: "New annotation" }).click();
-  await page.locator("#note-label").fill("Of the VCD");
-  await page.locator("#note-apply").click();
-  await expect(page.locator("#note-apply")).toHaveAccessibleName("Apply");
+  await addNote(page, view, "Of the VCD");
   // Saved, so that the page keeps the note for when the capture is shaped again.
   await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), save.click()]);
   await expect(view).not.toHaveAttribute("shaping");

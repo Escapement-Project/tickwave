@@ -81,9 +81,11 @@ three transfers in the whole capture.
 
 ## Leave a note
 
-Drag along the time axis over the stretch you mean. Press Edit annotations, above the view, and then
-New annotation. Give it a label, such as "The first read", and press Add. The label shows over the
-plot, and the note gets an id made from it, `the-first-read`, for a page to call it by.
+Click the box of the first read, and press Note on the card that opens. Say what happens there, such
+as "The first read", and press Add the note. Your words show over the plot, and the note gets an id made
+from them, `the-first-read`, for a page to call it by. If the note is about a stretch that no decoder has
+a box for, drag along the time axis over it instead, press Edit annotations above the view, and then New
+annotation.
 
 Now press Save, above the view. You get one `.tickwave` file with the capture, your notes and the
 decoders in it, and it opens at the stretch you had on screen. Send it to somebody, and they only

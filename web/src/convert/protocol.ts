@@ -195,9 +195,7 @@ export type ToWorker =
   | { op: "export"; file: File; ask: ExportAsk }
   /** Whether `derived` can be worked out over `channels`, each its name and unit, null where it's
    * digital. */
-  | { op: "derive"; channels: [string, string | null][]; derived: Derive[] }
-  /** `choices` ranked against `typed`, as the viewer's filtered lists rank theirs. */
-  | { op: "rank"; typed: string; choices: string[] };
+  | { op: "derive"; channels: [string, string | null][]; derived: Derive[] };
 
 export type FromWorker =
   | { op: "described"; described: Described }
@@ -210,8 +208,6 @@ export type FromWorker =
   /** How much of an export is done, in percent. */
   | { op: "exporting"; percent: number }
   | { op: "exported"; exported: Exported }
-  /** The places of the choices that match, best first, and of each one's characters that matched. */
-  | { op: "ranked"; order: number[]; matched: number[][] }
   | { op: "start"; pass: Pass; channel: string; total: number }
   | { op: "step"; n: number }
   | { op: "converted"; file: ArrayBuffer; codes: [string, number | null][]; seconds: number }

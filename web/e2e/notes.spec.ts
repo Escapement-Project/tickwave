@@ -48,26 +48,22 @@ test("a note says its time, its label and its text at the pointer, and in the sh
   await expect(shown.locator(".prose .text")).toHaveText(TEXT);
 });
 
-test("a note clicked while the page edits the notes is read in the form, and opens nothing in the shelf", async ({ page }) => {
-  // Tall enough for the form to be in sight under the plot.
-  await page.setViewportSize({ width: 1280, height: 1800 });
+test("on a phone a note pressed while the page lists the notes opens on the card, and the page stays where it is", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   const { view, x, y } = await atNote(page);
   await page.locator("#edit").click();
   await expect(page.locator("#notes .pick").first()).toBeVisible();
-  await page.mouse.click(x, y);
-  await expect(page.locator("#note-text")).toHaveValue(TEXT);
-  await expect(details(view)).toBeHidden();
-  // Put away, the editor leaves the note to the shelf again.
-  await page.locator("#edit").click();
+  const before = await page.evaluate(() => scrollY);
   await page.mouse.click(x, y);
   await expect(details(view).locator(".prose .text")).toHaveText(TEXT);
+  expect(await page.evaluate(() => scrollY)).toBe(before);
 });
 
-test("a note with no text to read opens nothing in the shelf", async ({ page }) => {
+test("a note with no text opens its card where a reader can change it, and nothing where they can't", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const { view, x, y } = await atNote(page, "request 0xA5");
   await expect(view.locator(".reading > div")).toHaveCount(1);
   await page.mouse.click(x, y);
-  await expect.poll(() => view.evaluate((v) => (v as unknown as { window: { start: number } }).window.start)).toBeGreaterThan(377_000_000);
-  await expect(details(view)).toBeHidden();
+  await expect(details(view).locator(".heading")).toHaveText("request 0xA5");
+  await expect(details(view).getByRole("button", { name: "Change the note" })).toBeVisible();
 });

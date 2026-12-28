@@ -29,6 +29,7 @@ import {
   type ItemKey,
   type LaneAnswer,
   type ListPage,
+  type MomentAnswer,
   type Narrowed,
   type PlacedKey,
   type RowsOf,
@@ -514,6 +515,10 @@ export class ViewDecode {
 
   select(analysis: number, key: ItemKey): Promise<Selected | null> {
     return this.#decoding ? this.#decoding.select(analysis, key) : Promise.resolve(null);
+  }
+
+  noteMoment(start: number, end: number, channels: readonly string[]): Promise<MomentAnswer | null> {
+    return this.#decoding ? this.#decoding.noteMoment(start, end, channels) : Promise.resolve(null);
   }
 
   aliasState(alias: string): Promise<AliasState | null> {

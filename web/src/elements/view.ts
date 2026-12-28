@@ -2,13 +2,13 @@
 // a channel and an annotation lane, with zoom, pan, cursors, a selection and its readouts; and where
 // its sidecar has `[[decode]]` tables, a row a decoder that opens on its wires and its other rows.
 
-import { around, citesItem, indexAnnotations, noteText, ofKind, stepCount, stepFrom, stepKinds, type Annotation, type Resolved, type StoredView } from "../annotations.ts";
+import { around, citesItem, indexAnnotations, noteText, ofKind, stepCount, stepFrom, stepKinds, type Annotation, type Measure, type MeasureKind, type Resolved, type StoredView } from "../annotations.ts";
 import { parseChannels, parseWindow, unreadWindow, VIEW_ATTRIBUTES } from "../attributes.ts";
 import { reducedMotion } from "../face.ts";
 import { viewCame } from "../host.ts";
 import { fileNameOf } from "../names.ts";
 import { absolute, BUNDLE_ONLY, events as registryEvents, infoFor, peekInfo } from "../registry.ts";
-import { formatInterval, formatMarksSaid, measureReading, plainMs } from "../readouts.ts";
+import { formatInterval, formatMarksSaid, measureReading, plainMs, type Reading } from "../readouts.ts";
 import { findEdge, knownSpan } from "../probe.ts";
 import { Prober } from "../prober.ts";
 import { lowerBound } from "../search.ts";
@@ -53,6 +53,8 @@ import { tableLabel } from "../persistence.ts";
 import { PERSISTENCE_CSS, PersistenceView } from "./persistence.ts";
 import { OVER_HTML, Strip, STRIP_CSS } from "./strip.ts";
 import { valueScale } from "./value-scale.ts";
+import { Writer, type Marks } from "./writer.ts";
+import { WRITING, type NoteWriter, type NoteWriting } from "./writing.ts";
 
 /** What `+ Row` takes under the rows, its margins with it. */
 const ADD_ROW = 40;
@@ -228,6 +230,8 @@ const KEYS_SAID = "← → pan, ↑ ↓ zoom, Home fits, Enter places a cursor, 
 /** The most steps from edge to edge that wait their turn, so a key held down stops soon after it is
  * let go. */
 const STEPS_DUE = 8;
+/** The most edges a figure is read from as the ends of the note being written move. */
+const WHILE_WRITING = 200_000;
 
 /** What the plot says where the time axis is, until a reader has selected there on this page. */
 const AXIS_SELECTS = "Drag along the time axis, or Shift-drag on the plot, to select a span";
@@ -444,6 +448,7 @@ export class TickwaveView extends TickwaveElement {
   /** The track under the pointer, past where its decoder stopped, and what a tip says of it. */
   #hoverStop: { readonly analysis: number; readonly said: string } | null = null;
   readonly #shelf: Shelf;
+  readonly #writer = this.#makeWriter();
   readonly #itemMenu: ItemMenu;
   readonly #decoding: Decoding;
   /** The table `persistence` names, drawn over the timeline. */
@@ -699,7 +704,10 @@ export class TickwaveView extends TickwaveElement {
         const moved = l.annotations !== this.#loaded?.annotations;
         this.#loaded = l;
         // A note on one channel moves with it while the view shapes.
-        if (moved) this.#decoding.aliased();
+        if (moved) {
+          this.#decoding.aliased();
+          this.#writer.shaped();
+        }
       },
       hideProbe: () => this.#prober.hide(),
       local: (e) => this.#local(e),
@@ -1063,12 +1071,21 @@ export class TickwaveView extends TickwaveElement {
     const now = this.#loaded;
     if (seq !== this.#textSeq || !now || this.#loadKey !== key) return;
     if (annotations.partial) this.#readSpans.push(span);
-    this.#plot.emptyLane = annotations.errors.length === 0 ? EMPTY_LANE : null;
-    this.#loaded = { ...now, annotations: this.#editor.annotate(annotations) };
     // Set while the load reads the file it stands in for, the text's are the view's.
     this.#annotated = true;
+    this.#reannotated(now, annotations);
+  }
+
+  /** `l`, the recording shown, has `annotations` now: the note in focus stays, and the stepper
+   * where it was. */
+  #reannotated(l: Loaded, annotations: Resolved): void {
+    const at = this.#ofKind()[this.#stepIndex]?.id;
+    this.#plot.emptyLane = annotations.errors.length === 0 ? EMPTY_LANE : null;
+    this.#loaded = { ...l, annotations: this.#editor.annotate(annotations) };
     this.reportSidecar(annotations);
-    this.#apply();
+    this.#apply(this.#plot.focus);
+    this.#stepIndex = at === undefined ? -1 : this.#ofKind().findIndex((a) => a.id === at);
+    this.#renderSteps();
   }
 
   protected override get storedColour(): Colour | null {
@@ -1440,6 +1457,7 @@ export class TickwaveView extends TickwaveElement {
       this.#readout.measureFirstDigital();
       if (other) {
         this.#storedSpanAt = "";
+        this.#writer.reset();
         // A list opened while the first one loads stays.
         if (this.#shownSrc !== "") this.#shelf.reset();
         this.#shownSrc = l.src.href;
@@ -1542,6 +1560,13 @@ export class TickwaveView extends TickwaveElement {
 
   [WATCH](f: () => void): () => void {
     return this.#decoding.watch(f);
+  }
+
+  /** The page keeps the notes in `writer`'s file: a reader can write them, until it gives null. */
+  [WRITING](writer: NoteWriter | null): NoteWriting {
+    this.#writer.give(writer);
+    this.#shelf.notesChanged();
+    return this.#writer;
   }
 
   /** What the view shows, for `tickwave viewing` (showing.ts). Not for pages. */
@@ -2232,24 +2257,37 @@ export class TickwaveView extends TickwaveElement {
       this.fail(new Error(`no annotation ${id}`));
       return;
     }
-    if (a.ref !== null && citesItem(a.ref, loaded.annotations.decode.analyses)) this.#decoding.cite(a.ref);
-    else this.#rows.uncite();
-    this.#plot.focus = a.id;
-    this.#shelf.setNote(this.#noteShown(a));
+    this.#stand(a);
     if (span) this.#plot.view = { start: span.start, end: span.end };
     else this.#plot.view = this.#around(a.start, a.end, loaded.info.length);
+    this.#viewChanged();
+    await this.#plot.whenSettled();
+  }
+
+  /** The note `a` is the one in focus: on the plot, on the card and in the stepper. */
+  #stand(a: Annotation): void {
+    if (a.ref !== null && citesItem(a.ref, this.#loaded!.annotations.decode.analyses)) this.#decoding.cite(a.ref);
+    else this.#rows.uncite();
+    this.#plot.focus = a.id;
     if (a.kind !== null && this.#kind.value !== a.kind) {
       this.#kind.value = a.kind;
     }
     this.#stepIndex = this.#ofKind().findIndex((b) => b.id === a.id);
     this.#renderSteps();
-    this.#viewChanged();
-    await this.#plot.whenSettled();
+    this.#shelf.setNote(this.#noteShown(a));
   }
 
-  /** The annotation `id` names among those shown, aliases of decoded items too. */
+  /** The annotation `id` names among those shown, aliases of decoded items too, or among those that
+   * can't be. */
   #noteAt(id: string | null): Annotation | null {
-    return (id !== null && this.#loaded && this.#decoding.annotationsOf(this.#loaded).byId.get(id)) || null;
+    const l = this.#loaded;
+    if (id === null || !l) return null;
+    return this.#decoding.annotationsOf(l).byId.get(id) ?? this.#unread(id) ?? null;
+  }
+
+  /** The annotation `id` on a channel that this version can't read, which only its card shows. */
+  #unread(id: string): Annotation | undefined {
+    return this.#loaded?.annotations.unread?.find((a) => a.id === id);
   }
 
   /** A note in words, as its card shows it. */
@@ -2267,8 +2305,10 @@ export class TickwaveView extends TickwaveElement {
     ).flatMap(([name, value]) => (value ? [[name, value] as const] : []));
     return {
       id: a.id,
+      own: a.source === null,
       heading,
       when: [time(a.start), a.end !== null && a.end > a.start ? time(a.end - a.start) : null],
+      span: { start: a.start, end: a.end ?? a.start, channels: a.channels ?? [] },
       text: a.text?.trim() || null,
       about,
       measures: this.#measures(a),
@@ -2479,14 +2519,7 @@ export class TickwaveView extends TickwaveElement {
     const now = this.#loaded;
     if (seq !== this.#textSeq || !now || now.src.href !== l.src.href) return;
     if (span) this.#readSpans.push(span);
-    const focus = this.#plot.focus;
-    const at = this.#ofKind()[this.#stepIndex]?.id;
-    this.#plot.emptyLane = annotations.errors.length === 0 ? EMPTY_LANE : null;
-    this.#loaded = { ...now, annotations: this.#editor.annotate(annotations) };
-    this.reportSidecar(annotations);
-    this.#apply(focus);
-    this.#stepIndex = at === undefined ? -1 : this.#ofKind().findIndex((a) => a.id === at);
-    this.#renderSteps();
+    this.#reannotated(now, annotations);
   }
 
   #drawn(): void {
@@ -2600,7 +2633,11 @@ export class TickwaveView extends TickwaveElement {
         if (this.#loaded?.annotations.partial) await this.#readAnnotations(null);
       },
       partial: () => this.#loaded?.annotations.partial === true,
-      mayWrite: () => this.#annotationsText !== null,
+      mayWrite: () => this.#writer.can,
+      writeNote: (id) => this.#writer.about(id),
+      editNote: (id) => this.#writer.edit(id),
+      removeNote: (id) => void this.#writer.remove(id),
+      leaving: (then) => this.#writer.leave(then),
       channels: () => (info()?.channels ?? []).map((c) => this.#plot.shownName(c)),
       selected: () => this.#decoding.selectedFull,
       noted: () => (this.#shelf.noted ? this.#plot.focus : null),
@@ -2632,25 +2669,22 @@ export class TickwaveView extends TickwaveElement {
       column: () => this.#plot.layout?.plotLeft ?? 0,
       measure: (start, end) => {
         if (this.#ends(start, end)) return this.#clearMarks();
-        this.#setCursors(start, end);
-        this.#nextCursor = "a";
-        this.#plot.invalidate();
-        void this.#readout.render();
+        this.#setMarks({ a: start, b: end, selection: this.#plot.selection });
       },
       measured: (start, end) => this.#ends(start, end),
       expect: (of, expects) => void this.#decoding.expect(of, expects),
       notesOn: (s) => this.#notesOn(s),
       readsOf: (id) => this.#readsOf(id),
       openNote: (id) => this.#openNote(id),
+      noteShown: (of) => this.#decoding.noteShown(of),
       menu: (of, at, back) => this.#itemMenu.open(of, at, back),
       menuAt: (item, at, back) => void this.#menuAt(item, at, back),
       back: () => this.#plotBox.focus({ preventScroll: true }),
       copy: (text) => this.#copy(text),
-      step: (which) => (this.#shelf.noted ? this.#step(which === "next" ? 1 : -1) : void this.#decoding.stepItem(which)),
-      canStep: (which) => (this.#shelf.noted ? this.#canStepNote(which === "next" ? 1 : -1) : this.#decoding.canStep(which)),
+      step: (which) => void (this.#shelf.noted ? this.#stepNote(which === "next" ? 1 : -1) : this.#decoding.stepItem(which, true)),
+      canStep: (which) => (this.#shelf.noted ? this.#noteBeside(which === "next" ? 1 : -1) !== undefined : this.#decoding.canStep(which, true)),
       notePlace: () => {
-        const list = this.#ofKind();
-        const at = list.findIndex((a) => a.id === this.#plot.focus);
+        const [at, list] = this.#likeNoted();
         return at < 0 ? null : [at + 1, list.length];
       },
       letGo: () => {
@@ -2667,14 +2701,82 @@ export class TickwaveView extends TickwaveElement {
     }, readout);
   }
 
+  #makeWriter(): Writer {
+    return new Writer({
+      loaded: () => this.#loaded,
+      notes: () => this.#loaded && this.#decoding.annotationsOf(this.#loaded),
+      note: (id) => this.#noteAt(id),
+      selected: () => (this.#shelf.noted ? null : this.#decoding.selectedFull),
+      wiresOf: (k) => this.#decoding.wiresOf(k),
+      shelf: () => this.#shelf,
+      time: (tick) => formatInterval(tick, this.#loaded!.info.timebase, readingStep(this.#loaded!.info)),
+      shownName: (name) => this.#plot.shownNames.get(name) ?? name,
+      look: (role) => {
+        const look = this.#plot.lookOf(role);
+        return look && { look, line: this.#plot.palette!.lineWeight };
+      },
+      window: () => [this.#plot.target.start, this.#plot.target.end],
+      marks: () => ({ ...this.#plot.cursors, selection: this.selection }),
+      setMarks: (m) => this.#setMarks(m),
+      see: (start, end) => {
+        const w = this.#plot.target;
+        if (end < w.start || start > w.end) this.#decoding.bringIntoView(start, end);
+      },
+      movedBy: (channels) => this.#editor.movedBy(channels),
+      figure: async ({ channel, what }, start, end) => {
+        const l = this.#loaded!;
+        const at = l.info.channels.findIndex((c) => c.name === channel);
+        const many = (await l.source.edgeCount?.(at, start, end)) ?? 0;
+        return many > WHILE_WRITING ? "" : ((await this.#figure({ channel, what: what as MeasureKind }, start, end))?.value ?? null);
+      },
+      draw: (note, instead) => {
+        const lane = (note === null) !== (this.#plot.draft === null);
+        this.#plot.draft = note && { note, instead };
+        // The lane may come and go with it.
+        if (lane) this.#layout(true);
+        else this.#plot.invalidate();
+      },
+      landed: async () => {
+        await this.#annotating;
+      },
+      open: async (id, go) => {
+        if (go) {
+          this.#openNote(id);
+          // The page's list may lie far under it. At once: Firefox drops a smooth scroll here, as
+          // the card's opening moves the page under it.
+          this.#shelf.el.scrollIntoView({ block: "nearest" });
+          return;
+        }
+        if (this.#loaded?.annotations.decode.pending.some((w) => w.alias.id === id)) await this.#decoding.decode?.ready;
+        const a = this.#noteAt(id);
+        if (!a) return;
+        this.#stand(a);
+        this.#shelf.openDetails();
+        this.#plot.invalidate();
+      },
+      back: () => this.#plotBox.focus({ preventScroll: true }),
+      fail: (e) => this.fail(e),
+    });
+  }
+
+  /** A press on note `id` in the lane: what it says is read in the shelf, unless the page shows it
+   * itself; and one with no more to it than its label, only where a reader can change it. */
+  #pressNote(id: string): void {
+    const reads = this.#writer.can || this.#noteAt(id)?.text;
+    if (!this.emit("tickwave-annotation", { id }, true) || !reads) return void this.show(id);
+    this.#openNote(id);
+    if (this.#shelf.below) this.#say("The note's text is below");
+  }
+
   /** Shows note `id` on the plot, and what it says in the shelf. */
   #openNote(id: string): void {
     const a = this.#noteAt(id);
     if (a) {
-      this.#shelf.setNote(this.#noteShown(a));
+      this.#stand(a);
       this.#shelf.openDetails();
     }
-    void this.show(id);
+    if (a && this.#unread(id)) this.#go(this.#around(a.start, a.end, this.#loaded!.info.length), true);
+    else void this.show(id);
   }
 
   #copy(text: string): void {
@@ -2704,14 +2806,17 @@ export class TickwaveView extends TickwaveElement {
 
   /** What note `id` measures, in words, as a reference's preview states it. */
   async #readsOf(id: string): Promise<string | null> {
-    const l = this.#loaded;
     const a = this.#noteAt(id);
-    if (!l || !a?.measure || a.end === null) return null;
-    const { channel, what } = a.measure;
-    const at = l.info.channels.findIndex((c) => c.name === channel);
-    if (l.info.channels[at]?.kind !== "digital") return null;
-    const r = measureReading(what, await sourceEdges(l.source, at, l.info.channels[at], a.start, a.end), l.info.timebase);
-    return r && `${channel} ${r.value} ${r.note}`;
+    if (!a?.measure || a.end === null) return null;
+    const r = await this.#figure(a.measure, a.start, a.end);
+    return r && `${a.measure.channel} ${r.value} ${r.note}`;
+  }
+
+  async #figure({ channel, what }: Measure, start: number, end: number): Promise<Reading | null> {
+    const { source, info } = this.#loaded!;
+    const at = info.channels.findIndex((c) => c.name === channel);
+    const c = info.channels[at];
+    return c?.kind === "digital" ? measureReading(what, await sourceEdges(source, at, c, start, end), info.timebase) : null;
   }
 
   /** Opens the menu of an item known by its place alone, once the decode has said what it is. */
@@ -2734,11 +2839,24 @@ export class TickwaveView extends TickwaveElement {
     return { src: registeredName(src) ?? "", annotations: beside?.name ?? null };
   }
 
-  /** Whether the note shown has another of its kind after it, or with -1, before it. */
-  #canStepNote(by: number): boolean {
-    const list = this.#ofKind();
-    const at = list.findIndex((a) => a.id === this.#plot.focus);
-    return at >= 0 && list[at + by] !== undefined;
+  /** The notes of the kind of the one on the card, or those of none where it has none, and its
+   * place there. */
+  #likeNoted(): readonly [number, readonly Annotation[]] {
+    const note = this.#noteAt(this.#plot.focus);
+    const list = note ? ofKind(this.#decoding.annotationsOf(this.#loaded!), note.kind) : [];
+    return [list.findIndex((a) => a.id === note?.id), list];
+  }
+
+  /** The one after the note on the card, or with -1, before it. */
+  #noteBeside(by: number): Annotation | undefined {
+    const [at, list] = this.#likeNoted();
+    return at < 0 ? undefined : list[at + by];
+  }
+
+  async #stepNote(by: number): Promise<void> {
+    if (this.#loaded?.annotations.partial) await this.#readAnnotations(null);
+    const to = this.#noteBeside(by);
+    if (to) await this.show(to.id);
   }
 
   // Pointer and keys ------------------------------------------------------------------------------
@@ -2919,20 +3037,19 @@ export class TickwaveView extends TickwaveElement {
       const l = this.#plot.layout!;
       const inPlot = p.x >= l.plotLeft && p.x <= l.plotRight;
       if (hit.area === "lane" && hit.note) {
-        const id = hit.note.id;
-        // Its text is read in the shelf, unless the page shows the note itself.
-        if (this.emit("tickwave-annotation", { id }, true) && this.#noteAt(id)?.text) {
-          this.#openNote(id);
-          if (this.#shelf.below) this.#say("The note's text is below");
-        } else void this.show(id);
+        const { id } = hit.note;
+        this.#writer.leave(() => this.#pressNote(id));
       }
       // The lane between its notes, and the room under the plot, place a cursor as the rows do, on no
       // row's edges.
       else if ((hit.area === "lane" || p.y >= l.height) && inPlot) this.#placeCursorAt(Math.round(this.#plot.tickAt(p.x)), e.pointerType === "touch");
       else if (hit.area === "row" && inPlot) this.#placeCursor(p.x, hit.row, e.pointerType === "touch");
       else if (hit.area === "track" && hit.box) {
-        this.#boxPressed = { box: hit.box, x: e.clientX, y: e.clientY, at: e.timeStamp };
-        this.#decoding.selectItem(hit.box);
+        const { box } = hit;
+        this.#writer.leave(() => {
+          this.#boxPressed = { box, x: e.clientX, y: e.clientY, at: e.timeStamp };
+          this.#decoding.selectItem(box);
+        });
       }
       else if (hit.area === "axis" && !axisSelected) this.#say(AXIS_SELECTS);
       else if (hit.area === "track") {
@@ -2988,6 +3105,7 @@ export class TickwaveView extends TickwaveElement {
     box.addEventListener("focus", () => {
       if (box.matches(":focus-visible")) this.#say(KEYS_SAID, 5000);
     });
+    box.addEventListener("blur", () => this.#unsay(KEYS_SAID));
     box.addEventListener("keydown", (e) => {
       // A key a control in the plot acted on, or one on a row's name, is theirs.
       if (browserKey(e) || e.defaultPrevented || (e.target as Element).closest?.(".row-name")) return;
@@ -3017,7 +3135,7 @@ export class TickwaveView extends TickwaveElement {
           break;
         case "Enter":
           if (e.shiftKey) this.#placeB();
-          else void this.#decoding.enter();
+          else this.#writer.leave(() => void this.#decoding.enter());
           break;
         case ".":
         case ">":
@@ -3320,10 +3438,16 @@ export class TickwaveView extends TickwaveElement {
   /** Takes back the trim just made, where one was, else removes both cursors and the selection. */
   #clearMarks(): void {
     if (this.#editor.takeBack()) return;
-    this.#setCursors(null, null);
+    // Those of a note being written go with it.
+    if (this.#writer.on) return this.#writer.leave();
     this.#stepping.run++;
-    this.#plot.selection = null;
-    this.#nextCursor = "a";
+    this.#setMarks({ a: null, b: null, selection: null });
+  }
+
+  #setMarks({ a, b, selection }: Marks): void {
+    this.#setCursors(a, b);
+    this.#nextCursor = a !== null && b === null ? "b" : "a";
+    this.#plot.selection = selection;
     this.#plot.invalidate();
     void this.#readout.render();
     this.#shelf.marksChanged();
@@ -3359,6 +3483,7 @@ export class TickwaveView extends TickwaveElement {
     // A cursor is tied to no channel: it reads at the finest source's tick.
     const time = (t: number | null) => (t === null || !info ? null : formatInterval(t, info.timebase, readingStep(info)));
     this.emit("tickwave-cursor", { a, b, aTime: time(a), bTime: time(b) });
+    this.#writer.marked();
   }
 
   #selected(): void {
@@ -3367,6 +3492,8 @@ export class TickwaveView extends TickwaveElement {
     const start = Math.round(Math.min(s.start, s.end));
     const end = Math.round(Math.max(s.start, s.end));
     this.#editor.forgetTrim();
+    // A note being written goes where the reader selects.
+    if (this.#writer.on && end > start) return this.#setMarks({ a: start, b: end, selection: null });
     this.#plot.selection = end > start ? { start, end } : null;
     this.#plot.invalidate();
     void this.#readout.render(true);
@@ -3474,9 +3601,11 @@ export class TickwaveView extends TickwaveElement {
 
   /** ‹ or ›: the annotation before or after, or the selected item's previous or next of its kind. */
   #stepBy(by: number): void {
-    if (this.#kind.value === ITEM_KIND) void this.#decoding.stepItem(by < 0 ? "previous" : "next");
-    else if (this.#kind.value === PAIR_KIND) this.#readout.pairs.step(by);
-    else this.#step(by);
+    this.#writer.leave(() => {
+      if (this.#kind.value === ITEM_KIND) void this.#decoding.stepItem(by < 0 ? "previous" : "next");
+      else if (this.#kind.value === PAIR_KIND) this.#readout.pairs.step(by);
+      else this.#step(by);
+    });
   }
 
   #step(by: number): void {
