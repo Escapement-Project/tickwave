@@ -2681,11 +2681,10 @@ export class TickwaveView extends TickwaveElement {
       menuAt: (item, at, back) => void this.#menuAt(item, at, back),
       back: () => this.#plotBox.focus({ preventScroll: true }),
       copy: (text) => this.#copy(text),
-      step: (which) => (this.#shelf.noted ? this.#step(which === "next" ? 1 : -1) : void this.#decoding.stepItem(which, true)),
-      canStep: (which) => (this.#shelf.noted ? this.#canStepNote(which === "next" ? 1 : -1) : this.#decoding.canStep(which, true)),
+      step: (which) => void (this.#shelf.noted ? this.#stepNote(which === "next" ? 1 : -1) : this.#decoding.stepItem(which, true)),
+      canStep: (which) => (this.#shelf.noted ? this.#noteBeside(which === "next" ? 1 : -1) !== undefined : this.#decoding.canStep(which, true)),
       notePlace: () => {
-        const list = this.#ofKind();
-        const at = list.findIndex((a) => a.id === this.#plot.focus);
+        const [at, list] = this.#likeNoted();
         return at < 0 ? null : [at + 1, list.length];
       },
       letGo: () => {
@@ -2840,11 +2839,24 @@ export class TickwaveView extends TickwaveElement {
     return { src: registeredName(src) ?? "", annotations: beside?.name ?? null };
   }
 
-  /** Whether the note shown has another of its kind after it, or with -1, before it. */
-  #canStepNote(by: number): boolean {
-    const list = this.#ofKind();
-    const at = list.findIndex((a) => a.id === this.#plot.focus);
-    return at >= 0 && list[at + by] !== undefined;
+  /** The notes of the kind of the one on the card, or those of none where it has none, and its
+   * place there. */
+  #likeNoted(): readonly [number, readonly Annotation[]] {
+    const note = this.#noteAt(this.#plot.focus);
+    const list = note ? ofKind(this.#decoding.annotationsOf(this.#loaded!), note.kind) : [];
+    return [list.findIndex((a) => a.id === note?.id), list];
+  }
+
+  /** The one after the note on the card, or with -1, before it. */
+  #noteBeside(by: number): Annotation | undefined {
+    const [at, list] = this.#likeNoted();
+    return at < 0 ? undefined : list[at + by];
+  }
+
+  async #stepNote(by: number): Promise<void> {
+    if (this.#loaded?.annotations.partial) await this.#readAnnotations(null);
+    const to = this.#noteBeside(by);
+    if (to) await this.show(to.id);
   }
 
   // Pointer and keys ------------------------------------------------------------------------------
@@ -3093,6 +3105,7 @@ export class TickwaveView extends TickwaveElement {
     box.addEventListener("focus", () => {
       if (box.matches(":focus-visible")) this.#say(KEYS_SAID, 5000);
     });
+    box.addEventListener("blur", () => this.#unsay(KEYS_SAID));
     box.addEventListener("keydown", (e) => {
       // A key a control in the plot acted on, or one on a row's name, is theirs.
       if (browserKey(e) || e.defaultPrevented || (e.target as Element).closest?.(".row-name")) return;

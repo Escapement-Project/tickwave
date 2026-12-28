@@ -1770,19 +1770,19 @@ Page Down, Home and End move along the rows, and Enter goes to one. They do the 
 one finds in, but for Home and End, and Escape there empties it and keeps the focus. Escape anywhere
 else in the shelf gives the focus back to the plot. Anywhere in the view but in a field, N goes to
 the open list's next row and P to the one before. With no list open, or with an item selected that
-the list doesn't have, they go to the next item in its row, or the next note of its kind. In a
-card's cells, the left and right arrows, Home and End go from one to the next. `/` opens the find
-with the caret in its field, and does so from anywhere on a page that's the view's own
-(`wheel="zoom"`). A ⋯ menu opens from its button with Enter, a click, or the down or up arrow, at
-its first or last item. The arrows, Home and End move along it, Enter takes an item, and Escape
-closes it, giving the focus back to the button. Each ⋯ is named for its place to a screen reader, as
-in "More for the view". What's selected is read out by its heading once it's stood for a moment, so
-a held arrow doesn't read out each one it passes. A filtered list takes the focus in its field,
-where typing filters it, the arrows move along it, Enter takes the lit choice, and Escape closes it.
-Tab goes from the plot to the scales and the row handles, then down the rows: each one's grip, its
-chevron and a decoder's name, which Enter opens the dialog of. A key the dialog, a menu or a row's
-controls act on reaches the page marked as handled (`defaultPrevented`), but none is stopped, so the
-page's own handlers still see it.
+the list doesn't have, they go to the next item in its row, or the next note of its kind, those
+without one being a kind of their own. In a card's cells, the left and right arrows, Home and End go
+from one to the next. `/` opens the find with the caret in its field, and does so from anywhere on a
+page that's the view's own (`wheel="zoom"`). A ⋯ menu opens from its button with Enter, a click, or
+the down or up arrow, at its first or last item. The arrows, Home and End move along it, Enter takes
+an item, and Escape closes it, giving the focus back to the button. Each ⋯ is named for its place to
+a screen reader, as in "More for the view". What's selected is read out by its heading once it's
+stood for a moment, so a held arrow doesn't read out each one it passes. A filtered list takes the
+focus in its field, where typing filters it, the arrows move along it, Enter takes the lit choice,
+and Escape closes it. Tab goes from the plot to the scales and the row handles, then down the rows:
+each one's grip, its chevron and a decoder's name, which Enter opens the dialog of. A key the
+dialog, a menu or a row's controls act on reaches the page marked as handled (`defaultPrevented`),
+but none is stopped, so the page's own handlers still see it.
 
 ### The line on the decode record
 

@@ -293,6 +293,40 @@ test("Remove asks, and takes the note out with nothing else of the file; Escape 
   expect(await file(view)).toBe(head + tail);
 });
 
+test("a note with no kind is one of those that have none, which its arrows go through", async ({ page }) => {
+  const view = await open(page, `src=../../${UART}&annotations=fixtures/uart.annotations.toml`);
+  await notesBeside(page);
+  for (const [says, from, to] of [["One", "100 us", "110 us"], ["Two", "200 us", "210 us"]] as const) {
+    await page.getByRole("button", { name: "New annotation" }).click();
+    await typeEnd(view, "A", from);
+    await typeEnd(view, "B", to);
+    await label(view).fill(says);
+    await put(view);
+  }
+  // The one there was has a kind, and isn't among them.
+  const place = details(view).locator(".place");
+  await expect(heading(view)).toHaveText("Two");
+  await expect(place).toHaveText(/2\s*of 2$/);
+  await expect(mark(view, "Next")).toBeDisabled();
+  await mark(view, "Previous").click();
+  await expect(heading(view)).toHaveText("One");
+  await expect(place).toHaveText(/1\s*of 2$/);
+  await view.locator(".plot").press("n");
+  await expect(heading(view)).toHaveText("Two");
+});
+
+test("what the plot says of its keys goes with the focus, by a press elsewhere too", async ({ page }) => {
+  const view = await open(page, `src=../../${UART}&annotations=fixtures/uart.annotations.toml`);
+  const hint = view.locator(".hint");
+  await view.locator(".plot").focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(hint).toHaveClass(/shown/);
+  await expect(hint).toContainText("Home fits");
+  await openList(view, "notes");
+  expect(await hint.getAttribute("class")).not.toContain("shown");
+});
+
 test("the figures under More are those of the wire over the note as its ends stand, and the one pressed is on its card", async ({ page }) => {
   const view = await open(page, SWD);
   await notesBeside(page);

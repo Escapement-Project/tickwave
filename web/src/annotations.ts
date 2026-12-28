@@ -446,8 +446,8 @@ export function insetWindow(start: number, end: number | null, length: number, p
   return { start: from, end: Math.max(from + 1, (end ?? start) + ticks) };
 }
 
-/** The annotations of one kind, in time order, to step through. */
-export function ofKind(r: Resolved, kind: string): Annotation[] {
+/** The annotations of one kind, or with null those of none, in time order, to step through. */
+export function ofKind(r: Resolved, kind: string | null): Annotation[] {
   return r.byTime.filter((a) => a.kind === kind && !r.named.has(a.id));
 }
 
