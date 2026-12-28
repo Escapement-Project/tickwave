@@ -67,6 +67,8 @@ export interface CornerHost {
   saving(): readonly MenuItem[];
   /** How the page has the recording, after its own details. */
   details(): readonly (readonly [string, string])[];
+  /** Another name was typed for the recording to make. */
+  named(): void;
 }
 
 export class RecordingCorner {
@@ -74,14 +76,20 @@ export class RecordingCorner {
   readonly #holder = byId("corner");
   readonly #own = { name: byId("corner-name"), send: byId("corner-send") };
   readonly #name = byId("name");
+  readonly #as = byId<HTMLInputElement>("save-as");
   readonly #save = byId<HTMLButtonElement>("save");
   readonly #state = byId("edit-state");
   readonly #more: Menu;
-  readonly #sheets: readonly Sheet[];
+  readonly #sheets: Sheet[];
+  /** Those an entry of the name's sheet opens in its place. */
+  readonly #under: Sheet[] = [];
+  readonly #sending: Sheet;
   readonly about: Sheet;
   readonly another: Sheet;
   #info: RecordingInfo | null = null;
   #file = "";
+  /** What the recording to make is called while no other name is typed. */
+  #stem = "";
   #view: CornerView | null = null;
   #stop: (() => void) | null = null;
   /** When a program last read what the page shows. */
@@ -96,12 +104,17 @@ export class RecordingCorner {
     const { name, send } = this.#own;
     const [sender, eye] = [byId("send"), byId("read-mark")];
     sender.append(icon("send"));
-    this.about = new Sheet(byId("about"), this.#name, name, "right-start", () => this.#fill());
-    this.another = new Sheet(byId("another"), this.#name, name, "right-start", () => {});
-    const sending = new Sheet(byId("sending"), sender, send, "bottom-start", () => this.#fillSend());
+    const told = byId("told");
+    this.about = new Sheet(byId("about"), this.#name, name, "right-start", () => this.#fill(), { keeps: (path) => path.includes(told) });
+    const sending = (this.#sending = new Sheet(byId("sending"), sender, send, "bottom-start", () => this.#fillSend()));
     const read = new Sheet(byId("read-by"), eye, name, "right-start", () => {});
-    this.#sheets = [this.about, this.another, sending, read];
-    this.#name.addEventListener("click", () => (this.another.open ? this.another.shut(true) : this.about.toggle()));
+    this.#sheets = [this.about, sending, read];
+    this.another = this.under("another", () => {});
+    this.#name.addEventListener("click", () => (this.#under.find((s) => s.open) ?? this.about).toggle());
+    this.#as.addEventListener("input", () => host.named());
+    this.#as.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) this.#save.click();
+    });
     sender.addEventListener("click", () => sending.toggle());
     eye.addEventListener("click", () => read.toggle());
     says(byId("copy-link"), "link", "Copy the link");
@@ -111,6 +124,14 @@ export class RecordingCorner {
       sending.shut(true);
       await host.send();
     });
+  }
+
+  /** The sheet `id` at the name, for one of its entries to show. */
+  under(id: string, fill: () => void): Sheet {
+    const s = new Sheet(byId(id), this.#name, this.#own.name, "right-start", fill);
+    this.#under.push(s);
+    this.#sheets.push(s);
+    return s;
   }
 
   /** Takes its place in `view`, over the recording `info` in the file `file`. */
@@ -145,6 +166,18 @@ export class RecordingCorner {
     this.#name.title = `${name}: what it is, and what to do with it`;
   }
 
+  /** What the recording to make is called, without .tickwave: as typed, else `stem`. */
+  get named(): string {
+    return this.#as.value.trim().replace(/\.tickwave$/i, "").replace(/[/\\]/g, "_") || this.#stem;
+  }
+
+  /** The recording to make goes by `stem` while the reader types no other name; `fresh` lets go of
+   * one typed for another. */
+  call(stem: string, fresh: boolean): void {
+    if (fresh || this.named === this.#stem) this.#as.value = stem;
+    this.#stem = stem;
+  }
+
   /** How many notes the view has, in words. */
   get notes(): string {
     return this.#view?.notes() ?? "0";
@@ -162,12 +195,21 @@ export class RecordingCorner {
     if (!is || making) this.#more.close(false);
     save.hidden = !is;
     this.#more.button.hidden = !is || making;
-    this.#name.classList.toggle("unsaved", is);
+    this.#name.classList.toggle("unsaved", is && !making);
+    this.#name.classList.toggle("making", making);
+    this.#as.hidden = !making;
     byId("send").hidden = making;
     save.title = title;
     if (is) this.state("");
     // The focus was on what has gone.
     else if (had) this.#name.focus({ preventScroll: true });
+  }
+
+  /** Whether the name to save as can be typed: not while Save is at work. */
+  set inert(is: boolean) {
+    this.#as.inert = is;
+    if (is) this.#save.setAttribute("aria-disabled", "true");
+    else this.#save.removeAttribute("aria-disabled");
   }
 
   /** What became of the last save, in Save's place, `whole` on hover. */
@@ -229,12 +271,12 @@ export class RecordingCorner {
     byId("file-says").textContent = goes.says;
     byId("sending").classList.toggle("along", goes.whole);
     const page = this.#view?.entries(() => byId("send"))?.page;
-    putEntries(byId("send-more"), page ? [[{ ...page, icon: "copy" }]] : [], () => this.#sheets[2].shut(true));
+    putEntries(byId("send-more"), page ? [[{ ...page, icon: "copy" }]] : [], () => this.#sending.shut(true));
   }
 
   /** The window moved, or what isn't saved changed, while Send is open. */
   follow(): void {
-    if (this.#sheets[2].open) this.#fillSend();
+    if (this.#sending.open) this.#fillSend();
   }
 
   async #copy(): Promise<void> {

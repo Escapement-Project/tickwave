@@ -314,6 +314,12 @@ export class Plot {
   /** Rows' kept spans, by channel index, in the plot's ticks: the trace outside one fades, as the
    * part a trim leaves out. */
   readonly kept = new Map<number, { readonly from: number; readonly to: number }>();
+  /** The channels whose names the page writes itself over the names column, by index, and those drawn
+   * pale, as a capture's that aren't taken are. */
+  given: ReadonlySet<number> = new Set();
+  pale: ReadonlySet<number> = new Set();
+  /** The height of a group's head band. */
+  headHeight = HEAD_PX;
   /** Each channel's group, by channel index: a row whose group differs from the row above's gets a
    * head band with the group's name. Empty: no heads. */
   groups: ReadonlyMap<number, string> = new Map();
@@ -848,7 +854,7 @@ export class Plot {
 
   /** The space above the row at position `i`: a head band, or an analog row's room for its top label. */
   #above(plans: readonly Planned[], i: number): number {
-    if (this.#headed(plans, i)) return HEAD_PX;
+    if (this.#headed(plans, i)) return this.headHeight;
     return i > 0 && plans[i].track.channel.kind === "analog" ? 8 : 0;
   }
 
@@ -927,10 +933,10 @@ export class Plot {
     };
     // The layout ends a pixel under its last row.
     const room = height === null ? null : Math.min(height, tallest) - rowsTop - 1;
-    const lines = placed(list, rowsTop, room, tallest, sized, (of) => (list.heads.has(of) ? HEAD_PX : 0));
+    const lines = placed(list, rowsTop, room, tallest, sized, (of) => (list.heads.has(of) ? this.headHeight : 0));
     const heads = lines.flatMap((line, i): Head[] => {
       const head = lines[i - 1]?.of === line.of ? undefined : list.heads.get(line.of);
-      return head ? [{ ...head, top: line.top - HEAD_PX, height: HEAD_PX }] : [];
+      return head ? [{ ...head, top: line.top - this.headHeight, height: this.headHeight }] : [];
     });
     const rows = lines.flatMap((line) => {
       const plan = "channel" in line.row ? plans.get(line.row.channel) : undefined;
@@ -1416,7 +1422,17 @@ export class Plot {
     // Rows, each group's under its head.
     this.#drawHeads();
     if (this.list) this.#drawNames(this.list, l);
-    for (const r of l.rows) this.#drawRow(r, grid, revealX);
+    for (const r of l.rows) {
+      this.#drawRow(r, grid, revealX);
+      if (!this.pale.has(r.track.index)) continue;
+      // Thinned, whatever ground the canvas lies on.
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.globalAlpha = 0.6;
+      ctx.fillStyle = p.ink;
+      ctx.fillRect(l.plotLeft, r.top, l.plotRight - l.plotLeft, r.height - 1);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
+    }
     // Every box's ends go through this scale.
     const [{ start }, per] = [this.view, this.perPx];
     this.#boxes =
@@ -1488,7 +1504,7 @@ export class Plot {
     ctx.font = font;
     ctx.textAlign = "left";
     for (const h of l.heads) {
-      const base = h.top + h.height - 7;
+      const base = h.top + h.height / 2 + 4;
       ctx.fillStyle = p.ink;
       ctx.fillText(h.group, 6 + this.grip, base, l.plotRight - 6 - this.grip);
       const end = 6 + this.grip + this.measure(h.group, font) + 8;
@@ -1522,10 +1538,14 @@ export class Plot {
       },
       key: ({ id }) => {
         const r = rowOf.get(id);
+        if (r && this.given.has(r.track.index)) return [];
         if (r?.overlay) return r.overlay.traces.map((t) => ({ name: this.shownName(t.track.channel), ...this.traceLook(r.overlay!.overlay, t.place), weight: p.lineWeight }));
         return r ? this.#drivers(r.track.channel.name) : [];
       },
-      named: ({ id }) => list.band === 0 && !!rowOf.get(id)?.overlay,
+      named: ({ id }) => {
+        const r = rowOf.get(id);
+        return !!r && (this.given.has(r.track.index) || (list.band === 0 && !!r.overlay));
+      },
     });
   }
 

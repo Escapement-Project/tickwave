@@ -86,6 +86,8 @@ export class Over {
   #size: readonly [strip: number, under: number, flags: number, line: number] = SIZES.page;
   #article = false;
   #narrow = false;
+  /** How wide the plot in sight is. */
+  wide = 0;
 
   constructor(root: ShadowRoot, host: OverHost) {
     this.#host = host;
@@ -145,7 +147,7 @@ export class Over {
     const { plotLeft, plotRight } = this.#host.edges();
     this.el.style.setProperty("--from", `${plotLeft}px`);
     this.el.style.setProperty("--wide", `${plotRight - plotLeft}px`);
-    return plotRight - plotLeft;
+    return (this.wide = plotRight - plotLeft);
   }
 
   /** How far under the window's top the page has it stop, for a header of its own there. */

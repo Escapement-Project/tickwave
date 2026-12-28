@@ -11,6 +11,7 @@ import type { Plot } from "../render/plot.ts";
 import type { RecordingInfo } from "../source.ts";
 import type { Analyses, ItemKey } from "../decode/protocol.ts";
 import { DRAG_PX } from "./base.ts";
+import type { Capture } from "./capture.ts";
 import { el, scroller } from "./dom.ts";
 import { listOf, type Listed } from "./listing.ts";
 
@@ -55,6 +56,8 @@ export interface RowsHost {
   /** Whether the reader shapes the recording: then `channels` holds the order, and the editor's own
    * grips move the channels. */
   shaping(): boolean;
+  /** What a page that makes a recording puts at the rows; null for a view of one. */
+  capture(): Capture | null;
   /** The element's `channels`, and setting it. */
   channels(): string | null;
   setChannels(names: string): void;
@@ -143,6 +146,7 @@ export class RowsList {
     const info = this.#host.info();
     if (!info) return null;
     const { plot } = this.#host;
+    const own = this.#host.capture()?.own;
     const listed = listOf({
       channels: plot.rowChannels(),
       info,
@@ -152,7 +156,8 @@ export class RowsList {
       order: this.#moving?.order ?? this.#order,
       open: this.#open,
       cited: this.#cited,
-      wires: this.#host.article(),
+      wires: this.#host.article() || own != null,
+      given: own?.wider ?? null,
       width,
       view,
     });
@@ -345,6 +350,14 @@ export class RowsList {
       grip?.setAttribute("part", row.kind === "decoder" ? "button row-grip track-grip" : "button row-grip");
     }
     const own = row.kind === "channel" || row.kind === "wire";
+    const given = own ? (this.#host.capture()?.row(row.channel) ?? null) : null;
+    if (given) {
+      if (given.parentNode !== box) box.append(given);
+      const high = list.band > 0 ? 36 : Math.min(28, line.height - 4);
+      Object.assign(given.style, { width: `${list.band > 0 ? width - 20 : list.column - 24}px`, height: `${high}px`, marginTop: `${-high / 2}px` });
+    }
+    if (own && given) box.dataset.given = this.#host.info()!.channels[row.channel].kind;
+    else delete box.dataset.given;
     if (grip) {
       grip.hidden = !first || (own && this.#host.shaping());
       if (this.#movable(line.of)) grip.removeAttribute("aria-disabled");
@@ -366,7 +379,7 @@ export class RowsList {
     const article = this.#host.article();
     const names = row.kind === "more" || (row.kind === "decoder" && !article);
     button.hidden = !names;
-    name.hidden = names;
+    name.hidden = names || given !== null;
     const over = names ? button : name;
     Object.assign(over.style, { left: `${x - 4}px`, width: `${Math.max(0, wide)}px` });
     const whole = line.beside ? `${line.name}, ${line.beside}` : line.name;
@@ -535,6 +548,7 @@ export class RowsList {
       if (words.data !== (said ?? "")) {
         words.data = said ?? "";
         reading.classList.toggle("two", said?.includes("\n") ?? false);
+        reading.classList.toggle("says", said !== null);
       }
       // What it takes only grows while there is one, so a figure's row moves nothing as it changes.
       const had = tick === null ? 0 : (plot.readings.get(line.id) ?? 0);
@@ -578,7 +592,7 @@ export class RowsList {
       const r = plot.layout!.rows.find((r) => r.track.index === row.channel);
       const reads = r && !r.overlay ? readAt(r.track, tick, plot.perPx) : null;
       if (!reads || reads.length === 1) return reads?.[0] ?? null;
-      return plot.list!.band > 0 ? reads.join(" to ") : height >= TWO_AT ? `${reads[1]}\n${reads[0]}` : null;
+      return plot.list!.band > 0 || plot.given.has(row.channel) ? reads.join(" to ") : height >= TWO_AT ? `${reads[1]}\n${reads[0]}` : null;
     }
     if (row.kind === "more") return null;
     const items = plot.decoded.answers[row.analysis]?.lane.items ?? [];

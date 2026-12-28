@@ -47,6 +47,14 @@ export function heldKeep(keep: Span, data: Span): Span | null {
   return from <= data.from && to >= data.to ? null : { from, to };
 }
 
+/** What a channel keeps, on the axis, as the end `side` of all that is kept goes from `edge` to `to`:
+ * in over it, its part is held to it; out, one that stood at it goes with it, and one that was cut
+ * shorter stays. Its data holds it (`heldKeep`). */
+export function endMoved(side: "start" | "end", keep: Span, edge: number, to: number): Span {
+  if (side === "start") return { from: to < edge ? (keep.from <= edge ? Math.min(keep.from, to) : keep.from) : Math.max(keep.from, to), to: keep.to };
+  return { from: keep.from, to: to > edge ? (keep.to >= edge ? Math.max(keep.to, to) : keep.to) : Math.min(keep.to, to) };
+}
+
 /** Where a channel's own move of `ticks` lands, its source's tick spanning `step` of the axis's: on
  * the nearest move that is a whole number of the source's ticks and of the axis's, a multiple of
  * `step`'s numerator, a half going later, as Save rounds a move to its source's ticks. A source that
@@ -79,6 +87,11 @@ export function gripLabel(name: string, moved: number, timebase: Ratio, step: Ra
     : `Move ${name}, now ${where}. Left and right move it in time, with Shift further; up and down move its row.`;
 }
 
-/** What a recording's grip says beside the pointer as it drags: its alignment, in the Merging
- * table's words, and where `snapped`, that it lies on an edge. */
-export const alignedBy = (aligned: number, timebase: Ratio, step: Ratio, snapped: boolean) => `Aligned by ${formatInterval(aligned, timebase, step)}${snapped ? ", on an edge" : ""}`;
+const landed = (ticks: number, timebase: Ratio, step: Ratio, snapped: boolean) => `${formatInterval(ticks, timebase, step)}${snapped ? ", on an edge" : ""}`;
+
+/** What a recording's grip says beside the pointer as it drags: its alignment, in the words of its
+ * field, and where `snapped`, that it lies on an edge. */
+export const alignedBy = (aligned: number, timebase: Ratio, step: Ratio, snapped: boolean) => `Aligned by ${landed(aligned, timebase, step, snapped)}`;
+
+/** The same of a channel's grip: its own move. */
+export const movedBy = (moved: number, timebase: Ratio, step: Ratio, snapped: boolean) => `Moved by ${landed(moved, timebase, step, snapped)}`;

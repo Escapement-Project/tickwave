@@ -13,27 +13,37 @@ export function closeButton(shut: () => void): HTMLButtonElement {
   return b;
 }
 
+/** What a sheet does beside opening and shutting. */
+export interface SheetMore {
+  /** Whether a press on what lies along `path`, or the focus going there, leaves it open. */
+  readonly keeps?: (path: readonly EventTarget[]) => boolean;
+  readonly onShut?: () => void;
+}
+
 export class Sheet {
   readonly el: HTMLElement;
-  readonly #button: HTMLElement;
-  readonly #at: HTMLElement;
+  #button: HTMLElement;
+  #at: HTMLElement;
   readonly #placement: Placement;
   readonly #fill: () => void;
+  readonly #more: SheetMore;
   #stop: (() => void) | null = null;
 
   /** `el`, whose `.top` gets its ×, opened by `button` and standing by `at`. `fill` puts in it what
    * it says now, each time it opens. */
-  constructor(el: HTMLElement, button: HTMLElement, at: HTMLElement, placement: Placement, fill: () => void) {
-    [this.el, this.#button, this.#at, this.#placement, this.#fill] = [el, button, at, placement, fill];
+  constructor(el: HTMLElement, button: HTMLElement, at: HTMLElement, placement: Placement, fill: () => void, more: SheetMore = {}) {
+    [this.el, this.#button, this.#at, this.#placement, this.#fill, this.#more] = [el, button, at, placement, fill, more];
     el.querySelector(".top")!.append(closeButton(() => this.shut(true)));
+    const left = (path: readonly EventTarget[]) => {
+      if (!path.includes(el) && !path.includes(this.#button) && !more.keeps?.(path)) this.shut(false);
+    };
     el.addEventListener("focusout", (e) => {
-      const to = e.relatedTarget as Node | null;
-      if (to && !el.contains(to) && !button.contains(to)) this.shut(false);
+      const to: EventTarget[] = [];
+      for (let n = e.relatedTarget as Node | null; n; n = n.parentNode) to.push(n);
+      if (to.length > 0) left(to);
     });
-    document.addEventListener("pointerdown", (e) => {
-      const path = e.composedPath();
-      if (!path.includes(el) && !path.includes(button)) this.shut(false);
-    }, true);
+    // The click as well, for a button pressed with a key; a script's own opens a file chooser.
+    for (const type of ["pointerdown", "click"]) document.addEventListener(type, (e) => e.isTrusted && left(e.composedPath()), true);
     // Caught on its way down: what is open in the view stays, which leaves a key taken be.
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || !this.open || document.querySelector("dialog[open]")) return;
@@ -44,6 +54,12 @@ export class Sheet {
 
   get open(): boolean {
     return !this.el.hidden;
+  }
+
+  /** Opened by `button` from now on, and standing by `at`. */
+  move(button: HTMLElement, at: HTMLElement): void {
+    this.shut(false);
+    [this.#button, this.#at] = [button, at];
   }
 
   toggle(): void {
@@ -69,6 +85,7 @@ export class Sheet {
     this.#button.setAttribute("aria-expanded", "false");
     this.#stop?.();
     this.#stop = null;
+    this.#more.onShut?.();
   }
 }
 

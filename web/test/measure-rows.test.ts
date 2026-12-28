@@ -190,6 +190,22 @@ test("a copy has the units in its heads and plain figures beneath them, each to 
   ].join("\n"));
 });
 
+test("a copy of values with no unit has a hyphen for the minus, which a spreadsheet reads as a number's", () => {
+  const X = analog({ name: "X", unit: "", statistics: undefined });
+  const lines = copiedTable(ENDS, [copied(X, analogCells(X, { at: [-3.3, 2], statistics: null }, ANY))], "rise").split("\n").slice(3, 5);
+  assert.deepEqual(lines, ["channel\tat A\tat B\tleast\tgreatest\tmean\tsamples\tnote", "X\t-3.300\t2.000\t\t\t\t\t"]);
+});
+
+test("a copy of values with no unit gives all of a column in the unit its head names, those shown without a prefix too", () => {
+  const X = analog({ name: "X", unit: "", statistics: undefined });
+  const row = (a: number, b: number) => copied(X, analogCells(X, { at: [a, b], statistics: null }, ANY));
+  const at = (...of: Copied[]) => copiedTable(ENDS, of, "rise").split("\n").slice(3, -1).map((l) => l.split("\t").slice(1, 3).join(" "));
+  assert.equal(plain(analogCells(X, { at: [0.0015], statistics: null }, ANY)[0].says), "1.500 m");
+  assert.deepEqual(at(row(3.3, 0.0015)), ["at A at B", "3.300 0.001500"]);
+  assert.deepEqual(at(row(0.0033, 0.0015)), ["at A (m) at B (m)", "3.300 1.500"]);
+  assert.deepEqual(at(row(3300, 2.5)), ["at A (k) at B (k)", "3.300 0.002500"]);
+});
+
 test("a copy of the wires has counts without separators, periods in ms and clocks in Hz, and words in the note", () => {
   const D = digital();
   const periods = { count: 1499, sourceMin: 1000, sourceMax: 2500, sourceMedian: 1000, used: 1499, runs: 1, sourceSpan: 1_499_000 };

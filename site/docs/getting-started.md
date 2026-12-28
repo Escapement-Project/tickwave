@@ -27,8 +27,8 @@ nothing is uploaded. What you get is a recording, tickwave's own kind of file, w
 
 ![The Open page on a Logic 2 export, converted: its name in the corner with Save beside it, the view of SWCLK and SWDIO, and the list of the export's channels, with digital_3_0 named SWCLK, digital_3_1 named SWDIO, and digital_3_2, with 0 edges, left out](img/converter/convert-day.webp)
 
-The capture's channels are listed beside the view. Untick the ones you don't need, and name the rest
-after what they were wired to. Decoders look for their channels by name, so that saves you work in
+Untick the channels you don't need, at the left of their rows, and name the rest after what they were
+wired to. Decoders look for their channels by name, so that saves you work in
 the next step.
 
 Turn the wheel over the plot to zoom, and drag to move along. The strip over the plot has the whole

@@ -187,9 +187,13 @@ const MS = { units: TIME_UNITS, to: "ms" } as const;
 const HZ = { units: RATE_UNITS, to: "Hz" } as const;
 const PLAIN = { units: null, to: "" } as const;
 
-/** The largest of the units column `k` of `rows` shows, for all its figures. */
+const isFigure = (says: string): boolean => /\d/.test(says) && !/[a-z]/.test(says);
+
+/** The largest of the units columns `ks` of `rows` show, for all their figures. A value without a
+ * unit or a prefix stands alone. */
 function largest(units: readonly Unit[], rows: readonly Copied[], ks: readonly number[]): string {
-  const shown = new Set(rows.flatMap((r) => ks.map((k) => r.cells[k]?.says.split(NBSP)[1])));
+  const cells = rows.flatMap((r) => ks.map((k) => r.cells[k]?.says ?? ""));
+  const shown = new Set(cells.map((says) => says.split(NBSP)[1] ?? (isFigure(says) ? "" : null)));
   return (units.find((u) => shown.has(u.name)) ?? units.find((u) => u.exp <= 0) ?? units[0]).name;
 }
 
@@ -197,7 +201,10 @@ function largest(units: readonly Unit[], rows: readonly Copied[], ks: readonly n
  * 1.2, at least. */
 function plain(says: string, { units, to }: Pick<Column, "units" | "to">): [figure: string, words: string] {
   const [, words, figure] = /^(?:(.*?),? )?(\S+\u00a0\S*)$/.exec(says) ?? [];
-  if (figure === undefined) return /\d/.test(says) && !/[a-z]/.test(says) ? [says.replaceAll(",", ""), ""] : ["", says === NONE.says ? "" : says];
+  if (figure === undefined) {
+    if (!isFigure(says)) return ["", says === NONE.says ? "" : says];
+    return [units ? plainFigure(says + NBSP, units, to) : says.replaceAll(",", ""), ""];
+  }
   return [units ? plainFigure(figure, units, to) : figure.split(NBSP)[0], words ?? ""];
 }
 

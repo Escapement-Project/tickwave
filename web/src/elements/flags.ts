@@ -5,10 +5,10 @@
 import { formatInterval } from "../readouts.ts";
 import type { Plot } from "../render/plot.ts";
 import { readingStep, type RecordingInfo } from "../source.ts";
-import { toTicks, typedTime, type TimeSpec } from "../time.ts";
 import { el } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 import { Menu, type MenuItem } from "./menu.ts";
+import { NO_TIME, tickTyped, timeIn, timeWidth } from "./time-field.ts";
 
 type Which = "a" | "b";
 const BOTH = ["a", "b"] as const;
@@ -97,13 +97,6 @@ function stood(first: FlagPlace, last: FlagPlace, room: number, gaps: readonly n
     last.left - end >= gap + 2 * GAP ? (end + last.left - gap) / 2 : start + GAP + gap <= room ? start + GAP : first.left - GAP - gap >= 0 ? first.left - GAP - gap : null;
   const form = gaps.findIndex((gap) => fits(gap) !== null);
   return form < 0 ? null : { left: fits(gaps[form])!, form };
-}
-
-/** The tick typed in place of the time `shown`: a time, a number alone in the unit shown, or
- * "1234 ticks". */
-function typed(text: string, shown: string): number | TimeSpec | null {
-  const ticks = /^(\d+)\s*ticks?$/.exec(text.trim());
-  return ticks ? Number(ticks[1]) : typedTime(text, shown);
 }
 
 /** What can be done with the stretch from A to B, or at the one cursor there is. */
@@ -231,12 +224,7 @@ export class Flags {
     const now = [info, p, this.#room];
     if (!p || now.every((v, i) => v === this.#sized[i])) return;
     this.#sized = now;
-    const time = (t: number) => formatInterval(Math.round(t), info.timebase, readingStep(info));
-    // The most digits before the point are just short of a second, a millisecond and so on.
-    const second = info.timebase.num / info.timebase.den;
-    const most = [info.length, ...[1, 1e-3, 1e-6, 1e-9].map((s) => s * second * 0.999).filter((t) => t >= 1 && t < info.length)];
-    const times = most.map(time);
-    const field = (px: number) => Math.ceil(Math.max(...times.map((t) => plot.measure(t, `600 ${px}px ${p.fontFigures}`)))) + FIELD;
+    const field = (px: number) => timeWidth(plot, info, px) + FIELD;
     // Two side by side on the narrowest plot set their times smaller, by whole pixels: a browser may
     // round a figure's width, so what fits is what it measures.
     let px = FONT_PX;
@@ -327,7 +315,7 @@ export class Flags {
     f.el.hidden = tick === null;
     if (tick === null) return;
     const typed = this.#typing === which && f.field.value !== f.shown;
-    f.shown = formatInterval(tick, info.timebase, readingStep(info));
+    f.shown = timeIn(info, tick);
     if (typed) return;
     f.field.value = f.shown;
     if (this.#typing === which) f.field.select();
@@ -398,8 +386,8 @@ export class Flags {
     const f = this.#flags[which];
     const info = this.#host.info();
     if (!info || f.tick === null) return false;
-    const to = f.field.value === f.shown ? f.tick : typed(f.field.value, f.shown);
-    const why = to === null ? 'Write a time as "12.4 ms"' : this.#host.put(which, typeof to === "number" ? to : toTicks(to, info.timebase));
+    const to = f.field.value === f.shown ? f.tick : tickTyped(f.field.value, f.shown, info);
+    const why = to === null ? NO_TIME : this.#host.put(which, to);
     this.#refuse(which, why);
     return why === null;
   }
