@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { hold, holdable, letGo } from "./held-decode.ts";
 import { fromMenu, menuItems } from "./menus.ts";
 import { rowMiddle } from "./rows.ts";
-import { details, entry, inHead, list, openList, risen, rows, shelf } from "./shelf.ts";
+import { count, details, entry, inHead, list, openList, risen, rows, shelf } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
 /** The SWD capture with its sidecar's table, and a record of it. */
@@ -1312,7 +1312,9 @@ test("MEM-AP's text is of the whole recording whatever the window, and a charact
   const mem = (await decoders(view)).at(-1)![0];
   const lines = await textLines(view, mem, "lines");
   await expect(lines.first()).toHaveText(/^\\x00\\x00\\x00\\x00\\xb1y7\\x9e/);
-  // Read into and the window moved, the lines and where the reader is in them stay.
+  // Read into and the window moved, the lines and where the reader is in them stay: with all of them
+  // there, as a list with a line or two has nowhere to scroll.
+  await expect(count(view)).toHaveText(/^all /);
   const box = view.locator('[part~="list-rows"]');
   await box.evaluate((l) => void (l.scrollTop = 5));
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(24_000_000, 48_000_000));
