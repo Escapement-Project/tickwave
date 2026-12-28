@@ -562,10 +562,19 @@ for (const [size, width] of [["phone", 390], ["article", 760], ["computer", 1280
     await limit(view).press("Enter");
     await expect(over(view)).toBeVisible();
     expect(await at()).toEqual(was);
-    const [v, all] = [(await view.boundingBox())!, await list(view).locator("select, .chips .chip, .spread, .overs, .limit input").evaluateAll((es) => es.filter((e) => e.getClientRects().length > 0).map((e) => { const b = e.getBoundingClientRect(); return [b.left, b.right]; }))];
-    for (const [left, right] of all) {
-      expect(left).toBeGreaterThanOrEqual(v.x);
-      expect(right).toBeLessThanOrEqual(v.x + v.width);
+    const v = (await view.boundingBox())!;
+    // A limit's own words are as long as it is typed, wherever its line stands.
+    for (const typed of ["20", "3.0001", "10.0001", "40.0001", "299.9999", "40.000000001"]) {
+      await limit(view).fill(typed);
+      await limit(view).press("Enter");
+      await expect(over(view)).toHaveText(new RegExp(`over ${typed}`));
+      const all = await list(view).locator("select, .chips .chip, .spread, .overs, .limit input").evaluateAll((es) => es.filter((e) => e.getClientRects().length > 0).map((e) => { const b = e.getBoundingClientRect(); return [b.left, b.right]; }));
+      for (const [left, right] of all) {
+        expect(left, typed).toBeGreaterThanOrEqual(v.x);
+        expect(right, typed).toBeLessThanOrEqual(v.x + v.width);
+      }
+      const [field, chip] = await list(view).locator(".limit input, .overs").evaluateAll((es) => es.map((e) => e.getBoundingClientRect()).map((b) => [b.left, b.right]));
+      expect(field[1] <= chip[0] || chip[1] <= field[0], `${typed}: ${field} beside ${chip}`).toBe(true);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     if (width === 1280) return;
