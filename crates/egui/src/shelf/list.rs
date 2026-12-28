@@ -12,6 +12,7 @@ use escapement_tickwave_view::readouts::format_interval;
 
 use super::act::Act;
 use super::icons;
+use super::long::{self, Goal, Long, Part, Reel, Rolled, Units};
 use super::rows::{Key as RowKey, Rows, Written};
 use super::trace::{STEP, Traces, WIDE, WIDEST};
 use super::{Did, SIDE, Scene};
@@ -48,6 +49,14 @@ pub(super) struct View {
     pub listed: Option<(RowKey, i64)>,
     /// What had the focus as it was first drawn, its rows maybe not there yet.
     waited: Option<Option<Id>>,
+    /// How it scrolls where it is too long to have all its rows.
+    pub reel: Reel,
+    /// The step from this row that waits there for the next one, or the one before.
+    steps: Option<(RowKey, bool)>,
+    /// Its last row there is to be the active one, or its first.
+    ends: Option<bool>,
+    /// The place of this row among those of such a list, and how many there were.
+    placed: Option<(RowKey, (usize, usize))>,
 }
 
 impl View {
@@ -65,6 +74,12 @@ impl View {
     pub fn waits(&mut self, ui: &Ui) {
         let now = ui.memory(|m| m.focused());
         self.focus &= *self.waited.get_or_insert(now) == now;
+    }
+
+    /// The step that waits for the row beside `on`, once that is selected still.
+    pub fn waiting(&mut self, on: Option<RowKey>) -> Option<bool> {
+        let (key, next) = self.steps.take()?;
+        (on == Some(key)).then_some(next)
     }
 
     /// Its rows are others than it had: it stands at the time the plot shows again.
@@ -205,25 +220,35 @@ enum Keyed {
     Move(usize),
     Pick(usize),
     Menu(usize),
+    /// To the last row or the first, of a list that hasn't all of them.
+    End(bool),
 }
 
 /// A list's key this frame, from row `at` (the active row, else the selected one), of `total`,
 /// `shown` of them in view: ↑ ↓ a row, PageUp PageDown a page (the rows shown less one, at least
 /// one), Home End the first and last, all held to the list's ends; ↑ and ↓ from none go to the
-/// first. Enter goes to `at`, or from none the first, and the keys for its menu open that.
-fn keyed(ui: &Ui, at: Option<usize>, total: usize, shown: usize) -> Option<Keyed> {
+/// first. Enter goes to `at`, or from none the first, and the keys for its menu open that. In a list
+/// with a `first` in sight, which hasn't all its rows, that stands for the first.
+fn keyed(
+    ui: &Ui,
+    at: Option<usize>,
+    (total, first): (usize, Option<usize>),
+    shown: usize,
+) -> Option<Keyed> {
     let last = total.checked_sub(1)?;
     let page = shown.saturating_sub(1).max(1);
     let (key, _) = KEYS.taken(ui.ctx(), keys::LIST).first().copied()?;
+    let none = first.unwrap_or(0);
     let to = match key {
-        Key::ArrowDown => at.map_or(0, |k| k + 1),
-        Key::ArrowUp => at.map_or(0, |k| k.saturating_sub(1)),
-        Key::PageDown => at.map_or(page - 1, |k| k + page),
-        Key::PageUp => at.map_or(0, |k| k.saturating_sub(page)),
+        Key::ArrowDown => at.map_or(none, |k| k + 1),
+        Key::ArrowUp => at.map_or(none, |k| k.saturating_sub(1)),
+        Key::PageDown => at.map_or(none + page - 1, |k| k + page),
+        Key::PageUp => at.map_or(none, |k| k.saturating_sub(page)),
+        Key::Home | Key::End if first.is_some() => return Some(Keyed::End(key == Key::End)),
         Key::Home => 0,
         Key::End => last,
-        Key::Menu | Key::F10 => return Some(Keyed::Menu(at.unwrap_or(0))),
-        _ => return Some(Keyed::Pick(at.unwrap_or(0))),
+        Key::Menu | Key::F10 => return Some(Keyed::Menu(at.unwrap_or(none))),
+        _ => return Some(Keyed::Pick(at.unwrap_or(none))),
     };
     Some(Keyed::Move(to.min(last)))
 }
@@ -238,6 +263,17 @@ pub(super) struct Boxed<'s> {
     pub on: Option<RowKey>,
     /// More rows are to come, after those there are.
     pub more: bool,
+    /// What it is of where that is too much to have all its rows, and which `rows` are.
+    pub long: Option<(&'s Long, Option<Part>)>,
+}
+
+/// What a frame's rows come to: the active one, whether one was pressed, the widget of the active
+/// one, and the one a key asked the menu of.
+struct Stand {
+    active: Option<usize>,
+    pressed: bool,
+    node: Option<Id>,
+    menu: Option<usize>,
 }
 
 impl Boxed<'_> {
@@ -251,6 +287,23 @@ impl Boxed<'_> {
         (next, into): (bool, bool),
         did: &mut Did,
     ) {
+        if let Some((long, part)) = &self.long
+            && let Some((r, on)) = scene.r.zip(self.on)
+            && let Some(at) = long.lists(r, on)
+        {
+            let k = self.rows.place(on);
+            let (starts, ends) = long.ends(part.as_ref());
+            let to = k.and_then(|k| if next { Some(k + 1) } else { k.checked_sub(1) });
+            match to.filter(|k| *k < self.rows.len()) {
+                Some(k) => self.go(k, view, scene, did),
+                None if k.is_some() && if next { ends } else { starts } => {}
+                None => {
+                    // Once its neighbour is there.
+                    (view.steps, view.reel.goal) = (Some((on, next)), Some(Goal::Row(on, at)));
+                }
+            }
+            return;
+        }
         let place = |key: Option<RowKey>| self.rows.place(key?);
         let on = place(self.on);
         if on.is_none() && !into && matches!(self.on, Some(RowKey::Item(..))) {
@@ -269,7 +322,10 @@ impl Boxed<'_> {
                 Some(k) => k,
                 None => return,
             },
-            None => self.rows.from(scene.window.start, scene),
+            None => match view.reel.sight().filter(|_| self.long.is_some()) {
+                Some(sight) => sight.start,
+                None => self.rows.from(scene.window.start, scene),
+            },
         };
         if to < self.rows.len() {
             self.go(to, view, scene, did);
@@ -280,6 +336,14 @@ impl Boxed<'_> {
     /// that row and has it no longer.
     pub fn place(&self, view: &mut View, scene: &Scene<'_>) -> (Option<(usize, usize)>, bool) {
         let on = (self.on).and_then(|key| Some((key, self.rows.place(key)?)));
+        if let Some((long, part)) = &self.long {
+            let first = part.as_ref().map_or(0, |p| p.first as usize);
+            if let Some((key, k)) = on.filter(|_| long.exact) {
+                view.placed = Some((key, (first + k, long.total as usize)));
+            }
+            let placed = view.placed.filter(|(key, _)| self.on == Some(*key));
+            return (placed.map(|(_, place)| place), false);
+        }
         if let Some((key, k)) = on {
             view.listed = self.rows.start(k, scene).map(|at| (key, at));
         }
@@ -292,8 +356,8 @@ impl Boxed<'_> {
     /// Where the selected item's row started, which this list had and has no longer.
     fn left(&self, view: &View) -> Option<i64> {
         let (key, at) = view.listed?;
-        (self.rows.len() > 0 && self.on == Some(key) && self.rows.place(key).is_none())
-            .then_some(at)
+        let gone = || self.on == Some(key) && self.rows.place(key).is_none();
+        (self.long.is_none() && self.rows.len() > 0 && gone()).then_some(at)
     }
 
     fn go(&self, k: usize, view: &mut View, scene: &Scene<'_>, did: &mut Did) {
@@ -340,7 +404,7 @@ impl Boxed<'_> {
         Some((k as f32 * ROW - (tall - ROW) / 2.0).clamp(0.0, most))
     }
 
-    /// Draws it in what `ui` has left.
+    /// Draws it in what `ui` has left; how tall the rows are that there are.
     pub fn show(
         &self,
         ui: &mut Ui,
@@ -348,8 +412,16 @@ impl Boxed<'_> {
         scene: &Scene<'_>,
         traces: &mut Traces,
         did: &mut Did,
-    ) {
+    ) -> f32 {
         let total = self.rows.len();
+        let needs = total as f32 * ROW;
+        if let Some((long, part)) = &self.long {
+            self.rolls(ui, view, scene, traces, did, (long, part.as_ref()));
+            return needs;
+        }
+        if total == 0 {
+            return needs;
+        }
         let tall = ui.available_height();
         let wheel = ui.input(|i| i.smooth_scroll_delta().y != 0.0);
         if wheel && ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
@@ -367,7 +439,8 @@ impl Boxed<'_> {
         let viewed = region(ui, salt, (Role::ListBox, self.name), |ui, id, focused| {
             let mut menu = None;
             let shown = (view.height / ROW) as usize;
-            match (focused.then(|| keyed(ui, active.or(picked), total, shown))).flatten() {
+            let key = focused.then(|| keyed(ui, active.or(picked), (total, None), shown));
+            match key.flatten() {
                 Some(Keyed::Pick(k)) => self.go(k, view, scene, did),
                 Some(to @ (Keyed::Move(k) | Keyed::Menu(k))) => {
                     menu = matches!(to, Keyed::Menu(_)).then_some(k);
@@ -376,38 +449,24 @@ impl Boxed<'_> {
                     let into = top.min(view.offset).max(top + ROW - view.height);
                     scroll = scroll.vertical_scroll_offset(into);
                 }
-                None => {}
+                Some(Keyed::End(_)) | None => {}
             }
             if focused && let Some(RowKey::Note(n)) = active.and_then(|k| self.rows.key(k)) {
                 moved(ui, n, did);
             }
-            let mut pressed = focus;
-            let mut node = None;
+            let mut stand = Stand {
+                active,
+                pressed: focus,
+                node: None,
+                menu,
+            };
             let out = scroll.show_rows(ui, ROW, total, |ui, range| {
-                for (k, w) in self.rows.written(range, scene, self.kinds) {
-                    let on = (self.on == Some(w.key), active == Some(k));
-                    let r = self.row(ui, &w, on, scene, traces, &mut did.lit);
-                    if r.clicked() || r.secondary_clicked() {
-                        (active, pressed) = (Some(k), true);
-                    }
-                    if let Some(at) = menu_at(&r, menu == Some(k)) {
-                        let told = self.rows.told(k, scene);
-                        did.acts.push(Act::Menu(at, w.key, told));
-                    } else if r.clicked() {
-                        did.acts.push(Act::Go(w.key, w.span));
-                    }
-                    if active == Some(k) {
-                        node = Some(r.id);
-                    }
-                }
+                self.drawn(ui, range, &mut stand, scene, traces, did);
             });
-            if let Some(row) = node {
-                ui.ctx().accesskit_node_builder(id, |n| {
-                    n.set_active_descendant(row.accesskit_id());
-                });
-            }
+            stand.names(ui, id);
+            active = stand.active;
             let viewed = (out.state.clamped_offset().y, out.inner_rect.height());
-            (pressed, viewed)
+            (stand.pressed, viewed)
         });
         (view.offset, view.height) = viewed;
         view.active = active.and_then(|k| self.rows.key(k));
@@ -419,6 +478,150 @@ impl Boxed<'_> {
         view.scrolled = gone
             .or(self.on)
             .and_then(|key| Some((key, place(Some(key))?)));
+        needs
+    }
+
+    /// Draws rows `range`, one under the other, and takes what the reader does with them.
+    fn drawn(
+        &self,
+        ui: &mut Ui,
+        range: Range<usize>,
+        stand: &mut Stand,
+        scene: &Scene<'_>,
+        traces: &mut Traces,
+        did: &mut Did,
+    ) {
+        for (k, w) in self.rows.written(range, scene, self.kinds) {
+            let on = (self.on == Some(w.key), stand.active == Some(k));
+            let r = self.row(ui, &w, on, scene, traces, &mut did.lit);
+            if r.clicked() || r.secondary_clicked() {
+                (stand.active, stand.pressed) = (Some(k), true);
+            }
+            if let Some(at) = menu_at(&r, stand.menu == Some(k)) {
+                let told = self.rows.told(k, scene);
+                did.acts.push(Act::Menu(at, w.key, told));
+            } else if r.clicked() {
+                did.acts.push(Act::Go(w.key, w.span));
+            }
+            if stand.active == Some(k) {
+                stand.node = Some(r.id);
+            }
+        }
+    }
+
+    /// Draws a `long` list, which has a `part` of its rows, in what `ui` has left.
+    fn rolls(
+        &self,
+        ui: &mut Ui,
+        view: &mut View,
+        scene: &Scene<'_>,
+        traces: &mut Traces,
+        did: &mut Did,
+        (long, part): (&Long, Option<&Part>),
+    ) {
+        let Some(r) = scene.r else { return };
+        let on = self.on.and_then(|on| Some((on, long.lists(r, on)?)));
+        self.aims(view, scene, on);
+        let mut reel = std::mem::take(&mut view.reel);
+        let place = |key: Option<RowKey>| self.rows.place(key?);
+        let mut active = place(view.active);
+        if let Some(last) = view.ends
+            && !reel.away()
+        {
+            view.ends = None;
+            active = if last {
+                self.rows.len().checked_sub(1)
+            } else {
+                Some(0)
+            };
+        }
+        let focus = std::mem::take(&mut view.focus);
+        let salt = ("the list", self.name);
+        region(ui, salt, (Role::ListBox, self.name), |ui, id, focused| {
+            let mut stand = Stand {
+                active,
+                pressed: focus,
+                node: None,
+                menu: None,
+            };
+            let at = active.or(place(self.on));
+            match focused.then(|| self.turned(ui, at, &mut reel)).flatten() {
+                Some(Keyed::End(last)) => view.ends = Some(last),
+                Some(Keyed::Pick(k)) => self.go(k, view, scene, did),
+                Some(Keyed::Move(k)) => stand.active = Some(k),
+                Some(Keyed::Menu(k)) => (stand.active, stand.menu) = (Some(k), Some(k)),
+                None => {}
+            }
+            let units = Units {
+                len: self.rows.len(),
+                tall: ROW,
+                start: &|k| self.rows.start(k, scene).unwrap_or(long.of.start),
+                unit: &|k| Some((self.rows.key(k)?, 0)),
+                place: &|(key, _)| self.rows.place(key),
+            };
+            reel.roll(
+                ui,
+                scene,
+                (long, part),
+                &units,
+                &mut |ui, rolled| match rolled {
+                    Rolled::There(k) => self.drawn(ui, k..k + 1, &mut stand, scene, traces, did),
+                    Rolled::Counted(time) => {
+                        long::counted(ui, scene, SIDE + icons::ROOM + AFTER, time)
+                    }
+                },
+            );
+            stand.names(ui, id);
+            active = stand.active;
+            (stand.pressed, ())
+        });
+        view.active = active.and_then(|k| self.rows.key(k)).or(view.active);
+        // A row picked, in part of sight only maybe, stays where it was picked.
+        for act in &did.acts {
+            if let Act::Go(key, _) | Act::Menu(_, key, _) = act {
+                reel.on = Some(*key);
+            }
+        }
+        view.reel = reel;
+    }
+
+    /// The key of a long list this frame, from its row `at`, and the sight moved for that.
+    fn turned(&self, ui: &Ui, at: Option<usize>, reel: &mut Reel) -> Option<Keyed> {
+        let first = reel.sight().map(|s| s.start);
+        let rows = (self.rows.len().max(1), Some(first.unwrap_or(0)));
+        let key = keyed(ui, at, rows, reel.shown as usize)?;
+        match key {
+            Keyed::End(last) => reel.goal = Some(if last { Goal::Last } else { Goal::First }),
+            // None are there to move among.
+            _ if first.is_none() || self.rows.len() == 0 => return None,
+            Keyed::Move(k) | Keyed::Menu(k) => reel.shows(k),
+            Keyed::Pick(_) => {}
+        }
+        Some(key)
+    }
+
+    /// Where a long list is to stand as it opens, or as the item selected is another: at that, where
+    /// it is a row of it, `on`, which lies there; else at the time the plot shows.
+    fn aims(&self, view: &mut View, scene: &Scene<'_>, on: Option<(RowKey, i64)>) {
+        let row = |(key, at)| Goal::Row(key, at);
+        if std::mem::take(&mut view.places) {
+            let lane = |key| match key {
+                RowKey::Item(k, id) => Some(scene.analyses[k].map.axis_saturating(id.anchor)),
+                _ => None,
+            };
+            let at = view.at.take().and_then(|key| Some((key, lane(key)?)));
+            let time = Goal::Time(scene.window.start);
+            view.reel.goal = Some(at.or(on).map_or(time, row));
+        } else if view.reel.on != self.on
+            && let Some((key, at)) = on
+        {
+            let place = self.rows.place(key);
+            let seen = (place.zip(view.reel.sight())).is_some_and(|(k, sight)| sight.contains(&k));
+            if !seen {
+                view.reel.goal = Some(row((key, at)));
+            }
+        }
+        view.reel.on = self.on;
     }
 
     /// One row, in ink where it is selected, else washed where it is `active` or under the pointer,
@@ -493,6 +696,17 @@ impl Boxed<'_> {
     }
 }
 
+impl Stand {
+    /// Says of the list `id` which of its rows is the active one.
+    fn names(&self, ui: &Ui, id: Id) {
+        if let Some(row) = self.node {
+            ui.ctx().accesskit_node_builder(id, |n| {
+                n.set_active_descendant(row.accesskit_id());
+            });
+        }
+    }
+}
+
 /// Where the menu of the row that answers as `r` opens, if it does: a key asked for it, or a press.
 fn menu_at(r: &Response, key: bool) -> Option<Pos2> {
     let pressed = || r.secondary_clicked().then(|| r.interact_pointer_pos());
@@ -512,11 +726,17 @@ fn moved(ui: &Ui, n: usize, did: &mut Did) {
     }
 }
 
-/// The rows of `rows` that lie in `range` as text: a row a line, the columns tab-separated.
-pub(super) fn text(rows: &Rows<'_>, range: Range<usize>, scene: &Scene<'_>, kinds: bool) -> String {
+/// The rows of `rows` that lie in `range` as text: a row a line, the columns tab-separated, with
+/// what kind each is where `kinds`, and under the columns' names where `named`.
+pub(super) fn text(
+    rows: &Rows<'_>,
+    range: Range<usize>,
+    scene: &Scene<'_>,
+    (kinds, named): (bool, bool),
+) -> String {
     use escapement_tickwave_present::Row;
     let written = rows.written(range, scene, kinds);
-    let lines = std::iter::once(Row::header(kinds).to_owned())
+    let lines = (named.then(|| Row::header(kinds).to_owned()).into_iter())
         .chain(written.iter().map(|(_, w)| w.row.tabbed()));
     lines.map(|l| l + "\n").collect()
 }

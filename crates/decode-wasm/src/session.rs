@@ -1724,30 +1724,23 @@ impl Session {
     }
 
     /// What a list of analysis `a` too long to hold is drawn from (`Listing::TooMany`): how many
-    /// `items` its whole chain counts, parts included, as `list_span` counts them, and in each of
-    /// `columns` equal spans of the recording; and what each of its own `rows` counts, by the kinds
-    /// it draws and whether they are `errors`.
+    /// `items` it counts, parts included, as `list_span` counts them, and in each of `columns` equal
+    /// spans of the recording; and what each of its `rows` counts, by the kinds it draws and whether
+    /// they are `errors`.
     pub fn tally(&self, a: usize, columns: usize) -> Json {
         let r = &self.running;
         let Some(lane) = r.lanes.get(a) else {
             return Json::Null;
         };
-        fn counts(l: &Lane) -> &Density {
-            l.overview.as_ref().unwrap_or(&l.tally)
-        }
-        let every = |d: &Density, from: i64, to: i64| -> u64 {
-            (0..d.rows().len())
-                .map(|k| d.row_count(k, d.row_scale(k, 0.0), from, to).0)
+        let own: &Density = lane.overview.as_ref().unwrap_or(&lane.tally);
+        let every = |from: i64, to: i64| -> u64 {
+            (0..own.rows().len())
+                .map(|k| own.row_count(k, own.row_scale(k, 0.0), from, to).0)
                 .sum()
-        };
-        let chain = |from: i64, to: i64| -> u64 {
-            let lanes = r.lanes.iter().filter(|l| l.root == lane.root);
-            lanes.map(|l| every(counts(l), from, to)).sum()
         };
         let (whole, n) = (i128::from(r.recording.length()), columns.max(1) as i128);
         let edge = |k: i128| (whole * k / n) as i64;
-        let held: Vec<u64> = (0..n).map(|k| chain(edge(k), edge(k + 1))).collect();
-        let own = counts(lane);
+        let held: Vec<u64> = (0..n).map(|k| every(edge(k), edge(k + 1))).collect();
         let rows: Vec<Json> = (own.rows().iter().enumerate())
             .map(|(k, &row)| {
                 let scale = own.row_scale(k, f64::INFINITY);
@@ -1766,7 +1759,7 @@ impl Session {
                 })
             })
             .collect();
-        json!({"items": chain(0, r.recording.length()), "columns": held, "rows": rows})
+        json!({"items": every(0, r.recording.length()), "columns": held, "rows": rows})
     }
 
     /// Lines `from..to` of the text of analysis `a`'s items of kind `kind`, each with its start on

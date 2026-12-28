@@ -19,9 +19,6 @@ use super::merging::merging;
 use super::*;
 use crate::keys::{ANYWHERE, APP, HELP, SIDE, TAB, TIME};
 
-/// A recording of more items than a list holds.
-const LONG: &str = "swd-longer.record.tickwave";
-
 /// The app with one place's keys to try, the focus there.
 struct Scene {
     _dir: Option<tempfile::TempDir>,
@@ -168,16 +165,6 @@ impl Scene {
     fn listing(id: &str) -> Self {
         let mut scene = Self::decoding();
         open_list(&mut scene.app, List::Decoder(id.into()));
-        scene.still();
-        scene
-    }
-
-    /// A list of more items than one holds, which has a stretch to choose. A test reads the
-    /// recording only where it's `generated`.
-    fn long() -> Self {
-        let mut scene = Self::recording(LONG, None);
-        let (ids, _) = scene.capture().decoders();
-        open_list(&mut scene.app, List::Decoder(ids[0].clone()));
         scene.still();
         scene
     }
@@ -456,7 +443,6 @@ fn scene(place: Place, press: Press) -> Scene {
             scene
         }
         places::HEADING => Scene::item().at(a(Role::Heading, "")),
-        places::STRETCH => Scene::long().at(a(Role::Slider, "Stretch ")),
         places::FIND => {
             let mut scene = Scene::decoding();
             scene.send(Event::Text("/".into()));
@@ -529,8 +515,7 @@ fn scene(place: Place, press: Press) -> Scene {
 }
 
 fn every() -> impl Iterator<Item = &'static Keys> {
-    let long = crate::testing::generated(LONG);
-    (APP.0.iter().chain(KEYS.0)).filter(move |k| long || k.place != places::STRETCH)
+    APP.0.iter().chain(KEYS.0)
 }
 
 /// What `test` says is wrong of each of `all`, several at a time.
@@ -596,12 +581,9 @@ fn a_persistence_view_takes_the_plots_keys() {
 fn also(place: Place) -> &'static [Place] {
     match place {
         places::NOTES => &[places::LIST, places::SHELF, places::SHELF_ANY],
-        places::LIST
-        | places::TEXT
-        | places::STRETCH
-        | places::SHELF_EDGE
-        | places::CELLS
-        | places::HEADING => &[places::SHELF, places::SHELF_ANY],
+        places::LIST | places::TEXT | places::SHELF_EDGE | places::CELLS | places::HEADING => {
+            &[places::SHELF, places::SHELF_ANY]
+        }
         places::SHELF => &[places::SHELF_ANY],
         places::FIND => &[places::SHELF],
         places::DRAG => &[places::GRIP],

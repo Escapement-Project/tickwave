@@ -17,12 +17,14 @@ use escapement_tickwave_view::scale::Rounded;
 use super::act::Act;
 use super::icons::{self, Mark};
 use super::list::{self, Boxed, Columns, ROW, View};
+use super::long::Long;
 use super::rows::Key as RowKey;
 use super::source::{self, Body, kind};
 use super::trace::{self, Traces};
+use super::whole::{To, Whole};
 use super::{
     BOTH, Did, Export, Finding, List, Marks, MarksOf, Narrow, Over, SIDE, Scene, ShelfState,
-    Stands, Writes, foot, long, placed, text, within,
+    Stands, Writes, foot, placed, text, within,
 };
 use crate::controls::{end, joined, menu_item, signed, signed_width};
 use crate::keyboard::keyboard_last;
@@ -57,6 +59,8 @@ const RIGHT: CornerRadius = CornerRadius {
 const MARKED: f32 = 27.0;
 
 /// What the find takes, as its field and its tip say.
+/// In how many columns of the recording the counts say whether a long list has a row.
+const COUNTED: i64 = 1 << 10;
 const FIND_HINT: &str = "Find anything, or a time: 260.3 ms";
 const FIND_TAKES: &str = "Words of an item, a note or a channel. Values side by side, such as \
                           0x1A 0x20. \"Text\" in quotes is its bytes. A time with its unit.";
@@ -72,6 +76,8 @@ pub(super) fn list(
     did: &mut Did,
 ) -> f32 {
     let mut view = std::mem::take(&mut state.view);
+    state.away = view.reel.away();
+    state.writes_whole(ui.ctx(), scene);
     let mut traces = std::mem::take(&mut state.traces);
     let mut find = std::mem::take(&mut state.find);
     let focus = std::mem::take(&mut find.focus);
@@ -100,7 +106,9 @@ pub(super) fn list(
         kinds: head.kinds,
         on,
         more: body.done.is_some(),
+        long: body.long.clone(),
     });
+    let step = step.or_else(|| Some((view.waiting(on)?, false)));
     if let (Some(step), Some(boxed)) = (step, &boxed) {
         boxed.step(&mut view, scene, step, did);
     }
@@ -117,15 +125,11 @@ pub(super) fn list(
         head.under(ui, rows.map(|b| b.columns), &traces, did);
         let from = ui.cursor().top() - at.top();
         let rows = match (&boxed, as_text) {
-            (Some(b), Some((lane, _))) => text::show(ui, b.rows, lane, &mut view, scene, did),
-            (Some(b), None) if b.rows.len() > 0 => {
-                b.show(ui, &mut view, scene, &mut traces, did);
-                b.rows.len() as f32 * ROW
-            }
-            _ if body.long => long::show(ui, state, scene, lane, did),
+            (Some(b), Some((lane, _))) => text::show(ui, b, lane, &mut view, scene, did),
+            (Some(b), None) => b.show(ui, &mut view, scene, &mut traces, did),
             _ => 0.0,
         };
-        if let Some(says) = body.says.as_ref().filter(|_| body.len() == 0) {
+        if let Some(says) = body.says.as_ref().filter(|_| body.shows() == 0) {
             in_place(ui, scene, says);
         }
         needs = from + rows.max(body.coming as f32 * ROW).max(2.0 * ROW) + 2.0;
@@ -246,7 +250,16 @@ fn marks(
         _ => Some(source::body(state, find, scene, (open, false))),
     };
     let rows = all.as_ref().unwrap_or(body).rows.as_ref();
-    let mut at = rows.map_or_else(Vec::new, |rows| rows.starts(0..rows.len(), scene));
+    let counted = || {
+        let (r, lane) = scene.r.zip(analysis(open, scene))?;
+        // Else what there is of it is its rows.
+        let more = r.chain_items(lane) > r.list_at_most();
+        let rows = narrow?.rows(lane, scene.analyses[lane].schema);
+        more.then(|| r.rows_marked(&rows, COUNTED))
+    };
+    let mut at = (counted())
+        .or_else(|| rows.map(|rows| rows.starts(0..rows.len(), scene)))
+        .unwrap_or_default();
     // No strip is wide enough to tell more of them apart.
     let per = (scene.length / 8192).max(1);
     at.dedup_by_key(|t| *t / per);
@@ -412,9 +425,6 @@ impl Head<'_> {
             spans.push((over, format!("in the {kind}")));
         }
         match &self.state.over {
-            Over::Stretch(span) => {
-                spans.push((Over::Stretch(span.clone()), "a stretch".to_owned()));
-            }
             Over::Item(kind, span) if s.session.as_ref().is_none_or(|(_, at)| at != span) => {
                 let over = Over::Item(kind.clone(), span.clone());
                 spans.push((over, format!("in the {kind}")));
@@ -480,8 +490,43 @@ impl Head<'_> {
         });
     }
 
+    /// The name of a file of its rows.
+    fn filename(&self) -> String {
+        match (self.open, self.narrow().and_then(|n| n.lines), self.lane) {
+            (_, Some(kind), Some(lane)) => {
+                let an = &self.scene.analyses[lane];
+                text_file(an.id, an.schema, kind) + ".txt"
+            }
+            (List::Decoder(id), ..) => format!("{id}.tsv"),
+            _ => format!("{}.tsv", self.name()),
+        }
+    }
+
+    /// `output`, of a list that hasn't all its rows: it reads them first, until pressed again.
+    fn whole(&self, ui: &mut Ui, long: &Long, did: &mut Did) {
+        let p = self.scene.p;
+        let Some(narrow) = self.narrow() else { return };
+        let now = self.state.whole.as_ref().map(|w| w.to);
+        let save = (To::Save, Mark::Save, ["Save what it shows…", "Stop saving"]);
+        let copy = (To::Copy, Mark::Copy, ["Copy what it shows", "Stop copying"]);
+        for (to, mark, names) in [save, copy] {
+            if to == To::Save && !self.scene.exports {
+                continue;
+            }
+            let on = now == Some(to);
+            if icons::pressed(ui, p, mark, names[usize::from(on)], on).clicked() {
+                let of = (long, narrow, self.kinds);
+                let whole = (!on).then(|| Whole::new(to, of, self.filename(), self.scene));
+                did.acts.push(Act::Whole(whole.map(Box::new)));
+            }
+        }
+    }
+
     /// Copies the rows, and where the host can, saves them.
     fn output(&self, ui: &mut Ui, did: &mut Did) {
+        if let Some((long, _)) = &self.body.long {
+            return self.whole(ui, long, did);
+        }
         let some = self.body.len() > 0;
         let p = self.scene.p;
         ui.add_enabled_ui(some, |ui| {
@@ -503,16 +548,13 @@ impl Head<'_> {
     fn written(&self) -> Option<(String, String)> {
         let rows = self.body.rows.as_ref()?;
         let all: Range<usize> = 0..rows.len();
-        if let (Some(kind), Some(lane)) = (self.narrow().and_then(|n| n.lines), self.lane) {
-            let an = &self.scene.analyses[lane];
-            let name = text_file(an.id, an.schema, kind) + ".txt";
-            return Some((name, text::written(rows, self.scene, lane)));
+        if let (Some(_), Some(lane)) = (self.narrow().and_then(|n| n.lines), self.lane) {
+            return Some((self.filename(), text::written(rows, self.scene, lane)));
         }
-        let name = match self.open {
-            List::Decoder(id) => format!("{id}.tsv"),
-            _ => format!("{}.tsv", self.name()),
-        };
-        Some((name, list::text(rows, all, self.scene, self.kinds)))
+        Some((
+            self.filename(),
+            list::text(rows, all, self.scene, (self.kinds, true)),
+        ))
     }
 
     /// What a decoder's list is of: its lines where it reads as text, and its kinds, those of the
@@ -721,8 +763,12 @@ impl Head<'_> {
         {
             text::legend(ui, self.scene, counts);
         }
-        let (n, of) = (self.body.len(), self.body.of);
-        let figure = |n: usize| grouped(n as u64);
+        let (n, of) = (self.body.shows(), self.body.of);
+        let bytes = self.body.long.as_ref().is_some_and(|(long, _)| long.text);
+        let figure = |n: usize| match bytes {
+            true => format!("{} bytes", grouped(n as u64)),
+            false => grouped(n as u64),
+        };
         let says = match self.body.rows.is_some() {
             false => String::new(),
             true if n < of => format!("{} of {}", figure(n), figure(of)),
@@ -733,7 +779,8 @@ impl Head<'_> {
             let says = RichText::new(says).font(p.figures.clone()).color(p.ink_2);
             ui.add(Label::new(says).extend());
         }
-        if let Some(done) = self.body.done.filter(|_| !self.body.long) {
+        let reads = self.state.whole.as_ref().map(|w| w.share);
+        if let Some(done) = self.body.done.or(reads) {
             let (_, at) = ui.allocate_space(vec2(BAR, 6.0));
             foot::growing(ui.painter(), at, done, p, p.ink);
             let says = RichText::new(format!("{:.0} %", (done * 100.0).floor()));

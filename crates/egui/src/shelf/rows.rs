@@ -135,7 +135,7 @@ impl Rows<'_> {
     }
 
     /// How many rows start before tick `at` of the axis.
-    fn starting(&self, at: i64, of: &Scene<'_>) -> usize {
+    pub fn starting(&self, at: i64, of: &Scene<'_>) -> usize {
         let (mut lo, mut hi) = (0, self.len());
         while lo < hi {
             let mid = lo + (hi - lo) / 2;

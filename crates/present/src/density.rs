@@ -1678,6 +1678,11 @@ impl Density {
         }
     }
 
+    /// How wide its finest buckets are, as a power of two: 0 where it keeps every start apart.
+    pub(crate) fn finest(&self) -> u8 {
+        self.ladder.levels.first().map_or(0, |l| l.shift)
+    }
+
     /// How many items of row `r` start before the finest bucket that holds axis tick `at`, parts
     /// included, and where that bucket starts.
     pub(crate) fn row_before(&self, r: usize, at: i64) -> (u64, i64) {
@@ -1696,6 +1701,11 @@ impl Density {
     /// None where it counts none that way.
     pub fn row_nearest(&self, r: usize, at: i64, next: bool) -> Option<std::ops::Range<i64>> {
         (self.rows.get(r)?.starts).nearest(&self.ladder, at, next)
+    }
+
+    /// `row_nearest`, of the row's conditions at or past `at`.
+    pub(crate) fn mark_nearest(&self, r: usize, at: i64) -> Option<std::ops::Range<i64>> {
+        (self.rows.get(r)?.marks).nearest(&self.ladder, at, true)
     }
 
     /// Items of row `r` starting in `[from, to)`, parts included, and how many of them are
