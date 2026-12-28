@@ -343,6 +343,9 @@ fn the_tab_scrolls_to_its_last_line() {
 /// over the selection are its periods from A to B over the same span.
 #[test]
 fn the_periods_menu_changes_the_periods_line() {
+    if !generated("identify-swd.swd.jsonl") {
+        return;
+    }
     let span = 376_000_000..390_000_000;
     let mut capture = Scene::measured(
         "identify-swd.tickwave",

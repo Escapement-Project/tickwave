@@ -148,6 +148,9 @@ fn the_panels_width_is_kept_with_the_settings() {
 /// tall.
 #[test]
 fn the_shelfs_height_is_kept_with_the_settings() {
+    if !generated("identify-swd.swd.jsonl") {
+        return;
+    }
     let ctx = desktop_context();
     let swd = crate::testing::fixture("identify-swd.tickwave");
     let mut app = showing(&ctx, &swd);

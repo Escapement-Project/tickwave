@@ -212,7 +212,12 @@ fn the_rows_keep_their_room() {
     ];
     let mut under = 0;
     for (name, row) in recordings {
-        if name.starts_with("swd-long") && !generated("swd-long.swd.jsonl") {
+        let notes = match name {
+            "identify-swd.tickwave" => Some("identify-swd.swd.jsonl"),
+            "swd-long.bundle.tickwave" => Some("swd-long.swd.jsonl"),
+            _ => None,
+        };
+        if notes.is_some_and(|notes| !generated(notes)) {
             continue;
         }
         for size in [WIDE, vec2(1100.0, 700.0), SMALL]
@@ -408,6 +413,9 @@ fn a_shut_measure_tab_reads_nothing() {
 /// Where a tab was scrolled to is there when it is shown again.
 #[test]
 fn a_tab_keeps_its_scroll_while_another_shows() {
+    if !generated("identify-swd.swd.jsonl") {
+        return;
+    }
     let size = vec2(1440.0, 420.0);
     let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, size);
     scene.tabs.show(Tab::Recording);

@@ -19,6 +19,9 @@ fn node(scene: &mut Scene, label: &str) -> egui::Rect {
 /// brings them over it, and shut, the shelf leaves nothing said.
 #[test]
 fn the_rows_a_shelf_covers_come_over_it_when_asked_for() {
+    if !generated("identify-swd.swd.jsonl") {
+        return;
+    }
     let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, vec2(1440.0, 700.0));
     scene.catalogued();
     scene.quiet();
