@@ -4,7 +4,8 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { fromPageMenu } from "./menus.ts";
+import { saveAlone } from "./corner.ts";
+import { notesBeside } from "./lists.ts";
 import { noted, openList, rows } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html?open";
@@ -96,10 +97,10 @@ test("a recording and a sidecar whose names hold a % open by address and from th
     { name: "50%.annotations.toml", mimeType: "", buffer: Buffer.from(`${hand("")}\n[[annotation]]\nid = "a"\nstart = "377 ms"\n`) },
   ]);
   await settled(page.locator("tickwave-view"));
-  await page.locator("#edit").click();
+  await expect(page.locator("#shown-name")).toHaveText("50%");
+  await notesBeside(page);
   await expect(page.locator("#notes li")).toHaveCount(1);
-  await expect(page.locator("#sidecar-save")).toHaveText("Save 50%.tickwave");
-  const [alone] = await Promise.all([page.waitForEvent("download"), fromPageMenu(page, "sidecar", "Download the sidecar")]);
+  const [alone] = await Promise.all([page.waitForEvent("download"), saveAlone(page)]);
   // Firefox writes the % as _.
   expect(alone.suggestedFilename()).toMatch(/^50[%_]\.annotations\.toml$/);
 });
@@ -110,7 +111,7 @@ test("channels whose names hold spaces show, in the order a page or a reader put
   const file = (name: string) => ({ name, mimeType: "", buffer: recording });
   await page.goto("/dist/site/open.html");
   await page.locator("#files").setInputFiles(file("gap.tickwave"));
-  await expect(page.locator("#adding")).toBeVisible();
+  await expect(page.locator("#name")).toBeVisible();
   await page.locator("#add-files").setInputFiles(file("gap (1).tickwave"));
   await expect(page.locator("#channels tr.input")).toHaveCount(2);
   const view = page.locator("tickwave-view");

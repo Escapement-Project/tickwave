@@ -6,6 +6,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
+import { recordSaid } from "./rows.ts";
 import { details } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
@@ -191,8 +192,7 @@ test("a view draws the window a change decodes ahead of the pass pale and dashed
   });
   await setRecipe(view, withTurnaround(await recipe(view), 2));
   await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: { from: string }[] }).decoders[0].from)).toBe("pass");
-  // The worker's words, on hover, end with how far the pass has come.
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>('[part="record-line"]')!.title), { timeout: 20_000 }).toMatch(/decoded$/);
+  await expect.poll(() => recordSaid(view, "SWD"), { timeout: 20_000 }).toMatch(/^From the pass, .* decoded: [\d,]+ items$/);
   await settled(view);
   await page.waitForTimeout(200);
   const frames = await page.evaluate(() => {

@@ -92,8 +92,11 @@ const STEP = 9;
 const TREE_X = 9;
 export const NAME_PX = 13;
 const BESIDE_PX = 11.5;
-/** The height of a line of text a name stands in, and of the key's under it. */
-const LINE_PX = 17;
+/** The height of a line of text a name stands in, and of the key's under it: in a row with the room,
+ * and in one of an article's. */
+const LINES = [17, 13] as const;
+/** The same for a row `height` high; 0 for one that holds no two. */
+const linePx = (height: number): number => LINES.find((px) => height >= 2 * px) ?? 0;
 const GAP = 8;
 
 /** Where `line`'s name starts. */
@@ -105,7 +108,7 @@ export function nameX(line: ListRow): number {
 /** The middle of the text `line`'s name stands in, down from its top; `keyed` with a key under it. */
 export function nameMiddle(line: ListLine, band: number, keyed: boolean): number {
   if (band > 0) return band / 2;
-  return line.height / 2 - (keyed ? LINE_PX / 2 : 0);
+  return line.height / 2 - (keyed ? linePx(line.height) / 2 : 0);
 }
 
 /** A part of a row's key: a line as the trace draws it, and what it is, shorter by `name`. */
@@ -164,7 +167,7 @@ export function drawNames(d: DrawNames): ReadonlySet<string> {
     ctx.fillRect(0, Math.round(line.top + line.height) - 1, right, 1);
     if (d.named(line)) continue;
     const key = d.key(line);
-    const under = key.length > 0 && list.band === 0 && line.height >= 2 * LINE_PX;
+    const under = key.length > 0 && list.band === 0 && linePx(line.height) > 0;
     if (under) keyed.add(line.id);
     const base = line.top + nameMiddle(line, list.band, under) + 4.5;
     const x = nameX(line);
@@ -192,21 +195,28 @@ export function drawNames(d: DrawNames): ReadonlySet<string> {
     }
     if (key.length === 0) continue;
     const [from, to] = under ? [x, nameEnd(line, list, d.width, 0)] : [at, end];
-    drawKey(d, key, quietFont, from, base + (under ? LINE_PX : 0), to, !under && reading > 0);
+    drawKey(d, key, from, base + (under ? linePx(line.height) : 0), to, !under && reading > 0);
   }
   drawTree(d);
   return keyed;
 }
 
-/** `key` from `x` to `end` on the line `y`: in full where that holds it, else by its names, as many
- * as it holds, or with `whole`, all or none. */
-function drawKey({ ctx, palette: p, measure }: DrawNames, key: readonly KeyPart[], font: string, x: number, y: number, end: number, whole: boolean): void {
-  const wide = (text: string) => SWATCH_PX + 3 + measure(text, font);
-  const full = key.map((k) => k.label ?? k.name);
-  const fits = (texts: string[]) => texts.reduce((sum, text) => sum + wide(text) + GAP, x - GAP) <= end;
-  const texts = fits(full) ? full : key.map((k) => k.name);
-  if (whole && !fits(texts)) return;
-  ctx.font = font;
+/** `key` from `x` to `end` on the line `y`: in full where that holds it, else by its names, those set
+ * closer where they need it, as many as it holds, or with `whole`, all or none. */
+function drawKey({ ctx, palette: p, measure, font: fontOf }: DrawNames, key: readonly KeyPart[], x: number, y: number, end: number, whole: boolean): void {
+  const names = key.map((k) => k.name);
+  const ways = [
+    { texts: key.map((k) => k.label ?? k.name), px: BESIDE_PX, swatch: SWATCH_PX, gap: GAP },
+    { texts: names, px: BESIDE_PX, swatch: SWATCH_PX, gap: GAP },
+    { texts: names, px: 10.5, swatch: 10, gap: 6 },
+    { texts: names, px: 9.5, swatch: 8, gap: 5 },
+  ];
+  const wideIn = (way: (typeof ways)[number]) => (text: string) => way.swatch + 3 + measure(text, fontOf(way.px));
+  const fits = ways.find((way) => way.texts.reduce((sum, text) => sum + wideIn(way)(text) + way.gap, x - way.gap) <= end);
+  if (whole && !fits) return;
+  const { texts, px, swatch, gap } = fits ?? ways[1];
+  const wide = wideIn({ texts, px, swatch, gap });
+  ctx.font = fontOf(px);
   for (const [i, { colour, dash, weight }] of key.entries()) {
     if (x + wide(texts[i]) > end) return;
     ctx.strokeStyle = colour;
@@ -214,12 +224,12 @@ function drawKey({ ctx, palette: p, measure }: DrawNames, key: readonly KeyPart[
     ctx.setLineDash(dash ? dash.map((d) => d * weight) : []);
     ctx.beginPath();
     ctx.moveTo(x, y - 4);
-    ctx.lineTo(x + SWATCH_PX, y - 4);
+    ctx.lineTo(x + swatch, y - 4);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle = p.ink2;
-    ctx.fillText(texts[i], x + SWATCH_PX + 3, y);
-    x += wide(texts[i]) + GAP;
+    ctx.fillText(texts[i], x + swatch + 3, y);
+    x += wide(texts[i]) + gap;
   }
 }
 

@@ -6,9 +6,10 @@
 import { existsSync } from "node:fs";
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 import type { Told } from "../../site/viewing.ts";
+import { facts } from "./corner.ts";
 import { addNote, editNote, label, put } from "./note.ts";
 import { rowMiddle, unfold } from "./rows.ts";
-import { details } from "./shelf.ts";
+import { details, entry as foot } from "./shelf.ts";
 
 const UART = "fixtures/uart.tickwave";
 const UART_ID = "blake3:3c5eabd275573da6dcbef563a0bca6b27646466225b3f4127ee1a70193ae4c6c";
@@ -172,13 +173,12 @@ test("tells a decoder's unsaved setting from the saved one, and as saved once it
   const form = view.locator("dialog.decoder-dialog");
   await form.getByRole("textbox", { name: "Baud rate", exact: true }).fill("57600");
   await form.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
+  await expect(page.locator("#save")).toBeVisible();
   const changed = await server.shows();
   expect(changed.tables[0].settings).toEqual({ baud: 57_600 });
   expect(changed.saved[0].settings).toEqual({ baud: 115_200 });
-  await page.locator("#edit").click();
-  await page.getByRole("button", { name: "Save the sidecar" }).click();
-  await expect(page.locator("#edit-state")).toHaveText("Saved uart.annotations.toml");
+  await page.locator("#save").click();
+  await expect(page.locator("#edit-state")).toHaveText("Saved");
   const saved = await server.shows();
   expect(saved.saved[0].settings).toEqual({ baud: 57_600 });
   expect(saved.unsaved_notes).toBe(0);
@@ -217,13 +217,13 @@ test("counts the notes added, changed and removed since the last save", async ({
   await expect.poll(counts).toEqual([1, 0]);
   // One at cursor A.
   await view.locator('[part="plot"]').press("Enter");
-  await addNote(page, view, "added");
+  await addNote(view, "added");
   await expect.poll(counts).toEqual([2, 0]);
   await page.locator("#notes .pick", { hasText: /^kept/ }).click();
   await details(view).getByRole("button", { name: "Remove the note" }).click();
   await details(view).getByRole("button", { name: "Remove it" }).click();
   await expect.poll(counts).toEqual([2, 1]);
-  await page.getByRole("button", { name: "Save the sidecar" }).click();
+  await page.locator("#save").click();
   await expect.poll(counts).toEqual([0, 0]);
 });
 
@@ -234,10 +234,12 @@ test("tells the persistence view shown, with its own window, selection and curso
   const view = page.locator("tickwave-view");
   await settled(view);
   expect((await server.shows()).persistence).toBeNull();
-  await page.locator("#table").selectOption("clock");
+  await foot(view, "persistence").click();
+  const table = view.getByLabel("Persistence view", { exact: true });
+  await table.selectOption("clock");
   await expect.poll(async () => (await server.shows()).persistence?.id).toBe("clock");
   const { persistence } = await server.shows();
-  expect(persistence!.label).toBe(await page.locator("#table option:checked").textContent());
+  expect(persistence!.label).toBe(await table.locator("option:checked").textContent());
   expect(persistence!.window[0]).toBeLessThan(0);
   expect(persistence!.window[1]).toBeGreaterThan(0);
   expect([persistence!.selection, persistence!.cursors]).toEqual([null, [null, null]]);
@@ -256,7 +258,7 @@ test("tells the persistence view shown, with its own window, selection and curso
   // Zoomed in, its window is the part shown.
   await view.locator('[part="plot"]').press("ArrowUp");
   expect((await server.shows()).persistence!.window[0]).toBeGreaterThan(persistence!.window[0]);
-  await page.locator("#table").selectOption("");
+  await foot(view, "persistence").click();
   await expect.poll(async () => (await server.shows()).persistence).toBeNull();
 });
 
@@ -280,19 +282,25 @@ test("with no recording shown, says that it didn't open", async ({ page }) => {
   expect(await server.told()).toEqual({ nothing: "Its recording didn't open" });
 });
 
-test("tells the reader that a program read it, by a mark and in the details, and moves nothing", async ({ page }) => {
+test("tells the reader that a program read it, by a mark that says so when pressed and in the details, and moves nothing", async ({ page }) => {
   const { server } = await served(page);
   const mark = page.locator("#read-mark");
-  const line = page.locator("#facts dd.read-by");
+  const line = async () => (await facts(page))["Read by programs"];
   await expect(mark).toBeHidden();
-  await expect(line).toHaveText("Not since the page opened");
-  const places = () => page.locator("#edit, #edit-state, tickwave-view, #facts").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON() as unknown));
+  expect(await line()).toBe("Not since the page opened");
+  const places = () => page.locator("#name, #send, tickwave-view, .corner button:visible").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().toJSON() as unknown));
   const before = await places();
   await server.told();
   await expect(mark).toBeVisible();
-  await expect(mark).toHaveAccessibleName(/^A program on this computer has read what this page shows\. Last at \d\d:\d\d:\d\d\.$/);
-  await expect(line).toHaveText(/^Last at \d\d:\d\d:\d\d, by tickwave viewing$/);
+  await expect(mark).toHaveAccessibleName(/^A program on this computer has read what this page shows\. Last at \d\d:\d\d:\d\d, by tickwave viewing\.$/);
   expect(await places()).toEqual(before);
+  expect(await line()).toMatch(/^Last at \d\d:\d\d:\d\d, by tickwave viewing$/);
+  // Pressed, it says so on the page, and pressed again puts that away.
+  await mark.click();
+  await expect(page.locator("#read-said")).toBeVisible();
+  await expect(page.locator("#read-said")).toHaveText(/^A program on this computer has read what this page shows\./);
+  await mark.click();
+  await expect(page.locator("#read-said")).toBeHidden();
 });
 
 test("being asked changes nothing in the page", async ({ page }) => {
@@ -300,7 +308,7 @@ test("being asked changes nothing in the page", async ({ page }) => {
   const stands = () =>
     view.evaluate((v) => {
       const e = v as unknown as Record<string, unknown>;
-      const html = (el: Element) => el.outerHTML.replace(/<dd class="read-by">.*?<\/dd>|<span id="read-mark".*?<\/span>/gs, "");
+      const html = (el: Element) => el.outerHTML.replace(/<button id="read-mark".*?<\/button>|<p id="read-said">.*?<\/p>/gs, "");
       return JSON.stringify([e.window, e.cursors, e.selection, e.selectedItem, e.recipe, e.annotationsText, html(document.body), html(v.shadowRoot!.querySelector(".viewer")!)]);
     });
   await server.told();
@@ -341,5 +349,5 @@ test("a page that tickwave open doesn't serve tells nobody", async ({ page }) =>
   await page.waitForTimeout(300);
   expect(server.dialled).toEqual([]);
   await expect(page.locator("#read-mark")).toBeHidden();
-  await expect(page.locator("#facts dd.read-by")).toHaveCount(0);
+  expect(Object.keys(await facts(page))).not.toContain("Read by programs");
 });

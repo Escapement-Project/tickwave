@@ -1,5 +1,5 @@
 // A decoded view's decoders, configured in its decoder dialog, on e2e/pages/view.html: each action
-// a reader takes there, from the toolbar's ⋯ and a decoder's name and grip, what it does to the
+// a reader takes there, from the foot of the rows and a decoder's name and grip, what it does to the
 // decode and to `decoders`, `tickwave-recipe`, and the controls holding their places; the window a
 // change decodes ahead of the pass; and the Open page's editor taking the tables into the sidecar's
 // text. On the fixtures scripts/generate.ts writes with the CLI.
@@ -8,8 +8,10 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hold, holdable, letGo } from "./held-decode.ts";
-import { fromMenu, menuItems } from "./menus.ts";
-import { rowMiddle } from "./rows.ts";
+import { about, entry as inName, fromName, saveAlone } from "./corner.ts";
+import { notesBeside } from "./lists.ts";
+import { fromMenu, menuButton, menuItems } from "./menus.ts";
+import { recordSaid, rowMiddle } from "./rows.ts";
 import { count, details, entry, inHead, list, noted, openList, risen, rows, shelf } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
@@ -59,11 +61,12 @@ const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The decoder dialog. */
 const dialog = (view: Locator) => view.locator("dialog.decoder-dialog");
 
-/** The toolbar's "Add decoder…": the dialog on the list of what can be added. The toolbar at the
- * screen's top first, so its menu opens on screen under it. */
+/** What adds a row, under them all. */
+const adds = (view: Locator) => view.locator('[part~="add-row"]');
+
+/** The dialog on the list of what can be added. */
 async function openAdd(view: Locator): Promise<Locator> {
-  await view.locator('[part~="toolbar-menu-button"]').evaluate((b) => b.scrollIntoView({ block: "start" }));
-  await fromMenu(view, "toolbar", "Add decoder…");
+  await adds(view).click();
   const d = dialog(view);
   await expect(d.locator("input.find")).toBeFocused();
   return d;
@@ -82,7 +85,7 @@ async function pickToAdd(view: Locator, typed: string, label: string): Promise<L
   return d;
 }
 
-/** Adds `label` from "Add decoder…", its ports as its form starts them but those `ports` names,
+/** Adds `label` from the list, its ports as its form starts them but those `ports` names,
  * and saves it: one change. */
 async function addDecoder(view: Locator, typed: string, label: string, ports: Record<string, string> = {}): Promise<void> {
   const form = await pickToAdd(view, typed, label);
@@ -112,8 +115,13 @@ async function remove(view: Locator, label: string): Promise<void> {
   await dialog(view).getByRole("button", { name: "Remove", exact: true }).click();
 }
 
-/** "Use the recording's settings", or "Use my settings", from the toolbar's ⋯. */
-const useRecording = (view: Locator) => fromMenu(view, "toolbar", /^Use (the recording's|my) settings$/);
+/** "Use the recording's settings", or "Use my settings", from the corner's ⋯, or
+ * on the Open page from the recording's name. */
+async function useRecording(view: Locator): Promise<void> {
+  const label = /^Use (the recording's|my) settings$/;
+  if (await menuButton(view, "corner").isVisible()) await fromMenu(view, "corner", label);
+  else await fromName(view.page(), label);
+}
 
 const settled = (view: Locator) => view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
 const decoders = (view: Locator) => view.evaluate((v) => (v as unknown as { decoders: { id: string; from: string }[] }).decoders.map((d) => [d.id, d.from]));
@@ -241,7 +249,7 @@ test("stepping to the next item with the page scrolled to its end leaves the she
   expect(new Set(seen), JSON.stringify(seen)).toEqual(new Set([seen[0]]));
 });
 
-test("in a view its page gives a low height, a first change, whose line comes over the rows, leaves the open shelf its height", async ({ page }) => {
+test("in a view its page gives a low height, a first change leaves the open shelf its height", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("height: 600px")}`);
   await openList(view, "wire");
   const height = () => shelf(view).evaluate((s) => (s as HTMLElement).offsetHeight);
@@ -250,7 +258,6 @@ test("in a view its page gives a low height, a first change, whose line comes ov
   await edit(view, "SWD", { "Turnaround cycles": "2" });
   await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
   await settled(view);
-  await expect(view.locator(".record-line")).toBeVisible();
   expect(await height()).toBe(was);
 });
 
@@ -316,21 +323,21 @@ test("a setting typed, a flag ticked, a decoder added on SWD, a list's row typed
   expect((await recipes(page)).length).toBe(5);
 });
 
-test("a wire decoder and a preset added through the dialog, Cancel and Escape closing it, a decimal typed, and the toolbar's menu putting the recording's settings back and the reader's again", async ({ page }) => {
+test("a wire decoder and a preset added through the dialog, Cancel and Escape closing it, a decimal typed, and the ⋯ putting the recording's settings back and the reader's again", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const d = await selecting(view);
   // A pick's form opens in the dialog, titled for what it adds; Cancel closes it, the focus back on
-  // the ⋯ that opened it, and Escape too.
+  // what opened it, and Escape too.
   const form = await pickToAdd(view, "swd", "SWD");
   await expect(form.locator(".title")).toHaveText("Add SWD");
   await expect(form.getByRole("combobox", { name: "SWD: SWCLK", exact: true })).toBeFocused();
   await form.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(d).toBeHidden();
-  await expect(view.locator('[part~="toolbar-menu-button"]')).toBeFocused();
+  await expect(adds(view)).toBeFocused();
   await pickToAdd(view, "swd", "SWD");
   await page.keyboard.press("Escape");
   await expect(d).toBeHidden();
-  await expect(view.locator('[part~="toolbar-menu-button"]')).toBeFocused();
+  await expect(adds(view)).toBeFocused();
   // JTAG's TMS and TDI match no channel by name: Save waits for them.
   const jtag = await pickToAdd(view, "jtag", "JTAG");
   await expect(jtag.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
@@ -367,14 +374,14 @@ test("a wire decoder and a preset added through the dialog, Cancel and Escape cl
   expect((await recipes(page)).at(-1)).toContain('analysis = "wire"');
   expect((await recipes(page)).length).toBe(3);
   // The tables back whole, the reader's kept; then the reader's back.
-  const toolbar = () => menuItems(view, "toolbar").filter({ hasText: /^Use / });
-  await view.locator('[part~="toolbar-menu-button"]').click();
-  await expect(toolbar()).toHaveText(["Use the recording's settings"]);
+  const offered = () => menuItems(view, "corner").filter({ hasText: /^Use / });
+  await menuButton(view, "corner").click();
+  await expect(offered()).toHaveText(["Use the recording's settings"]);
   await page.keyboard.press("Escape");
   await useRecording(view);
   await expect.poll(() => decoders(view)).toEqual([["wire", "record"]]);
-  await view.locator('[part~="toolbar-menu-button"]').click();
-  await expect(toolbar()).toHaveText(["Use my settings"]);
+  await menuButton(view, "corner").click();
+  await expect(offered()).toHaveText(["Use my settings"]);
   await page.keyboard.press("Escape");
   await useRecording(view);
   await expect.poll(() => decoders(view)).toHaveLength(4);
@@ -531,21 +538,19 @@ test("the add list ranks what is typed, its matched letters marked, the field st
   await expect.poll(labels).toEqual(["JTAG", ...all.filter((l) => l !== "JTAG")]);
   await page.keyboard.press("Escape");
   await expect(d).toBeHidden();
-  await expect(view.locator('[part~="toolbar-menu-button"]')).toBeFocused();
+  await expect(adds(view)).toBeFocused();
 });
 
 test("at 320, the dialog lies inside the viewport, 16 px in from either side, and a stack's form taller than it scrolls inside it, the page neither scrolling nor touched", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 420 });
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const d = dialog(view);
-  const toolbar = view.locator('[part~="toolbar-menu-button"]');
   for (const [typed, label] of [
     ["swd", "SWD"],
     ["mem", "SWD, ADIv5, MEM-AP"],
   ]) {
-    await toolbar.evaluate((b) => b.scrollIntoView({ block: "start" }));
+    await adds(view).scrollIntoViewIfNeeded();
     const page0 = await page.evaluate(() => [scrollY, document.documentElement.getAttribute("style"), document.body.getAttribute("style")]);
-    await fromMenu(view, "toolbar", "Add decoder…");
     await pickToAdd(view, typed, label);
     const at = await d.evaluate((e) => {
       const r = e.getBoundingClientRect();
@@ -721,12 +726,12 @@ test("a double click on an option of the add list opens its form once and adds n
 test("on a recording with no decode tables, a decoder is added under the rows; a changed setting is marked as differing from its decoder's default, and the menu offers no recording's settings, which it hasn't", async ({ page }) => {
   const view = await open(page, "src=fixtures/identify-swd.tickwave");
   const d = dialog(view);
-  const recording = () => menuItems(view, "toolbar").filter({ hasText: /^Use / });
+  const recording = () => menuItems(view, "corner").filter({ hasText: /^Use / });
   await view.locator('[part~="add-row"]').click();
   await expect(d.locator("input.find")).toBeFocused();
   await addDecoder(view, "mem", "SWD, ADIv5, MEM-AP");
   await expect.poll(async () => (await decoders(view)).map(([id]) => id)).toHaveLength(3);
-  await view.locator('[part~="toolbar-menu-button"]').click();
+  await menuButton(view, "corner").click();
   await expect(recording()).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
   await row(view, "SWD").click();
@@ -738,7 +743,7 @@ test("on a recording with no decode tables, a decoder is added under the rows; a
   await expect(d.locator("label.differs")).toHaveText(["Turnaround cycles"]);
   await expect(d.locator(".recorded")).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await view.locator('[part~="toolbar-menu-button"]').click();
+  await menuButton(view, "corner").click();
   await expect(recording()).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
   expect(await decoders(view)).toHaveLength(3);
@@ -788,17 +793,14 @@ test("a change from the dialog is decoded by a pass, whose count the dialog then
   await expect(d.locator(".section ~ .figures.line")).toHaveCount(3);
   await edit(view, "SWD", { "Turnaround cycles": "2" });
   await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
-  // The worker's words, on hover, end with how far the pass has come.
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>('[part="record-line"]')!.title), { timeout: 20_000 }).toMatch(/decoded$/);
+  await expect.poll(() => recordSaid(view, "SWD"), { timeout: 20_000 }).toMatch(/^From the pass, .* decoded: [\d,]+ items$/);
   // The pass has finished: the dialog says so, with its count.
   await row(view, "SWD").click();
   await expect(d.locator("[data-pass]")).toHaveText(/^decoded: [\d,]+ items$/);
-  // Set back: the record gives the chain whole again, no pass runs, and the line keeps its room.
+  // Set back: the record gives the chain whole again, no pass runs, and its name says nothing of the record.
   await edit(view, "SWD", { "Turnaround cycles": "1" });
   await expect.poll(() => decoders(view)).toEqual([["wire", "record"]]);
-  const line = view.locator('[part="record-line"]');
-  await expect(line).toHaveCSS("visibility", "hidden");
-  expect(await line.evaluate((l) => (l as HTMLElement).hidden)).toBe(false);
+  expect(await recordSaid(view, "SWD")).toBe("");
 });
 
 /** An SPI bus on four of its recording's channels, so that rows of others stand beside its own. */
@@ -814,7 +816,7 @@ test("the keys: Tab goes from a row's grip to its chevron, then the decoder's na
   const view = await openBus(page, "&wheel=zoom");
   const name = row(view, "SPI");
   const box = name.locator("..");
-  await expect(name).toHaveAttribute("title", "SPI, SCK CS IO0 IO1: its ports and settings");
+  await expect(name).toHaveAttribute("title", /^SPI, SCK CS IO0 IO1: its ports and settings\n/);
   await box.locator(".row-grip").focus();
   await page.keyboard.press("Tab");
   await expect(box.locator(".fold")).toBeFocused();
@@ -954,7 +956,7 @@ test("on the Open page, SWD added beside the SWD example's sidecar, whose genera
   };
   const view = await added("&annotations=fixtures/identify-swd.annotations.toml");
   expect(await decoders(view)).toEqual([["swd-2", "pass"]]);
-  await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
+  await expect(page.locator("#save")).toBeVisible();
   const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText ?? "");
   await expect.poll(handed).toContain('\n[[decode]]\nid = "swd-2"\ndecoder = "swd"\n');
   await view.evaluate((v) => void ((v as unknown as { selectedItem: string }).selectedItem = "swd-2/transfer/377095057"));
@@ -1003,7 +1005,7 @@ test("on the Open page, a capture's port dropdowns give each channel's edges and
   await expect(said).toHaveText("decoded: 191 items", { timeout: 20_000 });
 });
 
-test('at 390, on the Open page, "Add decoder…" over a capture just converted opens the dialog in sight; once a stack\'s form adds, the focus goes back to the toolbar\'s ⋯', async ({ page }) => {
+test('at 390, on the Open page, "Row" over a capture just converted opens the dialog in sight; once a stack\'s form adds, the focus goes back to it', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const capture = join(new URL("../..", import.meta.url).pathname, "testdata/saleae/identify-swd");
   await page.goto(`${SITE}open.html`);
@@ -1021,7 +1023,7 @@ test('at 390, on the Open page, "Add decoder…" over a capture just converted o
   await expect(d).toBeHidden();
   await settled(view);
   await expect(row(view, "SWD")).toBeVisible();
-  await expect(view.locator('[part~="toolbar-menu-button"]')).toBeFocused();
+  await expect(adds(view)).toBeFocused();
 });
 
 test("a decoder the page lacks is left out and named, and the others decode; on the Open page a change of one keeps the other's table in the sidecar as the file has it", async ({ page }) => {
@@ -1042,7 +1044,7 @@ test("a decoder the page lacks is left out and named, and the others decode; on 
   await expect.poll(handed).toBe(sidecar.replace(wire, `${wire}settings = { turnaround = 2 }\n`));
   // The analysis it reads removed: the file refuses tables that would leave it reading none.
   await remove(view, "SWD");
-  await expect(page.locator("#edit-state")).toContainText('decode "swo": input "transfers": no [[decode]] table is "wire"');
+  await expect(page.locator("#problem")).toContainText('decode "swo": input "transfers": no [[decode]] table is "wire"');
   expect(await handed()).toContain(lacking);
 });
 
@@ -1078,7 +1080,7 @@ test("on the Open page a change in the dialog goes into the sidecar's text, whic
   await edit(view, "SWD", { "Turnaround cycles": "2" });
   const changed = OPEN_SIDECAR.replace('inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n', 'inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\nsettings = { turnaround = 2 }\n');
   await expect.poll(handed).toBe(changed);
-  await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
+  await expect(page.locator("#save")).toBeVisible();
   // The editor read the file then, and wrote the change in before the view had it: the view never
   // had the tables it no longer runs.
   expect([...new Set(await texts())]).toEqual([changed]);
@@ -1088,13 +1090,12 @@ test("on the Open page a change in the dialog goes into the sidecar's text, whic
   // The recording's settings again: the file as it was read, so nothing to save.
   await useRecording(view);
   await expect.poll(handed).toBe(OPEN_SIDECAR);
-  await expect(page.locator("#edit-state")).toHaveText("");
+  await expect(page.locator("#save")).toBeHidden();
   await useRecording(view);
   await expect.poll(handed).toBe(changed);
   expect(await binds()).toBe(1);
   // Saved, it is the text the editor holds, and the page opens with the same decoders.
-  await page.locator("#edit").click();
-  const [d] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download the sidecar" }).click()]);
+  const [d] = await Promise.all([page.waitForEvent("download"), page.locator("#save").click()]);
   expect(readFileSync((await d.path())!, "utf8")).toBe(changed);
   served = changed;
   await page.reload();
@@ -1126,22 +1127,21 @@ test("on the Open page a recording that bundles its sidecar: the editor starts f
   await settled(view);
   // The editor reads the bundle's text: its annotations listed, the included file's too, and
   // nothing to save.
-  await page.locator("#edit").click();
-  await expect(page.locator("#editor")).toBeVisible();
+  await notesBeside(page);
   await expect(page.locator("#notes .what", { hasText: /^attach/ })).toHaveCount(1);
   expect(await page.locator("#notes li").count()).toBeGreaterThan(600);
-  await expect(page.locator("#edit-state")).toHaveText("");
+  await expect(page.locator("#save")).toBeHidden();
   // A decoder change from the dialog.
   await selecting(view);
   await edit(view, "SWD", { "Turnaround cycles": "2" });
   await expect.poll(() => settings(view)).toMatchObject({ turnaround: 2 });
-  await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
+  await expect(page.locator("#save")).toBeVisible();
   await settled(view);
   // The shelf and the selection as they were, and the recording's settings to go back to.
   await expect(details(view)).toBeVisible();
   expect(await view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation)).toBe(TRANSFER);
-  await view.locator('[part~="toolbar-menu-button"]').click();
-  await expect(menuItems(view, "toolbar").filter({ hasText: /^Use / })).not.toHaveAttribute("aria-disabled", "true");
+  await about(page);
+  await expect(inName(page, "Use the recording's settings")).not.toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
   // The annotations and the alias stay.
   await openList(view, "notes");
@@ -1149,7 +1149,7 @@ test("on the Open page a recording that bundles its sidecar: the editor starts f
   await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("first-read"));
   expect(await errors()).toEqual([]);
   // The sidecar downloaded: the bundle's annotations, its include and alias, with the change.
-  const [d] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download the sidecar" }).click()]);
+  const [d] = await Promise.all([page.waitForEvent("download"), saveAlone(page)]);
   const text = readFileSync((await d.path())!, "utf8");
   for (const held of ['include = ["identify-swd.swd.jsonl"]', 'id = "first-read"', 'id = "attach"', "turnaround = 2"]) expect(text).toContain(held);
 });
@@ -1242,13 +1242,13 @@ test("on the Open page a sidecar whose tables the editor can't write takes no ch
   await expect.poll(() => decoders(view)).toEqual([["wire", "pass"]]);
   await selecting(view);
   const handed = () => view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText);
-  const state = page.locator("#edit-state");
-  // While the editor reads the file, and once it has: the line emptied between, so the second
-  // change has to say it again.
+  const problem = page.locator("#problem");
+  // While the editor reads the file, and once it has: put away between, so the second change has to
+  // say it again.
   for (const n of [2, 3]) {
-    await state.evaluate((e) => (e.textContent = ""));
+    if (await problem.isVisible()) await problem.getByRole("button", { name: "Shut" }).click();
     await edit(view, "SWD", { "Turnaround cycles": String(n) });
-    await expect(state).toHaveText("The decoders' change can't go into the sidecar: `decode` is an inline array, `decode = [...]`; the editor edits `[[decode]]` tables only");
+    await expect(problem).toHaveText("The decoders' change can't go into the sidecar: `decode` is an inline array, `decode = [...]`; the editor edits `[[decode]]` tables only");
     await expect.poll(handed).toBe(inline);
     await expect.poll(() => settings(view)).toMatchObject({ turnaround: n });
     // The dialog closes after the settings land: the next change opens it afresh.

@@ -244,7 +244,7 @@ export class PointerLabel {
   #clippers: Element[] | null = null;
 
   /** The part of the plot on screen, in its own pixels: its box within the viewport and every
-   * ancestor that clips, below the view's toolbar where it is stuck over the plot. */
+   * ancestor that clips, below the strip where that is kept over the rows. */
   #visible(): Rect {
     const plot = this.#host.plotBox.getBoundingClientRect();
     let [left, top, right, bottom] = [plot.left, plot.top, plot.right, plot.bottom];
@@ -253,9 +253,7 @@ export class PointerLabel {
     };
     cut({ left: 0, top: 0, right: document.documentElement.clientWidth, bottom: document.documentElement.clientHeight });
     for (const e of this.#clipping()) cut(e.getBoundingClientRect());
-    // The toolbar sits above the plot, or stuck over it as the page scrolls: past its foot either way.
-    const bar = this.#host.root.querySelector(".toolbar");
-    if (bar) top = Math.max(top, bar.getBoundingClientRect().bottom);
+    top = Math.max(top, this.#host.root.querySelector(".over")!.getBoundingClientRect().bottom);
     return { left: left - plot.left, top: top - plot.top, right: right - plot.left, bottom: bottom - plot.top };
   }
 

@@ -232,15 +232,15 @@ place, and so can your readers. Open the recording as before, with `tickwave ope
 2. Set Least TDO element to `100 ns` and press Save. That's how long the last packet's bit has to be
    for the decoder to believe that the chip drove it. The one here is shorter than that.
 
-![The tracks after Save, drawn with their final items: the line over the plot says cJTAG is decoding from the start, the OScan1 packets are outlined in the attention ink, the frame row holds the selected frame, the alias's label is over the TDO packet, and the panel shows the selected frame.](img/worked-example/changed-day.webp)
+![The tracks after Save, drawn with their final items: the OScan1 packets are outlined in the attention ink, the frame row holds the selected frame, the alias's label is over the TDO packet, and the panel shows the selected frame.](img/worked-example/changed-day.webp)
 
 The packets have an orange outline, because the decoder can't say any more who drove their last bit.
 But your frame is where it was, and as long as it was, so the 127 ns doesn't depend on this setting.
 
-3. Press ⋯ in the toolbar, and choose Use the recording's settings. The outlines go. Use my settings
-   brings your 100 ns back:
+3. Press the recording's name, and choose Use the recording's settings. The outlines go. Use my
+   settings brings your 100 ns back:
 
-![The restored tracks with the frame selected and Use my settings in the menu beside Panel.](img/worked-example/restored-day.webp)
+![The restored tracks with the frame selected and Use my settings among what the recording's name drops down.](img/worked-example/restored-day.webp)
 
 If a reader of your page changes a setting in the recording there, the phrase "127 ns" still shows
 the frame with yours.

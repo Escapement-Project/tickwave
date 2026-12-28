@@ -42,7 +42,8 @@ async function settling(v: Locator): Promise<() => Promise<boolean>> {
 }
 
 const notice = (v: Locator) => v.locator("[part=notice]");
-const line = (v: Locator) => v.locator(".record-line");
+/** What the names of the view's decoders say on hover of the decode record and their passes. */
+const said = (v: Locator) => v.locator(".track-name > button.name").evaluateAll((all) => all.map((b) => (b as HTMLElement).title.split("\n").slice(1).join(" ")).join("; "));
 
 /** Waits until reads have failed at least twice more, a retry among them, `settled()` pending all
  * the while, then has them answered. */
@@ -58,11 +59,11 @@ test("a pass goes on by itself once a read of it that fails is answered, the vie
   await page.goto(`/e2e/pages/view.html?open&src=fixtures/swd-long.bundle.tickwave&tag=${tag}&by=decode&after=60&fail=503`);
   const v = page.locator("#v");
   await expect(notice(v)).toContainText("swd-long.bundle.tickwave: HTTP 503");
-  await expect(line(v)).toContainText(/ [1-9]\d* %/);
+  await expect.poll(() => said(v)).toMatch(/ [1-9]\d* %/);
   await outage(tag, await settling(v));
   await expect(notice(v)).toBeHidden(AGAIN);
   await v.evaluate((v) => (v as View).settled());
-  await expect(line(v)).not.toContainText("%", AGAIN);
+  await expect.poll(() => said(v), AGAIN).not.toContain("%");
 });
 
 test("a decode whose bind fails binds by itself once its reads are answered, the rows drawn meanwhile", async ({ page }, info) => {
@@ -162,7 +163,7 @@ async function decoding(page: Page, tag: string, tables: string): Promise<Locato
 }
 
 /** Whether the view's pass has read the whole capture. */
-const passed = (v: Locator) => expect(line(v)).toHaveText(/^Decoded from the start/, { timeout: 30_000 });
+const passed = (v: Locator) => expect.poll(() => said(v), { timeout: 30_000 }).toMatch(/^From the pass[^%]* decoded: [^%]*$/);
 
 type Range = [from: number, to: number];
 

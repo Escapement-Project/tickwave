@@ -48,6 +48,8 @@ export interface RowsHost {
   readonly root: ShadowRoot;
   info(): RecordingInfo | null;
   analyses(): Analyses | null;
+  /** How far the pass of analysis `k` has come, in words. */
+  pass(k: number): string;
   /** Whether the view stands in a page's article, where wires always show. */
   article(): boolean;
   /** Whether the reader shapes the recording: then `channels` holds the order, and the editor's own
@@ -97,6 +99,30 @@ export class RowsList {
     this.#order = null;
     this.#cited = null;
     this.#moving = null;
+  }
+
+  /** The analyses the reader opened, and the order given to the rows, null for their own. */
+  get stand(): { readonly open: readonly string[]; readonly order: readonly string[] | null } {
+    return { open: [...this.#open].sort(), order: this.#order };
+  }
+
+  set stand({ open, order }) {
+    this.forget();
+    for (const id of open) this.#open.add(id);
+    this.#order = order;
+  }
+
+  /** The passes went on, which the decoders' names say on hover. */
+  progressed(): void {
+    for (const { line, button } of this.#cells.values()) {
+      if (line.row.kind === "decoder") button.title = `${button.title.split("\n", 1)[0]}${this.#recorded(line.row.analysis)}`;
+    }
+  }
+
+  /** What the decode record gives of analysis `k`, where that isn't all, and how far its pass is. */
+  #recorded(k: number): string {
+    const a = this.#host.analyses()?.analyses[k];
+    return !a || a.from === "record" ? "" : `\n${a.recordSaid}\n${this.#host.pass(k)}`;
   }
 
   /** The page gives `channels` anew, whose order is the rows'. */
@@ -332,7 +358,7 @@ export class RowsList {
     const over = names ? button : name;
     Object.assign(over.style, { left: `${x - 4}px`, width: `${Math.max(0, wide)}px` });
     const whole = line.beside ? `${line.name}, ${line.beside}` : line.name;
-    over.title = row.kind === "decoder" ? `${whole}: its ports and settings` : whole;
+    over.title = row.kind === "decoder" ? `${whole}: its ports and settings${this.#recorded(row.analysis)}` : whole;
     if (names) button.setAttribute("aria-label", line.name);
     reading.style.right = `${width - end}px`;
   }

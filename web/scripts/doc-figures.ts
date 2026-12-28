@@ -270,9 +270,8 @@ async function gettingStarted(page: Page, face: Face): Promise<void> {
   await page.mouse.move(5, 5);
   const viewer = page.locator("#view");
 
-  // Add decoder…, "swd" typed: SWD, and the stack.
-  await view.locator('[part~="toolbar-menu-button"]').click();
-  await view.getByRole("menuitem", { name: "Add decoder…" }).click();
+  // Row, "swd" typed: SWD, and the stack.
+  await view.locator('[part~="add-row"]').click();
   const dialog = view.locator("dialog.decoder-dialog");
   await dialog.locator("input.find").fill("swd");
   const offered = await dialog.locator("[role=option] .label").allTextContents();
@@ -323,13 +322,8 @@ async function gettingStarted(page: Page, face: Face): Promise<void> {
   await page.waitForTimeout(300);
   await still(page, viewer, f("selected"));
 
-  // Edit annotations: the sidecar the Open page wrote, with the decoders added.
-  await page.getByRole("button", { name: "Edit annotations" }).click();
-  const download = page.locator("#sidecar-save");
-  await download.waitFor();
-  if ((await download.textContent()) !== "Download the sidecar") fail(`the editor's save reads "${await download.textContent()}"`);
-  if ((await page.getByRole("button", { name: "Stop editing", exact: true }).count()) !== 1) fail("Edit annotations doesn't turn into Stop editing");
-  const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
+  // Save: the sidecar the Open page wrote, with the decoders added.
+  const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save", exact: true }).click()]);
   if (file.suggestedFilename() !== "identify-swd.annotations.toml") fail(`the sidecar downloads as ${file.suggestedFilename()}`);
   const saved = join(scratch, "identify-swd.annotations.toml");
   await file.saveAs(saved);
@@ -475,20 +469,13 @@ async function viewer(page: Page, face: Face): Promise<void> {
   for (const word of ["Δ", "µs", "Measure", "Every pair"]) if (!beside.includes(word)) fail(`between the flags stands "${beside}", without "${word}"`);
 
   // The SWD example with its sidecar: annotations over the probe attaching, SWDIO in who drives it,
-  // and the roles' key.
+  // with the key by its name.
   view = await openPage(page, "src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml");
   await setWindow(view, 376_700_000, 377_160_000);
   await settled(view);
-  const roleKey = async () => {
-    const key = await view.locator('[part="key"]').innerText();
-    for (const role of ["probe drives", "target drives"]) if (!key.includes(role)) fail(`the key reads "${key}", without "${role}"`);
-  };
-  await roleKey();
   await still(page, page.locator("#view"), f("annotations"));
 
   // The card of a new annotation from A to B, its id following its label.
-  await page.getByRole("button", { name: "Edit annotations" }).click();
-  await page.locator("#note-new").waitFor();
   await setWindow(view, 377_090_000, 377_150_000);
   await settled(view);
   await view.evaluate((v) => v.scrollIntoView({ block: "start" }));
@@ -500,7 +487,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
     await page.mouse.move(await xOf(view, 377_140_560), axisY, { steps: 10 });
     await page.mouse.up();
   }
-  await page.locator("#note-new").click();
+  await view.locator('[part~="note-button"]').click();
   const form = view.locator('[part~="details"]').locator(".of-form");
   await form.getByLabel("What happens here").fill("The first read");
   const more = form.getByRole("button", { name: "More", exact: true });
@@ -514,10 +501,9 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await still(page, page.locator("#view"), f("editor"));
 
   // SWD decoded into tracks, zoomed in on the debug port's first read. The sidecar declares the
-  // roles SWD paints, so the key names them.
+  // roles SWD paints, which stand by SWDIO's name.
   view = await openPage(page, "src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml");
-  await view.locator('[part~="toolbar-menu-button"]').click();
-  await view.getByRole("menuitem", { name: "Add decoder…" }).click();
+  await view.locator('[part~="add-row"]').click();
   const dialog = view.locator("dialog.decoder-dialog");
   await dialog.locator("input.find").fill("swd");
   await dialog.locator("[role=option]").filter({ has: page.locator(".label", { hasText: /^SWD$/ }) }).click();
@@ -525,7 +511,6 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await decoded(view);
   await setWindow(view, 377_090_000, 377_145_000);
   await settled(view);
-  await roleKey();
   await still(page, page.locator("#view"), f("tracks"));
 
   // The SWD track's dialog, from its name.
@@ -538,8 +523,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 
   // ADIv5 added on SWD, and SWD's list: the foot's entries, the window, and the kinds.
-  await view.locator('[part~="toolbar-menu-button"]').click();
-  await view.getByRole("menuitem", { name: "Add decoder…" }).click();
+  await view.locator('[part~="add-row"]').click();
   await dialog.locator("input.find").fill("adiv5");
   await dialog.locator("[role=option]").filter({ hasText: /^ADIv5 on SWD$/ }).click();
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
@@ -668,15 +652,14 @@ async function says(view: Locator, citation: string, ...words: string[]): Promis
 async function uart(page: Page, f: (name: string) => string): Promise<void> {
   writeFileSync(join(scratch, "uart.tickwave"), readFileSync(join(web, "fixtures", "uart.tickwave")));
   let view = await openPage(page, "src=scratch/uart.tickwave");
-  await view.locator('[part~="toolbar-menu-button"]').click();
-  await view.getByRole("menuitem", { name: "Add decoder…" }).click();
+  await view.locator('[part~="add-row"]').click();
   const dialog = view.locator("dialog.decoder-dialog");
   await dialog.locator("input.find").fill("uart");
   const options = dialog.locator("[role=option]");
   await options.nth(2).waitFor({ state: "detached" });
   const offered = await options.locator(".label, .aside").allTextContents();
-  if (offered.join("|") !== "UART|UART, both directions|2 decoders") fail(`"uart" offers ${JSON.stringify(offered)}`);
-  await options.nth(1).click();
+  if (offered.join("|") !== "UART, both directions|2 decoders|UART") fail(`"uart" offers ${JSON.stringify(offered)}`);
+  await options.first().click();
   for (const c of ["TX", "RX"]) if ((await dialog.getByRole("combobox", { name: `UART ${c}: line`, exact: true }).inputValue()) !== c) fail(`the preset's ${c} doesn't start on the channel ${c}`);
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await decoded(view);
@@ -746,8 +729,7 @@ inputs = { line = "TX" }
 async function i2c(page: Page, f: (name: string) => string): Promise<void> {
   writeFileSync(join(scratch, "i2c.tickwave"), readFileSync(join(web, "fixtures", "i2c.tickwave")));
   const view = await openPage(page, "src=scratch/i2c.tickwave");
-  await view.locator('[part~="toolbar-menu-button"]').click();
-  await view.getByRole("menuitem", { name: "Add decoder…" }).click();
+  await view.locator('[part~="add-row"]').click();
   const dialog = view.locator("dialog.decoder-dialog");
   await dialog.locator("input.find").fill("i2c");
   await dialog.locator("[role=option]").filter({ has: page.locator(".label", { hasText: /^I2C$/ }) }).click();
@@ -798,8 +780,7 @@ async function i2c(page: Page, f: (name: string) => string): Promise<void> {
 async function spi(page: Page, f: (name: string) => string): Promise<void> {
   writeFileSync(join(scratch, "spi.tickwave"), readFileSync(join(web, "fixtures", "spi.tickwave")));
   const view = await openPage(page, "src=scratch/spi.tickwave");
-  await view.locator('[part~="toolbar-menu-button"]').click();
-  await view.getByRole("menuitem", { name: "Add decoder…" }).click();
+  await view.locator('[part~="add-row"]').click();
   const dialog = view.locator("dialog.decoder-dialog");
   await dialog.locator("input.find").fill("spi");
   await dialog.locator("[role=option]").filter({ has: page.locator(".label", { hasText: /^SPI$/ }) }).click();
@@ -841,7 +822,7 @@ async function spi(page: Page, f: (name: string) => string): Promise<void> {
 }
 
 /** The viewer's persistence views (site/docs/viewer.md, "Persistence views"): the doc's table, in a
- * sidecar of the SWD example, chosen from the Open page's dropdown and zoomed into, as a clip; then
+ * sidecar of the SWD example, gone to from the view's foot and zoomed into, as a clip; then
  * the whole window, folded, with the pointer reading a pixel. */
 async function persistenceViews(page: Page, f: (name: string, ext?: string) => string): Promise<void> {
   const doc = readFileSync(join(web, "..", "site", "docs", "viewer.md"), "utf8");
@@ -858,33 +839,30 @@ async function persistenceViews(page: Page, f: (name: string, ext?: string) => s
   );
   const view = await openPage(page, "src=scratch/identify-swd.tickwave&annotations=scratch/persistence.annotations.toml");
   await settled(view);
-  const picker = page.getByLabel("Persistence view", { exact: true });
-  await picker.waitFor();
-  const options = await picker.locator("option").allTextContents();
-  if (options.join("|") !== `None|${label}`) fail(`the Persistence view dropdown offers ${JSON.stringify(options)}`);
+  const fold = view.locator('[part~="foot-button"][data-key="persistence"]');
+  await fold.waitFor();
   const key = view.locator('[part="key"]');
   const complete = async () => {
-    await page.waitForFunction((v) => /^share of [\d,]+ occurrences$/.test((v.shadowRoot!.querySelector('[part="key"]') as HTMLElement).innerText.trim()), await view.elementHandle(), { timeout: 30_000 });
+    await page.waitForFunction((v) => /^share of [\d,]+ occurrences$/.test(v.shadowRoot!.querySelector<HTMLElement>('[part="key"] > span')?.title ?? ""), await view.elementHandle(), { timeout: 30_000 });
     await settled(view);
   };
 
-  // The table chosen from the dropdown, the view folding in the timeline's place, then a zoom in
+  // The foot's entry pressed, the view folding in the timeline's place, then a zoom in
   // about the rise at 0, which stretches what it showed and folds again.
   await page.evaluate(() => scrollTo(0, 0));
   await unfocus(page);
   await hintGone(page);
-  const height = (await boxOf(view.locator(".scroll"))).height;
-  // The bar, which holds the dropdown, and the view under it.
+  const height = (await boxOf(view.locator(".plot"))).height;
   const region = async () => {
-    const [b, v] = [await boxOf(page.locator(".bar:has(#bar-open)")), await boxOf(page.locator("#view"))];
-    return { x: v.x, y: b.y, width: v.width, height: Math.min(v.y + v.height, VIEWPORT.height) - b.y };
+    const v = await boxOf(page.locator("#view"));
+    return { x: v.x, y: v.y, width: v.width, height: Math.min(v.height, VIEWPORT.height - v.y) };
   };
   await clip(page, region, f("persistence-open", "mp4"), async () => {
-    const t = await boxOf(picker);
-    await page.mouse.move(t.x - 40, t.y + 30, { steps: 1 });
+    const t = await boxOf(fold);
+    await page.mouse.move(t.x - 40, t.y - 30, { steps: 1 });
     await page.mouse.move(t.x + t.width / 2, t.y + t.height / 2, { steps: 12 });
     await page.waitForTimeout(400);
-    await picker.selectOption(id);
+    await fold.click();
     await complete();
     await page.waitForTimeout(600);
     const plot = await boxOf(view.locator(".persistence"));
@@ -902,18 +880,21 @@ async function persistenceViews(page: Page, f: (name: string, ext?: string) => s
     await complete();
     await page.mouse.move(x + 40, y + 200, { steps: 8 });
   });
-  if ((await view.getAttribute("persistence")) !== id) fail(`choosing "${label}" sets the view's persistence to ${await view.getAttribute("persistence")}`);
-  if ((await boxOf(view.locator(".scroll"))).height !== height) fail("the plot's height changes as the persistence view takes the timeline's place");
-  const shared = new URL((await page.locator("#share a").getAttribute("href"))!).searchParams.get("persistence");
+  if ((await view.getAttribute("persistence")) !== id) fail(`the foot's entry sets the view's persistence to ${await view.getAttribute("persistence")}`);
+  if ((await boxOf(view.locator(".plot"))).height !== height) fail("the plot's height changes as the persistence view takes the timeline's place");
+  const shown = await view.locator(".folds .which").innerText();
+  if (shown !== label) fail(`over the plot stands "${shown}", not "${label}"`);
+  await page.locator("#send").click();
+  const shared = new URL((await page.locator("#share").getAttribute("href"))!).searchParams.get("persistence");
+  await page.keyboard.press("Escape");
   if (shared !== id) fail(`the link to share names persistence ${shared}`);
 
   // The whole window again, from the button beside the strip, folded; the pointer on SWCLK's high level after its
   // usual fall, where only the occurrences whose next fall comes late pass.
   await view.getByRole("button", { name: "Fit the window around each occurrence" }).click();
   await complete();
-  const said = await key.innerText();
-  if (!/^share of [\d,]+ occurrences$/.test(said.trim())) fail(`the persistence view's key reads "${said}"`);
-  if (!doc.includes(`"${said.trim()}"`)) fail(`the viewer's doc doesn't quote the key, "${said.trim()}"`);
+  const count = (await key.locator(".counted > span").first().innerText()).trim();
+  if (!doc.includes(`1 to ${count}`)) fail(`the viewer's doc doesn't quote the key, from 1 to ${count}`);
   await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
   await unfocus(page);
   await hintGone(page);
@@ -970,7 +951,7 @@ async function converter(page: Page, face: Face): Promise<void> {
   // Wide enough for the list to stand beside the plot.
   await page.setViewportSize({ width: 960, height: 600 });
   await settled(view);
-  await still(page, [page.locator(".bar:has(#bar-open)"), page.locator("#stage")], f("convert"));
+  await still(page, page.locator("#stage"), f("convert"));
 
   // SWDIO moved later by its grip, then SWCLK's start trimmed by its bar.
   await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
@@ -1034,12 +1015,13 @@ async function workedExample(page: Page, face: Face): Promise<void> {
   if (Math.round(end - start) !== 192) fail(`the view opens ${end - start} ticks wide, not 192 ns`);
   const said = await card(view).innerText();
   for (const quote of ["3 packets", "28.412491163 s 128 ns"]) if (!said.replace(/\s+/g, " ").includes(quote)) fail(`the shelf opens without "${quote}": ${JSON.stringify(said)}`);
-  const line = view.locator('[part="record-line"]');
-  if (await line.isVisible()) fail(`the view opens saying "${await line.innerText()}" over the plot`);
+  const cjtagName = view.locator(".track-name > button.name").and(view.getByRole("button", { name: "cJTAG", exact: true }));
+  /** What its name says on hover of the decode record, and of the pass. */
+  const recorded = async () => ((await cjtagName.getAttribute("title")) ?? "").split("\n").slice(1);
+  if ((await recorded()).length > 0) fail(`the view opens with cJTAG saying "${(await recorded()).join(" ")}"`);
   await still(page, page.locator("#view"), f("opened"));
 
   // The cJTAG track's dialog: decoded from the record.
-  const cjtagName = view.locator(".track-name > button.name").and(view.getByRole("button", { name: "cJTAG", exact: true }));
   await cjtagName.click();
   const dialog = view.locator("dialog.decoder-dialog");
   await dialog.waitFor();
@@ -1052,7 +1034,7 @@ async function workedExample(page: Page, face: Face): Promise<void> {
   // so the window draws exact at once, and the pass from the start gives the counts.
   await tdo.fill("100 ns");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await line.waitFor();
+  await page.waitForFunction((v) => (v as unknown as { decoders: { from: string }[] }).decoders.some((d) => d.from !== "record"), await view.elementHandle());
   await settled(view);
   const checkFrame = async () => {
     if ((await selected()) !== "cjtag/frame/28412491163" || !(await card(view).innerText()).includes("3 packets")) {
@@ -1071,26 +1053,27 @@ async function workedExample(page: Page, face: Face): Promise<void> {
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
   await page.waitForTimeout(300);
-  const decoding = await line.innerText();
-  if (!/^cJTAG: decoding from the start, \d+ %, as the decode record was made for other settings$/.test(decoding)) fail(`the line over the plot reads "${decoding}"`);
+  const [record, going] = await recorded();
+  if (record !== "Its items from the decode record, its counts from the pass, as the decode record was made for other settings.") fail(`cJTAG's name says "${record}" on hover`);
+  if (!/^decoding, \d+ %: /.test(going)) fail(`cJTAG's name says "${going}" of its pass`);
   await still(page, page.locator("#view"), f("changed"));
 
   // The same frame stays selected when the view returns to the record.
   await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
-  await view.locator('[part~="toolbar-menu-button"]').click();
-  await view.getByRole("menuitem", { name: "Use the recording's settings" }).click();
-  await line.waitFor({ state: "hidden" });
+  await page.locator("#name").click();
+  await page.locator("#entries").getByRole("button", { name: "Use the recording's settings" }).click();
+  await page.waitForFunction((v) => (v as unknown as { decoders: { from: string }[] }).decoders.every((d) => d.from === "record"), await view.elementHandle());
   await settled(view);
   await checkFrame();
   const apart = (await view.evaluate((v) => (v as unknown as { decoders: { id: string; from: string }[] }).decoders)).filter((d) => d.from !== "record");
   if (apart.length) fail(`back on the recording's settings, ${apart.map((d) => d.id).join(", ")} don't take the record whole`);
-  // The whole view in the window, its ⋯ menu open over it.
+  // The whole view in the window, its name's sheet open over it.
   const foot = await page.locator("#view").evaluate((e) => e.getBoundingClientRect().bottom + scrollY);
   await page.setViewportSize({ width: VIEWPORT.width, height: Math.max(VIEWPORT.height, Math.ceil(foot) + 16) });
   await page.evaluate(() => scrollTo(0, 0));
   await page.waitForTimeout(300);
-  await view.locator('[part~="toolbar-menu-button"]').click();
-  const mine = view.getByRole("menuitem", { name: "Use my settings" });
+  await page.locator("#name").click();
+  const mine = page.locator("#entries").getByRole("button", { name: "Use my settings" });
   await mine.waitFor();
   await page.mouse.move(...(await (async () => { const b = await boxOf(mine); return [b.x + b.width / 2, b.y + b.height / 2] as const; })()));
   await page.waitForTimeout(400);

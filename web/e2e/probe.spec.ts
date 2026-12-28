@@ -370,20 +370,17 @@ test("in a tall view scrolled so its far edge is off screen, the label stays on 
   await expect(probe(view)).toBeVisible();
 });
 
-test("in a tall row whose top has scrolled under the stuck toolbar, the label stays under the toolbar", async ({ page }) => {
+test("in a tall row whose top has scrolled under the strip, the label stays under the strip and its axis", async ({ page }) => {
   await page.goto(TALL);
   const view = page.locator("#v");
   // The capture's pause, from 1,776,000 to 2,000,000 ticks, takes most of the plot's width.
   await settle(view, 1_700_000, 2_060_000);
-  // V, the first row, its top scrolled 100 px past the strip's foot, the toolbar and the strip stuck
-  // at the window's top over it.
+  // V, the first row, its top scrolled 100 px past the strip's foot, the strip kept at the window's
+  // top over it.
   const plot = (await view.locator(".plot").boundingBox())!;
-  const bar = (await view.locator(".toolbar").boundingBox())!;
-  const { height } = (await view.locator(".over").boundingBox())!;
-  await scrollPage(page, plot.y - bar.height - height + 100);
-  expect((await view.locator(".toolbar").boundingBox())!.y).toBe(0);
-  const foot = bar.height + height;
-  expect((await view.locator(".over").boundingBox())!.y + height).toBeCloseTo(foot, 0);
+  const { height: foot } = (await view.locator(".over").boundingBox())!;
+  await scrollPage(page, plot.y - foot + 100);
+  expect((await view.locator(".over").boundingBox())!.y).toBe(0);
   // The pointer in V, just under the axis kept under the strip and just past the pause, which
   // leaves room for the label at its height: that would reach up over the axis.
   await page.mouse.move(await xOf(view, 2_006_000), foot + 24 + 4);

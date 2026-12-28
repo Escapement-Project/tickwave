@@ -1,4 +1,4 @@
-// The marks the view's foot and lists stand beside their words, drawn in the text's colour.
+// The marks the view's corner, foot and lists stand beside their words, drawn in the text's colour.
 
 const PATHS = {
   find: "M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9zM10.4 10.4 14 14",
@@ -33,6 +33,15 @@ const PATHS = {
   edit: "M3 13l.8-3.2L10.6 3 13 5.4l-6.8 6.8zM9.3 4.3l2.4 2.4",
   bin: "M3 4.5h10M6.4 4.5V2.9h3.2v1.6M4.4 4.5l.6 9h6l.6-9",
   expected: "M4.8 4.8l6.4 6.4M11.2 4.8l-6.4 6.4M1.8 8h12.4",
+  back: "M6.5 3 3 6.5 6.5 10M3 6.5h6.2a3.6 3.6 0 0 1 0 7.2H7",
+  forward: "M9.5 3 13 6.5 9.5 10M13 6.5H6.8a3.6 3.6 0 0 0 0 7.2H9",
+  whole: "M2 3v10M14 3v10M4.5 8h7M6.7 5.7 4.4 8l2.3 2.3M9.3 5.7 11.6 8l-2.3 2.3",
+  fold: "M1.5 12h4V4h5v8h4M1.5 12h5.6V4h1.8v8h5.6",
+  send: "M8 10V2M5 4.8 8 1.9l3 2.9M4.8 7.2H3v6.6h10V7.2h-1.8",
+  link: "M6.6 9.4a2.7 2.7 0 0 0 3.8 0l2.4-2.4A2.7 2.7 0 0 0 9 3.2L7.9 4.3M9.4 6.6a2.7 2.7 0 0 0-3.8 0L3.2 9A2.7 2.7 0 0 0 7 12.8l1.1-1.1",
+  file: "M4 1.8h5.4L12.8 5v9.2H4zM9.2 1.8V5.2h3.6",
+  ready: "M3 8.4 6.4 12 13 4.4",
+  keyboard: "M1.8 4h12.4v8H1.8zM4.6 6.8h.01M8 6.8h.01M11.4 6.8h.01M5.2 9.5h5.6",
 } as const;
 
 export type IconName = keyof typeof PATHS;
