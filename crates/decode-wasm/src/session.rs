@@ -1313,7 +1313,8 @@ impl Session {
 
     /// The entries of the view's foot, in their order (`foot`), beside `notes` notes that a reader
     /// may add to where they `may_write`: what each `opens`, a decoder's with its `analysis`' place,
-    /// its `name`, whether its list is of `text`, and its `count`, null where nobody counts it, else
+    /// its `name` and what a single `one` is called where that is another word, whether its list is
+    /// of `text`, and its `count`, null where nobody counts it, else
     /// what it `says`, the `widest` it may come to say, and whether it still `grows`.
     pub fn foot(&mut self, notes: usize, may_write: bool) -> Json {
         let entries = foot(Some(&mut self.running), notes, may_write);
@@ -1327,7 +1328,7 @@ impl Session {
             let count = e.count.map(
                 |c| json!({"says": c.says, "widest": c.widest, "grows": c.grows}),
             );
-            json!({"opens": opens, "analysis": analysis, "name": e.name, "count": count, "text": e.text})
+            json!({"opens": opens, "analysis": analysis, "name": e.name, "one": e.one, "count": count, "text": e.text})
         });
         Json::Array(entries.collect())
     }

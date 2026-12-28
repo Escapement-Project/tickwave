@@ -128,3 +128,27 @@ fn a_hidden_channel_comes_back_from_the_rows_end() {
     scene.quiet();
     assert!(node(&mut scene, "Height of SWDIO").height() >= 0.0);
 }
+
+/// The foot says one note as one, in the room that more of them take.
+#[test]
+fn the_foot_says_a_single_note_as_one() {
+    let with = |notes: u32| {
+        let dir = tempfile::tempdir().unwrap();
+        let recording = dir.path().join("capture.tickwave");
+        std::fs::copy(fixture("identify-swd.tickwave"), &recording).unwrap();
+        let head = format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{CONTENT}\"\n");
+        let note = |n| format!("[[annotation]]\nid = \"n{n}\"\nstart = {n}\n");
+        let all: String = (1..=notes).map(note).collect();
+        std::fs::write(sidecar::beside(&recording), head + &all).unwrap();
+        let mut scene = Scene::open(recording, None, vec2(1440.0, 900.0));
+        scene.catalogued();
+        scene.quiet();
+        let nodes = scene.seen().0;
+        let entry = nodes.iter().find(|n| n.label.contains(" note"));
+        let entry = entry.expect("an entry for the notes");
+        (entry.label.clone(), entry.rect)
+    };
+    let (one, two) = (with(1), with(2));
+    assert_eq!([&*one.0, &*two.0], ["1 note", "2 notes"]);
+    assert_eq!(one.1, two.1);
+}

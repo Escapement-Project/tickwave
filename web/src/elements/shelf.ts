@@ -522,7 +522,7 @@ export class Shelf {
     this.#parted ||= partial;
     const own = { fault: false, done: null };
     const find: Entry = { key: "find", icon: "find", name: "find", count: null, ...own };
-    const noted: Entry[] = notes > 0 || h.mayWrite() ? [{ key: "notes", icon: "notes", name: "notes", count: { says: partial ? `${n}+` : n, widest: this.#parted ? `${n}+` : n, grows: false }, ...own }] : [];
+    const noted: Entry[] = notes > 0 || h.mayWrite() ? [{ key: "notes", icon: "notes", name: "notes", one: "note", count: { says: partial ? `${n}+` : n, widest: this.#parted ? `${n}+` : n, grows: false }, ...own }] : [];
     const name = h.marksName();
     const marks: Entry[] = name === null ? [] : [{ key: "marks", icon: "marks", name, count: null, ...own }];
     const foot = d?.foot;
@@ -538,7 +538,7 @@ export class Shelf {
         if (f.opens === "errors") {
           const done = errors && !errors.over ? Math.min(1, errors.at / h.length()) : null;
           const more = errors?.expected ? `${errors.expected.toLocaleString("en-US")} more are expected` : null;
-          return [{ key: "errors", icon: "errors", name: f.name, count: f.count, fault: (errors?.found ?? 0) > 0, done, more }];
+          return [{ key: "errors", icon: "errors", name: f.name, one: f.one, count: f.count, fault: (errors?.found ?? 0) > 0, done, more }];
         }
         const a = analyses[f.analysis ?? -1];
         // One that reads text says what it holds in its lines, not how many bytes: but for none.

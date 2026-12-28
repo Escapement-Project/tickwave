@@ -602,7 +602,7 @@ test("a wrong parity among a hundred expected NAKs is one press of N away", asyn
   await expect.poll(() => foot(view), { timeout: 20_000 }).toBe("101 errors");
   await openList(view, "errors");
   await list(view).getByRole("button", { name: "Expect these: No answer from 0x48" }).click();
-  await expect.poll(() => foot(view)).toBe("1 errors, 100 more are expected");
+  await expect.poll(() => foot(view)).toBe("1 error, 100 more are expected");
   await view.locator(".plot").press("n");
   await expect.poll(async () => (await item(view))?.citation ?? null).toMatch(/^tx\//);
   await expect(details(view).locator(".heading")).toHaveText("Parity wrong");
@@ -618,7 +618,7 @@ test("what is expected stays so as a decoder is added and as its recording is op
   await list(view).getByRole("button", { name: "Expect these: No answer from 0x48" }).click();
   await expect(list(view).locator(".none")).toHaveText("None but the 100 you expect.");
   await view.evaluate((v, r) => void ((v as unknown as Viewer).recipe = r), `${FAULTY}\n${BUS}`);
-  await expect.poll(() => foot(view), { timeout: 20_000 }).toBe("1 errors, 100 more are expected");
+  await expect.poll(() => foot(view), { timeout: 20_000 }).toBe("1 error, 100 more are expected");
   // The same bytes at another address are another recording's.
   for (const [src, says] of [["?other", "100 errors"], ["", "0 errors, 100 more are expected"]]) {
     await view.evaluate((v, src) => v.setAttribute("src", `../../fixtures/naks.tickwave${src}`), src);

@@ -13,18 +13,22 @@ import { entry, openList, shelf } from "./shelf.ts";
 import { fours, saleaeAnalog } from "../test/saleae.ts";
 import { FONTS, addTall } from "./fonts.ts";
 
-/** Holds each count, period and analog statistic read back by `ms`, so the readout waits for them. */
-async function holdCounts(page: Page, ms: number): Promise<void> {
-  await page.evaluate((ms) => {
+/** Holds each count, period and analog statistic read back, so the readout waits for them, until the
+ * function returned is called. */
+async function holdCounts(page: Page): Promise<() => Promise<void>> {
+  await page.evaluate(() => {
     const post = Worker.prototype.postMessage;
+    const w = window as unknown as { counts: Promise<void>; letCounts(): void };
+    w.counts = new Promise((resolve) => (w.letCounts = resolve));
     Worker.prototype.postMessage = function (this: Worker, m: unknown, ...rest: unknown[]) {
       const msg = m as { op?: string; requests?: { op?: string }[] };
       const ops = msg?.op === "batch" ? (msg.requests ?? []).map((r) => r?.op) : [msg?.op];
       const send = () => (post as (...a: unknown[]) => void).call(this, m, ...rest);
-      if (ops.some((op) => op === "edgeCount" || op === "periods" || op === "edges" || op === "statistics")) setTimeout(send, ms);
+      if (ops.some((op) => op === "edgeCount" || op === "periods" || op === "edges" || op === "statistics")) void w.counts.then(send);
       else send();
     };
-  }, ms);
+  });
+  return () => page.evaluate(() => (window as unknown as { letCounts(): void }).letCounts());
 }
 
 /** Every height the readout and each of its lines take from here on, in order, to the
@@ -93,10 +97,13 @@ async function select(page: Page, view: Locator, from: number, to: number): Prom
 
 test("a selection's readout keeps each line's height from the first it shows, while its counts and periods are worked out and once they are", async ({ page }) => {
   const view = await ready(page);
-  await holdCounts(page, 400);
+  const letGo = await holdCounts(page);
   await select(page, view, 0.45, 0.8);
   await openList(view, "marks");
   await watch(view);
+  await expect(view.locator(".readout .line")).toHaveCount(3);
+  await expect.poll(async () => (await seen(view)).lines[0]?.length).toBe(3);
+  await letGo();
   await expect(view.locator(".readout select")).toHaveCount(1, { timeout: 10_000 });
   await expect(view.locator(".readout")).toContainText("median");
   const all = await seen(view);
@@ -328,7 +335,7 @@ for (const width of [1280, 390]) {
   test(`at ${width}, a selection reads each analog channel's statistics on a line of its own, which keeps its height and its figures' places as they come and as the selection changes`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1200 });
     const view = await ready(page, "fixtures/energy.tickwave");
-    await holdCounts(page, 400);
+    const letGo = await holdCounts(page);
     await select(page, view, 0.45, 0.55);
     await openList(view, "marks");
     await watch(view);
@@ -336,6 +343,7 @@ for (const width of [1280, 390]) {
     await expect(lines).toHaveCount(3);
     await expect.poll(() => words(lines.nth(1)), { timeout: 10_000 }).toContain("charge …");
     const waiting = await places(view);
+    await letGo();
     const figures = /samples [\d,]+ min [^…]* mean [^…]* max [^…]* (integral|charge|energy) [^…]*$/;
     for (const l of await lines.all()) await expect.poll(() => words(l), { timeout: 10_000 }).toMatch(figures);
     await expect.poll(() => words(lines.nth(1)), { timeout: 10_000 }).toMatch(/^I samples \d+ min 1\.\d+ mA mean 1\.\d+ mA max 1\.\d+ mA charge \d\.\d+ µC$/);
