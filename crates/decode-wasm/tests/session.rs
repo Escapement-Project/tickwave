@@ -5147,8 +5147,8 @@ fn a_list_says_where_its_rows_lie_and_the_stretch_they_share() {
     assert_eq!(s.list_spans(9, &[], false, true), Vec::<f64>::new());
 }
 
-/// What a list too long to hold is drawn from adds up to what refused it, over the whole chain, and
-/// its rows to what the foot counts.
+/// What a list too long to hold is drawn from adds up to what refused it, and its rows to what the
+/// foot counts.
 #[test]
 fn a_list_too_long_to_hold_is_drawn_from_its_counts() {
     let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));

@@ -23,6 +23,7 @@ pub mod cite;
 mod foot;
 pub mod given;
 mod offers;
+mod part;
 pub mod persist;
 mod reads;
 mod search;
@@ -39,6 +40,7 @@ pub use search::{Common, Group, Hit, Search, SearchFor, SearchPlan};
 pub use walk::Walked;
 pub use wrongs::Wrongs;
 
+use crate::find::RowsOf;
 use crate::{Density, Labels, Reach, condition, driver_paint, time};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
 use escapement_tickwave_decode::record::{HOST_VERSION, Reading};
@@ -75,8 +77,9 @@ pub const WINDOW_ITEMS_AT_MOST: u64 = 50_000;
 /// cannot say how many items a window it has not reached holds, so a longer one waits for it.
 pub const AHEAD_AT_MOST: Duration = Duration::from_millis(10);
 
-/// The most items a span decoded for the List or the Text may hold, every analysis of its chain
-/// counted together: about 95 MB of a decode worker's memory, at the 650 bytes an item held that the
+/// The most items a span decoded for the List or the Text may hold: every analysis of its chain
+/// counted together, or of a longer one, the rows it shows (`Running::list_rows`).
+/// About 95 MB of a decode worker's memory, at the 650 bytes an item held that the
 /// 30 MHz session measured.
 pub const LIST_ITEMS_AT_MOST: u64 = 150_000;
 
@@ -184,10 +187,16 @@ fn pass_says(items: u64, done: Option<f64>) -> String {
 struct ListChain {
     tab: SpanFor,
     lane: usize,
+    /// What it is to show.
+    rows: RowsOf,
+    /// It is to have those alone, however few the chain holds.
+    alone: bool,
     axis: Range<i64>,
     span: Span,
     /// The window chain deriving it, once one does. Nothing draws it.
     chain: Option<WindowId>,
+    /// Its chain holds more than are decoded at once: what takes the kinds it shows out of that.
+    sift: Option<Search>,
     /// Where the chain is of summaries alone, which derives no window: its items that meet the
     /// span.
     summaries: Option<Store>,
@@ -367,6 +376,10 @@ pub struct Running {
     pub cites: Vec<cite::Cite>,
     /// The span decoded for the List or the Text, where one is.
     listing: Option<ListChain>,
+    /// The span that was listed before that one (`list_rows`).
+    behind: Option<ListChain>,
+    /// The rows read for a file of them, and their lane (`read_rows`).
+    through: Option<(usize, Search)>,
     /// The span a fold walks, where one does (`walk_span`).
     walk: Option<walk::Walk>,
     /// What a reader typed finds (`find_matches`) and the capture's errors (`find_errors`), by `SearchFor`,
@@ -387,6 +400,14 @@ pub struct Running {
     /// the decoder dialog adds is renamed apart from them (`tab_added`), and a recipe that takes
     /// one is refused (`recipe_changes`).
     generators: Vec<String>,
+}
+
+/// The names of `recording`'s digital channels.
+fn digital(recording: &Recording) -> Vec<String> {
+    (recording.channels().iter())
+        .filter(|c| matches!(c.kind, ChannelKind::Digital))
+        .map(|c| c.name.clone())
+        .collect()
 }
 
 /// The recording's decode record, as a view reads it.
@@ -597,17 +618,13 @@ impl Running {
             recipe,
             left_out,
         } = recipe.bind_rest(registry, &recording, &[], host);
-        let channels = (recording.channels().iter())
-            .filter(|c| matches!(c.kind, ChannelKind::Digital))
-            .map(|c| c.name.clone())
-            .collect();
         let mut r = Self {
             host: b.host,
             lanes: Vec::with_capacity(b.analyses.len()),
             chains: vec![],
+            channels: digital(&recording),
             recording,
             apart: None,
-            channels,
             budget: options.checkpoint_budget,
             ladders: options.ladders,
             list_at_most: options.list_at_most,
@@ -618,6 +635,8 @@ impl Running {
             skipped: vec![],
             cites: vec![],
             listing: None,
+            behind: None,
+            through: None,
             walk: None,
             searches: [None, None],
             expected: vec![],
@@ -1431,24 +1450,51 @@ impl Running {
             && self.lanes[l.lane].root == root
         {
             (l.chain, l.summaries, l.state) = (None, None, Listing::Waiting);
+            if let Some(s) = l.sift.take() {
+                self.retire_search(&s);
+            }
+        }
+        if (self.behind.as_ref()).is_some_and(|l| self.lanes[l.lane].root == root) {
+            self.drop_behind();
+        }
+        if (self.through.as_ref()).is_some_and(|(lane, _)| self.lanes[*lane].root == root) {
+            self.drop_rows();
         }
         self.walk_restarted(root);
         self.searches_restarted(root);
     }
 
-    /// Has lane `k`'s chain decode exactly `axis` for `tab`, in a window chain of its own that
-    /// nothing draws, in place of the span decoded before, whichever tab that was for. It waits for the pass where the
-    /// counts don't reach the span's end yet, and decodes nothing where they count more than
-    /// `DecodeOptions::list_at_most` items in it, every analysis of the chain together and parts
-    /// included.
+    /// Has lane `k`'s chain decode `axis` for `tab`, every item of it (`list_rows`).
     pub fn list_span(
         &mut self,
         tab: SpanFor,
         k: usize,
         axis: Range<i64>,
     ) -> Result<Listing, String> {
-        self.drop_list();
-        let root = self.lanes.get(k).ok_or(NO_SUCH_ANALYSIS)?.root;
+        let lane = self.lanes.get(k).ok_or(NO_SUCH_ANALYSIS)?;
+        let rows = RowsOf::every(k, lane.schema.kinds.len());
+        self.list_rows(tab, (rows, false), axis)
+    }
+
+    /// Has the chain of the lane that `rows` are of decode exactly `axis` for `tab`, in a window
+    /// chain of its own that nothing draws, in place of the span decoded before, whichever tab that
+    /// was for. It waits for the pass where the counts don't reach the span's end yet. Where they
+    /// count more than `DecodeOptions::list_at_most` items in it, every analysis of the chain
+    /// together and parts included, or where `alone`, it keeps `rows`, and what their labels name;
+    /// and where those are more too, it decodes nothing. A span that was listed stays
+    /// (`behind_store`), for a view to show until this one is, and lets it go (`drop_behind`).
+    pub fn list_rows(
+        &mut self,
+        tab: SpanFor,
+        (rows, alone): (RowsOf, bool),
+        axis: Range<i64>,
+    ) -> Result<Listing, String> {
+        if self.listed() == Some(Listing::Listed) {
+            self.drop_behind();
+            self.behind = self.listing.take();
+        }
+        self.drop_listing();
+        let root = self.lanes.get(rows.lane).ok_or(NO_SUCH_ANALYSIS)?.root;
         let map = self.lanes[root].map;
         let span = Span {
             start: map.first_at(axis.start),
@@ -1456,10 +1502,13 @@ impl Running {
         };
         self.listing = Some(ListChain {
             tab,
-            lane: k,
+            lane: rows.lane,
+            rows,
+            alone,
             axis,
             span,
             chain: None,
+            sift: None,
             summaries: None,
             state: Listing::Waiting,
         });
@@ -1472,11 +1521,31 @@ impl Running {
         self.list_at_most
     }
 
-    /// Lets the span of `list_span` go, its chain retired.
+    /// Whether the List's span has the rows alone that it was asked for, each without its elements.
+    pub fn list_sifts(&self) -> bool {
+        self.listing.as_ref().is_some_and(|l| l.sift.is_some())
+    }
+
+    /// Lets the span of `list_span` go, its chain retired, and the one before it.
     pub fn drop_list(&mut self) {
-        if let Some(id) = self.listing.take().and_then(|l| l.chain) {
-            self.host.retire(id);
-        }
+        self.drop_listing();
+        self.drop_behind();
+    }
+
+    fn drop_listing(&mut self) {
+        let gone = self.listing.take();
+        gone.iter().for_each(|l| self.retire_list(l));
+    }
+
+    /// Lets go of the span that was listed before.
+    pub fn drop_behind(&mut self) {
+        let gone = self.behind.take();
+        gone.iter().for_each(|l| self.retire_list(l));
+    }
+
+    fn retire_list(&mut self, l: &ListChain) {
+        l.sift.iter().for_each(|s| self.retire_search(s));
+        l.chain.into_iter().for_each(|id| self.host.retire(id));
     }
 
     /// What the tab a span is decoded for says of it in place of its rows, its items `read` through
@@ -1491,6 +1560,12 @@ impl Running {
     /// Where the span of `list_span` stands; none where there is none.
     pub fn listed(&self) -> Option<Listing> {
         let l = self.listing.as_ref()?;
+        if let Some(s) = &l.sift {
+            return Some(match s.over() {
+                true => Listing::Listed,
+                false => Listing::Decoding(s.share()),
+            });
+        }
         let (Listing::Decoding(_), Some(id)) = (l.state, l.chain) else {
             return Some(l.state);
         };
@@ -1507,12 +1582,30 @@ impl Running {
     }
 
     /// Lane `k`'s items over the List's span, once it is decoded: none before, or for a lane of
-    /// another chain.
+    /// another chain. Those of the kinds it shows alone (`list_sifts`) are there as they come, in
+    /// order of time, and for its own lane, each without its elements.
     pub fn listed_store(&self, k: usize) -> Option<&Store> {
-        let l = self
-            .listing
-            .as_ref()
-            .filter(|l| l.state == Listing::Listed)?;
+        self.store_listed(self.listing.as_ref()?, k)
+    }
+
+    /// `listed_store`, where it has every item of its span, each whole.
+    fn listed_whole(&self, k: usize) -> Option<&Store> {
+        let sifts = self.listing.as_ref()?.sift.is_some();
+        self.listed_store(k).filter(|_| !sifts)
+    }
+
+    /// `listed_store`, of the span that was listed before.
+    pub fn behind_store(&self, k: usize) -> Option<&Store> {
+        self.store_listed(self.behind.as_ref()?, k)
+    }
+
+    fn store_listed<'a>(&'a self, l: &'a ListChain, k: usize) -> Option<&'a Store> {
+        if let Some(s) = &l.sift {
+            return s.kept(k);
+        }
+        if l.state != Listing::Listed {
+            return None;
+        }
         if let Some(s) = &l.summaries {
             return (l.lane == k).then_some(s);
         }
@@ -1564,7 +1657,8 @@ impl Running {
             return Ok(());
         };
         // One Decoding with no chain yet waits for a read.
-        if !matches!(l.state, Listing::Waiting | Listing::Decoding(_)) || l.chain.is_some() {
+        let begun = l.chain.is_some() || l.sift.is_some();
+        if begun || !matches!(l.state, Listing::Waiting | Listing::Decoding(_)) {
             return Ok(());
         }
         let (k, axis, span) = (l.lane, l.axis.clone(), l.span);
@@ -1594,8 +1688,16 @@ impl Running {
         let Some(items) = self.list_items(root, &axis, span) else {
             return Ok(());
         };
-        if items > self.list_at_most {
-            self.listing.as_mut().expect("the List's span").state = Listing::TooMany(items);
+        if l.alone || items > self.list_at_most {
+            let shown = self.rows_held(&l.rows, &axis);
+            let mut sift = (shown <= self.list_at_most).then(|| self.sift(&l.rows, axis));
+            // Begun at once, for its host may have no other step to take.
+            (sift.iter_mut()).for_each(|s| self.go_on(s, Self::derives_window));
+            let l = self.listing.as_mut().expect("the List's span");
+            match sift {
+                Some(_) => l.sift = sift,
+                None => l.state = Listing::TooMany(shown),
+            }
             return Ok(());
         }
         let derived = match self.derive_chain(root, span) {
@@ -1613,6 +1715,13 @@ impl Running {
     /// end, its summaries closed as a drawn chain's are.
     fn list_step(&mut self) -> Result<(), String> {
         self.list_on()?;
+        let sifting = self.listing.as_mut().and_then(|l| l.sift.take());
+        if let Some(mut s) = sifting {
+            if !s.over() {
+                self.go_on(&mut s, Self::derives_window);
+            }
+            self.listing.as_mut().expect("the List's span").sift = Some(s);
+        }
         let Some(l) = &self.listing else {
             return Ok(());
         };
@@ -2066,6 +2175,7 @@ impl Running {
         if let Err(why) = self.walk_step() {
             self.walk_failed(why);
         }
+        self.rows_step();
         self.search_step(SearchFor::Find);
         self.search_step(SearchFor::Errors);
         self.look_on() || swapped || cited
@@ -2552,7 +2662,7 @@ impl Running {
     pub fn item_in(&self, k: usize, window: &Range<i64>, id: &Id) -> Option<&Item> {
         let summaries = self.summaries_of(k).map(Store::items);
         shown_item(self.source(k, window).items, summaries, id)
-            .or_else(|| self.listed_store(k)?.items().get(id))
+            .or_else(|| self.listed_whole(k)?.items().get(id))
     }
 
     /// Whether lane `k` still waits on a chain deriving a span that holds `window`: its root's
@@ -3488,6 +3598,250 @@ inputs = { transfers = { analysis = "wire" } }
         let held = items.len() as u64;
         assert_eq!(listed(held).listed(), Some(Listing::Listed));
         assert_eq!(listed(held - 1).listed(), Some(Listing::TooMany(held)));
+    }
+
+    /// Where a span's chain holds more than the List decodes, it has the kinds it shows alone, taken
+    /// a piece at a time: each item as a decode of it all gives it, saying what it says there, and
+    /// there as soon as its piece is, but without its elements. Those too are no more than the limit.
+    #[test]
+    fn the_list_keeps_the_kinds_it_shows_of_a_chain_too_long() {
+        let stacked = format!(
+            "{WIRE}\n[[decode]]\nid = \"adi\"\ndecoder = \"adiv5\"\nversion = 1\n\
+             inputs = {{ transfers = {{ analysis = \"wire\" }} }}\n"
+        );
+        let bound = |most: u64| {
+            let recipe = Recipe::parse(&stacked).unwrap();
+            let registry = escapement_tickwave_decoders::recipe::registry();
+            let options = DecodeOptions {
+                list_at_most: most,
+                ..DecodeOptions::default()
+            };
+            Running::bind(&swd_open, &registry, &recipe, &options).unwrap()
+        };
+        let settle = |r: &mut Running| while r.host.step().unwrap() | r.after_step() {};
+        let says = |r: &Running, k: usize, rows: &RowsOf| -> Vec<String> {
+            let (lane, items) = (&r.lanes[k], r.listed_store(k).unwrap().items());
+            let of = items.values().filter(|i| rows.kinds.contains(&i.id.kind));
+            of.map(|i| {
+                let words = crate::heading(&lane.schema, &lane.labels, items, i);
+                let mut item = i.clone();
+                item.seqs = vec![];
+                format!("{words} {item:?}")
+            })
+            .collect()
+        };
+        let mut whole = bound(u64::MAX);
+        let all = 0..whole.recording.length();
+        whole.list_span(SpanFor::List, 0, all.clone()).unwrap();
+        settle(&mut whole);
+        for k in 0..2 {
+            let schema = whole.lanes[k].schema.clone();
+            let of = |row: usize| {
+                let kinds = (0..schema.kinds.len()).map(|n| KindId(n as u16));
+                kinds
+                    .filter(|id| schema.kind(*id).unwrap().row == row)
+                    .collect::<Vec<_>>()
+            };
+            let rows = RowsOf {
+                lane: k,
+                kinds: of(schema.lead),
+                marked: false,
+            };
+            let want = says(&whole, k, &rows);
+            let held = whole.rows_held(&rows, &all);
+            assert_eq!(held, want.len() as u64);
+
+            let mut r = bound(held);
+            settle(&mut r);
+            r.list_rows(SpanFor::List, (rows.clone(), false), all.clone())
+                .unwrap();
+            assert!(r.list_sifts());
+            let mut grew = 0;
+            while r.host.step().unwrap() | r.after_step() {
+                let now = r.listed_store(k).map_or(0, |s| s.items().len());
+                grew += usize::from(now > 0 && r.listed() != Some(Listing::Listed));
+            }
+            assert_eq!(r.listed(), Some(Listing::Listed));
+            assert!(grew > 0, "some are there before all are");
+            assert_eq!(says(&r, k, &rows), want);
+            let kept = r.listed_store(k).unwrap().items().len();
+            // Its bits and phases are none of a transfer list's rows.
+            assert!(k > 0 || kept < whole.listed_store(k).unwrap().items().len());
+            assert!(r.listed_store(1 - k).is_none());
+
+            // Decoded again, it takes them again.
+            r.rebind(0, &[]).unwrap();
+            assert_eq!(r.listed(), Some(Listing::Waiting));
+            settle(&mut r);
+            assert_eq!(says(&r, k, &rows), want);
+            r.drop_list();
+            assert!(r.listed_store(k).is_none() && r.behind_store(k).is_none());
+
+            let mut r = bound(held - 1);
+            settle(&mut r);
+            r.list_rows(SpanFor::List, (rows.clone(), false), all.clone())
+                .unwrap();
+            assert_eq!(r.listed(), Some(Listing::TooMany(held)));
+        }
+    }
+
+    /// While they are still being counted, a list asks for no rows past where the count has come.
+    #[test]
+    fn rows_are_asked_for_no_further_than_they_are_counted() {
+        let (mut r, _) = swd();
+        let all = 0..r.recording.length();
+        let rows = RowsOf::every(0, r.lanes[0].schema.kinds.len());
+        let mut under_way = 0;
+        loop {
+            let lane = &r.lanes[0];
+            let come = lane.map.axis_saturating(r.host.consumed(lane.id));
+            if r.done(0).is_some() && come > 0 {
+                let span = r.rows_span(&rows, &all, 0..u64::MAX);
+                assert!(span.end <= come.max(1), "{span:?} past {come}");
+                under_way += 1;
+            }
+            if !(r.host.step().unwrap() | r.after_step()) {
+                break;
+            }
+        }
+        assert!(under_way > 0, "counted in one step");
+        assert_eq!(r.rows_span(&rows, &all, 0..u64::MAX).end, all.end);
+    }
+
+    /// A span's rows, alone or marked alone, are those that a decode of it all has there, but for
+    /// what is open where the span ends; and read through for a file, they are all of them once.
+    #[test]
+    fn rows_taken_a_span_at_a_time_are_those_of_the_whole() {
+        let bound = || {
+            let (mut r, _) = swd();
+            while r.host.step().unwrap() | r.after_step() {}
+            r
+        };
+        let mut whole = bound();
+        let all = 0..whole.recording.length();
+        whole.list_span(SpanFor::List, 0, all.clone()).unwrap();
+        while whole.host.step().unwrap() | whole.after_step() {}
+        let map = whole.lanes[0].map;
+        let bare = |item: &Item| {
+            let mut item = item.clone();
+            item.seqs = vec![];
+            format!("{item:?}")
+        };
+        for (lead, marked) in [(true, false), (false, false), (false, true)] {
+            let schema = &whole.lanes[0].schema;
+            let mut rows = RowsOf::every(0, schema.kinds.len());
+            let leads = |id: &KindId| schema.kind(*id).unwrap().row == schema.lead;
+            rows.kinds.retain(|id| !lead || leads(id));
+            rows.marked = marked;
+            let of =
+                |i: &&Item| rows.kinds.contains(&i.id.kind) && (!marked || crate::condition(i));
+            let items = whole.listed_store(0).unwrap().items();
+            let every: Vec<&Item> = items.values().filter(of).collect();
+            assert_eq!(whole.rows_held(&rows, &all), every.len() as u64);
+            assert!(!every.is_empty() || marked, "{rows:?}");
+
+            let mut r = bound();
+            for numbers in [0..20, 40..70, 100..140, 160..175] {
+                let span = r.rows_span(&rows, &all, numbers);
+                (r.list_rows(SpanFor::List, (rows.clone(), true), span.clone())).unwrap();
+                while r.host.step().unwrap() | r.after_step() {}
+                assert_eq!(r.listed(), Some(Listing::Listed));
+                let has = |i: &&Item| span.contains(&map.axis_saturating(i.start));
+                let whole = |i: &&&Item| has(i) && map.axis_saturating(i.end.unwrap()) < span.end;
+                let want: Vec<String> = every.iter().filter(whole).map(|i| bare(i)).collect();
+                let got = r.listed_store(0).unwrap().items().values().filter(has);
+                let got: Vec<String> = got.filter(|i| i.status.is_some()).map(bare).collect();
+                for item in &want {
+                    assert!(got.contains(item), "{span:?}: {item}");
+                }
+                assert!(
+                    got.len() <= want.len() + 2,
+                    "{} for {}",
+                    got.len(),
+                    want.len()
+                );
+            }
+
+            r.read_rows(&rows, all.clone());
+            let (mut read, mut takes) = (vec![], 0);
+            loop {
+                let (some, share) = r.take_rows().unwrap();
+                takes += usize::from(!some.items().is_empty());
+                read.extend(some.items().values().map(bare));
+                if share == 1.0 {
+                    break;
+                }
+                assert!(r.host.step().unwrap() | r.after_step());
+            }
+            assert!(r.take_rows().is_none());
+            let want: Vec<String> = every.iter().map(|i| bare(i)).collect();
+            assert!(
+                read == want,
+                "{takes} takes: {} for {}",
+                read.len(),
+                want.len()
+            );
+        }
+    }
+
+    /// By the counts alone, each row's number is how many start before it, and its place is where
+    /// it lies; and a span of so many rows has those.
+    #[test]
+    fn the_counts_say_where_every_row_of_a_list_lies() {
+        let (mut r, _) = swd();
+        while r.host.step().unwrap() | r.after_step() {}
+        let all = 0..r.recording.length();
+        r.list_span(SpanFor::List, 0, all.clone()).unwrap();
+        while r.host.step().unwrap() | r.after_step() {}
+        let schema = r.lanes[0].schema.clone();
+        let of = |rows: &[usize]| -> RowsOf {
+            let every = (0..schema.kinds.len()).map(|n| KindId(n as u16));
+            RowsOf {
+                lane: 0,
+                kinds: every
+                    .filter(|id| rows.contains(&schema.kind(*id).unwrap().row))
+                    .collect(),
+                marked: false,
+            }
+        };
+        let every: Vec<usize> = (0..schema.rows.len()).collect();
+        for rows in [of(&[schema.lead]), of(&every)] {
+            let items = r.listed_store(0).unwrap().items().values();
+            let mut starts: Vec<i64> = items
+                .filter(|i| rows.kinds.contains(&i.id.kind))
+                .map(|i| r.lanes[0].map.axis_saturating(i.start))
+                .collect();
+            starts.sort_unstable();
+            assert!(r.rows_exact(&rows));
+            assert_eq!(r.rows_held(&rows, &all), starts.len() as u64);
+            for (n, &at) in starts.iter().enumerate() {
+                let bucket = r.bucket(0, at);
+                let before = starts.partition_point(|&t| t < bucket.start);
+                assert_eq!(r.rows_before(&rows, &all, at), before as u64);
+                assert_eq!(r.row_place(&rows, &all, n as u64), bucket, "{n}");
+            }
+            for part in [0..20, 30..60, starts.len() - 5..starts.len()] {
+                let span = r.rows_span(&rows, &all, part.start as u64..part.end as u64);
+                assert!(part.clone().all(|n| span.contains(&starts[n])), "{part:?}");
+                let has = starts.iter().filter(|t| span.contains(t)).count();
+                assert_eq!(has as u64, r.rows_held(&rows, &span));
+                assert!(has < 150, "{part:?}: {has}");
+            }
+        }
+        // A kind that shares its row with others isn't counted apart.
+        let shared = schema.kinds.iter().position(|kind| {
+            schema
+                .kinds
+                .iter()
+                .filter(|other| other.row == kind.row)
+                .count()
+                > 1
+        });
+        let alone = RowsOf {
+            kinds: vec![KindId(shared.unwrap() as u16)],
+            ..of(&[])
+        };
+        assert!(!r.rows_exact(&alone));
     }
 
     /// A change of an analysis the decode doesn't hold is refused, whatever it changes, and

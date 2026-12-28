@@ -304,11 +304,14 @@ impl Running {
         (p.at, p.deriving) = (end, None);
     }
 
+    pub(super) fn derives_window(&self) -> bool {
+        self.chains.iter().any(|c| c.pending.is_some())
+    }
+
     /// Whether a window that a view shows, or the List's span, is being derived. The host reads on
     /// for the newest chain first, so what a reader isn't looking at begins no piece meanwhile.
     pub(super) fn derives_shown(&self) -> bool {
-        self.chains.iter().any(|c| c.pending.is_some())
-            || matches!(self.listed(), Some(Listing::Decoding(_)))
+        self.derives_window() || matches!(self.listed(), Some(Listing::Decoding(_)))
     }
 
     /// Derives piece `p`'s next one towards `to` on the axis, where none is being derived and the

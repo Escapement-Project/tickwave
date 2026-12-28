@@ -4,6 +4,7 @@
 //! says changed. A store it has not read, or one whose log no longer reaches back to where it
 //! read, it reads `READ_AT_MOST` ids a frame, so no frame's work grows with the store.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, VecDeque};
 use std::ops::Bound::{Excluded, Included, Unbounded};
 use std::ops::Range;
@@ -295,6 +296,7 @@ impl Index {
             hidden,
             marked,
             met: None,
+            part: None,
         }
     }
 
@@ -354,7 +356,7 @@ impl Index {
         let mut after = lines.split_off(from);
         let aligned =
             |at: (Id, usize)| at.0 > last && after.binary_search_by(|l| l.at.cmp(&at)).is_ok();
-        let mut j = Joiner::new(schema, field);
+        let mut j = Joiner::new(Cow::Borrowed(schema), field);
         // Past its last taken in, the rest are other kinds', or wait to be read.
         let to = ids.last().copied().filter(|to| *to >= start);
         let items = to.map(|to| store.items().range(start..=to));
@@ -423,7 +425,7 @@ pub struct Meeting {
 /// Joins the text of one kind's items into lines: a newline ends a line, shown as `\n` with a carriage return
 /// before it dropped, and a line wraps at `LINE_AT_MOST` characters.
 struct Joiner<'a> {
-    schema: &'a Schema,
+    schema: Cow<'a, Schema>,
     /// The field holding it.
     field: FieldId,
     lines: Vec<Line>,
@@ -456,9 +458,18 @@ impl<'a> Lines<'a> {
         texts(schema)
             .map(|(kind, field)| Self {
                 kind,
-                joiner: Joiner::new(schema, field),
+                joiner: Joiner::new(Cow::Borrowed(schema), field),
             })
             .collect()
+    }
+
+    /// Those of `kind`, which hold on to `schema`: none where that declares it no text.
+    pub fn held(schema: &Schema, kind: KindId) -> Option<Lines<'static>> {
+        let (kind, field) = texts(schema).find(|(k, _)| *k == kind)?;
+        Some(Lines {
+            kind,
+            joiner: Joiner::new(Cow::Owned(schema.clone()), field),
+        })
     }
 
     /// The kind whose items it takes.
@@ -486,7 +497,7 @@ impl<'a> Lines<'a> {
 }
 
 impl<'a> Joiner<'a> {
-    fn new(schema: &'a Schema, field: FieldId) -> Self {
+    fn new(schema: Cow<'a, Schema>, field: FieldId) -> Self {
         Self {
             schema,
             field,
@@ -508,7 +519,7 @@ impl<'a> Joiner<'a> {
             id: item.id,
             n: 0,
             start: item.start,
-            doubted: doubted(self.schema, item),
+            doubted: doubted(&self.schema, item),
         };
         match item.field(self.field).map(|x| &x.value) {
             Some(&Value::Word { value, .. }) if skip == 0 => {
@@ -599,6 +610,8 @@ pub struct Shown<'a> {
     marked: bool,
     /// The window's items among them (`within`).
     met: Option<Meeting>,
+    /// Of all those, the rows alone at these places (`part`).
+    part: Option<Range<usize>>,
 }
 
 impl Shown<'_> {
@@ -607,6 +620,12 @@ impl Shown<'_> {
         window.before.retain(|&id| self.holds(id));
         window.after.retain(|&id| self.holds(id));
         self.met = Some(window);
+        self
+    }
+
+    /// Only its rows at `rows`, which count from the first of them.
+    pub fn part(mut self, rows: Range<usize>) -> Self {
+        self.part = Some(rows);
         self
     }
 
@@ -658,7 +677,8 @@ impl Shown<'_> {
 
     pub fn len(&self) -> usize {
         let (before, anchored, after) = self.runs();
-        before.len() + anchored.len() + after.len()
+        let all = before.len() + anchored.len() + after.len();
+        (self.part.as_ref()).map_or(all, |p| p.end.min(all).saturating_sub(p.start))
     }
 
     fn every(&self) -> usize {
@@ -675,6 +695,14 @@ impl Shown<'_> {
 
     /// The row `id` is shown in, if it is.
     pub fn row(&self, id: Id) -> Option<usize> {
+        let row = self.row_of_all(id)?;
+        match &self.part {
+            Some(part) => part.contains(&row).then(|| row - part.start),
+            None => Some(row),
+        }
+    }
+
+    fn row_of_all(&self, id: Id) -> Option<usize> {
         if !self.holds(id) {
             return None;
         }
@@ -689,6 +717,13 @@ impl Shown<'_> {
 
     /// The ids in `rows`.
     pub fn rows(&self, rows: Range<usize>) -> Vec<Id> {
+        let rows = match &self.part {
+            Some(part) => {
+                let at = |row: usize| part.start.saturating_add(row).min(part.end);
+                at(rows.start)..at(rows.end)
+            }
+            None => rows,
+        };
         let (before, anchored, after) = self.runs();
         let past = before.len() + anchored.len();
         // `rows` of the `len` rows from `at` on, counted from there.
@@ -1043,6 +1078,18 @@ mod tests {
         assert_eq!(shown.len(), met.len());
         for &id in &all {
             assert_eq!(shown.row(id), met.iter().position(|m| *m == id));
+        }
+        // And of those, some rows alone.
+        let part = met.len() / 3..met.len() - met.len() / 4;
+        let (some, all) = (index.shown(&hidden, only), &met[part.clone()]);
+        let some = (some.within(index.meeting(store, &map, &window))).part(part);
+        assert_eq!(some.rows(0..some.len()), all);
+        assert_eq!(
+            some.rows(1..3),
+            all.get(1..all.len().clamp(1, 3)).unwrap_or(&[])
+        );
+        for &id in &met {
+            assert_eq!(some.row(id), all.iter().position(|m| *m == id));
         }
         for a in [0, 1, met.len() / 2, met.len() + 1] {
             let b = a + rng.below(9) as usize;

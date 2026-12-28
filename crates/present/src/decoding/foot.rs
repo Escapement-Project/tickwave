@@ -205,7 +205,7 @@ impl Running {
             .filter(|l| self.lanes[l.lane].root == lane.root);
         (chain.map(|c| (drawn.items, c.axis.start)).into_iter())
             .chain(
-                self.listed_store(k)
+                self.listed_whole(k)
                     .zip(list)
                     .map(|(s, l)| (s.items(), l.axis.start)),
             )

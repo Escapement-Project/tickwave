@@ -14,7 +14,8 @@ use escapement_tickwave_decode::{Id, Span};
 use escapement_tickwave_present::{self as present, Line, wrapped};
 
 use super::act::Act;
-use super::list::View;
+use super::list::{Boxed, View};
+use super::long::{self, Goal, Long, Part, Rolled, Units};
 use super::rows::{Key as RowKey, Rows};
 use super::{Did, SIDE, Scene};
 use crate::controls::region;
@@ -49,17 +50,19 @@ pub(super) fn written(rows: &Rows<'_>, scene: &Scene<'_>, lane: usize) -> String
         .collect()
 }
 
-/// Draws `rows`, lines of analysis `lane`, in what `ui` has left; how tall they are.
+/// Draws the lines of analysis `lane` that `list` has in what `ui` has left; how tall they are.
 pub(super) fn show(
     ui: &mut Ui,
-    rows: &Rows<'_>,
+    list: &Boxed<'_>,
     lane: usize,
     view: &mut View,
     scene: &Scene<'_>,
     did: &mut Did,
 ) -> f32 {
-    let Rows::Lines { lines, .. } = *rows else {
-        return 0.0;
+    let rows = list.rows;
+    let lines = match rows {
+        Rows::Lines { lines, .. } => *lines,
+        _ => &[],
     };
     let p = scene.p;
     let width = |text: String| {
@@ -72,6 +75,16 @@ pub(super) fn show(
     let eight = width("\\xff".repeat(8));
     let columns = (room * 32.0 / eight).max(8.0) as usize;
     let wraps = wrapped(lines, columns);
+    if let Some((long, part)) = &list.long {
+        return rolls(
+            ui,
+            (list, long, part.as_ref()),
+            (lane, words, &wraps, columns),
+            view,
+            scene,
+            did,
+        );
+    }
     let tall = ui.available_height();
     let mut scroll = ScrollArea::vertical().auto_shrink(false).id_salt("lines");
     let most = (wraps.len() as f32 * LINE - tall).max(0.0);
@@ -98,6 +111,66 @@ pub(super) fn show(
     });
     (view.offset, view.height) = viewed;
     wraps.len() as f32 * LINE
+}
+
+/// `show`, of a `long` list that has a `part` of its lines: those `wraps` of them, `columns` wide,
+/// from `words` on.
+fn rolls(
+    ui: &mut Ui,
+    (list, long, part): (&Boxed<'_>, &Long, Option<&Part>),
+    (lane, words, wraps, columns): (usize, f32, &[(usize, usize)], usize),
+    view: &mut View,
+    scene: &Scene<'_>,
+    did: &mut Did,
+) -> f32 {
+    let lines = match list.rows {
+        Rows::Lines { lines, .. } => *lines,
+        _ => &[],
+    };
+    if std::mem::take(&mut view.places) {
+        view.reel.goal = Some(Goal::Time(scene.window.start));
+    }
+    let mut reel = std::mem::take(&mut view.reel);
+    let focus = std::mem::take(&mut view.focus);
+    let units = Units {
+        len: wraps.len(),
+        tall: LINE,
+        start: &|k| list.rows.start(wraps[k].0, scene).unwrap_or(long.of.start),
+        unit: &|k| Some((list.rows.key(wraps[k].0)?, wraps[k].1)),
+        place: &|(key, from)| {
+            let k = list.rows.place(key)?;
+            let past = wraps.partition_point(|&(line, at)| (line, at) <= (k, from));
+            past.checked_sub(1)
+        },
+    };
+    let salt = ("the text", lane);
+    region(ui, salt, (Role::ScrollView, "Lines"), |ui, _, focused| {
+        let tall = ui.available_height();
+        match focused.then(|| scrolled(ui, tall)).flatten() {
+            Some(f32::INFINITY) => reel.goal = Some(Goal::Last),
+            Some(f32::NEG_INFINITY) => reel.goal = Some(Goal::First),
+            Some(by) => reel.by(f64::from(by / LINE)),
+            None => {}
+        }
+        let mut pressed = focus;
+        reel.roll(
+            ui,
+            scene,
+            (long, part),
+            &units,
+            &mut |ui, rolled| match rolled {
+                Rolled::There(k) => {
+                    let (at, from) = wraps[k];
+                    let part = from..from + columns;
+                    pressed |= line(ui, (lane, &lines[at], part), words, scene, did);
+                }
+                Rolled::Counted(time) => long::counted(ui, scene, SIDE, time),
+            },
+        );
+        (pressed, ())
+    });
+    view.reel = reel;
+    f32::MAX
 }
 
 /// The last tick of the recording on lane `lane`'s timeline: as wide as a time gets.

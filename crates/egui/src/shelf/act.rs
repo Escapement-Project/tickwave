@@ -7,6 +7,7 @@ use escapement_tickwave_decode::Id as ItemId;
 use escapement_tickwave_present::decoding::{Common, Running, bring};
 
 use super::rows::{Key as RowKey, Told};
+use super::whole::Whole;
 use super::{Asks, Cited, Did, Export, FormAsk, List, Narrow, Over, Pinned, Shelf, Stands, Writes};
 use crate::state::Step;
 
@@ -20,8 +21,6 @@ pub(super) enum Act {
     Group(Option<Common>),
     /// Has the errors of a group expected, or no longer.
     Expect(Common, bool),
-    /// Where the stretch over what is too much to list starts.
-    Stretch(i64),
     /// How the open decoder's list is narrowed.
     Narrow(Narrow),
     /// The channel of the small traces.
@@ -55,6 +54,8 @@ pub(super) enum Act {
     /// From what is selected to the list it has the place of.
     Back,
     Export(Export),
+    /// Reads all the rows of the open list through for this, or no further.
+    Whole(Option<Box<Whole>>),
     NotesMenu(Pos2),
 }
 
@@ -123,7 +124,6 @@ impl Shelf<'_> {
                     state.turn_expected(r, &of, on);
                 }
             }
-            Act::Stretch(from) => self.state.long = Some(from),
             Act::Narrow(narrow) => {
                 if let Some(List::Decoder(id)) = &self.state.open {
                     self.state.narrow.insert(id.clone(), narrow);
@@ -170,6 +170,11 @@ impl Shelf<'_> {
             Act::Unselect => self.unselect(asks),
             Act::Back => self.state.in_front = false,
             Act::Export(export) => self.state.export = Some(export),
+            Act::Whole(whole) => {
+                if let Some(r) = r {
+                    self.state.reads_whole(r, whole.map(|whole| *whole));
+                }
+            }
             Act::NotesMenu(at) => asks.notes_menu = Some(at),
         }
     }
