@@ -748,7 +748,7 @@ fn a_decoder_is_unfolded_and_times_are_marked_as_asked() {
     let ask = Ask::new(0..300_000, vec![0, 1, 2]);
     let swd = ask.clone().unfold(Unfold::Only(vec!["swd".into()]));
     let all = ask.clone().unfold(Unfold::All);
-    let marked = ask.clone().cursors(150_000, Some(100_000));
+    let marked = ask.clone().cursors([Some(150_000), Some(100_000)]);
     let with = |more: &[&str]| f.render(&[&given[..], more].concat());
     same(with(&["--unfold", "swd"]), &drawn(&rec, &swd));
     same(with(&["--unfold", "all"]), &drawn(&rec, &all));

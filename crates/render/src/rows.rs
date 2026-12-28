@@ -93,17 +93,18 @@ impl Line {
     }
 }
 
-/// The rows of `planned`, and of `decode`'s analyses with those `unfold` says open, or of the group
+/// The rows of `planned`, and of `decode`'s analyses with those the `folds` say open, their wires
+/// among them whatever is folded where these say so; or of the group
 /// of the item `cited` its own row, wires and bits alone.
 pub(crate) fn list(
     planned: &[Planned],
     infos: &[ChannelInfo],
     decode: Option<&Decode>,
-    unfold: &Unfold,
+    folds: (&Unfold, bool),
     cited: Option<(usize, Id)>,
 ) -> Vec<Line> {
     let of = Of::new(planned, infos, decode);
-    let open = of.open(unfold, cited);
+    let open = of.open(folds, cited);
     let mut lines = vec![];
     for (block, top) in tops(of.channels.len(), &of.analyses).iter().enumerate() {
         // What a cited item's group has besides, a view offers to open; a figure can't.
@@ -173,13 +174,13 @@ impl<'a> Of<'a> {
         }
     }
 
-    fn open(&self, unfold: &Unfold, cited: Option<(usize, Id)>) -> Open {
+    fn open(&self, (unfold, wires): (&Unfold, bool), cited: Option<(usize, Id)>) -> Open {
         let name = |k: usize| self.decode.map(|d| d.running.host.name(self.lanes[k].id));
         let opened = |a: &usize| name(self.stack[*a]).is_some_and(|id| unfold.has(id));
         Open {
             analyses: (0..self.stack.len()).filter(opened).collect(),
             hidden: (self.planned.len()..self.channels.len()).collect(),
-            wires: true,
+            wires,
             cited: cited.and_then(|(k, id)| {
                 let row = self.lanes[k].schema.kind(id.kind)?.row;
                 Some((self.stack.iter().position(|&j| j == k)?, row))

@@ -2332,7 +2332,7 @@ fn cursors_say_their_times_and_how_long_it_is_between_them() {
         let axis = says("f-ink-2 t400");
         (lines, says("f-surface f500"), says("f-ink f500"), axis)
     };
-    let (lines, flags, length, axis) = read(&ask.clone().cursors(20_000, Some(65_000)));
+    let (lines, flags, length, axis) = read(&ask.clone().cursors([Some(20_000), Some(65_000)]));
     assert_eq!(lines, [20.0, 65.1]);
     assert_eq!(flags, ["A 20.000 µs", "B 65.000 µs"]);
     assert_eq!(length, ["45.000 µs"]);
@@ -2340,18 +2340,65 @@ fn cursors_say_their_times_and_how_long_it_is_between_them() {
         axis.contains(&"30 µs".into()) && !axis.contains(&"20 µs".into()),
         "{axis:?}"
     );
-    let (lines, flags, length, _) = read(&ask.clone().cursors(20_000, Some(100_001)));
+    let (lines, flags, length, _) = read(&ask.clone().cursors([Some(20_000), Some(100_001)]));
     assert_eq!(
         (lines.len(), &flags[..], length.len()),
         (1, &["A 20.000 µs".to_owned()][..], 0)
     );
     // B before A.
-    let (_, flags, length, _) = read(&ask.cursors(65_000, Some(20_000)));
+    let (_, flags, length, _) = read(&ask.cursors([Some(65_000), Some(20_000)]));
     assert_eq!(
         (flags, length),
         (
             vec!["B 20.000 µs".into(), "A 65.000 µs".into()],
             vec!["45.000 µs".into()]
         )
+    );
+}
+
+/// What a viewer's window has in place of a figure's own: its rows' heights, a trace's values, the names
+/// typed for channels, and a folded decoder's wires away, the decoder's row saying them.
+#[test]
+fn a_viewers_rows_are_drawn_as_it_has_them() {
+    let rec = open("web/fixtures/energy.tickwave");
+    let c = channels(&rec, &["range", "I"]);
+    let (en, i) = (c[0], c[1]);
+    let own = Ask::new(0..rec.length(), c).width(640.0);
+    let given = own
+        .clone()
+        .names([(i, "Supply".into())])
+        .heights([(i, 120.0), (en, 40.0)]);
+    let given = given.ranges([(i, (0.1, 0.2))]);
+    let [own, given] = [own, given].map(|ask| svg(&rec, &ask));
+    let [own, given] = [&own, &given].map(|svg| roxmltree::Document::parse(svg).unwrap());
+    let names = |doc: &roxmltree::Document| texts(doc, "f-ink t600");
+    let said: Vec<String> = names(&given).into_iter().map(|t| t.0).collect();
+    assert_eq!(said, ["range", "Supply"]);
+    // A name is in the middle of its row: 28 and 72 px tall, then 40 and 120.
+    let apart = |doc: &roxmltree::Document| (names(doc)[1].2 - names(doc)[0].2) / 2.0;
+    assert_eq!((apart(&own), apart(&given)), (50.0, 80.0));
+    assert_ne!(marks(&own), marks(&given));
+    let labels: Vec<String> = marks(&given).into_iter().map(|m| m.0).collect();
+    assert!(labels.iter().any(|l| l.starts_with("200")), "{labels:?}");
+    // Too low for a trace: its own height.
+    let low = Ask::new(0..rec.length(), vec![en, i])
+        .width(640.0)
+        .heights([(i, 3.0)]);
+    let low = svg(&rec, &low);
+    assert_eq!(apart(&roxmltree::Document::parse(&low).unwrap()), 50.0);
+
+    let rec = open_with(
+        SWD,
+        &std::fs::read_to_string(root().join(SWD_DECODED)).unwrap(),
+    );
+    let ask = Ask::new(20_000..70_000, channels(&rec, &["SWCLK", "SWDIO"])).width(640.0);
+    let out = svg(&rec, &ask.decoders(registry()).wires(false));
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let said: Vec<String> = names(&doc).into_iter().map(|t| t.0).collect();
+    assert_eq!(said, ["SWD"]);
+    assert!(
+        texts(&doc, "f-ink-2 t400")
+            .iter()
+            .any(|t| t.0 == "SWCLK SWDIO")
     );
 }

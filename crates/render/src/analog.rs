@@ -26,6 +26,8 @@ use crate::text::{Face, Text};
 /// An analog row's height in a view (`analogHeight`), and the room above one that isn't the
 /// first, which keeps its top mark off the row above.
 pub(crate) const ROW: f64 = 72.0;
+/// The lowest one draws in, as a view lets its reader make it.
+pub(crate) const LEAST: f64 = 40.0;
 pub(crate) const ABOVE: f64 = 8.0;
 /// A value range spans its row less this at either end (`valueY`).
 pub(crate) const INSET: f64 = 6.0;
@@ -94,9 +96,16 @@ pub(crate) fn fitted(
     resolution: Option<f64>,
     edges: bool,
 ) -> Values {
-    let Some(r) = shown.and_then(|v| fit_range(v.lo, v.hi, limits)) else {
+    let shown = shown.and_then(|v| fit_range(v.lo, v.hi, limits));
+    shown.map_or(*whole, |r| set(whole, r, resolution, edges))
+}
+
+/// Values set to `r`: `whole` where that is the same, its marks `range_marks`' or, with `edges`, at
+/// its edges.
+pub(crate) fn set(whole: &Values, r: ValueRange, resolution: Option<f64>, edges: bool) -> Values {
+    if (r.lo, r.hi) == (whole.lo, whole.hi) {
         return *whole;
-    };
+    }
     let marks = match edges {
         true => edge_place(r, resolution).map(|place| Marks {
             top: r.hi,

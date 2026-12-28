@@ -19,6 +19,8 @@ pub(crate) const AXIS_PX: f64 = 11.0;
 /// A digital row's height in a view, its levels this far inside it (`valueY`'s 6 px).
 pub(crate) const ROW: f64 = 28.0;
 pub(crate) const LEVEL_INSET: f64 = 6.0;
+/// The lowest one draws in, as a view lets its reader make it.
+pub(crate) const LEAST: f64 = 24.0;
 const AXIS_HEIGHT: f64 = 24.0;
 const RIGHT_PAD: f64 = 10.0;
 /// Between axis labels, as the web's `timeAxis` keeps them.
@@ -190,13 +192,19 @@ pub(crate) fn name_in(
 }
 
 /// What a row of a channel this version can't read says, where its trace would be.
-pub(crate) fn unavailable(text: &Text, l: &Layout, top: f64, s: f64, out: &mut Vec<Item>) {
+pub(crate) fn unavailable(
+    text: &Text,
+    l: &Layout,
+    (top, height): (f64, f64),
+    s: f64,
+    out: &mut Vec<Item>,
+) {
     let room = l.right - l.left - 12.0;
     let width = f64::from(text.width(Face::Text500, LABEL_PX as f32, UNAVAILABLE));
     text.draw(Face::Text500, UNAVAILABLE);
     out.push(Item::Text {
         x: (l.left + 6.0) * s,
-        y: (top + ROW / 2.0 + 4.0) * s,
+        y: (top + height / 2.0 + 4.0) * s,
         face: Face::Text500,
         size: LABEL_PX * s,
         paint: Paint::Role("ink-2"),
@@ -213,7 +221,7 @@ pub(crate) fn unavailable(text: &Text, l: &Layout, top: f64, s: f64, out: &mut V
 )]
 pub(crate) fn lane(
     v: &View,
-    top: f64,
+    (top, height): (f64, f64),
     cols: &DigitalColumns,
     per: f64,
     timebase: Ratio,
@@ -234,7 +242,7 @@ pub(crate) fn lane(
         let band = Band {
             left: (l.left * s).round(),
             high: snap((top + LEVEL_INSET) * s),
-            low: snap((top + ROW - LEVEL_INSET) * s),
+            low: snap((top + height - LEVEL_INSET) * s),
             lw,
         };
         let count = cols.state.len();
@@ -243,7 +251,7 @@ pub(crate) fn lane(
         let fills = trace(cols, &looks, &band, &mut line);
         let rects: Vec<(f64, f64, f64, f64)> = (known.iter())
             .filter_map(|k| v.across((x0, x1), k, s))
-            .map(|(a, b)| (a, top * s, b - a, ROW * s))
+            .map(|(a, b)| (a, top * s, b - a, height * s))
             .collect();
         let mut drawn = Vec::new();
         if let Some(fills) = fills {
@@ -287,7 +295,7 @@ pub(crate) fn lane(
                 x: a * s,
                 y: top * s,
                 w: (b - a).max(1.0) * s,
-                h: ROW * s,
+                h: height * s,
                 paint: Paint::Role("ink"),
                 alpha: WASH,
             });

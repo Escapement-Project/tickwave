@@ -94,17 +94,21 @@ impl Decode {
             running.watch(c);
         }
         let mut decode = Decode { running, recipe };
-        decode.expect();
+        let view = rec.stored_view().ok().flatten().unwrap_or_default();
+        decode.expect(view.expected, &view.expected_kinds);
         Ok(Some(decode))
     }
 
-    /// Has it pass over the errors that the recording says its reader expects.
-    fn expect(&mut self) {
+    /// The errors its reader expects, which no row marks: those that say one of `words`, and all of
+    /// each of `kinds`, by its analysis's id and its name. Until it's told, those the recording's
+    /// stored view lists.
+    pub fn expect(&mut self, words: Vec<String>, kinds: &[(String, String)]) {
         let r = &mut self.running;
-        let view = r.recording.stored_view().ok().flatten();
-        let view = view.unwrap_or_default();
-        let mut expected: Vec<Common> = view.expected.into_iter().map(Common::Words).collect();
-        for (analysis, kind) in &view.expected_kinds {
+        for of in r.expected().to_vec() {
+            r.expect(of, false);
+        }
+        let mut expected: Vec<Common> = words.into_iter().map(Common::Words).collect();
+        for (analysis, kind) in kinds {
             let lane = (r.lanes.iter()).position(|l| r.host.name(l.id) == analysis);
             let kind = lane.and_then(|k| Some((k, r.lanes[k].schema.kind_id(kind)?)));
             expected.extend(kind.map(|(k, kind)| Common::Kind(k, kind)));

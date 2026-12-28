@@ -34,8 +34,11 @@ channels by index in the order they draw, then set the rest:
 - `decoders`: the decoders the recording's `[[decode]]` tables bind through. The decode runs to its
   end first, and each decoder has a row, with nothing provisional in it. Without it, none has.
 - `unfold`: the decoders whose every row is drawn, and their bits. The others are folded to one row.
-- `cursors`: A, or A and B: a line down the rows at each with its time over it, and between two how
-  long it is from one to the other.
+- `wires`: whether the wires of a folded decoder have rows. They do unless it says otherwise.
+- `cursors`: A and B, either or both: a line down the rows at each with its time over it, and between
+  two how long it is from one to the other.
+- `names`, `heights` and `ranges`: by channel, what a viewer's own row has in place of the
+  recording's name for it, a view's height for it, and the values `values` gives it.
 - `annotation`: the annotation the figure is of, by its id and span. The notes drawn are its own and
   those of the annotations that lie inside it, in place of all a view would show. Of a decoded item,
   its decoder has the item's own row, its bits and its wires, and the others on those wires are left
