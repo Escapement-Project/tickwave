@@ -596,7 +596,9 @@ fn busy(length: i64) -> (Vec<u8>, u64) {
             SourceFormat::Other("test".into()),
             timebase,
         )],
-    );
+    )
+    // A bucket a sample: the file has to be longer than a few stretches of the plan.
+    .with_overview_shift(0);
     let options = (WriteOptions::default().with_block_bytes(64 << 10))
         .with_level(1)
         .with_promise_with_items(true);
