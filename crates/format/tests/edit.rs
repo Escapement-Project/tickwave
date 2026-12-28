@@ -1120,9 +1120,9 @@ fn view_lists_the_errors_that_are_expected() {
     let with = |head: &str, view: &str| [head, view, A, B, C, TAIL].concat();
     let later = HEAD.replace("annotations/1\"", "annotations/1.4\"");
     assert_ne!(later, HEAD);
-    let op = r#"{"op": "view", "start": 3, "expected": ["No \"answer\""], "expected_kinds": ["i2c/nack"]}"#;
+    let op = r#"{"op": "view", "start": 3, "expected": ["No \"answer\""], "expected_kinds": ["i2c/no-answer"]}"#;
     let view =
-        "\n[view]\nstart = 3\nexpected = ['No \"answer\"']\nexpected_kinds = [\"i2c/nack\"]\n";
+        "\n[view]\nstart = 3\nexpected = ['No \"answer\"']\nexpected_kinds = [\"i2c/no-answer\"]\n";
     let out = viewed(&fixture(), op);
     assert_eq!(out, with(&later, view));
     let moved = viewed(&out, r#"{"op": "view", "start": 5}"#);

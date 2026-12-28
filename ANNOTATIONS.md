@@ -182,7 +182,7 @@ colour = ["#d9480f", "#ff8a50"]
 | `start`, `end` | The span a view shows first: times, as annotations' are. The capture's start and end where they are left out. |
 | `colour` | The trace's colour, `"#rrggbb"` or a `[day, night]` pair, under the page's `series` colour. Ink where it is left out. |
 | `expected` | Errors that are no news in this recording, each by what it says, such as `"No answer from 0x50"`. In a file of version 1.4 or later. |
-| `expected_kinds` | Kinds of which every error is no news, each `"<analysis>/<kind>"`, such as `"i2c/nack"`. In a file of version 1.4 or later. |
+| `expected_kinds` | Kinds of which every error is no news, each `"<analysis>/<kind>"`, such as `"i2c/no-answer"`. In a file of version 1.4 or later. |
 
 Each channel is the recording's, a derived channel included, and named once, and `channels` lists
 at least one. The span lies in the capture and ends after it starts. The table takes no other field.

@@ -69,11 +69,11 @@ fn a_view_reads_its_channels_span_and_colour_in_ticks() {
 /// as a reader of that version refuses it.
 #[test]
 fn a_view_reads_the_errors_that_are_expected() {
-    let lists = "expected = [\"No answer from 0x50\"]\nexpected_kinds = [\"i2c/nack\"]";
+    let lists = "expected = [\"No answer from 0x50\"]\nexpected_kinds = [\"i2c/no-answer\"]";
     let later = |table: &str| hand(table).replace("annotations/1", "annotations/1.4");
     let stored = View::default()
         .with_expected(vec!["No answer from 0x50".into()])
-        .with_expected_kinds(vec![("i2c".into(), "nack".into())]);
+        .with_expected_kinds(vec![("i2c".into(), "no-answer".into())]);
     assert_eq!(view(&later(lists), &header()), Ok(Some(stored)));
     assert!(resolve(&later(lists), &[], &header(), None).is_ok());
     let early = hand(lists).replace("annotations/1", "annotations/1.3");
@@ -267,7 +267,7 @@ fn a_writers_view_reads_back_from_the_bundle_it_generates() {
     ] {
         let expecting = (stored.clone())
             .with_expected(vec!["It said \"no\"".into(), "a/b".into()])
-            .with_expected_kinds(vec![("i2c".into(), "nack".into())]);
+            .with_expected_kinds(vec![("i2c".into(), "no-answer".into())]);
         for v in [stored.clone(), expecting, View::default()] {
             let finish = Finish::default()
                 .with_bundle(bundle.clone())
