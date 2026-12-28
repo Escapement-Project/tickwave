@@ -10,6 +10,9 @@ const ROWS: usize = 100;
 /// item is 12 points wide in a trace of 200, and one five times as long is seen whole too.
 const LONG: i64 = 16;
 const BEFORE: i64 = 3;
+/// How many times as long as a typical error a list of errors shows: what went on around one, such as
+/// a supply that dipped, says more than the error itself, which is 3 points wide in a trace of 200.
+const AROUND_ERRORS: i64 = 64;
 /// A list of instants shows this share of the recording around each.
 const INSTANT: i64 = 200;
 
@@ -28,12 +31,21 @@ impl Stretch {
     /// and None where the end isn't known, in a recording `whole` ticks long. The first hundred
     /// settle it, by the middle one of those whose end is known.
     pub fn of(lengths: impl IntoIterator<Item = Option<i64>>, whole: i64) -> Self {
+        Self::times(LONG, lengths, whole)
+    }
+
+    /// The one for a list of errors, settled as `of` settles it, but reaching further around them.
+    pub fn around_errors(lengths: impl IntoIterator<Item = Option<i64>>, whole: i64) -> Self {
+        Self::times(AROUND_ERRORS, lengths, whole)
+    }
+
+    fn times(long: i64, lengths: impl IntoIterator<Item = Option<i64>>, whole: i64) -> Self {
         let mut known: Vec<i64> = lengths.into_iter().take(ROWS).flatten().collect();
         known.sort_unstable();
         let length = match known.get(known.len() / 2) {
             // Longer than the recording only where its items nearly are.
             Some(&typical) if typical > 0 => {
-                (typical.saturating_mul(LONG)).min(whole.max(typical.saturating_mul(2)))
+                (typical.saturating_mul(long)).min(whole.max(typical.saturating_mul(2)))
             }
             _ => whole / INSTANT,
         };
@@ -75,6 +87,19 @@ mod tests {
             let got = json!({"before": s.before, "length": s.length});
             assert_eq!(got, row["expect"], "{args}");
         }
+    }
+
+    /// Errors show four times as much around them, the item at the same place in it, and as any
+    /// list does where that is longer than the recording or no end is known.
+    #[test]
+    fn errors_show_more_of_what_is_around_them() {
+        let errors = |length, whole| {
+            let s = Stretch::around_errors([Some(length)], whole);
+            (s.before, s.length)
+        };
+        assert_eq!(errors(100, 1_000_000), (1_200, 6_400));
+        assert_eq!(errors(100, 5_000), (936, 5_000));
+        assert_eq!(errors(0, 1_000_000), (936, 5_000));
     }
 
     /// Every item starts at the same place in its trace, at the recording's ends too.
