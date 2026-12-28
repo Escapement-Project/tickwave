@@ -1,0 +1,56 @@
+{
+  "about": "What a capture that isn't saved says at its rows, and how the ends of what is kept move. `edges_said`: a digital channel's edges at its row, exact below a million; above, millions to a tenth, rounded down, the exact count where the reader points. `kept_said`: the box over the rows. `moved_said`: at the row of a channel that was moved, in place of its edges, `ticks` later at `timebase`. `moved_by`: what a channel's grip says beside the pointer as it drags, as `aligned_by` in shape.json says it of a recording's. `end_moved`: what one channel keeps, `keep`, once the end `side` of all that is kept has gone from `edge` to `to`; spans are `[from, to]` in ticks of the axis, `to` left out. In over a channel's own part, the part is held to the end; out, a part that stood at the end goes with it, and one that was cut shorter stays. The channel's data holds the result (`held_keep` in shape.json), which is what makes a part that comes out empty a tick long.",
+  "tests": [
+    {
+      "name": "edges_said: a channel's edges at its row",
+      "rows": [
+        {"fn":"edges_said","args":{"count":0},"expect":"still","note":"It never changes."},
+        {"fn":"edges_said","args":{"count":1},"expect":"1 edge","note":"One, in the singular."},
+        {"fn":"edges_said","args":{"count":15286},"expect":"15,286 edges","note":"Exact, thousands set off by commas."},
+        {"fn":"edges_said","args":{"count":999999},"expect":"999,999 edges","note":"The last that is exact."},
+        {"fn":"edges_said","args":{"count":1000000},"expect":"1.0M edges","note":"The first that is shortened."},
+        {"fn":"edges_said","args":{"count":1999999},"expect":"1.9M edges","note":"Rounded down: never more than there are."},
+        {"fn":"edges_said","args":{"count":212345678},"expect":"212.3M edges","note":"A tenth of a million stays."}
+      ]
+    },
+    {
+      "name": "kept_said: how many of a capture's channels are kept",
+      "rows": [
+        {"fn":"kept_said","args":{"taken":5,"of":16},"expect":"5 of 16 kept"},
+        {"fn":"kept_said","args":{"taken":0,"of":3},"expect":"0 of 3 kept","note":"None."},
+        {"fn":"kept_said","args":{"taken":1024,"of":2048},"expect":"1,024 of 2,048 kept"}
+      ]
+    },
+    {
+      "name": "moved_said: how far a channel is moved, at its row",
+      "rows": [
+        {"fn":"moved_said","args":{"ticks":28412,"timebase":{"num":1000000000,"den":1}},"expect":"↔ +28.412\u00a0µs","note":"Later, to the nanosecond a tick is, with a no-break space before the unit."},
+        {"fn":"moved_said","args":{"ticks":-40,"timebase":{"num":1000000000,"den":1}},"expect":"↔ −40\u00a0ns","note":"Earlier: the minus sign, not a hyphen."}
+      ]
+    },
+    {
+      "name": "moved_by: what a channel's grip says as it drags",
+      "rows": [
+        {"fn":"moved_by","args":{"moved":12000000,"timebase":[12000000000,1],"step":[125,1],"snapped":false},"expect":"Moved by 1.00000\u00a0ms","note":"1 ms at 12 GHz, to the digit of the source's 96 MHz tick."},
+        {"fn":"moved_by","args":{"moved":-12000000,"timebase":[12000000000,1],"step":[125,1],"snapped":true},"expect":"Moved by −1.00000\u00a0ms, on an edge","note":"Earlier, and on an edge."}
+      ]
+    },
+    {
+      "name": "end_moved: what a channel keeps as an end of all that is kept moves",
+      "rows": [
+        {"fn":"end_moved","args":{"side":"start","keep":[100,900],"edge":100,"to":300},"expect":[300,900],"note":"In over its part: held to the end."},
+        {"fn":"end_moved","args":{"side":"start","keep":[400,900],"edge":100,"to":300},"expect":[400,900],"note":"In, short of a part that begins later: it stays."},
+        {"fn":"end_moved","args":{"side":"start","keep":[300,900],"edge":300,"to":100},"expect":[100,900],"note":"Out: a part that stood at the end goes with it."},
+        {"fn":"end_moved","args":{"side":"start","keep":[400,900],"edge":300,"to":100},"expect":[400,900],"note":"Out: one that was cut shorter keeps its own start."},
+        {"fn":"end_moved","args":{"side":"start","keep":[200,900],"edge":300,"to":250},"expect":[200,900],"note":"One that isn't taken may begin before the end: out short of it, it stays."},
+        {"fn":"end_moved","args":{"side":"start","keep":[200,900],"edge":300,"to":100},"expect":[100,900],"note":"And past it, it goes with the end."},
+        {"fn":"end_moved","args":{"side":"start","keep":[100,900],"edge":100,"to":100},"expect":[100,900],"note":"Nowhere: as it was."},
+        {"fn":"end_moved","args":{"side":"end","keep":[100,900],"edge":900,"to":700},"expect":[100,700],"note":"The other end, in."},
+        {"fn":"end_moved","args":{"side":"end","keep":[100,600],"edge":900,"to":700},"expect":[100,600],"note":"In, short of a part that ends sooner."},
+        {"fn":"end_moved","args":{"side":"end","keep":[100,900],"edge":900,"to":1200},"expect":[100,1200],"note":"Out, with the end."},
+        {"fn":"end_moved","args":{"side":"end","keep":[100,600],"edge":900,"to":1200},"expect":[100,600],"note":"Out: one cut shorter stays."},
+        {"fn":"end_moved","args":{"side":"end","keep":[100,1000],"edge":900,"to":1200},"expect":[100,1200],"note":"One that isn't taken, passed on the way out."}
+      ]
+    }
+  ]
+}

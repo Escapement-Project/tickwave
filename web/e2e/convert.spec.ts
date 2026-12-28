@@ -3,9 +3,9 @@
 // for byte, from the same capture and settings (../test/cli.ts).
 
 import { test, expect, type Download, type Locator, type Page } from "@playwright/test";
-import { about, another, entry, facts, factsSay, fromName, saveAlone, sendFile } from "./corner.ts";
+import { about, another, entry, facts, factsSay, fromName, saveAlone, sendFile, storing } from "./corner.ts";
 import { menuButton, menuItems, openTimes } from "./menus.ts";
-import { channelsBeside, notesBeside } from "./lists.ts";
+import { notesBeside } from "./lists.ts";
 import { addNote, channel, editNote, ends, label, noteButton, press, put, typeEnd } from "./note.ts";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -74,10 +74,10 @@ test("a Saleae export's folder: its channels in number order, named and converte
   const all = ["--channel", "analog_0=analog_0", "--channel", "analog_1=analog_1", "--channel", "digital_4_0=digital_4_0"];
   expect(first.equals(cli(["saleae", join(DATA, "saleae/swd50-cut"), ...all])), "the first recording is the CLI's").toBe(true);
   // Saved, it opens as a recording; Shape again goes back to the capture.
-  await expect(page.locator("#settings")).toBeHidden();
+  await expect(page.locator(".take-row")).toHaveCount(0);
   await fromName(page, "Shape again");
-  await expect(page.locator("#source")).toHaveText("swd50-cut");
-  await expect(page.locator("#channels tr[data-source]")).toHaveText([/^analog_0 analog, 50,000 samples/, /^analog_1 analog, 50,000 samples/, /^digital_4_0 digital, 0 edges/]);
+  await expect(page.locator("#save-as")).toHaveValue("swd50-cut");
+  await expect(page.locator(".take-row[data-source]")).toHaveText(["analog_0", "analog_1", /^digital_4_0\s*still$/]);
   await expect(page.getByLabel("Unit for analog_0")).toHaveValue("V");
   await page.getByLabel("Name for analog_0").fill("VTREF");
   await page.getByLabel("Name for analog_1").fill("I");
@@ -103,20 +103,25 @@ test("a version 0 Saleae export: the page asks for the rate it doesn't record, i
   const v0 = v0Copy(join(DATA, "saleae/identify-swd"), join(scratch("tickwave-v0-"), "identify-swd-v0"));
   await page.goto(PAGE);
   await page.locator("#folder").setInputFiles(v0);
-  // The first conversion infers the rate; the table then asks for one.
+  // The first conversion infers the rate; the line under the rows then says so, and leads to it.
   const inferred = await saveConverted(page);
   const channels = ["--channel", "digital_3_0=digital_3_0", "--channel", "digital_3_1=digital_3_1", "--channel", "digital_3_2=digital_3_2"];
   await fromName(page, "Shape again");
-  await expect(page.locator("#source")).toHaveText("identify-swd-v0");
+  await expect(page.locator("#save-as")).toHaveValue("identify-swd-v0");
   const rate = page.getByLabel("Sample rate");
-  await expect(rate).toBeVisible();
+  const missing = page.locator("#rate-missing");
+  await expect(missing).toContainText("doesn't record its digital channels' sample rate");
+  await missing.getByRole("button", { name: "Give it…" }).click();
+  await expect(rate).toBeFocused();
   await expect(rate).toHaveValue("");
   await expect(rate).toHaveAccessibleDescription(/doesn't record its digital channels' sample rate/);
   expect(inferred.equals(cli(["saleae", v0, ...channels])), "the inferred rate's recording is the CLI's").toBe(true);
   await factsSay(page, "Sample rate", "inferred from the edges");
+  await missing.getByRole("button").click();
   await rate.fill("500M");
   await page.locator("#save").click();
   await expect(page.locator("#problem")).toContainText("off the sample grid");
+  await missing.getByRole("button").click();
   await rate.fill("1G");
   const given = await save(page);
   expect(given.equals(cli(["saleae", v0, ...channels, "--rate", "1G"])), "the given rate's recording is the CLI's").toBe(true);
@@ -125,7 +130,9 @@ test("a version 0 Saleae export: the page asks for the rate it doesn't record, i
   await another(page);
   await page.locator("#folder").setInputFiles(join(DATA, "saleae/swd50-cut"));
   await converted(page);
-  await expect(page.locator("#source")).toHaveText("swd50-cut");
+  await expect(page.locator("#save-as")).toHaveValue("swd50-cut");
+  await expect(missing).toBeHidden();
+  await about(page);
   await expect(rate).toBeHidden();
 });
 
@@ -133,19 +140,19 @@ test("one chooser: a capture converts and shows the converter's settings, and a 
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
   await converted(page);
-  await expect(page.locator("#source")).toHaveText("demo-logic.vcd");
-  await expect(page.locator("#settings")).toBeVisible();
+  await expect(page.locator("#save-as")).toHaveValue("demo-logic");
+  await expect(page.locator(".take-row").first()).toBeVisible();
   await another(page);
   await page.locator("#files").setInputFiles("fixtures/identify-swd.tickwave");
   await expect(page.locator("#stage tickwave-view")).toBeVisible();
   await factsSay(page, "Channels", "SWCLK, SWDIO");
-  await expect(page.locator("#settings")).toBeHidden();
+  await expect(page.locator(".take-row")).toHaveCount(0);
   await expect(page.locator("#save")).toBeHidden();
   // And a capture after a recording puts the recording away.
   await another(page);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
   await converted(page);
-  await expect(page.locator("#settings")).toBeVisible();
+  await expect(page.locator(".take-row").first()).toBeVisible();
   await factsSay(page, "From", "vcd, demo-logic.vcd");
 });
 
@@ -153,11 +160,11 @@ test("a sigrok file with a channel left out, one renamed, a title, metadata and 
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
   await converted(page);
-  await expect(page.locator("#source")).toHaveText("demo-mixed.sr");
+  await expect(page.locator("#save-as")).toHaveValue("demo-mixed");
   await page.getByLabel("Take D0").uncheck();
   await page.getByLabel("Name for A1").fill("I");
+  await storing(page);
   await page.locator("#title").fill("demo, mixed");
-  await page.locator("#settings summary").click();
   await page.locator("#level").fill("5");
   await page.locator("#block").fill("16");
   await page.locator("#meta").fill("probe = verge\n\nsource=sigrok demo ");
@@ -176,11 +183,11 @@ test("a dropped VCD file converts with every one-bit signal", async ({ page }) =
     drop.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
   }, text);
   const saved = await saveConverted(page);
-  await expect(page.locator("#source")).toHaveText("demo-logic.vcd");
+  await expect(page.locator("#save-as")).toHaveValue("demo-logic");
   expect(saved.equals(cli(["vcd", join(DATA, "import/demo-logic.vcd")])), "the saved recording is the CLI's").toBe(true);
 });
 
-test("a CSV file converts, and the list under it names a column whose times are uneven; one that can't be read is refused with the row and column", async ({ page }) => {
+test("a CSV file converts, and the line under its rows names a column whose times are uneven; one that can't be read is refused with the row and column", async ({ page }) => {
   const dir = scratch("tickwave-csv-");
   const table = (name: string, text: string) => {
     writeFileSync(join(dir, name), text);
@@ -189,10 +196,11 @@ test("a CSV file converts, and the list under it names a column whose times are 
   await page.goto(PAGE);
   const scope = table("scope.csv", "Time [ms],Trigger,VBUS (V),Temp (V)\n0,0,4.9,1.5\n0.5,1,5.1,\n1,1,5.0,1.6\n1.5,0,5.0,1.7\n");
   await page.locator("#files").setInputFiles(scope);
-  const saved = await saveConverted(page);
-  await expect(page.locator("#source")).toHaveText("scope.csv");
+  await converted(page);
+  await expect(page.locator("#save-as")).toHaveValue("scope");
   await expect(page.locator("#source-facts")).toHaveText("a CSV table, with 2 channels tickwave can take.");
   await expect(page.locator("#skipped")).toHaveText("Left out: Temp: its samples do not lie evenly in time, and an analog channel's have to.");
+  const saved = await save(page);
   expect(saved.equals(cli(["csv", scope])), "the saved recording is the CLI's").toBe(true);
 
   const problem = page.locator("#problem");
@@ -236,18 +244,15 @@ test("says what is wrong: no capture, two captures, a file that is not one, and 
   await page.locator("#files").setInputFiles([join(DATA, "saleae/identify-swd/digital_3_0.bin"), bad]);
   await converted(page);
   await expect(problem).toBeHidden();
-  await expect(page.locator("#channels tr[data-source]")).toHaveCount(1);
+  await expect(page.locator(".take-row[data-source]")).toHaveCount(1);
   await expect(page.locator("#skipped")).toHaveText(/^Left out: analog_9\.bin: .*not a Saleae binary export/);
 
-  await page.getByLabel("Name for digital_3_0").fill(" ");
-  await page.locator("#save").click();
-  await expect(problem).toHaveText("Give digital_3_0 a name.");
   await page.getByLabel("Take digital_3_0").uncheck();
   await page.locator("#save").click();
   await expect(problem).toHaveText("Take at least one channel.");
   await page.getByLabel("Take digital_3_0").check();
   await page.getByLabel("Name for digital_3_0").fill("SWCLK");
-  await page.locator("#settings summary").click();
+  await storing(page);
   await page.locator("#meta").fill("no equals sign");
   await page.locator("#save").click();
   await expect(problem).toHaveText("Each metadata line is key = value; this one isn't: no equals sign");
@@ -308,6 +313,7 @@ test("a sidecar chosen alone over a converted capture is refused in words, and t
   expect(asked).toEqual([]);
   await expect(page.locator("#stage tickwave-view")).toBeVisible();
   await expect(page.locator("#notes li")).toHaveCount(1);
+  await openTimes(page, "libsigrok.D1");
   await expect(move).toHaveValue(moved);
 });
 
@@ -346,25 +352,25 @@ test("the block size takes up to 2048 KiB, as --block-kib does: 2049 is refused 
   const vcd = join(DATA, "import/demo-logic.vcd");
   await page.locator("#files").setInputFiles(vcd);
   await converted(page);
-  await page.locator("#settings summary").click();
+  await storing(page);
   const block = page.locator("#block");
   const downloads: unknown[] = [];
   page.on("download", (d) => downloads.push(d));
   await block.fill("2049");
   await page.locator("#save").click();
   await expect(page.locator("#problem")).toHaveText("Block size is a whole number of KiB from 1 to 2048.");
+  await expect(block).toBeFocused();
   await expect(block).toHaveAttribute("aria-invalid", "true");
   await expect(page.locator("#running")).toBeHidden();
   expect(downloads).toHaveLength(0);
   // Put right while another check answers first, the field's mark goes all the same.
   await block.fill("2048");
   const name = page.getByLabel(/^Name for /).first();
-  const was = await name.inputValue();
-  await name.fill(" ");
+  await name.fill("libsigrok.D7");
   await page.locator("#save").click();
-  await expect(page.locator("#problem")).toHaveText(/^Give .* a name\.$/);
+  await expect(page.locator("#problem")).toHaveText("Two channels are named libsigrok.D7: each needs its own name.");
   await expect(block).toHaveAttribute("aria-invalid", "false");
-  await name.fill(was);
+  await name.fill("");
   const saved = await save(page);
   await expect(block).toHaveAttribute("aria-invalid", "false");
   await expect(page.locator("#problem")).toBeHidden();
@@ -386,15 +392,10 @@ test("a capture whose analog channels have no unit says so over the table, point
   for (const name of ["A0", "A1"]) await expect.poll(saidOf(view, name)).toMatch(/^−?[\d.]+( [a-zµ])? \(no unit\)$/);
 });
 
-test("a channel renamed in the table shows under its new name in the view as it is typed, with no new shape; Take none and Take all switch every row", async ({ page }) => {
+test("a channel renamed at its row has its new name in the view as it is typed, with no new shape; one box over the rows takes every channel or none, and those not taken are drawn pale", async ({ page }) => {
   await page.addInitScript(() => {
-    const w = window as unknown as { drawn: Set<string>; shapes: number };
-    [w.drawn, w.shapes] = [new Set(), 0];
-    const fill = CanvasRenderingContext2D.prototype.fillText;
-    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, ...rest: number[]) {
-      if (this.textAlign === "left") w.drawn.add(text);
-      return (fill as (...a: unknown[]) => void).call(this, text, ...rest);
-    };
+    const w = window as unknown as { shapes: number };
+    w.shapes = 0;
     addEventListener("tickwave-shape", () => w.shapes++, { capture: true });
   });
   await page.goto(PAGE);
@@ -407,24 +408,38 @@ test("a channel renamed in the table shows under its new name in the view as it 
   const name = page.getByRole("textbox", { name: "Name for digital_3_0" });
   await name.fill("");
   await name.pressSequentially("SWCLK");
-  await expect.poll(() => page.evaluate(() => [...(window as unknown as { drawn: Set<string> }).drawn])).toContain("SWCLK");
-  expect(await view.evaluate((v) => (v as unknown as { names: Record<string, string> }).names)).toEqual({ digital_3_0: "SWCLK" });
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { names: Record<string, string> }).names)).toEqual({ digital_3_0: "SWCLK" });
   // The summary's line names it so too.
   await expect(view.locator('[part~="fact-channels"]')).toHaveText("3 channels: SWCLK, digital_3_1, digital_3_2");
   expect(await shapes()).toBe(before);
-  // Every row out, then in again; the button says what its next press does.
-  const takeAll = page.locator("#take-all");
-  const says = () => takeAll.locator(".swap > span:not(.off)").textContent();
-  const takes = () => page.locator("#channels input.take").evaluateAll((cs) => cs.map((c) => (c as HTMLInputElement).checked));
-  expect(await says()).toBe("Take none");
-  await takeAll.click();
+  // One box over the rows puts every one out, then in again, and says how many are kept.
+  const all = page.locator(".take-all");
+  const takes = () => page.locator(".take-row input.take").evaluateAll((cs) => cs.map((c) => (c as HTMLInputElement).checked));
+  await expect(all).toHaveText("3 of 3 kept");
+  /** The darkest that the trace of the row `at` from the top is drawn on white, 0 for black. */
+  const darkest = (at: number) =>
+    view.evaluate((v, at) => {
+      const [canvas, grips] = [v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!, [...v.shadowRoot!.querySelectorAll(".grip")]];
+      const [c, g] = [canvas.getBoundingClientRect(), grips.map((e) => e.getBoundingClientRect()).sort((a, b) => a.y - b.y)[at]];
+      const px = canvas.width / c.width;
+      const { data } = canvas.getContext("2d")!.getImageData((c.width / 2) * px, (g.y - c.y) * px, (c.width / 3) * px, g.height * px);
+      let least = 255;
+      for (let i = 0; i < data.length; i += 4) least = Math.min(least, 255 - ((255 - data[i]) * data[i + 3]) / 255);
+      return least;
+    }, at);
+  const ink = await darkest(1);
+  await all.locator("input").click();
   expect(await takes()).toEqual([false, false, false]);
-  expect(await says()).toBe("Take all");
-  await page.locator("#channels input.take").nth(1).check();
-  expect(await says()).toBe("Take all");
-  await takeAll.click();
+  await expect.poll(() => darkest(1)).toBeGreaterThan(ink + 60);
+  await expect(all).toHaveText("0 of 3 kept");
+  await page.locator(".take-row input.take").nth(1).check();
+  await expect(all).toHaveText("1 of 3 kept");
+  await expect(all.locator("input")).toHaveJSProperty("indeterminate", true);
+  await expect.poll(() => darkest(1)).toBe(ink);
+  await expect.poll(() => darkest(0)).toBeGreaterThan(ink + 60);
+  await all.locator("input").click();
   expect(await takes()).toEqual([true, true, true]);
-  expect(await says()).toBe("Take none");
+  await expect(all).toHaveText("3 of 3 kept");
 });
 
 /** The foot's "+ Row", its list filtered by `typed`, and the option `label` names taken:
@@ -479,7 +494,6 @@ test("a converted capture takes notes and decoders, and Save puts them in the re
     await expect(d).toBeHidden();
   }
   await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: unknown[] }).decoders.length)).toBe(2);
-  await channelsBeside(page);
   await page.getByLabel("Take libsigrok.D7", { exact: true }).uncheck();
 
   // D1 moved 1 µs earlier, which starts the recording there; D2 kept from 200 µs. Both renamed
@@ -632,7 +646,6 @@ test("Save without the channel that began first keeps the trim and the notes whe
   await put(view);
   await notesBeside(page);
   await expect(page.locator("#notes li")).toHaveCount(1);
-  await channelsBeside(page);
   await page.getByLabel("Take analog_0", { exact: true }).uncheck();
   const saved = await save(page);
   const native = cli(["saleae", mso, "--channel", "digital_0=digital_0", "--keep", "digital_0=100us..110us"]);
@@ -729,7 +742,8 @@ test("a saved recording opens on the window its view showed, a capture's and the
 
 test("the next capture takes the last one's setup: its names, order, hidden channel and decoder, which Save writes too", async ({ page }) => {
   const capture = join(DATA, "saleae/identify-swd");
-  const list = () => page.locator("#channels tr[data-source] input.name").evaluateAll((es) => es.map((e) => (e as HTMLInputElement).value));
+  /** The names its channels get, in the capture's order. */
+  const list = () => page.locator(".take-row").evaluateAll((es) => es.map((e) => e.querySelector<HTMLInputElement>("input.name")!.value || (e as HTMLElement).dataset.source!));
   const view = page.locator("#stage tickwave-view");
   const decoders = () => view.evaluate((v) => (v as unknown as { decoders: { id: string }[] }).decoders.map((d) => d.id));
   // Kept from one chooser to the next: with nothing listening, Playwright lets Firefox open a real
@@ -761,7 +775,7 @@ test("the next capture takes the last one's setup: its names, order, hidden chan
   await use(last);
   await expect(page.locator("#setup-said")).toHaveText("2 of 3 channels set up as in last.tickwave, with 1 decoder. The file Save writes hides 1 of them.");
   await expect(page.locator("#problem")).toBeHidden();
-  expect(await list()).toEqual(["SWDIO", "SWCLK", "digital_3_2"]);
+  expect(await list()).toEqual(["SWCLK", "SWDIO", "digital_3_2"]);
   await expect(view).toHaveAttribute("channels", "digital_3_1 digital_3_0 digital_3_2");
   expect(await view.evaluate((v) => (v as unknown as { names: Record<string, string> }).names)).toEqual({ digital_3_1: "SWDIO", digital_3_0: "SWCLK" });
   await expect.poll(decoders, { timeout: 20_000 }).toEqual(["swd"]);
@@ -779,7 +793,7 @@ test("the next capture takes the last one's setup: its names, order, hidden chan
   await page.keyboard.press("Escape");
   // Merged with another recording, it takes no setup: Save's file hides nothing.
   await page.locator("#add-files").setInputFiles("fixtures/energy.tickwave");
-  await expect(page.locator("#channels tr.input")).toHaveCount(2);
+  await expect(page.locator(".take-head")).toHaveCount(2);
   await expect(page.locator("#setup-said")).toBeHidden();
   const merged = join(dir, "merged.tickwave");
   writeFileSync(merged, await save(page));
@@ -1002,34 +1016,30 @@ test("the file sent, for a recorder's file, its annotation parts among its data,
   await expect(page.locator("#notes .pick .what")).toHaveText([/^kept · Kept$/]);
 });
 
-test("a channel's exact times are behind its Time, which opens and closes them as wide either way, and they follow the view's grips while closed", async ({ page }) => {
+test("a channel's exact times are behind its name in its row, which opens and shuts them and says how far it is moved, and they follow the view's grips while shut", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
   await converted(page);
-  const time = page.getByRole("button", { name: "Time of libsigrok.D1", exact: true });
+  const row = page.locator('.take-row[data-source="libsigrok.D1"]');
+  const own = row.locator(".own");
   const moved = page.getByLabel("Move libsigrok.D1 by", { exact: true });
-  await expect(time).toHaveAttribute("aria-expanded", "false");
+  await expect(own).toHaveAttribute("aria-expanded", "false");
   await expect(moved).toBeHidden();
-  // A grip's keys move the channel: the closed field follows.
+  await expect(row.locator(".says")).toHaveText(/^[\d,]+ edges$/);
+  // A grip's keys move the channel: the row says by how much, and the shut field follows.
   const view = page.locator("#stage tickwave-view");
   await view.locator('.grip[aria-label^="Move libsigrok.D1,"]').focus();
   await page.keyboard.press("ArrowRight");
-  await expect(moved).not.toHaveValue("");
-  // Pressed, it stays where it was, and so does the row's name: the times open under them.
-  const at = () =>
-    page.locator('#channels tr[data-source="libsigrok.D1"]').evaluate((tr) =>
-      [tr.querySelector(".time")!, tr.querySelector("input.name")!].map((e) => {
-        const b = e.getBoundingClientRect();
-        return [Math.round(b.x + scrollX), Math.round(b.y + scrollY), Math.round(b.width)];
-      }),
-    );
+  await expect(row.locator(".says")).toHaveText(/^↔ \+[\d.]+\s\S+$/);
+  const by = (await row.locator(".says").textContent())!.slice(3);
+  // Pressed, the row stays where it was.
+  const at = () => row.evaluate((r) => [...r.children].map((e) => [Math.round(e.getBoundingClientRect().x), Math.round(e.getBoundingClientRect().y), Math.round(e.getBoundingClientRect().width)]));
   const before = await at();
-  await time.click();
-  await expect(time).toHaveAttribute("aria-expanded", "true");
+  await own.click();
+  await expect(own).toHaveAttribute("aria-expanded", "true");
+  await expect(moved).toHaveValue(by.replace(/\s/, " "));
   expect(await at()).toEqual(before);
-  await expect(time.locator(".swap > span:not(.off)")).toHaveText("Time ▾");
-  await expect(moved).toBeVisible();
-  await time.click();
+  await own.click();
   await expect(moved).toBeHidden();
-  await expect(time.locator(".swap > span:not(.off)")).toHaveText("Time ▸");
+  await expect(own).toHaveAttribute("aria-expanded", "false");
 });

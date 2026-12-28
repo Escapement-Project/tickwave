@@ -2,9 +2,11 @@
 
 import { printCss, readingCss, SCALE_CSS } from "./base.ts";
 import { UNDER_CSS } from "./card-shelf.ts";
+import { CAPTURE_CSS } from "./capture.ts";
 import { CORNER_CSS } from "./corner.ts";
 import { DIALOG_CSS } from "./decoders.ts";
 import { DECODING_CSS } from "./decoding.ts";
+import { ENDS_CSS } from "./trim-ends.ts";
 import { FILE_FORM_CSS } from "./file-form.ts";
 import { FOLDS_CSS } from "./folds.ts";
 import { KEYS_CSS } from "./keys-list.ts";
@@ -130,5 +132,5 @@ ${ROW_HANDLES_CSS}.grip { position: absolute; left: 4px; width: ${GRIP_PX}px; cu
 .trim.start::after { left: auto; right: 0; }
 .trim:hover::after, .trim:focus-visible::after, .trim.dragging::after { opacity: 1; }
 .trim:focus-visible { outline: none; }
-${STRIP_CSS}${CORNER_CSS}${SHELF_CSS}
+${STRIP_CSS}${ENDS_CSS}${CAPTURE_CSS}${CORNER_CSS}${SHELF_CSS}
 ${DIALOG_CSS}${FILE_FORM_CSS}${KEYS_CSS}`;

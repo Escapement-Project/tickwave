@@ -32,11 +32,13 @@ import type { AliasState, ItemAt, Selected } from "../decode/protocol.ts";
 import { loadDecoders, rank } from "../decode/client.ts";
 import { CHANGING } from "./changing.ts";
 import type { NoteOf, NoteShown } from "./card.ts";
+import { Capture, CAPTURE, type CaptureOwn, type CaptureView } from "./capture.ts";
 import { CardShelf, type CardShelfHost, type Under } from "./card-shelf.ts";
 import { Corner, CORNER, type CornerEntries, type CornerOwn, type CornerView } from "./corner.ts";
 import { DecoderDialog } from "./decoders.ts";
 import { Decoding } from "./decoding.ts";
 import { deepActiveElement, download, el, scroller } from "./dom.ts";
+import { Ends } from "./trim-ends.ts";
 import { openExport } from "./export.ts";
 import { Folds } from "./folds.ts";
 import { icon, type IconName } from "./icons.ts";
@@ -199,6 +201,8 @@ interface Tools {
   /** How the reader had the view before a reset. */
   readonly stands: Stands;
   readonly handles: RowHandles;
+  readonly capture: Capture;
+  readonly ends: Ends;
   readonly addRow: HTMLButtonElement;
 }
 
@@ -438,6 +442,7 @@ export class TickwaveView extends TickwaveElement {
         this.#tools?.strip.follow();
         this.#flags.follow();
         this.#tools?.corner.follow();
+        this.#tools?.ends.follow();
         this.#rows.follow();
         this.#under.follow();
         this.#decoding.placeSelected();
@@ -487,6 +492,7 @@ export class TickwaveView extends TickwaveElement {
       pass: (k) => this.#decoding.decode?.progress[k]?.pass ?? "",
       article: () => this.#article,
       shaping: () => this.shaping,
+      capture: () => this.#tools?.capture ?? null,
       channels: () => this.getAttribute("channels"),
       setChannels: (names) => this.setAttribute("channels", names),
       ordered: (channel) => this.#editor.ordered(channel),
@@ -1416,6 +1422,14 @@ export class TickwaveView extends TickwaveElement {
     return corner.view;
   }
 
+  [CAPTURE](own: CaptureOwn | null): CaptureView {
+    const { capture, ends } = this.#fullTools();
+    ends.shown = own !== null;
+    this.#viewer.classList.toggle("making", own !== null);
+    capture.give(own, this);
+    return capture;
+  }
+
   /** What the view shows, for `tickwave viewing` (showing.ts). Not for pages. */
   [SHOWING](): Showing | null {
     const l = this.#loaded;
@@ -1558,7 +1572,7 @@ export class TickwaveView extends TickwaveElement {
 
   /** What stands under the last row in what scrolls the rows. */
   get #underRows(): number {
-    return this.#article ? 0 : ADD_ROW;
+    return this.#article ? 0 : (this.#tools!.capture.under ?? ADD_ROW);
   }
 
   #sized(): void {
@@ -1638,6 +1652,7 @@ export class TickwaveView extends TickwaveElement {
     this.#describeLane();
     tools?.handles.place();
     this.#rows.place();
+    tools?.capture.place();
     this.#placeScales();
     this.#editor.place();
     this.#clampView();
@@ -2485,8 +2500,22 @@ export class TickwaveView extends TickwaveElement {
     addRow.addEventListener("click", () => void this.#decoding.addDecoder(() => addRow));
     this.#scroll.append(addRow);
     const writer = this.#makeWriter(shelf);
+    const strip = this.#makeStrip(shelf);
+    const [editor, info] = [this.#editor, () => this.#loaded?.info ?? null];
+    const capture = new Capture({
+      plot: this.#plot,
+      plotBox: this.#plotBox,
+      scroll: this.#scroll,
+      addRow,
+      over: this.#over.el,
+      editor,
+      left: () => this.#left(),
+      loaded: () => this.#loaded,
+      settled: () => this.settled(),
+      layout: () => this.#layout(true),
+    });
     this.#tools = {
-      strip: this.#makeStrip(shelf),
+      strip,
       corner: new Corner(this.root, this.#over.corner, {
         boundary: () => this.#viewer,
         entries: (back) => this.#entries(back),
@@ -2502,6 +2531,8 @@ export class TickwaveView extends TickwaveElement {
       keys: new KeysList(this.root),
       stands: new Stands({ now: () => this.#standNow(), saved: () => this.#standSaved(), stand: (to) => this.#standAt(to) }),
       handles: new RowHandles({ plot: this.#plot, plotBox: this.#plotBox, layout: () => this.#layout(true), hideProbe: () => this.#prober.hide() }),
+      capture,
+      ends: new Ends(this.#over, { plot: this.#plot, editor, strip, capture, info, whole: () => ({ start: this.#start(), end: this.#extent() }) }),
       addRow,
     };
     this.#rows.remake();
@@ -2535,6 +2566,21 @@ export class TickwaveView extends TickwaveElement {
         if (l) this.#wheeled(e, l.plotLeft + at * (l.plotRight - l.plotLeft), this.#wheelZooms || this.#wheelAtOnce(), null);
       },
     });
+  }
+
+  /** The pointer is off the plot, or over what stands on it. */
+  #left(): void {
+    this.#onAxis = false;
+    this.#prober.pointer = null;
+    this.#prober.hide();
+    this.#rows.read();
+    this.#hoverBox = null;
+    this.#hoverColumn = this.#hoverStop = null;
+    this.#decoding.placeWash();
+    this.#decoding.hover(null);
+    if (this.#plot.hoverRow === null && this.#plot.hoverNote === null) return;
+    this.#plot.hoverRow = this.#plot.hoverNote = null;
+    this.#plot.invalidate();
   }
 
   #selecting(): SelectingHost {
@@ -3265,21 +3311,7 @@ export class TickwaveView extends TickwaveElement {
       this.#decoding.frame(again.start, again.end);
       again = null;
     }, { capture: true });
-    box.addEventListener("pointerleave", () => {
-      this.#onAxis = false;
-      this.#prober.pointer = null;
-      this.#prober.hide();
-      this.#rows.read();
-      this.#hoverBox = null;
-      this.#hoverColumn = this.#hoverStop = null;
-      this.#decoding.placeWash();
-      this.#decoding.hover(null);
-      if (this.#plot.hoverRow !== null || this.#plot.hoverNote !== null) {
-        this.#plot.hoverRow = null;
-        this.#plot.hoverNote = null;
-        this.#plot.invalidate();
-      }
-    });
+    box.addEventListener("pointerleave", () => this.#left());
     box.addEventListener(
       "wheel",
       (e) => {
@@ -3298,7 +3330,7 @@ export class TickwaveView extends TickwaveElement {
     box.addEventListener("blur", () => this.#unsay(KEYS_SAID));
     box.addEventListener("keydown", (e) => {
       // A key a control in the plot acted on, or one on a row's name, is theirs.
-      if (browserKey(e) || e.defaultPrevented || (e.target as Element).closest?.(".row-name")) return;
+      if (browserKey(e) || e.defaultPrevented || (e.target as Element).closest?.(".row-name, [slot]")) return;
       this.#unsay(KEYS_SAID);
       if (this.#persistence.keydown(e)) return;
       const span = this.#plot.target.end - this.#plot.target.start;

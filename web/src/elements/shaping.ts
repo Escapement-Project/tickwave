@@ -7,7 +7,7 @@ import { parseChannels } from "../attributes.ts";
 import { browserKey } from "../keys.ts";
 import { formatInterval } from "../readouts.ts";
 import type { Plot } from "../render/plot.ts";
-import { alignedBy, gripLabel, heldKeep, keyStep, onSourceTicks, snap } from "../shape-rules.ts";
+import { alignedBy, endMoved, gripLabel, heldKeep, keyStep, movedBy, onSourceTicks, snap, type Span } from "../shape-rules.ts";
 import { ShapedSource } from "../shaped-source.ts";
 import { channelStart, readingStep, type Ratio } from "../source.ts";
 import { indexAnnotations, type Annotation, type Resolved } from "../annotations.ts";
@@ -36,9 +36,13 @@ export interface ChannelGroup {
   readonly channels: readonly string[];
 }
 
-interface Keep {
-  readonly from: number;
-  readonly to: number;
+type Keep = Span;
+
+/** How the channels stood as an end of all that is kept (trim-ends.ts) was taken hold of: where it was,
+ * and what each one kept. */
+export interface Stood {
+  readonly edge: number;
+  readonly keeps: ReadonlyMap<number, Keep | null>;
 }
 
 /** What the editor needs of the view it shapes. */
@@ -83,9 +87,14 @@ export class ShapingEditor {
   #shaped: ShapedSource | null = null;
   /** Each channel's kept span, by channel index, in its own ticks; absent: all of it. */
   #keep = new Map<number, Keep>();
-  /** The trim made last, by a handle or to a stretch, with what each channel it trimmed kept
-   * before; null once a channel has moved, the shape was set or a mark placed since. */
-  #last: { readonly by: "start" | "end" | "stretch"; readonly was: ReadonlyMap<number, Keep | null> } | null = null;
+  /** The channel whose own trim handles show, null for none; undefined where every one's do. */
+  #cut: number | null | undefined = undefined;
+  /** The trim made last, by a handle, at an end of all that is kept or to a stretch, with what each
+   * channel it trimmed kept before; null once a channel has moved, the shape was set or a mark placed
+   * since. */
+  #last: { readonly by: "start" | "end" | "first" | "last" | "stretch"; readonly was: ReadonlyMap<number, Keep | null> } | null = null;
+  /** The end of all that is kept that a key moved last, and how the channels stood before its run. */
+  #ran: { readonly by: "first" | "last"; readonly stood: Stood } | null = null;
   /** A shape asked for before the recording arrived, applied once it has. */
   #pendingShape: Record<string, ChannelShape> | null = null;
   #groups: readonly ChannelGroup[] = [];
@@ -138,7 +147,7 @@ export class ShapingEditor {
     if (!last) return false;
     this.#last = null;
     for (const [i, was] of last.was) this.#setKeep(i, was);
-    this.#trimmedNow(last.by === "stretch" ? null : [...last.was.keys()][0]);
+    this.#trimmedNow(last.by === "start" || last.by === "end" ? [...last.was.keys()][0] : null);
     this.#host.shapeSettled();
     return true;
   }
@@ -152,11 +161,76 @@ export class ShapingEditor {
   trimTo(start: number, end: number): void {
     const [l, s] = [this.#asLoaded, this.#shaped];
     if (!this.#on || !l || !s) return;
-    const own = [...l.info.channels.keys()].filter((i) => !this.#derived(i));
+    const own = this.#owned;
     this.#last = { by: "stretch", was: new Map(own.map((i) => [i, this.#keep.get(i) ?? null])) };
     for (const i of own) this.#setKeep(i, { from: start - s.offsets[i], to: end - s.offsets[i] });
     this.#trimmedNow(null);
     this.#host.shapeSettled();
+  }
+
+  /** Has the trim handles of channel `cut` show alone, of none for null, or of every one. */
+  set cut(cut: number | null | undefined) {
+    if (cut === this.#cut) return;
+    this.#cut = cut;
+    this.place();
+  }
+
+  /** What the channels in `of` keep on the axis, from the first of it to the last, and all they
+   * have; null for none. */
+  span(of: ReadonlySet<string>): { readonly kept: Span; readonly all: Span } | null {
+    const [l, s] = [this.#asLoaded, this.#shaped];
+    if (!l || !s) return null;
+    const own = this.#owned.filter((i) => of.has(l.info.channels[i].name));
+    if (own.length === 0) return null;
+    const about = (spans: readonly Span[]) => ({ from: Math.min(...spans.map((s) => s.from)), to: Math.max(...spans.map((s) => s.to)) });
+    return { kept: about(own.map((i) => this.#keptOn(i))), all: about(own.map((i) => this.#onAxis(i, this.#data(i)))) };
+  }
+
+  /** How the channels stand, `edge` the end of what `span` gives to move from. In a run of keys, how
+   * they stood at its start. */
+  stood(side: "first" | "last", edge: number, run: boolean): Stood {
+    if (run && this.#ran?.by === side && this.#last?.by === side) return this.#ran.stood;
+    const stood = { edge, keeps: new Map(this.#owned.map((i) => [i, this.#keep.get(i) ?? null])) };
+    this.#ran = run ? { by: side, stood } : null;
+    return stood;
+  }
+
+  /** Puts an end of all that is kept at `to` from how the channels `stood`, those that aren't taken
+   * with the others (`endMoved`). */
+  trimEnd(side: "first" | "last", to: number, { edge, keeps }: Stood): void {
+    const s = this.#shaped;
+    if (!this.#on || !s) return;
+    for (const [i, was] of keeps) {
+      const k = endMoved(side === "first" ? "start" : "end", this.#onAxis(i, was ?? this.#data(i)), edge, to);
+      this.#setKeep(i, { from: k.from - s.offsets[i], to: k.to - s.offsets[i] });
+    }
+    const same = [...keeps].every(([i, was]) => was?.from === this.#keep.get(i)?.from && was?.to === this.#keep.get(i)?.to);
+    this.#last = same ? null : { by: side, was: keeps };
+    this.#trimmedNow(null);
+  }
+
+  /** An end of all that is kept was let go. */
+  settled(): void {
+    this.#host.shapeSettled();
+  }
+
+  /** The channels that are none other's. */
+  get #owned(): number[] {
+    return [...(this.#asLoaded?.info.channels.keys() ?? [])].filter((i) => !this.#derived(i));
+  }
+
+  #data(i: number): Span {
+    const c = this.#asLoaded!.info.channels[i];
+    return { from: channelStart(c), to: c.end };
+  }
+
+  #onAxis(i: number, { from, to }: Span): Span {
+    const by = this.#shaped?.offsets[i] ?? 0;
+    return { from: from + by, to: to + by };
+  }
+
+  #keptOn(i: number): Span {
+    return this.#onAxis(i, this.#keep.get(i) ?? this.#data(i));
   }
 
   #trimmedNow(channel: number | null): void {
@@ -435,10 +509,12 @@ export class ShapingEditor {
   }
 
   /** The least further move that lands an edge shown of the rows `moving`, moved `by` ticks more
-   * than now, on an edge shown of another row within `px` pixels; null where none is that near. */
+   * than now, on an edge shown of another row within `px` pixels; null where none is that near. A
+   * capture's channels that aren't taken have none to snap to, nor any that snap. */
   #snap(moving: ReadonlySet<number>, by: number, px = SNAP_PX): number | null {
     const { start, end } = this.#host.plot.view;
-    const shown = this.#host.plot.tracks.flatMap((t) => (t.tile?.kind === "edges" ? [{ index: t.index, ticks: t.tile.data.ticks }] : []));
+    const { tracks, pale } = this.#host.plot;
+    const shown = tracks.flatMap((t) => (t.tile?.kind === "edges" && !pale.has(t.index) ? [{ index: t.index, ticks: t.tile.data.ticks }] : []));
     const rows = (mine: boolean) => shown.filter((t) => moving.has(t.index) === mine).map((t) => t.ticks);
     // `by` and the edges are whole ticks, so an edge moved lies in the view from ceil(start) to
     // floor(end): a fractional `by` would need the view's own ends.
@@ -475,8 +551,9 @@ export class ShapingEditor {
       g.remove();
       this.#grips.delete(i);
     }
+    const cuts = (i: number) => this.#cut === undefined || this.#cut === i;
     for (const [i, pair] of this.#trims) {
-      if (shown.has(i)) continue;
+      if (shown.has(i) && cuts(i)) continue;
       for (const h of pair) h.remove();
       this.#trims.delete(i);
     }
@@ -489,18 +566,17 @@ export class ShapingEditor {
         this.#grips.set(i, g);
         this.#host.plotBox.append(g);
       }
-      if (!this.#trims.has(i)) {
-        const pair: [HTMLElement, HTMLElement] = [this.#trim(i, "start"), this.#trim(i, "end")];
-        this.#trims.set(i, pair);
+      let pair = this.#trims.get(i);
+      if (!pair && cuts(i)) {
+        this.#trims.set(i, (pair = [this.#trim(i, "start"), this.#trim(i, "end")]));
         this.#host.plotBox.append(...pair);
       }
       g.style.top = `${r.top}px`;
       g.style.height = `${r.height}px`;
       const info = this.#host.loaded()!.info;
       const name = this.#host.plot.shownName(r.track.channel);
-      const [start, end] = this.#trims.get(i)!;
-      start.setAttribute("aria-label", `Start of what is kept of ${name}`);
-      end.setAttribute("aria-label", `End of what is kept of ${name}`);
+      pair?.[0].setAttribute("aria-label", `Start of what is kept of ${name}`);
+      pair?.[1].setAttribute("aria-label", `End of what is kept of ${name}`);
       g.setAttribute("aria-label", gripLabel(name, this.#own(i), info.timebase, readingStep(info, [i]), false));
     }
     // A group's grip on its head band, the first where the group heads more than one.
@@ -528,7 +604,7 @@ export class ShapingEditor {
     const order = rows.flatMap((r) => {
       const head = heads.find((h) => h.index === r.track.index);
       const own = this.#grips.get(r.track.index);
-      return [...(head ? [this.#heads.get(head.group)!] : []), ...(own ? [own, ...this.#trims.get(r.track.index)!] : [])];
+      return [...(head ? [this.#heads.get(head.group)!] : []), ...(own ? [own, ...(this.#trims.get(r.track.index) ?? [])] : [])];
     });
     const placed = [...this.#host.plotBox.querySelectorAll(".grip, .trim")];
     if (order.some((el, k) => placed[k] !== el)) {
@@ -583,13 +659,15 @@ export class ShapingEditor {
     }
   }
 
-  /** Channel `i`'s grip: a drag sideways moves the channel in time, up or down moves its row. */
+  /** Channel `i`'s grip: a drag sideways moves the channel in time, and says by how much beside the
+   * pointer; up or down moves its row. */
   #grip(i: number): HTMLElement {
     const g = Object.assign(document.createElement("div"), { className: "grip", tabIndex: 0 });
     g.setAttribute("part", "grip");
     g.setAttribute("role", "group");
     g.setAttribute("aria-roledescription", "move grip");
     let drag: { id: number; x: number; offset: number } | null = null;
+    const says = this.#sayer();
     g.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       if (e.button !== 0 || !this.#shaped) return;
@@ -604,15 +682,22 @@ export class ShapingEditor {
       const offset = this.#shaped?.offsets[i];
       const to = Math.round(drag.offset + (e.clientX - drag.x) * this.#host.plot.perPx);
       // Alt moves it freely; else an edge of it lands on another row's edge within a few pixels.
-      this.#moveChannel(i, e.altKey ? to : this.#snapMove(i, to));
+      const snapped = e.altKey ? to : this.#snapMove(i, to);
+      this.#moveChannel(i, snapped);
       if (this.#shaped?.offsets[i] !== offset) this.#shapeChanged("move", i);
-      this.#host.reorder(i, { y: this.#host.local(e).y });
+      const { x, y } = this.#host.local(e);
+      this.#host.reorder(i, { y });
       this.place();
+      if (says.isConnected || this.#own(i) !== drag.offset) {
+        const { info } = this.#asLoaded!;
+        this.#say(says, movedBy(this.#own(i), info.timebase, readingStep(info, [i]), snapped !== to), x, y);
+      }
     });
     const end = (e: PointerEvent) => {
       e.stopPropagation();
       if (drag?.id !== e.pointerId) return;
       drag = null;
+      says.remove();
       g.classList.remove("dragging");
       this.#host.shapeSettled();
     };
@@ -650,8 +735,7 @@ export class ShapingEditor {
      * pointer is now, and whether it has been in the plot; and the edge it is held at, -1 left,
      * 1 right. */
     let drag: { id: number; tick: number; align: number; x: number; y: number; been: boolean; alt: boolean; edge: number; frame: number; last: number } | null = null;
-    const says = Object.assign(document.createElement("div"), { className: "align-says" });
-    says.setAttribute("aria-hidden", "true");
+    const says = this.#sayer();
     /** The alignment under the pointer, snapped unless Alt is held, on the group, and said. */
     const follow = () => {
       if (!drag) return;
@@ -663,7 +747,9 @@ export class ShapingEditor {
         this.place();
         this.#shapeChanged("align", name);
       }
-      this.#say(says, name, drag.x, drag.y, snapped !== to);
+      const { info } = this.#asLoaded!;
+      const mine = [...this.#groupOf].flatMap(([i, g]) => (g === name ? [i] : []));
+      this.#say(says, alignedBy(this.#aligns.get(name) ?? 0, info.timebase, readingStep(info, mine), snapped !== to), drag.x, drag.y);
     };
     /** While the pointer is held at the plot's edge, the window moves that way a frame at a time. */
     const scroll = (now: number) => {
@@ -682,7 +768,6 @@ export class ShapingEditor {
       g.setPointerCapture(e.pointerId);
       g.classList.add("dragging");
       this.#host.hideProbe();
-      this.#host.plotBox.append(says);
     });
     g.addEventListener("pointermove", (e) => {
       e.stopPropagation();
@@ -731,14 +816,16 @@ export class ShapingEditor {
     return g;
   }
 
-  /** Group `name`'s alignment beside the point `x`, `y` of the plot's box, in the Merging table's
-   * words, at the recording's resolution: "on an edge" where it is snapped to one. */
-  #say(says: HTMLElement, name: string, x: number, y: number, snapped: boolean): void {
-    const l = this.#asLoaded;
-    if (!l) return;
-    const a = this.#aligns.get(name) ?? 0;
-    const mine = [...this.#groupOf].flatMap(([i, g]) => (g === name ? [i] : []));
-    says.textContent = alignedBy(a, l.info.timebase, readingStep(l.info, mine), snapped);
+  #sayer(): HTMLElement {
+    const says = Object.assign(document.createElement("div"), { className: "align-says" });
+    says.setAttribute("aria-hidden", "true");
+    return says;
+  }
+
+  /** Has `says` say `text` beside the point `x`, `y` of the plot's box. */
+  #say(says: HTMLElement, text: string, x: number, y: number): void {
+    if (!says.isConnected) this.#host.plotBox.append(says);
+    says.textContent = text;
     // Beside the pointer, on the side of it with room.
     const box = this.#host.plotBox.clientWidth;
     const left = x + 14 + says.offsetWidth > box ? x - 14 - says.offsetWidth : x + 14;

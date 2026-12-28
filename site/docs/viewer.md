@@ -481,7 +481,7 @@ from your computer. Those stay in your browser, and nothing is uploaded.
   sidecar's `.toml` and `.jsonl` files with it.
 - **A capture** is converted into one first: the folder of a Logic 2 export, a sigrok `.sr`, a
   `.vcd` or a `.csv` file. For a folder, use the menu beside Choose files, or drop it on the page.
-  You can name its channels, move them and trim them before you save ([Converting in a
+  You can name its channels, move them and trim them in their rows before you save ([Converting in a
   browser](converter.md#converting-in-a-browser)).
 - **A zip** of any of these opens as the files would. The folders in it don't matter, but no two
   files can have the same name. If it holds several recordings, you get a list to choose from.
@@ -648,6 +648,9 @@ the main ones for a few seconds. The browser keeps any key you press with Alt, C
 | The strip | ← → | move by a tenth of what's shown, or by all of it with Shift |
 | The strip | Home, End | go to the start of the capture, the end |
 | The strip | + − | zoom in, zoom out |
+| An end of what's kept of a capture | ← → | cut more off, or less, faster with Shift |
+| An end of what's kept of a capture | Home, End | cut nothing off at that end |
+| An end of what's kept of a capture | Escape | take back the last trim |
 | A cursor's flag | Enter, Escape | go to the time typed; put the old one back |
 | A row's lower edge | ↑ ↓ | make the row shorter or taller, faster with Shift |
 | A row's lower edge | Home, End | the least height, the greatest |

@@ -70,8 +70,8 @@ test("a capture in a zip converts", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(ZIPS, "capture.zip"));
   await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator("#source")).toHaveText("demo-logic.vcd");
-  await expect(page.locator("#channels tr[data-source]")).toHaveCount(8);
+  await expect(page.locator("#save-as")).toHaveValue("demo-logic");
+  await expect(page.locator(".take-row[data-source]")).toHaveCount(8);
 });
 
 test("a zip added to a recording with a note that isn't saved asks about it once, and one that can't be unzipped doesn't ask", async ({ page }) => {
@@ -95,7 +95,7 @@ test("a zip added to a recording with a note that isn't saved asks about it once
   await expect(page.locator("#problem")).toHaveText("encrypted.zip couldn't be unzipped: identify-swd.tickwave is encrypted.");
   expect(asked).toEqual([]);
   await page.locator("#add-files").setInputFiles(join(ZIPS, "stored.zip"));
-  await expect(page.locator("#channels tr.input")).toHaveCount(2);
+  await expect(page.locator(".take-head")).toHaveCount(2);
   expect(asked).toEqual(["The annotations have changes that aren't saved. Add another recording and lose them?"]);
 });
 
