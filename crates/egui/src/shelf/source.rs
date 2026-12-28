@@ -158,6 +158,14 @@ impl Asked {
         self.stands(r) && r.listed() == Some(Listing::Listed) && index.read() && index.current()
     }
 
+    /// The span it has the rows of: more than was asked for where those were few.
+    fn at<'a>(&'a self, r: &'a Running) -> &'a Range<i64> {
+        match self.stands(r) {
+            true => r.list_reaches().unwrap_or(&self.axis),
+            false => &self.axis,
+        }
+    }
+
     /// Whether it is, or comes to be, what has `rows`.
     fn has(&self, r: &Running, rows: &RowsOf) -> bool {
         self.rows == *rows || self.rows.lane == rows.lane && !r.list_sifts()
@@ -209,9 +217,9 @@ fn wants(
             state.view.reel = Reel::default();
         }
         let part = now.filter(|a| a.rows == rows);
-        let part = part.map(|a| (&a.axis, a.ready(r)));
-        let axis = (long.wants(r, &state.view.reel, part))
-            .or_else(|| Some(part?.0.clone()))
+        let has = part.map(|a| (a.at(r), a.ready(r)));
+        let axis = (long.wants(r, &state.view.reel, has))
+            .or_else(|| Some(part?.axis.clone()))
             .unwrap_or_else(|| long.of.clone());
         state.long = Some(long);
         (rows, axis)
@@ -248,14 +256,18 @@ pub(super) fn ask(
     if same {
         return false;
     }
-    let was = state.asked.take();
+    let was = state.asked.take().map(|mut a| {
+        a.axis = a.at(r).clone();
+        a
+    });
     if r.listed() == Some(Listing::Listed) {
         // The decode keeps that one until the next is there.
         state.behind = was.filter(|a| a.ready(r));
     }
-    let alone = state.long.is_some();
+    let part_of = state.long.as_ref().map(|long| long.of.clone());
+    let alone = part_of.is_some();
     state.asked = want.map(|(rows, axis)| Asked {
-        refused: (r.list_rows((rows.clone(), alone), axis.clone())).err(),
+        refused: (r.list_rows((rows.clone(), part_of), axis.clone())).err(),
         rows,
         axis,
         index: Index::default(),
@@ -544,7 +556,7 @@ fn part<'s>(
         _ => false,
     };
     let (there, at) = rows_in(
-        (a.axis.clone(), &long.of),
+        (a.at(r).clone(), &long.of),
         every.len(),
         (narrow.lines.is_some(), all),
         |k| every.start(k, scene).unwrap_or(i64::MAX),

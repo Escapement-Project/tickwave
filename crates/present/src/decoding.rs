@@ -116,8 +116,11 @@ struct ListChain {
     lane: usize,
     /// What it is to show.
     rows: RowsOf,
-    /// It is to have those alone, however few the chain holds.
-    alone: bool,
+    /// Where it is a part of a list, all of that: it has its rows alone, however few the chain
+    /// holds, and reaches on while they are few.
+    part_of: Option<Range<i64>>,
+    /// The span it was asked for, and has the rows of.
+    asked: Range<i64>,
     axis: Range<i64>,
     span: Span,
     /// The window chain deriving it, once one does. Nothing draws it.
@@ -991,8 +994,13 @@ impl Running {
         })
     }
 
-    /// The span decoded for a list, where one is.
+    /// The span asked for for a list, where one is.
     pub fn list_axis(&self) -> Option<&Range<i64>> {
+        Some(&self.listing.as_ref()?.asked)
+    }
+
+    /// The span it has the rows of, or comes to: more than was asked for where those were few.
+    pub fn list_reaches(&self) -> Option<&Range<i64>> {
         Some(&self.listing.as_ref()?.axis)
     }
 
@@ -1393,19 +1401,21 @@ impl Running {
     pub fn list_span(&mut self, k: usize, axis: Range<i64>) -> Result<Listing, String> {
         let lane = self.lanes.get(k).ok_or(NO_SUCH_ANALYSIS)?;
         let rows = RowsOf::every(k, lane.schema.kinds.len());
-        self.list_rows((rows, false), axis)
+        self.list_rows((rows, None), axis)
     }
 
     /// Has the chain of the lane that `rows` are of decode exactly `axis` for a list, in a window
     /// chain of its own that nothing draws, in place of the span decoded before. It waits for the
     /// pass where the counts don't reach the span's end yet. Where they count more than
     /// `DecodeOptions::list_at_most` items in it, every analysis of the chain together and parts
-    /// included, or where `alone`, it keeps `rows`, and what their labels name; and where those are
-    /// more too, it decodes nothing. A span that was listed stays (`behind_store`), for a view to
-    /// show until this one is, and lets it go (`drop_behind`).
+    /// included, or where it is a part of a list, of all the rows in `part_of`, it keeps `rows`, and
+    /// what their labels name; and where those are more too, it decodes nothing. A part with few of
+    /// them reaches on before it is listed (`list_reaches`), as far as it takes. A span that was
+    /// listed stays (`behind_store`), for a view to show until this one is, and lets it go
+    /// (`drop_behind`).
     pub fn list_rows(
         &mut self,
-        (rows, alone): (RowsOf, bool),
+        (rows, part_of): (RowsOf, Option<Range<i64>>),
         axis: Range<i64>,
     ) -> Result<Listing, String> {
         if self.listed() == Some(Listing::Listed) {
@@ -1422,7 +1432,8 @@ impl Running {
         self.listing = Some(ListChain {
             lane: rows.lane,
             rows,
-            alone,
+            part_of,
+            asked: axis.clone(),
             axis,
             span,
             chain: None,
@@ -1597,7 +1608,7 @@ impl Running {
         let Some(items) = self.list_items(root, &axis, span) else {
             return Ok(());
         };
-        if l.alone || items > self.list_at_most {
+        if l.part_of.is_some() || items > self.list_at_most {
             let rows = l.rows.clone();
             let shown = self.rows_held(&rows, &axis);
             let mut sift = (shown <= self.list_at_most).then(|| self.sift(&rows, axis));
@@ -1650,8 +1661,29 @@ impl Running {
             if !s.over() {
                 self.go_on(&mut s, Self::derives_window);
             }
+            let reaches = s.over().then(|| self.reaches_on(&s)).flatten();
+            let l = self.listing.as_mut().expect("the List's span");
+            let Some(axis) = reaches else {
+                l.sift = Some(s);
+                return;
+            };
+            l.axis = axis.clone();
+            let rows = l.rows.clone();
+            self.retire_search(&s);
+            let mut s = self.sift(&rows, axis);
+            self.go_on(&mut s, Self::derives_window);
             self.listing.as_mut().expect("the List's span").sift = Some(s);
         }
+    }
+
+    /// The span a part of a list has to be of instead, where `s`, which is over, found too few rows
+    /// in the one it has.
+    fn reaches_on(&self, s: &Search) -> Option<Range<i64>> {
+        let l = self.listing.as_ref()?;
+        let of = l.part_of.as_ref()?;
+        let kept = s.kept(l.lane)?.items().keys();
+        let found = kept.filter(|id| l.rows.kinds.contains(&id.kind)).count();
+        self.rows_further(&l.rows, (&l.axis, of), found)
     }
 
     /// Closes each item that chain `id` holds open where its lane's record, or else its pass, gives
@@ -3525,7 +3557,7 @@ inputs = { transfers = { analysis = "wire" } }
 
             let mut r = bound(held);
             settle(&mut r);
-            r.list_rows((rows.clone(), false), all.clone()).unwrap();
+            r.list_rows((rows.clone(), None), all.clone()).unwrap();
             assert!(r.list_sifts());
             let mut grew = 0;
             while r.host.step().unwrap() | r.after_step() {
@@ -3550,7 +3582,7 @@ inputs = { transfers = { analysis = "wire" } }
 
             let mut r = bound(held - 1);
             settle(&mut r);
-            r.list_rows((rows.clone(), false), all.clone()).unwrap();
+            r.list_rows((rows.clone(), None), all.clone()).unwrap();
             assert_eq!(r.listed(), Some(Listing::TooMany(held)));
         }
     }
@@ -3624,7 +3656,7 @@ inputs = { transfers = { analysis = "wire" } }
             };
             for numbers in [0..20, 40..70, 100..140, 160..175] {
                 let span = r.rows_span(&rows, &all, numbers);
-                (r.list_rows((rows.clone(), true), span.clone())).unwrap();
+                (r.list_rows((rows.clone(), Some(span.clone())), span.clone())).unwrap();
                 while step(&mut r) {}
                 assert_eq!(r.listed(), Some(Listing::Listed));
                 let has = |i: &&Item| span.contains(&map.axis_saturating(i.start));
@@ -3663,6 +3695,56 @@ inputs = { transfers = { analysis = "wire" } }
                 want.len()
             );
         }
+    }
+
+    /// A kind that is counted with others may have none where the counts say many. A part of its list
+    /// then reaches on: it comes with some of its rows, or having looked through all there is.
+    #[test]
+    fn a_part_with_few_rows_reaches_on_until_it_has_some() {
+        let options = DecodeOptions {
+            list_at_most: 80,
+            ..DecodeOptions::default()
+        };
+        let (mut r, _) = swd_with(&options);
+        while r.host.step().unwrap() | r.after_step() {}
+        let (mut whole, _) = swd();
+        let all = 0..r.recording.length();
+        while whole.host.step().unwrap() | whole.after_step() {}
+        whole.list_span(0, all.clone()).unwrap();
+        while whole.host.step().unwrap() | whole.after_step() {}
+        let every = whole.listed_store(0).unwrap().items();
+        let (map, few) = (r.lanes[0].map, 5);
+        let mut reached = 0;
+        for k in 0..r.lanes[0].schema.kinds.len() {
+            let rows = RowsOf {
+                lane: 0,
+                kinds: vec![KindId(k as u16)],
+                marked: false,
+            };
+            let there = |at: &Range<i64>| {
+                let has = |i: &&Item| {
+                    i.id.kind == rows.kinds[0] && at.contains(&map.axis_saturating(i.start))
+                };
+                every.values().filter(has).count()
+            };
+            for sight in [0..3, 100..103, 1000..1003] {
+                let asked = r.rows_around(&rows, &all, &sight, false);
+                (r.list_rows((rows.clone(), Some(all.clone())), asked.clone())).unwrap();
+                while r.host.step().unwrap() | r.after_step() {}
+                assert_eq!(r.listed(), Some(Listing::Listed));
+                assert_eq!(r.list_axis(), Some(&asked));
+                let at = r.list_reaches().unwrap().clone();
+                assert!(at.start <= asked.start && asked.end <= at.end);
+                let some = there(&at);
+                assert!(some >= few || at == all, "kind {k}: {some} rows in {at:?}");
+                let kept = r.listed_store(0).unwrap().items().values();
+                let has = |i: &&Item| at.contains(&map.axis_saturating(i.start));
+                let of = |i: &&Item| i.id.kind == rows.kinds[0];
+                assert_eq!(kept.filter(of).filter(has).count(), some, "kind {k}");
+                reached += usize::from(at != asked && there(&asked) < some);
+            }
+        }
+        assert!(reached > 0, "none had to");
     }
 
     /// By the counts alone, each row's number is how many start before it, and its place is where

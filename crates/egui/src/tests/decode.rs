@@ -4229,11 +4229,16 @@ fn a_list_has_all_there_is_and_keeps_to_the_span_the_reader_says() {
 /// What a decoder's chain gives where a list holds too few to have them all: SWD's fixture with
 /// `at_most` of them, SWD's list open.
 fn too_many(at_most: u64) -> Harness<'static, Configuring> {
+    too_many_over(0..open().length(), at_most)
+}
+
+/// `too_many`, its list opened over `window`.
+fn too_many_over(window: Range<i64>, at_most: u64) -> Harness<'static, Configuring> {
     let options = DecodeOptions {
         list_at_most: at_most,
         ..DecodeOptions::default()
     };
-    let mut h = configuring_with(SWD, 0..open().length(), options);
+    let mut h = configuring_with(SWD, window, options);
     stepped(&mut h, "decoded", finished);
     let swd = List::Decoder("swd".to_owned());
     h.state_mut().shelf.open(Some(swd));
@@ -4404,6 +4409,32 @@ fn the_keys_go_through_a_list_too_long_to_hold() {
     use egui_kittest::kittest::NodeT;
     let on = on.filter(|n| n.accesskit_node().is_selected() == Some(true));
     assert_eq!(on.count(), 1, "its row is in sight");
+}
+
+/// The parts of a transfer are counted together, and few of them may be of one kind: its list reads
+/// on until it has some, and fills all the same.
+#[test]
+fn a_long_list_of_a_kind_that_few_are_of_has_its_rows() {
+    // Over a stretch with none, in a low shelf.
+    let mut h = too_many_over(385_500_000..400_000_000, 80);
+    h.state_mut().shelf.set_height(Some(190.0));
+    h.run_steps(3);
+    kinds(&mut h, "turnaround");
+    kinds(&mut h, "transfer");
+    part_of(&mut h);
+    let has = |at: &Range<i64>| {
+        let every = of_kind(escapement_tickwave_decoders::swd::TURNAROUND_PART);
+        every.iter().filter(|(_, i)| at.contains(&i.start)).count()
+    };
+    let (asked, reaches) = match &h.state().decode.lock().phase {
+        Phase::Running(r) => (r.list_axis().cloned(), r.list_reaches().cloned()),
+        _ => unreachable!("it decodes"),
+    };
+    let (asked, reaches) = (has(&asked.unwrap()), has(&reaches.unwrap()));
+    assert!(asked < reaches, "it had enough: {asked} of {reaches}");
+    let shown = rows(&h);
+    let there = shown.iter().filter(|(_, says)| says.contains("Turnaround"));
+    assert!(there.count() > 3, "{shown:?}");
 }
 
 /// Dragged by its bar, such a list says about when the rows are that aren't there, and has them once

@@ -185,7 +185,7 @@ impl Session {
         if let Some(was) = was.as_ref().filter(|was| was.rows == part.rows) {
             part.stretch = was.stretch.clone();
         }
-        let rows = (part.rows.clone(), !part.whole);
+        let rows = (part.rows.clone(), (!part.whole).then(|| part.of.clone()));
         (self.running).list_rows(rows, part.at.clone())?;
         // The decode keeps one that was there until this one is.
         if there {
@@ -199,6 +199,12 @@ impl Session {
     /// once it is read.
     pub(super) fn read_list(&mut self, budget: usize) {
         let r = &self.running;
+        // One with few rows reaches further than it was asked to.
+        if let (Some(part), Some(at)) = (&mut self.listed, r.list_reaches())
+            && part.at != *at
+        {
+            part.at = at.clone();
+        }
         if let Some(part) = &mut self.listed
             && let (Some(lane), Some(store)) =
                 (r.lanes.get(part.lane()), r.listed_store(part.lane()))

@@ -88,6 +88,27 @@ impl Running {
         (if lines { BYTES } else { ROWS }).min(self.list_at_most / 4)
     }
 
+    /// The span to read for a part of the list of `of` in place of `at`, which came to have only
+    /// `found` of its rows: None where those will do, or are all there are. A kind counted with
+    /// others may have few where the counts say many, or none; so may a part of a line. It reaches
+    /// nine times as far, so that what was read before is little of what is.
+    pub(super) fn rows_further(
+        &self,
+        rows: &RowsOf,
+        (at, of): (&Range<i64>, &Range<i64>),
+        found: usize,
+    ) -> Option<Range<i64>> {
+        if at == of || found as u64 >= self.around(false) / 4 {
+            return None;
+        }
+        let first = self.rows_before(rows, of, at.start);
+        let held = self.rows_held(rows, at).max(self.around(false));
+        let to = first.saturating_add(held.saturating_mul(5));
+        let span = self.rows_span(rows, of, first.saturating_sub(held * 4)..to);
+        let span = span.start.min(at.start)..span.end.max(at.end);
+        Some(if span == *at { of.clone() } else { span })
+    }
+
     /// Whether `span` (`rows_around`) has rows that `had` hasn't, enough to decode it for: while
     /// their analysis is still counted there are a few more after every step.
     pub fn rows_gained(
