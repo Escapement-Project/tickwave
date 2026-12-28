@@ -1,8 +1,10 @@
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import zipfile
 
 import automation
 import made
@@ -13,6 +15,7 @@ from automation import (
     InstrumentConfiguration,
     LogicChannel,
     LogicDeviceConfiguration,
+    Manager,
     MsoDeviceConfiguration,
     ScopeChannel,
     ScopeChannelType,
@@ -199,6 +202,114 @@ def test_a_channel_the_capture_doesnt_hold_is_named(capture, tmp_path):
     assert os.listdir(tmp_path) == []
 
 
+def sal(path, form, names=None):
+    """A `.sal` of a `form` in testdata, whose rows have `names` in place of the names they have."""
+    meta = json.loads((made.TESTDATA / f"saleae/sal/{form}.json").read_text())
+    for row in meta["data"]["rowsSettings"]:
+        row["name"] = (names or {}).get(row["name"], row["name"])
+    # A row that isn't a channel's, as an analyser has.
+    meta["data"]["rowsSettings"].insert(0, {"type": "other"})
+    with zipfile.ZipFile(path, "w") as file:
+        file.writestr("meta.json", json.dumps(meta))
+    return path
+
+
+@pytest.mark.parametrize(
+    "form, names, channels",
+    [
+        (
+            "mso-scope-and-probes",
+            {"Channel 2": "VDD", "Channel 3.0": "SWCLK"},
+            {"analog_0": "analog_0", "analog_1": "VDD", "digital_3_0": "SWCLK"}
+            | {f"digital_{k}": f"digital_{k}" for k in ["3_1", "3_2", "3_3"]}
+            | {f"digital_4_{k}": f"digital_4_{k}" for k in range(4)},
+        ),
+        # Both halves of the first are named, and neither of the second.
+        (
+            "mso-scope-both-ways",
+            {"Channel 1": "CLK"},
+            {"analog_0": "CLK", "analog_1": "analog_1", "digital_0": "CLK_digital"}
+            | {"digital_1": "digital_1"},
+        ),
+        # It has a row for each of the 16 a Logic can have, and holds five.
+        (
+            "logic8-digital",
+            {"Channel 0": "not held", "Channel 4": "SDA"},
+            {"digital_3": "digital_3", "digital_4": "SDA"}
+            | {f"digital_{k}": f"digital_{k}" for k in [5, 6, 7]},
+        ),
+    ],
+)
+def test_a_sal_says_its_channels_and_their_names(tmp_path, form, names, channels):
+    assert tickwave.saleae.channels(sal(tmp_path / "a.sal", form, names)) == channels
+
+
+def test_a_sal_is_converted_whole_or_by_the_channels_named(capture, tmp_path, monkeypatch):
+    """Each by their classes, and by its whole path where the script has a relative one."""
+    monkeypatch.chdir(tmp_path)
+    sal("a.sal", "mso-scope-both-ways", {"Channel 1": "CLK"})
+    holds = capture.holds
+    holds |= {"digital_1": holds["digital_0"]}
+    manager = Manager({str(tmp_path / "a.sal"): capture})
+    rec = tickwave.saleae.convert(manager, "a.sal", "a.tickwave")
+    assert capture.closed
+    names = {"analog_0": "CLK", "analog_1": "analog_1", "digital_0": "CLK_digital"}
+    same_as_the_command(rec, holds, names | {"digital_1": "digital_1"}, tmp_path)
+
+    sal("b.sal", "mso-scope-and-probes")
+    capture = automation.Capture(holds)
+    manager = Manager({str(tmp_path / "b.sal"): capture})
+    names = {"digital_3_1": "SWDIO", "analog_0": "VDD"}
+    rec = tickwave.saleae.convert(manager, "b.sal", tmp_path / "b.tickwave", names)
+    assert capture.asked == [["digital_3_1"], ["analog_0"]]
+    assert [c.name for c in rec.channels] == ["SWDIO", "VDD"]
+
+
+def test_a_logic_8s_sal_gives_the_rate_its_export_doesnt(tmp_path):
+    path = sal(tmp_path / "a.sal", "logic8-digital")
+    made.write_saleae(tmp_path / "digital_3.bin", [1_234_567 / 50e6], end=0.1)
+    capture = automation.Capture({"digital_3": tmp_path / "digital_3.bin"})
+    manager = Manager({str(path): capture})
+    rec = tickwave.saleae.convert(manager, path, tmp_path / "a.tickwave", {"digital_3": "PG"})
+    assert capture.asked == [["digital_3"]]
+    assert rec.edges("PG").rises.tolist() == [1_234_567]
+    assert made.info(rec.path)["header"]["sources"][0]["rate"] == "given"
+
+
+def test_a_sal_that_cant_be_converted_isnt_loaded(tmp_path):
+    path = sal(tmp_path / "a.sal", "logic8-digital")
+    with pytest.raises(tickwave.NotFound, match="has no channel 'digital_0'; it has digital_3, dig"):
+        tickwave.saleae.convert(Manager({}), path, tmp_path / "a.tickwave", {"digital_0": "SCL"})
+    (tmp_path / "a.tickwave").write_text("the evidence")
+    with pytest.raises(FileExistsError):
+        tickwave.saleae.convert(Manager({}), path, tmp_path / "a.tickwave")
+    with pytest.raises(FileNotFoundError):
+        tickwave.saleae.channels(tmp_path / "none.sal")
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        None,
+        "",
+        "[]",
+        '{"version": 1}',
+        '{"data": {"rowsSettings": []}, "binData": [3]}',
+        '{"data": {"rowsSettings": []}, "binData": [{"category": "mso", "type": 1}]}',
+        '{"data": {"rowsSettings": [], "legacySettings": 1}, "binData": []}',
+    ],
+)
+def test_a_file_that_doesnt_say_its_channels_is_refused(tmp_path, meta):
+    """One that isn't a zip, and those of another form."""
+    path = tmp_path / "a.sal"
+    path.write_bytes(b"no zip")
+    if meta is not None:
+        with zipfile.ZipFile(path, "w") as file:
+            file.writestr("meta.json", meta)
+    with pytest.raises(ValueError, match="a.sal doesn't say which channels it has.* give `record`"):
+        tickwave.saleae.channels(path)
+
+
 VBUS = {ScopeChannel(0, kind): "VBUS" for kind in ScopeChannelType}
 
 
@@ -290,6 +401,9 @@ def test_the_type_checkers_take_a_script(checker, tmp_path):
         "    named = {a.DigitalInstrumentChannel(2, 0): 'SWCLK'}\n"
         "    tickwave.saleae.record(capture, named, 'b.tickwave')\n"
         "    rec = tickwave.saleae.record(capture, mso, 'c.tickwave')\n"
+        "    held = tickwave.saleae.channels('a.sal')\n"
+        "    manager = a.Manager({})\n"
+        "    assert_type(tickwave.saleae.convert(manager, 'a.sal', 'd.tickwave', held), tickwave.Recording)\n"
         "    assert_type(rec, tickwave.Recording)\n"
         "    return rec\n"
     )

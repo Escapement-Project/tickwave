@@ -36,19 +36,15 @@ with manager.start_capture(device_id=mso, device_configuration=device,
 
 ## From a `.sal`
 
-Only Saleae's software reads the samples in a `.sal`, so it's loaded through the same API. Name the channels you want. To see which it holds, look in the zip that it is: `meta.json` has them, though Saleae doesn't document how.
+Only Saleae's software reads the samples in a `.sal`, so `convert` takes its `Manager`. What channels there are, tickwave reads by itself:
 
 ```python
-from saleae.automation import DigitalInstrumentChannel
-
-channels = {DigitalInstrumentChannel(2, 0): "SWCLK", DigitalInstrumentChannel(2, 1): "SWDIO"}
-with manager.load_capture("/full/path/boot.sal") as capture:
-    rec = tickwave.saleae.record(capture, channels, "boot.tickwave")
+tickwave.saleae.channels("boot.sal")   # {'analog_0': 'VDD', 'digital_3_0': 'digital_3_0', ...}
+rec = tickwave.saleae.convert(manager, "boot.sal", "boot.tickwave",
+                              {"digital_3_0": "SWCLK", "digital_3_1": "SWDIO"})
 ```
 
-Ports count from 0 here and from 1 in file names: `DigitalInstrumentChannel(2, 0)` is `digital_3_0.bin` in an export.
-
-That's for a Logic MSO. For a Logic 8 or a Logic Pro, give a `LogicDeviceConfiguration` with the channels and the `digital_sample_rate` it was captured at, which their export doesn't say.
+Without the last argument it takes every channel. Name the ones you need where there are scope inputs: a second of one can be gigabytes to export. A channel is called what its export file is, with its port counted from 1, where Saleae's `DigitalInstrumentChannel(2, 0)` counts from 0.
 
 ## From an export
 

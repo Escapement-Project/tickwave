@@ -295,8 +295,8 @@ where a channel's gaps are, and `--json` has the place of each.
 The `tickwave` Python package opens a recording as numpy arrays: a channel's edges or samples by its name,
 the items a decoder finds, and the notes, with what wasn't recorded said beside each. `convert` makes a
 recording of a capture, and `saleae.record` one of a capture that Saleae's automation API holds, with the
-channels' names. The release has a wheel for Linux, macOS on Apple silicon and Windows, for Python 3.11
-and later.
+channels' names. `saleae.convert` makes one of a `.sal`, and `saleae.channels` says what's in it. The
+release has a wheel for Linux, macOS on Apple silicon and Windows, for Python 3.11 and later.
 
 A folder of a Logic 2 export can hold digital files that start at different times, as those of a Logic
 MSO's two ports do when they're exported one by one. They're lined up, the later one has nothing

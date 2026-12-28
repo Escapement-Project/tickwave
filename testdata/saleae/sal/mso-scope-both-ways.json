@@ -1,0 +1,155 @@
+{
+ "version": 22,
+ "data": {
+  "msoDevice": {
+   "deviceId": "10000000000000000001",
+   "isDemoDevice": false,
+   "deviceName": "Logic MSO",
+   "savedInstruments": [
+    {
+     "type": "scope",
+     "portIndex": 0
+    }
+   ]
+  },
+  "msoSettings": {
+   "instruments": [
+    {
+     "type": "scope",
+     "portIndex": 0,
+     "triggerSampleRate": 25000000.0,
+     "triggerSampleRatePriority": "sampleRate",
+     "continuousSampleRate": 25000000.0,
+     "channels": [
+      {
+       "analogEnabled": true,
+       "digitalEnabled": true
+      },
+      {
+       "analogEnabled": true,
+       "digitalEnabled": true
+      },
+      {
+       "analogEnabled": false,
+       "digitalEnabled": false
+      },
+      {
+       "analogEnabled": false,
+       "digitalEnabled": false
+      }
+     ]
+    }
+   ]
+  },
+  "rowsSettings": [
+   {
+    "id": "00000000-0000-0000-0000-000000000000",
+    "type": "channel",
+    "height": 45.0,
+    "isMarkedHidden": false,
+    "name": "Channel 1",
+    "channel": {
+     "category": "mso",
+     "instrumentType": "Oscilloscope",
+     "instrumentPort": 0,
+     "instrumentChannel": 0,
+     "type": "Digital"
+    }
+   },
+   {
+    "id": "00000000-0000-0000-0000-000000000001",
+    "type": "channel",
+    "height": 200.0,
+    "isMarkedHidden": false,
+    "name": "Channel 1",
+    "channel": {
+     "category": "mso",
+     "instrumentType": "Oscilloscope",
+     "instrumentPort": 0,
+     "instrumentChannel": 0,
+     "type": "Analog"
+    },
+    "analogScalePerPixel": 0.04,
+    "analogViewportCenterValue": 2.0,
+    "analogUnit": "V"
+   },
+   {
+    "id": "00000000-0000-0000-0000-000000000002",
+    "type": "channel",
+    "height": 45.0,
+    "isMarkedHidden": false,
+    "name": "Channel 2",
+    "channel": {
+     "category": "mso",
+     "instrumentType": "Oscilloscope",
+     "instrumentPort": 0,
+     "instrumentChannel": 1,
+     "type": "Digital"
+    }
+   },
+   {
+    "id": "00000000-0000-0000-0000-000000000003",
+    "type": "channel",
+    "height": 200.0,
+    "isMarkedHidden": false,
+    "name": "Channel 2",
+    "channel": {
+     "category": "mso",
+     "instrumentType": "Oscilloscope",
+     "instrumentPort": 0,
+     "instrumentChannel": 1,
+     "type": "Analog"
+    },
+    "analogScalePerPixel": 0.04,
+    "analogViewportCenterValue": 2.0,
+    "analogUnit": "V"
+   }
+  ]
+ },
+ "binData": [
+  {
+   "category": "mso",
+   "instrumentType": "Oscilloscope",
+   "instrumentPort": 0,
+   "instrumentChannel": 0,
+   "type": "Digital",
+   "dataId": {
+    "value": "10000000000000000001/digital/0"
+   },
+   "file": "./instrument-0-digital-0.bin"
+  },
+  {
+   "category": "mso",
+   "instrumentType": "Oscilloscope",
+   "instrumentPort": 0,
+   "instrumentChannel": 0,
+   "type": "Analog",
+   "dataId": {
+    "value": "10000000000000000001/waveform/0"
+   },
+   "file": "./instrument-0-analog-0.bin"
+  },
+  {
+   "category": "mso",
+   "instrumentType": "Oscilloscope",
+   "instrumentPort": 0,
+   "instrumentChannel": 1,
+   "type": "Digital",
+   "dataId": {
+    "value": "10000000000000000001/digital/1"
+   },
+   "file": "./instrument-0-digital-1.bin"
+  },
+  {
+   "category": "mso",
+   "instrumentType": "Oscilloscope",
+   "instrumentPort": 0,
+   "instrumentChannel": 1,
+   "type": "Analog",
+   "dataId": {
+    "value": "10000000000000000001/waveform/1"
+   },
+   "file": "./instrument-0-analog-1.bin"
+  }
+ ]
+}
