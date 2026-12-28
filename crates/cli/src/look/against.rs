@@ -147,6 +147,10 @@ pub enum Lengths {
     LowPulses,
     /// What its pulses are whole multiples of.
     PulseUnit,
+    /// The most of those that aren't as nearly all are, as where a clock waits: high and low alike.
+    OtherPulses,
+    OtherHighPulses,
+    OtherLowPulses,
 }
 
 #[derive(Debug, Serialize)]
@@ -264,6 +268,12 @@ pub enum NotCompared {
     Data { channel: String, edges: Pair<u64> },
     /// Neither keeps to a level or has bursts.
     Samples { channel: String },
+    /// What is said by a protocol that both read as, and what `tickwave decode -d` takes to read it.
+    Said {
+        decoder: &'static str,
+        channels: Vec<Port>,
+        recipe: Pair<String>,
+    },
     /// Not known throughout.
     NotRecorded {
         channel: String,

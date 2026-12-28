@@ -8,7 +8,7 @@ use std::path::Path;
 
 use common::{tickwave, uart, vcd};
 use serde_json::{Value, json};
-use shared::{answer, at, drawn, i2c, line, said};
+use shared::{answer, at, drawn, i2c, i2c_joined, line, said};
 use tempfile::TempDir;
 
 /// Numbers in no order, the same each run and unlike for each seed.
@@ -472,6 +472,37 @@ fn a_clock_of_another_rate_differs() {
     assert_eq!(differ(&text).len(), 1, "{text}");
 }
 
+/// A clock waits between two bytes, or two transfers, much longer than its pulses are.
+#[test]
+fn what_a_clock_does_now_and_then_differs() {
+    let with = |pulse: i64, bursts: u64, waits: &[i64]| {
+        let pulses = json!([15, pulse, pulse]);
+        let mut burst = vec![json!(bursts)];
+        for wait in waits {
+            burst.extend([pulses.clone(), json!(pulse), json!(wait)]);
+        }
+        burst.extend([pulses, json!(pulse), json!(900 * pulse)]);
+        json!({"CLK": {"from": 1000, "wave": [burst]}})
+    };
+    let of = |bursts, waits: &[i64]| with(1000, bursts, waits);
+    let text = told(of(30, &[2500]), of(30, &[26_000]));
+    let waits = "CLK: now and then, pulses of 2.5 us in one.tickwave, 26 us in two.tickwave";
+    assert!(differ(&text).contains(&waits), "{text}");
+    for (why, one, two) in [
+        ("by less than a tenth", of(30, &[2500]), of(30, &[2600])),
+        ("by one tick", with(2, 30, &[4]), with(2, 30, &[5])),
+        ("seen a few times", of(4, &[2500]), of(4, &[26_000])),
+        (
+            "twice as often, so another thing",
+            of(30, &[2500]),
+            of(30, &[26_000, 26_000]),
+        ),
+    ] {
+        let text = told(one, two);
+        assert!(!text.contains("now and then"), "{why}: {text}");
+    }
+}
+
 #[test]
 fn pulses_differ_high_and_low_by_themselves() {
     let of = |high: i64, low: i64| json!({"PWM": clock(300, json!(high), json!(low))});
@@ -504,10 +535,12 @@ fn a_line_of_another_rate_differs() {
     assert_eq!(differ(&text), [rate]);
     let text = dumped((&log(one, 8681), end), (&log(other, 8681), end), &[]);
     assert_eq!(differ(&text), [""; 0], "{text}");
+    let not = under(&text, "What wasn't compared");
     assert!(
-        under(&text, "What wasn't compared")[0].contains(": top.TX ("),
+        not[0].ends_with("What is said over UART on top.TX"),
         "{text}"
     );
+    assert!(not[1].contains(": top.TX ("), "{text}");
 }
 
 #[test]
@@ -762,6 +795,43 @@ fn a_bus_that_only_one_can_be_read_on_differs() {
     let expected =
         format!("{i2c_on}doesn't read as that in one.vcd; 6 transfers and 12 bytes in two.vcd");
     assert_eq!(line, Some(expected), "{text}");
+}
+
+/// A register's number written with a STOP after it, where the other goes on with a repeated START: the
+/// sensor may forget it.
+#[test]
+fn a_bus_whose_transfers_end_otherwise_differs() {
+    let write: &[(u8, bool)] = &[(0x88, true), (0x10, true)];
+    let read: &[(u8, bool)] = &[(0x89, true), (0x5A, true), (0x00, false)];
+    let all = [write, read].repeat(12);
+    let bus = |joined: fn(usize) -> bool| {
+        let [scl, sda] = i2c_joined(&all, joined);
+        [("SCL", true, scl.edges), ("SDA", true, sda.edges)]
+    };
+    let end = 30_000_000;
+    let says = |one: fn(usize) -> bool, two: fn(usize) -> bool| {
+        let text = dumped((&bus(one), end), (&bus(two), end), &[]);
+        let line = line(&text, "I2C, top.SCL").map(|l| l.trim().to_owned());
+        (line, text)
+    };
+    let (line, text) = says(|k| k % 2 == 0, |_| false);
+    let expected = "I2C, top.SCL as scl and top.SDA as sda: 24 transfers and 36 bytes, 12 ended by a \
+                    repeated START in one.vcd; 24 transfers and 36 bytes, none ended by a repeated \
+                    START in two.vcd";
+    assert_eq!(line.as_deref(), Some(expected), "{text}");
+    assert_eq!(differ(&text)[0].trim(), expected, "it comes first: {text}");
+    // The bytes of both aren't held against each other, and how to read them is said.
+    for file in ["one.vcd", "two.vcd"] {
+        let read = "-d i2c:scl=top.SCL,sda=top.SDA --list";
+        let command =
+            |l: &str| l.contains("tickwave decode") && l.contains(file) && l.ends_with(read);
+        assert!(text.lines().any(command), "{text}");
+    }
+    let (line, text) = says(|k| k % 2 == 0, |k| k % 2 == 0);
+    assert_eq!(line, None, "{text}");
+    let (line, text) = says(|k| k == 0, |_| false);
+    let once = "24 transfers and 36 bytes, 1 ended by a repeated START in one.vcd";
+    assert!(line.is_some_and(|l| l.contains(once)), "{text}");
 }
 
 /// What couldn't be compared is said, for each reason there is.
@@ -1153,8 +1223,8 @@ fn the_json_of_a_comparison() {
     let whats: Vec<&str> = whats.map(|d| d["what"].as_str().unwrap()).collect();
     assert_eq!(whats, ["interval", "reading", "bursts"]);
     let read = json!({
-        "recording": {"transfers": 12, "bytes": 24, "unanswered": 0},
-        "against": {"transfers": 13, "bytes": 0, "unanswered": 13}
+        "recording": {"transfers": 12, "bytes": 24, "unanswered": 0, "joined": 0},
+        "against": {"transfers": 13, "bytes": 0, "unanswered": 13, "joined": 0}
     });
     assert_eq!(answer["differ"][1]["read"], read);
     let same = said(&[&good, "--against", &good, "--json"]);

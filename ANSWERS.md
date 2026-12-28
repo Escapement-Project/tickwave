@@ -317,6 +317,7 @@ A count that the protocol doesn't have is missing.
 | `unanswered` | integer or missing | how many of SWD's transfers, or of I2C's addresses, nobody answered |
 | `waits` | integer or missing | how many of SWD's transfers were answered with WAIT. It's missing if none were |
 | `faults` | integer or missing | how many were answered with FAULT. It's missing if none were |
+| `joined` | integer or missing | how many of I2C's transfers end with a repeated START instead of a STOP |
 
 ### What `look` left out
 
@@ -471,7 +472,8 @@ A channel that does something else, or does it more often:
 | `channel` | string | the channel |
 | `edges` | pair of [edge lists](#an-edge-list) | what it does in each |
 
-A protocol that only one of them reads as, or that isn't answered in one:
+A protocol that only one of them reads as, that isn't answered in one, or whose transfers end
+otherwise:
 
 | Key | Type | What it says |
 | --- | --- | --- |
@@ -488,7 +490,7 @@ How long a channel's pulses last:
 | --- | --- | --- |
 | `what` | `"length"` | one length that stands for many pulses |
 | `channel` | string | the channel |
-| `of` | `"pulses"`, `"high_pulses"`, `"low_pulses"` or `"pulse_unit"` | which length it is: the one most pulses have, most high ones or most low ones, or the time that all are whole multiples of |
+| `of` | `"pulses"`, `"high_pulses"`, `"low_pulses"`, `"pulse_unit"`, `"other_pulses"`, `"other_high_pulses"` or `"other_low_pulses"` | which length it is: the one most pulses have, most high ones or most low ones, or the time that all are whole multiples of. The others are the most common length after those, as where a clock waits between two bytes |
 | `lasts` | pair of lengths | how long it is |
 
 A digital channel's bursts. What doesn't differ is `null`:
@@ -570,7 +572,7 @@ Something that doesn't fit in with the rest of its channel, in one of them only:
 
 | Key | Type | What it says |
 | --- | --- | --- |
-| `why` | `"only_in_one"`, `"other_kind"`, `"data"`, `"samples"`, `"not_recorded"`, `"not_looked_at"` or `"only_protocols"` | which of the tables below has the rest of its keys |
+| `why` | `"only_in_one"`, `"other_kind"`, `"data"`, `"samples"`, `"said"`, `"not_recorded"`, `"not_looked_at"` or `"only_protocols"` | which of the tables below has the rest of its keys |
 
 Channels that only one recording has:
 
@@ -601,6 +603,17 @@ An analog channel that keeps to no level and has no bursts to compare:
 | --- | --- | --- |
 | `why` | `"samples"` | there's nothing to go by |
 | `channel` | string | the channel |
+
+What a protocol says that both read as:
+
+| Key | Type | What it says |
+| --- | --- | --- |
+| `why` | `"said"` | the bytes, words or messages aren't compared |
+| `decoder` | string | the decoder |
+| `channels` | list of objects | what it reads |
+| `channels[].port` | string | what the decoder calls the line |
+| `channels[].channel` | string | the channel |
+| `recipe` | pair of strings | what `tickwave decode -d` takes to read it in each |
 
 A channel with gaps. The rest of it is still compared:
 
