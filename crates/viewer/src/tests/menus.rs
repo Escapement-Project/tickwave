@@ -148,6 +148,7 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Save Ctrl+S",
         "Save the notes and decoders on their own…",
         "Save a copy of the recording with the notes…",
+        "Save the selected stretch as a recording…",
         "Save a picture…",
         "Export as VCD or sigrok…",
         "New window Ctrl+N",
@@ -174,10 +175,10 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
     noted(&mut recording, &ctx);
     // How many of File's and of View's are off. Open recent is, but for the capture, which was dropped.
     let of = [
-        (app(None), [10, 10], "nothing"),
-        (recording, [3, 1], "a recording"),
-        (shaped, [4, 1], "a capture"),
-        (merge, [6, 1], "a merge"),
+        (app(None), [11, 10], "nothing"),
+        (recording, [4, 1], "a recording"),
+        (shaped, [5, 1], "a capture"),
+        (merge, [7, 1], "a merge"),
     ];
     for (mut app, off, what) in of {
         let menus = [
@@ -471,6 +472,47 @@ fn the_toolbar_says_what_became_of_a_copy() {
         let line = failed.unwrap_or(format!("{says}{name}"));
         assert!(said.iter().any(|(l, _)| *l == line), "{line} in {said:?}");
     }
+}
+
+/// The stretch selected is saved with its notes, unsaved ones too, by the File menu or a right click,
+/// and the one shown stays. The foot says where it went.
+#[test]
+fn a_selected_stretch_is_saved_as_a_recording() {
+    let (dir, ctx, mut app) = shown(true);
+    let words = "Save the selected stretch as a recording…";
+    let nodes = after(&mut app, &ctx, WIDE, vec![vec![]; 3]);
+    let nodes = after(
+        &mut app,
+        &ctx,
+        WIDE,
+        crate::testing::click(find(&nodes, "File").rect.center()),
+    );
+    assert!(find(&nodes, words).off, "nothing is selected");
+    after(
+        &mut app,
+        &ctx,
+        WIDE,
+        vec![vec![key(Key::Escape, Modifiers::NONE)]],
+    );
+
+    let capture = app.capture.as_mut().unwrap();
+    // Around the note, which is in the middle of the row with its name.
+    capture.set_selection(Some(200_000_000..262_000_000));
+    let to = dir.path().join("part.tickwave");
+    crate::testing::set_save_to(&ctx, to.clone());
+    from_menu(&mut app, &ctx, "File", words);
+    run_until(&mut app, &ctx, SIZE, "the stretch", |app| {
+        capture_of(app).document().unwrap().idle()
+    });
+    assert_eq!(capture_of(&app).failure(), None);
+    let said = quiet(&mut app, &ctx);
+    let line = format!("Saved {}, with 1 annotation", to.display());
+    assert!(said.iter().any(|(l, _)| *l == line), "{line} in {said:?}");
+    let shown = capture_of(&app).source.path();
+    assert_eq!(shown, dir.path().join("identify-swd.tickwave"));
+    let part = std::fs::File::open(to).unwrap();
+    let part = crate::annotation_bundle::footer(&part).unwrap();
+    assert_eq!(part.header.length, 62_000_000);
 }
 
 /// Ctrl+N and New window each start one, however long the key is held.

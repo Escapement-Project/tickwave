@@ -202,7 +202,7 @@ follows a recording that's being written. Home and End also work if you haven't 
 |---|---|
 | something decoded, on its track or in the list in Decoders | Copy its value, Copy its citation, Note this…, Copy for a page |
 | a note, over the plot or in Annotations | Edit…, Copy its id, Move up in the file, Move down in the file, Copy for a page |
-| what you've selected | Zoom to it, Note this…, Copy for a page, Open in the browser |
+| what you've selected | Zoom to it, Note this…, Save it as a recording…, Copy for a page, Open in the browser |
 | a channel | Hide, and for an analog one Fit its values. A capture you haven't saved yet has more, such as Rename… |
 
 In the two lists, the Menu key and Shift+F10 open it too. For a channel, so does the ⋯ beside its name in
@@ -210,6 +210,9 @@ Channels.
 
 - **Note this…** starts a note on that stretch. For something decoded, it also fills in the channels it
   was read from and what it says.
+- **Save it as a recording…** writes that stretch to a file of its own, [with its notes and
+  decoders](converter.md#cutting-a-part-out-of-a-recording). The recording you have open stays as it
+  is. It's in the File menu too.
 - **Copy for a page** gives you the HTML that shows it on [a page of your own](../../web/README.md#the-elements).
   Put the recording beside the page, and the sidecar if yours is a separate file. A page shows what's in
   those files, so save your notes and decoders first.
@@ -267,11 +270,12 @@ save.
 If another program changed the notes on your disk in the meantime, Save says they "changed on disk",
 and doesn't write over them. Save yours as a copy, as below, and open the file again.
 
-The File menu has two more ways:
+The File menu has more ways:
 
 - **Save the notes and decoders on their own…** puts them in a sidecar, for a page that keeps the two
   apart. Save writes that file from then on.
 - **Save a copy of the recording with the notes…** leaves the file you opened as it is.
+- **Save the selected stretch as a recording…** does too, and the new file only has the stretch.
 
 ## Naming and trimming a capture
 

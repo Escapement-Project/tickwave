@@ -42,6 +42,8 @@ use crate::shape::{
     self, AnalogCut, Keep, KeepAll, Span, bare_ticks, check_time, exact, off_grid, rounded,
 };
 
+pub mod trim;
+
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -165,6 +167,8 @@ pub enum Error {
         from: i64,
         to: i64,
     },
+    #[error("the recording knows nothing of {name} in that stretch, so none of it can be kept")]
+    NothingThere { name: String },
     #[error(
         "{name}: kept {span}; its first kept sample's phase gives a coarser grid than a later \
          run's phase needs, which a channel can't state"
@@ -1285,9 +1289,6 @@ struct Plan {
 }
 
 fn plan(inputs: &[Input], settings: &Settings) -> Result<Plan, Error> {
-    if inputs.len() < 2 {
-        return Err(Error::TooFew(inputs.len()));
-    }
     if settings.inputs.len() > inputs.len() {
         return Err(Error::Settings {
             given: settings.inputs.len(),
@@ -2483,6 +2484,102 @@ fn held<'l>(
     Ok((fields, a, unknown))
 }
 
+/// Where a merge puts the annotations of one of its inputs.
+struct Places<'a> {
+    /// The input's channels that the merge takes, derived ones included, by their names in it: each
+    /// one's source, and the ticks of that the merge moves it by.
+    taken: BTreeMap<&'a str, (usize, i64)>,
+    /// By source.
+    landings: Vec<Landing>,
+    length: i64,
+}
+
+/// An annotation's place in a merge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// None of its channels is taken.
+    NoChannel,
+    /// Before the merged recording's start, or past its end.
+    Before,
+    After,
+    /// Its start and end, cut at the merged recording's.
+    At(i64, Option<i64>),
+}
+
+impl<'a> Places<'a> {
+    /// Of `input`, the `j`th; `derived` as `Plan` has it.
+    fn of(
+        (j, input): (usize, &'a Input),
+        layout: &Layout,
+        derived: &'a [(usize, String, String)],
+    ) -> Result<Self, Error> {
+        let map = layout.inputs[j];
+        let r = &input.recording;
+        let landings = (r.sources.iter())
+            .map(|s| Landing::new(s, r.timebase, map, layout.timebase))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| Error::Stretch {
+                input: j + 1,
+                stretch: stretched(map.stretch),
+            })?;
+        let mut taken: BTreeMap<&str, (usize, i64)> = (layout.channels.iter())
+            .filter(|c| c.input == j)
+            .map(|c| {
+                let own = &r.channels[c.channel];
+                let ticks = |s: &Shaping| s.offset.as_ref().map_or(0, |o| o.ticks);
+                let moved = ticks(&c.shaping) - ticks(&own.shaping);
+                (own.name.as_str(), (own.source as usize, moved))
+            })
+            .collect();
+        // A derived channel's samples lie where its operands' do, which the merge moves alike.
+        for (_, own, _) in derived.iter().filter(|(i, ..)| *i == j) {
+            let operands = r
+                .derived
+                .iter()
+                .find(|d| d.name == *own)
+                .map(|d| &d.operands);
+            let of = operands
+                .into_iter()
+                .flatten()
+                .find_map(|o| taken.get(o.as_str()).copied());
+            taken.extend(of.map(|of| (own.as_str(), of)));
+        }
+        Ok(Self {
+            taken,
+            landings,
+            length: layout.length,
+        })
+    }
+
+    /// Of an annotation from `start` to `end` on the input's axis, on `channels`, which measures
+    /// `measure`.
+    fn at<'c>(
+        &self,
+        channels: impl Iterator<Item = &'c str>,
+        measure: Option<&str>,
+        (start, end): (i64, Option<i64>),
+    ) -> Place {
+        let by: Vec<Landing> = carriers(&self.taken, channels, measure)
+            .into_iter()
+            .map(|(source, moved)| self.landings[source].moved(moved))
+            .collect();
+        let Some(first) = by.iter().map(|l| l.tick(start)).min() else {
+            return Place::NoChannel;
+        };
+        let last = end.and_then(|e| by.iter().map(|l| l.end(start, e)).max());
+        // A span that reaches into the merged recording starts at 0, as one that runs past its end
+        // ends there.
+        if first < 0 && last.is_none_or(|e| e <= 0) {
+            return Place::Before;
+        }
+        let length = i128::from(self.length);
+        if first >= length {
+            return Place::After;
+        }
+        Place::At(first.max(0) as i64, last.map(|e| e.min(length) as i64))
+    }
+}
+
 /// Each input's generated annotations, carried: times mapped, generators renamed apart, channels
 /// renamed and dropped, with their files' first lines and the roles they paint with. Hand-written
 /// annotations are counted, not carried, nor the view and the tables their file holds.
@@ -2572,7 +2669,6 @@ fn carried(
             .filter(|(name, _)| Some(name.as_str()) != hand)
             .map(|(name, text)| Included { name, text })
             .collect();
-        let map = layout.inputs[j];
         // The input's channels, derived ones included, by their names in it and in the merge.
         let stored = layout
             .channels
@@ -2585,36 +2681,7 @@ fn carried(
         let own_names: Vec<(&str, &str)> = stored.chain(computed).collect();
         let all: Vec<Value> = own_names.iter().map(|&(_, n)| n.into()).collect();
         let names: BTreeMap<&str, &str> = own_names.into_iter().collect();
-        let r = &input.recording;
-        let landings = (r.sources.iter())
-            .map(|s| Landing::new(s, r.timebase, map, layout.timebase))
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| Error::Stretch {
-                input: number,
-                stretch: stretched(map.stretch),
-            })?;
-        let mut taken: BTreeMap<&str, (usize, i64)> = (layout.channels.iter())
-            .filter(|c| c.input == j)
-            .map(|c| {
-                let own = &r.channels[c.channel];
-                let ticks = |s: &Shaping| s.offset.as_ref().map_or(0, |o| o.ticks);
-                let moved = ticks(&c.shaping) - ticks(&own.shaping);
-                (own.name.as_str(), (own.source as usize, moved))
-            })
-            .collect();
-        // A derived channel's samples lie where its operands' do, which the merge moves alike.
-        for (_, own, _) in derived.iter().filter(|(i, ..)| *i == j) {
-            let operands = r
-                .derived
-                .iter()
-                .find(|d| d.name == *own)
-                .map(|d| &d.operands);
-            let of = operands
-                .into_iter()
-                .flatten()
-                .find_map(|o| taken.get(o.as_str()).copied());
-            taken.extend(of.map(|of| (own.as_str(), of)));
-        }
+        let places = Places::of((j, input), layout, derived)?;
         let (mut no_channel, mut before, mut after) = (0, 0, 0);
         let mut broken = input.left_out.len();
         let mut named: Vec<String> = input.left_out.iter().take(LINES_NAMED).cloned().collect();
@@ -2658,34 +2725,21 @@ fn carried(
                             continue;
                         }
                     };
-                let by: Vec<Landing> = carriers(
-                    &taken,
+                let (start, end) = match places.at(
                     held.channels.iter().map(String::as_str),
                     a.get("measure").and_then(|m| m["channel"].as_str()),
-                )
-                .into_iter()
-                .map(|(source, moved)| landings[source].moved(moved))
-                .collect();
-                let Some(mut start) = by.iter().map(|l| l.tick(held.start)).min() else {
-                    no_channel += 1;
-                    continue;
-                };
-                let end = (held.end).and_then(|e| by.iter().map(|l| l.end(held.start, e)).max());
-                // Before the merged recording's start: a span that reaches into it starts at 0,
-                // as one that runs past its end ends there.
-                if start < 0 {
-                    match end {
-                        Some(e) if e > 0 => start = 0,
-                        _ => {
-                            before += 1;
-                            continue;
-                        }
+                    (held.start, held.end),
+                ) {
+                    Place::At(start, end) => (start, end),
+                    out => {
+                        *match out {
+                            Place::Before => &mut before,
+                            Place::After => &mut after,
+                            _ => &mut no_channel,
+                        } += 1;
+                        continue;
                     }
-                }
-                if start >= i128::from(layout.length) {
-                    after += 1;
-                    continue;
-                }
+                };
                 let channels: Vec<Value> = match held.channels.is_empty() {
                     true => all.clone(),
                     false => (held.channels.iter())
@@ -2698,10 +2752,9 @@ fn carried(
                     continue;
                 }
                 a.insert("channels".into(), channels.into());
-                a.insert("start".into(), (start as i64).into());
+                a.insert("start".into(), start.into());
                 if let Some(e) = end {
-                    let e = e.min(i128::from(layout.length));
-                    a.insert("end".into(), (e as i64).into());
+                    a.insert("end".into(), e.into());
                 }
                 if let Some(Value::Object(m)) = a.get_mut("measure") {
                     match m
@@ -2786,8 +2839,10 @@ pub fn merge<F: Write + Seek>(
     progress: &dyn Progress,
     out: &mut F,
 ) -> Result<Merged, Error> {
-    let stop = progress.stop();
     let inputs = open()?;
+    if inputs.len() < 2 {
+        return Err(Error::TooFew(inputs.len()));
+    }
     let Plan {
         mut layout,
         derived,
@@ -2809,9 +2864,57 @@ pub fn merge<F: Write + Seek>(
     } else {
         ((Vec::new(), Vec::new()), Some((annotations, heads)))
     };
+    let mut options = options(settings, "merge");
+    options.bundle = (!bundled.0.is_empty()).then(|| Bundle::generated(settings.stem.clone()));
+    (options.annotations, options.heads) = bundled;
+    options.carried = true;
+    let header = written(open, inputs, &mut layout, options, progress, out)?;
+    let sidecar = beside.map(|(annotations, heads)| {
+        sidecar(
+            &settings.stem,
+            header.content_id,
+            &overlays,
+            annotations,
+            &heads,
+        )
+    });
+    Ok(Merged {
+        header,
+        notes,
+        sidecar,
+    })
+}
+
+/// How `written` encodes with `settings`. `made` is what the file says it was made by.
+fn options(settings: &Settings, made: &str) -> Options {
+    let mut o = Options::default();
+    o.level = settings.level;
+    o.block_bytes = settings.block_kib as usize * 1024;
+    o.title = settings.title.clone();
+    o.meta = settings.meta.clone();
+    o.converter = Some(format!(
+        "tickwave {} {made} (zstd {}, blocks of {} KiB)",
+        env!("CARGO_PKG_VERSION"),
+        settings.level,
+        settings.block_kib
+    ));
+    o
+}
+
+/// Writes `inputs`, which `open` gives, into `out` as `layout` has them, and gives the header it
+/// wrote. `options`' codings and copied blocks are the layout's, set here.
+fn written<F: Write + Seek>(
+    open: &dyn Fn() -> Result<Vec<Input>, Error>,
+    inputs: Vec<Input>,
+    layout: &mut Layout,
+    mut options: Options,
+    progress: &dyn Progress,
+    out: &mut F,
+) -> Result<Header, Error> {
+    let stop = progress.stop();
     // A cut digital channel's edges kept are counted before the declaration is written.
     if layout.channels.iter().any(|c| c.cut && c.samples.is_none()) {
-        count_cut_edges(&mut layout, open()?, &stop)?;
+        count_cut_edges(layout, open()?, &stop)?;
     }
     // Each channel taken is decoded first, so a damaged block is refused as itself before
     // anything is written, not later as a channel short of its count.
@@ -2821,35 +2924,15 @@ pub fn merge<F: Write + Seek>(
             .check
             .channel_until(c.channel, || halt(&stop))?;
     }
-    let analog = layout
-        .channels
-        .iter()
+    options.analog = (layout.channels.iter())
         .map(|c| inputs[c.input].codings.get(c.channel).copied().flatten())
         .collect();
-    let mut options = {
-        let mut o = Options::default();
-        o.level = settings.level;
-        o.block_bytes = settings.block_kib as usize * 1024;
-        o.title = settings.title.clone();
-        o.meta = settings.meta.clone();
-        o.converter = Some(format!(
-            "tickwave {} merge (zstd {}, blocks of {} KiB)",
-            env!("CARGO_PKG_VERSION"),
-            settings.level,
-            settings.block_kib
-        ));
-        o.analog = analog;
-        o.bundle = (!bundled.0.is_empty()).then(|| Bundle::generated(settings.stem.clone()));
-        (o.annotations, o.heads) = bundled;
-        o.carried = true;
-        o
-    };
     let copied = if encode_all() {
         Vec::new()
     } else {
-        copies(&inputs, &layout)
+        copies(&inputs, layout)
     };
-    let recording = apply(&layout, inputs.into_iter().map(|i| i.recording).collect());
+    let recording = apply(layout, inputs.into_iter().map(|i| i.recording).collect());
     let step = progress.start(Pass::Encode, total(&recording));
     options.copied = (copied.into_iter())
         .map(|(c, copy)| (c, copy.blocks(&step, &stop)))
@@ -2865,15 +2948,7 @@ pub fn merge<F: Write + Seek>(
     halt(&stop)?;
     let finished = finished?;
     progress.end(Pass::Encode);
-    let sidecar = beside.map(|(annotations, heads)| {
-        let id = finished.header.content_id;
-        sidecar(&settings.stem, id, &overlays, annotations, &heads)
-    });
-    Ok(Merged {
-        header: finished.header,
-        notes,
-        sidecar,
-    })
+    Ok(finished.header)
 }
 
 /// An `[[overlay]]` table `Settings::overlay` writes: the name the inputs share, whether its
