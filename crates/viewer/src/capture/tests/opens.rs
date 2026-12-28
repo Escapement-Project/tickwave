@@ -25,6 +25,9 @@ fn save(scene: &mut Scene) -> Option<String> {
 #[test]
 fn how_it_stands_is_something_to_save() {
     for beside in [false, true] {
+        if beside && !generated("identify-swd.swd.jsonl") {
+            continue;
+        }
         let (_dir, recording) = identify_copy(beside);
         let mut scene = open(&recording);
         scene.quiet();
