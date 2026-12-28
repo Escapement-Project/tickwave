@@ -944,6 +944,7 @@ A Saleae export converts where a digital channel paused, with a gap there, and w
 channel was downsampled. sigrok sessions and VCD files convert faster, and a sigrok session takes
 less memory by more than the size of its file. For Rust hosts, `sigrok::Session` and `vcd::Dump`
 read a file once for all of a conversion's passes, and `vcd::read_from` takes any `Read`.
+`input::read_all` is gone.
 
 The native viewer's editor opens a sidecar from a later version whose `measure` holds a key it
 doesn't know, and keeps the key when you save. It changes only the fields you change too. An
