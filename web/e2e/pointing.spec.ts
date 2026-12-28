@@ -268,6 +268,28 @@ test("on a touch screen, a tap lights a note and a tap on the lit note opens at 
   await context.close();
 });
 
+test("a reference that the page scrolls under a resting mouse opens once the mouse moves on it, and not before", async ({ page }) => {
+  await page.goto("/e2e/pages/view.html?annotations=fixtures/identify-swd.annotations.toml");
+  const ref = page.locator("tickwave-ref");
+  const open = () => ref.locator(".pop").evaluate((p) => p.matches(":popover-open"));
+  const scrolled = (y: number) => page.evaluate((y) => new Promise((f) => (scrollTo({ top: y, behavior: "instant" }), requestAnimationFrame(() => requestAnimationFrame(f)))), y);
+  await scrolled(1e6);
+  const [b, end] = [(await ref.boundingBox())!, await page.evaluate(() => scrollY)];
+  await scrolled(end - 300);
+  await page.mouse.move(b.x + 20, b.y + b.height / 2);
+  await page.evaluate(() => {
+    const w = window as unknown as { entered: number };
+    w.entered = 0;
+    document.querySelector("tickwave-ref")!.addEventListener("pointerenter", () => w.entered++);
+  });
+  await scrolled(end);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { entered: number }).entered)).toBe(1);
+  await page.waitForTimeout(200);
+  expect(await open()).toBe(false);
+  await page.mouse.move(b.x + 21, b.y + b.height / 2);
+  await expect.poll(open).toBe(true);
+});
+
 test("a reference's popover stays open as the mouse moves into it; a note there opens the view at that note, and leaving closes it", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/e2e/pages/view.html?annotations=fixtures/identify-swd.annotations.toml");

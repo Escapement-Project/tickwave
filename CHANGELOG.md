@@ -17,6 +17,9 @@ whole card, clear of a header of the page's own that `--tickwave-toolbar-top` le
 that a page gives a recording with none as it opens the view stay when the notes are read again. They
 were lost then.
 
+A citation opens its preview when you point at it, and not when the page scrolls it under a mouse at
+rest, as it does when another citation has just opened a view.
+
 A link to the Open page with both `window` and `annotation` opens on that window. It went to the item's
 own.
 
