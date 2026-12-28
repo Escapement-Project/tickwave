@@ -1,5 +1,4 @@
-// The form that writes the stretch from A to B as a recording of its own: "Save it as a
-// recording…", as the native viewer names it.
+// The form that writes the stretch from A to B as a recording of its own.
 
 import type { Trimmed } from "../convert/protocol.ts";
 import { trimRecording, type SidecarShown } from "../convert/trim.ts";

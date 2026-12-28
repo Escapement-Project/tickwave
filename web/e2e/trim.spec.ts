@@ -1,4 +1,4 @@
-// The scissors on a recording that is saved: "Save it as a recording…", beside the cursors' flags
+// The scissors on a recording that is saved: "Save A to B as a recording…", beside the cursors' flags
 // and in the menu of a right click between them, writes A to B as `tickwave trim` does, with the
 // notes and the decoders as the view has them.
 
@@ -325,13 +325,13 @@ async function askOfStretch(view: Locator): Promise<Locator> {
   await view.page().mouse.click((a!.x + b!.x + b!.width) / 2, plot.y + plot.height / 2, { button: "right" });
   const menu = view.getByRole("menu", { name: "A to B, " });
   await expect(menu).toBeVisible();
-  return menu.getByRole("menuitem", { name: "Save it as a recording…" });
+  return menu.getByRole("menuitem", { name: "Save A to B as a recording…" });
 }
 
 test("the scissors stand beside A and B where the view offers its file, and the stretch's menu has them or why not", async ({ page }) => {
   const stretch: [number, number] = [300_000, 700_000];
   let view = await shown(page, "download&src=fixtures/middle-gap.tickwave", stretch);
-  await expect(tool(view, "trim")).toHaveAttribute("title", "Save A to B as a recording of its own");
+  await expect(tool(view, "trim")).toHaveAttribute("title", "Save A to B as a recording…");
   await (await askOfStretch(view)).click();
   await expect(form(view)).toBeVisible();
   await page.keyboard.press("Escape");
@@ -377,7 +377,7 @@ test("Tab goes through the form in order, and what opened it has the focus again
   // On a phone the tools are the flags' ⋯, and the whole form is in reach.
   await page.setViewportSize({ width: 320, height: 568 });
   view = await shown(page, "download&src=fixtures/swd50-cut.tickwave&firstRead=4096", [300, 700]);
-  await fromMenu(view, "cursor-tools", "Save it as a recording…");
+  await fromMenu(view, "cursor-tools", "Save A to B as a recording…");
   await saved(view);
   expect(
     await form(view).evaluate((d) => {
