@@ -12,10 +12,10 @@ import { entry, openList, shelf } from "./shelf.ts";
 import { fours, saleaeAnalog } from "../test/saleae.ts";
 import { FONTS, addTall } from "./fonts.ts";
 
-/** Holds each count, period and analog statistic from A to B, so the readout waits for them, until
- * the function returned is called. */
-async function holdCounts(page: Page): Promise<() => Promise<void>> {
-  await page.evaluate(() => {
+/** Holds each count, period and analog statistic from A to B, or those `held` names, so the readout
+ * waits for them, until the function returned is called. */
+async function holdCounts(page: Page, held = ["edgeCount", "periods", "statistics"]): Promise<() => Promise<void>> {
+  await page.evaluate((held) => {
     const post = Worker.prototype.postMessage;
     const w = window as unknown as { counts: Promise<void>; letCounts(): void };
     w.counts = new Promise((resolve) => (w.letCounts = resolve));
@@ -23,10 +23,10 @@ async function holdCounts(page: Page): Promise<() => Promise<void>> {
       const msg = m as { op?: string; requests?: { op?: string }[] };
       const ops = msg?.op === "batch" ? (msg.requests ?? []).map((r) => r?.op) : [msg?.op];
       const send = () => (post as (...a: unknown[]) => void).call(this, m, ...rest);
-      if (ops.some((op) => op === "edgeCount" || op === "periods" || op === "statistics")) void w.counts.then(send);
+      if (ops.some((op) => op !== undefined && held.includes(op))) void w.counts.then(send);
       else send();
     };
-  });
+  }, held);
   return () => page.evaluate(() => (window as unknown as { letCounts(): void }).letCounts());
 }
 
@@ -235,6 +235,70 @@ test("a readout overtaken while the edges from A to B are counted leaves the nex
   // Past the hold: the first stretch's readout has its counts, and goes no further.
   await page.waitForTimeout(2000);
   expect(await readout.textContent()).toBe(shown);
+});
+
+/** The end of each stretch that the page is told of from here on, and that of the one set. */
+async function hearing(page: Page, view: Locator): Promise<{ told: () => Promise<number[]>; end: () => Promise<number> }> {
+  await view.evaluate((v) => {
+    const w = window as unknown as { told: number[] };
+    w.told = [];
+    v.addEventListener("tickwave-select", (e) => w.told.push((e as CustomEvent<{ end: number }>).detail.end));
+  });
+  return {
+    told: () => page.evaluate(() => (window as unknown as { told: number[] }).told),
+    end: () => view.evaluate((v) => (v as unknown as { selection: { end: number } }).selection.end),
+  };
+}
+
+test("a stretch that a drag sets is told once, whatever reads its figures again before they are in, and not once a cursor has moved", async ({ page }) => {
+  const view = await ready(page);
+  const { told, end } = await hearing(page, view);
+  await select(page, view, 0.3, 0.5);
+  const all = [await end()];
+  await expect.poll(told).toEqual(all);
+  // With the list open, the drag's last moves come while the figures of its first are read.
+  await openList(view, "marks");
+  let letGo = await holdCounts(page);
+  await select(page, view, 0.2, 0.4);
+  all.push(await end());
+  await letGo();
+  await expect.poll(told).toEqual(all);
+  // Shut and opened before they are in.
+  letGo = await holdCounts(page);
+  await select(page, view, 0.3, 0.6);
+  all.push(await end());
+  await view.locator(".plot").press("m");
+  await view.locator(".plot").press("m");
+  await letGo();
+  await expect.poll(told).toEqual(all);
+  // B moved on is another stretch, which nobody set as one.
+  letGo = await holdCounts(page);
+  await select(page, view, 0.2, 0.5);
+  await view.locator(".plot").press(">");
+  await letGo();
+  await select(page, view, 0.3, 0.7);
+  all.push(await end());
+  await expect.poll(told).toEqual(all);
+});
+
+test("a stretch is told once where the list is shut and opened while its statistics alone are still to come", async ({ page }) => {
+  const view = await ready(page, "fixtures/energy.tickwave");
+  const { told, end } = await hearing(page, view);
+  const letGo = await holdCounts(page, ["statistics"]);
+  await select(page, view, 0.3, 0.5);
+  // Its last line but the statistics' own is in.
+  const rest = view.locator(".readout .clear");
+  for (let i = 0; i < 2; i++) {
+    await view.locator(".plot").press("m");
+    await expect(rest).toBeVisible();
+    await view.locator(".plot").press("m");
+  }
+  const all = [await end()];
+  await letGo();
+  await expect.poll(told).toEqual(all);
+  await select(page, view, 0.2, 0.7);
+  all.push(await end());
+  await expect.poll(told).toEqual(all);
 });
 
 test("over a gap, the readout says so beside the channel's edges and periods from A to B", async ({ page }) => {
