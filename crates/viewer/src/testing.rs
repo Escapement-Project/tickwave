@@ -85,14 +85,15 @@ fn placed(a: egui::Rect, b: egui::Rect) -> std::cmp::Ordering {
     by(a).partial_cmp(&by(b)).unwrap()
 }
 
-/// A node's role, words, what is said of it, whether it is off or has the focus, and where.
-#[derive(Debug)]
+/// A node's role, words, what is said of it, whether it is off, pressed or has the focus, and where.
+#[derive(Clone, Debug)]
 pub struct Node {
     pub role: accesskit::Role,
     pub label: String,
     pub value: String,
     pub says: String,
     pub off: bool,
+    pub on: bool,
     pub focused: bool,
     pub rect: egui::Rect,
 }
@@ -108,6 +109,7 @@ pub fn nodes_of(output: &egui::FullOutput) -> Vec<Node> {
                 value: n.value().unwrap_or_default().replace('\u{a0}', " "),
                 says: n.description().unwrap_or_default().to_owned(),
                 off: n.is_disabled(),
+                on: n.toggled() == Some(accesskit::Toggled::True),
                 focused: *id == update.focus,
             })
         })

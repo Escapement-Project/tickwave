@@ -33,21 +33,20 @@ fn an_alias_added_binds_the_decode_again() {
     }
     let selected = capture.item();
     let starts = capture.decoding.starts;
-    capture.annotations();
-    capture.state.selection = Some(377_200_000..377_300_000);
-    capture.press("New…");
-    let nodes = capture.whole(vec![]);
-    let reference = at(&nodes, "Reference");
-    let field = egui::pos2(reference.right() + 120.0, reference.center().y);
-    capture.click(field);
-    let typed = egui::Event::Text("wire/transfer/377230978".into());
-    capture.whole(vec![typed]);
-    capture.press("Add");
-    capture.landed();
-    // An alias, not a span: resolved by the decode, from the start of the transfer that
-    // holds the citation's tick (377.230478 ms).
-    capture.catalog_holds("annotation");
-    assert_eq!(capture.note_at("annotation").unwrap().start, 377_230_478);
+    capture.shelf.show_item();
+    capture.press("Note");
+    capture.begun();
+    capture.write_in_field(HERE, "Mine");
+    capture.press("More");
+    capture.press("wire/transfer/377230978");
+    capture.press("Add the note");
+    capture.put_away();
+    let text = capture.document().unwrap().text();
+    assert!(text.contains("ref = \"wire/transfer/377230978\""), "{text}");
+    // Resolved by the decode, from the start of the transfer that holds the citation's tick
+    // (377.230478 ms).
+    capture.catalog_holds("mine");
+    assert_eq!(capture.note_at("mine").unwrap().start, 377_230_478);
     assert_eq!(capture.decoding.starts, starts + 1, "bound again once");
     assert_eq!(capture.item(), selected, "the item still selected");
 }
@@ -69,10 +68,8 @@ fn a_resolved_alias_stays_resolved_through_a_reload() {
     capture.until("first-read resolved", resolved);
     capture.annotations();
     capture.state.selection = Some(377_200_000..377_300_000);
-    capture.press("New…");
-    capture.press("Add");
-    capture.landed();
-    capture.catalog_holds("annotation");
+    capture.add_note("Mine");
+    capture.catalog_holds("mine");
     for _ in 0..10 {
         capture.whole(vec![]);
     }
@@ -103,15 +100,14 @@ fn an_alias_whose_reference_changed_waits_and_keeps_no_old_place() {
     let (old, _) = capture.navigating.navigation.alias("first-read").unwrap();
     assert_eq!(old, "wire/transfer/377095057");
     capture.annotations();
-    capture.edit("first-read");
-    let nodes = capture.whole(vec![]);
-    let reference = at(&nodes, "Reference");
-    capture.click(egui::pos2(reference.right() + 120.0, reference.center().y));
-    let all = pressed_with(egui::Key::A, egui::Modifiers::COMMAND);
-    capture.whole(vec![all]);
-    let typed = egui::Event::Text("wire/transfer/1".into());
-    capture.whole(vec![typed]);
-    capture.press("Apply");
+    let notes = escapement_tickwave_format::edit::fields(capture.document().unwrap().text());
+    let mut notes = notes.unwrap().into_iter().enumerate();
+    let of = notes.find(|(_, n)| n.id.as_deref() == Some("first-read"));
+    let (index, mut fields) = of.expect("first-read");
+    fields.target = Some("wire/transfer/1".to_owned());
+    let ctx = capture.ctx.clone();
+    let op = escapement_tickwave_format::edit::Op::Replace { index, fields };
+    assert!(capture.capture.edit(&ctx, op));
     capture.landed();
     capture.until("the catalog read again", |c| {
         c.navigating.navigation.alias("first-read").map(|a| a.0) == Some("wire/transfer/1")
@@ -317,7 +313,9 @@ fn a_decoder_change_during_another_goes_in_after_it() {
     let held = crate::testing::hold(&capture.viewer);
     capture.state.selection = Some(377_000_000..377_100_000);
     capture.press("New…");
-    capture.press("Add");
+    capture.begun();
+    capture.write_in_field(HERE, "Mine");
+    capture.press("Add the note");
     // Off the end of the rows, where a decoder is added.
     capture.panel.shelf = Some(200.0);
     capture.add_swd();
@@ -331,10 +329,7 @@ fn a_decoder_change_during_another_goes_in_after_it() {
         .unwrap()
         .text()
         .to_owned();
-    assert!(
-        !text.contains("id = \"annotation\""),
-        "the Add still under way"
-    );
+    assert!(!text.contains("id = \"mine\""), "the Add still under way");
     drop(held);
     let t = Instant::now();
     let text = loop {
@@ -347,7 +342,7 @@ fn a_decoder_change_during_another_goes_in_after_it() {
         std::thread::sleep(Duration::from_millis(2));
     };
     capture.landed();
-    assert!(text.contains("id = \"annotation\""), "{text}");
+    assert!(text.contains("id = \"mine\""), "{text}");
     assert!(text.contains("decoder = \"swd\""), "{text}");
     let (decode, _) = capture.decoding.decode.as_ref().unwrap();
     assert_eq!(decode.recipe(), capture.decoding.recipe);
@@ -411,9 +406,7 @@ fn the_decodes_opener_reads_the_documents_text_as_it_opens() {
     let mut capture = Scene::open(recording.clone(), None, egui::vec2(1600.0, 900.0));
     capture.annotations();
     capture.state.selection = Some(377_200_000..377_300_000);
-    capture.press("New…");
-    capture.press("Add");
-    capture.landed();
+    capture.add_note("Mine");
     let opens = opened_with(&recording).len();
     let (decode, _) = capture.decoding.decode.as_ref().unwrap();
     decode.reopen().unwrap();
@@ -427,7 +420,7 @@ fn the_decodes_opener_reads_the_documents_text_as_it_opens() {
         .text()
         .to_owned();
     assert_eq!(opened.last().unwrap().as_deref(), Some(text.as_str()));
-    assert!(text.contains("id = \"annotation\""));
+    assert!(text.contains("id = \"mine\""));
 }
 
 /// With no decode, `+ Row` offers a decoder, and one press starts a decode of none and opens the

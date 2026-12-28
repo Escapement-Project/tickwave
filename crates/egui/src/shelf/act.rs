@@ -7,7 +7,7 @@ use escapement_tickwave_decode::Id as ItemId;
 use escapement_tickwave_present::decoding::{Common, Running, bring};
 
 use super::rows::{Key as RowKey, Told};
-use super::{Asks, Cited, Did, Export, List, Narrow, Over, Pinned, Shelf, Stands};
+use super::{Asks, Cited, Did, Export, FormAsk, List, Narrow, Over, Pinned, Shelf, Stands, Writes};
 use crate::state::Step;
 
 pub(super) enum Act {
@@ -32,9 +32,9 @@ pub(super) enum Act {
     Go(RowKey, Range<i64>),
     /// To an item that a link of the selected one names.
     Link(usize, ItemId),
-    /// To the next of the selected item's kind, or the previous.
+    /// To the next item of the selected one's row, or the previous.
     Step(bool),
-    /// To the next note in time, or the one before.
+    /// To the next note of the chosen one's kind, or the one before.
     NoteStep(bool),
     Frame,
     /// Has this stretch in view.
@@ -46,8 +46,7 @@ pub(super) enum Act {
     Pin(bool),
     /// The host's cursors on the ends of this span, or away where they are there.
     Measure(Range<i64>),
-    /// A note about the selected item.
-    NoteOn,
+    Write(Writes),
     Menu(Pos2, RowKey, Option<Told>),
     /// Moves a note among those of its file, up or down.
     Move(usize, bool),
@@ -56,25 +55,49 @@ pub(super) enum Act {
     /// From what is selected to the list it has the place of.
     Back,
     Export(Export),
-    NewNote,
     NotesMenu(Pos2),
 }
 
+impl Act {
+    /// Whether it puts something else where a note is being written.
+    fn takes_the_card(&self) -> bool {
+        match self {
+            Act::Go(key, _) | Act::Menu(_, key, _) => {
+                matches!(key, RowKey::Item(..) | RowKey::Cited)
+                    || matches!((self, key), (Act::Go(..), RowKey::Note(_)))
+            }
+            Act::Link(..) | Act::Step(_) | Act::NoteStep(_) | Act::Write(_) | Act::Unselect => true,
+            _ => false,
+        }
+    }
+}
+
 impl Shelf<'_> {
-    /// Does what the reader did.
+    /// Does what the reader did. What takes the card from a note being written waits until the
+    /// host has let go of that.
     pub(super) fn act(&mut self, ui: &Ui, mut r: Option<&mut Running>, did: Did, asks: &mut Asks) {
         if let Some((_, state)) = &mut self.decoded {
             state.chosen.lit = did.lit;
         }
+        asks.form = did.form;
         if did.acts.is_empty() {
             return;
         }
         for act in did.acts {
-            self.one(r.as_deref_mut(), act, asks);
+            match self.state.writing && act.takes_the_card() {
+                true => self.waits(act, asks),
+                false => self.one(r.as_deref_mut(), act, asks),
+            }
         }
         // Drawn again, for what this frame drew is what was there before.
         ui.ctx().request_discard("the shelf was pressed");
         ui.ctx().request_repaint();
+    }
+
+    /// Has `act` wait for the note being written to be let go of.
+    pub(super) fn waits(&mut self, act: Act, asks: &mut Asks) {
+        self.state.then = Some(act);
+        asks.form = Some(FormAsk::Leave);
     }
 
     fn one(&mut self, r: Option<&mut Running>, act: Act, asks: &mut Asks) {
@@ -123,7 +146,9 @@ impl Shelf<'_> {
                     state.step_on(r, step);
                 }
             }
-            Act::NoteStep(next) => asks.note = self.note_beside(next).or(asks.note),
+            Act::NoteStep(next) => {
+                asks.note = self.state.alike.beside[usize::from(next)].or(asks.note);
+            }
             Act::Frame => {
                 if let (Some(r), Some((_, state))) = (r, &mut self.decoded) {
                     state.frame_selected(r, &self.shown.window);
@@ -139,13 +164,12 @@ impl Shelf<'_> {
             Act::Rest(k, after) => self.rest(r.as_deref(), k, after),
             Act::Pin(keeps) => self.state.pinned = r.filter(|_| keeps).and_then(|r| self.pin(r)),
             Act::Measure(span) => asks.measure = Some(span),
-            Act::NoteOn => asks.note_item = true,
+            Act::Write(what) => asks.writes = Some(what),
             Act::Menu(at, key, told) => self.menu(r, (at, key), told, asks),
             Act::Move(n, up) => asks.note_moves = Some((n, up)),
             Act::Unselect => self.unselect(asks),
             Act::Back => self.state.in_front = false,
             Act::Export(export) => self.state.export = Some(export),
-            Act::NewNote => asks.new_note = true,
             Act::NotesMenu(at) => asks.notes_menu = Some(at),
         }
     }
@@ -271,12 +295,5 @@ impl Shelf<'_> {
             RowKey::Note(n) => asks.note_menu = Some((n, at)),
             RowKey::Channel(_) | RowKey::Time(_) | RowKey::Cited => {}
         }
-    }
-
-    /// The note after the one chosen in time, or before it.
-    fn note_beside(&self, next: bool) -> Option<usize> {
-        let at = self.notes.chosen?;
-        let to = if next { at + 1 } else { at.checked_sub(1)? };
-        (to < self.notes.rows.len()).then_some(to)
     }
 }

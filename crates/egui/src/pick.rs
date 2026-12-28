@@ -286,3 +286,106 @@ fn marked(palette: &Palette, choice: &Choice<'_>, matched: &[u32]) -> LayoutJob 
     }
     job
 }
+
+/// What a field offers under it keeps between frames.
+#[derive(Clone, Copy, Default)]
+struct Offers {
+    /// The one that Enter takes: none until the arrows or the pointer light one.
+    lit: Option<usize>,
+    /// Where they lay.
+    lay: Option<Rect>,
+}
+
+/// One of those a field offers, washed where it is `lit`.
+fn offered(ui: &mut Ui, palette: &Palette, says: &str, lit: bool) -> Response {
+    let fill = match lit {
+        true => palette.wash,
+        false => egui::Color32::TRANSPARENT,
+    };
+    let row = egui::Frame::new().fill(fill).corner_radius(4.0);
+    let row = row.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.add(Button::new(says).frame(false))
+    });
+    row.inner
+}
+
+/// Under `field`, which holds `text`, those of `choices` that match it, best first, from when it
+/// takes the focus or the reader types: ↑ ↓ light one, and Enter or a press takes it into the
+/// text. Whether one was taken, whose Enter then is no longer the field's.
+pub(crate) fn offers(
+    palette: &Palette,
+    field: &Response,
+    text: &mut String,
+    choices: &[&str],
+) -> bool {
+    let (ctx, id) = (&field.ctx, field.id.with("offers"));
+    let mut o: Offers = ctx.data(|d| d.get_temp(id).unwrap_or_default());
+    let matches = match field.has_focus() || field.lost_focus() || o.lay.is_some() {
+        true => rank(text, choices),
+        false => Vec::new(),
+    };
+    let matches: Vec<&str> = (matches.iter().map(|(k, _)| choices[*k]))
+        .filter(|c| c != text)
+        .collect();
+    let opens = field.gained_focus() || field.changed();
+    if opens {
+        o.lit = None;
+    }
+    // A press on one takes the focus off the field: they stay for the click.
+    let pointer = ctx.input(|i| i.pointer.interact_pos());
+    let held = field.has_focus() || o.lay.zip(pointer).is_some_and(|(r, p)| r.contains(p));
+    let mut taken = None;
+    if o.lay.is_some() && !matches.is_empty() {
+        let [down, up, enter] = [Key::ArrowDown, Key::ArrowUp, Key::Enter]
+            .map(|key| KEYS.pressed(ctx, keys::CHOICES, key));
+        let n = matches.len();
+        if field.has_focus() && down {
+            o.lit = Some(o.lit.map_or(0, |k| (k + 1) % n));
+        }
+        if field.has_focus() && up {
+            o.lit = Some(o.lit.map_or(n - 1, |k| (k + n - 1) % n));
+        }
+        if field.lost_focus() && enter {
+            taken = o.lit.and_then(|k| matches.get(k).copied());
+        }
+    }
+    // Which takes the focus off the field as well.
+    let shut = o.lay.is_some() && KEYS.pressed(ctx, keys::CHOICES, Key::Escape);
+    if shut {
+        field.request_focus();
+    }
+    let wanted = (opens || o.lay.is_some()) && held && !shut;
+    let shows = wanted && !matches.is_empty() && taken.is_none();
+    let set = match (shows, o.lay.is_some()) {
+        (true, false) => Some(true.into()),
+        (false, true) => Some(false.into()),
+        _ => None,
+    };
+    let shown = Popup::from_response(field)
+        .id(id.with("popup"))
+        .open_memory(set)
+        .close_behavior(PopupCloseBehavior::IgnoreClicks)
+        .width(field.rect.width())
+        .show(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (i, says) in matches.iter().enumerate() {
+                let row = offered(ui, palette, says, Some(i) == o.lit);
+                if row.hovered() {
+                    o.lit = Some(i);
+                }
+                if row.clicked() {
+                    taken = Some(says);
+                }
+            }
+        });
+    o.lay = shown.map(|shown| shown.response.rect);
+    if let Some(says) = taken {
+        *text = says.to_owned();
+        o = Offers::default();
+        Popup::close_id(ctx, id.with("popup"));
+        field.request_focus();
+    }
+    ctx.data_mut(|d| d.insert_temp(id, o));
+    taken.is_some()
+}

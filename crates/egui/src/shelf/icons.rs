@@ -34,6 +34,11 @@ pub(super) enum Mark {
     Pin,
     /// An error that the reader expects.
     Expected,
+    /// To write a note otherwise, and to do away with it.
+    Pencil,
+    Bin,
+    /// What is under it shows.
+    Down,
 }
 
 /// The side of the square a drawing is given in.
@@ -56,6 +61,27 @@ const COPY: &[&[[f32; 2]]] = &[
         [10.5, 2.5],
         [10.5, 3.5],
     ],
+];
+
+/// Its lead at the lower left, and where it's held.
+const PENCIL: &[&[[f32; 2]]] = &[
+    &[
+        [2.8, 13.2],
+        [3.6, 9.9],
+        [10.9, 2.6],
+        [13.4, 5.1],
+        [6.1, 12.4],
+        [2.8, 13.2],
+    ],
+    &[[9.2, 4.3], [11.7, 6.8]],
+];
+
+const BIN: &[&[[f32; 2]]] = &[
+    &[[2.8, 4.3], [13.2, 4.3]],
+    &[[6.2, 4.3], [6.2, 2.5], [9.8, 2.5], [9.8, 4.3]],
+    &[[4.2, 4.3], [4.8, 13.5], [11.2, 13.5], [11.8, 4.3]],
+    &[[6.8, 7.0], [6.8, 11.0]],
+    &[[9.2, 7.0], [9.2, 11.0]],
 ];
 
 /// A drawing's strokes, each through its points.
@@ -106,6 +132,7 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
         Mark::Stop => &[&[[5.0, 8.0], [11.0, 8.0]]],
         Mark::Before => &[&[[10.0, 3.5], [5.5, 8.0], [10.0, 12.5]]],
         Mark::After => &[&[[6.0, 3.5], [10.5, 8.0], [6.0, 12.5]]],
+        Mark::Down => &[&[[3.5, 6.0], [8.0, 10.5], [12.5, 6.0]]],
         Mark::Up => &[
             &[[8.0, 13.5], [8.0, 3.0]],
             &[[4.0, 7.0], [8.0, 3.0], [12.0, 7.0]],
@@ -127,6 +154,8 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
             &[[11.2, 4.8], [4.8, 11.2]],
             &[[1.8, 8.0], [14.2, 8.0]],
         ],
+        Mark::Pencil => PENCIL,
+        Mark::Bin => BIN,
     }
 }
 

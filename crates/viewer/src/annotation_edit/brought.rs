@@ -1,12 +1,12 @@
 //! What the reader did to a recording while another program wrote it, brought to the finished one:
-//! the notes, the decoders and the form.
+//! the notes and the decoders.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use escapement_tickwave_format::edit::{self, Fields, Op};
 
-use super::{Document, List, Shows, message, preview, unwritten, with_decoders};
+use super::{Document, List, message, preview, unwritten, with_decoders};
 
 /// `text` with `notes` after its own, one whose id it has already under another.
 fn with_notes(text: &str, notes: &[Fields]) -> Result<String, edit::Error> {
@@ -31,7 +31,7 @@ fn with_notes(text: &str, notes: &[Fields]) -> Result<String, edit::Error> {
 impl Document {
     /// The notes written by hand; none while one is being changed, or a question about them waits.
     pub fn settled(&self) -> Option<&[Fields]> {
-        let asks = self.asking.is_some() || self.confirm_discard || self.confirm_remove;
+        let asks = self.confirm_discard;
         (self.idle() && self.queued.is_none() && !asks).then_some(&self.entries)
     }
 
@@ -74,32 +74,5 @@ impl Document {
 
     fn brought(&self, was: &Self) -> &[Fields] {
         &self.entries[self.entries.len() - was.entries.len()..]
-    }
-
-    /// Takes the form as the reader has it in `was`, whose notes this one has last.
-    pub fn take_form(&mut self, was: Self) {
-        let before = self.entries.len() - was.entries.len();
-        self.problem = was.problem;
-        let Some(mut draft) = was.draft else { return };
-        let kept = draft.edited.id == draft.original.id;
-        match &mut draft.shows {
-            Shows::New if !draft.id_typed => {
-                draft.suggest_id(&self.entries);
-                if kept {
-                    draft.original.id.clone_from(&draft.edited.id);
-                }
-            }
-            Shows::New => {}
-            Shows::Own(at) => {
-                *at += before;
-                draft.original.id.clone_from(&self.entries[*at].id);
-                if kept {
-                    draft.edited.id.clone_from(&draft.original.id);
-                }
-            }
-            // The recording followed has none of its own there.
-            Shows::Generated(_) => return,
-        }
-        self.draft = Some(draft);
     }
 }

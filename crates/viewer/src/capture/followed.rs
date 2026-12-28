@@ -303,8 +303,8 @@ impl Capture {
         (self.stored, self.details) = (opened.stored, opened.details);
         self.folding = opened.folding;
         let was = std::mem::replace(&mut self.annotating, opened.annotating);
-        self.annotating.editor_open = was.editor_open;
-        self.annotating.measure = was.measure;
+        (self.annotating.writing, self.annotating.wants) = (was.writing, was.wants);
+        self.annotating.measures = was.measures;
         self.annotating.grew();
         self.sidecar_from(was.address.map(|(url, _)| url));
         if let (Editing::Ready(was), Some(now)) =
@@ -315,7 +315,9 @@ impl Capture {
             if let Some(id) = chosen.and_then(|id| now.renamed(&was, &id)) {
                 navigation.select_id(id);
             }
-            now.take_form(*was);
+            if let Some(writing) = &mut self.annotating.writing {
+                writing.renamed(|id| now.renamed(&was, id));
+            }
         }
         let left = kept.left();
         let theirs = !opened.decoding.saved_recipe().analyses.is_empty();

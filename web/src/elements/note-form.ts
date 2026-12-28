@@ -298,7 +298,7 @@ export class NoteForm {
     if (!this.unfinished) return go();
     const at = (this.what.getRootNode() as ShadowRoot).activeElement;
     this.#ask.ask(
-      this.#fresh ? "Drop the note you're writing?" : "Drop what you changed of it?",
+      this.#fresh ? "Drop the note you're writing?" : "Drop your changes to the note?",
       { says: "Drop it", run: go },
       { says: "Keep writing", run: () => (at instanceof HTMLElement && this.what.contains(at) ? at.focus({ preventScroll: true }) : this.focus()) },
     );

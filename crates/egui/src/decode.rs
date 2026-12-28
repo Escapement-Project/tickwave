@@ -28,7 +28,9 @@ use crate::track::{Track, Under, decoder_roles, driver_paints};
 use crate::viewer::{Facts, Fed, FoldPost, REPLACED, RETRY, Viewer, replaced_under};
 use egui::{Button, CursorIcon, Id, Pos2, Rect, Response, Shape, Ui, UiBuilder, Widget};
 use escapement_tickwave_decode::recipe::{Input, Recipe, Registry};
-use escapement_tickwave_decode::{AnalysisId, Id as ItemId, Item, Tick, citation};
+use escapement_tickwave_decode::{
+    AnalysisId, Id as ItemId, Item, KindDecl, Schema, Tick, citation,
+};
 use escapement_tickwave_present::decoding::cite::Marker;
 use escapement_tickwave_present::decoding::persist::Feed;
 use escapement_tickwave_present::decoding::{Open, Read, ReadOf, Wrongs};
@@ -605,8 +607,8 @@ impl Decode {
         Some(citation(r.host.name(lane.id), &lane.schema, &id))
     }
 
-    /// Selects the item before or after the selected one, of its kind, as the decode view next
-    /// draws, and shows it, in a shelf where the host has one. One among the window's items is brought
+    /// Selects the item before or after the selected one in its row, of whatever kind, as the decode
+    /// view next draws, and shows it, in a shelf where the host has one. One among the window's items is brought
     /// into view. Else the view looks past the window over the frames that follow: one window
     /// after another where its row's counts say items start, 24 at most. The one found is
     /// selected, shown and centred at the window's width. Where none turns up, the window goes
@@ -623,7 +625,7 @@ impl Decode {
     }
 
     /// Whether `step` can step that way from the selected item: the window's items hold one of
-    /// its kind that way, or its row's counts say one may lie past the window and no look there
+    /// its row that way, or its row's counts say one may lie past the window and no look there
     /// from it has found none.
     pub fn can_step(&self, state: &DecodeState, step: Step) -> bool {
         let g = self.lock();
@@ -1129,7 +1131,7 @@ fn told(
 
 /// A step looking past the window (`Decode::step`): its planner and what it asked last, which a
 /// `Show` asks while it waits for the decode to settle on the window it set; the item it steps
-/// from and its kind's name; the window it started from; and the window it expects drawn, which
+/// from, and what its row's are called; the window it started from; and the window it expects drawn, which
 /// another ends it.
 #[derive(Clone, Debug)]
 struct Stepping {
@@ -1137,7 +1139,7 @@ struct Stepping {
     ask: Ask,
     step: Step,
     item: (usize, ItemId),
-    kind: String,
+    called: String,
     from: Range<i64>,
     seen: Range<i64>,
 }
@@ -1910,7 +1912,13 @@ fn selected_item<'a>(
     r.item_in(k, window, &id).or_else(|| chosen.kept(at))
 }
 
-/// The items of its kind before and after item `at` among those `window` holds, where it holds
+/// What an item of a row that holds `kind` is called: by its kind, where the row has no other.
+fn called(schema: &Schema, kind: &KindDecl) -> String {
+    let alone = schema.kinds.iter().filter(|k| k.row == kind.row).count() == 1;
+    if alone { &kind.name } else { "item" }.to_string()
+}
+
+/// The items of its row before and after item `at` among those `window` holds, where it holds
 /// `at` too: past its ends, others may lie between.
 fn neighbours(
     r: &Running,
@@ -1921,8 +1929,21 @@ fn neighbours(
     if !r.source(k, window).store.items().contains_key(&id) {
         return [None; 2];
     }
-    let (previous, next) = chosen.neighbours(at);
+    let (previous, next) = chosen.neighbours(&r.lanes[k].schema, at);
     [previous, next]
+}
+
+/// Whether a step can go that way from item `at`, selected, which starts at `start` in its
+/// analysis's ticks, previous then next, with `window` drawn.
+fn steps(
+    r: &Running,
+    state: &DecodeState,
+    window: &Range<i64>,
+    (at, start): ((usize, ItemId), i64),
+) -> [bool; 2] {
+    let near = neighbours(r, &state.chosen, window, at);
+    let beyond = beyond(r, state, at, start);
+    [0, 1].map(|way| near[way].is_some() || beyond[way])
 }
 
 /// `Decode::can_step` on the decode `r`.
@@ -1930,11 +1951,8 @@ fn can_step_with(r: &Running, state: &DecodeState, step: Step) -> bool {
     let (Some(shown), Some(at)) = (&state.shown, state.chosen.selected) else {
         return false;
     };
-    let Some(item) = selected_item(r, &state.chosen, &shown.window, at) else {
-        return false;
-    };
-    let near = neighbours(r, &state.chosen, &shown.window, at);
-    near[step.index()].is_some() || beyond(r, state, at, item.start)[step.index()]
+    selected_item(r, &state.chosen, &shown.window, at)
+        .is_some_and(|item| steps(r, state, &shown.window, (at, item.start))[step.index()])
 }
 
 /// Selects item `at`, a step's, as the web view's `select` with `move` does.
@@ -1986,7 +2004,7 @@ fn step_with(r: &Running, state: &mut DecodeState, step: Step) {
         ask,
         step,
         item: at,
-        kind: kind.name.to_string(),
+        called: called(&lane.schema, kind),
         from: window.clone(),
         seen: window.clone(),
     });
@@ -2007,7 +2025,9 @@ fn stepped(r: &Running, state: &mut DecodeState, asked: &Asked, settled: bool) -
         return None;
     }
     let map = r.lanes[k].map;
-    // The window's items of the kind, as the last `List` read them.
+    let schema = &r.lanes[k].schema;
+    let row = |id: ItemId| schema.kind(id.kind).map(|kind| kind.row);
+    // The window's items of the row, as the last `List` read them.
     let mut listed: Vec<(ItemId, Range<i64>)> = vec![];
     loop {
         s.ask = match s.ask {
@@ -2021,7 +2041,7 @@ fn stepped(r: &Running, state: &mut DecodeState, asked: &Asked, settled: bool) -
             }
             Ask::List => {
                 let items = r.source(k, window).store.items().values();
-                listed = (items.filter(|i| i.id.kind == id.kind))
+                listed = (items.filter(|i| row(i.id) == row(id)))
                     .map(|i| (i.id, on_axis(&map, i.start, i.end)))
                     .collect();
                 let rows: Vec<_> = (listed.iter())
@@ -2049,7 +2069,7 @@ fn stepped(r: &Running, state: &mut DecodeState, asked: &Asked, settled: bool) -
                 return Some(format!(
                     "No {} {} found past this one",
                     s.step.word(),
-                    s.kind
+                    s.called
                 ));
             }
         };
@@ -2283,8 +2303,10 @@ pub(crate) struct Around {
     /// The item itself where it is a summary with a length, a session, say: its kind's name, and its
     /// span on the axis.
     pub session: Option<(String, Range<i64>)>,
-    /// Whether a step to the previous, then the next, may look past the window.
-    pub beyond: [bool; 2],
+    /// Whether a step can go to the previous, then to the next.
+    pub steps: [bool; 2],
+    /// What an item of its row is called.
+    pub called: String,
 }
 
 /// What a shelf asks of the view, done as the graph next draws.
@@ -2306,7 +2328,8 @@ impl DecodeState {
             session: (summary.zip(span))
                 .filter(|(_, span)| span.end > span.start)
                 .map(|(kind, span)| (kind.name.to_string(), span)),
-            beyond: beyond(r, self, at, item.start),
+            steps: steps(r, self, window, (at, item.start)),
+            called: (lane.schema.kind(id.kind)).map_or(String::new(), |k| called(&lane.schema, k)),
         }
     }
 

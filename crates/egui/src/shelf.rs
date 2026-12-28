@@ -24,10 +24,12 @@ mod head;
 mod icons;
 mod list;
 mod long;
+mod notes;
 mod rows;
 mod source;
 mod text;
 mod trace;
+mod writing;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -38,13 +40,14 @@ use egui::{
     Stroke, Ui, UiBuilder, pos2, vec2,
 };
 use escapement_tickwave_decode::recipe::Recipe;
-use escapement_tickwave_decode::{Id as ItemId, KindId, Span};
+use escapement_tickwave_decode::{KindId, Span};
 use escapement_tickwave_present::decoding::{Common, Entry, Group, Opens, Running, SearchFor};
 use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::{self as present, Index};
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
 
+use crate::decode::about::Of;
 use crate::decode::{Analysis, Around, Chosen, Decode, DecodeState, Expected, KeptItem};
 use crate::graph::Shown;
 use crate::grip;
@@ -56,10 +59,13 @@ use crate::track::decoder_roles;
 use crate::viewer::{Facts, Viewer};
 
 use act::Act;
-use card::{Beam, Card, How};
+use card::{Beam, Card, Focus, FormOn, How, NoteOn};
 use list::View;
+use rows::Key as RowKey;
 
+pub use notes::{Note, NoteCard, Notes, Writes};
 pub(crate) use rows::Told;
+pub use writing::{FormAsk, Named, NoteForm, Writing, Written};
 
 /// The foot's height.
 pub const FOOT: f32 = 40.0;
@@ -243,8 +249,15 @@ pub struct ShelfState {
     marks: Marks,
     /// How many notes there are of each kind, for the rows of this generation.
     kinds: (u64, Vec<Group>),
-    /// The notes the list goes by, as this generation had them.
-    noted: (u64, [Option<Id>; 2]),
+    /// The notes the list goes by, as this generation had them, and the one gone to by `then`.
+    noted: (u64, [Option<Id>; 3]),
+    /// A note is being written, in the place of what stands at the right.
+    writing: bool,
+    /// What the reader did that takes its place, once the host lets go of it.
+    then: Option<Act>,
+    /// The next card drawn takes the focus.
+    focus: Option<Focus>,
+    alike: notes::Alike,
     /// The reader has gone to an item by other ways than its row on the plot, which is to come into
     /// sight: with whether the host has been asked for it once.
     goes: Option<bool>,
@@ -273,26 +286,26 @@ pub struct ShelfState {
     export: Option<Export>,
 }
 
-/// What keeps the shelf as tall as it is while the reader steps from item to item, so that they
+/// What keeps the shelf as tall as it is while the reader steps from one to the next, so that they
 /// can press again without looking where the arrow went.
 #[derive(Default)]
 struct Stays {
-    /// The item whose card stood last.
-    item: Option<(usize, ItemId)>,
+    /// The item or the note whose card stood last.
+    of: Option<RowKey>,
     /// A step was the last the reader did.
     stepped: bool,
-    /// That item came by a step.
+    /// That one came by a step.
     by_step: bool,
 }
 
 impl Stays {
-    /// Takes in what the frame has: whether the reader `did` something, or stepped, and the item
-    /// whose card stands.
-    fn take(&mut self, (did, stepped): (bool, bool), item: Option<(usize, ItemId)>) {
+    /// Takes in what the frame has: whether the reader `did` something, or stepped, and what the
+    /// card that stands is of.
+    fn take(&mut self, (did, stepped): (bool, bool), of: Option<RowKey>) {
         self.stepped = stepped || self.stepped && !did;
-        if item.is_some() && item != self.item {
-            self.by_step = self.stepped && self.item.is_some();
-            self.item = item;
+        if of.is_some() && of != self.of {
+            self.by_step = self.stepped && self.of.is_some();
+            self.of = of;
         }
     }
 }
@@ -416,7 +429,45 @@ impl ShelfState {
 
     /// Whether there is a shelf over the foot.
     pub fn shows(&self) -> bool {
-        self.open.is_some() || self.stands.is_some()
+        self.open.is_some() || self.stands.is_some() || self.writing
+    }
+
+    /// The reader goes on with the note being written: what they went to instead (`FormAsk::Leave`)
+    /// is not to come.
+    pub fn stay(&mut self) {
+        self.then = None;
+    }
+
+    /// The card takes the focus, as what stood in its place had it.
+    pub fn focus_card(&mut self) {
+        self.focus = Some(Focus::Heading);
+    }
+
+    /// The focus goes back to what does away with the note on the card.
+    pub fn focus_remove(&mut self) {
+        self.focus = Some(Focus::Bin);
+    }
+
+    /// Whether the focus was in the shelf or the foot as the last frame ended.
+    pub fn focused(&self) -> bool {
+        self.focus_in
+    }
+
+    /// Takes in whether a note is `written` in this frame. What the reader went to instead of one
+    /// that was, once it isn't, and whether they went back to the plot.
+    fn writes(&mut self, written: bool) -> (Option<Act>, bool) {
+        if written && !self.writing {
+            if !self.shows() {
+                self.needs = 0.0;
+                self.stays = Stays::default();
+            }
+            self.in_front = true;
+        }
+        let ended = self.writing && !written;
+        self.writing = written;
+        let then = self.then.take_if(|_| !written);
+        let back = ended && then.is_none() && self.focus.is_none();
+        (then, back)
     }
 
     /// Shows a note of the host's at the right, or with `on` false, no longer.
@@ -437,6 +488,14 @@ impl ShelfState {
     /// Whether a note of the host's stands at the right.
     pub fn notes_stand(&self) -> bool {
         self.stands == Some(Stands::Note)
+    }
+
+    /// The note that waits to be gone to.
+    fn goes_to(&self) -> Option<usize> {
+        match self.then {
+            Some(Act::Go(RowKey::Note(n), _)) => Some(n),
+            _ => None,
+        }
     }
 
     fn stand(&mut self, what: Stands) {
@@ -493,8 +552,8 @@ impl ShelfState {
     }
 
     /// Has room in the shelf for all of what is in it, `needs` points tall, once that is more than
-    /// it had: for a host that draws a note in it (`Asks::detail`).
-    pub fn grows(&mut self, ctx: &egui::Context, needs: f32) {
+    /// it had.
+    fn grows(&mut self, ctx: &egui::Context, needs: f32) {
         let needs = EDGE + needs.ceil();
         if needs > self.needs {
             self.needs = needs;
@@ -522,49 +581,21 @@ pub struct Room {
     pub foot: Rect,
 }
 
-/// A note of the host's as a list has it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Note {
-    /// The same for as long as it is the same note, wherever the host's next reading has it.
-    pub id: Option<Id>,
-    /// What its row says.
-    pub words: String,
-    /// What a find looks through.
-    pub searched: String,
-    /// The list's rows are narrowed by it.
-    pub kind: Option<String>,
-    /// Where it lies on the axis: none while a decoder has yet to say.
-    pub at: Option<Range<i64>>,
-}
-
-/// The host's notes: in order of time, those that wait last.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Notes<'a> {
-    pub rows: &'a [Note],
-    /// Another number whenever `rows` differ.
-    pub generation: u64,
-    /// The one chosen, by its place.
-    pub chosen: Option<usize>,
-    /// A reader may write one, and why not where the host offers it but can't now.
-    pub may_write: Option<Result<(), &'a str>>,
-    /// The host has more to say of them, which the list's ⋯ asks for (`Asks::notes_menu`).
-    pub more: Option<&'a str>,
-}
-
 /// What the reader asked of the host in a frame.
 #[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct Asks {
     /// To go to a note, by its place.
     pub note: Option<usize>,
+    /// The notes that an item's card has a line of, which says what they measure too once the host
+    /// has read it (`Notes::figures`).
+    pub reads: Vec<usize>,
     /// The menu of a note, and where.
     pub note_menu: Option<(usize, Pos2)>,
     /// To move a note among its file's: up, or down.
     pub note_moves: Option<(usize, bool)>,
-    /// A new note.
-    pub new_note: bool,
-    /// A note about the item selected.
-    pub note_item: bool,
+    /// To write a note, or to do away with the one chosen.
+    pub writes: Option<Writes>,
     /// The cursors on the ends of this span, or away where they are there (`Shelf::measures`).
     pub measure: Option<Range<i64>>,
     /// The menu of what else there is to say of the notes, and where.
@@ -577,8 +608,8 @@ pub struct Asks {
     pub item: bool,
     /// To bring this span of the axis into view.
     pub time: Option<Range<i64>>,
-    /// Where the host draws the note chosen, or its form, in this frame.
-    pub detail: Option<Rect>,
+    /// What the reader asked of the note being written (`Shelf::writing`).
+    pub form: Option<FormAsk>,
     /// The reader has just set the shelf's height.
     pub resized: bool,
 }
@@ -605,8 +636,10 @@ struct Scene<'a> {
     cursors: Option<Range<i64>>,
     /// The selected item where it is a summary with a length: its kind's name, and its span.
     session: Option<(String, Range<i64>)>,
-    /// Whether previous, then next, may look past the window from the selected item.
-    beyond: [bool; 2],
+    /// Whether a step can go from the selected item to the previous, then to the next, and what an
+    /// item of its row is called.
+    steps: [bool; 2],
+    called: String,
     exports: bool,
     /// The roles the graph draws its wires in: the recording's, then the decoders'.
     roles: Vec<Role>,
@@ -639,6 +672,7 @@ pub struct Shelf<'a> {
     selection: Option<Range<i64>>,
     cursors: Option<Range<i64>>,
     measures: bool,
+    writing: Option<Writing<'a>>,
 }
 
 /// What the pointer rests on in the shelf, and what was asked in it.
@@ -646,6 +680,8 @@ pub struct Shelf<'a> {
 struct Did {
     lit: Option<Span>,
     acts: Vec<Act>,
+    form: Option<FormAsk>,
+    reads: Vec<usize>,
 }
 
 impl<'a> Shelf<'a> {
@@ -669,6 +705,7 @@ impl<'a> Shelf<'a> {
             selection: None,
             cursors: None,
             measures: false,
+            writing: None,
         }
     }
 
@@ -702,6 +739,13 @@ impl<'a> Shelf<'a> {
         self
     }
 
+    /// The note the reader is writing, whose form stands in the card's place: `Asks::form` has what
+    /// they ask of it.
+    pub fn writing(mut self, writing: Option<Writing<'a>>) -> Self {
+        self.writing = writing;
+        self
+    }
+
     /// Draws it in `room`, which `ShelfState::room` gave before the graph was drawn.
     pub fn show(mut self, ui: &mut Ui, room: Room) -> Asks {
         // One open as the frame began takes this frame's Escape.
@@ -711,12 +755,17 @@ impl<'a> Shelf<'a> {
         let mut bound = g.as_mut().and_then(|g| g.bound());
         let mut asks = Asks::default();
         let mut did = Did::default();
+        let (then, back) = self.state.writes(self.writing.is_some());
+        did.acts.extend(then);
+        // A form that takes the focus has something to say.
+        self.state.in_front |= self.writing.as_ref().is_some_and(|w| w.form.focus);
         let writes = self.notes.may_write.is_some();
         let r = bound.as_mut().map(|(r, _)| &mut **r);
         let entries = present::decoding::foot(r, self.notes.rows.len(), writes);
         self.follow(&entries, bound.as_ref().map(|(r, _)| &**r));
-        self.picked(ui, room);
+        self.picked(ui, room, &mut did);
         self.renumber();
+        self.state.alike.take(&self.notes);
         if self.state.open == Some(List::Notes) {
             source::sort(&mut self.state.kinds, self.notes);
         }
@@ -743,13 +792,7 @@ impl<'a> Shelf<'a> {
         // Under all the shelf holds, but known only once that is drawn.
         let under = ui.painter().add(Shape::Noop);
         let needed = self.state.needs;
-        let beam = self.parts(
-            ui,
-            (room.shelf, &entries),
-            held,
-            step,
-            (&mut did, &mut asks),
-        );
+        let beam = self.parts(ui, (room.shelf, &entries), held, step, &mut did);
         if let Some(beam) = beam {
             self.join(ui, room, (under, &beam));
         }
@@ -757,15 +800,24 @@ impl<'a> Shelf<'a> {
             asks.resized = resized;
             self.bar(ui, room.shelf, lit);
         }
+        asks.reads = std::mem::take(&mut did.reads);
         self.act(ui, bound.map(|(r, _)| r), did, &mut asks);
         asks.item = self.brings(needed);
         if works && let Some(decode) = decode {
             decode.wake();
             ui.ctx().request_repaint();
         }
-        self.leave(ui, room.shelf.union(room.foot), popup);
+        self.leave(ui, room.shelf.union(room.foot), popup, &mut asks);
+        self.state.in_front |= asks.form == Some(FormAsk::Leave);
+        // With no card to take the focus, the plot does.
+        if back || !self.state.shows() && self.state.focus.is_some() {
+            self.state.focus = None;
+            ui.memory_mut(|m| m.request_focus(self.plot));
+        }
         let id = |n: Option<usize>| self.notes.rows.get(n?)?.id;
-        self.state.noted = (self.notes.generation, self.state.view.notes().map(id));
+        let [a, b] = self.state.view.notes();
+        let ids = [a, b, self.state.goes_to()].map(id);
+        self.state.noted = (self.notes.generation, ids);
         let showed = room.shelf.height() > 0.0;
         if self.state.shows() != showed && room.above.height() > 0.0 {
             ui.ctx().request_discard("the shelf came or went");
@@ -823,7 +875,14 @@ impl<'a> Shelf<'a> {
         let (generation, ids) = self.state.noted;
         if generation != self.notes.generation {
             let place = |id| self.notes.rows.iter().position(|note| note.id == Some(id));
-            self.state.view.renumber(ids.map(|id| id.and_then(place)));
+            let [a, b, to] = ids.map(|id| id.and_then(place));
+            self.state.view.renumber([a, b]);
+            if let Some(Act::Go(RowKey::Note(n), _)) = &mut self.state.then {
+                match to {
+                    Some(to) => *n = to,
+                    None => self.state.then = None,
+                }
+            }
         }
     }
 
@@ -845,8 +904,10 @@ impl<'a> Shelf<'a> {
     /// Goes to the item whose citation the reader took, once the decode has it. Whether its worker
     /// has more to do.
     fn cited(&mut self, r: &mut Running) -> bool {
+        // A note begun meanwhile keeps the card.
+        let on = !self.state.writing;
         let find = &mut self.state.find;
-        let Some(cited) = find.cited.as_mut().filter(|c| c.missing.is_none()) else {
+        let Some(cited) = find.cited.as_mut().filter(|c| on && c.missing.is_none()) else {
             return false;
         };
         let asked = r.request_citation(&cited.citation);
@@ -934,13 +995,17 @@ impl<'a> Shelf<'a> {
 
     /// Shows the item the reader has just gone to on the plot: one clicked where the shelf is to
     /// open, once a second click can't be of the same double click.
-    fn picked(&mut self, ui: &Ui, room: Room) {
+    fn picked(&mut self, ui: &Ui, room: Room, did: &mut Did) {
         let now = ui.input(|i| i.time);
-        if self
-            .decoded
-            .as_mut()
-            .is_some_and(|(_, state)| state.take_picked())
+        if let Some((_, state)) = &mut self.decoded
+            && state.take_picked()
         {
+            if self.writing.is_some() {
+                let picked = state.chosen.selected;
+                state.chosen.selected = state.chosen.shown().map(|kept| kept.at);
+                did.acts.extend(picked.map(|(k, id)| Act::Link(k, id)));
+                return;
+            }
             let covers = room.foot.top() - MOST * (room.foot.top() - room.above.top());
             let covered = !self.state.shows()
                 && ui.input(|i| {
@@ -983,7 +1048,7 @@ impl<'a> Shelf<'a> {
         if may && KEYS.typed(ctx, keys::VIEW).contains(&'/') {
             did.acts.push(Act::Open(List::Find));
         }
-        if !self.state.shows() {
+        if !self.state.shows() || self.state.writing {
             return None;
         }
         let keys = [(Key::N, true), (Key::P, false)];
@@ -1075,8 +1140,16 @@ impl<'a> Shelf<'a> {
         (room, entries): (Rect, &[Entry]),
         held: Option<(&Running, &Recipe)>,
         step: Option<bool>,
-        (did, asks): (&mut Did, &mut Asks),
+        did: &mut Did,
     ) -> Option<Beam> {
+        let note = (self.notes.card.zip(self.notes.chosen))
+            .filter(|_| self.state.notes_stand())
+            .and_then(|(card, n)| Some((self.notes.rows.get(n)?.at.as_ref()?, &*card.channels)));
+        if note.is_none()
+            && let Some((_, state)) = &mut self.decoded
+        {
+            state.chosen.no_note();
+        }
         // A step from the selected item reads around it though no shelf shows.
         let selected = (self.decoded.as_ref())
             .is_some_and(|(_, state)| state.chosen.selected.is_some() || state.chosen.gone);
@@ -1091,15 +1164,14 @@ impl<'a> Shelf<'a> {
         let arrows = self.arrows();
         let (chosen, around) = match &mut self.decoded {
             Some((_, state)) => {
+                if let Some(((r, recipe), note)) = held.zip(note) {
+                    let window = &window;
+                    let of = Of { r, recipe, window };
+                    state.chosen.note(note, (&analyses, &of));
+                }
                 if selected || matches!(self.state.open, Some(List::Decoder(_))) {
-                    let asked = self.state.asked.as_mut();
-                    source::read(
-                        ui.ctx(),
-                        asked,
-                        &mut state.chosen,
-                        held,
-                        (&analyses, &window),
-                    );
+                    let (asked, chosen) = (self.state.asked.as_mut(), &mut state.chosen);
+                    source::read(ui.ctx(), asked, chosen, held, (&analyses, &window));
                 }
                 let around = r.map(|r| state.around(r, &window));
                 (&state.chosen, around.unwrap_or_default())
@@ -1126,23 +1198,34 @@ impl<'a> Shelf<'a> {
             selection: self.selection.clone(),
             cursors: self.cursors.clone(),
             session: around.session,
-            beyond: around.beyond,
+            steps: around.steps,
+            called: around.called,
             exports: self.state.exports,
             roles: roles(facts, r),
         };
         let stands = Standing {
             shown: self.shown,
             viewer: self.viewer,
+            plot: self.plot,
             arrows,
             measures: self.measures,
         };
-        stands.beside(ui, (room, step), self.state, &scene, (did, asks))
+        let writing = self.writing.as_mut();
+        stands.beside(ui, (room, step), self.state, &scene, (writing, did))
     }
 
     /// Escape with the focus in the shelf or the foot, `at`, gives the plot the focus, but where a
-    /// `popup` took it.
-    fn leave(&mut self, ui: &Ui, at: Rect, popup: bool) {
-        if self.state.focus_in && !popup && KEYS.take(ui.ctx(), keys::SHELF, Key::Escape) {
+    /// `popup` took it. It lets go of a note being written, on the plot too and with the focus
+    /// nowhere, as a press on a button leaves it.
+    fn leave(&mut self, ui: &Ui, at: Rect, popup: bool, asks: &mut Asks) {
+        let under = !ui.memory(|m| m.allows_interaction(ui.layer_id()));
+        let ours = self.state.focus_in && !popup && !under;
+        let escaped = ours && KEYS.take(ui.ctx(), keys::SHELF, Key::Escape);
+        if self.state.writing {
+            if escaped || self.shown.escaped {
+                asks.form = Some(FormAsk::Leave);
+            }
+        } else if escaped {
             ui.memory_mut(|m| m.request_focus(self.plot));
         }
         // In a frame with a press, from where it came: reading the focused widget's response then
@@ -1155,6 +1238,12 @@ impl<'a> Shelf<'a> {
             Some(on) => focus.is_some() && on.is_some_and(|p| at.contains(p)),
             None => (focus.and_then(|id| ui.ctx().read_response(id)))
                 .is_some_and(|r| r.layer_id == ui.layer_id() && at.intersects(r.rect)),
+        };
+        // One of the form's that is scrolled out of sight.
+        let field = self.writing.as_ref().and_then(|w| w.form.field);
+        self.state.focus_in |= match focus {
+            Some(_) => focus == field,
+            None => self.state.writing,
         };
     }
 }
@@ -1191,11 +1280,12 @@ fn stepped(edge: &Response, now: f32) -> Option<f32> {
         })
 }
 
-/// What stands at the right: the host's note or the card of the item selected, and beside it the
-/// card that was kept.
+/// What stands at the right: the card of the item selected or of the host's note, or the form of one
+/// being written, and beside it the card that was kept.
 struct Standing<'s> {
     shown: &'s Shown,
     viewer: &'s Viewer,
+    plot: Id,
     arrows: [Id; 2],
     measures: bool,
 }
@@ -1209,12 +1299,16 @@ impl Standing<'_> {
         (room, step): (Rect, Option<bool>),
         state: &mut ShelfState,
         scene: &Scene<'_>,
-        (did, asks): (&mut Did, &mut Asks),
+        (writing, did): (Option<&mut Writing<'_>>, &mut Did),
     ) -> Option<Beam> {
         let shows = state.shows() && room.height() > 0.0;
         let did_other = ui.input(|i| i.pointer.any_pressed());
-        let stood = scene.chosen.shown().map(|kept| kept.at);
-        let stepped = step.is_some() || did.acts.iter().any(|act| matches!(act, Act::Step(_)));
+        let stood = match state.stands {
+            Some(Stands::Note) => scene.notes.chosen.map(RowKey::Note),
+            _ => (scene.chosen.shown()).map(|kept| RowKey::Item(kept.at.0, kept.at.1)),
+        };
+        let steps = |act: &Act| matches!(act, Act::Step(_) | Act::NoteStep(_));
+        let stepped = step.is_some() || did.acts.iter().any(steps);
         (state.stays).take((did_other, stepped), stood);
         let (list, item) = match shows {
             true => split(state, room),
@@ -1235,8 +1329,9 @@ impl Standing<'_> {
         let mut beam = None;
         if let Some(at) = item {
             let sides = (list.is_some(), room.width() >= BOTH);
-            let (tall, joins) = self.show(ui, (at, sides), state, scene, (did, asks));
-            if !state.stays.by_step || state.cards[0].moment.whole() {
+            let steps = state.stays.by_step && writing.is_none();
+            let (tall, joins) = self.show(ui, (at, sides), state, scene, (writing, did));
+            if !steps || state.cards[0].moment.whole() {
                 needs = needs.max(tall);
             }
             beam = joins;
@@ -1262,10 +1357,10 @@ impl Standing<'_> {
         (at, sides): (Rect, (bool, bool)),
         state: &mut ShelfState,
         scene: &Scene<'_>,
-        (did, asks): (&mut Did, &mut Asks),
+        (writing, did): (Option<&mut Writing<'_>>, &mut Did),
     ) -> (f32, Option<Beam>) {
         let pinned = state.pinned.take();
-        let item = state.stands == Some(Stands::Item);
+        let item = state.stands == Some(Stands::Item) && writing.is_none();
         // While the decoders are bound again, or can't be, there are none to say anything of an
         // item.
         let here = |kept: &&KeptItem| kept.at.0 < scene.analyses.len();
@@ -1284,12 +1379,7 @@ impl Standing<'_> {
             left: state.left,
             counted: matches!(state.open, Some(List::Find | List::Errors)),
             steps: self.arrows,
-        };
-        let card = |kept, how| Card {
-            scene,
-            shown: self.shown,
-            kept,
-            how,
+            focus: None,
         };
         let (left, right) = halves(at, selected, kept.is_some());
         let [first, second] = &mut state.cards;
@@ -1307,31 +1397,78 @@ impl Standing<'_> {
                 pinned: true,
                 ..how
             };
-            (needs, _) = card(kept, how).show(ui, at, second, did);
+            let card = Card {
+                scene,
+                shown: self.shown,
+                kept,
+                how,
+            };
+            (needs, _) = card.show(ui, at, second, did);
             if left.is_some() {
                 let line = Stroke::new(1.0, scene.p.rule);
                 ui.painter().vline(at.left() - 0.5, at.y_range(), line);
             }
         }
         if let Some(at) = left {
-            let tall = match now {
-                Some(kept) => {
-                    let shuts = right.is_none();
-                    let tall;
-                    (tall, beam) = card(kept, How { shuts, ..how }).show(ui, at, first, did);
-                    tall
-                }
-                None if item => card::empty(ui, at, scene),
-                None => {
-                    let shuts = if right.is_none() { SHUTS } else { 0.0 };
-                    asks.detail = Some(at.with_max_x(at.right() - shuts));
-                    0.0
-                }
-            };
-            needs = needs.max(tall);
+            let shuts = right.is_none();
+            let on = (at, How { shuts, ..how });
+            let (tall, joins) = self.first(ui, on, state, (scene, now), (writing, did));
+            (needs, beam) = (needs.max(tall), joins);
         }
         state.pinned = pinned;
         (needs, beam)
+    }
+
+    /// Draws the first card in `at`: of the note being written, else of the item `now` selected,
+    /// else of the note chosen. How tall what it holds is, and what joins it to the plot.
+    fn first(
+        &self,
+        ui: &mut Ui,
+        (at, how): (Rect, How),
+        state: &mut ShelfState,
+        (scene, now): (&Scene<'_>, Option<&KeptItem>),
+        (writing, did): (Option<&mut Writing<'_>>, &mut Did),
+    ) -> (f32, Option<Beam>) {
+        let note = scene.notes.card.zip(scene.notes.chosen);
+        let stands = writing.is_some() || now.is_some() || note.is_some();
+        let takes = stands && state.focus.is_some() && takes_focus(ui);
+        let focus = state.focus.take_if(|_| takes);
+        let how = How { focus, ..how };
+        let (first, shown) = (&mut state.cards[0], self.shown);
+        if let Some(writing) = writing {
+            let how = How { back: false, ..how };
+            let id = self.plot;
+            let form = FormOn {
+                scene,
+                shown,
+                how,
+                id,
+            };
+            return form.show(ui, at, writing, (first, did));
+        }
+        if let Some(kept) = now {
+            let card = Card {
+                scene,
+                shown,
+                kept,
+                how,
+            };
+            return card.show(ui, at, first, did);
+        }
+        let Some((note, n)) = note else {
+            let item = state.stands == Some(Stands::Item);
+            return (card::empty(ui, at, scene, item), None);
+        };
+        let card = NoteOn {
+            scene,
+            shown,
+            note,
+            n,
+            nth: state.alike.nth,
+            steps: state.alike.beside.map(|to| to.is_some()),
+            how,
+        };
+        (card.show(ui, at, first, did), None)
     }
 }
 
@@ -1355,7 +1492,10 @@ fn split(state: &ShelfState, room: Rect) -> (Option<Rect>, Option<Rect>) {
         0.0
     };
     let list = (room.width() * LIST).min(room.width() - cards);
-    match (state.open.is_some(), state.stands.is_some()) {
+    match (
+        state.open.is_some(),
+        state.stands.is_some() || state.writing,
+    ) {
         (true, true) if room.width() >= BOTH && list >= LISTED => {
             let x = (room.left() + list).round();
             (Some(room.with_max_x(x)), Some(room.with_min_x(x + 1.0)))
@@ -1381,6 +1521,18 @@ fn roles(facts: &Facts, r: Option<&Running>) -> Vec<Role> {
         }
     }
     roles
+}
+
+/// Whether what is drawn in `ui` keeps a focus it asks for. In the frame after a question went,
+/// what was under it still loses it, as what a click missed does in the click's, so whoever waits
+/// for it asks again in the next.
+fn takes_focus(ui: &Ui) -> bool {
+    let clicks = ui.input(|i| i.pointer.any_pressed() || i.pointer.any_click());
+    let takes = !clicks && ui.memory(|m| m.allows_interaction(ui.layer_id()));
+    if !takes {
+        ui.ctx().request_repaint();
+    }
+    takes
 }
 
 /// The ✕ at the top right of what is selected, in `at`; whether it was pressed.

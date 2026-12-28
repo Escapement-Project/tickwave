@@ -350,9 +350,7 @@ fn an_edit_landing_reads_the_tables_again() {
     scene.annotations();
     scene.folding.tables.clear();
     scene.state.selection = Some(10_000..12_000);
-    scene.press("New…");
-    scene.press("Add");
-    scene.landed();
+    scene.add_note("Mine");
     assert_eq!(
         scene.folding.tables.len(),
         2,

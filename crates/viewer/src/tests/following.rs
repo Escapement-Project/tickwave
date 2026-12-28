@@ -29,9 +29,9 @@ settings = { baud = 1000000 }
 "#;
 
 /// A window on a recording being written, which its recorder has written 2 ms of.
-struct Window {
-    app: App,
-    ctx: Context,
+pub(super) struct Window {
+    pub(super) app: App,
+    pub(super) ctx: Context,
     recorder: Option<Recorder>,
     dir: tempfile::TempDir,
 }
@@ -44,7 +44,7 @@ fn recorder(dir: &Path) -> Recorder {
 }
 
 impl Window {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let recorder = recorder(dir.path());
         let mut window = Self {
@@ -84,7 +84,7 @@ impl Window {
         self.until("more of it", |app| capture(app).length() == Some(at));
     }
 
-    fn finish(&mut self) {
+    pub(super) fn finish(&mut self) {
         self.recorder.take().unwrap().finish();
         self.until("the finish", |app| capture(app).follows().is_none());
     }

@@ -6,11 +6,12 @@ use eframe::egui::{
     self, Button, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_egui::controls::menu_item;
-use escapement_tickwave_egui::shelf::{Asks, List, Notes, Room, Shelf};
+use escapement_tickwave_egui::shelf::{Asks, NoteCard, Notes, Room, Shelf};
 use escapement_tickwave_egui::view::readouts::format_count;
 use escapement_tickwave_egui::{Palette, Shown, Window};
 
 use super::right_click::On;
+use super::writing::About;
 use super::{Capture, Offer};
 use crate::annotation_edit::Document;
 use crate::capture_list::Shaping;
@@ -44,23 +45,36 @@ impl Capture {
         let names: Vec<(usize, &str)> = typed.iter().map(|(c, n)| (*c, n.as_str())).collect();
         let [a, b] = self.cursors.resolved_ticks();
         let cursors = a.zip(b).map(|(a, b)| a.min(b)..a.max(b));
+        let (more, card) = (self.more_of_notes(), self.note_card());
+        let (on_item, figures) = (self.annotating.on_item.clone(), self.note_figures());
+        let mut writing = self.annotating.writing.take();
+        let writes = writing
+            .as_mut()
+            .map(|w| w.shown(self.annotating.editing.document()));
         let mut state = std::mem::take(&mut self.shelf);
         let mut decode = self.decoding.decode.take();
-        let more = self.more_of_notes();
-        let notes = self.listed_notes(more.as_deref());
+        let notes = Notes {
+            figures: &figures,
+            ..self.listed_notes(more.as_deref(), card.as_ref())
+        };
+        let generation = notes.generation;
         let mut shelf = Shelf::new(palette, &mut state, &self.viewer, shown, plot);
         if let Some((decode, state)) = &mut decode {
             shelf = shelf.decoded(decode, state);
         }
         let asks = (shelf.names(&names).notes(notes).measures(true))
+            .writing(writes)
             .marked(self.state.selection.clone(), cursors)
             .show(ui, room);
         (self.shelf, self.decoding.decode) = (state, decode);
-        if self.shelf.opened() == Some(&List::Notes) {
+        self.annotating.writing = writing;
+        self.annotating.measures.read(ui.ctx(), &self.viewer);
+        if self.lists_notes() {
             self.read_notes(ui.ctx());
         }
-        if let Some(at) = asks.detail {
-            self.chosen(ui, palette, at);
+        self.annotating.on_item = (generation, asks.reads.clone());
+        if self.annotating.on_item != on_item {
+            ui.ctx().request_repaint();
         }
         let resized = asks.resized;
         self.asked_in_shelf(ui.ctx(), asks);
@@ -83,12 +97,14 @@ impl Capture {
     }
 
     /// The notes as the shelf lists them.
-    fn listed_notes<'a>(&'a self, more: Option<&'a str>) -> Notes<'a> {
+    fn listed_notes<'a>(&'a self, more: Option<&'a str>, card: Option<&'a NoteCard>) -> Notes<'a> {
         let navigation = &self.navigating.navigation;
         Notes {
             rows: navigation.notes(),
             generation: navigation.generation(),
             chosen: navigation.selected_row(),
+            card,
+            figures: &[],
             may_write: (self.off(Offer::Annotate).is_none())
                 .then(|| self.off(Offer::NewNote).map_or(Ok(()), Err)),
             more,
@@ -101,6 +117,9 @@ impl Capture {
         let (gone_to, menu) = (asks.note.and_then(id), asks.note_menu);
         let menu = menu.and_then(|(row, at)| Some((id(row)?, at)));
         let moves = asks.note_moves.and_then(|(row, up)| Some((id(row)?, up)));
+        if let Some(ask) = asks.form {
+            self.asked_of_form(ask);
+        }
         if let Some(id) = gone_to {
             self.show_note(&id);
         }
@@ -110,11 +129,8 @@ impl Capture {
         if let (Some((id, up)), Some(document)) = (moves, self.annotating.editing.document_mut()) {
             document.reorder(ctx, &id, up);
         }
-        if asks.new_note {
-            self.new_note(ctx);
-        }
-        if asks.note_item {
-            self.note_selected(ctx);
+        if let Some(what) = asks.writes {
+            self.write(ctx, what);
         }
         if let Some(span) = asks.measure {
             let ends = [span.start, span.end];
@@ -129,8 +145,7 @@ impl Capture {
         if let Some(at) = asks.notes_menu {
             self.right_click.ask(at, On::LeftOut);
         }
-        // An item in the note's place leaves it as ✕ does.
-        if asks.note_shut || (self.annotating.editor_open && !self.shelf.notes_stand()) {
+        if asks.note_shut {
             self.leave_note();
         }
         if let Some(channel) = asks.channel {
@@ -173,7 +188,7 @@ impl Capture {
                     id
                 };
                 if menu_item(ui, true, Button::new(says)) {
-                    self.edit_note(ui.ctx(), id);
+                    self.write_about(ui.ctx(), About::Change(id.clone()));
                 }
             }
         });

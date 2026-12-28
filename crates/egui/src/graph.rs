@@ -28,7 +28,7 @@ use crate::layout::{
     AXIS_HEIGHT, HEAD, Head, KEY_GAP, KEY_PAD, Layout, MARKS_GAP, Overlaid, Shifts, View,
     row_label, shown_name,
 };
-use crate::notes::{self, ClickedNote, NOTE_LANES, notes_height};
+use crate::notes::{self, ClickedNote, NOTE_LANES, WrittenNote, notes_height};
 use crate::palette::Palette;
 use crate::probe::{self, Flag, Probed, REST, Reading};
 use crate::rows::{self, Row, Sized};
@@ -189,6 +189,8 @@ pub struct Graph<'a> {
     notes: Notes,
     /// What the lane of notes says where it takes nothing.
     empty_notes: Option<&'a str>,
+    /// The note a reader is writing (`writing`).
+    written: Option<&'a WrittenNote>,
     /// Every note's bounds ruled across the rows, not only the focused and the hovered note's.
     note_rules: bool,
     /// The overlays drawn; None for the recording's.
@@ -271,6 +273,7 @@ impl<'a> Graph<'a> {
             framing: None,
             notes: Notes::Annotated,
             empty_notes: None,
+            written: None,
             note_rules: false,
             overlays: None,
             shape: None,
@@ -574,6 +577,15 @@ impl<'a> Graph<'a> {
         self
     }
 
+    /// Shows the note a reader is writing, in the first sub-lane of the lane of notes, which it
+    /// has to itself. Meanwhile a click on another note only reports it (`Shown::clicked_note`),
+    /// and Escape on the plot takes no cursor and no selection away: it says that the reader is
+    /// done with the note (`Shown::escaped`).
+    pub fn writing(mut self, note: Option<&'a WrittenNote>) -> Self {
+        self.written = note;
+        self
+    }
+
     /// Rules every note's bounds across the rows, as the web's inset does, and washes the hovered
     /// span across them. Without it only the focused note's (`ViewState::note`) and the hovered
     /// note's are ruled.
@@ -825,6 +837,8 @@ pub struct Shown {
     pub persistence: Option<Folded>,
     /// The note clicked in the lane of notes in that frame, which the graph shows.
     pub clicked_note: Option<ClickedNote>,
+    /// Escape was pressed on the plot while a note is written (`Graph::writing`).
+    pub escaped: bool,
     /// The note clicked with the secondary button in that frame, for a menu of the host's.
     pub menu_note: Option<ClickedNote>,
     /// The channels of the row clicked with the secondary button in that frame, on its name, its
@@ -877,6 +891,7 @@ impl Shown {
     fn settle(&mut self) {
         self.reading = None;
         self.clicked_note = None;
+        self.escaped = false;
         self.menu_note = None;
         self.menu_row = None;
         self.rows_moved = None;
@@ -906,6 +921,7 @@ impl Shown {
             scales: Vec::new(),
             rows: Vec::new(),
             clicked_note: None,
+            escaped: false,
             menu_note: None,
             menu_row: None,
             rows_moved: None,
@@ -2884,6 +2900,33 @@ impl<'a> Graph<'a> {
     }
 }
 
+/// The note of `lane` that a click in this frame was on, by the primary button and by the
+/// secondary, and whether the pointer that presses is on one.
+fn pressed(
+    lane: Option<&notes::Laid<'_>>,
+    layout: &Layout,
+    response: &Response,
+) -> ([Option<ClickedNote>; 2], bool) {
+    let on = (lane.zip(response.interact_pointer_pos()))
+        .filter(|&(_, p)| layout.on_notes(p))
+        .and_then(|(lane, p)| Some((lane, lane.at(p)?)));
+    let by = [PointerButton::Primary, PointerButton::Secondary].map(|button| {
+        on.filter(|_| response.clicked_by(button))
+            .and_then(|(lane, i)| lane.clicked(i))
+    });
+    (by, on.is_some())
+}
+
+impl Graph<'_> {
+    /// Whether Escape on the plot lets go of the note being written.
+    fn lets_go(&self, ui: &Ui, response: &Response) -> bool {
+        self.written.is_some()
+            && !(self.cursors.as_ref()).is_some_and(|c| c.dragged().is_some())
+            && response.lost_focus()
+            && KEYS.take(ui.ctx(), keys::PLOT, Key::Escape)
+    }
+}
+
 impl Widget for Graph<'_> {
     fn ui(mut self, ui: &mut Ui) -> Response {
         let started = Instant::now();
@@ -3008,21 +3051,16 @@ impl Widget for Graph<'_> {
                 channels: &names,
                 empty: self.empty_notes,
                 moved: &moved_notes,
+                written: self.written,
             };
             lane.lay_out(ui, self.palette, &view)
         });
-        let note_under = |button| {
-            (notes.as_ref().zip(response.interact_pointer_pos()))
-                .filter(|&(_, p)| response.clicked_by(button) && layout.on_notes(p))
-                .and_then(|(lane, p)| lane.at(p).and_then(|i| lane.clicked(i)))
-        };
-        let menu_note = note_under(PointerButton::Secondary);
-        let clicked_note = note_under(PointerButton::Primary);
-        if let Some(c) = &clicked_note {
+        let ([clicked_note, menu_note], on_note) = pressed(notes.as_ref(), &layout, &response);
+        if let Some(c) = clicked_note.as_ref().filter(|_| self.written.is_none()) {
             self.show_note(c, &view, extent.as_ref(), &mut memory, time);
         }
-        let on_note = clicked_note.is_some();
         self.press_flags(ui, id, &frame, &view, &mut memory);
+        let escaped = self.lets_go(ui, &response);
         let (entered, cursors_changed) =
             self.cursor_input(ui, &frame, &view, (enter, on_note), &mut memory);
         let on_cursor = self.on_cursor(ui, &frame, &view, &memory);
@@ -3144,6 +3182,7 @@ impl Widget for Graph<'_> {
             scales: self.scales_at(&scales),
             rows: self.rows_at(&layout),
             clicked_note,
+            escaped,
             menu_note,
             menu_row,
             rows_moved,

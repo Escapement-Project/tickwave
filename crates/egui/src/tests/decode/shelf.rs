@@ -130,7 +130,7 @@ pub(super) fn said(h: &H) -> Vec<String> {
     foot(h).into_iter().map(|(says, ..)| says).collect()
 }
 
-pub(super) fn drawn(h: &H) -> Vec<String> {
+pub(super) fn drawn<S>(h: &Harness<'_, S>) -> Vec<String> {
     super::super::texts_of(&h.output().shapes)
 }
 
@@ -245,7 +245,7 @@ fn the_foots_names_go_before_its_figures() {
 }
 
 /// The words of the card's heading.
-pub(super) fn heading(h: &H) -> String {
+pub(super) fn heading<S>(h: &Harness<'_, S>) -> String {
     let heading = h.get_by_role(Role::Heading);
     heading.accesskit_node().label().unwrap()
 }
@@ -341,26 +341,24 @@ fn an_access_says_whether_it_reads_or_writes() {
     }
 }
 
-/// Previous and next go through the items of the one selected's kind, over the others among them, and
-/// stand where they stood however much the next item says.
+/// Previous and next go through the items of the one selected's row, whatever their kinds, and stand
+/// where they stood however much the next item says.
 #[test]
-fn previous_and_next_keep_to_a_kind_and_to_their_place() {
+fn previous_and_next_go_through_the_row_and_keep_their_place() {
     let mut h = whole(920.0);
-    let writes: Vec<Id> = (items("adi").iter())
-        .filter(|i| i.id.kind == adiv5::DP_WRITE)
-        .map(|i| i.id)
-        .collect();
-    let others = items("adi");
-    let at = |id: Id| others.iter().position(|i| i.id == id).unwrap();
-    assert!(at(writes[1]) > at(writes[0]) + 1, "others lie between them");
-    show(&mut h, 1, writes[0]);
-    let (previous, next) = ("Previous dp-write", "Next dp-write");
+    let accesses: Vec<Id> = items("adi").iter().map(|i| i.id).collect();
+    let first = (accesses.windows(3))
+        .position(|w| w[0].kind == adiv5::DP_WRITE && w[1].kind != w[0].kind)
+        .expect("a write that another kind follows");
+    let accesses = &accesses[first..first + 3];
+    show(&mut h, 1, accesses[0]);
+    let (previous, next) = ("Previous item", "Next item");
     let places = |h: &H| [previous, next].map(|n| h.get_by_label(n).rect());
     let stood = places(&h);
     for (press, want) in [(next, 1), (next, 2), (previous, 1), (previous, 0)] {
         let at = h.get_by_label(press).rect().center();
         super::super::click(&mut h, at);
-        until(&mut h, press, |h| selected(h) == Some(writes[want]));
+        until(&mut h, press, |h| selected(h) == Some(accesses[want]));
         h.run_steps(3);
         assert_eq!(places(&h), stood, "after {press}");
     }

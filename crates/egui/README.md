@@ -445,6 +445,10 @@ it does nothing. The focused note draws in `ink`, the others in `ink_2`, and the
 hovered note have their bounds ruled across the rows in `hair`. `Graph::note_rules(true)` rules
 every note's, as the web's inset does, and washes the hovered span across the rows.
 
+`Graph::writing` draws a note that a reader is still writing, in the lane's first row, which it has to
+itself. Meanwhile a click on another note only says which, and Escape on the plot leaves the cursors and
+the selection alone and says so (`Shown::escaped`).
+
 ## The probe
 
 The probe reads the row under the pointer. It reads the answer the graph holds, so nothing in a
@@ -923,9 +927,9 @@ largest it can come to, and where the entries don't all fit, their names go befo
 `DecodedGraph::shelf` draws both from a `ShelfState` you keep. For notes, or a recording with nothing to
 decode, draw a `Shelf` yourself. `ShelfState::room` divides the view's height before the graph is drawn,
 the graph goes in `Room::above`, with `DecodedGraph::shelved` where it has decoders, and
-`Shelf::show` draws the rest after it. `Shelf::notes` takes your notes as rows, and the `Asks` it returns
-say what the reader wants of you: to go to a note, to write one, to bring a row the shelf covers into sight,
-or a rectangle to draw the chosen note in.
+`Shelf::show` draws the rest after it. `Shelf::notes` takes your notes as rows and the card of the one
+chosen, and the `Asks` it returns say what the reader wants of you: to go to a note, to write one, or to
+bring a row the shelf covers into sight.
 An open shelf covers the lowest rows, and the others stay where they were. `ShelfState::marks` has the times
 of the rows listed, for `Graph::overview`.
 
@@ -974,8 +978,18 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
   went wrong the stretch is longer, and the wires come last. Once an item has been selected for 0.15 s, the
   decoders on other wires decode that stretch, unless it holds more than a window may.
 - **The card's arrows** go through the open list where the item is one of its rows, and otherwise through
-  its kind as `Decode::step` does (below). An item off screen comes into view, keeping the window's span.
-  The pin keeps a card beside the next one's.
+  its row on the plot as `Decode::step` does (below), whatever the kind. An item off screen comes into view,
+  keeping the window's span. The pin keeps a card beside the next one's.
+- **A note** has a card too (`Notes::card`): its words, when it lies, what it measures, and what happened
+  while it lasted where that is 0.4 s at most. Its arrows go through the open list of notes, and otherwise
+  through the notes of its kind, those with none being a kind of their own. A pencil and a bin ask you to
+  change it or take it out, and one a program wrote has Note instead, which asks for one that names it. An
+  item's card lists the notes within it, the one that names it first (`Note::names`), each with what it
+  measures (`Notes::figures`). `Asks::reads` says which of those to read.
+- **A note being written** has the card's place. Keep a `NoteForm` for as long as the reader writes, give it
+  to `Shelf::writing`, and put your cursors on its ends. `Asks::form` says what they want: to have it added
+  or changed, to drop it, or to leave it for something else. That last one is yours to ask about first. What
+  they went to comes once the form is gone, or never where you say `ShelfState::stay`.
 
 A right click on the card's heading asks for the same menu as one on the item's box
 (`DecodeState::take_menu`). For its entries, `DecodeState::item_text` gives the item as text, and
@@ -983,7 +997,7 @@ A right click on the card's heading asks for the same menu as one on the item's 
 closest zoom and inside the recording, eased as a zoom step is. On an error, `ItemMenu::error` is what to
 add to `DecodeState::expect`, or to take out of it, for an entry that has the reader expect it. With
 `Shelf::measures`, the card has a button to put your cursors on the item's ends (`Asks::measure`), and where
-notes can be written, one for a note about it (`Asks::note_item`).
+notes can be written, one for a note about it (`Asks::writes`).
 
 Where you turn saving on (`ShelfState::enable_export`), what copies can be saved too, for you to write
 where the reader picks (`ShelfState::take_export`), offering a name after the analysis's id, as the web
@@ -991,10 +1005,11 @@ viewer names its downloads: a list's rows as `swd.tsv`, the lines of text as `me
 the id where the analysis has several. An analysis with no id gives `items.tsv` and `text.txt`. For a menu of
 yours that saves the selected item as text, `ShelfState::save` takes what `DecodeState::item_text` gives.
 
-`/` opens the find with the caret in it, and N and P go to the next row of the open list and the one before.
-All three work wherever the focus is but in a field. A list is one Tab stop: ↑ ↓ Page Up Page Down Home End
-move its active row, and Enter goes to it. Escape in the shelf gives the plot the focus, unless it closes a
-menu. `keys::KEYS` has them all.
+`/` opens the find with the caret in it, and N and P go to the next row of the open list and the one before,
+or with none open, where the card's arrows go. All three work wherever the focus is but in a field. A list
+is one Tab stop: ↑ ↓ Page Up Page Down Home End move its active row, and Enter goes to it. Escape in the
+shelf gives the plot the focus, unless it closes a menu or leaves a note being written. `keys::KEYS` has
+them all.
 
 `Decode::selected` returns a `SelectedItem` with the item's citation, kind, start and end in
 axis ticks. Its `end` is `None` while the item is open. Once the decode finds the end, the
@@ -1003,11 +1018,12 @@ end stays `None`. With no item selected or held, the call itself returns `None`.
 
 `Decode::step` steps from the selected item as the shelf's previous and next do.
 For a stepper of your own, `Decode::can_step` tells you whether a step is available.
-A step shows the item, in the shelf where there is one. Where the window holds no other item
-of its kind, a step looks past the window over
+A step goes to the next item of its row on the plot, whatever the kind, and shows it, in the shelf
+where there is one. Where the window holds no other item
+of that row, a step looks past the window over
 the frames that follow: one window after another where its row's counts say items start, 24 at
 most. The one found is selected and centred at the window's width. Where none turns up, the window
-goes back, the plot says so ("No next transfer found past this one"), and that way stays off for
+goes back, the plot says so ("No next item found past this one"), and that way stays off for
 the item until another is selected. The reader moving the window, a window you set, or another
 item selected ends the look where it is, and a step while a look is under way does nothing.
 

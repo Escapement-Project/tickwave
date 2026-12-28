@@ -26,6 +26,7 @@ escapement-tickwave-present = { version = "0.3.0", path = "../present" }
 escapement-tickwave-viewing = { version = "0.3.0", path = "../viewing" }
 etcetera = "0.11.0"
 form_urlencoded = "1.2.2"
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 percent-encoding = "2.3.2"
 png = "0.18.1"
 rustix = { version = "1.1.6", default-features = false, features = ["time"], optional = true }

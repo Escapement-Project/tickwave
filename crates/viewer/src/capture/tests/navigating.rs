@@ -21,7 +21,7 @@ fn key(scene: &mut Scene, key: egui::Key) {
 
 /// N and P go through the notes of the list open in order of time, from the first the plot shows,
 /// each framed and focused in the plot and shown beside the list; past an end they do nothing.
-/// They go on from the note that stands alone once the list is shut.
+/// From a note that stands alone they go through those of its kind.
 #[test]
 fn n_and_p_go_through_the_notes() {
     if !generated("identify-swd.swd.jsonl") {
@@ -53,14 +53,27 @@ fn n_and_p_go_through_the_notes() {
         assert_eq!(scene.state.window, Window::At(framed));
         let title = scene.navigating.navigation.notes()[k].words.clone();
         let says = scene.seen().0;
-        let titles = says
-            .iter()
-            .filter(|n| n.role == Role::Label && n.value.contains(&title));
-        assert_eq!(titles.count(), 1, "{title}");
+        let heading = says.iter().find(|n| n.role == Role::Heading).unwrap();
+        assert_eq!(heading.label, title);
     }
+    scene.press_row("swd/ack/377238979");
     scene.shelf.open(None);
-    key(&mut scene, egui::Key::N);
-    assert_eq!(chosen(&scene).as_ref(), Some(&ids[2]), "with the list shut");
+    let kinds: Vec<Option<String>> = {
+        let notes = scene.navigating.navigation.notes();
+        notes.iter().map(|n| n.kind.clone()).collect()
+    };
+    let from = ids.iter().position(|id| id == "swd/ack/377238979").unwrap();
+    let alike: Vec<&String> = (from + 1..ids.len())
+        .filter(|&k| kinds[k] == kinds[from])
+        .map(|k| &ids[k])
+        .collect();
+    assert_ne!(alike[0], &ids[from + 1], "one of another kind between them");
+    for next in &alike[..2] {
+        key(&mut scene, egui::Key::N);
+        assert_eq!(chosen(&scene).as_ref(), Some(*next), "with the list shut");
+    }
+    key(&mut scene, egui::Key::P);
+    assert_eq!(chosen(&scene).as_ref(), Some(alike[0]));
     scene.shelf.open(Some(List::Notes));
     let last = ids.last().unwrap();
     scene.press_row(last);
@@ -91,7 +104,7 @@ fn a_notes_click_stands_it_in_the_shelf() {
     assert_eq!(chosen(&scene).as_deref(), Some("attach"));
     assert_eq!(scene.shelf.opened(), None);
     let says = scene.seen().0;
-    assert!(says.iter().any(|n| n.label == "Edit"));
+    assert!(says.iter().any(|n| n.label == "Change the note"));
     assert!(says.iter().all(|n| n.role != Role::ListBox));
 }
 

@@ -12,6 +12,7 @@ use escapement_tickwave_format::edit::Fields;
 
 use super::Followed;
 use crate::annotation_edit::{Document, Editing, Mode};
+use crate::capture::writing::Writing;
 use crate::capture::{Capture, Stage};
 use crate::explain::Failure;
 use crate::left::{Changed, Left};
@@ -108,8 +109,12 @@ impl Capture {
     }
 
     /// What the reader has on a recording followed; none while a note is being read or changed, or
-    /// a question about them waits. The form goes with it as it is.
+    /// a question about them waits. The one being written goes with it as it is.
     pub(super) fn kept(&self) -> Option<Kept> {
+        let annotating = &self.annotating;
+        if annotating.asking.is_some() || annotating.writing.as_ref().is_some_and(Writing::busy) {
+            return None;
+        }
         let notes = match &self.annotating.editing {
             Editing::Idle | Editing::Failed(_) => Vec::new(),
             Editing::Loading { .. } => return None,
@@ -128,7 +133,6 @@ impl Capture {
             self.source.clone(),
             Arc::clone(&self.viewer),
             self.annotating.sidecar.clone(),
-            self.channels.clone(),
             Mode {
                 placed: self.annotating.placed,
                 held: false,

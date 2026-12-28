@@ -235,11 +235,25 @@ fn add_a_note(app: &mut App, ctx: &Context) {
             .as_ref()
             .is_some_and(|c| c.placed()[0].is_some())
     });
-    press(app, ctx, "New…");
-    press(app, ctx, "Add");
-    until(app, ctx, "the change", |app| {
-        app.capture.as_ref().is_some_and(|c| c.editing_changed())
+    write_a_note(app, ctx);
+    press(app, ctx, "Add the note");
+    until(app, ctx, "the note added", |app| {
+        let on = app.capture.as_ref().unwrap();
+        on.editing_changed() && !on.editing()
     });
+}
+
+/// "Mine" written in the form of a new note, which has the focus as it opens.
+fn write_a_note(app: &mut App, ctx: &Context) {
+    annotations(app, ctx);
+    press(app, ctx, "New…");
+    until(app, ctx, "the form", |app| {
+        app.capture.as_ref().unwrap().editing()
+    });
+    quiet(app, ctx);
+    let words = vec![egui::Event::Text("Mine".into())];
+    frame(app, ctx, words, false, None).drop_without_applying_deltas();
+    assert!(app.capture.as_ref().unwrap().unfinished());
 }
 
 /// The commands `output` gives the window, the output dropped first: dropped as a failing
@@ -2035,3 +2049,4 @@ mod recent;
 mod saving;
 mod setup;
 mod shaping;
+mod writing;
