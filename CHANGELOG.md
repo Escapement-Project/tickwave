@@ -659,7 +659,7 @@ crate has `merge::trim`.
 and `render` do, and so does `tickwave-viewer`. The first two took it as a second path, and the
 others as `--annotations`. `tickwave` refuses the old way with the option to type. Without
 `--sidecar`, `bundle` and `annotations check` take `<name>.annotations.toml` beside the recording, as
-`open` does.
+`open` does. `decode` looks for it there too, before the one inside the recording.
 
 `tickwave decode` says when its channel or settings look wrong: where a decoder finds nothing on a
 line with edges, and where a quarter or more of a UART's bytes have framing errors. It names the

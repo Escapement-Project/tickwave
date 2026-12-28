@@ -900,8 +900,8 @@ tickwave decode identify-swd.tickwave --recipe swd.toml
 ```
 
 A sidecar has the same tables, so you can copy them from one to the other. Without `-d` or
-`--recipe`, `decode` runs those in the recording's own sidecar, if that's bundled in it, or in the
-one you name with `--sidecar`.
+`--recipe`, `decode` runs those in the sidecar beside the recording, or else in the one inside it, or
+in the one you name with `--sidecar`.
 
 The settings are the ones `tickwave decoders` lists. A choice goes in quotes, and so does a time,
 with its unit:
@@ -929,9 +929,9 @@ tickwave decode capture.tickwave --record
 capture.tickwave: decode record of 2 analyses, 0 checkpoints, 230 bytes, in 0.0 s
 ```
 
-It runs the decoders the recording has in it, and changes the file itself, or writes a copy if you
-give it `-o`. If you saved the recording from the Open page with your decoders added, it has them.
-If they're in a sidecar beside it, name that with `--sidecar`.
+It runs the decoders in the sidecar beside the recording, or else those the recording has in it, and
+changes the file itself, or writes a copy if you give it `-o`. If you saved the recording from the
+Open page with your decoders added, it has them.
 
 Do this last. Bundling, merging, repairing and re-cutting a recording all drop its record. If you
 change the decoders, or get a newer tickwave, the record may not fit any more, and a view then

@@ -79,8 +79,8 @@ pub fn recipe_of(
         Tables::Bundled => match bundled(path, file, footer)? {
             Some(sidecar) => sidecar,
             None => bail!(
-                "{}: bundles no sidecar to say what to decode. Give a decoder with -d, such as \
-                 `-d uart` (`tickwave decoders` lists them), or --recipe or --sidecar",
+                "{}: it has no sidecar of its own to say what to decode. Give a decoder with \
+                 -d, such as `-d uart` (`tickwave decoders` lists them), or --recipe or --sidecar",
                 path.display()
             ),
         },

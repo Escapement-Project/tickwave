@@ -572,8 +572,8 @@ struct DecodeArgs {
     )]
     decoders: Vec<String>,
     /// A recipe: a TOML file of `[[decode]]` tables, each naming a decoder and the channels or
-    /// the analysis it reads. Without it, -d or --sidecar, the tables of the sidecar bundled in
-    /// the recording.
+    /// the analysis it reads. Without it, -d or --sidecar, the tables of the sidecar beside the
+    /// recording, `<name>.annotations.toml`, or else of the one it bundles.
     #[arg(long, conflicts_with = "sidecar")]
     recipe: Option<PathBuf>,
     /// A sidecar's hand-written TOML file, whose `[[decode]]` tables to run. Its includes are

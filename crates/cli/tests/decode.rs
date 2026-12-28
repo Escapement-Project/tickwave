@@ -280,6 +280,50 @@ fn only_the_kinds_asked_for_and_the_analyses_they_read_are_run() {
     );
 }
 
+/// Without a decoder or a recipe it's the sidecar's beside the recording, as every command takes it, and
+/// before the one the recording bundles.
+#[test]
+fn the_sidecar_beside_a_recording_says_what_to_decode() {
+    let f = fixture();
+    let rec = f.rec.to_str().unwrap();
+    let said = |args: &[&str]| {
+        let (ok, out, err) = tickwave(args);
+        assert!(ok, "{args:?}: {err}");
+        out
+    };
+    let info = said(&["info", rec]);
+    let id = (info.split_whitespace().find(|w| w.starts_with("blake3:"))).unwrap();
+    let head = format!("format = \"tickwave-annotations/1.1\"\nrecording_id = {id:?}\n");
+    let beside = f.rec.with_extension("annotations.toml");
+    std::fs::write(&beside, head.clone() + RECIPE).unwrap();
+
+    let both = said(&["decode", rec]);
+    assert!(both.contains("adi/dp-write: 2"), "{both}");
+    said(&["decode", rec, "--record"]);
+    said(&["decode", rec, "--check"]);
+    assert!(!said(&["decode", rec, "-d", "swd"]).contains("adi/"));
+
+    let bundled = f.rec.with_file_name("bundled.tickwave");
+    said(&["bundle", rec, "-o", bundled.to_str().unwrap()]);
+    std::fs::rename(&bundled, &f.rec).unwrap();
+    let (swd, _) = RECIPE.split_once("[[decode]]\nid = \"adi\"").unwrap();
+    std::fs::write(&beside, head + swd).unwrap();
+    let first = said(&["decode", rec]);
+    assert!(
+        first.contains("swd/transfer: 6") && !first.contains("adi/"),
+        "{first}"
+    );
+    std::fs::remove_file(&beside).unwrap();
+    assert_eq!(said(&["decode", rec]), both);
+
+    // One beside a capture is of the recording made from it, whose ticks may be others.
+    let dump = f.rec.with_file_name("dump.vcd");
+    std::fs::write(&dump, common::vcd(&[("SWCLK", false, vec![10, 20])], 30)).unwrap();
+    std::fs::write(dump.with_extension("annotations.toml"), RECIPE).unwrap();
+    let (ok, _, err) = tickwave(&["decode", dump.to_str().unwrap()]);
+    assert!(!ok && err.contains("no sidecar of its own"), "{err}");
+}
+
 /// `analysis/*` is every kind of that analysis, and `*` every kind there is, as no `--kinds` is.
 #[test]
 fn a_star_is_every_kind() {
