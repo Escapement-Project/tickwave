@@ -372,6 +372,26 @@ fn a_recording_opens_on_the_list_it_was_left_with() {
     });
 }
 
+/// So does one left with the list A to B open, its cursors with it.
+#[test]
+fn a_recording_opens_on_the_list_a_to_b() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let path = swd(dir.path());
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    let ends = [376_000_000, 390_000_000];
+    capture(&mut app).place_cursors(ends);
+    after(&mut app, &ctx, WIDE, vec![vec![]; 3]);
+    open_list(&mut app, List::Cursors);
+    after(&mut app, &ctx, WIDE, vec![vec![]; 3]);
+    drop(app);
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    after(&mut app, &ctx, WIDE, vec![vec![]; 3]);
+    let shown = capture(&mut app);
+    assert_eq!(shown.shelf_mut().opened(), Some(&List::Cursors));
+    assert_eq!(shown.placed(), ends.map(Some));
+}
+
 /// The errors a reader expects are kept with how the recording was left, and are of it alone. They
 /// stay as the view is put back to how it was saved, which takes their decoder away, and are
 /// expected again once that is back.
@@ -609,7 +629,7 @@ fn as_it_was_saved_goes_back_and_again() {
 
     add_decoder(&mut app, &ctx, "Clock");
     tick(&mut app, &ctx, &["SWCLK"]);
-    press(&mut app, &ctx, "Measure");
+    press(&mut app, &ctx, "Recording");
     let shown = capture(&mut app);
     shown.set_window(2_000..5_000);
     let row = shown.rows()[0];
@@ -623,7 +643,7 @@ fn as_it_was_saved_goes_back_and_again() {
     let shown = capture(&mut app);
     assert!(shown.rows_mut().0.is_empty());
     // The panel is as the reader has it.
-    assert_eq!(shown.decoders(), (names(&[]), Some(Tab::Measure)));
+    assert_eq!(shown.decoders(), (names(&[]), Some(Tab::Recording)));
     until(&mut app, &ctx, "the text as saved", |app| {
         !app.capture.as_ref().unwrap().editing_changed()
     });
@@ -635,7 +655,7 @@ fn as_it_was_saved_goes_back_and_again() {
     assert_eq!(view(&mut app), mine);
     let shown = capture(&mut app);
     assert_eq!(shown.rows_mut().0.get(&row), Some(&80.0));
-    assert_eq!(shown.decoders(), (names(&["clock"]), Some(Tab::Measure)));
+    assert_eq!(shown.decoders(), (names(&["clock"]), Some(Tab::Recording)));
     unsaved(&mut app, &ctx);
     add_a_note(&mut app, &ctx);
     until(&mut app, &ctx, "the note", |app| {

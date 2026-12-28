@@ -67,7 +67,7 @@ impl Day {
 }
 
 /// The capture alone is on `surface`: its rows, its notes and its time axis. The names, the cursors'
-/// flags, the bar and the readout are on the page.
+/// flags and the bar are on the page.
 #[test]
 fn the_capture_alone_is_on_the_sheet() {
     let size = egui::vec2(1440.0, 900.0);
@@ -75,15 +75,15 @@ fn the_capture_alone_is_on_the_sheet() {
     for tick in [960_000, 1_440_000] {
         scene.cursors.place_at(tick);
     }
-    scene.settled();
+    scene.quiet();
     let day = day(&mut scene, vec![]);
     for on in ["1 Marker 1", "10 ms"] {
         assert_eq!(day.under(day.beside(on)), DAY.surface, "{on}");
     }
-    for round in ["under_range", "DIO0", "File", "10.00000 ms"] {
+    for round in ["under_range", "DIO0", "File"] {
         assert_eq!(day.under(day.beside(round)), DAY.page, "{round}");
     }
-    let flag = day.beside("A") - egui::vec2(10.0, 0.0);
+    let flag = day.beside("A 10.00000 ms") - egui::vec2(10.0, 0.0);
     assert_eq!(day.under(flag), DAY.page, "beside A's flag");
 }
 
@@ -111,8 +111,7 @@ fn the_sheet_stands_off_the_panel_and_the_foot() {
         ("this window", DAY.raised),
         ("SWD", DAY.page),
         ("find", DAY.page),
-        ("Measure", DAY.page),
-        ("Clear", DAY.page),
+        ("Channels", DAY.page),
     ] {
         assert_eq!(day.under(day.beside(on)), ground, "{on}");
     }
@@ -142,7 +141,7 @@ fn the_panels_edge_shows_its_grip() {
     ] {
         let mut scene = Scene::open(fixture("energy.tickwave"), None, size);
         scene.tabs.show(Tab::Recording);
-        scene.settled();
+        scene.quiet();
         let beside = panel == "beside";
         // The rows' and the overview's are others, at the names and at the overview's ends.
         let middle = |bars: Vec<egui::Rect>| -> Vec<egui::Rect> {

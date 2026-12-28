@@ -11,6 +11,7 @@ mod notes;
 mod reads;
 mod rows;
 mod shelf;
+mod table;
 mod worker;
 mod wrong;
 

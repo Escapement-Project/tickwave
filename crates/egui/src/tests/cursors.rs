@@ -537,6 +537,44 @@ fn a_click_or_a_drag_near_no_edge_sets_the_row_the_steps_go_along() {
     said(&mut h, "Along CLK");
 }
 
+/// With `Graph::cursor_clicks` off, a click on a lane, a trace or an edge leaves A and B as they
+/// are, set or not, and a drag along the axis, a flag and the keys place them as ever.
+#[test]
+fn with_its_clicks_off_only_a_drag_or_a_key_places_a_cursor() {
+    let (mut h, _opens) = open(980..1040);
+    h.state_mut().cursor_clicks = false;
+    h.run_steps(2);
+    let (edge, between) = (on(&h, 1010, 0), on(&h, 1015, 1));
+    for p in [edge, between] {
+        click(&mut h, p);
+        assert_eq!(ticks(&h), [None, None], "a click with none set");
+    }
+    set_stretch(&mut h, 1000..1030);
+    for p in [edge, between] {
+        click(&mut h, p);
+        assert_eq!(ticks(&h), [Some(1000), Some(1030)], "a click with both set");
+    }
+    // The flag, by its middle, and a drag along the axis from a time to another.
+    let (from, to) = (flag(&h, "B"), on(&h, 1020, 0));
+    pull(&mut h, from, to);
+    assert_eq!(ticks(&h), [Some(1000), Some(1020)], "the flag");
+    let axis = drawn(&h).layout.axis.center().y;
+    let along = |p: Pos2| egui::pos2(p.x, axis);
+    let (from, to) = (along(on(&h, 1005, 0)), along(on(&h, 1025, 0)));
+    pull(&mut h, from, to);
+    let [Some(a), Some(b)] = ticks(&h) else {
+        panic!("{:?}", ticks(&h));
+    };
+    assert!(
+        (1004..=1006).contains(&a) && (1024..=1026).contains(&b),
+        "{a} {b}"
+    );
+    h.state_mut().cursors.as_mut().unwrap().clear();
+    focus_plot(&mut h);
+    h.key_press(Key::Enter);
+    at(&mut h, Some(1010), None);
+}
+
 #[test]
 fn eight_steps_wait_at_most_and_escape_or_another_recording_drops_them() {
     let (mut h, opens) = open(980..1040);

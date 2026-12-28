@@ -1,7 +1,6 @@
 mod add_row;
 mod annotating;
 mod channels;
-mod cursor_time;
 mod decoding;
 mod folding;
 mod followed;
@@ -38,13 +37,12 @@ use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    CursorTool, Cursors, Graph, Notes, Overview, Palette, ShapeChange, Shown, ViewState, Viewer,
-    ViewerOptions, Window, Y,
+    Cursors, Graph, Notes, Overview, Palette, ShapeChange, Shown, ViewState, Viewer, ViewerOptions,
+    Window, Y,
 };
 use escapement_tickwave_present::trail::Trail;
 
 use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
-use self::cursor_time::Typing;
 use self::decoding::Decoding;
 use self::folding::Folding;
 pub use self::followed::{FOLLOWING, GROWING, QUIET, QUIET_SHORT};
@@ -58,7 +56,7 @@ pub use self::off::{NO_SETUP, Offer, Saves};
 use self::right_click::RightClick;
 use self::rows::Rows;
 use self::saving::Saving;
-use self::shelved::Reveal;
+use self::shelved::{Reveal, Revealed};
 pub use self::showing::Showing;
 pub use self::stage::{Saved, Stage};
 use self::writing::{Then, Writing};
@@ -71,10 +69,9 @@ use crate::facts;
 use crate::keys;
 use crate::left::Left;
 use crate::look;
-use crate::measurements::Measurements;
 use crate::merge::{Input, Merging, stem_of};
 use crate::navigation::{self, OpenAt};
-use crate::pairs::Went;
+use crate::pairs::{EveryPair, Went};
 use crate::picture::Picture;
 use crate::side::{MARGIN, Tab, Tabs};
 use crate::sidecar::Sidecar;
@@ -108,14 +105,14 @@ pub struct Capture {
     /// The windows the plot has shown.
     trail: Trail,
     cursors: Cursors,
-    /// The time being typed for a cursor, in the readout.
-    typing: Option<Typing>,
-    measurements: Measurements,
+    /// Every pair of edges like the cursors'.
+    pairs: EveryPair,
     tabs: Tabs,
     shelf: ShelfState,
     /// Where the rows scroll to as they are next drawn, and the row that comes into sight.
     scroll: Option<f32>,
     reveal: Option<Reveal>,
+    revealed: Option<Revealed>,
     /// The focus was in the panel as the last frame ended.
     in_panel: bool,
     /// The least height a panel under the plot leaves it, as last drawn.
@@ -146,10 +143,10 @@ pub struct Capture {
     pub picture: Picture,
     /// The export's form, while it is open.
     pub exporting: Option<export_form::Form>,
-    /// The trim that Clear takes back, as the graph drew last.
+    /// The trim that the scissors take back, as the graph drew last.
     last_trim: Option<ShapeChange>,
-    /// Which of Measure and Every pair opened the Measure tab, and what the panel showed before.
-    tab_before: Option<(CursorTool, Option<Tab>)>,
+    /// What the panel showed before the pairs.
+    tab_before: Option<Tab>,
     /// Every pair was pressed, and waits for the cursors to come to rest.
     wants_pairs: bool,
     /// View → Keep analog scales fitted to the window: every trace fits the values in view, and no scale takes a
@@ -161,10 +158,6 @@ pub struct Capture {
     /// where the plot lies.
     #[cfg(feature = "figures")]
     drawn: String,
-    /// With the Measure tab open this frame, how many of its lines wait for a read and how
-    /// many it shows, for the timing log.
-    #[cfg(feature = "figures")]
-    reads: Option<(usize, usize)>,
 }
 
 /// A recording's viewer, just opened, and what it was opened with.
@@ -203,7 +196,7 @@ struct Drawn {
 }
 
 /// The timing log's line of what the graph drew in `rect`: the window, each trace's range, and
-/// where a driver points, the plot's span across and the graph's top and foot.
+/// where a driver points, the plot's span across, the first row's top and the graph's foot.
 #[cfg(feature = "figures")]
 fn figures_of(shown: &Shown, rect: egui::Rect) -> String {
     use std::fmt::Write as _;
@@ -211,7 +204,9 @@ fn figures_of(shown: &Shown, rect: egui::Rect) -> String {
     for (_, (lo, hi)) in &shown.traces {
         let _ = write!(out, " {lo}..{hi}");
     }
-    let (p, top, foot) = (&shown.plot, rect.top(), rect.bottom());
+    // The strip and the axis are over the first row.
+    let top = rect.top() + shown.rows.first().map_or(0.0, |(_, row)| row.min);
+    let (p, foot) = (&shown.plot, rect.bottom());
     let _ = write!(out, " ; {} {} {top} {foot}", p.start, p.end);
     out
 }
@@ -430,12 +425,12 @@ impl Capture {
             state,
             trail: Trail::default(),
             cursors: Cursors::default(),
-            typing: None,
-            measurements: Measurements::default(),
+            pairs: EveryPair::default(),
             tabs: Tabs::default(),
             shelf: ShelfState::default(),
             scroll: None,
             reveal: None,
+            revealed: None,
             in_panel: false,
             keeps: ROWS_LEAST,
             right_click: RightClick::default(),
@@ -462,8 +457,6 @@ impl Capture {
             details,
             #[cfg(feature = "figures")]
             drawn: String::new(),
-            #[cfg(feature = "figures")]
-            reads: None,
         };
         capture.begin(ctx, recipe);
         capture
@@ -477,11 +470,6 @@ impl Capture {
         }
         (self.folding).read_tables(&self.viewer, &self.channels);
         (self.navigating.navigation).load(ctx, vec![Arc::clone(&self.viewer)]);
-        // For the timing harness: the panel open from the first frame.
-        #[cfg(feature = "figures")]
-        if std::env::var_os("TICKWAVE_FIGURES_MEASUREMENTS").is_some() {
-            self.tabs.show(Tab::Measure);
-        }
     }
 
     pub fn open_at(&mut self, target: OpenAt) {
@@ -1184,11 +1172,12 @@ impl Capture {
         }
     }
 
-    /// This frame's line of the timing log: what the graph drew last, then the panel's reads.
+    /// This frame's line of the timing log: what the graph drew last, then with the list A to B
+    /// open, how many of its rows wait for a figure and how many it has.
     #[cfg(feature = "figures")]
     pub fn figures_line(&self) -> String {
-        match self.reads {
-            Some((waiting, lines)) => format!("{} ; {waiting} {lines}", self.drawn),
+        match self.shelf.waits() {
+            Some((waiting, rows)) => format!("{} ; {waiting} {rows}", self.drawn),
             None => self.drawn.clone(),
         }
     }
@@ -1429,7 +1418,6 @@ impl Capture {
         let has_trace = !self.rows.traces.is_empty();
         let written = self.annotating.writing.as_ref().map(Writing::plotted);
         let (tools, cuts) = (self.tools(), std::mem::take(&mut self.right_click.cuts));
-        let measures = self.tabs.open == Some(Tab::Measure);
         let mut graph = Graph::traces(
             &self.viewer,
             &mut self.state,
@@ -1444,7 +1432,6 @@ impl Capture {
         .press(press)
         .motion(escapement_tickwave_desktop::motion(ui.ctx()))
         .window_statistics(false)
-        .cursor_statistics(measures)
         .cursor_tools(tools)
         .press_scissors(cuts)
         .value_gestures(!self.fitted)

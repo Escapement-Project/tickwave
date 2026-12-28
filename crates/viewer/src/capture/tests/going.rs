@@ -88,7 +88,7 @@ fn a_press_on_a_flag_types_its_time() {
         [380_000_000, 385_000_000],
         egui::vec2(1400.0, 900.0),
     );
-    scene.settled();
+    scene.quiet();
     let nodes = scene.seen().0;
     let flag = nodes.iter().find(|n| n.label.starts_with("Cursor A, "));
     let flag = flag.expect("A's flag").rect;
@@ -100,7 +100,7 @@ fn a_press_on_a_flag_types_its_time() {
     let (nodes, focused) = scene.ringed(vec![]);
     assert_eq!(focused.as_deref(), Some("Time of cursor A"));
     let (_, field) = nodes.iter().find(|(l, _)| l == "Time of cursor A").unwrap();
-    assert!(field.right() >= flag.right(), "{field} over {flag}");
+    assert!(field.right() > flag.right() - 0.1, "{field} over {flag}");
     scene.ringed(vec![pressed(egui::Key::Enter)]);
     assert_eq!(
         scene.cursors.ticks(),

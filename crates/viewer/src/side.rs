@@ -36,18 +36,21 @@ pub const MARGIN: f32 = 12.0;
 pub enum Tab {
     #[default]
     Channels,
-    Measure,
     Recording,
+    /// Every pair of edges like the cursors', which the tool beside their flags opens: it has no
+    /// place on the strip.
+    Pairs,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Channels, Tab::Measure, Tab::Recording];
+    /// Those of the strip.
+    pub const ALL: [Tab; 2] = [Tab::Channels, Tab::Recording];
 
     pub fn words(self) -> &'static str {
         match self {
             Tab::Channels => "Channels",
-            Tab::Measure => "Measure",
             Tab::Recording => "Recording",
+            Tab::Pairs => "Every pair",
         }
     }
 
@@ -62,13 +65,6 @@ impl Tab {
                 [14.0, 5.0],
                 [21.0, 5.0],
             ]],
-            Tab::Measure => &[
-                &[[3.0, 1.0], [3.0, 17.0]],
-                &[[19.0, 1.0], [19.0, 17.0]],
-                &[[6.0, 9.0], [16.0, 9.0]],
-                &[[8.5, 6.5], [6.0, 9.0], [8.5, 11.5]],
-                &[[13.5, 6.5], [16.0, 9.0], [13.5, 11.5]],
-            ],
             Tab::Recording => &[
                 &[
                     [1.0, 2.0],
@@ -80,6 +76,7 @@ impl Tab {
                 &[[5.0, 7.0], [17.0, 7.0]],
                 &[[5.0, 11.0], [13.0, 11.0]],
             ],
+            Tab::Pairs => &[],
         }
     }
 
@@ -98,10 +95,10 @@ pub struct Tabs {
 
 impl Tabs {
     pub fn show(&mut self, tab: Tab) {
-        *self = Self {
-            open: Some(tab),
-            stop: tab,
-        };
+        self.open = Some(tab);
+        if Tab::ALL.contains(&tab) {
+            self.stop = tab;
+        }
     }
 
     pub fn close(&mut self) {

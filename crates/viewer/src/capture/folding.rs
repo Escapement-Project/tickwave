@@ -17,14 +17,6 @@ pub(super) const PICKER_NAME: &str = "Persistence view";
 /// The most the picker takes across, for a table whose label is long.
 const PICKER_MOST: f32 = 240.0;
 
-/// A persistence view's marks as the readout gives them, from the anchor in `readout_words`'
-/// words: its cursor line's figures, each with its name, and its cursor and selection lines.
-pub(super) struct ViewMarks {
-    pub(super) slots: Vec<(&'static str, String)>,
-    pub(super) cursor: Option<Line>,
-    pub(super) span: Option<Line>,
-}
-
 /// The persistence views declared, and the one shown.
 #[derive(Default)]
 pub(super) struct Folding {
@@ -126,28 +118,20 @@ impl Folding {
         }
     }
 
-    /// The persistence view's marks as the readout gives them; None while the rows show.
-    pub(super) fn view_marks(&self, timebase: Ratio, cursor_step: Ratio) -> Option<ViewMarks> {
+    /// The marks of the persistence view shown, a line of its cursors and one of its selection,
+    /// where it has them; None while the rows show.
+    pub(super) fn view_marks(&self, timebase: Ratio, cursor_step: Ratio) -> Option<Vec<Line>> {
         self.persistence.as_ref()?;
-        let f = self.folded.as_ref();
-        let [a, b] = f.map_or([None, None], |f| f.cursors);
-        let selection = f
-            .and_then(|f| f.selection.as_ref())
-            .map(|s| (s.start, s.end));
-        let mut lines = readout_words(a, b, selection, timebase, cursor_step).into_iter();
-        let line = |l: &[(&str, String)]| {
-            Line(
-                l.iter()
-                    .flat_map(|(name, value)| [words(*name), figures(value.clone())])
-                    .collect(),
-            )
-        };
-        let slots = a.and_then(|_| lines.next()).unwrap_or_default();
-        let span = selection.and_then(|_| lines.next()).map(|l| line(&l));
-        Some(ViewMarks {
-            cursor: a.map(|_| line(&slots)),
-            span,
-            slots,
-        })
+        let marks = self.folded.as_ref();
+        let [a, b] = marks.map_or([None, None], |f| f.cursors);
+        let selection = marks.and_then(|f| f.selection.as_ref());
+        let selection = selection.map(|s| (s.start, s.end));
+        let lines = readout_words(a, b, selection, timebase, cursor_step).into_iter();
+        let parts = |(name, value)| [words(name), figures(value)];
+        Some(
+            lines
+                .map(|l| Line(l.into_iter().flat_map(parts).collect()))
+                .collect(),
+        )
     }
 }

@@ -215,14 +215,14 @@ impl Capture {
             );
             followed.fresh = true;
             // Now too: a viewer that is never done between two snapshots leaves them no other time.
-            self.measurements.grew();
+            self.pairs.grew();
             self.annotating.grew();
             self.decoding.grew();
         }
         // What was read before the viewer took it in is read again.
         if followed.fresh && !self.viewer.busy() {
             followed.fresh = false;
-            self.measurements.grew();
+            self.pairs.grew();
             self.annotating.grew();
         }
         // The viewer takes a snapshot in its own time: the last of them are read a second time.
@@ -334,7 +334,7 @@ impl Capture {
             }
             (_, None) => self.decoding = opened.decoding,
         }
-        self.measurements.grew();
+        self.pairs.grew();
         self.read_list(ctx);
     }
 

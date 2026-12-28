@@ -393,3 +393,38 @@ fn a_reopen_after_compaction_reads_the_file_renamed_over_the_live_one() {
     h.step();
     assert_eq!(viewer(&h).failure(), None);
 }
+
+/// What a thread of its own reads comes a part at a time, asks for frames, and is read no further
+/// once dropped. While it reads, the plot's questions are answered.
+#[test]
+#[cfg(feature = "decode")]
+fn a_reading_of_its_own_ends_as_it_is_let_go() {
+    let ctx = egui::Context::default();
+    let gate = Arc::new(Gate::default());
+    let v = gated(&ctx, fixture().write(), &gate, true);
+    let (ended, end) = std::sync::mpsc::channel();
+    let reading = v.alone(move |recording, cancel, give| {
+        give(recording.length());
+        let t = std::time::Instant::now();
+        while !cancel.load(Ordering::Relaxed) && t.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        ended.send(cancel.load(Ordering::Relaxed)).unwrap();
+    });
+    let t = std::time::Instant::now();
+    let mut parts = Vec::new();
+    while parts.is_empty() {
+        assert!(t.elapsed() < Duration::from_secs(20), "no part");
+        let (more, over) = reading.take();
+        assert!(!over);
+        parts.extend(more);
+    }
+    assert_eq!(parts, [v.facts().length]);
+    v.request(request(0..v.facts().length, None));
+    while v.answer().is_none() {
+        assert!(t.elapsed() < Duration::from_secs(20), "no answer");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    drop(reading);
+    assert_eq!(end.recv_timeout(Duration::from_secs(20)), Ok(true));
+}

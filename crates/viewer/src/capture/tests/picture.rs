@@ -89,14 +89,15 @@ fn a_picture_is_the_plot_alone_once_the_menu_has_closed() {
     let mut scene = Scene::measured(
         "identify-swd.tickwave",
         [100_000_000, 200_000_000],
-        egui::vec2(1200.0, 700.0),
+        // The list takes no more than half of it, and the rows named have to be in sight.
+        egui::vec2(1200.0, 1000.0),
     );
-    scene.settled();
+    scene.quiet();
     let t = taken(&mut scene);
     for name in ["SWCLK", "SWDIO", "200 ms"] {
         assert_eq!(t.holds(name), Some(true), "{name} in {:?}", t.of);
     }
-    for around in ["File", "Clear", "Measure"] {
+    for around in ["File", "A to B", "Recording"] {
         assert_eq!(t.holds(around), Some(false), "{around} in {:?}", t.of);
     }
     assert_eq!(t.holds("Save a picture…"), None, "the menu has closed");
@@ -111,7 +112,7 @@ fn a_picture_has_no_grips() {
         None,
         egui::vec2(1200.0, 700.0),
     );
-    scene.settled();
+    scene.quiet();
     let shown = |scene: &mut Scene| {
         let out = scene.whole_output(vec![]);
         let grips = grips(scene, &out);

@@ -250,16 +250,18 @@ measure = {{ channel = "SWDIO", what = "rate" }}
     )
     .unwrap();
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    capture.tabs.show(Tab::Measure);
-    capture.cursors.place_at(span.start);
-    capture.cursors.place_at(span.end);
-    let lines = capture.settled();
-    let swdio = (lines.iter())
-        .find(|l| l.starts_with("SWDIO from A to B"))
-        .unwrap_or_else(|| panic!("no SWDIO periods in {lines:?}"));
+    capture.place_cursors([span.start, span.end]);
+    capture.list_cursors();
+    let t = Instant::now();
+    let swdio = loop {
+        let swdio = capture.measures().pop().expect("SWDIO's row");
+        if swdio.contains(" clock ") && !swdio.contains(WAITING) {
+            break swdio;
+        }
+        assert!(t.elapsed() < HANGS, "{swdio}");
+    };
     let (_, clock) = swdio.split_once(" clock ").expect("a clock");
-    let reading = format!("SWDIO {}", clock.replace('\u{a0}', " "));
-    capture.tabs.close();
+    let reading = format!("SWDIO {}", clock.replacen(", ", " ", 1));
     capture.annotations();
     capture.press_row("dio");
     capture.hears(&reading);

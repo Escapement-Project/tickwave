@@ -1,0 +1,397 @@
+//! What a row says, column by column, from what was read of its channel, and the widest each column
+//! gets. Each figure is worked out here and nowhere else: a copy moves the point of the one shown
+//! (`copy`).
+
+use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_view::probe::{PulseFigures, format_duty};
+use escapement_tickwave_view::readouts::{
+    MINUS, NBSP, clock_note, format_clock_rate, format_count, format_difference,
+    format_source_interval, format_value,
+};
+use escapement_tickwave_view::scale::ValueRange;
+use escapement_tickwave_view::{ChannelInfo, ChannelKind, ChannelStatistics, total_name};
+
+use super::cycles::Between;
+use crate::shelf::trace::step;
+
+/// What of a row has a place on the plot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Goes {
+    Least,
+    Greatest,
+    Shortest,
+    Longest,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Cell {
+    pub says: String,
+    /// How many columns it takes: more than one where words stand in the place of figures.
+    pub wide: usize,
+    pub title: Option<String>,
+    /// What a press on it goes to.
+    pub goes: Option<Goes>,
+}
+
+/// How many columns a row has beside its name and its trace.
+pub(super) const COLUMNS: usize = 6;
+
+/// A figure still to come, and one there is none of.
+const WAITS: &str = "\u{2026}";
+pub(super) const NONE: &str = "\u{2013}";
+
+pub(super) const PULSE_HEADS: [&str; COLUMNS] =
+    ["level", "width", "1/width", "period", "frequency", "duty"];
+
+/// An analog channel's figures over a stretch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Totals {
+    pub samples: u64,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub mean: Option<f64>,
+    pub integral: Option<f64>,
+}
+
+impl Totals {
+    pub fn of(s: &ChannelStatistics, timebase: Ratio) -> Self {
+        Self {
+            samples: s.samples,
+            min: s.min,
+            max: s.max,
+            mean: s.mean(),
+            integral: (s.measured.units > 0).then(|| s.integral(timebase)),
+        }
+    }
+
+    pub fn end(&self, goes: Goes) -> Option<f64> {
+        match goes {
+            Goes::Least => self.min,
+            Goes::Greatest => self.max,
+            Goes::Shortest | Goes::Longest => None,
+        }
+    }
+}
+
+/// What was read of a channel at the cursors, or between them.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Read {
+    /// An analog channel's value at A, and at B where that is placed.
+    Values(Vec<Option<f64>>),
+    Between(Between),
+    /// The pulse of a wire that A lies in; None where nothing is recorded.
+    Pulse(Option<Box<PulseFigures>>),
+    Failed(String),
+}
+
+fn cell(says: impl Into<String>) -> Cell {
+    Cell {
+        says: says.into(),
+        wide: 1,
+        title: None,
+        goes: None,
+    }
+}
+
+fn wide(says: impl Into<String>, wide: usize) -> Cell {
+    Cell { wide, ..cell(says) }
+}
+
+pub(super) fn is_wire(c: &ChannelInfo) -> bool {
+    matches!(c.kind, ChannelKind::Digital)
+}
+
+/// The heads over the analog channels `of`, from A to B or at A alone.
+pub(super) fn analog_heads<'c>(
+    of: impl IntoIterator<Item = &'c ChannelInfo>,
+    both: bool,
+) -> Vec<String> {
+    if !both {
+        return vec!["at A".into()];
+    }
+    let mut totals: Vec<&str> = Vec::new();
+    for (name, _) in of.into_iter().filter_map(|c| total_name(&c.unit)) {
+        if !totals.contains(&name) {
+            totals.push(name);
+        }
+    }
+    let heads = ["at A", "at B", "least", "greatest", "mean"];
+    let mut heads: Vec<String> = heads.map(Into::into).into();
+    heads.push(totals.join(", "));
+    heads
+}
+
+pub(super) fn digital_heads(falls: bool) -> [&'static str; COLUMNS] {
+    let turns = if falls { "falls" } else { "rises" };
+    ["edges", turns, "shortest", "median", "longest", "clock"]
+}
+
+/// The cells of channel `c`, from A to B where `both`, the periods of a wire from fall to fall
+/// where `falls`. What wasn't read has its place.
+pub(super) fn cells(
+    c: &ChannelInfo,
+    (read, totals): (Option<&Read>, Option<&Result<Totals, String>>),
+    (both, falls): (bool, bool),
+    timebase: Ratio,
+) -> Vec<Cell> {
+    match read {
+        Some(Read::Failed(why)) => vec![wide(why, COLUMNS)],
+        Some(Read::Between(read)) => between_cells(read, falls, timebase),
+        Some(Read::Pulse(read)) => pulse_cells(read.as_deref()),
+        Some(Read::Values(at)) => analog_cells(c, Some(at), totals, both),
+        None if is_wire(c) => vec![cell(WAITS); COLUMNS],
+        None => analog_cells(c, None, totals, both),
+    }
+}
+
+fn analog_cells(
+    c: &ChannelInfo,
+    at: Option<&Vec<Option<f64>>>,
+    totals: Option<&Result<Totals, String>>,
+    both: bool,
+) -> Vec<Cell> {
+    let digits = c.significant.map(u32::from);
+    // A recording stores NaN samples as the source had them; no figure says that better than "–".
+    // Without a unit nothing stands after the figure, a space least of all: it ends its column.
+    let says = |v: Option<f64>, step: Option<f64>, unit: &str| {
+        let says = v.and_then(|v| format_value(v, step, unit, digits));
+        cell(says.as_deref().map_or(NONE, str::trim_end))
+    };
+    let value = |v: Option<f64>| says(v, step(c), &c.unit);
+    let ends = if both { 2 } else { 1 };
+    let mut cells: Vec<Cell> = match at {
+        Some(at) => at.iter().map(|v| value(*v)).collect(),
+        None => vec![cell(WAITS); ends],
+    };
+    if !both {
+        return cells;
+    }
+    if let Some(&[Some(a), Some(b)]) = at.map(Vec::as_slice) {
+        let by = format_difference(a, b, step(c), &c.unit, digits);
+        cells[1].title = by.map(|by| format!("\u{394} {} from A", by.trim_end()));
+    }
+    let totalled = total_name(&c.unit);
+    match totals {
+        None => {
+            cells.extend(vec![cell(WAITS); 3]);
+            cells.push(cell(if totalled.is_some() { WAITS } else { "" }));
+        }
+        Some(Err(why)) => cells.push(wide(why, 4)),
+        Some(Ok(s)) => {
+            let placed = |v: Option<f64>, goes| {
+                let cell = value(v);
+                let goes = (cell.says != NONE).then_some(goes);
+                Cell { goes, ..cell }
+            };
+            cells.extend([placed(s.min, Goes::Least), placed(s.max, Goes::Greatest)]);
+            let of = format!(
+                "of {} sample{}",
+                format_count(s.samples as i64),
+                plural(s.samples)
+            );
+            cells.push(Cell {
+                title: Some(of),
+                ..value(s.mean)
+            });
+            // A code step is no total's resolution: its significant figures alone.
+            cells.push(totalled.map_or_else(|| cell(""), |(_, unit)| says(s.integral, None, unit)));
+        }
+    }
+    cells
+}
+
+fn plural(n: u64) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+fn between_cells(read: &Between, falls: bool, timebase: Ratio) -> Vec<Cell> {
+    if let Some(high) = read.stays {
+        let level = if high { "high" } else { "low" };
+        return vec![wide(format!("stays {level}"), COLUMNS)];
+    }
+    let mut cells = vec![
+        cell(format_count(read.edges as i64)),
+        cell(format_count(read.starts as i64)),
+    ];
+    let Some(periods) = &read.periods else {
+        let turns = if falls { "falling" } else { "rising" };
+        cells.push(wide(format!("fewer than two {turns} edges"), 4));
+        return cells;
+    };
+    let interval = |ticks| cell(format_source_interval(ticks, timebase, read.m));
+    let note = clock_note(periods);
+    let median = match periods.source_median {
+        Some(median) => interval(median),
+        None => Cell {
+            title: Some(note.clone()),
+            ..cell(NONE)
+        },
+    };
+    let clock = format_clock_rate(periods, timebase, read.m);
+    cells.extend([
+        Cell {
+            goes: Some(Goes::Shortest),
+            ..interval(periods.source_min)
+        },
+        median,
+        Cell {
+            goes: Some(Goes::Longest),
+            ..interval(periods.source_max)
+        },
+        Cell {
+            title: Some(note),
+            ..cell(clock.as_deref().unwrap_or(NONE))
+        },
+    ]);
+    cells
+}
+
+fn pulse_cells(p: Option<&PulseFigures>) -> Vec<Cell> {
+    let Some(p) = p else {
+        return vec![wide("not recorded here", COLUMNS)];
+    };
+    let mut cells = vec![cell(p.level)];
+    let Some(inverse) = &p.inverse_width else {
+        cells.push(wide(p.width.clone(), COLUMNS - 1));
+        return cells;
+    };
+    cells.extend([cell(p.width.clone()), cell(inverse.clone())]);
+    let some = |figure: &Option<String>| cell(figure.as_deref().unwrap_or(NONE));
+    match &p.period {
+        Some(period) => cells.extend([cell(period.clone()), some(&p.frequency), some(&p.duty)]),
+        None => cells.extend(vec![cell(""); 3]),
+    }
+    cells
+}
+
+/// What stands under a row's name: that its unit isn't known, or how many of its gaps the stretch
+/// meets, so that neither its edges nor its periods read as whole.
+pub(super) fn note(c: &ChannelInfo, read: Option<&Read>) -> String {
+    match read {
+        Some(Read::Between(Between { gaps, .. })) if *gaps > 0 => {
+            let n = *gaps as u64;
+            format!("{} gap{} in span", format_count(n as i64), plural(n))
+        }
+        _ if !is_wire(c) && c.unit.is_empty() => "no unit".into(),
+        _ => String::new(),
+    }
+}
+
+/// The row of channel `c` in words, each figure after its column's head and before what it says on
+/// hover: a name on its own tells who can't see the heads nothing.
+pub(super) fn said(
+    (name, c): (&str, &ChannelInfo),
+    (cells, note): (&[Cell], &str),
+    (both, falls): (bool, bool),
+) -> String {
+    let heads: Vec<String> = match (is_wire(c), both) {
+        (false, both) => analog_heads([c], both),
+        (true, true) => digital_heads(falls).map(Into::into).into(),
+        (true, false) => PULSE_HEADS.map(Into::into).into(),
+    };
+    let mut parts = vec![name.to_owned()];
+    let mut column = 0;
+    for cell in cells.iter() {
+        let head = heads.get(column).filter(|_| cell.wide == 1);
+        column += cell.wide;
+        if cell.says.is_empty() {
+            continue;
+        }
+        parts.push(match head {
+            Some(head) => format!("{head} {}", cell.says),
+            None => cell.says.clone(),
+        });
+        parts.extend(cell.title.clone());
+    }
+    if !note.is_empty() {
+        parts.push(note.to_owned());
+    }
+    parts.join(", ")
+}
+
+/// How many samples or periods a row's figures are of, and what else there is to say of its clock.
+pub(super) fn counted(
+    read: Option<&Read>,
+    totals: Option<&Result<Totals, String>>,
+) -> (Option<u64>, Option<String>) {
+    match (read, totals) {
+        (Some(Read::Between(Between { periods, .. })), _) => {
+            let note = periods.filter(|p| p.used != p.count);
+            (periods.map(|p| p.count), note.map(|p| clock_note(&p)))
+        }
+        (_, Some(Ok(totals))) => (Some(totals.samples), None),
+        _ => (None, None),
+    }
+}
+
+/// The widest a figure of so many digits gets, with the widest prefix of its unit, whichever of its
+/// digits the point stands after.
+fn widest(digits: usize, unit: &str) -> String {
+    format!("{}.{NBSP}{unit}", "8".repeat(digits.max(3)))
+}
+
+fn digits(figure: &str) -> usize {
+    figure.chars().filter(char::is_ascii_digit).count()
+}
+
+/// The widest a figure of analog channel `c` gets, whose values lie in `range`: the digits of the
+/// value furthest from 0, or its significant figures before the range is in, and a prefix.
+fn widest_value(
+    c: &ChannelInfo,
+    range: Option<ValueRange>,
+    step: Option<f64>,
+    unit: &str,
+) -> String {
+    let own = c.significant.map(u32::from);
+    let furthest = range.map(|r| r.lo.abs().max(r.hi.abs()));
+    let figure = furthest.and_then(|v| format_value(v, step, "", own));
+    let digits = figure.map_or(own.unwrap_or(4) as usize, |f| digits(&f));
+    let sign = match range {
+        Some(r) if r.lo >= 0.0 => String::new(),
+        _ => MINUS.into(),
+    };
+    format!("{sign}{}", widest(digits, &format!("m{unit}")))
+}
+
+/// The widest each column of an analog channel gets, from A to B or at A alone.
+pub(super) fn widest_analog(c: &ChannelInfo, range: Option<ValueRange>, both: bool) -> Vec<String> {
+    let value = widest_value(c, range, step(c), &c.unit);
+    if !both {
+        return vec![value];
+    }
+    let total = total_name(&c.unit).map(|(_, unit)| widest_value(c, None, None, unit));
+    let mut all = vec![value; 5];
+    all.push(total.unwrap_or_default());
+    all
+}
+
+/// The widest each column of a wire gets over at most `long` ticks, `m` of which one of its
+/// source's lasts: from A to B but for counts past a million, or of the pulse a cursor lies in.
+pub(super) fn widest_wire(long: i64, timebase: Ratio, m: Ratio, both: bool) -> Vec<String> {
+    let own = i128::from(long) * i128::from(m.den()) / i128::from(m.num());
+    let own = i64::try_from(own).unwrap_or(i64::MAX).max(1);
+    let period = widest(digits(&format_source_interval(own, timebase, m)), "ms");
+    // Its last digit is sure to a tick of those it is worked out over: it may have one more than
+    // their number has.
+    let rate = widest(own.to_string().len() + 1, "MHz");
+    let count = || "888,888".to_owned();
+    if both {
+        return vec![
+            count(),
+            count(),
+            period.clone(),
+            period.clone(),
+            period,
+            rate,
+        ];
+    }
+    let duty = format_duty((own - 1).max(1), own.max(2));
+    vec![
+        "high".into(),
+        period.clone(),
+        rate.clone(),
+        period,
+        rate,
+        duty,
+    ]
+}

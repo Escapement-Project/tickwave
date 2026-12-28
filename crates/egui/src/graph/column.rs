@@ -146,6 +146,24 @@ impl<'a> Graph<'a> {
         wires.first().copied().filter(|_| starts)
     }
 
+    /// The channels folded away under the decode's `k`th row, where that is the first of those that
+    /// move with it: `block` is the last such rows met.
+    pub(super) fn folded_under(
+        &self,
+        k: usize,
+        block: &mut Option<usize>,
+    ) -> impl Iterator<Item = usize> + use<'a> {
+        let under = self.listing().and_then(|listing| {
+            let of = listing.held(k)?.0.block;
+            let first = block.replace(of) != Some(of);
+            first.then_some((listing, &listing.blocks[of].1))
+        });
+        (under.into_iter()).flat_map(|(listing, channels)| {
+            let folded = |c: &usize| listing.folded.contains(c);
+            channels.iter().copied().filter(folded)
+        })
+    }
+
     /// Where the parts lie down a graph at `rect`, of which `shown` is in sight, the rows' head
     /// bands `banded` tall in all.
     pub(super) fn down(&self, rect: Rect, shown: Rect, plan: &Plan, banded: f32) -> Down {

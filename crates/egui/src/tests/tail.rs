@@ -362,6 +362,59 @@ fn a_window_of_its_own_past_the_newest_data_gains_a_snapshots_samples_and_statis
     );
 }
 
+/// What the answer says of I from A to B: the time asked about, the pairs in it, and its least,
+/// greatest and mean value in nanoamperes.
+fn from_a_to_b(a: &Answer) -> (Range<i64>, u64, Option<[i64; 3]>) {
+    let (s, nano) = (&a.statistics[1], |v: f64| (v * 1e9).round() as i64);
+    let i = s.channels[I].as_ref().unwrap();
+    let figures = || Some([i.min?, i.max?, i.mean()?].map(nano));
+    (s.interval.clone(), i.samples, figures())
+}
+
+/// While a recording is being written, a stretch that is all there keeps its statistics, one that
+/// reaches past the newest data gains each snapshot's pairs, one wholly after it has them once they
+/// are there, and each is of the stretch asked about: in a window that follows the newest data, and
+/// in one of its own.
+#[test]
+fn the_statistics_from_a_to_b_grow_only_where_the_stretch_reaches_past_the_newest_data() {
+    // Of the pairs in it, by the codes written.
+    let codes = |pairs: Range<u64>| {
+        let all: Vec<i64> = pairs.map(|k| noisy(k) as i64).collect();
+        let (n, sum) = (all.len() as i64, all.iter().sum::<i64>());
+        let figures = || Some([*all.iter().min()?, *all.iter().max()?, (sum + n / 2) / n]);
+        (n as u64, figures())
+    };
+    let follow = ViewState {
+        window: Window::Follow { span: SECOND },
+        ..ViewState::default()
+    };
+    for state in [follow, own(3500 * MS..4500 * MS)] {
+        for (from, to) in [(1200, 2600), (3500, 4300), (4100, 4350)] {
+            let mut live = Live::new(Capture::new(1000, 10_000, noisy));
+            let snapshot = live.write(4000);
+            let mut h = harness(state.clone());
+            h.state_mut().viewer = Some(Viewer::live(&h.ctx, &live.path, snapshot).unwrap());
+            h.state_mut().cursor_statistics = true;
+            let stretch = from as i64 * MS..to as i64 * MS;
+            set_stretch(&mut h, stretch.clone());
+            for (n, end) in [4000, 4200, 4400].into_iter().enumerate() {
+                if n > 0 {
+                    viewer(&h).update(live.write(end));
+                }
+                h.step();
+                settled(viewer(&h), n as u64);
+                let (pairs, figures) = codes(from..to.min(end).max(from));
+                assert_eq!(
+                    from_a_to_b(&viewer(&h).answer().unwrap()),
+                    (stretch.clone(), pairs, figures),
+                    "{from}..{to} ms with {end} ms written, {:?}",
+                    state.window
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_window_wholly_before_the_data_is_asked_again_after_each_snapshot_keeping_every_column() {
     let mut live = Live::new(Capture::new(1000, 10_000, noisy));
