@@ -38,6 +38,11 @@ Both viewers export too: Export… in the web view's ⋯ menu and in the native 
 the format, and the whole recording, what's on screen or, in the web viewer, what's from A to B, which
 is your selection in the native one. On a page, it's there where the view has `download`.
 
+The web viewer saves a part of a recording as a recording of its own, as `tickwave trim` does. Put
+cursors A and B on its ends and press the scissors between their flags. It has the notes and decoders
+from A to B, even those you haven't saved, and the form says how many notes came along. On a page, it's
+there where the view has `download`.
+
 In both viewers, what was left out of a capture shows above its list of channels, where it came
 after them, and a capture you add to a merge says what was left out of it too.
 
@@ -105,8 +110,9 @@ to 3.400 ms".
 For pages that embed a view, `selection` is what's from A to B, and can be set. `tickwave-select` fires
 where a drag or `selection` sets both. A drag along the time axis moves cursors that were there, and
 fires `tickwave-cursor` as it goes. The `channel` of a `tickwave-shape` is null where every channel was
-trimmed at once. `cursor-tools`, `cursor-tool`, `measure`, `spread` and `limit` are new parts, and
-`steps` and `pairs-button` are gone, as are `readout` and `clear-button` but in a persistence view.
+trimmed at once. `cursor-tools`, `cursor-tool`, `measure`, `spread`, `limit` and `trim-dialog` are new
+parts, and `steps` and `pairs-button` are gone, as are `readout` and `clear-button` but in a
+persistence view.
 
 In the web viewer, a decoder's row shows its errors, whose own rows are shut away at first. The transfer
 that nobody answered is marked in red and says "No answer from 0x48". The strip marks every error of

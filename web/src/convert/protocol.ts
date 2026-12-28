@@ -184,7 +184,9 @@ export type ToWorker =
   | { op: "describe"; kind: SourceKind; files: File[] }
   | { op: "convert"; kind: SourceKind; files: File[]; settings: Settings }
   | { op: "merge"; inputs: MergeInput[]; settings: MergeSettings }
-  | { op: "trim"; file: File; ask: TrimAsk }
+  /** A stretch of `file`; `sidecar` is the files of the one the view has, as `TrimAsk.annotations`,
+   * none for the one the recording bundles. */
+  | { op: "trim"; file: File; sidecar: File[]; ask: Omit<TrimAsk, "annotations"> }
   /** `edit` applied to `text`, or `text` only read when it is null. */
   | { op: "edit"; text: string; edit: Edit | null }
   /** The files in a zip whose names end in one of `ends` (lower case), out of their folders. */
@@ -213,7 +215,7 @@ export type FromWorker =
   | { op: "converted"; file: ArrayBuffer; codes: [string, number | null][]; seconds: number }
   /** `report`: what the merge left out or renamed, a sentence each. */
   | { op: "merged"; file: ArrayBuffer; report: string[]; seconds: number }
-  | { op: "trimmed"; file: ArrayBuffer; trimmed: Trimmed }
+  | { op: "trimmed"; file: Blob; trimmed: Trimmed }
   | { op: "failed"; message: string };
 
 /** The module's request for `kind` over `files`, as JSON. */
