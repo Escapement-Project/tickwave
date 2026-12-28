@@ -1487,8 +1487,8 @@ export class TickwaveInset extends TickwaveElement {
 
   /** Lights the next note in time (`dir` 1) or the one before, and has it said. */
   #step(dir: 1 | -1): void {
-    const l = this.#loaded;
-    if (!l) return;
+    // Until it is laid out, the lane has the whole sidecar's notes.
+    if (!this.#loaded || !this.#plot.layout) return;
     const notes = [...this.#plot.laneNotes()].sort((x, y) => x.start - y.start || (x.end ?? x.start) - (y.end ?? y.start));
     if (notes.length === 0) return;
     const at = notes.findIndex((a) => a.id === this.#lit);
