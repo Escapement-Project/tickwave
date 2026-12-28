@@ -240,6 +240,7 @@ impl Capture {
                 .map(|c| named[c].clone())
                 .collect(),
             window,
+            expected: self.decoding.expected().to_vec(),
         }
     }
 

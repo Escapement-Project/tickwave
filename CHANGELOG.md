@@ -249,7 +249,8 @@ aren't compared, and it gives the commands that read them.
 
 `tickwave edges` lists the edges of the channels you name, each with its time and how long the channel
 had been still before it. Lost samples are in the list too, and no time is given across them. It lists
-the first 40 rows and says how many there are, and `--json` has them all.
+the first 40 rows and says how many there are, and `--json` has them all. `--level-of` adds what other
+channels had just before each edge: a digital one its level, an analog one its value.
 
 Captures convert faster: a CSV of 16 digital channels in a sixth of the time. `tickwave look` takes about
 a third of the time it did, `--against` a fifth, and a question about a raw capture converts it at zstd's
@@ -442,8 +443,11 @@ edited notes is gone. Close the viewer or open something else while you're writi
 used to lose what you hadn't applied.
 
 There too, you say which errors you expect, with the crossed-out cross at the end of their chip or with a
-right click on one. The viewer keeps that with how you left the recording, so they are still expected when
-you open it again.
+right click on one. They stay expected when you open the recording again. Save them, and they are for
+whoever you send it to.
+
+Save is there once you've moved to another stretch, moved a row or hidden a channel, too, and has the
+recording open that way. It used to need a change to the notes, and left a sidecar as it was.
 
 `/` finds anything: something decoded, a note or a channel, or a time you type, such as `260.3 ms`. N and P
 go to the next row of the open list and the one before. The rows of the list are marked on the strip

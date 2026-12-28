@@ -39,6 +39,7 @@ the `at` of each entry in `first_edges`.
 | number | a value in the channel's unit, a rate, or a share, where 1 is all of it |
 | tick | a place in the recording, always a whole number |
 | length | how long something lasts, in ticks: a whole number, or a fraction |
+| reading | what a channel has at one time: a digital one its level, `true` for high, an analog one its value in its unit |
 | span | `[from, to]`, two ticks. They go into `--window` as `from..to` |
 | pair | an object with two keys: `recording` for the first recording you gave, and `against` for the other. Only `look --against` has these |
 | or null | the key is always there, and its value may be `null` |
@@ -674,8 +675,8 @@ The rows, in the order of their ticks. Those at one tick are in the order you na
 | `level` | boolean or null | the level from there on, `true` for high. It's `null` where the channel stops being known |
 | `since` | length or null | how long after the channel's last edge this is, whichever way that one went and even if it's before the window. It's `null` if there's no edge before, or if there's a gap in between |
 | `edge` | `false` or missing | only there on a row that isn't an edge |
-| `level_of` | object or missing | the levels just before `tick`. It's only there with `--level-of` |
-| `level_of.<name>` | boolean or null | the level of the channel of that name, or `null` where it isn't known |
+| `level_of` | object or missing | the levels and values just before `tick`. It's only there with `--level-of` |
+| `level_of.<name>` | reading or null | what the channel of that name has just before `tick`: for an analog one, its last sample before it. It's `null` where the channel isn't known |
 
 The last line has one key, `closing`. Its value is an object with these:
 
@@ -685,7 +686,7 @@ The last line has one key, `closing`. Its value is an object with these:
 | `of` | integer | how many there are, with those that aren't edges. It's more than `rows` only if `--limit` left some out |
 | `channels` | list of objects | the channels you asked for, then those that only `--level-of` names |
 | `channels[].name` | string | its name |
-| `channels[].starts` | boolean or null | the level at the start of the span, before an edge that lies right there. It's `null` if the channel isn't known there |
+| `channels[].starts` | reading or null | what it has at the start of the span, before an edge that lies right there. It's `null` if the channel isn't known there |
 | `channels[].edges` | integer or missing | how many edges it has of those you asked for: for `A:rise`, only the rises. `--limit` doesn't change it. A channel that only `--level-of` names doesn't have the key |
 | `channels[].known` | span or null | where it was recorded, from its first place to its last in the span, or `null` if it wasn't |
 | `channels[].unknown` | [gaps](#gaps) | where it wasn't recorded |

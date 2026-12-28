@@ -59,6 +59,10 @@ pub(super) struct Decoding {
     open: Vec<String>,
     /// The errors to expect in a decode started (`expected`).
     expect: Vec<Expected>,
+    /// Those the sidecar names, as last saved, or as the capture opened with it.
+    pub(super) expect_saved: Vec<Expected>,
+    /// Those the document has, or is to have once it's read.
+    pub(super) expect_written: Vec<Expected>,
     /// The decode's record line has been shown: its row stays until another decode starts, so
     /// nothing moves under the reader as it comes and goes.
     record_shown: bool,
@@ -86,11 +90,19 @@ pub(super) struct Decoding {
 }
 
 impl Decoding {
-    /// No decode yet, `saved` the sidecar's tables and `problem` why others weren't read.
-    pub(super) fn new(saved: Vec<Analysis>, problem: Option<String>) -> Self {
+    /// No decode yet, `saved` the sidecar's tables and `problem` why others weren't read, `expected`
+    /// the errors it says are.
+    pub(super) fn new(
+        saved: Vec<Analysis>,
+        problem: Option<String>,
+        expected: Vec<Expected>,
+    ) -> Self {
         Self {
             problem,
             saved: Arc::new(saved),
+            expect: expected.clone(),
+            expect_saved: expected.clone(),
+            expect_written: expected,
             registry: Arc::new(registry()),
             ..Self::default()
         }
@@ -135,6 +147,7 @@ impl Decoding {
     pub(super) fn finish(&mut self, source: &Source, opened: Self) {
         self.read_instead(Instead::Finished(source.clone()));
         (self.problem, self.saved, self.recipe) = (opened.problem, opened.saved, opened.recipe);
+        (self.expect_saved, self.expect_written) = (opened.expect_saved, opened.expect_written);
         if let Some((decode, _)) = &self.decode {
             decode.set_recorded(self.saved_recipe());
         }
@@ -169,6 +182,12 @@ impl Decoding {
     /// The errors the reader expects.
     pub(super) fn expected(&self) -> &[Expected] {
         (self.decode.as_ref()).map_or(&self.expect, |(_, state)| state.expected())
+    }
+
+    /// The reader expects other errors than the sidecar says, in whatever order.
+    pub(super) fn expects_otherwise(&self) -> bool {
+        let (mine, saved) = (self.expected(), &self.expect_saved);
+        mine.len() != saved.len() || !mine.iter().all(|e| saved.contains(e))
     }
 
     pub(super) fn expect(&mut self, expected: Vec<Expected>) {
@@ -309,6 +328,8 @@ impl Decoding {
         aliases: bool,
         tables: &[Analysis],
     ) {
+        self.expect_written = self.expect_saved.clone();
+        self.expect(self.expect_saved.clone());
         let Some((decode, _)) = &self.decode else {
             return;
         };

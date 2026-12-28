@@ -62,9 +62,9 @@ pub struct Left {
     /// The list open in the shelf.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lists: Option<Lists>,
-    /// The errors the reader expects.
-    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "errors")]
-    pub expected: Vec<Errors>,
+    /// The errors the reader expects, where the sidecar says otherwise.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "errors")]
+    pub expected: Option<Vec<Errors>>,
 }
 
 /// Errors the reader expects, by names that outlast a change of the decoders.
@@ -78,12 +78,12 @@ pub enum Errors {
 }
 
 /// Without those that another viewer names otherwise.
-fn errors<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Errors>, D::Error> {
+fn errors<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Vec<Errors>>, D::Error> {
     let there = Value::deserialize(from)?;
-    let each = there.as_array().into_iter().flatten();
-    Ok(each
-        .filter_map(|e| serde_json::from_value(e.clone()).ok())
-        .collect())
+    let known = |e: &Value| serde_json::from_value(e.clone()).ok();
+    Ok(there
+        .as_array()
+        .map(|all| all.iter().filter_map(known).collect()))
 }
 
 /// A list that opens with nothing read for it: neither a find nor the errors, which are looked for
@@ -393,13 +393,13 @@ mod tests {
             }),
             tab: Some(Tab::Recording),
             lists: Some(Lists::Decoder("swd".into())),
-            expected: vec![
+            expected: Some(vec![
                 Errors::Words("Parity \"odd\"".into()),
                 Errors::Kind {
                     decoder: "bus".into(),
                     kind: "no-answer".into(),
                 },
-            ],
+            ]),
         };
         assert_eq!(open(&path, "a"), None);
         let had = keep(&path, &leaving("a", left.clone(), Left::default())).unwrap();
@@ -477,10 +477,10 @@ mod tests {
                 ..Left::default()
             })
         };
-        assert_eq!(open(&path, "a"), left(3, vec![]));
+        assert_eq!(open(&path, "a"), left(3, None));
         let words = Errors::Words("Parity wrong".into());
-        assert_eq!(open(&path, "b"), left(4, vec![words]));
-        assert_eq!(open(&path, "c"), left(5, vec![]));
+        assert_eq!(open(&path, "b"), left(4, Some(vec![words])));
+        assert_eq!(open(&path, "c"), left(5, None));
     }
 
     /// A recording left by a viewer that had the decoders in a tab keeps the rest of what it was

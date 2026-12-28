@@ -32,7 +32,7 @@ impl Document {
     /// The notes written by hand; none while one is being changed, or a question about them waits.
     pub fn settled(&self) -> Option<&[Fields]> {
         let asks = self.confirm_discard;
-        (self.idle() && self.queued.is_none() && !asks).then_some(&self.entries)
+        (self.idle() && self.queued.is_empty() && !asks).then_some(&self.entries)
     }
 
     /// Takes `notes` after its own, and the decoders of `recipe`, their tables' TOML, in place of
@@ -49,7 +49,7 @@ impl Document {
         let put = |recipe: String| with_decoders(&hand, &included, &recipe, &self.header);
         match recipe.map(|recipe| recipe.and_then(put)) {
             Some(Ok(with)) => hand = with,
-            Some(Err(why)) => self.unwritten = Some(unwritten(&why)),
+            Some(Err(why)) => self.unwritten = Some(unwritten(super::DECODERS, &why)),
             None => {}
         }
         if hand == self.hand {
