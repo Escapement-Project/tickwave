@@ -7,7 +7,7 @@ page. `edits.json` and `markup.json` are read by browser tests instead, `web/e2e
 `web/e2e/markup.spec.ts`. On the Rust side, the view core's `crates/view/tests/tables.rs` reads the files of its
 modules, egui's decode view reads `seek.json` and its graph the grips' words in `shape.json`, the
 native viewer reads `steps.json`, `facts.json`, `explain.json`, `files.json`, `capture.json`,
-`merge-settings.json`, `carry.json`, `edits.json`, `link.json` and `markup.json`, `present` reads `ends.json`, `find.json`, `lines.json`, `rows.json`, `stretch.json`, `trail.json`, `why-none.json` and `wire.json`, the
+`merge-settings.json`, `carry.json`, `edits.json`, `link.json` and `markup.json`, `present` reads `ends.json`, `find.json`, `lines.json`, `rows.json`, `spread.json`, `stretch.json`, `trail.json`, `why-none.json` and `wire.json`, the
 decoders read `decode-moved.json`, and format, the CLI and the view core read `persistence.json`,
 each its own groups. So each pair of implementations is held to one set of cases.
 
@@ -43,6 +43,7 @@ each its own groups. So each pair of implementations is held to one set of cases
 | `ends.json` | what a viewer says of an item's end that its decoder didn't see: a cut's words by what made it | `web/src/elements/ends.ts`; `ends.test.ts` | `present`'s `cut_label`, `crates/present/src/text.rs`; its tests |
 | `lines.json` | how many of a decoder's run of lines, such as SPI's data lines, its form shows, and what so many need a channel for | `web/src/elements/lines.ts`; `lines.test.ts` | `decode`'s `LinesDecl::covering` and `check`; `present`'s tests, `crates/present/src/decoding.rs` |
 | `find.json` | what a find makes of what is typed: the time it goes to, which takes a unit, and which notes and channels' names it matches | none: the page asks the WebAssembly module | `present`'s `find`, `crates/present/src/find.rs`; its tests |
+| `spread.json` | how the times between pairs of edges spread: the scale's bars and marks, and the limit that a drag along it sets | none yet | `present`'s `spread`, `crates/present/src/spread.rs`; its tests |
 | `stretch.json` | the stretch of time a list's small traces share, from how long its rows last, and where a row stands in it | none: the page asks the WebAssembly module | `present`'s `stretch`, `crates/present/src/stretch.rs`; its tests |
 | `wire.json` | what a card says a wire did while an item lasted: its level, its edges or clocks, or who drove it | none: the page asks the WebAssembly module | `present`'s `moment`, `crates/present/src/moment.rs`; its tests |
 | `why-none.json` | why an analysis may decode nothing, as the decoder dialog says it: two ports on one channel, or a port's channel with no edges, each channel by the name the view shows it under unless two channels would show alike | `web/src/elements/why-none.ts`; `why-none.test.ts` | `present`'s `why_none_shown`, `crates/present/src/decoding.rs`; its tests |
