@@ -237,13 +237,29 @@ impl Capture {
         if entry(ui, "Copy its citation", None, None, None) {
             ui.ctx().copy_text(item.citation.clone());
         }
+        let text = (self.decoding.decode.as_ref()).and_then(|(_, state)| state.item_text());
+        let off = (text.is_none()).then_some("It is still being read");
+        if entry(ui, "Copy as text", None, None, off)
+            && let Some(text) = &text
+        {
+            ui.ctx().copy_text(text.text.clone());
+        }
         let decoders = self.decoding.running();
         let of = Citation::parse(&item.citation).map_or("", |c| c.analysis);
-        self.note_entry(ui, || NewNote {
-            span: item.start..item.end.unwrap_or(item.start),
-            channels: read_by(&decoders, of),
-            label: item.label.clone(),
-        });
+        let saves = self.shelf.exports();
+        if saves
+            && entry(ui, "Save item as text…", None, None, off)
+            && let Some(text) = text
+        {
+            self.shelf.save(text);
+        }
+        if entry(ui, "Zoom to it", None, None, off)
+            && let Some((_, state)) = &mut self.decoding.decode
+        {
+            state.frame_item();
+        }
+        let note = about(item, &decoders);
+        self.note_entry(ui, || note);
         let saved = self.decoding.saved_recipe();
         let changed = reached(&decoders, of) != reached(&saved, of);
         let unsaved = changed.then_some(DECODERS_FIRST);
@@ -417,10 +433,23 @@ impl Capture {
     /// "Note this…", which opens the form with `note` in it.
     fn note_entry(&mut self, ui: &mut Ui, note: impl FnOnce() -> NewNote) {
         if entry(ui, "Note this…", None, None, self.off(Offer::NewNote)) {
-            self.annotating.editor_open = true;
-            self.shelf.show_note(true);
-            self.open_document(ui.ctx());
-            self.annotating.editing.form_on(FormOn::Note(note()));
+            self.write_note(ui.ctx(), note());
+        }
+    }
+
+    fn write_note(&mut self, ctx: &egui::Context, note: NewNote) {
+        self.annotating.editor_open = true;
+        self.shelf.show_note(true);
+        self.open_document(ctx);
+        self.annotating.editing.form_on(FormOn::Note(note));
+    }
+
+    /// A note about the decoded item selected.
+    pub(super) fn note_selected(&mut self, ctx: &egui::Context) {
+        let selected = (self.decoding.decode.as_ref()).and_then(|(d, state)| d.selected(state));
+        if let Some(item) = selected {
+            let note = about(&item, &self.decoding.running());
+            self.write_note(ctx, note);
         }
     }
 
@@ -465,6 +494,16 @@ impl Capture {
         if menu_item(ui, true, Button::new(if shows { "Hide" } else { "Show" })) {
             self.rows.set(channel, !shows);
         }
+    }
+}
+
+/// A note about `item`, on the channels that its analysis reads.
+fn about(item: &SelectedItem, decoders: &Recipe) -> NewNote {
+    let of = Citation::parse(&item.citation).map_or("", |c| c.analysis);
+    NewNote {
+        span: item.start..item.end.unwrap_or(item.start),
+        channels: read_by(decoders, of),
+        label: item.label.clone(),
     }
 }
 

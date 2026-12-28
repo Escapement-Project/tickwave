@@ -1124,9 +1124,8 @@ fn the_summaries_show_at_once_and_a_window_closes_its_session_from_the_record_or
         h.run_steps(3);
         let texts = super::texts_of(&h.output().shapes);
         let spanned = texts.iter().any(|t| t.starts_with("175 transfers, 159 OK"))
-            && texts
-                .iter()
-                .any(|t| t == "377.094557\u{a0}ms for 12.664572\u{a0}ms");
+            && ["377.094557\u{a0}ms", "12.664572\u{a0}ms"].map(|t| texts.iter().any(|s| s == t))
+                == [true; 2];
         labels.push((held, counted, spanned));
     }
     assert_eq!(

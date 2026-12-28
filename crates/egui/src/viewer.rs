@@ -27,18 +27,26 @@ use escapement_tickwave_view::{
 use crate::state::Window;
 use crate::sync::{cancel, unpoisoned};
 
+#[cfg(feature = "decode")]
+mod around;
+#[cfg(feature = "decode")]
+mod aside;
 mod edge;
 mod fold;
 #[cfg(feature = "decode")]
 mod small;
 
+#[cfg(feature = "decode")]
+pub(crate) use around::{Ask as AroundAsk, Did as ChannelDid, Read as AroundRead};
+#[cfg(feature = "decode")]
+pub(crate) use aside::Pending;
 pub(crate) use edge::{Found, PendingSeek, Seek};
 use edge::{SeekJob, Seeks, seek_job};
 #[cfg(feature = "decode")]
 pub(crate) use fold::{Fed, FoldPost};
 pub(crate) use fold::{FoldAsk, FoldState, Folding};
 #[cfg(feature = "decode")]
-pub(crate) use small::{Ask as SmallAsk, PendingSmalls, Small, Value};
+pub(crate) use small::{Ask as SmallAsk, Small, Smalls, Value};
 
 /// Decoded data a viewer keeps by default: one step in on a synthetic hour at 100k pairs a second,
 /// `around` decodes about 80 MB.
@@ -311,7 +319,7 @@ struct Job {
     held: Option<Held>,
 }
 
-struct Slot {
+pub(crate) struct Slot {
     /// The generation of the newest request: an answer to an older one is never held.
     issued: u64,
     /// The newest request not yet started; a newer one replaces it.
@@ -384,7 +392,10 @@ struct Slot {
     released: bool,
     seeks: Seeks,
     #[cfg(feature = "decode")]
-    smalls: small::SmallSlot,
+    smalls: aside::Aside<small::Ask>,
+    /// What a card shows of the channels around its item.
+    #[cfg(feature = "decode")]
+    arounds: aside::Aside<around::Ask>,
     /// The newest pulse a graph asked to have measured, not yet started, by its ask's number.
     measure: Option<(u64, Measure)>,
     /// The measurement running, which a newer ask or `cancel_measure` cancels.
@@ -440,7 +451,10 @@ impl Slot {
         cancel(self.running.as_ref());
         self.fold.cancel();
         #[cfg(feature = "decode")]
-        self.smalls.cancel();
+        {
+            self.smalls.cancel();
+            self.arounds.cancel();
+        }
     }
 
     /// Drops the measurement not yet started and cancels the one under way.
@@ -778,6 +792,8 @@ impl Viewer {
                 seeks: Seeks::default(),
                 #[cfg(feature = "decode")]
                 smalls: Default::default(),
+                #[cfg(feature = "decode")]
+                arounds: Default::default(),
                 measuring: None,
                 measured: None,
                 measures: 0,
@@ -1007,7 +1023,10 @@ impl Viewer {
         slot.moving = Some(moves);
         slot.seeks.cancel();
         #[cfg(feature = "decode")]
-        slot.smalls.cancel();
+        {
+            slot.smalls.cancel();
+            slot.arounds.cancel();
+        }
         slot.cancel_measure();
         cancel(slot.running.as_ref());
         slot.sent = None;
@@ -1149,25 +1168,6 @@ impl Viewer {
         drop(slot);
         self.shared.wake.notify_all();
         PendingSeek { answer, cancel }
-    }
-
-    /// Reads the small traces beside a list's rows, once nothing the graph asked for waits, in the
-    /// place of those asked before.
-    #[cfg(feature = "decode")]
-    pub(crate) fn smalls(&self, ask: SmallAsk) -> PendingSmalls {
-        let (send, answer) = mpsc::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let mut slot = self.shared.slot();
-        if !slot.released && slot.replace.is_none() {
-            slot.smalls.pending = Some(small::SmallJob {
-                ask,
-                cancel: Arc::clone(&cancel),
-                answer: send,
-            });
-        }
-        drop(slot);
-        self.shared.wake.notify_all();
-        PendingSmalls::new(answer, cancel)
     }
 
     /// What tells the recording read now from one with its channels moved otherwise, or another in
@@ -1365,8 +1365,13 @@ fn answer(shared: &Shared) {
                     break (job, slot.facts.live);
                 }
                 #[cfg(feature = "decode")]
-                if let Some(job) = slot.smalls.pending.take() {
-                    slot = small::small_job(shared, slot, job);
+                if slot.arounds.waits() {
+                    slot = aside::aside_job::<around::Ask>(shared, slot);
+                    continue;
+                }
+                #[cfg(feature = "decode")]
+                if slot.smalls.waits() {
+                    slot = aside::aside_job::<small::Ask>(shared, slot);
                     continue;
                 }
                 if slot.fold.due() {
@@ -1743,6 +1748,8 @@ mod tests {
             seeks: Seeks::default(),
             #[cfg(feature = "decode")]
             smalls: Default::default(),
+            #[cfg(feature = "decode")]
+            arounds: Default::default(),
             measure: None,
             measuring: None,
             measured: None,

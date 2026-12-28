@@ -7,6 +7,7 @@
 //! recipe again without it. A span the shelf's list asks for is decoded on the same worker, in a
 //! chain of its own (`Running::list_span`).
 
+pub(crate) mod about;
 mod chosen;
 mod errors;
 mod rows;
@@ -19,7 +20,7 @@ use crate::draw::DecodedPaint;
 use crate::graph::{self as graphs, Graph, Shown};
 use crate::notes::{CitedLook, CitedMarker};
 use crate::palette::Palette;
-use crate::shelf::{Shelf, ShelfState, Told};
+use crate::shelf::{Export, Shelf, ShelfState, Told};
 use crate::state::{Step, Window};
 use crate::sync::unpoisoned;
 use crate::track::{Track, Under, decoder_roles, driver_paints};
@@ -47,8 +48,8 @@ use errors::Errors;
 use rows::{Laid, Listed, Naming, Of, Shows};
 use seek::{Ask, Counted, Planner};
 
-pub(crate) use chosen::Analysis;
 pub use chosen::Chosen;
+pub(crate) use chosen::{Analysis, KeptItem};
 pub use escapement_tickwave_present::decoding::cite::{Aliased, Look};
 pub use escapement_tickwave_present::decoding::{
     AHEAD_AT_MOST, BindFailure, DecodeOptions, Reached, WINDOW_ITEMS_AT_MOST,
@@ -58,6 +59,7 @@ pub(crate) use escapement_tickwave_present::decoding::{
 };
 #[cfg(test)]
 pub(crate) use escapement_tickwave_present::decoding::{Chain, Lane, Listing, Record, cite};
+pub(crate) use rows::lead_in;
 
 /// Where decoding stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +108,8 @@ struct Shared {
     turn: AtomicU64,
     /// The window the view shows, each frame.
     asked: Mutex<Option<Asked>>,
+    /// More than that window, to decode once that is: what lies around an item that a card shows.
+    around: Mutex<Option<Asked>>,
     /// The persistence view's fold the worker feeds, where the decoded graph shows one that needs
     /// the decode.
     fold: Mutex<Option<Feeding>>,
@@ -126,6 +130,10 @@ impl Shared {
 
     fn asked(&self) -> MutexGuard<'_, Option<Asked>> {
         unpoisoned(self.asked.lock())
+    }
+
+    fn around(&self) -> MutexGuard<'_, Option<Asked>> {
+        unpoisoned(self.around.lock())
     }
 
     fn fold(&self) -> MutexGuard<'_, Option<Feeding>> {
@@ -153,7 +161,7 @@ pub(crate) struct Inner {
     /// The window last asked for, kept across a reopen.
     shown: Option<Asked>,
     /// The analyses as the reader has them, which a reopen binds.
-    recipe: Recipe,
+    pub(crate) recipe: Recipe,
     /// The recording's tables, as the decode was started with them or `set_recorded` gave them: what
     /// the decoder dialog marks a setting against, and what "Use the recording's settings" takes.
     recorded: Recipe,
@@ -218,6 +226,7 @@ impl Decode {
                 wants: AtomicBool::new(false),
                 turn: AtomicU64::new(0),
                 asked: Mutex::new(None),
+                around: Mutex::new(None),
                 fold: Mutex::new(None),
                 #[cfg(test)]
                 feeds: AtomicU64::new(0),
@@ -662,6 +671,15 @@ impl Decode {
         self.wake();
     }
 
+    /// Hands the worker the stretch `around` an item in the window last shown, where one lacks it,
+    /// to decode too if that is no more than a window may hold.
+    fn show_around(&self, around: Option<Range<i64>>, shown: &Asked) {
+        if let Some(around) = around {
+            *self.shared.around() = Some(shown.reaching(&around));
+            self.wake();
+        }
+    }
+
     /// Workers no `release` has let go of yet, for the tests.
     #[cfg(test)]
     pub(crate) fn workers(&self) -> usize {
@@ -753,6 +771,21 @@ struct Failed {
 impl Failed {
     fn is_due(&self, now: Instant) -> bool {
         self.due.is_some_and(|due| due <= now)
+    }
+}
+
+/// Has `r` read what the view asks for beside its window, one of which is `shown`: what lies
+/// around an item that a card shows, which is asked for again once what it needs is read, and the
+/// errors where it `finds` them.
+fn read_beside(shared: &Shared, r: &mut Running, (shown, finds): (bool, bool)) {
+    let around = shown.then(|| shared.around().take()).flatten();
+    if let Some(around) = around.filter(|a| r.derives(a))
+        && let Ok(false) = r.take_in(&around)
+    {
+        shared.around().get_or_insert(around);
+    }
+    if finds && r.search(SearchFor::Errors).is_none() {
+        r.find_errors();
     }
 }
 
@@ -858,9 +891,7 @@ fn work(
             }
             refused = taken.err();
         }
-        if *finds && r.search(SearchFor::Errors).is_none() {
-            r.find_errors();
-        }
+        read_beside(shared, r, (shown.is_some(), *finds));
         let drawn = r.after_step();
         let fed = feed(shared, r, *run);
         let now = Instant::now();
@@ -1138,8 +1169,8 @@ impl DecodeState {
     }
 
     /// The menu the reader asked for on a decoded item in the frame just drawn, for the host to
-    /// open: by a right click on its box or its row in a list, or with the list's key for one. The
-    /// item is selected, and the window stays. Given once.
+    /// open: by a right click on its box, its row in a list or its card's heading, or with the key
+    /// for one. The item is selected, and the window stays. Given once.
     pub fn take_menu(&mut self) -> Option<ItemMenu> {
         self.menu.take()
     }
@@ -1470,6 +1501,7 @@ fn tracked(
         per_second: tb.num() as f64 / tb.den() as f64,
     };
     decode.show(asked.window.clone(), asked.width, asked.per_second);
+    decode.show_around(state.chosen.lacks(ui.ctx(), &asked.window), &asked);
     let g = decode.lock();
     if let Phase::Running(r) = &g.phase
         && let Some(laid) = laid(listed.as_ref(), &shown, g.run)
@@ -2241,6 +2273,23 @@ impl DecodeState {
         if let Some(item) = selected_item(r, &self.chosen, window, at) {
             self.framing = Some(on_axis(&r.lanes[at.0].map, item.start, item.end));
         }
+    }
+
+    /// The selected item as text, and the name a file of it takes: its heading, its times, its
+    /// citation, its fields and what it links to. None until a shelf has shown it.
+    pub fn item_text(&self) -> Option<Export> {
+        let kept = self.chosen.shown()?;
+        let is = self.chosen.selected == Some(kept.at);
+        let id = kept.sel.citation.split('/').next()?;
+        is.then(|| Export {
+            filename: format!("{id}-item.txt"),
+            text: kept.sel.as_text(),
+        })
+    }
+
+    /// Zooms to the selected item.
+    pub fn frame_item(&mut self) {
+        self.framing = self.chosen.shown().map(|kept| kept.about.at.clone());
     }
 
     pub(crate) fn zoom_to(&mut self, item: Range<i64>) {

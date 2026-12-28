@@ -1,0 +1,492 @@
+//! What a card shows of the selected item beside what `selected` says of it: its cells, its place
+//! in its row, what it is part of, what went wrong with it, and what else happened while it
+//! lasted. All of it is `present`'s to say; here it is read of a running decode, and kept until
+//! that has more.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+
+use escapement_tickwave_decode::recipe::{Input, Recipe};
+use escapement_tickwave_decode::{Id, Item, Ref, Revision, Schema, Span, Store, Tick};
+use escapement_tickwave_present::cells::{self, cells, read_as};
+use escapement_tickwave_present::decoding::{Common, Running, clock_port};
+use escapement_tickwave_present::moment::{self, moment, reach};
+use escapement_tickwave_present::selected::{Panelled, part_elements};
+use escapement_tickwave_present::wrong::{Wrong, wrong};
+use escapement_tickwave_present::{Density, condition, driver_paint, field_name, heading};
+use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_view::readouts::format_brief;
+use escapement_tickwave_view::roles::Driven;
+
+/// More items of a row than this in the stretch are too many to tell apart in what a card draws of
+/// it: they are drawn as the window has them, and not kept.
+const HELD: usize = 1 << 12;
+
+/// The decode an item is read of, and the window that is shown.
+#[derive(Clone, Copy)]
+pub(crate) struct Of<'a> {
+    pub r: &'a Running,
+    pub recipe: &'a Recipe,
+    pub window: &'a Range<i64>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct About {
+    /// Where it lies on the axis, one with no end up to where its decoder has settled.
+    pub at: Range<i64>,
+    pub cells: Vec<Cell>,
+    /// How many parts have no cell, and the first of them.
+    pub more: usize,
+    pub after: Option<Id>,
+    pub figures: Vec<(String, String)>,
+    /// What it is part of, and what that says.
+    pub parent: Option<(Id, String)>,
+    /// Which of its row it is, and how many that has so far.
+    pub nth: Option<(u64, u64)>,
+    /// Something went wrong with it, or it is what went wrong.
+    pub wrong: bool,
+    /// None where its end isn't known.
+    pub moment: Option<Moment>,
+    /// Another number for each that was read.
+    pub stamp: u64,
+    read: ReadAs,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Cell {
+    pub cell: cells::Cell,
+    /// Where it lies on the axis.
+    pub at: Range<i64>,
+    pub driver: Option<String>,
+    pub wrong: bool,
+    /// Its sequence's elements, each by its number, its value and its time; and how many more it
+    /// has.
+    pub elements: Vec<(usize, String, String)>,
+    pub rest: usize,
+}
+
+/// What else happened while the item lasted.
+#[derive(Clone, Debug)]
+pub(crate) struct Moment {
+    pub item: Range<i64>,
+    pub stretch: Range<i64>,
+    /// How long the stretch is.
+    pub says: String,
+    /// Around an item that went wrong, expected or not.
+    pub wrong: bool,
+    pub wires: Vec<Wire>,
+    pub beside: Vec<Beside>,
+    /// Another number for each that was read.
+    pub stamp: u64,
+    lacks: Option<Range<i64>>,
+    /// The part of what it says may lie in that the decode held as it was read, and whether all of
+    /// that part was decoded by then.
+    covered: Range<i64>,
+    settled: bool,
+}
+
+/// A wire that the item's decoder reads.
+#[derive(Clone, Debug)]
+pub(crate) struct Wire {
+    /// By its place in the recording.
+    pub channel: usize,
+    pub clock: bool,
+    /// The analysis that paints it, with who drives it over the stretch.
+    pub paint: Option<(usize, Vec<Driven>)>,
+    /// Who drove it over the item, one after the other.
+    pub drivers: Option<Vec<String>>,
+}
+
+/// What another decoder found then.
+#[derive(Clone, Debug)]
+pub(crate) struct Beside {
+    pub found: moment::Beside,
+    /// The window only counts its items, and there are some: what it found isn't known.
+    pub counted: bool,
+    pub held: Option<Held>,
+}
+
+/// A row's items in the stretch, which the window's decode lets go of as the reader pans on.
+#[derive(Clone, Debug)]
+pub(crate) struct Held {
+    pub items: BTreeMap<Id, Item>,
+    /// Where its items spell text, the words of each line of it: `items` are the lines then, each
+    /// under the id of its first and placed on the axis.
+    pub lines: BTreeMap<Id, String>,
+    pub map: Mapping,
+    pub density: Density,
+    pub settled: Tick,
+    pub wrong: Wrong,
+    pub lost: Vec<Span>,
+    /// Some that its first row has lie over others of them.
+    pub overlap: bool,
+}
+
+/// What the decode held as an item was read.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ReadAs {
+    /// Of each analysis: the window's items, its summaries and the List's.
+    stores: Vec<[Option<Revision>; 3]>,
+    /// As of what change each analysis's items were indexed, for the item's neighbours and
+    /// readers.
+    indexed: Vec<Revision>,
+    expected: Vec<Common>,
+    provisional: bool,
+}
+
+impl ReadAs {
+    pub fn of(of: &Of<'_>, a: usize, indexed: &[Revision]) -> Self {
+        let r = of.r;
+        let revisions = |k: usize| {
+            let store = |s: Option<&Store>| s.map(Store::revision);
+            [
+                store(Some(r.source(k, of.window).store)),
+                store(r.summaries_of(k)),
+                store(r.listed_store(k)),
+            ]
+        };
+        Self {
+            stores: (0..r.lanes.len()).map(revisions).collect(),
+            indexed: indexed.to_vec(),
+            expected: r.expected().to_vec(),
+            provisional: r.source(a, of.window).provisional,
+        }
+    }
+}
+
+impl About {
+    /// Of `item`, of analysis `a`, as the decode holds it now; `was` what was read of the same
+    /// item before.
+    pub fn read(
+        of: &Of<'_>,
+        (analyses, a, item): (&[Panelled<'_>], usize, &Item),
+        read: ReadAs,
+        was: Option<About>,
+    ) -> Self {
+        let (r, an) = (of.r, &analyses[a]);
+        let held = cells(an.schema, an.labels, an.items, item);
+        let axis = |t| an.map.axis_saturating(t);
+        let settled = r.source(a, of.window).settled;
+        let after = (held.more > 0).then(|| {
+            let shown: BTreeSet<Id> = held.cells.iter().filter_map(|c| c.part).collect();
+            let parts = an.items.values().filter(|i| i.parent == Some(item.id));
+            let rest = parts.filter(|i| !shown.contains(&i.id));
+            rest.min_by_key(|i| (i.start, i.id)).map(|i| i.id)
+        });
+        let up = item.parent.and_then(|id| an.items.get(&id));
+        let is_error = |i: &Item| r.is_error(a, an.items, i);
+        Self {
+            at: axis(item.start)..axis(item.end.unwrap_or(settled.max(item.start))),
+            cells: (held.cells.into_iter())
+                .map(|c| Cell::read(of, (an, a, item), c))
+                .collect(),
+            more: held.more,
+            after: after.flatten(),
+            figures: held.figures,
+            parent: up.map(|up| (up.id, heading(an.schema, an.labels, an.items, up))),
+            nth: None,
+            wrong: is_error(item) || parts_of(an, item).any(is_error),
+            moment: Moment::next(of, (analyses, a, item), was),
+            stamp: next_stamp(),
+            read,
+        }
+    }
+
+    pub fn read_as(&self) -> &ReadAs {
+        &self.read
+    }
+
+    /// Takes its place in its row, of which the last that was known stands while the window
+    /// doesn't hold it.
+    pub fn counted(&mut self, of: &Of<'_>, a: usize, id: Id) {
+        self.nth = of.r.nth(a, of.window, &id).or(self.nth);
+    }
+
+    /// Whether its cells say no more of it than its heading: one that has neither parts nor fields
+    /// read from a stretch of their own stands as a cell of itself.
+    pub fn says_itself(&self, kind: &str) -> bool {
+        matches!(&self.cells[..], [one] if self.more == 0
+            && one.cell.part.is_none()
+            && one.cell.name == kind
+            && one.elements.is_empty())
+    }
+}
+
+/// The parts of `item`, by where they start.
+fn parts_of<'a>(an: &Panelled<'a>, item: &Item) -> impl Iterator<Item = &'a Item> {
+    let (id, end) = (item.id, item.end.unwrap_or(Tick::MAX));
+    (an.items.values())
+        .take_while(move |i| i.id.anchor <= end)
+        .filter(move |i| i.parent == Some(id))
+}
+
+impl Cell {
+    fn read(of: &Of<'_>, (an, a, item): (&Panelled<'_>, usize, &Item), cell: cells::Cell) -> Self {
+        let r = of.r;
+        let part = cell.part.and_then(|id| an.items.get(&id));
+        let read = read_as(an.schema, an.items, item).unwrap_or(item);
+        let field = (read.fields.iter())
+            .filter(|_| cell.part.is_none())
+            .find(|f| f.span == Some(cell.span) && field_name(an.schema, read, f) == cell.name);
+        let timebase = r.recording.timebase();
+        let (elements, rest) = field.map_or_else(Default::default, |f| {
+            part_elements(an.schema, &an.map, timebase, read, f)
+        });
+        Self {
+            at: an.map.axis_saturating(cell.span.start)..an.map.axis_saturating(cell.span.end),
+            driver: (cell.driver).map(|d| an.schema.roles[usize::from(d.0)].to_string()),
+            wrong: part.is_some_and(|i| r.is_error(a, an.items, i)),
+            elements,
+            rest,
+            cell,
+        }
+    }
+}
+
+impl Moment {
+    /// What there is around `item` now: `was`'s where the window has come to hold less of it
+    /// since, so that nothing in it changes as the reader pans on.
+    fn next(
+        of: &Of<'_>,
+        (analyses, a, item): (&[Panelled<'_>], usize, &Item),
+        was: Option<About>,
+    ) -> Option<Self> {
+        let (r, an) = (of.r, &analyses[a]);
+        let end = item.recorded_end()?;
+        let span = an.map.axis_saturating(item.start)..an.map.axis_saturating(end);
+        let extent = 0..r.recording.length();
+        let reach = reach(&span, &extent);
+        let counted = |k: usize| r.source(k, of.window).to_counts;
+        let others = r.derived_beside(a, &reach, of.window);
+        let covered = match r.derived_over(a, of.window) {
+            Some(own) => others.start.max(own.start)..others.end.min(own.end),
+            None if counted(a) => 0..0,
+            None => others.clone(),
+        };
+        let covered = if covered.is_empty() { 0..0 } else { covered };
+        let long = |s: &Range<i64>| s.end.saturating_sub(s.start);
+        let expected = |was: &About| was.read.expected == r.expected();
+        if let Some(was) = was.filter(expected).and_then(|was| was.moment)
+            && was.item == span
+            && (long(&covered) < long(&was.covered) || was.settled && covered == was.covered)
+        {
+            return Some(was);
+        }
+        let settled = (0..r.lanes.len()).all(|k| {
+            let src = r.source(k, of.window);
+            let to = r.lanes[k].map.axis_saturating(src.settled);
+            !src.provisional && !src.to_counts && to >= covered.end
+        });
+        let is_error = |k: usize, i: &Item| r.is_error(k, analyses[k].items, i);
+        // Also what a reader expects: saying so moves nothing on the card.
+        let went_wrong = |i: &Item| an.schema.kind(i.id.kind).is_some_and(|k| k.error);
+        let wrong = went_wrong(item) || parts_of(an, item).any(went_wrong);
+        let timebase = r.recording.timebase();
+        let m = moment(analyses, a, &span, wrong, &extent, timebase, is_error);
+        Some(Self {
+            says: format_brief(long(&m.stretch), timebase, an.map.m()),
+            wrong,
+            wires: wires(of, a, &span, &m.stretch),
+            beside: (m.beside.into_iter())
+                .map(|found| Beside {
+                    held: Held::beside(of, analyses, &found, &m.stretch),
+                    counted: found.item.is_none()
+                        && counted(found.analysis)
+                        && some_counted(of, found.analysis, &m.stretch),
+                    found,
+                })
+                .collect(),
+            item: span,
+            stretch: m.stretch,
+            stamp: next_stamp(),
+            lacks: (settled && others != reach).then_some(reach),
+            covered,
+            settled,
+        })
+    }
+}
+
+impl Moment {
+    /// All of what it says may lie in, where the decoders on other wires held less of that as it
+    /// was read.
+    pub fn lacks(&self) -> Option<&Range<i64>> {
+        self.lacks.as_ref()
+    }
+}
+
+/// Whether analysis `k`'s counts have any of what its row on the plot shows over `stretch`.
+fn some_counted(of: &Of<'_>, k: usize, stretch: &Range<i64>) -> bool {
+    let src = of.r.source(k, of.window);
+    let lead = of.r.lanes[k].schema.lead;
+    let row = src.density.rows().iter().position(|&n| n == lead);
+    row.is_some_and(|row| {
+        let scale = src.density.row_scale(row, 0.0);
+        let (starts, _) = (src.density).row_count(row, scale, stretch.start, stretch.end);
+        starts > 0
+    })
+}
+
+fn next_stamp() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed)
+}
+
+impl Held {
+    /// What `found`'s row draws over `stretch`: its lines of text, where its items spell some.
+    fn beside(
+        of: &Of<'_>,
+        analyses: &[Panelled<'_>],
+        found: &moment::Beside,
+        stretch: &Range<i64>,
+    ) -> Option<Self> {
+        let k = found.analysis;
+        let held = Self::of(of, analyses, k, stretch);
+        if found.lines.is_empty() {
+            return held;
+        }
+        let (an, src) = (&analyses[k], of.r.source(k, stretch));
+        let axis = |t| an.map.axis_saturating(t);
+        // The items that went wrong, by where they start, each with its error.
+        let on_row =
+            |i: &&Item| (an.schema.kind(i.id.kind)).is_some_and(|k| k.row == an.schema.lead);
+        let wrong: BTreeMap<i64, Id> = (held.iter())
+            .flat_map(|h| h.items.values().filter(on_row).map(move |i| (h, i)))
+            .filter_map(|(h, i)| {
+                let own = || of.r.is_error(k, src.items, i).then_some(i.id);
+                Some((
+                    axis(i.start),
+                    h.wrong.items.get(&i.id).copied().or_else(own)?,
+                ))
+            })
+            .collect();
+        let line = |l: &moment::Line| {
+            let mut line = Item::new(l.first, l.at.start);
+            line.end = Some(l.at.end);
+            line
+        };
+        let items: BTreeMap<Id, Item> = found.lines.iter().map(|l| (l.first, line(l))).collect();
+        let marked = |l: &moment::Line| {
+            let (_, error) = wrong.range(l.at.clone()).next()?;
+            Some((l.first, *error))
+        };
+        Some(Self {
+            density: Density::of(an.schema, &items, &Mapping::IDENTITY, condition),
+            wrong: Wrong {
+                items: found.lines.iter().filter_map(marked).collect(),
+                apart: vec![],
+            },
+            settled: axis(src.settled),
+            lost: (src.lost.iter())
+                .map(|s| Span {
+                    start: axis(s.start),
+                    end: axis(s.end),
+                })
+                .collect(),
+            overlap: overlap(an.schema, items.values()),
+            lines: (found.lines.iter().map(|l| (l.first, l.text.clone()))).collect(),
+            map: Mapping::IDENTITY,
+            items,
+        })
+    }
+
+    fn of(of: &Of<'_>, analyses: &[Panelled<'_>], k: usize, stretch: &Range<i64>) -> Option<Self> {
+        let (r, an) = (of.r, &analyses[k]);
+        let src = r.source(k, stretch);
+        if src.to_counts {
+            return None;
+        }
+        let meeting = src
+            .density
+            .meeting(src.items, &an.map, stretch, src.settled);
+        let mut items: BTreeMap<Id, Item> = (meeting.take(HELD + 1))
+            .map(|i| (i.id, i.clone()))
+            .collect();
+        // Those of a kind that sums up what it lasted over may have closed long before the window.
+        let meets = |i: &&Item| {
+            let end = i.end.map_or(i64::MAX, |t| an.map.axis_saturating(t));
+            an.map.axis_saturating(i.start) < stretch.end && stretch.start < end
+        };
+        for summary in
+            (r.summaries_of(k).into_iter()).flat_map(|s| s.items().values().filter(meets))
+        {
+            items.entry(summary.id).or_insert_with(|| summary.clone());
+            if items.len() > HELD {
+                return None;
+            }
+        }
+        if items.len() > HELD {
+            return None;
+        }
+        let overlap = overlap(an.schema, items.values());
+        // What their labels are read from beside them, and what an error happened to.
+        let own = |to: &Ref| match to {
+            Ref::Own(id) => Some(*id),
+            _ => None,
+        };
+        let linked: Vec<Item> = (items.values())
+            .flat_map(|i| (i.parent.into_iter()).chain(i.links.iter().filter_map(|l| own(&l.1))))
+            .filter_map(|id| src.items.get(&id).cloned())
+            .collect();
+        items.extend(linked.into_iter().map(|i| (i.id, i)));
+        let is_error = |i: &Item| r.is_error(k, src.items, i);
+        Some(Self {
+            density: Density::of(an.schema, &items, &an.map, condition),
+            wrong: wrong(an.schema, &items, an.schema.lead, is_error),
+            settled: src.settled,
+            lost: src.lost.to_vec(),
+            overlap,
+            lines: BTreeMap::new(),
+            map: an.map,
+            items,
+        })
+    }
+}
+
+/// Whether one of `items` that the row standing for the decoder has begins before another ends.
+fn overlap<'a>(schema: &Schema, items: impl Iterator<Item = &'a Item>) -> bool {
+    let lead = |i: &&Item| (schema.kind(i.id.kind)).is_some_and(|k| k.row == schema.lead);
+    let mut spans: Vec<(Tick, Tick)> = (items.filter(lead))
+        .map(|i| (i.start, i.end.unwrap_or(Tick::MAX)))
+        .collect();
+    spans.sort_unstable();
+    spans.windows(2).any(|w| w[1].0 < w[0].1)
+}
+
+/// The wires that analysis `a`'s decoder reads, the one it paints first, as they were over `span`
+/// and are drawn over `stretch`.
+fn wires(of: &Of<'_>, a: usize, span: &Range<i64>, stretch: &Range<i64>) -> Vec<Wire> {
+    let r = of.r;
+    let root = r.lanes[r.lanes[a].root].id;
+    let name = r.host.name(root);
+    let Some(table) = of.recipe.analyses.iter().find(|t| t.id == name) else {
+        return vec![];
+    };
+    let clock = clock_port(r.host.definition(root));
+    let under: Vec<usize> = std::iter::successors(Some(a), |&k| r.lanes[k].reads).collect();
+    let painted = (r.painted().into_iter()).find(|(_, k)| under.contains(k));
+    let mut wires: Vec<Wire> = (table.inputs.iter())
+        .filter_map(|(port, on)| {
+            let Input::Channel(name) = on else {
+                return None;
+            };
+            let by = (painted.as_ref()).and_then(|(on, k)| (on == name).then_some(*k));
+            let paint = by.map(|k| {
+                let (lane, src) = (&r.lanes[k], r.source(k, of.window));
+                let (schema, map) = (&lane.schema, &lane.map);
+                let whole = f32::INFINITY;
+                let paint = driver_paint(schema, src.items, src.density, map, stretch, whole);
+                (k, paint)
+            });
+            let drivers = by.and_then(|k| r.drivers(k, of.window, span));
+            Some(Wire {
+                channel: r.recording.channel(name)?,
+                clock: Some(port.as_str()) == clock,
+                paint,
+                drivers: drivers.map(|(_, names)| names.into_iter().map(Into::into).collect()),
+            })
+        })
+        .collect();
+    wires.sort_by_key(|w| w.paint.is_none());
+    wires
+}

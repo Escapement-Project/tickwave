@@ -36,6 +36,9 @@ pub const TEXT: Place = Place("A list as text");
 pub const STRETCH: Place = Place("The stretch of a long list");
 pub const FIND: Place = Place("The find's field");
 pub const NOTES: Place = Place("The list of notes");
+/// What the item selected holds, on its card.
+pub const CELLS: Place = Place("An item's cells");
+pub const HEADING: Place = Place("An item's heading");
 /// The upper edge of the shelf.
 pub const SHELF_EDGE: Place = Place("The shelf's upper edge");
 /// The shelf and the foot, whatever in them has the focus.
@@ -397,6 +400,14 @@ pub static KEYS: Table = Table(&[
         &[Press::Alt(Key::ArrowUp), Press::Alt(Key::ArrowDown)],
         "move the note up, down among those of its file",
     ),
+    keys(CELLS, LEFT_RIGHT, "go from cell to cell"),
+    keys(CELLS, ENDS, "go to the first cell, the last"),
+    keys(
+        CELLS,
+        ENTER,
+        "go to the part, or bring its stretch into view and open what it holds",
+    ),
+    keys(HEADING, ITS_MENU, "open its menu"),
     keys(TEXT, UP_DOWN, "scroll by a line"),
     keys(TEXT, PAGES, "scroll by a page"),
     keys(TEXT, ENDS, "scroll to the start, the end"),

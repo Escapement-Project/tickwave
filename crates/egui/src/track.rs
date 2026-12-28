@@ -130,6 +130,8 @@ pub struct Track<'a> {
     items: &'a std::collections::BTreeMap<Id, Item>,
     density: &'a Density,
     labels: &'a Labels,
+    /// Words that stand in place of an item's labels.
+    said: Option<&'a std::collections::BTreeMap<Id, String>>,
     palette: &'a Palette,
     map: Mapping,
     settled: Tick,
@@ -198,6 +200,7 @@ impl<'a> Track<'a> {
             items,
             density,
             labels,
+            said: None,
             palette,
             map,
             settled: Tick::MAX,
@@ -302,6 +305,12 @@ impl<'a> Track<'a> {
     /// the track draws density, as where it is crowded.
     pub fn to_counts(mut self, on: bool) -> Self {
         self.to_counts = on;
+        self
+    }
+
+    /// Has each item in `said` say that, in place of its labels.
+    pub(crate) fn said(mut self, said: &'a std::collections::BTreeMap<Id, String>) -> Self {
+        self.said = Some(said);
         self
     }
 
@@ -1168,6 +1177,10 @@ impl Track<'_> {
             let foot = foot.with_min_y(foot.bottom() - FOOT);
             shapes.push(Shape::rect_filled(foot, 0.0, p.fault_fill));
         }
+        // Its lane lies closer to the next than words are tall.
+        if r.height() < p.labels.size {
+            return true;
+        }
         let Some(words) = self.words(ui, least, store, item, room, ink) else {
             return false;
         };
@@ -1219,6 +1232,9 @@ impl Track<'_> {
             return None;
         }
         let lay = |s: String| ui.painter().layout_no_wrap(s, labels.clone(), ink);
+        if let Some(said) = self.said.and_then(|said| said.get(&item.id)) {
+            return present::first_fitting([said.clone()], room, lay, |g| g.size().x);
+        }
         let texts = present::candidates(self.schema, self.labels, store, item);
         let Some(error) = self.error_of(item) else {
             return present::first_fitting(texts, room, lay, |g| g.size().x);

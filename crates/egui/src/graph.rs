@@ -38,7 +38,7 @@ use crate::viewer::{Facts, Held, Landed, Measure, Measured, Request, Viewer, raw
 
 mod column;
 mod flags;
-mod overview;
+pub(crate) mod overview;
 mod persistence;
 mod shaping;
 

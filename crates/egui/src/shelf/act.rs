@@ -7,7 +7,7 @@ use escapement_tickwave_decode::Id as ItemId;
 use escapement_tickwave_present::decoding::{Common, Running, bring};
 
 use super::rows::{Key as RowKey, Told};
-use super::{Asks, Cited, Did, Export, List, Narrow, Over, Shelf, Stands};
+use super::{Asks, Cited, Did, Export, List, Narrow, Over, Pinned, Shelf, Stands};
 use crate::state::Step;
 
 pub(super) enum Act {
@@ -35,6 +35,17 @@ pub(super) enum Act {
     /// To the next note in time, or the one before.
     NoteStep(bool),
     Frame,
+    /// Has this stretch in view.
+    Bring(Range<i64>),
+    /// To the parts of the selected item that its card has no cell for, of the analysis at this
+    /// place, from this one on.
+    Rest(usize, Option<ItemId>),
+    /// Keeps the selected item's card beside the next one, or lets go of the one kept.
+    Pin(bool),
+    /// The host's cursors on the ends of this span, or away where they are there.
+    Measure(Range<i64>),
+    /// A note about the selected item.
+    NoteOn,
     Menu(Pos2, RowKey, Option<Told>),
     /// Moves a note among those of its file, up or down.
     Move(usize, bool),
@@ -96,25 +107,8 @@ impl Shelf<'_> {
                     state.set_up(&id, opener);
                 }
             }
-            Act::Go(RowKey::Item(k, id), at) => self.go(r, (k, id), Some(at)),
+            Act::Go(key, at) => self.go_to(r, (key, at), asks),
             Act::Link(k, id) => self.go(r, (k, id), None),
-            Act::Go(RowKey::Note(n), _) => {
-                asks.note = Some(n);
-                self.state.stand(Stands::Note);
-            }
-            Act::Go(RowKey::Channel(c), _) => asks.channel = Some(c),
-            Act::Go(RowKey::Time(t), _) => {
-                let long = self.shown.window.end - self.shown.window.start;
-                let from = t.saturating_sub(long / 2);
-                asks.time = Some(from..from.saturating_add(long));
-            }
-            Act::Go(RowKey::Cited, _) => {
-                let citation = self.state.find.typed.trim().to_owned();
-                self.state.find.cited = Some(Cited {
-                    citation,
-                    missing: None,
-                });
-            }
             Act::Step(next) => {
                 let step = if next { Step::Next } else { Step::Previous };
                 if let (Some(r), Some((_, state))) = (r, &mut self.decoded) {
@@ -128,6 +122,17 @@ impl Shelf<'_> {
                     state.frame_selected(r, &self.shown.window);
                 }
             }
+            Act::Bring(at) => {
+                if let (Some(to), Some((_, state))) =
+                    (bring(&self.shown.window, at), &mut self.decoded)
+                {
+                    state.jump_to(to);
+                }
+            }
+            Act::Rest(k, after) => self.rest(r.as_deref(), k, after),
+            Act::Pin(keeps) => self.state.pinned = r.filter(|_| keeps).and_then(|r| self.pin(r)),
+            Act::Measure(span) => asks.measure = Some(span),
+            Act::NoteOn => asks.note_item = true,
             Act::Menu(at, key, told) => self.menu(r, (at, key), told, asks),
             Act::Move(n, up) => asks.note_moves = Some((n, up)),
             Act::Unselect => self.unselect(asks),
@@ -138,7 +143,60 @@ impl Shelf<'_> {
         }
     }
 
+    /// Goes to the row `key`, which lies at `at`.
+    fn go_to(&mut self, r: Option<&mut Running>, (key, at): (RowKey, Range<i64>), asks: &mut Asks) {
+        match key {
+            RowKey::Item(k, id) => self.go(r, (k, id), Some(at)),
+            RowKey::Note(n) => {
+                asks.note = Some(n);
+                self.state.stand(Stands::Note);
+            }
+            RowKey::Channel(c) => asks.channel = Some(c),
+            RowKey::Time(t) => {
+                let long = self.shown.window.end - self.shown.window.start;
+                let from = t.saturating_sub(long / 2);
+                asks.time = Some(from..from.saturating_add(long));
+            }
+            RowKey::Cited => {
+                let citation = self.state.find.typed.trim().to_owned();
+                self.state.find.cited = Some(Cited {
+                    citation,
+                    missing: None,
+                });
+            }
+        }
+    }
+
+    /// Opens the list of analysis `k` over the selected item's span, at its part `after`.
+    fn rest(&mut self, r: Option<&Running>, k: usize, after: Option<ItemId>) {
+        let kept = self.decoded.as_ref().and_then(|(_, s)| s.chosen.shown());
+        let (Some(r), Some(kept), Some(after)) = (r, kept, after) else {
+            return;
+        };
+        let id = r.host.name(r.lanes[k].id).to_owned();
+        let over = Over::Item(kept.sel.kind.clone(), kept.about.at.clone());
+        self.state.open(Some(List::Decoder(id.clone())));
+        // The list has its place beside the card, or behind it.
+        self.state.over = over;
+        let schema = &r.lanes[k].schema;
+        let narrow = (self.state.narrow.entry(id)).or_insert_with(|| Narrow::of(schema, false));
+        narrow.lines = None;
+        narrow.marked = false;
+        narrow.hidden.retain(|kind| *kind != after.kind);
+        self.state.view.opens_at(RowKey::Item(k, after));
+    }
+
+    /// The selected item's card, to stay beside the next one.
+    fn pin(&self, r: &Running) -> Option<Pinned> {
+        let kept = self.decoded.as_ref().and_then(|(_, s)| s.chosen.shown())?;
+        Some(Pinned {
+            kept: kept.clone(),
+            analyses: Pinned::ids(r),
+        })
+    }
+
     fn unselect(&mut self, asks: &mut Asks) {
+        self.state.pinned = None;
         match self.state.stands.take() {
             Some(Stands::Note) => asks.note_shut = true,
             _ => {

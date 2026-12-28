@@ -15,8 +15,6 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::overlay::{self, Overlay};
 use escapement_tickwave_view::readouts::format_marks;
 use escapement_tickwave_view::roles::{self, Dash, Driven, LookColour, Stretch};
-#[cfg(feature = "decode")]
-use escapement_tickwave_view::scale::Rounded;
 use escapement_tickwave_view::scale::{Marks, ValueRange, mark_places};
 use escapement_tickwave_view::shade::{self, Look};
 use escapement_tickwave_view::{AnalogColumns, ChannelKind, Cut, Drawn, Paint, Point, StripAnswer};
@@ -724,6 +722,11 @@ impl Pen {
         }
     }
 
+    #[cfg(feature = "decode")]
+    pub(crate) fn width(&self) -> f32 {
+        self.width
+    }
+
     /// `dash` is in line widths. A host's line weight may be tiny: a dash whose period is under a
     /// device pixel, `ppp` of them a point, would cut a row into more pieces than it has pixels, and
     /// shows as solid anyway, so it is.
@@ -1233,17 +1236,26 @@ fn fills_cut(ui: &Ui, ink: &Ink, measured: &Measured, pen: &Pen, bands: &[(f32, 
 /// Role `name`'s pen: its look (`roles::look`), the host's over the declaration's, in the trace's
 /// line weight with the role's added.
 pub(crate) fn role_pen(f: &Frame, name: &str) -> Option<Pen> {
-    let p = f.palette;
+    role_pen_of(f.roles, name, f.palette, (f.ink, f.pixels_per_point))
+}
+
+/// `role_pen`, of a role among `roles`, `trace` the trace's colour.
+pub(crate) fn role_pen_of(
+    roles: &[Role],
+    name: &str,
+    p: &Palette,
+    (trace, ppp): (Color32, f32),
+) -> Option<Pen> {
     let host = p.roles.get(name).cloned().unwrap_or_default();
-    let look = roles::look(f.roles, name, host, p.dark)?;
+    let look = roles::look(roles, name, host, p.dark)?;
     let colour = match look.colour {
         LookColour::Host(c) => c,
         LookColour::Stored([r, g, b]) => Color32::from_rgb(r, g, b),
-        LookColour::Trace => f.ink,
+        LookColour::Trace => trace,
         LookColour::Ink => p.ink,
     };
     let width = p.line_weight + look.weight as f32;
-    Some(Pen::new(colour, width, look.dash, f.pixels_per_point))
+    Some(Pen::new(colour, width, look.dash, ppp))
 }
 
 /// `top` over `under`, two cuts of the same columns: each column takes `top`'s role where it has
@@ -2370,19 +2382,20 @@ fn whole(ui: &Ui, ink: &Ink, pen: &Pen, rect: Rect) -> impl Iterator<Item = Shap
         .map(Shape::mesh)
 }
 
-/// The trace beside a row of a list: the one channel of `answer` over its window, stretched across
-/// `rect`, an analog one's from the least to the greatest value of `scale`, or with none of its own.
+/// The trace beside a row of a list, or of what else happened on a card: channel `c` of `answer`
+/// over its window, stretched across `rect`, an analog one's from the least to the greatest value
+/// of `scale`, or with none of its own.
 #[cfg(feature = "decode")]
 pub(crate) fn small_trace(
     ui: &Ui,
     rect: Rect,
-    answer: &Answer,
-    (scale, timebase): (Option<Rounded>, Ratio),
+    (answer, c): (&Answer, usize),
+    (scale, timebase): (Option<(f64, f64)>, Ratio),
     p: &Palette,
 ) -> Vec<Shape> {
     let view = View::new(answer.window.clone(), rect);
     let pen = Pen::plain(p.ink, p.line_weight);
-    match answer.channels.first() {
+    match answer.channels.get(c) {
         Some(Drawn::Analog {
             columns,
             samples,
@@ -2399,25 +2412,77 @@ pub(crate) fn small_trace(
             let clear = 1.0 + pen.width / 2.0;
             let clear = f64::from(clear / (rect.height() - 2.0 * clear).max(1.0));
             let fit = |raw| {
-                let (lo, hi) = scale.map_or_else(|| fitted(raw, false), |s| (s.lo, s.hi));
+                let (lo, hi) = scale.unwrap_or_else(|| fitted(raw, false));
                 let by = (hi - lo) * clear;
                 (lo - by, hi + by)
             };
             analog_trace(ui, rect, (&c, samples.as_deref()), &view, fit, &pen, p)
         }
-        Some(Drawn::Digital { columns, .. }) => {
-            let px = 1.0 / ui.ctx().pixels_per_point();
-            let run = Run {
-                ks: answer
-                    .grid
-                    .columns_over(answer.window.start, answer.window.end),
-                ..Run::whole(&answer.grid, columns)
-            };
-            let ink = lane_ink(timebase, &view, &[run], rect, px, pen.width);
-            whole(ui, &ink, &pen, rect).collect()
+        Some(Drawn::Digital { .. }) => {
+            driven_trace(ui, rect, (answer, c), timebase, &[(rect, pen)])
+                .into_iter()
+                .map(|(_, shape)| shape)
+                .collect()
         }
         _ => Vec::new(),
     }
+}
+
+/// The wire that is channel `c` of `answer`, as `small_trace`, each of its stretches `cut` in its
+/// pen: with each shape, what it is clipped to.
+#[cfg(feature = "decode")]
+pub(crate) fn driven_trace(
+    ui: &Ui,
+    rect: Rect,
+    (answer, c): (&Answer, usize),
+    timebase: Ratio,
+    cut: &[(Rect, Pen)],
+) -> Vec<(Rect, Shape)> {
+    let Some(Drawn::Digital { columns, .. }) = answer.channels.get(c) else {
+        return Vec::new();
+    };
+    let view = View::new(answer.window.clone(), rect);
+    let px = 1.0 / ui.ctx().pixels_per_point();
+    let run = Run {
+        ks: answer
+            .grid
+            .columns_over(answer.window.start, answer.window.end),
+        ..Run::whole(&answer.grid, columns)
+    };
+    let stretches: Vec<(Rect, &Pen)> = cut.iter().map(|(clip, pen)| (*clip, pen)).collect();
+    let mut inks: Vec<(f32, Ink, Measured)> = Vec::new();
+    let mut s = Scratch::new(ui);
+    let mut out = Vec::new();
+    let draw = if cut.len() > 1 {
+        Draw::Reaching
+    } else {
+        Draw::Whole
+    };
+    for (clip, pen) in cut {
+        // A lane's geometry follows its line's width.
+        let at = inks.iter().position(|(width, ..)| *width == pen.width);
+        let at = at.unwrap_or_else(|| {
+            let ink = lane_ink(
+                timebase,
+                &view,
+                std::slice::from_ref(&run),
+                rect,
+                px,
+                pen.width,
+            );
+            let measured = Measured::of(&ink, &stretches, |p| p.width == pen.width);
+            inks.push((pen.width, ink, measured));
+            inks.len() - 1
+        });
+        let (_, ink, measured) = &inks[at];
+        meshed(&mut s, ink, measured, pen, *clip, draw);
+        for m in [&mut s.fills, &mut s.mesh] {
+            if !m.is_empty() {
+                out.push((*clip, Shape::mesh(std::mem::take(m))));
+            }
+        }
+    }
+    out
 }
 
 /// The strip: the trace's columns over the extent, stretched across `rect`, with its lost spans

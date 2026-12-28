@@ -1353,17 +1353,6 @@ pub fn add_from_list<S>(h: &mut Harness<'_, S>, words: &str) {
     h.run_steps(4);
 }
 
-/// The item `item` taken from the ⋯ menu of the item selected in the shelf.
-#[cfg(feature = "decode")]
-pub fn from_menu<S>(h: &mut Harness<'_, S>, item: &str) {
-    use egui_kittest::kittest::Queryable;
-    h.get_by_label("More for the selected item").click();
-    h.run_steps(2);
-    h.get_by_label(item).click();
-    // One frame, whose output holds what the item copied.
-    h.step();
-}
-
 /// What each analysis `labels` names takes from the decode record, in plain words, as its decoder
 /// dialog says it: each opened in turn, and closed again.
 #[cfg(feature = "decode")]

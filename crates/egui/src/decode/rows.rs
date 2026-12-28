@@ -59,6 +59,39 @@ fn lanes_of(schema: &Schema, row: usize) -> Range<usize> {
     lanes.next().map_or(0..0, |(_, lanes)| lanes)
 }
 
+/// Where the lanes of `schema`'s row `row` lie in `rect`, the row it is drawn in: about its
+/// middle, closer together where it is too low for them.
+fn lanes_in(schema: &Schema, row: usize, rect: Rect) -> impl Iterator<Item = (usize, Rect)> {
+    let lanes = lanes_of(schema, row);
+    let tall = lanes.len().saturating_sub(1) as f32 * PITCH + LANE;
+    let by = (rect.height() / tall).min(1.0);
+    let top = rect.center().y - by * tall / 2.0;
+    lanes.enumerate().map(move |(n, lane)| {
+        let y = top + by * n as f32 * PITCH;
+        let y = y..=y + by * LANE;
+        (lane, Rect::from_x_y_ranges(rect.x_range(), y))
+    })
+}
+
+/// A track's places where all it shows is its schema's first row, in `rect`: a lane under another
+/// where some of what it shows `overlap`.
+pub(crate) fn lead_in(schema: &Schema, rect: Rect, overlap: bool) -> Places {
+    let mut places = Places {
+        shown: vec![rect],
+        lanes: vec![Rect::NOTHING; schema.layout().0],
+        parts: vec![Rect::NOTHING; schema.bits_rows().len()],
+    };
+    if overlap {
+        for (lane, at) in lanes_in(schema, schema.lead, rect) {
+            places.lanes[lane] = at;
+        }
+    } else if let Some(first) = places.lanes.get_mut(lanes_of(schema, schema.lead).start) {
+        let spare = ((rect.height() - LANE) / 2.0).max(0.0);
+        *first = rect.shrink2(egui::vec2(0.0, spare));
+    }
+    places
+}
+
 /// The decode whose rows they are, and the graph's channels with the names it shows them under.
 #[derive(Clone, Copy)]
 pub(super) struct Of<'a> {
@@ -297,12 +330,8 @@ impl Laid<'_> {
             places.shown.push(rect);
             match *row {
                 Row::Decoder { row, .. } | Row::Track { row, .. } => {
-                    let lanes = lanes_of(schema, row);
-                    let tall = (lanes.len() - 1) as f32 * PITCH + LANE;
-                    let top = rect.center().y - tall / 2.0;
-                    for (n, lane) in lanes.enumerate() {
-                        let y = top + n as f32 * PITCH;
-                        places.lanes[lane] = Rect::from_x_y_ranges(rect.x_range(), y..=y + LANE);
+                    for (lane, at) in lanes_in(schema, row, rect) {
+                        places.lanes[lane] = at;
                     }
                 }
                 Row::Bits { bits, .. } => places.parts[bits] = rect,
