@@ -379,9 +379,9 @@ export class Cells {
     line.setAttribute("role", "group");
     line.setAttribute("aria-label", `${c.name}, one by one`);
     line.tabIndex = 0;
-    line.append(...c.elements.map(([n, value, at]) => {
+    line.append(...c.elements.map(([name, value, at]) => {
       const e = el("span", null, value);
-      e.append(el("small", null, String(n)));
+      e.append(el("small", null, name));
       e.title = at;
       return e;
     }));

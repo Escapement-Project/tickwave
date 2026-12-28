@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { parse } from "smol-toml";
 import type { Analysis, Waiting } from "../src/annotations.ts";
 import type { Hold } from "./decode-harness.ts";
-import { withChanged, type Aliases, type AliasState, type Analyses, type Bound, type DecodePush, type DecodeWindow, type Fetched, type ItemKey, type LaneAnswer, type ListPage, type Selected, type Shape, type SpanListed, type TextPage } from "../src/decode/protocol.ts";
+import { withChanged, type Aliases, type AliasState, type Analyses, type Bound, type DecodePush, type DecodeWindow, type Fetched, type ItemKey, type LaneAnswer, type ListPage, type Selected, type Shape, type ListAsk, type Listed, type TextPage } from "../src/decode/protocol.ts";
 import type { BindOptions } from "../src/decode/client.ts";
 
 const PAGE = "/e2e/pages/decode.html";
@@ -182,12 +182,18 @@ test("the shelf's queries: an item selected, its analysis's list, and its text",
   expect(selected.fields.length).toBeGreaterThan(0);
   expect(selected.reading).toBe(false);
   expect(await ask<Selected | null>(page, "a", "select", 0, { anchor: 1, kind: 0, disc: 0 } satisfies ItemKey)).toBeNull();
-  const list = await ask<ListPage>(page, "a", "list", 0, [], false, [0, 10]);
-  expect(list.reading).toBe(false);
-  expect(list.rows.length).toBe(Math.min(10, list.total));
+  const of: ListAsk = { analysis: 0, shows: { but: [] }, of: [READ.start, READ.end], near: { row: 0 }, seen: 10 };
+  const listed = await ask<Listed>(page, "a", "listOn", of);
+  expect(listed).toMatchObject({ state: "listed", whole: true });
+  const list = await ask<ListPage>(page, "a", "list", listed.n, [0, 10]);
+  expect(list.rows.length).toBeGreaterThan(0);
   for (const r of list.rows) expect(r.line).toContain(r.label);
+  // Of one asked for in its place there is another part, and none of a number it never had.
+  const lines = await ask<Listed>(page, "a", "listOn", { ...of, shows: { text: 0 } });
+  expect(await ask<ListPage | null>(page, "a", "list", listed.n, [0, 10])).toBeNull();
   // No reference decoder declares a text.
-  expect(await ask<TextPage>(page, "a", "text", 0, 0, [0, 10])).toMatchObject({ reading: false, total: 0, lines: [], says: "No text here.", counted: false });
+  expect(await ask<TextPage>(page, "a", "text", lines.n, [0, 10], 0)).toMatchObject({ lines: [] });
+  expect(await ask<TextPage | null>(page, "a", "text", lines.n + 1, [0, 10], 0)).toBeNull();
 });
 
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -208,9 +214,10 @@ function converted(flags: string[]): Buffer {
 /** Every item analysis 0 of recording `name` lists over its first `length` ticks, each `base` ticks
  * later on the axis. */
 async function everyItem(page: Page, name: string, length: number, base: number) {
-  await expect.poll(async () => (await ask<SpanListed>(page, name, "listSpan", 0, [0, length])).state, { timeout: 30_000 }).toBe("listed");
-  const list = await ask<ListPage>(page, name, "list", 0, [], false, [0, 5000], null, true);
-  expect(list.rows.length).toBe(list.total);
+  const of: ListAsk = { analysis: 0, shows: { but: [] }, of: [0, length], near: { row: 0 }, seen: 10 };
+  const listed = await ask<Listed>(page, name, "listOn", of);
+  expect(listed).toMatchObject({ state: "listed", whole: true });
+  const list = await ask<ListPage>(page, name, "list", listed.n, [0, 1_000_000]);
   return list.rows.map((r) => ({ key: r.key, kind: r.kind, label: r.label, condition: r.condition, start: r.start + base, end: r.end === null ? null : r.end + base }));
 }
 

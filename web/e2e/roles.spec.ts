@@ -78,7 +78,7 @@ test("a wire's roles stand under its name, or beside it on a phone and in an art
   await watchKeys(page);
   const names = ["probe", "target", "neither"];
   const labelled = names.map((n) => `${n} drives`);
-  for (const [width, query, words] of [[1280, "", names], [1280, "&style=max-width:%20700px", names], [640, "", labelled], [390, "", names], [320, "", names]] as const) {
+  for (const [width, query, words] of [[1280, "", names], [1280, "&style=max-width:%20700px", names], [640, "", labelled], [350, "", names], [320, "", names]] as const) {
     await page.setViewportSize({ width, height: 800 });
     await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}${query}`);
     const view = page.locator("#v");

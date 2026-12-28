@@ -63,9 +63,9 @@ pub(crate) struct Cell {
     pub at: Range<i64>,
     pub driver: Option<String>,
     pub fault: Option<Fault>,
-    /// Its sequence's elements, each by its number, its value and its time; and how many more it
+    /// Its sequence's elements, each by its name or number, its value and its time; and how many more it
     /// has.
-    pub elements: Vec<(usize, String, String)>,
+    pub elements: Vec<(String, String, String)>,
     pub rest: usize,
 }
 

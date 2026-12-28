@@ -8,16 +8,21 @@
 //! decode record's or else the pass's, say where a row that has an error kind holds any item: a
 //! place. The chain goes from one place to the next, and a capture whose error rows are empty
 //! derives nothing. Start reading at `Running::search_step`.
+//!
+//! The List has its rows from here too, where their chain holds more items than are decoded at
+//! once: every item it has a row of (`Running::list_rows`), and none of the bits and frames
+//! under them. It goes from place to place as the errors do.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use super::walk::Pieces;
 use super::{Lane, Listing, Running};
-use crate::find::{Expected, FOUND_AT_MOST, Finder, Match, Query, Question};
+use crate::find::{Expected, FOUND_AT_MOST, Finder, Match, Query, Question, RowsOf};
 use crate::heading;
 use crate::stretch::Stretch;
-use escapement_tickwave_decode::{Id, Item, KindId, StoppedAt, grouped};
+use crate::text::label_targets;
+use escapement_tickwave_decode::{Id, Item, KindId, StoppedAt, Store, grouped};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::readouts::format_interval;
 
@@ -39,6 +44,8 @@ pub enum SearchFor {
 
 /// A search under way, or done.
 pub struct Search {
+    /// Which it is of all there have been: one that starts over has another.
+    number: u64,
     question: Question,
     /// The one lane whose items it looks at; None for every lane's.
     lane: Option<usize>,
@@ -121,6 +128,8 @@ pub struct Group {
 /// What the next piece of a search reads (`Running::plan_search`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchPlan {
+    /// The number of the search it is for.
+    pub search: u64,
     /// The lane of the wire analysis whose chain it derives.
     pub root: usize,
     /// Where the piece ends on the axis.
@@ -185,6 +194,23 @@ impl Search {
             Of::Item(k, at) => Hit::Item(k, &self.finders[&k].found()[at]),
             Of::Note(n) => Hit::Note(n),
         }
+    }
+
+    /// The items it has of lane `k`, whole, where it is the List's.
+    pub(super) fn kept(&self, k: usize) -> Option<&Store> {
+        Some(self.finders.get(&k)?.kept())
+    }
+
+    /// Those, which it lets go of.
+    pub(super) fn take_kept(&mut self, k: usize) -> Store {
+        (self.finders.get_mut(&k)).map_or_else(Store::default, Finder::take_kept)
+    }
+
+    /// The share of its span it has looked through.
+    pub(super) fn share(&self) -> f64 {
+        let Range { start, end } = self.axis;
+        let done = self.through().saturating_sub(start) as f64;
+        (done / end.saturating_sub(start).max(1) as f64).clamp(0.0, 1.0)
     }
 
     /// How many rows there are in all.
@@ -340,7 +366,7 @@ impl Search {
         let whole = self.axis.end.saturating_sub(self.axis.start);
         match self.question {
             Question::Errors => Stretch::around_errors(lengths, whole),
-            Question::Words(_) => Stretch::of(lengths, whole),
+            Question::Words(_) | Question::Rows(..) => Stretch::of(lengths, whole),
         }
     }
 }
@@ -359,11 +385,16 @@ fn take(
     let first = piece.start == axis.start;
     let here = |i: &&Item| {
         let start = on(i.start);
-        (lane.schema.kind(i.id.kind)).is_some_and(|kind| question.asks(kind))
+        question.asks(&lane.schema, i.id.kind)
             && (piece.contains(&start)
                 || first && start < piece.start && i.end.is_none_or(|e| on(e) > piece.start))
     };
     let mut here: Vec<&Item> = items.values().filter(here).collect();
+    if matches!(question, Question::Rows(..)) {
+        let end = lane.map.first_at(piece.end);
+        here.into_iter().for_each(|item| finder.keep(item, end));
+        return;
+    }
     here.sort_unstable_by_key(|i| (i.start, i.id));
     for item in here {
         if finder.full() {
@@ -396,6 +427,15 @@ impl Running {
     pub fn find_errors(&mut self) {
         let all = 0..self.recording.length();
         self.look(SearchFor::Errors, Question::Errors, None, all, vec![]);
+    }
+
+    /// A search for `rows` over `axis`, and the items that their labels name: what the List has of a
+    /// chain too long to decode at once.
+    pub(super) fn sift(&mut self, rows: &RowsOf, axis: Range<i64>) -> Search {
+        let schema = &self.lanes[rows.lane].schema;
+        let named = label_targets(schema, |id| rows.kinds.contains(&id));
+        let question = Question::Rows(rows.clone(), named);
+        self.search_of(question, Some(rows.lane), axis, vec![])
     }
 
     /// A reader `expects` the errors that `of` holds, or does no longer: an I2C memory gives no
@@ -493,7 +533,27 @@ impl Running {
     ) {
         self.drop_search(which);
         notes.retain(|t| axis.contains(t));
+        self.searches[which as usize] = Some(self.search_of(question, lane, axis, notes));
+        // A step of the host may be behind `after_step`: what that closed is counted first, as the
+        // pass has moved past it.
+        self.tally_lanes();
+        self.search_step(which);
+    }
+
+    fn numbered(&mut self) -> u64 {
+        self.searched += 1;
+        self.searched
+    }
+
+    fn search_of(
+        &mut self,
+        question: Question,
+        lane: Option<usize>,
+        axis: Range<i64>,
+        notes: Vec<i64>,
+    ) -> Search {
         let mut s = Search {
+            number: self.numbered(),
             question,
             lane,
             axis,
@@ -510,8 +570,7 @@ impl Running {
         for root in 0..self.lanes.len() {
             self.look_through(&mut s, root);
         }
-        self.searches[which as usize] = Some(s);
-        self.search_asked(which);
+        s
     }
 
     /// Adds wire analysis lane `root`'s chain to what `s` looks through, from its start, where a
@@ -519,7 +578,7 @@ impl Running {
     fn look_through(&self, s: &mut Search, root: usize) {
         let before = s.finders.len();
         for (k, lane) in self.lanes.iter().enumerate() {
-            let asks = || lane.schema.kinds.iter().any(|kind| s.question.asks(kind));
+            let asks = || s.question.asked(&lane.schema).next().is_some();
             if lane.root == root && s.lane.is_none_or(|l| l == k) && asks() {
                 let mut finder = Finder::new(s.question.clone());
                 if matches!(s.question, Question::Errors) {
@@ -533,11 +592,11 @@ impl Running {
             return;
         }
         let from = s.axis.start;
-        // Errors wait for the counts to give a place.
+        // Only words may be anywhere: the others wait for the counts to give a place.
         let summaries = self.summary_chain(root);
         let words = matches!(s.question, Question::Words(_));
         let mut pieces = Pieces::new(root, from);
-        pieces.closed = words;
+        pieces.closed = !matches!(s.question, Question::Errors);
         s.chains.push(Chain {
             pieces,
             next: (words && !summaries).then_some(s.axis.end),
@@ -556,9 +615,11 @@ impl Running {
     /// Lets the search `which` go, its chains retired.
     pub fn drop_search(&mut self, which: SearchFor) {
         let gone = self.searches[which as usize].take();
-        for c in gone.iter().flat_map(|s| &s.chains) {
-            self.retire_piece(c);
-        }
+        gone.iter().for_each(|s| self.retire_search(s));
+    }
+
+    pub(super) fn retire_search(&mut self, s: &Search) {
+        s.chains.iter().for_each(|c| self.retire_piece(c));
     }
 
     fn retire_piece(&mut self, c: &Chain) {
@@ -567,59 +628,73 @@ impl Running {
         }
     }
 
-    /// Whether the search `which` reads no further until its host has fetched what the next piece
-    /// reads (`plan_search`). The errors don't wait while something goes before them, whose bytes
-    /// come first too.
-    pub fn search_waits(&self, which: SearchFor) -> bool {
-        self.waiting(which).is_some()
+    /// Whether a search, of a reader's, for the List's rows or for a file of them, reads no further
+    /// until its host has fetched what the next piece reads (`plan_search`).
+    pub fn search_waits(&self) -> bool {
+        self.waiting().is_some()
     }
 
-    /// The chain whose bytes to fetch next, and where the stretch it reads ends: of those that
-    /// wait, the one that has come least far.
-    fn waiting(&self, which: SearchFor) -> Option<(&Chain, i64)> {
-        let s = self.search(which)?;
-        if which == SearchFor::Errors && self.goes_before(which) {
-            return None;
-        }
-        let (until, end) = (s.until(), s.axis.end);
-        (s.chains.iter().filter(|c| c.waits() && !c.done(until, end)))
-            .min_by_key(|c| c.pieces.at)
-            .and_then(|c| Some((c, c.next?)))
+    /// Of the search a reader waits for first, its number and the chain whose bytes to fetch next,
+    /// the one that has come least far, and where the stretch that reads ends. The errors don't
+    /// wait while something goes before them, whose bytes come first too.
+    fn waiting(&self) -> Option<(u64, &Chain, i64)> {
+        let sift = (self.listing.as_ref()).and_then(|l| l.sift.as_ref());
+        let through = self.through.as_ref().map(|(_, s)| s);
+        let [find, errors] = &self.searches;
+        let errors = (errors.as_ref()).filter(|_| !self.goes_before(SearchFor::Errors));
+        let all = [sift, find.as_ref(), through, errors];
+        all.into_iter().flatten().find_map(|s| {
+            let (until, end) = (s.until(), s.axis.end);
+            let waits = (s.chains.iter()).filter(|c| c.waits() && !c.done(until, end));
+            let c = waits.min_by_key(|c| c.pieces.at)?;
+            Some((s.number, c, c.next?))
+        })
     }
 
-    /// The bytes the next piece of the search `which` reads, as `plan` gives a window's; None where
-    /// no piece waits. It reads at most `bytes` that aren't `held`, or the least a piece can where
+    /// The bytes that the next piece of a search reads, as `plan` gives a window's; None where no
+    /// piece waits. It reads at most `bytes` that aren't `held`, or the least a piece can where
     /// that is more. Where the pass is less than a piece ahead there are none, to the stretch's
     /// end: it reads right behind the pass what that has just read.
     pub fn plan_search(
         &self,
-        which: SearchFor,
         bytes: u64,
         held: impl Fn(u64, u32) -> bool,
     ) -> Result<Option<SearchPlan>, String> {
-        let Some((c, next)) = self.waiting(which) else {
+        let Some((search, c, next)) = self.waiting() else {
             return Ok(None);
         };
         let root = c.pieces.root;
         let (to, ranges) = self.plan_piece(root, c.pieces.at..next, bytes, held)?;
-        Ok(Some(SearchPlan { root, to, ranges }))
+        Ok(Some(SearchPlan {
+            search,
+            root,
+            to,
+            ranges,
+        }))
     }
 
-    /// The host has fetched what the search `which` reads of wire analysis lane `root`'s chain up
-    /// to `to` on the axis (`plan_search`): it goes on to there.
-    pub fn search_on(&mut self, which: SearchFor, root: usize, to: i64) {
-        let chains = (self.searches[which as usize].iter_mut()).flat_map(|s| &mut s.chains);
+    /// The host has fetched what the search numbered `search` reads of wire analysis lane `root`'s
+    /// chain up to `to` on the axis (`plan_search`): it goes on to there, where there still is one.
+    pub fn search_on(&mut self, search: u64, root: usize, to: i64) {
+        let sift = (self.listing.as_mut()).and_then(|l| l.sift.as_mut());
+        let through = self.through.as_mut().map(|(_, s)| s);
+        let all = (self.searches.iter_mut().flatten())
+            .chain(sift)
+            .chain(through);
+        let chains = (all.filter(|s| s.number == search)).flat_map(|s| &mut s.chains);
         for c in chains.filter(|c| c.pieces.root == root) {
             c.fetched = Some(to);
         }
-        self.search_asked(which);
+        self.tally_lanes();
+        self.searches_step();
     }
 
-    /// `search_step` at a host's word, which may come between a step and `after_step`: what that
-    /// step closed is counted first, as the pass has moved past it.
-    fn search_asked(&mut self, which: SearchFor) {
-        self.tally_lanes();
-        self.search_step(which);
+    /// After a step, or once bytes are fetched: each search goes on.
+    pub(super) fn searches_step(&mut self) {
+        self.sift_step();
+        self.rows_step();
+        self.search_step(SearchFor::Find);
+        self.search_step(SearchFor::Errors);
     }
 
     /// Looks again through wire analysis lane `root`'s chain, which the host decodes again or
@@ -629,6 +704,8 @@ impl Running {
             let Some(mut s) = self.searches[which as usize].take() else {
                 continue;
             };
+            // What a host fetches for it now is for pieces that are gone.
+            s.number = self.numbered();
             for c in s.chains.extract_if(.., |c| c.pieces.root == root) {
                 self.retire_piece(&c);
             }
@@ -647,6 +724,12 @@ impl Running {
         let Some(mut s) = self.searches[which as usize].take_if(|s| !s.over()) else {
             return;
         };
+        self.go_on(&mut s, |r| r.goes_before(which));
+        self.searches[which as usize] = Some(s);
+    }
+
+    /// Goes on with `s`, which `waits` where it is to derive no piece now.
+    pub(super) fn go_on(&mut self, s: &mut Search, waits: impl FnOnce(&Self) -> bool) {
         for c in &mut s.chains {
             let root = c.pieces.root;
             if c.summaries {
@@ -672,11 +755,11 @@ impl Running {
                     c.fetched = Some(c.pieces.at);
                 }
             }
-            self.next_place(c, s.axis.end);
+            self.next_place(c, (&s.finders, &s.question), &s.axis);
         }
         s.settle(&self.lanes, &self.expected);
         let deriving = |c: &Chain| c.pieces.deriving.is_some();
-        if !s.chains.iter().any(deriving) && !self.goes_before(which) {
+        if !s.chains.iter().any(deriving) && !waits(self) {
             let (until, end) = (s.until(), s.axis.end);
             s.chains.sort_by_key(|c| c.pieces.at);
             for c in s.chains.iter_mut().filter(|c| !c.done(until, end)) {
@@ -691,7 +774,6 @@ impl Running {
                 }
             }
         }
-        self.searches[which as usize] = Some(s);
     }
 
     /// Whether the summaries that `finders` ask for of wire analysis lane `root`'s chain are whole:
@@ -701,7 +783,7 @@ impl Running {
         lanes.filter(|l| l.root == root).all(|l| {
             l.summaries.is_some()
                 || self.host.over(l.id)
-                || !(l.schema.kinds.iter()).any(|kind| kind.summary && asked.asks(kind))
+                || !asked.asked(&l.schema).any(|kind| kind.summary)
         })
     }
 
@@ -730,13 +812,14 @@ impl Running {
 
     /// Whether something else goes before the search `which`: a window or the List's span being
     /// derived. Before the errors, whatever else a reader asked for goes too, a find or a
-    /// persistence view's walk, and the List's span even while it only waits for the pass, which a
-    /// piece would hold up.
+    /// persistence view's walk or a file of a list's rows, and the List's span even while it only
+    /// waits for the pass, which a piece would hold up.
     fn goes_before(&self, which: SearchFor) -> bool {
         self.derives_shown()
             || which == SearchFor::Errors
                 && (self.listed() == Some(Listing::Waiting)
                     || self.search(SearchFor::Find).is_some_and(|f| !f.over())
+                    || self.through.is_some()
                     || self.walk.as_ref().is_some_and(|w| !w.over()))
     }
 
@@ -744,15 +827,28 @@ impl Running {
     /// give none, `end` at most; and says where the places to derive with it end. Two are derived
     /// together unless a whole stretch between checkpoints lies between them: a derive of its own
     /// would save the second less than that, and costs a fetch.
-    fn next_place(&self, c: &mut Chain, end: i64) {
-        let (root, at) = (c.pieces.root, c.pieces.at);
+    fn next_place(
+        &self,
+        c: &mut Chain,
+        s: (&BTreeMap<usize, Finder>, &Question),
+        axis: &Range<i64>,
+    ) {
+        let (root, at, end) = (c.pieces.root, c.pieces.at, axis.end);
         if c.pieces.deriving.is_some() || c.next.is_some_and(|next| at < next) || at >= end {
             return;
         }
         c.next = None;
         let map = &self.lanes[root].map;
-        let counted = self.errors_counted(root).min(end);
-        let place = |from: i64| self.errors_place(root, from).filter(|p| p.start < counted);
+        let counted = self.places_counted(root, s).min(end);
+        let place = |from: i64| {
+            // What reaches into the span from before its start isn't counted in it.
+            let first = from == axis.start && matches!(s.1, Question::Rows(..));
+            let place = match first {
+                true => Some(from..from + 1),
+                false => self.next_counted(root, s, from),
+            };
+            place.filter(|p| p.start < counted)
+        };
         let Some(first) = place(at) else {
             c.pieces.at = at.max(counted);
             return;
@@ -789,20 +885,38 @@ impl Running {
         c.next = Some(next.min(most));
     }
 
+    /// The lanes of wire analysis lane `root`'s chain that a search of `finders` looks at.
+    fn looked_at<'a>(
+        &'a self,
+        root: usize,
+        finders: &'a BTreeMap<usize, Finder>,
+    ) -> impl Iterator<Item = &'a Lane> {
+        let lanes = finders.keys().map(|&k| &self.lanes[k]);
+        lanes.filter(move |l| l.root == root)
+    }
+
     /// The first place from `from` on in wire analysis lane `root`'s chain: a bucket of the counts
-    /// of a row that has an error kind, where that holds an item; or where an error starts that the
-    /// pass holds open, which it counts only as it closes.
-    fn errors_place(&self, root: usize, from: i64) -> Option<Range<i64>> {
-        let lanes = self.lanes.iter().filter(|l| l.root == root);
-        let places = lanes.flat_map(|l| {
+    /// of a row that has a kind asked for, where that holds an item; or where an item of one starts
+    /// that the pass holds open, which it counts only as it closes.
+    fn next_counted(
+        &self,
+        root: usize,
+        (finders, asked): (&BTreeMap<usize, Finder>, &Question),
+        from: i64,
+    ) -> Option<Range<i64>> {
+        let places = self.looked_at(root, finders).flat_map(|l| {
             let counts = l.counting(true);
-            let has = |row: usize| l.schema.kinds.iter().any(|k| k.error && k.row == row);
+            let has = |row: usize| asked.asked(&l.schema).any(|kind| kind.row == row);
+            let marked = matches!(asked, Question::Rows(rows, _) if rows.marked);
             let counted = (counts.rows().iter().enumerate())
                 .filter(move |&(_, &row)| has(row))
-                .filter_map(move |(r, _)| counts.row_nearest(r, from, true));
+                .filter_map(move |(r, _)| match marked {
+                    true => counts.mark_nearest(r, from),
+                    false => counts.row_nearest(r, from, true),
+                });
             let open = (self.host.store(l.id).items().values())
                 .filter(|i| i.end.is_none())
-                .filter(|i| l.schema.kind(i.id.kind).is_some_and(|k| k.error))
+                .filter(|i| asked.asks(&l.schema, i.id.kind))
                 .map(|i| l.map.axis_saturating(i.start))
                 .filter(move |&t| t >= from);
             counted.chain(open.map(|t| t..t.saturating_add(1)))
@@ -810,11 +924,14 @@ impl Running {
         (places.map(|p| p.start.max(from)..p.end)).min_by_key(|p| p.start)
     }
 
-    /// How far on the axis wire analysis lane `root`'s chain has counted its errors, or holds them
-    /// open: every one that starts before this.
-    fn errors_counted(&self, root: usize) -> i64 {
-        let has = |l: &Lane| l.schema.kinds.iter().any(|k| k.error);
-        let lanes = self.lanes.iter().filter(|l| l.root == root && has(l));
+    /// How far on the axis wire analysis lane `root`'s chain has counted what a search of `finders`
+    /// asks for, or holds it open: all that starts before this.
+    fn places_counted(
+        &self,
+        root: usize,
+        (finders, _): (&BTreeMap<usize, Finder>, &Question),
+    ) -> i64 {
+        let lanes = self.looked_at(root, finders);
         let counted = lanes.map(|l| match l.overview.is_some() || self.host.over(l.id) {
             true => i64::MAX,
             false => l.map.axis_saturating(self.host.start_frontier(l.id)),
@@ -899,7 +1016,7 @@ mod tests {
         CAN, SMBUS, UARTS, WIRE, bound, bound_to, connected, half_broken, opened, recorded,
         request, sample, swd, transfer, written,
     };
-    use super::super::{Asked, Change, DecodeOptions, SpanFor};
+    use super::super::{Asked, Change, DecodeOptions};
     use super::SearchFor::{Errors, Find};
     use super::*;
     use crate::text;
@@ -989,6 +1106,18 @@ inputs = { SWCLK = "SWCLK1", SWDIO = "SWDIO1" }
         r.host.step().unwrap() | r.after_step()
     }
 
+    /// Whether it is the search `which` that waits for bytes.
+    fn waits(r: &Running, which: SearchFor) -> bool {
+        (r.waiting()).is_some_and(|(n, ..)| n == r.search(which).unwrap().number)
+    }
+
+    /// Has what waits for bytes read on, as once its host has fetched them.
+    fn fetched(r: &mut Running) {
+        if let Some(plan) = r.plan_search(1 << 20, |_, _| false).unwrap() {
+            r.search_on(plan.search, plan.root, plan.to);
+        }
+    }
+
     /// The window chain deriving a piece of the search `which`.
     fn deriving(r: &Running, which: SearchFor) -> Option<WindowId> {
         let mut chains = r.search(which)?.chains.iter();
@@ -1008,13 +1137,7 @@ inputs = { SWCLK = "SWCLK1", SWDIO = "SWDIO1" }
         // The chain under way, the items it began with and those it has opened.
         let mut chain: Option<(WindowId, u64, u64)> = None;
         while !errors(r).over() {
-            if r.search_waits(Errors) {
-                let plan = r
-                    .plan_search(Errors, 1 << 20, |_, _| false)
-                    .unwrap()
-                    .unwrap();
-                r.search_on(Errors, plan.root, plan.to);
-            }
+            fetched(r);
             if let Some(id) = deriving(r, Errors)
                 && chain.is_none_or(|(was, ..)| was != id)
             {
@@ -1056,7 +1179,7 @@ inputs = { SWCLK = "SWCLK1", SWDIO = "SWDIO1" }
             if r.lanes[root].reads.is_some() {
                 continue;
             }
-            r.list_span(SpanFor::List, root, 0..rec.length()).unwrap();
+            r.list_span(root, 0..rec.length()).unwrap();
             while r.listed() != Some(Listing::Listed) {
                 assert!(step(&mut r) || r.listed() == Some(Listing::Listed));
             }
@@ -1118,9 +1241,7 @@ inputs = { SWCLK = "SWCLK1", SWDIO = "SWDIO1" }
                 r.after_step();
                 while !errors(&r).over() {
                     r.host.step().unwrap();
-                    if let Some(plan) = r.plan_search(Errors, 1 << 20, |_, _| false).unwrap() {
-                        r.search_on(Errors, plan.root, plan.to);
-                    }
+                    fetched(&mut r);
                     r.after_step();
                 }
                 assert_eq!(said(&r), every, "after {steps} steps, fetched: {fetches}");
@@ -1210,7 +1331,7 @@ inputs = { SWCLK = "SWCLK1", SWDIO = "SWDIO1" }
         let mut came = vec![];
         while !errors(&r).over() {
             assert!(step(&mut r), "it stopped short of the end");
-            assert!(deriving(&r, Errors).is_none() && !r.search_waits(Errors));
+            assert!(deriving(&r, Errors).is_none() && !waits(&r, Errors));
             came.push(errors(&r).through());
         }
         came.dedup();
@@ -1247,7 +1368,7 @@ inputs = { SWCLK = "SWCLK1", SWDIO = "SWDIO1" }
             (
                 "the List",
                 |r, all| {
-                    r.list_span(SpanFor::List, 0, all).unwrap();
+                    r.list_span(0, all).unwrap();
                 },
                 |r| r.listed() != Some(Listing::Listed),
             ),
@@ -1279,7 +1400,7 @@ inputs = { SWCLK = "SWCLK1", SWDIO = "SWDIO1" }
                         deriving(&r, Errors).is_none(),
                         "beside {what}, at step {steps}"
                     );
-                    assert!(!r.search_waits(Errors), "wants bytes beside {what}");
+                    assert!(!waits(&r, Errors), "wants bytes beside {what}");
                     step(&mut r);
                     steps += 1;
                 }
@@ -1405,7 +1526,7 @@ settings = { baud = 10000000, parity = "even" }
         let rare = Common::Words(rest[0].4.clone());
         let mut r = bound_to(&rec, WIRE, &pieces_of(u64::MAX));
         r.expect(often.clone(), true);
-        r.list_span(SpanFor::List, 0, 0..rec.length()).unwrap();
+        r.list_span(0, 0..rec.length()).unwrap();
         while r.listed() != Some(Listing::Listed) {
             assert!(step(&mut r) || r.listed() == Some(Listing::Listed));
         }
@@ -1474,7 +1595,7 @@ settings = { baud = 10000000, parity = "even" }
         let rec = opened(written(&[refused(600, polled)]), None);
         let often = Common::Words(decoded(&rec, WIRE)[0].4.clone());
         let mut r = bound_to(&rec, WIRE, &pieces_of(u64::MAX));
-        r.list_span(SpanFor::List, 0, 0..rec.length()).unwrap();
+        r.list_span(0, 0..rec.length()).unwrap();
         while r.listed() != Some(Listing::Listed) {
             assert!(step(&mut r) || r.listed() == Some(Listing::Listed));
         }
@@ -1505,7 +1626,7 @@ settings = { baud = 10000000, parity = "even" }
         let all = Common::Kind(0, id.kind);
         assert_eq!(grouped(&r), [(all.clone(), 36, false)]);
         let mut whole = bound_to(&rec, WIRE, &pieces_of(u64::MAX));
-        whole.list_span(SpanFor::List, 0, 0..rec.length()).unwrap();
+        whole.list_span(0, 0..rec.length()).unwrap();
         while whole.listed() != Some(Listing::Listed) {
             assert!(step(&mut whole) || whole.listed() == Some(Listing::Listed));
         }
@@ -1530,9 +1651,7 @@ settings = { baud = 10000000, parity = "even" }
             look_for_errors(&mut r, fetches);
             let of = |r: &Running, lane| said(r).iter().filter(|s| s.0 == lane).count();
             while of(&r, 0) < 9 || of(&r, 2) < 9 || deriving(&r, Errors).is_none() {
-                if let Some(plan) = r.plan_search(Errors, 1 << 20, |_, _| false).unwrap() {
-                    r.search_on(Errors, plan.root, plan.to);
-                }
+                fetched(&mut r);
                 assert!(step(&mut r));
             }
             let at = |r: &Running, root| {
@@ -1718,26 +1837,28 @@ settings = { baud = 10000000, parity = "even" }
         let at = |r: &Running| finding(r).chains[0].pieces.at;
         let mut pieces = 0;
         while !finding(&r).over() {
-            assert!(r.search_waits(Find));
+            assert!(waits(&r, Find));
             let from = at(&r);
-            let SearchPlan { root, to, ranges } =
-                r.plan_search(Find, 1 << 20, |_, _| false).unwrap().unwrap();
-            assert!(from < to && !ranges.is_empty());
+            let plan = r.plan_search(1 << 20, |_, _| false).unwrap().unwrap();
+            let (root, to) = (plan.root, plan.to);
+            assert!(from < to && !plan.ranges.is_empty());
             while r.host.step().unwrap() | r.after_step() {}
             assert_eq!(at(&r), from, "read before it's fetched");
-            r.search_on(Find, root, to);
-            assert_eq!(r.plan_search(Find, 1 << 20, |_, _| false).unwrap(), None);
+            r.search_on(plan.search, root, to);
+            assert_eq!(r.plan_search(1 << 20, |_, _| false).unwrap(), None);
             while r.host.step().unwrap() | r.after_step() {}
             assert!((from + 1..=to).contains(&at(&r)));
             pieces += 1;
         }
         assert!(pieces > 4, "{pieces} pieces");
         assert_eq!(matches(&r), expected);
+        let before = finding(&r).number;
         r.rebind(0, &[("turnaround".to_owned(), Setting::Int(2))])
             .unwrap();
         while r.host.step().unwrap() | r.after_step() {}
-        let f = finding(&r);
-        assert!(r.search_waits(Find) && f.through() == all.start);
+        // What was fetched for it as it was is for nothing now.
+        r.search_on(before, 0, all.end);
+        assert!(waits(&r, Find) && finding(&r).through() == all.start);
     }
 
     /// Asked for before the pass has counted a piece, a find waits for no bytes: it reads behind
@@ -1748,12 +1869,10 @@ settings = { baud = 10000000, parity = "even" }
         let mut r = bound(&rec, &pieces_of(50));
         r.fetches = true;
         r.find_matches(query("read"), Some(0), 0..rec.length(), vec![]);
-        let plan = r.plan_search(Find, 4 << 10, |_, _| false).unwrap();
-        let (root, to) = (0, rec.length());
-        let ranges = vec![];
-        assert_eq!(plan, Some(SearchPlan { root, to, ranges }));
-        r.search_on(Find, 0, rec.length());
-        assert_eq!(found(&mut r, |r| assert!(!r.search_waits(Find))).len(), 666);
+        let plan = r.plan_search(4 << 10, |_, _| false).unwrap().unwrap();
+        assert!(plan.root == 0 && plan.to == rec.length() && plan.ranges.is_empty());
+        r.search_on(plan.search, 0, rec.length());
+        assert_eq!(found(&mut r, |r| assert!(!r.search_waits())).len(), 666);
     }
 
     /// A session and its groups run on over many pieces' ends. Each is taken once, with the figures
@@ -1921,7 +2040,7 @@ settings = { baud = 10000000, parity = "even" }
             if r.lanes[root].reads.is_some() {
                 continue;
             }
-            r.list_span(SpanFor::List, root, 0..rec.length()).unwrap();
+            r.list_span(root, 0..rec.length()).unwrap();
             // On to the end of the pass, which gives a session its figures.
             while step(&mut r) || r.listed() != Some(Listing::Listed) {}
             for (k, lane) in r.lanes.iter().enumerate().filter(|(_, l)| l.root == root) {
@@ -1958,9 +2077,7 @@ settings = { baud = 10000000, parity = "even" }
         let (mut idle, mut rows, mut stretch) = (0, vec![], None);
         while !finding(r).over() {
             let more = r.host.step().unwrap();
-            if let Some(plan) = r.plan_search(Find, 1 << 20, |_, _| false).unwrap() {
-                r.search_on(Find, plan.root, plan.to);
-            }
+            fetched(r);
             let more = r.after_step() | more;
             idle = if more { 0 } else { idle + 1 };
             assert!(idle < 3, "the find stopped short of the end");

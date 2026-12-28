@@ -3,14 +3,20 @@
 // its rows itself, as A to B does (measure-list.ts).
 // It holds where every row starts and ends, and reads the rows themselves only as they come on
 // screen: the window's own rows are a slice of the whole list's, so following the window asks the
-// decode nothing.
+// decode nothing. Of a list too long for that it holds a part, the rows around those in sight, and
+// asks for the next as it is scrolled (long.ts, reel.ts).
+//
+// A row is known by a number: its place among all rows where the list has them all, else the one the
+// reel gives it, which it keeps from part to part.
 
-import type { TraceStretch } from "../decode/protocol.ts";
+import type { ListNear, TraceStretch } from "../decode/protocol.ts";
 import { lowerBound } from "../search.ts";
 import { isAbort } from "../source.ts";
 import { BESIDE_CSS, BesideRows, type Beside, type BesideRow } from "./beside.ts";
 import { download, el, held } from "./dom.ts";
 import { icon, iconButton, type IconName } from "./icons.ts";
+import type { Long } from "./long.ts";
+import { HIGHEST, Reel } from "./reel.ts";
 import { asksForMenu, placeAt, type Point } from "./menu.ts";
 
 /** A row's height, CSS pixels, and on a phone, where its trace stands under its words. */
@@ -37,6 +43,12 @@ const STILL_MS = 250;
 /** How long after its first rows came, or came afresh, a list goes on to the time it is to stand at,
  * where a search hasn't come that far and the reader hasn't scrolled it, ms. */
 const AIMED_MS = 500;
+/** How long a long list rests before its bar goes to where in it the reader is, ms. */
+const RESTS_MS = 200;
+/** The most rows in sight that are asked for while none are. */
+const FEW = 20;
+/** The most text of a long list that is copied, characters: the clipboard holds little more. */
+const COPIED_AT_MOST = 64 << 20;
 /** How long the list says it copied, ms. */
 const COPIED_MS = 2000;
 /** How far before the window's start a row is looked for that still reaches into it. */
@@ -48,6 +60,8 @@ export interface Row {
   /** Its kind's name, where the list names each row's. */
   readonly kind: string | null;
   readonly words: string | (() => Node);
+  /** Not decoded yet: it says about when it is. */
+  readonly waits?: boolean;
   /** Marked on its track. */
   readonly marked: boolean;
   /** Its mark in the colour of an error, where that isn't an error's. */
@@ -132,9 +146,15 @@ export interface ListSource {
   readonly empty: string;
   /** Whether `read` gives the rows of the window it is asked for alone. */
   readonly byWindow: boolean;
+  /** What it says of its rows where `read` gave only a part of them, which are too many. The rows it
+   * is asked for are by their places in that part. */
+  readonly long: Long | null;
+  /** Where what is selected starts, where one of its rows may be of that. */
+  readonly picked: number | null;
   /** Where each row starts, in order, then where each ends; null where there is none to list yet.
-   * `within` is the window, where only its rows are asked for. */
-  read(within: readonly [number, number] | null): Promise<Float64Array | null>;
+   * `within` is the window, where only its rows are asked for. Of too many it gives those around
+   * `near`, the first of `seen` in sight. */
+  read(within: readonly [number, number] | null, near: ListNear, seen: number): Promise<Float64Array | null>;
   rows(from: number, to: number): Promise<{ readonly rows: readonly Row[]; readonly stretch: TraceStretch | null } | null>;
   /** The row of what is selected, where it holds it. */
   selected(): Promise<number | null>;
@@ -154,12 +174,14 @@ export interface ListHost {
   /** The recording, for what stands beside each row; null before it can be drawn. */
   beside(): Beside | null;
   time(ticks: number): string;
+  /** A time known to `within` ticks. */
+  about(tick: number, within: number): string;
   /** Gives the focus back to the plot. */
   back(): void;
   shut(): void;
   /** Runs `then` once a note being written is let go. */
   leaving(then: () => void): void;
-  copy(text: string): void;
+  copy(text: string | Promise<string>): void;
   /** Where its rows start changed. */
   marked(): void;
   /** What is selected is at another of its rows, or in none. */
@@ -187,7 +209,7 @@ export const LIST_CSS = `
 .shelf .plain { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; height: 26px; padding: 0 9px; border: 1px solid var(--rule, GrayText);
   border-radius: 6px; background: none; font-size: 13px; white-space: nowrap; }
 .shelf .plain:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
-.shelf .plain[aria-pressed=true], .list .seg button[aria-pressed=true] { background: var(--ink, CanvasText); color: var(--page, Canvas); }
+.shelf .plain[aria-pressed=true], .list .sq[aria-pressed=true], .list .seg button[aria-pressed=true] { background: var(--ink, CanvasText); color: var(--page, Canvas); }
 .shelf button:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: -2px; }
 .shelf button[aria-pressed=true]:focus-visible { outline-color: var(--page, Canvas); outline-offset: -4px; }
 .list .seg { display: flex; border: 1px solid var(--rule, GrayText); border-radius: 6px; overflow: hidden; }
@@ -239,6 +261,7 @@ export const LIST_CSS = `
 .list .row .words { overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
 .list .row .kind { color: var(--ink-2, GrayText); margin-right: 8px; }
 .list .row .mark { color: var(--attention-ink, CanvasText); font-weight: 600; margin-left: 6px; }
+.list .row.waits { cursor: default; background: none; }
 .list .row[aria-selected=true] { background: var(--ink, CanvasText); color: var(--page, Canvas); }
 .list .row[aria-selected=true] :is(.time, .kind, .ic, .mark) { color: inherit; }
 .list .char:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
@@ -327,7 +350,7 @@ export class List {
   readonly #said = el("span", "said");
   readonly #scroll = el("div", "rows");
   readonly #spacer = el("div", "spacer");
-  readonly #stand = el("div", "stand");
+  readonly #instead = el("div", "stand");
   readonly #none = el("div", "none");
   /** Where each row starts, then where each ends; and the rows listed of them: all, or those the
    * window meets. */
@@ -336,7 +359,19 @@ export class List {
   #to = 0;
   #windowed = false;
   #at: readonly [number, number] = [0, 0];
-  /** The rows read, by their places in the whole list, and the pages asked for. */
+  /** What the source says of rows that are too many; and where they stand, as rows of any list do. */
+  #long: Long | null = null;
+  readonly #reel = new Reel();
+  /** What is to be in sight once the part that has it is there; and what waits for that. */
+  #goal: { readonly near: ListNear; came(there: boolean): void } | null = null;
+  /** Where the first row in sight stood when more were asked for last. */
+  #wanted = NaN;
+  /** Its rows came, and it has yet to go to where it is to stand among them. */
+  #unplaced = false;
+  #resting = 0;
+  /** All rows of a long list being read for a file. */
+  #whole: { readonly to: "copy" | "save"; readonly stop: AbortController; share: number } | null = null;
+  /** The rows read, by their numbers, and the pages asked for. */
   #rows = new Map<number, Row>();
   #asked = new Set<number>();
   #gen = 0;
@@ -398,8 +433,8 @@ export class List {
     this.#seg.setAttribute("aria-label", "Rows listed");
     this.#seg.append(span("all", "all", false), span("window", "this window", true));
     this.#setUp = plain("sliders", "Set up", "set-up", () => this.#source?.setUp?.(() => (this.#setUp.isConnected ? this.#setUp : null)));
-    this.#copy = iconButton("copy", "Copy the rows", "copy", () => void this.#copyRows());
-    this.#save = iconButton("save", "Download the rows", "save", () => void this.#saveRows());
+    this.#copy = iconButton("copy", "Copy the rows", "copy", () => void this.#output("copy"));
+    this.#save = iconButton("save", "Download the rows", "save", () => void this.#output("save"));
     this.#l1.append(this.#what, this.#field, this.#kinds, this.#asText, el("span", "gap"), this.#seg, this.#order, this.#setUp, this.#copy, this.#save, iconButton("close", "Shut the list", "shut", () => host.shut()));
     const left = this.#left;
     this.#said.setAttribute("role", "status");
@@ -416,11 +451,11 @@ export class List {
     this.#scroll.setAttribute("role", "listbox");
     this.#scroll.setAttribute("part", "list-rows");
     this.#scroll.append(this.#spacer);
-    this.#scroll.addEventListener("scroll", () => this.#draw(), { passive: true });
+    this.#scroll.addEventListener("scroll", () => this.#scrolled(), { passive: true });
     asksForMenu(this.#scroll, (at, e) => this.#menuOf(at, e));
     for (const from of [this.#scroll, this.#field]) from.addEventListener("keydown", (e) => this.#key(e));
     this.#none.setAttribute("role", "status");
-    this.el.append(this.#l1, this.#over, this.#l2, this.#below, this.#none, this.#scroll, this.#stand);
+    this.el.append(this.#l1, this.#over, this.#l2, this.#below, this.#none, this.#scroll, this.#instead);
     this.el.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
@@ -439,6 +474,7 @@ export class List {
   /** Where its rows start, for the marks over the recording. */
   get starts(): Float64Array | null {
     if (!this.#source || this.#spans.length === 0 || this.#source.stand) return null;
+    if (this.#long) return this.#long.marks;
     return this.#source.inTime ? this.#starts : (this.#sorted ??= this.#starts.slice().sort());
   }
 
@@ -463,6 +499,9 @@ export class List {
     this.#timer = 0;
     this.#gen++;
     this.#answered = false;
+    this.#whole?.stop.abort();
+    this.#reaches(false);
+    [this.#aim, this.#aimedUntil] = [null, 0];
     this.#rows.clear();
     this.#asked.clear();
     this.#windowed = false;
@@ -470,7 +509,7 @@ export class List {
     this.#stretch = null;
     this.#beside.clear();
     this.#said.textContent = "";
-    this.#hold(NONE);
+    this.#hold(NONE, null);
     this.#host.marked();
     if (!source) return;
     this.el.setAttribute("aria-label", source.name);
@@ -545,6 +584,17 @@ export class List {
     this.reload();
   }
 
+  /** What is to be the first in sight, for a list that is too long to have all its rows. */
+  #near(fresh: boolean): ListNear {
+    if (this.#goal) return this.#goal.near;
+    const [start] = this.#host.window();
+    if (!this.#answered) return { time: this.#aim?.start ?? this.#source!.picked ?? start };
+    const { base, end, top } = this.#reel;
+    // Where it isn't decoded the counts say where it is.
+    if (!fresh && this.#long && (top < base || top >= end)) return { row: Math.floor(this.#reel.before(top)) };
+    return { time: this.#top()?.start ?? start };
+  }
+
   async #load(): Promise<void> {
     const source = this.#source;
     if (!source) return;
@@ -552,7 +602,8 @@ export class List {
     const seq = ++this.#seq;
     let spans: Float64Array | null;
     try {
-      spans = await source.read(this.#windowed ? this.#host.window() : null);
+      const near = this.#near(seq >= this.#afresh);
+      spans = await source.read(this.#windowed ? this.#host.window() : null, near, Math.ceil(this.#reel.shown) || FEW);
     } catch (e) {
       if (!isAbort(e)) this.#host.fail(e);
       return;
@@ -561,20 +612,31 @@ export class List {
     // It had nothing to say yet: the first it says shows at once.
     if (spans === null) this.#refreshedAt = -REFRESH_MS;
     const now = spans ?? NONE;
-    const grew = this.#answered && seq < this.#afresh && grewFrom(this.#spans, now);
-    if (seq >= this.#afresh) this.#afresh = Infinity;
+    const { long } = source;
+    const again = seq >= this.#afresh;
+    if (again) this.#afresh = Infinity;
+    if (this.#answered && !again && now.length > 0 && (long || this.#long)) {
+      this.#turn(now, long);
+      this.#host.marked();
+      await this.#select();
+      if (source !== this.#source) return;
+      this.render();
+      this.#reaches(true);
+      return;
+    }
+    const grew = this.#answered && !again && !long && !this.#long && grewFrom(this.#spans, now);
     const aimed = performance.now() < this.#aimedUntil && this.#scroll.scrollTop === this.#put;
     const first = this.#spans.length === 0;
     if (!grew) {
-      if (!this.#answered) this.#aim = null;
-      else if (!aimed) this.#aim = this.#top();
+      if (this.#answered && !aimed) this.#aim = this.#top();
       this.#gen++;
       this.#asked.clear();
       this.#beside.clear();
       this.#selected = this.#active = null;
-      for (const i of this.#rows.keys()) if (i >= now.length / 2) this.#rows.delete(i);
+      if (long || this.#long) this.#rows.clear();
+      else for (const i of this.#rows.keys()) if (i >= now.length / 2) this.#rows.delete(i);
     } else if (now.length > this.#spans.length) this.#asked.delete(Math.floor(this.#spans.length / 2 / PAGE));
-    this.#hold(now);
+    this.#hold(now, long);
     this.#host.marked();
     // One that is selected may be among those that came.
     if (!grew || this.#selected === null) await this.#select();
@@ -584,14 +646,74 @@ export class List {
     else if (!grew || first) this.#aimedUntil = performance.now() + AIMED_MS;
     this.render();
     if (this.#answered && (!grew || aimed)) this.#toAim();
+    if (spans !== null) this.#reaches(true);
   }
 
-  /** Takes `spans` as the rows there are. */
-  #hold(spans: Float64Array): void {
+  /** Takes `spans` as the rows there are: a part of them where they are `long`. */
+  #hold(spans: Float64Array, long: Long | null): void {
     this.#spans = spans;
     this.#starts = spans.subarray(0, spans.length / 2);
     this.#sorted = null;
+    this.#long = long;
+    [this.#wanted, this.#unplaced] = [NaN, true];
+    if (long) this.#reel.take(long.part, null);
     this.#slice();
+  }
+
+  /** Takes another part of the rows it has, or all of them: those of the part before that are in it
+   * keep their numbers, and what is in sight stays there. */
+  #turn(spans: Float64Array, long: Long | null): void {
+    const reel = this.#reel;
+    const n = spans.length / 2;
+    const [had, now] = [this.#spans, spans.subarray(0, n)];
+    const [was, { base, end }] = [this.#starts, reel];
+    // By one that both have, the nearest to the first in sight.
+    const at = Math.max(0, Math.min(was.length - 1, Math.floor(reel.top) - base));
+    const tick = Math.max(now[0], Math.min(now[n - 1], was[at]));
+    const [i, j] = [lowerBound(now, tick), lowerBound(was, tick)];
+    const kept = was[j] === now[i] ? j - i : null;
+    const part = long?.part ?? { length: n, before: 0, counted: n, after: 0, exact: true };
+    if (reel.take(part, kept)) {
+      for (const u of this.#rows.keys()) {
+        const [to, from] = [u - reel.base, u - base];
+        const same = to >= 0 && to < n && from >= 0 && from < was.length && spans[to] === had[from] && spans[n + to] === had[was.length + from];
+        if (!same) this.#rows.delete(u);
+      }
+    } else {
+      const to = (u: number | null) => (u === null || kept === null ? null : u - base - kept + reel.base);
+      [this.#selected, this.#active] = [to(this.#selected), to(this.#active)];
+      this.#rows.clear();
+      this.#clearRows();
+    }
+    this.#gen++;
+    this.#asked.clear();
+    [this.#spans, this.#starts, this.#sorted, this.#long] = [spans, now, null, long];
+    this.#slice();
+    // What is in sight may still be in none of it, where the counts led another way.
+    if (reel.base !== base || reel.end !== end) this.#wanted = NaN;
+  }
+
+  /** Has the part of a long list that `near` is in: whether that came, or another was sought. */
+  #reach(near: ListNear): Promise<boolean> {
+    this.#reaches(false);
+    return new Promise((came) => {
+      this.#goal = { near, came };
+      void this.#load();
+    });
+  }
+
+  #reaches(there: boolean): void {
+    const goal = this.#goal;
+    this.#goal = null;
+    goal?.came(there);
+  }
+
+  /** Asks for the rows after those there are, or before them, as what is in sight nears their end. */
+  #want(): void {
+    const { wants, top, shown } = this.#reel;
+    if (!wants || this.#unplaced || Math.abs(top - this.#wanted) < Math.max(1, shown / 2)) return;
+    this.#wanted = top;
+    this.reload();
   }
 
   /** The rows listed: all, or those the window meets. */
@@ -599,13 +721,34 @@ export class List {
     const n = this.#starts.length;
     this.#at = this.#host.window();
     [this.#from, this.#to] = [0, n];
-    if (!this.#windowed) return;
-    const [start, end] = this.#at;
-    this.#to = lowerBound(this.#starts, end);
-    let from = lowerBound(this.#starts, start);
-    // A row may start before the window and reach in: a long one before short ones, too.
-    for (let i = from - 1; i >= Math.max(0, from - REACH); i--) if (this.#spans[n + i] > start) from = i;
-    this.#from = Math.min(from, this.#to);
+    // A part has the window's alone where they are asked for.
+    if (this.#long) return;
+    if (this.#windowed) {
+      const [start, end] = this.#at;
+      this.#to = lowerBound(this.#starts, end);
+      let from = lowerBound(this.#starts, start);
+      // A row may start before the window and reach in: a long one before short ones, too.
+      for (let i = from - 1; i >= Math.max(0, from - REACH); i--) if (this.#spans[n + i] > start) from = i;
+      this.#from = Math.min(from, this.#to);
+    }
+    const length = this.#total;
+    this.#reel.take({ length, before: 0, counted: length, after: 0, exact: true }, null);
+  }
+
+  /** The number of the first row that starts at `tick` or after it, among those there are. */
+  #find(tick: number): number {
+    return this.#first + lowerBound(this.#starts, tick);
+  }
+
+  /** The number of the first row there is. */
+  get #first(): number {
+    return this.#long ? this.#reel.base : 0;
+  }
+
+  /** Has the row at place `top` the first in sight, as far as the list goes. */
+  #stand(top: number): void {
+    this.#scroll.scrollTop = this.#reel.to(top);
+    this.#reel.is(this.#scroll.scrollTop);
   }
 
   #take(windowed: boolean): void {
@@ -617,7 +760,8 @@ export class List {
       return;
     }
     this.#slice();
-    if (at) this.#scroll.scrollTop = this.#place(lowerBound(this.#starts, at.start)) * this.#height;
+    this.#size();
+    if (at) this.#stand(this.#place(this.#find(at.start)));
     this.render();
   }
 
@@ -633,30 +777,40 @@ export class List {
       const now = this.#host.window();
       // Rows are decoded for one window at a time: for the one it comes to rest at.
       if (byWindow && (now[0] !== start || now[1] !== end)) return this.follow();
-      if (byWindow) return void this.#load();
+      if (byWindow) {
+        this.#afresh = this.#seq + 1;
+        return void this.#load();
+      }
       const at = this.#top();
       this.#slice();
-      if (at) this.#scroll.scrollTop = this.#place(lowerBound(this.#starts, at.start)) * this.#height + at.off;
+      this.#size();
+      if (at) this.#stand(this.#place(this.#find(at.start)) + at.off);
       this.render();
     }, byWindow ? STILL_MS : REFRESH_MS);
   }
 
-  /** The first row on screen: when it starts, and how much of it is scrolled away. */
+  /** The first row on screen: when it starts, about where it isn't there, and how much of it is
+   * scrolled away, of its height. */
   #top(): { readonly start: number; readonly off: number } | null {
-    const h = this.#height;
-    const p = Math.floor(this.#scroll.scrollTop / h);
+    const { top } = this.#reel;
+    const p = Math.floor(top);
     // In another order than that of time a row is known by its place alone.
-    if (this.#source?.inTime === false) return { start: p, off: this.#scroll.scrollTop - p * h };
+    if (this.#source?.inTime === false) return { start: p, off: top - p };
+    if (this.#long) {
+      const start = this.#starts[p - this.#reel.base];
+      return start === undefined ? { start: Math.floor(this.#long.when(this.#reel.before(p))[0]), off: 0 } : { start, off: top - p };
+    }
     const start = this.#starts[this.#index(p)];
-    return p < (this.#source?.fixed.length ?? 0) || start === undefined ? null : { start, off: this.#scroll.scrollTop - p * h };
+    return p < (this.#source?.fixed.length ?? 0) || start === undefined ? null : { start, off: top - p };
   }
 
-  /** The row at place `p` among those listed, by its place in the whole list, and back. */
+  /** The number of the row at place `p` among those listed, and back: a long list's are the same. */
   #index(p: number): number {
-    return p - (this.#source?.fixed.length ?? 0) + this.#from;
+    return this.#long ? p : p - (this.#source?.fixed.length ?? 0) + this.#from;
   }
 
   #place(i: number): number {
+    if (this.#long) return i;
     return Math.max(this.#from, Math.min(this.#to, i)) - this.#from + (this.#source?.fixed.length ?? 0);
   }
 
@@ -664,9 +818,20 @@ export class List {
     return (this.#source?.fixed.length ?? 0) + this.#to - this.#from;
   }
 
-  /** The place of what is selected among its rows, and how many they are. */
+  /** The places there are rows at, from the first to one past the last, as far as the counts know. */
+  get #places(): readonly [number, number] {
+    return this.#long ? [Math.round(this.#reel.least), Math.round(this.#reel.most)] : [0, this.#total];
+  }
+
+  /** The place of what is selected among its rows, and how many they are, where that is known. */
   get place(): readonly [number, number] | null {
-    return this.#selected === null || this.#starts.length === 0 ? null : [this.#selected + 1, this.#starts.length];
+    if (this.#selected === null || this.#starts.length === 0 || this.#long?.part.exact === false) return null;
+    return [this.#selected + 1, this.#long ? this.#reel.total : this.#starts.length];
+  }
+
+  /** Whether what is selected is one of its rows. */
+  get holds(): boolean {
+    return this.#selected !== null && this.#starts.length > 0;
   }
 
   /** Another item is selected, by no row of this list: it has no place until it is found here. */
@@ -678,7 +843,10 @@ export class List {
   /** Stands at the first row that starts at `tick` or after it. */
   aim(tick: number): void {
     [this.#aim, this.#aimedUntil] = [{ start: tick, off: 0 }, performance.now() + AIMED_MS];
-    this.#toAim();
+    // Its first read may be out already, for another time.
+    if (!this.#answered) void this.#load();
+    else if (this.#long?.has(tick) === false) void this.#reach({ time: tick }).then((there) => there && this.#toAim());
+    else this.#toAim();
   }
 
   /** Puts the list where it stood, or as it opens, at the time one is looking at: at the row of what
@@ -686,24 +854,20 @@ export class List {
   #toAim(): void {
     const aim = this.#aim;
     const inTime = this.#source?.inTime !== false;
-    if (aim) this.#scroll.scrollTop = (inTime ? this.#place(lowerBound(this.#starts, aim.start)) : aim.start) * this.#height + aim.off;
+    this.#unplaced = false;
+    if (aim) this.#stand((inTime ? this.#place(this.#find(aim.start)) : aim.start) + aim.off);
     else if (this.#selected !== null) this.#scrollTo(this.#place(this.#selected), true);
-    else if (!inTime) this.#scroll.scrollTop = 0;
-    else {
-      const first = lowerBound(this.#starts, this.#host.window()[0]);
-      this.#scroll.scrollTop = Math.max(0, this.#place(first) - 1) * this.#height;
-    }
+    else if (!inTime) this.#stand(0);
+    else this.#stand(this.#place(this.#find(this.#host.window()[0])) - 1);
     this.#put = this.#scroll.scrollTop;
     this.#draw();
   }
 
   #scrollTo(p: number, middle: boolean): void {
-    const s = this.#scroll;
-    const h = this.#height;
-    const top = p * h;
-    if (middle) s.scrollTop = Math.max(0, top - (s.clientHeight - h) / 2);
-    else if (top < s.scrollTop) s.scrollTop = top;
-    else if (top + h > s.scrollTop + s.clientHeight) s.scrollTop = top + h - s.clientHeight;
+    const { top, shown } = this.#reel;
+    if (middle) this.#stand(p - Math.max(0, shown - 1) / 2);
+    else if (p < top) this.#stand(p);
+    else if (p + 1 > top + shown) this.#stand(p + 1 - shown);
   }
 
   /** What is selected is another: its row is marked, and the list stays where it is. */
@@ -719,17 +883,21 @@ export class List {
    * stood, unless it was scrolled since. */
   toSelected(): () => void {
     const s = this.#scroll;
-    const was = s.scrollTop;
+    const was = this.#reel.top;
     let put: number | null = null;
-    void this.#select().then(() => {
+    const bring = async (): Promise<void> => {
+      await this.#select();
+      const picked = this.#source?.picked ?? null;
+      if (this.#selected === null && picked !== null && this.#long?.has(picked) === false) await this.#reach({ time: picked });
       if (this.#selected === null || s.clientHeight === 0) return;
       this.#scrollTo(this.#place(this.#selected), false);
       put = s.scrollTop;
       this.#draw();
-    });
+    };
+    void bring();
     return () => {
       if (s.scrollTop !== put) return;
-      s.scrollTop = was;
+      this.#stand(was);
       this.#draw();
     };
   }
@@ -753,7 +921,7 @@ export class List {
     try {
       const row = await source.selected();
       if (source !== this.#source || seq !== this.#selecting) return;
-      this.#selected = row;
+      this.#selected = row === null ? null : this.#first + row;
       this.#host.placed();
     } catch (e) {
       if (!isAbort(e)) this.#host.fail(e);
@@ -768,13 +936,14 @@ export class List {
     if (!s) return;
     this.#renderHead(s);
     const { stand } = s;
-    const none = stand === null && this.#answered && this.#total === 0;
-    this.#stand.hidden = stand === null;
+    // Of rows that are being read again, as of another kind, there is no telling yet.
+    const none = stand === null && this.#answered && this.#total === 0 && this.#afresh === Infinity;
+    this.#instead.hidden = stand === null;
     this.#scroll.hidden = stand !== null || none;
     this.#none.hidden = !none;
     this.#scroll.classList.toggle("astext", s.asText?.on === true);
-    if (stand && this.#stand.firstChild !== stand) this.#stand.replaceChildren(stand);
-    else if (!stand && this.#stand.firstChild) this.#stand.replaceChildren();
+    if (stand && this.#instead.firstChild !== stand) this.#instead.replaceChildren(stand);
+    else if (!stand && this.#instead.firstChild) this.#instead.replaceChildren();
     if (none) this.#renderNone(s);
     if (this.#scroll.hidden) this.#clearRows();
     this.#size();
@@ -828,6 +997,13 @@ export class List {
     const none = s.file === null;
     this.#copy.hidden = this.#save.hidden = none;
     this.#copy.disabled = this.#save.disabled = this.#total === 0 && s.stand === null;
+    for (const [b, to, does, stops] of [[this.#copy, "copy", "Copy the rows", "Stop copying"], [this.#save, "save", "Download the rows", "Stop saving"]] as const) {
+      const on = this.#whole?.to === to;
+      if (b.ariaPressed === (on ? "true" : null)) continue;
+      b.ariaPressed = on ? "true" : null;
+      b.title = on ? stops : does;
+      b.setAttribute("aria-label", b.title);
+    }
     const chips = s.chips;
     this.#l2.hidden = (!s.windowed || s.stand !== null) && chips.length === 0;
     const says = JSON.stringify(chips.map((c) => [c.says, c.expects?.on, c.figure !== undefined]));
@@ -894,11 +1070,13 @@ export class List {
   /** How many rows it lists, of how many. */
   #renderCount(s: ListSource): void {
     const n = (v: number) => v.toLocaleString("en-US");
-    const all = Math.max(s.count ?? 0, this.#starts.length);
+    const long = this.#long;
+    const all = Math.max(s.count ?? 0, long ? 0 : this.#starts.length);
     const { tally, halt } = s;
     const narrowed = tally ? tally.narrowed !== null : s.chips.some((c) => c.on && c.figure === undefined);
-    const shown = this.#to - this.#from;
-    const says = JSON.stringify([this.#windowed, narrowed, all, shown, s.done, s.says, s.stand === null, s.fixed.length > 0, this.#answered, tally, halt?.stopped]);
+    const shown = long ? this.#reel.total : this.#to - this.#from;
+    const done = this.#whole?.share ?? s.done;
+    const says = JSON.stringify([this.#windowed, narrowed, all, shown, long?.counts, done, s.done, s.says, s.stand === null, s.fixed.length > 0, this.#answered, tally, halt?.stopped]);
     if (this.#count.dataset.says === says) return;
     this.#count.dataset.says = says;
     const parts: (Node | string)[] = [];
@@ -906,6 +1084,12 @@ export class List {
       const { lead, n: count, tail } = tally;
       parts.push(lead, el("b", null, n(count)), el("span", s.done === null ? null : "so-far", `${tail} `));
       if (narrowed) parts.push(this.#more);
+    } else if (long) {
+      // Of rows counted with others, or of a window's of them all, it says what is known.
+      const count = [el("b", null, n(shown)), long.counts === "bytes" ? " bytes" : ""];
+      const of = this.#windowed && long.counts === "rows" && all > shown ? ` of ${n(all)}` : "";
+      if (this.#windowed) parts.push(...(long.counts ? [...count, `${of} in this window `] : ["rows in this window "]), this.#more);
+      else if (long.counts) parts.push(...(long.counts === "rows" && s.done === null ? ["all "] : []), ...count, ...(s.done === null ? [] : [el("span", "so-far", " so far ")]));
       // Where only a time or a channel was found, those rows say it all.
     } else if (s.stand === null && (this.#answered || (s.count !== null && !this.#windowed)) && !(all === 0 && s.fixed.length > 0)) {
       if (this.#windowed) {
@@ -919,10 +1103,10 @@ export class List {
         parts.push(this.#more);
       }
     }
-    if (s.done !== null) {
+    if (done !== null) {
       const meter = el("span", "meter");
-      meter.style.setProperty("--done", `${s.done * 100}%`);
-      parts.push(meter, `${halt?.stopped ? "stopped at " : ""}${Math.floor(s.done * 100)} %`);
+      meter.style.setProperty("--done", `${done * 100}%`);
+      parts.push(meter, `${halt?.stopped ? "stopped at " : ""}${Math.floor(done * 100)} %`);
     }
     if (halt) {
       const press = halt.stopped ? "Read on" : "Stop";
@@ -967,38 +1151,77 @@ export class List {
 
   /** The rows' room: that of as many as there will be, before they are read. */
   #size(): void {
-    const rows = this.#answered ? this.#total : Math.max(this.#total, this.#source?.count ?? 0);
-    const height = `${rows * this.#height}px`;
-    if (this.#spacer.style.height !== height) this.#spacer.style.height = height;
+    const reel = this.#reel;
+    reel.size(this.#height, this.#scroll.clientHeight);
+    const rows = Math.max(this.#total, this.#source?.count ?? 0);
+    const height = `${this.#answered ? reel.room : Math.min(HIGHEST, rows * this.#height)}px`;
+    if (this.#spacer.style.height === height) return;
+    const { top } = reel;
+    this.#spacer.style.height = height;
+    // In a room of another height the bar says the same place elsewhere.
+    if (this.#long && this.#answered && this.#scroll.clientHeight > 0) this.#stand(top);
   }
 
   /** The places on screen, from the first to one past the last. */
   #onScreen(): [number, number] {
+    const [least, most] = this.#places;
+    const first = Math.max(least, Math.floor(this.#reel.top));
+    return [first, Math.min(most, first + Math.ceil(this.#scroll.clientHeight / this.#height) + 1)];
+  }
+
+  #scrolled(): void {
+    this.#draw();
+    if (!this.#long) return;
+    clearTimeout(this.#resting);
     const { scrollTop, clientHeight } = this.#scroll;
-    const first = Math.max(0, Math.floor(scrollTop / this.#height));
-    return [first, Math.min(this.#total, first + Math.ceil(clientHeight / this.#height) + 1)];
+    // At an end of the room, but not of the list, nothing more would scroll.
+    if (scrollTop <= 0 || scrollTop + clientHeight >= this.#reel.room - 1) this.#settle();
+    else this.#resting = window.setTimeout(() => this.#settle(), RESTS_MS);
+  }
+
+  /** Has the bar say where in a long list the reader is; no row moves on screen. */
+  #settle(): void {
+    if (!this.#long || this.#scroll.clientHeight === 0) return;
+    const to = this.#reel.settles();
+    if (to === null) return;
+    this.#scroll.scrollTop = to;
+    this.#reel.is(this.#scroll.scrollTop);
+    this.#draw();
   }
 
   #draw(): void {
     const s = this.#source;
     if (!s || this.#scroll.hidden) return;
+    if (this.#scroll.clientHeight > 0) this.#reel.scrolled(this.#scroll.scrollTop);
     const [p0, p1] = this.#onScreen();
     const fixed = s.fixed;
     const seen = new Set<string>();
     for (let p = p0; p < p1; p++) {
       const i = this.#index(p);
-      const row = fixed[p] ?? this.#rows.get(i);
+      const row = (this.#long ? undefined : fixed[p]) ?? this.#rows.get(i) ?? this.#waiting(i);
       if (!row) continue;
-      const key = p < fixed.length ? `f${p}` : String(i);
+      const key = this.#keyAt(p);
       seen.add(key);
-      this.#drawRow(key, row, p, p >= fixed.length && i === this.#selected);
+      this.#drawRow(key, row, p, !key.startsWith("f") && i === this.#selected);
     }
     for (const key of [...this.#drawn.keys()]) if (!seen.has(key)) this.#drop(key);
-    const active = this.#active !== null && this.#active < this.#total ? this.#drawn.get(this.#keyAt(this.#active)) : undefined;
+    const active = this.#active === null ? undefined : this.#drawn.get(this.#keyAt(this.#active));
     if (active) this.#scroll.setAttribute("aria-activedescendant", active.el.id);
     else this.#scroll.removeAttribute("aria-activedescendant");
-    if (p1 > fixed.length) this.#ask(this.#index(Math.max(p0, fixed.length)), this.#index(p1));
+    if (this.#long) {
+      const { base, end } = this.#reel;
+      if (p0 < end && p1 > base) this.#ask(Math.max(p0, base), Math.min(p1, end));
+      if (this.#answered && this.#scroll.clientHeight > 0) this.#want();
+    } else if (p1 > fixed.length) this.#ask(this.#index(Math.max(p0, fixed.length)), this.#index(p1));
     this.#later();
+  }
+
+  /** What stands for row `u` of a long list where that isn't decoded yet: about when it is. */
+  #waiting(u: number): Row | null {
+    const { base, end } = this.#reel;
+    if (!this.#long || (u >= base && u < end)) return null;
+    const time = this.#host.about(...this.#long.when(this.#reel.before(u)));
+    return { icon: null, time, kind: null, words: "", waits: true, marked: false, said: `about ${time}, not decoded yet`, start: 0, end: 0, pick() {} };
   }
 
   /** The traces are drawn after the rows, in a frame of their own: a row's words never wait. */
@@ -1021,12 +1244,13 @@ export class List {
     if (this.el.classList.toggle("traced", on)) this.#widths();
     if (!on || this.#stretch === null || this.#trace < 1) return;
     const rows: BesideRow[] = [];
-    for (const [key, d] of this.#drawn) if (d.beside) rows.push({ key, start: d.row.start, end: d.row.end, ...d.beside });
+    // Its number may come to be another item's in a long list, not that and its start.
+    for (const [key, d] of this.#drawn) if (d.beside) rows.push({ key: `${key} ${d.row.start}`, start: d.row.start, end: d.row.end, ...d.beside });
     this.#beside.show(rows, this.#stretch, this.#trace, this.#narrow ? TALL_ROW_TRACE : TRACE, (t) => this.#host.time(t));
   }
 
   #keyAt(p: number): string {
-    return p < (this.#source?.fixed.length ?? 0) ? `f${p}` : String(this.#index(p));
+    return !this.#long && p < (this.#source?.fixed.length ?? 0) ? `f${p}` : String(this.#index(p));
   }
 
   #drawRow(key: string, row: Row, p: number, selected: boolean): void {
@@ -1038,7 +1262,7 @@ export class List {
       d = undefined;
     }
     if (!d) {
-      const beside = key.startsWith("f") || this.#source?.asText?.on ? null : { value: el("span", "value figures"), canvas: this.#canvases.pop() ?? el("canvas", null) };
+      const beside = key.startsWith("f") || row.waits || this.#source?.asText?.on ? null : { value: el("span", "value figures"), canvas: this.#canvases.pop() ?? el("canvas", null) };
       d = { row, el: this.#made(row, key), beside };
       if (beside) d.el.append(beside.value, beside.canvas);
       this.#drawn.set(key, d);
@@ -1046,18 +1270,18 @@ export class List {
     }
     d.row = row;
     const { el: e } = d;
-    const top = `translateY(${p * this.#height}px)`;
-    if (e.style.transform !== top) {
-      e.style.transform = top;
-      e.setAttribute("aria-posinset", String(p + 1));
-    }
-    e.setAttribute("aria-setsize", String(this.#total));
+    const top = `translateY(${this.#reel.y(p)}px)`;
+    if (e.style.transform !== top) e.style.transform = top;
+    const known = this.#long?.part.exact !== false;
+    if (known) e.setAttribute("aria-posinset", String(p + 1));
+    else e.removeAttribute("aria-posinset");
+    e.setAttribute("aria-setsize", String(!known ? -1 : this.#long ? this.#reel.total : this.#total));
     e.setAttribute("aria-selected", String(selected));
     e.classList.toggle("active", p === this.#active);
   }
 
   #made(row: Row, key: string): HTMLElement {
-    const e = el("div", row.icon === "errors" || row.fault ? "row fault" : "row");
+    const e = el("div", row.waits ? "row waits" : row.icon === "errors" || row.fault ? "row fault" : "row");
     e.id = `list-row-${key}`;
     e.setAttribute("role", "option");
     e.setAttribute("aria-label", row.said);
@@ -1071,6 +1295,7 @@ export class List {
     }
     if (typeof row.words === "string") words.title = row.words;
     e.append(row.icon ? icon(row.icon) : el("span", null), el("span", "time figures", row.time), words);
+    if (row.waits) return e;
     e.addEventListener("click", () => {
       this.#active = this.#placeOf(key);
       this.#pick(this.#drawn.get(key)?.row ?? row, key);
@@ -1109,9 +1334,11 @@ export class List {
     for (let page = Math.floor(from / PAGE); page * PAGE < to; page++) {
       if (this.#asked.has(page)) continue;
       this.#asked.add(page);
-      const start = page * PAGE;
-      const end = Math.min(start + PAGE, this.#starts.length);
-      void source.rows(start, end).then(
+      // By their numbers, of which the source knows the place in what is there.
+      const base = this.#first;
+      const start = Math.max(page * PAGE, base);
+      const end = Math.min((page + 1) * PAGE, base + this.#starts.length);
+      void source.rows(start - base, end - base).then(
         (got) => {
           if (source !== this.#source || gen !== this.#gen) return;
           got?.rows.forEach((row, k) => this.#rows.set(start + k, row));
@@ -1146,7 +1373,9 @@ export class List {
     this.#measure();
     if (this.#wrap()) this.reload(true);
     else {
+      const { top } = this.#reel;
       this.#size();
+      if (this.#scroll.clientHeight > 0) this.#stand(top);
       this.#draw();
     }
   }
@@ -1209,55 +1438,94 @@ export class List {
     if (e.ctrlKey || e.metaKey || e.altKey || this.#total === 0 || this.#scroll.hidden) return;
     const page = Math.max(1, Math.floor(this.#scroll.clientHeight / this.#height) - 1);
     const taken = this.#active ?? (this.#selected === null ? null : this.#place(this.#selected));
-    const first = this.#first();
+    const first = this.#firstTaken();
+    const [least, most] = this.#places;
     const at = taken ?? first - (e.key === "ArrowUp" ? -1 : 1);
     const inField = e.target === this.#source?.field;
     const to = e.key === "ArrowDown" ? at + 1
       : e.key === "ArrowUp" ? at - 1
       : e.key === "PageDown" ? at + page
       : e.key === "PageUp" ? at - page
-      : e.key === "Home" && !inField ? 0
-      : e.key === "End" && !inField ? this.#total - 1
+      : e.key === "Home" && !inField ? least
+      : e.key === "End" && !inField ? most - 1
       : null;
     if (e.key === "Enter") {
       const p = taken ?? first;
       const key = this.#keyAt(p);
       const row = this.#drawn.get(key)?.row ?? this.#rows.get(this.#index(p));
-      if (row) this.#pick(row, key);
+      if (row && !row.waits) this.#pick(row, key);
     } else if (to === null) return;
+    else if (to === least && e.key === "Home") void this.#toEnd(0);
+    else if (to === most - 1 && e.key === "End") void this.#toEnd(1);
     else {
-      this.#active = Math.max(0, Math.min(this.#total - 1, to));
+      this.#active = Math.max(least, Math.min(most - 1, to));
       this.#scrollTo(this.#active, false);
       this.#draw();
     }
     e.preventDefault();
   }
 
+  /** Goes to the first row, or the last with 1: a long list has the part with it first, as only that
+   * says where its rows end. */
+  async #toEnd(end: 0 | 1): Promise<void> {
+    const { before = 0, after = 0 } = this.#long?.part ?? {};
+    if ((end ? after : before) > 0 && !(await this.#reach({ row: end ? this.#reel.total : 0 }))) return;
+    const [least, most] = this.#places;
+    this.#active = end ? most - 1 : least;
+    this.#scrollTo(this.#active, false);
+    this.#draw();
+  }
+
   /** The place a key goes to while no row is taken: the first in sight, or the first of them that
    * starts in the window. */
-  #first(): number {
-    const { scrollTop, clientHeight } = this.#scroll;
-    const top = Math.min(this.#total - 1, Math.ceil(scrollTop / this.#height));
-    if (top < (this.#source?.fixed.length ?? 0)) return top;
+  #firstTaken(): number {
+    const reel = this.#reel;
+    const top = Math.min(this.#places[1] - 1, Math.ceil(reel.top));
+    if (!this.#long && top < (this.#source?.fixed.length ?? 0)) return top;
     if (this.#source?.inTime === false) return top;
-    const p = this.#place(lowerBound(this.#starts, this.#host.window()[0]));
-    return p < this.#total && p * this.#height < scrollTop + clientHeight ? Math.max(top, p) : top;
+    const [start] = this.#host.window();
+    if (this.#long?.has(start) === false) return top;
+    const p = this.#place(this.#find(start));
+    return p < this.#places[1] && p < reel.top + reel.shown ? Math.max(top, p) : top;
   }
 
   /** Picks the row after, or before, the one selected; with none selected, the first from tick `at`
    * or from the window's start on, or the last before it. Whether there is one. */
-  async step(by: 1 | -1, at: number | null = null): Promise<boolean> {
+  step(by: 1 | -1, at: number | null = null): Promise<boolean> {
+    // One after the other: the next goes on from the row this one comes to.
+    const step = this.#stepping.catch(() => {}).then(() => this.#step(by, at));
+    this.#stepping = step;
+    return step;
+  }
+
+  #stepping: Promise<unknown> = Promise.resolve();
+
+  async #step(by: 1 | -1, at: number | null): Promise<boolean> {
     const source = this.#source;
     if (!source || source.stand || this.#starts.length === 0) return false;
-    const first = () => (source.inTime ? lowerBound(this.#starts, at ?? this.#host.window()[0]) : 0);
-    const from = this.#selected ?? first() - (by > 0 ? 1 : 0);
-    const i = from + by;
-    if (i < 0 || i >= this.#starts.length) return true;
-    const page = this.#rows.get(i) ? null : await source.rows(i, i + 1);
+    const from = at ?? this.#host.window()[0];
+    const first = () => (source.inTime ? this.#find(from) : 0);
+    const next = () => (this.#selected ?? first() - (by > 0 ? 1 : 0)) + by;
+    const ends = () => [this.#first, this.#first + this.#starts.length];
+    const long = this.#long;
+    if (long && this.#selected === null && !long.has(from) && !(await this.#reach({ time: from }))) return true;
+    let i = next();
+    if (this.#long) {
+      // The next one may be in the next part.
+      const { before, after } = this.#long.part;
+      const [least, most] = ends();
+      if ((i < least && before > 0) || (i >= most && after > 0)) {
+        if (!(await this.#reach({ row: Math.max(0, Math.floor(this.#reel.before(i))) }))) return true;
+        i = next();
+      }
+    }
+    const [least, most] = ends();
+    if (i < least || i >= most) return true;
+    const page = this.#rows.get(i) ? null : await source.rows(i - least, i - least + 1);
     if (source !== this.#source) return true;
     const row = this.#rows.get(i) ?? page?.rows[0];
     if (!row) return true;
-    if (i >= this.#from && i < this.#to) {
+    if (this.#long || (i >= this.#from && i < this.#to)) {
       this.#active = this.#place(i);
       this.#scrollTo(this.#active, false);
     }
@@ -1277,19 +1545,59 @@ export class List {
     this.#sayTimer = window.setTimeout(() => (this.#said.textContent = ""), COPIED_MS);
   }
 
-  async #copyRows(): Promise<void> {
-    const got = await this.#source?.copied(this.#from, this.#to);
-    if (!got) return;
-    this.#host.copy(got.text);
-    this.#say(got.says);
+  /** Copies the rows or downloads them. Of a long list it reads them all first, and stops that when
+   * asked again. */
+  async #output(to: "copy" | "save"): Promise<void> {
+    const source = this.#source;
+    const reading = this.#whole;
+    reading?.stop.abort();
+    if (!source || reading?.to === to) return;
+    const name = source.file;
+    const save = (text: BlobPart[]) => {
+      download(this.el, name!, new Blob(text, { type: "text/plain" }));
+      this.#say(`Saved ${name}`);
+    };
+    if (!this.#long) {
+      const got = await source.copied(this.#from, this.#to);
+      if (!got) return;
+      if (to === "save") return save([got.text]);
+      this.#host.copy(got.text);
+      this.#say(got.says);
+      return;
+    }
+    const all = this.#readAll(this.#long, to);
+    // Only while the press is fresh may a page write to the clipboard: it is promised the rest.
+    if (to === "copy") this.#host.copy(all.then(({ text }) => text.join("")));
+    try {
+      const { text, rows } = await all;
+      if (to === "save") save(text);
+      else this.#say(`Copied ${rows.toLocaleString("en-US")} ${this.#long?.counts === "bytes" ? "lines" : "rows"}`);
+    } catch (e) {
+      if (!isAbort(e)) this.#say(e instanceof Error ? e.message : String(e));
+    }
   }
 
-  async #saveRows(): Promise<void> {
-    const name = this.#source?.file;
-    const got = await this.#source?.copied(this.#from, this.#to);
-    if (!got || !name) return;
-    download(this.el, name, new Blob([got.text], { type: "text/plain" }));
-    this.#say(`Saved ${name}`);
+  /** Reads all rows of a long list, saying how far that is. */
+  async #readAll(long: Long, to: "copy" | "save"): Promise<{ readonly text: string[]; readonly rows: number }> {
+    const whole = (this.#whole = { to, stop: new AbortController(), share: 0 });
+    const text: string[] = [];
+    let [rows, held] = [0, 0];
+    try {
+      this.render();
+      for await (const some of long.all(whole.stop.signal)) {
+        text.push(some.text);
+        rows += some.rows;
+        held += some.text.length;
+        if (to === "copy" && held > COPIED_AT_MOST) throw new Error("That is too much to copy. Download it instead.");
+        whole.share = some.share;
+        this.render();
+      }
+      whole.stop.signal.throwIfAborted();
+      return { text, rows };
+    } finally {
+      if (this.#whole === whole) this.#whole = null;
+      this.render();
+    }
   }
 }
 

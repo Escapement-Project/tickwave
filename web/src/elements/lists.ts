@@ -3,7 +3,7 @@
 
 import { noteText, type Annotation } from "../annotations.ts";
 import { typed } from "../decode/client.ts";
-import type { AnalysisInfo, FoundPage, FoundRow, GroupKey, ItemAt, ListRow, RowsOf, Selected, SpanListed, TextPage, TraceStretch } from "../decode/protocol.ts";
+import type { AnalysisInfo, FoundPage, FoundRow, GroupKey, ItemAt, Listed, ListNear, ListRow, RowsOf, Selected, TextPage, TraceStretch } from "../decode/protocol.ts";
 import type { ViewDecode } from "../decode/tracks.ts";
 import { sameKey } from "../render/decoded.ts";
 import { stretchOf } from "../render/small.ts";
@@ -12,7 +12,7 @@ import { el } from "./dom.ts";
 import { decoderIcon, type IconName } from "./icons.ts";
 import type { ItemOf } from "./item-menu.ts";
 import type { Chip, ListSource, Row, Tally } from "./list.ts";
-import { Many } from "./many.ts";
+import { COLUMNS, Long } from "./long.ts";
 import type { MeasureList } from "./measure-list.ts";
 import type { Point } from "./menu.ts";
 import { halted } from "./pass-line.ts";
@@ -55,11 +55,8 @@ export interface ListsHost {
 const CHIPS = 8;
 /** The most characters of a line of text a row takes where the list doesn't show it as text. */
 const LINE = 160;
-/** The pieces a list too long to hold is drawn from. */
-const COLUMNS = 240;
 /** How much more must have been decoded before the rows so far are read again. */
 const AGAIN = 1.5;
-const TOO_MANY: SpanListed = { state: "too many", done: null, items: null, atMost: null };
 
 /** The first wire `a` reads, or the one an analysis it reads does. */
 function firstWire(all: readonly AnalysisInfo[], a: AnalysisInfo | undefined): string | null {
@@ -146,7 +143,13 @@ export abstract class Lists implements ListSource {
   get byWindow(): boolean {
     return false;
   }
-  abstract read(within: readonly [number, number] | null): Promise<Float64Array | null>;
+  get long(): Long | null {
+    return null;
+  }
+  get picked(): number | null {
+    return null;
+  }
+  abstract read(within: readonly [number, number] | null, near: ListNear, seen: number): Promise<Float64Array | null>;
   rows(_from: number, _to: number): ReturnType<ListSource["rows"]> {
     return Promise.resolve(null);
   }
@@ -524,14 +527,17 @@ export class DecoderList extends Lists {
   #before: string | null = null;
   #asText = false;
   #columns = 80;
-  /** The span its rows are of, as it was asked for, and where that stands. */
-  #asked = "";
-  #holding: Promise<void> = Promise.resolve();
-  #state: SpanListed | null = null;
+  /** The latest read, by which one that comes after it is told. */
+  #seq = 0;
+  /** The part of its rows it has, or was told it can't have; and what it says of them all where that
+   * isn't all of them. */
+  #listed: Listed | null = null;
+  #long: Long | null = null;
+  /** Whether it has too many rows to have them all, whatever the window has. */
+  #tooLong = false;
+  /** How many it has in all, where it hasn't them all and that is known; and how far they are decoded. */
+  #all: number | null = null;
   #to = 0;
-  /** A stretch of a recording that holds too many, picked to list; and what is drawn meanwhile. */
-  #part: readonly [number, number] | null = null;
-  #many: Many | null = null;
   #starts: Float64Array = new Float64Array(0);
   override readonly setUp = (back: () => HTMLElement | null) => this.host.setUp(this.#k, back);
 
@@ -611,7 +617,7 @@ export class DecoderList extends Lists {
   }
 
   override get count(): number | null {
-    if (this.#value !== "lead") return null;
+    if (this.#value !== "lead") return this.#all;
     const says = this.host.decode()?.foot?.find((f) => f.analysis === this.#k)?.count?.says;
     return says === undefined ? null : Number(says.replace(/\D/g, ""));
   }
@@ -621,15 +627,16 @@ export class DecoderList extends Lists {
     const p = d?.progress[this.#k];
     if (!p) return null;
     if (!p.over) return p.done;
-    return this.#state === null || this.#state.state === "decoding" ? (d?.listing?.done ?? null) : null;
+    // The next part of a long one comes while the reader scrolls: its rows say that they wait.
+    return this.#listed === null ? (d?.listing?.done ?? null) : null;
   }
 
   override get says(): string {
     return halted(this.host.decode()?.progress[this.#k]) ?? "";
   }
 
-  override get stand(): HTMLElement | null {
-    return this.#state?.state === "too many" ? (this.#many?.el ?? null) : null;
+  override get empty(): string {
+    return this.#listed?.state === "too many" ? "What it decodes there is too much to list." : "Nothing here.";
   }
 
   override get wire(): string | null {
@@ -637,14 +644,18 @@ export class DecoderList extends Lists {
   }
 
   override get byWindow(): boolean {
-    return this.#many !== null && this.#part === null;
+    return this.#tooLong;
   }
 
-  override get chips(): readonly Chip[] {
-    const part = this.#part;
-    if (!part) return [];
-    const [a, b] = part;
-    return [{ says: `${this.host.time(a)} to ${this.host.time(b)}`, count: this.#starts.length / 2, on: true, press: () => (this.#part = null) }];
+  override get long(): Long | null {
+    return this.#long;
+  }
+
+  override get picked(): number | null {
+    const [a, s] = [this.#info, this.host.selected()];
+    if (!a || !s || s.analysis !== this.#k) return null;
+    const { kind } = s.key;
+    return (this.#text === null ? !this.#hidden(a).includes(kind) : kind === this.#text) ? s.start : null;
   }
 
   #hidden(a: AnalysisInfo): number[] {
@@ -654,69 +665,68 @@ export class DecoderList extends Lists {
     return a.kinds.flatMap((_, k) => (shown.includes(k) ? [] : [k]));
   }
 
-  #of(a: AnalysisInfo): RowsOf {
-    const text = this.#text;
-    if (text !== null) return { text: { analysis: this.#k, kind: text, columns: this.#asText ? this.#columns : LINE } };
-    return { list: { analysis: this.#k, hidden: this.#hidden(a), span: true } };
+  /** How many characters a row of its text has at most; 0 where its rows are items. */
+  get #wide(): number {
+    return this.#text === null ? 0 : this.#asText ? this.#columns : LINE;
   }
 
-  /** Has the decode hold the items of the whole recording, or of as much of it as has come; of the
-   * stretch picked; or of the window, where the whole holds too many. */
-  async #hold(d: ViewDecode, within: readonly [number, number] | null): Promise<void> {
-    const p = d.progress[this.#k];
-    const over = !p || p.over;
-    const to = over ? this.host.length() : Math.max(0, p.settled ?? 0);
-    const many = this.#many;
-    if (many && !within && !this.#part) {
-      this.#asked = "";
-      this.#state = TOO_MANY;
-      if (to <= this.#to) return;
-      this.#to = to;
-      const tally = await d.tally(this.#k, COLUMNS);
-      if (tally && this.#many === many) many.tallied(tally, this.#info!);
-      return;
-    }
-    if (!over && !within && this.#asked && to < this.#to * AGAIN) return;
-    const span = this.#part ?? (many && within ? within : ([0, to] as const));
-    const text = this.#text !== null;
-    const asked = JSON.stringify([this.#k, text, span]);
-    this.#to = to;
-    if (asked === this.#asked || span[1] <= span[0]) return;
-    this.#asked = asked;
-    const state = await d.listSpan(this.#k, span, text);
-    if (this.#asked !== asked) return;
-    this.#state = state;
-    if (state?.state === "dropped") this.#asked = "";
-    if (state?.state !== "too many" || within || this.#part) return;
-    const tally = await d.tally(this.#k, COLUMNS);
-    if (tally && this.#asked === asked) this.#many = new Many(tally, state.atMost ?? 0, this.#info!, this.host, (part) => ((this.#part = part), this.host.changed()));
-  }
-
-  async read(within: readonly [number, number] | null): Promise<Float64Array | null> {
-    const d = this.host.decode();
-    const a = this.#info;
+  /** The rows of the whole recording, or of as much of it as is decoded: all of them, or where they
+   * are too many those around `near`, of the window's where only those are asked for. */
+  async read(within: readonly [number, number] | null, near: ListNear, seen: number): Promise<Float64Array | null> {
+    const [d, a, analysis, text, columns] = [this.host.decode(), this.#info, this.#k, this.#text, this.#wide];
     if (!d || !a) return null;
-    // One after the other: a read that asks for what the last did has its answer, too.
-    await (this.#holding = this.#holding.catch(() => {}).then(() => this.#hold(d, within)));
-    if (this.#state?.state !== "listed") return null;
-    return (this.#starts = await d.spans(this.#of(a)));
+    const seq = ++this.#seq;
+    const p = d.progress[analysis];
+    const to = !p || p.over ? this.host.length() : Math.max(0, p.settled ?? 0);
+    if (!p || p.over || to >= this.#to * AGAIN) this.#to = to;
+    if (this.#to <= 0) return null;
+    const shows = text === null ? { but: this.#hidden(a) } : { text };
+    // Of text its bytes are counted: about as many as its rows had.
+    const { counted, length } = this.#long?.part ?? { counted: 0, length: 0 };
+    const sight = text === null ? seen : seen * (length > 0 ? counted / length : columns);
+    const ask = async (of: readonly [number, number]) => {
+      const at = await d.listOn({ analysis, shows, of, near, seen: sight });
+      return seq === this.#seq ? at : null;
+    };
+    let at = await ask(within && this.#tooLong ? within : [0, this.#to]);
+    if (at && !(within && this.#tooLong)) {
+      this.#tooLong = !at.whole;
+      this.#all = this.#tooLong && at.apart ? at.total : null;
+      if (within && this.#tooLong) at = await ask(within);
+    }
+    if (!at) return null;
+    if (at.state !== "listed") {
+      [this.#listed, this.#long, this.#starts] = [at, null, new Float64Array(0)];
+      return at.state === "too many" ? this.#starts : null;
+    }
+    const { n } = at;
+    const [spans, counts, page] = await Promise.all([
+      d.spans({ list: { n, columns } }),
+      at.whole ? null : d.listCounts(COLUMNS),
+      at.whole || text !== null ? null : d.list(n, [0, 0], null),
+    ]);
+    if (seq !== this.#seq) return null;
+    const there = { rows: spans.length / 2, header: page?.header ?? null, text: text !== null };
+    [this.#listed, this.#starts] = [at, spans];
+    this.#long = counts && new Long(at, counts, this.host.length(), there, d);
+    return spans;
   }
 
   override went(): boolean {
     const d = this.host.decode();
     const p = d?.progress[this.#k];
-    return !!p && !this.#part && (p.over ? this.#to < this.host.length() : (p.settled ?? 0) >= this.#to * AGAIN && (p.settled ?? 0) > 0);
+    return !!p && (p.over ? this.#to < this.host.length() : (p.settled ?? 0) >= this.#to * AGAIN && (p.settled ?? 0) > 0);
   }
 
   override async rows(from: number, to: number): ReturnType<ListSource["rows"]> {
-    const [d, a, k, text] = [this.host.decode(), this.#info, this.#k, this.#text];
-    if (!d || !a) return null;
-    if (text === null) {
-      const page = await d.list(k, this.#hidden(a), false, [from, to], null, true);
+    const [d, n, k] = [this.host.decode(), this.#listed?.n, this.#k];
+    if (!d || n === undefined) return null;
+    if (this.#text === null) {
+      const page = await d.list(n, [from, to], null);
       const named = this.#value === "all";
       return page && { rows: page.rows.map((r) => itemRow(this.host, r, k, this.icon, named)), stretch: page.stretch };
     }
-    const page = await d.text(k, text, [from, to], this.#asText ? this.#columns : LINE);
+    const page = await d.text(n, [from, to], this.#wide);
     return page && { rows: page.lines.map((l) => this.#lineRow(l, k)), stretch: page.stretch };
   }
 
@@ -768,23 +778,23 @@ export class DecoderList extends Lists {
   }
 
   override async selected(): Promise<number | null> {
-    const [d, a, s] = [this.host.decode(), this.#info, this.host.selected()];
-    if (!d || !a || !s || s.analysis !== this.#k || this.#state?.state !== "listed") return null;
-    if (this.#text === null) return (await d.list(this.#k, this.#hidden(a), false, [0, 0], s.key, true))?.row ?? null;
+    const [d, at, s] = [this.host.decode(), this.#listed, this.host.selected()];
+    if (!d || at?.state !== "listed" || !s || s.analysis !== this.#k) return null;
+    if (this.#text === null) return (await d.list(at.n, [0, 0], s.key))?.row ?? null;
     const n = this.#starts.length / 2;
     const row = s.key.kind === this.#text ? lowerBound(this.#starts, s.start + 1, 0, n) - 1 : -1;
     return row >= 0 && this.#starts[n + row] >= s.start ? row : null;
   }
 
   override async copied(from: number, to: number): ReturnType<ListSource["copied"]> {
-    const [d, a, text] = [this.host.decode(), this.#info, this.#text];
-    if (!d || !a) return null;
-    if (text === null) {
-      const page = await d.list(this.#k, this.#hidden(a), false, [from, to], null, true);
-      return page && page.header !== null && !page.reading ? copiedRows([page.header, ...page.rows.map((r) => r.tabbed)]) : null;
+    const [d, n] = [this.host.decode(), this.#listed?.n];
+    if (!d || n === undefined) return null;
+    if (this.#text === null) {
+      const page = await d.list(n, [from, to], null);
+      return page && copiedRows([page.header, ...page.rows.map((r) => r.tabbed)]);
     }
-    const page = await d.text(this.#k, text, [from, to], this.#asText ? this.#columns : LINE);
-    if (!page || page.reading) return null;
+    const page = await d.text(n, [from, to], this.#wide);
+    if (!page) return null;
     // A long line's later rows carry no time: they go back on the line they were wrapped from.
     const lines: { time: string; text: string; doubted: boolean }[] = [];
     for (const l of page.lines) {
@@ -806,16 +816,14 @@ export class DecoderList extends Lists {
   }
 
   override left(): void {
-    if (this.#asked) void this.host.decode()?.listSpan(Math.max(0, this.#k), null).catch(() => {});
-    this.#part = null;
+    void this.host.decode()?.listOn(null).catch(() => {});
     this.stale();
   }
 
   override stale(): void {
-    this.#asked = "";
-    this.#state = null;
-    this.#many = null;
-    this.#to = 0;
+    this.#seq++;
+    [this.#listed, this.#long, this.#all] = [null, null, null];
+    [this.#tooLong, this.#to] = [false, 0];
   }
 }
 

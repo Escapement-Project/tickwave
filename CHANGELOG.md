@@ -158,8 +158,9 @@ In the web viewer, a line at the foot says what the recording holds: how many er
 decoder found, and how many notes. Press one, and its list opens over the foot at the time you're
 looking at, with a small trace beside each row of what a channel did just then. Press it again and the
 list shuts. These lists take the place of the panel and its button. Errors stand in groups by what
-went wrong, a UART's list has its text, and any list can keep to what's on screen. Where there are more
-items than a list holds, a drawing shows where they are, and you drag over the part you want.
+went wrong, a UART's list has its text, and any list can keep to what's on screen. A list has all
+a decoder found, however much that is: of a long one only the rows around those you see are decoded.
+Copy and Download still give every row.
 
 In the web viewer, press `/` to find something. It looks through every decoder's items, the notes and
 the channels' names at once, and takes a time such as "260.3 ms". N and P go to the next row of the open
@@ -414,8 +415,10 @@ you open it again.
 go to the next row of the open list and the one before. The rows of the list are marked on the strip
 over the time axis.
 
-Where a decoder found more than a list can hold, the list draws where in the recording they are, and you
-drag a stretch of it to list. It used to list what's on screen, and say to zoom in where that was too much.
+A decoder's list has all it found, however much that is, and opens at the time on screen. It used to list
+what's on screen, and say to zoom in where that was too much. In a long one only the rows around those you
+see are decoded, so a list of a million takes no more memory than one of a hundred thousand. Copy and Save still give
+every row.
 
 New… over the list of notes writes one, and Alt+↑ and Alt+↓ move one in its file. The list is in order of
 time, where it followed the file. "+ Row" under the rows brings a hidden channel back or adds a decoder.

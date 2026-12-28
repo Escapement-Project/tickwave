@@ -75,18 +75,8 @@ fn fields_and_parts(
     items: &BTreeMap<Id, Item>,
     item: &Item,
 ) -> Vec<Cell> {
-    let field = |f: &Field| {
-        let [value, ..] = part_texts(schema, item, f);
-        Some(Cell {
-            name: field_name(schema, item, f),
-            texts: vec![value],
-            span: f.span?,
-            driver: f.driver,
-            part: None,
-            line: 0,
-        })
-    };
-    let mut cells: Vec<Cell> = item.fields.iter().filter_map(field).collect();
+    let fields = item.fields.iter();
+    let mut cells: Vec<Cell> = fields.filter_map(|f| field(schema, item, f)).collect();
     let fields = cells.len();
     // A part's anchor lies in its item, at or after its start.
     let end = item.end.unwrap_or(Tick::MAX);
@@ -128,22 +118,63 @@ fn part(schema: &Schema, labels: &Labels, items: &BTreeMap<Id, Item>, item: &Ite
     }
 }
 
-/// The elements of its parent's sequence named as its kind.
+/// What its parent holds in its stretch, where that has a sequence named as its kind: that one,
+/// and what lies beside it and is no part of its own. An SWD transfer holds its data's parity in
+/// another sequence, and the turnaround before its acknowledge in a field.
 fn as_its_parent_holds_it(
     schema: &Schema,
     items: &BTreeMap<Id, Item>,
     item: &Item,
 ) -> Option<Vec<Cell>> {
-    let name = &schema.kind(item.id.kind)?.name;
+    let kind = schema.kind(item.id.kind)?;
     let parent = items.get(&item.parent?)?;
     let sequences = &schema.kind(parent.id.kind)?.sequences;
-    let k = sequences.iter().position(|s| s.name == *name)?;
-    let elements = parent.seq(SeqId(k as u16)).iter().enumerate();
-    Some(
-        elements
-            .map(|(n, e)| element(&sequences[k], n, e))
-            .collect(),
-    )
+    let own = sequences.iter().position(|s| s.name == kind.name)?;
+    let of = |k: usize| {
+        let elements = parent.seq(SeqId(k as u16)).iter().enumerate();
+        elements.map(move |(n, e)| element(&sequences[k], n, e))
+    };
+    let mut cells: Vec<Cell> = of(own).collect();
+    let parted = |name: &str| {
+        (schema.kinds.iter()).any(|k| *k.name == *name && k.name != kind.name && !k.error)
+    };
+    let stretch = span_of(item);
+    let mut beside = |name: &str, more: Vec<Cell>| {
+        // A bit's cell ends at the edge it is read at, which the item's first may start before.
+        let within = |c: &Cell| (stretch.start..=stretch.end).contains(&c.span.end);
+        let free = |c: &Cell| within(c) && !cells.iter().any(|o| meet(o.span, c.span));
+        if !parted(name) {
+            let more: Vec<Cell> = more.into_iter().filter(free).collect();
+            cells.extend(more);
+        }
+    };
+    for (k, decl) in sequences.iter().enumerate().filter(|(k, _)| *k != own) {
+        let named = |mut c: Cell| {
+            if c.name.is_empty() {
+                c.name = decl.name.to_string();
+            }
+            c
+        };
+        beside(&decl.name, of(k).map(named).collect());
+    }
+    for f in &parent.fields {
+        let name = field_name(schema, parent, f);
+        beside(&name, field(schema, parent, f).into_iter().collect());
+    }
+    Some(cells)
+}
+
+/// The cell of `item`'s field `f`, where that has a span.
+fn field(schema: &Schema, item: &Item, f: &Field) -> Option<Cell> {
+    let [value, ..] = part_texts(schema, item, f);
+    Some(Cell {
+        name: field_name(schema, item, f),
+        texts: vec![value],
+        span: f.span?,
+        driver: f.driver,
+        part: None,
+        line: 0,
+    })
 }
 
 fn element(decl: &SeqDecl, n: usize, e: &Element) -> Cell {
@@ -260,6 +291,19 @@ pub(crate) mod tests {
             read(&bound, 0, "request", "Request")[..3],
             ["start: 1 -500..0", "APnDP: 1 0..1000", "RnW: 1 1000..2000"]
         );
+        // Read a clock after the request, and the parity a clock after the data.
+        assert_eq!(
+            read(&bound, 0, "ack", "Turnaround and acknowledge: WAIT"),
+            [
+                "trn:  -1000..0",
+                ": 0 0..1000",
+                ": 1 1000..2000",
+                ": 0 2000..3000"
+            ]
+        );
+        let data = read(&bound, 0, "data", "Data and parity");
+        assert_eq!(data.len(), 33);
+        assert_eq!(data[31..], [": 0 30000..31000", "parity: 0 31000..32000"]);
         let refused = |ack: &str, end: [u32; 2]| {
             [
                 "request: 0x8B -500..7000".to_owned(),

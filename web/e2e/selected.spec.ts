@@ -1102,6 +1102,8 @@ async function heldAnswer(page: Page, answer: () => void) {
   await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), { ...READ, end: READ.end + 100 });
   await expect(page.locator("body")).toHaveAttribute("data-held", "");
   await settled(view);
+  // The card tells a screen reader its heading a while after it shows it.
+  await expect(view.locator(".card:not(.kept) > .told")).not.toBeEmpty();
   await view.evaluate((v) => {
     const w = window as unknown as { draws: number; drawsBefore: number; changed: Node[]; itemBefore: unknown };
     w.drawsBefore = w.draws;

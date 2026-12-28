@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use escapement_tickwave_decode::recipe::{self, Recipe, RecipeError, Registry, Stop};
 use escapement_tickwave_decode::{
-    AnalysisId, Host, HostOptions, Id, Item, KindId, LabelPiece, LinkTo, Measure, ReadError, Schema,
+    AnalysisId, Host, HostOptions, Id, Item, KindId, Measure, ReadError, Schema,
 };
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -21,6 +21,7 @@ use escapement_tickwave_view::readouts::format_count;
 
 use crate::Lines;
 use crate::decoding::given;
+use crate::text::label_targets;
 
 /// Host steps between two calls of `reached`.
 const STEPS_A_REPORT: u64 = 256;
@@ -122,28 +123,6 @@ impl Run {
 /// One byte in this many with a framing error says the settings may be wrong. It isn't half of them,
 /// since a line read at another rate than its own still gives many bytes that frame by chance.
 const MISFRAMED: u64 = 4;
-
-/// The kinds `schema`'s labels read a field of through a link.
-fn label_targets(schema: &Schema) -> Vec<KindId> {
-    let mut out = vec![];
-    for k in &schema.kinds {
-        for l in &k.labels {
-            for p in &l.0 {
-                let LabelPiece::Linked { link, .. } = p else {
-                    continue;
-                };
-                let to = k.links.get(usize::from(link.0)).map(|l| &l.to[..]);
-                if let Some([LinkTo::Own(n)]) = to
-                    && let Some(t) = schema.kind_id(n)
-                    && !out.contains(&t)
-                {
-                    out.push(t);
-                }
-            }
-        }
-    }
-    out
-}
 
 /// The items a decoder left open where its input ended, which the host closed there.
 pub struct Left {
@@ -311,7 +290,7 @@ pub fn bind(
         let written: Vec<bool> = (schema.kinds.iter())
             .map(|k| wants.is_some_and(|w| w.is_empty() || w.iter().any(|n| *n == k.name)))
             .collect();
-        let targets = label_targets(&schema);
+        let targets = label_targets(&schema, |_| true);
         let lines = Lines::of(&schema);
         let summaries = schema.kinds.iter().all(|kind| kind.summary);
         let sought = schema.kinds.iter().enumerate().map(|(k, kind)| {

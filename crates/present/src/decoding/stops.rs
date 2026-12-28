@@ -1,9 +1,7 @@
 //! What a view shows where a decoder broke a rule: every window comes to its end, holding what the
 //! pass gave before the stop, and says where that was.
 
-use super::{
-    Asked, BindFailure, DecodeOptions, Hit, Listing, Running, SearchFor, SpanFor, cite::Cited,
-};
+use super::{Asked, BindFailure, DecodeOptions, Hit, Listing, Running, SearchFor, cite::Cited};
 use crate::find::Query;
 use escapement_tickwave_decode::recipe::{Entry, Recipe, Registry};
 use escapement_tickwave_decode::{
@@ -409,10 +407,7 @@ fn a_list_and_a_walk_past_a_stop_come_to_an_end() {
         let mut r = bound(&chain("a", wire, notes));
         // Asked for before the pass has counted the span.
         let span = WRONG - 1_000..100_000;
-        assert_eq!(
-            r.list_span(SpanFor::List, 1, span.clone()).unwrap(),
-            Listing::Waiting
-        );
+        assert_eq!(r.list_span(1, span.clone()).unwrap(), Listing::Waiting);
         r.walk_span(0..LENGTH, &[(1, KindId(0))], None).unwrap();
         settle(&mut r);
         assert_eq!(r.listed(), Some(Listing::Listed), "{wire}");
@@ -481,8 +476,9 @@ fn errors_open_at_a_pieces_end_are_found_once() {
     r.fetches = true;
     r.find_errors();
     for to in [LONG.anchor + 1, LATE.anchor + 1] {
-        assert!(r.search_waits(SearchFor::Errors), "for a piece to {to}");
-        r.search_on(SearchFor::Errors, 0, to);
+        let plan = r.plan_search(1 << 20, |_, _| false).unwrap();
+        let search = plan.unwrap_or_else(|| panic!("no piece to {to}")).search;
+        r.search_on(search, 0, to);
         settle(&mut r);
     }
     assert!(r.search(SearchFor::Errors).unwrap().over());

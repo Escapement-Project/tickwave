@@ -965,9 +965,11 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
 - **A small trace** in each row shows what one channel did around the item, on the scale that the channel's
   whole range has on the plot, and its value there. The channel is chosen over the list. Only the rows in
   sight are read.
-- **More than a list holds**, 150,000 items with those of every analysis of its chain and their parts
-  (`DecodeOptions::list_at_most`), shows as a map of where in the recording they are, with a stretch to
-  drag. Press what it says, and the list has that stretch.
+- **A list of any length** scrolls from its first row to its last. Where all the items of its chain, every
+  analysis's with their parts, are more than 150,000 (`DecodeOptions::list_at_most`), only the rows around
+  those in sight are decoded, and the counts give the list its length. A row that isn't decoded yet shows
+  about when it is. Copy and Save read all the rows first, on the decode's worker, and stop when pressed
+  again.
 - **Text**: a decoder whose schema declares a kind's text lists its lines, joined from its items'
   bytes, each kind apart where there are several. "As text" shows them as one text. MEM-AP's reads give
   theirs, each read's bytes in memory order, and so do a UART's bytes, in the order its line sent them,

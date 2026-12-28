@@ -338,8 +338,9 @@ again until you press it once more or reload the page. What's left is what you w
 The two sheets in the head copy the rows. The arrow into a tray downloads them as tab-separated
 text, for a spreadsheet or a script.
 
-A list holds 150,000 items at most. Where there are more, you get a drawing of where they are in the
-recording. Drag over a part of it, and the list has that part.
+A list goes from the first item to the last, even where there are millions. tickwave decodes the ones
+around those you see, so if you jump somewhere else, a row may only say about when it is for a moment.
+Copying or downloading a long list takes longer, and you can press the button again to stop it.
 
 **As text**, in the list of a decoder that reads bytes, joins them into lines. You can read a UART's
 console there, or a string that a debugger read from the chip's memory. A byte that doesn't print
