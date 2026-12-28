@@ -5990,6 +5990,19 @@ fn a_card_comes_whole_with_the_item() {
         (7, &json!(2), &json!("0"))
     );
 
+    // What follows the one after it in their row is a byte, not another address.
+    let to = |at: &Value| s.select(0, serde_json::from_value(at["key"].clone()).unwrap());
+    let answered = to(&address["inRow"]["next"]);
+    let byte = to(&answered["inRow"]["next"]);
+    let kinds = [&address, &answered, &byte].map(|sel| sel["kind"].as_str().unwrap());
+    assert_eq!(kinds, ["address", "address", "byte"]);
+    let nth = |sel: &Value| sel["nth"][0].as_u64().unwrap();
+    assert_eq!(
+        [nth(&answered), nth(&byte)],
+        [1, 2].map(|n| nth(&address) + n)
+    );
+    assert_eq!(byte["inRow"]["previous"]["key"], answered["key"]);
+
     // The bus's own row has it at its place; SMBus reads the bus, and draws one row.
     let [n, of] = [0, 1].map(|i| write["nth"][i].as_u64().unwrap());
     let next = card(&s, &answer, 0, "Write 0x50, 2 bytes");
@@ -6010,6 +6023,60 @@ fn a_card_comes_whole_with_the_item() {
     let drawn = beside["lane"]["items"].as_array().unwrap();
     let said = &beside["texts"][0];
     assert!(drawn.iter().any(|i| i["labels"][0] == *said), "{beside}");
+}
+
+/// A note is of no decoder: beside it stand the wires it names, the one that a decoder paints
+/// first, and every decoder, the one that reads those wires too. One longer than 0.4 s has none.
+#[test]
+fn a_note_has_what_happened_meanwhile_too() {
+    let (s, answer) = decoded("i2c", BUS, refused(), BindWith::default());
+    let write = card(&s, &answer, 0, "Write 0x2C, 0 bytes");
+    let [from, to] = ["start", "frameEnd"].map(|k| write[k].as_f64().unwrap() as i64);
+    let on = ["SCL", "SDA", "nothing"].map(str::to_owned);
+    let note = s.note_moment(from..to, &on);
+    let own = &write["moment"];
+    let wires = |m: &Value| -> Vec<Value> {
+        let wires = m["wires"].as_array().unwrap().iter();
+        let says = |w: &Value| json!([w["channel"], w["did"], w["paint"]["by"]]);
+        wires.map(says).collect()
+    };
+    assert_eq!(wires(own)[1], json!(["SCL", "10 clocks", null]));
+    assert_eq!(wires(&note), wires(own));
+    let analyses = |m: &Value| -> Vec<Value> {
+        let beside = m["beside"].as_array().unwrap().iter();
+        beside.map(|b| b["analysis"].clone()).collect()
+    };
+    assert_eq!(
+        (analyses(own), analyses(&note)),
+        (vec![json!(1)], vec![json!(0), json!(1)])
+    );
+    assert_eq!(
+        note["beside"][0]["at"]["key"],
+        write["cells"][3]["part"]["key"]
+    );
+    assert_eq!(note["beside"][0]["texts"][0], "No answer from 0x2C");
+    let one = s.note_moment(from..to, &on[..1]);
+    assert_eq!(wires(&one), wires(own)[1..]);
+    let ms = s.note_moment(from..from, &[]);
+    assert_eq!((&ms["wires"], analyses(&ms).len()), (&json!([]), 2));
+    let most = 400_000_000;
+    assert!(s.note_moment(0..most, &on).is_object());
+    assert_eq!(s.note_moment(0..most + 1, &on), Value::Null);
+}
+
+/// What the wires of a note did takes bytes that no decoder may have asked for: it says which.
+#[test]
+fn a_notes_moment_says_what_to_fetch_for_its_wires() {
+    let bytes = synthetic(2000, false);
+    let (_, held) = served(bytes.clone());
+    let s = Session::bind(Arc::clone(&held), &tables(SWD), vec![]).unwrap();
+    let moment = || s.note_moment(MIDDLE, &["SWCLK".to_owned()]);
+    assert_eq!(moment()["wires"][0]["did"], Value::Null);
+    fetch_rounds(&held, &bytes, || {
+        let ranges = moment()["fetch"].clone();
+        json!({"ready": ranges == json!([]), "ranges": ranges})
+    });
+    assert_eq!(moment()["wires"][0]["did"], "400 clocks");
 }
 
 /// What a short item's card draws around it is three times as long as it is, not as long as around

@@ -167,8 +167,11 @@ async function resolve(recording: URL, annotations: string | null, text: string 
   }
   const kept = readable(list, (await infoFor(recording)).channels, errors);
   decode = { ...decode, pending: placedAmong(decode.pending, list, kept) };
-  list = kept;
-  return indexAnnotations(list, errors, partial, { roles: declared.roles, view: declared.view, overlays: declared.overlays, persistences: declared.persistences }, notes, decode);
+  const shown = new Set(kept);
+  return {
+    ...indexAnnotations(kept, errors, partial, { roles: declared.roles, view: declared.view, overlays: declared.overlays, persistences: declared.persistences }, notes, decode),
+    unread: list.filter((a) => !shown.has(a)),
+  };
 }
 
 /** The most of a sidecar's problems, and of its notes, that take a line each in the console. */

@@ -124,6 +124,8 @@ export interface ListHost {
   /** Gives the focus back to the plot. */
   back(): void;
   shut(): void;
+  /** Runs `then` once a note being written is let go. */
+  leaving(then: () => void): void;
   copy(text: string): void;
   /** Where its rows start changed. */
   marked(): void;
@@ -936,9 +938,11 @@ export class List {
 
   /** Takes the plot to `row`, which is then the one selected. */
   #pick(row: Row, key: string): void {
-    if (!key.startsWith("f")) [this.#selected, this.#picking] = [Number(key), true];
-    this.#draw();
-    row.pick();
+    this.#host.leaving(() => {
+      if (!key.startsWith("f")) [this.#selected, this.#picking] = [Number(key), true];
+      this.#draw();
+      row.pick();
+    });
   }
 
   /** Asks for the pages of rows `from` to `to` that aren't here. */

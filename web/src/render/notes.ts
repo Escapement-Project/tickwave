@@ -14,6 +14,8 @@ export interface NoteIn {
   /** Where the note takes its lane and its label, as a point there, whatever its span: an alias of
    * a decoded item, at its anchor in every state. Its bracket is still drawn over its span. */
   readonly at?: number;
+  /** It has the first lane to itself where it lies, before any other note. */
+  readonly first?: boolean;
 }
 
 export interface NoteOut {
@@ -42,6 +44,8 @@ export function layoutNotes(
   gap = 8,
 ): NoteOut[] {
   // Pass 1: brackets into lanes.
+  const first = notes.find((n) => n.first);
+  const beside = (a: number, b: number) => !first || b < toX(first.start) - 2 || a > toX(first.end ?? first.start) + 2;
   const lastRight = new Array<number>(lanes).fill(-Infinity);
   const placed: { n: NoteIn; lane: number; x0: number; x1: number; point: boolean; ax: number | null }[] = [];
   for (const n of notes) {
@@ -56,7 +60,7 @@ export function layoutNotes(
     // Brackets may touch: one span often ends at the tick the next starts. Of the free lanes,
     // take the one free longest, so the labels to come get the most room.
     let best = -1;
-    for (let lane = 0; lane < lanes; lane++) {
+    for (let lane = n === first || beside(lo, b) ? 0 : 1; lane < (n === first ? 1 : lanes); lane++) {
       if (lastRight[lane] <= lo + 0.5 && (best < 0 || lastRight[lane] < lastRight[best])) best = lane;
     }
     if (best >= 0) {

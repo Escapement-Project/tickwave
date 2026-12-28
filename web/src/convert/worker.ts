@@ -1,10 +1,10 @@
 // The converter's worker: the WASM converter, reading the files the page posts a slice at a time.
 // It does one job, such as converting or exporting, and the page then ends it: a read
 // that fails throws through the module, which is not fit to run again after that. A worker the
-// page keeps for editing a sidecar's hand-written file takes only edits and rankings, which read
-// no files.
+// page keeps for editing a sidecar's hand-written file takes only edits, which read no
+// files.
 
-import init, { bundle, convert, derive, describe, editAnnotations, exportAs, merge, rank, trim, unzip } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import init, { bundle, convert, derive, describe, editAnnotations, exportAs, merge, trim, unzip } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import { handJson } from "../wasm/hand.ts";
 import { request, type Exported, type FromWorker, type HandAnnotation, type Pass, type ToWorker, type Trimmed } from "./protocol.ts";
 
@@ -85,11 +85,6 @@ async function answer(m: ToWorker): Promise<void> {
     }
     if (m.op === "derive") {
       post({ op: "derived", units: JSON.parse(derive(JSON.stringify({ channels: m.channels, derived: m.derived }))) as string[] });
-      return;
-    }
-    if (m.op === "rank") {
-      const { order, matched } = JSON.parse(rank(m.typed, JSON.stringify(m.choices))) as { order: number[]; matched: number[][] };
-      post({ op: "ranked", order, matched });
       return;
     }
     if (m.op === "bundle") {

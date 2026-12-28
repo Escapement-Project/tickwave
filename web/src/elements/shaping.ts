@@ -234,14 +234,17 @@ export class ShapingEditor {
     return this.#moved(annotations);
   }
 
+  /** The ticks an annotation on `channels` is drawn moved by. */
+  movedBy(channels: readonly string[]): number {
+    if (!this.#on || !this.#shaped || channels.length !== 1) return 0;
+    return this.#shaped.offsets[this.#asLoaded!.info.channels.findIndex((c) => c.name === channels[0])] ?? 0;
+  }
+
   /** `annotations` as the view draws them while it shapes: one on a single channel moved with it,
    * by its offset and its group's alignment, the rest where they are. */
   #moved(annotations: Resolved): Resolved {
-    const s = this.#shaped;
-    const channels = this.#asLoaded?.info.channels;
-    if (!this.#on || !s || !channels) return annotations;
-    const index = new Map(channels.map((c, i) => [c.name, i]));
-    const by = (a: Annotation) => (a.channels?.length === 1 ? (s.offsets[index.get(a.channels[0]) ?? -1] ?? 0) : 0);
+    if (!this.#on || !this.#shaped) return annotations;
+    const by = (a: Annotation) => this.movedBy(a.channels ?? []);
     if (annotations.list.every((a) => by(a) === 0)) return annotations;
     const list = annotations.list.map((a) => {
       const d = by(a);

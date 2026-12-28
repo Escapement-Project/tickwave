@@ -327,8 +327,9 @@ same one, so you can use it in a page or a script:
   ([Elements](../../web/README.md#the-elements)), or take Copy for a page from the same menu. The recording has to come with the decoder in it,
   which it does if you save it with one added.
 - **In a link** to the Open page, give it as [`annotation`](#the-open-pages-address).
-- **For a name of your own**, add an alias to the sidecar ([Decoded
-  items](../../ANNOTATIONS.md#decoded-items)). It shows with the notes, and follows the item.
+- **For a name of your own**, [write a note on it](#editing-annotations) and press what it names, under
+  More. In a sidecar that's an alias ([Decoded items](../../ANNOTATIONS.md#decoded-items)). It shows with
+  the notes, and follows the item.
 
 [`tickwave annotations check --cite`](converter.md#checking-what-a-sidecar-decodes) says whether a
 page's citations still hold.
@@ -340,37 +341,49 @@ A second decoder of the same sort has a number in its citations, as in `swd-2/tr
 ### Reading them
 
 Point at a note for its time and its text, or click its label to go to it. If it has a text, that
-opens under the rows. For all of them, press notes at the foot.
+opens under the rows, and on the Open page every note does. There, a short one also has what its wires
+and the decoders did at the same moment. For all the notes, press notes at the foot.
 
 ‹ and › at the end of the toolbar go through the notes of one kind, such as every time the chip said
 WAIT. The dropdown beside them chooses the kind.
 
 ### Editing annotations
 
-On the Open page, press Edit annotations. The editor opens beside the plot, or under it on a phone.
+On the Open page, you write a note right under the plot, on the card that shows what you select.
 
-1. Drag along the time axis over the stretch you mean. For a single point, click to put cursor A
-   there.
-2. Press New annotation, and give it a label. Its id follows the label, and that's what a page calls
-   it by.
-3. Press Add.
+1. Select what the note is about: one of the boxes on a decoder's row, and press Note on its card. For
+   a stretch of your own, drag along the time axis over it, or click to put cursor A on a single point.
+   Then press Edit annotations, and New annotation.
+2. Say what happens there.
+3. Press Add the note.
 
-![The editor's head, Download the sidecar and New annotation, over the form of a new annotation: the label "The first read" and the id "the-first-read" that follows it, the start and end of the span selected, Channels, Text, Paint and Measure, and Add](img/viewer/editor-day.webp)
+![The Open page while a note is written: cursors A and B are on the two ends of the stretch, "The first read" stands over the plot between them, and on the card under it are the same words, a field for more, the channels it's on, its kind, More, Add the note and Cancel](img/viewer/editor-day.webp)
 
-The rest of the form is optional. Text is what you'd like to say about it, and Channels are the ones
-it's on. Measure puts a clock's rate, or a time, under the note where a page shows it. Paint colours
-the line by who drives it, from the [roles](../../ANNOTATIONS.md#roles) the sidecar has.
+Cursors A and B are the note's two ends while you write it. Drag them, or type a time on their flags,
+and the note goes with them. With B on A it's a single point.
 
-To change a note, choose it from the list under the form, or click it in the plot. ⋯ deletes it, or
-moves it to the stretch you've selected. When somebody opens the recording, ‹ and › go through the
-kind of the first note in the list, so move one of the kind that matters to the top, with the arrows
-beside it.
+The other fields are optional. You can say more about it, choose the channels it's on, and give it a
+kind, such as fault, so that ‹ and › go from it to the next of its kind. More has the rest:
+
+- **its id** is what a page calls the note by. It follows your words, unless you type one;
+- **what it names** is there if you started from a decoder's item. Press it, and the note is a name for
+  that item: it has the item's stretch and wires, and its words where you leave yours out;
+- **who drives the wires** draws them there in that one's look, from the
+  [roles](../../ANNOTATIONS.md#roles) the sidecar has;
+- **a figure it measures**, such as a clock's rate, stands under the note where a page shows it.
+
+Cancel leaves everything as it was. So does Escape, but if you've written something, it asks first.
+
+To change a note, click it in the plot, or find it in the notes at the foot, and press the pencil on
+its card. The bin beside that takes the note out. When somebody opens the recording, ‹ and › go through
+the kind of the first note in the file, so move one of the kind that matters to the top: press Edit
+annotations, and then the arrows beside it.
 
 Notes that a program wrote can't be changed here, because it would write over them the next time it
-runs. Choose one, and Name it, in the ⋯ menu, gives it a name of your own.
+runs. Press Note on the card of one, and you write your own beside it.
 
-If a change would break a rule of the sidecar's, the form says which and doesn't take it. The rest
-of the file stays as it was, comments and all.
+If a note would break a rule of the sidecar's, the card says which and doesn't take it. The rest of the
+file stays as it was, comments and all.
 
 ### Keeping your notes
 

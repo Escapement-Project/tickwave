@@ -1,0 +1,45 @@
+// What a page that keeps a sidecar gives a view so that a reader can write notes on its card: the
+// view has the form, whose ends are its cursors, and the page the file. The two are built into
+// different modules, so they meet through a registered symbol rather than a public member. Not for
+// pages.
+
+/** `view[WRITING](writer)`: a reader can write notes, which go to `writer`; with null, no more. */
+export const WRITING: unique symbol = Symbol.for("tickwave-view/writing/1");
+
+/** A note as its form has it, an empty word for none. */
+export interface WrittenNote {
+  readonly id: string;
+  /** Its ends in ticks, where the view draws them; `end` is null for a point. */
+  readonly start: number;
+  readonly end: number | null;
+  /** None for every channel. */
+  readonly channels: readonly string[];
+  readonly label: string;
+  readonly kind: string;
+  readonly text: string;
+  readonly paint: string;
+  readonly measure: { readonly channel: string; readonly what: string } | null;
+  /** The annotation or the decoded item it names, which its ends and its channels are then of, and
+   * what else it leaves empty. */
+  readonly ref: string | null;
+}
+
+export interface NoteWriter {
+  /** The measure note `id` has in the file, once that is read: a later version's too, which the
+   * view leaves out. */
+  measure(id: string): WrittenNote["measure"];
+  /** Puts `note` in the file: a new one, or what the reader changed of `was`. Null once it is
+   * there, else why it can't be, as lines. */
+  put(note: WrittenNote, was: WrittenNote | null): Promise<readonly string[] | null>;
+  /** Takes note `id` out of the file, as `put` puts one in. */
+  remove(id: string): Promise<readonly string[] | null>;
+}
+
+export interface NoteWriting {
+  /** Whether a note is being written that would be lost with the view. */
+  readonly unfinished: boolean;
+  /** Begins a note: over the selection or from A to B, else about the item selected. */
+  write(): void;
+  /** Shows note `id` on its card. */
+  read(id: string): void;
+}

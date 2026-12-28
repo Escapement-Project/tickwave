@@ -1,0 +1,527 @@
+// The form a note is written in, on the card in place of what that shows: at its left what it is,
+// the stretch it lies over and the two ways out, and beside that its words, its channels, its kind
+// and, behind More, the rest of a note's fields. Its ends are the view's cursors, which its host
+// has (writer.ts), as it has the file.
+
+import { idFrom } from "../note-id.ts";
+import { swatch, type Look, type Role } from "../roles.ts";
+import { Ask, ASK_CSS } from "./ask.ts";
+import { el } from "./dom.ts";
+import { icon } from "./icons.ts";
+import type { WrittenNote } from "./writing.ts";
+
+/** What a note can name, and what it takes from it then. */
+export interface Named {
+  readonly ref: string;
+  readonly start: number;
+  readonly end: number | null;
+  readonly channels: readonly string[];
+  readonly label: string;
+  readonly kind: string;
+  readonly text: string;
+  /** Whether it gives its own figure, so a note that names it measures none. */
+  readonly measures: boolean;
+}
+
+export interface NoteFormHost {
+  time(tick: number): string;
+  /** The recording's channels, by their names in it and as they're shown. */
+  channels(): readonly { readonly name: string; readonly says: string; readonly digital: boolean }[];
+  roles(): readonly Role[];
+  look(role: string): { readonly look: Look; readonly line: number } | null;
+  /** The kinds the notes there are have. */
+  kinds(): readonly string[];
+  /** The ids that are taken, its own aside. */
+  taken(): ReadonlySet<string>;
+  /** Where the cursors have it. */
+  ends(): readonly [start: number, end: number | null];
+  setEnds(start: number, end: number | null): void;
+  /** The figure `what` of a channel's edges over a span: null where they give none, and "" where
+   * they are too many to say it while it's written. */
+  figure(measure: { readonly channel: string; readonly what: string }, start: number, end: number): Promise<string | null>;
+  /** Something of it changed. */
+  changed(): void;
+  put(): void;
+  /** It is let go, with what is in it. */
+  drop(): void;
+}
+
+const MEASURES = ["duration", "rate", "period"] as const;
+
+export const NOTE_FORM_CSS = `
+.card .who.of-form { gap: 8px; }
+.card .of-form h3 { display: flex; gap: 7px; align-items: center; margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+.card .of-form .ends { margin: 0; font: 500 12.5px/18px var(--font-figures, monospace); font-variant-numeric: tabular-nums; }
+.card .of-form .ends span { white-space: nowrap; }
+.card .of-form .acts button { padding: 0 9px; }
+.card .of-form .acts .primary { background: var(--ink, CanvasText); color: var(--page, Canvas); border-color: var(--ink, CanvasText); }
+.card .of-form .acts .primary[aria-disabled=true] { opacity: .5; cursor: default; }
+.card .of-form .wrong { font-size: 13px; line-height: 17px; color: var(--fault-ink, CanvasText); overflow-wrap: anywhere; }
+.card .of-form .wrong:empty { display: none; }
+.card > .what.of-form { flex-flow: row wrap; align-content: flex-start; align-items: flex-start; gap: 10px 34px; padding-left: 6px; }
+/* The fields keep their width as More opens: its room is beside them, or where that is too little,
+   under them. */
+.card .of-form .fields { display: flex; flex-direction: column; gap: 8px; flex: 0 1 max(min(760px, 100% - 334px), (714px - 100%) * 999); max-width: 100%; min-width: 0; }
+.card .of-form .rest { display: grid; gap: 9px; align-content: start; flex: 1 1 300px; max-width: 460px; min-width: 0; }
+.card .of-form .rest[hidden] { display: none; }
+.card .of-form :where(input:not([type]), textarea, select) { box-sizing: border-box; margin: 0; min-width: 0; font: inherit; color: inherit; background: var(--raised, Canvas); border: 1px solid var(--rule, GrayText); border-radius: 6px; padding: 4px 9px; }
+.card .of-form ::placeholder { color: var(--ink-2, GrayText); opacity: 1; }
+.card .of-form .label { height: 38px; font-size: 16px; font-weight: 500; }
+.card .of-form textarea { height: 58px; font-size: 14px; line-height: 19px; resize: vertical; }
+.card .of-form .chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.card .of-form .chip { position: relative; display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; min-height: 0; height: 24px; margin: 0; padding: 0 9px; border: 1px solid var(--hair, GrayText); border-radius: 12px; background: none; font-size: 12.5px; line-height: 18px; font-weight: 500; cursor: pointer; }
+.card .of-form .chip:hover { background: var(--wash, transparent); }
+.card .of-form .chip input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
+.card .of-form .chip:is([aria-pressed=true], :has(input:checked)) { background: var(--ink, CanvasText); color: var(--page, Canvas); border-color: var(--ink, CanvasText); }
+.card .of-form .chip:is(:disabled, :has(input:disabled)) { cursor: default; opacity: .5; }
+.card .of-form .chip:is(:focus-visible, :has(input:focus-visible)) { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: 2px; }
+/* A line in a role's colour is read on the card's ground, on a chip that is pressed too. */
+.card .of-form .chip svg { box-sizing: content-box; border-radius: 3px; }
+.card .of-form .chip[aria-pressed=true] svg { background: var(--page, Canvas); padding: 2px; margin: -2px; }
+.card .of-form .kind { width: 160px; height: 26px; font-size: 13px; }
+.card .of-form .more { display: inline-flex; align-items: center; gap: 3px; height: 26px; min-height: 0; padding: 0 8px 0 4px; font-size: 13px; background: none; border-color: transparent; }
+.card .of-form .f { display: grid; gap: 4px; min-width: 0; }
+.card .of-form .f > .quiet { font-size: 12.5px; line-height: 16px; }
+.card .of-form .f[hidden] { display: none; }
+.card .of-form .id { height: 30px; font: 500 12.5px var(--font-figures, monospace); }
+.card .of-form .f .chip.names { justify-self: start; max-width: 100%; font-family: var(--font-figures, monospace); }
+.card .of-form .chip.names span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card .of-form select { justify-self: start; height: 26px; padding: 0 6px; font-size: 13px; }
+/* Its figure is in the chip, which is as wide as what it says: the room a longer one needs is
+   beside it. */
+.card .of-form .figure { min-width: 178px; }
+.card .of-form .figure b { font: 500 12px var(--font-figures, monospace); white-space: nowrap; }
+.narrow .card.writing { display: block; }
+.narrow .card > .who.of-form { display: flex; flex-flow: row wrap; align-items: center; justify-content: space-between; gap: 2px 8px; padding: 0 14px 8px; overflow: visible; }
+.narrow .card > .who.of-form > * { margin: 0; }
+.narrow .card .of-form .ends { flex: 1 0 100%; order: 1; font-size: 14px; }
+.narrow .card .of-form :is(.wrong, .ask) { flex: 1 0 100%; order: 2; }
+.narrow .card .who.of-form .acts { order: 0; flex-wrap: nowrap; }
+.narrow .card > .what.of-form { display: flex; gap: 12px; padding: 0 14px 14px; overflow: visible; }
+.narrow .card > .what.of-form > * { flex: 1 0 100%; max-width: none; margin: 0; }
+.narrow .card .of-form .label { height: 44px; }
+.narrow .card .of-form :is(textarea, .kind, .id, select) { font-size: 16px; }
+.narrow .card .of-form .chips { gap: 8px 6px; }
+.narrow .card .of-form .chip { height: 36px; padding: 0 12px; border-radius: 18px; font-size: 13.5px; }
+.narrow .card .of-form .kind { width: 100%; height: 40px; }
+.narrow .card .of-form .more, .narrow .card .of-form .id { height: 40px; }
+.narrow .card .of-form select { height: 36px; }
+${ASK_CSS}`;
+
+export class NoteForm {
+  /** Its two halves, which stand where the card's do. */
+  readonly who = el("div", "who of-form");
+  readonly what = el("div", "what of-form");
+  readonly #host: NoteFormHost;
+  readonly #fresh: boolean;
+  readonly #was: WrittenNote;
+  /** What it can name, if anything, and whether it does. */
+  readonly #names: Named | null;
+  #named: boolean;
+  readonly fields = el("div", "fields");
+  readonly #ends = el("p", "ends");
+  readonly #add: HTMLButtonElement;
+  readonly #ask: Ask;
+  readonly #wrong = el("div", "wrong");
+  readonly #label = el("input", "label");
+  readonly #text = el("textarea", null);
+  readonly #kind = el("input", "kind");
+  readonly #id = el("input", "id");
+  readonly #rest = el("div", "rest");
+  readonly #more: HTMLButtonElement;
+  readonly #every = el("input", null);
+  readonly #on: ReadonlyMap<string, HTMLInputElement>;
+  readonly #naming: HTMLButtonElement;
+  readonly #paint = el("div", "f");
+  readonly #figures = el("div", "f");
+  readonly #wire = el("select", null);
+  readonly #figure: ReadonlyMap<string, { readonly chip: HTMLButtonElement; readonly says: HTMLElement }>;
+  #painted: string;
+  #measured: string;
+  /** The wire of the figures is one the reader chose, not the first it is on. */
+  #wireChosen: boolean;
+  /** What it held as it was opened, and as `#holds` says it. */
+  readonly #opened: { readonly note: WrittenNote; readonly holds: string };
+  #busy = false;
+  /** The figures' reading under way, and one more is wanted. */
+  #reading = false;
+  #readAgain = false;
+
+  constructor(host: NoteFormHost, note: WrittenNote, fresh: boolean, names: Named | null) {
+    [this.#host, this.#was, this.#fresh, this.#names] = [host, note, fresh, names];
+    this.#named = note.ref !== null;
+    [this.#painted, this.#measured] = [note.paint, note.measure?.what ?? ""];
+    this.#wireChosen = note.measure !== null;
+    const head = el("h3", null);
+    head.append(icon(fresh ? "addnote" : "edit"), el("span", "heading", fresh ? "A new note" : "The note"));
+    this.#ends.title = "Its ends are A and B: drag them, or type a time in their flags";
+    this.#add = button(fresh ? "Add the note" : "Change the note", "add", () => this.done());
+    this.#add.classList.add("primary");
+    const cancel = button("Cancel", "cancel", () => {
+      if (!this.#busy) host.drop();
+    });
+    cancel.title = "Escape";
+    const acts = el("div", "acts");
+    acts.append(this.#add, cancel);
+    this.#ask = new Ask(acts);
+    this.#wrong.setAttribute("role", "alert");
+    this.who.append(head, this.#ends, acts, this.#ask.el, this.#wrong);
+
+    this.what.setAttribute("role", "group");
+    this.what.setAttribute("aria-label", fresh ? "A new note" : "The note");
+    this.#every.type = "checkbox";
+    this.#every.addEventListener("change", () => {
+      for (const c of this.#on.values()) c.checked = false;
+      this.#channelsChanged();
+    });
+    this.#on = new Map(host.channels().map((c) => [c.name, el("input", null)]));
+    this.#more = button("More", "more", () => this.#open(this.#rest.hidden !== false));
+    this.#more.className = "more";
+    this.#more.title = "Its id, what it names, who drives a wire, a figure it measures";
+    this.#rest.id = "note-rest";
+    this.#more.setAttribute("aria-controls", this.#rest.id);
+    this.#naming = button(names?.ref ?? "", "names", () => this.#name(!this.#named));
+    this.#naming.className = "chip names";
+    this.#figure = new Map(
+      [...MEASURES, ...(note.measure && !this.#knows(note.measure) ? [note.measure.what] : [])].map((what) => {
+        const chip = button(what, `figure ${what}`, () => this.#measure(this.#measured === what ? "" : what));
+        chip.className = "chip";
+        const says = el("b", null);
+        chip.append(says);
+        return [what, { chip, says }];
+      }),
+    );
+    this.#fill(note);
+    this.what.append(this.fields, this.#rest);
+    this.#restOf(note);
+    this.#every.checked = note.channels.length === 0;
+    for (const [name, c] of this.#on) c.checked = note.channels.includes(name);
+    this.#sayNamed();
+    this.#open(note.ref !== null || note.paint !== "" || note.measure !== null);
+    this.moved();
+    this.#opened = { note: this.note, holds: this.#holds() };
+    for (const half of [this.who, this.what]) half.addEventListener("keydown", (e) => this.#key(e));
+  }
+
+  /** Whether the reader has put something in it, or changed something of it. */
+  get unfinished(): boolean {
+    return this.#holds() !== this.#opened.holds;
+  }
+
+  /** Where it starts and ends as it is now: a point at one tick. */
+  get ends(): readonly [number, number] {
+    const [start, end] = this.#host.ends();
+    return [start, end ?? start];
+  }
+
+  /** Whether it names what it can, and takes its span and its channels. */
+  get names(): boolean {
+    return this.#named;
+  }
+
+  /** The focus goes to its first field, and the page to it where it isn't in sight. */
+  focus(): void {
+    this.who.scrollIntoView({ block: "nearest" });
+    this.#label.focus();
+  }
+
+  /** The note as the form has it. */
+  get note(): WrittenNote {
+    const n = this.#named ? this.#names : null;
+    const [start, end] = n ? [n.start, n.end] : this.#host.ends();
+    const wire = this.#wire.value;
+    const measures = this.#measured !== "" && end !== null && !n?.measures;
+    return {
+      id: this.#id.value.trim() || this.#idFrom(),
+      start,
+      end,
+      channels: n?.channels ?? this.#channels(),
+      label: this.#label.value.trim(),
+      kind: this.#kind.value.trim(),
+      text: this.#text.value.trim(),
+      paint: this.#painted,
+      measure: measures ? { channel: wire, what: this.#measured } : null,
+      ref: n?.ref ?? null,
+    };
+  }
+
+  /** The note as the form had it when it was opened, so only what the reader changed differs from
+   * it: null for a new one. */
+  get was(): WrittenNote | null {
+    return this.#fresh ? null : this.#opened.note;
+  }
+
+  /** Its cursors moved: one that names something has its span no more. */
+  moved(): void {
+    const [start, end] = this.#host.ends();
+    if (this.#named && (start !== this.#names!.start || end !== this.#names!.end)) {
+      this.#named = false;
+      this.#sayNamed();
+    }
+    const says = [start, ...(end === null ? [] : [end])].map((t) => el("span", null, this.#host.time(t)));
+    this.#ends.replaceChildren(...says.flatMap((s, i) => (i > 0 ? [" to ", s] : [s])));
+    this.#figuresChanged();
+  }
+
+  done(): void {
+    if (this.#busy || this.#ask.open) return;
+    const n = this.note;
+    if (this.#fresh && n.ref === null && !this.unfinished) {
+      this.#wrong.textContent = "Write what happens here first";
+      return this.focus();
+    }
+    this.#host.put();
+  }
+
+  /** It is on its way into the file: nothing of it changes until that has said how it went. */
+  set busy(is: boolean) {
+    this.#busy = is;
+    if (is && this.what.contains((this.what.getRootNode() as ShadowRoot).activeElement)) this.#add.focus({ preventScroll: true });
+    this.what.inert = is;
+    this.#add.setAttribute("aria-disabled", String(is));
+    if (is) this.#wrong.replaceChildren();
+  }
+
+  /** Why the file didn't take it. */
+  refused(why: readonly string[]): void {
+    this.#wrong.replaceChildren(...why.map((line) => el("div", null, line)));
+    this.focus();
+  }
+
+  /** Lets it go, then runs `then`: what is in it only once the reader has said so. */
+  leave(then: () => void = () => {}): void {
+    if (this.#busy) return;
+    const go = () => {
+      this.#host.drop();
+      then();
+    };
+    if (!this.unfinished) return go();
+    const at = (this.what.getRootNode() as ShadowRoot).activeElement;
+    this.#ask.ask(
+      this.#fresh ? "Drop the note you're writing?" : "Drop what you changed of it?",
+      { says: "Drop it", run: go },
+      { says: "Keep writing", run: () => (at instanceof HTMLElement && this.what.contains(at) ? at.focus({ preventScroll: true }) : this.focus()) },
+    );
+  }
+
+  /** What the reader wrote. A new one's ends aren't: they are the cursors' as they stood. */
+  #holds(): string {
+    const { start, end, id: _, ...n } = this.note;
+    return JSON.stringify([this.#fresh || this.#named ? null : [start, end], n, this.#id.value]);
+  }
+
+  #knows(m: { readonly channel: string; readonly what: string }): boolean {
+    return (MEASURES as readonly string[]).includes(m.what);
+  }
+
+  #channels(): string[] {
+    return [...this.#on].flatMap(([name, c]) => (c.checked ? [name] : []));
+  }
+
+  #idFrom(): string {
+    const n = this.#named ? this.#names : null;
+    return this.#fresh ? idFrom(this.#label.value || n?.label || this.#kind.value, this.#host.taken()) : this.#was.id;
+  }
+
+  // Its parts -------------------------------------------------------------------------------------
+
+  #fill(note: WrittenNote): void {
+    this.#label.value = note.label;
+    this.#label.setAttribute("aria-label", "What happens here");
+    this.#label.autocomplete = "off";
+    this.#text.value = note.text;
+    this.#text.setAttribute("aria-label", "More, if it needs more");
+    const on = el("div", "chips");
+    on.setAttribute("role", "group");
+    on.setAttribute("aria-label", "The channels it is on");
+    const chip = (box: HTMLInputElement, says: string, title: string) => {
+      const c = el("label", "chip");
+      box.type = "checkbox";
+      c.title = title;
+      c.append(box, el("span", null, says));
+      return c;
+    };
+    on.append(el("span", "quiet", "on"), chip(this.#every, "all", "Every channel"));
+    for (const c of this.#host.channels()) {
+      const box = this.#on.get(c.name)!;
+      box.addEventListener("change", () => this.#channelsChanged());
+      on.append(chip(box, c.says, c.says === c.name ? "" : c.name));
+    }
+    this.#kind.value = note.kind;
+    this.#kind.setAttribute("aria-label", "Kind");
+    this.#kind.autocomplete = "off";
+    this.#kind.spellcheck = false;
+    const kinds = el("datalist", null);
+    kinds.id = "note-kinds";
+    kinds.append(...this.#host.kinds().map((k) => new Option(k, k)));
+    this.#kind.setAttribute("list", kinds.id);
+    on.append(this.#kind, kinds, this.#more);
+    for (const f of [this.#label, this.#text, this.#kind]) f.addEventListener("input", () => this.#wrote());
+    this.fields.append(this.#label, this.#text, on);
+  }
+
+  #restOf(note: WrittenNote): void {
+    const labelled = (says: string, ...holds: HTMLElement[]) => {
+      const f = el("label", "f");
+      f.append(el("span", "quiet", says), ...holds);
+      return f;
+    };
+    this.#id.value = this.#fresh ? "" : note.id;
+    this.#id.autocomplete = "off";
+    this.#id.spellcheck = false;
+    this.#id.title = "What a page cites it by: no spaces or /";
+    this.#rest.append(labelled("id, for a link to it", this.#id));
+    if (this.#names) {
+      const f = el("div", "f");
+      this.#naming.replaceChildren(el("span", null, this.#names.ref));
+      this.#naming.title = `${this.#names.ref}\nIt then takes the span, the channels${this.#names.measures ? " and the figure" : ""} of what it names, and any field left empty`;
+      f.append(el("span", "quiet", "what it names"), this.#naming);
+      this.#rest.append(f);
+    }
+    const roles = this.#host.roles();
+    const own = note.paint !== "" && !roles.some((r) => r.name === note.paint) ? [{ name: note.paint, label: note.paint }] : [];
+    const chips = el("div", "chips");
+    for (const { name, label } of [...roles, ...own]) {
+      const c = button(label || name, `paint ${name}`, () => {
+        this.#painted = this.#painted === name ? "" : name;
+        this.#sayPaint();
+        this.#host.changed();
+      });
+      c.className = "chip";
+      c.dataset.paint = name;
+      const look = this.#host.look(name);
+      if (look) c.prepend(swatch(look.look, look.line));
+      chips.append(c);
+    }
+    this.#paint.append(el("span", "quiet"), chips);
+    this.#paint.hidden = chips.childElementCount === 0;
+    const wires = this.#host.channels().filter((c) => c.digital);
+    this.#wire.setAttribute("aria-label", "Of which wire");
+    this.#wire.append(...wires.map((c) => new Option(c.says, c.name)));
+    const of = note.measure?.channel;
+    if (of !== undefined && !wires.some((c) => c.name === of)) this.#wire.append(new Option(of, of));
+    if (of !== undefined) this.#wire.value = of;
+    this.#wire.addEventListener("change", () => {
+      this.#wireChosen = true;
+      this.#figuresChanged();
+      this.#host.changed();
+    });
+    const figures = el("div", "chips");
+    figures.append(this.#wire, ...[...this.#figure.values()].map(({ chip }) => {
+      const f = el("span", "figure");
+      f.append(chip);
+      return f;
+    }));
+    this.#figures.append(el("span", "quiet", "a figure it measures"), figures);
+    this.#rest.append(this.#paint, this.#figures);
+    this.#sayPaint();
+  }
+
+  #open(more: boolean): void {
+    this.#rest.hidden = !more;
+    this.#more.setAttribute("aria-expanded", String(more));
+    this.#more.replaceChildren(icon(more ? "down" : "right"), "More");
+    if (more) this.#figuresChanged();
+  }
+
+  // What the reader does --------------------------------------------------------------------------
+
+  #key(e: KeyboardEvent): void {
+    if (e.defaultPrevented || e.isComposing) return;
+    const { target } = e;
+    if (e.key === "Escape") this.leave();
+    else if (e.key === "Enter" && ((target instanceof HTMLInputElement && target.type !== "checkbox") || (target === this.#text && (e.ctrlKey || e.metaKey)))) this.done();
+    else return;
+    e.preventDefault();
+  }
+
+  #wrote(): void {
+    this.#wrong.replaceChildren();
+    this.#id.placeholder = this.#idFrom();
+    this.#host.changed();
+  }
+
+  #channelsChanged(): void {
+    const on = this.#channels();
+    this.#every.checked = on.length === 0;
+    this.#sayPaint();
+    this.#figuresChanged();
+    this.#host.changed();
+  }
+
+  /** Has it name what it can, over that one's span, or be a note of its own. */
+  #name(names: boolean): void {
+    this.#named = names;
+    if (names) this.#host.setEnds(this.#names!.start, this.#names!.end);
+    this.#sayNamed();
+    this.#host.changed();
+  }
+
+  #sayNamed(): void {
+    const n = this.#named ? this.#names : null;
+    this.#naming.setAttribute("aria-pressed", String(n !== null));
+    if (n) for (const [name, c] of this.#on) c.checked = n.channels.includes(name);
+    this.#every.checked = this.#channels().length === 0;
+    for (const c of [this.#every, ...this.#on.values()]) c.disabled = n !== null;
+    this.#label.placeholder = n?.label || "What happens here";
+    this.#text.placeholder = n?.text || "More, if it needs more";
+    this.#kind.placeholder = n?.kind || "kind, such as fault";
+    this.#id.placeholder = this.#idFrom();
+    this.#figures.hidden = this.#wire.options.length === 0 || n?.measures === true;
+    this.#sayPaint();
+    this.#figuresChanged();
+  }
+
+  #sayPaint(): void {
+    const on = this.#channels();
+    const says = this.#host.channels().filter((c) => on.includes(c.name)).map((c) => c.says);
+    this.#paint.firstElementChild!.textContent = says.length === 0 ? "who drives the wires" : `who drives ${says.join(", ")}`;
+    for (const c of this.#paint.querySelectorAll<HTMLButtonElement>(".chip")) c.setAttribute("aria-pressed", String(c.dataset.paint === this.#painted));
+  }
+
+  #measure(what: string): void {
+    this.#measured = what;
+    this.#wireChosen ||= what !== "";
+    this.#sayFigures();
+    this.#host.changed();
+  }
+
+  #sayFigures(): void {
+    for (const [what, { chip }] of this.#figure) chip.setAttribute("aria-pressed", String(what === this.#measured));
+  }
+
+  /** Its span, wire or channels changed: the figures are read again, one reading at a time. */
+  #figuresChanged(): void {
+    const first = this.#host.channels().find((c) => c.digital && this.#on.get(c.name)!.checked);
+    if (!this.#wireChosen && first) this.#wire.value = first.name;
+    this.#sayFigures();
+    if (this.#rest.hidden || this.#figures.hidden) return;
+    if (this.#reading) this.#readAgain = true;
+    else void this.#readFigures();
+  }
+
+  async #readFigures(): Promise<void> {
+    this.#reading = true;
+    try {
+      do {
+        this.#readAgain = false;
+        const [[start, end], channel] = [this.#host.ends(), this.#wire.value];
+        const read = await Promise.all([...this.#figure.keys()].map((what) => (end === null ? null : this.#host.figure({ channel, what }, start, end))));
+        [...this.#figure].forEach(([what, { chip, says }], i) => {
+          says.textContent = read[i] ?? "\u2013";
+          chip.disabled = read[i] === null && what !== this.#measured;
+        });
+      } while (this.#readAgain);
+    } finally {
+      this.#reading = false;
+    }
+  }
+}
+
+function button(says: string, key: string, press: () => void): HTMLButtonElement {
+  const b = el("button", null, says);
+  b.type = "button";
+  b.dataset.key = key;
+  b.addEventListener("click", press);
+  return b;
+}

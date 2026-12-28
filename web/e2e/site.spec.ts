@@ -3,6 +3,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { addNote } from "./note.ts";
 import { unfold } from "./rows.ts";
 import { openList, shelf } from "./shelf.ts";
 import { crc32 } from "node:zlib";
@@ -426,11 +427,8 @@ test.describe("the viewer", () => {
     // Nothing asks about what isn't saved: nothing would be lost.
     let asked = 0;
     page.on("dialog", (d) => (asked++, void d.accept()));
-    await page.locator("#edit").click();
     await page.locator('tickwave-view [part="plot"]').press("Enter");
-    await page.locator("#note-new").click();
-    await page.locator("#note-id").fill("added");
-    await page.locator("#note-apply").click();
+    await addNote(page, page.locator("tickwave-view"), "added");
     await page.locator("#files").setInputFiles(bad);
     await expect(page.locator("#problem")).toHaveText(/^notes\.tickwave isn't a tickwave recording/);
     await expect(page.locator('tickwave-view[data-was="open"]')).toBeVisible();
@@ -462,11 +460,8 @@ test.describe("the viewer", () => {
     await page.locator("tickwave-view").evaluate((v) => ((v as HTMLElement).dataset.was = "open"));
     let asked = 0;
     page.on("dialog", (d) => (asked++, void d.accept()));
-    await page.locator("#edit").click();
     await page.locator('tickwave-view [part="plot"]').press("Enter");
-    await page.locator("#note-new").click();
-    await page.locator("#note-id").fill("added");
-    await page.locator("#note-apply").click();
+    await addNote(page, page.locator("tickwave-view"), "added");
     const vcd = readFileSync("../testdata/import/demo-logic.vcd");
     const cases: [Parameters<ReturnType<typeof page.locator>["setInputFiles"]>[0], RegExp][] = [
       [file("cut.vcd", vcd.subarray(0, 40)), /^cut\.vcd couldn't be read: /],

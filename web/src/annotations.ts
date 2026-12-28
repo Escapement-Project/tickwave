@@ -206,6 +206,9 @@ export interface Resolved {
   /** Its `[[decode]]` tables and its aliases of decoded items: a bundle's whole before any of its
    * parts is read. */
   readonly decode: Decode;
+  /** Those left out of `list` for a channel they name that this version can't read: a reader who
+   * writes notes can still change one. */
+  readonly unread?: readonly Annotation[];
 }
 
 /** A sidecar's `[[decode]]` tables, its aliases of decoded items that wait for a decode, and its

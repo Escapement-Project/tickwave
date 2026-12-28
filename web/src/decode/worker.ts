@@ -35,6 +35,7 @@ import {
   type SessionLane,
   type PersistState,
   type ListPage,
+  type MomentAnswer,
   type RowsOf,
   type Progress,
   type Ranked,
@@ -1160,6 +1161,21 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
       const o = await opened(m.key);
       await until(o, () => !o.reading, signal);
       return JSON.parse(o.session.select(m.analysis, JSON.stringify(m.item)));
+    }
+    case "noteMoment": {
+      const o = await opened(m.key);
+      for (let round = 1; ; round++) {
+        await until(o, () => !o.reading, signal);
+        const answer = JSON.parse(o.session.noteMoment(m.start, m.end, [...m.channels])) as (MomentAnswer & { readonly fetch: Ranges }) | null;
+        if (!answer || answer.fetch.length === 0 || round === ROUNDS) return answer;
+        try {
+          await readAhead(o, o.store, answer.fetch, signal);
+        } catch (e) {
+          // It has the rest to say all the same.
+          if (readFailed(e)) return answer;
+          throw e;
+        }
+      }
     }
     case "cite": {
       const o = await opened(m.key);

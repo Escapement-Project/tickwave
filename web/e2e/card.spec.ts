@@ -4,7 +4,11 @@
 // item comes to be selected, shelf.spec.ts the shelf the card stands in.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { tickwaveCommand } from "../test/cli.ts";
 import { itemMenu } from "./menus.ts";
 import { traceMiddle } from "./rows.ts";
 import { count, details, entry, find, kept, list, openList, risen, rows, shelf } from "./shelf.ts";
@@ -16,6 +20,7 @@ test.skip(![RECORD, NAKS].every(existsSync), "scripts/generate.ts writes the rec
 
 /** The capture's first read, whose parts the decode record holds. */
 const TRANSFER = "wire/transfer/377095057";
+const RECORD_ID = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
 const READ = "window=377000000%20377150000";
 const READ_LABEL = "Read DP 0x00: OK, 0x6BA02477";
 /** 17 framing errors and 3 of parity: the line has no parity bit. */
@@ -237,10 +242,14 @@ test("the arrows and its place go by the list open where the item is in it, else
   await expect(list(view)).toBeHidden();
   await expect(place).toHaveText(/^\d+ of 20$/);
   const at = parseInt((await place.textContent())!);
+  // One back is the one before it in its row, whatever its kind: this one is a framing error.
   await details(view).getByRole("button", { name: "Previous", exact: true }).click();
-  await expect.poll(async () => parseInt((await place.textContent())!)).toBeLessThan(at);
+  await expect(place).toHaveText(`${at - 1} of 20`);
   const before = (await item(view))!;
-  expect([before.kind, before.start < last.start]).toEqual([last.kind, true]);
+  expect([last.kind, before.kind, before.start < last.start]).toEqual(["parity", "framing", true]);
+  await details(view).getByRole("button", { name: "Next", exact: true }).click();
+  await expect(place).toHaveText(`${at} of 20`);
+  expect((await item(view))!.citation).toBe(last.citation);
 });
 
 test("N pressed twice before the first step shows goes two items on", async ({ page }) => {
@@ -282,6 +291,41 @@ test("at the same moment: what each wire did and what the other decoders read, o
   await expect.poll(() => moment.locator("canvas").evaluate((c: HTMLCanvasElement) => new Set(new Uint32Array(c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data.buffer)).size)).toBeGreaterThan(3);
   await moment.locator("button.mrow").click();
   await expect.poll(async () => (await item(view))?.citation).toMatch(/^clock\//);
+});
+
+test("at the same moment: around an item that went wrong, its own wires come after what the analog channels and the other decoders have; around any other they are first", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  // A bus and a line that decode with errors, and beside them a capture with analog channels.
+  const dir = mkdtempSync(join(tmpdir(), "tickwave-card-"));
+  try {
+    const both = join(dir, "both.tickwave");
+    execFileSync(...tickwaveCommand("merge", `web/${NAKS}`, "web/fixtures/energy.tickwave", "-o", both), { cwd: "..", stdio: ["ignore", "ignore", "pipe"] });
+    const body = readFileSync(both);
+    await page.route("**/fixtures/both.tickwave", (route) => route.fulfill({ body }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const silent = '[[decode]]\nid = "silent"\ndecoder = "uart"\nversion = 1\ninputs = { line = "under_range" }\n';
+  const view = await open(page, "src=fixtures/both.tickwave", `${BUS}\n${FAULTY}\n${silent}`);
+  const order = async () => {
+    const more = details(view).locator(".moment .more");
+    if ((await more.getAttribute("aria-expanded")) === "false") await more.click();
+    return details(view).locator(".moment .mrow").evaluateAll((all) => all.map((r) => (r as HTMLElement).dataset.key));
+  };
+  const analog = ["analog V", "analog I", "analog P"];
+  await openList(view, "tx");
+  await rows(view).first().click();
+  await expect(details(view).locator(".named")).not.toHaveClass(/wrong/);
+  await expect.poll(order).toEqual(["wire TX", ...analog, "decoder 0", "decoder 2"]);
+  await find(view, "Parity");
+  await rows(view).first().click();
+  await expect(details(view).locator(".named")).toHaveClass(/wrong/);
+  await expect.poll(order).toEqual([...analog, "decoder 0", "wire TX", "decoder 2"]);
+  // One that is expected went wrong all the same.
+  await openList(view, "errors");
+  await list(view).getByRole("button", { name: /^Expect these: Parity wrong/ }).click();
+  await expect(details(view).locator(".named")).not.toHaveClass(/wrong/);
+  expect(await order()).toEqual([...analog, "decoder 0", "wire TX", "decoder 2"]);
 });
 
 test("zoomed in on an item, its card has the whole of what came near it, past what the window decodes", async ({ page }) => {
@@ -400,11 +444,49 @@ test("a note's card says its words, what it measures and where, and the arrows g
   await expect(card.locator(".prose .text")).toContainText("A DP read of DPIDR.");
   await expect(card.locator(".prose .reads b")).toHaveText(/^SWCLK [\d.]+\s[kM]Hz mean of \d+ periods$/);
   await expect(card.locator(".spans > *")).toHaveText([/^377\.094557\sms$/, /^\d+\.\d+\sµs$/]);
-  // Nothing a note hasn't: no cells, no Measure, no pin.
-  await expect(card.locator(".cells")).toBeHidden();
-  await expect(card.getByRole("button", { name: "Measure" })).toBeHidden();
+  // Nothing a note hasn't: no cells, no pin; and no way to change it, on a page that only shows it.
+  for (const none of [card.locator(".cells"), card.getByRole("button", { name: /Keep|^Note$|Change the note|Remove the note/ })]) await expect(none).toBeHidden();
+  await card.getByRole("button", { name: "Measure" }).click();
+  await expect.poll(() => view.evaluate((v) => (v as unknown as { cursors: { a: number | null; b: number | null } }).cursors)).not.toEqual({ a: null, b: null });
   await card.getByRole("button", { name: "Next", exact: true }).click();
   await expect(card.locator(".heading")).not.toHaveText("Reading the debug port's ID register");
+});
+
+test("at the same moment on a note's card: the wires it names and what the decoders read over it, where it lasts no longer than 0.4 s", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  const view = await open(page, `src=${RECORD}`);
+  const transfer = await select(view, TRANSFER);
+  const recipe = await view.evaluate((v) => (v as unknown as Viewer).recipe);
+  const notes = [
+    ["over", transfer.start, transfer.end, ["SWDIO"]],
+    ["limit", 0, 400_000_000, ["SWCLK"]],
+    ["past", 0, 400_000_001, ["SWCLK"]],
+  ] as const;
+  const written = notes.map(([id, start, end, on]) => `[[annotation]]\nid = "${id}"\nstart = ${start}\nend = ${end}\nchannels = ${JSON.stringify(on)}\nlabel = "${id}"\n`);
+  // The same recording with no notes but these.
+  const sidecar = `format = "tickwave-annotations/1.1"\nrecording_id = "${RECORD_ID}"\n\n${written.join("\n")}\n${recipe}`;
+  await page.route("**/fixtures/three.annotations.toml", (route) => route.fulfill({ body: sidecar, contentType: "application/toml" }));
+  await open(page, "src=fixtures/identify-swd.tickwave&annotations=fixtures/three.annotations.toml");
+  await openList(view, "notes");
+  const moment = details(view).locator(".moment");
+  const keys = () => moment.locator(".mrow").evaluateAll((all) => all.map((r) => (r as HTMLElement).dataset.key));
+  await rows(view).filter({ hasText: "over" }).click();
+  await expect(details(view).locator(".heading")).toHaveText("over");
+  await expect.poll(keys, { timeout: 20_000 }).toEqual(["wire SWDIO", "decoder 0"]);
+  const read = moment.locator('[data-key="decoder 0"]');
+  await expect(read.locator(".words")).toHaveText("Read DP 0x00: OK");
+  await rows(view).filter({ hasText: "limit" }).click();
+  await expect(details(view).locator(".heading")).toHaveText("limit");
+  await expect.poll(keys).toEqual(["wire SWCLK", "decoder 0"]);
+  await rows(view).filter({ hasText: "past" }).click();
+  await expect(details(view).locator(".heading")).toHaveText("past");
+  await expect(moment).toBeHidden();
+  await settled(view);
+  await expect(moment).toBeHidden();
+  // Read there, an item is a press away.
+  await rows(view).filter({ hasText: "over" }).click();
+  await read.click();
+  await expect.poll(async () => (await item(view))?.citation).toBe(TRANSFER);
 });
 
 test("an item's card has the notes on it with what they measure, and a press opens one", async ({ page }) => {
