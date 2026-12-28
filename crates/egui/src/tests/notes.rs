@@ -491,7 +491,11 @@ fn a_click_on_a_note_shows_it_focused_and_says_which() {
     assert_eq!(clicked(&h), None);
     // A point, in a 20 s recording: 10 ms either side.
     h.state_mut().state.window = Window::At(4 * SECOND..6 * SECOND);
-    answered(&mut h, 4 * SECOND..6 * SECOND);
+    stepped(&mut h, "the point, the window back", |h| {
+        let back = drawn(h).window == (4 * SECOND..6 * SECOND);
+        back && texts(h).iter().any(|(t, _)| t == "a point")
+    });
+    // What goes with the window has come to rest too.
     h.run_steps(20);
     let at = label_at(&h, "a point").center();
     click_at(&mut h, at);
