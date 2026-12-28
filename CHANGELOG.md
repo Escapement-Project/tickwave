@@ -91,6 +91,26 @@ In an article, an open view is at most 540 px tall, and its rows scroll. A view 
 decoded item shows that item's row, its bits and the wires its decoder reads, with one line that opens
 the rest.
 
+In the web viewer, a line at the foot says what the recording holds: how many errors, what each
+decoder found, and how many notes. Press one, and its list opens over the foot at the time you're
+looking at, with a small trace beside each row of what a channel did just then. Press it again and the
+list shuts. These lists take the place of the panel and its button. Errors stand in groups by what
+went wrong, a UART's list has its text, and any list can keep to what's on screen. Where there are more
+items than a list holds, a drawing shows where they are, and you drag over the part you want.
+
+In the web viewer, press `/` to find something. It looks through every decoder's items, the notes and
+the channels' names at once, and takes a time such as "260.3 ms". N and P go to the next row of the open
+list and the one before.
+
+What the web viewer measured under the rows is in the line at the foot too, as "A to B" while a cursor
+is set, so the rows have that room. What you select opens beside the list, or in its place on a phone.
++ Row, under the last row's name, adds a decoder or brings back a hidden channel.
+
+For pages that style the parts, `foot`, `foot-button`, `shelf`, `list`, `list-kinds`, `list-rows`,
+`details`, `add-row` and `rows-below` are new. `panel`, `panel-bar`, `panel-body`,
+`list-picker-button`, `list-picker`, and the `list-` and `text-` menus with their buttons are gone,
+and so are `--tickwave-panel-lines` and `--tickwave-panel-beside`.
+
 A decoder is removed in its own dialog, where its track's ⋯ menu did it. For pages that style the
 parts, `track-menu-button` and `track-menu` are gone, and `row-name`, `row-grip`, `fold-button` and
 `row-reading` are new.

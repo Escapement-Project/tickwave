@@ -4,6 +4,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
+import { find, rows, says } from "./shelf.ts";
 
 /** The SWD capture with its sidecar's table, and a record of it. */
 const RECORD = "fixtures/decoding.record.tickwave";
@@ -89,7 +90,7 @@ test("a view taken off the page lets its decode go after 10 s; one moved within 
   expect(await sent("bind")).toEqual([first, second]);
 });
 
-test("a view back on the page once its decode has gone shows what it showed: the reader's decoder, its item selected, and the panel on its tab with what was found", async ({ page }) => {
+test("a view back on the page once its decode has gone shows what it showed: the reader's decoder, its item selected, and the find open with what it found", async ({ page }) => {
   const sent = await noted(page);
   const view = await open(page, `view.html?open&src=${RECORD}&${READ}`, "#v");
   await view.evaluate((v, adi) => void ((v as Element).recipe += adi), ADI);
@@ -97,18 +98,17 @@ test("a view back on the page once its decode has gone shows what it showed: the
   await view.evaluate((v, c) => void ((v as Element).selectedItem = c), ACCESS);
   const selected = () => view.evaluate((v) => ((v as Element).selectedItem as { citation: string } | null)?.citation ?? null);
   await expect.poll(selected).toBe(ACCESS);
-  await view.locator("[role=tab][data-tab=list]").click();
-  await view.locator('[part="list-find"]').fill("dpidr");
-  await expect(view.locator(".panel .tab-note")).toContainText("found");
+  await find(view, "dpidr");
+  await expect.poll(() => says(view)).toMatch(/\d/);
   await settled(view);
-  const listed = () => view.locator(".panel .rows .row").allTextContents();
+  const listed = () => rows(view).allTextContents();
   await expect.poll(async () => (await listed()).length).toBeGreaterThan(0);
   const shows = async () => ({
     recipe: await view.evaluate((v) => (v as Element).recipe),
     tracks: await view.locator(".track-name > button.name").evaluateAll((names) => names.map((n) => n.ariaLabel)),
     drawn: await drawn(view, ".drawing"),
     selected: await selected(),
-    note: await view.locator(".panel .tab-note").textContent(),
+    says: await says(view),
     listed: await listed(),
   });
   const before = await shows();

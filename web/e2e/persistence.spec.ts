@@ -63,9 +63,9 @@ async function open(page: Page): Promise<Locator> {
 
 const seen = (page: Page) => page.evaluate(() => (window as unknown as { seen: Seen }).seen);
 
-/** The view's height and its plot box's, CSS px. */
+/** The view's height and that of the box its rows scroll in, CSS px. */
 const heights = (view: Locator) =>
-  view.evaluate((v) => [v.getBoundingClientRect().height, v.shadowRoot!.querySelector(".plot")!.getBoundingClientRect().height]);
+  view.evaluate((v) => [v.getBoundingClientRect().height, v.shadowRoot!.querySelector(".scroll")!.getBoundingClientRect().height]);
 
 /** What the persistence view's canvas draws, as a hash of its pixels. */
 function drawn(view: Locator): Promise<number> {
@@ -148,9 +148,9 @@ test("a view shows a persistence table in its plot's place, its key counting in 
   await expect(plot).toHaveAttribute("aria-label", /Home fits the window around each occurrence;/);
   // The plot names the table and says its key.
   expect(await plot.getAttribute("aria-label")).toMatch(new RegExp(`^Persistence view of Both lines about each SWCLK rise, share of ${all} occurrences\\. Left and right arrows pan`));
-  // The timeline's parts are hidden, the stepper and Panel keeping their room.
+  // The timeline's parts are hidden, and the readout stands in the foot's place.
   expect(await view.evaluate((v) => getComputedStyle(v.shadowRoot!.querySelector(".plot > canvas")!).visibility)).toBe("hidden");
-  expect(await view.evaluate((v) => getComputedStyle(v.shadowRoot!.querySelector(".panel-open")!).visibility)).toBe("hidden");
+  await expect(view.locator('[part~="foot"]')).toBeHidden();
 
   await view.evaluate((v) => ((v as View).persistence = "data"));
   await view.evaluate((v) => (v as View).settled());

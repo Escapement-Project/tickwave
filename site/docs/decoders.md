@@ -19,7 +19,7 @@ carried under the signal. These are the ones tickwave has:
 | [CAN](#can) | the line from the transceiver to its controller | the bit rate, and for CAN FD the data rate | |
 | [Clock](#a-clock) | any digital channel | nothing | |
 
-To add one, press ⋯ beside Panel in the viewer, choose Add decoder… and type its name. In [the
+To add one, press + Row under the last row's name in the viewer, and type its name. In [the
 app](native-viewer.md#where-things-are), it's under Decoders. [Adding a decoder](viewer.md#adding-a-decoder)
 goes through the form. If your channels have the names in the table, the form starts on them. Each
 decoder gets a track with a few rows, and a row called bits takes the others apart.
@@ -95,8 +95,9 @@ ADIv5 gives each access its register's name: "DP read DPIDR 0x6BA02477". Over SW
 returns comes with the next read, and ADIv5 puts the two together.
 
 MEM-AP goes on to the memory behind it: "read 0xE000EDF0 DHCSR = 02040000". It has names for the
-main debug registers of a Cortex-M. Its Text tab joins the bytes that were read, so a string or a
-log in the chip's memory reads as text.
+main debug registers of a Cortex-M. Press MEM-AP at the foot of the view and choose lines in its
+list's dropdown for the bytes that were read, joined up: a string or a log in the chip's memory
+reads as text.
 
 Both need the start of the session. The debugger says once which access port and which registers it
 means, by writing SELECT, and may not say it again for a long time. If your capture starts after
@@ -137,10 +138,10 @@ JTAG-DP goes over both.
 A TAP is one device on the chain. JTAG sends a scan through all of them, so to cut it up the decoder
 has to know how long each one's instruction register is. You give it those under IR lengths,
 starting from the TAP nearest TDO. The form starts with a single TAP of 4 bits, which is an Arm
-debug port alone. If JTAG-DP is empty, and Selected says of an IR scan that "its length differs from
+debug port alone. If JTAG-DP is empty, and an IR scan you select says that "its length differs from
 the chain's", your chain has more on it:
 
-1. Selected gives the scan's length too, which is all the TAPs' together. If it's 10 and the debug
+1. It gives the scan's length too, which is all the TAPs' together. If it's 10 and the debug
    port has 4, the others have 6 between them.
 2. Find each one's length in the chip's reference manual or its BSDL file, and type them in. You
    have the order right when the debug port's instructions make sense: 0A or 0B for an access, 0E
@@ -173,16 +174,16 @@ The wires don't say how the bits are packed after the start, so the capture has 
 beginning of the session, where the probe activates the link. Without it you get nothing until the
 next reset.
 
-It reads the formats OScan1, 2, 5 and 6. Any other cuts the item short, with the reason in Selected,
-and the decoder carries on after the next reset. If your chip takes the link offline at a reset, set
-"After a reset" to offline. The other settings only change who it says drives TMSC.
+It reads the formats OScan1, 2, 5 and 6. Any other cuts the item short, which gives the reason once
+you select it, and the decoder carries on after the next reset. If your chip takes the link offline
+at a reset, set "After a reset" to offline. The other settings only change who it says drives TMSC.
 
 ## UART
 
 A UART's line has no clock beside it, so you have to say how fast it runs, or have that measured.
 One decoder reads one line. For both directions you add two, each with its own track and settings.
 
-1. Choose Add decoder… and type `uart`. "UART, both directions" adds the two, on the channels named
+1. Press + Row and type `uart`. "UART, both directions" adds the two, on the channels named
    TX and RX. If yours have other names, choose them in the form.
 2. Type the line's Baud rate, which starts at 115,200, or tick Measure the baud rate.
 3. The format starts at 8 data bits, no parity and 1 stop bit. Change what your line does
@@ -223,7 +224,7 @@ at the old one. In a long recording, a stretch far in shows no bytes until the d
 there.
 
 If it can't be measured, the rate row says "No usable baud rate: bytes not decoded". Select that
-box, and Selected says why:
+box, and it says why:
 
 - **"too little of the line comes before a gap or the recording's end to measure it"** Type the
   rate.
@@ -238,9 +239,9 @@ its 1/width is the baud rate.
 
 ### Reading the text
 
-The panel's Text tab joins the bytes into lines, each with the time it starts at. It shows one
-direction at a time, so choose UART TX or UART RX in its dropdown. Click a character to select its
-byte. A byte you shouldn't trust is underlined.
+Press UART at the foot of the view, and its list has the text in lines, each with the time it starts
+at. Each direction has an entry of its own there. Press As text in the list's head, and you can
+click a character to select its byte. A byte you shouldn't trust is underlined.
 
 ### The first bytes are outlined
 
@@ -252,7 +253,7 @@ fell into step.
 
 "sending" is right. But nothing on the wire shows where the wrong ones end, so every byte is
 outlined until the line has been idle for the best part of a byte. After that, the next fall can
-only be a start bit. Select an outlined byte, and Selected says that its start "may be a data bit".
+only be a start bit. Select an outlined byte, and it says that its start "may be a data bit".
 
 The same happens after a gap in the recording, a break or a framing error. A line that never pauses
 can stay outlined all along, though its text may well be right. To avoid it, start the capture
@@ -270,7 +271,7 @@ it waiting for the first:
 
 - **transfers** has a box from each START to its STOP or the next START, so reading a register takes
   two. The controller writes the register's number, here 0x00, then sends another START and reads.
-  Select the first box, and Selected says "ended by repeated START".
+  Select the first box, and it says "ended by repeated START".
 - **bytes** gives the address, then each data byte with its acknowledge, ACK or NACK.
 - **notes** says where something went wrong, or may have.
 
@@ -284,8 +285,9 @@ Two things look wrong and aren't:
 If the transfers row fills with short boxes that say "?", SCL and SDA are the wrong way round. If
 the capture starts partway through a transfer, nothing shows until the next START.
 
-The Text tab has the bytes written and the bytes read together, in the order they went by. So text
-read from a memory comes after the place it was read from: `\x00hello from 0x50\n`.
+For the text, press I2C at the foot of the view and choose lines in its list's dropdown. The bytes
+written and the bytes read are together there, in the order they went by. So text read from a memory
+comes after the place it was read from: `\x00hello from 0x50\n`.
 
 The lines don't show who pulls SDA low. If the sidecar, the text file of notes and decoders beside a
 recording, gives the roles `controller` and `device` a [look](../../ANNOTATIONS.md#roles), SDA is
@@ -354,7 +356,7 @@ Write Byte with PEC". Two settings tell the decoder which it is:
 
 - **Packet error codes** says whose messages end in a PEC: none, all, or those of the devices you
   list. Look for "PEC" or "packet error checking" in the device's datasheet. Or select a message,
-  and Selected says whether its last byte would be right as a PEC. If it's right in message after
+  and it says whether its last byte would be right as a PEC. If it's right in message after
   message, that device sends them.
 - **Block commands** says which commands move a block, whose first byte is its count. List each as
   the device's address and the command: `0x0B20` is command 0x20 of device 0x0B.
@@ -367,7 +369,7 @@ short". If the capture starts with a read, that may be the end of a message that
 
 ### What the SMBus notes mean
 
-- **"Wrong PEC"** The code doesn't match the bytes before it. Select the code, and Selected gives
+- **"Wrong PEC"** The code doesn't match the bytes before it. Select the code, and it gives
   what it should be. If every message of a device has the note, it may send no codes at all, so
   check the setting. If a few do, look for a glitch in those messages.
 - **"Clock low past the time-out"** SCL stayed low for over 25 ms, after which devices may let go of
@@ -383,7 +385,7 @@ held for", the shorter lows no longer count.
 
 One decoder reads the whole bus, both directions at once, and flash on 4 or 8 data lines too.
 
-1. Choose Add decoder… and type `spi`.
+1. Press + Row and type `spi`.
 2. Check that SCK, CS, MOSI and MISO are on the right channels. If you captured one direction only,
    leave the other at none. A three-wire bus's one data line goes on MOSI.
 3. Data lines starts at 2, 4 or 8, as many as the recording has channels for. MOSI is IO0, and MISO
@@ -405,8 +407,9 @@ Here, on a made-up bus, a controller reads a flash's ID, then text from it:
 - **mode** says which clock mode the bus is read in.
 - **MOSI bits** and **MISO bits** take each byte apart.
 
-The Text tab has MOSI's bytes and MISO's apart. Choose one in its dropdown, such as "SPI, miso". If
-your words have another size than 8 bits, there's no text.
+For the text, press SPI at the foot of the view. MOSI's bytes and MISO's are apart: choose one in
+its list's dropdown, such as "lines of miso". If your words have another size than 8 bits, there's
+no text.
 
 **Without CS**, leave it at none. A pause of 8 clocks then ends one run of bytes and begins the
 next. If the capture starts partway through a run, its bytes are outlined up to the first pause, as
@@ -434,7 +437,7 @@ If that gets it wrong, change Lines used together:
 - **always** reads every byte on all the lines, for a device that never sends on one.
 
 A command's dummy clocks show as bytes, because the lines don't say which clocks those are. The
-bytes that came on several lines have a text of their own in the Text tab.
+bytes that came on several lines have a text of their own, "lines of wide".
 
 ## CAN
 
@@ -447,7 +450,7 @@ faults. For CAN FD, set CAN FD data rate too, which starts at 2,000,000.
 
 - **frames** gives each frame's identifier, its length and its data: "0x123 [5] 68 65 6C 6C 6F".
   Select one for its CRC and whether anybody acknowledged it.
-- **data** has the data bytes, and the Text tab joins them.
+- **data** has the data bytes. Choose lines in CAN's list, and they're joined up as text.
 - **faults** says what is wrong with a frame.
 - **flags** has the error flag a node sends after a fault, and overload flags.
 - **bits** has the frame's bits, with the stuffed ones marked.
@@ -489,7 +492,7 @@ gap, and all you get is "Clock session". Raise Gap between bursts to a few of it
 If your bus isn't in the table, somebody may have written a decoder for it. It comes as a WASM
 module, a file that ends in `.wasm`:
 
-1. Choose Add decoder…, and press Load a module… under the list.
+1. Press + Row, and then Load a module… under the list.
 2. Choose the file. Its decoders are now at the top of the list, each with the name of whoever made
    it in front, such as `example/one-wire`.
 3. Add one as you'd add any other.
@@ -508,7 +511,7 @@ On the command line, `tickwave decode --module one_wire.wasm` takes one. So do `
 
 ## Where next
 
-- [Reading a bus](viewer.md#reading-a-bus): the tracks, the panel, and finding a value.
+- [Reading a bus](viewer.md#reading-a-bus): the tracks, the lists, and finding a value.
 - [Decoding a recording](converter.md#decoding-a-recording): the same decoders from the command
   line.
 - [Decoding](../../DECODING.md): how a decoder works, and how to write one.

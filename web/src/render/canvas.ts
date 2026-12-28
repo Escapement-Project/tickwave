@@ -44,12 +44,13 @@ export function onColours(canvas: HTMLCanvasElement, colours: readonly string[],
 }
 
 /** Clears a canvas to draw it again. For paper it takes the background behind it, because Chromium
- * prints one drawn for the paper with white where it was cleared. */
+ * prints one drawn for the paper with white where it was cleared. A layer outside the page has none
+ * and stays clear. */
 export function clear(ctx: CanvasRenderingContext2D): void {
   const { width, height } = ctx.canvas;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, width, height);
-  if (!onPaper()) return;
+  if (!onPaper() || !ctx.canvas.isConnected) return;
   for (let e: Element | null = ctx.canvas; e; e = e.parentElement ?? (e.getRootNode() as Partial<ShadowRoot>).host ?? null) {
     const behind = getComputedStyle(e).backgroundColor;
     if (behind === "rgba(0, 0, 0, 0)") continue;

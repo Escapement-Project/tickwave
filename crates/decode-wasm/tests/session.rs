@@ -836,6 +836,12 @@ fn mem_aps_text_is_its_reads_words() {
     let from: Key = serde_json::from_value(zoomed["lines"][0]["items"][0]["key"].clone()).unwrap();
     assert_eq!(s.select(2, from)["analysis"], 2);
     assert_eq!(s.list(2, &[], false, 0..1, None, true)["reading"], true);
+    // Zoomed in, the text stays that of the span while there is one.
+    let every = zoomed["total"].as_u64().unwrap() as usize;
+    assert_eq!(s.text_spans(2, 1, 0).len(), 2 * every);
+    s.window(&window(0, 400_000, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    assert_eq!(s.text(2, 1, 0..1, 0)["total"], every);
     s.list_span(SpanFor::Text, 2, None).unwrap();
     s.window(&window(0, 400_000, 1200.0)).unwrap();
     settled_answer(&mut s);
@@ -845,6 +851,12 @@ fn mem_aps_text_is_its_reads_words() {
     // its item.
     let whole = s.text(2, 1, 0..1, 0)["lines"][0].clone();
     let narrow = s.text(2, 1, 0..usize::MAX, 8);
+    let spans = s.text_spans(2, 1, 8);
+    let (starts, ends) = spans.split_at(spans.len() / 2);
+    assert_eq!(starts.len() as u64, narrow["total"].as_u64().unwrap());
+    assert_eq!(starts[1], narrow["lines"][1]["start"].as_f64().unwrap());
+    let last = &whole["items"].as_array().unwrap().last().unwrap()["end"];
+    assert_eq!(ends[0], last.as_f64().unwrap());
     assert!(
         narrow["total"].as_u64() > text["total"].as_u64(),
         "{narrow}"
@@ -5047,6 +5059,123 @@ fn a_find_over_every_analysis_narrows_to_its_groups() {
     let at = |end: &str| errors["rows"][0][end].as_f64().unwrap() as i64;
     let long = at("end") - at("start");
     assert_eq!(errors["stretch"], json!([3 * long, 16 * long]));
+}
+
+/// Where each row of `page` starts, then where each ends, or starts where its end isn't known.
+fn spans(page: &Value) -> Vec<f64> {
+    let rows = page["rows"].as_array().unwrap();
+    let start = |r: &Value| r["start"].as_f64().unwrap();
+    let end = |r: &Value| r["end"].as_f64().unwrap_or(start(r));
+    rows.iter().map(start).chain(rows.iter().map(end)).collect()
+}
+
+/// A search says where its rows start and end, those of a group alone where it's narrowed to one. A
+/// note ends where it starts.
+#[test]
+fn a_search_says_where_its_rows_start_and_end() {
+    let (served, held, mut s) =
+        errors_of(&faulted(600, &[100, 400]), &twice(), BindWith::default());
+    errors_over(&mut s, &held, &served.bytes);
+    let every = s.found_spans(Errors, &Narrowed::default());
+    assert_eq!(
+        every,
+        spans(&s.found(Errors, Narrowed::default(), 0..100, None))
+    );
+    assert!(every[0] < every[every.len() / 2], "it ends after its start");
+
+    let note = every[0] as i64 - 10;
+    assert!(s.find(None, None, "fault to", vec![note]));
+    find_over(&mut s, &held, &served.bytes);
+    let found = s.found(Find, Narrowed::default(), 0..100, None);
+    let groups = found["groups"].as_array().unwrap();
+    assert!(groups.len() > 1, "{groups:?}");
+    let mut notes = 0;
+    for group in groups {
+        let group: Narrowed = serde_json::from_value(json!({"group": group["of"]})).unwrap();
+        let lie = s.found_spans(Find, &group);
+        let page = s.found(Find, group, 0..100, None);
+        assert!(page["total"].as_u64() < found["total"].as_u64());
+        if page["rows"][0]["note"] == 0 {
+            assert_eq!(lie, [note as f64, note as f64]);
+            notes += 1;
+        } else {
+            assert_eq!(lie, spans(&page));
+        }
+    }
+    assert_eq!(notes, 1);
+}
+
+/// A list says where each of its rows starts and ends, those left out aside, and the stretch its
+/// small traces share: 16 times the middle one of its first hundred rows' lengths.
+#[test]
+fn a_list_says_where_its_rows_lie_and_the_stretch_they_share() {
+    let (_, held) = served(synthetic(2000, false));
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    assert_eq!(s.list_spans(0, &[], false, false), Vec::<f64>::new());
+    s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    s.list_span(SpanFor::List, 0, Some(0..6_000_000)).unwrap();
+    settle(&mut s, |s| s.listing()["state"] == "listed");
+    for (hidden, span) in [(vec![], true), (vec![1], true), (vec![], false)] {
+        let page = s.list(0, &hidden, false, 0..100_000, None, span);
+        assert!(page["total"].as_u64().unwrap() > 3, "{hidden:?} {span}");
+        let lie = s.list_spans(0, &hidden, false, span);
+        assert_eq!(lie, spans(&page), "{hidden:?} {span}");
+        let long = |r: &Value| Some((r["end"].as_f64()? - r["start"].as_f64()?) as i64);
+        let mut lengths: Vec<i64> = (page["rows"].as_array().unwrap().iter())
+            .take(100)
+            .filter_map(long)
+            .collect();
+        lengths.sort_unstable();
+        let middle = lengths[lengths.len() / 2];
+        assert_eq!(page["stretch"], json!([3 * middle, 16 * middle]));
+    }
+    assert_eq!(s.list_spans(9, &[], false, true), Vec::<f64>::new());
+}
+
+/// What a list too long to hold is drawn from adds up to what refused it, over the whole chain, and
+/// its rows to what the foot counts.
+#[test]
+fn a_list_too_long_to_hold_is_drawn_from_its_counts() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let with = BindWith {
+        list_at_most: 100,
+        ..BindWith::default()
+    };
+    let mut s = Session::bind_with(held, &tables(SWD), vec![], with).unwrap();
+    let length = 1 << 40;
+    s.list_span(SpanFor::List, 0, Some(0..length)).unwrap();
+    let refused = s.listing()["items"].clone();
+    let tally = s.tally(0, 50);
+    assert_eq!(tally["items"], refused);
+    let columns: Vec<u64> = (tally["columns"].as_array().unwrap().iter())
+        .map(|c| c.as_u64().unwrap())
+        .collect();
+    assert_eq!(columns.len(), 50);
+    let all = refused.as_u64().unwrap();
+    let sum: u64 = columns.iter().sum();
+    // A bucket two columns meet counts in both.
+    assert!(all <= sum && sum < all + all / 20, "{sum} for {all}");
+    assert!(
+        columns.contains(&0),
+        "they don't lie everywhere: {columns:?}"
+    );
+    let foot = s.foot(0, false);
+    let lead = (foot.as_array().unwrap().iter())
+        .find(|e| e["analysis"] == 0)
+        .map(|e| e["count"]["says"].as_str().unwrap().replace(',', ""))
+        .and_then(|says| says.parse::<u64>().ok())
+        .unwrap();
+    let rows = tally["rows"].as_array().unwrap();
+    assert!(
+        rows.iter().any(|r| r["count"] == lead),
+        "{lead} in {rows:?}"
+    );
+    assert!(
+        rows.iter()
+            .all(|r| !r["kinds"].as_array().unwrap().is_empty())
+    );
+    assert_eq!(s.tally(9, 50), Value::Null);
 }
 
 /// The foot as the page draws it, before the errors are asked for and once they are found.

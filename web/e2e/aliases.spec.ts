@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { squeezeFor } from "../src/render/fit.ts";
 import { rowMiddle, unfold } from "./rows.ts";
+import { details } from "./shelf.ts";
 
 const PAGE = "/e2e/pages/aliases.html";
 const RECORD = "fixtures/swd-long-aliases.record.tickwave";
@@ -931,7 +932,7 @@ test.describe("a decoded item cited directly", () => {
     expect([w.start, w.end].map(Math.round)).toEqual([LATE.start - quarter, LATE.end + quarter].map(Math.round));
   });
 
-  test("in a view's window: missing, nothing selected, the panel saying why, and no annotation asked for", async ({ page }) => {
+  test("in a view's window: missing, nothing selected, the shelf saying why, and no annotation asked for", async ({ page }) => {
     await page.addInitScript(() => {
       const w = window as unknown as { errors: string[] };
       w.errors = [];
@@ -940,7 +941,7 @@ test.describe("a decoded item cited directly", () => {
     await open(page, `view&window=${NONE}`);
     const view = page.locator("#v");
     await settled(view);
-    await expect(view.locator(".panel .note")).toHaveText(new RegExp(`^${NONE}: missing, `));
+    await expect(details(view).locator(".note")).toHaveText(new RegExp(`^${NONE}: missing, `));
     expect(await selected(view)).toBeNull();
     expect(await page.evaluate(() => (window as unknown as { errors: string[] }).errors)).toEqual([]);
   });

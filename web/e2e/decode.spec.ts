@@ -171,7 +171,7 @@ test("a part's bits are given where its narrowest cell is as wide as the bit wid
   expect(await bits(at(7.5))).toBe(part.elements!.length);
 });
 
-test("the panel's queries: an item selected, its analysis's List, and its Text", async ({ page }) => {
+test("the shelf's queries: an item selected, its analysis's list, and its text", async ({ page }) => {
   await open(page);
   await bind(page, "a", SWD, WIRE);
   const lanes = await ask<LaneAnswer[]>(page, "a", "window", READ);
@@ -187,7 +187,7 @@ test("the panel's queries: an item selected, its analysis's List, and its Text",
   expect(list.rows.length).toBe(Math.min(10, list.total));
   for (const r of list.rows) expect(r.line).toContain(r.label);
   // No reference decoder declares a text.
-  expect(await ask<TextPage>(page, "a", "text", 0, 0, [0, 10])).toEqual({ reading: false, total: 0, lines: [], says: "No text here.", counted: false });
+  expect(await ask<TextPage>(page, "a", "text", 0, 0, [0, 10])).toMatchObject({ reading: false, total: 0, lines: [], says: "No text here.", counted: false });
 });
 
 const REPO = new URL("../..", import.meta.url).pathname;

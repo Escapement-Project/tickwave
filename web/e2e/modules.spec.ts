@@ -5,8 +5,10 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { fromMenu } from "./menus.ts";
+import { count, entry, openList } from "./shelf.ts";
 
 const MODULE = "../crates/external/decoders/reference/target/wasm32-unknown-unknown/release/reference.wasm";
+const FAULTS = "../crates/external/decoders/faults/target/wasm32-unknown-unknown/release/faults.wasm";
 const SRC = "fixtures/identify-swd.tickwave";
 const ID = /recording_id = "(.+)"/.exec(readFileSync("fixtures/identify-swd.annotations.toml", "utf8"))![1];
 
@@ -113,4 +115,20 @@ test("a page loads a module itself for the recordings it shows", async ({ page }
     (v as HTMLElement & { recipe: string }).recipe = '[[decode]]\nid = "clock"\ndecoder = "ref/clock"\nversion = 1\ninputs = { clock = "SWCLK" }\n';
   });
   await expect(tracks(view)).toHaveCount(1);
+});
+
+test("the foot marks a decoder that was stopped, and its list says why", async ({ page }) => {
+  test.skip(!existsSync(FAULTS), "needs the module of faults");
+  const view = await open(page);
+  await openAdd(view);
+  await load(page, view, "faults.wasm", readFileSync(FAULTS));
+  await expect(dialog(view).locator(".status")).toHaveText(/^Loaded \d+ decoders? from faults.wasm$/);
+  await page.keyboard.press("Escape");
+  const table = (id: string, fault: string) => `[[decode]]\nid = "${id}"\ndecoder = "test/faulty"\nversion = 1\ninputs = { line = "SWCLK" }\nsettings = { fault = "${fault}" }\n`;
+  await view.evaluate((v, r) => void ((v as HTMLElement & { recipe: string }).recipe = r), `${table("panics", "panic")}\n${table("fine", "none")}`);
+  await expect(entry(view, "panics").locator(".halt")).toBeVisible({ timeout: 20_000 });
+  await expect(entry(view, "panics")).toHaveAccessibleName(/: stopped at .*: its module failed$/);
+  await expect(entry(view, "fine").locator(".halt")).toHaveCount(0);
+  await openList(view, "panics");
+  await expect(count(view)).toContainText("its module failed");
 });

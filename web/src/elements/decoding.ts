@@ -1,6 +1,6 @@
 // A view's decoding: the decode bound over its recording's `[[decode]]` tables, the recipe and the
 // reader's changes, the aliases among its annotations and what a reference asks of them, the item
-// selected and the seek past the window, the panel's place, the decoded tracks' names' controls,
+// selected and the seek past the window, the decoded tracks' names' controls,
 // and the washes over what the pointer is on. It asks the view for what label.ts, readout.ts and
 // shaping.ts ask; the view's stepper asks it for the item selected.
 
@@ -14,17 +14,14 @@ import { sameKey, countedAt, stoppedAt, NOTHING_DECODED, type Box, type Picked }
 import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, RecordLine, Selected, Shape } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
 import { isMergePreview } from "../merge-preview.ts";
-import { BESIDE_LINES, PANEL_ROW, type DecodePanel } from "./panel.ts";
 import type { DecoderDialog } from "./decoders.ts";
 import { scroller } from "./dom.ts";
+import type { Shelf } from "./shelf.ts";
 import type { DecoderState, SelectedItem } from "./view.ts";
 
-/** What the plot says when a tap opens the panel under the screen's foot. */
+/** What the plot says when a tap opens the details under the screen's foot. */
 const DETAILS_BELOW = "The item's details are below";
 
-/** The view's width at which the panel opens beside the plot, where the page sets no
- * `--tickwave-panel-beside`. */
-const BESIDE_AT = "1200px";
 /** Why nothing is selected where a decoder change, or a change of the moves the recording is read
  * with, left the selected item undecoded. */
 const GONE = "The change leaves no such item here.";
@@ -32,13 +29,6 @@ const GONE = "The change leaves no such item here.";
 /** The view's CSS for what the decoding draws over and beside the plot. */
 export const DECODING_CSS = `.column-wash { position: absolute; left: 0; top: 0; width: 1px; pointer-events: none; transform-origin: 0 0; will-change: transform; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
 .box-wash { position: absolute; left: 0; top: 0; pointer-events: none; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
-/* Under the toolbar: the record line and the plot, as one column with the stage's; where the view
-   is wide enough, the panel beside them in a column of its own and the readout under the plot. */
-.split, .main { display: contents; }
-.viewer.beside .split { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) var(--panel-width, 400px); align-items: start;
-  flex: 1 1 auto; min-height: 0; }
-.viewer.beside .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; align-self: stretch; }
-.viewer.beside .panel { position: sticky; top: var(--panel-top, 0px); margin: 6px 10px 0 4px; }
 /* Why the decode record doesn't give every analysis, and the passes' progress: one line, its
    figures tabular so a count going up moves nothing. */
 .record-line { flex: none; padding: 0 14px 4px; font-size: 12px; color: var(--ink-2, GrayText); font-variant-numeric: tabular-nums;
@@ -47,13 +37,11 @@ export const DECODING_CSS = `.column-wash { position: absolute; left: 0; top: 0;
 
 /** What the decoding needs of the view it decodes for. */
 export interface DecodingHost {
-  /** The view itself, which the panel's place and the page's scroll are measured by. */
+  /** The view itself, which the page's scroll is measured by. */
   readonly element: HTMLElement;
   readonly root: ShadowRoot;
   readonly plot: Plot;
-  readonly plotBox: HTMLElement;
-  readonly viewer: HTMLElement;
-  readonly panel: DecodePanel;
+  readonly shelf: Shelf;
   readonly dialog: DecoderDialog;
   loaded(): Loaded | null;
   /** The same, while it is the recording the attributes name. */
@@ -68,8 +56,6 @@ export interface DecodingHost {
    * cites there; or only opens the analysis where the row is folded away. */
   cite(id: string, lane: number): void;
   reach(id: string, lane: number): void;
-  /** The view's size measured again, after the panel moves. */
-  sized(): void;
   viewChanged(): void;
   /** `w` kept inside the recording, as the view's own moves keep it. */
   clamped(w: { start: number; end: number }): { start: number; end: number };
@@ -78,8 +64,6 @@ export interface DecodingHost {
   setWindow(start: number, end: number): void;
   settled(): Promise<void>;
   placeCursorAt(tick: number): void;
-  /** The readout measures its room again, after the panel moves. */
-  forgetReadoutRoom(): void;
   /** The analyses were bound again, by a change or by the worker's word that they changed. */
   decodersChanged(): void;
   /** The stepper's kinds and steps drawn again. */
@@ -119,9 +103,7 @@ export class Decoding {
   readonly #host: DecodingHost;
   readonly #root: ShadowRoot;
   readonly #plot: Plot;
-  readonly #plotBox: HTMLElement;
-  readonly #viewer: HTMLElement;
-  readonly #panel: DecodePanel;
+  readonly #shelf: Shelf;
   /** The decoder dialog: adding a decoder, and an analysis's ports and settings. */
   readonly #dialog: DecoderDialog;
   /** The wash over the host's `hoverColumn`, across its track: an element over the plot, so a
@@ -152,19 +134,12 @@ export class Decoding {
   #bareFor: string | null = null;
   /** The item selected on a track. */
   #selectedItem: SelectedItem | null = null;
-  /** The selected item in full, as the panel shows it: what the stepper steps from. */
+  /** The selected item in full, as the shelf shows it: what the stepper steps from. */
   #selectedFull: Selected | null = null;
   /** The steps the stepper looked past the window for and found nothing, for the item selected. */
   #seekedNone = new Set<"previous" | "next">();
   /** The look past the window under way (`#seek`). */
   #look: Look | null = null;
-  /** Whether the panel stands beside the plot; and the page's `--tickwave-panel-beside` as last
-   * read, with the view's width it gives in pixels, null for never. */
-  #beside = false;
-  /** The item a select opens the panel for, which the plot keeps whole as the panel moves beside. */
-  #opening: { readonly start: number; readonly frameEnd: number } | null = null;
-  #besideSaid = "";
-  #besidePx: number | null = null;
   #selectSeq = 0;
   /** A citation `selectedItem` was set to before the decode bound, applied once it has. */
   #pendingCite: string | null = null;
@@ -190,9 +165,7 @@ export class Decoding {
     this.#host = host;
     this.#root = host.root;
     this.#plot = host.plot;
-    this.#plotBox = host.plotBox;
-    this.#viewer = host.viewer;
-    this.#panel = host.panel;
+    this.#shelf = host.shelf;
     this.#dialog = host.dialog;
     this.#columnWash = this.#root.querySelector(".column-wash")!;
     this.#boxWash = this.#root.querySelector(".box-wash")!;
@@ -215,7 +188,7 @@ export class Decoding {
     return this.#decode;
   }
 
-  /** The item selected in full, as the panel shows it, if any. */
+  /** The item selected in full, as the shelf shows it, if any. */
   get selectedFull(): Selected | null {
     return this.#selectedFull;
   }
@@ -233,7 +206,7 @@ export class Decoding {
    * another recording or other tables. Until it binds, the plot holds its layout, so its first
    * frame lays every track out with its rows. Tables that are the decode's own as the reader has
    * them, as an editor writes a reader's change back into the sidecar, bind nothing: the decode
-   * goes on, its passes, selection and panel as they are. Nor do the tables of a change the reader
+   * goes on, its passes, selection and lists as they are. Nor do the tables of a change the reader
    * has made another since: the view can read the text written for one after the next is made.
    * Off the page nothing binds; back on it, a decode closed meanwhile is bound again.
    */
@@ -269,8 +242,7 @@ export class Decoding {
     }
     had?.close();
     this.#clear(l);
-    // A panel the reader opened before there was anything to decode stays, on its tab.
-    if (had) this.#panel.reset();
+    if (had) this.#shelf.decodeChanged();
     this.#plot.decodeHeld = target !== null;
     if (target) this.#bind(l, target, false);
   }
@@ -289,7 +261,7 @@ export class Decoding {
   }
 
   /** Binds `l`'s analyses. `again` where the view shows what a decode of them that is closed held:
-   * its tracks, its item selected and its panel stay, and go over to this one. */
+   * its tracks, its item selected and its lists stay, and go over to this one. */
   #bind(l: Loaded, target: DecodeTarget, again: boolean): void {
     const d = l.annotations.decode;
     const plot = this.#plot;
@@ -302,13 +274,11 @@ export class Decoding {
         if (picked && decode.answers[picked.analysis] && decode.answers[picked.analysis] !== plot.decoded.answers[picked.analysis]) void this.#refreshSelected(decode);
         plot.decoded = { ...plot.decoded, answers: decode.answers, kept: decode.kept, paint: decode.paint, counted: decode.counted };
         plot.invalidate();
-        this.#panel.refresh();
       },
       progressed: () => {
         if (this.#decode !== decode) return;
         this.#showRecordLine(decode.line);
-        this.#panel.refresh();
-        this.#panel.progressed();
+        this.#shelf.progressed();
         this.#dialog.refresh();
         if (decode.errors?.ticks === plot.decoded.errors) return;
         plot.decoded = { ...plot.decoded, errors: decode.errors?.ticks };
@@ -337,7 +307,7 @@ export class Decoding {
         this.#showRecordLine(decode.line);
         if (!(await this.#applyRecipe())) this.#decodersChanged(decode, true);
         if (this.#decode !== decode) return;
-        this.#panel.boundAgain();
+        this.#shelf.decodeChanged();
         this.aliased();
         void this.#applyCite();
         void this.#applyShape();
@@ -350,8 +320,8 @@ export class Decoding {
         plot.decoded = { ...plot.decoded, specs: decode.specs, order: decode.order, answers: decode.answers };
         this.#trackIds = bound.analyses.analyses.map((a) => a.id);
         this.#showRecordLine(decode.line);
-        this.#panel.tracksChanged(() => null);
-      }
+        this.#shelf.tracksChanged(() => null);
+      } else this.#shelf.foots();
       plot.decodeHeld = false;
       this.#host.layout(true);
       if (bound) {
@@ -373,7 +343,6 @@ export class Decoding {
     plot.decoded = { ...plot.decoded, kept: decode.kept, paint: decode.paint, counted: decode.counted };
     this.#tracksOf(decode, changed);
     void this.#reselect(decode);
-    this.#panel.analysesChanged();
     this.#dialog.refresh();
     this.#host.renderKinds();
     this.#host.emit("tickwave-decode", this.decoders);
@@ -392,7 +361,7 @@ export class Decoding {
 
   /** The view's shape has settled (`ShapingHost.shapeSettled`): where it differs from the one the
    * decode reads with, it binds again in place over the recording moved and trimmed as the view
-   * shows it. The panel, the dialog and the record line stay, and the selection is read again
+   * shows it. The shelf, the dialog and the record line stay, and the selection is read again
    * (`decoders` hook, `#reselect`): an item on a moved channel goes, as its id moves with it, and
    * so does one the trims leave out. */
   shapeSettled(): void {
@@ -435,14 +404,14 @@ export class Decoding {
   }
 
   /** The tracks laid out again where the analyses changed: one added, left out or bound afresh,
-   * as `recipe` can make them. The selection and the panel's analyses keep what they stood for,
-   * at its place now, where it is still bound; the panel keeps its tab. */
+   * as `recipe` can make them. The selection and the shelf's list keep what they stood for,
+   * at its place now, where it is still bound. */
   #tracksOf(decode: ViewDecode, changed: boolean): void {
     const plot = this.#plot;
     const specs = decode.specs;
     if (JSON.stringify([specs, decode.order]) === JSON.stringify([plot.decoded.specs, plot.decoded.order])) {
       if (!changed) return;
-      this.#panel.decodeChanged();
+      this.#shelf.decodeChanged();
       // Its wires may be others now, and its place with them.
       this.#host.layout(true);
       return;
@@ -459,7 +428,7 @@ export class Decoding {
     const at = s ? place(s.analysis) : null;
     if (s && at === null) this.selectItem(null);
     else if (s && at !== null) plot.selectedItem = { ...s, analysis: at };
-    this.#panel.tracksChanged(place);
+    this.#shelf.tracksChanged(place);
     this.#host.layout(true);
   }
 
@@ -500,7 +469,10 @@ export class Decoding {
   aliased(): void {
     const l = this.#host.loaded();
     if (l) {
-      this.#plot.annotate(this.annotationsOf(l), this.aliasNotes());
+      const shown = this.annotationsOf(l);
+      const others = this.#plot.annotations !== shown;
+      this.#plot.annotate(shown, this.aliasNotes());
+      if (others) this.#shelf.notesChanged();
       this.#plot.invalidate();
       this.#host.renderKinds();
       this.#host.renderSteps();
@@ -529,7 +501,7 @@ export class Decoding {
   }
 
   /** Binds a decode of no tables over `l`, a recording with none, where none is bound, as a recipe
-   * set or a decoder added needs one: the panel stays as it was. */
+   * set or a decoder added needs one. */
   #bareDecode(l: Loaded): void {
     if (this.#decode || l.annotations.decode.analyses.length > 0) return;
     this.#bareFor = l.src.href;
@@ -573,9 +545,9 @@ export class Decoding {
   /** A reader's change, from the decoder dialog or a track's name: fires `tickwave-recipe` once
    * made. One refused changes nothing; the dialog says why of a change it sent. Nor does one of an
    * analysis gone meanwhile, as where Remove is pressed again before the first press is answered.
-   * The panel keeps its place on screen: the record line takes its room at once, as the change may
-   * have the record give less, and the page scrolls by what grew above the panel, a track added or
-   * the line. */
+   * The shelf keeps its place on screen: the record line takes its room at once, as the change may
+   * have the record give less, and the page scrolls by what grew above it, a track added or the
+   * line. */
   readerChange(make: (d: ViewDecode) => Promise<boolean>): Promise<void> {
     return this.#underWay(this.#readerChange(make));
   }
@@ -594,15 +566,17 @@ export class Decoding {
   async #readerChange(make: (d: ViewDecode) => Promise<boolean>): Promise<void> {
     const decode = this.#decode;
     if (!decode?.bound) return;
-    const top = this.#panel.el.getBoundingClientRect().top;
+    const { el } = this.#shelf;
+    const place = () => (el.hidden ? 0 : this.#shelf.top);
+    const top = place();
     if (this.#recordLine.hidden) {
       this.#recordLine.hidden = false;
       this.#recordLine.style.visibility = "hidden";
       // A line's height before it has its words.
       if (this.#recordLine.textContent === "") this.#recordLine.textContent = "\u00a0";
       // Made up for at once, not with the rest once the change is made: the frames meanwhile would
-      // show the panel a line lower.
-      const lined = this.#panel.el.getBoundingClientRect().top - top;
+      // show the shelf a line lower.
+      const lined = place() - top;
       if (lined !== 0) scroller(this.#host.element)?.scrollBy(0, lined);
     }
     let made: boolean;
@@ -612,8 +586,8 @@ export class Decoding {
       if (this.#decode === decode && !isAbort(e)) this.#host.fail(e);
       return;
     } finally {
-      const grew = this.#panel.el.getBoundingClientRect().top - top;
-      if (grew !== 0) scroller(this.#host.element)?.scrollBy(0, grew);
+      const grew = place() - top;
+      if (!el.hidden && top !== 0 && grew !== 0) scroller(this.#host.element)?.scrollBy(0, grew);
     }
     if (made && this.#decode === decode && decode.analyses?.refused === null) this.#fireRecipe(decode.analyses);
   }
@@ -709,26 +683,12 @@ export class Decoding {
     }
   }
 
-  /** The Panel button: opens the panel, or puts it away, and the page brings it into sight. With
-   * nothing decoded, it says where to add a decoder. */
-  togglePanel(): void {
-    if (this.#panel.shown) {
-      this.#panel.close();
-      return;
-    }
-    this.#panel.open();
-    this.#panel.el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
-  }
-
-  /** Why the view can't decode what it shows, beside "Add decoder…" in the menu and in the panel;
-   * null where it can, or shows nothing. The decode worker reads one file, and a merge's preview is
-   * in none. */
-  get cannot(): { readonly menu: string; readonly panel: string } | null {
+  /** Why the view can't decode what it shows, beside "Add decoder…" in the menu; null where it can, or
+   * shows nothing. The decode worker reads one file, and a merge's preview is in none. */
+  get cannot(): string | null {
     const src = this.#host.loaded()?.src;
     if (!src || decodeTarget(src)) return null;
-    return isMergePreview(src)
-      ? { menu: "save the merge first", panel: "A merge decodes once it's saved. Save it, then add a decoder." }
-      : { menu: "not for this recording", panel: "This page can't decode this recording." };
+    return isMergePreview(src) ? "save the merge first" : "not for this recording";
   }
 
   /** "Add decoder…": the decoder dialog on the list of what can be added, the focus going back to
@@ -744,27 +704,21 @@ export class Decoding {
   }
 
   /** Clears the selection, or selects the item in `box`, which stays where it is drawn: where the
-   * panel it opens lies under the screen's foot, as on a phone, the plot says the details are
-   * below, and the page stays where it is. */
+   * details it opens lie under the screen's foot, the plot says they are below, and the page stays
+   * where it is. */
   selectItem(box: Box | null): void {
     if (box) {
-      this.#opening = { start: box.start, frameEnd: box.end };
-      this.#panel.openForItem();
-      this.#opening = null;
-      void this.select({ analysis: box.analysis, key: box.key, start: box.start, end: null, frameEnd: box.end }, false);
-      if (this.panelBelow()) this.#host.say(DETAILS_BELOW);
+      const at = { analysis: box.analysis, key: box.key, start: box.start, end: null, frameEnd: box.end };
+      void this.select(at, false).then(() => {
+        if (this.#selectedFull && this.#shelf.below) this.#host.say(DETAILS_BELOW);
+      });
       return;
     }
     ++this.#selectSeq;
     this.#none(null, false);
   }
 
-  /** The panel lies under the screen's foot. */
-  panelBelow(): boolean {
-    return this.#panel.el.getBoundingClientRect().top >= (window.visualViewport?.height ?? window.innerHeight);
-  }
-
-  /** Nothing selected, with `why` in the panel; `tickwave-item` null where an item was selected,
+  /** Nothing selected, with `why` in the shelf; `tickwave-item` null where an item was selected,
    * or `always`. */
   #none(why: string | null, always: boolean): void {
     const plot = this.#plot;
@@ -772,7 +726,7 @@ export class Decoding {
       plot.selectedItem = null;
       plot.invalidate();
     }
-    this.#panel.setSelected(null, why);
+    this.#shelf.setSelected(null, why);
     const was = this.#selectedItem;
     this.#selectedItem = null;
     if (this.#selectedFull) {
@@ -825,6 +779,7 @@ export class Decoding {
     }
   }
 
+  /** Item `s` is selected: with `emit`, afresh, in place of a note shown. */
   #picked(s: Selected, info: AnalysisInfo, emit: boolean): void {
     const previous = this.#selectedFull;
     const learned = previous?.citation === s.citation && previous.end === null && s.end !== null;
@@ -837,12 +792,11 @@ export class Decoding {
     this.#selectedItem = { citation: s.citation, analysis: info.id, kind: s.kind, start: s.start, end: s.end, label: s.heading };
     if (this.#selectedFull?.citation !== s.citation) this.#seekedNone.clear();
     this.#selectedFull = s;
+    if (emit || learned || previous?.citation !== s.citation) this.#host.picked();
+    this.#shelf.setSelected(s, null, emit);
+    // Once the shelf has its room: the row is to stand over it.
     const lane = this.#laneOf(info.id, s.kind);
     if (lane !== undefined && previous?.citation !== s.citation) this.#host.reach(info.id, lane);
-    if (emit || learned || previous?.citation !== s.citation) this.#host.picked();
-    this.#panel.setSelected(s);
-    // The List's span choices hold the selected summary item's span, once it has an end.
-    if (!previous || previous.citation !== s.citation || previous.summary !== s.summary || previous.start !== s.start || previous.end !== s.end) this.#panel.marksChanged();
     if (emit || learned) this.#host.emit("tickwave-item", this.#selectedItem);
   }
 
@@ -924,7 +878,7 @@ export class Decoding {
   }
 
   /**
-   * Selects item `at` and opens the panel. With `move`, as a panel action does, an item the window
+   * Selects item `at` and opens its details. With `move`, as a row of a list does, an item the window
    * doesn't show whole is brought into view, and shown again from the window it is then in, as is
    * one its track there only counts, zoomed in on; a click on a track doesn't move the plot.
    * `known` is the item in full where it is.
@@ -939,15 +893,10 @@ export class Decoding {
       return;
     }
     const start = at.start ?? known?.start ?? null;
-    const end = at.frameEnd ?? known?.frameEnd ?? null;
-    this.#opening = start !== null && end !== null ? { start, frameEnd: end } : null;
-    this.#panel.setNote(null);
-    this.#panel.open();
-    this.#opening = null;
     this.#plot.selectedItem = { analysis: at.analysis, key: at.key, start: start ?? 0 };
     this.#plot.invalidate();
     try {
-      // An item the window doesn't hold, as a row of a span the List decoded for itself, is
+      // An item the window doesn't hold, as a row of a span the list decoded for itself, is
       // brought into view first: the decode finds it in the window it then shows.
       if (move && !known && at.start !== null && at.frameEnd !== null) {
         if (this.#counts(at)) await this.#zoomIn(at.analysis, at.start, at.frameEnd);
@@ -982,7 +931,6 @@ export class Decoding {
     if (citation === null || !decode?.bound || !this.#host.current()) return;
     this.#pendingCite = null;
     const seq = ++this.#selectSeq;
-    this.#panel.open();
     try {
       const c = await decode.follow(
         citation,
@@ -1049,7 +997,7 @@ export class Decoding {
 
   /** Shows a decoded item a page cites directly: selected, as `selectedItem` selects it, and over
    * `span`, else about it as an annotation shows. One the citation names none of stays unselected,
-   * with why in the panel. */
+   * with why in the shelf. */
   async showCited(citation: string, span?: { start: number; end: number } | null): Promise<void> {
     await this.#decode?.ready;
     this.cite(citation);
@@ -1104,103 +1052,6 @@ export class Decoding {
     return sel ? namedIndex(list, sel) : -1;
   }
 
-  /** The view's width from which the panel stands beside the plot: the page's
-   * `--tickwave-panel-beside`, read through the cascade, else `BESIDE_AT`; null for `none`, or a
-   * value that isn't a length. */
-  #besideAt(): number | null {
-    const said = getComputedStyle(this.#host.element).getPropertyValue("--tickwave-panel-beside").trim() || BESIDE_AT;
-    if (said === this.#besideSaid) return this.#besidePx;
-    this.#besideSaid = said;
-    if (said === "none") return (this.#besidePx = null);
-    const probe = document.createElement("div");
-    probe.style.cssText = "position: absolute; visibility: hidden; height: 0";
-    probe.style.width = said;
-    this.#root.append(probe);
-    const px = probe.style.width === "" ? 0 : probe.getBoundingClientRect().width;
-    probe.remove();
-    return (this.#besidePx = px > 0 ? px : null);
-  }
-
-  /**
-   * The panel beside the plot where it shows and the view is at least `#besideAt` wide: a third
-   * of the view, 360 to 480 px, beside the record line, the plot and the readout, under the
-   * toolbar. Else under the plot, as the view's own order has it. Moved beside, the plot keeps its
-   * scale and its start, its end coming in, shifting only to keep the selected item whole; moved
-   * back under, its end goes back out.
-   */
-  placePanel(): void {
-    const at = this.#besideAt();
-    const width = this.#host.element.getBoundingClientRect().width;
-    const beside = this.#panel.shown && this.#host.open() && at !== null && width >= at;
-    if (beside) this.#viewer.style.setProperty("--panel-width", `${Math.round(Math.min(480, Math.max(360, width / 3)))}px`);
-    if (beside === this.#beside) {
-      if (beside) this.fitPanel();
-      return;
-    }
-    this.#beside = beside;
-    const l = this.#plot.layout;
-    const traces = l ? l.plotRight - l.plotLeft : 0;
-    const before = this.#plotBox.clientWidth;
-    const view = { ...this.#plot.target };
-    const readout = this.#root.querySelector<HTMLElement>(".readout")!;
-    this.#viewer.classList.toggle("beside", beside);
-    if (beside) {
-      this.#root.querySelector(".main")!.append(readout);
-      this.#root.querySelector(".split")!.append(this.#panel.el);
-    } else {
-      this.#root.querySelector(".stage")!.after(this.#panel.el, readout);
-    }
-    this.#host.forgetReadoutRoom();
-    const after = this.#plotBox.clientWidth;
-    if (l && traces > 0 && after > 0 && after !== before) {
-      const per = (view.end - view.start) / traces;
-      let start = view.start;
-      let end = start + per * Math.max(1, traces + after - before);
-      // The selected item kept whole where it was and the narrower window would cut it.
-      const s = this.#opening ?? this.#selectedFull;
-      if (s && s.start >= view.start && s.frameEnd <= view.end && s.frameEnd > end) {
-        const by = Math.min(s.frameEnd - end, s.start - start);
-        start += by;
-        end += by;
-      }
-      this.#plot.view = { start, end };
-      this.#host.viewChanged();
-    }
-    this.#host.sized();
-  }
-
-  /** The panel's height: under the plot, as `--tickwave-panel-lines` says; beside it, the plot's
-   * column's, at most the screen under the toolbar, at least `BESIDE_LINES` lines, sticking under
-   * the toolbar as the page scrolls. */
-  fitPanel(): void {
-    if (!this.#beside) {
-      this.#panel.layout();
-      return;
-    }
-    const bar = this.#root.querySelector<HTMLElement>(".toolbar")!;
-    const top = parseFloat(getComputedStyle(bar).top);
-    const under = (Number.isFinite(top) ? top : 0) + bar.offsetHeight;
-    this.#viewer.style.setProperty("--panel-top", `${under}px`);
-    const box = scroller(this.#host.element);
-    const screen = (box === null || box === document.scrollingElement ? (window.visualViewport?.height ?? window.innerHeight) : box.clientHeight) - under;
-    // The column's own height: it stretches to the panel's.
-    const back = this.panelApart();
-    const column = this.#root.querySelector<HTMLElement>(".main")!.getBoundingClientRect().height;
-    back?.();
-    const body = this.#panel.el.querySelector<HTMLElement>(".body")!;
-    const chrome = this.#panel.el.getBoundingClientRect().height - body.getBoundingClientRect().height + 6;
-    this.#panel.layout(Math.max(BESIDE_LINES * PANEL_ROW, Math.min(column, screen) - chrome));
-  }
-
-  /** Takes the panel beside the plot out of the layout, without its focus leaving it, and gives what
-   * puts it back. Null where it isn't beside it. */
-  panelApart(): (() => void) | null {
-    if (!this.#beside) return null;
-    const { style } = this.#panel.el;
-    style.position = "absolute";
-    return () => (style.position = "");
-  }
-
   /** The item under the pointer, if any. */
   get hoverItem(): Picked | null {
     return this.#hoverItem;
@@ -1248,7 +1099,7 @@ export class Decoding {
 
   /**
    * Enter on the plot: with a decode, selects the decoded item under cursor A, highest first,
-   * placing A at the view's middle where none is, and opens the panel, whose previous and next go
+   * placing A at the view's middle where none is, and opens its details, whose previous and next go
    * on from it; where a track counts its items there, zooms in on them first (`zoomTo`). Without
    * one, places cursor A, then B, at the view's middle.
    */

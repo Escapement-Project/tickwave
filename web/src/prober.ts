@@ -20,7 +20,8 @@ import {
   type PulseFigures,
 } from "./probe.ts";
 import { formatValue } from "./readouts.ts";
-import { lostIn, type Plot, type PointMark, type PulseMark } from "./render/plot.ts";
+import type { Plot, PointMark, PulseMark } from "./render/plot.ts";
+import { lostIn } from "./render/row-trace.ts";
 import type { Tile, Track } from "./render/track.ts";
 import { lowerBound } from "./search.ts";
 import {
@@ -108,7 +109,7 @@ function analogAt(c: AnalogChannel, tile: Tile, t0: number, t1: number, tick: nu
 /** What track `track`'s channel reads at `tick`, `per` ticks a pixel: its level or its value, or
  * the least and greatest the pixel draws. Null where the data drawn holds none, or a pixel holds
  * several edges. */
-export function readAt(track: Track, tick: number, per: number): readonly string[] | null {
+export function readAt(track: Pick<Track, "channel" | "tile" | "layers">, tick: number, per: number): readonly string[] | null {
   const tile = track.tile;
   if (!tile || tick < tile.start || tick >= tile.end) return null;
   const c = spanned(track.channel, tile.data.listed);

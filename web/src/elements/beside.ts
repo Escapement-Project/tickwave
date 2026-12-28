@@ -1,0 +1,154 @@
+// What stands beside each row of the shelf's list: what one channel did around the row's item,
+// small, and what it read there. The channel is chosen in the list's head, over the traces.
+
+import type { TraceStretch } from "../decode/protocol.ts";
+import type { Palette } from "../palette.ts";
+import { readAt } from "../prober.ts";
+import { formatMarks, formatValue } from "../readouts.ts";
+import { SmallTraces, type Recorded, type SmallRow } from "../render/small.ts";
+import type { AnalogChannel } from "../source.ts";
+import { el } from "./dom.ts";
+import { valueAt } from "./readout.ts";
+
+/** The recording beside whose list the traces stand, as the view shows it. */
+export interface Beside extends Recorded {
+  readonly palette: Palette;
+  /** The name channel `index` shows under. */
+  name(index: number): string;
+}
+
+export interface BesideRow extends SmallRow {
+  readonly value: HTMLElement;
+}
+
+export const BESIDE_CSS = `
+.list .beside { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink-2, GrayText); white-space: nowrap; }
+.list .beside select { min-height: 24px; height: 24px; max-width: 10em; padding: 0 2px; border-color: transparent; background: none; color: var(--ink, CanvasText); font-weight: 600; }
+.list .beside select:hover { border-color: var(--rule, GrayText); }
+.list .beside .figures { overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
+.list .row > .value { text-align: right; font-size: 12.5px; overflow: hidden; }
+.list .row > canvas { background: var(--surface, Canvas); }
+.list:not(.traced) .row > :is(.value, canvas) { display: none; }
+.list .row[aria-selected=true] > canvas { outline: 2px solid var(--ink, CanvasText); outline-offset: -2px; }
+.narrow .list .beside select { height: 36px; font-size: 16px; }
+.narrow .list .beside .figures { display: none; }
+`;
+
+/** What a value the recording can't give reads as. */
+const NONE = "\u2013";
+
+export class BesideRows {
+  readonly el = el("label", "beside");
+  readonly #select = el("select", null);
+  readonly #scale = el("span", "figures");
+  readonly #traces: SmallTraces;
+  readonly #fail: (e: unknown) => void;
+  readonly #changed: () => void;
+  #of: Beside | null = null;
+  /** The channel the reader chose, by its recorded name. */
+  #chosen: string | null = null;
+  #index = -1;
+  /** What each row's channel read, once that was asked for. */
+  readonly #values = new Map<string, string>();
+
+  constructor(changed: () => void, fail: (e: unknown) => void) {
+    [this.#changed, this.#fail] = [changed, fail];
+    this.#traces = new SmallTraces({ changed, fail });
+    this.#select.dataset.key = "beside";
+    this.#select.setAttribute("aria-label", "Channel drawn beside each row");
+    this.#select.addEventListener("change", () => {
+      this.#chosen = this.#of?.info.channels[Number(this.#select.value)]?.name ?? null;
+      changed();
+    });
+    this.el.append(this.#select, this.#scale);
+  }
+
+  /** Draws from `of` from here on: the channel chosen, else the first analog one, else `wire`, which
+   * a decoder reads. Whether there is one to draw. */
+  take(of: Beside | null, wire: string | null): boolean {
+    const channels = of?.info.channels ?? [];
+    const find = (is: (c: (typeof channels)[number]) => boolean) => channels.findIndex((c) => c.kind !== "unavailable" && is(c));
+    const index = [find((c) => c.name === this.#chosen), find((c) => c.kind === "analog"), find((c) => c.name === wire), find(() => true)].find((i) => i >= 0) ?? -1;
+    if (index !== this.#index || of?.source !== this.#of?.source || of?.info !== this.#of?.info) this.#values.clear();
+    [this.#of, this.#index] = [of, index];
+    this.#traces.take(of, index);
+    const options = JSON.stringify(channels.map((c, i) => [c.kind, of!.name(i)]));
+    if (this.#select.dataset.says !== options) {
+      this.#select.dataset.says = options;
+      this.#select.replaceChildren(...channels.flatMap((c, i) => (c.kind === "unavailable" ? [] : [new Option(of!.name(i), String(i))])));
+    }
+    this.#select.value = String(index);
+    return index >= 0;
+  }
+
+  /** The rows' keys stand for others now. */
+  clear(): void {
+    this.#traces.clear();
+    this.#values.clear();
+  }
+
+  get #analog(): AnalogChannel | null {
+    const c = this.#of?.info.channels[this.#index];
+    return c?.kind === "analog" ? c : null;
+  }
+
+  /** What takes the most room that a value may read. */
+  get widest(): readonly string[] {
+    const c = this.#analog;
+    const s = this.#traces.scale;
+    return !c ? ["high"] : s ? [this.#says(c, s.lo), this.#says(c, s.hi)] : [];
+  }
+
+  #says(c: AnalogChannel, v: number | null): string {
+    return v === null || !Number.isFinite(v) ? NONE : formatValue(v, c.resolution, c.unit, c.significant);
+  }
+
+  /** Reads and draws the rows in sight, and says in the head on what scale. */
+  show(rows: readonly BesideRow[], stretch: TraceStretch, width: number, height: number, time: (ticks: number) => string): void {
+    const of = this.#of;
+    if (!of) return;
+    this.#traces.show(rows, stretch, width, height, of.palette);
+    const s = this.#traces.scale;
+    const [hi, lo] = this.#analog && s ? formatMarks(s.hi, s.lo, s.place, this.#analog.unit) : ["", ""];
+    const [value, unit] = hi.split("\u00a0");
+    const scale = lo === "" ? "" : `${unit !== undefined && lo.endsWith(`\u00a0${unit}`) ? lo.slice(0, -unit.length - 1) : lo}\u2013${value}${unit === undefined ? "" : `\u00a0${unit}`}`;
+    if (this.#scale.textContent !== scale) this.#scale.textContent = scale;
+    this.el.title = `Beside each row, ${time(stretch[1])} of ${of.name(this.#index)}${scale ? `, ${scale}` : ""}`;
+    for (const r of rows) {
+      const says = this.#value(r) ?? "";
+      if (r.value.textContent !== says) r.value.textContent = says;
+    }
+  }
+
+  /** What the channel reads where the row's item starts: from its trace, where that holds every
+   * sample or edge, else read by itself. */
+  #value(r: BesideRow): string | null {
+    const had = this.#values.get(r.key);
+    if (had !== undefined) return had;
+    const reads = this.#traces.at(r.key, (t) => ({ exact: t.tile!.kind === "samples" || t.tile!.kind === "edges", reads: readAt(t, r.start, 0) }));
+    if (reads === null) return null;
+    if (reads.reads?.length === 1 || reads.exact) {
+      const says = reads.reads?.[0] ?? NONE;
+      this.#values.set(r.key, says);
+      return says;
+    }
+    const [of, index] = [this.#of!, this.#index];
+    this.#values.set(r.key, "");
+    void this.#read(of, index, r.start).then(
+      (says) => {
+        if (this.#of?.source !== of.source || this.#index !== index || !this.#values.has(r.key)) return;
+        this.#values.set(r.key, says);
+        this.#changed();
+      },
+      (e: unknown) => this.#fail(e),
+    );
+    return "";
+  }
+
+  async #read(of: Beside, index: number, tick: number): Promise<string> {
+    const c = of.info.channels[index];
+    if (c.kind === "analog") return this.#says(c, await valueAt(of, index, tick));
+    const tile = { kind: "edges", start: tick, end: tick + 1, data: await of.source.edges(index, tick, tick + 1) } as const;
+    return readAt({ channel: c, tile, layers: () => [{ tile, start: tick, end: tick + 1 }] }, tick, 0)?.[0] ?? NONE;
+  }
+}

@@ -5,6 +5,7 @@
 // to, the tick at or before it.
 
 import { test, expect, type Locator } from "@playwright/test";
+import { openList } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html?open&src=fixtures/phased.tickwave";
 
@@ -22,6 +23,7 @@ async function at(view: Locator, tick: number): Promise<Record<string, string>> 
   await plot.focus();
   await plot.press("Escape");
   await plot.press("Enter");
+  await openList(view, "marks");
   const lines = view.locator(".readout .line");
   await expect(lines.first()).toContainText("A ");
   const out: Record<string, string> = {};

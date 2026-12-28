@@ -43,8 +43,9 @@ export const PERSISTENCE_CSS = `
 .plot.persisting { overflow: hidden; }
 .plot.persisting > :not(.persistence, .hint) { visibility: hidden; }
 .plot.persisting > .hint { z-index: 3; }
-.viewer.persisting .steps, .viewer.persisting .panel-open { visibility: hidden; }
-.viewer.persisting > .readout:not(.persist) { display: none; }
+.viewer.persisting .steps { visibility: hidden; }
+/* Its readout stands in the foot's place. */
+.viewer.persisting :is(.shelf, .foot, .further, .add-row) { display: none; }
 .key .counted { font-variant-numeric: tabular-nums; }
 .key .held { display: inline-grid; justify-items: start; }
 .key .held > span { grid-area: 1 / 1; }
@@ -58,7 +59,7 @@ export interface PersistenceHost {
   readonly plotBox: HTMLElement;
   readonly viewer: HTMLElement;
   readonly key: HTMLElement;
-  /** What the readout of the cursors and the selection goes after, as tall; null where the host
+  /** What the readout of the cursors and the selection stands in place of, as tall; null where the host
    * has none, and no cursors or selection either. */
   readout(): HTMLElement | null;
   /** The height the plot's box keeps while a table shows, CSS px; null keeps the height the rows

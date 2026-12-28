@@ -19,3 +19,16 @@ export function gallop(a: ArrayLike<number>, x: number, lo = 0): number {
   }
   return lowerBound(a, x, lo, Math.min(hi, a.length));
 }
+
+/** The longest stretch about column `at` whose columns hold at most `most`, in columns from its
+ * start to one past its end; one column however many it holds. */
+export function fitting(columns: readonly number[], at: number, most: number): [number, number] {
+  let [from, to] = [at, at + 1];
+  let held = columns[at] ?? 0;
+  for (let grew = true; grew; ) {
+    grew = false;
+    if (to < columns.length && held + columns[to] <= most) (held += columns[to++]), (grew = true);
+    if (from > 0 && held + columns[from - 1] <= most) (held += columns[--from]), (grew = true);
+  }
+  return [from, to];
+}

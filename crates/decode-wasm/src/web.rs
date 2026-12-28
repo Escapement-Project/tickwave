@@ -516,6 +516,36 @@ impl DecodeSession {
         Ok(page.to_string())
     }
 
+    /// Where each of those rows starts, and where each ends (`Session::found_spans`).
+    #[wasm_bindgen(js_name = foundSpans)]
+    pub fn found_spans(&self, errors: bool, narrowed: &str) -> Result<Vec<f64>, JsError> {
+        let narrowed: Narrowed = serde_json::from_str(narrowed).map_err(err)?;
+        Ok(self.s.found_spans(which(errors), &narrowed))
+    }
+
+    /// Where each row of an analysis's List starts and ends (`Session::list_spans`).
+    #[wasm_bindgen(js_name = listSpans)]
+    pub fn list_spans(
+        &self,
+        analysis: usize,
+        hidden: Vec<u16>,
+        conditions: bool,
+        span: bool,
+    ) -> Vec<f64> {
+        self.s.list_spans(analysis, &hidden, conditions, span)
+    }
+
+    /// Where each row of an analysis's text starts and ends (`Session::text_spans`).
+    #[wasm_bindgen(js_name = textSpans)]
+    pub fn text_spans(&self, analysis: usize, kind: u16, columns: usize) -> Vec<f64> {
+        self.s.text_spans(analysis, kind, columns)
+    }
+
+    /// What a list too long to hold is drawn from (`Session::tally`).
+    pub fn tally(&self, analysis: usize, columns: usize) -> String {
+        self.s.tally(analysis, columns).to_string()
+    }
+
     /// The entries of the view's foot (`Session::foot`).
     pub fn foot(&mut self, notes: usize, may_write: bool) -> String {
         self.s.foot(notes, may_write).to_string()

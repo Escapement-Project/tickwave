@@ -1,12 +1,12 @@
-// The List's box in a decoded view's side panel, on e2e/pages/view.html: it finds what is typed
-// among the listed analysis's items, over the whole capture or the span the List lists. swd-long
-// has 2,000 pairs of a MEM-AP read and the DP read of its data after it, in blocks of 4 KiB, with a
-// decode record (swd-long.record.tickwave) and without (swd-long.bundle.tickwave), where a find
-// comes behind the pass. swd-longer has 16,000, which a find reads in pieces.
+// The find of a view's foot, on e2e/pages/view.html: it looks for what is typed in every decoder's
+// items, the notes' words and the channels' names, over the whole capture, and takes a time.
+// swd-long has 2,000 pairs of a MEM-AP read and the DP read of its data after it, in blocks of
+// 4 KiB, with a decode record (swd-long.record.tickwave) and without (swd-long.bundle.tickwave),
+// where a find comes behind the pass. swd-longer has 16,000, which a find reads in pieces.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, statSync } from "node:fs";
-import { fromMenu, pick } from "./menus.ts";
+import { count, details, entry, inHead, list, openList, pressAsItGrows, rows, shelf, traces } from "./shelf.ts";
 
 const RECORD = "fixtures/swd-long.record.tickwave";
 const PLAIN = "fixtures/swd-long.bundle.tickwave";
@@ -20,8 +20,8 @@ const SOME = "9e";
 
 test.skip(![RECORD, PLAIN, LONGER].every(existsSync), "needs target/release/tickwave: scripts/generate.ts writes the fixtures with it");
 
-/** The view over `query`, drawn, its panel on the List; under the plot unless `beside`. */
-async function list(page: Page, query: string, beside = false): Promise<Locator> {
+/** The view over `query`, drawn, its find open. */
+async function finding(page: Page, query: string): Promise<Locator> {
   await page.addInitScript(() => {
     const copied: string[] = [];
     (window as unknown as { copied: string[] }).copied = copied;
@@ -29,11 +29,9 @@ async function list(page: Page, query: string, beside = false): Promise<Locator>
   });
   await page.goto(`/e2e/pages/view.html?open&${query}`);
   const view = page.locator("#v");
-  if (!beside) await view.evaluate((v) => (v as HTMLElement).style.setProperty("--tickwave-panel-beside", "none"));
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await settled(view);
-  await view.locator(".toolbar button.panel-open").click();
-  await view.locator("[role=tab][data-tab=list]").click();
+  await openList(view, "find");
   return view;
 }
 
@@ -42,9 +40,9 @@ const win = (view: Locator) => view.evaluate((v) => (v as unknown as { window: {
 const item = (view: Locator) => view.evaluate((v) => (v as unknown as { selectedItem: { start: number; end: number; label: string; kind: string } | null }).selectedItem);
 const copied = (page: Page) => page.evaluate(() => (window as unknown as { copied: string[] }).copied);
 const box = (view: Locator) => view.getByRole("textbox", { name: "Find", exact: true });
-const line = (view: Locator) => view.locator(".panel .tab-note");
-const rows = (view: Locator) => view.locator(".panel .rows .row");
-const labels = (view: Locator) => rows(view).locator(".label").allTextContents();
+const words = (view: Locator) => rows(view).locator(".words").allTextContents();
+/** Waits until `n` are found and nothing more is looked at. */
+const found = (view: Locator, n: string, timeout = 5_000) => expect(count(view)).toHaveText(`all ${n}`, { timeout });
 const tag = () => `find-${test.info().testId}-${test.info().repeatEachIndex}-${Date.now()}`;
 /** The ranges of the recording the page of `tag` has asked the server for, in order. */
 async function read(page: Page, tag: string): Promise<RegExpExecArray[]> {
@@ -58,23 +56,23 @@ async function asked(page: Page, tag: string): Promise<{ reads: number; bytes: n
   return { reads: ranges.length, bytes: ranges.reduce((n, m) => n + (m[1] === "" ? Number(m[2]) : Number(m[2]) - Number(m[1]) + 1), 0) };
 }
 
-/** Every frame from now on: where the panel's parts stand, its line and whether that is live, and the
- * row at the top of those on screen. */
+/** Every frame from now on: where the shelf's parts stand, what the count says and whether that is
+ * live, and the row at the top of those on screen. */
 const watch = (view: Locator) => view.evaluate((v) => {
   const root = v.shadowRoot!;
   const at = (s: string) => { const r = root.querySelector(s)!.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(" "); };
   const frames: { parts: string; line: string; live: string | null; top: string }[] = [];
   (window as unknown as { frames: typeof frames }).frames = frames;
   const frame = () => {
-    const list = root.querySelector(".rows")!;
+    const list = root.querySelector(".list .rows")!;
     const y = list.getBoundingClientRect().top;
-    const top = [...list.querySelectorAll(".row")].find((r) => r.getBoundingClientRect().bottom > y + 1);
-    const note = root.querySelector(".tab-note")!;
+    const top = [...list.querySelectorAll("[role=option]")].map((r) => [r, r.getBoundingClientRect()] as const).filter(([, b]) => b.bottom > y + 1).sort(([, a], [, b]) => a.top - b.top)[0];
+    const count = root.querySelector(".list .count")!;
     frames.push({
-      parts: [".find", ".tab-note", "[role=tablist]", ".panel", ".rows"].map(at).join(" | "),
-      line: note.textContent!,
-      live: note.getAttribute("aria-live"),
-      top: top ? `${top.textContent} at ${top.getBoundingClientRect().top - y}` : "",
+      parts: ["input.find", ".list .l1", ".list .seg", ".shelf", ".foot"].map(at).join(" | "),
+      line: count.textContent!,
+      live: count.getAttribute("aria-live"),
+      top: top ? `${top[0].getAttribute("aria-label")} at ${top[1].top - y}` : "",
     });
     requestAnimationFrame(frame);
   };
@@ -82,27 +80,27 @@ const watch = (view: Locator) => view.evaluate((v) => {
 });
 const frames = (page: Page) => page.evaluate(() => (window as unknown as { frames: { parts: string; line: string; live: string | null; top: string }[] }).frames);
 
-test("typed from the whole capture, which only counts its items, text finds its item; a click on the row zooms to it, selects it and leaves the row where it is", async ({ page }) => {
-  const view = await list(page, `src=${RECORD}`);
-  await expect(line(view)).toHaveText("Zoom in to list items.");
+test("typed over the whole capture, text finds its item; a press on the row zooms to it, selects it and leaves the row where it is", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const view = await finding(page, `src=${RECORD}`);
   await box(view).fill(`dp ${ONCE}`);
-  await expect(line(view)).toHaveText("1 found in the whole capture");
-  expect(await labels(view)).toEqual([`Read DP 0x0C: OK, ${ONCE}`]);
+  await found(view, "1");
+  expect(await words(view)).toEqual([`Read DP 0x0C: OK, ${ONCE}`]);
   await box(view).fill("0x0c");
-  await expect(line(view)).toHaveText("4,000 found in the whole capture");
-  // From tens of microseconds to hundreds, their kinds and labels stand in columns.
+  await found(view, "4,000");
+  // From tens of microseconds to hundreds, the words stand in a column.
   await expect(rows(view).first().locator(".time")).toHaveText(/^\d\d\.\d+\sµs$/);
-  await expect(rows(view).nth(8).locator(".time")).toHaveText(/^\d{3}\.\d+\sµs$/);
-  const lefts = await rows(view).locator(".label").evaluateAll((l) => l.map((e) => e.getBoundingClientRect().left));
-  expect(new Set(lefts).size).toBe(1);
+  const scroll = list(view).locator(".rows");
   // Off the middle of the rows on screen, and far enough down to be brought there.
-  await view.locator(".panel .rows").evaluate((r) => (r.scrollTop = 100 * 18 + 7));
-  const row = view.locator(".panel .rows .row[aria-posinset='104']");
+  await scroll.evaluate((r) => (r.scrollTop = 100 * 27 + 7));
+  const row = list(view).locator("[role=option][aria-posinset='104']");
   await expect(row).toBeVisible();
-  const label = (await row.locator(".label").textContent())!;
+  const lefts = await rows(view).locator(".words").evaluateAll((l) => l.map((e) => e.getBoundingClientRect().left));
+  expect(new Set(lefts).size).toBe(1);
+  const label = (await row.locator(".words").textContent())!;
   expect(label).toMatch(/^Read DP 0x0C: OK, 0x/);
-  // Found and measured in one go: the List can draw its rows afresh between the two.
-  const place = () => view.locator(".panel .rows").evaluate((rows) => rows.querySelector(".row[aria-posinset='104']")!.getBoundingClientRect().top - rows.getBoundingClientRect().top);
+  // Found and measured in one go: the list can draw its rows afresh between the two.
+  const place = () => scroll.evaluate((rows) => rows.querySelector("[aria-posinset='104']")!.getBoundingClientRect().top - rows.getBoundingClientRect().top);
   const at = await place();
   await row.click();
   await expect.poll(async () => (await item(view))?.label).toBe(label);
@@ -113,20 +111,18 @@ test("typed from the whole capture, which only counts its items, text finds its 
   // As "Zoom to it" shows an item: a quarter of its length either side.
   expect(w.start).toBeCloseTo(i.start - (i.end - i.start) / 4, -1);
   expect(w.end).toBeCloseTo(i.end + (i.end - i.start) / 4, -1);
-  // The keys go on from there, as over the window's rows.
-  await view.locator(".panel .rows").press("ArrowUp");
-  await view.locator(".panel .rows").press("Enter");
+  await expect(details(view).locator(".heading")).toHaveText(label);
+  // The keys go on from there.
+  await scroll.press("ArrowUp");
+  await scroll.press("Enter");
   await expect.poll(async () => (await item(view))?.label).toBe("Read AP 0x0C: OK, 0x00000000");
-  await expect(view.locator(".panel .rows .row[aria-posinset='103']")).toHaveAttribute("aria-selected", "true");
-  await row.click();
-  await view.locator("[role=tab][data-tab=selected]").click();
-  await expect(view.locator(".panel .heading")).toHaveText(label);
+  await expect(list(view).locator("[role=option][aria-posinset='103']")).toHaveAttribute("aria-selected", "true");
 });
 
-test("from a window that holds items, a match far outside it is found, and its row's click pans there, the window keeping its span", async ({ page }) => {
-  const view = await list(page, `src=${RECORD}&window=40000000%2040100000`);
+test("from a window that holds items, a match far outside it is found, and a press on its row pans there, the window keeping its span", async ({ page }) => {
+  const view = await finding(page, `src=${RECORD}&window=40000000%2040100000`);
   await box(view).fill(ONCE);
-  await expect(line(view)).toHaveText(/^\d found in the whole capture$/);
+  await expect(count(view)).toHaveText(/^all \d$/);
   await rows(view).first().click();
   await expect.poll(async () => (await item(view))?.label).toBe(`Read DP 0x0C: OK, ${ONCE}`);
   await settled(view);
@@ -137,48 +133,58 @@ test("from a window that holds items, a match far outside it is found, and its r
 
 for (const [how, src] of [["from the decode record", RECORD], ["behind the pass", PLAIN]]) {
   test(`${how}, items side by side are one match, whichever blocks they lie in`, async ({ page }) => {
-    const view = await list(page, `src=${src}`);
+    const view = await finding(page, `src=${src}`);
     // Each MEM-AP read with the DP read after it.
     await box(view).fill("ap ok dp ok");
-    await expect(line(view)).toHaveText("2,000 found in the whole capture", { timeout: 20_000 });
-    expect((await labels(view))[0]).toBe("Read AP 0x0C: OK, 0x00000000 DP");
+    await found(view, "2,000", 20_000);
+    expect((await words(view))[0]).toBe("Read AP 0x0C: OK, 0x00000000 DP");
   });
 }
 
 test("a find in pieces misses no match that two of them share", async ({ page }) => {
-  const view = await list(page, `src=${LONGER}&window=0%20100000`);
+  const view = await finding(page, `src=${LONGER}&window=0%20100000`);
   await box(view).fill(`dp ${SOME}`);
-  await expect(line(view)).toHaveText(/^\d+ found in the whole capture$/, { timeout: 20_000 });
-  const reads = (await line(view).textContent())!;
+  await expect(count(view)).toHaveText(/^all \d+$/, { timeout: 20_000 });
+  const reads = (await count(view).textContent())!;
   // Each of those reads comes after an AP's.
   await box(view).fill(`ap dp ${SOME}`);
-  await expect.poll(() => labels(view)).toContainEqual(expect.stringMatching(/^Read AP .* DP$/));
-  await expect(line(view)).toHaveText(reads, { timeout: 20_000 });
+  await expect.poll(() => words(view)).toContainEqual(expect.stringMatching(/^Read AP .* DP$/));
+  await expect(count(view)).toHaveText(reads, { timeout: 20_000 });
 });
 
 test("text typed on while a find runs leaves the last text's rows alone", async ({ page }) => {
-  const view = await list(page, `src=${LONGER}&window=0%20100000&tag=${tag()}&${SLOW}`);
+  const view = await finding(page, `src=${LONGER}&window=0%20100000&tag=${tag()}&${SLOW}`);
   await box(view).pressSequentially(SOME);
-  await expect.poll(async () => (await labels(view)).length, { timeout: 20_000 }).toBeGreaterThan(3);
-  await expect(line(view)).toHaveText(/ found, \d+ %$/);
+  await expect.poll(async () => (await words(view)).length, { timeout: 20_000 }).toBeGreaterThan(3);
+  await expect(count(view)).toHaveText(/ so far \d+ %$/);
   await box(view).fill("");
   await box(view).pressSequentially("write", { delay: 20 });
-  await expect(line(view)).toHaveText("3 found in the whole capture", { timeout: 25_000 });
-  const found = await labels(view);
-  expect(found).toHaveLength(3);
-  expect(found.filter((l) => !l.startsWith("Write "))).toEqual([]);
+  await found(view, "3", 25_000);
+  const writes = await words(view);
+  expect(writes).toHaveLength(3);
+  expect(writes.filter((l) => !l.startsWith("Write "))).toEqual([]);
 });
 
-test("as rows come in, nothing in the panel moves, the rows on screen among it, and the line is read out once, as the find ends", async ({ page }) => {
-  const view = await list(page, `src=${LONGER}&window=0%20100000&tag=${tag()}&${SLOW}`);
+test("a chip narrows to its group, pressed as its count goes up", async ({ page }) => {
+  test.slow();
+  const view = await finding(page, `src=${LONGER}&window=0%20100000&tag=${tag()}&${SLOW}`);
   await box(view).fill(SOME);
-  await expect(line(view)).toHaveText("None found, 0 %");
+  const chip = list(view).locator(".chip").first();
+  await expect(chip).toBeVisible({ timeout: 20_000 });
+  await pressAsItGrows(chip, chip.locator("b"));
+  await expect(chip).toHaveAttribute("aria-pressed", "true");
+});
+
+test("as rows come in, nothing in the shelf moves, the rows on screen among it, and the count is read out once, as the find ends", async ({ page }) => {
+  const view = await finding(page, `src=${LONGER}&window=0%20100000&tag=${tag()}&${SLOW}`);
+  await box(view).fill(SOME);
+  await expect.poll(() => rows(view).count(), { timeout: 20_000 }).toBeGreaterThan(5);
   await watch(view);
-  await expect(line(view)).toHaveText(/^[1-9]\d+ found, \d+ %$/, { timeout: 20_000 });
-  await view.locator(".panel .rows").evaluate((r) => (r.scrollTop = 20 * 18 + 7));
-  await expect(rows(view).first()).toHaveAttribute("aria-posinset", "21");
+  await expect(count(view)).toHaveText(/^\d\d+ so far \d+ %$/, { timeout: 20_000 });
+  await list(view).locator(".rows").evaluate((r) => (r.scrollTop = 7));
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const scrolled = (await frames(page)).length;
-  await expect(line(view)).toHaveText(/^\d+ found in the whole capture$/, { timeout: 25_000 });
+  await expect(count(view)).toHaveText(/^all \d+$/, { timeout: 25_000 });
   const seen = await frames(page);
   const counts = new Set(seen.map((f) => f.line));
   expect(counts.size, `it counted as it went: ${[...counts].join("; ")}`).toBeGreaterThan(2);
@@ -187,195 +193,211 @@ test("as rows come in, nothing in the panel moves, the rows on screen among it, 
   for (const f of seen) expect(f.live, f.line).toBe(f.line.endsWith("%") ? "off" : "polite");
 });
 
-test("Escape empties the box, which gives the List back its window, nothing in the panel moving; pressed again, it gives the focus back to the plot", async ({ page }) => {
-  const view = await list(page, `src=${RECORD}&window=40000000%2040100000`);
-  await expect.poll(() => rows(view).count()).toBeGreaterThan(5);
-  const before = await labels(view);
+test("Escape empties the field, the focus staying there; pressed again, it gives the focus back to the plot, the shelf staying open", async ({ page }) => {
+  const view = await finding(page, `src=${RECORD}&window=40000000%2040100000`);
   await box(view).fill("write");
-  await expect(line(view)).toHaveText("3 found in the whole capture");
-  await watch(view);
+  await found(view, "3");
   await box(view).press("Escape");
   await expect(box(view)).toHaveValue("");
-  await expect.poll(() => labels(view)).toEqual(before);
-  await expect(line(view)).toHaveText("");
+  await expect(rows(view)).toHaveCount(0);
   await expect(box(view)).toBeFocused();
-  expect(new Set((await frames(page)).map((f) => f.parts)).size).toBe(1);
   await box(view).press("Escape");
   await expect(view.locator(".plot")).toBeFocused();
-  await expect(view.locator(".panel")).toBeVisible();
+  await expect(shelf(view)).toBeVisible();
 });
 
-test("none found says so, until more is typed; text of no word leaves the List as it is", async ({ page }) => {
-  const view = await list(page, `src=${RECORD}&window=40000000%2040100000`);
-  await expect.poll(() => rows(view).count()).toBeGreaterThan(5);
-  const before = await labels(view);
+test("none found says so, until more is typed", async ({ page }) => {
+  const view = await finding(page, `src=${RECORD}&window=40000000%2040100000`);
+  const none = list(view).locator(".none");
   await box(view).fill("no such thing");
-  await expect(line(view)).toHaveText("None found in the whole capture");
+  await expect(none).toHaveText("Nothing has that on it.");
   await expect(rows(view)).toHaveCount(0);
-  /** Types `typed`, and gives all that the line and the first row say from then on. */
-  const says = (typed: string) => box(view).evaluateHandle((b, typed) => {
-    const panel = b.closest(".panel")!;
-    const said: string[] = [];
-    const say = () => said.push(panel.querySelector(".tab-note")!.textContent!, panel.querySelector(".rows .row .label")?.textContent ?? "");
-    new MutationObserver(say).observe(panel, { subtree: true, childList: true, characterData: true });
-    (b as HTMLInputElement).value = typed;
-    b.dispatchEvent(new Event("input"));
-    say();
-    return said;
-  }, typed);
-  const write = await says("write");
-  await expect(line(view)).toHaveText("3 found in the whole capture");
+  await box(view).fill("write");
+  await found(view, "3");
+  await expect(none).toBeHidden();
   await expect(rows(view)).toHaveCount(3);
-  expect(await write.jsonValue()).not.toContain("None found in the whole capture");
-  const first = (await labels(view))[0];
-  const read = await says("read");
-  await expect(line(view)).toHaveText("4,000 found in the whole capture");
-  const said = await read.jsonValue();
-  expect(said).not.toContain("3 found in the whole capture");
-  expect(said).not.toContain(first);
-  await box(view).fill(" , ");
-  await expect.poll(() => labels(view)).toEqual(before);
-  await expect(line(view)).toHaveText("");
+  // What stands beside them is drawn again, too.
+  await expect.poll(() => traces(view)).toBe(3);
 });
 
-test("Kinds narrows the rows found, and Copy the rows takes those shown", async ({ page }) => {
-  const view = await list(page, `src=${RECORD}`);
+test("the groups say how many of each kind there are; one pressed keeps to its rows, Show all brings the others back, and Copy takes those shown", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const view = await finding(page, `src=${RECORD}`);
   await box(view).fill("ok");
-  await expect(line(view)).toHaveText(/ found in the whole capture$/);
-  const all = await line(view).textContent();
-  const kinds = new Set(await rows(view).locator(".kind").allTextContents());
-  expect(kinds.size, [...kinds].join()).toBeGreaterThan(1);
-  await pick(view, "list", "transfer", /^transfer$/);
-  await page.keyboard.press("Escape");
-  await expect(line(view)).toHaveText(all!.replace(" in the whole capture", ", 4,003 hidden"));
-  expect(await rows(view).locator(".kind").allTextContents()).not.toContain("transfer");
+  await expect(count(view)).toHaveText(/^all [\d,]+$/);
+  const all = (await count(view).textContent())!.slice(4);
+  const chips = list(view).locator(".chip");
+  const groups = () => chips.evaluateAll((c) => c.map((e) => [e.querySelector("span")!.textContent!, Number(e.querySelector("b")!.textContent!.replace(",", ""))] as const));
+  await expect.poll(async () => (await groups()).reduce((n, [, k]) => n + k, 0)).toBe(Number(all.replace(",", "")));
+  const said = await groups();
+  expect(said.length).toBeGreaterThan(1);
+  // The largest first.
+  expect(said.map(([, k]) => k)).toEqual(said.map(([, k]) => k).sort((a, b) => b - a));
   await box(view).fill("write");
-  await pick(view, "list", "transfer", /^transfer$/);
-  await page.keyboard.press("Escape");
-  await expect(line(view)).toHaveText("3 found in the whole capture");
-  await fromMenu(view, "list", "Copy the rows");
+  await found(view, "3");
+  const written = await words(view);
+  await box(view).fill("ok");
+  await expect(count(view)).toHaveText(`all ${all}`);
+  const [name, n] = said[1];
+  await chips.nth(1).click();
+  await expect(count(view)).toContainText(`${n.toLocaleString("en-US")} of ${all}`);
+  await expect(chips.nth(1)).toHaveAttribute("aria-pressed", "true");
+  expect(await rows(view).first().getAttribute("aria-label")).toContain(name.split(" ").slice(1).join(" "));
+  await inHead(view, "show-all").click();
+  await expect(count(view)).toHaveText(`all ${all}`);
+  await expect(chips.nth(1)).toHaveAttribute("aria-pressed", "false");
+  await box(view).fill("write");
+  await found(view, "3");
+  await inHead(view, "copy").click();
   await expect.poll(() => copied(page)).toHaveLength(1);
   const lines = (await copied(page))[0].trimEnd().split("\n");
   expect(lines[0]).toBe("time (ms)\tkind\tlabel\tmarked");
-  expect(lines.slice(1).map((l) => l.split("\t")[2])).toEqual(await labels(view));
-  await expect(view.locator(".panel .tab-bar .grow")).toHaveText("Copied 3 rows");
+  expect(lines.slice(1).map((l) => l.split("\t")[2])).toEqual(written);
+  await expect(list(view).locator(".l2 .said")).toHaveText("Copied 3 rows");
 });
 
 test("a changed setting of the decoder finds the text again, and set back, finds it as it did", async ({ page }) => {
-  const view = await list(page, `src=${RECORD}&window=40000000%2040100000`);
+  const view = await finding(page, `src=${RECORD}&window=40000000%2040100000`);
   await box(view).fill("ok");
-  await expect(line(view)).toHaveText(/ found in the whole capture$/);
-  const said = (await line(view).textContent())!;
-  const [before, recipe] = [await labels(view), await view.evaluate((v) => (v as unknown as { recipe: string }).recipe)];
+  await expect(count(view)).toHaveText(/^all [\d,]+$/);
+  const said = (await count(view).textContent())!;
+  const [before, recipe] = [await words(view), await view.evaluate((v) => (v as unknown as { recipe: string }).recipe)];
   const set = (r: string) => view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), r);
   await set(recipe.replace("[decode.settings]", "[decode.settings]\nturnaround = 2"));
-  await expect.poll(async () => { const s = (await line(view).textContent())!; return s !== said && s.endsWith(" found in the whole capture"); }, { timeout: 20_000 }).toBe(true);
-  expect(await labels(view)).not.toEqual(before);
+  await expect.poll(async () => { const s = (await count(view).textContent())!; return s !== said && /^all [\d,]+$/.test(s); }, { timeout: 20_000 }).toBe(true);
+  expect(await words(view)).not.toEqual(before);
   await expect(box(view)).toHaveValue("ok");
   await set(recipe);
-  await expect(line(view)).toHaveText(said, { timeout: 20_000 });
-  await expect.poll(() => labels(view)).toEqual(before);
+  await expect(count(view)).toHaveText(said, { timeout: 20_000 });
+  await expect.poll(() => words(view)).toEqual(before);
 });
 
-test("the box keeps its text over the tabs and the analyses, and finds in the one listed; put away and opened again, it finds again", async ({ page }) => {
-  const view = await list(page, `src=${RECORD}&window=20000000%2020100000`);
+test("a decoder added while the find stands open is looked in, too", async ({ page }) => {
+  const view = await finding(page, "src=fixtures/identify-swd.tickwave&window=377000000%20377200000");
+  await box(view).fill("read dp");
+  await expect(list(view).locator(".none")).toHaveText("Nothing has that on it.");
+  await view.evaluate((v) => void ((v as unknown as { recipe: string }).recipe = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n'));
+  await expect(rows(view).first()).toContainText("Read DP", { timeout: 20_000 });
+});
+
+test("it looks in every decoder at once, and keeps its text while it is shut", async ({ page }) => {
+  const view = await finding(page, `src=${RECORD}&window=20000000%2020100000`);
   const recipe = await view.evaluate((v) => (v as unknown as { recipe: string }).recipe);
   const adi = '[[decode]]\nid = "adi"\ndecoder = "adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n';
-  await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), `${recipe}\n${adi}`);
-  const which = view.locator(".panel select[data-key=analysis]");
-  await expect(which).toBeVisible();
   await box(view).fill("read");
-  await expect(line(view)).toHaveText("4,000 found in the whole capture");
-  const wire = await labels(view);
-  await which.selectOption({ index: 1 });
-  await expect(line(view)).toHaveText(/ found in the whole capture$/, { timeout: 20_000 });
-  await expect(box(view)).toHaveValue("read");
-  await expect.poll(async () => (await labels(view)).length).toBeGreaterThan(0);
-  expect(await labels(view)).not.toEqual(wire);
-  await which.selectOption({ index: 0 });
-  await expect.poll(() => labels(view)).toEqual(wire);
-  await view.locator("[role=tab][data-tab=text]").click();
-  await view.locator("[role=tab][data-tab=list]").click();
-  await expect(box(view)).toHaveValue("read");
-  await expect.poll(() => labels(view)).toEqual(wire);
-  // Put away as a text is typed, with its answer still to come.
+  await expect(count(view)).toHaveText(/^all [\d,]+$/);
+  const wire = await words(view);
+  await view.evaluate((v, r) => void ((v as unknown as { recipe: string }).recipe = r), `${recipe}\n${adi}`);
+  await expect(list(view).locator(".chip", { hasText: "ADIv5" }).first()).toBeVisible({ timeout: 20_000 });
+  await expect(list(view).locator(".chip", { hasText: "SWD" }).first()).toBeVisible();
+  await expect.poll(() => words(view)).not.toEqual(wire);
+  const both = await words(view);
+  // Shut as a text is typed, with its answer still to come.
   await view.evaluate((v) => {
-    const [box, control] = [".find", ".toolbar button.panel-open"].map((s) => v.shadowRoot!.querySelector<HTMLElement>(s)!);
+    const [box, control] = ["input.find", '[part~="foot-button"][data-key="find"]'].map((s) => v.shadowRoot!.querySelector<HTMLElement>(s)!);
     box.dispatchEvent(new Event("input"));
     control.click();
   });
-  await expect(view.locator(".panel")).toBeHidden();
+  await expect(shelf(view)).toBeHidden();
   await settled(view);
-  await view.locator(".toolbar button.panel-open").click();
+  await openList(view, "find");
   await expect(box(view)).toHaveValue("read");
-  await expect.poll(() => labels(view)).toEqual(wire);
-  await expect(line(view)).toHaveText("4,000 found in the whole capture");
+  await expect.poll(() => words(view), { timeout: 20_000 }).toEqual(both);
 });
 
-test("over a span, the List finds in that span alone, and lists it again once the box is emptied", async ({ page }) => {
-  const view = await list(page, `src=${RECORD}&window=20000000%2020400000`);
-  const plot = (await view.locator(".plot").boundingBox())!;
-  const y = plot.y + plot.height / 2;
-  await page.keyboard.down("Shift");
-  await page.mouse.move(plot.x + plot.width * 0.5, y);
-  await page.mouse.down();
-  await page.mouse.move(plot.x + plot.width * 0.7, y, { steps: 4 });
-  await page.mouse.up();
-  await page.keyboard.up("Shift");
-  const span = view.locator(".panel select[data-key=span]");
-  const times = async () => (await rows(view).locator(".time").allTextContents()).map(parseFloat);
-  const sel = (await view.evaluate((v) => (v as unknown as { selection: { start: number; end: number } }).selection))!;
-  await span.selectOption("selection");
-  await expect.poll(async () => (await times()).length).toBeGreaterThan(5);
-  const listed = await labels(view);
+test("a time typed is offered to go to, a channel by its name, and a note by its words", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const view = await finding(page, "src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml");
+  const plot = view.locator(".plot");
+  await box(view).fill("377.12 ms");
+  await expect(rows(view)).toHaveCount(1);
+  await expect(rows(view).first()).toContainText("go to this time");
+  await box(view).press("Enter");
+  await expect.poll(async () => { const w = await win(view); return w.start < 377_120_000 && 377_120_000 < w.end && (w.start + w.end) / 2; }).toBeCloseTo(377_120_000, -4);
+  await box(view).fill("swdio");
+  await expect(rows(view).filter({ hasText: "SWDIO" }).first()).toBeVisible();
+  await box(view).fill("ID register");
+  const note = rows(view).filter({ hasText: "ID register" }).first();
+  await expect(note).toBeVisible();
+  await note.click();
+  await expect(details(view)).toContainText("ID register");
+  await expect(plot).toBeVisible();
+});
+
+test("a note copied from a find has its time as the items beside it do", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const view = await finding(page, "src=fixtures/decoding.record.tickwave");
   await box(view).fill("read");
-  await expect(line(view)).toHaveText(/^\d+ found in the span$/);
-  const found = await times();
-  expect(found.length).toBeGreaterThan(3);
-  // A transfer takes 12 µs, and one that runs into the span is in it.
-  expect(found.filter((t) => t < sel.start / 1e6 - 0.013 || t > sel.end / 1e6)).toEqual([]);
-  // Off to the capture's other end, a row brings its item back and stays where it is.
-  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(40_000_000, 40_400_000));
-  await settled(view);
-  expect(await times()).toEqual(found);
-  await rows(view).nth(2).click();
-  await expect(rows(view).nth(2)).toHaveAttribute("aria-selected", "true");
-  await expect.poll(async () => (await win(view)).end).toBeLessThan(21_000_000);
-  // From the whole capture, which only counts its items, it zooms to it.
-  await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(0, 48_000_000));
-  await settled(view);
-  await rows(view).nth(1).click();
-  await expect.poll(async () => { const w = await win(view); return w.end - w.start; }).toBeLessThan(40_000);
-  await span.selectOption("window");
-  await expect(line(view)).toHaveText("4,000 found in the whole capture");
-  await span.selectOption("selection");
-  await expect(line(view)).toHaveText(/^\d+ found in the span$/);
-  await box(view).press("Escape");
-  await expect(line(view)).toHaveText("");
-  await expect.poll(() => labels(view)).toEqual(listed);
+  await expect(count(view)).toHaveText(/^all [\d,]+$/);
+  await inHead(view, "copy").click();
+  await expect.poll(() => copied(page)).toHaveLength(1);
+  const lines = (await copied(page))[0].split("\n");
+  expect(lines[0]).toBe("time (ms)\tkind\tlabel\tmarked");
+  expect(lines).toContain("377.094557\ttransfer\tRead DP 0x00: OK, 0x6BA02477\t");
+  expect(lines).toContain("377.094557\tnote\tReading the debug port's ID register\t");
 });
 
-test("a page that never types fetches no more for the List than for its tracks; typing fetches the rest of the capture once", async ({ page }) => {
+test("a find where nothing is decoded copies the notes it finds", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const view = await finding(page, "src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml");
+  await box(view).fill("ID register");
+  await expect(rows(view).first()).toBeVisible();
+  await inHead(view, "copy").click();
+  await expect.poll(() => copied(page)).toHaveLength(1);
+  expect((await copied(page))[0]).toBe("time (ms)\tkind\tlabel\tmarked\n377.094557\tnote\tReading the debug port's ID register\t\n");
+});
+
+test("the find's field stands for its name in the head: one magnifier", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const view = await finding(page, `src=${RECORD}`);
+  await expect(box(view)).toBeVisible();
+  const heads = () => list(view).locator(".l1").evaluate((l) => [...l.querySelectorAll("svg, b")].filter((e) => e.getClientRects().length > 0 && !e.closest("button")).map((e) => e.localName));
+  expect(await heads()).toEqual(["svg"]);
+  await openList(view, "wire");
+  expect(await heads()).toEqual(["svg", "b"]);
+});
+
+test("/ opens it with the caret in its field, from the plot and from a list, and types itself in a field", async ({ page }) => {
+  await page.goto(`/e2e/pages/view.html?open&src=${RECORD}&window=20000000%2020100000`);
+  const view = page.locator("#v");
+  await expect(entry(view, "wire")).toBeVisible({ timeout: 20_000 });
+  await view.locator(".plot").focus();
+  await page.keyboard.press("/");
+  await expect(box(view)).toBeFocused();
+  await expect(box(view)).toHaveValue("");
+  await page.keyboard.type("1/2");
+  await expect(box(view)).toHaveValue("1/2");
+  await openList(view, "wire");
+  await list(view).locator(".rows").focus();
+  await page.keyboard.press("/");
+  await expect(box(view)).toBeFocused();
+  // Its words are taken whole, so typing begins anew.
+  await page.keyboard.type("w");
+  await expect(box(view)).toHaveValue("w");
+});
+
+test("a page that never types fetches no more for the find than for its tracks; typing fetches the rest of the capture once", async ({ page }) => {
   const at = tag();
-  const view = await list(page, `src=${RECORD}&window=20000000%2020100000&tag=${at}`);
-  await expect.poll(async () => (await rows(view).count())).toBeGreaterThan(5);
+  const view = await finding(page, `src=${RECORD}&window=20000000%2020100000&tag=${at}`);
   const shown = await asked(page, at);
   await page.waitForTimeout(500);
   expect(await asked(page, at)).toEqual(shown);
   await box(view).fill("read");
-  await expect(line(view)).toHaveText("4,000 found in the whole capture");
-  const found = await asked(page, at);
+  await found(view, "4,000");
+  const once = await asked(page, at);
   // What the decode didn't hold of the file, and no block twice.
-  expect(found.bytes).toBeGreaterThan(shown.bytes + 100_000);
-  expect(found.bytes).toBeLessThan(383_114 + shown.bytes);
+  expect(once.bytes).toBeGreaterThan(shown.bytes + 100_000);
+  expect(once.bytes).toBeLessThan(383_114 + shown.bytes);
   await box(view).fill("write");
-  await expect(line(view)).toHaveText("3 found in the whole capture");
-  expect(await asked(page, at)).toEqual(found);
+  await found(view, "3");
+  // No more than the blocks the traces beside these rows draw.
+  await page.waitForTimeout(500);
+  expect((await asked(page, at)).bytes).toBeLessThan(once.bytes + 10_000);
 });
 
 test("a pan while a find runs goes first: the find's requests stop for it, and go on after", async ({ page }) => {
   const at = tag();
-  const view = await list(page, `src=${LONGER}&window=0%20100000&tag=${at}&${SLOW}`);
+  const view = await finding(page, `src=${LONGER}&window=0%20100000&tag=${at}&${SLOW}`);
   /** Where each read since a pan to `to` starts, as a share of the file, once it shows its items. */
   const pan = async (to: number) => {
     const { length } = await read(page, at);
@@ -385,7 +407,7 @@ test("a pan while a find runs goes first: the find's requests stop for it, and g
   };
   await pan(300_000_000);
   await box(view).fill(SOME);
-  await expect(line(view)).toHaveText("None found, 0 %");
+  await expect(count(view)).toHaveText("0 so far 0 %");
   const before = await asked(page, at);
   const since = await pan(200_000_000);
   // The pan's reads lie past a third of the file, which the find comes to seconds later. Few of the
@@ -393,47 +415,27 @@ test("a pan while a find runs goes first: the find's requests stop for it, and g
   const last = since.findLastIndex((s) => s > 1 / 3);
   expect(last).toBeGreaterThan(5);
   expect(since.slice(0, last).filter((s) => s < 1 / 3).length).toBeLessThan(40);
-  await expect(line(view)).toHaveText("None found, 0 %");
-  await expect(line(view)).toHaveText(/^\d+ found in the whole capture$/, { timeout: 25_000 });
+  await expect(count(view)).toHaveText("0 so far 0 %");
+  await expect(count(view)).toHaveText(/^all \d+$/, { timeout: 25_000 });
   expect((await asked(page, at)).reads - before.reads).toBeGreaterThan(100);
 });
 
-test("another recording opened as text is typed lists its own items, the box empty", async ({ page }) => {
-  const view = await list(page, `src=${RECORD}&window=20000000%2020100000`);
+test("another recording opened as text is typed shuts it, and it opens empty", async ({ page }) => {
+  const view = await finding(page, `src=${RECORD}&window=20000000%2020100000`);
   await box(view).fill("read");
-  await expect(line(view)).toHaveText("4,000 found in the whole capture");
+  await found(view, "4,000");
   await view.evaluate((v, src) => {
-    v.shadowRoot!.querySelector(".find")!.dispatchEvent(new Event("input"));
+    v.shadowRoot!.querySelector("input.find")!.dispatchEvent(new Event("input"));
     v.setAttribute("src", src);
   }, `../../${LONGER}`);
-  // The panel shows no List as the recording before goes, and the box goes with that.
-  await expect(view.locator(".panel .find")).toHaveCount(0);
+  await expect(shelf(view)).toBeHidden();
   await settled(view);
-  if (await view.locator(".panel").isHidden()) await view.locator(".toolbar button.panel-open").click();
-  await view.locator("[role=tab][data-tab=list]").click();
+  await openList(view, "find");
   await expect(box(view)).toHaveValue("");
-  await expect.poll(() => rows(view).count(), { timeout: 20_000 }).toBeGreaterThan(5);
-  await expect(line(view)).toHaveText("");
+  await expect(rows(view)).toHaveCount(0);
 });
 
-test("the box is named Find and says what it takes", async ({ page }) => {
-  const view = await list(page, `src=${RECORD}&window=40000000%2040100000`);
+test("the field is named Find and says what it takes", async ({ page }) => {
+  const view = await finding(page, `src=${RECORD}&window=40000000%2040100000`);
   await expect(box(view)).toHaveAccessibleDescription('Items side by side that hold these words, such as 0x1A 0x20. "Text" in quotes is its bytes.');
 });
-
-for (const [width, beside] of [[1440, true], [390, false], [320, false]] as const) {
-  test(`at ${width}, the box is the panel's whole width, between the dropdowns and the line, and stays there whatever the bar says`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 900 });
-    const view = await list(page, `src=${RECORD}&window=20000000%2020100000`, beside);
-    await expect.poll(async () => (await rows(view).count())).toBeGreaterThan(5);
-    const at = () => view.evaluate((v) => {
-      const [body, bar, box, line] = [".body", ".tab-bar", ".find", ".tab-note"].map((s) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect());
-      return { left: box.left - body.left, right: body.right - box.right, top: box.top - body.top, under: box.top >= bar.bottom, over: box.bottom <= line.top };
-    });
-    const before = await at();
-    expect(before).toMatchObject({ left: 0, right: 0, under: true, over: true });
-    await fromMenu(view, "list", "Copy the rows");
-    await expect(view.locator(".panel .tab-bar .grow")).toHaveText(/^Copied/);
-    expect(await at()).toEqual(before);
-  });
-}

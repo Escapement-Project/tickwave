@@ -127,11 +127,12 @@ test("a merge says that it decodes once saved, and the recording saved takes a d
   await expect(add).toHaveAttribute("aria-disabled", "true");
   await expect(add).toContainText("save the merge first");
   await page.keyboard.press("Escape");
-  await view.locator(".toolbar button.panel-open").click();
-  await expect(view.locator(".panel .body")).toContainText("A merge decodes once it's saved. Save it, then add a decoder.");
+  const row = view.locator('[part~="add-row"]');
+  await expect(row).toBeDisabled();
   await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.locator("#save").click()]);
   await expect(view).not.toHaveAttribute("shaping", "");
   await drawn(view);
+  await expect(row).toBeEnabled();
   // Room under the button for the menu.
   await more.evaluate((b) => b.scrollIntoView({ block: "center" }));
   await more.click();

@@ -236,6 +236,23 @@ test("a finger brings the window to where it taps, and scrolls the page from the
   await context.close();
 });
 
+test("the strip prints as light as it stands on the screen", async ({ page }) => {
+  const { view } = await open(page);
+  /** How light it is over the page, 0 to 255, on average. */
+  const light = () => view.evaluate((v) => {
+    const drawn = v.shadowRoot!.querySelector<HTMLCanvasElement>(".strip canvas")!;
+    const { data } = drawn.getContext("2d")!.getImageData(0, 0, drawn.width, drawn.height);
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 4) sum += (data[i + 1] * data[i + 3]) / 255 + 255 - data[i + 3];
+    return sum / (data.length / 4);
+  });
+  const screen = await light();
+  await page.emulateMedia({ media: "print" });
+  await page.waitForTimeout(300);
+  await settled(view);
+  expect(Math.abs((await light()) - screen), `${screen} on the screen`).toBeLessThan(25);
+});
+
 test("a persistence view leaves the strip nothing to take hold of", async ({ page }) => {
   await page.goto(`${VIEW}?open&src=fixtures/persistence.bundle.tickwave`);
   const view = page.locator("#v");

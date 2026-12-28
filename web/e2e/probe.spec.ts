@@ -4,6 +4,7 @@
 // its SWDIO rises at 376,846,682 and falls at 376,851,176.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { openList } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
 
@@ -172,6 +173,7 @@ test("an analog channel: the exact value where a pixel holds one sample, the cur
   // Enter places cursor A at the middle of the view: its readout gives each analog channel's value there.
   await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
+  await openList(view, "marks");
   const lines = view.locator(".readout .line");
   await expect(lines.first()).toContainText("A ");
   const values = (await lines.allTextContents()).map((t) => /^(\S+) A (.+)$/.exec(t.replace(/ /g, " "))?.[2]).filter(Boolean);
@@ -187,11 +189,13 @@ test("Enter places cursor A at the middle, and its readout carries each digital 
   await settle(view, 376_719_200, 376_720_200);
   await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
+  await openList(view, "marks");
   const readout = view.locator(".readout");
   await expect(readout).toContainText("A 376.719700 ms");
   await expect(readout.locator(".line", { hasText: "SWCLK" })).toHaveText(/^SWCLK low 627\sns 1\/width 1\.595\sMHz period 1\.274\sµs 784\.9\skHz duty 50\.78\s%$/);
   // SWDIO is high from the start to its first fall, a pulse with no period.
   await expect(readout.locator(".line", { hasText: "SWDIO" })).toHaveText(/^SWDIO high at least 376\.845415\sms$/);
+  await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
   await expect(readout).toContainText("B 376.719700 ms");
 });
@@ -254,6 +258,7 @@ test("a cursor where samples were lost or the instrument paused has no value, an
     await page.keyboard.press("Enter");
   };
   await place(984_000);
+  await openList(view, "marks");
   await expect.poll(async () => (await analog()).map((m) => m[1])).toEqual(["–", "–", "–"]);
   await place(1_900_000);
   await expect.poll(async () => (await analog()).map((m) => [m[1], m[2]])).toEqual(Array(3).fill(["–", "–"]));
@@ -263,6 +268,7 @@ test("a cursor where samples were lost or the instrument paused has no value, an
   await page.keyboard.press("Escape");
   await place(959_999);
   await place(960_000);
+  await openList(view, "marks");
   await expect.poll(async () => (await analog()).map((m) => [/\d/.test(m[1]), m[2]])).toEqual(Array(3).fill([true, "–"]));
 });
 
