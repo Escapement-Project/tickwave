@@ -16,7 +16,7 @@ use crate::model::{ChannelData, Grid, Recording, Samples};
 pub use crate::samples::code_of;
 use crate::samples::coding_name;
 pub use crate::writer::{
-    Bundle, Compression, Finish, Finished, WriteError, WriteOptions, Writer, generator_file,
+    Bundle, Finish, Finished, Threads, WriteError, WriteOptions, Writer, generator_file,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -48,9 +48,9 @@ pub struct Options {
     pub level: i32,
     /// The decoded size a channel's block aims for.
     pub block_bytes: usize,
-    /// Where frames are compressed: by default other threads, for throughput, and the caller's
-    /// in WASM, which has none to give.
-    pub compression: Compression,
+    /// Which threads do the work: by default other threads too, for throughput, and the caller's
+    /// alone in WASM, which has no others.
+    pub threads: Threads,
     pub title: Option<String>,
     pub meta: BTreeMap<String, String>,
     /// The `converter` of every source that doesn't state one.
@@ -118,10 +118,10 @@ impl Default for Options {
         Self {
             level: 19,
             block_bytes: 1 << 20,
-            compression: if cfg!(target_family = "wasm") {
-                Compression::Spread
+            threads: if cfg!(target_family = "wasm") {
+                Threads::Caller
             } else {
-                Compression::Offload
+                Threads::Pool
             },
             title: None,
             meta: BTreeMap::new(),
@@ -315,7 +315,7 @@ pub fn encode_to(
             level: options.level,
             block_bytes: options.block_bytes,
             promise_with_items: false,
-            compression: options.compression,
+            threads: options.threads,
         },
     )?;
     for (source, roles) in &options.roles {

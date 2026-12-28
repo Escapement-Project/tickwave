@@ -6,12 +6,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::writer::{Compression, EDGES_A_THREAD};
+use crate::writer::{EDGES_A_THREAD, Threads};
 
 /// Each bit's edges in one slice of the samples.
 type Slice = Vec<Vec<i64>>;
 
-/// Cuts samples into edges, batch after batch: with `Compression::Offload`, several slices of a
+/// Cuts samples into edges, batch after batch: with `Threads::Pool`, several slices of a
 /// busy batch at once on rayon's threads, where they wait behind what else those are doing.
 pub struct Cutter {
     /// The last sample cut.
@@ -19,7 +19,7 @@ pub struct Cutter {
     /// The bytes of a sample still to come whole.
     short: Vec<u8>,
     tick: i64,
-    threads: Compression,
+    threads: Threads,
     /// The edges in the last batch, from which the next one's slices are chosen.
     edges: usize,
     /// The lists of batches dropped, for the next ones to fill.
@@ -36,7 +36,7 @@ pub struct Cut {
 impl Cutter {
     /// The next sample lies at `tick`, and the levels before it are those of the sample `before`,
     /// whose length is every sample's. After a loss, a new cutter goes on past it.
-    pub fn new(before: &[u8], tick: i64, threads: Compression) -> Self {
+    pub fn new(before: &[u8], tick: i64, threads: Threads) -> Self {
         assert!(!before.is_empty(), "a sample has at least a byte");
         Self {
             last: before.to_vec(),
@@ -64,10 +64,8 @@ impl Cutter {
         let spare = self.spare.lock().unwrap_or_else(|e| e.into_inner()).pop();
         let mut slices = spare.unwrap_or_default();
         let count = match self.threads {
-            Compression::Offload => {
-                (self.edges / EDGES_A_THREAD).clamp(1, rayon::current_num_threads())
-            }
-            Compression::Spread => 1,
+            Threads::Pool => (self.edges / EDGES_A_THREAD).clamp(1, rayon::current_num_threads()),
+            Threads::Caller => 1,
         };
         slices.resize_with(count, || vec![Vec::new(); unit * 8]);
         let len = (samples.len() / unit).div_ceil(count).max(1) * unit;

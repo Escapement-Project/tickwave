@@ -2,13 +2,13 @@
 //! the reads end.
 
 use escapement_tickwave_format::cut::Cutter;
-use escapement_tickwave_format::writer::Compression;
+use escapement_tickwave_format::writer::Threads;
 
 #[test]
 fn a_cutter_finds_the_edges_a_comparison_bit_by_bit_finds() {
     let mut draw = fastrand::Rng::with_seed(3);
     for (unit, threads) in
-        (1..=9).flat_map(|unit| [Compression::Spread, Compression::Offload].map(|t| (unit, t)))
+        (1..=9).flat_map(|unit| [Threads::Caller, Threads::Pool].map(|t| (unit, t)))
     {
         let mut before = vec![0; unit];
         draw.fill(&mut before);

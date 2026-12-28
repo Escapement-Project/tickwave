@@ -262,25 +262,26 @@ const SAMPLES_AT_ONCE: usize = 1 << 12;
 /// takes some microseconds, as long as some thousands of edges do.
 pub(crate) const EDGES_A_THREAD: usize = 1 << 14;
 
-/// Where frames are compressed.
+/// Which threads do a writer's work.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Compression {
-    /// On the caller's thread, a slice of 8 or 32 KiB of decoded bytes a call, so no call does
+pub enum Threads {
+    /// The caller's. It compresses a slice of 8 or 32 KiB of decoded bytes a call, so no call does
     /// much work however large a block is. `Writer::edges` compresses a slice for each edge.
     #[default]
-    Spread,
-    /// On rayon's threads, channels in parallel, giving the bytes `Spread` gives. A call waits
-    /// only when more frames are being compressed than twice the threads and two more.
-    Offload,
+    Caller,
+    /// Rayon's too: they compress, channels in parallel, and help where a call has enough to fill
+    /// or a cutter to cut. The bytes are those `Caller` gives. A call waits only when more frames
+    /// are being compressed than twice the threads and two more.
+    Pool,
 }
 
-impl Compression {
+impl Threads {
     /// The most frames compressing on other threads at once.
     fn most_elsewhere(self) -> usize {
         match self {
-            Compression::Offload => 2 * rayon::current_num_threads().max(1) + 2,
-            Compression::Spread => 0,
+            Threads::Pool => 2 * rayon::current_num_threads().max(1) + 2,
+            Threads::Caller => 0,
         }
     }
 }
@@ -296,7 +297,7 @@ pub struct WriteOptions {
     /// Each item promises its own axis tick: for a caller that hands items in axis order across
     /// the channels, as the encoder does.
     pub promise_with_items: bool,
-    pub compression: Compression,
+    pub threads: Threads,
 }
 
 impl Default for WriteOptions {
@@ -305,7 +306,7 @@ impl Default for WriteOptions {
             level: 19,
             block_bytes: 1 << 20,
             promise_with_items: false,
-            compression: Compression::Spread,
+            threads: Threads::Caller,
         }
     }
 }
@@ -332,10 +333,10 @@ impl WriteOptions {
         self
     }
 
-    /// Where frames are compressed.
+    /// Which threads do its work.
     #[must_use]
-    pub fn with_compression(mut self, compression: Compression) -> Self {
-        self.compression = compression;
+    pub fn with_threads(mut self, threads: Threads) -> Self {
+        self.threads = threads;
         self
     }
 }
@@ -1801,7 +1802,7 @@ impl Writer {
         let lines = crate::annotations::Lines::declared(&declaration);
         Ok(Self {
             declaration: Arc::new(declaration),
-            offload_limit: options.compression.most_elsewhere(),
+            offload_limit: options.threads.most_elsewhere(),
             options,
             chans,
             ochans,
@@ -2215,7 +2216,7 @@ impl Writer {
         // Where each edge promises its own tick, they all wait for `edges`.
         if !self.options.promise_with_items {
             // With a frame for each thread already, a fill would wait behind their compression.
-            let threads = self.options.compression == Compression::Offload
+            let threads = self.options.threads == Threads::Pool
                 && self.offloaded < rayon::current_num_threads();
             let mut lent = self.lend()?;
             let work = edges.chunk_by_mut(|a, b| a.0 == b.0).map(move |slices| {
@@ -3183,7 +3184,7 @@ impl Writer {
                         d.open.go_on_as(kept);
                         Section::Coded(Arc::new(raw))
                     }
-                    None => d.close(kept, self.options.compression == Compression::Offload),
+                    None => d.close(kept, self.options.threads == Threads::Pool),
                 };
                 (section, word, n as u32, size)
             }
@@ -3320,14 +3321,14 @@ impl Writer {
             },
             _ => Holds::Other,
         };
-        let state = match self.options.compression {
-            Compression::Spread => State::Here {
+        let state = match self.options.threads {
+            Threads::Caller => State::Here {
                 raw: section.code(),
                 level,
                 holds,
                 making: None,
             },
-            Compression::Offload => {
+            Threads::Pool => {
                 self.offloaded += 1;
                 State::Off(Slot::spawn(level, holds, || section.code()))
             }
@@ -3373,7 +3374,7 @@ impl Writer {
     /// The next slices of what waits to be compressed, at most `budget` decoded bytes of them
     /// (the first slice always runs), then every record now ready.
     fn compress(&mut self, budget: usize) -> Result<(), WriteError> {
-        if self.options.compression == Compression::Spread {
+        if self.options.threads == Threads::Caller {
             let mut spent = 0usize;
             loop {
                 // The first frame still to compress, from the cursor on.

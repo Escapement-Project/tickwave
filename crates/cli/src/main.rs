@@ -46,7 +46,7 @@ use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 use decoders::Modules;
 use escapement_tickwave_decode::recipe::RecipeError;
-use escapement_tickwave_format::writer::{Compression, MAX_TARGET, WriteOptions};
+use escapement_tickwave_format::writer::{MAX_TARGET, Threads, WriteOptions};
 use escapement_tickwave_import as import;
 use escapement_tickwave_import::convert::{Keep, KeepAll};
 use escapement_tickwave_import::derive::{Derive, Rule};
@@ -1487,7 +1487,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
             WriteOptions::default()
                 .with_level(level)
                 .with_block_bytes(block_kib as usize * 1024)
-                .with_compression(Compression::Offload),
+                .with_threads(Threads::Pool),
         ),
         Command::Open(args) => open::run(args),
         Command::Viewing(args) => viewing::run(&args),

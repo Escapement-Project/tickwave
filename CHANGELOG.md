@@ -1090,11 +1090,13 @@ blocks, the content id and how long it took. Standard output is as it was.
 For Rust hosts, `Writer::edges` takes many of a channel's edges in one call and writes the file that
 `edge` writes for each of them. A recorder of fast wires keeps up on one thread where single calls
 fell behind: it takes about a quarter of their time. `Writer::channels` lends out the digital
-channels, to fill from several threads at once, and the file stays the same. With
-`Compression::Offload`, a block's edges are coded on the other threads too, so closing one no longer
-holds up its caller. `Writer::samples` takes many of an analog channel's samples in one call, in the
-type it stores them in. `Writer::edges_all` takes the edges of all digital channels at once and
-shares them out over threads by itself, and `cut::Cutter` makes them of a logic analyzer's samples.
+channels, to fill from several threads at once, and the file stays the same. With `Threads::Pool`, a
+block's edges are coded on the other threads too, so closing one no longer holds up its caller.
+`Writer::samples` takes many of an analog channel's samples in one call, in the type it stores them
+in. `Writer::edges_all` takes the edges of all digital channels at once and shares them out over
+threads by itself, and `cut::Cutter` makes them of a logic analyzer's samples. The option
+`Compression` is called `Threads` now, as it decides about more: `Spread` is `Caller`, and `Offload`
+is `Pool`.
 
 Recordings of digital channels are smaller: at level 3 by about a third for two debug probes' traffic,
 and at level 19, the default, by 5 to 6 %. At that level they also take under half the work to

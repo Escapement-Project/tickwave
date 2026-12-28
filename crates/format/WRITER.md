@@ -88,10 +88,10 @@ depend on the data and the level, never on how the calls fall. Its records leave
 record waits behind the frames before it, so a flush's known-through record leaves only after the
 bytes of that flush's blocks. A closed block reaches the output within one call for each slice still
 to compress of the frames up to and including its own, and for a block of edges one more for each 32
-KiB. A ready-made option compresses on other threads instead, channels in parallel, and gives the
-same bytes. A digital channel's edges are coded there too: the channel goes on in a second list, and
-gets the first back once it is coded. A block that closes before then is coded by the call that
-closes it. `finish` compresses whatever is still pending.
+KiB. With `Threads::Pool` rayon's threads compress instead, channels in parallel, and give the same
+bytes. A digital channel's edges are coded there too: the channel goes on in a second list, and gets
+the first back once it is coded. A block that closes before then is coded by the call that closes
+it. `finish` compresses whatever is still pending.
 
 A block of edges is compressed twice, and the shorter frame is written: once at its level, and once
 with matches of 20 bytes and up alone and the other bytes coded by how often each comes. The second

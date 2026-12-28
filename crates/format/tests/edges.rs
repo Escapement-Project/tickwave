@@ -8,7 +8,7 @@ use escapement_tickwave_format::header::{
     Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
 };
 use escapement_tickwave_format::model::{Gap, Kept, Offset, Ratio, Shaping};
-use escapement_tickwave_format::writer::{Compression, Finish, WriteError, WriteOptions, Writer};
+use escapement_tickwave_format::writer::{Finish, Threads, WriteError, WriteOptions, Writer};
 
 const LENGTH: i64 = 40_000_000;
 /// Where each channel's kept span starts and ends, in its source's ticks.
@@ -68,7 +68,7 @@ impl Three {
             whole: writer(),
             lent: writer(),
             files: Default::default(),
-            spread: options.compression == Compression::Spread,
+            spread: options.threads == Threads::Caller,
         }
     }
 
@@ -190,9 +190,9 @@ fn a_batch_writes_the_file_its_edges_write_one_at_a_time() {
     let options = WriteOptions::default().with_level(1);
     for seed in 0..4 {
         for block_bytes in [600, 20_000, 1 << 20] {
-            for compression in [Compression::Spread, Compression::Offload] {
+            for threads in [Threads::Caller, Threads::Pool] {
                 let options = options.clone().with_block_bytes(block_bytes);
-                bursts(seed, &options.with_compression(compression));
+                bursts(seed, &options.with_threads(threads));
             }
         }
     }
@@ -231,11 +231,11 @@ fn a_block_as_full_as_one_can_be_takes_a_batch_as_far_as_its_edges_go() {
 
 #[test]
 fn channels_filled_on_threads_write_the_file_of_one_thread() {
-    for compression in [Compression::Spread, Compression::Offload] {
+    for threads in [Threads::Caller, Threads::Pool] {
         let options = WriteOptions::default()
             .with_level(1)
             .with_block_bytes(3_000);
-        let options = options.with_compression(compression);
+        let options = options.with_threads(threads);
         let writer = || Writer::new(declaration(), options.clone()).unwrap();
         let (mut one, mut threads) = (writer(), writer());
         let mut files = [Vec::new(), Vec::new()];
@@ -302,15 +302,14 @@ fn a_block_of_edges_is_written_as_the_shorter_of_two_frames() {
             t
         })
         .collect();
-    for compression in [Compression::Spread, Compression::Offload] {
+    for threads in [Threads::Caller, Threads::Pool] {
         let options = WriteOptions::default().with_level(3);
-        let mut w =
-            Writer::new(declaration.clone(), options.with_compression(compression)).unwrap();
+        let mut w = Writer::new(declaration.clone(), options.with_threads(threads)).unwrap();
         w.edges(0, &ticks).unwrap();
         w.flush(t + 1).unwrap();
         let mut file = w.take_output();
         let mut calls = 1;
-        while compression == Compression::Spread && file.len() < 10_000 && calls < 100 {
+        while threads == Threads::Caller && file.len() < 10_000 && calls < 100 {
             file.extend(w.take_output());
             calls += 1;
         }

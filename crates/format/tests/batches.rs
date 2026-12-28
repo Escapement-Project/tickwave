@@ -5,10 +5,10 @@ use escapement_tickwave_format::header::{
     Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
 };
 use escapement_tickwave_format::model::Ratio;
-use escapement_tickwave_format::writer::{Compression, Finish, WriteError, WriteOptions, Writer};
+use escapement_tickwave_format::writer::{Finish, Threads, WriteError, WriteOptions, Writer};
 
 const CHANNELS: usize = 24;
-const THREADS: [Compression; 2] = [Compression::Spread, Compression::Offload];
+const THREADS: [Threads; 2] = [Threads::Caller, Threads::Pool];
 
 fn declaration() -> Declaration {
     let rate = Ratio::integer(1_000_000).unwrap();
@@ -18,15 +18,15 @@ fn declaration() -> Declaration {
     Declaration::new(rate, channels, vec![source]).with_overview_shift(6)
 }
 
-fn options(block_bytes: usize, compression: Compression) -> WriteOptions {
+fn options(block_bytes: usize, threads: Threads) -> WriteOptions {
     WriteOptions::default()
         .with_level(1)
         .with_block_bytes(block_bytes)
-        .with_compression(compression)
+        .with_threads(threads)
 }
 
-fn writer(block_bytes: usize, compression: Compression) -> Writer {
-    Writer::new(declaration(), options(block_bytes, compression)).unwrap()
+fn writer(block_bytes: usize, threads: Threads) -> Writer {
+    Writer::new(declaration(), options(block_bytes, threads)).unwrap()
 }
 
 fn finish(mut writer: Writer, length: i64) -> Vec<u8> {
@@ -51,7 +51,7 @@ fn sliced(ticks: &[Vec<i64>], slices: usize) -> impl Iterator<Item = (usize, &[i
 fn all_channels_at_once_write_the_file_of_each_in_turn() {
     for block_bytes in [600, 20_000, 1 << 20] {
         let mut draw = fastrand::Rng::with_seed(7);
-        let mut turn = writer(block_bytes, Compression::Spread);
+        let mut turn = writer(block_bytes, Threads::Caller);
         let mut all = [1, 3, 8].map(|n| THREADS.map(|t| (n, writer(block_bytes, t))));
         let (mut from, span) = (0, 1 << 16);
         for _ in 0..12 {

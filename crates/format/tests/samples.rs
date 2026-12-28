@@ -6,7 +6,7 @@ use escapement_tickwave_format::header::{
     SourceHeader, code_value,
 };
 use escapement_tickwave_format::model::{Batch, Kept, Offset, Ratio, Shaping};
-use escapement_tickwave_format::writer::{Compression, Finish, WriteError, WriteOptions, Writer};
+use escapement_tickwave_format::writer::{Finish, Threads, WriteError, WriteOptions, Writer};
 
 const LENGTH: i64 = 1_000_000;
 const CODES: (f64, f64) = (20.0 / 4096.0, -10.0);
@@ -144,7 +144,7 @@ impl Two {
             each: writer(),
             whole: writer(),
             files: Default::default(),
-            spread: options.compression == Compression::Spread,
+            spread: options.threads == Threads::Caller,
         }
     }
 
@@ -256,9 +256,9 @@ fn a_batch_writes_the_file_its_samples_write_one_at_a_time() {
     let options = WriteOptions::default().with_level(1);
     for seed in 0..2 {
         for block_bytes in [600, 20_000, 1 << 20] {
-            for compression in [Compression::Spread, Compression::Offload] {
+            for threads in [Threads::Caller, Threads::Pool] {
                 let options = options.clone().with_block_bytes(block_bytes);
-                let options = options.with_compression(compression);
+                let options = options.with_threads(threads);
                 for derived in [vec![], products()] {
                     batches(seed, &declaration(derived), &options);
                 }
