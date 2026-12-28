@@ -224,10 +224,9 @@ fn a_tab_keeps_its_word_where_its_drawing_has_no_room() {
     }
 }
 
-/// The save state is read out as it changes, also over the form that changed it, and Discard
-/// changes… asks before it takes them back.
+/// The save state is read out as it changes, and Discard changes… asks before it takes them back.
 #[test]
-fn the_foot_says_the_state_and_discards_with_the_form_open() {
+fn the_foot_says_the_state_and_discards_from_the_list_of_notes() {
     let (_dir, ctx, mut app) = shown(false);
     add_a_note(&mut app, &ctx);
     let out = drawn(&mut app, &ctx, WIDE, vec![]);

@@ -1,0 +1,670 @@
+//! The note the reader writes on the card: where it begins, what the plot has of it meanwhile, how
+//! it gets into the file, and every way out of it.
+
+use std::ops::Range;
+
+use eframe::egui;
+use escapement_tickwave_decode::recipe::Recipe;
+use escapement_tickwave_egui::shelf::{
+    FormAsk, Named, NoteForm, Writes, Writing as Shows, Written,
+};
+use escapement_tickwave_egui::view::format::annotations::{Annotation, Citation};
+use escapement_tickwave_egui::view::readouts::Measure;
+use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
+use escapement_tickwave_egui::{Cursors, Palette, SelectedItem, Window, WrittenNote};
+use escapement_tickwave_format::edit::Fields;
+
+use super::Capture;
+use super::measures::{Ask, Measures};
+use super::right_click::read_by;
+use crate::annotation_edit::{Document, Editing, GONE, id_from};
+use crate::navigation;
+use crate::question;
+
+/// Where in the window a note begins that has nothing to be about, in percent of it.
+const MIDDLE: [i64; 2] = [42, 58];
+
+/// What the reader asked to have written.
+pub(super) enum About {
+    /// A note where the plot has marks for one, else about the item selected.
+    New,
+    Item(SelectedItem),
+    Stretch(Range<i64>),
+    /// The note of this id, which a program wrote, for the new one to name.
+    Named(String),
+    /// The reader's own note of this id, to say something else.
+    Change(String),
+    /// That one gone.
+    Remove(String),
+}
+
+/// What comes once the note being written is let go.
+pub(super) enum Then {
+    /// What the reader went to in the shelf, which does it itself.
+    Rest,
+    Show(String),
+    Write(About),
+    Discard,
+}
+
+/// What waits on the reader's answer.
+pub(super) enum Question {
+    Drop(Then),
+    Remove(String),
+}
+
+/// How far a note is on its way into the file.
+enum Put {
+    Not,
+    /// The document has another change under way, or a file dialog.
+    Waits(Box<Fields>),
+    Sent(String),
+    /// In the file, and the list is being read.
+    Landing(String),
+}
+
+/// The note being written.
+pub(super) struct Writing {
+    form: NoteForm,
+    /// The one it changes, as the file has it.
+    of: Option<Fields>,
+    /// The item it is about is on the card once it is in the file.
+    stays: bool,
+    /// Where it began.
+    began: (i64, Option<i64>),
+    /// The cursors and the selection as they stood.
+    before: (Cursors, Option<Range<i64>>),
+    /// The ticks its channels are drawn moved by.
+    moved: i64,
+    put: Put,
+    /// The id it gets where the reader types none.
+    id: String,
+    /// The figures last read, and the wire they are of.
+    figures: (String, Vec<Option<String>>),
+    /// What the plot draws of it.
+    drawn: WrittenNote,
+}
+
+/// A stretch as a note has it, one of no length as a point.
+fn ends(a: i64, b: i64) -> (i64, Option<i64>) {
+    (a.min(b), (a != b).then_some(a.max(b)))
+}
+
+fn item_named(item: &SelectedItem, decoders: &Recipe) -> Named {
+    let of = Citation::parse(&item.citation).map_or("", |c| c.analysis);
+    let (start, end) = ends(item.start, item.end.unwrap_or(item.start));
+    Named {
+        names: item.citation.clone(),
+        start,
+        end,
+        channels: read_by(decoders, of),
+        label: item.label.clone(),
+        kind: item.kind.clone(),
+        text: String::new(),
+        measures: true,
+    }
+}
+
+/// The note in `form` as the plot draws it so far, in place of the one it changes, what it names,
+/// and itself once the file has it.
+fn drawn(form: &NoteForm, of: Option<&Fields>, put: &Put) -> WrittenNote {
+    let note = form.note();
+    let named = form.named();
+    let words = |own: &str, theirs: Option<&String>| {
+        let theirs = theirs.map_or("", String::as_str);
+        let says = if own.is_empty() { theirs } else { own };
+        (!says.is_empty()).then(|| says.to_owned())
+    };
+    let label = match named.filter(|n| n.measures && !n.label.is_empty()) {
+        Some(item) if !note.label.is_empty() => Some(format!("{}: {}", note.label, item.label)),
+        _ => words(&note.label, named.map(|n| &n.label)),
+    };
+    let lands = match put {
+        Put::Landing(id) | Put::Sent(id) => Some(id.clone()),
+        _ => None,
+    };
+    let was = of.and_then(|of| of.id.clone());
+    let instead = [was, note.names.clone(), lands];
+    WrittenNote {
+        annotation: Annotation {
+            id: String::new(),
+            source: None,
+            target: None,
+            start: note.start,
+            end: note.end,
+            channels: note.channels,
+            label: label.or_else(|| Some("…".to_owned())),
+            kind: words(&note.kind, named.map(|n| &n.kind)),
+            text: words(&note.text, named.map(|n| &n.text)),
+            paint: note.paint,
+            measure: None,
+            values: None,
+        },
+        instead: instead.into_iter().flatten().collect(),
+    }
+}
+
+impl Writing {
+    /// The id it gets in `document` where the reader types none.
+    pub(super) fn id_in(&self, document: &Document) -> String {
+        let own = self.of.as_ref().and_then(|of| of.id.as_deref());
+        id_from(self.form.follows(), |id| {
+            Some(id) != own && document.has(id)
+        })
+    }
+
+    /// Whether it is on its way into the file.
+    pub(super) fn busy(&self) -> bool {
+        !matches!(self.put, Put::Not)
+    }
+
+    /// The notes are in another file now, which calls one that this one calls so what `now` says
+    /// where it isn't that.
+    pub(super) fn renamed<'a>(&mut self, now: impl Fn(&str) -> Option<&'a str>) {
+        let of = self.of.as_mut().and_then(|of| of.id.as_mut());
+        if let Some(of) = of
+            && let Some(id) = now(of)
+        {
+            self.form.renamed(id);
+            id.clone_into(of);
+        }
+    }
+
+    pub(super) fn plotted(&self) -> &WrittenNote {
+        &self.drawn
+    }
+
+    /// The recording has these `channels` now.
+    pub(super) fn channels(&mut self, channels: &[ChannelInfo]) {
+        self.form.channels(channels);
+    }
+
+    /// What the shelf shows of it, its id as `document` would have it.
+    pub(super) fn shown(&mut self, document: Option<&Document>) -> Shows<'_> {
+        self.id = document.map_or_else(String::new, |d| self.id_in(d));
+        Shows {
+            form: &mut self.form,
+            id: &self.id,
+            figures: &self.figures.1,
+        }
+    }
+
+    /// Reads the figures its form shows, over its ends as they stand, and keeps the last ones until
+    /// these are in.
+    fn read_figures(&mut self, measures: &mut Measures, channels: &[ChannelInfo]) {
+        let Some((wire, span, whats)) = self.form.figures() else {
+            self.figures.1.clear();
+            return;
+        };
+        if self.figures.0 != wire {
+            self.figures = (wire.to_owned(), Vec::new());
+        }
+        let digital = |c: &ChannelInfo| c.name == wire && c.kind == ChannelKind::Digital;
+        let Some(channel) = channels.iter().position(digital) else {
+            return;
+        };
+        let span = span.start.saturating_sub(self.moved)..span.end.saturating_sub(self.moved);
+        let mut figure = |what: &str| {
+            let what = match what {
+                "rate" => Measure::Rate,
+                "period" => Measure::Period,
+                "duration" => Measure::Duration,
+                _ => return Some(None),
+            };
+            let answer = measures.of(Ask {
+                channel,
+                span: span.clone(),
+                what,
+                moves: true,
+            })?;
+            Some(answer.ok().flatten().map(|r| r.value))
+        };
+        // Each is asked for, whether the first is in or not.
+        let read: Vec<_> = whats.into_iter().map(&mut figure).collect();
+        if let Some(read) = read.into_iter().collect() {
+            self.figures.1 = read;
+        }
+    }
+}
+
+impl Capture {
+    /// Writes what the reader asked for on the shelf.
+    pub(super) fn write(&mut self, ctx: &egui::Context, what: Writes) {
+        let chosen = self.navigating.navigation.selected_id();
+        let about = match (what, chosen) {
+            (Writes::New, _) => About::New,
+            (Writes::AboutItem, _) => match self.selected_item() {
+                Some(item) => About::Item(item),
+                None => return,
+            },
+            (Writes::AboutNote, Some(id)) => About::Named(id),
+            (Writes::Change, Some(id)) => About::Change(id),
+            (Writes::Remove, Some(id)) => {
+                self.annotating.asking = Some(Question::Remove(id));
+                return;
+            }
+            _ => return,
+        };
+        self.write_about(ctx, about);
+    }
+
+    /// Opens the form on what a note is to be `about`, once the reader has let go of the one they
+    /// write and the sidecar is read.
+    pub(super) fn write_about(&mut self, ctx: &egui::Context, about: About) {
+        self.open_document(ctx);
+        self.leave_form(Then::Write(about));
+        ctx.request_repaint();
+    }
+
+    pub(super) fn selected_item(&self) -> Option<SelectedItem> {
+        let (decode, state) = self.decoding.decode.as_ref()?;
+        decode.selected(state)
+    }
+
+    /// Whether the reader has written something that isn't in the file.
+    pub fn unfinished(&self) -> bool {
+        (self.annotating.writing.as_ref()).is_some_and(|w| w.busy() || w.form.unfinished())
+    }
+
+    /// Lets the note being written go, whatever is in it.
+    pub fn drop_form(&mut self) {
+        if let Some(writing) = self.annotating.writing.take() {
+            (self.cursors, self.state.selection) = writing.before;
+        }
+    }
+
+    /// Lets the note being written go, first asking where the reader has written something, and
+    /// goes on to `then`.
+    pub(super) fn leave_form(&mut self, then: Then) {
+        if let Some(writing) = &self.annotating.writing {
+            if writing.busy() {
+                return self.shelf.stay();
+            }
+            if writing.form.unfinished() {
+                self.annotating.asking = Some(Question::Drop(then));
+                return;
+            }
+        }
+        self.go_on(then);
+    }
+
+    fn go_on(&mut self, then: Then) {
+        self.drop_form();
+        match then {
+            Then::Rest => {}
+            Then::Show(id) => self.show_note(&id),
+            Then::Write(about) => self.annotating.wants = Some(about),
+            Then::Discard => {
+                if let Some(document) = self.annotating.editing.document_mut() {
+                    document.ask_discard();
+                }
+            }
+        }
+    }
+
+    /// Asks what waits on the reader's answer, over the window.
+    pub(super) fn ask_of_note(&mut self, ctx: &egui::Context, palette: &Palette) {
+        self.annotating.editing.ask(ctx, palette);
+        let yes = match &self.annotating.asking {
+            None => return,
+            Some(Question::Drop(_)) => self.ask_to_drop(ctx, palette),
+            Some(Question::Remove(_)) => {
+                let answers = ["Remove it", "Keep it"];
+                let answer = question::ask(ctx, palette, "Remove this note?", &answers, 1);
+                answer.map(|answer| answer == 0)
+            }
+        };
+        let Some((question, yes)) = yes.and_then(|yes| Some((self.annotating.asking.take()?, yes)))
+        else {
+            return;
+        };
+        match (question, yes) {
+            (Question::Drop(then), true) => self.go_on(then),
+            (Question::Drop(_), false) => self.shelf.stay(),
+            (Question::Remove(id), true) => {
+                self.open_document(ctx);
+                self.annotating.wants = Some(About::Remove(id));
+            }
+            (Question::Remove(_), false) => self.shelf.focus_remove(),
+        }
+        ctx.request_repaint();
+    }
+
+    /// The same for the window, which is to close or show another recording: nothing else that
+    /// waited for the note to go is to come.
+    pub fn ask_to_leave(&mut self, ctx: &egui::Context, palette: &Palette) -> Option<bool> {
+        self.annotating.asking = None;
+        self.shelf.stay();
+        self.ask_to_drop(ctx, palette)
+    }
+
+    /// Asks before what is written goes: once the reader has answered, whether they let it go. They
+    /// go on writing where they were otherwise.
+    fn ask_to_drop(&mut self, ctx: &egui::Context, palette: &Palette) -> Option<bool> {
+        let writing = self.annotating.writing.as_mut()?;
+        let words = match writing.of.is_some() {
+            true => "Drop what you changed of it?",
+            false => "Drop the note you're writing?",
+        };
+        let drops = question::ask(ctx, palette, words, &["Drop it", "Keep writing"], 1)? == 0;
+        match drops {
+            true => self.drop_form(),
+            false => writing.form.resume(),
+        }
+        Some(drops)
+    }
+
+    /// Does what the reader asked of the form.
+    pub(super) fn asked_of_form(&mut self, ask: FormAsk) {
+        match ask {
+            FormAsk::Put => self.put(),
+            FormAsk::Drop => self.drop_form(),
+            FormAsk::Leave => self.leave_form(Then::Rest),
+            FormAsk::Ends => {
+                if let Some(writing) = &self.annotating.writing {
+                    let note = writing.form.note();
+                    place(&mut self.cursors, (note.start, note.end));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Where it begins ----------------------------------------------------------------------------
+
+    /// Begins what the reader asked to have written, once the sidecar is read and nothing changes
+    /// it.
+    fn begin_wanted(&mut self, ctx: &egui::Context) {
+        match &self.annotating.editing {
+            _ if self.annotating.wants.is_none() => return,
+            Editing::Ready(document) if document.idle() => {}
+            Editing::Failed(why) => {
+                self.navigating.problem = Some(why.clone());
+                self.annotating.wants = None;
+                return;
+            }
+            _ => return,
+        }
+        let Some(about) = self.annotating.wants.take() else {
+            return;
+        };
+        if let About::Remove(id) = &about {
+            if let Some(document) = self.annotating.editing.document_mut() {
+                document.remove(ctx, id);
+            }
+            return;
+        }
+        match self.beginning(about) {
+            Some((form, of, stays)) => self.write_in(form, of, stays),
+            None => self.navigating.problem = Some(GONE.to_owned()),
+        }
+        ctx.request_repaint();
+    }
+
+    /// The form for a note `about` this, the note of the file it changes, and whether the item or
+    /// the note on the card is the one it is about. None where the file no longer has the note.
+    fn beginning(&self, about: About) -> Option<(NoteForm, Option<Fields>, bool)> {
+        let document = self.annotating.editing.document()?;
+        let fresh = |(start, end), named: Option<Named>, names: bool| {
+            let channels = named.as_ref().map_or_else(Vec::new, |n| n.channels.clone());
+            let note = Written {
+                start,
+                end,
+                channels,
+                names: (named.as_ref().filter(|_| names)).map(|n| n.names.clone()),
+                ..Written::default()
+            };
+            NoteForm::new(note, named, &self.channels)
+        };
+        let selected = self.selected_item().map(|on| on.citation);
+        let item = |item: &SelectedItem| {
+            let named = item_named(item, &self.decoding.running());
+            let stays = selected.as_ref() == Some(&named.names);
+            (
+                fresh((named.start, named.end), Some(named), false),
+                None,
+                stays,
+            )
+        };
+        let stretch = |ends| (fresh(ends, None, false), None, false);
+        Some(match about {
+            About::New => match self.new_about() {
+                Ok(about) => item(&about),
+                Err(ends) => stretch(ends),
+            },
+            About::Item(about) => item(&about),
+            About::Stretch(span) => stretch(ends(span.start, span.end)),
+            About::Named(id) => {
+                let named = document.naming(document.generated(&id)?);
+                (
+                    fresh((named.start, named.end), Some(named), true),
+                    None,
+                    false,
+                )
+            }
+            About::Change(id) => {
+                let of = document.entry(&id)?.clone();
+                let both = self.navigating.navigation.aliased(&id);
+                let (note, named) = document.written(&of, both, self.middle());
+                (
+                    NoteForm::change(note, named, &self.channels),
+                    Some(of),
+                    false,
+                )
+            }
+            About::Remove(_) => return None,
+        })
+    }
+
+    /// The item a new note is about, or where else it lies: over the selection, else from A to B or
+    /// at A, else about the item selected, else in the window's middle.
+    fn new_about(&self) -> Result<SelectedItem, (i64, Option<i64>)> {
+        if let Some(span) = &self.state.selection {
+            return Err(ends(span.start, span.end));
+        }
+        let [a, b] = self.cursors.ticks();
+        let marks = a.map(|a| ends(a, b.unwrap_or(a)));
+        // Measured, an item has the cursors on its ends.
+        let on =
+            |i: &SelectedItem| marks.is_none_or(|m| m == ends(i.start, i.end.unwrap_or(i.start)));
+        match (self.selected_item().filter(on), marks) {
+            (Some(item), _) => Ok(item),
+            (None, Some(marks)) => Err(marks),
+            (None, None) => {
+                let middle = self.middle();
+                Err(ends(middle.start, middle.end))
+            }
+        }
+    }
+
+    fn in_view(&self) -> Range<i64> {
+        (self.state.window).resolve(Some(&(0..self.length)), None)
+    }
+
+    fn middle(&self) -> Range<i64> {
+        let window = self.in_view();
+        let long = i128::from(window.end) - i128::from(window.start);
+        let [from, to] = MIDDLE.map(|part| {
+            let into = (long * i128::from(part) + 50) / 100;
+            window
+                .start
+                .saturating_add(i64::try_from(into).unwrap_or(i64::MAX))
+        });
+        from..to
+    }
+
+    /// Has the reader write in `form`: A and B are the note's ends until it is let go.
+    fn write_in(&mut self, form: NoteForm, of: Option<Fields>, stays: bool) {
+        let note = form.note();
+        let began = (note.start, note.end);
+        let span = note.start..note.end.unwrap_or(note.start);
+        let window = self.in_view();
+        if span.start > window.end || span.end < window.start {
+            self.state.window = Window::At(navigation::around(span, self.length));
+        }
+        let document = self.annotating.editing.document();
+        let before = (
+            std::mem::take(&mut self.cursors),
+            self.state.selection.take(),
+        );
+        place(&mut self.cursors, began);
+        self.annotating.writing = Some(Writing {
+            drawn: drawn(&form, of.as_ref(), &Put::Not),
+            form,
+            of,
+            stays,
+            began,
+            before,
+            moved: document.map_or(0, |d| d.moved(&note.channels)),
+            put: Put::Not,
+            id: String::new(),
+            figures: Default::default(),
+        });
+    }
+
+    // While it is written ------------------------------------------------------------------------
+
+    /// Takes in where the reader has put A and B, or a stretch they selected in their place.
+    pub(super) fn follow_ends(&mut self, ctx: &egui::Context) {
+        let Some(writing) = &mut self.annotating.writing else {
+            return;
+        };
+        if let Some(span) = self.state.selection.take() {
+            place(&mut self.cursors, ends(span.start, span.end));
+        }
+        // One on its way to an edge has its place once that is found.
+        match (self.cursors.ticks(), self.cursors.resolved_ticks()) {
+            ([None, _], _) => writing.form.moved(writing.began),
+            ([_, None], [Some(a), _]) => writing.form.moved((a, None)),
+            (_, [Some(a), Some(b)]) => writing.form.moved(ends(a, b)),
+            _ => {}
+        }
+        writing.read_figures(&mut self.annotating.measures, &self.channels);
+        let now = drawn(&writing.form, writing.of.as_ref(), &writing.put);
+        if writing.drawn != now {
+            writing.drawn = now;
+            ctx.request_repaint();
+        }
+    }
+
+    /// The capture's shape moved its channels by these ticks: a note on one of them goes with it, as
+    /// those that are drawn do.
+    pub(super) fn shape_notes(&mut self, moves: Vec<(String, i64)>) {
+        self.navigating.navigation.shaped(&moves);
+        let Some(document) = self.annotating.editing.document_mut() else {
+            return;
+        };
+        let others = document.shaped(moves);
+        let Some(writing) = &mut self.annotating.writing else {
+            return;
+        };
+        let moved = document.moved(&writing.form.note().channels);
+        let by = moved.saturating_sub(std::mem::replace(&mut writing.moved, moved));
+        if others && by != 0 {
+            let to = |tick: i64| tick.saturating_add(by);
+            writing.form.shift(by);
+            writing.began = (to(writing.began.0), writing.began.1.map(to));
+            if let [Some(a), b] = self.cursors.ticks() {
+                place(&mut self.cursors, (to(a), b.map(to)));
+            }
+        }
+    }
+
+    // Into the file ------------------------------------------------------------------------------
+
+    /// Has the note go into the file.
+    fn put(&mut self) {
+        let (Some(writing), Some(document)) = (
+            &mut self.annotating.writing,
+            self.annotating.editing.document(),
+        ) else {
+            return;
+        };
+        let note = writing.form.note();
+        let id = match note.id.is_empty() {
+            true => writing.id_in(document),
+            false => note.id.clone(),
+        };
+        let was = writing.form.was().zip(writing.of.as_ref());
+        writing.put = Put::Waits(Box::new(document.filed(&note, id, was)));
+        writing.form.put();
+    }
+
+    /// Follows a note on its way into the file or out of it, then begins the next one wanted.
+    /// Called each frame.
+    pub(super) fn follow_note(&mut self, ctx: &egui::Context) {
+        let wrote = (self.annotating.editing.document_mut()).and_then(Document::take_wrote);
+        match (wrote, &mut self.annotating.writing) {
+            (Some(Err(why)), Some(writing)) => {
+                writing.put = Put::Not;
+                writing.form.refused(why);
+            }
+            (Some(Err(why)), None) => self.navigating.problem = Some(why),
+            (Some(Ok(())), Some(writing)) => {
+                if let Put::Sent(id) = &writing.put {
+                    writing.put = Put::Landing(id.clone());
+                }
+            }
+            // One removed: what was on the card before it is there again.
+            (Some(Ok(())), None) => {
+                if self.selected_item().is_some() {
+                    self.shelf.show_item();
+                }
+                self.shelf.focus_card();
+            }
+            (None, _) => {}
+        }
+        self.send(ctx);
+        self.land();
+        self.begin_wanted(ctx);
+    }
+
+    /// Sends a note that waits for the document to it, once that has nothing else under way.
+    fn send(&mut self, ctx: &egui::Context) {
+        let (Some(writing), Some(document)) = (
+            &mut self.annotating.writing,
+            self.annotating.editing.document_mut(),
+        ) else {
+            return;
+        };
+        if let Put::Waits(note) = &writing.put
+            && document.idle()
+        {
+            let id = note.id.clone().unwrap_or_default();
+            document.put(ctx, writing.of.as_ref(), Fields::clone(note));
+            writing.put = Put::Sent(id);
+        }
+    }
+
+    /// Puts the form away once the list has the note, which then stands on the card, or the item the
+    /// reader was at does.
+    fn land(&mut self) {
+        let Some(writing) = &self.annotating.writing else {
+            return;
+        };
+        let Put::Landing(id) = &writing.put else {
+            return;
+        };
+        if self.navigating.navigation.reading() {
+            return;
+        }
+        let (id, stays) = (id.clone(), writing.stays);
+        self.drop_form();
+        if stays {
+            self.shelf.show_item();
+        } else {
+            self.navigating
+                .show(&mut self.state, &id, None, self.length);
+        }
+        self.shelf.focus_card();
+    }
+}
+
+/// A and B on the ends of a note, or A alone on a point.
+fn place(cursors: &mut Cursors, (start, end): (i64, Option<i64>)) {
+    cursors.clear();
+    cursors.place_a_at(start);
+    if let Some(end) = end {
+        cursors.place_b_at(end);
+    }
+}

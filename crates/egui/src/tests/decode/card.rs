@@ -85,7 +85,7 @@ fn the_shelf_stays_as_tall_as_it_is_while_an_arrow_steps() {
 }
 
 /// The arrows go through the rows of the list open where the item is one of them, with it shut
-/// through the items of its kind. Which of those it is stands between them either way.
+/// through its row. Which of those it is stands between them either way.
 #[test]
 fn the_arrows_go_through_the_open_list() {
     let mut h = whole(920.0);
@@ -106,7 +106,7 @@ fn the_arrows_go_through_the_open_list() {
     h.run_steps(3);
     h.get_by_label(&place);
     press(&mut h, "Next transfer");
-    assert_eq!(selected(&h), Some(transfer(1).id), "the next of its kind");
+    assert_eq!(selected(&h), Some(transfer(1).id), "the next in its row");
 }
 
 /// The pin keeps an item's card at the right of the next one's, which alone has arrows, until it

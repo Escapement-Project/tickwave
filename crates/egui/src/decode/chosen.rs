@@ -12,10 +12,10 @@ use escapement_tickwave_present::selected::{self, Panelled, Selected};
 use escapement_tickwave_present::{self as present, Found, Index, Labels, READ_AT_MOST};
 use escapement_tickwave_view::format::mapping::Mapping;
 
-use super::about::{About, Of, ReadAs};
+use super::about::{About, Moment, Of, ReadAs};
 
-/// How long an item is selected before what lies further around it is decoded, in seconds: not as
-/// a reader steps through many.
+/// How long an item or a note stands before what lies further around it is decoded, in seconds: not
+/// as a reader steps through many.
 const REST: f64 = 0.15;
 
 /// One analysis as a frame reads it: its id, which its items' citations name it by, its name, its
@@ -55,14 +55,32 @@ pub struct Chosen {
     /// A change of the decoders or the moves left no item where the one selected was: the shelf
     /// says so until another is selected.
     pub(crate) gone: bool,
-    /// Since when, by the frames' clock, the selected item has been, and whether what lies around
+    /// The note that a shelf shows in the item's place.
+    noted: Option<Noted>,
+    /// Since when, by the frames' clock, what a shelf shows has stood, and whether what lies around
     /// it was asked for.
-    since: Option<((usize, Id), f64, bool)>,
+    since: Option<(Shown, f64, bool)>,
     /// Each analysis's store as read, by its place, and as of what change.
     indexes: Vec<Index>,
     seen: Vec<Revision>,
     /// The frame it last read them in: a frame of several passes reads once.
     read_at: Option<u64>,
+}
+
+/// A note's span, the channels it names, and what else happened while it lasted.
+#[derive(Clone, Debug)]
+struct Noted {
+    of: (Range<i64>, Vec<usize>),
+    /// None while the window has shown none of it.
+    read: Option<ReadAs>,
+    moment: Option<Moment>,
+}
+
+/// What a shelf shows: an item, or a note over this span.
+#[derive(Clone, Debug, PartialEq)]
+enum Shown {
+    Item((usize, Id)),
+    Note(Range<i64>),
 }
 
 /// An item, and what a shelf shows of it.
@@ -84,18 +102,24 @@ impl Chosen {
         self.kept.as_ref()
     }
 
-    /// The stretch to decode around the item selected, for what a card says of it that the
-    /// window's decode doesn't hold: once, when it has been selected for `REST`, for which a frame
+    /// The stretch to decode around the item selected or the note shown, for what a card says of it
+    /// that the window's decode doesn't hold: once, when it has stood for `REST`, for which a frame
     /// is asked, and only while `window` shows some of that stretch.
     pub(crate) fn lacks(&mut self, ctx: &egui::Context, window: &Range<i64>) -> Option<Range<i64>> {
-        let at = self.selected?;
+        let (stands, moment) = match &self.noted {
+            Some(note) => (Shown::Note(note.of.0.clone()), note.moment.as_ref()),
+            None => {
+                let at = self.selected?;
+                let kept = self.kept.as_ref().filter(|k| k.at == at);
+                (Shown::Item(at), kept.and_then(|k| k.about.moment.as_ref()))
+            }
+        };
         let now = ctx.input(|i| i.time);
-        if self.since.is_none_or(|(of, ..)| of != at) {
-            self.since = Some((at, now, false));
+        if self.since.as_ref().is_none_or(|(of, ..)| *of != stands) {
+            self.since = Some((stands, now, false));
         }
         let (_, since, asked) = self.since.as_mut().filter(|(.., asked)| !asked)?;
-        let kept = self.kept.as_ref().filter(|k| k.at == at)?;
-        let reach = kept.about.moment.as_ref()?.lacks()?;
+        let reach = moment?.lacks()?;
         if reach.end <= window.start || window.end <= reach.start {
             return None;
         }
@@ -108,12 +132,52 @@ impl Chosen {
         Some(reach.clone())
     }
 
-    /// The items of `id`'s kind just before and after it, as read of analysis `a`'s store
-    /// (`Index::neighbours`).
-    pub(crate) fn neighbours(&self, (a, id): (usize, Id)) -> (Option<Id>, Option<Id>) {
+    /// Keeps what else happened over the note that a shelf shows in the item's place, of this span
+    /// and these channels: read again once the decode has more to say of it.
+    pub(crate) fn note(
+        &mut self,
+        (span, channels): (&Range<i64>, &[usize]),
+        (analyses, of): (&[Analysis<'_>], &Of<'_>),
+    ) {
+        let is = |n: &Noted| n.of.0 == *span && n.of.1 == channels;
+        let was = self.noted.take().filter(is);
+        let sees = of.window.start <= span.end && span.start <= of.window.end;
+        let read = sees.then(|| ReadAs::of(of, None, &[]));
+        if was.as_ref().is_some_and(|was| !sees || was.read == read) {
+            self.noted = was;
+            return;
+        }
+        let same = |was: &Noted| Some(was.read.as_ref()?.expects(read.as_ref()?));
+        let was = was.and_then(|was| Some((same(&was)?, was.moment?)));
+        let was = was.map(|(same, moment)| (moment, same));
+        let moment = || Moment::of_note(of, &panelled(analyses), (span, channels), was);
+        self.noted = Some(Noted {
+            of: (span.clone(), channels.to_vec()),
+            moment: sees.then(moment).flatten(),
+            read,
+        });
+    }
+
+    /// A shelf shows no note.
+    pub(crate) fn no_note(&mut self) {
+        self.noted = None;
+    }
+
+    /// What else happened while the note that a shelf shows lasted.
+    pub(crate) fn meanwhile(&self) -> Option<&Moment> {
+        self.noted.as_ref()?.moment.as_ref()
+    }
+
+    /// The items of `id`'s row just before and after it, as read of the store of analysis `a`, of
+    /// `schema` (`Index::in_row`).
+    pub(crate) fn neighbours(
+        &self,
+        schema: &Schema,
+        (a, id): (usize, Id),
+    ) -> (Option<Id>, Option<Id>) {
         self.indexes
             .get(a)
-            .map_or((None, None), |i| i.neighbours(id))
+            .map_or((None, None), |i| i.in_row(schema, id))
     }
 
     /// Analysis `a`'s store as read.
@@ -178,7 +242,7 @@ impl Chosen {
             }
             return;
         };
-        let read = ReadAs::of(of, a, &self.seen);
+        let read = ReadAs::of(of, Some(a), &self.seen);
         let reading = self.behind(analyses);
         let stands = |k: &KeptItem| !reading && !k.sel.reading && *k.about.read_as() == read;
         if !self.kept.as_ref().is_some_and(stands) {
@@ -200,17 +264,7 @@ impl Chosen {
         let (a, _) = at;
         let reads = analyses.iter().map(|a| a.reads);
         let found = Found::of(&self.indexes, reads, at);
-        let panelled: Vec<Panelled<'_>> = (analyses.iter())
-            .map(|an| Panelled {
-                id: an.id,
-                name: an.name,
-                schema: an.schema,
-                labels: an.labels,
-                items: an.store.items(),
-                reads: an.reads,
-                map: an.map,
-            })
-            .collect();
+        let panelled = panelled(analyses);
         let timebase = of.r.recording.timebase();
         let mut sel = selected::selected(&panelled, &found, a, item, timebase);
         if present::unknown_end(item, of.r.source(a, of.window).provisional) {
@@ -223,4 +277,17 @@ impl Chosen {
             about: About::read(of, (&panelled, a, item), read, was),
         }
     }
+}
+
+fn panelled<'a>(analyses: &[Analysis<'a>]) -> Vec<Panelled<'a>> {
+    let of = |an: &Analysis<'a>| Panelled {
+        id: an.id,
+        name: an.name,
+        schema: an.schema,
+        labels: an.labels,
+        items: an.store.items(),
+        reads: an.reads,
+        map: an.map,
+    };
+    analyses.iter().map(of).collect()
 }

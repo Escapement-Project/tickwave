@@ -158,22 +158,20 @@ options. The app has to be beside `tickwave`, or on your `PATH`.
 
 ## Where things are
 
-Five tabs down the right edge open a panel beside the plot:
+Three tabs down the right edge open a panel beside the plot:
 
 | Tab | What's in it |
 |---|---|
 | Channels | which rows show. For a capture, their names, units and times |
-| Decoders | the decoders and their settings, and what they read |
-| Annotations | your notes, and the form you write them in |
 | Measure | the readings at the cursors and of what you've selected |
 | Recording | how long it is, what it was captured with, and where it came from |
 
 Press the open tab to close the panel, and drag the panel's edge to make it wider. In a small window it
 goes under the plot, or over it.
 
-In Decoders and Annotations, click something in the list, and all of it shows under the list. Drag the
-bar between the two to give either more room. If the window is too low for both, what you clicked takes
-the list's place, and Back to the list brings that back.
+The decoders and your notes are at the foot, under the plot. Press one for its list. What you click there,
+or on the plot, shows on a card beside the list. If the window is too narrow for both, the card takes the
+list's place, and the arrow at its top brings the list back. Drag the bar over them to give them more room.
 
 If you know the Open page, this is where its controls are:
 
@@ -185,7 +183,7 @@ If you know the Open page, this is where its controls are:
 | Export…, in the ⋯ menu | File, then Export as VCD or sigrok… |
 | Show 2 hidden channels, in the ⋯ menu | Channels |
 | the readout | A, B and Δt are always at the bottom. Measure has the rest |
-| Edit annotations | Annotations: New… for a new one, or click a note and press Edit |
+| Edit annotations | notes, at the foot: New… for a new one, or click a note and press the pencil |
 | Details | Recording |
 | Persistence view | Persistence, at the end of the toolbar. It's only there if the recording comes with one |
 | Trim every channel to the selection, beside Save | Channels, then Trim to the selection |
@@ -200,16 +198,16 @@ follows a recording that's being written. Home and End also work if you haven't 
 
 | What you right-click | What you can do |
 |---|---|
-| something decoded, on its track or in the list in Decoders | Copy its value, Copy its citation, Note this…, Copy for a page |
-| a note, over the plot or in Annotations | Edit…, Copy its id, Move up in the file, Move down in the file, Copy for a page |
+| something decoded, on its row or in its list | Copy its value, Copy its citation, Note this…, Copy for a page |
+| a note, over the plot or in the list of notes | Edit…, Copy its id, Move up in the file, Move down in the file, Copy for a page |
 | what you've selected | Zoom to it, Note this…, Save it as a recording…, Copy for a page, Open in the browser |
 | a channel | Hide, and for an analog one Fit its values. A capture you haven't saved yet has more, such as Rename… |
 
-In the two lists, the Menu key and Shift+F10 open it too. For a channel, so does the ⋯ beside its name in
+In the lists, the Menu key and Shift+F10 open it too. For a channel, so does the ⋯ beside its name in
 Channels.
 
 - **Note this…** starts a note on that stretch. For something decoded, it also fills in the channels it
-  was read from and what it says.
+  was read from.
 - **Save it as a recording…** writes that stretch to a file of its own, [with its notes and
   decoders](converter.md#cutting-a-part-out-of-a-recording). The recording you have open stays as it
   is. It's in the File menu too.
@@ -231,7 +229,7 @@ Channels.
 - **Keep the scales fitted.** With Keep analog scales fitted to the window, in the View menu, an analog
   row always fits what's in view, so you can't move its scale by hand. It stays on for the next
   recording, until you turn it off.
-- **Search the notes.** Annotations opens a list of them all. Type part of a label or an id, or
+- **Search the notes.** Press notes at the foot for a list of them all. Type part of a label or an id, or
   choose a kind, and click a note to go to it. If any couldn't be shown, it says which and why, and
   Edit one… opens them all the same.
 - **Copy the measurements.** Copy, at the bottom, gives you the cursors' times as text, and what Measure
@@ -241,11 +239,10 @@ Channels.
 
 ## Saving your notes
 
-New…, in Annotations, writes a note on the stretch you've selected, or at cursor A. For a note that's
-there already, click it and press Edit. The form works [as on the page](viewer.md#editing-annotations),
-and Done closes it. Once you've changed something, there's a Save button at the right end of the bottom
-row, and Ctrl+S does the same. It writes to your disk. Where depends on where the notes are, and the form
-names the file at its top:
+Press Note on the card of what you've selected, or New… over the list of notes, and you write one [as on
+the page](viewer.md#editing-annotations): cursors A and B are its two ends. On a note's own card, the pencil
+changes it and the bin takes it out. Once you've changed something, there's a Save button at the right end
+of the bottom row, and Ctrl+S does the same. It writes to your disk. Where depends on where the notes are:
 
 | Your notes are | Save writes |
 |---|---|
@@ -297,7 +294,7 @@ page](converter.md#adding-another-capture), and Save asks where the merged recor
 comes along](converter.md#what-comes-along) says what happens to each one's notes.
 
 - **A decoder you add before you save** goes into the merged recording. On the page you'd save first.
-- **New… and Edit are off** until you've saved.
+- **You can write notes once you've saved,** and not before.
 - **A recording you opened by its address** can't be added to. Download it first.
 
 ## When something won't open

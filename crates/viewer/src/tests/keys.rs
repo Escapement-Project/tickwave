@@ -79,6 +79,16 @@ impl Scene {
         scene
     }
 
+    /// The form of a new note, the first of its fields with the focus.
+    fn writing(&mut self) {
+        annotations(&mut self.app, &self.ctx);
+        self.click(Control(Some(Role::Button), "New…"));
+        until(&mut self.app, &self.ctx, "the form", |app| {
+            app.capture.as_ref().unwrap().editing()
+        });
+        self.still();
+    }
+
     fn capture(&mut self) -> &mut Capture {
         self.app.capture.as_mut().unwrap()
     }
@@ -470,14 +480,16 @@ fn scene(place: Place, press: Press) -> Scene {
         }
         places::CHOICES => {
             let mut scene = swd();
-            annotations(&mut scene.app, &scene.ctx);
+            scene.writing();
+            scene.click(a(Role::TextInput, "Kind"));
             scene
-                .capture()
-                .set_selection(Some(377_050_000..377_060_000));
-            scene.click(a(Role::Button, "New…"));
-            let label = scene.find(a(Role::Label, "Kind")).1;
-            let field = egui::pos2(label.right() + 120.0, label.center().y);
-            click(&mut scene.app, &scene.ctx, field);
+        }
+        // Of its fields, the one of several lines.
+        places::FORM if press == Press::Command(Key::Enter) => {
+            let mut scene = swd();
+            scene.writing();
+            scene.send(Event::Text("words".into()));
+            scene.click(a(Role::MultilineTextInput, "More"));
             scene
         }
         places::FORM => {

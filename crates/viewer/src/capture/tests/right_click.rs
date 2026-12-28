@@ -122,17 +122,11 @@ impl Scene {
         copied
     }
 
-    /// Shuts the form and the shelf, which lies over the rows.
+    /// Shuts the shelf, which lies over the rows.
     fn shuts(&mut self) {
-        self.press("Done");
         self.press("Shut what's selected");
         self.quiet();
         assert!(!self.shelf.shows());
-    }
-
-    /// The form's field `label`, as it stands.
-    pub(super) fn typed(&mut self, label: &str) -> String {
-        says(field(&self.seen().0, label))
     }
 }
 
@@ -217,12 +211,12 @@ fn a_card_has_its_items_menu_and_puts_the_cursors_on_its_ends() {
         assert_eq!(scene.cursors.resolved_ticks(), cursors);
     }
     scene.press("Note");
-    scene.until("the sidecar read", |s| {
-        s.annotating.editing.document().is_some()
-    });
-    assert_eq!(scene.title(), "New annotation");
-    assert_eq!(scene.typed("Start"), "377.094557 ms");
-    assert_eq!(scene.typed("End"), "377.140560 ms");
+    scene.begun();
+    assert_eq!(
+        scene.cursors.resolved_ticks(),
+        [Some(ends.start), Some(ends.end)]
+    );
+    assert!(scene.says("377.094557 ms to 377.140560 ms"));
 }
 
 /// The notes that start and end within an item are on its card, and a press opens one; the card of
@@ -253,33 +247,20 @@ fn a_card_names_the_notes_on_its_item() {
     assert_eq!(selected.as_deref(), Some("ack"));
 }
 
-/// Note this… on a decoded item opens Edit, which reads the sidecar first, on a new annotation over
-/// the item, on the channels its decoder reads, with the item's words for its label. Pressed again
-/// with the sidecar read, on a selection: every channel, and no words.
+/// Note this… on a decoded item reads the sidecar, then opens the form on a new note over the item,
+/// on the channels its decoder reads. On a selection it is over that, on every channel.
 #[test]
 fn a_note_starts_from_a_decoded_item_or_the_selection() {
     let (_dir, mut scene) = decoded();
     let on = scene.on_track("SWD");
     let menu = scene.right_clicked(on);
     scene.chosen(&menu, "Note this…");
-    assert!(scene.annotating.editor_open);
-    scene.until("the sidecar read", |s| {
-        s.annotating.editing.document().is_some()
-    });
-    assert_eq!(scene.title(), "New annotation");
-    let form = ["Start", "End", "Label", "Channels", "ID"].map(|f| scene.typed(f));
-    assert_eq!(
-        form,
-        [
-            "377.094557 ms",
-            "377.140560 ms",
-            "Read DP 0x00: OK, 0x6BA02477",
-            "2 channels",
-            "read-dp-0x00-ok-0x6ba02477"
-        ]
-    );
-    scene.press("Add");
-    scene.landed();
+    scene.begun();
+    assert_eq!(scene.written(HERE).value, "");
+    assert!(scene.says("377.094557 ms to 377.140560 ms"));
+    scene.write_in_field(HERE, "The first read");
+    scene.press("Add the note");
+    scene.put_away();
     let text = scene
         .annotating
         .editing
@@ -290,7 +271,7 @@ fn a_note_starts_from_a_decoded_item_or_the_selection() {
     for line in [
         "start = \"377.094557 ms\"",
         "channels = [\"SWCLK\", \"SWDIO\"]",
-        "label = \"Read DP 0x00: OK, 0x6BA02477\"",
+        "label = \"The first read\"",
     ] {
         assert!(text.contains(line), "{line} in {text}");
     }
@@ -300,37 +281,39 @@ fn a_note_starts_from_a_decoded_item_or_the_selection() {
     let on = scene.on_row("SWDIO") + egui::vec2(300.0, 0.0);
     let menu = scene.right_clicked(on);
     scene.chosen(&menu, "Note this…");
-    let form = ["Start", "End", "Label", "ID"].map(|f| scene.typed(f));
-    assert_eq!(form, ["377.120000 ms", "377.130000 ms", "", "annotation"]);
+    scene.begun();
+    assert!(scene.says("377.120000 ms to 377.130000 ms"));
+    let form = scene.annotating.writing.as_ref().unwrap();
+    assert_eq!(form.plotted().annotation.channels, [""; 0]);
 }
 
-/// The form with something typed in it keeps it: Note this… is off, and says what to do first. As
-/// Note this… left it, there is nothing to keep.
+/// Note this… over a form with something typed in it asks before it takes its place, and goes on to
+/// the new one once that is dropped. As Note this… left it, there is nothing to ask about.
 #[test]
-fn no_note_starts_over_a_form_with_changes() {
+fn a_note_starts_over_a_form_with_changes_once_they_are_dropped() {
     let (_dir, mut scene) = decoded();
     let on = scene.on_track("SWD");
     let menu = scene.right_clicked(on);
     scene.chosen(&menu, "Note this…");
-    scene.until("the sidecar read", |s| {
-        s.annotating.editing.document().is_some()
-    });
-    let off = |scene: &mut Scene| {
+    scene.begun();
+    let again = |scene: &mut Scene| {
         let on = scene.on_track("SWD");
         let menu = scene.right_clicked(on);
-        let note = menu.iter().find(|(l, ..)| l == "Note this…").unwrap().2;
-        scene.whole(vec![pressed(egui::Key::Escape)]);
-        note
+        scene.chosen(&menu, "Note this…");
+        scene.whole(vec![]);
+        scene.whole(vec![]);
+        scene.annotating.asking.is_some()
     };
-    assert!(!off(&mut scene), "as it opened");
-    scene.retype("Label", "typed");
-    assert!(off(&mut scene));
-    let why = scene.annotating.editing.document().unwrap().occupied();
-    assert_eq!(
-        why,
-        Some("The note's form has changes: press its Add or Apply first")
-    );
-    assert_eq!(scene.typed("Label"), "typed");
+    assert!(!again(&mut scene), "as it opened");
+    scene.begun();
+    scene.write_in_field(HERE, "typed");
+    assert!(again(&mut scene));
+    scene.press("Keep writing");
+    assert_eq!(scene.written(HERE).value, "typed");
+    assert!(again(&mut scene));
+    scene.press("Drop it");
+    scene.begun();
+    assert_eq!(scene.written(HERE).value, "");
 }
 
 /// Inside the selection a right click has its menu, then the row's under it by the channel's name;
@@ -446,13 +429,8 @@ fn a_notes_menu_opens_from_the_list_by_a_click_or_a_key() {
     assert_eq!((&scene.state.window, &scene.state.note), (&shown, &None));
     let menu = scene.right_clicked(on.center());
     scene.chosen(&menu, "Edit…");
-    scene.until("the sidecar read", |s| {
-        s.annotating.editing.document().is_some()
-    });
-    assert_eq!(
-        (scene.title().as_str(), scene.typed("ID").as_str()),
-        ("ack", "ack")
-    );
+    scene.begun();
+    assert_eq!(scene.written(HERE).value, "The <ack> & what follows");
 }
 
 /// Copy for a page gives the note, and the item, with the sidecar's name and the words escaped. What
@@ -497,12 +475,11 @@ fn a_page_is_given_what_is_saved() {
 
     let menu = item(&mut scene);
     scene.chosen(&menu, "Note this…");
-    scene.until("the sidecar read", |s| {
-        s.annotating.editing.document().is_some()
-    });
-    scene.press("Add");
-    scene.landed();
-    let added = "read-dp-0x00-ok-0x6ba02477";
+    scene.begun();
+    scene.write_in_field(HERE, "Added");
+    scene.press("Add the note");
+    scene.put_away();
+    let added = "added";
     scene.quiet();
     let menu = scene.asked(added);
     assert!(off(&mut scene, menu), "added");
@@ -516,7 +493,7 @@ fn a_page_is_given_what_is_saved() {
     let menu = scene.asked(added);
     assert!(!off(&mut scene, menu), "saved");
 
-    scene.annotating.editor_open = false;
+    scene.shelf.open(None);
     scene.press("SWD");
     scene.heard_until("the dialog", |said| {
         said.iter().any(|l| l == "Turnaround cycles")
@@ -529,7 +506,7 @@ fn a_page_is_given_what_is_saved() {
     scene.quiet();
     let menu = item(&mut scene);
     assert!(off(&mut scene, menu), "set otherwise");
-    scene.annotating.editor_open = true;
+    scene.shelf.open(Some(List::Notes));
     save(&mut scene);
     let menu = item(&mut scene);
     assert!(!off(&mut scene, menu), "saved");
@@ -603,21 +580,20 @@ fn the_browser_is_given_the_file_and_what_is_shown() {
 
     let menu = scene.right_clicked(track);
     scene.chosen(&menu, "Note this…");
-    scene.until("the sidecar read", |s| {
-        s.annotating.editing.document().is_some()
-    });
-    scene.press("Add");
-    scene.landed();
-    scene.shuts();
+    scene.begun();
+    scene.write_in_field(HERE, "Added");
+    scene.press("Add the note");
+    scene.put_away();
+    scene.shelf.open(None);
     assert_eq!(
         started(&mut scene),
         (args(&[&sidecar, item]), true),
         "a note"
     );
-    scene.annotating.editor_open = true;
+    scene.shelf.open(Some(List::Notes));
     scene.press("Save");
     scene.until("the save", |s| !s.unsaved());
-    scene.annotating.editor_open = false;
+    scene.shelf.open(None);
     scene.quiet();
     assert_eq!(
         started(&mut scene),

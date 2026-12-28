@@ -155,15 +155,19 @@ fn a_picture_takes_the_decoded_tracks_and_leaves_the_shelf() {
     );
 }
 
-/// While editing, a recording without notes has a lane that says so: its picture doesn't.
+/// The lane says so where its notes lie on no channel shown: a picture doesn't.
 #[test]
 fn a_picture_doesnt_say_that_the_lane_holds_no_notes() {
     let (_dir, recording) = identify_copy(false);
+    let hand = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{CONTENT}\"\n\n\
+         [[annotation]]\nid = \"data\"\nstart = 377000000\nchannels = [\"SWDIO\"]\n"
+    );
+    fs::write(sidecar::beside(&recording), hand).unwrap();
     let mut scene = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
-    scene.annotations();
-    scene.panel.shelf = Some(300.0);
-    scene.state.selection = Some(377_000_000..377_100_000);
-    scene.press("New…");
+    scene.catalogued();
+    let data = (scene.named().iter()).position(|c| c.name == "SWDIO");
+    scene.rows.set(data.unwrap(), false);
     scene.until("the view's answer", |s| {
         s.viewer_answered() && !s.viewer_busy()
     });

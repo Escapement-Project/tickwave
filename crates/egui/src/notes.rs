@@ -49,6 +49,18 @@ pub(crate) enum CitedLook {
     Current,
     Pending,
     Missing,
+    /// One being written: in ink, and a click on it goes nowhere.
+    Written,
+}
+
+/// A note as the reader who writes it has it so far, for `Graph::writing`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WrittenNote {
+    /// Its id is nobody's to read: a note has one once it is in its file.
+    pub annotation: Annotation,
+    /// The ids of the notes it is drawn in place of: its own as the file has it, and the one it
+    /// names.
+    pub instead: Vec<String>,
 }
 
 /// The note the reader clicked in the lane of notes in a frame. The graph shows it, as the web
@@ -123,6 +135,9 @@ pub(crate) struct Lane<'a> {
     pub empty: Option<&'a str>,
     /// The page's notes a row's move carries since the page was read (`moved`).
     pub moved: &'a [Moved],
+    /// The note being written, which has the first sub-lane for itself: the others then keep
+    /// theirs as its ends are dragged past them.
+    pub written: Option<&'a WrittenNote>,
 }
 
 /// A note of a page moved: its place on the page, its annotation and its cursor.
@@ -153,15 +168,10 @@ fn per(rect: Rect, width: u32) -> f64 {
 }
 
 impl<'a> Lane<'a> {
-    /// The lane over `view`: the page's markers, and each alias the decode resolves that the
-    /// lane takes and whose anchor lies in the window, in the lane's order (`notes::by_time`, then
-    /// sidecar order), laid out at `width`'s scale with labels as `palette` measures them, and
-    /// mapped onto the plot by its width. With no alias, every note on the page is placed, and in
-    /// the sub-lane the view gave it where the view thinned none.
-    pub(crate) fn lay_out(self, ui: &Ui, palette: &Palette, view: &View) -> Laid<'a> {
-        let row = self.label_row + 4.0;
+    /// Its notes over `window` in the lane's order, the one being written last, and how many the
+    /// others are.
+    fn listed(&self, window: &Range<i64>) -> (Vec<Note<'a>>, usize) {
         let none = Default::default();
-        let window = &view.window;
         let moved = self.moved;
         let own = (self
             .page
@@ -195,9 +205,37 @@ impl<'a> Lane<'a> {
                 text: notes::text(&c.annotation),
             });
         let mut list: Vec<Note<'a>> = own.chain(cited).collect();
+        if let Some(w) = self.written {
+            list.retain(|n| !w.instead.contains(&n.annotation.id));
+        }
         list.sort_by(|a, b| {
             notes::by_time(a.annotation, b.annotation).then(a.arrival.cmp(&b.arrival))
         });
+        let others = list.len();
+        let written = self.written.map(|w| &w.annotation);
+        let meets =
+            |a: &&Annotation| a.start < window.end && a.end.unwrap_or(a.start) >= window.start;
+        list.extend(written.filter(meets).map(|annotation| Note {
+            annotation,
+            cursor: None,
+            anchor: None,
+            arrival: 0,
+            look: CitedLook::Written,
+            hover: None,
+            text: notes::text(annotation),
+        }));
+        (list, others)
+    }
+
+    /// The lane over `view`: the page's markers, and each alias the decode resolves that the
+    /// lane takes and whose anchor lies in the window, in the lane's order (`notes::by_time`, then
+    /// sidecar order), laid out at `width`'s scale with labels as `palette` measures them, and
+    /// mapped onto the plot by its width. With no alias, every note on the page is placed, and in
+    /// the sub-lane the view gave it where the view thinned none.
+    pub(crate) fn lay_out(self, ui: &Ui, palette: &Palette, view: &View) -> Laid<'a> {
+        let row = self.label_row + 4.0;
+        let window = &view.window;
+        let (list, others) = self.listed(window);
         let ins: Vec<NoteIn<'_>> = (list.iter())
             .map(|n| NoteIn {
                 start: n.annotation.start,
@@ -214,7 +252,17 @@ impl<'a> Lane<'a> {
         };
         let x_at = notes::lane_x(window, self.width);
         let lane = 0.0..f64::from(self.width);
-        let mut out = notes::layout(&ins, x_at, lane, NOTE_LANES, measure, GAP);
+        let (ins, written) = ins.split_at(others);
+        let own = usize::from(self.written.is_some());
+        let lay = |ins, lanes| notes::layout(ins, &x_at, lane.clone(), lanes, measure, GAP);
+        let mut out = lay(ins, NOTE_LANES - own);
+        if self.written.is_some() {
+            out.iter_mut().for_each(|o| o.lane += own);
+            out.extend(lay(written, own).into_iter().map(|mut o| {
+                o.note += others;
+                o
+            }));
+        }
         // Onto the plot, by its scale: the ticks then lie on the trace's x.
         let (left, per) = (f64::from(self.rect.left()), per(self.rect, self.width));
         for o in &mut out {
@@ -231,7 +279,9 @@ impl<'a> Lane<'a> {
             a.channels.is_empty() || a.channels.iter().any(|c| self.channels.contains(c))
         };
         let says = (self.empty).filter(|_| {
-            self.anywhere == Some(false) && !self.cited.iter().any(|c| shown(&c.annotation))
+            self.written.is_none()
+                && self.anywhere == Some(false)
+                && !self.cited.iter().any(|c| shown(&c.annotation))
         });
         Laid {
             rect: self.rect,
@@ -277,7 +327,8 @@ impl Laid<'_> {
 
     /// Note `i` of `out` as a click on it reports it.
     pub(crate) fn clicked(&self, i: usize) -> Option<ClickedNote> {
-        let n = &self.notes[self.out.get(i)?.note];
+        let n = Some(&self.notes[self.out.get(i)?.note]);
+        let n = n.filter(|n| n.look != CitedLook::Written)?;
         let a = n.annotation;
         Some(ClickedNote {
             id: a.id.clone(),
@@ -331,6 +382,7 @@ impl Laid<'_> {
             let n = &self.notes[o.note];
             let ink = match n.look {
                 CitedLook::Missing => p.attention_ink,
+                CitedLook::Written => p.ink,
                 _ if focus == Some(n.annotation.id.as_str()) => p.ink,
                 _ => p.ink_2,
             };
@@ -454,13 +506,13 @@ impl Drawing<'_> {
 fn stroke_mark(painter: &egui::Painter, points: Vec<Pos2>, ink: Color32, look: CitedLook) {
     let stroke = Stroke::new(1.0, ink);
     match look {
-        CitedLook::Current if points.len() == 2 => {
+        CitedLook::Current | CitedLook::Written if points.len() == 2 => {
             painter.line_segment([points[0], points[1]], stroke);
         }
-        CitedLook::Current => {
+        CitedLook::Current | CitedLook::Written => {
             painter.add(Shape::line(points, stroke));
         }
-        _ => {
+        CitedLook::Pending | CitedLook::Missing => {
             let [dash, gap] = PROVISIONAL_DASH;
             painter.extend(Shape::dashed_line(&points, stroke, dash, gap));
         }

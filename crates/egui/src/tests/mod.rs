@@ -643,6 +643,8 @@ pub struct Host {
     pub notes: Option<crate::Notes>,
     /// What the lane says where it takes nothing (`Graph::empty_notes`).
     pub empty_notes: Option<&'static str>,
+    /// The note its reader is writing.
+    pub written: Option<crate::WrittenNote>,
     /// Whether every note's bounds are ruled across the rows (`Graph::note_rules`).
     pub note_rules: bool,
     /// Where a menu lies over the graph.
@@ -749,6 +751,7 @@ pub fn harness_sized(
         round: 0.0,
         notes: None,
         empty_notes: None,
+        written: None,
         note_rules: false,
         covered: None,
         seen: None,
@@ -850,6 +853,9 @@ pub fn harness_sized(
             }
             if let Some(words) = host.empty_notes {
                 graph = graph.empty_notes(words);
+            }
+            if host.written.is_some() {
+                graph = graph.writing(host.written.as_ref());
             }
             if host.note_rules {
                 graph = graph.note_rules(true);

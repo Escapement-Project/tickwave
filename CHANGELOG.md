@@ -319,8 +319,15 @@ as lines, or as one text.
 
 What you select in the native viewer opens as a card too. Its parts are laid out in order, joined to their
 place on the plot. Under them is what the wires, the analog channels and the other decoders did at the same
-moment. From the card you step to the next item, put A and B on its ends, or pin it beside the one you
-select next. Right-click its heading to copy it, save it as text or note it.
+moment. From the card you step to the next item in its row, put A and B on its ends, or pin it beside the
+one you select next. Right-click its heading to copy it, save it as text or note it. The notes on it are
+there too, with what they measure.
+
+You write a note on that card in the native viewer too. Press Note on what you've selected, and the note
+starts with its stretch and its wires. Cursors A and B are its ends while you write, and it shows over the
+plot as you type. A note's own card has a pencil to change it and a bin to take it out. The window that
+edited notes is gone. Close the viewer or open something else while you're writing, and it asks first. It
+used to lose what you hadn't applied.
 
 There too, you say which errors you expect, with the crossed-out cross at the end of their chip or with a
 right click on one. The viewer keeps that with how you left the recording, so they are still expected when
@@ -350,7 +357,9 @@ draws a dialog, and `Palette` has a `backdrop` and a `title`. `Decode::analyses`
 `DecodeState::edit_decoder` and `DecodeState::take_picked` are for a list of decoders of a host's own.
 `Graph::round_rows` says how much of a graph's height isn't its rows', and `Shown::rows` where each row is.
 The menu of the selected item is yours to open from `DecodeState::take_menu`, with `DecodeState::item_text`
-and `DecodeState::frame_item` for its entries, and `Asks::measure` and `Asks::note_item` are what its card asks.
+and `DecodeState::frame_item` for its entries, and `Asks::measure` and `Asks::writes` are what its card asks.
+`Notes::card` is the card of a note, `NoteForm` with `Shelf::writing` a note being written, and
+`Graph::writing` draws that one. `Decode::step` goes through an item's row, where it went through its kind.
 `DecodeState::expected` has the errors the reader expects, `DecodeState::expect` sets them, and the menu's
 `ItemMenu::error` is the one to add on an error.
 

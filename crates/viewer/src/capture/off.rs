@@ -24,6 +24,7 @@ const NO_CHANNEL: &str = "Choose a channel to display first";
 const SAVING: &str = "It's being saved";
 const BY_ADDRESS: &str =
     "A recording opened by its address can't be merged: download it, then open the file";
+pub(super) const WRITING: &str = "Add the note you're writing first, or drop it";
 const UNREAD: &str = "The notes are being read";
 const UNREADABLE: &str = "The notes couldn't be read: a new note says why";
 
@@ -38,7 +39,7 @@ pub enum Offer {
     OpenNotes,
     /// Have annotations of the reader's own.
     Annotate,
-    /// Give the form a new note.
+    /// Write a new note.
     NewNote,
     /// Save the notes elsewhere.
     CopyNotes,
@@ -112,9 +113,12 @@ impl Capture {
         self.stage.off(offer).or_else(|| match offer {
             Offer::Add if matches!(self.source, Source::Url(_)) => Some(BY_ADDRESS),
             Offer::Add => self.saving().then_some(SAVING),
+            // What Save writes has the notes there were as it began.
+            Offer::NewNote if self.saving() => Some(SAVING),
             Offer::NewNote => notes.and_then(Document::occupied),
             Offer::Trim if matches!(self.source, Source::Url(_)) => Some(FROM_ITS_FILE),
             Offer::Trim if self.stretch().is_none() => Some(SELECT_A_STRETCH),
+            Offer::CopyNotes | Offer::Trim if self.unfinished() => Some(WRITING),
             Offer::CopyNotes | Offer::Trim => match (notes, &self.annotating.editing) {
                 (Some(notes), _) => notes.occupied(),
                 (None, Editing::Failed(_)) => Some(UNREADABLE),
@@ -127,10 +131,11 @@ impl Capture {
         })
     }
 
-    /// Why the form can't have annotation `id`, where it can't: what a recording's writer wrote is
+    /// Why annotation `id` can't be changed or named, where it can't: what a recording's writer wrote is
     /// in the document once it's finished.
     pub(super) fn unedited(&self, id: &str) -> Option<&'static str> {
-        self.off(Offer::Annotate).or_else(|| {
+        let off = self.off(Offer::Annotate);
+        (off.or(self.saving().then_some(SAVING))).or_else(|| {
             self.stage.followed()?;
             let document = self.annotating.editing.document()?;
             (!document.has(id)).then_some(UNFINISHED)
@@ -141,6 +146,7 @@ impl Capture {
     pub fn to_save(&self) -> Result<Saves, &'static str> {
         match (&self.stage, self.annotating.editing.document()) {
             _ if self.saving() => Err(SAVING),
+            _ if self.unfinished() => Err(WRITING),
             (Stage::Shaped(_), _) => Ok(Saves::Capture),
             (Stage::Followed(_), _) if self.editing_changed() => Err(UNFINISHED),
             (_, Some(notes)) => notes.unsaved().map_or(Ok(Saves::Notes), Err),

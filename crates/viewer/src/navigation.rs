@@ -7,6 +7,7 @@ use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::shelf::Note;
 use escapement_tickwave_egui::view::format::annotations::{Citation, Measure};
 use escapement_tickwave_egui::view::format::model::Ratio;
+use escapement_tickwave_egui::view::notes::text;
 use escapement_tickwave_egui::view::readouts::{format_count, format_interval};
 use escapement_tickwave_egui::view::time::{TimeSpec, parse_span, to_ticks};
 use escapement_tickwave_egui::{Aliased, Decode, Look, Viewer};
@@ -50,6 +51,11 @@ pub fn around(span: Range<i64>, length: i64) -> Range<i64> {
     span.start.saturating_sub(pad)..span.end.saturating_add(pad)
 }
 
+/// What a card calls the program that wrote an annotation, what it names, and what names it.
+const WRITER: &str = "written by";
+const NAMES: &str = "names";
+const NAMED: &str = "named by";
+
 struct Entry {
     id: String,
     title: String,
@@ -59,8 +65,9 @@ struct Entry {
     channels: Vec<String>,
     /// The ticks it is drawn moved by, with its one channel.
     moved: i64,
-    /// Where it comes from, or what it names or is named by.
-    from: Vec<(&'static str, String)>,
+    /// The program that wrote it, where one did, and what it names or is named by, as its card
+    /// says it.
+    about: Vec<(&'static str, String)>,
     text: Option<String>,
     /// A span's measure, and the span: an alias's comes with its item.
     measure: Option<(Measure, Range<i64>)>,
@@ -148,14 +155,18 @@ impl Entry {
         self.drawn().map(|span| span.start)
     }
 
-    /// Its times to the last digit of `step`, at timebase `tb`: "a to b", or a point's.
-    fn times(&self, (tb, step): Tick) -> String {
+    /// When it starts and how long it lasts, a point no time, to the last digit of `step` at
+    /// timebase `tb`.
+    fn when(&self, (tb, step): Tick) -> (String, Option<String>) {
         let time = |t| format_interval(t, tb, step);
-        match self.drawn() {
-            Some(span) if span.is_empty() => time(span.start),
-            Some(span) => format!("{} to {}", time(span.start), time(span.end)),
-            None => String::new(),
-        }
+        let span = self.drawn().unwrap_or_default();
+        let long = span.end.saturating_sub(span.start);
+        (time(span.start), (long > 0).then(|| time(long)))
+    }
+
+    /// Another annotation names it, and stands for it.
+    fn named(&self) -> bool {
+        self.about.iter().any(|(what, _)| *what == NAMED)
     }
 
     fn channels(&self) -> &[String] {
@@ -197,6 +208,8 @@ impl Entry {
             searched: looks.join(" "),
             kind: self.kind().map(str::to_owned),
             at: self.drawn(),
+            named: self.named(),
+            names: self.citation().map(str::to_owned),
         }
     }
 
@@ -275,14 +288,12 @@ impl Catalog {
                 for marker in page.entries {
                     let place = first + marker.cursor.arrival;
                     let a = marker.annotation;
-                    let title = a
-                        .label
-                        .filter(|label| !label.is_empty())
-                        .unwrap_or_else(|| a.id.clone());
+                    let title = Some(text(&a)).filter(|words| !words.is_empty());
+                    let title = title.unwrap_or_else(|| a.id.clone());
                     if let Some(target) = &a.target {
                         named.entry(target.clone()).or_insert_with(|| a.id.clone());
                     }
-                    let from = [("From", a.source), ("Names", a.target)];
+                    let about = [(WRITER, a.source), (NAMES, a.target)];
                     self.entries.push(Entry {
                         title,
                         id: a.id,
@@ -291,7 +302,7 @@ impl Catalog {
                         target: EntryTarget::Marker(a.start..a.end.unwrap_or(a.start)),
                         channels: a.channels,
                         moved: 0,
-                        from: (from.into_iter())
+                        about: (about.into_iter())
                             .filter_map(|(what, of)| Some((what, of?)))
                             .collect(),
                         text: a.text,
@@ -305,7 +316,7 @@ impl Catalog {
             }
             for entry in &mut self.entries[before..] {
                 if let Some(id) = named.remove(&entry.id) {
-                    entry.from.push(("Named", id));
+                    entry.about.push((NAMED, id));
                 }
             }
             for (place, alias) in r.decoded_aliases().map_err(|why| why.to_string())? {
@@ -324,7 +335,7 @@ impl Catalog {
                     id: alias.id,
                     kind,
                     place: first + place as u64,
-                    from: vec![("Names", alias.citation.clone())],
+                    about: vec![(NAMES, alias.citation.clone())],
                     target: EntryTarget::Alias {
                         citation: alias.citation,
                         decoded: None,
@@ -633,23 +644,42 @@ impl Navigation {
         Some(Selected {
             id: &entry.id,
             title: entry.title(),
-            times: match entry.waits(self.decoder_active) {
-                "" => entry.times(tick),
-                waits => waits.to_owned(),
+            when: match entry.waits(self.decoder_active) {
+                "" => entry.when(tick),
+                waits => (waits.to_owned(), None),
             },
             channels: entry.channels(),
             kind: entry.kind(),
-            from: &entry.from,
+            about: &entry.about,
             text: entry.text(),
             measure: entry.measure(),
-            at: entry.destination(),
         })
+    }
+
+    /// The id of the annotation in the list's place `at`, what it measures and where, if it does.
+    pub fn measured(&self, at: usize) -> Option<(&str, (&Measure, Range<i64>))> {
+        let entry = self.catalog()?.entries.get(at)?;
+        Some((&entry.id, entry.measure()?))
     }
 
     /// Where annotation `id` is, to go to.
     pub fn destination(&self, id: &str) -> Option<Destination> {
         let entry = (self.catalog()?.entries.iter()).find(|e| e.id == id)?;
         Some(entry.destination())
+    }
+
+    /// Whether a program wrote annotation `id`.
+    pub fn generated(&self, id: &str) -> bool {
+        let entry = self
+            .place(id)
+            .and_then(|at| self.catalog()?.entries.get(at));
+        entry.is_some_and(|e| e.about.iter().any(|(what, _)| *what == WRITER))
+    }
+
+    /// Alias `id` with the decoded item it names, as the decode has the two together.
+    pub fn aliased(&self, id: &str) -> Option<&Aliased> {
+        let catalog = self.catalog()?;
+        catalog.entries[*catalog.aliases.get(id)?].decoded()
     }
 
     /// What alias `id` cites in the catalog as it stands, and what the decode last said of it:
@@ -733,14 +763,20 @@ pub fn left_out_words(n: usize) -> String {
 pub struct Selected<'a> {
     pub id: &'a str,
     pub title: &'a str,
-    /// Its times, or what keeps an alias's item from having any.
-    pub times: String,
+    /// When it starts and how long it lasts, or what keeps an alias's item from saying so.
+    pub when: (String, Option<String>),
     pub channels: &'a [String],
     pub kind: Option<&'a str>,
-    pub from: &'a [(&'static str, String)],
+    pub about: &'a [(&'static str, String)],
     pub text: Option<&'a str>,
     pub measure: Option<(&'a Measure, Range<i64>)>,
-    pub at: Destination,
+}
+
+impl Selected<'_> {
+    /// A program wrote it, which writes it again each time it runs.
+    pub fn generated(&self) -> bool {
+        self.about.iter().any(|(what, _)| *what == WRITER)
+    }
 }
 
 #[cfg(test)]
@@ -761,7 +797,7 @@ mod tests {
                 target: EntryTarget::Marker(tick..tick),
                 channels: Vec::new(),
                 moved: 0,
-                from: Vec::new(),
+                about: Vec::new(),
                 text: None,
                 measure: None,
             });
@@ -779,7 +815,7 @@ mod tests {
             },
             channels: Vec::new(),
             moved: 0,
-            from: Vec::new(),
+            about: Vec::new(),
             text: None,
             measure: None,
         });
@@ -836,7 +872,7 @@ mod tests {
                 },
                 channels: Vec::new(),
                 moved: 0,
-                from: Vec::new(),
+                about: Vec::new(),
                 text: None,
                 measure: None,
             });

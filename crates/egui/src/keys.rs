@@ -433,5 +433,10 @@ pub static KEYS: Table = Table(&[
     keys(CHOICES, ENTER, "choose"),
     keys(CHOICES, ESCAPE, "close it"),
     keys(FORM, ENTER, "in a field, do what the form's button does"),
+    keys(
+        FORM,
+        &[Press::Command(Key::Enter)],
+        "the same, in a field of several lines",
+    ),
     keys(FORM, ESCAPE, "cancel"),
 ]);

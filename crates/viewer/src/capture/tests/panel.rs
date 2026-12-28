@@ -351,7 +351,7 @@ fn button(pos: egui::Pos2, pressed: bool) -> Event {
 }
 
 /// A decoded item or a note clicked on the plot stands in the shelf, one in the place of the other,
-/// and the item takes the place of a note's form, but not of one with changes in it.
+/// and the item takes the place of a note's form, once the reader drops what they changed in it.
 #[test]
 fn a_click_on_the_plot_stands_what_is_there_in_the_shelf() {
     let (_dir, mut scene) = super::right_click::decoded();
@@ -374,17 +374,19 @@ fn a_click_on_the_plot_stands_what_is_there_in_the_shelf() {
     assert!(note(&mut scene));
     assert!(!item(&mut scene));
     assert!(note(&mut scene));
-    scene.press("Edit");
-    scene.landed();
-    assert!(scene.annotating.editor_open);
+    let changes = |scene: &mut Scene| {
+        scene.press("Change the note");
+        scene.begun();
+    };
+    changes(&mut scene);
     assert!(!item(&mut scene), "no changes");
-    assert!(!scene.annotating.editor_open);
+    assert!(scene.annotating.writing.is_none());
     assert!(note(&mut scene));
-    scene.press("Edit");
-    scene.landed();
-    scene.retype("Label", "typed");
-    assert!(item(&mut scene), "the form stays");
-    assert_eq!(scene.typed("Label"), "typed");
+    changes(&mut scene);
+    scene.write_in_field(HERE, "typed");
+    item(&mut scene);
+    scene.press("Keep writing");
+    assert_eq!(scene.written(HERE).value, "typed");
 }
 
 /// The readings between the cursors are read for Measure alone: with it shut, nothing asks for

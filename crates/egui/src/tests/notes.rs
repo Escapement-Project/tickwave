@@ -1,6 +1,7 @@
 //! The lane of notes over the rows: when it shows, where it lies, what it draws and says.
 
 use egui::{Shape, pos2};
+use egui_kittest::kittest::Queryable;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_view::notes::{self as view_notes, NoteIn};
 
@@ -394,6 +395,60 @@ fn the_lane_says_nothing_before_an_answer_says_it_has_nothing() {
     assert!(!said(&h));
     gate.open();
     stepped(&mut h, "the words", said);
+}
+
+/// A note being written has the lane's first row for itself, in place of those it stands for, and
+/// the others keep off it. Meanwhile Escape on the plot leaves the cursors and says so.
+#[test]
+fn a_note_being_written_has_the_first_row() {
+    let mut h = annotated(&fixture(), FOCUS, 4 * SECOND..6 * SECOND);
+    h.state_mut().cursors = Some(Cursors::default());
+    h.step();
+    let was = label_at(&h, "a span");
+    let written = |start| crate::WrittenNote {
+        annotation: escapement_tickwave_format::annotations::Annotation {
+            id: String::new(),
+            source: None,
+            target: None,
+            start,
+            end: None,
+            channels: vec![],
+            label: Some("so far".into()),
+            kind: None,
+            text: None,
+            paint: None,
+            measure: None,
+            values: None,
+        },
+        instead: vec!["point".into()],
+    };
+    h.state_mut().written = Some(written(4_700_000));
+    h.step();
+    assert_eq!(label_at(&h, "so far").top(), was.top());
+    assert!(label_at(&h, "a span").top() > was.bottom());
+    assert!(texts(&h).iter().all(|(t, _)| t != "a point"));
+
+    let under = label_at(&h, "a span").bottom() + 60.0;
+    let across = h.state().rect.center().x;
+    click_at(&mut h, pos2(across, under));
+    let marks = h.state().cursors.as_ref().unwrap().ticks();
+    assert!(marks[0].is_some());
+    let escape = |h: &mut Harness<'_, Host>| {
+        h.key_down(egui::Key::Escape);
+        h.step();
+        let said = h.state().shown.as_ref().unwrap().escaped;
+        h.key_up(egui::Key::Escape);
+        h.step();
+        said
+    };
+    assert!(escape(&mut h));
+    assert_eq!(h.state().cursors.as_ref().unwrap().ticks(), marks);
+    h.state_mut().written = None;
+    h.get_by_label_contains("Plot.").focus();
+    h.step();
+    assert!(!escape(&mut h));
+    assert_eq!(h.state().cursors.as_ref().unwrap().ticks(), [None; 2]);
+    assert_eq!(label_at(&h, "a span"), was);
 }
 
 /// Notes off the grid's lines, which cross the rows as rules do.
