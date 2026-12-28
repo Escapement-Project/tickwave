@@ -5,11 +5,11 @@
 use egui::accesskit::{Live, Role as Node};
 use egui::{
     Align2, Color32, FontId, Id, Key, Label, Rect, Response, RichText, Role as Is, Sense, Stroke,
-    StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    StrokeKind, TextEdit, TextWrapMode, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_view::readouts::format_interval;
 
-use super::sheet::{APART, Parts, Sheet};
+use super::sheet::{APART, Parts, Sheet, UNDER};
 use super::{Beam, How, View};
 use crate::draw::{Pen, swatch};
 use crate::graph::Shown;
@@ -219,14 +219,16 @@ impl One<'_, '_> {
         ui.add(Label::new(says).wrap()).on_hover_text(ENDS);
     }
 
-    /// Putting it among the others, and letting it go.
+    /// Putting it among the others, and letting it go: under each other where the part is narrow.
     fn acts(&mut self, ui: &mut Ui, did: &mut Did) {
         let can = !self.form.busy();
         let words = match self.form.fresh() {
             true => "Add the note",
             false => "Change the note",
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
+            ui.spacing_mut().item_spacing.y = UNDER;
             if modal::primary(ui, self.sheet.inks.p, can, words).clicked() {
                 self.done(did);
             }

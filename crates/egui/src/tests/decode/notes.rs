@@ -349,6 +349,35 @@ fn a_note_is_written_with_the_keys() {
     assert_eq!(asked(&mut h), [FormAsk::Drop]);
 }
 
+/// Beside a list the card's left part is at its narrowest, and what the form has there stays in it.
+#[test]
+fn the_forms_buttons_keep_clear_of_its_fields() {
+    let mut h = noted(egui::vec2(1400.0, 900.0));
+    // As wide as a host's font may have them.
+    (h.ctx).all_styles_mut(|style| style.spacing.button_padding.x = 20.0);
+    h.state_mut().shelf.open(Some(List::Notes));
+    begin(&mut h);
+    let channels = h.state().viewer.recording(|r| r.channels().to_vec());
+    let note = h.state().form.as_ref().unwrap().note();
+    for (form, words) in [
+        (NoteForm::new(note.clone(), None, &channels), "Add the note"),
+        (NoteForm::change(note, None, &channels), "Change the note"),
+    ] {
+        h.state_mut().form = Some(form);
+        h.run_steps(3);
+        let [puts, cancel, field] =
+            [words, "Cancel", "What happens here"].map(|name| h.get_by_label(name).rect());
+        assert!(field.left() > puts.left(), "side by side");
+        for button in [puts, cancel] {
+            assert!(
+                button.right() < field.left(),
+                "{words}: {button:?} {field:?}"
+            );
+        }
+        assert!(!puts.intersects(cancel), "{words}");
+    }
+}
+
 /// Escape says so from the form, a field of it scrolled out of sight too, from the plot, and after a
 /// press on a button, which has no focus. The reader who writes on has it where it was.
 #[test]
