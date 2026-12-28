@@ -117,7 +117,7 @@ pub(crate) fn scene(
             }
         })
         .collect();
-    let l = layout(width, gutter, lines as f64 * KEY_LINE + 4.0, &sizes, &[]);
+    let l = layout(width, gutter, lines as f64 * KEY_LINE + 4.0, &sizes);
     let columns = ((l.right - l.left) * s).round().max(1.0) as u32;
     let grids: Vec<RowGrid> = (laid.iter().zip(&l.rows))
         .map(|(row, &(top, height))| match row {
@@ -219,7 +219,7 @@ pub(crate) fn scene(
         layout: &l,
         window: &around,
     };
-    plot::axis(&text, &v, rec.timebase(), s, &mut items);
+    plot::axis(&text, &v, rec.timebase(), &[], s, &mut items);
     let stored = (rec.stored_view().ok().flatten()).and_then(|v| v.colour);
     Ok(Scene {
         width,

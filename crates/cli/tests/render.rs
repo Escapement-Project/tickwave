@@ -205,7 +205,7 @@ impl Fixture {
         self.sidecar.to_str().unwrap()
     }
 
-    /// The recording with the sidecar `path`, as `--sidecar` opens it: its decode's tracks drawn.
+    /// The recording with the sidecar `path`, as `--sidecar` opens it: its decoder's row drawn.
     fn with(&self, path: &Path) -> Arc<Recording> {
         let text = std::fs::read_to_string(path).unwrap();
         Arc::new(recording(&self.rec).with_sidecar(&text, &[]).unwrap())
@@ -228,7 +228,7 @@ fn a_window_is_start_to_end_in_ticks_or_with_units() {
 #[test]
 fn an_annotation_is_shown_over_its_span_with_six_percent_either_side_on_the_views_channels() {
     let f = fixture();
-    // The sidecar given draws its decode's track too.
+    // The sidecar given draws its decoder's row too.
     let given = f.with(&f.sidecar);
     // 100,000 to 200,000: 6,000 either side. The annotation names SWDIO, but its channels aren't
     // the view's, as an inset doesn't take them: every channel.
@@ -269,7 +269,7 @@ fn an_annotation_is_shown_over_its_span_with_six_percent_either_side_on_the_view
 #[test]
 fn a_citation_and_an_alias_of_it_are_shown_over_the_items_span() {
     let f = fixture();
-    // The sidecar given draws its decode's track too.
+    // The sidecar given draws its decoder's row too.
     let given = f.with(&f.sidecar);
     let (start, end) = TRANSFER_SPAN;
     // 46,000 long: 2,760 either side.
@@ -713,16 +713,16 @@ fn a_busy_channel_is_read_from_its_edges_up_to_its_budget_and_from_an_overview_p
         "--window",
         "0..1040010",
         "--width",
-        "160",
+        "196",
         "--scale",
         "0.25",
     ];
-    // 160 px wide, the plot 48 to 150, at a quarter of a device px each: 26 columns, so at
-    // k = 1 a budget of 1,664 edges, under SWCLK's 2,078; at 64, 106,496, over them.
+    // 196 px wide, the plot 74 to 186, at a quarter of a device px each: 28 columns, so at
+    // k = 1 a budget of 1,792 edges, under SWCLK's 2,078; at 64, 114,688, over them.
     let exact = {
         let rec = open(&f.rec);
         let ask = Ask::new(window.clone(), vec![0, 1, 2])
-            .width(160.0)
+            .width(196.0)
             .scale(0.25)
             .oversample(Oversample::Exact);
         drawn(&rec, &ask)
