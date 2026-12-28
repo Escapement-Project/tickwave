@@ -158,16 +158,6 @@ export class PairReadout {
     return this.#ends !== null;
   }
 
-  /** The room it takes in the readout, no less while it stays open than it has taken; 0 closed. */
-  takeRoom(): number {
-    if (!this.el.parentElement) return 0;
-    const { height } = this.el.getBoundingClientRect();
-    this.el.style.minHeight = `${Math.ceil(height)}px`;
-    const { marginTop, marginBottom } = getComputedStyle(this.el);
-    // The grid's gap as well.
-    return Math.ceil(height) + parseFloat(marginTop) + parseFloat(marginBottom) + parseFloat(getComputedStyle(this.el.parentElement).rowGap);
-  }
-
   /** The list the stepper walks; null where the reader has gone to no pair. */
   get steps(): PairSteps | null {
     if (!this.#walk) return null;
@@ -194,7 +184,6 @@ export class PairReadout {
     this.#asked = "";
     this.#leave();
     this.el.remove();
-    this.el.style.minHeight = "";
   }
 
   /** Reads again where what it asks has changed since: the ends, the selection, or the shape. */

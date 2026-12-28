@@ -112,7 +112,7 @@ tickwave open gcc-oscan1-probe-rs.tickwave --at cjtag/frame/28412491163
 That opens it in your browser, at the bit that Verge's page is about. What comes after `--at` is a
 citation: the decoder, the kind of item, and the tick it starts at. A tick is the recording's own
 unit of time, here 1 ns, so this is 28.4 seconds in. In a capture of your own you'd [look for
-it](getting-started.md#find-the-transfer), click its box, and copy the citation from the panel.
+it](getting-started.md#find-the-transfer), click its box, and copy the citation from under its time.
 
 ![The view opened at cjtag/frame/28412491163: 192 ns of TCKC, TMSC and SWO with the cJTAG, JTAG, JTAG-DP, ADIv5, MEM-AP and TCKC clock tracks under them, the alias's label "The target's TDO: TDO packet" bracketed over the TDO packet, the frame outlined in the frames row, and the panel's Selected tab on "3 packets", "28.412491163 s for 128 ns"](img/worked-example/opened-day.webp)
 
@@ -121,9 +121,9 @@ packet. That's the longest of the three, because the probe waits for the chip to
 
 ## Read its time
 
-The panel says "28.412491163 s for 128 ns", but Verge's page says 127. A box takes in its last edge,
-so it's a tick longer than the time from its first edge to its last. The decoder gives that time as
-the frame's measure. Press Ctrl-C to stop `tickwave open`, and ask for it:
+Under the rows it says "28.412491163 s for 128 ns", but Verge's page says 127. A box takes in its
+last edge, so it's a tick longer than the time from its first edge to its last. The decoder gives
+that time as the frame's measure. Press Ctrl-C to stop `tickwave open`, and ask for it:
 
 ```sh
 tickwave decode gcc-oscan1-probe-rs.tickwave \
@@ -237,7 +237,7 @@ place, and so can your readers. Open the recording as before, with `tickwave ope
 The packets have an orange outline, because the decoder can't say any more who drove their last bit.
 But your frame is where it was, and as long as it was, so the 127 ns doesn't depend on this setting.
 
-3. Press ⋯ beside Panel, and choose Use the recording's settings. The outlines go. Use my settings
+3. Press ⋯ in the toolbar, and choose Use the recording's settings. The outlines go. Use my settings
    brings your 100 ns back:
 
 ![The restored tracks with the frame selected and Use my settings in the menu beside Panel.](img/worked-example/restored-day.webp)
@@ -247,7 +247,7 @@ the frame with yours.
 
 ## Where next
 
-- [The viewer](viewer.md#reading-a-bus): reading the tracks and the panel.
+- [The viewer](viewer.md#reading-a-bus): reading the tracks and the lists.
 - [Elements](../../web/README.md#the-elements): everything you can set on a page.
 - [The converter](converter.md#checking-what-a-sidecar-decodes): checking a sidecar in a build.
 - [Sidecar](../../ANNOTATIONS.md#decoded-items): what a citation is, exactly, and notes on decoded

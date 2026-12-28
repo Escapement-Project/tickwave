@@ -348,10 +348,12 @@ test.describe("a cited item", () => {
     await expect.poll(async () => (await rowNames(view)).at(-1)).toMatch(/ more, SWD/);
     const at = async () => (await plotTop(view)) + (await rowMiddle(view, "SWD sessions"));
     const [on, from] = [await at(), await rowMiddle(view, "SWD sessions")];
-    await view.getByRole("button", { name: / more$/ }).click();
+    // Pressed where it is: a mouse would have the rows scrolled to it first.
+    const press = (name: RegExp | string) => view.getByRole("button", { name, exact: true }).evaluate((b) => (b as HTMLElement).click());
+    await press(/ more$/);
     await expect.poll(() => rowMiddle(view, "SWD sessions")).toBeGreaterThan(from + 20);
     await expect.poll(at).toBeCloseTo(on, 0);
-    await view.getByRole("button", { name: "Fewer", exact: true }).click();
+    await press("Fewer");
     await expect.poll(() => rowMiddle(view, "SWD sessions")).toBe(from);
     await expect.poll(at).toBeCloseTo(on, 0);
   });

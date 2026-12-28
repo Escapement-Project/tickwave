@@ -3,6 +3,8 @@
 // Edges in the period rows are real: identify-swd's SWDIO and SWCLK around the first DPIDR read,
 // as an independent decode of the Saleae export printed them.
 
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
 import {
   clockNote,
   countEdges,
@@ -23,9 +25,22 @@ import {
   measureReading,
   niceStep,
   periodStats,
+  plainMs,
   tickPlace,
 } from "../src/readouts.ts";
 import { ratio, runTable, sourceEdgesOf, statsOf, statsRow } from "./tables.ts";
+
+test("a plain number of milliseconds has the tick's digits, in ASCII", () => {
+  const ms = (ticks: number, hz: number, step?: number) => plainMs(ticks, { num: hz, den: 1 }, step === undefined ? undefined : { num: step, den: 1 });
+  assert.equal(ms(377_094_557, 1e9), "377.094557");
+  assert.equal(ms(-1_500, 1e9), "-0.001500");
+  assert.equal(ms(260_038_300, 1e9), "260.038300");
+  // A tick of 8 ns, and of 0.5 ns, and a source that times to 100 ns.
+  assert.equal(ms(3, 125e6), "0.000024");
+  assert.equal(ms(3, 2e9), "0.0000015");
+  assert.equal(ms(377_094_557, 1e9, 100), "377.0946");
+  assert.equal(plainMs(5, { num: 1, den: 60 }), "300000");
+});
 
 /** A row's step, `[num, den]`, or the readouts' default where it gives none. */
 const step = (a: { step?: [number, number] }) => (a.step ? ratio(a.step) : undefined);

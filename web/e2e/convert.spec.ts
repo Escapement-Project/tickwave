@@ -13,6 +13,7 @@ import { tickwaveCommand } from "../test/cli.ts";
 import { v0Copy } from "../test/saleae-v0.ts";
 import { timeText } from "../../site/editor-fields.ts";
 import { SIDECAR_ALONE } from "../../site/files.ts";
+import { openList } from "./shelf.ts";
 
 const PAGE = "/dist/site/open.html";
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -376,6 +377,7 @@ test("a capture whose analog channels have no unit says so over the table, point
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
+  await openList(view, "marks");
   const lines = view.locator(".readout > .line");
   await expect(lines.filter({ hasText: /^A0 / })).toHaveText(/ no unit$/);
   await expect(lines.filter({ hasText: /^A1 / })).toHaveText(/ no unit$/);

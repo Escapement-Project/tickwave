@@ -17,11 +17,15 @@ import type {
   DecodeRequest,
   DecodeWindow,
   Fetched,
+  FootEntry,
   FoundPage,
   FromDecodeWorker,
   ItemKey,
   LaneAnswer,
   ListPage,
+  Narrowed,
+  PlacedKey,
+  RowsOf,
   Shape,
   PersistGiven,
   PersistGrid,
@@ -30,7 +34,9 @@ import type {
   Selected,
   SpanListed,
   Stretch,
+  Tally,
   TextPage,
+  TypedOf,
 } from "./protocol.ts";
 
 let worker: Worker | null = null;
@@ -117,6 +123,12 @@ export interface BindOptions {
  * worker, by the same matcher egui's filters call. */
 export function rank(typed: string, choices: readonly string[], signal?: AbortSignal): Promise<Ranked> {
   return call({ op: "rank", typed, choices }, signal);
+}
+
+/** Which of `texts` match `typed` as a find's notes do, and the tick it goes to where it writes a
+ * time of a recording `length` ticks of `timebase` long. */
+export function typed(typed: string, texts: readonly string[], timebase: { readonly num: number; readonly den: number }, length: number): Promise<TypedOf> {
+  return call({ op: "typed", typed, texts, timebase, length });
 }
 
 /** How many modules the page has loaded, and who takes the decoders of each as it is. */
@@ -233,15 +245,30 @@ export class Decoding {
     return call({ op: "listSpan", key: this.key, text, analysis, span }, signal);
   }
 
-  /** Finds what `typed` spells among the items of analysis `analysis`, by its id, over `span` or the
-   * whole capture: whether it looks for anything. */
-  find(analysis: string, span: readonly [number, number] | null, typed: string, signal?: AbortSignal): Promise<boolean> {
-    return call({ op: "find", key: this.key, analysis, span, typed }, signal);
+  /** Finds what `typed` spells among every analysis's items, with `notes`, where each note starts
+   * that matches it: whether it looks for anything. */
+  find(typed: string, notes: readonly number[], signal?: AbortSignal): Promise<boolean> {
+    return call({ op: "find", key: this.key, typed, notes }, signal);
   }
 
-  /** Rows `rows` of what the find has found so far; null where there is none. */
-  found(hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null = null, signal?: AbortSignal): Promise<FoundPage | null> {
-    return call({ op: "found", key: this.key, hidden, conditions, rows, item }, signal);
+  /** Rows `rows` of the errors, or of what the find has found so far; null where there is no such
+   * search. */
+  found(errors: boolean, narrowed: Narrowed, rows: readonly [number, number], item: PlacedKey | null = null, signal?: AbortSignal): Promise<FoundPage | null> {
+    return call({ op: "found", key: this.key, errors, narrowed, rows, item }, signal);
+  }
+
+  /** Where each row of the list `of` starts, in their order, and then where each ends. */
+  spans(of: RowsOf, signal?: AbortSignal): Promise<Float64Array> {
+    return call({ op: "spans", key: this.key, of }, signal);
+  }
+
+  tally(analysis: number, columns: number, signal?: AbortSignal): Promise<Tally | null> {
+    return call({ op: "tally", key: this.key, analysis, columns }, signal);
+  }
+
+  /** What stands at the view's foot, now and in each push of the progress from here on. */
+  foot(notes: number, mayWrite: boolean): Promise<FootEntry[]> {
+    return call({ op: "foot", key: this.key, notes, mayWrite });
   }
 
   /** Rows `lines` of analysis `analysis`'s text, each line as rows of `columns` characters at most

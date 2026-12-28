@@ -5,6 +5,7 @@ import { test, expect, type Page, type Locator } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { rowMiddle } from "./rows.ts";
 import { blockRows, layout, leaves, levelRows, partRows, range } from "../test/layout.ts";
+import { entry, openList } from "./shelf.ts";
 
 /** Records every tickwave-ready by element id, from before the page's own scripts run. */
 async function recordReady(page: Page): Promise<void> {
@@ -315,6 +316,7 @@ test("analog through the WASM path: the footer's strip, the overview blocks, the
   await page.mouse.click(xOf(1020), box.y + 40);
   await page.mouse.click(xOf(1060), box.y + 40);
   // From the export's own f32 volts, rounded to the millivolt: one code step is 2.49 mV.
+  await openList(view, "marks");
   const readout = view.locator(".readout");
   await expect(readout.locator(".line").first().locator(":scope > span").first()).toHaveText("A 1.020\u00a0\u00b5s");
   const values = (name: string) => readout.locator(".line", { hasText: name }).locator(":scope > span");
@@ -574,19 +576,20 @@ test.describe("the identify view", () => {
     const [left, right] = [box.x + PLOT, box.x + box.width - 12];
     await page.mouse.click(left, row);
     await page.mouse.click(right, row);
-    for (const word of ["A ", "B ", "Δt "]) await expect(readout).toContainText(word);
-    const between = (name: string) => readout.locator(".line", { hasText: `${name} from A to B` });
-    // 7643 rising SWCLK edges, so 7642 periods; SWDIO's too.
-    await expect(between("SWCLK")).toContainText("count 7,642");
-    for (const name of ["SWCLK", "SWDIO"]) for (const word of ["count", "min", "median", "max", "clock"]) await expect(between(name)).toContainText(word);
-    // The selection over the same span gives SWCLK's figures alike: with Shift, as a drag from a
-    // cursor moves it.
+    // A selection over the same span too: with Shift, as a drag from a cursor moves it.
     await page.keyboard.down("Shift");
     await page.mouse.move(left, row);
     await page.mouse.down();
     await page.mouse.move(right, row, { steps: 8 });
     await page.mouse.up();
     await page.keyboard.up("Shift");
+    await openList(view, "marks");
+    for (const word of ["A ", "B ", "Δt "]) await expect(readout).toContainText(word);
+    const between = (name: string) => readout.locator(".line", { hasText: `${name} from A to B` });
+    // 7643 rising SWCLK edges, so 7642 periods; SWDIO's too.
+    await expect(between("SWCLK")).toContainText("count 7,642");
+    for (const name of ["SWCLK", "SWDIO"]) for (const word of ["count", "min", "median", "max", "clock"]) await expect(between(name)).toContainText(word);
+    // The selection's figures of SWCLK are the same.
     const periods = readout.locator(".line", { hasText: "Periods of" });
     await expect(periods).toContainText("count 7,642");
     const figures = async (l: typeof periods) => {
@@ -596,7 +599,7 @@ test.describe("the identify view", () => {
     expect(await figures(between("SWCLK"))).toBe(await figures(periods));
     await plotOf(view).focus();
     await page.keyboard.press("Escape");
-    await expect(readout).toBeEmpty();
+    await expect(entry(view, "marks")).toHaveCount(0);
   });
 
   test("coming onto the time axis, the plot says a drag there selects, until the reader has selected there", async ({ page }) => {
@@ -635,6 +638,7 @@ test.describe("the identify view", () => {
     expect(detail.edges).toEqual({ SWCLK: 15286, SWDIO: 1874 });
     // 7643 rising SWCLK edges, so 7642 periods.
     expect(detail.periods.count).toBe(7642);
+    await openList(view, "marks");
     await expect(view.locator(".readout")).toContainText("15,286 edges");
     await expect(view.locator(".readout")).toContainText("1,874 edges");
     // For reading by eye: zoomed to the DPIDR read, a selection, two cursors, and the pointer on

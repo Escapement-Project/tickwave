@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { lostIn } from "../src/render/plot.ts";
+import { lostIn } from "../src/render/row-trace.ts";
 import type { Layer, Tile } from "../src/render/track.ts";
 import { channelExtent, endLosses, type AnalogChannel, type DigitalChannel, type Listed } from "../src/source.ts";
 

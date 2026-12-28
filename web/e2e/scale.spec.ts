@@ -3,6 +3,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { fromMenu } from "./menus.ts";
+import { entry } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html?open&src=fixtures/swd50-cut.tickwave";
 
@@ -94,7 +95,7 @@ test("a double click on a scale fits its values to what the view shows", async (
   const [bottom, top] = await labels(swclk);
   expect(top - bottom).toBeLessThan(1);
   expect(bottom).toBeGreaterThan(2);
-  await expect(view.locator(".readout")).toHaveText("");
+  await expect(entry(view, "marks")).toHaveCount(0);
 });
 
 test("a drag after a double click on a scale moves its values for as long as the button is held", async ({ page }) => {
@@ -149,7 +150,7 @@ test("with a scale focused, up and down move its values, plus and minus zoom the
   expect(fitted[0]).toBeGreaterThanOrEqual(-2);
   expect(fitted[1]).toBeLessThanOrEqual(6);
   expect(await win(view)).toEqual(window);
-  await expect(view.locator(".readout")).toHaveText("");
+  await expect(entry(view, "marks")).toHaveCount(0);
 });
 
 test("Ctrl or Cmd with the wheel over the traces still zooms along the capture, and the plain wheel over a scale says how to zoom it", async ({ page }) => {
@@ -249,7 +250,7 @@ test("zoomed in, a drag in an analog row moves along the capture and moves its v
   expect(bottom2).toBeGreaterThan(bottom);
   expect(top2).toBeGreaterThan(top);
   expect((await win(view)).start).toBeGreaterThan(window.start);
-  await expect(view.locator(".readout")).toHaveText("");
+  await expect(entry(view, "marks")).toHaveCount(0);
 });
 
 test("showing its whole range, an analog row's drag moves along the capture alone", async ({ page }) => {

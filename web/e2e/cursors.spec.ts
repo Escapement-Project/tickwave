@@ -4,6 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { openList } from "./shelf.ts";
 
 type View = HTMLElement & {
   settled(): Promise<void>;
@@ -74,6 +75,7 @@ test("a cursor is dragged by its rule to an edge of the row under the pointer, a
   await page.mouse.click(...(await at(view, 1010, "CLK")));
   await page.mouse.click(...(await at(view, 1020, "CLK")));
   expect(await cursors(view)).toEqual({ a: 1010, b: 1020 });
+  await openList(view, "marks");
   const window = await shown(view);
   // A's rule, held 2 px beside it, taken onto DAT near its edge at 1200: past B, which stays.
   const a = await at(view, 1010, "CLK");
@@ -122,6 +124,7 @@ test("each end of a dragged span goes to an edge near it, of the row it's on or 
     return [x + px, y];
   };
   await drag(page, await near(1010, "axis", -2), await near(1200, "axis", 4));
+  await openList(view, "marks");
   await expect(readout).toContainText(/Selection 1\.010\sms to 1\.200\sms/);
   // A period from its first edge to its last is whole.
   await page.keyboard.down("Shift");
@@ -145,6 +148,7 @@ test("each end of a dragged span goes to an edge near it, of the row it's on or 
 test("Escape puts a cursor being dragged back, and a drag beside a cursor pans as before", async ({ page }, info) => {
   const { view } = await open(page, info);
   await page.mouse.click(...(await at(view, 1010, "CLK")));
+  await openList(view, "marks");
   const [a, to] = [await at(view, 1010, "CLK"), await at(view, 1030, "CLK")];
   await drag(page, a, to, false);
   expect((await cursors(view)).a).toBe(1030);

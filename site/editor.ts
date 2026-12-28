@@ -727,7 +727,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   on(view, "tickwave-annotation" as keyof HTMLElementEventMap, ((e: CustomEvent<{ id: string }>) => {
     if (reading) named = e.detail.id;
     else if (panel.hidden || !choose(e.detail.id)) return;
-    // The form in sight has the note's text, so the view's panel stays put away.
+    // The form in sight has the note's text, so the view leaves its own shut.
     e.preventDefault();
   }) as (e: Event) => void);
 

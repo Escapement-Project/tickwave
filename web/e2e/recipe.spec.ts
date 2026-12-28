@@ -6,6 +6,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
+import { details } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
 /** The SWD capture with its sidecar's table, and a record of it. */
@@ -83,7 +84,7 @@ test("settled() waits for the tracks of a recipe set on an open view, however lo
   expect(await tracks.count()).toBe(1);
 });
 
-test("a recipe that changes the tracks keeps the selection where its analysis stays bound, and the panel open: an analysis added; and lets the selection go with its analysis left out", async ({ page }) => {
+test("a recipe that changes the tracks keeps the selection where its analysis stays bound, and what it was in sight: an analysis added; and lets the selection go with its analysis left out", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await page.evaluate(() => {
     const w = window as unknown as { items: unknown[] };
@@ -91,12 +92,12 @@ test("a recipe that changes the tracks keeps the selection where its analysis st
     document.querySelector("#v")!.addEventListener("tickwave-item", (e) => w.items.push((e as CustomEvent).detail));
   });
   const told = () => page.evaluate(() => (window as unknown as { items: ({ citation: string } | null)[] }).items.map((i) => i?.citation ?? null));
-  const panel = view.locator(".panel");
+  const shown = details(view);
   const text = await recipe(view);
   // The capture's first read selected, then ADIv5 added.
   await select(view, TRANSFER);
   await expect.poll(() => selected(view)).toBe(TRANSFER);
-  await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
+  await expect(shown.locator(".heading")).toHaveText(READ_LABEL);
   await setRecipe(view, text + ADI);
   await expect.poll(() => decoders(view)).toEqual([
     ["wire", "pass"],
@@ -104,18 +105,17 @@ test("a recipe that changes the tracks keeps the selection where its analysis st
   ]);
   await settled(view);
   expect(await selected(view)).toBe(TRANSFER);
-  await expect(panel).toBeVisible();
-  await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
+  await expect(shown).toBeVisible();
+  await expect(shown.locator(".heading")).toHaveText(READ_LABEL);
   // ADIv5's access of that read selected, then ADIv5 left out.
   await select(view, ACCESS);
   await expect.poll(() => selected(view)).toBe(ACCESS);
-  await expect(panel.locator(".heading")).toHaveText(ACCESS_LABEL);
+  await expect(shown.locator(".heading")).toHaveText(ACCESS_LABEL);
   await setRecipe(view, text);
   await expect.poll(() => decoders(view)).toEqual([["wire", "record"]]);
   await settled(view);
   expect(await selected(view)).toBeNull();
-  await expect(panel).toBeVisible();
-  await expect(panel.locator(".heading")).toHaveCount(0);
+  await expect(shown.locator(".heading")).toHaveCount(0);
   expect(await told()).toEqual([TRANSFER, ACCESS, null]);
 });
 
@@ -126,31 +126,31 @@ const IDR = 'settings = { idr = [-1, -1, -1, -1, 0x24770011] }\n';
 
 test("a selection kept across a decoder change is read again once the change has decoded the window: a reader added, a setting that changes its fields, and none where a change leaves no such item", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
-  const panel = view.locator(".panel");
+  const shown = details(view);
   const text = await recipe(view);
   // The first read, which no analysis reads yet; then ADIv5, whose access reads it.
   await select(view, TRANSFER);
-  await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
-  await expect(panel).not.toContainText(ACCESS_LABEL);
+  await expect(shown.locator(".heading")).toHaveText(READ_LABEL);
+  await expect(shown).not.toContainText(ACCESS_LABEL);
   await setRecipe(view, text + ADI);
   await expect.poll(() => decoders(view)).toHaveLength(2);
-  await expect(panel).toContainText(ACCESS_LABEL);
+  await expect(shown).toContainText(ACCESS_LABEL);
   expect(await selected(view)).toBe(TRANSFER);
   // An access of AP 4, and the setting that gives its class.
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(378_840_000, 378_900_000));
   await settled(view);
   await select(view, AP_READ);
-  await expect(panel.locator(".heading")).toHaveText("AP read 0x00 0x00080027");
+  await expect(shown.locator(".heading")).toHaveText("AP read 0x00 0x00080027");
   await setRecipe(view, text + ADI + IDR);
-  await expect(panel.locator(".heading")).toHaveText("AP read CSW 0x00080027");
-  await expect(panel).toContainText("MEM-AP");
+  await expect(shown.locator(".heading")).toHaveText("AP read CSW 0x00080027");
+  await expect(shown).toContainText("MEM-AP");
   expect(await selected(view)).toBe(AP_READ);
   // SWD bound afresh on its channels the other way round: it decodes no such access. The
-  // selection goes, and the panel says why.
+  // selection goes, and the shelf says why.
   const swapped = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWDIO", SWDIO = "SWCLK" }\n';
   await setRecipe(view, swapped + ADI + IDR);
   await expect.poll(() => selected(view)).toBeNull();
-  await expect(panel.locator(".note")).toHaveText("The change leaves no such item here.");
+  await expect(shown.locator(".note")).toHaveText("The change leaves no such item here.");
 });
 
 test("a view draws the window a change decodes ahead of the pass pale and dashed, its paint on SWDIO pale and dashed too, then exact", async ({ page }) => {

@@ -52,7 +52,7 @@ pub use escapement_tickwave_present::decoding::{
     AHEAD_AT_MOST, BindFailure, DecodeOptions, Reached, WINDOW_ITEMS_AT_MOST,
 };
 pub(crate) use escapement_tickwave_present::decoding::{
-    Asked, Change, Running, SpanFor, bring, tab_added, why_none_shown,
+    Asked, Change, Hit, Running, SearchFor, SpanFor, bring, tab_added, why_none_shown,
 };
 #[cfg(test)]
 pub(crate) use escapement_tickwave_present::decoding::{Chain, Lane, Listing, Record, cite};
@@ -870,7 +870,7 @@ fn work(
             }
             refused = taken.err();
         }
-        if *finds && r.errors().is_none() {
+        if *finds && r.search(SearchFor::Errors).is_none() {
             r.find_errors();
         }
         let drawn = r.after_step();
@@ -2268,9 +2268,9 @@ fn panel(
             .collect(),
         span_stopped: (state.panel.span.as_ref())
             .and_then(|s| r.stopped_before(s.lane, r.list_axis()?)),
-        finding: r.finding(),
+        finding: r.search(SearchFor::Find),
         find_line: &|rows| r.find_line(rows),
-        find_short: r.find_short(),
+        find_short: r.search_short(SearchFor::Find),
         beyond: selected
             .map(|(at, item)| beyond(r, state, at, item.start))
             .unwrap_or_default(),
@@ -2344,11 +2344,8 @@ fn panel_asked(
     let works = requests.find.is_some() || requests.span.is_some();
     if let Some(sought) = requests.find {
         match sought {
-            Some(Sought { query, lane, axis }) => {
-                let labels = r.lanes[lane].labels.clone();
-                state.panel.unsought = r.find_matches(lane, axis, query, labels).err();
-            }
-            None => r.drop_find(),
+            Some(Sought { query, lane, axis }) => r.find_matches(query, Some(lane), axis, vec![]),
+            None => r.drop_search(SearchFor::Find),
         }
         // Drawn again, for this frame's List is still the last find's.
         ctx.request_discard("the Find box asked for another find");
@@ -2383,9 +2380,12 @@ fn place(r: &Running, window: &Range<i64>, (k, id): (usize, ItemId)) -> Option<R
         .or_else(|| r.listed_store(k)?.items().get(&id))
         .map(|i| (i.start, i.end));
     let found = || {
-        let f = r.finding().filter(|f| f.lane() == k)?;
-        let m = f.found().iter().find(|m| m.id == id)?;
-        Some((m.start, m.end))
+        r.search(SearchFor::Find)?
+            .rows(None)
+            .find_map(|hit| match hit {
+                Hit::Item(lane, m) if (lane, m.id) == (k, id) => Some((m.start, m.end)),
+                _ => None,
+            })
     };
     let (start, end) = item.or_else(found).unwrap_or((id.anchor, None));
     Some(on_axis(&lane.map, start, end))

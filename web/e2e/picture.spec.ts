@@ -63,7 +63,7 @@ test("the plot is saved as it stands on the viewer's background, without the poi
   const box = (await view.locator(".plot").boundingBox())!;
   await page.mouse.click(box.x + box.width * 0.4, box.y + 40);
   await page.mouse.click(box.x + box.width * 0.7, box.y + 40);
-  await expect(view.locator(".readout")).toContainText("Δ");
+  await expect(view.locator('[part~="cursor-flag"]:visible')).toHaveCount(2);
   const plot = () => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".plot > canvas")!.toDataURL());
   // By keys the pointer stays on the row, which it lights.
   await page.mouse.move(1, 1);

@@ -1,0 +1,43 @@
+{
+  "about": "What a find makes of what a reader types: whether a text of its own, a note's words or a channel's name, holds it; and the tick it goes to where a time is typed, in a recording `length` ticks long, or null where it is text to look for.",
+  "tests": [
+    {
+      "name": "find: whether a note's words or a channel's name hold what is typed",
+      "rows": [
+        {"fn": "matches", "args": {"typed": "held", "text": "Button held"}, "expect": true},
+        {"fn": "matches", "args": {"typed": "BUTTON", "text": "Button held"}, "expect": true, "note": "In either case."},
+        {"fn": "matches", "args": {"typed": "butt", "text": "Button held"}, "expect": true, "note": "The start of a word."},
+        {"fn": "matches", "args": {"typed": "eld", "text": "Button held"}, "expect": false, "note": "Not the middle of one."},
+        {"fn": "matches", "args": {"typed": "button held", "text": "Button held"}, "expect": true},
+        {"fn": "matches", "args": {"typed": "held button", "text": "Button held"}, "expect": false, "note": "In the order they stand."},
+        {"fn": "matches", "args": {"typed": "button reset", "text": "Button held"}, "expect": false, "note": "All of it, not some."},
+        {"fn": "matches", "args": {"typed": "wire", "text": "test-wire-reset"}, "expect": true, "note": "A part of a word after its punctuation."},
+        {"fn": "matches", "args": {"typed": "held:", "text": "Button, held"}, "expect": true, "note": "The punctuation between words matches nothing."},
+        {"fn": "matches", "args": {"typed": "0x48", "text": "No answer from 0x0048"}, "expect": true, "note": "A hex number however many digits it is written with."},
+        {"fn": "matches", "args": {"typed": "0x4", "text": "No answer from 0x48"}, "expect": false, "note": "But not by its first digit."},
+        {"fn": "matches", "args": {"typed": "\"ton h\"", "text": "Button held"}, "expect": true, "note": "In quotes, the text as it stands."},
+        {"fn": "matches", "args": {"typed": "\"button\"", "text": "Button held"}, "expect": false, "note": "Its case too."},
+        {"fn": "matches", "args": {"typed": "sda", "text": "SDA"}, "expect": true},
+        {"fn": "matches", "args": {"typed": "", "text": "SDA"}, "expect": false, "note": "Nothing typed finds nothing."},
+        {"fn": "matches", "args": {"typed": " , ", "text": "a , b"}, "expect": false, "note": "No word in it."}
+      ]
+    },
+    {
+      "name": "find: a time typed with its unit is one to go to",
+      "rows": [
+        {"fn": "typed_time", "args": {"typed": "260.3 ms", "timebase": [1000000, 1], "length": 5000000}, "expect": 260300},
+        {"fn": "typed_time", "args": {"typed": "5s", "timebase": [1000000, 1], "length": 5000000}, "expect": 5000000, "note": "With no space, and the recording's very end."},
+        {"fn": "typed_time", "args": {"typed": " 2.5 us ", "timebase": [1000000, 1], "length": 5000000}, "expect": 3, "note": "To the nearest tick, half away from zero."},
+        {"fn": "typed_time", "args": {"typed": "0 s", "timebase": [1000000, 1], "length": 5000000}, "expect": 0},
+        {"fn": "typed_time", "args": {"typed": "260", "timebase": [1000000, 1], "length": 5000000}, "expect": null, "note": "A number alone is text: it may be a value."},
+        {"fn": "typed_time", "args": {"typed": "260.3", "timebase": [1000000, 1], "length": 5000000}, "expect": null},
+        {"fn": "typed_time", "args": {"typed": "0x260", "timebase": [1000000, 1], "length": 5000000}, "expect": null},
+        {"fn": "typed_time", "args": {"typed": "ms", "timebase": [1000000, 1], "length": 5000000}, "expect": null},
+        {"fn": "typed_time", "args": {"typed": "260 ms ok", "timebase": [1000000, 1], "length": 5000000}, "expect": null},
+        {"fn": "typed_time", "args": {"typed": "5.1 s", "timebase": [1000000, 1], "length": 5000000}, "expect": null, "note": "Past the recording's end."},
+        {"fn": "typed_time", "args": {"typed": "-1 ms", "timebase": [1000000, 1], "length": 5000000}, "expect": null, "note": "Before its start."},
+        {"fn": "typed_time", "args": {"typed": "", "timebase": [1000000, 1], "length": 5000000}, "expect": null}
+      ]
+    }
+  ]
+}

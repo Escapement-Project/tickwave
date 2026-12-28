@@ -5,6 +5,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { fromPageMenu, menuButton, menuItems, pick as pickFrom, pickerButton, pickerField, pickerOptions } from "./menus.ts";
+import { details, entry } from "./shelf.ts";
 
 const SITE = "/dist/site/";
 const IDENTIFY = `${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`;
@@ -262,7 +263,7 @@ test("on a recording with no sidecar, the lane the editor adds takes a click as 
   // The lane under the axis, empty: a click there places cursor A.
   const box = (await view.locator(".plot").boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + 30);
-  await expect(view.locator(".readout")).toContainText("A ");
+  await expect(entry(view, "marks")).toBeVisible();
   await select(page, view, 0.3, 0.6);
   await page.getByRole("button", { name: "New annotation" }).click();
   await page.locator("#note-label").fill("A burst of clocks");
@@ -480,7 +481,7 @@ test("a label clicked while the editor reads its sidecar is the one it opens on"
   await expect(page.locator("#note-title")).toHaveText(id);
 });
 
-test("a label clicked on the plot while editing fills the form and leaves the page where it is: the panel shows its text where the form is out of sight, and else the form takes the focus", async ({ page }) => {
+test("a label clicked on the plot while editing fills the form and leaves the page where it is: the shelf shows its text where the form is out of sight, and else the form takes the focus", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 600 });
   const note = `${SIDECAR.slice(0, SIDECAR.indexOf("[["))}[[annotation]]\nid = "attach"\nstart = "376.719436 ms"\nend = "377.140560 ms"\nlabel = "The attach"\ntext = "Where the probe takes hold of the target."\n`;
   await page.route("**/fixtures/identify-swd.annotations.toml", (route) => route.fulfill({ contentType: "text/plain", body: note }));
@@ -505,7 +506,7 @@ test("a label clicked on the plot while editing fills the form and leaves the pa
     await expect(title).toHaveText("attach");
     expect(await page.evaluate(() => scrollY)).toBe(before);
     if (seen) await expect(label).toBeFocused();
-    else await expect(view.locator(".panel-open")).toHaveAttribute("aria-expanded", "true");
+    else await expect(details(view).locator(".words")).toHaveText("Where the probe takes hold of the target.");
   }
 });
 

@@ -8,7 +8,8 @@ use crate::decode::{Chain, Listing, SpanFor};
 use crate::viewer::RETRY;
 use escapement_tickwave_decode::citation;
 use escapement_tickwave_decoders::swd::TURNAROUND;
-use escapement_tickwave_present::find::Query;
+use escapement_tickwave_present::decoding::{Hit, SearchFor};
+use escapement_tickwave_present::find::{Match, Query};
 use escapement_tickwave_view::Bytes;
 use std::sync::{Mutex, mpsc};
 
@@ -382,17 +383,18 @@ fn a_frame_waits_for_no_read_of_what_it_asked_for() {
     with(&d, |r| r.list_span(SpanFor::List, 0, list).map(drop)).unwrap();
     d.wake();
     let list_reads = free_through(&d, &gate, |r| r.listed() == Some(Listing::Listed));
-    let query = || Query::parse("read").unwrap();
+    let query = Query::parse("read").unwrap();
     with(&d, |r| {
-        let labels = r.lanes[0].labels.clone();
-        r.find_matches(0, at[300]..at[400], query(), labels)
-    })
-    .unwrap();
+        r.find_matches(query, Some(0), at[300]..at[400], vec![])
+    });
     d.wake();
-    let find_reads = free_through(&d, &gate, |r| r.finding().unwrap().over());
+    let find_reads = free_through(&d, &gate, |r| r.search(SearchFor::Find).unwrap().over());
     let anchor = with(&d, |r| {
-        let cited = r.finding().unwrap().found()[0].id;
-        let cited = citation("swd", &r.lanes[0].schema, &cited);
+        let first = r.search(SearchFor::Find).unwrap().rows(None).next();
+        let Some(Hit::Item(_, Match { id: cited, .. })) = first else {
+            panic!("nothing found")
+        };
+        let cited = citation("swd", &r.lanes[0].schema, cited);
         r.request_citation(&cited).unwrap();
         cited
     });

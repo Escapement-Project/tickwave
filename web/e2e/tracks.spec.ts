@@ -9,6 +9,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { traceMiddle, unfold } from "./rows.ts";
+import { details } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
 const RECORD = "fixtures/decoding.record.tickwave";
@@ -314,7 +315,7 @@ test("zoomed out, the sessions' track draws the session's box and label, from th
     expect(y, `${from}: the pointer on the session's box`).toBeLessThan(box.y + box.height);
     await page.mouse.click(x, y);
     await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation), from).toBe(SESSION.citation);
-    await expect(view.locator(".panel .when"), from).toHaveText(/^377\.094557\sms for 12\.664572\sms$/);
+    await expect(details(view).locator(".when"), from).toHaveText(/^377\.094557\sms for 12\.664572\sms$/);
   }
 });
 
@@ -631,8 +632,7 @@ test("the pointer washes the box it is on without a plot draw, and a click selec
       return clear.apply(this, a);
     };
   });
-  // The panel the click opens under the rows, so the plot keeps its width and the outline its place.
-  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("--tickwave-panel-beside: none")}`);
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const box = await canvasBox(view);
   const x = await xOf(view, 377_120_000);
   const top = await trackTop(view);

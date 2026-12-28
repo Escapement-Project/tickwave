@@ -110,7 +110,7 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .side > .editor { border-top: 0; padding: 0; margin: 0; }
 .side > .settings > h2:first-child, .side > .editor > h2:first-child { margin-top: 0; }
 /* With the room for it, the recording takes the window: the lists stand beside it, and rows that
-   don't fit scroll between the view's toolbar and its readout. */
+   don't fit scroll between the view's toolbar and its foot. */
 @media (min-width: 901px) and (min-height: 480px) {
   .opened main.wrap { flex: none; height: calc(100dvh - var(--header)); }
   .opened footer { display: none; }
@@ -120,9 +120,6 @@ button.primary:hover, .button:hover { background: var(--wash); }
   .found { grid-column: 1 / -1; }
   .opened #view { grid-row: 2; min-width: 0; overflow: auto; border-bottom: 0; display: grid; grid-template-rows: minmax(0, 1fr); --tickwave-toolbar-top: 0px; }
   .opened tickwave-view { --tickwave-toolbar-top: 0px; min-width: 0; }
-  /* Stuck at the foot of what scrolls, so with nothing under it: it would move by that. */
-  .opened tickwave-view::part(viewer) { padding-bottom: 0; }
-  .opened tickwave-view::part(readout) { position: sticky; bottom: 0; z-index: 1; padding-bottom: 8px; background: var(--surface); }
   .side { grid-row: 2; box-sizing: border-box; width: clamp(360px, 32vw, 520px); overflow: auto; background: var(--surface); border: solid var(--hair); border-width: 1px 0 0 1px; }
 }
 @media print { .opened main.wrap { height: auto; } .opened #view, .opened .side { overflow: visible; } .bar { display: none; } }
@@ -155,13 +152,13 @@ button.primary:hover, .button:hover { background: var(--wash); }
 html:not(.js) .needs-script { display: none; }
 tickwave-view { margin: 12px 0; }
 /* An open view the page holds the room of, so nothing below it moves as it loads: its summary from
-   the slotted title and facts, and under it, room for the toolbar, the strip, the axis, the rows, the readout's
-   line and the viewer's padding, as SWCLK and SWDIO lay out, their names beside them or, in a view
+   the slotted title and facts, and under it, room for the toolbar, the strip, the axis, the rows, the
+   button under them and the foot, as SWCLK and SWDIO lay out, their names beside them or, in a view
    under 640 px wide, over them. Before tickwave.js defines it, a margin
    holds that room; once it is defined, a floor under its viewer does, until it has first drawn
    (site.ts adds .laid), as a floor left in place would stretch a row the reader shortens. */
-.held { --held: 295px; }
-@media (max-width: 696px) { .held { --held: 335px; } }
+.held { --held: 340px; }
+@media (max-width: 696px) { .held { --held: 400px; } }
 .js tickwave-view.held:not(:defined) { margin-bottom: calc(12px + var(--held)); }
 .js tickwave-view.held:not(.laid)::part(viewer) { min-height: var(--held); }
 /* The overview cites a capture whose probe it does not name: probe-driven lines in secondary ink,

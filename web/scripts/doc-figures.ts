@@ -308,7 +308,7 @@ async function gettingStarted(page: Page, face: Face): Promise<void> {
     await page.waitForTimeout(1500);
   });
 
-  // The first transfer selected: the panel's Selected tab. The zoom's tracks drawn first, so the
+  // The first transfer selected: the shelf shows it. The zoom's tracks drawn first, so the
   // click lands on the transfer's box.
   await settled(view);
   const first = await xOf(view, 377_094_557 + 20_000);
@@ -319,8 +319,7 @@ async function gettingStarted(page: Page, face: Face): Promise<void> {
   if (item?.citation !== "swd/transfer/377095057") fail(`the first transfer's citation is ${item?.citation}`);
   if (!item.label.startsWith("Read DP 0x00: OK, 0x6BA02477")) fail(`the first transfer reads "${item.label}"`);
   await page.mouse.move(5, 5);
-  const panel = view.locator('[part~="panel"]');
-  await panel.evaluate((e) => e.scrollIntoView({ block: "end" }));
+  await view.locator('[part~="shelf"]').evaluate((e) => e.scrollIntoView({ block: "end" }));
   await page.waitForTimeout(300);
   await still(page, viewer, f("selected"));
 
@@ -445,7 +444,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
   if (traces.join() !== "V5,V3,V1") fail(`the rails' row reads ${JSON.stringify(traces)}, not V5, V3 and V1 a line each`);
   await still(page, page.locator("#view"), f("overlaid"), 0, true);
 
-  // A span dragged along the time axis, and the readout under the view.
+  // A span dragged along the time axis, and what the shelf then lists of it.
   view = await openPage(page, "src=fixtures/identify-swd.tickwave");
   await setWindow(view, 377_100_000, 377_140_000);
   await settled(view);
@@ -458,9 +457,9 @@ async function viewer(page: Page, face: Face): Promise<void> {
   };
   await clip(page, below, f("span", "mp4"), async () => {
     const plotBox = await boxOf(view.locator(".plot"));
-    const axisY = plotBox.y + plotBox.height - 8;
+    const axisY = plotBox.y + 8;
     const [from, to] = [await xOf(view, 377_104_000), await xOf(view, 377_134_000)];
-    await page.mouse.move(from - 60, axisY - 50, { steps: 1 });
+    await page.mouse.move(from - 60, axisY + 50, { steps: 1 });
     await page.mouse.move(from, axisY, { steps: 12 });
     await page.waitForTimeout(900);
     const hint = await view.locator('[part="hint"]').innerText();
@@ -472,10 +471,10 @@ async function viewer(page: Page, face: Face): Promise<void> {
     await page.mouse.move(10, axisY + 60, { steps: 6 });
     await page.waitForTimeout(800);
   });
-  const readout = await view.locator('[part="readout"]').innerText();
+  await entry(view, "marks").click();
+  await view.locator('[part~="readout"]').getByText("clock").first().waitFor();
+  const readout = await view.locator('[part~="readout"]').innerText();
   for (const word of ["Selection", "SWCLK", "edges", "count", "median", "clock", "mean of"]) if (!readout.includes(word)) fail(`a span's readout reads "${readout}", without "${word}"`);
-  const readoutBox = await boxOf(view.locator('[part="readout"]')), shown = await below();
-  if (readoutBox.y + readoutBox.height > shown.y + shown.height) fail("the span's clip ends above the readout's foot");
 
   // The SWD example with its sidecar: annotations over the probe attaching, SWDIO in who drives it,
   // the roles' key and the stepper.
@@ -500,7 +499,7 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await view.evaluate((v) => v.scrollIntoView({ block: "start" }));
   {
     const plotBox = await boxOf(view.locator(".plot"));
-    const axisY = plotBox.y + plotBox.height - 8;
+    const axisY = plotBox.y + 8;
     await page.mouse.move(await xOf(view, 377_094_557), axisY);
     await page.mouse.down();
     await page.mouse.move(await xOf(view, 377_140_560), axisY, { steps: 10 });
@@ -538,23 +537,23 @@ async function viewer(page: Page, face: Face): Promise<void> {
   await still(page, dialog, f("dialog"));
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 
-  // ADIv5 added on SWD, and the panel's List: the analysis, the window, and the kinds.
+  // ADIv5 added on SWD, and SWD's list: the foot's entries, the window, and the kinds.
   await view.locator('[part~="toolbar-menu-button"]').click();
   await view.getByRole("menuitem", { name: "Add decoder…" }).click();
   await dialog.locator("input.find").fill("adiv5");
   await dialog.locator("[role=option]").filter({ hasText: /^ADIv5 on SWD$/ }).click();
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await decoded(view);
-  await view.locator(".panel-open").click();
-  await view.getByRole("tab", { name: "List" }).click();
-  const kinds = view.locator('[part~="panel"] button').filter({ hasText: /^(Kinds|Marked): / });
+  const names = await view.locator('[part~="foot-button"][data-key^="decoder "] .name').allInnerTexts();
+  if (names.join() !== "SWD,ADIv5") fail(`the foot's decoders are ${JSON.stringify(names)}, not SWD and ADIv5`);
+  await view.locator('[part~="foot-button"][data-key^="decoder "]').first().click();
+  const kinds = view.locator('[part~="list-kinds"]');
   await kinds.waitFor();
-  if (!/^Kinds: (all \d+|\d+ of \d+)( ▾)?$/.test(await kinds.innerText())) fail(`the List's kinds button reads "${await kinds.innerText()}"`);
-  const analyses = await view.locator('[part~="panel"] select').first().locator("option").allTextContents();
-  if (analyses.join() !== "SWD,ADIv5") fail(`the List's first dropdown offers ${JSON.stringify(analyses)}, not SWD and ADIv5`);
-  if ((await view.locator('[part~="panel"] select').nth(1).locator("option", { hasText: "the window" }).count()) !== 1) fail("the List's second dropdown offers no window to list");
+  const offered = await kinds.locator("option").allTextContents();
+  if (offered[0] !== "transfers" || offered.at(-1) !== "all kinds") fail(`SWD's list offers ${JSON.stringify(offered)}, not transfers first and all kinds last`);
+  if ((await view.locator('[part~="list"]').getByRole("button", { name: "this window" }).count()) !== 1) fail("the list offers no window to list");
   await page.waitForTimeout(500);
-  await still(page, view.locator('[part~="panel"]'), f("list"));
+  await still(page, view.locator('[part~="shelf"]'), f("list"));
 
   await persistenceViews(page, f);
 }
@@ -580,10 +579,12 @@ async function ownRecording(page: Page, name: string, id: string, tables: string
   return view;
 }
 
-/** The view's window alone, with nothing selected and the panel away. */
+/** Selects nothing, which shuts the shelf where no list is open in it. */
+const deselect = (view: Locator) => view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
+
+/** The view's window alone, with nothing selected and the shelf shut. */
 async function windowOnly(page: Page, view: Locator, start: number, end: number, file: string): Promise<void> {
-  await view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
-  if (await view.locator('[part~="panel"]').isVisible()) await view.locator(".panel-open").click();
+  await deselect(view);
   await setWindow(view, start, end);
   await settled(view);
   await still(page, page.locator("#view"), file);
@@ -631,17 +632,26 @@ function quoted(words: string): void {
   if (!doc.includes(`"${words}`)) fail(`the decoders' doc doesn't quote "${words}"`);
 }
 
-/** Selects the item `citation` names, and gives the panel's Selected tab as it reads it. */
+/** Selects the item `citation` names, and gives what the shelf says of it. */
 async function selected(view: Locator, citation: string): Promise<string> {
   await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), citation);
   await view.page().waitForFunction(([v, c]) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation === c, [await view.elementHandle(), citation] as const, { timeout: 10_000 });
-  const panel = view.locator('[part~="panel"]');
-  if (!(await panel.isVisible())) await view.locator(".panel-open").click();
+  const details = view.locator('[part~="details"]');
+  await details.waitFor();
   await settled(view);
-  return (await panel.innerText()).replace(/\s+/g, " ");
+  return (await details.innerText()).replace(/\s+/g, " ");
 }
 
-/** Stops unless Selected says each of `words` of the item `citation` names, and the doc quotes it. */
+/** The foot's entry `key`: marks, or a decoder's by its id. */
+const entry = (view: Locator, key: string) => view.locator(`[part~="foot-button"][data-key="${key}"]`);
+
+/** Opens analysis `id`'s list on the text its kinds name `named`. */
+async function listLines(view: Locator, id: string, named: string): Promise<void> {
+  await entry(view, `decoder ${id}`).click();
+  await view.locator('[part~="list-kinds"]').selectOption({ label: named });
+}
+
+/** Stops unless the shelf says each of `words` of the item `citation` names, and the doc quotes it. */
 async function says(view: Locator, citation: string, ...words: string[]): Promise<void> {
   const text = await selected(view, citation);
   for (const w of words) {
@@ -670,6 +680,7 @@ async function uart(page: Page, f: (name: string) => string): Promise<void> {
 
   /** Changes the settings of UART `c` in its dialog. */
   const change = async (c: string, rate: string, measure: boolean): Promise<void> => {
+    await deselect(view);
     await view.locator(".track-name > button.name").and(view.getByRole("button", { name: `UART ${c}`, exact: true })).click();
     await dialog.waitFor();
     await dialog.getByLabel("Baud rate", { exact: true }).fill(rate);
@@ -690,9 +701,8 @@ async function uart(page: Page, f: (name: string) => string): Promise<void> {
   await change("TX", "115200", false);
   await change("RX", "115200", false);
 
-  // Both lines at once, the wrong byte among them, with nothing selected and the panel away.
-  await view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
-  await view.locator(".panel-open").click();
+  // Both lines at once, the wrong byte among them, with nothing selected and the shelf shut.
+  await deselect(view);
   await setWindow(view, 1_470_000, 2_330_000);
   await settled(view);
   await still(page, page.locator("#view"), f("uart"));
@@ -722,8 +732,7 @@ inputs = { line = "TX" }
     const text = await selected(view, `uart/byte/${at}`);
     if (!text.includes(reads) || text.includes(doubt) !== marked) fail(`the byte at ${at} reads "${text}", not ${reads}, ${marked ? "marked" : "with its start known"}`);
   }
-  await view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
-  await view.locator(".panel-open").click();
+  await deselect(view);
   await setWindow(view, 0, 1_900_000);
   await settled(view);
   await still(page, page.locator("#view"), f("uart-marked"));
@@ -754,12 +763,13 @@ async function i2c(page: Page, f: (name: string) => string): Promise<void> {
   await says(view, "i2c/short-pulses/890600", "Short pulses ignored");
   const place = await selected(view, "i2c/byte/891250");
   if (!place.includes("0xEE, NACK") || !place.includes("place 2")) fail(`the byte refused reads "${place}"`);
-  await view.getByRole("tab", { name: "Text", exact: true }).click();
-  await view.locator('[part~="panel"]').getByText("\\x00hello from 0x50\\n").waitFor();
-  await view.getByRole("tab", { name: "Selected", exact: true }).click();
+  await listLines(view, "i2c", "lines");
+  await view.locator('[part~="list"]').getByText("\\x00hello from 0x50\\n").first().waitFor();
+  await entry(view, "decoder i2c").click();
 
   // With every edge counted, the short pulse is a clock.
   const pulses = async (time: string) => {
+    await deselect(view);
     await view.locator(".track-name > button.name").click();
     await dialog.getByLabel("Ignore pulses shorter than", { exact: true }).fill(time);
     await save.click();
@@ -771,9 +781,8 @@ async function i2c(page: Page, f: (name: string) => string): Promise<void> {
   if (!counted.includes("0xF7, ACK")) fail(`with every edge counted, the byte refused reads "${counted}"`);
   await pulses("50 ns");
 
-  // Each figure with nothing selected and the panel away.
-  await view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
-  await view.locator(".panel-open").click();
+  // Each figure with nothing selected and the shelf shut.
+  await deselect(view);
   for (const [name, start, end] of [["i2c", 565_000, 790_000], ["i2c-notes", 790_000, 922_000]] as const) {
     await setWindow(view, start, end);
     await settled(view);
@@ -802,25 +811,25 @@ async function spi(page: Page, f: (name: string) => string): Promise<void> {
   await says(view, "spi/mode/10000", "Mode 0, measured");
   await says(view, "spi/transaction/13700", "0x03, 22 bytes");
   await says(view, "spi/transaction/31800", "0xEB, 23 bytes");
+  await deselect(view);
   await view.locator(".track-name > button.name").click();
   await dialog.getByRole("combobox", { name: "Mode", exact: true }).selectOption("1");
   await save.click();
   await dialog.waitFor({ state: "hidden" });
   await decoded(view);
   await says(view, "spi/mode/10000", "Mode 1, given; the data fits mode 0");
+  await deselect(view);
   await view.locator(".track-name > button.name").click();
   await dialog.getByRole("combobox", { name: "Mode", exact: true }).selectOption("measured");
   await save.click();
   await dialog.waitFor({ state: "hidden" });
   await decoded(view);
-  await view.getByRole("tab", { name: "Text", exact: true }).click();
-  await view.locator('[part~="panel"]').getByRole("combobox", { name: "Analysis", exact: true }).selectOption({ label: "SPI, miso" });
-  quoted("SPI, miso");
-  await view.locator('[part~="panel"]').getByText("hello from flash\\n").waitFor();
-  await view.getByRole("tab", { name: "Selected", exact: true }).click();
+  await listLines(view, "spi", "lines of miso");
+  quoted("lines of miso");
+  await view.locator('[part~="list"]').getByText("hello from flash\\n").first().waitFor();
+  await entry(view, "decoder spi").click();
 
-  await view.evaluate((v) => void ((v as unknown as { selectedItem: null }).selectedItem = null));
-  await view.locator(".panel-open").click();
+  await deselect(view);
   for (const [name, start, end] of [["spi", 9_700, 15_600], ["spi-wide", 31_500, 35_000]] as const) {
     await setWindow(view, start, end);
     await settled(view);
@@ -861,7 +870,7 @@ async function persistenceViews(page: Page, f: (name: string, ext?: string) => s
   await page.evaluate(() => scrollTo(0, 0));
   await unfocus(page);
   await hintGone(page);
-  const height = (await boxOf(view.locator(".plot"))).height;
+  const height = (await boxOf(view.locator(".scroll"))).height;
   // The bar, which holds the dropdown, and the view under it.
   const region = async () => {
     const [b, v] = [await boxOf(page.locator(".bar:has(#bar-open)")), await boxOf(page.locator("#view"))];
@@ -891,7 +900,7 @@ async function persistenceViews(page: Page, f: (name: string, ext?: string) => s
     await page.mouse.move(x + 40, y + 200, { steps: 8 });
   });
   if ((await view.getAttribute("persistence")) !== id) fail(`choosing "${label}" sets the view's persistence to ${await view.getAttribute("persistence")}`);
-  if ((await boxOf(view.locator(".plot"))).height !== height) fail("the plot's height changes as the persistence view takes the timeline's place");
+  if ((await boxOf(view.locator(".scroll"))).height !== height) fail("the plot's height changes as the persistence view takes the timeline's place");
   const shared = new URL((await page.locator("#share a").getAttribute("href"))!).searchParams.get("persistence");
   if (shared !== id) fail(`the link to share names persistence ${shared}`);
 
@@ -1020,9 +1029,9 @@ async function workedExample(page: Page, face: Face): Promise<void> {
   if ((await selected()) !== "cjtag/frame/28412491163") fail(`the view opens with ${await selected()} selected`);
   const { start, end } = await view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
   if (Math.round(end - start) !== 192) fail(`the view opens ${end - start} ticks wide, not 192 ns`);
-  const panel = view.locator('[part~="panel"]');
-  const said = await panel.innerText();
-  for (const quote of ["3 packets", "28.412491163 s for 128 ns"]) if (!said.replace(/\s+/g, " ").includes(quote)) fail(`the panel opens without "${quote}": ${JSON.stringify(said)}`);
+  const details = view.locator('[part~="details"]');
+  const said = await details.innerText();
+  for (const quote of ["3 packets", "28.412491163 s for 128 ns"]) if (!said.replace(/\s+/g, " ").includes(quote)) fail(`the shelf opens without "${quote}": ${JSON.stringify(said)}`);
   const line = view.locator('[part="record-line"]');
   if (await line.isVisible()) fail(`the view opens saying "${await line.innerText()}" over the plot`);
   await still(page, page.locator("#view"), f("opened"));
@@ -1044,8 +1053,8 @@ async function workedExample(page: Page, face: Face): Promise<void> {
   await line.waitFor();
   await settled(view);
   const checkFrame = async () => {
-    if ((await selected()) !== "cjtag/frame/28412491163" || !(await panel.innerText()).includes("3 packets")) {
-      fail("the panel lost the selected frame");
+    if ((await selected()) !== "cjtag/frame/28412491163" || !(await details.innerText()).includes("3 packets")) {
+      fail("the shelf lost the selected frame");
     }
   };
   await checkFrame();

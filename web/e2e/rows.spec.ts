@@ -1,6 +1,7 @@
 // Row heights the reader sets through each row's handle, on e2e/pages/view.html.
 
 import { test, expect, type Locator } from "@playwright/test";
+import { entry } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
 
@@ -33,7 +34,7 @@ test("a row's handle sets its height from the keys, within its limits, and the v
   // Enter puts the default back, and places no cursor.
   await page.keyboard.press("Enter");
   await expect(swclk).toHaveAttribute("aria-valuenow", "28");
-  await expect(view.locator(".readout")).toHaveText("");
+  await expect(entry(view, "marks")).toHaveCount(0);
   await expect.poll(() => height(view)).toBe(before);
   await expect(handles.nth(1)).toHaveAttribute("aria-valuenow", "28");
 });
@@ -52,7 +53,7 @@ test("dragging a handle sets its row's height without panning or placing a curso
   await page.mouse.up();
   await expect(swclk).toHaveAttribute("aria-valuenow", "58");
   expect(await view.evaluate((v) => (v as HTMLElement & { window: unknown }).window)).toEqual(window);
-  await expect(view.locator(".readout")).toHaveText("");
+  await expect(entry(view, "marks")).toHaveCount(0);
   await swclk.dblclick();
   await expect(swclk).toHaveAttribute("aria-valuenow", "28");
 });

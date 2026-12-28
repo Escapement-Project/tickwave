@@ -1,6 +1,6 @@
 //! A capture's errors, as the whole recording over the rows and a decoder's counted row mark them.
 
-use escapement_tickwave_present::decoding::Running;
+use escapement_tickwave_present::decoding::{Hit, Running, SearchFor};
 
 /// Where the errors found so far are, in axis ticks, in order. A decode that takes another's place,
 /// as a growing recording is read again, looks for them from the start: past where it has come, the
@@ -27,8 +27,10 @@ struct Before {
 impl Errors {
     /// Takes in what `r`, run `run`, has found since.
     pub(super) fn take_in(&mut self, r: &Running, run: u64) {
-        let Some(e) = r.errors() else { return };
-        let of = (run, e.found().len(), e.through());
+        let Some(e) = r.search(SearchFor::Errors) else {
+            return;
+        };
+        let of = (run, e.count(), e.through());
         if self.of == Some(of) {
             return;
         }
@@ -39,9 +41,10 @@ impl Errors {
             self.before = (lanes.len() == r.lanes.len()).then_some(Before { lanes, to });
         }
         let mut lanes = vec![vec![]; r.lanes.len()];
-        for found in e.found() {
-            let at = r.lanes[found.lane].map.axis_saturating(found.item.start);
-            lanes[found.lane].push(at);
+        for hit in e.rows(None) {
+            if let Hit::Item(k, m) = hit {
+                lanes[k].push(r.lanes[k].map.axis_saturating(m.start));
+            }
         }
         let mut through = e.through();
         self.before = self.before.take().filter(|b| !e.over() && b.to > through);

@@ -1,0 +1,64 @@
+// The marks the view's foot and lists stand beside their words, drawn in the text's colour.
+
+const PATHS = {
+  find: "M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9zM10.4 10.4 14 14",
+  errors: "M4 4l8 8M12 4l-8 8",
+  close: "M4 4l8 8M12 4l-8 8",
+  stopped: "M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2zM5.2 8h5.6",
+  notes: "M2.5 3h11v7.5H8.2L5 13.4v-2.9H2.5z",
+  marks: "M1.8 5.5h12.4v5H1.8zM4.9 5.5v2M8 5.5v2.8M11.1 5.5v2",
+  i2c: "M1.5 6.5H4v-4h3.5v4H11v-4h3.5M1.5 13.5h5.2v-4h5v4h2.8",
+  spi: "M4.8 2.8h6.4v10.4H4.8zM2.2 5.2h2.6M2.2 8h2.6M2.2 10.8h2.6M11.2 5.2h2.6M11.2 8h2.6M11.2 10.8h2.6",
+  console: "M2.8 4 6.5 7.8 2.8 11.6M8 12h5.2",
+  port: "M1.8 8h3.4M10.8 8h3.4M8 5.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 0 0 0-5.6z",
+  scan: "M2 5.2h9.4M8.8 2.6l2.6 2.6-2.6 2.6M14 10.8H4.6M7.2 8.2l-2.6 2.6 2.6 2.6",
+  mem: "M3 2.5h10v11H3zM3 6.2h10M3 9.8h10M6.4 2.5v11",
+  stack: "M8 2.2 14 5.2 8 8.2 2 5.2zM2.4 8 8 10.8 13.6 8M2.4 10.8 8 13.6l5.6-2.8",
+  wave: "M1.5 11.5H5v-7h5v7h4.5",
+  clock: "M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2zM8 5v3.2l2.2 1.4",
+  sliders: "M2 5h6M12.5 5H14M2 11h1.5M8 11h6M10.2 6.9a1.9 1.9 0 1 0 0-3.8a1.9 1.9 0 0 0 0 3.8zM5.8 12.9a1.9 1.9 0 1 0 0-3.8a1.9 1.9 0 0 0 0 3.8z",
+  copy: "M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3",
+  save: "M8 2.2v7.6M4.8 6.8 8 10l3.2-3.2M2.8 13.4h10.4",
+  text: "M3 4.6V3h10v1.6M8 3v10M6 13h4",
+  left: "M9.8 4 6 8l3.8 4",
+  right: "M6.2 4 10 8l-3.8 4",
+  down: "M4 6.2 8 10l4-3.8",
+  plus: "M8 3v10M3 8h10",
+} as const;
+
+export type IconName = keyof typeof PATHS;
+
+export const ICON_CSS = `.ic { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+`;
+
+const SVG = "http://www.w3.org/2000/svg";
+
+export function icon(name: IconName): SVGSVGElement {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("ic");
+  const path = document.createElementNS(SVG, "path");
+  path.setAttribute("d", PATHS[name]);
+  svg.append(path);
+  return svg;
+}
+
+const DECODERS: Readonly<Record<string, IconName>> = { i2c: "i2c", smbus: "i2c", spi: "spi", uart: "console", swd: "port", jtag: "scan", cjtag: "scan", "mem-ap": "mem" };
+
+/** The mark of a decoder, by its name: one of its own, else whether it reads a wire or another
+ * decoder. */
+export const decoderIcon = (decoder: string, reads: boolean): IconName => DECODERS[decoder] ?? (reads ? "stack" : "wave");
+
+/** A button that is its mark, named for assistive tech and on hover. */
+export function iconButton(name: IconName, says: string, key: string, press: () => void): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "sq";
+  b.dataset.key = key;
+  b.title = says;
+  b.setAttribute("aria-label", says);
+  b.append(icon(name));
+  b.addEventListener("click", press);
+  return b;
+}

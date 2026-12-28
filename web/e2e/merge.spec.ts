@@ -16,6 +16,7 @@ async function ready(page: Page, query = ""): Promise<Locator> {
 }
 
 async function drag(page: Page, el: Locator, dx: number, dy = 0): Promise<void> {
+  await el.scrollIntoViewIfNeeded();
   const b = (await el.boundingBox())!;
   const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
   await page.mouse.move(x, y);

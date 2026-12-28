@@ -8,7 +8,7 @@
 // persistence view's fold runs beside them over the same bytes, in slices of its own, fed by its
 // view's decode session where it needs decoded items.
 
-import init, { DecodeFile, Decoders, DecodeSession, PersistSession, rank } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
+import init, { DecodeFile, Decoders, DecodeSession, PersistSession, matches, rank, typedTime } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
 import { aborted, named, RETRY_MS } from "../source.ts";
 import "./external.ts";
 import { Posted } from "./posted.ts";
@@ -28,18 +28,22 @@ import {
   type Fetched,
   type Errors,
   type Finding,
+  type FootEntry,
   type FoundPage,
   type FromDecodeWorker,
   type SessionLane,
   type PersistState,
   type ListPage,
+  type RowsOf,
   type Progress,
   type Ranked,
   type RecordLine,
   type SpanListed,
   type Stretch,
+  type Tally,
   type TextPage,
   type ToDecodeWorker,
+  type TypedOf,
 } from "./protocol.ts";
 
 // A worker's own global, which the page's DOM types leave out.
@@ -299,7 +303,9 @@ interface Open extends Reader {
   closed: boolean;
   waiters: Set<Waiter>;
   pushedAt: number;
-  pushed: { progress: string; line: string; listing: string; finding: string; errors: string; analyses: string };
+  pushed: { progress: string; line: string; listing: string; finding: string; errors: string; analyses: string; foot: string };
+  /** What the page's foot was last asked with. */
+  foot: { readonly notes: number; readonly mayWrite: boolean } | null;
   /** Stops the wait for the List's span asked for last: a later one lets it go. */
   listed: AbortController | null;
   last: Fetched["lastWindow"];
@@ -685,7 +691,8 @@ function openOver(key: string, store: Store, shared: Shared, session: DecodeSess
     closed: false,
     waiters: new Set(),
     pushedAt: -Infinity,
-    pushed: { progress: "", line: "", listing: "null", finding: "null", errors: "null", analyses: "" },
+    pushed: { progress: "", line: "", listing: "null", finding: "null", errors: "null", analyses: "", foot: "null" },
+    foot: null,
     listed: null,
     last: null,
   };
@@ -745,18 +752,22 @@ function pushAliases(o: Open): void {
   post({ push: "aliases", key: o.key, changed: JSON.parse(changed) as AliasChange[] });
 }
 
-/** Pushes the passes' progress, the line on the decode record and where the List's span, its find
- * and the errors stand, where any changed since last pushed; whether what a window draws may have
- * changed with it, as it hasn't where only the find or the errors went on. */
+/** `o`'s foot as the page last asked for it; null where it hasn't. */
+const footOf = (o: Open): string => (o.foot ? o.session.foot(o.foot.notes, o.foot.mayWrite) : "null");
+
+/** Pushes the passes' progress, the line on the decode record, where the List's span, the find and
+ * the errors stand, and the foot, where any changed since last pushed; whether what a window draws
+ * may have changed with it, as it hasn't where only the find, the errors or the foot went on. */
 function pushProgress(o: Open): boolean {
   const progress = o.session.progress();
   const line = o.session.recordLine();
   const listing = o.session.listing();
-  const finding = o.session.finding();
+  const finding = o.session.search(false);
   const moved = progress !== o.pushed.progress || line !== o.pushed.line || listing !== o.pushed.listing;
-  const errors = o.session.errors();
-  if (!moved && finding === o.pushed.finding && errors === o.pushed.errors) return false;
-  Object.assign(o.pushed, { progress, line, listing, finding, errors });
+  const errors = o.session.search(true);
+  const foot = footOf(o);
+  if (!moved && finding === o.pushed.finding && errors === o.pushed.errors && foot === o.pushed.foot) return false;
+  Object.assign(o.pushed, { progress, line, listing, finding, errors, foot });
   const passes = JSON.parse(progress) as Progress[];
   post({
     push: "progress",
@@ -766,6 +777,7 @@ function pushProgress(o: Open): boolean {
     listing: JSON.parse(listing) as SpanListed | null,
     finding: JSON.parse(finding) as Finding | null,
     errors: errors === "null" ? null : { ...(JSON.parse(errors) as Omit<Errors, "ticks">), ticks: passes.map((_, k) => o.session.errorTicks(k)) },
+    foot: JSON.parse(foot) as FootEntry[] | null,
   });
   return moved;
 }
@@ -867,39 +879,28 @@ function fail(o: Open, e: unknown): void {
   post({ push: "failed", key: o.key, name: err.name, message: err.message, again: false });
 }
 
-/** What reads the recording behind the windows asked for, a piece at a time, the first first: where
- * each stands, the piece it reads next, and what has it read that. */
-const BEHIND: readonly {
-  readonly waits: (s: DecodeSession) => boolean;
-  readonly stands: (s: DecodeSession) => string;
-  readonly plan: (s: DecodeSession) => string;
-  readonly on: (s: DecodeSession, to: number, analysis: number) => void;
-}[] = [
-  { waits: (s) => s.findWaits(), stands: (s) => s.finding(), plan: (s) => s.findPlan(), on: (s, to) => s.findOn(to) },
-  { waits: (s) => s.errorsWait(), stands: (s) => s.errors(), plan: (s) => s.errorsPlan(), on: (s, to, analysis) => s.errorsOn(analysis, to) },
-];
-
 /** Fetches what `o`'s find or its errors read next, and has them read that. A window goes first: it
  * stops this fetch, and nothing is fetched or read for them until it is answered. */
 async function feed(o: Open): Promise<void> {
   if (o.feeding || o.window || o.failed || o.closed) return;
-  const next = BEHIND.find((b) => b.waits(o.session));
-  if (!next) return;
-  const count = () => (JSON.parse(next.stands(o.session)) as { n: number } | null)?.n;
+  // The find goes before the errors.
+  const errors = [false, true].find((errors) => o.session.searchWaits(errors));
+  if (errors === undefined) return;
+  const count = () => (JSON.parse(o.session.search(errors)) as { n: number } | null)?.n;
   const stop = (o.feeding = new AbortController());
   const { signal: stands } = o.wants.stop;
   const wanted = AbortSignal.any([stop.signal, stands]);
   try {
     for (let round = 0; round < ROUNDS; round++) {
       const n = count();
-      const plan = JSON.parse(next.plan(o.session)) as { ready: boolean; to: number | null; analysis?: number; ranges: [number, number][] };
+      const plan = JSON.parse(o.session.searchPlan(errors)) as { ready: boolean; to: number | null; analysis: number | null; ranges: [number, number][] };
       await readAhead(o, o.store, plan.ranges, stop.signal, wanted);
       if (o.closed || o.window) return;
       // Another find since, or this one or the errors started over: they read elsewhere.
       if (count() !== n) return;
       if (!plan.ready) continue;
-      if (plan.to === null) return;
-      next.on(o.session, plan.to, plan.analysis ?? 0);
+      if (plan.to === null || plan.analysis === null) return;
+      o.session.searchOn(errors, plan.analysis, plan.to);
       step(o);
       return;
     }
@@ -1078,6 +1079,12 @@ async function opened(key: string): Promise<Open> {
   return o;
 }
 
+function spansOf(s: DecodeSession, of: RowsOf): Float64Array {
+  if ("list" in of) return s.listSpans(of.list.analysis, Uint16Array.from(of.list.hidden), false, of.list.span);
+  if ("text" in of) return s.textSpans(of.text.analysis, of.text.kind, of.text.columns);
+  return s.foundSpans(of.found.errors, JSON.stringify(of.found.narrowed));
+}
+
 async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
   switch (m.op) {
     case "bind": {
@@ -1206,7 +1213,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     }
     case "find": {
       const o = await opened(m.key);
-      const looks = o.session.find(m.analysis, m.span ? JSON.stringify(m.span) : undefined, m.typed);
+      const looks = o.session.find(undefined, undefined, m.typed, Float64Array.from(m.notes));
       if (!looks) o.feeding?.abort();
       o.failed = null;
       step(o);
@@ -1214,7 +1221,26 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
     }
     case "found": {
       const o = await opened(m.key);
-      return JSON.parse(o.session.found(Uint16Array.from(m.hidden), m.conditions, m.rows[0], m.rows[1], JSON.stringify(m.item))) as FoundPage | null;
+      return JSON.parse(o.session.found(m.errors, JSON.stringify(m.narrowed), m.rows[0], m.rows[1], JSON.stringify(m.item))) as FoundPage | null;
+    }
+    case "spans": {
+      const o = await opened(m.key);
+      await until(o, () => !o.reading, signal);
+      return spansOf(o.session, m.of);
+    }
+    case "tally": {
+      const o = await opened(m.key);
+      return JSON.parse(o.session.tally(m.analysis, m.columns)) as Tally | null;
+    }
+    case "foot": {
+      const o = await opened(m.key);
+      o.foot = { notes: m.notes, mayWrite: m.mayWrite };
+      return JSON.parse((o.pushed.foot = footOf(o))) as FootEntry[];
+    }
+    case "typed": {
+      await load();
+      const matched = m.texts.flatMap((text, k) => (matches(m.typed, text) ? [k] : []));
+      return { matched, time: typedTime(m.typed, m.timebase.num, m.timebase.den, m.length) ?? null } satisfies TypedOf;
     }
     case "module": {
       await load();
