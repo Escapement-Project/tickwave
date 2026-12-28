@@ -596,6 +596,10 @@ settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true
     /// `transfers` transfers in all, every third a read. Transfer `j`'s bits start at tick
     /// 280 + 192 `j`.
     pub(in crate::decoding) fn swd(transfers: u32) -> Vec<u8> {
+        written(&[bits_of(transfers)])
+    }
+
+    pub(in crate::decoding) fn bits_of(transfers: u32) -> Vec<bool> {
         let mut bits = connected();
         for k in 4..transfers {
             transfer(
@@ -606,7 +610,7 @@ settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true
                 k.wrapping_mul(2_654_435_761),
             );
         }
-        written(&[bits])
+        bits
     }
 
     /// SWD's bits up to its fifth transfer: a line reset, DPIDR read, then SELECT, CSW and TAR
@@ -624,6 +628,11 @@ settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true
     /// `lines` at 40 MHz, a bit every 4 ticks from tick 8, each on a clock and a data channel of its
     /// own: SWCLK and SWDIO, then SWCLK1 and SWDIO1.
     pub(in crate::decoding) fn written(lines: &[Vec<bool>]) -> Vec<u8> {
+        slowly(lines, 4)
+    }
+
+    /// As `written`, a bit every `bit` ticks.
+    pub(in crate::decoding) fn slowly(lines: &[Vec<bool>], bit: i64) -> Vec<u8> {
         let timebase = Ratio::integer(40_000_000).unwrap();
         let channels = (0..lines.len())
             .map(|n| if n == 0 { String::new() } else { n.to_string() })
@@ -636,20 +645,20 @@ settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true
         let mut file = w.take_output();
         let bits = lines.iter().map(Vec::len).max().unwrap();
         for k in 0..bits {
-            let at = 8 + k as i64 * 4;
+            let at = 8 + k as i64 * bit;
             w.promise(at).unwrap();
             for (n, line) in lines.iter().enumerate().filter(|(_, l)| k < l.len()) {
                 if line[k] != (k > 0 && line[k - 1]) {
                     w.edge(2 * n + 1, at).unwrap();
                 }
-                w.edge(2 * n, at + 2).unwrap();
+                w.edge(2 * n, at + bit / 2).unwrap();
             }
-            w.promise(at + 4).unwrap();
+            w.promise(at + bit).unwrap();
             for (n, _) in lines.iter().enumerate().filter(|(_, l)| k < l.len()) {
-                w.edge(2 * n, at + 4).unwrap();
+                w.edge(2 * n, at + bit).unwrap();
             }
         }
-        let end = 16 + bits as i64 * 4;
+        let end = 16 + bits as i64 * bit;
         file.extend(w.take_output());
         let ends = vec![end; 2 * lines.len()];
         file.extend(w.finish(end, &ends, Finish::default()).unwrap().tail);

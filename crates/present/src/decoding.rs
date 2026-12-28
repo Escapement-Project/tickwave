@@ -35,7 +35,7 @@ pub use reads::{Own, Read, ReadOf, Unread};
 pub use search::{Common, Group, Hit, Search, SearchFor, SearchPlan};
 pub use walk::Walked;
 
-use crate::{Density, Labels, Reach, condition, time};
+use crate::{Density, Labels, Reach, condition, driver_paint, time};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
 use escapement_tickwave_decode::record::{HOST_VERSION, Reading};
 use escapement_tickwave_decode::{
@@ -1255,6 +1255,24 @@ impl Running {
                 .map_or(&[][..], |t| &t.inputs[..])
         };
         crate::painted((self.lanes.iter()).map(|l| (self.host.definition(l.id), tables(l.id))))
+    }
+
+    /// The channel that lane `k` paints (`painted`), and who drove it over `span` of the axis,
+    /// stretch after stretch, by their roles' names. None where it paints none, or the items that
+    /// `window` holds don't say.
+    pub fn drivers(
+        &self,
+        k: usize,
+        window: &Range<i64>,
+        span: &Range<i64>,
+    ) -> Option<(String, Vec<&str>)> {
+        let (channel, _) = self.painted().into_iter().find(|&(_, lane)| lane == k)?;
+        let (lane, drawn) = (&self.lanes[k], self.source(k, window));
+        let (items, counts, schema) = (drawn.items, drawn.density, &lane.schema);
+        let mut by = driver_paint(schema, items, counts, &lane.map, span, f32::INFINITY);
+        by.sort_by_key(|d| d.span.start);
+        let names = by.iter().map(|d| &*schema.roles[usize::from(d.role)]);
+        (!by.is_empty()).then(|| (channel, names.collect()))
     }
 
     /// Whether lane `k`'s chain is held, the record giving it whole.

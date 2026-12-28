@@ -2,11 +2,14 @@
 //! many there are of each. The counts are those there are, from a decode record or the pass under
 //! way: asking for them decodes nothing.
 
-use super::{Lane, Running, SearchFor};
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use super::{Lane, Running, SearchFor, summaries_only};
 use crate::Density;
 use crate::find::FOUND_AT_MOST;
-use escapement_tickwave_decode::grouped;
 use escapement_tickwave_decode::recipe::Input;
+use escapement_tickwave_decode::{Id, Item, grouped};
 
 /// What an entry of the foot opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +143,59 @@ impl Running {
         Count::of(n, most.unwrap_or(n), !recorded && !self.host.over(lane.id))
     }
 
+    /// Which item of its row lane `k`'s `id` is, by when they start, from 1, and how many the row
+    /// holds so far. Nothing decodes for it: None where the items that `window` or the List holds
+    /// don't reach back to the last start counted before it, or it is ahead of the pass.
+    pub fn nth(&self, k: usize, window: &Range<i64>, id: &Id) -> Option<(u64, u64)> {
+        let lane = &self.lanes[k];
+        let row = |id: &Id| lane.schema.kind(id.kind).map(|kind| kind.row);
+        let counts = lane.counting(true);
+        let r = counts.rows().iter().position(|&r| Some(r) == row(id))?;
+        let (items, from) =
+            (self.held_from(k, window).into_iter()).find(|(items, _)| items.contains_key(id))?;
+        let item = items.get(id)?;
+        if lane.overview.is_none() && item.start >= self.host.settled(lane.id) {
+            return None;
+        }
+        let (before, bucket) = counts.row_before(r, lane.map.axis(item.start)?);
+        if bucket < from {
+            return None;
+        }
+        let upto = (item.start, id);
+        let within = (items.values()).filter(|i| {
+            row(&i.id) == row(id)
+                && (i.start, &i.id) <= upto
+                && lane.map.axis_saturating(i.start) >= bucket
+        });
+        let nth = before + within.count() as u64;
+        Some((nth, whole(counts, row(id)?).max(nth)))
+    }
+
+    /// Lane `k`'s items as the window and the List hold them, each with where on the axis they
+    /// begin to be all there are.
+    fn held_from(&self, k: usize, window: &Range<i64>) -> Vec<(&BTreeMap<Id, Item>, i64)> {
+        let lane = &self.lanes[k];
+        if summaries_only(&lane.schema) {
+            return (self.summaries_of(k).into_iter())
+                .map(|s| (s.items(), i64::MIN))
+                .collect();
+        }
+        let drawn = self.source(k, window);
+        let chain =
+            (self.chains[lane.root].of(k)).filter(|_| !drawn.to_counts && !drawn.provisional);
+        let list = self
+            .listing
+            .as_ref()
+            .filter(|l| self.lanes[l.lane].root == lane.root);
+        (chain.map(|c| (drawn.items, c.axis.start)).into_iter())
+            .chain(
+                self.listed_store(k)
+                    .zip(list)
+                    .map(|(s, l)| (s.items(), l.axis.start)),
+            )
+            .collect()
+    }
+
     /// How many edges the channels have that wire analysis lane `root` reads: an item takes one at
     /// least. None where the recording doesn't say.
     fn edges_read(&self, root: usize) -> Option<u64> {
@@ -157,10 +213,11 @@ mod tests {
     use std::sync::Arc;
 
     use super::super::walk::tests::{
-        CAN, SMBUS, SPI, UARTS, WIRE, bound_to, opened, recorded, sample, swd,
+        CAN, SMBUS, SPI, UARTS, WIRE, bits_of, bound_to, opened, recorded, sample, slowly, swd,
     };
-    use super::super::{DecodeOptions, Listing, SpanFor};
+    use super::super::{Asked, DecodeOptions, Listing, SpanFor};
     use super::*;
+    use crate::moment::wire_did;
     use escapement_tickwave_decode::Setting;
     use escapement_tickwave_view::Recording;
 
@@ -302,6 +359,164 @@ inputs = { accesses = { analysis = "adi" } }
                 }
             }
         }
+    }
+
+    /// The items of lane `k` in a decode of the whole, those of one row in order.
+    fn whole_rows(rec: &Arc<Recording>, recipe: &str) -> Vec<Vec<Vec<Id>>> {
+        let mut r = bound(rec, recipe);
+        let mut out = vec![vec![]; r.lanes.len()];
+        for root in 0..out.len() {
+            if r.lanes[root].reads.is_some() {
+                continue;
+            }
+            r.list_span(SpanFor::List, root, 0..rec.length()).unwrap();
+            while r.host.step().unwrap() | r.after_step() || r.listed() != Some(Listing::Listed) {}
+            for (k, lane) in r.lanes.iter().enumerate().filter(|(_, l)| l.root == root) {
+                let mut rows = BTreeMap::<usize, Vec<Id>>::new();
+                for id in r.listed_store(k).unwrap().items().keys() {
+                    let row = lane.schema.kind(id.kind).unwrap().row;
+                    rows.entry(row).or_default().push(*id);
+                }
+                out[k] = rows.into_values().collect();
+            }
+        }
+        out
+    }
+
+    /// `window` over a plot wide enough to draw all of its items apart.
+    fn asked(window: &Range<i64>) -> Asked {
+        Asked {
+            window: window.clone(),
+            width: 1e6,
+            per_second: 1e9,
+        }
+    }
+
+    /// Asks for a window about item `id` of lane `k`, a share `of` of the whole, and gives the
+    /// item's place once that is decoded: None where the window doesn't hold it.
+    fn placed(r: &mut Running, k: usize, id: &Id, of: i64) -> Option<Option<(u64, u64)>> {
+        let at = r.lanes[k].map.axis_saturating(id.anchor);
+        let len = (r.recording.length() / of).max(2);
+        let from = (at - len / 3).max(0);
+        let window = from..from + len;
+        r.ask(&asked(&window)).unwrap();
+        while r.host.step().unwrap() | r.after_step() {}
+        r.item_in(k, &window, id)?;
+        Some(r.nth(k, &window, id))
+    }
+
+    /// An item's place in its row is the one it has in a decode of the whole, from a record and
+    /// from the pass. Where the window is narrower than what is counted together, it isn't known.
+    #[test]
+    fn an_items_place_is_the_one_it_has_in_the_whole() {
+        for (name, file, recipe, shares) in [
+            ("uart", sample("uart"), UARTS, [1_000, 40, 2]),
+            ("can", sample("can"), CAN, [1_000, 40, 2]),
+            ("smbus", sample("smbus"), SMBUS, [1_000, 40, 2]),
+            ("spi", sample("spi"), SPI, [1_000, 40, 2]),
+            (
+                "long",
+                slowly(&[bits_of(1_000)], 1 << 14),
+                WIRE,
+                [1 << 22, 100, 10],
+            ),
+        ] {
+            let plain = opened(file.clone(), None);
+            let every = whole_rows(&plain, recipe);
+            let rows = || {
+                (every.iter().enumerate()).flat_map(|(k, rows)| rows.iter().map(move |r| (k, r)))
+            };
+            let mut unknown = [0; 3];
+            for rec in [plain, opened(recorded(&file, recipe, 1 << 6), None)] {
+                let mut r = bound(&rec, recipe);
+                while r.host.step().unwrap() | r.after_step() {}
+                for (k, row) in rows() {
+                    for (n, id) in row.iter().enumerate().step_by(row.len().div_ceil(9)) {
+                        for (of, unknown) in shares.iter().zip(&mut unknown) {
+                            match placed(&mut r, k, id, *of) {
+                                Some(Some(place)) => assert_eq!(
+                                    place,
+                                    (n as u64 + 1, row.len() as u64),
+                                    "{name}, lane {k}, {id:?} in 1/{of}"
+                                ),
+                                Some(None) => *unknown += 1,
+                                None => {}
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(unknown[1..], [0, 0], "{name}");
+            assert_eq!(unknown[0] > 0, name == "long", "{name}: {unknown:?}");
+        }
+    }
+
+    /// Ahead of the pass nobody has counted what comes before an item: its place isn't known until
+    /// the pass has been there. A record's checkpoints give the items at once, where they are all
+    /// that can be taken from it.
+    #[test]
+    fn an_items_place_ahead_of_the_pass_isnt_known_yet() {
+        let made = r#"
+[[decode]]
+id = "cjtag"
+decoder = "cjtag"
+version = 1
+inputs = { TCKC = "TCKC", TMSC = "TMSC" }
+"#;
+        let now = format!("{made}settings = {{ tdo_at_least = \"200 ns\" }}\n");
+        let file = sample("cjtag");
+        let rows = whole_rows(&opened(file.clone(), None), &now).swap_remove(0);
+        let row = rows.into_iter().max_by_key(Vec::len).unwrap();
+        let rec = opened(recorded(&file, made, 1 << 9), None);
+        let mut r = bound(&rec, &now);
+        let at = rec.length() * 3 / 4;
+        let window = at..at + 900;
+        r.ask(&asked(&window)).unwrap();
+        let (mut waited, mut placed) = (0, 0);
+        loop {
+            let more = r.host.step().unwrap() | r.after_step();
+            for (n, id) in row.iter().enumerate() {
+                let held = r.source(0, &window).items.contains_key(id);
+                match r.nth(0, &window, id) {
+                    Some((nth, of)) => {
+                        placed += 1;
+                        assert_eq!(nth, n as u64 + 1, "{id:?}");
+                        assert!(of <= row.len() as u64);
+                    }
+                    None => waited += usize::from(held),
+                }
+            }
+            if !more {
+                break;
+            }
+        }
+        assert!(waited > 0 && placed > 0, "{waited} waited, {placed} placed");
+    }
+
+    /// Who drove the wire over each item, from what paints it. A decoder that reads its wires
+    /// apart says nothing.
+    #[test]
+    fn the_wire_an_item_is_on_has_its_drivers() {
+        let drivers = |file: Vec<u8>, recipe: &str, start: &str| {
+            let rec = opened(file, None);
+            let mut r = bound(&rec, recipe);
+            let whole = 0..rec.length();
+            r.ask(&asked(&whole)).unwrap();
+            while r.host.step().unwrap() | r.after_step() {}
+            let (lane, items) = (&r.lanes[0], r.source(0, &whole).items);
+            let heading = |i: &Item| crate::heading(&lane.schema, &lane.labels, items, i);
+            let item = items.values().find(|i| heading(i).starts_with(start));
+            let item = item.unwrap();
+            let span =
+                lane.map.axis_saturating(item.start)..lane.map.axis_saturating(item.end.unwrap());
+            let (wire, by) = r.drivers(0, &whole, &span)?;
+            Some((wire, wire_did(true, 9, false, Some(&by))))
+        };
+        let read = drivers(swd(20), WIRE, "Read AP");
+        let (wire, did) = read.unwrap();
+        assert_eq!((&*wire, &*did), ("SWDIO", "probe, then target, then probe"));
+        let spi = drivers(sample("spi"), SPI, "");
+        assert_eq!(spi, None);
     }
 
     /// The errors have no count until a host asks for them. They have the room of as many as a
