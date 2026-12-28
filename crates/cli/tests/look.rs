@@ -1129,6 +1129,31 @@ fn a_channel_says_where_it_is_known() {
 
 /// Lengths that differ by less than a hundredth are counted together. Their median is a length there
 /// can be: a whole number of the source's ticks.
+/// One figure stands alone for lengths that are near it. Else from where to where they are comes with it.
+#[test]
+fn a_figure_is_near_every_length_it_stands_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let pulses = |high: [u64; 6]| {
+        let mut at = 1000;
+        let edges = high.map(|long| {
+            at += 100_000;
+            [at - long, at]
+        });
+        dump(&dir, &[("A", false, edges.concat())])
+    };
+    let high = |file: &str| {
+        let text = said(&[file, "top.A"]);
+        line(&text, "high pulses:").unwrap().trim().to_owned()
+    };
+    let spread = pulses([3580, 3790, 3900, 4140, 3700, 4000]);
+    assert_eq!(
+        high(&spread),
+        "high pulses: 3.79 us (3.58 us to 4.14 us) × 6"
+    );
+    let near = pulses([3800, 3700, 3900, 3850, 3750, 3800]);
+    assert_eq!(high(&near), "high pulses: 3.8 us × 6");
+}
+
 #[test]
 fn a_median_is_a_whole_number_of_ticks() {
     let dir = tempfile::tempdir().unwrap();
