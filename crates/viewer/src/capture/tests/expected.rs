@@ -5,6 +5,8 @@ use escapement_tickwave_egui::Expected;
 
 use super::right_click::{says as reads, words};
 use super::*;
+use crate::annotation_bundle;
+use crate::capture::off::Saves;
 
 const BUS: &str = r#"
 [[decode]]
@@ -186,4 +188,111 @@ fn a_capture_in_anothers_place_expects_the_same() {
         decoded(&mut next, BUS, expected);
         assert_eq!(next.decoding.expected(), std::slice::from_ref(&named));
     }
+}
+
+/// The recording of `bus` in a folder of its own, and a sidecar beside it with its decoder that
+/// says `view` of how it opens.
+fn beside(view: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let recording = dir.path().join("bus.tickwave");
+    fs::copy(bus(), &recording).unwrap();
+    let file = fs::File::open(&recording).unwrap();
+    let id = annotation_bundle::footer(&file).unwrap().header.content_id;
+    let sidecar = sidecar::beside(&recording);
+    let text = format!(
+        "format = \"tickwave-annotations/1.4\"\nrecording = \"bus.tickwave\"\nrecording_id = \
+         \"{id}\"\n{view}\n# Mine.\n{BUS}"
+    );
+    fs::write(&sidecar, text).unwrap();
+    (dir, recording, sidecar)
+}
+
+/// `recording` with the decoders it comes with, its errors listed: `found` of them.
+fn again(recording: &Path, found: &str) -> Scene {
+    let mut scene = Scene::open(recording.to_owned(), None, egui::vec2(1440.0, 900.0));
+    scene.capture.shelf.open(Some(List::Errors));
+    says(&mut scene, found);
+    scene
+}
+
+fn save(scene: &mut Scene) {
+    let Scene { capture, ctx, .. } = &mut *scene;
+    capture.save_notes(ctx, None, None);
+    scene.until("the save", |s| !s.unsaved());
+}
+
+/// The errors a reader expects are a change to save, which goes where the notes go, a sidecar or the
+/// recording. Taken back it is none, and a Discard has those saved last again.
+#[test]
+fn what_is_expected_is_saved_and_opened_with() {
+    const WORDS: &str = "No answer from 0x2C";
+    let nothing = Err(annotation_edit::NOTHING_TO_SAVE);
+    for bundled in [false, true] {
+        let (_dir, recording, sidecar) = beside("");
+        let mut scene = again(&recording, "2 errors");
+        if bundled {
+            // The decoder goes into the recording, which then has the notes.
+            fs::remove_file(&sidecar).unwrap();
+            scene = Scene::open(recording.clone(), None, egui::vec2(1440.0, 900.0));
+            decoded(&mut scene, BUS, "2 errors");
+            // As one added in the dialog is.
+            scene.decoding.recipe = Default::default();
+            scene.until("the decoder", |s| s.to_save().is_ok());
+            save(&mut scene);
+            scene = again(&recording, "2 errors");
+        }
+        assert!(scene.to_save().is_err() && !scene.unsaved(), "{bundled}");
+        scene.press(&format!("Expect these: {WORDS}"));
+        says(&mut scene, "1 error, 1 more that you expect");
+        scene.until("something to save", |s| s.to_save() == Ok(Saves::Notes));
+        assert!(scene.unsaved());
+        scene.decoding.expect(vec![]);
+        scene.until("nothing to save", |s| s.to_save() == nothing);
+        let kind = Expected::Kind {
+            analysis: "bus".to_owned(),
+            kind: "refused".to_owned(),
+        };
+        let all = vec![Expected::Words(WORDS.to_owned()), kind];
+        scene.decoding.expect(all.clone());
+        scene.until("something to save", |s| s.to_save() == Ok(Saves::Notes));
+        save(&mut scene);
+        assert!(!scene.decoding.expects_otherwise());
+        if !bundled {
+            let text = fs::read_to_string(&sidecar).unwrap();
+            for says in [
+                "expected = [\"No answer from 0x2C\"]\nexpected_kinds = [\"bus/refused\"]\n",
+                "# Mine.\n",
+            ] {
+                assert!(text.contains(says), "{text}");
+            }
+        }
+        let mut scene = again(&recording, "0 errors, 2 more that you expect");
+        assert_eq!(scene.decoding.expected(), all);
+        assert!(scene.to_save().is_err() && !scene.unsaved(), "{bundled}");
+        scene.decoding.expect(vec![]);
+        says(&mut scene, "2 errors");
+        scene.until("something to save", |s| s.to_save() == Ok(Saves::Notes));
+        scene.ask_discard();
+        scene.press("Discard changes");
+        says(&mut scene, "0 errors, 2 more that you expect");
+        scene.until("nothing to save", |s| s.to_save() == nothing);
+    }
+}
+
+/// Left without a Save, what the reader expects is as they left it, and what the sidecar says
+/// where they left it at that.
+#[test]
+fn what_is_expected_is_kept_where_the_sidecar_says_otherwise() {
+    let (_dir, recording, _) = beside("[view]\nexpected = [\"Byte refused\"]\n");
+    let scene = again(&recording, "1 error, 1 more that you expect");
+    assert_eq!(scene.leaving().unwrap().now.expected, None);
+    let mut scene = again(&recording, "1 error, 1 more that you expect");
+    scene.decoding.expect(vec![]);
+    let left = scene.leaving().unwrap().now;
+    assert_eq!(left.expected, Some(vec![]));
+    let mut next = again(&recording, "1 error, 1 more that you expect");
+    let Scene { capture, ctx, .. } = &mut next;
+    capture.open_as(ctx, left);
+    assert_eq!(next.decoding.expected(), []);
+    next.until("a change to save", |s| s.to_save() == Ok(Saves::Notes));
 }

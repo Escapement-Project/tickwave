@@ -10,13 +10,16 @@ export function rowMiddle(view: Locator, name: string | null, nth = 0): Promise<
     (v, [name, nth]) => {
       const rows = [...v.shadowRoot!.querySelectorAll<HTMLElement>('[part~="row-name"]')];
       const titled = (row: HTMLElement) => row.querySelector<HTMLElement>(".name:not([hidden])")!.title;
-      const row = name === null ? rows[0] : rows.filter((r) => [name, `${name}: `, `${name}, `].some((n, i) => (i === 0 ? titled(r) === n : titled(r).startsWith(n))))[nth];
+      const row = name === null ? rows[0] : rows.filter((r) => [name, `${name}: `, `${name}, `, `${name}\n`].some((n, i) => (i === 0 ? titled(r) === n : titled(r).startsWith(n))))[nth];
       if (!row) throw new Error(`no row ${name} among ${rows.map(titled).join("; ")}`);
       return parseFloat(row.style.top);
     },
     [name, nth] as const,
   );
 }
+
+/** The top of the wire `name`'s row, 28 px high, from the plot's. A key under a name raises it. */
+export const wireTop = async (view: Locator, name: string, keyed: boolean) => (await rowMiddle(view, name)) - (keyed ? 7.5 : 14);
 
 /** Opens the decoder `name` on its rows and wires, where it's shut. */
 export async function unfold(view: Locator, name: string): Promise<void> {
@@ -35,7 +38,7 @@ export async function traceMiddle(view: Locator, name: string | null, nth = 0): 
 export function rowNames(view: Locator): Promise<string[]> {
   return view.evaluate((v) =>
     [...v.shadowRoot!.querySelectorAll<HTMLElement>('[part~="row-name"]')]
-      .map((r) => [parseFloat(r.style.top), r.querySelector<HTMLElement>(".name:not([hidden])")!.title.replace(/: its ports and settings[^]*$/, "")] as const)
+      .map((r) => [parseFloat(r.style.top), r.querySelector<HTMLElement>(".name:not([hidden])")!.title.replace(/: its ports and settings[^]*$|\n[^]*$/, "")] as const)
       .sort(([a], [b]) => a - b)
       .map(([, name]) => name),
   );
@@ -44,7 +47,7 @@ export function rowNames(view: Locator): Promise<string[]> {
 /** What the name of the decoder `name` says on hover of the decode record and of its pass: "" where
  * the record gives all of it. */
 export const recordSaid = (view: Locator, name: string) =>
-  view.locator(".track-name > button.name").and(view.getByRole("button", { name, exact: true })).evaluate((b) => (b as HTMLElement).title.split("\n").slice(1).join(" "));
+  view.locator(".track-name").filter({ has: view.page().locator(`:not([hidden]):is(button.name[aria-label="${name}"], span.name[title^="${name}"])`) }).locator(".name:not([hidden])").evaluate((b) => (b as HTMLElement).title.split("\n").slice(1).join(" "));
 
 /** What the row named `name` reads, "" where it says nothing. */
 export async function readingOf(view: Locator, name: string): Promise<string> {

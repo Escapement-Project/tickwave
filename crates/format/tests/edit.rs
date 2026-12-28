@@ -794,6 +794,56 @@ fn decode_with_no_tables_takes_them_out_and_keeps_the_format() {
     assert_eq!(ok(&fixture(), &decode_op("")), fixture());
 }
 
+const EYE: &str = r#"
+# The eye.
+[[persistence]]
+id = "eye"
+anchor = "SWCLK:rise"   # where the target samples
+around = "-20ns..80ns"
+
+[[persistence.traces]]
+channel = "SWDIO"
+"#;
+
+/// The views listed are the file's, in that order: one given by its id alone keeps its text, one
+/// given fields has those changed, and one not listed goes. A new one stands after the decoders,
+/// and has the file name 1.3.
+#[test]
+fn persistence_sets_the_views_listed() {
+    let op = |tables: serde_json::Value| {
+        serde_json::json!({"op": "persistence", "tables": tables}).to_string()
+    };
+    let later = |minor: &str| HEAD.replace("annotations/1\"", &format!("annotations/1.{minor}\""));
+    let new = serde_json::json!({
+        "id": "bytes", "anchor": "tx/byte", "around": "-1 us..9 us", "label": null,
+        "traces": [{"channel": "TX"}],
+    });
+    let written = "\n[[persistence]]\nid = \"bytes\"\nanchor = \"tx/byte\"\n\
+                   around = \"-1 us..9 us\"\ntraces = [{ channel = \"TX\" }]\n";
+    let first = ok(&with_tables(), &op(serde_json::json!([new])));
+    let parts = [&later("3"), D1, written, A, D2, B, C, TAIL];
+    assert_eq!(first, parts.concat());
+
+    let with = |eye: &str| [&later("4"), D1, eye, A, B, C, TAIL].concat();
+    let text = with(EYE);
+    let eye = serde_json::json!({"id": "eye"});
+    assert_eq!(ok(&text, &op(serde_json::json!([eye]))), text);
+    let both = ok(&text, &op(serde_json::json!([new, eye])));
+    assert_eq!(both, with(&[written, EYE].concat()));
+    let same = serde_json::json!([{"id": "eye", "traces": [{"channel": "SWDIO"}]}]);
+    assert_eq!(ok(&text, &op(same)), text);
+    let part = serde_json::json!([{"id": "eye", "span": "0 s..1 ms", "around": "0 s..1 us"}]);
+    let changed = EYE.replace("\"-20ns..80ns\"\n", "\"0 s..1 us\"\nspan = \"0 s..1 ms\"\n");
+    assert_eq!(ok(&text, &op(part)), with(&changed));
+    let whole = ok(
+        &with(&changed),
+        &op(serde_json::json!([{"id": "eye", "span": null}])),
+    );
+    assert_eq!(whole, with(&EYE.replace("-20ns..80ns", "0 s..1 us")));
+    assert_eq!(ok(&text, &op(serde_json::json!([]))), with(""));
+    refused(&text, &op(serde_json::json!([{"anchor": "SWCLK:rise"}])));
+}
+
 /// Tables go at the file's end where it has no annotation, before the comments that close it,
 /// with its line ends.
 #[test]
@@ -1061,6 +1111,28 @@ fn view_changes_the_table_the_file_has() {
     // With no colour, nothing of it is left, its comments with it.
     let plain = with("\n# How it opens.\n[view]\nstart = 3\n");
     assert_eq!(viewed(&plain, r#"{"op": "view"}"#), with(""));
+}
+
+/// The errors that are expected are set where the edit gives them, and stay where it doesn't. A file
+/// given some names 1.4, and keeps that once it has none.
+#[test]
+fn view_lists_the_errors_that_are_expected() {
+    let with = |head: &str, view: &str| [head, view, A, B, C, TAIL].concat();
+    let later = HEAD.replace("annotations/1\"", "annotations/1.4\"");
+    assert_ne!(later, HEAD);
+    let op = r#"{"op": "view", "start": 3, "expected": ["No \"answer\""], "expected_kinds": ["i2c/no-answer"]}"#;
+    let view =
+        "\n[view]\nstart = 3\nexpected = ['No \"answer\"']\nexpected_kinds = [\"i2c/no-answer\"]\n";
+    let out = viewed(&fixture(), op);
+    assert_eq!(out, with(&later, view));
+    let moved = viewed(&out, r#"{"op": "view", "start": 5}"#);
+    assert_eq!(moved, with(&later, &view.replace('3', "5")));
+    let none = r#"{"op": "view", "expected": [], "expected_kinds": []}"#;
+    assert_eq!(viewed(&moved, none), with(&later, ""));
+    assert_eq!(viewed(&fixture(), none), fixture());
+    let newer = with(&HEAD.replace("annotations/1\"", "annotations/1.7\""), "");
+    assert!(viewed(&newer, op).contains("annotations/1.7\""));
+    refused(&fixture().replace("annotations/1\"", "notes/1\""), op);
 }
 
 /// A table under `[view]`, as a later version may write, stays where it stands, and stays the only

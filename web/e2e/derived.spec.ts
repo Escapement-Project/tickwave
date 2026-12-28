@@ -36,7 +36,7 @@ test("a note on a derived channel shows where that channel does, and paints its 
     if (m.type() === "warning" || m.type() === "error") warned.push(m.text());
   });
   for (const [channels, red] of [["P", true], ["V", false], ["V P", true]] as const) {
-    await page.goto(`/e2e/pages/view.html?open&src=fixtures/energy.tickwave&annotations=fixtures/energy.annotations.toml&channels=${encodeURIComponent(channels)}`);
+    await page.goto(`/e2e/pages/view.html?open&editor&src=fixtures/energy.tickwave&annotations=fixtures/energy.annotations.toml&channels=${encodeURIComponent(channels)}`);
     const view = page.locator("#v");
     await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
     await expect(noted(view), channels).toHaveText("2");

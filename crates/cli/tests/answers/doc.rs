@@ -18,6 +18,8 @@ enum Kind {
     Number,
     Length,
     Span,
+    /// A level or a value.
+    Reading,
     /// Its keys are in the same table, after its own and a dot.
     Object,
     /// Its keys are in the tables under the heading with this id.
@@ -140,6 +142,7 @@ impl Kind {
             "number" => Self::Number,
             "length" => Self::Length,
             "span" => Self::Span,
+            "reading" => Self::Reading,
             "object" => Self::Object,
             _ => return None,
         })
@@ -293,6 +296,14 @@ impl<'a> Held<'a> {
                 value.is_number()
             }
             Kind::Span => entries(Some(2)).is_some_and(|l| l.iter().all(Value::is_i64)),
+            Kind::Reading => {
+                // One of each, whichever they are.
+                let one = Value::from(value.is_boolean());
+                if !seen.values.contains(&one) {
+                    seen.values.push(one);
+                }
+                value.is_boolean() || value.is_f64()
+            }
             Kind::Object => value.is_object(),
             Kind::OneOf(values) => {
                 if !seen.values.contains(value) {
@@ -352,6 +363,9 @@ impl<'a> Held<'a> {
                 }
                 if matches!(of.kind, Kind::Length) && !seen.fraction {
                     never.push("a fraction".to_owned());
+                }
+                if matches!(of.kind, Kind::Reading) && seen.values.len() < 2 {
+                    never.push("both a level and a value".to_owned());
                 }
                 if let Kind::OneOf(values) = &of.kind {
                     let values = values.iter().filter(|v| !seen.values.contains(v));

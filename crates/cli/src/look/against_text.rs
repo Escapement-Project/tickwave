@@ -6,7 +6,8 @@ use super::against::{
     Against, AnalogBurstsDiffer, Axis, BurstsDiffer, Compared, Earlier, Edges, Event, Held,
     Lengths, NotCompared, Pair, What,
 };
-use super::answer::Unlike;
+use super::answer::{Counts, Port, Unlike};
+use super::differ::joined_otherwise;
 use super::text::{FEW, ROWS, Side, TICK, counts, goes, left, names, on, protocols_but};
 use crate::question::{NAMED, Span, Ticks, Unknown, factor};
 use crate::words::{Values, all_of, count, figures, many, pastes, percent, quoted, shown};
@@ -224,12 +225,7 @@ impl Text<'_> {
                 decoder,
                 channels,
                 read,
-            } => {
-                let not = || "doesn't read as that".to_owned();
-                let read = read.map(|r| r.map_or_else(not, |c| counts(&c)));
-                let name = decoder.to_uppercase();
-                format!("{name}, {}: {}", on(channels), self.each(&read, "; "))
-            }
+            } => self.reading(decoder, channels, *read),
             What::Length {
                 channel,
                 of,
@@ -280,6 +276,15 @@ impl Text<'_> {
             What::Unlike { unlike } => return self.unlike(unlike),
         };
         vec![line]
+    }
+
+    /// What a protocol read in each, and where they aren't alike in that, how the transfers end.
+    fn reading(&self, decoder: &str, channels: &[Port], read: Pair<Option<Counts>>) -> String {
+        let ends = read.both().is_some_and(|read| joined_otherwise(&read));
+        let says = |c: Counts| counts(&c) + &if ends { ended(&c) } else { String::new() };
+        let read = read.map(|r| r.map_or_else(|| "doesn't read as that".to_owned(), says));
+        let name = decoder.to_uppercase();
+        format!("{name}, {}: {}", on(channels), self.each(&read, "; "))
     }
 
     fn unlike(&self, unlike: &Pair<Option<Unlike>>) -> Vec<String> {
@@ -453,6 +458,7 @@ impl Text<'_> {
         let mut data = Vec::new();
         let mut unread = Vec::new();
         let mut samples = Vec::new();
+        let mut said = Vec::new();
         for n in &self.against.not_compared {
             match n {
                 // The first lines have it.
@@ -472,6 +478,12 @@ impl Text<'_> {
                 NotCompared::NotRecorded { channel, unknown } => {
                     rows.push(self.not_recorded(channel, unknown));
                 }
+                NotCompared::Said {
+                    decoder, channels, ..
+                } => {
+                    let on: Vec<String> = channels.iter().map(|c| shown(&c.channel)).collect();
+                    said.push(format!("{} on {}", decoder.to_uppercase(), all_of(&on, 4)));
+                }
                 NotCompared::OnlyProtocols { tried } => {
                     rows.push(protocols_but(tried));
                 }
@@ -485,6 +497,9 @@ impl Text<'_> {
         told(&unread, "Worked out from others, or not readable");
         told(&samples, "Samples that keep to no level and have no bursts");
         told(&data, "Edges at other times, as other data would have them");
+        if !said.is_empty() {
+            rows.insert(0, format!("What is said over {}", said.join(", and over ")));
+        }
         if rows.is_empty() {
             return rows;
         }
@@ -531,6 +546,7 @@ impl Text<'_> {
                 .iter()
                 .map(|f| format!("    tickwave look {}", quoted(f))),
         );
+        lines.extend(self.to_read());
         let see = self.against.differ.iter().find_map(|c| c.see);
         if let Some(see) = see.filter(|_| pastes.len() == 2) {
             lines.push(
@@ -550,6 +566,30 @@ impl Text<'_> {
             }
         }
         lines
+    }
+}
+
+impl Text<'_> {
+    /// How to read in each what the first protocol says that both have.
+    fn to_read(&self) -> Vec<String> {
+        let said = self.against.not_compared.iter().find_map(|n| match n {
+            NotCompared::Said {
+                decoder, recipe, ..
+            } => Some((decoder, recipe)),
+            _ => None,
+        });
+        let Some((decoder, recipe)) = said else {
+            return Vec::new();
+        };
+        let title = format!("  what is said over {} in each:", decoder.to_uppercase());
+        let of = self.files.zip(recipe.as_ref().map(|r| &**r));
+        let read = [of.recording, of.against].into_iter();
+        let read = read.filter(|(file, recipe)| pastes(file) && pastes(recipe));
+        let read = read.map(|(file, recipe)| {
+            let (file, recipe) = (quoted(file), quoted(recipe));
+            format!("    tickwave decode {file} -d {recipe} --list")
+        });
+        std::iter::once(title).chain(read).collect()
     }
 }
 
@@ -593,7 +633,20 @@ fn lasts_of(of: Lengths) -> &'static str {
         Lengths::HighPulses => "high pulses of",
         Lengths::LowPulses => "low pulses of",
         Lengths::PulseUnit => "pulses of whole multiples of",
+        Lengths::OtherPulses => "now and then, pulses of",
+        Lengths::OtherHighPulses => "now and then, high pulses of",
+        Lengths::OtherLowPulses => "now and then, low pulses of",
     }
+}
+
+/// How many transfers a repeated START ends, after a comma.
+fn ended(c: &Counts) -> String {
+    let n = match c.joined {
+        Some(0) | None => "none".to_owned(),
+        Some(n) if Some(n) == c.transfers => "all".to_owned(),
+        Some(n) => count(n),
+    };
+    format!(", {n} ended by a repeated START")
 }
 
 /// The larger of two edges' source's ticks, in each.

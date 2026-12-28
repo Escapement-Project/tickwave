@@ -11,6 +11,7 @@ import type { Plot } from "../render/plot.ts";
 import type { RecordingInfo } from "../source.ts";
 import type { Analyses, ItemKey } from "../decode/protocol.ts";
 import { DRAG_PX } from "./base.ts";
+import type { Capture } from "./capture.ts";
 import { el, scroller } from "./dom.ts";
 import { listOf, type Listed } from "./listing.ts";
 
@@ -50,11 +51,13 @@ export interface RowsHost {
   analyses(): Analyses | null;
   /** How far the pass of analysis `k` has come, in words. */
   pass(k: number): string;
-  /** Whether the view stands in a page's article, where wires always show. */
+  /** Whether the view is for reading: wires always show, and no row moves or is set up. */
   article(): boolean;
   /** Whether the reader shapes the recording: then `channels` holds the order, and the editor's own
    * grips move the channels. */
   shaping(): boolean;
+  /** What a page that makes a recording puts at the rows; null for a view of one. */
+  capture(): Capture | null;
   /** The element's `channels`, and setting it. */
   channels(): string | null;
   setChannels(names: string): void;
@@ -70,7 +73,8 @@ export interface RowsHost {
 /** A row's controls and its reading. */
 interface Cell {
   readonly box: HTMLElement;
-  readonly grip: HTMLButtonElement;
+  /** None where the view is for reading. */
+  readonly grip: HTMLButtonElement | null;
   readonly fold: HTMLButtonElement;
   readonly button: HTMLButtonElement;
   readonly name: HTMLElement;
@@ -112,10 +116,17 @@ export class RowsList {
     this.#order = order;
   }
 
+  /** The view has the full tools from now on: its rows' controls are others. */
+  remake(): void {
+    for (const { box } of this.#cells.values()) box.remove();
+    this.#cells.clear();
+  }
+
   /** The passes went on, which the decoders' names say on hover. */
   progressed(): void {
-    for (const { line, button } of this.#cells.values()) {
-      if (line.row.kind === "decoder") button.title = `${button.title.split("\n", 1)[0]}${this.#recorded(line.row.analysis)}`;
+    for (const { line, button, name } of this.#cells.values()) {
+      const over = button.hidden ? name : button;
+      if (line.row.kind === "decoder") over.title = `${over.title.split("\n", 1)[0]}${this.#recorded(line.row.analysis)}`;
     }
   }
 
@@ -135,6 +146,7 @@ export class RowsList {
     const info = this.#host.info();
     if (!info) return null;
     const { plot } = this.#host;
+    const own = this.#host.capture()?.own;
     const listed = listOf({
       channels: plot.rowChannels(),
       info,
@@ -144,7 +156,8 @@ export class RowsList {
       order: this.#moving?.order ?? this.#order,
       open: this.#open,
       cited: this.#cited,
-      wires: this.#host.article(),
+      wires: this.#host.article() || own != null,
+      given: own?.wider ?? null,
       width,
       view,
     });
@@ -168,12 +181,13 @@ export class RowsList {
     this.#host.layout();
   }
 
-  /** Opens analysis `id` where its row at `lane` isn't shown: an item there was selected. */
+  /** Has analysis `id`'s row at `lane` shown, where it isn't: an item there was selected. In place of
+   * a cited item's, where the rest is left out for that. */
   reach(id: string, lane: number): void {
     if (!this.#host.plot.layout || !this.#host.analyses()?.analyses.some((a) => a.id === id)) return;
     if (!this.#lineOf(id, lane)) {
-      if (this.#cited) this.#cited.all = true;
-      this.#open.add(id);
+      if (this.#cited && !this.#cited.all) this.#cited = { analysis: id, lane, all: false };
+      else this.#open.add(id);
       this.#host.layout();
     }
     this.#bring(id, lane);
@@ -333,14 +347,24 @@ export class RowsList {
     const part = row.kind === "decoder" ? "row-name track-name" : "row-name";
     if (box.className !== part) {
       box.setAttribute("part", (box.className = part));
-      grip.setAttribute("part", row.kind === "decoder" ? "button row-grip track-grip" : "button row-grip");
+      grip?.setAttribute("part", row.kind === "decoder" ? "button row-grip track-grip" : "button row-grip");
     }
     const own = row.kind === "channel" || row.kind === "wire";
-    grip.hidden = !first || (own && this.#host.shaping());
-    if (this.#movable(line.of)) grip.removeAttribute("aria-disabled");
-    else grip.setAttribute("aria-disabled", "true");
-    grip.setAttribute("aria-label", `Move ${line.name}`);
-    grip.title = "Drag to move the row, or press ↑ or ↓";
+    const given = own ? (this.#host.capture()?.row(row.channel) ?? null) : null;
+    if (given) {
+      if (given.parentNode !== box) box.append(given);
+      const high = list.band > 0 ? 36 : Math.min(28, line.height - 4);
+      Object.assign(given.style, { width: `${list.band > 0 ? width - 20 : list.column - 24}px`, height: `${high}px`, marginTop: `${-high / 2}px` });
+    }
+    if (own && given) box.dataset.given = this.#host.info()!.channels[row.channel].kind;
+    else delete box.dataset.given;
+    if (grip) {
+      grip.hidden = !first || (own && this.#host.shaping());
+      if (this.#movable(line.of)) grip.removeAttribute("aria-disabled");
+      else grip.setAttribute("aria-disabled", "true");
+      grip.setAttribute("aria-label", `Move ${line.name}`);
+      grip.title = "Drag to move the row, or press ↑ or ↓";
+    }
     const x = nameX(line);
     fold.hidden = !line.folds;
     fold.style.left = `${x - (line.depth === null || row.kind === "more" ? FOLD_X + 9 : 20)}px`;
@@ -352,13 +376,14 @@ export class RowsList {
     const end = nameEnd(line, list, width, 0);
     // Over a row, only as wide as its words: a finger on the trace under it would press it.
     const wide = list.band > 0 ? Math.min(end - x, this.#host.plot.nameWidth(line.name) + 8) : end - x;
-    const names = row.kind === "decoder" || row.kind === "more";
+    const article = this.#host.article();
+    const names = row.kind === "more" || (row.kind === "decoder" && !article);
     button.hidden = !names;
-    name.hidden = names;
+    name.hidden = names || given !== null;
     const over = names ? button : name;
     Object.assign(over.style, { left: `${x - 4}px`, width: `${Math.max(0, wide)}px` });
     const whole = line.beside ? `${line.name}, ${line.beside}` : line.name;
-    over.title = row.kind === "decoder" ? `${whole}: its ports and settings${this.#recorded(row.analysis)}` : whole;
+    over.title = row.kind === "decoder" ? `${whole}${article ? "" : ": its ports and settings"}${this.#recorded(row.analysis)}` : whole;
     if (names) button.setAttribute("aria-label", line.name);
     reading.style.right = `${width - end}px`;
   }
@@ -371,7 +396,7 @@ export class RowsList {
       b.setAttribute("part", `button ${part}`);
       return b;
     };
-    const grip = control("row-grip", "row-grip");
+    const grip = this.#host.article() ? null : control("row-grip", "row-grip");
     const fold = control("fold", "fold-button");
     fold.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>';
     const button = control("name", "track-name-button");
@@ -381,11 +406,11 @@ export class RowsList {
     reading.setAttribute("aria-hidden", "true");
     reading.append("");
     reading.setAttribute("part", "row-reading");
-    box.append(grip, fold, button, name, reading);
+    box.append(...(grip ? [grip] : []), fold, button, name, reading);
     const cell: Cell = { box, grip, fold, button, name, reading, line };
     const { plotBox } = this.#host;
     // The plot's own handlers pan, measure and zoom: none of that on a row's controls.
-    for (const b of [grip, fold, button]) {
+    for (const b of box.querySelectorAll("button")) {
       b.addEventListener("pointerdown", (e) => e.stopPropagation());
       b.addEventListener("dblclick", (e) => e.stopPropagation());
     }
@@ -403,7 +428,7 @@ export class RowsList {
       if (row.kind === "more") this.#fold(cell.line);
       else if (row.kind === "decoder") this.#host.edit(row.analysis, () => this.#cells.get(cell.line.id)?.button ?? plotBox);
     });
-    this.#drags(cell);
+    if (grip) this.#drags(cell, grip);
     return cell;
   }
 
@@ -438,8 +463,7 @@ export class RowsList {
 
   /** `cell`'s grip: a drag up or down shows what it moves, faded, at the place it would land, the
    * rows between sliding aside; let go, it stays there. Escape puts it back. */
-  #drags(cell: Cell): void {
-    const { grip } = cell;
+  #drags(cell: Cell, grip: HTMLButtonElement): void {
     const { plotBox } = this.#host;
     let drag: { readonly pointer: number; readonly y: number; readonly channel: number; moved: boolean } | null = null;
     const channel = () => this.#listed!.blocks[cell.line.of].channels[0];
@@ -524,6 +548,7 @@ export class RowsList {
       if (words.data !== (said ?? "")) {
         words.data = said ?? "";
         reading.classList.toggle("two", said?.includes("\n") ?? false);
+        reading.classList.toggle("says", said !== null);
       }
       // What it takes only grows while there is one, so a figure's row moves nothing as it changes.
       const had = tick === null ? 0 : (plot.readings.get(line.id) ?? 0);
@@ -567,7 +592,7 @@ export class RowsList {
       const r = plot.layout!.rows.find((r) => r.track.index === row.channel);
       const reads = r && !r.overlay ? readAt(r.track, tick, plot.perPx) : null;
       if (!reads || reads.length === 1) return reads?.[0] ?? null;
-      return plot.list!.band > 0 ? reads.join(" to ") : height >= TWO_AT ? `${reads[1]}\n${reads[0]}` : null;
+      return plot.list!.band > 0 || plot.given.has(row.channel) ? reads.join(" to ") : height >= TWO_AT ? `${reads[1]}\n${reads[0]}` : null;
     }
     if (row.kind === "more") return null;
     const items = plot.decoded.answers[row.analysis]?.lane.items ?? [];

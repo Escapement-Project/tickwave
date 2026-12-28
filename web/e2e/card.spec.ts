@@ -46,7 +46,7 @@ async function open(page: Page, query: string, recipe?: string): Promise<Locator
     w.copied = [];
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t: string) => void w.copied.push(t) } });
   });
-  await page.goto(`${VIEW}?open&${query}`);
+  await page.goto(`${VIEW}?open&editor&${query}`);
   const view = page.locator("#v");
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await settled(view);
@@ -309,7 +309,7 @@ test("at the same moment: around an item that went wrong, its own wires come aft
   const view = await open(page, "src=fixtures/both.tickwave", `${BUS}\n${FAULTY}\n${silent}`);
   const order = async () => {
     const more = details(view).locator(".moment .more");
-    if ((await more.getAttribute("aria-expanded")) === "false") await more.click();
+    if ((await more.isVisible()) && (await more.getAttribute("aria-expanded")) === "false") await more.click();
     return details(view).locator(".moment .mrow").evaluateAll((all) => all.map((r) => (r as HTMLElement).dataset.key));
   };
   const analog = ["analog V", "analog I", "analog P"];

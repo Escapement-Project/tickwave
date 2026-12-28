@@ -120,9 +120,14 @@ impl Wire {
 
 /// I2C's two lines at 100 kHz: each message's bytes, each with whether it's acknowledged.
 pub fn i2c(messages: &[&[(u8, bool)]]) -> [Wire; 2] {
+    i2c_joined(messages, |_| false)
+}
+
+/// `i2c`, where message `k` ends with a repeated START in place of a STOP if `joined(k)`.
+pub fn i2c_joined(messages: &[&[(u8, bool)]], joined: impl Fn(usize) -> bool) -> [Wire; 2] {
     let (mut scl, mut sda) = (Wire::new(true), Wire::new(true));
     let mut t = 1_000_000;
-    for message in messages {
+    for (k, message) in messages.iter().enumerate() {
         sda.set(t, false);
         t += 5000;
         scl.set(t, false);
@@ -135,10 +140,13 @@ pub fn i2c(messages: &[&[(u8, bool)]]) -> [Wire; 2] {
                 scl.set(t, false);
             }
         }
-        sda.set(t + 1000, false);
+        sda.set(t + 1000, joined(k));
         scl.set(t + 5000, true);
-        sda.set(t + 10_000, true);
-        t += 400_000;
+        t += 10_000;
+        if !joined(k) {
+            sda.set(t, true);
+            t += 390_000;
+        }
     }
     [scl, sda]
 }

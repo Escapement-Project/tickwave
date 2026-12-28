@@ -235,6 +235,7 @@ impl Parts for One<'_> {
         let needs = needs + self.sheet.moment(ui, (room, foot), of, view, did);
         let beam = Beam {
             item: about.at.clone(),
+            read: about.read_from(),
             cells,
             lit,
         };

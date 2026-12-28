@@ -49,7 +49,7 @@ async function open(page: Page, query: string): Promise<Locator> {
       document.querySelector("#v")!.addEventListener("tickwave-recipe", (e) => w.recipes.push((e as CustomEvent<{ recipe: string }>).detail.recipe)),
     );
   });
-  await page.goto(`${VIEW}?open&${query}`);
+  await page.goto(`${VIEW}?open&editor&${query}`);
   const view = page.locator("#v");
   await page.waitForFunction(() => customElements.get("tickwave-view") !== undefined);
   await settled(view);

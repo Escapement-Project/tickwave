@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+`tickwave render` draws what a view shows. The time axis is over the rows, and a decoder has one row
+under its wires, where every row of every decoder stood at the figure's foot. What went wrong is red,
+in words where they fit. `--unfold i2c` draws all of a decoder's rows and its bits, and `--unfold all`
+those of every one. `--cursor 377.2ms` marks a time, and given twice, how long it is from one to the
+other. A picture of one decoded item has that item's row and bits, and leaves the other decoders on
+its wires out. For Rust hosts, `Ask::unfold` and `Ask::cursors` are new.
+
+In the native viewer, a decoder's wires stand in the decoder's own order, such as SCK, CS, MOSI and MISO,
+as they do in the web viewer. They were in the order of their names.
+
+In an article, an open view is for reading. It has the rows of what the page cites on a time axis, and
+when you press an item or a note, a card under them says what it was. The view is as tall as those two,
+where it was up to 540 px. If a decoder found errors, their count stands at the left of the axis, and a
+press on it goes to the first. The lists, the find, Measure, notes of your own and the settings are on
+the Open page: press **Open in tickwave** beside the recording's name, and the same stretch opens there
+in a new tab, with the same item selected.
+
+For pages that embed a view, `shaping` brings all of the Open page's tools. `errors-button` and
+`open-page-button` are new parts, and a view without `shaping` has no `strip`, `foot`, `list`, `add-row`,
+`row-grip` or `row-handle`. `wheel="zoom"` only says what the wheel does now, and `download` only adds
+Download. A cited note opens its card, as an item does. What a citation shows comes into sight with its
+whole card, clear of a header of the page's own that `--tickwave-toolbar-top` leaves room for. Decoders
+that a page gives a recording with none as it opens the view stay when the notes are read again. They
+were lost then.
+
+A citation opens its preview when you point at it, and not when the page scrolls it under a mouse at
+rest, as it does when another citation has just opened a view.
+
+A link to the Open page with both `window` and `annotation` opens on that window. It went to the item's
+own.
+
+In the web viewer, press a part on an item's card, and its bits hang from that part. On a phone, the
+last part goes with the others as you scroll them, and an edge that has more behind it fades. So does
+Measure's table. At the foot, names that don't fit beside their counts stand under them, where all of
+them went at once.
+
 Send on the Open page gives a link to the stretch on screen, or the file to download, and says what
 goes along with each. Share gave the address the page was opened with.
 
@@ -16,8 +52,7 @@ against the table. For Rust hosts, `import::csv` reads one, and `capture::Captur
 it.
 
 Both viewers open CSV files. Choose or drop one, and it converts first, as a VCD file does. A table
-that can't be read says which row and column stopped it, and the list of channels names each column
-left out, with why.
+that can't be read says which row and column stopped it, and each column left out is named, with why.
 
 A time before the start can be written as `--from -1ms` in every command. `decode`, `open`, and the
 `--keep` of `convert` and `merge` took it with an equals sign only.
@@ -35,16 +70,15 @@ rate that has a sample at every edge, or the one you give with `--rate`, and say
 two samples. For Rust hosts, `import::export_sr` writes one.
 
 Both viewers export too: Export… in the web view's ⋯ menu and in the native viewer's File menu. Choose
-the format, and the whole recording, what's on screen or what's from A to B. On a page, it's there where
-the view has `download`.
+the format, and the whole recording, what's on screen or what's from A to B.
 
 The web viewer saves a part of a recording as a recording of its own, as `tickwave trim` does. Put
 cursors A and B on its ends and press the scissors between their flags. It has the notes and decoders
-from A to B, even those you haven't saved, and the form says how many notes came along. On a page, it's
-there where the view has `download`.
+from A to B, even those you haven't saved, and the form says how many notes came along.
 
-In both viewers, what was left out of a capture shows above its list of channels, where it came
-after them, and a capture you add to a merge says what was left out of it too.
+What was left out of a capture shows under its rows in the web viewer, and above its list of channels
+in the native one, where it came after them. A capture you add to a merge says what was left out of it
+too.
 
 Drop a DSView `.dsl` file on either viewer, or give it to a command, and it says how to export one
 that tickwave reads, or what to ask whoever sent it for.
@@ -55,8 +89,19 @@ one says that it's being read, and Cancel stops that.
 
 On the Open page, a recording takes the whole window once it's open. The corner at the upper left has
 its name, which drops down what the recording is and what you can do with it, Save while something
-isn't saved, and Send. A capture's channels and the notes' editor open beside the plot, one at a time,
-and rows that don't fit scroll. On a phone they stay under it.
+isn't saved, and Send. The notes' editor opens beside the plot, under it on a phone, and rows that
+don't fit scroll.
+
+On the Open page, you set up a capture in its rows. Each has a box to take the channel or leave it
+out, the name it gets, its unit and how many edges it has, and a channel you leave out goes pale.
+The list of channels beside the plot is gone. Press a channel's own name to move it or cut it to an
+exact time.
+
+Cut a capture by the bars at the two ends of the strip, or type a time over the one that stands
+there. What goes is hatched. They catch on edges, and Escape takes the last cut back.
+
+Type the name to save under beside Save. The title, the block size and facts of your own are under
+the ▾ there. If Save refuses one of those, it opens at the field.
 
 On a phone, a page with an unsaved capture no longer slides sideways: the bar that trims a channel's
 end stays on the screen.
@@ -95,9 +140,9 @@ bar, a row, or the shortest, the median or the longest goes to that pair, and th
 they are. "Time between two wires" at the foot opens the same list without cursors, on any two wires
 or on one, for a clock's periods. Copy and Download take the table.
 
-An open view has no toolbar. The corner at its upper left has the way back, the whole recording and
-Note. In an article, a ⋯ there has the picture, the export and the keys. What the decode record gives
-of a decoder shows as you point at the decoder's name.
+An open view has no toolbar. The corner at its upper left has the way back and the whole recording, and
+on the Open page Note. What the decode record gives of a decoder shows as you point at the decoder's
+name.
 
 For pages that style the element, the parts `toolbar`, `toolbar-menu-button`, `toolbar-menu` and
 `record-line` are gone, and `corner`, `corner-menu-button`, `corner-menu`, `note-button` and
@@ -133,9 +178,8 @@ a page sets them.
 An analog row's scale in the web viewer holds still, with the greatest and the least of the whole
 recording at the row's edge. Press it to fit the row to what's on screen, and again to go back.
 
-In an article, an open view is at most 540 px tall, and its rows scroll. A view that a page opens on a
-decoded item shows that item's row, its bits and the wires its decoder reads, with one line that opens
-the rest.
+A view that a page opens on a decoded item shows that item's row, its bits and the wires its decoder
+reads, with one line that opens the rest.
 
 In the web viewer, a line at the foot says what the recording holds: how many errors, what each
 decoder found, and how many notes. Press one, and its list opens over the foot at the time you're
@@ -154,9 +198,9 @@ you select opens beside the list, or in its place on a phone. + Row, under the l
 decoder or brings back a hidden channel.
 
 In the web viewer, what you select opens as a card. Its parts are laid out in order, joined to their
-place on the plot, and beside them is what the wires, the analog channels and the other decoders did at
-the same moment. From the card you step to the next item, put A and B on its ends, or pin it beside the
-one you select next. A right click on an item copies its value, its citation or a phrase for a page.
+place on the plot. On the Open page, what the wires, the analog channels and the other decoders did at
+the same moment is under them, and from the card you step to the next item, put A and B on its ends, or
+pin it beside the one you select next. A right click on an item copies its value, its citation or a phrase for a page.
 
 On the Open page, you write a note on that card, under the plot. Press Note on what you've selected, and
 the note starts with its stretch and its wires. Cursors A and B are the note's ends while you write, so
@@ -164,7 +208,7 @@ you drag them to move it, and it shows over the plot as you type. The pencil on 
 and the bin takes it out. The form beside the plot is gone, and its list of the notes stays under Edit
 annotations.
 
-A short note's card in the web viewer shows what its wires, the analog channels and the decoders did at
+On the Open page, a short note's card shows what its wires, the analog channels and the decoders did at
 the same moment, as an item's does.
 
 In the web viewer, say which errors you expect, such as the NAKs of a bus scan, with the crossed-out
@@ -206,13 +250,16 @@ which, and what's unlike the rest, with the channels whose edges are beside it. 
 UART, SWD, I2C or CAN, it gives the command that decodes it. `--json` gives the same to a script, and
 ANSWERS.md says what each key is, for `edges` and `measure` too.
 
-`tickwave look works.vcd --against fails.vcd` says what differs between two captures, such as those
-of a board that works and one that doesn't: how long one edge comes after another, what a bus
-answers, how fast a clock runs, and what one channel does in only one of them.
+`tickwave look works.vcd --against fails.vcd` says what differs between two captures, such as those of a
+board that works and one that doesn't: how long one edge comes after another, what a bus answers, how
+fast a clock runs, and what one channel does in only one of them. On I2C it says whether a repeated START
+or a STOP ends a transfer, and of a clock how long it waits between two bytes. The bytes themselves
+aren't compared, and it gives the commands that read them.
 
 `tickwave edges` lists the edges of the channels you name, each with its time and how long the channel
 had been still before it. Lost samples are in the list too, and no time is given across them. It lists
-the first 40 rows and says how many there are, and `--json` has them all.
+the first 40 rows and says how many there are, and `--json` has them all. `--level-of` adds what other
+channels had just before each edge: a digital one its level, an analog one its value.
 
 Captures convert faster: a CSV of 16 digital channels in a sixth of the time. `tickwave look` takes about
 a third of the time it did, `--against` a fifth, and a question about a raw capture converts it at zstd's
@@ -426,8 +473,11 @@ edited notes is gone. Close the viewer or open something else while you're writi
 used to lose what you hadn't applied.
 
 There too, you say which errors you expect, with the crossed-out cross at the end of their chip or with a
-right click on one. The viewer keeps that with how you left the recording, so they are still expected when
-you open it again.
+right click on one. They stay expected when you open the recording again. Save them, and they are for
+whoever you send it to.
+
+Save is there once you've moved to another stretch, moved a row or hidden a channel, too, and has the
+recording open that way. It used to need a change to the notes, and left a sidecar as it was.
 
 `/` finds anything: something decoded, a note or a channel, or a time you type, such as `260.3 ms`. N and P
 go to the next row of the open list and the one before. The rows of the list are marked on the strip
@@ -610,16 +660,17 @@ command, or every recording on the page, with a crash.
 `tickwave decode` and `render` take a decoder on the command line, with no recipe file:
 `tickwave decode x.sr -d uart:line=D5,baud=115200`. Give `-d` once for each decoder; one that reads
 another's output reads the one before it. `tickwave decoders` lists them, and `tickwave decoders
-uart` says what one takes and gives a line to copy. For Rust hosts, `Recording::with_analyses` puts
-analyses in place of the bundled sidecar's.
+uart` says what one takes and what it finds, and gives a line to copy, and the `[[decode]]` table for a
+sidecar. For Rust hosts, `Recording::with_analyses` puts analyses in place of the bundled sidecar's.
 
 `tickwave decode --list` writes what a decoder reads: a line of text at a time for a UART, a transfer
 at a time with its bytes for a bus such as I2C or SPI, and for the others an item a line, with its
 start, its kind and its label. Several decoders share one list, in the order of time. Lines that
 repeat, one or several together, are written once, with how often they came and when the last began:
 a debug probe that asks a chip that isn't there takes five lines, not thousands. `--kinds 'swd/*'`
-lists every kind of one decoder. For Rust hosts, `present::Lines` joins items' text into lines without
-a store.
+lists every kind of one decoder. `--gaps` says how long the bus was idle before each line, and an I2C
+transfer says where a repeated START ends it. For Rust hosts, `present::Lines` joins items' text into
+lines without a store.
 
 `tickwave decode` says which items it missed when a decoder finds none, such as "found no byte in the
 1,256 edges it read". It said that it found nothing, though it may have found transfers. On an I2C bus
@@ -705,15 +756,14 @@ smaller.
 Inkscape draws the SVG of `tickwave render` in its colours. It drew all of it black.
 
 `tickwave render` draws figures for paper. `--width 85mm` gives the width in millimetres, and `--dpi`
-how finely it's drawn, 300 unless you give it. Names then print at 9 pt and axis labels at 8.25 pt,
+how finely it's drawn, 300 unless you give it. Names then print at 9.75 pt, axis labels at 8.25 pt,
 and the file carries its size. `--background white`, or a colour as `'#rrggbb'`, draws on that in
 place of the page's colour, in the ink that stands out on it. `--background none` lets what the
 figure lies on show through, and `--face` gives a PNG its ink. An image more than 65,536 pixels wide
 is refused, and so is a PNG of more than 536,870,912 pixels in all.
 
-A figure from `tickwave render` is shorter. An annotation sits right over the first row it's about,
-and a decoded row with nothing in the window takes only the height of its name. In a narrow figure
-the names have more room, up to two fifths of the width, so an overlaid row's key keeps its names.
+In a narrow figure from `tickwave render`, the names have more room, up to two fifths of the width, so
+an overlaid row's key keeps its names.
 `tickwave render --annotation` draws the annotation's own label over its span. For Rust hosts,
 `Ask::annotation` takes the place of `Ask::inset`, and `Ask::paper` and `Ask::background` are new.
 

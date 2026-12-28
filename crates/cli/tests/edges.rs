@@ -161,6 +161,58 @@ fn a_level_beside_an_edge_is_the_one_just_before_it() {
     assert_eq!(both[2], (650, json!({"B": true, "A": null})));
 }
 
+/// An analog channel's is its last sample before the edge, one taken at the same time left out, and
+/// none where it isn't known. The closing says what it starts at.
+#[test]
+fn a_value_beside_an_edge_is_the_last_sample_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let table = dir.path().join("scope.csv");
+    let rows = "Time (s),D,V\n0,1,1.5\n0.001,0,1.625\n0.002,1,2.5\n0.003,1,2.75\n0.004,0,0.5\n";
+    std::fs::write(&table, rows).unwrap();
+    let table = table.to_str().unwrap();
+    // Each once, however often it is asked for.
+    let beside = ["V", "D", "V"].map(|name| ["--level-of", name]).concat();
+    let got = whole(&[&[table, "D"], &beside[..]].concat());
+    assert_eq!(got.asked["level_of"], json!(["V", "D"]));
+    let beside: Vec<&Value> = got.rows.iter().map(|r| &r["level_of"]).collect();
+    let of = |v: f64, d: bool| json!({"V": v, "D": d});
+    assert_eq!(beside, [&of(1.5, true), &of(1.625, false), &of(2.75, true)]);
+    let told = &got.closing["channels"][1];
+    assert_eq!((&told["name"], &told["starts"]), (&json!("V"), &json!(1.5)));
+    assert!(told["edges"].is_null() && got.closing["channels"].as_array().unwrap().len() == 2);
+    // From inside a gap there is none, and a channel worked out from others has one too.
+    let got = whole(&[
+        ENERGY,
+        "DIO0",
+        "--level-of",
+        "V",
+        "--level-of",
+        "P",
+        "--window",
+        "9ms..11ms",
+    ]);
+    let beside: Vec<&Value> = got.rows.iter().map(|r| &r["level_of"]).collect();
+    let known = |v: &Value| v["V"].is_number() && v["P"].is_number();
+    assert!(known(beside[0]) && known(beside[1]), "{beside:?}");
+    assert_eq!(beside[2], &json!({"V": null, "P": null}));
+    // The text has it in the channel's unit.
+    let text = said(&[ENERGY, "DIO0", "--level-of", "V", "--window", "1ms..3ms"]);
+    assert_eq!(
+        line(&text, "# tick").unwrap().trim_end(),
+        "# tick  time        channel  to    after     V before"
+    );
+    assert!(
+        line(&text, "100000")
+            .unwrap()
+            .ends_with("1.042 ms  3.292 V"),
+        "{text}"
+    );
+    assert!(
+        line(&text, "# V: 3.291 V at the start, no gap").is_some(),
+        "{text}"
+    );
+}
+
 /// Nothing is timed across samples that were lost, and where they were is said.
 #[test]
 fn lost_samples_are_rows_and_nothing_is_measured_across_them() {
@@ -414,7 +466,7 @@ fn the_text_is_a_table_that_says_what_it_leaves_out() {
             "# top.D: high at the start, no gap recorded",
         ]
     );
-    assert!(err.contains("40 of 60 rows"), "{err}");
+    assert!(err.contains("40 of 60 rows: --limit all"), "{err}");
     // Only the rows start with no `#`.
     let rows = lines.iter().filter(|l| !l.starts_with('#')).count();
     assert_eq!(rows, 40);
@@ -495,9 +547,9 @@ fn what_is_not_there_exits_with_5_and_what_cannot_be_told_with_6() {
         (&[SWD, "SWCLK", "--level-of", "D"], 5, "no channel \"D\";"),
         (&[ENERGY, "V"], 6, "channel \"V\" is analog"),
         (
-            &[ENERGY, "DIO0", "--level-of", "V"],
+            &[unavailable, "D", "--level-of", "V"],
             6,
-            "channel \"V\" is analog",
+            "channel V is unavailable to this reader",
         ),
         (
             &[ENERGY, "P"],

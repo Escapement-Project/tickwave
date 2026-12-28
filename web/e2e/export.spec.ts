@@ -16,7 +16,7 @@ type View = HTMLElement & { settled(): Promise<void>; selection: { start: number
 const commands = (recording: string, format: string, ...args: string[]) => commandWrites(`out.${format}`, "export", `web/fixtures/${recording}`, ...args).bytes;
 
 async function shown(page: Page, query: string): Promise<Locator> {
-  await page.goto(`/e2e/pages/view.html?open&${query}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&${query}`);
   const view = page.locator("#v");
   await view.evaluate((v) => (v as View).settled());
   return view;

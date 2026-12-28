@@ -714,15 +714,6 @@ export function countEdges(ticks: ArrayLike<number>, start: number, end: number)
   return Math.max(0, lowerBound(ticks, end) - lowerBound(ticks, start));
 }
 
-/** A value known to be a multiple of 10^place (an axis label), in `unit` with an SI prefix. */
-export function formatAt(value: number, place: number, unit: string): string {
-  if (!Number.isFinite(value)) throw new RangeError(`${value} is not finite`);
-  return figure(() => {
-    const [n, d] = rational(value);
-    return formatScaled(roundAt(n, d, place), place, prefixedUnits(unit));
-  }, PAST);
-}
-
 /**
  * A value range's two marks, each a multiple of 10^place (an axis's labels), in the one unit the
  * larger magnitude picks, so both read alike: 0 to 2.0 mA is "2.0 mA" and "0.0 mA". Both read

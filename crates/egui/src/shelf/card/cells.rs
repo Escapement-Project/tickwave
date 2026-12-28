@@ -252,9 +252,9 @@ pub(super) struct Cells<'s> {
     pub of: RowKey,
 }
 
-/// What lies at `at` and holds `cells`, and of an item so many `more` parts, from `after` on.
+/// What was read from `at` and holds `cells`, and of an item so many `more` parts, from `after` on.
 pub(super) struct Held<'s> {
-    pub at: &'s Range<i64>,
+    pub at: Range<i64>,
     pub cells: &'s [Cell],
     pub more: usize,
     pub after: Option<Id>,
@@ -265,7 +265,7 @@ pub(super) struct Held<'s> {
 impl<'s> Held<'s> {
     pub fn of(about: &'s About) -> Self {
         Self {
-            at: &about.at,
+            at: about.read_from(),
             cells: &about.cells,
             more: about.more,
             after: about.after,
@@ -369,7 +369,7 @@ impl Cells<'_> {
             })
             .collect();
         let rest = (self.rest()).map_or(0.0, |says| self.wide(ui, &says, fonts[1]) + PAD + 10.0);
-        let places = lay(&needs, self.held.at, room - rest);
+        let places = lay(&needs, &self.held.at, room - rest);
         let wide = places.iter().map(|p| p.x + p.width).fold(0.0, f32::max);
         Laid {
             of: self.laid_of(ui, room),

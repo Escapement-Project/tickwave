@@ -921,8 +921,8 @@ async function persistenceViews(page: Page, f: (name: string, ext?: string) => s
 }
 
 /** The converter (site/docs/converter.md): a Saleae export converted on the Open page, two of its
- * channels named and the third left out, then a channel moved by its grip and one trimmed by its
- * bar. */
+ * channels named and the third left out, then a channel moved by its grip and the capture trimmed by
+ * the strip's first end. */
 async function converter(page: Page, face: Face): Promise<void> {
   const dir = join(imgRoot, "converter");
   mkdirSync(dir, { recursive: true });
@@ -931,13 +931,12 @@ async function converter(page: Page, face: Face): Promise<void> {
   await page.goto(`${base}/open.html`);
   await page.locator("#folder").setInputFiles(join(web, "..", "testdata", "saleae", "identify-swd"));
   const view = page.locator("tickwave-view").first();
-  await page.locator("#settings").waitFor();
+  await page.locator(".take-row").first().waitFor();
   await page.waitForFunction((v) => (v as unknown as { summary: unknown }).summary !== null, await view.elementHandle());
-  const sources = await page.locator("#channels tr[data-source]").evaluateAll((trs) => trs.map((t) => (t as HTMLElement).dataset.source));
+  const sources = await page.locator(".take-row[data-source]").evaluateAll((trs) => trs.map((t) => (t as HTMLElement).dataset.source));
   if (sources.join() !== "digital_3_0,digital_3_1,digital_3_2") fail(`the export lists ${JSON.stringify(sources)}`);
-  const heads = await page.locator("#settings thead th").allTextContents();
-  if (heads.join() !== "Take,In the capture,Name,Unit,Time") fail(`the channels' list's columns are ${JSON.stringify(heads)}`);
-  if ((await page.locator("#take-all").innerText()).trim() !== "Take none") fail("the list has no Take none");
+  const kept = async () => (await page.locator(".take-all").innerText()).trim();
+  if ((await kept()) !== "3 of 3 kept") fail(`the box over the rows says "${await kept()}"`);
 
   // Two channels named, as the command line's --channel names them, and the third left out.
   await page.getByLabel("Name for digital_3_0").fill("SWCLK");
@@ -948,12 +947,11 @@ async function converter(page: Page, face: Face): Promise<void> {
   await settled(view);
   await unfocus(page);
   await hintGone(page);
-  // Wide enough for the list to stand beside the plot.
   await page.setViewportSize({ width: 960, height: 600 });
   await settled(view);
   await still(page, page.locator("#stage"), f("convert"));
 
-  // SWDIO moved later by its grip, then SWCLK's start trimmed by its bar.
+  // SWDIO moved later by its grip, then the capture's start trimmed at the strip.
   await page.locator("#view").evaluate((e) => e.scrollIntoView({ block: "start" }));
   await page.waitForTimeout(300);
   const around = async () => {
@@ -973,13 +971,14 @@ async function converter(page: Page, face: Face): Promise<void> {
   };
   await clip(page, around, f("shape", "mp4"), async () => {
     await drag(view.locator('.grip[aria-label^="Move SWDIO,"]'), 90);
-    await drag(view.locator('.trim[aria-label="Start of what is kept of SWCLK"]'), 280);
+    await drag(view.getByRole("slider", { name: "Start of what is kept" }), 280);
     await page.mouse.move(5, 5, { steps: 8 });
     await page.waitForTimeout(600);
   });
-  const moved = await page.getByLabel("Move digital_3_1 by").inputValue(), kept = await page.getByLabel("Keep digital_3_0 from").inputValue();
-  if (!/^\d/.test(moved)) fail(`SWDIO's grip, dragged later, gives it a Time of "${moved}"`);
-  if (!/^\d/.test(kept)) fail(`SWCLK's start bar, dragged in, gives it a Keep from of "${kept}"`);
+  const moved = (await page.locator('.take-row[data-source="digital_3_1"] .says').innerText()).trim();
+  const from = await view.getByLabel("Time of the start of what is kept").inputValue();
+  if (!moved.startsWith("↔ +")) fail(`SWDIO's row, its grip dragged later, says "${moved}"`);
+  if (!/^[1-9]/.test(from)) fail(`the strip's first end, dragged in, is at "${from}"`);
 }
 
 /** A worked example (site/docs/worked-example.md): the published cJTAG recording opened at a
@@ -1176,6 +1175,7 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
 `);
   // The view comes first, so the popover opens under the text, clear of it.
   await openTall(page, docPage("differs", `<tickwave-view id="v" src="/fixtures/identify-swd.tickwave" annotations="/scratch/decode.annotations.toml" window="377.08 ms 377.15 ms" open></tickwave-view>
+<script>document.getElementById("v").editor = true;</script>
 <p style="margin-top: 40px">The probe's <tickwave-ref id="r" for="v" annotation="swd/transfer/377095057">first read</tickwave-ref> asks for the debug port's ID.</p>`));
   view = page.locator("#v");
   await decoded(view);
@@ -1351,8 +1351,8 @@ async function renderFigures(_page: Page, face: Face): Promise<void> {
   writeFileSync(target, sidecar);
   const figures: { name: string; args: string[]; quotes: string[] }[] = [
     { name: "rails", args: ["web/fixtures/overlaid.tickwave", "--sidecar", "web/fixtures/overlaid.annotations.toml"], quotes: ["The load is on", "Rails", "V5", "V3", "V1", "6 V", "1 V", "I / P", "150 mA", "400 mW", "EN"] },
-    { name: "transfer", args: [...swd, "--annotation", "swd/transfer/23510"], quotes: ["Read AP 0x0C: OK, 0x24770011", "Request", "OK", "Data and parity", "0x9F"] },
-    { name: "whole", args: swd, quotes: ["Read AP 0x0C: 40 WAIT in 600 µs, then OK", "AP", "DP", "WAIT runs", "bits"] },
+    { name: "transfer", args: [...swd, "--annotation", "swd/transfer/23510"], quotes: ["Read AP 0x0C: OK, 0x24770011", "SWD", "bits", "0x9F"] },
+    { name: "whole", args: [...swd, "--unfold", "swd"], quotes: ["Read AP 0x0C: 40 WAIT in 600 µs, then OK", "AP", "DP", "parts", "after ack", "errors", "WAIT runs", "bits"] },
     { name: "lengths", args: ["testdata/look/relay.tickwave", "--lengths", "LOG"], quotes: ["LOG", "lengths", "RELAY", "FAN", "1 µs", "10 µs", "100 µs", "1 ms", "20 ms", "120 ms"] },
     { name: "target", args: ["web/fixtures/identify-swd.tickwave", "--sidecar", target, "--persistence", "target"], quotes: ["SWCLK", "SWDIO", "share of 4,716 occurrences", "−100 ns", "0 ns", "700 ns"] },
   ];

@@ -10,8 +10,8 @@
 //! in an SVG.
 //!
 //! This version draws digital and analog channels, the channels a recording overlays in one row,
-//! a decode's tracks, the lane of notes, and the time axis; or in their place a persistence view
-//! (`Ask::fold`).
+//! a decode's rows among them, the lane of notes, the time axis and two cursors; or in their place
+//! a persistence view (`Ask::fold`).
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -20,8 +20,10 @@ use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_view::format::annotations::OverlayScale;
+use escapement_tickwave_view::format::annotations::roles::Role;
 use escapement_tickwave_view::overlay::{self, Overlay, RowOf};
 use escapement_tickwave_view::persistence::Persistence;
+use escapement_tickwave_view::readouts::finest_step;
 use escapement_tickwave_view::roles::{Dash, rgb};
 use escapement_tickwave_view::scale::{ValueRange, scale_limits};
 use escapement_tickwave_view::spans::{ChannelPlace, known_spans};
@@ -30,6 +32,7 @@ use escapement_tickwave_view::{
 };
 
 mod analog;
+mod cursors;
 mod decoded;
 mod lengths;
 mod notes;
@@ -38,6 +41,7 @@ mod persist;
 mod plot;
 #[cfg(feature = "png")]
 mod png;
+mod rows;
 mod scene;
 mod svg;
 mod text;
@@ -47,9 +51,10 @@ pub use decoded::Decode;
 pub use scene::Scene;
 pub use text::LICENCES;
 
-use plot::{View, layout};
+use plot::{Layout, View};
+use rows::{Is, Line};
 use scene::{Item, Paint, Trace};
-use text::{Face, Text};
+use text::Text;
 
 /// Why a render didn't draw.
 #[derive(Debug, thiserror::Error)]
@@ -129,6 +134,23 @@ pub enum Values {
     Fit,
 }
 
+/// The decoders whose every row a figure draws, by their analyses' ids: the others are folded to the
+/// row that stands for them, as a view shows them before its reader opens one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unfold {
+    All,
+    Only(Vec<String>),
+}
+
+impl Unfold {
+    fn has(&self, id: &str) -> bool {
+        match self {
+            Unfold::All => true,
+            Unfold::Only(ids) => ids.iter().any(|i| i == id),
+        }
+    }
+}
+
 /// What to draw: a window of the recording, its channels in order, and how.
 #[derive(Clone, Debug)]
 pub struct Ask {
@@ -146,6 +168,8 @@ pub struct Ask {
     of: Option<notes::Of>,
     fold: Option<Persistence>,
     lengths: Vec<usize>,
+    unfold: Unfold,
+    cursors: Vec<i64>,
 }
 
 impl Ask {
@@ -167,6 +191,8 @@ impl Ask {
             of: None,
             fold: None,
             lengths: vec![],
+            unfold: Unfold::Only(vec![]),
+            cursors: vec![],
         }
     }
 
@@ -250,8 +276,8 @@ impl Ask {
         self
     }
 
-    /// The decoders the recording's `[[decode]]` tables bind through: the decode's tracks are drawn
-    /// under the rows, as a view draws them. Without them, the default, none is.
+    /// The decoders the recording's `[[decode]]` tables bind through: each takes its rows among the
+    /// channels', as a view lists them. Without them, the default, none does.
     #[must_use]
     pub fn decoders(mut self, registry: Registry) -> Self {
         self.decoders = Some(registry);
@@ -265,8 +291,25 @@ impl Ask {
         self
     }
 
+    /// The decoders whose every row is drawn; none, the default, folds each to one row.
+    #[must_use]
+    pub fn unfold(mut self, unfold: Unfold) -> Self {
+        self.unfold = unfold;
+        self
+    }
+
+    /// Cursor A, or A and B, in axis ticks: each a line down the rows with its time over it, and
+    /// between two how long it is from one to the other. One outside the window isn't drawn.
+    #[must_use]
+    pub fn cursors(mut self, a: i64, b: Option<i64>) -> Self {
+        self.cursors = std::iter::once(a).chain(b).collect();
+        self
+    }
+
     /// The annotation the figure is of, `id` from `start` to `end`, or a point: the notes drawn are
-    /// its own and those of the annotations wholly inside it, in place of all a view would show.
+    /// its own and those of the annotations wholly inside it, in place of all a view would show. Of a
+    /// decoded item, or an alias of one, its decoder's rows are the item's own, its bits and the
+    /// wires it was read from, as a view that cites it has them.
     #[must_use]
     pub fn annotation(mut self, id: impl Into<String>, start: i64, end: Option<i64>) -> Self {
         let id = id.into();
@@ -292,28 +335,41 @@ enum Planned {
 }
 
 impl Planned {
-    /// The names of the channels it draws.
-    fn names<'a>(&self, infos: &'a [ChannelInfo]) -> Vec<&'a str> {
-        let name = |c: usize| infos.get(c).map(|i| i.name.as_str());
+    /// The first channel it draws, which places it among the rows.
+    fn first(&self) -> usize {
         match self {
-            Planned::Channel { channel, .. } => name(*channel).into_iter().collect(),
-            Planned::Overlay(o) => o.traces.iter().filter_map(|t| name(t.channel)).collect(),
+            Planned::Channel { channel, .. } => *channel,
+            Planned::Overlay(o) => o.traces.first().map_or(usize::MAX, |t| t.channel),
         }
     }
 
-    /// The room it keeps above it, and its height, in CSS px.
-    fn size(&self, infos: &[ChannelInfo]) -> (f64, f64) {
+    /// Its channel's name, or its overlay's.
+    fn name(&self, infos: &[ChannelInfo]) -> String {
         match self {
-            Planned::Channel { channel, .. } if is_analog(infos, *channel) => {
-                (analog::ABOVE, analog::ROW)
+            Planned::Channel { channel, .. } => infos.get(*channel).map(|i| i.name.clone()),
+            Planned::Overlay(o) => Some(o.label.clone()),
+        }
+        .unwrap_or_default()
+    }
+
+    fn has_lengths(&self) -> bool {
+        matches!(
+            self,
+            Planned::Channel {
+                lengths: Some(_),
+                ..
             }
-            Planned::Channel { lengths, .. } => {
-                let under = lengths.as_ref().map_or(0.0, |_| lengths::ROW);
-                (0.0, plot::ROW + under)
-            }
+        )
+    }
+
+    /// Its height, in CSS px, without its pulses' lengths, which have a row of their own.
+    fn height(&self, infos: &[ChannelInfo]) -> f64 {
+        match self {
+            Planned::Channel { channel, .. } if is_analog(infos, *channel) => analog::ROW,
+            Planned::Channel { .. } => plot::ROW,
             Planned::Overlay(o) => {
                 let least = overlaid::least(o.traces.len(), o.shared);
-                (analog::ABOVE, analog::ROW.max(least))
+                analog::ROW.max(least)
             }
         }
     }
@@ -567,40 +623,38 @@ fn plan(
     Ok((planned, colours))
 }
 
-/// The names column's width: the widest of each row's name and marks, an overlaid row's label,
-/// key and marks, and each track's names. A trace's marks take the room of the widest label its
-/// unit can take, whatever its range, as a view's do (plot.ts's `resize`, egui's `layout`).
+/// The names column's width: the widest of each row's name with what stands beside it, an overlaid
+/// row's label, key and marks, and a row's marks. A trace's marks take the room of the widest label
+/// its unit can take, whatever its range, as a view's do (plot.ts's `resize`, egui's `layout`).
 fn gutter(
     text: &Text,
     planned: &[Planned],
-    specs: &[decoded::Spec],
+    lines: &[Line],
     infos: &[ChannelInfo],
 ) -> Result<f64, Error> {
-    let marks_width = |_: &analog::Values, unit: &str| analog::widest(text, unit);
+    // Right of what a row says at the column's right, and left of it.
+    const ABOUT: f64 = 14.0;
     let mut gutter: f64 = 0.0;
-    for row in planned {
-        let width = match row {
-            Planned::Channel {
-                channel,
-                range,
-                lengths,
-            } => {
-                let ch = info(infos, *channel)?;
-                let name = text.width(Face::Text500, plot::LABEL_PX as f32, &ch.name);
-                let marks = range.map_or(0.0, |r| marks_width(&r, &ch.unit));
-                let lengths = lengths.as_ref().map_or(0.0, |row| row.gutter(text));
-                f64::from(name).max(marks).max(lengths)
-            }
-            Planned::Overlay(o) => {
+    for line in lines {
+        let planned = line.is.planned().map(|p| &planned[p]);
+        gutter = gutter.max(match (planned, line.is) {
+            (Some(Planned::Overlay(o)), _) => {
                 let wholes: Vec<_> = o.traces.iter().map(|t| t.range).collect();
                 let keys = keys(o, &wholes, infos);
-                overlaid::gutter(text, &o.label, &keys, o.shared, &marks_width)
+                let marks = |_: &analog::Values, unit: &str| analog::widest(text, unit);
+                overlaid::gutter(text, &o.label, &keys, o.shared, &marks) + ABOUT
             }
-        };
-        gutter = gutter.max(width);
-    }
-    for spec in specs {
-        gutter = gutter.max(spec.gutter(text));
+            (Some(Planned::Channel { lengths, .. }), Is::Lengths(_)) => {
+                let marks = lengths.as_ref().map_or(0.0, |row| row.marks_width(text));
+                line.gutter(text) + marks + ABOUT
+            }
+            (Some(Planned::Channel { channel, range, .. }), _) => {
+                let unit = &info(infos, *channel)?.unit;
+                let marks = range.map_or(0.0, |_| analog::widest(text, unit) + ABOUT);
+                line.gutter(text).max(marks)
+            }
+            (None, _) => line.gutter(text),
+        });
     }
     Ok(gutter)
 }
@@ -662,6 +716,62 @@ struct Rows<'a> {
 }
 
 impl Rows<'_> {
+    /// `row` at `rect`, its pulses' lengths at `under`.
+    fn planned(
+        &self,
+        reader: &Reader,
+        row: &Planned,
+        rect: (f64, f64),
+        under: Option<(f64, f64)>,
+        items: &mut Vec<Item>,
+    ) -> Result<(), Error> {
+        match row {
+            Planned::Overlay(o) => self.overlay(reader, o, rect, items),
+            Planned::Channel {
+                channel,
+                range,
+                lengths,
+            } => {
+                let lengths = lengths.as_ref().zip(under);
+                self.channel(reader, *channel, range.as_ref(), lengths, rect, items)
+            }
+        }
+    }
+
+    /// The rows of `decode` among `lines`, drawing `answers`; the roles their parts are painted by,
+    /// those `declared` and the decoders' own.
+    fn decode(
+        &self,
+        decode: &Decode,
+        answers: &[decoded::Answer],
+        lines: &[Line],
+        declared: Vec<Role>,
+        items: &mut Vec<Item>,
+    ) -> Vec<Role> {
+        let analyses = &decode.running.lanes;
+        let roles = decoded::roles(declared, analyses);
+        for (k, (analysis, answer)) in analyses.iter().zip(answers).enumerate() {
+            let schema = &analysis.schema;
+            // A part's driver, by its place among its decoder's roles, as its place among all.
+            let driver = |k: usize| {
+                let name = schema.roles.get(k)?;
+                let at = roles.iter().position(|r| *r.name == **name);
+                at.map(Paint::Driver)
+            };
+            let draw = decoded::Draw {
+                text: self.text,
+                v: self.v,
+                schema,
+                places: &rows::places(k, lines, &self.v.layout.rows),
+                driver: &driver,
+                timebase: decode.running.recording.timebase(),
+                s: self.s,
+            };
+            draw.answer(answer, items);
+        }
+        roles
+    }
+
     /// Overlaid row `o` at `rect`: its names column, then its traces, the later over the earlier,
     /// and where any lost data, washed once.
     fn overlay(
@@ -698,25 +808,20 @@ impl Rows<'_> {
         Ok(())
     }
 
-    /// Channel `c`'s row at `rect`, over `range` where it is analog: its name, then a lane, an
-    /// analog trace with its marks, or what a channel this version can't read says. The row of its
-    /// pulses' `lengths` is the lower part of a lane's.
+    /// Channel `c`'s row at `rect`, over `range` where it is analog: a lane, an analog trace with its
+    /// marks, or what a channel this version can't read says; and the row of its pulses' `lengths`.
     fn channel(
         &self,
         reader: &Reader,
         c: usize,
         range: Option<&analog::Values>,
-        lengths: Option<&lengths::Row>,
-        mut rect: (f64, f64),
+        lengths: Option<(&lengths::Row, (f64, f64))>,
+        rect: (f64, f64),
         items: &mut Vec<Item>,
     ) -> Result<(), Error> {
         let (text, v, s) = (self.text, self.v, self.s);
         let l = v.layout;
         let ch = info(self.infos, c)?;
-        if lengths.is_some() {
-            rect.1 = plot::ROW;
-        }
-        plot::name(text, l, rect, &ch.name, s, items);
         match ch.kind {
             ChannelKind::Unavailable => plot::unavailable(text, l, rect.0, s, items),
             ChannelKind::Digital => {
@@ -735,8 +840,7 @@ impl Rows<'_> {
                 plot::lane(
                     v, rect.0, &cols, self.per, tb, &known, extent, &gaps, s, items,
                 );
-                if let Some(lengths) = lengths {
-                    let under = (rect.0 + plot::ROW, lengths::ROW);
+                if let Some((lengths, under)) = lengths {
                     lengths.draw(reader.rec, text, v, under, &gaps, s, reader.cancel, items)?;
                 }
             }
@@ -780,7 +884,8 @@ impl Rows<'_> {
 /// The channels take rows in the ask's order, but the overlays drawn (`Ask::overlays`) each take
 /// one, at the place of the earliest of its channels the ask shows, as `overlay::rows` lays them
 /// out. With `Ask::decoders`, the recording's decode runs to its end first, over the recording as
-/// given, its sidecar with it, and its tracks follow the rows.
+/// given, its sidecar with it, and its decoders have their rows among the channels' as
+/// `present::rows` lists them, their wires in sight.
 pub fn render(
     rec: &Arc<Recording>,
     ask: &Ask,
@@ -797,7 +902,7 @@ pub fn render(
     render_with(rec, ask, decode, cancel, progress)
 }
 
-/// `render`, with the tracks of `decode`, bound over `rec`, in place of a decode `Ask::decoders`
+/// `render`, with the rows of `decode`, bound over `rec`, in place of a decode `Ask::decoders`
 /// binds: for a caller that finds a decoded item's span in the decode before it asks. Its pass
 /// runs to its end first where it hasn't. A decode bound over another recording, even one of the
 /// same file, is refused with `Error::Decode`.
@@ -823,12 +928,12 @@ pub fn render_with(
     if let Some(d) = &mut decode {
         d.run(cancel)?;
     }
-    let specs = decode.as_ref().map_or(&[][..], |d| &d.specs[..]);
-    let fit = ask.values == Values::Fit;
-    let gutter = gutter(&text, &planned, specs, infos)?;
-    // Where things lie across the plot needs no heights, and the heights follow from it: a lane of
-    // notes and a decoded row are as tall as what they hold over the window.
-    let across = layout(width, gutter, 0.0, &[], &[]);
+    let cited = decode.as_ref().zip(ask.of.as_ref());
+    let cited = cited.and_then(|(d, of)| d.cited(&of.id));
+    let lines = rows::list(&planned, infos, decode.as_ref(), &ask.unfold, cited);
+    // Where things lie across the plot needs no heights, and the heights follow from it: a decoded
+    // row is as tall as what it holds over the window, and the notes' lane too.
+    let across = Layout::across(width, gutter(&text, &planned, &lines, infos)?);
     let answers = match &mut decode {
         Some(d) => {
             let v = View {
@@ -843,33 +948,39 @@ pub fn render_with(
         .as_ref()
         .map(decoded::Decode::aliases)
         .unwrap_or_default();
-    let names: Vec<Vec<&str>> = planned.iter().map(|row| row.names(infos)).collect();
+    let shown = (ask.channels.iter()).filter_map(|&c| infos.get(c).map(|i| i.name.clone()));
     let of = ask.of.as_ref();
-    let lanes = notes::lay_out(rec, of, &names, &window, &across, &aliases, &text)?;
-    let lane_height = |row: usize| {
-        let lane = lanes.iter().find(|lane| lane.row == row);
-        lane.map_or(0.0, |lane| lane.height() + plot::LANE_GAP)
+    let lane = notes::lay_out(rec, of, shown.collect(), &window, &across, &aliases, &text)?;
+    let flags = if ask.cursors.is_empty() {
+        0.0
+    } else {
+        cursors::BAND
     };
-    let sizes: Vec<(f64, f64)> = (planned.iter().enumerate())
-        .map(|(k, row)| {
-            let (above, height) = row.size(infos);
-            match k {
-                0 => (0.0, height),
-                _ => (above + lane_height(k), height),
-            }
-        })
-        .collect();
-    let specs = decode.as_ref().map_or(&[][..], |d| &d.specs[..]);
-    let heights: Vec<f64> = (specs.iter().zip(&answers))
-        .map(|(spec, answer)| spec.place(answer).height)
-        .collect();
-    let l = layout(width, gutter, lane_height(0), &sizes, &heights);
+    let height = |line: &Line| match line.is {
+        Is::Planned(p) => planned[p].height(infos),
+        Is::Lengths(_) => lengths::ROW,
+        Is::Items { analysis, row } => answers[analysis].height(row, line.lead),
+        Is::Bits { .. } => decoded::Answer::BITS,
+    };
+    let l = across.listed(flags, lane.height(), lines.iter().map(height));
     let v = View {
         layout: &l,
         window: &window,
     };
     let columns = ((l.right - l.left) * s).round().max(1.0);
     let mut items = scene::ground(ask.background, width * s, l.height * s);
+    let clock = (rec.timebase(), finest_step(rec.timebase(), rec.sources()));
+    let cursors = cursors::Cursors::new(&ask.cursors, &v, clock, s);
+    cursors.wash(&mut items);
+    let taken = |line: &Line| match (line.is, line.is.planned().map(|p| &planned[p])) {
+        (_, Some(Planned::Overlay(_))) => None,
+        (Is::Lengths(_), Some(Planned::Channel { lengths, .. })) => {
+            Some(lengths.as_ref().map_or(0.0, |row| row.marks_width(&text)))
+        }
+        // An analog row's stand over and under its name.
+        _ => Some(0.0),
+    };
+    rows::names(&text, l.left, &lines, &l.rows, taken, s, &mut items);
     let reader = Reader {
         rec,
         ask,
@@ -884,43 +995,26 @@ pub fn render_with(
         infos,
         per: (window.end - window.start) as f64 / columns,
         s,
-        fit,
+        fit: ask.values == Values::Fit,
     };
-    for (row, &rect) in planned.iter().zip(&l.rows) {
-        match row {
-            Planned::Overlay(o) => rows.overlay(&reader, o, rect, &mut items)?,
-            Planned::Channel {
-                channel,
-                range,
-                lengths,
-            } => {
-                let (range, lengths) = (range.as_ref(), lengths.as_ref());
-                rows.channel(&reader, *channel, range, lengths, rect, &mut items)?;
-            }
+    for (p, row) in planned.iter().enumerate() {
+        let place = |is: Is| {
+            lines
+                .iter()
+                .position(|line| line.is == is)
+                .map(|at| l.rows[at])
+        };
+        if let Some(rect) = place(Is::Planned(p)) {
+            rows.planned(&reader, row, rect, place(Is::Lengths(p)), &mut items)?;
         }
     }
-    let mut roles = vec![];
-    if let Some(d) = &decode {
-        roles = decoded::roles(rec.roles().unwrap_or_default(), &d.specs);
-        for ((spec, answer), &rect) in d.specs.iter().zip(&answers).zip(&l.tracks) {
-            // A part's driver, by its place among its decoder's roles, as its place among all.
-            let driver = |k: usize| {
-                let name = spec.roles.get(k)?;
-                roles
-                    .iter()
-                    .position(|r| &r.name == name)
-                    .map(Paint::Driver)
-            };
-            let tb = rec.timebase();
-            decoded::draw(&text, &v, rect, spec, answer, &driver, tb, s, &mut items);
-        }
-    }
-    for lane in &lanes {
-        let row = l.rows.get(lane.row).map_or(l.axis_top, |r| r.0);
-        let top = row - plot::LANE_GAP - lane.height();
-        notes::draw(&text, top, lane, s, &mut items);
-    }
-    plot::axis(&text, &v, rec.timebase(), s, &mut items);
+    let declared = rec.roles().unwrap_or_default();
+    let roles = decode.map_or_else(Vec::new, |d| {
+        rows.decode(&d, &answers, &lines, declared, &mut items)
+    });
+    notes::draw(&text, l.notes_top(), &lane, s, &mut items);
+    plot::axis(&text, &v, rec.timebase(), &cursors.lines(), s, &mut items);
+    cursors.draw(&text, &mut items);
     let stored = (rec.stored_view().ok().flatten()).and_then(|v| v.colour);
     Ok(Scene {
         width,

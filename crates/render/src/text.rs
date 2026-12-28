@@ -14,12 +14,13 @@ use skrifa::instance::{LocationRef, Size};
 use crate::Error;
 
 /// A face the web view draws with: Hanken Grotesk, `--font-text` (site/tokens.css), at the
-/// weights a lane's name and the time axis take; and Martian Mono at the stretch and weight
-/// `--font-figures` sets, which a track's bits row writes its values and bits in.
+/// weights a row's name, a persistence view's and the time axis take; and Martian Mono at the stretch and weight
+/// `--font-figures` sets, which a decoder's bits row writes its values and bits in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Face {
     Text400,
     Text500,
+    Text600,
     Figures,
 }
 
@@ -28,11 +29,13 @@ impl Face {
         // Statics, each one copy: a constant's bytes go wherever this is inlined.
         static TEXT_400: &[u8] = include_bytes!("../../desktop/fonts/HankenGrotesk-Regular.ttf");
         static TEXT_500: &[u8] = include_bytes!("../../desktop/fonts/HankenGrotesk-Medium.ttf");
+        static TEXT_600: &[u8] = include_bytes!("../../desktop/fonts/HankenGrotesk-SemiBold.ttf");
         static FIGURES: &[u8] =
             include_bytes!("../../desktop/fonts/MartianMono-SemiExpanded-Medium.ttf");
         match self {
             Face::Text400 => TEXT_400,
             Face::Text500 => TEXT_500,
+            Face::Text600 => TEXT_600,
             Face::Figures => FIGURES,
         }
     }
@@ -43,6 +46,7 @@ impl Face {
         match self {
             Face::Text400 => "tickwave-text-400",
             Face::Text500 => "tickwave-text-500",
+            Face::Text600 => "tickwave-text-600",
             Face::Figures => "tickwave-figures",
         }
     }
@@ -59,6 +63,7 @@ impl Face {
         match self {
             Face::Text400 => 400,
             Face::Text500 | Face::Figures => 500,
+            Face::Text600 => 600,
         }
     }
 
@@ -67,6 +72,7 @@ impl Face {
         match self {
             Face::Text400 => "t400",
             Face::Text500 => "t500",
+            Face::Text600 => "t600",
             Face::Figures => "f500",
         }
     }
@@ -264,8 +270,13 @@ fn squeeze_for(name: &str) -> f32 {
 }
 
 /// The longest prefix of `text` that fits `room` with an ellipsis, or `text` where it fits whole;
-/// None below `LEAST` characters. fit.ts's `elide`.
-fn elide(text: &str, room: f32, measure: impl Fn(&str) -> f32) -> Option<String> {
+/// None below `least` characters. fit.ts's `elide`.
+pub(crate) fn elide(
+    text: &str,
+    room: f32,
+    least: usize,
+    measure: impl Fn(&str) -> f32,
+) -> Option<String> {
     if measure(text) <= room {
         return Some(text.to_owned());
     }
@@ -283,26 +294,7 @@ fn elide(text: &str, room: f32, measure: impl Fn(&str) -> f32) -> Option<String>
             false => hi = mid - 1,
         }
     }
-    (lo >= LEAST).then(|| cut(lo))
-}
-
-/// The least room in which `fit_name` shows `name`: six characters and the ellipsis, or the whole
-/// of a shorter name, at its squeeze. fit.ts's `leastRoom`.
-pub(crate) fn least_room(name: &str, measure: impl Fn(&str) -> f32) -> f32 {
-    let least = match name.chars().count() <= LEAST {
-        true => name.to_owned(),
-        false => {
-            let mut s: String = name
-                .chars()
-                .take(LEAST)
-                .collect::<String>()
-                .trim_end()
-                .to_owned();
-            s.push(ELLIPSIS);
-            s
-        }
-    };
-    measure(&least) * squeeze_for(name)
+    (lo >= least).then(|| cut(lo))
 }
 
 /// `name` as the web view draws it in `room`: whole where squeezing it into the room takes it no
@@ -311,7 +303,7 @@ pub(crate) fn least_room(name: &str, measure: impl Fn(&str) -> f32) -> f32 {
 /// the room is drawn squeezed into it.
 pub(crate) fn fit_name(name: &str, room: f32, measure: impl Fn(&str) -> f32) -> Option<String> {
     match room > 0.0 {
-        true => elide(name, room / squeeze_for(name), measure),
+        true => elide(name, room / squeeze_for(name), LEAST, measure),
         false => None,
     }
 }
@@ -323,7 +315,7 @@ mod tests {
     #[test]
     fn a_subset_maps_its_characters_and_shapes_as_the_face_does() {
         let text = "SWCLK SWDIO 0 µs 200 µs −1.5 mA 0x84770001";
-        for face in [Face::Text400, Face::Text500] {
+        for face in [Face::Text400, Face::Text500, Face::Text600] {
             let chars: BTreeSet<char> = text.chars().collect();
             let sub = subset(face, &chars).unwrap();
             assert!(

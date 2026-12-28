@@ -333,8 +333,8 @@ fn render_draws_the_decoders_given() {
     assert!(own.contains("A note of mine") && given.contains("A note of mine"));
 }
 
-/// Each decoder's line names what it reads, and the command `tickwave decoders <NAME>` ends with
-/// runs it.
+/// Each decoder's line names what it reads, and what `tickwave decoders <NAME>` ends with runs it: the
+/// command, and the sidecar's table, alike. It names the kinds that `--kinds` takes.
 #[test]
 fn each_decoder_is_listed_with_a_line_that_runs() {
     let dir = tempfile::tempdir().unwrap();
@@ -366,13 +366,36 @@ fn each_decoder_is_listed_with_a_line_that_runs() {
                 .split(" -d ")
                 .flat_map(|d| ["-d", d.trim_matches('\'')]),
         );
-        assert!(succeeds(&args).0.contains(&format!("{name}/")), "{line}");
+        let by_line = succeeds(&args).0;
+        assert!(by_line.contains(&format!("{name}/")), "{line}");
+        let of = |from: &str, to: &str| {
+            let (_, rest) = said.split_once(from).expect(from);
+            rest.split_once(to).expect(to).0.to_owned()
+        };
+        let recipe = dir.path().join("recipe.toml");
+        let tables =
+            of("for both viewers:\n\n", "tickwave decode capture").replace("\"D", "\"top.D");
+        fs::write(&recipe, tables).unwrap();
+        let by_table = ["decode", args[1], "--recipe", recipe.to_str().unwrap()];
+        assert_eq!(succeeds(&by_table).0, by_line, "{said}");
+        let kinds = of("as --kinds takes it:\n", "\n\n").replace("errors: ", "");
+        for kind in kinds.split([',', '\n']).map(str::trim) {
+            let kind = format!("{name}/{kind}");
+            succeeds(&[&args[..], &["--kinds", &kind]].concat());
+        }
     }
     let uart = succeeds(&["decoders", "uart"]).0;
     assert!(
         uart.contains("\n  parity=none\n") && uart.contains("One of none, even, odd,"),
         "{uart}"
     );
+    let i2c = succeeds(&["decoders", "i2c"]).0;
+    for says in [
+        "  errors: no-answer, refused\n",
+        "inputs = { SCL = \"D0\", SDA = \"D1\" }\nsettings = { pulse = \"50 ns\" }\n",
+    ] {
+        assert!(i2c.contains(says), "{i2c}");
+    }
     let spi = succeeds(&["decoders", "spi"]).0;
     for port in [
         "MISO (optional)",

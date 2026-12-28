@@ -270,14 +270,20 @@ beginning.
 
 ![The Open page on identify-swd's Saleae export, converted: its name in the corner with Save beside it, the view of SWCLK and SWDIO, each with a grip at the left of its name, and beside it the list of the export's channels, each with its name and its Time. digital_3_0 is named SWCLK and digital_3_1 SWDIO, and digital_3_2, with 0 edges, is left out](img/converter/convert-day.webp)
 
-What you'd type as an option is in the list of channels: which to take, their names and units, and
-the title. For [a sensor, a power or a difference](#a-current-a-power-or-a-difference), press Add a
-channel worked out from these. If an export doesn't say its sample rate, there's a field for it, and
-you can leave that empty to have it worked out.
+What you'd type as an option is at the rows. Untick a channel to leave it out, and its row goes
+pale. Type its name beside the one it has in the capture, and an analog channel's unit after that.
+Each row says how many edges the channel has, so you can see which ones never moved. The box over
+the rows takes all of them, or none.
 
-Save writes the recording, with the same code as the command has in it. It then opens in place of
-the capture. Shape again, under the recording's name, takes you back to the capture with your
-settings as they were.
+The rest is under the ▾ beside the recording's name: the title, and under Encoding how hard the file
+is packed and facts of your own. For [a sensor, a power or a
+difference](#a-current-a-power-or-a-difference), choose Add a channel worked out from these… there.
+If an export doesn't say its sample rate, a line under the rows tells you, and Give it… leads to the
+field for it. You can leave that empty to have it worked out.
+
+Type what the file should be called in the corner, and press Save. It's written with the same code
+as the command has in it, and opens in place of the capture. Shape again, under the recording's
+name, takes you back to the capture with your settings as they were.
 
 ### Moving and trimming in the view
 
@@ -287,18 +293,23 @@ settings as they were.
   enough to see edges, it catches on another row's edge as it gets near. Hold Alt to stop it doing
   that.
 - **Put it on another row** by dragging the grip up or down.
-- **Trim it** by dragging the bar at either end of its data. The rest fades, and nothing is gone
-  until you save. Escape takes back the last trim.
-- **Trim all of them at once** by dragging along the time axis over what you want to keep, then
-  pressing the scissors between the flags. Press them again to put back what was there.
-- **Type an exact time** under Time, in the list.
+- **Trim the capture** by dragging the thick bar at either end of the strip. It catches on edges, and
+  Alt stops that too. What goes is hatched on the strip, and nothing is gone until you save. Escape
+  takes back the last trim.
+- **Trim to A and B** by putting [the two cursors](viewer.md#between-two-points) around what you want
+  to keep, then pressing the scissors between their flags. Press them again to put back what was
+  there.
+- **Trim one channel** by pressing its name. Its row then has a bar at either end of its data, which
+  you drag in the same way.
+- **Type an exact time** over the one at either end of the strip. A channel's name has its own: how
+  far it's moved, and what's kept of it.
 
 ### Setting it up like the last one
 
 If you capture the same board again, you don't have to name everything a second time. Press the
 capture's name, choose Take names and decoders from a recording…, and pick one you saved before. The
 capture takes over its names, units, order and decoders. It matches channels by what the instrument
-calls them, such as `digital_3`, and the page says how many it knew.
+calls them, such as `digital_3`, and a line under the rows says how many it knew.
 
 ### Notes and decoders on a capture
 
@@ -312,9 +323,9 @@ items their names once you've saved.
 
 Press the capture's name and choose Add a recording to this one…, or drop the file on the view. A
 folder has an entry of its own, Add a Logic 2 export to this one…. Both are then on the same time
-axis. Drag the grip by its name to line it up with the first, or type a time under Aligned by. Save
-then [merges](#merging-recordings) them. If you want a decoder on the result, save first, because
-the page decodes one file at a time.
+axis, each under a line of its own. Drag the grip there to line it up with the first, or type a time
+in Aligned by. Remove, in the same line, takes it out again. Save then [merges](#merging-recordings)
+them. If you want a decoder on the result, save first, because the page decodes one file at a time.
 
 ### Large captures
 
@@ -610,6 +621,7 @@ What differs
 The same to within 0.97 %: SDA first falls 804.3 us and 796.5 us after nRST rises; PG rises 1.894 ms and 1.892 ms after VDD rises; SCL first falls 5 us after SDA first falls; SCL: pulses of 5 us; 1 more, as near or nearer
 
 What wasn't compared
+  What is said over I2C on SCL and SDA
   Edges at other times, as other data would have them: SDA (694 and 24)
   Protocols other than UART, SWD, I2C and CAN
 
@@ -617,6 +629,9 @@ Next
   each by itself, with what wasn't looked at in it:
     tickwave look works.vcd
     tickwave look fails.vcd
+  what is said over I2C in each:
+    tickwave decode works.vcd -d i2c:scl=SCL,sda=SDA --list
+    tickwave decode fails.vcd -d i2c:scl=SCL,sda=SDA --list
   a picture of the same stretch of both, where the first of these differs:
     tickwave render works.vcd --window 6.7ms..9.2ms -o look-1.png
     tickwave render fails.vcd --window 9.9ms..12.4ms -o look-2.png
@@ -633,7 +648,9 @@ channel, with a `--channel` for each one you keep, and compare those.
 
 Two boards never run alike to the nanosecond. Something seen a few times has to change by more than
 a tenth to be listed as a difference, and something seen often by more than it varies in either
-capture. The bytes on a bus aren't compared, only whether they're answered and how fast they come.
+capture. The bytes on a bus aren't compared, only whether they're answered, how fast they come, and on
+I2C whether a repeated START or a STOP ends a transfer. To see the bytes, run the two `tickwave decode`
+commands under Next.
 
 `--window` is a part of the first capture, and the same part of the other once they're lined up.
 `--json` has [keys of its own](../../ANSWERS.md#what-look---against-writes) here.
@@ -668,7 +685,7 @@ known again. No time is given across that.
 | Option | What it does |
 |---|---|
 | `LOG:fall`, `LOG:rise` | only those edges of the channel. `after` still counts from the edge before, whichever way that went |
-| `--level-of FAN` | adds what another channel's level was just before each edge, such as a data line at each edge of its clock |
+| `--level-of FAN` | adds what another channel's level was just before each edge, such as a data line at each edge of its clock. For an analog channel it's the value, such as the supply's as a motor starts |
 | `--limit all` | lists every row. Without it you get the first 40, and how many there are |
 | `--json` | writes [one object a line](../../ANSWERS.md#what-edges-writes) for a script, every row of them. The last holds `closing`, and an answer without it was cut off. Where samples were lost, there are rows that aren't edges |
 
@@ -827,8 +844,9 @@ tickwave decode boot.sr -d uart:line=TX --list
 ```
 
 `-d` names the decoder, then after a colon its channels and settings: `-d uart:line=TX,baud=9600`.
-`tickwave decoders` lists the decoders, and `tickwave decoders uart` says what the UART one takes,
-with a `-d` to copy. [The decoders](decoders.md) says what each one needs.
+`tickwave decoders` lists the decoders, and `tickwave decoders uart` says what the UART one takes and
+what it finds, with a `-d` to copy, and the same as a table for a sidecar. [The decoders](decoders.md)
+says what each one needs.
 
 - **You can leave the channels out** if they have the names the decoder looks for. `-d swd` finds
   SWCLK and SWDIO, and a line says what it took.
@@ -843,6 +861,7 @@ What you get depends on what you ask for:
 |---|---|
 | none | how many of each kind of item it found |
 | `--list` | a line for each item, with its time, its kind and its label. A UART gives its text, and a bus its transfers with their bytes |
+| `--list --gaps` | the same, with how long the bus was idle before each line, such as `+23.960 µs`. A line that starts before those above it have ended has `-` |
 | `--json` | [a line of JSON](../../DECODING.md#from-the-command-line) for each item, with its fields and its citation |
 | `--kinds dp-read,dp-write` | only those kinds, by the names the counts have. `'mem-ap/*'` is every kind of one decoder |
 | `--from 377ms --to 378ms` | only what's in that stretch |
@@ -1069,7 +1088,9 @@ And how your readers see it:
 - **`<tickwave-ref>`** is for a sentence that says something about the capture. Point at the phrase,
   and the stretch it's about opens beside it.
 - **`<tickwave-inset>`** puts a stretch in the page as a figure.
-- **`<tickwave-view>`** is the whole capture, for somebody who wants to look around.
+- **`<tickwave-view>`** is the whole capture, for somebody who wants to look around. In your page
+  it's for reading. Open in tickwave, beside its name, takes your reader to the same place on the
+  Open page, with the lists and the rest of the tools.
 
 ## Exporting a recording
 

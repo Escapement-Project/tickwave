@@ -64,7 +64,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 
-use window::{NotedWindow, Place, Window};
+use window::{At, NotedWindow, Place, Window};
 
 /// The most `--block-kib` takes: the writer's largest block size target, in KiB.
 const MAX_BLOCK_KIB: i64 = (MAX_TARGET / 1024) as i64;
@@ -275,10 +275,10 @@ enum Command {
     },
     /// Draw a window of a recording as an SVG or a PNG.
     ///
-    /// It's drawn as the web view draws it: its channels in rows on one time axis, overlaid where
-    /// its sidecar overlays them, its annotations in a lane over the rows, and under them the
-    /// tracks of any decode its sidecar's [[decode]] tables give. The decode runs to the
-    /// recording's end first, from its decode record where that is current. An SVG follows its
+    /// It's drawn as the web view draws it: its channels in rows under one time axis, overlaid where
+    /// its sidecar overlays them, its annotations in a lane over them, and each decoder its sidecar's
+    /// [[decode]] tables give in a row under its wires, with what went wrong in red. The decode runs
+    /// to the recording's end first, from its decode record where that is current. An SVG follows its
     /// reader's day or night, and keeps its text as text.
     ///
     /// Where no window is given, it's the span the recording's stored view opens at (its sidecar's
@@ -409,8 +409,8 @@ struct EdgesArgs {
     channels: Vec<String>,
     #[command(flatten)]
     window: NotedWindow,
-    /// Say with each row what level this channel has just before it. One that changes at the very
-    /// same time changes after it. Give it once for each channel.
+    /// Say with each row what level this channel has just before it, or an analog one what value. One
+    /// that changes at the very same time changes after it. Give it once for each channel.
     #[arg(long, value_name = "CHANNEL")]
     level_of: Vec<String>,
     /// The most rows to list, or all of them. 0 says only how many there are. Without it, 40 in the
@@ -605,6 +605,11 @@ struct DecodeArgs {
     /// they came and when the last began: --json writes each. The counts go to stderr
     #[arg(long, conflicts_with_all = ["json", "record", "check"])]
     list: bool,
+    /// With --list, write after each line's start how long that is after the end of everything
+    /// listed before it, as +48.752 us: the pause between two transfers, or before an answer. A line
+    /// that starts before that has a - there
+    #[arg(long, requires = "list")]
+    gaps: bool,
     /// Decode the whole recording and write its decode record into it, in place: its
     /// summaries, how many items start where, and checkpoints, from which a view decodes any
     /// stretch at once. Where the record it holds gives the same result already, the file is
@@ -631,7 +636,7 @@ struct DecodeArgs {
 struct RenderArgs {
     /// The recording, or a capture to convert first.
     recording: PathBuf,
-    /// A decoder to draw the track of, in place of those the sidecar's [[decode]] tables give, as
+    /// A decoder to draw, in place of those the sidecar's [[decode]] tables give, as
     /// `tickwave decode` takes one, such as `uart:line=D0,baud=115200`. Give it once for each.
     #[arg(
         short,
@@ -659,8 +664,8 @@ struct RenderArgs {
     /// `<name>.annotations.toml` beside a recording if it exists.
     #[arg(long)]
     sidecar: Option<PathBuf>,
-    /// A channel to draw, by name. Give it once for each, in the order they draw. Without it,
-    /// the channels the recording's stored view shows, else every channel. An annotation's own
+    /// A channel to draw, by name. Give it once for each, in the order they draw, but for those a
+    /// decoder reads, which stand together over it. Without it, the channels the recording's stored view shows, else every channel. An annotation's own
     /// channels don't choose them, as they don't choose an inset's.
     #[arg(long = "channel", value_name = "NAME")]
     channels: Vec<String>,
@@ -670,9 +675,24 @@ struct RenderArgs {
     lengths: Vec<String>,
     /// The width the image is shown at: in CSS px, such as 720, or on paper in millimetres, such
     /// as 85mm. Names, axis labels and how crowded a channel reads are decided at it. On paper a
-    /// name is set at 9 pt and an axis label at 8.25 pt, whatever the width.
+    /// name is set at 9.75 pt and an axis label at 8.25 pt, whatever the width.
     #[arg(long, value_name = "PX|MMmm", default_value = "960", value_parser = render::parse_width)]
     width: render::Width,
+    /// Draw every row of a decoder and its bits, by its ID, such as i2c, or of all of them with
+    /// `all`. Give it once for each. Without it a decoder has one row, the one that stands for it
+    /// in a viewer until it's opened there. Where --annotation gives a decoded item, that item's
+    /// own row and bits are drawn whatever this says.
+    #[arg(long, value_name = "ID|all")]
+    unfold: Vec<String>,
+    /// Mark a time in the window, such as 377.2ms, or where the note @ID starts: a line down the
+    /// rows, with the time over it. Give it twice for A and B, and how long it is between them.
+    #[arg(
+        long = "cursor",
+        value_name = "TIME|@ID",
+        value_parser = At::read,
+        allow_hyphen_values = true
+    )]
+    cursors: Vec<At>,
     /// Draw each channel in a row of its own, though the recording's sidecar overlays some of
     /// them in one.
     #[arg(long)]
@@ -728,7 +748,8 @@ struct RenderArgs {
         long,
         value_name = "ID",
         conflicts_with_all = [
-            "window", "at", "annotation", "channels", "lengths", "no_overlays", "values", "oversample"
+            "window", "at", "annotation", "channels", "lengths", "unfold", "cursors", "no_overlays",
+            "values", "oversample"
         ]
     )]
     persistence: Option<String>,

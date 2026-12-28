@@ -35,7 +35,7 @@ test("a view reports each of a sidecar's problems, and changes its notice once f
       return root;
     };
   });
-  await page.goto("/e2e/pages/view.html?open&src=fixtures/unavailable.tickwave&annotations=many.annotations.toml");
+  await page.goto("/e2e/pages/view.html?open&editor&src=fixtures/unavailable.tickwave&annotations=many.annotations.toml");
   const notice = page.locator('#v [part="notice"]');
   await expect(notice).toHaveText(`a0: names channel "E", which this version can't read (and ${MANY - 1} more problems; see the console)`);
   const { errors, notices } = await page.evaluate(() => ({ errors: (window as unknown as { errors: string[] }).errors, notices: (window as unknown as { notices: number }).notices }));
@@ -67,7 +67,7 @@ test("a view keeps a bundled sidecar's good annotations beside more problems tha
       }),
       bundledIn: async () => ({ annotations: [good], problems: Array.from({ length: 200_000 }, (_, i) => `n${i}: starts past the length`), complete: true }),
     });
-    const v = document.createElement("tickwave-view");
+    const v = Object.assign(document.createElement("tickwave-view"), { editor: true });
     v.id = "many";
     v.setAttribute("src", "/x.many");
     v.setAttribute("open", "");

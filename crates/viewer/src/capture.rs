@@ -62,6 +62,7 @@ pub use self::stage::{Saved, Stage};
 use self::writing::{Then, Writing};
 use crate::annotation_edit::{self, Document, Editing, Elsewhere, Landed};
 use crate::capture_list::{Shaping, TableFields, TakenSetup};
+use crate::carry;
 use crate::convert::{Adding, First};
 use crate::explain::Failure;
 use crate::export_form;
@@ -382,10 +383,11 @@ impl Capture {
     /// The recording `opened` as it was saved, its decoders and the list of its annotations started.
     fn of(ctx: &egui::Context, opened: Opened) -> Self {
         let viewer = opened.viewer;
-        let (stored, channels) = viewer.recording(|recording| {
+        let (stored, expected, channels) = viewer.recording(|recording| {
             let view = recording.stored_view().ok().flatten();
             let stored = Stored::of(recording, view.as_ref());
-            (stored, recording.channels().to_vec())
+            let expected = carry::expected_in(view.as_ref());
+            (stored, expected, recording.channels().to_vec())
         });
         let visible = &stored.shown;
         let mut order = visible.clone();
@@ -432,7 +434,7 @@ impl Capture {
             channels,
             rows,
             annotating: Annotating::new(opened.sidecar, opened.placed, opened.problems),
-            decoding: Decoding::new(tables, decode_problem),
+            decoding: Decoding::new(tables, decode_problem, expected),
             navigating: Navigating::default(),
             folding: Folding::default(),
             stored,
@@ -503,6 +505,7 @@ impl Capture {
     /// whatever is open.
     pub(super) fn follow_document(&mut self, ctx: &egui::Context) {
         self.take_recipe(ctx);
+        self.take_expected(ctx);
         let chosen = self.navigating.navigation.selected_id();
         // One that only the list has, as its writer's on a recording followed, goes with none.
         let chosen =
@@ -539,6 +542,7 @@ impl Capture {
             }) => {
                 self.stored = (self.viewer).recording(|r| Stored::of(r, view.as_ref()));
                 self.decoding.saved = Arc::new(tables);
+                self.decoding.expect_saved = carry::expected_in(view.as_ref());
                 self.before = None;
                 self.annotating.sidecar = Some(sidecar);
                 self.annotating.placed = placed;
@@ -584,6 +588,18 @@ impl Capture {
         self.write_recipe(ctx, text);
     }
 
+    /// The errors the reader expects into the document, where they are others than it has.
+    fn take_expected(&mut self, ctx: &egui::Context) {
+        if self.decoding.expected() == self.decoding.expect_written {
+            return;
+        }
+        let expected = self.decoding.expected().to_vec();
+        self.decoding.expect_written = expected.clone();
+        self.open_document(ctx);
+        let change = annotation_edit::Change::Expected(expected);
+        self.annotating.editing.take(ctx, change);
+    }
+
     /// Decodes with `recipe` in place of the decoders running.
     fn decode(&mut self, ctx: &egui::Context, recipe: Recipe) {
         (self.decoding).start(ctx, &self.source, &self.annotating.viewed, recipe);
@@ -593,7 +609,8 @@ impl Capture {
     /// state line then says: the sidecar read first where it isn't.
     fn write_recipe(&mut self, ctx: &egui::Context, text: Result<String, String>) {
         self.open_document(ctx);
-        self.annotating.editing.take_recipe(ctx, text);
+        let change = annotation_edit::Change::Decoders(text);
+        self.annotating.editing.take(ctx, change);
     }
 
     /// Reads the sidecar into the document on a worker, where it isn't read or being read.
@@ -802,12 +819,14 @@ impl Capture {
     /// The status at the foot where no problem shows: what the navigation is under way with, else
     /// where a copy of the notes went, or their save state while there are changes not saved, why
     /// the decoders' change didn't go into the sidecar, or, by the list of notes, where they were
-    /// saved; else what reading the annotations left out, or what a conversion found.
+    /// saved; what Save stored of how the recording opens, while it stands so; else what reading the
+    /// annotations left out, or what a conversion found.
     pub fn status_line(&self) -> Option<String> {
         let notes = self.annotating.editing.document().and_then(|d| {
             let says = d.changed() || d.unwritten().is_some() || self.lists_notes();
             let state = Some(d.state()).filter(|state| says && !state.is_empty());
-            d.notice().map(str::to_owned).or(state)
+            let opens = d.opens_so().filter(|_| !self.opens_otherwise());
+            d.notice().map(str::to_owned).or(opens).or(state)
         });
         (self.navigating.status())
             .or_else(|| self.unread())
@@ -894,6 +913,11 @@ impl Capture {
         to: Option<Elsewhere>,
     ) {
         let opens = self.opens();
+        if to.is_none() && self.annotating.editing.document().is_none() {
+            // Only the view has changed, and nothing has read the notes yet.
+            self.open_document(ctx);
+            return (self.annotating.editing).take(ctx, annotation_edit::Change::Save(opens));
+        }
         self.annotating.editing.save(ctx, frame, to, opens);
     }
 

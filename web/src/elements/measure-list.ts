@@ -3,17 +3,18 @@
 // one cursor, what each channel reads at it. Its figures are read as the cursors move and written
 // in place, each in the room its widest form takes, so no row moves another.
 
-import { clockNote, formatClockPeriod, formatClockRate, formatCount, formatInterval, formatRate, type CyclesAsk } from "../readouts.ts";
+import { clockNote, formatCount, formatInterval, formatRate, type CyclesAsk } from "../readouts.ts";
 import type { PulseFigures } from "../probe.ts";
-import type { Plot } from "../render/plot.ts";
 import { SmallTraces } from "../render/small.ts";
 import type { Track } from "../render/track.ts";
-import { channelM, isAbort, readingStep, type AnalogChannel, type DigitalChannel, type SpanStatistics } from "../source.ts";
+import { isAbort, readingStep, type AnalogChannel, type DigitalChannel, type SpanStatistics } from "../source.ts";
 import type { Loaded } from "./base.ts";
 import { el } from "./dom.ts";
+import { fade } from "./fades.ts";
 import { icon } from "./icons.ts";
 import { analogCells, analogHeads, COLUMNS, copiedTable, digitalCells, digitalHeads, mayNote, noteOf, PULSE_HEADS, pulseCells, widestAnalog, widestDigital, widestPulse, type Cell, type Goes } from "./measure-rows.ts";
-import { between, cyclesOver, edgesIn, Measuring, periodPlace, pulseAt, samplePlace, selectedPeriods, valueAt, type Between, type Measured, type Span } from "./measured.ts";
+import { between, periodPlace, pulseAt, samplePlace, valueAt, type Between, type Measured, type Span } from "./measured.ts";
+import { Selecting, type SelectingHost } from "./selecting.ts";
 
 /** A row's height, CSS pixels, and on a phone; and what a line under its name adds. */
 const ROW = 26;
@@ -34,6 +35,8 @@ const LATE_MS = 120;
 
 export const MEASURE_CSS = `
 .measure { height: 100%; box-sizing: border-box; overflow: auto; font-size: 13px; scrollbar-width: thin; overscroll-behavior: contain; }
+/* The names stand still at its left. */
+.measure.fades.before { --before: 0px; }
 .measure:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: -2px; }
 .measure table { table-layout: fixed; border-spacing: 0; }
 .measure .ruler { position: absolute; width: 0; height: 0; overflow: hidden; visibility: hidden; white-space: nowrap; }
@@ -68,17 +71,13 @@ export const MEASURE_CSS = `
 `;
 
 /** What the list needs of the view it is of. */
-export interface MeasureHost {
-  plot(): Plot;
-  loaded(): Loaded | null;
+export interface MeasureHost extends SelectingHost {
   /** Whether the reader sees it. */
   shown(): boolean;
   /** Brings a stretch of a channel into sight, or one tick, and gives what takes the view back. */
   see(stretch: Span, channel: number): () => void;
   /** Lights a stretch of the plot, or none. */
   light(stretch: Span | null): void;
-  emit(name: string, detail: unknown): void;
-  fail(e: unknown): void;
 }
 
 /** A figure read, and the stretch it is of. */
@@ -104,17 +103,14 @@ interface Line {
 }
 
 export class MeasureList {
-  readonly el = el("div", "measure");
+  readonly el = el("div", "measure fades");
   /** What stands beside the list's name: how long A to B is and the rate that is, or where A is. */
   readonly quiet = el("span", "quiet figures");
   readonly #host: MeasureHost;
   /** The latest reading's number: one overtaken by a later one says nothing more. */
   #seq = 0;
   #reading: Promise<unknown> = Promise.resolve();
-  readonly #measuring = new Measuring();
-  /** The cursors `tickwave-select` is still owed for: whichever reading has their figures first
-   * tells the page, once, and none does once they have moved. */
-  #owed: string | null = null;
+  readonly #selecting: Selecting;
   /** A cursor is being dragged: whether it has moved since the figures now being read were asked
    * for, or null where none are. */
   #dragging = false;
@@ -149,6 +145,7 @@ export class MeasureList {
 
   constructor(host: MeasureHost) {
     this.#host = host;
+    this.#selecting = new Selecting(host);
     this.el.setAttribute("part", "measure");
     this.el.setAttribute("role", "region");
     this.el.setAttribute("aria-label", "What each channel does");
@@ -158,6 +155,7 @@ export class MeasureList {
     this.el.append(this.#table, this.#ruler);
     this.el.addEventListener("scroll", () => {
       this.#room.top = this.el.scrollTop;
+      fade(this.el);
       this.draw();
     }, { passive: true });
     new ResizeObserver(() => {
@@ -177,8 +175,7 @@ export class MeasureList {
   /** Empties it, and stops any reading under way. */
   clear(): void {
     this.#seq++;
-    this.#owed = null;
-    this.#measuring.stop();
+    this.#selecting.clear();
     this.#letGo(false);
     clearTimeout(this.#lateTimer);
     for (const line of this.#lines) line.trace?.traces.clear();
@@ -189,7 +186,7 @@ export class MeasureList {
   /** The figures while a cursor is dragged: read again for where it is each time the last ones are
    * in, and not read out until `rest`. */
   follow(): void {
-    this.#owed = null;
+    this.#selecting.follow();
     if (!this.#host.shown()) return;
     this.#dragging = true;
     this.el.setAttribute("aria-busy", "true");
@@ -223,17 +220,13 @@ export class MeasureList {
     const seq = ++this.#seq;
     const l = this.#host.loaded();
     const { a, b } = this.#host.plot().cursors;
-    const cursors = `${a} ${b}`;
-    const announce = announces || this.#owed === cursors;
-    this.#owed = announce ? cursors : null;
+    const announce = this.#selecting.owes(announces);
     const shown = this.#host.shown() && a !== null;
     if (!l || (!announce && !shown)) return this.clear();
-    const span = a === null || b === null || a === b ? null : { start: Math.min(a, b), end: Math.max(a, b) };
-    const { drawn, tracks } = this.#host.plot();
-    const analog = tracks.filter((t) => t.channel.kind === "analog" && t.channel.statistics && l.source.statistics);
+    const { span } = this.#selecting;
     // They may take every sample of the stretch, so not while a cursor is dragged.
-    const measured = span && !this.#dragging ? this.#measuring.of(l, span, analog) : null;
-    if (!measured) this.#measuring.stop();
+    const measured = span && !this.#dragging ? this.#selecting.measured(l, span) : null;
+    if (!measured) this.#selecting.stop();
     // A reading another has replaced says nothing of its failures: they may be the last
     // recording's.
     const failed = (e: unknown) => {
@@ -248,31 +241,7 @@ export class MeasureList {
       this.#reading = this.#read(l, span ? [a, b!] : [a], span, measured, betweens).catch(failed);
       await this.#reading;
     }
-    if (!span || this.#owed !== cursors) return;
-    try {
-      const digital = drawn.filter((t) => t.channel.kind === "digital");
-      const first = digital[0] as Track | undefined;
-      const [counts, cycles] = await Promise.all([
-        Promise.all(digital.map(async (t) => (await betweens.get(t.index))?.edges ?? edgesIn(l, t.index, span))),
-        // The event gives the first's periods, from rise to rise however the list counts them.
-        first && (from === "rise" && betweens.has(first.index) ? betweens.get(first.index)!.then((r) => r.cycles) : cyclesOver(l, first.index, span, "rise")),
-      ]);
-      const tb = l.info.timebase;
-      const stats = cycles?.periods;
-      const m = first && channelM(first.channel);
-      const statistics = await measured?.all;
-      if (!statistics || this.#owed !== cursors) return;
-      this.#owed = null;
-      this.#host.emit("tickwave-select", {
-        ...span,
-        duration: formatInterval(span.end - span.start, tb, readingStep(l.info)),
-        edges: Object.fromEntries(digital.map((t, i) => [t.channel.name, counts[i]])),
-        periods: stats && m ? { channel: first.channel.name, ...selectedPeriods(stats, m), rate: formatClockRate(stats, tb, m), period: formatClockPeriod(stats, tb, m) } : null,
-        statistics,
-      });
-    } catch (e) {
-      failed(e);
-    }
+    if (span) await this.#selecting.tell(l, span, measured, betweens, from === "rise").catch(failed);
   }
 
   /** Reads every row's figures and writes each as it comes. */
@@ -492,6 +461,7 @@ export class MeasureList {
   /** The traces take the room there is, and the table is scrolled where there is too little. */
   #fit(): void {
     if (this.#lines.length > 0) this.#table.style.width = `${Math.max(this.#least, this.#room.width)}px`;
+    fade(this.el, this.el.scrollLeft, this.#least - this.#room.width);
   }
 
   // What it says ----------------------------------------------------------------------------------

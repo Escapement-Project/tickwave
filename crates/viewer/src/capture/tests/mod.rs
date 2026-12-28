@@ -11,6 +11,7 @@ mod measuring;
 mod navigating;
 mod notes;
 mod opening;
+mod opens;
 mod pairs;
 mod panel;
 mod persistence;

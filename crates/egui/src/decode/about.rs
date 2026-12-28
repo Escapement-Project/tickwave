@@ -175,6 +175,14 @@ impl ReadAs {
 }
 
 impl About {
+    /// From its first cell's start to where the last ends: an item may last longer than what was
+    /// read of it. The item's own ends where it has no cells.
+    pub fn read_from(&self) -> Range<i64> {
+        let starts = self.cells.iter().map(|c| c.at.start).min();
+        let ends = self.cells.iter().map(|c| c.at.end).max();
+        starts.zip(ends).map_or(self.at.clone(), |(s, e)| s..e)
+    }
+
     /// Of `item`, of analysis `a`, as the decode holds it now; `was` what was read of the same
     /// item before.
     pub fn read(

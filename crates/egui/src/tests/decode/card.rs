@@ -290,6 +290,19 @@ fn the_keys_go_from_cell_to_cell_and_to_a_part() {
     assert_eq!(selected(&h), id);
 }
 
+/// A transaction lasts from its chip select's fall to its rise, past what was read of it at both
+/// ends: its cells fill their box all the same.
+#[test]
+fn cells_run_from_the_first_ones_start_to_the_lasts_end() {
+    let (mut h, all) = spi(0..1_000_000);
+    show(&mut h, 0, all[4].id);
+    let room = h.get_by_label("What it holds").rect().x_range();
+    let cells = cells(&h).into_iter().map(|c| c.1.x_range());
+    let filled = cells.reduce(|a, b| a.union(b)).unwrap();
+    let apart = [filled.min - room.min, room.max - filled.max];
+    assert!(apart.iter().all(|x| x.abs() <= 1.5), "{apart:?}");
+}
+
 /// What goes out and what comes back lie over each other in time, and are a line of cells each. Of
 /// a transaction with more than a card holds the last cell says how many more, and opens the list
 /// of them over its stretch.

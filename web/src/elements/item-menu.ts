@@ -17,7 +17,7 @@ export interface ItemOf {
 }
 
 /** An error's entry: which errors it has the reader expect, or count again. */
-const expecting = (e: ErrorOf, expect: ItemMenuHost["expect"]): MenuItem => ({
+const expecting = (e: ErrorOf, expect: (of: GroupKey, expects: boolean) => void): MenuItem => ({
   label: e.expected ? "Count these as errors again" : "Expect these",
   gesture: e.says,
   title: e.expected ? "They are errors again, in the list, on the plot and at the foot." : "They are no errors any more: no list has them, and nothing marks them.",
@@ -37,7 +37,8 @@ export interface ItemMenuHost {
   copy(text: string): void;
   /** Zooms the plot to the item. */
   frame(at: ItemAt): void;
-  expect(of: GroupKey, expects: boolean): void;
+  /** What has errors expected or counted again; null where the view is for reading. */
+  expect(): ((of: GroupKey, expects: boolean) => void) | null;
   /** The recording as another page names it, and its sidecar where that isn't in the recording. */
   files(): { readonly src: string; readonly annotations: string | null };
   /** Whether the sidecar has analysis `id`: one that the reader added isn't in it yet. */
@@ -82,6 +83,7 @@ export class ItemMenu {
     const h = this.#host;
     const saved = h.inSidecar(of.citation.split("/")[0]);
     const { error } = of;
+    const expect = h.expect();
     this.#menu.openAt(at, of.heading, [
       { label: "Copy its value", run: () => h.copy(of.heading) },
       { label: "Copy the citation", run: () => h.copy(of.citation) },
@@ -94,7 +96,7 @@ export class ItemMenu {
         run: () => h.copy(forPage(h.files(), of.citation, of.heading)),
       },
       { label: "Zoom to it", gesture: "double-click", run: () => h.frame(of.at) },
-      ...(error ? [expecting(error, (group, expects) => h.expect(group, expects))] : []),
+      ...(error && expect ? [expecting(error, expect)] : []),
     ], back);
   }
 }

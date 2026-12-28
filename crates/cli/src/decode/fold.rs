@@ -16,6 +16,9 @@ const ALIKE: usize = 3;
 pub struct Line {
     /// When it starts, as it is written.
     pub time: String,
+    /// How long after all before it had ended that is, where that was asked for: a group's lines
+    /// may differ in it, as in their times.
+    pub gap: Option<String>,
     /// The rest of it.
     pub says: String,
     /// It starts something: a line of text, or an item of a wire's own that is part of no other. A
@@ -153,7 +156,10 @@ impl<'a> Folded<'a> {
 }
 
 fn write(out: &mut dyn Write, line: &Line) -> io::Result<()> {
-    writeln!(out, "{}  {}", line.time, line.says)
+    match &line.gap {
+        Some(gap) => writeln!(out, "{}  {gap}  {}", line.time, line.says),
+        None => writeln!(out, "{}  {}", line.time, line.says),
+    }
 }
 
 #[cfg(test)]
@@ -167,6 +173,7 @@ mod tests {
         for (at, says) in lines.split_whitespace().enumerate() {
             let line = Line {
                 time: at.to_string(),
+                gap: None,
                 says: says.into(),
                 starts: says.starts_with(char::is_uppercase),
             };

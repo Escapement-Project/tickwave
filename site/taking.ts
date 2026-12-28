@@ -1,0 +1,356 @@
+// The channels of a capture, or of a merge, as the Open page takes them. Each has its fields at the
+// view's own row (web/src/elements/capture.ts): whether it is taken, the name it gets, and its unit.
+// Its move and what is kept of it are fields too, which show in the channel's sheet. What Save
+// writes is read from the fields.
+
+import type { ChannelShape } from "tickwave";
+import type { Derive } from "../web/src/convert/protocol.ts";
+import type { CaptureOwn } from "../web/src/elements/capture.ts";
+import type { Ratio } from "../web/src/source.ts";
+import { alignLabel, channelAbout, count, edgesSaid, keptSaid, movedSaid, removeLabel, ticksOf, timeOf } from "./capture.ts";
+import { derivedAbout, operands, renamed } from "./derive.ts";
+
+/** A channel to take. */
+export interface Taken {
+  /** The view's name for it, and its name in what it comes from. */
+  readonly key: string;
+  readonly own: string;
+  /** Its recording's place in a merge, 0 for a capture's. */
+  readonly input: number;
+  readonly analog: boolean;
+  readonly unit: string | null;
+  /** What it is, in words. */
+  readonly about: string;
+}
+
+export interface Row extends Taken {
+  readonly el: HTMLElement;
+  readonly take: HTMLInputElement;
+  /** Its own name, which opens its sheet. */
+  readonly opens: HTMLButtonElement;
+  /** The name it gets, empty while that is the one it has. */
+  readonly name: HTMLInputElement;
+  /** Null for a digital channel, and for one worked out here, whose unit follows from the others'. */
+  readonly typedUnit: HTMLInputElement | null;
+  /** How many edges it has, or how far it is moved. */
+  readonly says: HTMLElement;
+  /** Null for a channel worked out here, which moves with those it's worked out from. */
+  readonly times: Times | null;
+  readonly derive: Derive | null;
+}
+
+export interface Times {
+  readonly el: HTMLElement;
+  readonly offset: HTMLInputElement;
+  readonly from: HTMLInputElement;
+  readonly to: HTMLInputElement;
+}
+
+/** A merge's recording, over its rows. */
+export interface Head {
+  readonly name: string;
+  readonly el: HTMLElement;
+  readonly align: HTMLInputElement;
+}
+
+export interface TakingHost {
+  /** Which channels are taken changed, or a name. */
+  taken(): void;
+  named(): void;
+  /** A channel's times, or a recording's alignment, were typed. */
+  shaped(row: Row): void;
+  aligned(head: Head): void;
+  open(row: Row): void;
+  remove(input: number): void;
+}
+
+/** What the fields say, to put back in rows made anew. */
+export interface Fields {
+  readonly rows: ReadonlyMap<string, { readonly take: boolean; readonly name: string; readonly unit: string; readonly times: readonly string[] }>;
+  readonly aligns: ReadonlyMap<string, string>;
+}
+
+/** The names' room at rest, and the most that long ones get, CSS px. */
+const OWN = { least: 28, most: 120 } as const;
+
+function make<K extends "div" | "span" | "b" | "label" | "input" | "button">(tag: K, className: string, more: { type?: "text" | "checkbox" | "button"; textContent?: string; title?: string; placeholder?: string; checked?: boolean; spellcheck?: boolean; autocomplete?: "off" } = {}): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  e.className = className;
+  return Object.assign(e, more);
+}
+
+function field(cls: string, label: string, placeholder = ""): HTMLInputElement {
+  const f = make("input", cls, { type: "text", spellcheck: false, autocomplete: "off", placeholder });
+  f.setAttribute("aria-label", label);
+  return f;
+}
+
+const timesOf = (t: Times) => [t.offset, t.from, t.to] as const;
+
+export class Taking {
+  readonly #host: TakingHost;
+  readonly #all = make("label", "take-all");
+  readonly #every = make("input", "", { type: "checkbox", title: "Take all, or none" });
+  readonly #kept = make("span", "");
+  readonly #under: HTMLElement;
+  #rows: Row[] = [];
+  #heads: Head[] = [];
+  /** By a row's key: its edges, and its move in words. */
+  readonly #edges = new Map<string, number>();
+  readonly #moved = new Map<string, string>();
+
+  /** `under` stands under the rows. */
+  constructor(under: HTMLElement, host: TakingHost) {
+    [this.#under, this.#host] = [under, host];
+    this.#all.append(this.#every, this.#kept);
+    this.#every.addEventListener("change", () => this.every());
+  }
+
+  /** In the order Save stores them. */
+  get rows(): readonly Row[] {
+    return this.#rows;
+  }
+
+  get heads(): readonly Head[] {
+    return this.#heads;
+  }
+
+  get taken(): Row[] {
+    return this.#rows.filter((r) => r.take.checked);
+  }
+
+  row(key: string): Row | undefined {
+    return this.#rows.find((r) => r.key === key);
+  }
+
+  /** The name channel `key` gets. */
+  nameOf = (key: string): string => this.row(key)?.name.value.trim() || key;
+
+  /** The rows anew: `channels`, under the recordings `heads` of a merge. */
+  put(channels: readonly Taken[], heads: readonly string[] = []): void {
+    this.#edges.clear();
+    this.#moved.clear();
+    this.#rows = channels.map((c) => this.#row(c, null));
+    this.#heads = heads.map((name, k) => this.#head(name, k));
+    this.#count();
+  }
+
+  /** A row for `d`, a channel worked out here, under the first it's worked out from. */
+  add(d: Derive, unit: string): Row {
+    const row = this.#row({ key: d.name, own: d.name, input: 0, analog: true, unit, about: "" }, d);
+    this.#rows.splice(this.#rows.findIndex((r) => r.key === operands(d)[0]) + 1 || this.#rows.length, 0, row);
+    this.#count();
+    return row;
+  }
+
+  drop(row: Row): void {
+    this.#rows = this.#rows.filter((r) => r !== row);
+    this.#count();
+  }
+
+  /** What `row`'s channel is: for one worked out here from what, by the names typed. */
+  about({ derive, analog, key, about }: Row): string {
+    if (derive) return derivedAbout(renamed(derive, derive.name, this.nameOf));
+    const n = this.#edges.get(key);
+    return n === undefined ? about : channelAbout(analog, n);
+  }
+
+  /** Takes every channel, or none where every one is taken. */
+  every(): void {
+    const to = this.taken.length < this.#rows.length;
+    for (const r of this.#rows) r.take.checked = to;
+    this.#took();
+  }
+
+  #took(): void {
+    this.#count();
+    this.#host.taken();
+  }
+
+  /** How many are taken, in words. */
+  get kept(): string {
+    return keptSaid(this.taken.length, this.#rows.length);
+  }
+
+  /** What of it the view takes, `shown` the names of the recording's channels it shows. */
+  own(shown: ReadonlySet<string>): CaptureOwn {
+    const rows = this.#rows.filter((r) => shown.has(r.key));
+    const g = document.createElement("canvas").getContext("2d")!;
+    g.font = `600 13px ${getComputedStyle(document.documentElement).getPropertyValue("--font-figures") || "monospace"}`;
+    const longest = Math.ceil(Math.max(0, ...rows.map((r) => g.measureText(r.own).width)));
+    const wide = Math.min(OWN.most, Math.max(OWN.least, longest));
+    for (const r of rows) r.el.style.setProperty("--own", `${wide}px`);
+    return { rows: new Map(rows.map((r) => [r.key, r.el])), heads: new Map(this.#heads.map((h) => [h.name, h.el])), all: this.#all, under: this.#under, wider: wide - OWN.least };
+  }
+
+  /** In the order of `keys`, a merge's under their recordings. */
+  order(keys: readonly string[]): void {
+    const at = new Map(keys.map((key, i) => [key, i]));
+    const place = (r: Row) => at.get(r.key) ?? keys.length;
+    this.#rows = [...this.#rows].sort((a, b) => a.input - b.input || place(a) - place(b));
+  }
+
+  /** How many edges channel `key` has. */
+  edges(key: string, n: number): void {
+    this.#edges.set(key, n);
+    const row = this.row(key);
+    if (row) this.#say(row);
+  }
+
+  /** The times' fields from the view's shapes. */
+  fill(shape: Record<string, ChannelShape>, tb: Ratio): void {
+    for (const r of this.#rows) {
+      const s = shape[r.key];
+      if (!s || !r.times) continue;
+      r.times.offset.value = s.offset === 0 ? "" : timeOf(s.offset, tb);
+      r.times.from.value = s.keep ? timeOf(s.keep.from, tb) : "";
+      r.times.to.value = s.keep ? timeOf(s.keep.to, tb) : "";
+      const moved = s.offset === 0 ? undefined : movedSaid(s.offset, tb);
+      if (moved === this.#moved.get(r.key)) continue;
+      if (moved === undefined) this.#moved.delete(r.key);
+      else this.#moved.set(r.key, moved);
+      this.#say(r);
+    }
+  }
+
+  /** The heads' fields from the view's alignments. */
+  fillAligns(aligns: Record<string, number>, tb: Ratio): void {
+    for (const h of this.#heads) h.align.value = aligns[h.name] ? timeOf(aligns[h.name], tb) : "";
+  }
+
+  /** What `row`'s times say, or null where one reads as none: that one is marked. */
+  shapeOf(times: Times, tb: Ratio): ChannelShape | null {
+    const [offset, from, to] = timesOf(times).map((f) => read(f, tb));
+    if ([offset, from, to].some(Number.isNaN)) return null;
+    return { offset: offset ?? 0, keep: from === null && to === null ? null : { from: from ?? -Infinity, to: to ?? Infinity } };
+  }
+
+  /** Times go as times with a unit: a tick count means another time on another axis. */
+  fields(tb: Ratio | null): Fields {
+    const time = (f: HTMLInputElement) => {
+      const t = tb && ticksOf(f.value, tb);
+      return t === null || Number.isNaN(t) || !tb ? f.value : timeOf(t, tb);
+    };
+    return {
+      rows: new Map(this.#rows.map((r) => [r.key, { take: r.take.checked, name: r.name.value, unit: r.typedUnit?.value ?? "", times: r.times ? timesOf(r.times).map(time) : [] }])),
+      aligns: new Map(this.#heads.map((h) => [h.name, time(h.align)])),
+    };
+  }
+
+  restore(saved: Fields): void {
+    for (const r of this.#rows) {
+      const f = saved.rows.get(r.key);
+      if (!f) continue;
+      r.take.checked = f.take;
+      r.name.value = f.name;
+      if (r.typedUnit) r.typedUnit.value = f.unit;
+      if (r.times) for (const [i, el] of timesOf(r.times).entries()) el.value = f.times[i] ?? "";
+    }
+    for (const h of this.#heads) h.align.value = saved.aligns.get(h.name) ?? "";
+    this.#count();
+  }
+
+  /** The names typed, by the view's. */
+  names(): Record<string, string> {
+    return Object.fromEntries(this.#rows.flatMap((r) => (r.name.value.trim() ? [[r.key, r.name.value.trim()]] : [])));
+  }
+
+  /** The units typed that aren't the channels' own, by `name` of each row. */
+  units(rows: readonly Row[], name: (r: Row) => string): [string, string][] {
+    return rows.flatMap((r): [string, string][] => {
+      const typed = r.typedUnit?.value.trim();
+      return typed && typed !== (r.unit ?? "") ? [[name(r), typed]] : [];
+    });
+  }
+
+  set inert(is: boolean) {
+    for (const el of [...this.#rows.map((r) => r.el), ...this.#heads.map((h) => h.el), this.#all]) el.inert = is;
+  }
+
+  /** How many are taken, over the rows, and which. */
+  #count(): void {
+    const n = this.taken.length;
+    this.#every.checked = n === this.#rows.length && n > 0;
+    this.#every.indeterminate = n > 0 && n < this.#rows.length;
+    this.#kept.textContent = this.kept;
+    for (const r of this.#rows) r.el.classList.toggle("off", !r.take.checked);
+  }
+
+  /** How far `r` is moved, else how many edges it has. */
+  #say(r: Row): void {
+    const [n, moved] = [this.#edges.get(r.key), this.#moved.get(r.key)];
+    r.says.classList.toggle("moved", moved !== undefined);
+    r.says.textContent = moved ?? (n === undefined ? "" : edgesSaid(n));
+    r.says.title = n === undefined ? "" : `${count(n)} edges`;
+  }
+
+  #row(c: Taken, derive: Derive | null): Row {
+    const el = make("div", "take-row");
+    el.dataset.source = c.key;
+    el.classList.toggle("analog", c.analog);
+    const take = make("input", "take", { type: "checkbox", checked: true });
+    take.setAttribute("aria-label", `Take ${c.key}`);
+    const opens = make("button", "own", { type: "button", textContent: c.own, title: `${c.own}: move it, or keep part of it` });
+    if (derive) opens.title = `${c.own}: what it's worked out from`;
+    opens.setAttribute("aria-haspopup", "dialog");
+    opens.setAttribute("aria-expanded", "false");
+    const name = field("name", `Name for ${c.key}`, c.key === c.own ? "name" : c.key);
+    const typedUnit = c.analog && !derive ? field("unit", `Unit for ${c.key}`, "unit") : null;
+    if (typedUnit) typedUnit.value = c.unit ?? "";
+    const says = make("span", "says");
+    const row: Row = { ...c, el, take, opens, name, typedUnit, says, times: derive ? null : this.#times(c.key), derive };
+    el.append(take, opens, name, ...(typedUnit ? [typedUnit] : derive ? [make("span", "unit", { textContent: c.unit ?? "" })] : []), says);
+    take.addEventListener("change", () => this.#took());
+    opens.addEventListener("click", () => this.#host.open(row));
+    name.addEventListener("input", () => {
+      name.title = name.value;
+      // Naming a channel takes it.
+      if (!take.checked && name.value.trim() !== "") {
+        take.checked = true;
+        this.#took();
+      }
+      this.#host.named();
+    });
+    for (const f of [name, typedUnit]) f?.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.isComposing) return;
+      e.preventDefault();
+      const next = this.#rows[this.#rows.indexOf(row) + 1]?.name;
+      next?.focus();
+      next?.select();
+    });
+    for (const f of row.times ? timesOf(row.times) : []) f.addEventListener("change", () => this.#host.shaped(row));
+    return row;
+  }
+
+  #times(key: string): Times {
+    const el = make("div", "times");
+    const [offset, from, to] = [field("offset", `Move ${key} by`, "0"), field("from", `Keep ${key} from`, "its start"), field("to", `Keep ${key} to`, "its end")];
+    for (const [i, f] of [offset, from, to].entries()) {
+      const label = make("label", "");
+      label.append(make("span", "", { textContent: ["Moved by", "Keep from", "Keep to"][i] }), f);
+      el.append(label);
+    }
+    return { el, offset, from, to };
+  }
+
+  #head(name: string, k: number): Head {
+    const el = make("div", "take-head");
+    const align = field("align", alignLabel(name), "0");
+    const label = make("label", "");
+    label.append("Aligned by ", align);
+    const remove = make("button", "button", { type: "button", textContent: "Remove" });
+    remove.setAttribute("aria-label", removeLabel(name));
+    remove.addEventListener("click", () => this.#host.remove(k));
+    el.append(make("b", "", { textContent: name, title: name }), label, remove);
+    const head: Head = { name, el, align };
+    align.addEventListener("change", () => this.#host.aligned(head));
+    return head;
+  }
+}
+
+/** The ticks field `f` says, null for an empty one, NaN for one that says none, which is marked. */
+export function read(f: HTMLInputElement, tb: Ratio): number | null {
+  const ticks = ticksOf(f.value, tb);
+  f.setAttribute("aria-invalid", String(Number.isNaN(ticks)));
+  return ticks;
+}

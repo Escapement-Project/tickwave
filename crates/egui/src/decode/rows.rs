@@ -14,11 +14,11 @@ use egui::layers::ShapeIdx;
 use egui::{
     Id, Painter, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
-use escapement_tickwave_decode::recipe::{Input, Recipe};
+use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{Item, KindId, Schema};
 use escapement_tickwave_present as present;
 use escapement_tickwave_present::decoding::{Lane, Running, Wrongs};
-use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, bits_row, tops};
+use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, tops};
 use escapement_tickwave_present::wrong::Wrong;
 use std::ops::Range;
 
@@ -104,14 +104,9 @@ pub(super) struct Of<'a> {
 impl Of<'_> {
     /// The channels analysis `k` reads itself, in its ports' order.
     pub(super) fn wires(&self, k: usize) -> Vec<usize> {
-        let id = self.r.host.name(self.r.lanes[k].id);
-        let table = self.recipe.analyses.iter().find(|a| a.id == id);
-        (table.iter().flat_map(|a| &a.inputs))
-            .filter_map(|(_, input)| match input {
-                Input::Channel(name) => self.facts.channels.iter().position(|c| c.name == *name),
-                Input::Analysis(_) => None,
-            })
-            .collect()
+        let (host, id) = (&self.r.host, self.r.lanes[k].id);
+        let place = |name: &str| self.facts.channels.iter().position(|c| c.name == name);
+        present::rows::wires(self.recipe, host.name(id), host.definition(id), place)
     }
 
     fn name(&self, channel: usize) -> &str {
@@ -124,19 +119,9 @@ impl Of<'_> {
         (stack.iter())
             .map(|&k| {
                 let lane = &self.r.lanes[k];
-                let schema = &lane.schema;
-                let rows = schema.kinds.iter().map(|k| k.row + 1).max().unwrap_or(1);
-                Analysis {
-                    over: lane.reads.and_then(|u| stack.iter().position(|&j| j == u)),
-                    wires: match lane.reads {
-                        Some(_) => vec![],
-                        None => self.wires(k),
-                    },
-                    bits: (0..rows)
-                        .map(|row| bits_row(schema, row).filter(|_| lane.reads.is_none()))
-                        .collect(),
-                    lead: schema.lead.min(rows - 1),
-                }
+                let over = lane.reads.and_then(|u| stack.iter().position(|&j| j == u));
+                let wires = lane.reads.map_or_else(|| self.wires(k), |_| vec![]);
+                Analysis::of(&lane.schema, over, wires)
             })
             .collect()
     }

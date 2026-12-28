@@ -41,7 +41,7 @@ import { LONGEST_SIDE, canvasRatio, clear, onColours, tallestCanvas } from "./ca
 import { fitName } from "./fit.ts";
 import { grown, GROWS_TO } from "./heights.ts";
 import type { Columns } from "../decode/protocol.ts";
-import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
+import { inOneLane, layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
 import { NAME_PX, drawNames, NAME_X, placed, type ListLine, type RowList, type Sized } from "./listed.ts";
 import { AXIS_HEIGHT, drawMarks, flagsOf, heldAt, type Flag } from "./marks.ts";
 import { drawTrace, lostIn, shadeLost, type Stretch, type TraceFrame, type TraceLook } from "./row-trace.ts";
@@ -291,6 +291,11 @@ export class Plot {
   draft: { readonly note: Annotation; readonly instead: readonly string[] } | null = null;
   /** The annotation lane shows even with nothing in it, as while a page edits the annotations. */
   keepLane = false;
+  /** The lane has no more lines than its notes need where they lie closest, two at most, and none
+   * without a note: as in a view for reading. */
+  snug = false;
+  /** What the lane's lines were last counted for, and how many that gave. */
+  #counted: { readonly of: readonly unknown[]; readonly lines: number } = { of: [], lines: 0 };
   /** The view's rows, in the order they stand, with the axis and the lane over them. Null draws
    * the channels, the tracks under them and the axis last, as an inset has them. */
   list: RowList | null = null;
@@ -309,6 +314,12 @@ export class Plot {
   /** Rows' kept spans, by channel index, in the plot's ticks: the trace outside one fades, as the
    * part a trim leaves out. */
   readonly kept = new Map<number, { readonly from: number; readonly to: number }>();
+  /** The channels whose names the page writes itself over the names column, by index, and those drawn
+   * pale, as a capture's that aren't taken are. */
+  given: ReadonlySet<number> = new Set();
+  pale: ReadonlySet<number> = new Set();
+  /** The height of a group's head band. */
+  headHeight = HEAD_PX;
   /** Each channel's group, by channel index: a row whose group differs from the row above's gets a
    * head band with the group's name. Empty: no heads. */
   groups: ReadonlyMap<number, string> = new Map();
@@ -843,17 +854,39 @@ export class Plot {
 
   /** The space above the row at position `i`: a head band, or an analog row's room for its top label. */
   #above(plans: readonly Planned[], i: number): number {
-    if (this.#headed(plans, i)) return HEAD_PX;
+    if (this.#headed(plans, i)) return this.headHeight;
     return i > 0 && plans[i].track.channel.kind === "analog" ? 8 : 0;
   }
 
-  #laneHeight(): number {
-    return this.config.lanes > 0 && (this.keepLane || this.laneNotes().length > 0) ? this.config.lanes * LANE_ROW + 4 : 0;
+  #laneHeight(width: number): number {
+    const lines = this.#laneLines(width);
+    return lines > 0 ? lines * LANE_ROW + 4 : 0;
+  }
+
+  /** The lines of the notes' lane in a plot `width` wide: the same for every window, so it moves no
+   * row. */
+  #laneLines(width: number): number {
+    const { lanes } = this.config;
+    const notes = this.laneNotes();
+    if (!this.snug || lanes === 0) return this.keepLane || notes.length > 0 ? lanes : 0;
+    // More may lie anywhere until every one is read.
+    if (this.annotations?.partial) return 2;
+    if (notes.length === 0) return this.keepLane ? 1 : 0;
+    const of = [this.annotations, this.#aliasNotes, this.tracks, width];
+    if (of.some((v, i) => v !== this.#counted.of[i])) {
+      const per = (this.info?.length ?? 1) / width;
+      const ins = this.noteIns(notes);
+      // Points lie closest with the whole recording in sight, and spans that overlap may be too short
+      // to show it there.
+      const one = [per, 1].every((ticks) => inOneLane(ins, (t) => t / ticks, -Infinity, Infinity));
+      this.#counted = { of, lines: one ? 1 : 2 };
+    }
+    return this.#counted.lines;
   }
 
   /** The lane, the rows at their own heights and the axis: what the plot stacks, with no height given. */
   #stack(plans: readonly Planned[]): { laneHeight: number; top: number; natural: number[]; fixed: number } {
-    const laneHeight = this.#laneHeight();
+    const laneHeight = this.#laneHeight(0);
     const top = 2 + laneHeight + (laneHeight > 0 ? 2 : 4);
     const natural = plans.map((p) => this.#height(p));
     const gaps = plans.reduce((sum, _, i) => sum + this.#above(plans, i), 0);
@@ -888,7 +921,7 @@ export class Plot {
     const plans = new Map(this.#planned().map((p) => [p.track.index, p]));
     const tallest = tallestCanvas(width);
     const laneTop = this.config.axis ? AXIS_HEIGHT : 0;
-    const laneHeight = this.#laneHeight();
+    const laneHeight = this.#laneHeight(width - RIGHT_PAD - list.column);
     const rowsTop = laneTop + laneHeight + 2;
     const overlapping = new Set(list.rows.flatMap(({ row, place }) => (row.kind === "decoder" && place!.lanes > 1 ? [row.analysis] : [])));
     const sized = (row: ListLine["row"]): Sized => {
@@ -900,10 +933,10 @@ export class Plot {
     };
     // The layout ends a pixel under its last row.
     const room = height === null ? null : Math.min(height, tallest) - rowsTop - 1;
-    const lines = placed(list, rowsTop, room, tallest, sized, (of) => (list.heads.has(of) ? HEAD_PX : 0));
+    const lines = placed(list, rowsTop, room, tallest, sized, (of) => (list.heads.has(of) ? this.headHeight : 0));
     const heads = lines.flatMap((line, i): Head[] => {
       const head = lines[i - 1]?.of === line.of ? undefined : list.heads.get(line.of);
-      return head ? [{ ...head, top: line.top - HEAD_PX, height: HEAD_PX }] : [];
+      return head ? [{ ...head, top: line.top - this.headHeight, height: this.headHeight }] : [];
     });
     const rows = lines.flatMap((line) => {
       const plan = "channel" in line.row ? plans.get(line.row.channel) : undefined;
@@ -1360,8 +1393,8 @@ export class Plot {
     const lane = this.laneNotes();
     const noteIns = this.noteIns(lane);
     const noteFont = this.#font(this.config.labelPx);
-    this.#notes = this.config.lanes > 0 && l.laneHeight > 0
-      ? layoutNotes(noteIns, (t) => this.xAt(t), l.plotLeft, l.plotRight, this.config.lanes, (s) => this.measure(s, noteFont))
+    this.#notes = l.laneHeight > 0
+      ? layoutNotes(noteIns, (t) => this.xAt(t), l.plotLeft, l.plotRight, Math.floor(l.laneHeight / LANE_ROW), (s) => this.measure(s, noteFont))
       : [];
 
     // The row under the pointer, but one tall enough for the reading inside it.
@@ -1389,7 +1422,17 @@ export class Plot {
     // Rows, each group's under its head.
     this.#drawHeads();
     if (this.list) this.#drawNames(this.list, l);
-    for (const r of l.rows) this.#drawRow(r, grid, revealX);
+    for (const r of l.rows) {
+      this.#drawRow(r, grid, revealX);
+      if (!this.pale.has(r.track.index)) continue;
+      // Thinned, whatever ground the canvas lies on.
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.globalAlpha = 0.6;
+      ctx.fillStyle = p.ink;
+      ctx.fillRect(l.plotLeft, r.top, l.plotRight - l.plotLeft, r.height - 1);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = "source-over";
+    }
     // Every box's ends go through this scale.
     const [{ start }, per] = [this.view, this.perPx];
     this.#boxes =
@@ -1461,7 +1504,7 @@ export class Plot {
     ctx.font = font;
     ctx.textAlign = "left";
     for (const h of l.heads) {
-      const base = h.top + h.height - 7;
+      const base = h.top + h.height / 2 + 4;
       ctx.fillStyle = p.ink;
       ctx.fillText(h.group, 6 + this.grip, base, l.plotRight - 6 - this.grip);
       const end = 6 + this.grip + this.measure(h.group, font) + 8;
@@ -1495,10 +1538,14 @@ export class Plot {
       },
       key: ({ id }) => {
         const r = rowOf.get(id);
+        if (r && this.given.has(r.track.index)) return [];
         if (r?.overlay) return r.overlay.traces.map((t) => ({ name: this.shownName(t.track.channel), ...this.traceLook(r.overlay!.overlay, t.place), weight: p.lineWeight }));
         return r ? this.#drivers(r.track.channel.name) : [];
       },
-      named: ({ id }) => list.band === 0 && !!rowOf.get(id)?.overlay,
+      named: ({ id }) => {
+        const r = rowOf.get(id);
+        return !!r && (this.given.has(r.track.index) || (list.band === 0 && !!r.overlay));
+      },
     });
   }
 

@@ -280,6 +280,8 @@ export const LIST_CSS = `
 .narrow .list .l1 select { flex: 0 1 auto; min-width: 0; padding: 0 0 0 4px; }
 .narrow .list .seg button { padding: 0 7px; }
 .narrow .list .l1 :is(.seg, button) { flex: none; }
+/* With no room to spare it takes none, the space beside it included: the kinds read whole. */
+.narrow .list .l1 .gap { margin-left: -6px; }
 .narrow .shelf .sq { width: 40px; height: 40px; }
 .narrow .list .field { flex: 1 1 auto; }
 /* What narrows the list has a line of its own there, which scrolls. */

@@ -84,9 +84,9 @@ enum Span {
     Note(String),
 }
 
-/// What `--at` takes.
+/// What `--at` takes, and `render --cursor`.
 #[derive(Clone, Debug, PartialEq)]
-enum At {
+pub enum At {
     Time(TimeSpec),
     Note(String),
 }
@@ -105,7 +105,21 @@ impl Span {
 }
 
 impl At {
-    fn read(text: &str) -> Result<Self, String> {
+    /// Its tick in the recording `h` describes, asked for by `option`. `note` finds a note, which is
+    /// where it starts.
+    pub fn of(
+        &self,
+        h: &Header,
+        option: &str,
+        note: impl FnOnce(&str) -> Result<Note>,
+    ) -> Result<i64> {
+        match self {
+            Self::Time(t) => ticks_of(t, h, option),
+            Self::Note(id) => Ok(note(id)?.start),
+        }
+    }
+
+    pub fn read(text: &str) -> Result<Self, String> {
         match noted(text)? {
             Some(id) => Ok(Self::Note(id)),
             None => time(text).map(Self::Time).ok_or_else(|| {
@@ -198,8 +212,7 @@ impl Window {
         let (option, (from, to)) = match (&self.window, &self.at) {
             (Some(Span::Times(ends)), _) => ("--window", ticks(ends, h, "--window")?),
             (Some(Span::Note(id)), _) => ("--window", length_of(id, note(id)?, h)?),
-            (None, Some(At::Time(t))) => self.about(ticks_of(t, h, "--at")?, h)?,
-            (None, Some(At::Note(id))) => self.about(note(id)?.start, h)?,
+            (None, Some(at)) => self.about(at.of(h, "--at", note)?, h)?,
             (None, None) => return Ok(None),
         };
         let (start, end) = (from.unwrap_or(i64::MIN), to.unwrap_or(i64::MAX));

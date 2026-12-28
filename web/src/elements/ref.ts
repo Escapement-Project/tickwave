@@ -22,6 +22,7 @@ import type { TickwaveInset } from "./inset.ts";
 import { ALIAS, USE_RECORDING, WATCH, type TickwaveView } from "./view.ts";
 import type { AliasState } from "../decode/protocol.ts";
 import { citesItem, type Analysis } from "../annotations.ts";
+import { mouseRests } from "./mouse.ts";
 
 const CSS = `
 :host { display: inline; font: inherit; line-height: inherit; color: inherit;
@@ -105,6 +106,8 @@ export class TickwaveRef extends TickwaveElement {
    * pointer or the keys. */
   #shown: (CitedPoint & { readonly setting: string })[] = [];
   #lit = -1;
+  /** The page moved the reference under the mouse, which hasn't moved since. */
+  #cameUnder = false;
   /** The reader is on the reference: the pointer, the focus or a tap. */
   #engaged = false;
   /** Counts each opening and closing, so a step that waited on the chart knows it is stale. */
@@ -133,11 +136,22 @@ export class TickwaveRef extends TickwaveElement {
     });
     // The popover is inside the reference, so the pointer moving into it enters the reference again.
     // A finger enters as it touches down, before its pointerdown.
-    this.addEventListener("pointerenter", (e) => {
+    const entered = (e: PointerEvent) => {
       clearTimeout(this.#closing);
       this.#touch = e.pointerType === "touch";
       this.#touchOpened = this.#touch && !this.#showing;
       this.#open();
+    };
+    // A page that scrolls has the reference come under a mouse that rests: nobody pointed at it
+    // until the mouse moves.
+    this.addEventListener("pointerenter", (e) => {
+      this.#cameUnder = mouseRests(e) && !this.#showing;
+      if (!this.#cameUnder) entered(e);
+    });
+    this.addEventListener("pointermove", (e) => {
+      if (!this.#cameUnder) return;
+      this.#cameUnder = false;
+      entered(e);
     });
     this.addEventListener("pointerdown", (e) => {
       this.#touch = e.pointerType === "touch";

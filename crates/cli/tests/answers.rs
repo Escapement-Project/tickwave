@@ -186,6 +186,7 @@ fn recordings(asked: &mut Asked) {
     asked.ask(&["edges", relay, "RELAY", "--window", "20ms..9s"]);
     asked.ask(&["edges", &middle, "B", "A:rise", "--level-of", "A"]);
     asked.ask(&["edges", &leading, "A", "--limit", "3"]);
+    asked.ask(&["edges", &energy, "DIO0", "--level-of", "V"]);
 
     asked.ask(&[
         "measure",
@@ -335,6 +336,21 @@ fn comparisons(asked: &mut Asked) {
         json!({"TX": {"starts": "high", "from": edges[0], "wave": edges.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>()}})
     };
     asked.compare(&bits(8681), &bits(8900));
+    // A clock that waits now and then, its high and low pulses alike, and not.
+    let waits = |low: i64, wait: [i64; 2]| {
+        let wave = json!([[
+            30,
+            [15, 1000, low],
+            wait[0],
+            wait[1],
+            [15, 1000, low],
+            1000,
+            900_000
+        ]]);
+        json!({"CLK": {"from": 1000, "wave": wave}})
+    };
+    asked.compare(&waits(1000, [1000, 2500]), &waits(1000, [1000, 26_000]));
+    asked.compare(&waits(3000, [2000, 7000]), &waits(3000, [4000, 20_000]));
 
     // An analog channel's levels and bursts.
     let rail = |samples: Value| json!({"V": {"samples": samples}});

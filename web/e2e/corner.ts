@@ -21,6 +21,13 @@ export async function fromName(page: Page, label: string | RegExp): Promise<void
   await entry(page, label).click();
 }
 
+/** The fields for how the recording is stored, in what the name drops down, its encoding opened. */
+export async function storing(page: Page): Promise<Locator> {
+  const form = (await about(page)).locator("#storing");
+  if ((await form.locator("details").getAttribute("open")) === null) await form.locator("summary").click();
+  return form;
+}
+
 /** The forms that open another recording, dropped down from the name. */
 export async function another(page: Page): Promise<void> {
   await fromName(page, "Open another…");
@@ -30,7 +37,7 @@ export async function another(page: Page): Promise<void> {
 /** Every fact the name's sheet has, each by what it is called, and the sheet put away again. */
 export async function facts(page: Page): Promise<Record<string, string>> {
   const sheet = await about(page);
-  if ((await sheet.locator("details.all").getAttribute("open")) === null) await sheet.locator("summary").click();
+  if ((await sheet.locator("details.all").getAttribute("open")) === null) await sheet.locator("details.all summary").click();
   const said = await page.locator("#facts").evaluate((dl) => Object.fromEntries([...dl.querySelectorAll("dt")].map((dt) => [dt.textContent!, dt.nextElementSibling!.textContent!])));
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();

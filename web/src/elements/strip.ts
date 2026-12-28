@@ -1,23 +1,17 @@
 // The strip over a view's time axis: the whole recording (render/whole.ts draws it), with the window
-// as a piece of it to take hold of, and in the corner beside it the window before, the one after,
-// and all of it.
+// as a piece of it to take hold of.
 
 import { browserKey } from "../keys.ts";
 import { formatInterval } from "../readouts.ts";
 import { canvasRatio, clear } from "../render/canvas.ts";
 import type { Plot } from "../render/plot.ts";
-import { EDGES_AT_MOST, TOGETHER_AT_MOST, type DigitalTile } from "../render/track.ts";
+import { EDGES_AT_MOST, TOGETHER_AT_MOST, type DigitalTile, type Track } from "../render/track.ts";
 import { drawPiece, drawStripMarks, drawWhole, pieceOf, type Line, type Marks } from "../render/whole.ts";
 import { readingStep, type RecordingInfo } from "../source.ts";
 import type { Window } from "../trail.ts";
 import { DRAG_PX } from "./base.ts";
-import { CORNER_CSS, CORNER_HTML, type Corner } from "./corner.ts";
-import { FLAGS_CSS, FLAGS_HTML, type Flags } from "./flags.ts";
-
-/** The strip's height, that of the room under it, which the window opens onto the plot through, that
- * of the cursors' flags there, and that of what is over the strip, the corner's line with the names
- * over their rows: on a page of its own and in an article. */
-const SIZES = { page: [40, 30, 22, 8], article: [28, 24, 22, 8], narrowPage: [36, 38, 28, 50], narrowArticle: [26, 22, 22, 36] } as const;
+import { el } from "./dom.ts";
+import type { Over } from "./over.ts";
 
 /** How near an end of the piece a pointer takes hold of it, and a finger, CSS px. At the whole
  * recording, whose ends are the strip's, it is `ALL_PX`. */
@@ -25,24 +19,13 @@ const HOLD_PX = 7;
 const FINGER_PX = 16;
 const ALL_PX = 20;
 
-export const OVER_HTML = `<div class="over" hidden>
-  ${CORNER_HTML}
-  <div class="strip" part="strip" tabindex="0" role="slider" aria-label="Window in the whole capture" aria-valuemin="0" aria-valuemax="100"><canvas aria-hidden="true"></canvas></div>
-  ${FLAGS_HTML}
-</div>`;
-
-/** The scroll margin is where `stop` reads the page's property, in px whatever unit it is in. */
-export const STRIP_CSS = `.over { position: relative; z-index: 3; flex: none; scroll-margin-top: var(--tickwave-toolbar-top, 0px); }
-.over.kept { position: sticky; }
-.strip { position: absolute; left: var(--from); width: var(--wide); border-radius: 3px; box-shadow: inset 0 0 0 1px var(--hair, GrayText); touch-action: pan-y; cursor: pointer; }
+export const STRIP_CSS = `.strip { position: absolute; left: var(--from); top: var(--bar); width: var(--wide); height: var(--high); border-radius: 3px; box-shadow: inset 0 0 0 1px var(--hair, GrayText); touch-action: pan-y; cursor: pointer; }
 .strip canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
-${CORNER_CSS}${FLAGS_CSS}`;
+`;
 
 /** What the strip asks of its view. */
 export interface StripHost {
   readonly plot: Plot;
-  /** The edges of the plot in sight: the timeline's, or a persistence view's. */
-  edges(): { readonly plotLeft: number; readonly plotRight: number };
   info(): RecordingInfo | null;
   /** The recording's span, which the window is held to. */
   whole(): Window;
@@ -54,12 +37,6 @@ export interface StripHost {
   zoom(factor: number): void;
   /** A wheel over the strip, on `tick`. */
   wheeled(e: WheelEvent, tick: number): void;
-  /** Whether there is a window to go back to, and one to go forward to. */
-  leads(): readonly [boolean, boolean];
-  travel(way: "back" | "forward"): void;
-  /** Shows all there is, and what that is. */
-  fit(): void;
-  all(): string;
 }
 
 interface Hold {
@@ -83,97 +60,39 @@ const differ = (a: readonly unknown[], b: readonly unknown[]) => a.length !== b.
 
 export class Strip {
   readonly #host: StripHost;
-  /** The strip, the room under it and the corner beside it. */
-  readonly over: HTMLElement;
-  readonly #el: HTMLElement;
-  readonly #back: HTMLButtonElement;
-  readonly #forward: HTMLButtonElement;
-  readonly #all: HTMLButtonElement;
+  readonly #over: Over;
+  readonly #el = el("div", "strip");
   /** The recording and the marks over it, kept as they are drawn, and the strip in sight, which a
    * window that moves draws from the two. */
   readonly #layers: { readonly [K in "recording" | "marks" | "shown"]: Layer };
-  #led: readonly unknown[] = [];
-  #size: (typeof SIZES)[keyof typeof SIZES] = SIZES.page;
-  /** How high the corner's line over the strip is, where it has one. */
-  #line = 0;
   #width = 0;
   #hold: Hold | null = null;
   #saying = 0;
 
-  constructor(root: ShadowRoot, host: StripHost) {
+  constructor(over: Over, host: StripHost) {
+    this.#over = over;
     this.#host = host;
-    this.over = root.querySelector(".over")!;
-    this.#el = root.querySelector(".strip")!;
-    [this.#back, this.#forward, this.#all] = root.querySelectorAll<HTMLButtonElement>(".moves button");
     const layer = (canvas = document.createElement("canvas")): Layer => ({ canvas, from: [] });
-    this.#layers = { recording: layer(), marks: layer(), shown: layer(this.#el.querySelector("canvas")!) };
-    const press = (b: HTMLButtonElement, f: () => void) => b.addEventListener("click", () => b.ariaDisabled !== "true" && f());
-    press(this.#back, () => host.travel("back"));
-    press(this.#forward, () => host.travel("forward"));
-    press(this.#all, () => host.fit());
+    this.#layers = { recording: layer(), marks: layer(), shown: layer() };
+    const said = { part: "strip", tabindex: "0", role: "slider", "aria-label": "Window in the whole capture", "aria-valuemin": "0", "aria-valuemax": "100" };
+    for (const [name, value] of Object.entries(said)) this.#el.setAttribute(name, value);
+    const { canvas } = this.#layers.shown;
+    canvas.setAttribute("aria-hidden", "true");
+    this.#el.append(canvas);
+    over.corner.after(this.#el);
     this.#listen();
-  }
-
-  /** Takes the strip's room, before what is under it is measured. */
-  room(article: boolean, narrow: boolean): void {
-    this.#size = SIZES[narrow ? (article ? "narrowArticle" : "narrowPage") : article ? "article" : "page"];
-    const [h, under, , over] = this.#size;
-    this.#line = narrow ? over : 0;
-    this.over.hidden = false;
-    this.over.style.height = `${over + h + under}px`;
-    this.over.style.setProperty("--under", `${under}px`);
-  }
-
-  /** Puts the strip and `flags` on the plot's edges, the plot laid out, and `corner` beside them. */
-  place(ground: string, flags: Flags, corner: Corner): void {
-    const l = this.#host.plot.layout!;
-    const [h, , flag, over] = this.#size;
-    this.over.style.backgroundColor = ground;
-    Object.assign(this.#el.style, { top: `${over}px`, height: `${h}px` });
-    this.stand();
-    flags.place(l.plotLeft, l.plotRight - l.plotLeft, flag, ground);
-    corner.place(l.plotLeft, h, over);
   }
 
   /** Puts the strip on the edges of the plot in sight, and what stands under it. */
   stand(): void {
-    const { plotLeft, plotRight } = this.#host.edges();
-    this.#width = plotRight - plotLeft;
-    this.over.style.setProperty("--from", `${plotLeft}px`);
-    this.over.style.setProperty("--wide", `${this.#width}px`);
-  }
-
-  /** How far under the window's top the page has it stop, for a header of its own there. */
-  get stop(): number {
-    return parseFloat(getComputedStyle(this.over).scrollMarginTop) || 0;
-  }
-
-  /** Keeps the strip in sight as the page scrolls, or leaves it in its place. Gives how far under the
-   * window's top what follows it then stops. A line of the corner over the strip goes with the page. */
-  keep(on: boolean): number {
-    const top = this.stop - this.#line;
-    this.over.classList.toggle("kept", on);
-    this.over.style.top = on ? `${top}px` : "";
-    return on ? top + this.over.offsetHeight : 0;
-  }
-
-  /** What the buttons do, and which has anywhere to go. */
-  #lead(): void {
-    const [back, forward] = this.#host.leads();
-    const all = this.#host.all();
-    if (!differ(this.#led, [back, forward, all])) return;
-    this.#led = [back, forward, all];
-    this.#back.ariaDisabled = String(!back);
-    this.#forward.ariaDisabled = String(!forward);
-    Object.assign(this.#all, { ariaLabel: all, title: `${all} (Home)` });
+    this.#width = this.#over.stand();
   }
 
   /** Draws what has changed since the last draw: the plot has just drawn its window. */
   follow(): void {
-    this.#lead();
     const p = this.#host.plot.palette;
     if (!p || this.#width <= 0) return;
-    const [h, under] = this.#size;
+    const [h, under] = this.#over.strip;
     const w = this.#width;
     const whole = this.#host.whole();
     if (!(whole.end > whole.start)) return;
@@ -195,6 +114,11 @@ export class Strip {
     if (drew) this.#sayWindow(view, whole);
   }
 
+  /** Every edge of the digital channels it draws edge by edge, a channel's at a time. */
+  get edges(): ArrayLike<number>[] {
+    return (this.#tiles(this.#host.whole())[0] ?? []).flatMap((t) => (t.kind === "edges" ? [t.data.ticks] : []));
+  }
+
   /** The digital channels' tiles and the first analog one's overview: null until every channel has
    * one, so the columns don't grow as they land. */
   #tiles(whole: Window): [DigitalTile[] | null, Line | null] {
@@ -204,10 +128,12 @@ export class Strip {
     let analog: Line | null = null;
     let landed = true;
     const l = plot.layout;
-    const first = l?.rows.find((r) => r.track.channel.kind === "analog")?.track ?? plot.drawn.find((t) => t.channel.kind === "analog");
+    const taken = (t: Track) => !plot.pale.has(t.index);
+    const analogs = [...(l?.rows.map((r) => r.track) ?? []), ...plot.drawn].filter((t) => t.channel.kind === "analog");
+    const first = analogs.find(taken);
     // A wire folded into its decoder's row counts as any other; the rows past those a canvas holds
     // read nothing.
-    const counted = l && l.rows.length < l.of ? plot.drawn : plot.tracks;
+    const counted = (l && l.rows.length < l.of ? plot.drawn : plot.tracks).filter(taken);
     const most = Math.min(EDGES_AT_MOST, TOGETHER_AT_MOST / counted.length);
     for (const t of counted) {
       if (t.channel.kind === "unavailable" || (t.channel.kind === "analog" && t !== first)) continue;

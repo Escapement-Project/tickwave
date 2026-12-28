@@ -65,6 +65,49 @@ fn a_view_reads_its_channels_span_and_colour_in_ticks() {
     );
 }
 
+/// Errors that are expected need version 1.4: a file of an earlier one that lists some is refused,
+/// as a reader of that version refuses it.
+#[test]
+fn a_view_reads_the_errors_that_are_expected() {
+    let lists = "expected = [\"No answer from 0x50\"]\nexpected_kinds = [\"i2c/no-answer\"]";
+    let later = |table: &str| hand(table).replace("annotations/1", "annotations/1.4");
+    let stored = View::default()
+        .with_expected(vec!["No answer from 0x50".into()])
+        .with_expected_kinds(vec![("i2c".into(), "no-answer".into())]);
+    assert_eq!(view(&later(lists), &header()), Ok(Some(stored)));
+    assert!(resolve(&later(lists), &[], &header(), None).is_ok());
+    let early = hand(lists).replace("annotations/1", "annotations/1.3");
+    for problems in [
+        view(&early, &header()).unwrap_err(),
+        resolve(&early, &[], &header(), None).unwrap_err(),
+    ] {
+        let says = "view: expected needs format \"tickwave-annotations/1.4\"";
+        assert_eq!(problems, [says]);
+    }
+    let many = format!("expected = [{}]", "\"x\",".repeat(65));
+    for (table, says) in [
+        ("expected = \"no\"", "view: expected is a list of texts"),
+        ("expected = [3]", "view: expected is a list of texts"),
+        (
+            "zoom = 2",
+            "view: unknown field \"zoom\"; a view takes channels, start, end, colour, expected and \
+             expected_kinds",
+        ),
+        ("expected = [\"\"]", "view: expected: one says nothing"),
+        (many.as_str(), "view: expected lists 65, more than 64"),
+        (
+            "expected_kinds = [\"nack\"]",
+            "view: expected_kinds: \"nack\" is not <analysis>/<kind>",
+        ),
+        (
+            "expected_kinds = [\"SCL:rise\"]",
+            "view: expected_kinds: \"SCL:rise\" is not <analysis>/<kind>",
+        ),
+    ] {
+        assert_eq!(view(&later(table), &header()), Err(vec![says.to_owned()]));
+    }
+}
+
 #[test]
 fn a_view_recognises_derived_channel_names() {
     let header = Footer::parse_file(include_bytes!("../../../web/fixtures/energy.tickwave"))
@@ -222,7 +265,10 @@ fn a_writers_view_reads_back_from_the_bundle_it_generates() {
         (false, Some(Bundle::generated("rec".into())), "rec"),
         (false, None, "recording"),
     ] {
-        for v in [stored.clone(), View::default()] {
+        let expecting = (stored.clone())
+            .with_expected(vec!["It said \"no\"".into(), "a/b".into()])
+            .with_expected_kinds(vec![("i2c".into(), "no-answer".into())]);
+        for v in [stored.clone(), expecting, View::default()] {
             let finish = Finish::default()
                 .with_bundle(bundle.clone())
                 .with_view(Some(v.clone()));

@@ -19,6 +19,9 @@ export const SUMMARY_PROPERTIES = {
   "--tickwave-open-button-height": "26px",
 } as const;
 
+/** The words of an open view's link to the Open page. */
+export const OPEN_LINK = "Open in tickwave";
+
 type Property = keyof typeof SUMMARY_PROPERTIES;
 
 const v = (p: Property) => `var(${p}, ${SUMMARY_PROPERTIES[p]})`;
@@ -36,6 +39,10 @@ const FACTS = `grid-row: 2; grid-column: 1; color: var(--ink-2, GrayText); font-
 const BUTTON = `grid-row: 1 / 3; grid-column: 2; box-sizing: border-box; font-size: ${v("--tickwave-open-button-size")}; line-height: 1.2;
   padding: ${v("--tickwave-open-button-padding")}; min-height: ${v("--tickwave-open-button-height")};`;
 const WORDS = ["Open", "Close"] as const;
+/** On a phone the name and the facts have the whole width, and the buttons a line of their own. */
+const PHONE = "@media (max-width: 640px)";
+const WHOLE = "grid-column: 1 / 3;";
+const UNDER = "grid-row: 3; grid-column: 1 / 3; justify-self: end; margin-top: 4px;";
 
 /** The summary's rules in the view's shadow sheet. */
 export const SUMMARY_CSS = `
@@ -43,15 +50,17 @@ export const SUMMARY_CSS = `
 :host([open]) .summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .summary .title { ${TITLE} }
 .summary .facts { ${FACTS} }
-.summary .actions { position: relative; grid-row: 1 / 3; grid-column: 2; display: flex; gap: 6px; align-items: center; }
+.summary .actions { position: relative; grid-row: 1 / 3; grid-column: 2; display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; align-items: center; }
 .summary .toggle { ${BUTTON} }
-/* A download is a link that looks like the Open button: its box and its metrics. */
-.summary .download { ${BUTTON} display: inline-flex; align-items: center; color: var(--ink, CanvasText); text-decoration: none;
-  border: 1px solid var(--rule, GrayText); border-radius: 6px; }
-.summary .download:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+/* A link that looks like the Open button: its box and its metrics. */
+.summary .download, .summary .elsewhere { ${BUTTON} display: inline-flex; align-items: center; color: var(--ink, CanvasText); text-decoration: none;
+  border: 1px solid var(--rule, GrayText); border-radius: 6px; white-space: nowrap; }
+@media (max-width: 340px) { .summary .download, .summary .elsewhere { padding-inline: 7px; } }
+.summary .download:hover, .summary .elsewhere:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .summary .toggle::before { content: "${WORDS[0]}"; }
 .summary .toggle::after { content: "${WORDS[1]}"; }
 .summary .toggle::before, .summary .toggle::after { display: block; height: 0; overflow: hidden; visibility: hidden; }
+${PHONE} { .summary .title, .summary .facts { ${WHOLE} } .summary .actions { ${UNDER} } }
 `;
 
 /** An undefined view, with `attributes` as well, under no specificity, so any rule of the page's
@@ -67,7 +76,8 @@ export function viewSheet(): string {
   // kerning into each other as they don't in boxes of their own. Each side of each box's padding is
   // taken once by ::after's padding and once by its border; an empty column after the words, the
   // 1 px borders and the 6 px between boxes. No taller than nothing: ::before keeps the button's
-  // height. A page naming a sidecar too has one Download control, whose menu holds its files.
+  // height. A page naming a sidecar too has one Download control, whose menu holds its files, and an
+  // open view the link to the Open page.
   const pad = v("--tickwave-open-button-padding");
   const links = (attributes: string, words: string[], extra: string) => {
     const line = words.map((w) => `${w}\\200F `).join("");
@@ -87,5 +97,9 @@ ${UNDEFINED}::before { content: "${WORDS[0]}"; }
 ${UNDEFINED}::after { content: "${WORDS[1]}"; }
 ${links("[download]", ["Download"], "")}
 ${links("[download][annotations]", ["Download ▾"], "")}
+${links("[open]", [OPEN_LINK], "")}
+${links("[open][download]", ["Download", OPEN_LINK], "")}
+${links("[open][download][annotations]", ["Download ▾", OPEN_LINK], "")}
+${PHONE} { ${UNDEFINED} > :where([slot="title"], [slot="facts"]) { ${WHOLE} } ${UNDEFINED}::before, ${UNDEFINED}::after { ${UNDER} } }
 `;
 }

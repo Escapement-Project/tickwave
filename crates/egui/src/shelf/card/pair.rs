@@ -188,7 +188,7 @@ impl Parts for One<'_> {
             inks: &s.inks,
             of: self.of.one.key(),
             held: Held {
-                at: &span,
+                at: span.clone(),
                 cells: &self.cells,
                 more: 0,
                 after: None,
@@ -205,7 +205,8 @@ impl Parts for One<'_> {
         let of = (s.scene.chosen.meanwhile(), &zoom as &dyn Fn() -> Act);
         let needs = needs + s.moment(ui, (room, foot), of, view, did);
         let beam = Beam {
-            item: span.clone(),
+            read: span.clone(),
+            item: span,
             cells: Some(rect),
             lit,
         };

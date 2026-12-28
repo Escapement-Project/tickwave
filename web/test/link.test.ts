@@ -1,7 +1,7 @@
 // The Open page's address with a recording in it, from testdata/view/link.json, which the native
 // viewer's tests read too.
 
-import { linkQuery, stretch } from "../../site/link.ts";
+import { linkQuery, stretch } from "../src/link.ts";
 import { runTable } from "./tables.ts";
 
 runTable("link", {

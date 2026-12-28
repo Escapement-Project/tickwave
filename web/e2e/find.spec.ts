@@ -27,7 +27,7 @@ async function finding(page: Page, query: string): Promise<Locator> {
     (window as unknown as { copied: string[] }).copied = copied;
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t: string) => void copied.push(t) } });
   });
-  await page.goto(`/e2e/pages/view.html?open&${query}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&${query}`);
   const view = page.locator("#v");
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await settled(view);
@@ -358,7 +358,7 @@ test("the find's field stands for its name in the head: one magnifier", async ({
 });
 
 test("/ opens it with the caret in its field, from the plot and from a list, and types itself in a field", async ({ page }) => {
-  await page.goto(`/e2e/pages/view.html?open&src=${RECORD}&window=20000000%2020100000`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=${RECORD}&window=20000000%2020100000`);
   const view = page.locator("#v");
   await expect(entry(view, "wire")).toBeVisible({ timeout: 20_000 });
   await view.locator(".plot").focus();

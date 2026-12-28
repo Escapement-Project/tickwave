@@ -39,6 +39,7 @@ the `at` of each entry in `first_edges`.
 | number | a value in the channel's unit, a rate, or a share, where 1 is all of it |
 | tick | a place in the recording, always a whole number |
 | length | how long something lasts, in ticks: a whole number, or a fraction |
+| reading | what a channel has at one time: a digital one its level, `true` for high, an analog one its value in its unit |
 | span | `[from, to]`, two ticks. They go into `--window` as `from..to` |
 | pair | an object with two keys: `recording` for the first recording you gave, and `against` for the other. Only `look --against` has these |
 | or null | the key is always there, and its value may be `null` |
@@ -317,6 +318,7 @@ A count that the protocol doesn't have is missing.
 | `unanswered` | integer or missing | how many of SWD's transfers, or of I2C's addresses, nobody answered |
 | `waits` | integer or missing | how many of SWD's transfers were answered with WAIT. It's missing if none were |
 | `faults` | integer or missing | how many were answered with FAULT. It's missing if none were |
+| `joined` | integer or missing | how many of I2C's transfers end with a repeated START instead of a STOP |
 
 ### What `look` left out
 
@@ -471,7 +473,8 @@ A channel that does something else, or does it more often:
 | `channel` | string | the channel |
 | `edges` | pair of [edge lists](#an-edge-list) | what it does in each |
 
-A protocol that only one of them reads as, or that isn't answered in one:
+A protocol that only one of them reads as, that isn't answered in one, or whose transfers end
+otherwise:
 
 | Key | Type | What it says |
 | --- | --- | --- |
@@ -488,7 +491,7 @@ How long a channel's pulses last:
 | --- | --- | --- |
 | `what` | `"length"` | one length that stands for many pulses |
 | `channel` | string | the channel |
-| `of` | `"pulses"`, `"high_pulses"`, `"low_pulses"` or `"pulse_unit"` | which length it is: the one most pulses have, most high ones or most low ones, or the time that all are whole multiples of |
+| `of` | `"pulses"`, `"high_pulses"`, `"low_pulses"`, `"pulse_unit"`, `"other_pulses"`, `"other_high_pulses"` or `"other_low_pulses"` | which length it is: the one most pulses have, most high ones or most low ones, or the time that all are whole multiples of. The others are the most common length after those, as where a clock waits between two bytes |
 | `lasts` | pair of lengths | how long it is |
 
 A digital channel's bursts. What doesn't differ is `null`:
@@ -570,7 +573,7 @@ Something that doesn't fit in with the rest of its channel, in one of them only:
 
 | Key | Type | What it says |
 | --- | --- | --- |
-| `why` | `"only_in_one"`, `"other_kind"`, `"data"`, `"samples"`, `"not_recorded"`, `"not_looked_at"` or `"only_protocols"` | which of the tables below has the rest of its keys |
+| `why` | `"only_in_one"`, `"other_kind"`, `"data"`, `"samples"`, `"said"`, `"not_recorded"`, `"not_looked_at"` or `"only_protocols"` | which of the tables below has the rest of its keys |
 
 Channels that only one recording has:
 
@@ -601,6 +604,17 @@ An analog channel that keeps to no level and has no bursts to compare:
 | --- | --- | --- |
 | `why` | `"samples"` | there's nothing to go by |
 | `channel` | string | the channel |
+
+What a protocol says that both read as:
+
+| Key | Type | What it says |
+| --- | --- | --- |
+| `why` | `"said"` | the bytes, words or messages aren't compared |
+| `decoder` | string | the decoder |
+| `channels` | list of objects | what it reads |
+| `channels[].port` | string | what the decoder calls the line |
+| `channels[].channel` | string | the channel |
+| `recipe` | pair of strings | what `tickwave decode -d` takes to read it in each |
 
 A channel with gaps. The rest of it is still compared:
 
@@ -661,8 +675,8 @@ The rows, in the order of their ticks. Those at one tick are in the order you na
 | `level` | boolean or null | the level from there on, `true` for high. It's `null` where the channel stops being known |
 | `since` | length or null | how long after the channel's last edge this is, whichever way that one went and even if it's before the window. It's `null` if there's no edge before, or if there's a gap in between |
 | `edge` | `false` or missing | only there on a row that isn't an edge |
-| `level_of` | object or missing | the levels just before `tick`. It's only there with `--level-of` |
-| `level_of.<name>` | boolean or null | the level of the channel of that name, or `null` where it isn't known |
+| `level_of` | object or missing | the levels and values just before `tick`. It's only there with `--level-of` |
+| `level_of.<name>` | reading or null | what the channel of that name has just before `tick`: for an analog one, its last sample before it. It's `null` where the channel isn't known |
 
 The last line has one key, `closing`. Its value is an object with these:
 
@@ -672,7 +686,7 @@ The last line has one key, `closing`. Its value is an object with these:
 | `of` | integer | how many there are, with those that aren't edges. It's more than `rows` only if `--limit` left some out |
 | `channels` | list of objects | the channels you asked for, then those that only `--level-of` names |
 | `channels[].name` | string | its name |
-| `channels[].starts` | boolean or null | the level at the start of the span, before an edge that lies right there. It's `null` if the channel isn't known there |
+| `channels[].starts` | reading or null | what it has at the start of the span, before an edge that lies right there. It's `null` if the channel isn't known there |
 | `channels[].edges` | integer or missing | how many edges it has of those you asked for: for `A:rise`, only the rises. `--limit` doesn't change it. A channel that only `--level-of` names doesn't have the key |
 | `channels[].known` | span or null | where it was recorded, from its first place to its last in the span, or `null` if it wasn't |
 | `channels[].unknown` | [gaps](#gaps) | where it wasn't recorded |

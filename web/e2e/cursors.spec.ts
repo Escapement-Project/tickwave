@@ -28,7 +28,7 @@ async function open(page: Page, info: TestInfo, [from, to]: [number, number] = [
   writeFileSync(vcd, ["$timescale 1us $end", "$var wire 1 ! CLK $end", '$var wire 1 " DAT $end', "$enddefinitions $end", '#0\n0!\n0"', ...body, `#${END}\n`].join("\n"));
   execFileSync("../target/release/tickwave", ["convert", "vcd", vcd, "-o", file], { stdio: "ignore" });
   await page.route("**/fixtures/bursts.tickwave", (r) => r.fulfill({ body: readFileSync(file) }));
-  await page.goto("/e2e/pages/view.html?open&src=fixtures/bursts.tickwave");
+  await page.goto("/e2e/pages/view.html?open&editor&src=fixtures/bursts.tickwave");
   const view = page.locator("#v");
   await settled(view);
   await view.evaluate((v, w) => (v as View).setWindow(...w), [from, to] as [number, number]);
@@ -524,7 +524,7 @@ test("a cursor out of sight leaves its flag at that edge, which a press brings i
 test("on the narrowest phone both flags show their times whole, side by side", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 800 });
   // Margins that leave two times of nine figures no room at their full size in this page's font.
-  await page.goto("/e2e/pages/view.html?open&window=377000000%20377150000&style=margin:0%2024px");
+  await page.goto("/e2e/pages/view.html?open&editor&window=377000000%20377150000&style=margin:0%2024px");
   const view = page.locator("#v");
   await settled(view);
   const box = (await view.locator(".strip").boundingBox())!;
