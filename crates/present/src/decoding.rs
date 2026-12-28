@@ -2569,12 +2569,17 @@ impl Running {
         self.chain_over(k, window).map(|c| &c.axis)
     }
 
-    /// The part of `reach`, around an item of lane `k`, over which the items about `window` of every
-    /// lane on other wires were derived: empty where one draws its counts, and all of it where
-    /// there is none.
-    pub fn derived_beside(&self, k: usize, reach: &Range<i64>, window: &Range<i64>) -> Range<i64> {
-        let own = self.lanes[k].root;
-        let mut others = (0..self.lanes.len()).filter(|&k| self.lanes[k].root != own);
+    /// The part of `reach`, around an item of lane `k` or a note, which is of none, over which the
+    /// items about `window` of every lane on other wires were derived: empty where one draws its
+    /// counts, and all of it where there is none.
+    pub fn derived_beside(
+        &self,
+        k: impl Into<Option<usize>>,
+        reach: &Range<i64>,
+        window: &Range<i64>,
+    ) -> Range<i64> {
+        let own = k.into().map(|k| self.lanes[k].root);
+        let mut others = (0..self.lanes.len()).filter(|&k| Some(self.lanes[k].root) != own);
         let all = others.try_fold(reach.clone(), |held, k| {
             match self.derived_over(k, window) {
                 Some(at) => Some(held.start.max(at.start)..held.end.min(at.end)),
