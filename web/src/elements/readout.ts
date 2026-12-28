@@ -204,6 +204,9 @@ export class Readout {
   /** A cursor is being dragged: whether it has moved since the lines now being read were asked for,
    * or null where none are. */
   #moved: boolean | null = null;
+  /** The cursors as the stretch was set that the page is still to be told of: by whichever of the
+   * readouts has its figures first, and not once they have moved. */
+  #due: { readonly a: number | null; readonly b: number | null } | null = null;
 
   constructor(el: HTMLElement, host: ReadoutHost) {
     this.el = el;
@@ -213,6 +216,7 @@ export class Readout {
   /** Empties it, and stops any readout under way. */
   clear(): void {
     this.#seq++;
+    this.#due = null;
     this.#measuring.stop();
     this.el.replaceChildren();
   }
@@ -238,6 +242,7 @@ export class Readout {
   /** The dragged cursor is let go, or with `announce` the stretch a drag set. */
   rest(announce = false): void {
     this.el.removeAttribute("aria-busy");
+    if (this.#moved) this.#moved = false;
     void this.render(announce);
   }
 
@@ -247,8 +252,12 @@ export class Readout {
     const seq = ++this.#seq;
     const l = this.#host.loaded();
     if (!l) return;
+    const { a, b } = this.#host.plot.cursors;
+    if (announce) this.#due = { a, b };
+    else if (this.#due?.a !== a || this.#due.b !== b) this.#due = null;
+    const due = this.#due;
     const shown = this.#host.shown();
-    if (!announce && !shown) {
+    if (!due && !shown) {
       this.#measuring.stop();
       this.el.replaceChildren();
       return;
@@ -269,7 +278,6 @@ export class Readout {
       const [from, to] = [trim.from, trim.to].map((t) => formatInterval(t, l.info.timebase, step));
       line(item(`${trim.name} kept`, `${from} to ${to}`));
     }
-    const { a, b } = this.#host.plot.cursors;
     if (shown && a !== null && !(await this.#cursorLines(seq, l, { a, b }, line, failed))) return;
     let detail: Record<string, unknown> | null = null;
     if (a === null || b === null || a === b) this.#measuring.stop();
@@ -291,9 +299,11 @@ export class Readout {
       lines[0].append(" ", clear);
     }
     this.el.replaceChildren(...lines);
-    if (!announce || !detail) return;
+    if (!due || !detail) return;
     const statistics = await this.#measuring.last?.all;
-    if (statistics) this.#host.emit("tickwave-select", { ...detail, statistics });
+    if (!statistics || this.#due !== due) return;
+    this.#due = null;
+    this.#host.emit("tickwave-select", { ...detail, statistics });
   }
 
   /** Cursor A's time, and B's and the time between where B is placed; then each analog channel's
