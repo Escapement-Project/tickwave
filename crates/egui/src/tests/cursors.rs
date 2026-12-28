@@ -94,7 +94,8 @@ fn click(h: &mut Harness<'_, Host>, p: Pos2) {
 fn rest(h: &mut Harness<'_, Host>) {
     h.step();
     stepped(h, "the edge searches", |h| {
-        h.state().cursors.as_ref().unwrap().idle()
+        let id = h.state().id.expect("a graph");
+        h.state().cursors.as_ref().unwrap().idle() && !crate::graph::span_lands(&h.ctx, id)
     });
     h.run_steps(2);
 }
