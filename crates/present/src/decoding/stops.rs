@@ -341,7 +341,7 @@ fn a_stop_is_said_on_every_line_that_says_how_far_a_pass_is() {
     assert_eq!(line.as_deref(), Some("Notes a stopped at 59.901\u{a0}ms"));
 }
 
-/// The host runs the last chain first: `b`'s stops with `a`'s still to run.
+/// The passes grow together: `b`'s stops, and `a`'s has come as far.
 #[test]
 fn the_line_goes_on_about_the_passes_a_stop_leaves_under_way() {
     let tables = [chain("a", "beats", "notes"), chain("b", "stops", "notes")].concat();
@@ -354,7 +354,7 @@ fn the_line_goes_on_about_the_passes_a_stop_leaves_under_way() {
     assert_eq!(
         r.record_line_plainly(),
         Some(format!(
-            "B stopped at 59.901\u{a0}ms; decoding from the start, 0 %, {none}"
+            "B stopped at 59.901\u{a0}ms; decoding from the start, 25 %, {none}"
         ))
     );
     settle(&mut r);
