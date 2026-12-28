@@ -5,7 +5,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
 import type { Analysis } from "../src/annotations.ts";
-import type { DecodeWindow, LaneAnswer, TextPage } from "../src/decode/protocol.ts";
+import type { DecodeWindow, LaneAnswer, ListAsk, Listed, ListPage } from "../src/decode/protocol.ts";
 import type { Hold } from "./decode-harness.ts";
 
 const SRC = "/fixtures/swd-long.tickwave";
@@ -34,7 +34,7 @@ const bind = (page: Page, name: string, tables: Analysis[], modules: string[]) =
     [name, SRC, tables, modules] as const,
   );
 
-function ask<T>(page: Page, name: string, method: "window" | "text", ...args: unknown[]): Promise<T> {
+function ask<T>(page: Page, name: string, method: "window" | "listOn" | "list", ...args: unknown[]): Promise<T> {
   return page.evaluate(
     ([name, method, args]) => {
       const d = (window as unknown as { tickwaveDecode: Hold }).tickwaveDecode.get(name) as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
@@ -57,8 +57,14 @@ test("decoders from a module draw and list what those built in do", async ({ pag
   expect(ours.map((l) => l.items?.length ?? 0).every((n) => n > 0)).toBe(true);
   expect(theirs).toEqual(ours);
   for (const analysis of [0, 1]) {
-    const lines = await ask<TextPage>(page, "ours", "text", analysis, 0, [0, 50], 0);
-    expect(await ask<TextPage>(page, "theirs", "text", analysis, 0, [0, 50], 0)).toEqual(lines);
+    const rows = async (name: string) => {
+      const of: ListAsk = { analysis, shows: { but: [] }, of: [0, MIDDLE.end], near: { row: 0 }, seen: 10 };
+      const { n } = await ask<Listed>(page, name, "listOn", of);
+      return ask<ListPage>(page, name, "list", n, [0, 50]);
+    };
+    const [our, their] = [await rows("ours"), await rows("theirs")];
+    expect(our.rows.length).toBeGreaterThan(0);
+    expect(their).toEqual(our);
   }
 });
 

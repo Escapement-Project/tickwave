@@ -92,7 +92,7 @@ test("a view taken off the page lets its decode go after 10 s; one moved within 
 
 test("a view back on the page once its decode has gone shows what it showed: the reader's decoder, its item selected, and the find open with what it found", async ({ page }) => {
   const sent = await noted(page);
-  const view = await open(page, `view.html?open&src=${RECORD}&${READ}`, "#v");
+  const view = await open(page, `view.html?open&editor&src=${RECORD}&${READ}`, "#v");
   await view.evaluate((v, adi) => void ((v as Element).recipe += adi), ADI);
   await expect.poll(() => view.evaluate((v) => (v as Element).decoders.length)).toBe(2);
   await view.evaluate((v, c) => void ((v as Element).selectedItem = c), ACCESS);

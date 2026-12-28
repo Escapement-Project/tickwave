@@ -26,6 +26,7 @@ mod long;
 mod notes;
 mod rows;
 mod source;
+mod table;
 mod text;
 mod trace;
 mod whole;
@@ -49,7 +50,7 @@ use escapement_tickwave_view::format::model::Ratio;
 
 use crate::decode::about::Of;
 use crate::decode::{Analysis, Around, Chosen, Decode, DecodeState, Expected, KeptItem};
-use crate::graph::Shown;
+use crate::graph::{CursorTool, Shown};
 use crate::grip;
 use crate::icons;
 use crate::keyboard::{keyboard_last, letters};
@@ -63,6 +64,7 @@ use act::Act;
 use card::{Beam, Card, Focus, FormOn, How, NoteOn};
 use list::View;
 use rows::Key as RowKey;
+use table::{On, Table};
 
 pub use notes::{Note, NoteCard, Notes, Writes};
 pub(crate) use rows::Told;
@@ -88,6 +90,8 @@ const SHUTS: f32 = 34.0;
 /// The least width of each of two cards, and of a list beside them.
 const CARD: f32 = 300.0;
 const LISTED: f32 = 280.0;
+/// The share of the list from A to B, which has more columns than the others.
+const MEASURED: f32 = 0.52;
 
 /// What a shelf lists.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -97,6 +101,10 @@ pub enum List {
     /// What the analysis of this id gave.
     Decoder(String),
     Notes,
+    /// What each channel shown does from cursor A to B, or reads at the one there is. It has no
+    /// entry in the foot: Measure beside the cursors' flags opens it and shuts it
+    /// (`CursorTools::measure`), and it goes with the cursors.
+    Cursors,
 }
 
 /// What stands at the right of the list.
@@ -281,6 +289,7 @@ pub struct ShelfState {
     grouped: Grouped,
     /// How the text last counted reads.
     bytes: text::Counted,
+    table: Table,
     /// The window as the last frame had it.
     stood: Range<i64>,
     /// The focus was in the shelf as the last frame ended.
@@ -389,6 +398,7 @@ impl ShelfState {
         // The find's own field has it.
         self.view = View::opening(self.open != Some(List::Find));
         self.traces = trace::Traces::default();
+        self.table = Table::opening(&self.table);
     }
 
     /// As tall as the reader set it, where they did.
@@ -399,6 +409,12 @@ impl ShelfState {
     /// Sets it as tall, or with none, as tall as what is in it.
     pub fn set_height(&mut self, height: Option<f32>) {
         self.height = height;
+    }
+
+    /// How many of the list A to B's rows wait for a figure, and how many it has. None where it
+    /// isn't open.
+    pub fn waits(&self) -> Option<(usize, usize)> {
+        (self.open == Some(List::Cursors)).then(|| self.table.waits())
     }
 
     /// Goes on as `was` was left, for a recording that takes another's place: its list as narrowed
@@ -611,6 +627,11 @@ pub struct Asks {
     pub item: bool,
     /// To bring this span of the axis into view.
     pub time: Option<Range<i64>>,
+    /// To show this window, neither more nor less.
+    pub window: Option<Range<i64>>,
+    /// To scroll the rows back to where they were before the last `channel`, unless the reader has
+    /// scrolled them since.
+    pub rows_back: bool,
     /// What the reader asked of the note being written (`Shelf::writing`).
     pub form: Option<FormAsk>,
     /// The reader has just set the shelf's height.
@@ -683,6 +704,22 @@ struct Did {
     acts: Vec<Act>,
     form: Option<FormAsk>,
     reads: Vec<usize>,
+    sees: Option<Sees>,
+}
+
+/// Where the list from A to B goes on the plot (`Asks`), or back from.
+#[derive(Default)]
+struct Sees {
+    channel: Option<usize>,
+    window: Option<Range<i64>>,
+    back: bool,
+}
+
+impl Asks {
+    fn see(&mut self, sees: Sees) {
+        self.channel = sees.channel;
+        (self.window, self.rows_back) = (sees.window, sees.back);
+    }
 }
 
 impl<'a> Shelf<'a> {
@@ -757,6 +794,9 @@ impl<'a> Shelf<'a> {
         did.acts.extend(then);
         // A form that takes the focus has something to say.
         self.state.in_front |= self.writing.as_ref().is_some_and(|w| w.form.focus);
+        if self.shown.tool == Some(CursorTool::Measure) {
+            did.acts.push(Act::Toggle(List::Cursors));
+        }
         let writes = self.notes.may_write.is_some();
         let r = bound.as_mut().map(|(r, _)| &mut **r);
         let entries = present::decoding::foot(r, self.notes.rows.len(), writes);
@@ -794,11 +834,13 @@ impl<'a> Shelf<'a> {
         if let Some(beam) = beam {
             self.join(ui, room, (under, &beam));
         }
+        self.light(ui, room.above);
         if let Some((resized, lit)) = edge {
             asks.resized = resized;
             self.bar(ui, room.shelf, lit);
         }
         asks.reads = std::mem::take(&mut did.reads);
+        asks.see(did.sees.take().unwrap_or_default());
         self.act(ui, bound.map(|(r, _)| r), did, &mut asks);
         asks.item = self.brings(needed);
         if works && let Some(decode) = decode {
@@ -822,6 +864,15 @@ impl<'a> Shelf<'a> {
             ui.ctx().request_repaint();
         }
         asks
+    }
+
+    /// Lights what the list A to B went to, on the plot.
+    fn light(&self, ui: &Ui, plot: Rect) {
+        if self.state.open == Some(List::Cursors) {
+            let clip = ui.clip_rect().intersect(plot);
+            let plot = ui.painter().with_clip_rect(clip);
+            self.state.table.light(&plot, self.shown, self.palette);
+        }
     }
 
     /// Asks the decode for what the open list lists. Whether its worker has more to do.
@@ -929,7 +980,11 @@ impl<'a> Shelf<'a> {
         let ids = foot::ids(entries, r);
         // While the decoders are bound again their lists wait.
         let binding = self.decoded.is_some() && r.is_none();
-        if let Some(open) = &self.state.open {
+        if self.state.open == Some(List::Cursors) {
+            if !Table::has(self.shown) {
+                self.state.open(None);
+            }
+        } else if let Some(open) = &self.state.open {
             let entry = ids.iter().position(|id| id == open);
             match (entry.map(|k| &entries[k]), r) {
                 (None, _) if !binding => self.state.open(None),
@@ -1038,7 +1093,9 @@ impl<'a> Shelf<'a> {
         let step = arrow.or_else(|| {
             keys.find_map(|(key, next)| KEYS.take(ctx, keys::SHELF_ANY, key).then_some(next))
         });
-        match (step, &self.state.open, self.state.stands) {
+        // From A to B there are no rows to go to.
+        let open = (self.state.open.as_ref()).filter(|list| **list != List::Cursors);
+        match (step, open, self.state.stands) {
             (Some(next), None, Some(Stands::Item)) => did.acts.push(Act::Step(next)),
             (Some(next), None, Some(Stands::Note)) => did.acts.push(Act::NoteStep(next)),
             _ => return step,
@@ -1203,6 +1260,12 @@ impl<'a> Shelf<'a> {
         let under = !ui.memory(|m| m.allows_interaction(ui.layer_id()));
         let ours = self.state.focus_in && !popup && !under;
         let escaped = ours && KEYS.take(ui.ctx(), keys::SHELF, Key::Escape);
+        // It stops what takes long first.
+        let reads = self.state.open == Some(List::Cursors) && !self.state.writing;
+        if escaped && reads && self.state.table.stop() {
+            ui.ctx().request_repaint();
+            return;
+        }
         if self.state.writing {
             if escaped || self.shown.escaped {
                 asks.form = Some(FormAsk::Leave);
@@ -1298,7 +1361,16 @@ impl Standing<'_> {
         };
         let mut needs = 0.0_f32;
         (state.listed, state.left) = (None, false);
-        if let Some(open) = state.open.clone() {
+        if state.open == Some(List::Cursors) {
+            let on = On {
+                scene,
+                shown: self.shown,
+                viewer: self.viewer,
+            };
+            needs = state.table.show(ui, list, &on, did);
+            (state.marks, state.over) = (Marks::default(), Over::All);
+            state.traces.let_go();
+        } else if let Some(open) = state.open.clone() {
             // Its rows are read for the strip's marks and a step though the item has its place.
             let at = (list.unwrap_or(Rect::NOTHING), list.is_some());
             needs = head::list(ui, at, state, scene, (&open, step), did);
@@ -1473,7 +1545,11 @@ fn split(state: &ShelfState, room: Rect) -> (Option<Rect>, Option<Rect>) {
     } else {
         0.0
     };
-    let list = (room.width() * LIST).min(room.width() - cards);
+    let share = match state.open {
+        Some(List::Cursors) => MEASURED,
+        _ => LIST,
+    };
+    let list = (room.width() * share).min(room.width() - cards);
     match (
         state.open.is_some(),
         state.stands.is_some() || state.writing,

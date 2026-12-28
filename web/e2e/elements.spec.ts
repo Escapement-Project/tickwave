@@ -5,7 +5,6 @@
 import { readFileSync } from "node:fs";
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { fromMenu } from "./menus.ts";
 import { filled, flag, measure, openMeasure } from "./measures.ts";
 import { list, openList, place, says } from "./shelf.ts";
 
@@ -19,10 +18,10 @@ async function drawn(view: Locator): Promise<number> {
 }
 const notice = (view: Locator) => view.locator('[part="notice"]');
 
-/** How many reads a view of `src` makes to draw its whole capture, counted on a load of its own:
+/** How many reads a view of `src`, with the full tools or for reading, makes to draw its whole capture, counted on a load of its own:
  * its footer, then each channel's index pages and the overview blocks or blocks that draw it. */
-async function readsToDraw(page: Page, src: string, tag: string): Promise<number> {
-  await page.goto(`${VIEW}?open&src=${src}&tag=${tag}&firstRead=256`);
+async function readsToDraw(page: Page, src: string, tag: string, tools = ""): Promise<number> {
+  await page.goto(`${VIEW}?open${tools}&src=${src}&tag=${tag}&firstRead=256`);
   const view = page.locator("#v");
   await drawn(view);
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
@@ -64,7 +63,7 @@ const answered = (page: Page) =>
   expect.poll(() => page.evaluate(() => (window as unknown as { asksOut: Set<string> }).asksOut.size), { timeout: 20_000 }).toBe(0);
 
 test("another sidecar for the same recording draws its own lane", async ({ page }) => {
-  await page.goto(`${VIEW}?open&annotations=fixtures/identify-swd.annotations.toml`);
+  await page.goto(`${VIEW}?open&editor&annotations=fixtures/identify-swd.annotations.toml`);
   const view = page.locator("#v");
   // The view lays its plot out once the recording and its sidecar are both in: the lane is there.
   const withLane = await drawn(view);
@@ -79,7 +78,7 @@ test("another sidecar for the same recording draws its own lane", async ({ page 
 // written by hand names.
 test("with the notes listed and none selected, N goes to the first that starts in the view or after it, and P to the last before it", async ({ page }) => {
   const at = async (window: string, key: string) => {
-    await page.goto(`${VIEW}?open&annotations=fixtures/identify-swd.annotations.toml&window=${encodeURIComponent(window)}`);
+    await page.goto(`${VIEW}?open&editor&annotations=fixtures/identify-swd.annotations.toml&window=${encodeURIComponent(window)}`);
     const view = page.locator("#v");
     await drawn(view);
     await openList(view, "notes");
@@ -95,7 +94,7 @@ test("with the notes listed and none selected, N goes to the first that starts i
 });
 
 test("a new recording starts without the last one's cursors or their list", async ({ page }) => {
-  await page.goto(`${VIEW}?open`);
+  await page.goto(`${VIEW}?open&editor`);
   const view = page.locator("#v");
   await drawn(view);
   await clickRow(page, view, 300);
@@ -148,13 +147,13 @@ test("a view showing some of a recording's channels goes only as far as they end
   await view.evaluate((v) => v.setAttribute("channels", "SWCLK SWDIO"));
   await expect.poll(shown).toEqual({ start: 0, end: 50_000 });
   // Zooming out stops there, and Home comes back to it.
-  await fromMenu(view, "toolbar", /^Zoom in/);
-  await fromMenu(view, "toolbar", /^Zoom out/);
-  await fromMenu(view, "toolbar", /^Zoom out/);
+  const plot = view.locator(".plot");
+  await plot.press("ArrowUp");
+  await plot.press("ArrowDown");
+  await plot.press("ArrowDown");
   await expect.poll(shown).toEqual({ start: 0, end: 50_000 });
-  await fromMenu(view, "toolbar", /^Zoom in/);
-  await view.locator(".plot").focus();
-  await page.keyboard.press("Home");
+  await plot.press("ArrowUp");
+  await plot.press("Home");
   await expect.poll(shown).toEqual({ start: 0, end: 50_000 });
 });
 
@@ -253,8 +252,8 @@ test("a read the old recording's readout had out, failing after a new recording,
   const tag = `readout-${info.project.name}-${info.repeatEachIndex}-${Date.now()}`;
   // Past the reads of the whole capture, every read waits 2 s, then fails. Fitted, the rows read
   // nothing more once those are in.
-  const n = await readsToDraw(page, "fixtures/swd50-cut.tickwave", `whole-${tag}`);
-  await page.goto(`${VIEW}?open&src=fixtures/swd50-cut.tickwave&tag=${tag}&firstRead=256&after=${n}&stall=2000&fail=500`);
+  const n = await readsToDraw(page, "fixtures/swd50-cut.tickwave", `whole-${tag}`, "&editor");
+  await page.goto(`${VIEW}?open&editor&src=fixtures/swd50-cut.tickwave&tag=${tag}&firstRead=256&after=${n}&stall=2000&fail=500`);
   const view = page.locator("#v");
   await drawn(view);
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
@@ -336,7 +335,7 @@ test("a page's ::part() rules that give a part its display don't show the parts 
 });
 
 test("with the page giving the view its height, the shelf opening keeps the plot that tall", async ({ page }) => {
-  await page.goto(`${VIEW}?open&src=fixtures/swd50-cut.tickwave`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/swd50-cut.tickwave`);
   const view = page.locator("#v");
   await view.evaluate((v) => {
     v.style.display = "flex";
@@ -628,9 +627,10 @@ async function heldSidecar(page: Page, status = 200): Promise<() => void> {
   return release;
 }
 
-/** The view of identify-swd.tickwave with that sidecar, showing `channels`. */
+/** The view of identify-swd.tickwave with that sidecar, showing `channels`, still as it opens. */
 async function openWith(page: Page, channels: string): Promise<Locator> {
-  await page.goto(`${VIEW}?annotations=fixtures/lane.annotations.toml`);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`${VIEW}?editor&annotations=fixtures/lane.annotations.toml`);
   const view = page.locator("#v");
   await view.evaluate((v, c) => {
     v.setAttribute("channels", c);
@@ -802,7 +802,7 @@ test("the view and inset follow pixel ratio changes at the same CSS size", async
   }));
   await drawn(page.locator("#ratio"));
   const initial = await sizes();
-  expect(initial).toHaveLength(3);
+  expect(initial).toHaveLength(2);
   // CDP changes the ratio silently until a viewport change makes Chromium evaluate media queries.
   const cdp = browserName === "chromium" ? await page.context().newCDPSession(page) : null;
   for (const ratio of [1.5, 1, 2]) {

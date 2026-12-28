@@ -7,6 +7,7 @@ use escapement_tickwave_decode::Setting;
 use escapement_tickwave_decode::recipe::{self, Recipe};
 use escapement_tickwave_decode::record::{self, Options};
 use escapement_tickwave_decode_wasm::bytes::{Fetch, Held};
+use escapement_tickwave_decode_wasm::session::list::{Ask, Near, Shows};
 use escapement_tickwave_decode_wasm::session::{
     BindWith, Columns, Key, Narrowed, Placed, Session, Shaped, Window, open_ranges,
 };
@@ -16,8 +17,8 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+use escapement_tickwave_present::decoding::Record;
 use escapement_tickwave_present::decoding::SearchFor::{self, Errors, Find};
-use escapement_tickwave_present::decoding::{Record, SpanFor};
 use escapement_tickwave_view::format::annotations::{self, Analysis, Pending};
 use escapement_tickwave_view::format::auxiliary;
 use escapement_tickwave_view::format::decode::{DecodeError, Footer};
@@ -297,6 +298,49 @@ fn settle(s: &mut Session, done: impl Fn(&Session) -> bool) -> usize {
         }
     }
     panic!("never settled");
+}
+
+/// What a list of analysis `a` asks for in `of`, its kinds `hidden` left out, ten rows of it in
+/// sight.
+fn listing(a: usize, hidden: &[u16], of: std::ops::Range<i64>, near: Near) -> Ask {
+    Ask {
+        analysis: a,
+        shows: Shows::But(hidden.to_vec()),
+        of: (of.start, of.end),
+        near,
+        seen: 10,
+    }
+}
+
+/// Has the search that `plan` is for read what was fetched for it; where that ends.
+fn read_on(s: &mut Session, plan: &Value) -> f64 {
+    let of = &plan["of"];
+    let to = of["to"].as_f64().expect("a piece to read");
+    let analysis = of["analysis"].as_u64().unwrap() as usize;
+    s.search_on(of["search"].as_u64().unwrap(), analysis, to as i64);
+    to
+}
+
+/// Has `s` list as `ask` says, and the rows come; where the list then stands.
+fn lists(s: &mut Session, ask: &Ask) -> Value {
+    s.list_on(Some(ask)).unwrap();
+    loop {
+        let stepped = s.step(&mut || true).unwrap();
+        let rests = stepped["ran"] == false && stepped["reading"] == false;
+        if s.listing()["state"] == "listed" || rests && !s.search_waits() {
+            return s.listing();
+        }
+        if s.search_waits() {
+            let plan = s.search_plan().unwrap();
+            read_on(s, &plan);
+        }
+    }
+}
+
+/// Every row of the part it has.
+fn rows_there(s: &Session) -> Vec<Value> {
+    let page = s.list(s.listing()["n"].as_u64().unwrap(), 0..usize::MAX, None);
+    page["rows"].as_array().unwrap().clone()
 }
 
 fn window(start: i64, end: i64, width: f32) -> Window {
@@ -654,9 +698,6 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
     s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
     let a = settled_answer(&mut s);
-    settle(&mut s, |s| {
-        s.list(0, &[], false, 0..1, None, false)["reading"] == false
-    });
     let transfer = (a[0]["items"].as_array().unwrap().iter())
         .find(|i| !i["parts"].as_array().unwrap().is_empty())
         .unwrap();
@@ -674,17 +715,15 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     );
     assert!(!sel["cells"].as_array().unwrap().is_empty());
     assert!(sel["readers"].as_array().unwrap().len() <= 32);
-    let list = s.list(0, &[], false, 0..10, None, false);
-    assert_eq!(list["reading"], false);
+    let at = lists(&mut s, &listing(0, &[], READ, Near::Row(0)));
+    let page = |s: &Session, rows, item| s.list(s.listing()["n"].as_u64().unwrap(), rows, item);
+    let list = page(&s, 0..10, None);
     // The line Copy writes first: SWD's rows each name their kind, and with one kind left, none.
     assert_eq!(list["header"], "time (ms)\tkind\tlabel\tmarked");
     let n = s.analyses()["analyses"][0]["kinds"]
         .as_array()
         .unwrap()
         .len() as u16;
-    let one = s.list(0, &(1..n).collect::<Vec<_>>(), false, 0..1, None, false);
-    assert_eq!(one["header"], "time (ms)\tlabel\tmarked");
-    assert!(list["total"].as_u64().unwrap() >= 1);
     let row = &list["rows"][0];
     assert!(
         row["line"]
@@ -692,13 +731,34 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
             .unwrap()
             .contains(row["label"].as_str().unwrap())
     );
-    // The row of the item selected, as the List scrolls to it.
+    // The row of the item selected, as the list scrolls to it.
     let fifth: Key = serde_json::from_value(list["rows"][4]["key"].clone()).unwrap();
-    assert_eq!(s.list(0, &[], false, 0..1, Some(fifth), false)["row"], 4);
-    let conditions = s.list(0, &[], true, 0..1000, None, false);
-    assert!(conditions["total"].as_u64().unwrap() <= list["total"].as_u64().unwrap());
-    // SWD declares no text: the tab answers none.
-    assert_eq!(s.text(0, 0, 0..10, 0)["total"], 0);
+    assert_eq!(page(&s, 0..1, Some(fifth))["row"], 4);
+    // Other kinds of what is decoded are another part at once, and the one before is gone.
+    let others: Vec<u16> = (1..n).collect();
+    s.list_on(Some(&listing(0, &others, READ, Near::Row(0))))
+        .unwrap();
+    assert_eq!(s.listing()["state"], "listed");
+    let one = page(&s, 0..usize::MAX, None);
+    assert_eq!(one["header"], "time (ms)\tlabel\tmarked");
+    assert!(
+        one["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["key"]["kind"] == 0)
+    );
+    assert_eq!(s.list(at["n"].as_u64().unwrap(), 0..1, None), Value::Null);
+    // SWD declares no text.
+    let text = Ask {
+        shows: Shows::Text(0),
+        ..listing(0, &[], READ, Near::Row(0))
+    };
+    let at = lists(&mut s, &text);
+    assert_eq!(
+        s.text(at["n"].as_u64().unwrap(), 0..10, 0)["lines"],
+        json!([])
+    );
     assert!(
         s.select(
             0,
@@ -712,83 +772,14 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     );
 }
 
-/// The List's and the Text's lines in place of rows, and the dialog's pass line, are the
-/// session's: still reading, waiting for the pass to count a span, how far the pass and a span's
-/// decode have come, too many items in a span, and no items: zoomed out where the window counts
-/// them, in a window, in the List's span, or none of its text.
+/// How far a pass has come, as the dialog says it.
 #[test]
-fn the_lists_text_and_pass_lines_are_the_sessions() {
+fn the_pass_line_is_the_sessions() {
     let (_, held) = served(file("web/fixtures/identify-swd.tickwave"));
-    let with = BindWith {
-        list_at_most: 10,
-        ..BindWith::default()
-    };
-    let mut s = Session::bind_with(held, &tables(SYNTHETIC), vec![], with).unwrap();
-    let list = |s: &Session, hidden: &[u16], span| {
-        s.list(0, hidden, false, 0..10, None, span)["says"].clone()
-    };
-    let text = |s: &Session| s.text(0, 0, 0..10, 0);
-    assert_eq!(list(&s, &[], false), "Still reading the decode.");
-    assert_eq!(text(&s)["says"], "Still reading the decode.");
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
     assert_eq!(s.progress()[0]["pass"], "decoding, 0 %: 0 items so far");
-    s.list_span(SpanFor::List, 0, Some(READ.start..READ.end))
-        .unwrap();
-    assert_eq!(
-        s.listing()["says"],
-        "Waiting for the decode to reach the end of the 300.000\u{a0}µs span: until then \
-         nothing counts its items."
-    );
-    s.list_span(SpanFor::List, 0, None).unwrap();
     passed(&mut s);
     assert_eq!(s.progress()[0]["pass"], "decoded: 191 items");
-    s.window(&window(0, 1_600_000_000, 1200.0)).unwrap();
-    settled_answer(&mut s);
-    assert_eq!(
-        list(&s, &[], false),
-        "Zoom in to list items.",
-        "the window counts them"
-    );
-    // The Text has nothing of the window until it is decoded for it, or refused.
-    let said = |s: &Session| {
-        let t = text(s);
-        assert_eq!(t["counted"], true);
-        (t["reading"].clone(), t["says"].clone())
-    };
-    assert_eq!(said(&s), (json!(true), Value::Null));
-    s.list_span(SpanFor::Text, 0, Some(0..1_600_000_000))
-        .unwrap();
-    let refused = "This window holds about 875 items, and the Text decodes 10 at most: zoom in.";
-    assert_eq!(said(&s), (json!(false), json!(refused)));
-    s.list_span(SpanFor::Text, 0, Some(0..100_000)).unwrap();
-    let decoding = "Decoding 100.000\u{a0}µs for the Text: 0 %";
-    assert_eq!(said(&s), (json!(true), json!(decoding)));
-    settle(&mut s, |s| s.listing()["state"] == "listed");
-    assert_eq!(said(&s), (json!(false), json!("No text here.")));
-    s.list_span(SpanFor::Text, 0, None).unwrap();
-    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
-    settled_answer(&mut s);
-    assert_eq!(list(&s, &[], false), Value::Null, "it lists them");
-    let every: Vec<u16> = (0..32).collect();
-    assert_eq!(
-        list(&s, &every, false),
-        "No items here.",
-        "every kind hidden"
-    );
-    assert_eq!(s.text(0, 0, 0..10, 0)["says"], "No text here.");
-    s.list_span(SpanFor::List, 0, Some(0..1_600_000_000))
-        .unwrap();
-    assert_eq!(
-        s.listing()["says"],
-        "This span holds about 875 items, and the List decodes 10 at most: choose a shorter span."
-    );
-    s.list_span(SpanFor::List, 0, Some(0..100_000)).unwrap();
-    assert_eq!(
-        s.listing()["says"],
-        "Decoding 100.000\u{a0}µs for the List: 0 %"
-    );
-    settle(&mut s, |s| s.listing()["state"] == "listed");
-    assert_eq!(s.listing()["says"], Value::Null);
-    assert_eq!(list(&s, &[], true), "No items in this span.");
 }
 
 /// MEM-AP's reads give its text, each read's bytes in memory order, as the synthetic capture's
@@ -807,9 +798,15 @@ fn mem_aps_text_is_its_reads_words() {
     // The first reads, from the start.
     s.window(&window(0, 400_000, 1200.0)).unwrap();
     settled_answer(&mut s);
-    settle(&mut s, |s| s.text(2, 1, 0..1, 0)["reading"] == false);
-    let text = s.text(2, 1, 0..1, 0);
-    let line = text["lines"][0]["text"]
+    let of = |of: std::ops::Range<i64>| Ask {
+        shows: Shows::Text(1),
+        ..listing(2, &[], of, Near::Row(0))
+    };
+    let n = |s: &Session| s.listing()["n"].as_u64().unwrap();
+    let text = |s: &Session, rows, columns| s.text(n(s), rows, columns);
+    lists(&mut s, &of(0..400_000));
+    let first = text(&s, 0..usize::MAX, 0);
+    let line = first["lines"][0]["text"]
         .as_str()
         .unwrap_or_default()
         .to_owned();
@@ -825,48 +822,40 @@ fn mem_aps_text_is_its_reads_words() {
         .map(shown)
         .collect();
     assert!(line.starts_with(&words), "{line:?} starts {words:?}");
-    assert_eq!(s.text(1, 0, 0..1, 0)["total"], 0, "ADIv5 declares none");
-    // Zoomed out, the window counts the reads: decoded for the Text, it reads the same, and the
-    // item a character came from can be selected. The List doesn't take that span for its own.
+    // Of the whole recording it reads the same, and the item a character came from can be selected
+    // though the window only counts it.
     s.window(&window(0, 48_000_000, 1200.0)).unwrap();
     settled_answer(&mut s);
-    assert_eq!(s.text(2, 1, 0..1, 0)["counted"], true);
-    s.list_span(SpanFor::Text, 2, Some(0..48_000_000)).unwrap();
-    settle(&mut s, |s| s.listing()["state"] == "listed");
-    assert_eq!(s.listing()["tab"], "text");
-    let zoomed = s.text(2, 1, 0..1, 0);
-    let first = zoomed["lines"][0]["text"].as_str().unwrap();
-    assert!(first.starts_with(&words), "{first:?}");
-    let from: Key = serde_json::from_value(zoomed["lines"][0]["items"][0]["key"].clone()).unwrap();
+    assert_eq!(lists(&mut s, &of(0..48_000_000))["whole"], true);
+    let whole = text(&s, 0..1, 0)["lines"][0].clone();
+    assert!(
+        whole["text"].as_str().unwrap().starts_with(&words),
+        "{whole}"
+    );
+    let from: Key = serde_json::from_value(whole["items"][0]["key"].clone()).unwrap();
     assert_eq!(s.select(2, from)["analysis"], 2);
-    assert_eq!(s.list(2, &[], false, 0..1, None, true)["reading"], true);
-    // Zoomed in, the text stays that of the span while there is one.
-    let every = zoomed["total"].as_u64().unwrap() as usize;
-    assert_eq!(s.text_spans(2, 1, 0).len(), 2 * every);
-    s.window(&window(0, 400_000, 1200.0)).unwrap();
-    settled_answer(&mut s);
-    assert_eq!(s.text(2, 1, 0..1, 0)["total"], every);
-    s.list_span(SpanFor::Text, 2, None).unwrap();
-    s.window(&window(0, 400_000, 1200.0)).unwrap();
-    settled_answer(&mut s);
-    settle(&mut s, |s| s.text(2, 1, 0..1, 0)["reading"] == false);
+    assert_eq!(
+        s.list(n(&s), 0..1, None),
+        Value::Null,
+        "it has lines, not items"
+    );
+    lists(&mut s, &of(0..400_000));
     // Rows of 8 characters at most, as a narrow panel asks: the first line's rows put back
     // together are the line, the rows after its first carry no time, and each character keeps
     // its item.
-    let whole = s.text(2, 1, 0..1, 0)["lines"][0].clone();
-    let narrow = s.text(2, 1, 0..usize::MAX, 8);
-    let spans = s.text_spans(2, 1, 8);
+    let whole = text(&s, 0..1, 0)["lines"][0].clone();
+    let narrow = text(&s, 0..usize::MAX, 8);
+    let spans = s.list_spans(n(&s), 8);
     let (starts, ends) = spans.split_at(spans.len() / 2);
-    assert_eq!(starts.len() as u64, narrow["total"].as_u64().unwrap());
+    let lines = narrow["lines"].as_array().unwrap();
+    assert_eq!(starts.len(), lines.len());
     assert_eq!(starts[1], narrow["lines"][1]["start"].as_f64().unwrap());
     let last = &whole["items"].as_array().unwrap().last().unwrap()["end"];
     assert_eq!(ends[0], last.as_f64().unwrap());
-    assert!(
-        narrow["total"].as_u64() > text["total"].as_u64(),
-        "{narrow}"
-    );
-    let n = line.chars().count().div_ceil(8);
-    let rows: Vec<&Value> = narrow["lines"].as_array().unwrap().iter().take(n).collect();
+    assert!(lines.len() > first["lines"].as_array().unwrap().len());
+    let rows: Vec<&Value> = (lines.iter())
+        .take(line.chars().count().div_ceil(8))
+        .collect();
     let joined: String = rows.iter().map(|r| r["text"].as_str().unwrap()).collect();
     assert_eq!(joined, line);
     assert!(
@@ -891,21 +880,19 @@ fn mem_aps_text_is_its_reads_words() {
     );
     assert!(rows.iter().all(|r| r["items"] == whole["items"]));
     // Lines and rows asked backwards, or past the end, are none.
-    let total = narrow["total"].clone();
     let backwards = |start, end| std::ops::Range { start, end };
-    for lines in [
+    let asked = [
         backwards(3, 1),
         1_000_000..1_000_010,
         backwards(usize::MAX, 0),
-    ] {
-        let t = s.text(2, 1, lines.clone(), 8);
-        assert_eq!(
-            (&t["lines"], &t["total"]),
-            (&json!([]), &total),
-            "{lines:?}"
-        );
-        let l = s.list(2, &[], false, lines.clone(), None, false);
-        assert_eq!(l["rows"], json!([]), "{lines:?}");
+    ];
+    for rows in &asked {
+        assert_eq!(text(&s, rows.clone(), 8)["lines"], json!([]), "{rows:?}");
+    }
+    lists(&mut s, &listing(2, &[], 0..400_000, Near::Row(0)));
+    for rows in asked {
+        let l = s.list(n(&s), rows.clone(), None);
+        assert_eq!(l["rows"], json!([]), "{rows:?}");
     }
 }
 
@@ -1082,7 +1069,6 @@ fn without_its_second() -> Session {
     passed(&mut s);
     s.window(&window(0, 1_600_000_000, 1200.0)).unwrap();
     settled_answer(&mut s);
-    assert_eq!(s.text(1, 0, 0..10, 0)["counted"], true);
     s.set_recipe(SYNTHETIC).unwrap();
     assert_eq!(s.analyses()["analyses"].as_array().unwrap().len(), 1);
     s
@@ -1091,29 +1077,22 @@ fn without_its_second() -> Session {
 /// The places no analysis is at once the second has gone.
 const GONE: [usize; 2] = [1, usize::MAX];
 
-/// Nothing is being read there: a panel that asks again while something is would never rest.
+/// A list of it is refused, and what was listed of it before is gone.
 #[test]
-fn an_analysis_no_longer_held_lists_nothing_and_has_no_text() {
-    let s = without_its_second();
-    for (a, span) in GONE.into_iter().flat_map(|a| [(a, false), (a, true)]) {
-        let list = s.list(a, &[0, 99], true, 0..10, None, span);
-        assert_eq!(
-            (&list["reading"], &list["total"], &list["rows"]),
-            (&json!(false), &json!(0), &json!([])),
-            "{a}"
-        );
-        assert!(list["says"].is_string(), "{a}: {list}");
-    }
+fn an_analysis_no_longer_held_lists_nothing() {
+    let mut s = without_its_second();
+    let refused = Err("no such analysis".to_owned());
     for a in GONE {
-        let text = s.text(a, 0, 0..10, 0);
-        assert_eq!(
-            (&text["reading"], &text["total"], &text["lines"]),
-            (&json!(false), &json!(0), &json!([])),
-            "{a}"
-        );
-        assert_eq!(text["says"], "No text here.", "{a}");
-        assert_eq!(text["counted"], false, "nothing asks for its window");
+        let ask = listing(a, &[0, 99], 0..100_000, Near::Row(0));
+        assert_eq!(s.list_plan(&ask).map(|_| ()), refused, "{a}");
+        assert_eq!(s.list_on(Some(&ask)).map(|_| ()), refused, "{a}");
+        assert_eq!(s.listing(), Value::Null, "{a}");
     }
+    assert_eq!(s.list(1, 0..10, None), Value::Null);
+    assert_eq!(s.text(1, 0..10, 0), Value::Null);
+    assert_eq!(s.list_spans(1, 0), Vec::<f64>::new());
+    assert_eq!(s.list_counts(10), Vec::<f64>::new());
+    assert_eq!(s.take_all(), Value::Null);
 }
 
 #[test]
@@ -1142,27 +1121,13 @@ fn an_analysis_no_longer_held_has_no_window_apart_and_no_stretch() {
 }
 
 #[test]
-fn a_span_of_an_analysis_no_longer_held_is_refused() {
-    let mut s = without_its_second();
-    let refused = Err("no such analysis".to_owned());
-    for a in GONE {
-        assert_eq!(s.list_plan(a, 0..100_000).map(|_| ()), refused, "{a}");
-        for tab in [SpanFor::List, SpanFor::Text] {
-            assert_eq!(s.list_span(tab, a, Some(0..100_000)), refused, "{a}");
-            assert_eq!(s.listing(), Value::Null, "{a}");
-        }
-        s.list_span(SpanFor::List, a, None).unwrap();
-    }
-}
-
-#[test]
 fn a_find_in_an_analysis_no_longer_held_looks_for_nothing() {
     let mut s = without_its_second();
     assert!(s.find(Some("wire"), None, "read", vec![]));
     assert!(!s.find(Some("adi"), None, "read", vec![]));
     assert_eq!(s.search(Find), Value::Null);
     assert_eq!(s.found(Find, Narrowed::default(), 0..10, None), Value::Null);
-    assert_eq!(s.search_plan(Find).unwrap()["to"], Value::Null);
+    assert_eq!(s.search_plan().unwrap()["of"]["to"], Value::Null);
 }
 
 #[test]
@@ -3268,9 +3233,6 @@ fn a_citation_finds_its_item_with_its_span_or_says_why_not() {
     let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
     s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
     let a = settled_answer(&mut s);
-    settle(&mut s, |s| {
-        s.list(0, &[], false, 0..1, None, false)["reading"] == false
-    });
     let items = a[0]["items"].as_array().unwrap();
     // A transfer with one before and after it in the window.
     let middle = &items[items.len() / 2];
@@ -4443,132 +4405,203 @@ fn a_rows_nearest_stretch_comes_from_the_records_overview() {
     assert_eq!(past, json!({"stretch": null, "whole": true}));
 }
 
-/// Every row of analysis `a`'s List, over the span decoded for it where `span`, else the window:
-/// each row's key and its start and end on the axis.
-fn rows_of(s: &Session, a: usize, span: bool) -> Vec<(Value, f64, f64)> {
-    let total = s.list(a, &[], false, 0..1, None, span)["total"]
-        .as_u64()
-        .unwrap() as usize;
-    let list = s.list(a, &[], false, 0..total, None, span);
-    (list["rows"].as_array().unwrap().iter())
-        .map(|r| {
-            (
-                r["key"].clone(),
-                r["start"].as_f64().unwrap(),
-                r["end"].as_f64().unwrap(),
-            )
-        })
-        .collect()
-}
-
-/// The List over a span decoded for it alone lists the items that meet that span, as a window
-/// over it lists them, whatever window the view shows; and lists the window again once the span
-/// is let go.
+/// Those of the window, for a look past what a track draws there: every kind that isn't hidden, each
+/// where the list has it.
 #[test]
-fn the_list_lists_a_span_decoded_for_it_whatever_the_window() {
+fn the_windows_items_are_those_that_meet_it() {
     let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
     let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
-    let span = 380_000_000..381_000_000;
-    // What a window over the span lists of it: decoded with a width either side.
-    s.window(&window(span.start, span.end, 1200.0)).unwrap();
-    settled_answer(&mut s);
-    settle(&mut s, |s| {
-        s.list(0, &[], false, 0..1, None, false)["reading"] == false
-    });
-    let meets =
-        |r: &(Value, f64, f64)| r.1 < span.end as f64 && r.2.max(r.1 + 1.0) > span.start as f64;
-    let expected: Vec<Value> = rows_of(&s, 0, false)
-        .into_iter()
-        .filter(meets)
-        .map(|r| r.0)
-        .collect();
-    assert!(expected.len() > 10, "{} items in the span", expected.len());
-    // The view elsewhere, at the first read; the span asked for the List.
-    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
-    settled_answer(&mut s);
-    settle(&mut s, |s| {
-        s.list(0, &[], false, 0..1, None, false)["reading"] == false
-    });
-    let shown = rows_of(&s, 0, false);
-    s.list_span(SpanFor::List, 0, Some(span.clone())).unwrap();
-    assert_ne!(
-        s.listing()["state"],
-        "listed",
-        "decoded on request, not at once"
-    );
-    assert_eq!(s.list(0, &[], false, 0..1, None, true)["reading"], true);
-    settle(&mut s, |s| s.listing()["state"] == "listed");
-    assert_eq!(s.listing()["state"], "listed");
-    let listed = rows_of(&s, 0, true);
-    assert!(listed.iter().all(meets), "every row meets the span");
-    assert_eq!(
-        listed.into_iter().map(|r| r.0).collect::<Vec<_>>(),
-        expected
-    );
-    assert_eq!(rows_of(&s, 0, false), shown, "the window's List as it was");
-    s.list_span(SpanFor::List, 0, None).unwrap();
-    assert_eq!(s.listing(), Value::Null);
-    assert_eq!(s.list(0, &[], false, 0..1, None, true)["reading"], true);
-    // An analysis there is none of: nothing listed, either way.
-    for span in [false, true] {
-        assert_eq!(s.list(9, &[], false, 0..1, None, span)["reading"], false);
-    }
-}
-
-/// A span the counts say holds more items than the List decodes is decoded not at all, and says
-/// about how many it holds.
-#[test]
-fn a_span_holding_more_items_than_the_list_decodes_says_how_many_and_decodes_none() {
-    let (served, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
-    let with = BindWith {
-        list_at_most: 100,
-        ..BindWith::default()
+    lists(&mut s, &listing(0, &[1], 0..500_000_000, Near::Row(0)));
+    let place = |i: &Value| [&i["key"], &i["start"], &i["end"], &i["frameEnd"]].map(Value::clone);
+    let every = rows_there(&s);
+    let meets = |r: &&Value| {
+        let (start, end) = (r["start"].as_f64().unwrap(), r["end"].as_f64().unwrap());
+        start < READ.end as f64 && end.max(start + 1.0) > READ.start as f64
     };
-    let mut s = Session::bind_with(held, &tables(SWD), vec![], with).unwrap();
+    let expected: Vec<_> = every.iter().filter(meets).map(place).collect();
     s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    assert!(s.items(0, &[1]).is_empty(), "not decoded yet");
     settled_answer(&mut s);
-    let reads = served.count.load(Ordering::Relaxed);
-    s.list_span(SpanFor::List, 0, Some(370_000_000..400_000_000))
-        .unwrap();
-    let said = s.listing();
-    assert_eq!(said["state"], "too many", "{said}");
-    assert!(said["items"].as_u64().unwrap() > 100, "{said}");
-    assert_eq!(said["atMost"], 100, "the bound, as the List says it");
-    settle(&mut s, |_| false);
-    assert_eq!(s.listing()["state"], "too many");
-    let stepped = s.step(&mut || true).unwrap();
-    assert_eq!(stepped["reading"], false, "the worker rests");
-    assert_eq!(
-        served.count.load(Ordering::Relaxed),
-        reads,
-        "nothing read for it"
-    );
-    assert_eq!(s.list(0, &[], false, 0..1, None, true)["reading"], true);
-    // A short span within the bound lists.
-    s.list_span(SpanFor::List, 0, Some(377_000_000..377_300_000))
-        .unwrap();
-    settle(&mut s, |s| s.listing()["state"] == "listed");
-    assert!(!rows_of(&s, 0, true).is_empty());
+    let items = s.items(0, &[1]);
+    assert!(!items.is_empty() && items.iter().all(|i| i["analysis"] == 0));
+    assert_eq!(items.iter().map(place).collect::<Vec<_>>(), expected);
 }
 
-/// Without a record, a span the pass hasn't reached waits for it, nothing counting its items
-/// before then, and lists once it has.
+/// A list kept to a stretch has the items that meet it, whatever window the view shows, and is gone
+/// once it is let go.
 #[test]
-fn a_span_ahead_of_the_pass_waits_for_it_then_lists() {
+fn a_list_has_what_meets_its_stretch_whatever_the_window() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let mut s = Session::bind(held, &tables(SWD), vec![]).unwrap();
+    let ask = |of| listing(0, &[], of, Near::Row(0));
+    lists(&mut s, &ask(0..500_000_000));
+    let stretch = 380_000_000..381_000_000;
+    let meets = |r: &&Value| {
+        let (start, end) = (r["start"].as_f64().unwrap(), r["end"].as_f64().unwrap());
+        start < stretch.end as f64 && end.max(start + 1.0) > stretch.start as f64
+    };
+    let every = rows_there(&s);
+    let expected: Vec<&Value> = every.iter().filter(meets).collect();
+    assert!(expected.len() > 10, "{} of {}", expected.len(), every.len());
+    s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    let asked = ask(stretch.clone());
+    assert_eq!(s.list_on(Some(&asked)), Ok(true));
+    let at = s.listing();
+    assert_ne!(at["state"], "listed", "decoded on request, not at once");
+    assert_eq!(s.list(at["n"].as_u64().unwrap(), 0..1, None), Value::Null);
+    let at = lists(&mut s, &asked);
+    assert_eq!((&at["whole"], &at["exact"]), (&json!(true), &json!(false)));
+    let there = rows_there(&s);
+    assert_eq!(there.iter().collect::<Vec<_>>(), expected);
+    let (lie, of) = (
+        s.list_spans(at["n"].as_u64().unwrap(), 0),
+        json!({"rows": there}),
+    );
+    assert_eq!(lie, spans(&of));
+    s.list_on(None).unwrap();
+    assert_eq!(s.listing(), Value::Null);
+}
+
+/// Without a record, a list of what the pass hasn't reached waits for it, nothing counting its items
+/// before then, and has them once it has.
+#[test]
+fn a_list_ahead_of_the_pass_waits_for_it() {
     let (_, held) = served(synthetic(2000, false));
     let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
     s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
-    s.list_span(SpanFor::List, 0, Some(MIDDLE)).unwrap();
+    let ask = listing(0, &[], MIDDLE, Near::Row(0));
+    s.list_on(Some(&ask)).unwrap();
     assert_eq!(s.listing()["state"], "waiting");
-    settle(&mut s, |s| s.listing()["state"] == "listed");
-    assert_eq!(s.listing()["state"], "listed");
-    let listed = rows_of(&s, 0, true);
-    assert!(!listed.is_empty());
-    assert!(
-        listed
-            .iter()
-            .all(|r| r.1 < MIDDLE.end as f64 && r.2.max(r.1 + 1.0) > MIDDLE.start as f64)
-    );
+    assert_eq!(lists(&mut s, &ask)["state"], "listed");
+    assert!(!rows_there(&s).is_empty());
+}
+
+/// `synthetic(2000, false)` with room for so many items in a list, its bytes fetched as the worker
+/// does.
+fn with_room(items: u64) -> Session {
+    let (_, held) = served(synthetic(2000, false));
+    let with = BindWith {
+        list_at_most: items,
+        ..BindWith::default()
+    };
+    let mut s = Session::bind_with(held, &tables(SYNTHETIC), vec![], with).unwrap();
+    passed(&mut s);
+    s
+}
+
+/// All of `synthetic(2000, false)` on the axis.
+fn all_of_it() -> std::ops::Range<i64> {
+    let file = Arc::new(synthetic(2000, false));
+    let opened = Recording::open(file, Cache::new(64 << 20));
+    0..opened.unwrap().length()
+}
+
+/// A list too long to decode at once has the rows around the ones in sight, wherever that is: those
+/// a decode of it all has there, and it says by the counts how many come before them. The part it
+/// had answers until the next one is there.
+#[test]
+fn a_long_list_has_the_rows_around_those_in_sight() {
+    // Those of the row that stands for it, as the page lists them.
+    let hidden: Vec<u16> = (1..32).collect();
+    let long = all_of_it();
+    let ask = |near| listing(0, &hidden, long.clone(), near);
+    let mut whole = with_room(u64::MAX);
+    assert_eq!(lists(&mut whole, &ask(Near::Row(0)))["whole"], true);
+    let every = rows_there(&whole);
+    assert!(every.len() > 3000, "{}", every.len());
+
+    let mut s = with_room(400);
+    let start = |n: usize| every[n]["start"].as_f64().unwrap();
+    let last = every.len() - 1;
+    let mut before: Option<Value> = None;
+    for (near, n) in [
+        (Near::Row(0), 0),
+        (Near::Row(1500), 1500),
+        (Near::Row(1540), 1540),
+        (Near::Time(start(2600) as i64), 2600),
+        (Near::Row(u64::MAX), last),
+        (Near::Time(0), 0),
+    ] {
+        assert_eq!(s.list_on(Some(&ask(near))), Ok(true), "{near:?}");
+        if let Some(was) = &before {
+            let still = s.list(was["n"].as_u64().unwrap(), 0..1, None);
+            assert!(still.is_object(), "{near:?}: the rows it had");
+        }
+        let at = lists(&mut s, &ask(near));
+        let (first, end) = (
+            at["first"].as_u64().unwrap() as usize,
+            at["end"].as_u64().unwrap(),
+        );
+        assert_eq!(at["total"], every.len(), "{at}");
+        assert_eq!((&at["whole"], &at["exact"]), (&json!(false), &json!(true)));
+        assert!(first <= n && n < end as usize, "{n} in {at}");
+        assert!(end as usize - first < 400, "{at}");
+        assert_eq!(rows_there(&s), every[first..end as usize], "{near:?}");
+        if let Some(was) = before.replace(at) {
+            let gone = s.list(was["n"].as_u64().unwrap(), 0..1, None);
+            assert_eq!(gone, Value::Null, "let go once the next is there");
+        }
+        // Asked for what it has, it goes on with that.
+        assert_eq!(
+            s.list_on(Some(&ask(Near::Row(n as u64)))),
+            Ok(false),
+            "{near:?}"
+        );
+    }
+    // By the counts, a row of the whole starts in the stretch of the recording they say.
+    let counts = s.list_counts(100);
+    assert_eq!((counts.len(), counts[100]), (101, every.len() as f64));
+    for (k, pair) in counts.windows(2).enumerate() {
+        let edge = |k: usize| (long.end as f64 * k as f64 / 100.0).floor();
+        let there = |r: &&Value| {
+            let start = r["start"].as_f64().unwrap();
+            edge(k) <= start && start < edge(k + 1)
+        };
+        let has = every.iter().filter(there).count() as f64;
+        assert!(
+            (has - (pair[1] - pair[0])).abs() < 5.0,
+            "{k}: {has} of {pair:?}"
+        );
+    }
+}
+
+/// Read through for a file, a long list has every row that one decoded whole has, as the page
+/// writes them; and stopped, it reads no further.
+#[test]
+fn all_rows_of_a_long_list_are_read_for_a_file() {
+    let hidden: Vec<u16> = (1..32).collect();
+    let ask = listing(0, &hidden, all_of_it(), Near::Row(0));
+    let mut whole = with_room(u64::MAX);
+    lists(&mut whole, &ask);
+    let every = rows_there(&whole);
+    let mut s = with_room(400);
+    lists(&mut s, &ask);
+    s.read_all();
+    let (mut text, mut rows, mut takes) = (String::new(), 0, 0);
+    loop {
+        let some = s.take_all();
+        text += some["text"].as_str().expect("being read");
+        rows += some["rows"].as_u64().unwrap();
+        takes += usize::from(some["rows"] != 0);
+        if some["share"] == 1.0 {
+            break;
+        }
+        s.step(&mut || false).unwrap();
+        if s.search_waits() {
+            let plan = s.search_plan().unwrap();
+            read_on(&mut s, &plan);
+        }
+    }
+    let line = |r: &Value| r["tabbed"].as_str().unwrap().to_owned() + "\n";
+    assert_eq!(text, every.iter().map(line).collect::<String>());
+    assert_eq!(rows, every.len() as u64);
+    assert!(takes > 3, "{takes} pieces");
+    assert_eq!(s.take_all(), Value::Null);
+    s.read_all();
+    s.drop_all();
+    assert_eq!(s.take_all(), Value::Null);
+    assert_eq!(s.listing()["state"], "listed", "the rows it has stay");
 }
 
 /// Runs `s`'s search `which` to its end as the worker does, fetching each piece's plan into `held`
@@ -4576,19 +4609,16 @@ fn a_span_ahead_of_the_pass_waits_for_it_then_lists() {
 fn search_over(s: &mut Session, which: SearchFor, held: &Held, bytes: &[u8]) -> Vec<(u64, f64)> {
     let mut pieces = vec![];
     for _ in 0..10_000 {
-        settle(s, |s| s.search_waits(which));
+        settle(s, Session::search_waits);
         if s.search(which)["over"] != false {
             return pieces;
         }
         let mut plan = Value::Null;
         let (fetched, _) = fetch_rounds(held, bytes, || {
-            plan = s.search_plan(which).unwrap();
+            plan = s.search_plan().unwrap();
             plan.clone()
         });
-        let to = plan["to"].as_f64().unwrap_or(0.0);
-        pieces.push((fetched, to));
-        let analysis = plan["analysis"].as_u64().unwrap() as usize;
-        s.search_on(which, analysis, to as i64);
+        pieces.push((fetched, read_on(s, &plan)));
     }
     panic!("never over");
 }
@@ -4673,14 +4703,14 @@ fn a_find_lets_the_window_go_first() {
     };
     let (served, held, mut s) = many_blocks(with);
     assert!(s.find(Some("wire"), None, "read", vec![]));
-    settle(&mut s, |s| s.search_waits(Find));
-    let plan = s.search_plan(Find).unwrap();
+    settle(&mut s, Session::search_waits);
+    let plan = s.search_plan().unwrap();
     for r in plan["ranges"].as_array().unwrap() {
         let (o, l) = (r[0].as_u64().unwrap(), r[1].as_u64().unwrap());
         held.add(o, served.bytes[o as usize..(o + l) as usize].to_vec());
     }
     s.window(&window(40_000_000, 40_100_000, 1200.0)).unwrap();
-    s.search_on(Find, 0, plan["to"].as_f64().unwrap() as i64);
+    read_on(&mut s, &plan);
     let mut steps = 0;
     while s.deriving() {
         s.step(&mut || false).unwrap();
@@ -4692,16 +4722,16 @@ fn a_find_lets_the_window_go_first() {
     }
     assert!(steps > 0);
     // A piece that waits for the List's span begins once that is let go.
-    settle(&mut s, |s| s.search_waits(Find));
-    let plan = || s.search_plan(Find).unwrap();
+    settle(&mut s, Session::search_waits);
+    let plan = || s.search_plan().unwrap();
     fetch_rounds(&held, &served.bytes, plan);
-    let to = plan()["to"].as_f64().unwrap();
-    s.list_span(SpanFor::List, 0, Some(10_000_000..10_100_000))
-        .unwrap();
-    s.search_on(Find, 0, to as i64);
+    let plan = plan();
+    let ask = listing(0, &[], 10_000_000..10_100_000, Near::Row(0));
+    s.list_on(Some(&ask)).unwrap();
+    let to = read_on(&mut s, &plan);
     assert!(s.search(Find)["at"].as_f64().unwrap() < to);
-    s.list_span(SpanFor::List, 0, None).unwrap();
-    settle(&mut s, |s| s.search_waits(Find));
+    s.list_on(None).unwrap();
+    settle(&mut s, Session::search_waits);
     assert_eq!(s.search(Find)["at"], to);
     find_over(&mut s, &held, &served.bytes);
     assert_eq!(found_rows(&s, &[]).len(), 4000);
@@ -4717,12 +4747,12 @@ fn the_last_text_typed_is_the_one_found() {
     };
     let (served, held, mut s) = many_blocks(with);
     assert!(s.find(Some("wire"), None, "read", vec![]));
-    settle(&mut s, |s| s.search_waits(Find));
+    settle(&mut s, Session::search_waits);
     let n = s.search(Find)["n"].clone();
-    fetch_rounds(&held, &served.bytes, || s.search_plan(Find).unwrap());
-    let to = s.search_plan(Find).unwrap()["to"].as_f64().unwrap();
-    s.search_on(Find, 0, to as i64);
-    settle(&mut s, |s| s.search_waits(Find));
+    fetch_rounds(&held, &served.bytes, || s.search_plan().unwrap());
+    let plan = s.search_plan().unwrap();
+    read_on(&mut s, &plan);
+    settle(&mut s, Session::search_waits);
     assert!(!found_rows(&s, &[]).is_empty());
     assert!(s.find(Some("wire"), None, "0x23000012", vec![]));
     assert_ne!(s.search(Find)["n"], n);
@@ -4734,7 +4764,7 @@ fn the_last_text_typed_is_the_one_found() {
     assert!(!s.find(Some("wire"), None, "  ", vec![]));
     assert_eq!(s.search(Find), Value::Null);
     assert_eq!(s.found(Find, Narrowed::default(), 0..10, None), Value::Null);
-    assert_eq!(s.search_plan(Find).unwrap()["to"], Value::Null);
+    assert_eq!(s.search_plan().unwrap()["of"]["to"], Value::Null);
 }
 
 /// A changed setting finds the same text again over the analyses as they now decode, as does a
@@ -4839,11 +4869,10 @@ fn a_find_behind_the_pass_fetches_nothing_of_its_own() {
         }
         assert!(s.progress()[0]["items"].as_u64() > Some(100));
         if s.find(Some("wire"), None, typed, vec![]) {
-            let plan = s.search_plan(Find).unwrap();
-            let to = plan["to"].as_f64().unwrap();
+            let plan = s.search_plan().unwrap();
             assert_eq!(plan["ranges"], json!([]));
+            let to = read_on(&mut s, &plan);
             assert!(to > 48_000_000.0, "to the end, past {to}");
-            s.search_on(Find, 0, to as i64);
         }
         let pieces = find_over(&mut s, &held, &bytes);
         let found = s.search(Find)["found"].clone();
@@ -4927,8 +4956,8 @@ fn the_errors_fetch_only_the_blocks_around_them() {
         (&stands["over"], &stands["found"]),
         (&json!(true), &json!(0))
     );
-    assert!(!s.search_waits(Errors));
-    assert_eq!(s.search_plan(Errors).unwrap()["analysis"], Value::Null);
+    assert!(!s.search_waits());
+    assert_eq!(s.search_plan().unwrap()["of"]["analysis"], Value::Null);
 }
 
 /// Where errors lie all through a capture, they fetch it in pieces of no more bytes than asked for,
@@ -5119,77 +5148,25 @@ fn a_search_says_where_its_rows_start_and_end() {
     assert_eq!(notes, 1);
 }
 
-/// A list says where each of its rows starts and ends, those left out aside, and the stretch its
-/// small traces share: 16 times the middle one of its first hundred rows' lengths.
+/// The small traces of a list share a stretch: 16 times the middle one of its first hundred rows'
+/// lengths. A long list's every part has its first one's.
 #[test]
-fn a_list_says_where_its_rows_lie_and_the_stretch_they_share() {
-    let (_, held) = served(synthetic(2000, false));
-    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
-    assert_eq!(s.list_spans(0, &[], false, false), Vec::<f64>::new());
-    s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
-    settled_answer(&mut s);
-    s.list_span(SpanFor::List, 0, Some(0..6_000_000)).unwrap();
-    settle(&mut s, |s| s.listing()["state"] == "listed");
-    for (hidden, span) in [(vec![], true), (vec![1], true), (vec![], false)] {
-        let page = s.list(0, &hidden, false, 0..100_000, None, span);
-        assert!(page["total"].as_u64().unwrap() > 3, "{hidden:?} {span}");
-        let lie = s.list_spans(0, &hidden, false, span);
-        assert_eq!(lie, spans(&page), "{hidden:?} {span}");
-        let long = |r: &Value| Some((r["end"].as_f64()? - r["start"].as_f64()?) as i64);
-        let mut lengths: Vec<i64> = (page["rows"].as_array().unwrap().iter())
-            .take(100)
-            .filter_map(long)
-            .collect();
-        lengths.sort_unstable();
-        let middle = lengths[lengths.len() / 2];
-        assert_eq!(page["stretch"], json!([3 * middle, 16 * middle]));
-    }
-    assert_eq!(s.list_spans(9, &[], false, true), Vec::<f64>::new());
-}
-
-/// What a list too long to hold is drawn from adds up to what refused it, and its rows to what the
-/// foot counts.
-#[test]
-fn a_list_too_long_to_hold_is_drawn_from_its_counts() {
-    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
-    let with = BindWith {
-        list_at_most: 100,
-        ..BindWith::default()
-    };
-    let mut s = Session::bind_with(held, &tables(SWD), vec![], with).unwrap();
-    let length = 1 << 40;
-    s.list_span(SpanFor::List, 0, Some(0..length)).unwrap();
-    let refused = s.listing()["items"].clone();
-    let tally = s.tally(0, 50);
-    assert_eq!(tally["items"], refused);
-    let columns: Vec<u64> = (tally["columns"].as_array().unwrap().iter())
-        .map(|c| c.as_u64().unwrap())
-        .collect();
-    assert_eq!(columns.len(), 50);
-    let all = refused.as_u64().unwrap();
-    let sum: u64 = columns.iter().sum();
-    // A bucket two columns meet counts in both.
-    assert!(all <= sum && sum < all + all / 20, "{sum} for {all}");
-    assert!(
-        columns.contains(&0),
-        "they don't lie everywhere: {columns:?}"
-    );
-    let foot = s.foot(0, false);
-    let lead = (foot.as_array().unwrap().iter())
-        .find(|e| e["analysis"] == 0)
-        .map(|e| e["count"]["says"].as_str().unwrap().replace(',', ""))
-        .and_then(|says| says.parse::<u64>().ok())
-        .unwrap();
-    let rows = tally["rows"].as_array().unwrap();
-    assert!(
-        rows.iter().any(|r| r["count"] == lead),
-        "{lead} in {rows:?}"
-    );
-    assert!(
-        rows.iter()
-            .all(|r| !r["kinds"].as_array().unwrap().is_empty())
-    );
-    assert_eq!(s.tally(9, 50), Value::Null);
+fn a_lists_small_traces_share_a_stretch() {
+    let mut s = with_room(400);
+    let ask = |near| listing(0, &[], all_of_it(), near);
+    let page = |s: &Session| s.list(s.listing()["n"].as_u64().unwrap(), 0..100_000, None);
+    lists(&mut s, &ask(Near::Row(0)));
+    let first = page(&s);
+    let long = |r: &Value| Some((r["end"].as_f64()? - r["start"].as_f64()?) as i64);
+    let rows = first["rows"].as_array().unwrap();
+    let mut lengths: Vec<i64> = rows.iter().take(100).filter_map(long).collect();
+    lengths.sort_unstable();
+    let middle = lengths[lengths.len() / 2];
+    assert_eq!(first["stretch"], json!([3 * middle, 16 * middle]));
+    lists(&mut s, &ask(Near::Time(MIDDLE.start)));
+    let next = page(&s);
+    assert_ne!(next["rows"], first["rows"]);
+    assert_eq!(next["stretch"], first["stretch"]);
 }
 
 /// The foot as the page draws it, before the errors are asked for and once they are found.
@@ -5254,13 +5231,14 @@ fn a_changed_decode_finds_its_errors_again() {
 fn the_errors_ask_for_no_bytes_while_a_find_reads() {
     let (served, held, mut s) =
         errors_of(&faulted(600, &[100, 400]), SYNTHETIC, BindWith::default());
-    assert!(s.search_waits(Errors));
+    let waits = |s: &Session| s.search_plan().unwrap()["of"]["search"].as_u64();
+    let errors = waits(&s);
+    assert!(errors.is_some());
     assert!(s.find(Some("wire"), None, "read", vec![]));
-    settle(&mut s, |s| s.search_waits(Find));
-    assert!(s.search_waits(Find) && !s.search_waits(Errors));
-    assert_eq!(s.search_plan(Errors).unwrap()["to"], Value::Null);
+    settle(&mut s, Session::search_waits);
+    assert!(waits(&s) > errors, "the find's number is the later one");
     find_over(&mut s, &held, &served.bytes);
-    assert!(s.search_waits(Errors));
+    assert_eq!(waits(&s), errors);
     errors_over(&mut s, &held, &served.bytes);
     assert_eq!(error_rows(&s).len(), 2);
 }
@@ -5426,9 +5404,7 @@ fn a_session_selected_is_a_summary_and_a_transfer_isnt() {
     let mut s = Session::bind(held, &tables(SESSIONS), vec![]).unwrap();
     s.window(&window(READ.start, READ.end, 1200.0)).unwrap();
     let a = settled_answer(&mut s);
-    settle(&mut s, |s| {
-        s.list(1, &[], false, 0..1, None, false)["reading"] == false
-    });
+    settle(&mut s, |_| false);
     let key =
         |k: usize| -> Key { serde_json::from_value(a[k]["items"][0]["key"].clone()).unwrap() };
     assert_eq!(s.select(0, key(0))["summary"], false);
@@ -5454,9 +5430,7 @@ fn a_summary_item_out_of_the_window_names_no_neighbours() {
         .expect("a group in the window");
     s.window(&window(length - 200_000, length, 1400.0)).unwrap();
     settled_answer(&mut s);
-    settle(&mut s, |s| {
-        s.list(1, &[], false, 0..1, None, false)["reading"] == false
-    });
+    settle(&mut s, |_| false);
     let far = s.select(1, group);
     assert_eq!(far["kind"], "group", "{far}");
     assert_eq!([&far["previous"], &far["next"]], [&Value::Null; 2]);
@@ -5994,7 +5968,7 @@ fn a_card_comes_whole_with_the_item() {
     let bits = address["cells"][0]["elements"].as_array().unwrap();
     assert_eq!(
         (bits.len(), &bits[2][0], &bits[2][1]),
-        (7, &json!(2), &json!("0"))
+        (7, &json!("2"), &json!("0"))
     );
 
     // What follows the one after it in their row is a byte, not another address.

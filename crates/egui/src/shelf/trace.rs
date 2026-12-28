@@ -13,7 +13,7 @@ use escapement_tickwave_present::stretch::Stretch;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_value;
 use escapement_tickwave_view::scale::{Rounded, ValueRange, rounded};
-use escapement_tickwave_view::{ChannelInfo, ChannelKind, Resolution};
+use escapement_tickwave_view::{Answer, ChannelInfo, ChannelKind, Resolution};
 
 use super::Scene;
 use super::rows::Rows;
@@ -58,22 +58,59 @@ pub(super) struct Traces {
 }
 
 /// A trace that was read, and its shapes from `at`, the corner of its rect, once it was drawn.
-struct Read {
+pub(super) struct Read {
     small: Small,
-    drawn: Option<(Pos2, Vec<Shape>)>,
+    pub drawn: Option<(Pos2, Vec<Shape>)>,
 }
 
+/// How a trace is drawn, of whatever it is.
 #[derive(Clone, PartialEq)]
-struct Look {
+pub(super) struct Look {
     size: Vec2,
     per_point: f32,
     scale: Option<Rounded>,
     palette: Palette,
 }
 
+impl Look {
+    /// Has `look` be of a trace as large as `rect`. Whether it was another.
+    pub fn takes(
+        look: &mut Option<Self>,
+        ui: &Ui,
+        rect: Rect,
+        (scale, p): (Option<Rounded>, &Palette),
+    ) -> bool {
+        let per_point = ui.ctx().pixels_per_point();
+        let same = |l: &Self| {
+            // Rows lie at places that round apart.
+            (l.size - rect.size()).abs().max_elem() < 1e-2
+                && (l.per_point, l.scale) == (per_point, scale)
+                && l.palette == *p
+        };
+        if look.as_ref().is_some_and(same) {
+            return false;
+        }
+        *look = Some(Self {
+            size: rect.size(),
+            per_point,
+            scale,
+            palette: p.clone(),
+        });
+        true
+    }
+}
+
 impl Read {
+    pub fn of(answer: Option<Answer>) -> Self {
+        let small = Small {
+            answer,
+            value: None,
+        };
+        Self { small, drawn: None }
+    }
+
     /// Its shapes in `rect`: those of the last frame, moved, where it moved by whole pixels.
-    fn shapes(&mut self, ui: &Ui, rect: Rect, look: &Look, timebase: Ratio) -> Vec<Shape> {
+    pub fn shapes(&mut self, ui: &Ui, rect: Rect, look: &Look, timebase: Ratio) -> Vec<Shape> {
         let Some(answer) = &self.small.answer else {
             return Vec::new();
         };
@@ -179,22 +216,7 @@ impl Traces {
             rect.y_range(),
         );
         painter.rect_filled(item, 0.0, p.wash);
-        let scale = self.scale;
-        let per_point = ui.ctx().pixels_per_point();
-        let same = |l: &Look| {
-            // Rows lie at places that round apart.
-            (l.size - rect.size()).abs().max_elem() < 1e-2
-                && (l.per_point, l.scale) == (per_point, scale)
-                && l.palette == *p
-        };
-        if !self.look.as_ref().is_some_and(same) {
-            let palette = p.clone();
-            self.look = Some(Look {
-                size: rect.size(),
-                per_point,
-                scale,
-                palette,
-            });
+        if Look::takes(&mut self.look, ui, rect, (self.scale, p)) {
             self.read.values_mut().for_each(|read| read.drawn = None);
         }
         self.sight.push(at.start);

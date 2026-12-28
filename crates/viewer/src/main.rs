@@ -30,7 +30,6 @@ mod left;
 mod lines;
 mod look;
 mod markup;
-mod measurements;
 mod menus;
 mod merge;
 mod merge_settings;
@@ -1575,7 +1574,7 @@ impl App {
         let frame = egui::Frame::new().fill(ui.visuals().panel_fill);
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             let all = ui.available_rect_before_wrap();
-            let foot = self.foot_height(ui);
+            let foot = self.foot_height();
             let read = self.asking.line();
             let Some(capture) = &mut self.capture else {
                 let (at, _) = self.size.room(ui.ctx(), all, foot, false, 0.0);
@@ -1586,7 +1585,7 @@ impl App {
                         self.recent.empty(ui, self.error.as_deref(), idle, pressed);
                     }
                 });
-                return self.foot(ui, &palette, (at.foot, None), pressed, now);
+                return self.foot(ui, &palette, at.foot, pressed, now);
             };
             capture.enable_export(can_export);
             capture.take_registry(&self.registry);
@@ -1601,7 +1600,7 @@ impl App {
                 self.settings.shelf_height = self.size.shelf.map(|h| h as u32);
                 self.keep_settings();
             }
-            self.foot(ui, &palette, (body.foot, body.plot.as_ref()), pressed, now);
+            self.foot(ui, &palette, body.foot, pressed, now);
         });
     }
 

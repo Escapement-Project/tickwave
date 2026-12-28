@@ -1,7 +1,7 @@
-//! The toolbar, the window's row of controls at its head; and the row at its foot: the cursors'
-//! times, what is under way, Discard changes…, and Save.
+//! The toolbar, the window's row of controls at its head; and the row at its foot: what is under
+//! way, Discard changes…, and Save, and over them the marks of a persistence view.
 
-use eframe::egui::{self, Align, Context, Layout, Rect, Response, Ui, UiBuilder, vec2};
+use eframe::egui::{self, Align, Context, Layout, Rect, Ui, UiBuilder, vec2};
 use escapement_tickwave_egui::Palette;
 
 use crate::capture::{Capture, FOLLOWING, GROWING, QUIET, QUIET_SHORT, Stage};
@@ -14,7 +14,7 @@ use crate::{App, keys, lines, look};
 const REPAIR: &str = "Repair a copy…";
 const SHAPE_AGAIN: &str = "Shape again";
 
-/// The height of the row at the foot, and of the second one a narrow window has.
+/// The height of the row at the foot, and what the one over it adds.
 const FOOT: f32 = 42.0;
 const SECOND: f32 = 36.0;
 /// In a window narrower than this, its words are shorter.
@@ -22,8 +22,6 @@ const NARROW: f32 = 660.0;
 /// The room at its sides, and between its groups.
 const SIDE: f32 = 12.0;
 const GAP: f32 = 16.0;
-/// The least that what is under way has on the row; without it, the row is two.
-const SAID: f32 = 140.0;
 /// The most Save's button takes: a longer name is cut.
 const SAVE: f32 = 240.0;
 
@@ -81,25 +79,22 @@ impl App {
             });
     }
 
-    /// How tall the row at the foot of `ui` is: two rows where the window is too narrow for the
-    /// times and the rest on one.
-    pub(crate) fn foot_height(&self, ui: &Ui) -> f32 {
-        let times = Capture::times_least(GAP) + buttons(ui, &["Clear", "Copy"]) + 2.0 * GAP;
-        let rest = self.said_least(ui) + GAP + self.end_width(ui) + 2.0 * SIDE;
-        match self.capture.is_some() && times + rest > ui.available_width() {
+    /// How tall the row at the foot is: a persistence view's marks have one of their own over it.
+    pub(crate) fn foot_height(&self) -> f32 {
+        match self.capture.as_ref().is_some_and(Capture::has_view_marks) {
             true => FOOT + SECOND,
             false => FOOT,
         }
     }
 
-    /// The row at the foot, `at`: the cursors' times, over the graph that gave `plot`, with Clear
-    /// and Copy, what is under way at input time `now`, and at its end Discard changes… and Save,
-    /// whose places are kept while there is nothing to save. What was pressed goes in `pressed`.
+    /// The row at the foot, `at`: what is under way at input time `now`, and at its end Discard
+    /// changes… and Save, whose places are kept while there is nothing to save; over it the marks
+    /// of a persistence view. What was pressed goes in `pressed`.
     pub(crate) fn foot(
         &mut self,
         ui: &mut Ui,
         palette: &Palette,
-        (at, plot): (Rect, Option<&Response>),
+        at: Rect,
         pressed: &mut Vec<Command>,
         now: f64,
     ) {
@@ -107,33 +102,19 @@ impl App {
         let edge = ui.visuals().widgets.noninteractive.bg_stroke;
         ui.painter().hline(at.x_range(), at.top() + 0.5, edge);
         let inside = at.shrink2(vec2(SIDE, 0.0));
-        let two = at.height() > FOOT;
         let mut row = inside.with_max_y(at.top() + FOOT);
         let from_left = Layout::left_to_right(Align::Center);
         let end = self.end_width(ui);
-        let said_least = self.said_least(ui);
-        if let Some(capture) = &mut self.capture {
-            let marks = buttons(ui, &["Clear", "Copy"]);
-            let room = match two {
-                true => row.width(),
-                false => row.width() - marks - end - said_least - 3.0 * GAP,
-            };
-            let build = UiBuilder::new().id_salt("times").max_rect(row);
-            let took = ui.scope_builder(build.layout(from_left), |ui| {
+        if at.height() > FOOT
+            && let Some(capture) = &mut self.capture
+        {
+            let build = UiBuilder::new().id_salt("marks").max_rect(row);
+            ui.scope_builder(build.layout(from_left), |ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
-                capture.times(ui, palette, plot, room);
-                ui.min_rect().right()
+                capture.view_marks(ui, palette);
             });
-            let mut left = took.inner + GAP;
-            if two {
-                let top = row.bottom() - (FOOT - look::TALL) / 2.0;
-                row = inside.with_min_y(top).with_max_y(top + look::TALL);
-                left = row.left();
-            }
-            let marks = Rect::from_x_y_ranges(left..=left + marks, row.y_range());
-            let build = UiBuilder::new().id_salt("marks").max_rect(marks);
-            ui.scope_builder(build.layout(from_left), |ui| capture.clear_and_copy(ui));
-            row.min.x = marks.right() + GAP;
+            let top = row.bottom() - (FOOT - look::TALL) / 2.0;
+            row = inside.with_min_y(top).with_max_y(top + look::TALL);
         }
         let said = self.foot_says(now);
         let ways = self.ways(ui);
@@ -169,14 +150,6 @@ impl App {
         let at = row.with_min_x(row.right() - end);
         let build = UiBuilder::new().id_salt("save").max_rect(at);
         ui.scope_builder(build.layout(from_left), |ui| self.end(ui, pressed));
-    }
-
-    /// The least that what is under way has on the row; without it, the row is two.
-    fn said_least(&self, ui: &Ui) -> f32 {
-        match self.capture.as_ref().and_then(Capture::follows) {
-            Some(_) => SAID.max(following_width(ui) + repair_room(ui)),
-            None => SAID,
-        }
     }
 
     /// The problem the row at the foot, `foot`, cuts short, whole, in a box over what is above it,

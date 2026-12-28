@@ -21,70 +21,48 @@ fn places(app: &mut App, ctx: &Context, size: egui::Vec2, labels: &[&str]) -> Ve
     labels.iter().map(place).collect()
 }
 
-/// Nothing the row says moves what is in it, long or short; Discard changes… and Save come into the
-/// room at its end kept for them. All of it is in the window.
+/// Discard changes… and Save come into the room at the row's end kept for them, and nothing the row
+/// says, long or short, moves them. All of it is in the window.
 #[test]
 fn what_the_foot_says_moves_nothing_in_it() {
     for size in [WIDE, NARROW, LEAST] {
         let (_dir, ctx, mut app) = shown(false);
-        let marks = ["Clear", "Copy"];
-        let quiet = places(&mut app, &ctx, size, &marks);
+        let plot = |app: &mut App, ctx: &Context| {
+            let nodes = sent(app, ctx, size, vec![]);
+            nodes
+                .into_iter()
+                .find(|n| n.label.starts_with("Plot."))
+                .expect("the plot")
+                .rect
+        };
+        sent(&mut app, &ctx, size, vec![]);
+        let was = plot(&mut app, &ctx);
+        add_a_note(&mut app, &ctx);
+        let save = places(&mut app, &ctx, size, &["Save"])[0];
+        assert_eq!(save.right(), size.x - 12.0, "at the row's end");
+        assert!(save.bottom() <= size.y, "{size:?}: {save:?}");
         for said in ["Short.", &"A problem of many words. ".repeat(20)] {
             app.error = Some(said.into());
-            for _ in 0..2 {
-                assert_eq!(places(&mut app, &ctx, size, &marks), quiet, "{size:?}");
-            }
+            sent(&mut app, &ctx, size, vec![]);
+            // In fewer words where what the row says needs the room.
+            let discard = match size == LEAST {
+                true => "Discard…",
+                false => "Discard changes…",
+            };
+            let now = places(&mut app, &ctx, size, &[discard, "Save"]);
+            assert_eq!(now[1], save, "{size:?}");
+            assert_eq!(now[0].right(), save.left() - 8.0, "{size:?}: {:?}", now[0]);
+            let nodes = sent(&mut app, &ctx, size, vec![]);
+            let words = nodes.iter().filter(|n| n.value == said);
+            let words = words
+                .map(|n| n.rect)
+                .max_by(|a, b| a.top().total_cmp(&b.top()));
+            let words = words.expect("what it says");
+            assert!(words.right() <= now[0].left() - 8.0, "{size:?}: {words:?}");
+            assert!(words.left() >= 12.0, "{size:?}: {words:?}");
         }
         app.error = None;
-        add_a_note(&mut app, &ctx);
-        let with_save = places(&mut app, &ctx, size, &["Clear", "Copy", "Save"]);
-        assert_eq!(with_save[..2], quiet, "{size:?}");
-        let save = with_save[2];
-        // In fewer words where what the row says needs the room.
-        let discard = match size == LEAST {
-            true => "Discard…",
-            false => "Discard changes…",
-        };
-        let discard = places(&mut app, &ctx, size, &[discard])[0];
-        assert_eq!(discard.right(), save.left() - 8.0, "{size:?}: {discard:?}");
-        assert_eq!(save.right(), size.x - 12.0, "at the row's end");
-        assert!(save.left() >= quiet[1].right() + 8.0, "{size:?}: {save:?}");
-        assert!(save.bottom() <= size.y, "{size:?}: {save:?}");
-        app.error = Some("Short.".into());
-        assert_eq!(places(&mut app, &ctx, size, &["Save"]), [save]);
-        let nodes = sent(&mut app, &ctx, size, vec![]);
-        let said = nodes.iter().find(|n| n.value == "Short.").unwrap().rect;
-        assert!(said.right() <= discard.left() - 8.0, "{size:?}: {said:?}");
-        assert!(said.left() >= quiet[1].right(), "{size:?}: {said:?}");
-    }
-}
-
-/// Where one row is too narrow for the times and the rest, the times have a row to themselves, and
-/// all their digits.
-#[test]
-fn the_times_are_whole_in_a_narrow_window() {
-    let (_dir, ctx, mut app) = shown(false);
-    let capture = app.capture.as_mut().unwrap();
-    capture.place_cursors([377_098_805, 399_119_559]);
-    for size in [WIDE, NARROW] {
-        sent(&mut app, &ctx, size, vec![]);
-        let out = drawn(&mut app, &ctx, size, vec![]);
-        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.pos.y > size.y - 90.0 => Some(&t.galley),
-            _ => None,
-        });
-        let said: Vec<(String, bool)> = texts.map(|g| (g.text().into(), g.elided)).collect();
-        out.drop_without_applying_deltas();
-        for time in [
-            "377.098805\u{a0}ms",
-            "399.119559\u{a0}ms",
-            "22.020754\u{a0}ms (45.411706\u{a0}Hz)",
-        ] {
-            assert!(
-                said.contains(&(time.into(), false)),
-                "{size:?}: {time} in {said:?}"
-            );
-        }
+        assert_eq!(plot(&mut app, &ctx).x_range(), was.x_range());
     }
 }
 
@@ -95,7 +73,7 @@ fn the_panels_width_is_kept_with_the_settings() {
     let ctx = desktop_context();
     let energy = crate::testing::fixture("energy.tickwave");
     let mut app = showing(&ctx, &energy);
-    open_tab(&mut app, Tab::Measure);
+    open_tab(&mut app, Tab::Recording);
     quiet(&mut app, &ctx);
     let edge = egui::pos2(SIZE.x - side::STRIP - side::WIDTH - side::EDGE / 2.0, 400.0);
     let was = app.settings.panel_width;
@@ -211,7 +189,7 @@ fn a_tab_keeps_its_word_where_its_drawing_has_no_room() {
     for (size, drawn) in [
         (WIDE, true),
         (LEAST, true),
-        (egui::vec2(480.0, 240.0), false),
+        (egui::vec2(480.0, 160.0), false),
     ] {
         let (words, lines) = strip(&mut app, &ctx, size);
         let names: Vec<&String> = words.iter().map(|(w, _)| w).collect();

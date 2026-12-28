@@ -122,24 +122,21 @@ fn the_picker_shows_the_sidecars_tables_and_none_goes_back() {
     assert!(scene.folding.folded.is_none());
 }
 
-/// While a table shows, the strip keeps its room and draws nothing: the picker and the readout row
-/// under the strip stay where they were. The View menu's Fit item says the web's words.
+/// While a table shows, the strip keeps its room and draws nothing: the picker stays where it was.
+/// The View menu's Fit item says the web's words.
 #[test]
 fn the_strip_keeps_its_room_under_a_table() {
     let dir = tempfile::tempdir().unwrap();
     let mut scene = tabled(dir.path());
     scene.catalogued();
-    let (nodes, texts) = scene.seen();
-    let picker = drawn_text(&texts, PERSISTENCE).unwrap();
-    let clear = at_node(&nodes, "Clear");
+    let picker = drawn_text(&scene.seen().1, PERSISTENCE).unwrap();
     scene.folding.show_table(Some("en".into()));
     folded_whole(&mut scene);
-    let (nodes, texts) = scene.seen();
+    let texts = scene.seen().1;
     assert_eq!(
         drawn_text(&texts, "EN").map(|r| r.left()),
         Some(picker.left())
     );
-    assert_eq!(at_node(&nodes, "Clear"), clear, "the readout row stays");
     // Zoom in, then the Fit item in the web's words: the window around each occurrence.
     scene.view_item("Zoom in");
     let zoomed = scene.folding.folded.as_ref().unwrap().window.clone();
@@ -157,21 +154,20 @@ fn at_node(nodes: &[Node], label: &str) -> egui::Rect {
         .unwrap_or_else(|| panic!("{label} in the nodes"))
 }
 
-/// While a table shows, the readout row holds the view's cursor line in `readout_words`'
-/// words, A, B and B − A from the anchor; the Measurements panel holds its selection's line;
-/// Copy copies both; Clear clears the view's marks. The rows' cursors stay unplaced.
+/// While a table shows, a row of its own at the foot has the view's cursor line in `readout_words`'
+/// words, A, B and B − A from the anchor, and its selection's, each once there is one; Copy copies
+/// both; Clear clears the view's marks, and stays with nothing to clear. The rows' cursors stay
+/// unplaced, and with the rows back the row is gone.
 #[test]
-fn the_readout_and_panel_say_the_views_marks_from_the_anchor() {
+fn a_views_marks_are_said_from_the_anchor() {
     let dir = tempfile::tempdir().unwrap();
     let mut scene = tabled(dir.path());
     scene.folding.show_table(Some("en".into()));
     let f = folded_whole(&mut scene);
     assert_eq!(f.cursors, [None, None]);
-    scene.tabs.show(Tab::Measure);
     let (nodes, _) = scene.seen();
     let plot = at_node(&nodes, "Clear");
-    // Two clicks on the plot: A, then B, a third and two thirds across what the panel leaves of the
-    // window.
+    // Two clicks on the plot: A, then B, a third and two thirds across most of the window.
     let wide = 800.0;
     let y = plot.top() - 200.0;
     for x in [0.3, 0.6] {
@@ -181,23 +177,18 @@ fn the_readout_and_panel_say_the_views_marks_from_the_anchor() {
     let [a, b] = scene.folding.folded.as_ref().unwrap().cursors;
     let (a, b) = (a.expect("A placed"), b.expect("B placed"));
     let said = readout_words(Some(a), Some(b), None, scene.timebase, scene.cursor_step);
-    let labels = heard(&scene.whole(vec![]));
-    for (name, value) in &said[0] {
-        let label = format!("{name}  {value}").replace('\u{a0}', " ");
-        assert!(labels.contains(&label), "{label:?} in {labels:?}");
-        assert!(
-            value.contains("from the anchor") || *name == "B \u{2212} A",
-            "{value}"
-        );
-    }
+    let line = |said: &[(&'static str, String)]| {
+        let parts = |(n, v): &(&'static str, String)| [words(*n), figures(v.clone())];
+        Line(said.iter().flat_map(parts).collect()).text()
+    };
+    let cursor = line(&said[0]);
+    assert_eq!(cursor.matches("anchor").count(), 2, "{cursor}");
+    assert!(scene.says(&cursor.replace('\u{a0}', " ")), "{cursor}");
     assert!(
         scene.cursors.ticks().iter().all(Option::is_none),
         "the rows' cursors unplaced"
     );
-    // The view keeps its cursors as they are: no time there is a button to type over.
-    let typed = |n: &Node| n.role == egui::accesskit::Role::Button && n.label.contains("  ");
-    assert!(!scene.seen().0.iter().any(typed));
-    // A selection by a Shift-drag across the plot: its line in the panel.
+    // A selection by a Shift-drag across the plot: its line beside the cursors'.
     scene.whole(vec![egui::Event::ModifiersChanged(egui::Modifiers::SHIFT)]);
     let (from, to) = (egui::pos2(wide * 0.4, y), egui::pos2(wide * 0.5, y));
     scene.whole(vec![egui::Event::PointerMoved(from)]);
@@ -233,39 +224,20 @@ fn the_readout_and_panel_say_the_views_marks_from_the_anchor() {
         scene.timebase,
         scene.cursor_step,
     );
-    let line = Line(
-        span[0]
-            .iter()
-            .flat_map(|(n, v)| [words(*n), figures(v.clone())])
-            .collect(),
-    );
-    let (_, texts) = scene.seen();
-    assert!(
-        texts
-            .iter()
-            .any(|(t, _)| t.replace('\u{a0}', " ").contains("duration")),
-        "{texts:?}"
-    );
-    // Copy: the cursor line, then the selection's.
-    let copy = at_node(&scene.seen().0, "Copy");
-    let mut copied = Vec::new();
-    for events in click(copy.center()) {
-        let out = scene.whole_output(events);
-        copied.extend(copy_texts(&out));
-        out.drop_without_applying_deltas();
-    }
-    let cursor = Line(
-        said[0]
-            .iter()
-            .flat_map(|(n, v)| [words(*n), figures(v.clone())])
-            .collect(),
-    );
-    assert_eq!(copied, [format!("{}\n{}", cursor.text(), line.text())]);
+    let span = line(&span[0]);
+    assert!(span.contains("duration"), "{span}");
+    assert!(scene.says(&span.replace('\u{a0}', " ")), "{span}");
+    assert_eq!(scene.copies("Copy"), [format!("{cursor}\n{span}")]);
     // Clear: the view's marks go, through the key the graph takes.
     scene.press("Clear");
     scene.whole(vec![]);
     let f = scene.folding.folded.clone().unwrap();
     assert_eq!((f.cursors, f.selection), ([None, None], None));
+    let clear = |scene: &mut Scene| scene.seen().0.into_iter().find(|n| n.label == "Clear");
+    assert!(clear(&mut scene).is_some_and(|n| n.off && n.rect == plot));
+    scene.folding.show_table(None);
+    scene.whole(vec![]);
+    assert!(clear(&mut scene).is_none());
 }
 
 /// A capture asked for a table by `--persistence` shows it; one the sidecar lacks shows the

@@ -71,6 +71,8 @@ const AXIS_SETS: &str = "Drag along the time axis, or Shift-drag on the plot, to
 /// What the plot says after a drag that moved neither the window nor a trace's values, as the web
 /// view's `SHIFT_SETS`.
 const SHIFT_SETS: &str = "Shift-drag to set A and B";
+/// What the axis says instead with `Graph::drag_sets_cursors`.
+const DRAG_SETS: &str = "Drag along the time axis or on the plot to set A and B";
 /// What the plot says of a step where no digital channel shows, as the web view does.
 const NO_DIGITAL: &str = "No digital channel to step along";
 /// The closest zoom: this many points a tick.
@@ -174,6 +176,10 @@ pub struct Graph<'a> {
     /// It holds those of the stretch from A to B (`cursor_statistics`).
     measures_cursors: bool,
     cursors: Option<&'a mut Cursors>,
+    /// A click on the rows places one (`cursor_clicks`).
+    clicks: bool,
+    /// A drag on the rows sets both without Shift too (`drag_sets_cursors`).
+    drags: bool,
     /// What stands beside their flags (`cursor_tools`).
     tools: Option<CursorTools>,
     /// The host's own menu pressed the scissors among them (`press_scissors`).
@@ -271,6 +277,8 @@ impl<'a> Graph<'a> {
             measures_window: true,
             measures_cursors: false,
             cursors: None,
+            clicks: true,
+            drags: false,
             tools: None,
             cuts: false,
             wheel_after_press: false,
@@ -513,6 +521,22 @@ impl<'a> Graph<'a> {
         self
     }
 
+    /// Whether a click on the rows places a cursor (`cursors`); on by default. Off, it leaves A and
+    /// B alone, so that a stretch typed or taken from elsewhere isn't lost to a stray click: a drag
+    /// along the time axis or with Shift, the flags and the keys still place them.
+    pub fn cursor_clicks(mut self, on: bool) -> Self {
+        self.clicks = on;
+        self
+    }
+
+    /// Whether any drag on the rows sets A and B (`cursors`), as one with Shift does, and pans
+    /// nothing; off by default. A drag on a cursor or its flag still moves that one. For a host
+    /// with a button that switches between the two.
+    pub fn drag_sets_cursors(mut self, on: bool) -> Self {
+        self.drags = on;
+        self
+    }
+
     /// Whether the plain wheel zooms time only after a press in the graph, until the pointer
     /// leaves it; off by default, when it zooms at once. Until then the vertical wheel is left to
     /// the `Ui`, for a host that puts the graph in a scrolling area.
@@ -541,7 +565,8 @@ impl<'a> Graph<'a> {
 
     /// The room the host has for the graph, in points from its top. What the rows and a decode's
     /// tracks leave of it works as the plot does: the wheel zooms, a drag moves along time or sets
-    /// the cursors, and a click places one. Without it, the default, the plot ends with them.
+    /// the cursors, and a click places one (`cursor_clicks`). Without it, the default, the plot
+    /// ends with them.
     pub fn reaches(mut self, height: f32) -> Self {
         self.reaches = height;
         self
@@ -873,8 +898,18 @@ pub struct Shown {
     /// bar made (`ShapeChange::Trimmed`), or that of every channel to the stretch from A to B
     /// (`ShapeChange::TrimmedAll`), until a channel moves or a cursor does.
     pub last_trim: Option<ShapeChange>,
+    /// Where each channel's row lies down the graph, as `rows` has them, in their order: a trace of
+    /// an overlaid row has that one, and a wire folded away under a decoder the decoder's first.
+    pub(crate) channels: Vec<(usize, egui::Rangef)>,
     /// Cursors A and B as drawn.
     pub(crate) marks: [Option<i64>; 2],
+    /// Where they are once their edge searches are done (`Cursors::resolved_ticks`), and whether
+    /// the reader drags one.
+    #[cfg_attr(
+        not(feature = "decode"),
+        expect(dead_code, reason = "a shelf reads them")
+    )]
+    pub(crate) cursors: ([Option<i64>; 2], bool),
     /// Where the rows a decode listed lie.
     #[cfg_attr(
         not(feature = "decode"),
@@ -905,6 +940,13 @@ pub struct Shown {
 }
 
 impl Shown {
+    /// Where the row that shows `channel` lies down the graph, as `rows` has them: its own, the one
+    /// it shares, or the first of the decoder it is folded away under.
+    pub fn row_of(&self, channel: usize) -> Option<egui::Rangef> {
+        let row = self.channels.iter().find(|(c, _)| *c == channel);
+        row.map(|(_, at)| *at)
+    }
+
     /// Forgets what a gesture did in the frame it was of.
     fn settle(&mut self) {
         self.reading = None;
@@ -948,7 +990,9 @@ impl Shown {
             goes: None,
             shape_change: None,
             last_trim: None,
+            channels: Vec::new(),
             marks: [None, None],
+            cursors: ([None, None], false),
             held: None,
             on_cursor: false,
             entered: None,
@@ -1993,6 +2037,7 @@ impl<'a> Graph<'a> {
         // Before the scales' gestures, which end `moving` in the frame the drag stops.
         if drag.drag_stopped()
             && self.cursors.is_some()
+            && !self.drags
             && let Some(Drag::Pan { from }) = &memory.drag
             && *from == self.state.window
             && memory.moving.is_none()
@@ -2032,7 +2077,7 @@ impl<'a> Graph<'a> {
             };
             let taken = pointer.is_some_and(taken);
             if on && !memory.on_axis && !taken && !axis_dragged(ui.ctx()) {
-                memory.hint = Some(Hint::said(AXIS_SETS, time, HINT_SHOWN));
+                memory.hint = Some(Hint::said(self.axis_sets(), time, HINT_SHOWN));
             }
             memory.on_axis = on;
         }
@@ -2098,13 +2143,33 @@ impl<'a> Graph<'a> {
         cursors.hold(ui, (view, frame.layout), ink, at, finger)
     }
 
-    /// Whether a drag from `origin` sets both cursors: along the time axis, or with Shift on the
-    /// plot's rows or the room under them.
+    /// Whether a drag from `origin` sets both cursors: along the time axis, or on the plot
+    /// (`on_plot`) with Shift or `drag_sets_cursors`.
     fn sets_from(&self, origin: Pos2, shift: bool, frame: &Frame) -> bool {
-        let layout = frame.layout;
-        let on = |r: Option<Rect>| r.is_some_and(|r| r.contains(origin));
-        let on_plot = layout.plotted(origin) || on(frame.under.map(|u| u.rect));
-        self.cursors.is_some() && (layout.axis.contains(origin) || (shift && on_plot))
+        let on_plot = (shift || self.drags) && on_plot(origin, frame);
+        self.cursors.is_some() && (frame.layout.axis.contains(origin) || on_plot)
+    }
+
+    /// The pointer over a cursor, or where a drag on the plot sets both without Shift.
+    fn point(&self, ui: &Ui, on_cursor: bool, frame: &Frame) {
+        let drag = &frame.drag;
+        let over = |p| on_plot(p, frame);
+        let sets = (self.drags && self.cursors.is_some() && drag.hovered() && !drag.dragged())
+            && ui.input(|i| i.pointer.hover_pos()).is_some_and(over);
+        if on_cursor || sets {
+            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+        }
+    }
+
+    /// `Shown::cursors`.
+    fn cursors_held(&self) -> ([Option<i64>; 2], bool) {
+        let cursors = self.cursors.as_ref();
+        cursors.map_or(([None, None], false), |c| (c.resolved_ticks(), c.moving()))
+    }
+
+    /// What the time axis says of setting both.
+    fn axis_sets(&self) -> &'static str {
+        if self.drags { DRAG_SETS } else { AXIS_SETS }
     }
 
     /// Has a drag from `press` set both cursors.
@@ -3042,9 +3107,7 @@ impl Widget for Graph<'_> {
         let beside = self.beside_flags(ui, id, &frame, &view, &mut memory);
         cursors_changed |= beside.cleared;
         let on_cursor = self.on_cursor(ui, &frame, &view, &memory);
-        if on_cursor.is_some() {
-            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-        }
+        self.point(ui, on_cursor.is_some(), &frame);
         let ticks = (self.cursors.as_ref()).map_or([None, None], |c| c.ticks());
         self.hint_and_name(ui, &response, &layout, &mut memory, time);
         self.set_ranges(&mut traces, &frame, &view, memory.shown.as_ref());
@@ -3164,7 +3227,9 @@ impl Widget for Graph<'_> {
             shape_change: shape_change.or(beside.trimmed),
             held: held_rows,
             last_trim: memory.last_trim.as_ref().map(shaping::LastTrim::change),
+            channels: self.channel_rows(&layout),
             marks: ticks,
+            cursors: self.cursors_held(),
             on_cursor: on_cursor.is_some(),
             entered,
             persistence: None,
@@ -3263,6 +3328,27 @@ impl Graph<'_> {
         (layout.order.iter())
             .map(|&r| (channel(r), layout.row(r).y_range()))
             .collect()
+    }
+
+    /// Every channel shown and where its row lies, in the rows' order (`Shown::row_of`).
+    fn channel_rows(&self, layout: &Layout) -> Vec<(usize, egui::Rangef)> {
+        let mut channels = Vec::with_capacity(layout.order.len());
+        let mut block = None;
+        for &r in &layout.order {
+            let at = layout.row(r).y_range();
+            match r {
+                Row::Lane(k) => channels.push((self.lanes[k], at)),
+                Row::Trace(i) => {
+                    let of = |t: usize| self.trace_channels().nth(t);
+                    channels.extend(layout.row_traces(i).filter_map(of).map(|c| (c, at)));
+                }
+                Row::Held(k) => {
+                    let folded = self.folded_under(k, &mut block);
+                    channels.extend(folded.map(|c| (c, at)));
+                }
+            }
+        }
+        channels
     }
 
     /// What a picture of the graph shows of it: all but the grips' column and the bars', and at the
@@ -3399,10 +3485,10 @@ impl Graph<'_> {
     }
 
     /// The cursors' input: a drag moves what it holds, until Escape puts it back; Escape on the
-    /// plot else, as it lets the focus go, clears them; a click on the plot places one, snapped to
-    /// a lane's edge on a lane; Enter places A at the middle of the window, Shift+Enter B; and the
-    /// keys' steps take one from edge to edge. Gives the tick Enter selects a decoded item at,
-    /// where it does, and whether the cursors have changed.
+    /// plot else, as it lets the focus go, clears them; a click on the plot places one, unless
+    /// `cursor_clicks` is off, snapped to a lane's edge on a lane; Enter places A at the middle of
+    /// the window, Shift+Enter B; and the keys' steps take one from edge to edge. Gives the tick
+    /// Enter selects a decoded item at, where it does, and whether the cursors have changed.
     fn cursor_input(
         &mut self,
         ui: &Ui,
@@ -3448,11 +3534,11 @@ impl Graph<'_> {
                     self.state.window = Window::At(view.window.clone());
                 }
             }
-        } else if !on_note
+        } else if (self.clicks && !on_note)
             && let Some(p) = ([Some(response), frame.under].into_iter().flatten())
                 .find(|r| r.clicked_by(PointerButton::Primary))
                 .and_then(Response::interact_pointer_pos)
-            && (layout.plotted(p) || frame.under.is_some_and(|u| u.rect.contains(p)))
+            && on_plot(p, frame)
         {
             let lane = (layout.lanes.iter().position(|r| r.contains(p)))
                 .map(|i| self.lanes[i])
@@ -3528,7 +3614,7 @@ impl Graph<'_> {
             && self.cursors.is_some()
             && !axis_dragged(ui.ctx())
         {
-            memory.hint = Some(Hint::said(AXIS_SETS, time, HINT_SHOWN));
+            memory.hint = Some(Hint::said(self.axis_sets(), time, HINT_SHOWN));
         }
         // Called every frame, so the input is watched from the graph's first frame on.
         let keyboard = keyboard::keyboard_last(ui.ctx());
@@ -3837,6 +3923,11 @@ fn drag_on(
         cursors.let_go();
     }
     set
+}
+
+/// Whether `p` is on the plot's rows or the room under them.
+fn on_plot(p: Pos2, frame: &Frame) -> bool {
+    frame.layout.plotted(p) || frame.under.is_some_and(|u| u.rect.contains(p))
 }
 
 impl Graph<'_> {

@@ -18,10 +18,6 @@ use escapement_tickwave_view::readouts::format_interval;
 use super::Scene;
 use super::rows::Key as RowKey;
 
-/// How many rows are asked for on either side of the first in sight, and how many bytes of text,
-/// of which a line takes many.
-const ROWS: u64 = 1 << 11;
-const BYTES: u64 = 1 << 15;
 /// How wide the scroll's bar is, under the pointer and not, and the least it is tall.
 const BAR: f32 = 8.0;
 const THIN: f32 = 3.0;
@@ -191,30 +187,19 @@ impl Long {
         };
         let first = n.min(self.total as f64 - reel.seen()).max(0.0);
         let (first, past) = (first as u64, (first + reel.seen()).ceil() as u64);
-        let around = if self.text { BYTES } else { ROWS };
-        let around = around.min(r.list_at_most() / 4);
-        let numbers = first.saturating_sub(around)..past.saturating_add(around).min(self.total);
+        let around = || r.rows_around(&self.rows, &self.of, &(first..past), self.text);
         let last = past.min(self.total).saturating_sub(1);
         let there = part.filter(|(at, _)| {
             let is = |n: u64| at.contains(&self.place(r, n).start.max(self.of.start));
             is(first) && is(last)
         });
         let Some((at, ready)) = there else {
-            return Some(r.rows_span(&self.rows, &self.of, numbers));
+            return Some(around());
         };
         if !ready || !reel.nears {
             return None;
         }
-        let span = r.rows_span(&self.rows, &self.of, numbers);
-        let more = [span.start..at.start, at.end..span.end];
-        let more = (more.iter().filter(|at| !at.is_empty())).map(|at| r.rows_held(&self.rows, at));
-        // While its analysis is still counted there is a little more after every step.
-        let least = if r.done(self.rows.lane).is_some() {
-            around / 2
-        } else {
-            0
-        };
-        (more.sum::<u64>() > least).then_some(span)
+        Some(around()).filter(|span| r.rows_gained(&self.rows, at, span, self.text))
     }
 }
 

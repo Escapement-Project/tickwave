@@ -6,7 +6,8 @@
 // SWCLK falls at 376,719,436, rises at 376,720,063 and falls at 376,720,710.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { rowMiddle } from "./rows.ts";
+import { rowMiddle, unfold } from "./rows.ts";
+import { about, entry, factsSay } from "./corner.ts";
 import { fromMenu, openTimes } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -487,7 +488,7 @@ test("a channel whose gaps are in pages takes them with it as it moves", async (
 
 test("without shaping, the view has no grips or trim handles, its names column as wide as with them, and draws the recording where it was recorded", async ({ page }) => {
   // The names column's width, which each row's height handle spans, in a view that never shaped.
-  await page.goto("/e2e/pages/view.html?open");
+  await page.goto("/e2e/pages/view.html?open&editor");
   const plain = page.locator("#v");
   await plain.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
   const names = (v: Locator) => v.locator(".row-handle").first().evaluate((h) => (h as HTMLElement).style.width);
@@ -537,7 +538,7 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   expect(s.digital_3_0.keep).toEqual({ from: sel.start, to: sel.end });
   expect(s.digital_3_1.keep).toEqual({ from: sel.start + 40, to: sel.end + 40 });
   await expect(page.getByLabel("Keep digital_3_1 from")).toHaveValue(`${((sel.start + 40) / 1e6).toFixed(6)} ms`);
-  // Beside Save, how much of the capture that leaves, in the place of its size.
+  // Over the table, how much of the capture that leaves, in the place of its size.
   await expect(page.locator("#took")).toHaveText(new RegExp(`^Save writes ${((sel.end - sel.start) / 1e3).toFixed(3)} µs of 523\\.\\d+ ms$`));
   // Save converts with the moves, the trims and the order, as the CLI does with the same times.
   const order = ["digital_3_1", "digital_3_0", "digital_3_2"];
@@ -550,10 +551,10 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   // The recording saved opens: moved and trimmed as stated, and no longer shaped.
   await expect(view).not.toHaveAttribute("shaping");
   // Its ticks start at the cut: every channel was cut to the same span, after SWDIO's move.
-  await expect(page.locator("#facts")).toContainText(/digital_3_1 \(moved 40\sns earlier for a known delay, source data from 0\sns to [\d.]+\sµs\), digital_3_0 \(source data from 0\sns to /);
-  await expect(page.locator("#facts")).toContainText(new RegExp(`Starts${(sel.start / 1e6).toFixed(6)}\\sms into the capture`));
-  await page.locator('[part~="stage-menu-button"]').click();
-  await expect(page.getByRole("menuitem", { name: "Shape again" })).not.toHaveAttribute("aria-disabled");
+  await factsSay(page, "Channels", /digital_3_1 \(moved 40\sns earlier for a known delay, source data from 0\sns to [\d.]+\sµs\), digital_3_0 \(source data from 0\sns to /);
+  await factsSay(page, "Starts", new RegExp(`^${(sel.start / 1e6).toFixed(6)}\\sms into the capture`));
+  await about(page);
+  await expect(entry(page, "Shape again")).toBeVisible();
 });
 
 // Decoders on a shaped view read the recording moved and trimmed as the view shows it, as the
@@ -611,8 +612,8 @@ test("decoders on a shaped view read it moved as it is drawn, as Save's recordin
   await setShape(view, { SWDIO: { offset: 0, keep: null } });
   await expect.poll(() => selectedItem(view)).toBeNull();
   expect((await selectOn(view, "swd/transfer/377141060")).start).toBe(377_141_060 - lead);
-  // Moved, the record line is the decode's own, as unmoved.
-  await expect(view.locator('[part="record-line"]')).toHaveText(/^Decod(ed|ing) from the start/);
+  // Moved, what its name says of the record is the decode's own, as unmoved.
+  await expect(view.getByRole("button", { name: "SWD", exact: true })).toHaveAttribute("title", /\nFrom the pass, as the recording has no decode record\.\ndecod(ed|ing)/);
   // Unmoved again: the first transfer is where the recording has it.
   await setShape(view, { SWCLK: { offset: 0, keep: null } });
   expect((await selectOn(view, "swd/transfer/377095057")).start).toBe(first.start);
@@ -655,6 +656,7 @@ test("a decoder added to a view already moved binds over the recording moved, an
 test("a grip's drag starts the decode again once, at its let-go, and its arrow key held once, at its release", async ({ page }) => {
   const view = await decoding(page, SWD, ["swd"]);
   await selectOn(view, "swd/transfer/377095057");
+  await unfold(view, "SWD");
   const grip = view.locator(".grip").nth(1);
   const b = (await grip.boundingBox())!;
   const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
@@ -692,6 +694,7 @@ test("a trim handle's drag starts the decode again once, at its let-go, and its 
   await setShape(view, { SWCLK: { offset: 0, keep: { from: 377_050_000, to: 1e15 } } });
   await expect.poll(() => restarts(page)).toBe(1);
   await selectOn(view, "swd/transfer/377095057");
+  await unfold(view, "SWD");
   // SWCLK's start bar, dragged past the first transfers.
   const bar = view.locator(".trim").nth(0);
   const b = (await bar.boundingBox())!;

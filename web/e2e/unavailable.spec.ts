@@ -31,7 +31,7 @@ test("a channel this version can't read keeps its row in its place and draws not
   page.on("console", (m) => {
     if (m.type() === "warning" && m.text().startsWith('<tickwave-view id="v">')) warned.push(m.text());
   });
-  await page.goto(VIEW);
+  await page.goto(`${VIEW}&editor`);
   const view = page.locator("#v");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   const labels = await view.locator('[part="row-handle"]').evaluateAll((hs) => hs.map((h) => h.getAttribute("aria-label")));
@@ -71,10 +71,10 @@ test("a persistence view's key says an anchor on a channel this version can't re
   const view = page.locator("#v");
   const settled = () => view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   await expect.poll(() => view.evaluate((v) => (v as unknown as { persistences: unknown[] }).persistences.length), { timeout: 20_000 }).toBe(2);
-  // Each line of the key: its swatches, and its words as shown (a held line's first form).
+  // Each line of the key: its swatches, and its words, which a count has on hover.
   const key = () =>
     view.evaluate((v) =>
-      [...v.shadowRoot!.querySelectorAll(".key > span")].map((s) => [s.querySelectorAll("canvas").length, (s.querySelector(".counted")?.firstElementChild ?? s).textContent]),
+      [...v.shadowRoot!.querySelectorAll(".key > span")].map((s) => [s.querySelectorAll("canvas").length, (s as HTMLElement).title || s.textContent]),
     );
   await view.evaluate((v) => v.setAttribute("persistence", "avail"));
   await settled();

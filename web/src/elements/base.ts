@@ -70,16 +70,6 @@ export interface Loaded {
   readonly annotations: Resolved;
 }
 
-/**
- * The recording at `src` and its annotations, shared with every element on the page. Without an
- * `annotations` URL, a bundled sidecar serves. A sidecar's problems are in `annotations.errors`;
- * the recording still draws.
- */
-export async function loadRecording(src: string, annotations: string | null, text: string | null = null): Promise<Loaded> {
-  const head = await loadHead(src);
-  return { ...head, annotations: await loadAnnotations(head.src, annotations, text) };
-}
-
 /** The reads `sidecarAhead` started, by sidecar and recording, until `readAnnotations` takes one. */
 const ahead = new Map<string, Promise<Sidecar>>();
 

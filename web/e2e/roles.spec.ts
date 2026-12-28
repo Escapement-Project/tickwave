@@ -8,6 +8,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { layout, partRows } from "../test/layout.ts";
 import { fromMenu, menuButton, menuItems } from "./menus.ts";
+import { watchKeys, wireKey } from "./rows.ts";
 
 const ROLES = "fixtures/roles.annotations.toml";
 const BUNDLE = "fixtures/roles.bundle.tickwave";
@@ -17,7 +18,7 @@ async function ready(view: Locator): Promise<void> {
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
 }
 
-/** Each swatch of a key: its label, and its line's colour, width and dash. */
+/** Each swatch of an inset's key: its label, and its line's colour, width and dash. */
 function swatches(key: Locator) {
   return key.locator(":scope > span").evaluateAll((items) =>
     items.map((s) => {
@@ -27,146 +28,88 @@ function swatches(key: Locator) {
   );
 }
 
+/** What roles.annotations.toml declares, as a wire's key draws it: probe takes the trace's colour,
+ * the stored one; target ink a pixel heavier; the third its own colour and dash. */
+const DECLARED = [
+  { label: "probe", stroke: "#d9480f", width: 1.5, dash: [] },
+  { label: "target", stroke: "#000000", width: 2.5, dash: [] },
+  { label: "neither", stroke: "#8a8a8a", width: 1.5, dash: [3, 1.5] },
+];
+
 const window_ = (view: Locator) => view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
 const facts = (view: Locator) => view.evaluate((v) => (v as unknown as { summary: { facts: string } | null }).summary?.facts ?? "");
 
 test("a sidecar's stored view sets the channels, the span and the trace's colour where the page gives none, and its roles key in their order and looks", async ({ page }) => {
+  await watchKeys(page);
   await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}`);
   const view = page.locator("#v");
   await ready(view);
   // A sidecar the page gives applies its view when it lands.
   await expect.poll(() => facts(view)).toContain("2 channels: SWDIO, SWCLK");
   await expect.poll(() => window_(view)).toEqual({ start: 377_090_000, end: 377_250_000 });
-  // In the recording's order, not by name: probe takes the trace's colour, the stored one; target
-  // ink a pixel heavier; the third its own colour and dash, 2 and 1 line widths of 1.5 px.
-  await expect.poll(() => swatches(view.locator(".key"))).toEqual([
-    { label: "probe drives", stroke: "#d9480f", width: "1.5", dash: null },
-    { label: "target drives", stroke: "#000000", width: "2.5", dash: null },
-    { label: "neither drives", stroke: "#8a8a8a", width: "1.5", dash: "3 1.5" },
-  ]);
+  // In the recording's order, not by name.
+  await expect.poll(() => wireKey(view, "SWDIO")).toEqual(DECLARED);
 });
 
 test("the channels a stored view hides show from the menu, under its own, and hide again, the window staying where it is", async ({ page }) => {
   const toml = `${readFileSync("fixtures/identify-swd.annotations.toml", "utf8")}\n[view]\nchannels = ["SWDIO"]\nstart = "377.09 ms"\nend = "377.25 ms"\n`;
   await page.route("**/fixtures/stored.annotations.toml", (route) => route.fulfill({ contentType: "text/plain", body: toml }));
-  await page.goto("/e2e/pages/view.html?open&annotations=fixtures/stored.annotations.toml");
+  await page.goto("/e2e/pages/view.html?open&editor&annotations=fixtures/stored.annotations.toml");
   const view = page.locator("#v");
   await ready(view);
   await expect.poll(() => window_(view)).toEqual({ start: 377_090_000, end: 377_250_000 });
   const height = () => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect().height);
   const one = await height();
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377_100_000, 377_200_000));
-  await fromMenu(view, "toolbar", "Show 1 hidden channel");
+  await fromMenu(view, "corner", "Show 1 hidden channel");
   await expect.poll(height).toBeGreaterThan(one);
   expect(await window_(view)).toEqual({ start: 377_100_000, end: 377_200_000 });
-  await fromMenu(view, "toolbar", "Hide it again");
+  await fromMenu(view, "corner", "Hide it again");
   await expect.poll(height).toBe(one);
   expect(await window_(view)).toEqual({ start: 377_100_000, end: 377_200_000 });
   // Those the page's own attribute leaves out aren't the recording's to show.
   await view.evaluate((v) => v.setAttribute("channels", "SWDIO"));
-  await menuButton(view, "toolbar").click();
-  await expect(menuItems(view, "toolbar").filter({ hasText: "Add decoder" })).toBeVisible();
-  await expect(menuItems(view, "toolbar").filter({ hasText: "hidden" })).toHaveCount(0);
+  await menuButton(view, "corner").click();
+  await expect(menuItems(view, "corner").filter({ hasText: "Keys" })).toBeVisible();
+  await expect(menuItems(view, "corner").filter({ hasText: "hidden" })).toHaveCount(0);
 });
 
-/** The key's entries shown: their labels, whether they are its first ones, each whole within the
- * key, the last at its end, and the key beside the zoom buttons. */
-function keyShown(key: Locator) {
-  return key.evaluate((k) => {
-    const box = k.getBoundingClientRect();
-    const buttons = k.parentElement!.querySelector(".group")!.getBoundingClientRect();
-    const items = [...k.children] as HTMLElement[];
-    const seen = items.filter((c) => !c.hidden);
-    const rects = seen.map((c) => c.getBoundingClientRect());
-    return {
-      labels: seen.map((c) => c.textContent),
-      first: seen.every((c, i) => c === items[i]),
-      whole: rects.every((r) => r.left >= box.left - 0.5 && r.right <= box.right + 0.5),
-      atEnd: rects.length === 0 || Math.abs(rects.at(-1)!.right - box.right) < 1,
-      besideButtons: box.left >= buttons.right,
-    };
-  });
-}
-
-const ALL_ROLES = ["probe drives", "target drives", "neither drives"];
-
-/** Where the key sits: on a line of its own, under the buttons, and as wide as the toolbar. */
-const placed = (key: Locator) =>
-  key.evaluate((k) => {
-    const box = k.getBoundingClientRect();
-    const bar = k.parentElement!.getBoundingClientRect();
-    const buttons = k.parentElement!.querySelector(".group")!.getBoundingClientRect();
-    return { alone: k.classList.contains("alone"), below: box.top >= buttons.bottom - 0.5, full: box.width > bar.width * 0.8 };
-  });
-
-test("a key whose place beside the buttons doesn't hold every role takes lines of its own holding all three, at 320, 360 and 390 px; at 1280 it stays beside them", async ({ page }) => {
-  for (const width of [320, 360, 390, 1280]) {
+test("a wire's roles stand under its name, or beside it on a phone and in an article, each by its label where that has room", async ({ page }) => {
+  await watchKeys(page);
+  const names = ["probe", "target", "neither"];
+  const labelled = names.map((n) => `${n} drives`);
+  for (const [width, query, words] of [[1280, "", names], [1280, "&style=max-width:%20700px", names], [640, "", labelled], [350, "", names], [320, "", names]] as const) {
     await page.setViewportSize({ width, height: 800 });
-    await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}`);
+    await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}${query}`);
     const view = page.locator("#v");
     await ready(view);
-    const key = view.locator(".key");
-    await expect.poll(async () => (await swatches(key)).length).toBe(3);
-    await expect.poll(() => keyShown(key), `${width} px`).toMatchObject({ labels: ALL_ROLES, first: true, whole: true, atEnd: true });
-    const alone = width < 1280;
-    expect(await placed(key), `${width} px`).toMatchObject(alone ? { alone, below: true, full: true } : { alone, below: false });
+    const labels = async () => (await wireKey(view, "SWDIO")).map((k) => k.label);
+    await expect.poll(labels, `${width} px${query}`).toEqual(words);
+    // SWCLK is painted by none of them.
+    expect(await wireKey(view, "SWCLK"), `${width} px${query}`).toEqual([]);
   }
-  // Narrowed from there, as a phone turned: its own line again.
-  await page.setViewportSize({ width: 320, height: 800 });
-  const key = page.locator("#v").locator(".key");
-  await expect.poll(() => placed(key)).toEqual({ alone: true, below: true, full: true });
-  await expect.poll(() => keyShown(key)).toMatchObject({ labels: ALL_ROLES, whole: true });
-});
-
-test("a key on lines of its own goes back beside the menu as the view widens", async ({ page }) => {
-  await page.setViewportSize({ width: 420, height: 800 });
-  await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}`);
-  const view = page.locator("#v");
-  await ready(view);
-  const key = view.locator(".key");
-  await expect.poll(async () => (await swatches(key)).length).toBe(3);
-  await expect.poll(() => placed(key)).toEqual({ alone: true, below: true, full: true });
-  expect(await keyShown(key)).toMatchObject({ labels: ALL_ROLES, first: true, whole: true, atEnd: true });
-  await page.setViewportSize({ width: 1100, height: 800 });
-  await expect.poll(() => placed(key)).toMatchObject({ alone: false, below: false });
-  await expect.poll(() => keyShown(key)).toEqual({ labels: ALL_ROLES, first: true, whole: true, atEnd: true, besideButtons: true });
-  await page.setViewportSize({ width: 420, height: 800 });
-  await expect.poll(() => placed(key)).toEqual({ alone: true, below: true, full: true });
-});
-
-test("a font that arrives wider fits the key again, on lines of its own", async ({ page }) => {
-  await page.setViewportSize({ width: 1100, height: 800 });
-  await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}`);
-  const view = page.locator("#v");
-  await ready(view);
-  const key = view.locator(".key");
-  await expect.poll(() => keyShown(key)).toMatchObject({ labels: ALL_ROLES, whole: true });
-  expect(await placed(key)).toMatchObject({ alone: false });
-  // The page's styles reach the key's text, not its box; then the font the text waited for loads.
-  await page.addStyleTag({ content: "tickwave-view::part(key) { letter-spacing: 20px; }" });
-  await page.evaluate(() => document.fonts.dispatchEvent(new Event("loadingdone")));
-  await expect.poll(() => placed(key)).toEqual({ alone: true, below: true, full: true });
-  await expect.poll(() => keyShown(key)).toMatchObject({ labels: ALL_ROLES, first: true, whole: true, atEnd: true });
 });
 
 test("the page's attributes and tokens win over the stored view and the declared looks, each on its own", async ({ page }) => {
+  await watchKeys(page);
   const style = encodeURIComponent("--series-verge: rgb(0, 128, 0); --tickwave-role-neither: rgb(0, 0, 255); --tickwave-role-neither-dash: none; --tickwave-role-target-weight: 3");
   await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}&channels=SWCLK&window=${encodeURIComponent("377.1ms 377.2ms")}&series=verge&style=${style}`);
   const view = page.locator("#v");
   await ready(view);
   expect(await facts(view)).toContain("1 of 2 channels: SWCLK");
   expect(await window_(view)).toEqual({ start: 377_100_000, end: 377_200_000 });
-  // The key is the recording's, not the window's: SWCLK alone is painted by none of them, and the
-  // key lists every role the sidecar declares, in the page's looks.
-  await expect.poll(() => swatches(view.locator(".key"))).toEqual([
-    { label: "probe drives", stroke: "#008000", width: "1.5", dash: null },
-    { label: "target drives", stroke: "#000000", width: "4.5", dash: null },
-    { label: "neither drives", stroke: "#0000ff", width: "1.5", dash: null },
+  // The key is the recording's, not the window's: SWDIO's lists every role that paints it, in the
+  // page's looks.
+  await view.evaluate((v) => v.removeAttribute("channels"));
+  await expect.poll(() => wireKey(view, "SWDIO")).toEqual([
+    { label: "probe", stroke: "#008000", width: 1.5, dash: [] },
+    { label: "target", stroke: "#000000", width: 4.5, dash: [] },
+    { label: "neither", stroke: "#0000ff", width: 1.5, dash: [] },
   ]);
   // A series the page doesn't set leaves the stored colour.
   await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}&series=unset`);
   await ready(view);
-  await expect.poll(async () => (await swatches(view.locator(".key")))[0]?.stroke).toBe("#d9480f");
+  await expect.poll(async () => (await wireKey(view, "SWDIO"))[0]?.stroke).toBe("#d9480f");
 });
 
 test("a collapsed view's facts count the stored view's channels", async ({ page }) => {
@@ -182,7 +125,9 @@ function runsOf(page: Page, rgb: [number, number, number]): Promise<number> {
     const { data, width, height } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
     let runs = 0;
     let inRun = false;
-    for (let x = 0; x < width; x++) {
+    // Past the names, by whose wire stands its key.
+    const column = parseFloat(getComputedStyle(v.shadowRoot!.querySelector(".corner")!).getPropertyValue("--column"));
+    for (let x = Math.ceil((column * width) / canvas.clientWidth); x < width; x++) {
       let hit = false;
       for (let y = 0; y < height && !hit; y++) {
         const o = 4 * (y * width + x);
@@ -207,6 +152,7 @@ test("an inset's key lists the roles its span paints in the recording's order, l
 });
 
 test("a downloaded bundle opened with no attributes shows the stored view and the roles' looks before any part is read", async ({ page }) => {
+  await watchKeys(page);
   test.skip(!existsSync(BUNDLE), "needs target/release/tickwave: scripts/generate.ts bundles with it");
   const file = new Uint8Array(readFileSync(BUNDLE));
   const t = layout(file);
@@ -229,60 +175,42 @@ test("a downloaded bundle opened with no attributes shows the stored view and th
   await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   expect(await facts(view)).toContain("2 channels: SWDIO, SWCLK");
   expect(await window_(view)).toEqual({ start: 377_090_000, end: 377_250_000 });
-  // Every role the bundle declares keys from the first frame, in its look.
-  const all = [
-    { label: "probe drives", stroke: "#d9480f", width: "1.5", dash: null },
-    { label: "target drives", stroke: "#000000", width: "2.5", dash: null },
-    { label: "neither drives", stroke: "#8a8a8a", width: "1.5", dash: "3 1.5" },
-  ];
-  await expect.poll(() => swatches(view.locator(".key"))).toEqual(all);
-  await mark(view.locator(".key"));
   await expect.poll(() => held).toBeGreaterThan(0);
   release();
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   // The trace in the stored colour. Not looked for while the parts are held: a read of a block
   // can share a request with a part's, and be held with it.
   expect(await runsOf(page, [217, 72, 15])).toBeGreaterThan(0);
-  // The parts read change nothing in the key: the same entries, not built again.
-  expect(await swatches(view.locator(".key"))).toEqual(all);
-  expect(await marked(view.locator(".key"))).toEqual([true, true, true]);
+  // SWDIO's key, once its paint is read, in the roles' looks.
+  await expect.poll(() => wireKey(view, "SWDIO")).toEqual(DECLARED);
 });
 
-/** Marks each entry of a key, so `marked` tells one kept from one built again. */
-const mark = (key: Locator) => key.locator(":scope > span").evaluateAll((items) => items.forEach((s) => ((s as unknown as { e2eMark: boolean }).e2eMark = true)));
-const marked = (key: Locator) => key.locator(":scope > span").evaluateAll((items) => items.map((s) => (s as unknown as { e2eMark?: boolean }).e2eMark === true));
-
-test("the view's key is the recording's: a pan, a zoom, a drag or a wheel builds it again in no frame", async ({ page }) => {
+test("a wire's key is the recording's: a pan, a zoom, a drag or a wheel changes nothing in it, and another palette does", async ({ page }) => {
+  await watchKeys(page);
   await page.goto(`/e2e/pages/view.html?open&annotations=${ROLES}`);
   const view = page.locator("#v");
   await ready(view);
-  const key = view.locator(".key");
-  await expect.poll(async () => (await swatches(key)).length).toBe(3);
-  const before = await swatches(key);
-  await mark(key);
-  // Counts the key's entries built from here on.
-  await key.evaluate((k) => {
-    const w = window as unknown as { e2eBuilt: number };
-    w.e2eBuilt = 0;
-    new MutationObserver((records) => (w.e2eBuilt += records.reduce((n, r) => n + r.addedNodes.length, 0))).observe(k, { childList: true });
-  });
+  await expect.poll(() => wireKey(view, "SWDIO")).toEqual(DECLARED);
   const plot = view.locator(".plot");
   await plot.focus();
-  for (const k of ["ArrowRight", "ArrowRight", "ArrowLeft", "+", "-", "Home"]) await page.keyboard.press(k);
   const b = (await plot.boundingBox())!;
-  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(b.x + b.width / 3, b.y + b.height / 2, { steps: 5 });
-  await page.mouse.up();
-  await page.mouse.wheel(200, 0);
-  await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
-  expect(await page.evaluate(() => (window as unknown as { e2eBuilt: number }).e2eBuilt)).toBe(0);
-  expect(await marked(key)).toEqual([true, true, true]);
-  expect(await swatches(key)).toEqual(before);
-  // A palette that changes builds it again, once: the page's ink, which target takes.
+  for (const move of [
+    ...["ArrowRight", "ArrowLeft", "+", "-", "Home"].map((k) => () => page.keyboard.press(k)),
+    async () => {
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width / 3, b.y + b.height / 2, { steps: 5 });
+      await page.mouse.up();
+    },
+    () => page.mouse.wheel(200, 0),
+  ]) {
+    await move();
+    await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+    expect(await wireKey(view, "SWDIO")).toEqual(DECLARED);
+  }
+  // The page's ink, which target takes.
   await page.evaluate(() => document.documentElement.style.setProperty("--ink", "rgb(10, 10, 10)"));
-  await expect.poll(async () => (await swatches(key))[1]?.stroke).toBe("#0a0a0a");
-  expect(await page.evaluate(() => (window as unknown as { e2eBuilt: number }).e2eBuilt)).toBe(3);
+  await expect.poll(async () => (await wireKey(view, "SWDIO"))[1]?.stroke).toBe("#0a0a0a");
 });
 
 /** The sidecar the in-memory page reads, as JSON: a probe painting SWDIO from 377.01 to 377.09 ms,
@@ -299,6 +227,7 @@ function strayJson(declared: boolean): string {
 }
 
 test("a paint naming a role its sidecar doesn't declare draws as none and keys nothing, where one declared draws its look", async ({ page }) => {
+  await watchKeys(page);
   // Not checked: the in-memory route's loader reads a sidecar as it stands, as a reader meets a
   // bundle another tool wrote.
   let declared = false;
@@ -308,18 +237,17 @@ test("a paint naming a role its sidecar doesn't declare draws as none and keys n
     await page.goto(url);
     const view = page.locator("#v");
     await ready(view);
-    const key = view.locator(".key");
     // Green: probe; blue: stray, where it is declared.
     const [green, blue] = [await runsOf(page, [0, 200, 0]), await runsOf(page, [0, 0, 230])];
     if (!declared) {
       // probe shows through the later paint, and the paint alone is the trace's: one green run,
       // and no blue; the key names probe alone.
       expect([green, blue]).toEqual([1, 0]);
-      await expect.poll(async () => (await swatches(key)).map((s) => s.label)).toEqual(["probe"]);
+      await expect.poll(async () => (await wireKey(view, "SWDIO")).map((s) => s.label)).toEqual(["probe"]);
     } else {
       // Declared, it draws over probe's middle and on its own.
       expect([green, blue]).toEqual([2, 2]);
-      await expect.poll(async () => (await swatches(key)).map((s) => s.label)).toEqual(["probe", "stray"]);
+      await expect.poll(async () => (await wireKey(view, "SWDIO")).map((s) => s.label)).toEqual(["probe", "stray"]);
     }
   }
 });

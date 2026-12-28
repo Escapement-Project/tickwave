@@ -1,5 +1,5 @@
 // The strip over a view's time axis: the whole recording (render/whole.ts draws it), with the window
-// as a piece of it to take hold of, and beside it the window before, the one after, and all of it.
+// as a piece of it to take hold of.
 
 import { browserKey } from "../keys.ts";
 import { formatInterval } from "../readouts.ts";
@@ -10,12 +10,8 @@ import { drawPiece, drawStripMarks, drawWhole, pieceOf, type Line, type Marks } 
 import { readingStep, type RecordingInfo } from "../source.ts";
 import type { Window } from "../trail.ts";
 import { DRAG_PX } from "./base.ts";
-import { FLAGS_CSS, FLAGS_HTML, type Flags } from "./flags.ts";
-
-/** The strip's height, that of the room under it, which the window opens onto the plot through, and
- * that of the cursors' flags there: on a page of its own and in an article, and with the names over
- * their rows. */
-const SIZES = { page: [40, 30, 22], article: [28, 24, 22], narrowPage: [36, 38, 28], narrowArticle: [26, 22, 22] } as const;
+import { el } from "./dom.ts";
+import type { Over } from "./over.ts";
 
 /** How near an end of the piece a pointer takes hold of it, and a finger, CSS px. At the whole
  * recording, whose ends are the strip's, it is `ALL_PX`. */
@@ -23,37 +19,13 @@ const HOLD_PX = 7;
 const FINGER_PX = 16;
 const ALL_PX = 20;
 
-const icon = (d: string) => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${d}"/></svg>`;
-
-export const OVER_HTML = `<div class="over" hidden>
-  <div class="moves" role="group" aria-label="Window">
-    <button type="button" class="back" part="button" aria-label="Back to what was shown before" title="Back to what was shown before (Backspace)" aria-keyshortcuts="Backspace">${icon("M6.5 3 3 6.5 6.5 10M3 6.5h6.2a3.6 3.6 0 0 1 0 7.2H7")}</button>
-    <button type="button" class="forward" part="button" aria-label="Forward again" title="Forward again (Shift+Backspace)" aria-keyshortcuts="Shift+Backspace">${icon("M9.5 3 13 6.5 9.5 10M13 6.5H6.8a3.6 3.6 0 0 0 0 7.2H9")}</button>
-    <button type="button" class="whole" part="button">${icon("M2 3v10M14 3v10M4.5 8h7M6.7 5.7 4.4 8l2.3 2.3M9.3 5.7 11.6 8l-2.3 2.3")}</button>
-  </div>
-  <div class="strip" part="strip" tabindex="0" role="slider" aria-label="Window in the whole capture" aria-valuemin="0" aria-valuemax="100"><canvas aria-hidden="true"></canvas></div>
-  ${FLAGS_HTML}
-</div>`;
-
-export const STRIP_CSS = `.over { position: relative; z-index: 3; flex: none; }
-.over.kept { position: sticky; }
-.strip { position: absolute; top: 0; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--hair, GrayText); touch-action: pan-y; cursor: pointer; }
+export const STRIP_CSS = `.strip { position: absolute; left: var(--from); top: var(--bar); width: var(--wide); height: var(--high); border-radius: 3px; box-shadow: inset 0 0 0 1px var(--hair, GrayText); touch-action: pan-y; cursor: pointer; }
 .strip canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
-.moves { display: flex; gap: 2px; }
-.over > .moves { position: absolute; left: 8px; }
-.moves button { display: grid; place-items: center; width: 28px; height: 26px; min-height: 0; padding: 0; border: 0; background: none; color: var(--ink, CanvasText); }
-.moves button:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
-.moves button[aria-disabled=true] { opacity: .35; cursor: default; background: none; }
-.moves svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-@media (pointer: coarse) { .moves button { width: 34px; height: 34px; } }
-@media print { .moves { display: none; } }
-${FLAGS_CSS}`;
+`;
 
 /** What the strip asks of its view. */
 export interface StripHost {
   readonly plot: Plot;
-  /** The edges of the plot in sight: the timeline's, or a persistence view's. */
-  edges(): { readonly plotLeft: number; readonly plotRight: number };
   info(): RecordingInfo | null;
   /** The recording's span, which the window is held to. */
   whole(): Window;
@@ -65,12 +37,6 @@ export interface StripHost {
   zoom(factor: number): void;
   /** A wheel over the strip, on `tick`. */
   wheeled(e: WheelEvent, tick: number): void;
-  /** Whether there is a window to go back to, and one to go forward to. */
-  leads(): readonly [boolean, boolean];
-  travel(way: "back" | "forward"): void;
-  /** Shows all there is, and what that is. */
-  fit(): void;
-  all(): string;
 }
 
 interface Hold {
@@ -94,89 +60,39 @@ const differ = (a: readonly unknown[], b: readonly unknown[]) => a.length !== b.
 
 export class Strip {
   readonly #host: StripHost;
-  /** The strip, the room under it and what stands beside it. */
-  readonly over: HTMLElement;
-  readonly #moves: HTMLElement;
-  readonly #el: HTMLElement;
-  readonly #back: HTMLButtonElement;
-  readonly #forward: HTMLButtonElement;
-  readonly #all: HTMLButtonElement;
+  readonly #over: Over;
+  readonly #el = el("div", "strip");
   /** The recording and the marks over it, kept as they are drawn, and the strip in sight, which a
    * window that moves draws from the two. */
   readonly #layers: { readonly [K in "recording" | "marks" | "shown"]: Layer };
-  #led: readonly unknown[] = [];
-  #size: (typeof SIZES)[keyof typeof SIZES] = SIZES.page;
   #width = 0;
   #hold: Hold | null = null;
   #saying = 0;
 
-  constructor(root: ShadowRoot, host: StripHost) {
+  constructor(over: Over, host: StripHost) {
+    this.#over = over;
     this.#host = host;
-    this.over = root.querySelector(".over")!;
-    this.#moves = root.querySelector(".moves")!;
-    this.#el = root.querySelector(".strip")!;
-    [this.#back, this.#forward, this.#all] = this.#moves.querySelectorAll("button");
     const layer = (canvas = document.createElement("canvas")): Layer => ({ canvas, from: [] });
-    this.#layers = { recording: layer(), marks: layer(), shown: layer(this.#el.querySelector("canvas")!) };
-    const press = (b: HTMLButtonElement, f: () => void) => b.addEventListener("click", () => b.ariaDisabled !== "true" && f());
-    press(this.#back, () => host.travel("back"));
-    press(this.#forward, () => host.travel("forward"));
-    press(this.#all, () => host.fit());
+    this.#layers = { recording: layer(), marks: layer(), shown: layer() };
+    const said = { part: "strip", tabindex: "0", role: "slider", "aria-label": "Window in the whole capture", "aria-valuemin": "0", "aria-valuemax": "100" };
+    for (const [name, value] of Object.entries(said)) this.#el.setAttribute(name, value);
+    const { canvas } = this.#layers.shown;
+    canvas.setAttribute("aria-hidden", "true");
+    this.#el.append(canvas);
+    over.corner.after(this.#el);
     this.#listen();
   }
 
-  /** Takes the strip's room, before what is under it is measured. */
-  room(article: boolean, narrow: boolean): void {
-    this.#size = SIZES[narrow ? (article ? "narrowArticle" : "narrowPage") : article ? "article" : "page"];
-    this.over.hidden = false;
-    this.over.style.height = `${this.#size[0] + this.#size[1]}px`;
-  }
-
-  /** Puts the strip and `flags` on the plot's edges, the plot laid out, and what moves the window
-   * beside them, or without room there, in `bar`. */
-  place(ground: string, flags: Flags, bar: HTMLElement | null): void {
-    const l = this.#host.plot.layout!;
-    const [h, under, flag] = this.#size;
-    this.over.style.backgroundColor = ground;
-    this.#el.style.height = `${h}px`;
-    this.stand();
-    flags.place(l.plotLeft, l.plotRight - l.plotLeft, flag, ground);
-    if (bar && this.#moves.parentElement !== bar) bar.append(this.#moves);
-    else if (!bar && this.#moves.parentElement !== this.over) this.over.prepend(this.#moves);
-    this.#moves.style.top = `${h + (under - 26) / 2}px`;
-  }
-
-  /** Puts the strip on the edges of the plot in sight. */
+  /** Puts the strip on the edges of the plot in sight, and what stands under it. */
   stand(): void {
-    const { plotLeft, plotRight } = this.#host.edges();
-    this.#width = plotRight - plotLeft;
-    Object.assign(this.#el.style, { left: `${plotLeft}px`, width: `${this.#width}px` });
-  }
-
-  /** Keeps the strip `top` px under the top of the page as the page scrolls, or where that is null,
-   * leaves it in its place. */
-  keep(top: number | null): void {
-    this.over.classList.toggle("kept", top !== null);
-    this.over.style.top = top === null ? "" : `${top}px`;
-  }
-
-  /** What the buttons do, and which has anywhere to go. */
-  #lead(): void {
-    const [back, forward] = this.#host.leads();
-    const all = this.#host.all();
-    if (!differ(this.#led, [back, forward, all])) return;
-    this.#led = [back, forward, all];
-    this.#back.ariaDisabled = String(!back);
-    this.#forward.ariaDisabled = String(!forward);
-    Object.assign(this.#all, { ariaLabel: all, title: `${all} (Home)` });
+    this.#width = this.#over.stand();
   }
 
   /** Draws what has changed since the last draw: the plot has just drawn its window. */
   follow(): void {
-    this.#lead();
     const p = this.#host.plot.palette;
     if (!p || this.#width <= 0) return;
-    const [h, under] = this.#size;
+    const [h, under] = this.#over.strip;
     const w = this.#width;
     const whole = this.#host.whole();
     if (!(whole.end > whole.start)) return;

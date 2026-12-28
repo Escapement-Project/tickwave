@@ -8,7 +8,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { traceMiddle, unfold } from "./rows.ts";
+import { traceMiddle, unfold, wireTop } from "./rows.ts";
 import { details } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
@@ -224,22 +224,20 @@ test("a box's label at the plot's edge stays inside the plot", async ({ page }) 
   expect(left).toBeGreaterThanOrEqual(box.x + (await xOf(view, start)) - 1);
 });
 
-for (const [where, style] of [
-  ["under the stuck toolbar", "margin-bottom: 1500px"],
-  ["at the window's top, the toolbar gone with the page", "margin-bottom: 1500px; --tickwave-toolbar-top: none"],
+for (const [where, offset] of [
+  ["under the strip, kept in sight", 0],
+  ["under the strip, kept under a header of the page's", 40],
 ] as const) {
-  test(`a box's label and a column's tip sit above what they read, and below it where its track is ${where}: on screen, off the toolbar`, async ({ page }) => {
+  test(`a box's label and a column's tip sit above what they read, and below it where its track is ${where}: on screen, off the strip`, async ({ page }) => {
     await page.setViewportSize({ width: 1000, height: 700 });
     const reading = (view: Locator) => view.locator(".reading");
-    /** The reading's top and bottom on the page, and the foot of the strip, under the toolbar where
-     * that covers the window's top. */
+    /** The reading's top and bottom on the page, and the strip's foot. */
     const at = (view: Locator) =>
       view.evaluate((v) => {
         const r = v.shadowRoot!.querySelector(".reading")!.getBoundingClientRect();
-        const bar = v.shadowRoot!.querySelector(".toolbar")!.getBoundingClientRect();
         const over = v.shadowRoot!.querySelector(".over")!.getBoundingClientRect();
         const kept = v.shadowRoot!.querySelector(".kept-axis canvas")?.getBoundingClientRect().height ?? 0;
-        return { top: r.top, bottom: r.bottom, covered: Math.round(over.bottom), bar: bar.height, over: over.height, kept };
+        return { top: r.top, bottom: r.bottom, covered: Math.round(over.bottom), over: over.height, kept };
       });
     /** The pointer at tick `t` on the track's first row: the row's top on the page. */
     const point = async (view: Locator, t: number) => {
@@ -256,13 +254,13 @@ for (const [where, style] of [
       [`&window=${READ.start}%20${READ.end}`, 377_120_000, READ_LABEL, [3, TRACK - 3]],
       ["", READ.start, "Click to zoom in", [0, TRACK]],
     ] as const) {
-      const view = await open(page, `src=${SESSIONS.record}${query}&style=${encodeURIComponent(style)}`);
+      const view = await open(page, `src=${SESSIONS.record}${query}&style=${encodeURIComponent(`margin-bottom: 1500px; --tickwave-toolbar-top: ${offset}px`)}`);
       if (query) await unfold(view, "SWD");
       const top = await point(view, t);
       await expect(reading(view).locator("div").first()).toHaveText(text);
       const above = await at(view);
       expect(above.bottom, `${text}: above what it reads`).toBeLessThanOrEqual(top + from);
-      const covered = Math.round((style.includes("none") ? 0 : above.bar) + above.over);
+      const covered = Math.round(offset + above.over);
       const strip = await view.evaluate((v) => parseFloat(v.shadowRoot!.querySelector<HTMLElement>(".scroll")!.style.getPropertyValue("--strip")));
       await page.evaluate((y) => window.scrollBy(0, y), top - covered - strip - 20);
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -270,13 +268,35 @@ for (const [where, style] of [
       expect(moved, "the row 20 px under the lane kept in sight").toBeCloseTo(covered + strip + 20, 0);
       await expect(reading(view).locator("div").first()).toHaveText(text);
       const below = await at(view);
-      expect([below.covered, below.kept], "the toolbar stuck, or gone, the strip, the axis and the lane under it").toEqual([covered, strip]);
-      expect(below.top, `${text}: below what it reads, clear of the toolbar`).toBeGreaterThanOrEqual(moved + to);
+      expect([below.covered, below.kept], "the strip, and the axis and the lane under it").toEqual([covered, strip]);
+      expect(below.top, `${text}: below what it reads, clear of the strip`).toBeGreaterThanOrEqual(moved + to);
       expect(below.bottom, "on screen").toBeLessThanOrEqual(700);
       await page.evaluate(() => window.scrollTo(0, 0));
     }
   });
 }
+
+test("a box's label with room neither over nor under its row stands on the axis kept in sight, its top no higher than the strip's foot", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 700 });
+  const view = await open(page, `src=${SESSIONS.record}&window=${READ.start}%20${READ.end}&wheel=zoom&style=${encodeURIComponent("margin-bottom: 1500px")}`);
+  await unfold(view, "SWD");
+  const box = (sel: string) => view.locator(sel).evaluate((e) => e.getBoundingClientRect().toJSON() as DOMRect);
+  const over = await box(".over");
+  const lane = await view.evaluate((v) => parseFloat(v.shadowRoot!.querySelector<HTMLElement>(".scroll")!.style.getPropertyValue("--strip")));
+  // The window ends 10 px under the row, which stands 5 px under the lane.
+  await page.setViewportSize({ width: 1000, height: Math.round(over.height + lane + 5 + TRACK + 10) });
+  await settled(view);
+  await page.evaluate((y) => window.scrollBy(0, y), (await canvasBox(view)).y + (await trackTop(view)) - over.height - lane - 5);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const plot = await canvasBox(view);
+  await page.mouse.move(plot.x + (await xOf(view, 377_120_000)), plot.y + (await trackTop(view)) + 12);
+  await expect(view.locator(".reading div").first()).toHaveText(READ_LABEL);
+  const [foot, axis, label] = [(await box(".over")).bottom, await box(".kept-axis canvas"), await box(".reading")];
+  expect(axis.top).toBeCloseTo(foot, 0);
+  // Taller than the axis, so centred on it the label would reach up behind the strip.
+  expect(label.height).toBeGreaterThan(26);
+  expect(label.top).toBeCloseTo(foot, 0);
+});
 
 /** The SWD capture with SWD and its sessions, with a decode record and without. */
 const SESSIONS = { record: "fixtures/sessions.record.tickwave", pass: "fixtures/sessions.bundle.tickwave" };
@@ -545,20 +565,17 @@ test("set far in and then to the whole capture, a track draws the record's overv
   expect(await trackPixels(view)).toEqual(opened);
 });
 
-/** Channel row `row`'s pixels across the canvas. */
-function rowPixels(view: Locator, row: number): Promise<number[][]> {
-  return view.evaluate((v, row) => {
+/** The pixels across the canvas of the row of the wire `name`. */
+async function rowPixels(view: Locator, name: string, keyed: boolean): Promise<number[][]> {
+  return view.evaluate((v, top) => {
     const root = v.shadowRoot!;
     const c = root.querySelector<HTMLCanvasElement>(".drawing")!;
     const s = c.width / c.getBoundingClientRect().width;
-    const handle = root.querySelectorAll<HTMLElement>('[part="row-handle"]')[row];
-    const height = Number(handle.ariaValueNow);
-    const top = Math.round((handle.offsetTop - height) * s);
-    const d = c.getContext("2d")!.getImageData(0, top, c.width, Math.round(height * s)).data;
+    const d = c.getContext("2d")!.getImageData(0, Math.round(top * s), c.width, Math.round(28 * s)).data;
     const out: number[][] = [];
     for (let i = 0; i < d.length; i += 4) out.push([d[i], d[i + 1], d[i + 2], d[i + 3]]);
     return out;
-  }, row);
+  }, await wireTop(view, name, keyed));
 }
 
 test("the decode paints SWDIO in the look of who drives each part of its transfers, and SWCLK in none", async ({ page }) => {
@@ -589,8 +606,7 @@ test("the decode paints SWDIO in the look of who drives each part of its transfe
   for (const query of [`src=${LONG}`, `src=${LONG_PLAIN}&annotations=fixtures/clock-first.annotations.toml`]) {
     await page.goto("about:blank");
     const view = await open(page, `${query}&window=0%2060000&style=${style}`);
-    expect(await view.evaluate((v) => v.shadowRoot!.querySelectorAll('[part="row-handle"]').length), query).toBe(2);
-    const [swclk, swdio] = [await rowPixels(view, 0), await rowPixels(view, 1)];
+    const [swclk, swdio] = [await rowPixels(view, "SWCLK", false), await rowPixels(view, "SWDIO", true)];
     expect([count(swdio, [0, 0, 230]) > 50, count(swdio, [230, 0, 0]) > 50], query).toEqual([true, true]);
     expect([count(swclk, [0, 0, 230]), count(swclk, [230, 0, 0])], query).toEqual([0, 0]);
   }
@@ -608,7 +624,7 @@ test("of two analyses painting SWDIO, the later's paint shows where it paints, a
   const style = encodeURIComponent("--tickwave-role-probe: rgb(0, 0, 230); --tickwave-role-target: rgb(230, 0, 0)");
   const view = await open(page, `src=${LONG_PLAIN}&annotations=fixtures/two-swd.annotations.toml&window=0%2060000&style=${style}`);
   expect(await view.evaluate((v) => (v as unknown as { decoders: { id: string }[] }).decoders.map((d) => d.id))).toEqual(["wire", "late"]);
-  const top = await view.evaluate((v) => v.shadowRoot!.querySelectorAll<HTMLElement>('[part="row-handle"]')[1].offsetTop - 28);
+  const top = await wireTop(view, "SWDIO", true);
   const count = (px: number[][], [r, g, b]: number[]) => px.filter((p) => p[3] > 200 && Math.abs(p[0] - r) < 30 && Math.abs(p[1] - g) < 30 && Math.abs(p[2] - b) < 30).length;
   const between = async (t: number, u: number) => {
     const [x0, x1] = [await xOf(view, t), await xOf(view, u)];

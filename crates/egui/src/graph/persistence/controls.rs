@@ -226,8 +226,8 @@ impl Graph<'_> {
         if response.drag_started_by(PointerButton::Primary) {
             let (origin, shift) = ui.input(|i| (i.pointer.press_origin(), i.modifiers.shift));
             s.drag = origin.map(|o| {
-                let on_rows = a.plot.contains(o);
-                let selects = self.cursors.is_some() && (a.axis.contains(o) || (shift && on_rows));
+                let on_rows = (shift || self.drags) && a.plot.contains(o);
+                let selects = self.cursors.is_some() && (a.axis.contains(o) || on_rows);
                 match selects {
                     true => Dragging::Select(tick(s, o.x).round() as i64),
                     false => Dragging::Pan,

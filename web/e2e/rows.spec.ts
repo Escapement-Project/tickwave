@@ -12,7 +12,7 @@ async function ready(view: Locator): Promise<void> {
 const height = (view: Locator) => view.evaluate((v) => (v as HTMLElement).offsetHeight);
 
 test("a row's handle sets its height from the keys, within its limits, and the view grows with it", async ({ page }) => {
-  await page.goto(`${VIEW}?open`);
+  await page.goto(`${VIEW}?open&editor`);
   const view = page.locator("#v");
   await ready(view);
   const handles = view.locator('[part="row-handle"]');
@@ -40,7 +40,7 @@ test("a row's handle sets its height from the keys, within its limits, and the v
 });
 
 test("dragging a handle sets its row's height without panning or placing a cursor; a double click puts the default back", async ({ page }) => {
-  await page.goto(`${VIEW}?open`);
+  await page.goto(`${VIEW}?open&editor`);
   const view = page.locator("#v");
   await ready(view);
   const swclk = view.locator('[part="row-handle"]').first();
@@ -59,7 +59,7 @@ test("dragging a handle sets its row's height without panning or placing a curso
 });
 
 test("another recording starts with every row at its default height", async ({ page }) => {
-  await page.goto(`${VIEW}?open`);
+  await page.goto(`${VIEW}?open&editor`);
   const view = page.locator("#v");
   await ready(view);
   await view.locator('[part="row-handle"]').first().focus();
@@ -71,7 +71,7 @@ test("another recording starts with every row at its default height", async ({ p
 });
 
 test("a row dragged taller never leaves the canvas blank when the page paints", async ({ page }) => {
-  await page.goto(`${VIEW}?open&src=fixtures/swd50-cut.tickwave`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/swd50-cut.tickwave`);
   const view = page.locator("#v");
   await ready(view);
   await view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());

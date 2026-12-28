@@ -1,0 +1,266 @@
+// The Open page's part of the view's corner: the recording's name, which drops down what the
+// recording is and what can be done with it, Save while something isn't saved, and Send. The view
+// has the place for them (web/src/elements/corner.ts); while no recording shows they wait in the
+// page, out of sight.
+
+import type { RecordingInfo, TickwaveView } from "tickwave";
+import { CORNER, type CornerView } from "../web/src/elements/corner.ts";
+import { ICON_CSS, icon } from "../web/src/elements/icons.ts";
+import { keepBy } from "../web/src/elements/keep-by.ts";
+import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
+import { briefFacts, recordingFacts } from "./facts.ts";
+import { Sheet, closeButton, putEntries, type Entry } from "./sheet.ts";
+
+const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+/** The most lines a list of problems shows. */
+const LISTED = 100;
+/** How long a button says what it did, ms. */
+const DONE_MS = 2000;
+
+/** Says what went wrong in `box`: a lead sentence, and a list under it, with how many more there are
+ * past `LISTED`. */
+export function problems(box: HTMLElement): { say: (lead: string, items?: readonly string[]) => void; clear: () => void } {
+  const clear = () => {
+    box.hidden = true;
+    box.replaceChildren();
+  };
+  return {
+    clear,
+    say(lead, items = []) {
+      box.replaceChildren(closeButton(clear));
+      box.append(Object.assign(document.createElement("p"), { textContent: lead }));
+      if (items.length > 0) {
+        const ul = document.createElement("ul");
+        for (const item of items.slice(0, LISTED)) ul.append(Object.assign(document.createElement("li"), { textContent: item }));
+        box.append(ul);
+        const more = items.length - LISTED;
+        if (more > 0) box.append(Object.assign(document.createElement("p"), { textContent: `And ${more} more.` }));
+      }
+      box.hidden = false;
+    },
+  };
+}
+
+const listOf = (rows: readonly (readonly [string, string])[]) =>
+  rows.flatMap(([k, v]) => [Object.assign(document.createElement("dt"), { textContent: k }), Object.assign(document.createElement("dd"), { textContent: v, className: k === "Content id" ? "id" : "" })]);
+
+/** What a file or a link takes along, as Send says it. */
+export interface Sent {
+  /** Its notes, or decoders, in words: "Its 4 notes go along". */
+  readonly says: string;
+  /** Whether what the reader wrote is in it. */
+  readonly whole: boolean;
+}
+
+export interface CornerHost {
+  /** The file as Send names it. */
+  file(): string;
+  /** The link to the window as it stands, or why there is none. */
+  link(): (Sent & { readonly href: string }) | { readonly none: string };
+  /** What goes with the file. */
+  goes(): Sent;
+  send(): Promise<void>;
+  /** What the page can do with the recording, before what the view can. */
+  entries(): readonly (Entry | null)[];
+  /** What stands behind Save's ▾. */
+  saving(): readonly MenuItem[];
+  /** How the page has the recording, after its own details. */
+  details(): readonly (readonly [string, string])[];
+}
+
+export class RecordingCorner {
+  readonly #host: CornerHost;
+  readonly #holder = byId("corner");
+  readonly #own = { name: byId("corner-name"), send: byId("corner-send") };
+  readonly #name = byId("name");
+  readonly #save = byId<HTMLButtonElement>("save");
+  readonly #state = byId("edit-state");
+  readonly #more: Menu;
+  readonly #sheets: readonly Sheet[];
+  readonly about: Sheet;
+  readonly another: Sheet;
+  #info: RecordingInfo | null = null;
+  #file = "";
+  #view: CornerView | null = null;
+  #stop: (() => void) | null = null;
+  /** When a program last read what the page shows. */
+  #read: string | null = null;
+
+  constructor(host: CornerHost) {
+    this.#host = host;
+    // The page's marks and menus, as the view's are.
+    document.head.append(Object.assign(document.createElement("style"), { textContent: ICON_CSS + MENU_CSS }));
+    this.#more = splitMenu("stage", "More ways to save, and to discard", () => host.saving());
+    this.#name.append(icon("down"));
+    const { name, send } = this.#own;
+    const [sender, eye] = [byId("send"), byId("read-mark")];
+    sender.append(icon("send"));
+    this.about = new Sheet(byId("about"), this.#name, name, "right-start", () => this.#fill());
+    this.another = new Sheet(byId("another"), this.#name, name, "right-start", () => {});
+    const sending = new Sheet(byId("sending"), sender, send, "bottom-start", () => this.#fillSend());
+    const read = new Sheet(byId("read-by"), eye, name, "right-start", () => {});
+    this.#sheets = [this.about, this.another, sending, read];
+    this.#name.addEventListener("click", () => (this.another.open ? this.another.shut(true) : this.about.toggle()));
+    sender.addEventListener("click", () => sending.toggle());
+    eye.addEventListener("click", () => read.toggle());
+    says(byId("copy-link"), "link", "Copy the link");
+    says(byId("send-file"), "file", "Download the file");
+    byId("copy-link").addEventListener("click", () => void this.#copy());
+    byId("send-file").addEventListener("click", async () => {
+      sending.shut(true);
+      await host.send();
+    });
+  }
+
+  /** Takes its place in `view`, over the recording `info` in the file `file`. */
+  enter(view: TickwaveView, info: RecordingInfo, file: string): void {
+    this.leave();
+    [this.#info, this.#file] = [info, file];
+    this.#view = (view as unknown as { [CORNER](own: { name: HTMLElement; send: HTMLElement } | null): CornerView })[CORNER](this.#own);
+    // What the page has to say of the recording stands by its name.
+    this.#stop = keepBy(this.#own.name, byId("told"), "right-start");
+    this.title(file);
+    this.state("");
+  }
+
+  /** Whether it has something dropped down. */
+  get open(): boolean {
+    return this.#sheets.some((s) => s.open);
+  }
+
+  /** Back into the page, before its view goes. */
+  leave(): void {
+    for (const s of this.#sheets) s.shut(false);
+    this.#more.close(false);
+    this.#stop?.();
+    this.#stop = this.#view = null;
+    this.#holder.append(this.#own.name, this.#own.send);
+  }
+
+  /** The recording's name, short of its extension, whole on hover. */
+  title(name: string): void {
+    byId("shown-name").textContent = name.replace(/\.tickwave$/i, "");
+    byId("about-name").textContent = name;
+    this.#name.title = `${name}: what it is, and what to do with it`;
+  }
+
+  /** How many notes the view has, in words. */
+  get notes(): string {
+    return this.#view?.notes() ?? "0";
+  }
+
+  async included(name: string, hand: string): Promise<File[]> {
+    return (await this.#view?.included(name, hand)) ?? [];
+  }
+
+  /** Whether there is something to save, which `title` says more of, and whether the recording is
+   * still to be made: it can't be sent then. */
+  unsaved(is: boolean, title: string, making: boolean): void {
+    const save = this.#save;
+    const had = save.matches(":focus") || this.#more.button.matches(":focus");
+    if (!is || making) this.#more.close(false);
+    save.hidden = !is;
+    this.#more.button.hidden = !is || making;
+    this.#name.classList.toggle("unsaved", is);
+    byId("send").hidden = making;
+    save.title = title;
+    if (is) this.state("");
+    // The focus was on what has gone.
+    else if (had) this.#name.focus({ preventScroll: true });
+  }
+
+  /** What became of the last save, in Save's place, `whole` on hover. */
+  state(says: string, whole = says): void {
+    this.#state.textContent = says;
+    this.#state.title = whole;
+  }
+
+  /** A program has read what the page shows. */
+  read(): void {
+    this.#read = new Date().toTimeString().slice(0, 8);
+    const said = `A program on this computer has read what this page shows. Last at ${this.#read}, by tickwave viewing.`;
+    const mark = byId("read-mark");
+    mark.classList.add("on");
+    mark.ariaLabel = mark.title = said;
+    byId("read-said").textContent = said;
+    if (this.about.open) this.#fillDetails();
+  }
+
+  /** The recording's facts, and what can be done with it, as they stand. */
+  #fill(): void {
+    const [info, view] = [this.#info, this.#view];
+    if (!info || !view) return;
+    byId("brief").replaceChildren(...listOf(briefFacts(info, view.notes())));
+    const line = view.decoded();
+    byId("record-line").textContent = line?.said ?? "";
+    byId("record-line").hidden = !line;
+    this.#fillDetails();
+    const e = view.entries(() => this.#name);
+    const phone = matchMedia("(max-width: 640px)").matches;
+    const own = (item: MenuItem | null | undefined, mark: Entry["icon"]): Entry | null => (item ? { ...item, icon: mark } : null);
+    putEntries(byId("entries"), [
+      this.#host.entries(),
+      [own(e?.note, "addnote")],
+      [own(e?.reset, "back"), own(e?.hidden, "wave"), own(e?.settings, "sliders")],
+      [own(e?.picture, "wave"), own(e?.export, "copy"), ...(phone ? [] : [{ label: "Print", icon: "text", run: () => print() } as const, own(e?.keys, "keyboard")])],
+    ], () => this.about.shut(true));
+  }
+
+  #fillDetails(): void {
+    const read: [string, string][] = document.documentElement.classList.contains("local")
+      ? [["Read by programs", this.#read === null ? "Not since the page opened" : `Last at ${this.#read}, by tickwave viewing`]]
+      : [];
+    byId("facts").replaceChildren(...listOf([...recordingFacts(this.#info!, this.#file), ...this.#host.details(), ...read]));
+  }
+
+  #fillSend(): void {
+    const link = this.#host.link();
+    const goes = this.#host.goes();
+    const none = "none" in link;
+    byId("by-link").classList.toggle("none", none);
+    byId("by-link").classList.toggle("left", !none && !link.whole);
+    byId("link-says").textContent = none ? link.none : link.says;
+    const share = byId<HTMLAnchorElement>("share");
+    share.hidden = byId("copy-link").hidden = none;
+    if (!none) share.textContent = share.title = share.href = link.href;
+    says(byId("copy-link"), "link", "Copy the link");
+    byId("file-name").textContent = this.#host.file();
+    byId("file-says").textContent = goes.says;
+    byId("sending").classList.toggle("along", goes.whole);
+    const page = this.#view?.entries(() => byId("send"))?.page;
+    putEntries(byId("send-more"), page ? [[{ ...page, icon: "copy" }]] : [], () => this.#sheets[2].shut(true));
+  }
+
+  /** The window moved, or what isn't saved changed, while Send is open. */
+  follow(): void {
+    if (this.#sheets[2].open) this.#fillSend();
+  }
+
+  async #copy(): Promise<void> {
+    const [b, share] = [byId("copy-link"), byId<HTMLAnchorElement>("share")];
+    try {
+      await navigator.clipboard.writeText(share.href);
+    } catch {
+      // Not allowed, or no secure page: the address is there to copy by hand.
+      getSelection()?.selectAllChildren(share);
+      return;
+    }
+    says(b, "ready", "Copied");
+    setTimeout(() => says(b, "link", "Copy the link"), DONE_MS);
+  }
+}
+
+/** Button `b` with a mark and its words. */
+function says(b: HTMLElement, mark: Entry["icon"], words: string): void {
+  b.replaceChildren(icon(mark), words);
+}
+
+/** A split control's ▾, by its place: a menu named `name` of `items`. */
+export function splitMenu(place: string, name: string, items: () => readonly MenuItem[]): Menu {
+  const m = new Menu(place, name, items, () => null);
+  m.button.textContent = "▾";
+  m.button.classList.add("button");
+  byId(`${place}-more`).replaceChildren(m.button, m.list);
+  return m;
+}

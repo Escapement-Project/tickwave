@@ -5,7 +5,7 @@
 // sequence.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { rowMiddle } from "./rows.ts";
+import { rowMiddle, wireTop } from "./rows.ts";
 
 const VIEW = "/e2e/pages/view.html?open&src=fixtures/";
 
@@ -551,15 +551,11 @@ const ROLES = encodeURIComponent("--tickwave-role-probe: rgb(0, 0, 230); --tickw
  * sets. Resolves to a reader of the frames, the first drawn before the recording's first key.
  */
 async function recordTrack(view: Locator, ms: number, paint = false): Promise<() => Promise<TrackFrame[]>> {
-  await view.evaluate((v, [ms, paint]) => {
+  await view.evaluate((v, [ms, paint, top]) => {
     const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
     const ctx = c.getContext("2d")!;
     const e = v as unknown as { tickAt(x: number): number; e2eTrack: Promise<TrackFrame[]> };
-    // The first track's first lane: under the channel rows, whose last handle sits at their foot;
-    // or SWDIO's row, between the two handles.
-    const handles = [...v.shadowRoot!.querySelectorAll<HTMLElement>('[part="row-handle"]')];
-    const top = paint ? handles[0].offsetTop + 4 : handles.at(-1)!.offsetTop + 6;
-    const height = paint ? handles[1].offsetTop - handles[0].offsetTop - 8 : 12;
+    const height = paint ? 20 : 12;
     const near = (d: Uint8ClampedArray, i: number, rgb: number[]) => d[i + 3] > 200 && rgb.every((x, k) => Math.abs(d[i + k] - x) < 40);
     const drawn = (d: Uint8ClampedArray, i: number) => (paint ? near(d, i, [0, 0, 230]) || near(d, i, [230, 0, 0]) : d[i + 3] > 40);
     const out: TrackFrame[] = [];
@@ -584,7 +580,7 @@ async function recordTrack(view: Locator, ms: number, paint = false): Promise<()
       };
       requestAnimationFrame(frame);
     });
-  }, [ms, paint] as const);
+  }, [ms, paint, paint ? (await wireTop(view, "SWDIO", true)) + 4 : (await rowMiddle(view, "SWD")) - 14] as const);
   return () => view.evaluate((v) => (v as unknown as { e2eTrack: Promise<TrackFrame[]> }).e2eTrack);
 }
 

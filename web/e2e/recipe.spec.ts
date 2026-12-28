@@ -6,6 +6,7 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
+import { recordSaid, rowMiddle, wireTop } from "./rows.ts";
 import { details } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
@@ -158,13 +159,12 @@ test("a view draws the window a change decodes ahead of the pass pale and dashed
   const view = await open(page, `src=${LONG}&window=${END.start}%20${END.end}&style=${style}`);
   // Each frame from here: in the transfers row, pixels drawn whole and drawn pale; on SWDIO, the
   // roles' colours drawn whole and drawn pale, and the runs along x of the columns holding each.
-  await view.evaluate((v) => {
+  await view.evaluate((v, [track, wire]) => {
     const w = window as unknown as { frames: number[][]; sampling: boolean };
     [w.frames, w.sampling] = [[], true];
     const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
     const ctx = c.getContext("2d")!;
     const s = c.width / c.getBoundingClientRect().width;
-    const handle = v.shadowRoot!.querySelectorAll<HTMLElement>('[part="row-handle"]')[1];
     const runs = (columns: boolean[]) => columns.filter((on, x) => on && !columns[x - 1]).length;
     const counts = (top: number, height: number, colours: boolean) => {
       const x0 = Math.round(240 * s);
@@ -182,17 +182,14 @@ test("a view draws the window a change decodes ahead of the pass pale and dashed
       return colours ? [whole, pale, runs(wholeAt), runs(paleAt)] : [whole, pale];
     };
     const sample = () => {
-      // The decoder's row, its transfers with it shut, sits under its wires'.
-      const height = Number(handle.ariaValueNow);
-      w.frames.push([...counts(handle.offsetTop + 3, 24, false), ...counts(handle.offsetTop - height, height, true)]);
+      w.frames.push([...counts(track - 17, 24, false), ...counts(wire, 28, true)]);
       if (w.sampling) requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);
-  });
+  }, [await rowMiddle(view, "SWD"), await wireTop(view, "SWDIO", true)]);
   await setRecipe(view, withTurnaround(await recipe(view), 2));
   await expect.poll(() => view.evaluate((v) => (v as unknown as { decoders: { from: string }[] }).decoders[0].from)).toBe("pass");
-  // The worker's words, on hover, end with how far the pass has come.
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>('[part="record-line"]')!.title), { timeout: 20_000 }).toMatch(/decoded$/);
+  await expect.poll(() => recordSaid(view, "SWD"), { timeout: 20_000 }).toMatch(/^From the pass, .* decoded: [\d,]+ items$/);
   await settled(view);
   await page.waitForTimeout(200);
   const frames = await page.evaluate(() => {

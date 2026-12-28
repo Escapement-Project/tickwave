@@ -77,7 +77,7 @@ async function rows(view: Locator): Promise<{ top: number; bottom: number }[]> {
 }
 
 test("a view lays out each overlay in one row, at the place of the earliest of its channels it shows, as tall as an analog row, and the other channels in rows of their own", async ({ page }) => {
-  await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=${BUNDLE}`);
   const view = page.locator("#v");
   await ready(view);
   const handles = view.locator('[part="row-handle"]');
@@ -97,7 +97,7 @@ test("a view lays out each overlay in one row, at the place of the earliest of i
 });
 
 test("each trace of an overlaid row takes its colour by its place in the overlay's list: its series', else the first the trace's and the rest the second ink", async ({ page }) => {
-  await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}&series=trace&style=${STYLE}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=${BUNDLE}&series=trace&style=${STYLE}`);
   const view = page.locator("#v");
   await ready(view);
   const [rails, load] = await rows(view);
@@ -141,7 +141,7 @@ const says = async (scale: Locator) =>
     .replace(/\.( Up and down.*)?$/, "");
 
 test("the probe on an overlaid row reads every trace it shows, a line each with its swatch and name, and marks each in ink; a channel's row reads as ever", async ({ page }) => {
-  await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}&series=trace&style=${STYLE}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=${BUNDLE}&series=trace&style=${STYLE}`);
   const view = page.locator("#v");
   await ready(view);
   const [rails] = await rows(view);
@@ -163,7 +163,7 @@ test("the probe on an overlaid row reads every trace it shows, a line each with 
 });
 
 test("a shared scale moves its traces as one and an own scale each by the same share of its span; Home and a double click undo and fit each", async ({ page }) => {
-  await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=${BUNDLE}`);
   const view = page.locator("#v");
   await ready(view);
   const rails = scaleOf(view, "Rails");
@@ -208,7 +208,7 @@ test("a shared scale moves its traces as one and an own scale each by the same s
 });
 
 test("a range and a height the reader sets on an overlaid row survive a view of other channels of the overlay; its handle goes no lower than its names column needs", async ({ page }) => {
-  await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=${BUNDLE}`);
   const view = page.locator("#v");
   await ready(view);
   const handle = view.locator('[part="row-handle"]').first();
@@ -259,7 +259,7 @@ test("a reading of one line is written only when its words change, though placem
       return replace.apply(this, a);
     };
   });
-  await page.goto(`/e2e/pages/view.html?open&src=fixtures/overlaid.tickwave&channels=I&window=${encodeURIComponent("10000 20000")}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=fixtures/overlaid.tickwave&channels=I&window=${encodeURIComponent("10000 20000")}`);
   const view = page.locator("#v");
   await ready(view);
   const [row] = await rows(view);

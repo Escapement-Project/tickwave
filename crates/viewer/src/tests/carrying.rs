@@ -557,8 +557,8 @@ fn notes_saved_since_are_asked_about_as_the_capture_is_shaped_again() {
     assert_eq!(held(&mut other), [true, false]);
 }
 
-/// In a window narrow enough that the row at the foot is two, Shape again stays where it is as a
-/// note is made on the recording Save wrote, and Save and "Changes not saved: …" come beside it.
+/// In a narrow window Shape again stays where it is as a note is made on the recording Save wrote,
+/// and Save and "Changes not saved: …" come beside it.
 #[test]
 fn shape_again_keeps_its_place_as_save_comes_in_a_narrow_window() {
     let dir = tempfile::tempdir().unwrap();
@@ -578,7 +578,6 @@ fn shape_again_keeps_its_place_as_save_comes_in_a_narrow_window() {
     press(&mut app, &ctx, "Save swd50-cut.tickwave");
     saved(&mut app, &ctx);
     let again = at(&mut app, "Shape again");
-    assert!(at(&mut app, "Copy").bottom() > narrow.y - 40.0, "two rows");
     edit(&mut app, &ctx, note(1, "since", (5000, 6000), &[]));
     let said = at(
         &mut app,

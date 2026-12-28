@@ -206,7 +206,7 @@ impl Session {
             part_elements(an.schema, &an.map, tb, read, f)
         });
         let elements: Vec<Json> = (elements.into_iter())
-            .map(|(n, value, at)| json!([n, value, at]))
+            .map(|(name, value, at)| json!([name, value, at]))
             .collect();
         json!({
             "name": c.name,

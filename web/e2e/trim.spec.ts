@@ -10,7 +10,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { commandWrites, tickwaveCommand } from "../test/cli.ts";
 import { holdCounts } from "./held.ts";
 import { fromMenu, menuButton } from "./menus.ts";
-import { addNote, editNote, form as noteForm, label, press } from "./note.ts";
+import { addNote, editNote, form as noteForm, label, noteButton, press } from "./note.ts";
 import { tool } from "./shelf.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -32,7 +32,7 @@ function scratch(): string {
 }
 
 async function shown(page: Page, query: string, stretch: [number, number] | null): Promise<Locator> {
-  await page.goto(`/e2e/pages/view.html?open&${query}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&${query}`);
   return cut(page.locator("#v"), stretch);
 }
 
@@ -149,7 +149,7 @@ test("a merge once saved is cut from this computer as the command does, and a st
 
 test("a note put into the page's file and not saved goes in, and so does a change to one", async ({ page }) => {
   const view = await opened(page, SWD, [376_700_000, 377_200_000]);
-  await addNote(page, view, "written a moment ago");
+  await addNote(view, "written a moment ago");
   await editNote(page, view, "dpidr-read");
   await label(view).fill("changed a moment ago");
   await press(view, "add").click();
@@ -168,7 +168,7 @@ test("a note put into the page's file and not saved goes in, and so does a chang
 
 test("a change to the notes that a recording holds goes in with the files it holds beside them", async ({ page }) => {
   const view = await opened(page, ["identify-swd.bundle.tickwave"], [376_700_000, 377_200_000]);
-  await addNote(page, view, "written a moment ago");
+  await addNote(view, "written a moment ago");
   await cut(view, [376_700_000, 377_200_000]);
   await openForm(view);
   const got = await saved(view);
@@ -217,9 +217,9 @@ test("a decoder added in the view goes in, where no sidecar came with the record
 
 test("a file of notes only begun on the Open page doesn't go in, and one with a file missing says what isn't in it", async ({ page }) => {
   let view = await opened(page, ["swd-long.tickwave"], null);
-  await page.getByRole("button", { name: "Edit annotations" }).click();
-  await expect.poll(() => view.evaluate((v) => (v as View).annotationsText)).toContain("recording_id");
   await cut(view, [10_000_000, 12_000_000]);
+  await noteButton(view).click();
+  await label(view).fill("Unfinished");
   await openForm(view);
   let got = await saved(view);
   expect(got.bytes.equals(trims("swd-long.tickwave", [10_000_000, 12_000_000], got.name).bytes)).toBe(true);
@@ -306,8 +306,7 @@ test("a note being written isn't in it, which the form says before, and stays as
   await openForm(view);
   await expect(quiet).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Annotations" }).first().click();
-  await page.getByRole("button", { name: "New annotation" }).click();
+  await noteButton(view).click();
   await label(view).fill("half a thought");
   await openForm(view);
   await expect(quiet).toHaveText(["The note you're writing isn't in it: add it first"]);
@@ -348,7 +347,7 @@ test("the scissors stand beside A and B where the view offers its file, and the 
   await expect(await askOfStretch(view)).toHaveCount(0);
 
   // A page's own loader reads this one.
-  await page.goto("/e2e/pages/memory.html");
+  await page.goto("/e2e/pages/memory.html?editor");
   view = await cut(page.locator("#v"), [100_000_000, 400_000_000]);
   await view.evaluate((v) => v.setAttribute("download", ""));
   const refused = await askOfStretch(view);

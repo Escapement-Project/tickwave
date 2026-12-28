@@ -23,7 +23,7 @@ const PLAIN_ONLY = { plain: true, altKey: false, ctrlKey: false, metaKey: false 
 
 for (const [what, url, selector, keys] of [
   ["the view's plot", "/e2e/pages/view.html?open", "#v .plot", ["ArrowLeft", "ArrowRight", "ArrowUp", "+", "-", "Home"]],
-  ["a row's height handle", "/e2e/pages/view.html?open", "#v .row-handle >> nth=0", ["ArrowUp", "ArrowDown"]],
+  ["a row's height handle", "/e2e/pages/view.html?open&editor", "#v .row-handle >> nth=0", ["ArrowUp", "ArrowDown"]],
   ["an analog row's scale", "/e2e/pages/view.html?open&src=fixtures/swd50-cut.tickwave", "#v .scale >> nth=0", ["ArrowUp", "+"]],
   ["a channel's grip", "/e2e/pages/view.html?open&shaping", "#v .grip >> nth=1", ["ArrowLeft", "ArrowUp"]],
   ["a channel's trim handle", "/e2e/pages/view.html?open&shaping", "#v .trim >> nth=0", ["ArrowLeft"]],

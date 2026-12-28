@@ -2,27 +2,20 @@
 // /tickwave/. Expected values come from the converter's own report or by hand, not from the site.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { about, another, entry as inName, facts, factsSay, linkOf, sendFile, sending } from "./corner.ts";
+import { channelsBeside, notesBeside } from "./lists.ts";
+import { fromPageMenu } from "./menus.ts";
 import { addNote } from "./note.ts";
 import { unfold } from "./rows.ts";
-import { noted, openList, rows, shelf } from "./shelf.ts";
+import { entry, noted, openList, rows, shelf } from "./shelf.ts";
 import { crc32 } from "node:zlib";
 
 const SITE = "/dist/site/";
 const IDENTIFY_ID = "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697";
 /** How many notes its sidecar has, with the file it includes. */
 const IDENTIFY_NOTES = "695";
-
-/** The facts list beside the view, as [term, value] pairs. */
-async function facts(page: Page): Promise<Record<string, string>> {
-  await expect(page.locator("#stage")).toBeVisible();
-  return page.locator("#facts").evaluate((dl) => {
-    const out: Record<string, string> = {};
-    const items = [...dl.children];
-    for (let i = 0; i + 1 < items.length; i += 2) out[items[i].textContent!] = items[i + 1].textContent!;
-    return out;
-  });
-}
 
 async function viewReady(page: Page): Promise<void> {
   await page.locator("tickwave-view").evaluate(
@@ -132,11 +125,11 @@ test.describe("the viewer", () => {
     expect(f).toMatchObject({ Recording: "identify-swd.tickwave", "Content id": IDENTIFY_ID });
     await viewReady(page);
     await expect(noted(page.locator("tickwave-view"))).toHaveText(IDENTIFY_NOTES);
-    await expect(page.locator("#share a")).toHaveAttribute("href", /\?src=fixtures%2Fidentify-swd\.tickwave&annotations=/);
+    expect(await linkOf(page)).toMatch(/\?src=fixtures%2Fidentify-swd\.tickwave&annotations=/);
     await expect(page.locator("#problem")).toBeHidden();
   });
 
-  test("Share's link opens the stretch on screen, and names none where the view stands as it opened", async ({ page }) => {
+  test("Send's link opens the stretch on screen, and names none where the view stands as it opened", async ({ page }) => {
     await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`);
     await viewReady(page);
     const view = page.locator("tickwave-view");
@@ -145,9 +138,9 @@ test.describe("the viewer", () => {
       await w.settled();
       return `${Math.round(w.window.start)} ${Math.round(w.window.end)}`;
     });
-    const link = page.locator("#share a");
+    const link = page.locator("#share");
     const named = async () => new URL((await link.getAttribute("href"))!).searchParams.get("window");
-    await page.getByText("Share", { exact: true }).click();
+    await sending(page);
     await expect(link).toBeVisible();
     expect(await named()).toBeNull();
     await page.keyboard.press("Escape");
@@ -155,7 +148,7 @@ test.describe("the viewer", () => {
     await openList(view, "notes");
     await rows(view).nth(3).click();
     const stretch = await shown();
-    await page.getByText("Share", { exact: true }).click();
+    await sending(page);
     await expect(link).toBeVisible();
     await expect.poll(named).toBe(stretch);
     await page.goto((await link.getAttribute("href"))!);
@@ -194,39 +187,47 @@ test.describe("the viewer", () => {
     await expect(view.locator(".hint")).not.toContainText("Click the plot");
   });
 
-  test("picks one of the recording's persistence views from one dropdown, changes it, and goes back to the timeline", async ({ page }) => {
+  test("the foot goes to the recording's persistence views and back to the timeline, which one a dropdown over the plot while they show", async ({ page }) => {
     // The page's controls, the view's own aside.
     const controls = () => page.locator("main").evaluate((s) => [...s.querySelectorAll("button, input, select, textarea, a[href], summary")].filter((e) => (e as HTMLElement).checkVisibility()).length);
     await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`);
     await viewReady(page);
-    // A sidecar without tables: no dropdown.
-    await expect(page.locator("#tables")).toBeHidden();
+    const view = page.locator("tickwave-view");
+    // A sidecar without tables: no entry.
+    await expect(entry(view, "notes")).toBeVisible();
+    await expect(entry(view, "persistence")).toHaveCount(0);
     const without = await controls();
 
     await page.goto(`${SITE}open.html?src=${encodeURIComponent("/fixtures/persistence-analog.bundle.tickwave")}`);
     await viewReady(page);
-    const view = page.locator("tickwave-view");
-    const table = page.getByLabel("Persistence view", { exact: true });
-    await expect(table.locator("option")).toHaveText(["None", "V5 / V3 / EN / V1", "The load"]);
-    await expect(table).toHaveValue("");
-    // One control more than a recording without tables shows.
-    expect(await controls()).toBe(without + 1);
-    await table.selectOption({ label: "V5 / V3 / EN / V1" });
+    const table = view.getByLabel("Persistence view", { exact: true });
+    const fold = entry(view, "persistence");
+    await expect(fold).toHaveAttribute("aria-pressed", "false");
+    await expect(table).toBeHidden();
+    // The page has no control for them.
+    expect(await controls()).toBe(without);
+    await fold.click();
     await expect(view).toHaveAttribute("persistence", "rails");
+    await expect(fold).toHaveAttribute("aria-pressed", "true");
     await expect(view.locator(".persistence")).toBeVisible();
+    await expect(table.locator("option")).toHaveText(["V5 / V3 / EN / V1", "The load"]);
     await table.selectOption({ label: "The load" });
     await expect(view).toHaveAttribute("persistence", "load");
-    await table.selectOption({ label: "None" });
+    await fold.click();
     await expect(view).not.toHaveAttribute("persistence");
     await expect(view.locator(".persistence")).toHaveCount(0);
+    // Pressed again, it goes to the one last shown.
+    await fold.click();
+    await expect(view).toHaveAttribute("persistence", "load");
     await expect(page.locator("#problem")).toBeHidden();
   });
 
   test("the page's link names the persistence view the dropdown shows, and opening the link shows it", async ({ page }) => {
     const src = encodeURIComponent("/fixtures/persistence-analog.bundle.tickwave");
     const view = page.locator("tickwave-view");
-    const table = page.getByLabel("Persistence view", { exact: true });
-    const link = () => page.locator("#share a").getAttribute("href").then((h) => new URL(h!).searchParams.get("persistence"));
+    const table = view.getByLabel("Persistence view", { exact: true });
+    const fold = entry(view, "persistence");
+    const link = async () => new URL(await linkOf(page)).searchParams.get("persistence");
     await page.goto(`${SITE}open.html?src=${src}&persistence=load`);
     await viewReady(page);
     await expect(view).toHaveAttribute("persistence", "load");
@@ -236,20 +237,20 @@ test.describe("the viewer", () => {
     expect(await link()).toBe("rails");
     expect(new URL(page.url()).searchParams.get("persistence")).toBe("rails");
 
-    await page.goto((await page.locator("#share a").getAttribute("href"))!);
+    await page.goto(await linkOf(page));
     await viewReady(page);
     await expect(view).toHaveAttribute("persistence", "rails");
     await expect(table).toHaveValue("rails");
     await expect(view.locator(".persistence")).toBeVisible();
-    await table.selectOption({ label: "None" });
+    await fold.click();
     expect(await link()).toBeNull();
     expect(new URL(page.url()).searchParams.has("persistence")).toBe(false);
 
-    // A table the sidecar doesn't have: the timeline, the dropdown at None, and a link naming none.
+    // A table the sidecar doesn't have: the timeline, and a link naming none.
     // The page and the view still say the recording has no table of that name.
     await page.goto(`${SITE}open.html?src=${src}&persistence=nope`);
     await viewReady(page);
-    await expect(table).toHaveValue("");
+    await expect(fold).toHaveAttribute("aria-pressed", "false");
     await expect.poll(link).toBeNull();
     await expect(view.locator(".persistence")).toHaveCount(0);
     const why = 'persistence "nope": the sidecar has no [[persistence]] table "nope"';
@@ -277,31 +278,34 @@ test.describe("the viewer", () => {
     await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/tables.annotations.toml`);
     await viewReady(page);
     const view = page.locator("tickwave-view");
-    const options = () => page.locator("#table option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
-    await expect.poll(options).toEqual(["", "rises", "transfers"]);
+    const table = view.getByLabel("Persistence view", { exact: true });
+    const fold = entry(view, "persistence");
+    const options = () => table.locator("option").evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value));
+    await fold.click();
+    await expect.poll(options).toEqual(["rises", "transfers"]);
+    await fold.click();
     expect(await told()).toEqual([["rises", "transfers"]]);
     // SWD removed: the sidecar would no longer check, so it keeps the decoder.
     await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
     await view.getByRole("button", { name: "SWD", exact: true }).click();
     await view.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
-    await expect(page.locator("#edit-state")).toHaveText(`The decoders' change can't go into the sidecar: persistence 2 ("transfers"): anchor "wire/transfer": no analysis "wire"`);
+    await expect(page.locator("#problem")).toHaveText(`The decoders' change can't go into the sidecar: persistence 2 ("transfers"): anchor "wire/transfer": no analysis "wire"`);
     expect(await view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText)).toContain('id = "wire"');
-    expect(await options()).toEqual(["", "rises", "transfers"]);
+    expect(await options()).toEqual(["rises", "transfers"]);
     expect(await told()).toEqual([["rises", "transfers"]]);
 
     // A sidecar handed to the view without the table shown: the dropdown follows, the view shows the
     // timeline, and the link names none.
-    const table = page.getByLabel("Persistence view", { exact: true });
+    await fold.click();
     await table.selectOption("rises");
-    const link = () => page.locator("#share a").getAttribute("href").then((h) => new URL(h!).searchParams.get("persistence"));
+    const link = async () => new URL(await linkOf(page)).searchParams.get("persistence");
     expect(await link()).toBe("rises");
     const text = (await view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText))!;
     const without = text.replace(/\[\[persistence\]\]\nid = "rises"\n[\s\S]*?(?=\[\[persistence\]\])/, "");
     expect(without).not.toContain('id = "rises"');
     await view.evaluate((v, t) => ((v as unknown as { annotationsText: string }).annotationsText = t), without);
-    await expect.poll(options).toEqual(["", "transfers"]);
     await expect(view).not.toHaveAttribute("persistence");
-    await expect(table).toHaveValue("");
+    await expect(table).toBeHidden();
     await expect.poll(link).toBeNull();
   });
 
@@ -321,8 +325,13 @@ test.describe("the viewer", () => {
     await viewReady(page);
     await expect(noted(page.locator("tickwave-view"))).toHaveText(IDENTIFY_NOTES);
     expect(await page.evaluate(() => (window as unknown as { openerAtParse?: string }).openerAtParse)).toBe("none");
+    await about(page);
+    await expect(inName(page, /^Open another/)).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await expect(page.locator("#opener")).toBeHidden();
+    await sending(page);
     await expect(page.locator("#share")).toBeHidden();
+    await expect(page.locator("#link-says")).toHaveText("Files from this computer can't be shared by link.");
     // The address the page rewrites keeps it served that way on a reload.
     expect(new URL(page.url()).searchParams.has("local")).toBe(true);
   });
@@ -349,7 +358,9 @@ test.describe("the viewer", () => {
     // The same capture in nine blocks: the same content id, a file of 6544 bytes.
     expect(f).toMatchObject({ Recording: "identify-swd.4k.tickwave", Size: "5.7 KiB", "Content id": IDENTIFY_ID });
     await viewReady(page);
-    await expect(page.locator("#share")).toHaveText("Files from this computer can't be shared by link.");
+    await sending(page);
+    await expect(page.locator("#link-says")).toHaveText("Files from this computer can't be shared by link.");
+    await expect(page.locator("#copy-link")).toBeHidden();
   });
 
   test("opens a local .tickwave with its sidecar's files", async ({ page }) => {
@@ -416,7 +427,7 @@ test.describe("the viewer", () => {
     const bad = { name: "notes.tickwave", mimeType: "application/octet-stream", buffer: Buffer.from("not a recording") };
     await page.goto(`${SITE}open.html`);
     await page.locator("#files").setInputFiles("fixtures/energy.tickwave");
-    // The bar names a recording by its title.
+    // The page names a recording by its title.
     const name = page.locator("#shown-name");
     await expect(name).toHaveText("A synthetic energy capture");
     await page.locator("tickwave-view").evaluate((v) => ((v as HTMLElement).dataset.was = "open"));
@@ -424,11 +435,12 @@ test.describe("the viewer", () => {
     let asked = 0;
     page.on("dialog", (d) => (asked++, void d.accept()));
     await page.locator('tickwave-view [part="plot"]').press("Enter");
-    await addNote(page, page.locator("tickwave-view"), "added");
+    await addNote(page.locator("tickwave-view"), "added");
     await page.locator("#files").setInputFiles(bad);
     await expect(page.locator("#problem")).toHaveText(/^notes\.tickwave isn't a tickwave recording/);
     await expect(page.locator('tickwave-view[data-was="open"]')).toBeVisible();
     await expect(name).toHaveText("A synthetic energy capture");
+    await notesBeside(page);
     await expect(page.locator("#notes .pick", { hasText: /^added/ })).toBeVisible();
     expect(asked).toBe(0);
     // Among several, the choice goes back to the one that is open.
@@ -436,11 +448,11 @@ test.describe("the viewer", () => {
     await page.locator("#files").setInputFiles([bad, good("energy.tickwave"), good("identify-swd.tickwave")]);
     const choice = (of: string) => page.locator("#pick").getByRole("radio", { name: of });
     await choice("identify-swd.tickwave").check();
-    await expect(name).toHaveText("identify-swd.tickwave");
+    await expect(name).toHaveText("identify-swd");
     await choice("notes.tickwave").click();
     await expect(page.locator("#problem")).toHaveText(/^notes\.tickwave isn't a tickwave recording/);
     await expect(choice("identify-swd.tickwave")).toBeChecked();
-    await expect(name).toHaveText("identify-swd.tickwave");
+    await expect(name).toHaveText("identify-swd");
     await expect(page.locator("tickwave-view")).toBeVisible();
     // One that opens takes the words away.
     await choice("energy.tickwave").check();
@@ -457,7 +469,8 @@ test.describe("the viewer", () => {
     let asked = 0;
     page.on("dialog", (d) => (asked++, void d.accept()));
     await page.locator('tickwave-view [part="plot"]').press("Enter");
-    await addNote(page, page.locator("tickwave-view"), "added");
+    await addNote(page.locator("tickwave-view"), "added");
+    await notesBeside(page);
     const vcd = readFileSync("../testdata/import/demo-logic.vcd");
     const cases: [Parameters<ReturnType<typeof page.locator>["setInputFiles"]>[0], RegExp][] = [
       [file("cut.vcd", vcd.subarray(0, 40)), /^cut\.vcd couldn't be read: /],
@@ -531,9 +544,10 @@ test("the overview: tickwave on its plate, a capture beside it, and a section a 
   const inset = page.locator(".product-figure tickwave-inset");
   await expect(inset.locator("figcaption")).toHaveText("Reading the debug port's ID register");
   await expect(inset.locator(".measure")).toHaveText("SWCLK 999.93 kHz mean of 45 periods");
-  // Each example has a way into the viewer beside it.
+  // Each example has a way into the viewer, beside it or in its own line.
   await expect(page.locator(".product-figure p a")).toHaveAttribute("href", "open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml");
-  await expect(page.locator("#analog + p a")).toHaveAttribute("href", "open.html?src=fixtures/session50-cut.tickwave");
+  await page.locator("#analog").evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
+  await expect(page.locator("#analog").getByRole("link", { name: / in tickwave$/ })).toHaveAttribute("href", /\/open\.html\?src=[^&]*session50-cut\.tickwave$/);
   // A section a doc, and the docs' rows, their groups on the docs' index.
   await expect(page.locator("section .head h2 a")).toHaveText(["What you can do with it", "What it opens", "On your own page", "Docs"]);
   await expect(page.locator(".doc-rows dt a")).toHaveText(["Using it", "In your page", "The files", "For program and decoder authors", "Building it yourself"]);
@@ -583,7 +597,48 @@ test("the overview's inset keeps its height while it loads, so nothing below it 
   }
 });
 
-test("the overview's open view keeps its room while it loads, so nothing below it moves, and lets it go once drawn, so a row can be shortened", async ({ page }) => {
+/** A way from a view in an article to the Open page: what it cites, in the window it stood in, which
+ * is neither the recording's nor the one the item or the note comes in by itself. */
+for (const [what, of, annotation, window, named] of [
+  ["an item", "src=fixtures/decoding.record.tickwave", "wire/transfer/377095057", { start: 377_090_000, end: 377_400_000 }, "Read DP 0x00: OK, 0x6BA02477"],
+  ["a note", "src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml", "swd/read/377094557", { start: 376_900_000, end: 377_300_000 }, "DPIDR read 0x6BA02477"],
+] as const)
+  test(`Open in tickwave brings ${what} to the Open page as the view has it: the same stretch on screen, and its card open`, async ({ page, context }) => {
+    type Viewer = HTMLElement & { window: { start: number; end: number }; openPage: string; settled(): Promise<void>; show(id: string): Promise<void>; setWindow(a: number, b: number): void };
+    await page.goto(`/e2e/pages/view.html?open&${of}`);
+    const view = page.locator("#v");
+    await page.waitForFunction(() => customElements.get("tickwave-view") !== undefined);
+    await view.evaluate(async (v, [open, id, { start, end }]) => {
+      const view = v as Viewer;
+      view.openPage = open;
+      await view.settled();
+      await view.show(id);
+      view.setWindow(start, end);
+      await view.settled();
+    }, [`${SITE}open.html`, annotation, window] as const);
+    // Each stretch the Open page has drawn, from its first.
+    await context.addInitScript(() => {
+      const w = window as unknown as { drew: string[] };
+      w.drew = [];
+      const see = () => {
+        const v = document.querySelector<Viewer>("#view > tickwave-view");
+        const s = v?.shadowRoot!.querySelector('[part~="row-name"]') ? JSON.stringify(v.window) : null;
+        if (s !== null && w.drew.at(-1) !== s) w.drew.push(s);
+        requestAnimationFrame(see);
+      };
+      see();
+    });
+    const coming = context.waitForEvent("page");
+    await view.getByRole("link", { name: / in tickwave$/ }).click();
+    const opened = await coming;
+    const there = opened.locator("#view > tickwave-view");
+    await expect(shelf(there).locator(".named").first()).toHaveText(named);
+    await there.evaluate((v) => (v as Viewer).settled());
+    expect(await there.evaluate((v) => (v as Viewer).window)).toEqual(window);
+    expect(await opened.evaluate(() => (globalThis as unknown as { drew: string[] }).drew)).toEqual([JSON.stringify(window)]);
+  });
+
+test("the overview's open view keeps its room while it loads, so nothing below it moves, and lets it go once drawn", async ({ page }) => {
   // As the inset's test above: the elements' script and the view's recording held back, then let
   // through one at a time.
   const held = (pattern: string) => {
@@ -613,16 +668,10 @@ test("the overview's open view keeps its room while it loads, so nothing below i
     await view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
     await expect(view).toHaveClass(/\blaid\b/);
     expect([undefinedYet, noData], `${width} px`).toEqual([await below(), await below()]);
-    // The floor gone, Home on SWCLK's row gives it its least height, and the view is that much
-    // shorter: SWDIO's row keeps its height rather than growing into the room.
-    const rows = () => view.locator('[part="row-handle"]').evaluateAll((hs) => hs.map((h) => Number(h.getAttribute("aria-valuenow"))));
-    const [swclk, swdio] = await rows();
+    // The floor gone, the view is as high as its rows: with fewer it's shorter.
     const tall = await view.evaluate((v) => v.getBoundingClientRect().height);
-    await view.locator('[part="row-handle"]').first().focus();
-    await page.keyboard.press("Home");
-    const least = Number(await view.locator('[part="row-handle"]').first().getAttribute("aria-valuemin"));
-    await expect.poll(rows).toEqual([least, swdio]);
-    expect(await view.evaluate((v) => v.getBoundingClientRect().height), `${width} px`).toBeCloseTo(tall - (swclk - least), 0);
+    await view.evaluate((v) => v.setAttribute("channels", "SWCLK"));
+    await expect.poll(() => view.evaluate((v) => v.getBoundingClientRect().height), `${width} px`).toBeLessThan(tall - 20);
   }
 });
 
@@ -658,18 +707,16 @@ test("on a phone, an example opens with its view in sight and focused, the forms
   const box = await view.boundingBox();
   expect(box!.y).toBeGreaterThanOrEqual(0);
   expect(box!.y + box!.height).toBeLessThanOrEqual(801);
-  await expect(page.locator("#opener")).not.toHaveAttribute("open");
-  await expect(page.locator("#opener > summary")).toBeVisible();
+  await expect(page.locator("#opener")).toBeHidden();
   await expect(page.locator("#facts")).toBeHidden();
-  await page.locator(".details > summary").click();
-  await expect(page.locator("#facts")).toContainText("blake3:63773d56");
-  // Unfolded, the forms open another.
-  await page.locator("#opener > summary").click();
+  await factsSay(page, "Content id", "blake3:63773d56");
+  // Dropped down from its name, the forms open another.
+  await another(page);
   await page.locator("#src").fill("fixtures/session50-cut.tickwave");
   await page.locator("#annotations").fill("");
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect(page.locator("#stage tickwave-view .plot")).toBeFocused();
-  await expect(page.locator("#opener")).not.toHaveAttribute("open");
+  await expect(page.locator("#opener")).toBeHidden();
 });
 
 test("the overview without scripts says what needs them, offers its recordings, and keeps no room for its figure", async ({ browser, request, baseURL }) => {
@@ -1331,15 +1378,16 @@ test.describe("the Open page as a viewer", () => {
   test("an opened recording has the window, its rows grown into the height, and only the empty page has its words", async ({ page }) => {
     await page.goto(`${SITE}open.html`);
     await expect(page.getByRole("heading", { name: "Open a recording" })).toBeVisible();
-    await expect(page.locator(".bar")).toBeHidden();
+    await expect(page.locator("#name")).toBeHidden();
     await page.goto(SWD);
     const view = page.locator("#view > tickwave-view");
-    await expect(page.locator("#shown-facts")).toHaveText("524 ms; 2 channels: SWCLK, SWDIO; 4.6 KiB");
+    await expect(page.locator("#name")).toHaveText("identify-swd");
     await expect(page.locator("h1")).toBeHidden();
     await expect(page.locator("footer")).toBeHidden();
     const box = await boxOf(view);
-    expect([box.x, box.width, box.y + box.height]).toEqual([0, 1440, 900]);
-    expect(box.y).toBeLessThan(130);
+    // From the site's header to the window's foot.
+    const header = await boxOf(page.locator("header"));
+    expect([box.x, box.width, box.y, box.y + box.height]).toEqual([0, 1440, header.y + header.height, 900]);
     expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
     const rows = view.locator('[part="row-handle"]');
     await expect(rows.nth(1)).toHaveAttribute("aria-valuenow", "84");
@@ -1375,7 +1423,7 @@ test.describe("the Open page as a viewer", () => {
     expect(Math.abs(after[7] - before[7])).toBeLessThanOrEqual(1);
   });
 
-  test("rows that don't fit scroll between the toolbar and the foot", async ({ page }) => {
+  test("rows that don't fit scroll between the strip and the foot", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 480 });
     await page.goto(SWD);
     const view = page.locator("#view > tickwave-view");
@@ -1387,7 +1435,7 @@ test.describe("the Open page as a viewer", () => {
     // Its annotations' lane is in, over the rows.
     const rowsBox = view.locator(".scroll");
     await expect.poll(() => rowsBox.evaluate((v) => v.scrollHeight - v.clientHeight)).toBeGreaterThan(60);
-    const [bar, foot] = [view.locator(".toolbar"), view.locator('[part~="foot"]')];
+    const [bar, foot] = [view.locator(".corner"), view.locator('[part~="foot"]')];
     const before = [await boxOf(bar), await boxOf(foot)];
     expect(before[1].y + before[1].height).toBeLessThanOrEqual(480);
     expect(await rowsBox.evaluate((v) => (v.scrollTop = 60, v.scrollTop))).toBe(60);
@@ -1439,39 +1487,47 @@ test.describe("the Open page as a viewer", () => {
     expect(Math.abs((await ends())[1] - foot + 340)).toBeLessThanOrEqual(1);
   });
 
-  test("a capture's channels and the notes' editor stand beside the plot, one at a time", async ({ page }) => {
+  test("a capture's channels and the file's notes stand beside the plot, one at a time", async ({ page }) => {
     await page.goto(`${SITE}open.html`);
     await page.locator("#files").setInputFiles("../testdata/import/demo-logic.vcd");
-    const [channels, editor, show, edit] = [page.locator("#settings"), page.locator("#editor"), page.locator("#show-channels"), page.locator("#edit")];
+    const [channels, editor] = [page.locator("#settings"), page.locator("#editor")];
     await expect(channels).toBeVisible();
     const [plot, list] = [await boxOf(page.locator("#view")), await boxOf(channels)];
     expect(list.x).toBeGreaterThanOrEqual(plot.x + plot.width);
-    await edit.click();
-    await expect(editor).toBeVisible();
+    await addNote(page.locator("tickwave-view"), "One");
+    await notesBeside(page);
     await expect(channels).toBeHidden();
-    await expect(show).toHaveAttribute("aria-expanded", "false");
-    await show.click();
-    await expect(channels).toBeVisible();
+    await channelsBeside(page);
     await expect(editor).toBeHidden();
-    await show.click();
+    // The entry that shows it puts it away again, and so does its ×.
+    await about(page);
+    await page.locator("#show-channels").click();
     await expect(channels).toBeHidden();
     expect((await boxOf(page.locator("#view"))).width).toBe(1440);
+    await notesBeside(page);
+    await editor.getByRole("button", { name: "Shut" }).click();
+    await expect(editor).toBeHidden();
+    await expect(channels).toBeHidden();
   });
 
-  test("what the bar's buttons drop down stays on the screen, on a phone too", async ({ page }) => {
+  test("what the corner drops down stays on the screen, on a phone over its foot", async ({ page }) => {
     for (const width of [1280, 700, 390, 320]) {
       await page.setViewportSize({ width, height: 844 });
-      for (const [local, count] of [["", 3], ["&local", 1]] as const) {
+      for (const local of ["", "&local"]) {
         await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave${local}`);
-        await expect(page.locator("#shown-name")).toHaveText("identify-swd.tickwave");
-        const buttons = page.locator(".bar .drop-down > summary:visible");
-        await expect(buttons).toHaveCount(count);
-        for (let i = 0; i < count; i++) {
-          await buttons.nth(i).click();
-          const box = (await page.locator(".bar .drop-down[open] > .sheet").boundingBox())!;
-          expect(box.x, `${width} px, ${await buttons.nth(i).textContent()}`).toBeGreaterThanOrEqual(0);
-          expect(box.x + box.width).toBeLessThanOrEqual(width);
-          await buttons.nth(i).click();
+        await viewReady(page);
+        for (const open of [about, sending, ...(local ? [] : [another])]) {
+          await open(page);
+          const sheet = page.locator(".pop:visible");
+          await expect(sheet).toHaveCount(1);
+          const where = `${width} px${local}, ${await sheet.getAttribute("id")}`;
+          await expect.poll(async () => (await boxOf(sheet)).y + (await boxOf(sheet)).height, where).toBeLessThanOrEqual(844);
+          const box = await boxOf(sheet);
+          expect(box.x, where).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width, where).toBeLessThanOrEqual(width);
+          if (width <= 640) expect([box.x, box.width, box.y + box.height], where).toEqual([0, width, 844]);
+          await page.keyboard.press("Escape");
+          await expect(sheet).toHaveCount(0);
         }
       }
     }
@@ -1480,25 +1536,143 @@ test.describe("the Open page as a viewer", () => {
   test("on a phone the lists come under the plot, and the page scrolls to them", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(SWD);
-    await page.locator("#edit").click();
-    await expect(page.locator("#editor")).toBeVisible();
+    await notesBeside(page);
     const [plot, editor] = [await boxOf(page.locator("#view")), await boxOf(page.locator("#editor"))];
     expect(editor.y).toBeGreaterThanOrEqual(plot.y + plot.height);
     expect(await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight > 844])).toEqual([390, true]);
   });
 
-  test("what a button of the bar drops down goes at a press elsewhere and at Escape, which gives the button the focus", async ({ page }) => {
+  for (const [button, sheet] of [["name", "about"], ["send", "sending"]] as const)
+    test(`what the corner's #${button} drops down before the view has drawn stays open, with the focus, once it has`, async ({ page }) => {
+      // Pressed just before the page hears that the view has drawn.
+      await page.addInitScript((id) => window.addEventListener("tickwave-ready", () => document.getElementById(id)!.click(), { capture: true, once: true }), button);
+      await page.goto(SWD);
+      await viewReady(page);
+      await expect(page.locator(`#${sheet}`)).toBeVisible();
+      await expect(page.locator(`#${sheet}`)).toBeFocused();
+    });
+
+  test("what the corner drops down goes at its ×, a press elsewhere, the button again and Escape, which gives the button the focus and leaves the view its selection", async ({ page }) => {
     await page.goto(SWD);
-    await expect(page.locator("#shown-facts")).not.toBeEmpty();
-    const details = page.locator(".details");
-    await details.locator("summary").click();
-    await expect(page.locator("#facts")).toContainText("identify-swd.tickwave");
-    await page.locator("#shown-name").click();
-    await expect(page.locator("#facts")).toBeHidden();
-    await page.locator("#opener > summary").click();
-    await page.locator("#src").focus();
-    await page.keyboard.press("Escape");
-    await expect(page.locator("#src")).toBeHidden();
-    await expect(page.locator("#opener > summary")).toBeFocused();
+    await viewReady(page);
+    const view = page.locator("tickwave-view");
+    await openList(view, "notes");
+    for (const [open, button] of [[about, "#name"], [sending, "#send"], [another, "#name"]] as const) {
+      const [b, sheet] = [page.locator(button), page.locator(".pop:visible")];
+      await open(page);
+      await expect(b).toHaveAttribute("aria-expanded", "true");
+      await sheet.getByRole("button", { name: "Shut" }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(b).toBeFocused();
+      await expect(b).toHaveAttribute("aria-expanded", "false");
+      await open(page);
+      await b.click();
+      await expect(sheet).toHaveCount(0);
+      await open(page);
+      await page.keyboard.press("Escape");
+      await expect(sheet).toHaveCount(0);
+      await expect(b).toBeFocused();
+      // The Escape was the sheet's: the view's list is still open.
+      await expect(rows(view).first()).toBeVisible();
+      await open(page);
+      await page.locator("header").click({ position: { x: 2, y: 2 } });
+      await expect(sheet).toHaveCount(0);
+    }
+  });
+
+  test("Send gives the file as it came where nothing was added to it, and says what goes along with it and with the link", async ({ page }) => {
+    await page.goto(`${SITE}open.html?src=fixtures/session50-cut.tickwave`);
+    await viewReady(page);
+    const view = page.locator("tickwave-view");
+    const says = () => page.locator("#sending").evaluate((s) => ["#link-says", "#file-says", "#file-name"].map((of) => s.querySelector(of)!.textContent));
+    const sent = async () => {
+      const [d] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), sendFile(page)]);
+      return { name: d.suggestedFilename(), bytes: readFileSync((await d.path())!) };
+    };
+    await sending(page);
+    expect(await says()).toEqual(["", "No notes in it yet", "session50-cut.tickwave"]);
+    const plain = readFileSync("dist/site/fixtures/session50-cut.tickwave");
+    const as = await sent();
+    expect(as.name).toBe("session50-cut.tickwave");
+    expect(as.bytes.equals(plain)).toBe(true);
+    // A note: it goes with the file and not with the link, and sending the file saves it.
+    await addNote(view, "Mine");
+    await expect(page.locator("#save")).toBeVisible();
+    await sending(page);
+    expect(await says()).toEqual(["Your notes don't go along", "Its note goes along", "session50-cut.tickwave"]);
+    const whole = await sent();
+    expect(whole.bytes.length).toBeGreaterThan(plain.length);
+    const file = test.info().outputPath(whole.name);
+    writeFileSync(file, whole.bytes);
+    expect(execFileSync(process.execPath, ["scripts/bundled.ts", file, "session50-cut.annotations.toml"], { encoding: "utf8" })).toContain('label = "Mine"');
+    await expect(page.locator("#save")).toBeHidden();
+    await expect(page.locator("#edit-state")).toHaveText("Saved");
+    // The note still isn't at the link's address.
+    await sending(page);
+    expect((await says())[0]).toBe("Your notes don't go along");
+  });
+
+  test("Discard the changes, once the reader says so, puts the notes and the decoders back as they were saved", async ({ page }) => {
+    const answer = { yes: false };
+    const asked: string[] = [];
+    page.on("dialog", (d) => (asked.push(d.message()), void (answer.yes ? d.accept() : d.dismiss())));
+    await page.goto(SWD);
+    await viewReady(page);
+    const view = page.locator("tickwave-view");
+    await expect(noted(view)).toHaveText(IDENTIFY_NOTES);
+    const file = await view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText);
+    const decoders = () => view.evaluate((v) => (v as unknown as { decoders: { id: string }[] }).decoders.map((d) => d.id));
+    await addNote(view, "Mine");
+    await expect(noted(view)).toHaveText(String(+IDENTIFY_NOTES + 1));
+    await view.locator('[part~="add-row"]').click();
+    const form = view.locator("dialog.decoder-dialog");
+    await form.locator("input.find").fill("clock");
+    await form.locator("[role=option]").first().click();
+    await form.locator("select").first().selectOption({ index: 1 });
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(decoders).toEqual(["clock"]);
+    await fromPageMenu(page, "stage", "Discard the changes");
+    expect(asked).toEqual(["The annotations have changes that aren't saved. Discard the changes and lose them?"]);
+    await expect(noted(view)).toHaveText(String(+IDENTIFY_NOTES + 1));
+    answer.yes = true;
+    await fromPageMenu(page, "stage", "Discard the changes");
+    await expect(noted(view)).toHaveText(IDENTIFY_NOTES);
+    await expect.poll(decoders).toEqual([]);
+    await expect(page.locator("#save")).toBeHidden();
+    await expect(page.locator("#name")).toBeFocused();
+    expect((await view.evaluate((v) => (v as unknown as { annotationsText: string | null }).annotationsText)) ?? file).toBe(file ?? readFileSync("fixtures/identify-swd.annotations.toml", "utf8"));
+  });
+
+  test("Discard the changes puts a decoder's settings back as they were last saved", async ({ page }) => {
+    page.on("dialog", (d) => void d.accept());
+    const toml = 'format = "tickwave-annotations/1.1"\nrecording_id = "blake3:3c5eabd275573da6dcbef563a0bca6b27646466225b3f4127ee1a70193ae4c6c"\n\n[[decode]]\nid = "tx"\ndecoder = "uart"\nversion = 1\ninputs = { line = "TX" }\nsettings = { baud = 115200 }\n';
+    await page.route(/\/uart\.annotations\.toml$/, (route) => (route.request().isNavigationRequest() ? route.continue() : route.fulfill({ contentType: "application/toml", body: toml })));
+    await page.goto(`${SITE}open.html?src=../../fixtures/uart.tickwave&annotations=../../fixtures/uart.annotations.toml`);
+    await viewReady(page);
+    const view = page.locator("tickwave-view");
+    const bauds = () => view.evaluate((v) => (v as unknown as { decoders: { settings: { baud?: number } }[] }).decoders.map((d) => d.settings.baud));
+    await expect.poll(bauds).toEqual([115_200]);
+    const set = async (baud: string) => {
+      await view.locator(".track-name > button.name").and(view.getByRole("button", { name: "UART", exact: true })).click();
+      const form = view.locator("dialog.decoder-dialog");
+      await form.getByRole("textbox", { name: "Baud rate", exact: true }).fill(baud);
+      await form.getByRole("button", { name: "Save", exact: true }).click();
+    };
+    await set("57600");
+    await expect.poll(bauds).toEqual([57_600]);
+    await fromPageMenu(page, "stage", "Discard the changes");
+    await expect.poll(bauds).toEqual([115_200]);
+    await expect(page.locator("#save")).toBeHidden();
+    // Saved since, they are what a later discard keeps.
+    await set("57600");
+    await expect.poll(bauds).toEqual([57_600]);
+    await Promise.all([page.waitForEvent("download"), page.locator("#save").click()]);
+    await expect(page.locator("#save")).toBeHidden();
+    await addNote(view, "Mine");
+    await fromPageMenu(page, "stage", "Discard the changes");
+    await expect(noted(view)).toHaveText("0");
+    await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
+    expect(await bauds()).toEqual([57_600]);
+    await expect(page.locator("#save")).toBeHidden();
   });
 });

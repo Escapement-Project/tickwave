@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
 import type { TickwaveView } from "../src/elements/view.ts";
+import { rowNames } from "./rows.ts";
 
 interface Files {
   recording: string;
@@ -79,7 +80,8 @@ for (const row of rows) {
       await expect.poll(() => view.evaluate((v) => (v as TickwaveView).window)).toEqual({ start, end });
       // The rows it has, by their names; the rest it says it lacks.
       const unknown = channels.filter((c) => /\W/.test(c));
-      for (const name of channels) await expect(view.getByRole("separator", { name: `Height of ${name}`, exact: true })).toHaveCount(unknown.includes(name) ? 0 : 1);
+      const known = channels.filter((c) => !unknown.includes(c));
+      await expect.poll(async () => (await rowNames(view)).filter((name) => channels.includes(name)).sort()).toEqual([...known].sort());
       await expect(view.locator(".notice").first()).toHaveText(unknown.length > 0 ? /verge/ : "");
       if (args.sidecar) expect(asked).toContain(beside(args.sidecar));
     });

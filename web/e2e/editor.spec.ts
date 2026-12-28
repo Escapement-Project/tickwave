@@ -4,8 +4,12 @@
 // ANNOTATIONS.md's layout, not taken from the editor. writing.spec.ts has the form itself.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { addNote, channel, editNote, ends, form, id, kind, label, press, put, text, typeEnd, wrong } from "./note.ts";
+import { join } from "node:path";
+import { facts, sendFile } from "./corner.ts";
+import { notesBeside } from "./lists.ts";
+import { channel, editNote, ends, form, id, kind, label, noteButton, press, put, text, typeEnd, wrong } from "./note.ts";
 import { flag } from "./measures.ts";
 import { details } from "./shelf.ts";
 
@@ -23,7 +27,7 @@ async function viewReady(page: Page): Promise<Locator> {
 
 /** Drags along the time axis from `from` to `to`, as fractions of the plot's width. */
 async function select(page: Page, view: Locator, from: number, to: number): Promise<void> {
-  const box = (await view.locator(".plot canvas").boundingBox())!;
+  const box = (await view.locator(".plot .drawing").boundingBox())!;
   const y = box.y + 12;
   await page.mouse.move(box.x + box.width * from, y);
   await page.mouse.down();
@@ -57,8 +61,9 @@ async function laneLabel(page: Page, view: Locator): Promise<[number, number]> {
   return [x, y];
 }
 
+/** The sidecar as Save gives it, for a recording by its address. */
 async function download(page: Page): Promise<{ name: string; text: string }> {
-  const [d] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download the sidecar" }).click()]);
+  const [d] = await Promise.all([page.waitForEvent("download"), page.locator("#save").click()]);
   return { name: d.suggestedFilename(), text: readFileSync((await d.path())!, "utf8") };
 }
 
@@ -72,7 +77,7 @@ async function arriving(page: Page): Promise<() => Promise<number>> {
     await route.continue();
   });
   await page.goto(IDENTIFY);
-  await expect(page.locator("#edit")).toBeVisible();
+  await expect(page.locator("#name")).toBeVisible();
   // After the page's own listener, which it adds with the view.
   await page.locator("tickwave-view").evaluate((v) => {
     const w = window as unknown as { arrived: Promise<number> };
@@ -87,15 +92,14 @@ async function arriving(page: Page): Promise<() => Promise<number>> {
 /** Longer than a smooth scroll into sight takes in either browser. */
 const SCROLLED = 800;
 
-test("a press held on Edit annotations as the recording arrives is taken: the page holds still under it", async ({ page }) => {
+test("a press held on the recording's name as the recording arrives is taken: the page holds still under it", async ({ page }) => {
   const arrive = await arriving(page);
-  const edit = page.locator("#edit");
-  await edit.hover();
+  await page.locator("#name").hover();
   await page.mouse.down();
   await arrive();
   await page.waitForTimeout(SCROLLED);
   await page.mouse.up();
-  await expect(edit).toHaveAccessibleName("Stop editing");
+  await expect(page.locator("#about")).toBeVisible();
 });
 
 test("a recording comes into sight in one step as it arrives, so a press after it lands where it was aimed", async ({ page }) => {
@@ -111,7 +115,7 @@ test("a recording comes into sight in one step as it arrives, so a press after i
 test("a new annotation covers the span between the cursors, whichever is first", async ({ page }) => {
   await page.goto(IDENTIFY);
   const view = await viewReady(page);
-  await page.locator("#edit").click();
+  await notesBeside(page);
   await expect(page.locator("#notes .pick").first()).toBeVisible();
   const cursors = () => view.evaluate((v) => (v as unknown as { cursors: { a: number | null; b: number | null } }).cursors);
   const box = (await view.locator(".plot").boundingBox())!;
@@ -122,25 +126,23 @@ test("a new annotation covers the span between the cursors, whichever is first",
   await expect.poll(async () => (await cursors()).b).not.toBeNull();
   const { a, b } = await cursors();
   expect(b!).toBeLessThan(a!);
-  await page.getByRole("button", { name: "New annotation" }).click();
+  await noteButton(view).click();
   await expect(ends(view)).toHaveText(`${ms(b!)} to ${ms(a!)}`);
 });
 
 test("a new annotation from A to B goes at the end of the sidecar, which keeps every byte it had", async ({ page }) => {
   await page.goto(IDENTIFY);
   const view = await viewReady(page);
-  const edit = page.locator("#edit");
-  const where = await at(edit);
-  await edit.click();
-  await expect(edit).toHaveAccessibleName("Stop editing");
-  await expect(page.locator("#editor")).toBeVisible();
-  expect(await at(edit)).toEqual(where);
+  const name = page.locator("#name");
+  const where = await at(name);
+  await notesBeside(page);
+  expect(await at(name)).toEqual(where);
   // The sidecar's own annotations, in its order: the hand-written file's first.
   await expect(page.locator("#notes .pick .what").first()).toHaveText(/^first-wait/);
 
   await select(page, view, 0.3, 0.6);
   const span = await view.evaluate((v) => (v as unknown as { selection: { start: number; end: number } }).selection);
-  await page.getByRole("button", { name: "New annotation" }).click();
+  await noteButton(view).click();
   await expect(ends(view)).toHaveText(`${ms(span.start)} to ${ms(span.end)}`);
   await label(view).fill("A burst of clocks");
   await press(view, "more").click();
@@ -148,18 +150,22 @@ test("a new annotation from A to B goes at the end of the sidecar, which keeps e
   await put(view);
   await expect(details(view).locator(".heading")).toHaveText("A burst of clocks");
   await expect(page.locator("#notes .pick .what", { hasText: "a-burst-of-clocks" })).toHaveCount(1);
-  await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
+  await expect(page.locator("#save")).toHaveAttribute("title", "Save the notes and decoders as identify-swd.annotations.toml");
+  await expect(page.locator("#edit-state")).toHaveText("");
 
   const table = `\n[[annotation]]\nid = "a-burst-of-clocks"\nstart = "${ms(span.start)}"\nend = "${ms(span.end)}"\nlabel = "A burst of clocks"\n`;
   expect(await handed(view)).toBe(SIDECAR + table);
   const saved = await download(page);
   expect(saved).toEqual({ name: "identify-swd.annotations.toml", text: SIDECAR + table });
-  await expect(page.locator("#edit-state")).toHaveText("Downloaded identify-swd.annotations.toml");
-  // The next change says so again.
+  await expect(page.locator("#edit-state")).toHaveText("Saved");
+  await expect(page.locator("#edit-state")).toHaveAttribute("title", "Downloaded identify-swd.annotations.toml");
+  await expect(page.locator("#save")).toBeHidden();
+  // The next change brings Save back.
   await editNote(page, view, "a-burst-of-clocks");
   await label(view).fill("A burst of clocks, then");
   await put(view);
-  await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
+  await expect(page.locator("#save")).toBeVisible();
+  await expect(page.locator("#edit-state")).toHaveText("");
 });
 
 test("a note the page takes after the reader has moved on leaves the focus where they went; one taken while they stay on the card focuses that", async ({ page }) => {
@@ -185,10 +191,10 @@ test("a note the page takes after the reader has moved on leaves the focus where
   const focused = () => view.evaluate((v) => (document.activeElement === v ? (v.shadowRoot!.activeElement as HTMLElement).className : null));
   await page.goto(IDENTIFY);
   const view = await viewReady(page);
-  await page.locator("#edit").click();
+  await notesBeside(page);
   await expect(page.locator("#notes .pick").first()).toBeVisible();
   await select(page, view, 0.3, 0.6);
-  await page.getByRole("button", { name: "New annotation" }).click();
+  await noteButton(view).click();
   await label(view).fill("A burst of clocks");
   // Add, then on to the plot before the page has taken the note.
   await hold();
@@ -234,11 +240,11 @@ test("changes pressed one straight after another are all made, each to the note 
 test("Add pressed twice adds one annotation, and refuses nothing", async ({ page }) => {
   await page.goto(IDENTIFY);
   const view = await viewReady(page);
-  await page.locator("#edit").click();
+  await notesBeside(page);
   await select(page, view, 0.3, 0.6);
   await expect(page.locator("#notes li")).not.toHaveCount(0);
   const notes = await page.locator("#notes li").count();
-  await page.getByRole("button", { name: "New annotation" }).click();
+  await noteButton(view).click();
   await label(view).fill("Pressed twice");
   await press(view, "add").evaluate((b) => {
     (b as HTMLElement).click();
@@ -252,25 +258,26 @@ test("Add pressed twice adds one annotation, and refuses nothing", async ({ page
   await expect(details(view).locator(".heading")).toHaveText("Pressed twice");
 });
 
-test("on a recording with no sidecar, the lane the editor adds takes a click as a row does, placing cursor A, and the state says the new sidecar isn't saved yet until its first save", async ({ page }) => {
+test("on a recording with no sidecar, the lane a note adds takes a click as a row does, placing cursor A, and what holds nothing is nothing to save", async ({ page }) => {
   await page.goto(`${SITE}open.html?src=fixtures/identify-swd.tickwave`);
   const view = await viewReady(page);
-  await page.locator("#edit").click();
-  const state = page.locator("#edit-state");
-  await expect(state).toHaveText("New sidecar, not saved yet");
+  await noteButton(view).click();
+  await expect(form(view)).toBeVisible();
+  await expect(page.locator("#save")).toBeHidden();
   // The lane under the axis, empty: a click there places cursor A.
   const box = (await view.locator(".plot").boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + 30);
   await expect(flag(view, "a")).toBeVisible();
   await select(page, view, 0.3, 0.6);
-  await addNote(page, view, "A burst of clocks");
-  await expect(state).toHaveText("New sidecar, not saved yet");
+  await label(view).fill("A burst of clocks");
+  await put(view);
+  await expect(page.locator("#save")).toBeVisible();
   await download(page);
-  await expect(state).toHaveText("Downloaded identify-swd.annotations.toml");
+  await expect(page.locator("#save")).toBeHidden();
   await editNote(page, view, "a-burst-of-clocks");
   await label(view).fill("Clocks");
   await put(view);
-  await expect(state).toHaveText("Changes not saved");
+  await expect(page.locator("#save")).toBeVisible();
 });
 
 test("the form offers the roles the sidecar declares; an id that breaks a rule is refused on the card, the sidecar staying as it was", async ({ page }) => {
@@ -286,7 +293,7 @@ test("the form offers the roles the sidecar declares; an id that breaks a rule i
   await expect(wrong(view).locator("div").first()).toHaveText(/^(The sidecar wouldn't check with that change:|That change can't be made: )/);
   await expect(label(view)).toBeFocused();
   expect(await handed(view)).toBe(SIDECAR);
-  await expect(page.locator("#edit-state")).toHaveText("");
+  await expect(page.locator("#save")).toBeHidden();
   await id(view).fill("attach");
   await press(view, "paint target").click();
   await expect(press(view, "paint target")).toHaveAttribute("aria-pressed", "true");
@@ -310,7 +317,7 @@ async function openEvery(page: Page): Promise<Locator> {
   await page.route("**/fixtures/every.gen.jsonl", (route) => route.fulfill({ body: EVERY_GENERATED, contentType: "application/jsonl" }));
   await page.goto(`${SITE}open.html?src=../../fixtures/unavailable.tickwave&annotations=fixtures/every.annotations.toml`);
   const view = await viewReady(page);
-  await page.locator("#edit").click();
+  await notesBeside(page);
   await expect(page.locator("#notes li")).toHaveCount(4);
   return view;
 }
@@ -364,7 +371,7 @@ test("a change to one field of an annotation leaves every other as the file has 
 test("a generator's annotation is read, not edited, and a note on it adds a hand-written one that refers to it", async ({ page }) => {
   await page.goto(IDENTIFY);
   const view = await viewReady(page);
-  await page.locator("#edit").click();
+  await notesBeside(page);
   const pick = page.locator("#notes .pick", { hasText: "from swd" }).first();
   const [of, , says] = (await pick.locator(".what").textContent())!.split(" · ");
   await pick.click();
@@ -391,16 +398,13 @@ test("a recording with no sidecar starts one, and its annotation lane is there b
   // The lane goes in over the rows.
   const rows = async () => (await view.locator(".plot > .scale").first().boundingBox())!.y;
   const before = await rows();
-  await page.locator("#edit").click();
-  await expect(page.locator("#editor")).toBeVisible();
-  await expect(page.locator("#notes li")).toHaveCount(0);
-  const withLane = await rows();
-  expect(withLane).toBeGreaterThan(before);
-
   // A point at cursor A, which Enter places at the middle of the view.
   await plot.focus();
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "New annotation" }).click();
+  await noteButton(view).click();
+  await expect(form(view)).toBeVisible();
+  await expect.poll(rows).toBeGreaterThan(before);
+  const withLane = await rows();
   const start = (await ends(view).textContent())!;
   expect(start).toMatch(/^\d+(\.\d+)?\s(s|ms|µs|ns)$/);
   await label(view).fill("A write");
@@ -409,7 +413,7 @@ test("a recording with no sidecar starts one, and its annotation lane is there b
   // Firefox's box can be off by 2^-15 px from one measure to the next; a lane is whole pixels.
   expect(await rows()).toBeCloseTo(withLane, 2);
 
-  const contentId = await page.locator("#facts dd").last().textContent();
+  const contentId = (await facts(page))["Content id"];
   expect(await download(page)).toEqual({
     name: "session50-cut.annotations.toml",
     text: `format = "tickwave-annotations/1"\nrecording = "session50-cut.tickwave"\nrecording_id = "${contentId}"\n\n[[annotation]]\nid = "a-write"\nstart = "${start.replace("\u00a0", " ")}"\nlabel = "A write"\n`,
@@ -436,7 +440,6 @@ test("the view says where its cursors are, in ticks and as times, and which anno
   expect(await detail()).toEqual({ a: null, b: null, aTime: null, bTime: null });
 
   // A label in the lane at the plot's top: where the pointer turns to a hand.
-  await page.locator("#edit").click();
   const [x, y] = await laneLabel(page, view);
   await next("tickwave-annotation");
   await page.mouse.click(x, y);
@@ -480,7 +483,8 @@ test("a note changed before the page has read the sidecar goes in once it has", 
 test("a sidecar's text handed in before the view has loaded is the one it shows", async ({ page }) => {
   await page.goto(`${SITE}open.html`);
   const count = await page.evaluate(async (id) => {
-    const view = document.createElement("tickwave-view") as HTMLElement & { annotationsText: string | null };
+    const view = document.createElement("tickwave-view") as HTMLElement & { annotationsText: string | null; editor: boolean };
+    view.editor = true;
     view.annotationsText = `format = "tickwave-annotations/1"\nrecording_id = "${id}"\n\n[[annotation]]\nid = "one"\nstart = "1 ms"\nkind = "mark"\n`;
     view.setAttribute("src", "fixtures/identify-swd.tickwave");
     view.setAttribute("annotations", "fixtures/identify-swd.annotations.toml");
@@ -503,14 +507,15 @@ test("served by tickwave open, the sidecar is saved in place, over the version r
   });
   await page.goto(`${IDENTIFY}&local&save=fixtures/identify-swd.annotations.toml`);
   const view = await viewReady(page);
-  const save = page.getByRole("button", { name: "Save the sidecar" });
+  const save = page.locator("#save");
   await editNote(page, view, "attach");
-  await expect(page.locator("#sidecar-name")).toHaveText("to identify-swd.annotations.toml, beside the recording");
   await label(view).fill("Attaching");
   await put(view);
-  await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
+  await expect(save).toHaveAttribute("title", "Save the notes and decoders to identify-swd.annotations.toml, beside the recording");
   await save.click();
-  await expect(page.locator("#edit-state")).toHaveText("Saved identify-swd.annotations.toml");
+  await expect(page.locator("#edit-state")).toHaveText("Saved");
+  await expect(page.locator("#edit-state")).toHaveAttribute("title", "Saved identify-swd.annotations.toml");
+  await expect(save).toBeHidden();
   expect(puts[0].headers["content-type"]).toBe("application/toml");
   expect(puts[0].headers["if-match"]).toBe('"read"');
   expect(puts[0].body).toBe(await handed(view));
@@ -520,9 +525,23 @@ test("served by tickwave open, the sidecar is saved in place, over the version r
   await label(view).fill("Attaching again");
   await put(view);
   await save.click();
-  await expect(page.locator("#editor-problem")).toContainText("identify-swd.annotations.toml changed on disk since this page read it, so it wasn't saved over.");
+  await expect(page.locator("#problem")).toContainText("identify-swd.annotations.toml changed on disk since this page read it, so it wasn't saved over.");
   expect(puts[1].headers["if-match"]).toBe('"first"');
-  await expect(page.locator("#edit-state")).toHaveText("Changes not saved");
+  await expect(save).toBeVisible();
+});
+
+test("served by tickwave open, a file sent has what isn't saved, which stays to save beside the recording", async ({ page }) => {
+  await page.goto(`${IDENTIFY}&local&save=fixtures/identify-swd.annotations.toml`);
+  const view = await viewReady(page);
+  await editNote(page, view, "attach");
+  await label(view).fill("Attaching");
+  await put(view);
+  await expect(page.locator("#save")).toBeVisible();
+  const [d] = await Promise.all([page.waitForEvent("download"), sendFile(page)]);
+  const sent = join(test.info().outputDir, "sent.tickwave");
+  await d.saveAs(sent);
+  expect(execFileSync(process.execPath, ["scripts/bundled.ts", sent, "identify-swd.annotations.toml"], { encoding: "utf8" })).toContain('label = "Attaching"\n');
+  await expect(page.locator("#save")).toBeVisible();
 });
 
 // decoding.bundle.tickwave bundles identify-swd's sidecar, which includes its decoder's
@@ -569,7 +588,7 @@ for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(IDENTIFY);
     await viewReady(page);
-    await page.locator("#edit").click();
+    await notesBeside(page);
     await expect(page.locator("#notes .move").nth(1)).toBeVisible();
     const cramped = await page.locator("#notes li").evaluateAll((all) =>
       all.filter((li) => {

@@ -609,6 +609,10 @@ pub struct Host {
     pub cursors: Option<crate::Cursors>,
     /// Whether an answer holds the statistics from one to the other (`Graph::cursor_statistics`).
     pub cursor_statistics: bool,
+    /// Whether a click on the rows places one (`Graph::cursor_clicks`).
+    pub cursor_clicks: bool,
+    /// Whether any drag on the rows sets both (`Graph::drag_sets_cursors`).
+    pub drag_sets_cursors: bool,
     /// What stands beside their flags, where a test asks for it (`Graph::cursor_tools`).
     pub tools: Option<crate::CursorTools>,
     /// The host's own menu presses the scissors there in the next frame (`Graph::press_scissors`).
@@ -743,6 +747,8 @@ pub fn harness_sized(
         probe: true,
         cursors: None,
         cursor_statistics: false,
+        cursor_clicks: true,
+        drag_sets_cursors: false,
         tools: None,
         scissors: false,
         pressed: Vec::new(),
@@ -836,6 +842,12 @@ pub fn harness_sized(
             }
             if let Some(cursors) = &mut host.cursors {
                 graph = graph.cursors(cursors);
+            }
+            if !host.cursor_clicks {
+                graph = graph.cursor_clicks(false);
+            }
+            if host.drag_sets_cursors {
+                graph = graph.drag_sets_cursors(true);
             }
             if host.cursor_statistics {
                 graph = graph.cursor_statistics(true);

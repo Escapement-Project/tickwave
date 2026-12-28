@@ -1477,7 +1477,7 @@ impl Widget for DecodedGraph<'_> {
                         .names(names)
                         .marked(cursors)
                         .show(ui, room);
-                    state.jump = asks.time.or(state.jump.take());
+                    state.jump = asks.window.or(asks.time).or(state.jump.take());
                 }
                 ui.advance_cursor_after_rect(room.shelf.union(room.foot));
                 response

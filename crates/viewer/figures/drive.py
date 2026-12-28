@@ -12,12 +12,12 @@
 and gone quiet, each gesture sends 40 inputs with xdotool, 300 ms apart, and the timing log gives
 each input's latency, from just before xdotool runs to the end of the first frame that draws a
 change (the window for the wheel and the arrows, a trace's values for the scale), and each frame's
-CPU time while the gestures run. `select` and `cursors` time a read of the Measurements panel,
+CPU time while the gestures run. `select` and `cursors` time a read of the list A to B, open,
 `--repeats` times each: from the end of a Shift-drag across the first row, or from B's
-click with A at the plot's other end, to the end of the first frame whose lines no longer wait,
-with each frame's CPU time while the read runs. `--measured` opens the panel and reads a selection,
-A and B before the other gestures; B's click leaves the plot the keys, so the wheel and the arrows
-then press nothing.
+click with A at the plot's other end, to the end of the first frame whose rows no longer wait,
+with each frame's CPU time while the read runs. `--measured` opens the list and has it read before
+the other gestures; B's click leaves the plot the keys, so the wheel and the arrows then press
+nothing.
 
 `followed` runs the egui demo's `--replay` on RECORDING, writing it again at its own pace with the
 window following, frames held to 60 a second, for S seconds (30 by default), and gives each frame's
@@ -31,6 +31,7 @@ import argparse
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import time
@@ -41,6 +42,8 @@ WIDTH, HEIGHT = 1440, 900
 ZOOM = ("keydown", "ctrl", "click")
 GAP = 0.3
 INPUTS = 40
+# The share of the plot a stretch goes to: Xvfb's pointer may go no further than 1,280 pixels.
+FAR = 0.9
 GESTURES = ("wheel", "arrows", "scale", "select", "cursors")
 # How long the viewer's window has to appear.
 WINDOW_S = 30
@@ -115,7 +118,7 @@ def frames(log: pathlib.Path) -> list[dict]:
         layout, _, read = rest.partition(" ; ")
         began, ended, cpu, *drawn = head.split(" ")
         window = drawn[0] if drawn else ""
-        # With the Measurements panel open: its lines waiting for a read, and its lines.
+        # With the list A to B open: its rows waiting for a read, and its rows.
         waiting, lines = map(int, read.split(" ")) if read else (0, 0)
         out.append(
             {
@@ -213,14 +216,14 @@ def read_done(
     alive,
     pending: bool = False,
 ) -> tuple[list[dict], int | None]:
-    """The frames, and the index of the first frame after `sent` whose panel lines no longer wait,
-    after one that did; None where none did within `within_s`. With `pending`, lines waiting in
+    """The frames, and the index of the first frame after `sent` whose list's rows no longer wait,
+    after one that did; None where none did within `within_s`. With `pending`, rows waiting in
     the last frame before `sent` count as ones that did, and where none waited then or in the
-    second after it, the lines shown having been read before `sent`, the index is -1. `alive`
+    second after it, the rows shown having been read before `sent`, the index is -1. `alive`
     stops the run where the viewer has exited."""
     deadline = time.monotonic() + within_s
     while time.monotonic() < deadline:
-        alive("the Measurements panel's read")
+        alive("the list's read")
         f = frames(log)
         before = [fr for fr in f if fr["began"] <= sent]
         waited = pending and bool(before) and before[-1]["waiting"] > 0
@@ -239,8 +242,8 @@ def read_done(
 
 
 def drag_select(env, y: int, a: int, b: int) -> int:
-    """A Shift-drag at height `y` on the plot from x `a` to `b`, which selects the span it
-    crosses; the time just before its release."""
+    """A Shift-drag at height `y` on the plot from x `a` to `b`, which sets A and B there; the time
+    just before its release."""
     xdo(env, "mousemove", a, y)
     time.sleep(GAP)
     xdo(env, "keydown", "shift")
@@ -262,16 +265,17 @@ def vm_hwm_kib(pid: int) -> int | None:
 
 
 def viewer(args):
-    out = pathlib.Path(args.out)
+    # The settings' folder is in it, and one that isn't absolute is passed over.
+    out = pathlib.Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     log = out / f"{args.name}.frames"
     gestures = args.gestures.split(",")
+    # The viewer would open the recording as the last run left it, its list open.
+    shutil.rmtree(out / "config", ignore_errors=True)
     summary = {"recording": args.recording, "scaling_max_freq": max_freq()}
     with Xvfb() as x:
         env = x.env(out)
         env["TICKWAVE_FIGURES"] = str(log)
-        if args.measured or {"select", "cursors"} & set(gestures):
-            env["TICKWAVE_FIGURES_MEASUREMENTS"] = "1"
         # Of its own: a window open on this machine would take the recording.
         cmd = [args.viewer, "--new-window", args.recording]
         if args.sidecar:
@@ -294,7 +298,7 @@ def viewer(args):
             # The first row's scale, in the names column: a tree from before the graph gave its
             # scales says nowhere where they lie, so the same point serves both.
             scale = (int(x0 - 30), int(top + 40))
-            # The first row, under the graph's top.
+            # In the first row.
             row_y = int(top + min(14, (foot - top) / 4))
 
             def across(share: float) -> int:
@@ -302,8 +306,13 @@ def viewer(args):
 
             summary["layout"] = layout
             results = {}
-            if args.measured:
+            if args.measured or {"select", "cursors"} & set(gestures):
+                # The list opens with a cursor placed, and stays open while there is one.
                 drag_select(env, row_y, across(0.2), across(0.8))
+                time.sleep(GAP)
+                xdo(env, "key", "m")
+                time.sleep(1.0)
+            if args.measured:
                 for share in (0.3, 0.7):
                     xdo(env, "mousemove", across(share), row_y)
                     xdo(env, "click", 1)
@@ -314,17 +323,16 @@ def viewer(args):
             for g in gestures:
                 if g in ("select", "cursors"):
                     reads, cpu, unread, before = [], [], 0, 0
-                    for _ in range(args.repeats):
-                        xdo(env, "key", "Escape")
-                        time.sleep(1.0)
+                    for k in range(args.repeats):
                         if g == "select":
-                            sent = drag_select(env, row_y, across(0.01), across(0.99))
+                            # Of the last stretch again, nothing would be read.
+                            sent = drag_select(env, row_y, across(0.01), across(FAR - 0.01 * k))
                         else:
                             xdo(env, "mousemove", across(0.01), row_y)
                             xdo(env, "click", 1)
                             read_done(log, time.monotonic_ns() - 500_000_000, 120, alive)
                             time.sleep(1.0)
-                            xdo(env, "mousemove", across(0.99), row_y)
+                            xdo(env, "mousemove", across(FAR), row_y)
                             sent = time.monotonic_ns()
                             xdo(env, "click", 1)
                         # A drag's moves read each span they select, so the last one may be read,
@@ -487,7 +495,7 @@ def main():
     v.add_argument(
         "--gestures", default="wheel,arrows,scale", help=f"of {', '.join(GESTURES)}, by commas"
     )
-    v.add_argument("--measured", action="store_true", help="read a selection, A and B first")
+    v.add_argument("--measured", action="store_true", help="open the list A to B first")
     v.add_argument("--repeats", type=int, default=5, help="reads for select and cursors")
     v.add_argument("--name", default="run")
     v.add_argument(

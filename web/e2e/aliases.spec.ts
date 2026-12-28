@@ -195,7 +195,7 @@ test.describe("a view", () => {
   });
 
   test("steps through aliases with the annotations, and window= and show() bring one into view", async ({ page }) => {
-    await open(page, `view&window=late-read`);
+    await open(page, `view&editor&window=late-read`);
     const view = page.locator("#v");
     await settled(view);
     // Opened while the pass was behind it, at its anchor, which its item holds.
@@ -855,23 +855,21 @@ test.describe("a decoded item cited directly", () => {
     // Another to it, its own recording's reads held 2 s, removed once it has asked for them.
     const t = tag();
     await page.evaluate(
-      async ([src, cited]) => {
+      ([src, cited]) => {
         const r = Object.assign(document.createElement("tickwave-ref"), { textContent: "gone" });
         for (const [k, v] of [["for", "v"], ["src", src], ["annotation", cited]]) r.setAttribute(k, v);
         document.body.append(r);
         (window as unknown as { gone: HTMLElement }).gone = r;
-        await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
-        r.remove();
       },
       [`/${RECORD}?tag=${t}&after=0&stall=2000`, CITED],
     );
+    const log = new URL(`/__log?tag=${t}`, page.url()).href;
+    const reads = async () => (await (await fetch(log)).json()) as { status: number }[];
+    await expect.poll(async () => (await reads()).length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await page.evaluate(() => (window as unknown as { gone: HTMLElement }).gone.remove());
     // Its reads answered, its prefetch lands off the page: described by its citation alone, as
     // nothing on the page follows the view for it.
-    const log = new URL(`/__log?tag=${t}`, page.url()).href;
-    await expect.poll(async () => {
-      const reads = (await (await fetch(log)).json()) as { status: number }[];
-      return reads.length > 0 && reads.every((r) => r.status !== 0);
-    }, { timeout: 15_000 }).toBe(true);
+    await expect.poll(async () => (await reads()).every((r) => r.status !== 0), { timeout: 15_000 }).toBe(true);
     await page.waitForTimeout(1000);
     expect(await page.evaluate(() => (window as unknown as { gone: HTMLElement }).gone.getAttribute("aria-description"))).toBe(CITED);
   });

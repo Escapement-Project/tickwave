@@ -9,6 +9,7 @@
   ?tag=   appended to the recording's URL, so the server's log can tell this page's requests apart
   ?annotations=  a sidecar, relative to web/
   ?open   open the view; otherwise it stays collapsed
+  ?editor give the view the full tools, as the Open page does; otherwise it is for reading
   ?window=  the view's window attribute
   ?channels=, ?series=, ?values=, ?persistence=, ?wheel=  the view's attributes of those names
   ?download  the view's download attribute; ?title= a title slotted over the recording's
@@ -29,6 +30,7 @@ const served = new URLSearchParams([...q].filter(([k]) => ["tag", "after", "unti
 const src = `${q.get("site") ? `${q.get("site")}/` : "../../"}${q.get("src") ?? "fixtures/identify-swd.tickwave"}${served.size > 0 ? `?${served}` : ""}`;
 const view = document.createElement("tickwave-view");
 view.id = "v";
+if (q.has("editor")) view.editor = true;
 view.setAttribute("src", src);
 if (q.get("annotations")) view.setAttribute("annotations", `../../${q.get("annotations")}`);
 if (q.has("open")) view.setAttribute("open", "");

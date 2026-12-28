@@ -1,10 +1,9 @@
-// Decoders from WASM modules a reader loads from "Add decoder…", on e2e/pages/view.html: what the
+// Decoders from WASM modules a reader loads from the list under the rows, on e2e/pages/view.html: what the
 // list then offers, a module that gives none, and a recording whose sidecar names a decoder of one.
 // The module is tickwave's own decoders under names of its own, built as external.spec.ts says.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
-import { fromMenu } from "./menus.ts";
 import { count, entry, openList } from "./shelf.ts";
 
 const MODULE = "../crates/external/decoders/reference/target/wasm32-unknown-unknown/release/reference.wasm";
@@ -21,7 +20,7 @@ const notice = (view: Locator) => view.locator(".notice");
 async function open(page: Page, query = ""): Promise<Locator> {
   // Firefox opens a chooser of its own where nothing listens, and none after it.
   page.on("filechooser", () => {});
-  await page.goto(`/e2e/pages/view.html?open&src=${SRC}${query}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=${SRC}${query}`);
   const view = page.locator("#v");
   await page.waitForFunction(() => customElements.get("tickwave-view") !== undefined);
   await settled(view);
@@ -31,7 +30,7 @@ async function open(page: Page, query = ""): Promise<Locator> {
 const settled = (view: Locator) => view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
 
 async function openAdd(view: Locator): Promise<void> {
-  await fromMenu(view, "toolbar", "Add decoder…");
+  await view.locator('[part~="add-row"]').click();
   await expect(dialog(view).locator("input.find")).toBeFocused();
 }
 

@@ -1,4 +1,4 @@
-// The Open page's address with a recording in it: what the page's own address and Share's link name,
+// The Open page's address with a recording in it: what the page's own address and Send's link name,
 // and the native viewer's Open in the browser, held to the same rows of testdata/view/link.json.
 
 /** What an address of the Open page names, each by its name there. */

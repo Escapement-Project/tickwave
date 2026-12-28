@@ -3,6 +3,7 @@
 // cursors.spec.ts, what the strip draws in test/whole.test.ts.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { menuButton } from "./menus.ts";
 
 const VIEW = "/e2e/pages/view.html";
 type Window = { start: number; end: number };
@@ -13,7 +14,7 @@ const shown = (view: Locator) => view.evaluate((v) => (v as View).window);
 
 /** A view of the clock's recording, `length` ticks long, on the window given in parts of it. */
 async function open(page: Page, [from, to] = [0.4, 0.6], query = ""): Promise<{ view: Locator; strip: Locator; length: number }> {
-  await page.goto(`${VIEW}?open${query}`);
+  await page.goto(`${VIEW}?open&editor${query}`);
   const view = page.locator("#v");
   await settled(view);
   const length = (await shown(view)).end;
@@ -81,10 +82,10 @@ test("a press beside the window brings it there and goes on as a drag", async ({
   await shows(view, length, 0.5, 1);
 });
 
-test("the strip is one Tab stop, whose keys move the window and zoom it, and which says what it shows", async ({ page }) => {
+test("the strip is one Tab stop after the corner's, whose keys move the window and zoom it, and which says what it shows", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const { view, strip, length } = await open(page);
-  await view.locator(".whole").focus();
+  await menuButton(view, "corner").focus();
   await page.keyboard.press("Tab");
   await expect(strip).toBeFocused();
   await page.keyboard.press("ArrowRight");
@@ -173,18 +174,109 @@ test("back goes to the windows the view rested on and forward again, by button a
   await shows(view, length, 0, 1);
 });
 
-test("the strip keeps in sight under the toolbar with the axis under it, while the page takes the rows by", async ({ page }) => {
-  const { view, strip } = await open(page, [0.4, 0.6], "&wheel=zoom&style=display:block");
-  await page.evaluate(() => (document.getElementById("spacer")!.style.height = "300px"));
-  await view.locator('[part="row-handle"]').first().focus();
-  await page.keyboard.press("End");
-  await page.evaluate(() => scrollTo(0, 520));
-  await expect(view.locator(".kept-axis canvas")).toBeVisible();
-  const foot = async (l: Locator) => l.evaluate((e) => e.getBoundingClientRect().bottom);
-  const top = async (l: Locator) => l.evaluate((e) => e.getBoundingClientRect().top);
-  expect(Math.abs((await top(strip)) - (await foot(view.locator(".toolbar"))))).toBeLessThan(1);
-  expect(Math.abs((await top(view.locator(".kept-axis canvas"))) - (await foot(view.locator(".over"))))).toBeLessThan(1);
+/** `sel` of the view, in the window. */
+const rectOf = (view: Locator, sel: string) => view.evaluate((v, s) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect().toJSON() as DOMRect, sel);
+/** Eight rows, whose page can scroll on past them, `style` on their view. */
+async function onPage(page: Page, style: string): Promise<Locator> {
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await page.goto(`${VIEW}?open&editor&src=fixtures/octal.tickwave&wheel=zoom&style=${encodeURIComponent(`margin-bottom: 1500px; ${style}`)}`);
+  const view = page.locator("#v");
+  await settled(view);
+  return view;
+}
+const scrollPage = (page: Page, by: number) =>
+  page.evaluate(async (by) => {
+    scrollBy(0, by);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  }, by);
+
+for (const [width, over] of [
+  [1280, "all of it with the corner beside it"],
+  [390, "the corner's line over it gone with the page"],
+] as const)
+  test(`at ${width}, the strip keeps in sight with the axis under it while the page takes the rows by, ${over}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    const { view, strip } = await open(page, [0.4, 0.6], "&wheel=zoom&style=display:block");
+    await page.evaluate(() => (document.getElementById("spacer")!.style.height = "300px"));
+    await view.locator('[part="row-handle"]').first().focus();
+    await page.keyboard.press("End");
+    const [room, stands] = [await rectOf(view, ".over"), await rectOf(view, ".strip")];
+    await scrollPage(page, stands.top + 200);
+    await expect(view.locator(".kept-axis canvas")).toBeVisible();
+    const [kept, at, corner] = [await rectOf(view, ".over"), (await strip.boundingBox())!, await rectOf(view, ".corner")];
+    expect(kept.height).toBe(room.height);
+    expect(at.y).toBeCloseTo(width === 390 ? 0 : stands.top - room.top, 0);
+    if (width === 390) expect(corner.bottom).toBeLessThanOrEqual(0.5);
+    else expect(corner.top).toBeGreaterThanOrEqual(0);
+    expect((await rectOf(view, ".kept-axis canvas")).top).toBeCloseTo(kept.bottom, 0);
+    expect((await rectOf(view, ".plot")).top).toBeLessThan(kept.bottom - 100);
+  });
+
+for (const [offset, px] of [["40px", 40], ["2.5rem", 40], ["none", 0]] as const)
+  test(`--tickwave-toolbar-top: ${offset} stops the strip ${px} px under the window's top while the plot is on screen, and it goes with the plot past its foot`, async ({ page }) => {
+    const view = await onPage(page, `--tickwave-toolbar-top: ${offset}`);
+    const rest = await rectOf(view, ".over");
+    expect(rest.top).not.toBeCloseTo(px, 0);
+    await scrollPage(page, rest.top - px + 100);
+    const kept = await rectOf(view, ".over");
+    expect([kept.top, kept.height]).toEqual([px, rest.height]);
+    expect((await rectOf(view, ".kept-axis canvas")).top).toBeCloseTo(kept.bottom, 0);
+    // The rows' foot 50 px past the strip's: the strip goes with it, hiding none of them.
+    await scrollPage(page, (await rectOf(view, ".scroll")).bottom - kept.bottom + 50);
+    const gone = await rectOf(view, ".over");
+    expect(gone.top).toBeLessThan(px);
+    expect(gone.bottom).toBeLessThanOrEqual((await rectOf(view, ".scroll")).bottom + 0.5);
+    await scrollPage(page, -5000);
+    expect((await rectOf(view, ".over")).top).toBe(rest.top);
+  });
+
+test("what is kept in sight has the viewer's background, as a page sets it, and a hairline under it, there only while rows pass under it", async ({ page }) => {
+  const view = await onPage(page, "--hair: rgb(200, 0, 0)");
+  await page.addStyleTag({ content: "body { background: rgb(250, 250, 250); } #v::part(viewer) { background: rgb(10, 20, 30); }" });
+  // Drawn again, for what the page's styles have changed.
+  await page.setViewportSize({ width: 1200, height: 700 });
+  await settled(view);
+  const kept = view.locator(".kept-axis canvas");
+  await expect(kept).toHaveCount(0);
+  await scrollPage(page, (await rectOf(view, ".over")).top + 100);
+  await expect(kept).toHaveCSS("box-shadow", /rgb\(200, 0, 0\)/);
+  await expect(kept).toHaveCSS("background-color", "rgb(10, 20, 30)");
+  await expect(view.locator(".over")).toHaveCSS("background-color", "rgb(10, 20, 30)");
+  await scrollPage(page, -5000);
+  await expect(kept).toHaveCount(0);
 });
+
+// Narrower than where the recording takes the window, and the page scrolls.
+for (const width of [860, 390])
+  test(`on the Open page at ${width}, the strip stops ${width === 860 ? "under the header" : "at the window's top as the header scrolls away, which comes back over it"}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto("/dist/site/open.html?src=/fixtures/octal.tickwave");
+    const view = page.locator("tickwave-view");
+    await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
+    await settled(view);
+    await page.addStyleTag({ content: "body { padding-bottom: 1500px; }" });
+    const header = () => page.locator("header").evaluate((h) => h.getBoundingClientRect().bottom);
+    // The strip past where it stops, with rows under it: at 390 the header goes away first, on the
+    // page's scroll event, which comes with the next frame.
+    await scrollPage(page, 90);
+    await scrollPage(page, (await rectOf(view, ".strip")).top - (await header()) + 60);
+    await scrollPage(page, 0);
+    const at = () => rectOf(view, ".strip").then((r) => r.top);
+    expect((await rectOf(view, ".plot")).top).toBeLessThan((await rectOf(view, ".over")).bottom - 20);
+    if (width === 860) {
+      expect(await header()).toBeGreaterThan(40);
+      expect((await rectOf(view, ".over")).top).toBeCloseTo(await header(), 0);
+      return;
+    }
+    expect(await header()).toBeLessThanOrEqual(0);
+    expect(await at()).toBeCloseTo(0, 0);
+    // A scroll up brings the header back once the reader has done something, and the strip stays.
+    await page.keyboard.press("Shift");
+    await scrollPage(page, -20);
+    await expect.poll(header).toBeGreaterThan(30);
+    expect(await at()).toBeCloseTo(0, 0);
+    expect(await page.evaluate(() => !!document.elementFromPoint(60, 15)!.closest("header"))).toBe(true);
+  });
 
 test("a window that moves draws neither the recording nor the marks in the strip again", async ({ page }) => {
   const { view } = await open(page);
@@ -219,7 +311,7 @@ test("a finger brings the window to where it taps, and scrolls the page from the
   const page = await context.newPage();
   const { view, strip, length } = await open(page, [0.1, 0.2]);
   // The buttons have no room beside the strip here.
-  await expect(view.locator(".toolbar .moves")).toBeVisible();
+  await expect(view.locator(".corner .moves")).toBeVisible();
   const client = await context.newCDPSession(page);
   const swipe = async ([x, y]: [number, number], dx: number, dy: number) => {
     const touch = (type: string, points: { x: number; y: number }[]) => client.send("Input.dispatchTouchEvent", { type: type as "touchStart", touchPoints: points });
@@ -254,7 +346,7 @@ test("the strip prints as light as it stands on the screen", async ({ page }) =>
 });
 
 test("a persistence view leaves the strip nothing to take hold of", async ({ page }) => {
-  await page.goto(`${VIEW}?open&src=fixtures/persistence.bundle.tickwave`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/persistence.bundle.tickwave`);
   const view = page.locator("#v");
   await settled(view);
   await view.evaluate((v) => (v as unknown as { persistence: string }).persistence = (v as unknown as { persistences: { id: string }[] }).persistences[0].id);
@@ -270,8 +362,8 @@ test("a persistence view leaves the strip nothing to take hold of", async ({ pag
   await expect(view.locator(".flags")).toBeHidden();
 });
 
-test("the strip stands on a persistence view's edges while one shows, and on the timeline's again after", async ({ page }) => {
-  await page.goto(`${VIEW}?open&src=fixtures/persistence.bundle.tickwave`);
+test("a persistence view's plot has the timeline's edges, and the strip stands on them while it shows and after", async ({ page }) => {
+  await page.goto(`${VIEW}?open&editor&src=fixtures/persistence.bundle.tickwave`);
   const view = page.locator("#v");
   await settled(view);
   const show = (which: number | null) =>
@@ -296,8 +388,8 @@ test("the strip stands on a persistence view's edges while one shows, and on the
       }
     return best.map((x) => Math.round(left + (x * width) / c.width));
   });
-  expect(plot[0]).toBeLessThan(timeline[0] - 20);
-  await expect.poll(strip).toEqual([plot, plot]);
+  expect(plot).toEqual(timeline);
+  await expect.poll(strip).toEqual([timeline, timeline]);
   await show(null);
   await expect.poll(strip).toEqual([timeline, timeline]);
 });
@@ -323,7 +415,7 @@ const busy = (view: Locator) =>
 
 test("bursts on quiet lines stand apart in the strip, as they are, where the view opens whole and where it opens zoomed in", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  const src = `${VIEW}?open&src=fixtures/i2c.tickwave`;
+  const src = `${VIEW}?open&editor&src=fixtures/i2c.tickwave`;
   await page.goto(src);
   const view = page.locator("#v");
   await settled(view);
@@ -349,7 +441,7 @@ test("bursts on quiet lines stand apart in the strip, as they are, where the vie
 });
 
 test("a bus's activity stays in the strip when a decoder folds its wires away", async ({ page }) => {
-  await page.goto(`${VIEW}?open&src=fixtures/i2c.tickwave&wheel=zoom`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/i2c.tickwave&wheel=zoom`);
   const view = page.locator("#v");
   await settled(view);
   /** How often the strip changes along a line over its foot, between the ends of its window. */
@@ -376,7 +468,7 @@ test("a bus's activity stays in the strip when a decoder folds its wires away", 
 });
 
 test("every error of the capture stands at the strip's foot, over its decoder's row at the whole recording and wherever the window is", async ({ page }) => {
-  await page.goto(`${VIEW}?open&src=fixtures/i2c.tickwave&wheel=zoom&style=${encodeURIComponent("--fault-fill: rgb(255, 0, 254)")}`);
+  await page.goto(`${VIEW}?open&editor&src=fixtures/i2c.tickwave&wheel=zoom&style=${encodeURIComponent("--fault-fill: rgb(255, 0, 254)")}`);
   const view = page.locator("#v");
   await settled(view);
   /** The stretches of `canvas` with the fault colour in them, CSS px along it. */

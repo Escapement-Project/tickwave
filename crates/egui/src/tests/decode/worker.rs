@@ -8,7 +8,6 @@ use crate::decode::{Chain, Listing};
 use crate::viewer::RETRY;
 use escapement_tickwave_decode::citation;
 use escapement_tickwave_decoders::swd::TURNAROUND;
-use escapement_tickwave_present::decoding::SpanFor;
 use escapement_tickwave_present::decoding::{Hit, SearchFor};
 use escapement_tickwave_present::find::{Match, Query};
 use escapement_tickwave_view::Bytes;
@@ -381,7 +380,7 @@ fn a_frame_waits_for_no_read_of_what_it_asked_for() {
     d.show(window.clone(), 1_400.0, 1e9);
     let window_reads = free_through(&d, &gate, |r| draws(r, &window));
     let list = at[200]..at[230];
-    with(&d, |r| r.list_span(SpanFor::List, 0, list).map(drop)).unwrap();
+    with(&d, |r| r.list_span(0, list).map(drop)).unwrap();
     d.wake();
     let list_reads = free_through(&d, &gate, |r| r.listed() == Some(Listing::Listed));
     let query = Query::parse("read").unwrap();

@@ -2,7 +2,6 @@
 // swd50-cut.tickwave: SWCLK and SWDIO analog, NRST digital.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { fromMenu } from "./menus.ts";
 import { flag } from "./measures.ts";
 
 const VIEW = "/e2e/pages/view.html?open&src=fixtures/swd50-cut.tickwave";
@@ -238,7 +237,7 @@ test("zoomed in, a drag in an analog row moves along the capture and moves its v
   await ready(view);
   const swclk = view.locator(".scale").first();
   // In along the capture first: the whole of it has nowhere to move.
-  await fromMenu(view, "toolbar", /^Zoom in/);
+  await view.locator(".plot").press("ArrowUp");
   await swclk.focus();
   await page.keyboard.press("+");
   await page.keyboard.press("+");
@@ -258,7 +257,7 @@ test("showing its whole range, an analog row's drag moves along the capture alon
   const view = page.locator("#v");
   await ready(view);
   const swclk = view.locator(".scale").first();
-  await fromMenu(view, "toolbar", /^Zoom in/);
+  await view.locator(".plot").press("ArrowUp");
   const window = await win(view);
   await dragRow(page, view, -100, 24);
   expect(await labels(swclk)).toEqual([-2, 6]);
@@ -274,7 +273,7 @@ test("on a touch screen, a finger's drag over a zoomed-in analog row moves along
   await ready(view);
   const swclk = view.locator(".scale").first();
   // In along the capture first: the whole of it has nowhere to move.
-  await fromMenu(view, "toolbar", /^Zoom in/);
+  await view.locator(".plot").press("ArrowUp");
   await swclk.focus();
   await page.keyboard.press("+");
   await page.keyboard.press("+");

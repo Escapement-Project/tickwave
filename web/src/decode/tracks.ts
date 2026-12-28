@@ -26,20 +26,22 @@ import {
   type FootEntry,
   type FoundPage,
   type GroupKey,
+  type ItemAt,
   type ItemKey,
   type LaneAnswer,
+  type ListAsk,
   type ListPage,
+  type Listed,
   type MomentAnswer,
   type Narrowed,
   type PlacedKey,
   type RowsOf,
+  type RowsRead,
   type Shape,
   type Progress,
   type RecordLine,
   type Selected,
-  type SpanListed,
   type Stretch,
-  type Tally,
   type TextPage,
 } from "./protocol.ts";
 
@@ -114,7 +116,7 @@ export class ViewDecode {
   #aliases: Aliases | null = null;
   #progress: readonly Progress[] = [];
   #line: RecordLine | null = null;
-  #listing: SpanListed | null = null;
+  #listing: Listed | null = null;
   #finding: Finding | null = null;
   #errors: Errors | null = null;
   #foot: readonly FootEntry[] | null = null;
@@ -228,8 +230,8 @@ export class ViewDecode {
     return this.#progress;
   }
 
-  /** Where the List's span stands, as last told; null where the List lists the window. */
-  get listing(): SpanListed | null {
+  /** Where the list stands, as last told; null where there is none. */
+  get listing(): Listed | null {
     return this.#listing;
   }
 
@@ -638,21 +640,35 @@ export class ViewDecode {
     return this.#decoding ? this.#decoding.stretch(analysis, kind, Math.round(at), next) : Promise.resolve(null);
   }
 
-  /** Rows of analysis `analysis`'s List, over the span `listSpan` decoded where `span`, else over
-   * the window. */
-  list(analysis: number, hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null, span = false): Promise<ListPage | null> {
-    return this.#decoding ? this.#decoding.list(analysis, hidden, conditions, rows, item, span) : Promise.resolve(null);
+  /** The items of analysis `analysis` that meet the window, its kinds `hidden` left out. */
+  items(analysis: number, hidden: readonly number[]): Promise<ItemAt[]> {
+    return this.#decoding ? this.#decoding.items(analysis, hidden) : Promise.resolve([]);
   }
 
-  /** Has analysis `analysis`'s chain decode axis ticks `span` for the List, or for the Text where
-   * `text`, or with null lets that go: where it stands once decoded, too large, or let go; null
-   * before the bind. */
-  async listSpan(analysis: number, span: readonly [number, number] | null, text = false): Promise<SpanListed | null> {
+  /** Has a list as `ask` says, or with null none: where it stands once its rows are there; null where
+   * another was asked for since, and before the bind. */
+  async listOn(ask: ListAsk | null): Promise<Listed | null> {
     if (!this.#decoding) return null;
-    const at = span && ([Math.floor(span[0]), Math.ceil(span[1])] as const);
-    const got = await this.#decoding.listSpan(analysis, at, text);
-    this.#listing = span ? got : null;
+    const of = ask && ([Math.floor(ask.of[0]), Math.ceil(ask.of[1])] as const);
+    const got = await this.#decoding.listOn(ask && { ...ask, of: of!, seen: Math.ceil(ask.seen) });
+    if (got || !ask) this.#listing = got;
     return got;
+  }
+
+  /** Rows of part `n` of the list, and the row of `item`; null where it has no such part. */
+  list(n: number, rows: readonly [number, number], item: ItemKey | null): Promise<ListPage | null> {
+    return this.#decoding ? this.#decoding.list(n, rows, item) : Promise.resolve(null);
+  }
+
+  /** By the counts, how many of the list's rows come before each edge of `columns` equal spans of the
+   * recording. */
+  listCounts(columns: number): Promise<Float64Array> {
+    return this.#decoding ? this.#decoding.listCounts(columns) : Promise.resolve(new Float64Array());
+  }
+
+  /** The next of all the list's rows for a file, from its first with "begin". */
+  listAll(go: "begin" | "on" | "stop"): Promise<RowsRead | null> {
+    return this.#decoding ? this.#decoding.listAll(go) : Promise.resolve(null);
   }
 
   /** Finds what `typed` spells among every analysis's items, in place of the last find, its rows
@@ -677,10 +693,6 @@ export class ViewDecode {
     return this.#decoding ? this.#decoding.spans(of) : Promise.resolve(new Float64Array());
   }
 
-  tally(analysis: number, columns: number): Promise<Tally | null> {
-    return this.#decoding ? this.#decoding.tally(analysis, columns) : Promise.resolve(null);
-  }
-
   /** What stands at the view's foot, as last told; null before the bind. */
   get foot(): readonly FootEntry[] | null {
     return this.#foot;
@@ -698,8 +710,10 @@ export class ViewDecode {
     if (foot && !this.#closed && epoch === this.#epoch) [this.#foot, this.#footEpoch] = [foot, epoch];
   }
 
-  text(analysis: number, kind: number, lines: readonly [number, number], columns: number): Promise<TextPage | null> {
-    return this.#decoding ? this.#decoding.text(analysis, kind, lines, columns) : Promise.resolve(null);
+  /** Rows of the text of part `n` of the list, `columns` characters at most to each; null where it has
+   * no such part. */
+  text(n: number, rows: readonly [number, number], columns: number): Promise<TextPage | null> {
+    return this.#decoding ? this.#decoding.text(n, rows, columns) : Promise.resolve(null);
   }
 
   close(): void {

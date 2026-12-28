@@ -41,7 +41,7 @@ import { LONGEST_SIDE, canvasRatio, clear, onColours, tallestCanvas } from "./ca
 import { fitName } from "./fit.ts";
 import { grown, GROWS_TO } from "./heights.ts";
 import type { Columns } from "../decode/protocol.ts";
-import { layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
+import { inOneLane, layoutNotes, type NoteIn, type NoteOut } from "./notes.ts";
 import { NAME_PX, drawNames, NAME_X, placed, type ListLine, type RowList, type Sized } from "./listed.ts";
 import { AXIS_HEIGHT, drawMarks, flagsOf, heldAt, type Flag } from "./marks.ts";
 import { drawTrace, lostIn, shadeLost, type Stretch, type TraceFrame, type TraceLook } from "./row-trace.ts";
@@ -291,6 +291,11 @@ export class Plot {
   draft: { readonly note: Annotation; readonly instead: readonly string[] } | null = null;
   /** The annotation lane shows even with nothing in it, as while a page edits the annotations. */
   keepLane = false;
+  /** The lane has no more lines than its notes need where they lie closest, two at most, and none
+   * without a note: as in a view for reading. */
+  snug = false;
+  /** What the lane's lines were last counted for, and how many that gave. */
+  #counted: { readonly of: readonly unknown[]; readonly lines: number } = { of: [], lines: 0 };
   /** The view's rows, in the order they stand, with the axis and the lane over them. Null draws
    * the channels, the tracks under them and the axis last, as an inset has them. */
   list: RowList | null = null;
@@ -847,13 +852,35 @@ export class Plot {
     return i > 0 && plans[i].track.channel.kind === "analog" ? 8 : 0;
   }
 
-  #laneHeight(): number {
-    return this.config.lanes > 0 && (this.keepLane || this.laneNotes().length > 0) ? this.config.lanes * LANE_ROW + 4 : 0;
+  #laneHeight(width: number): number {
+    const lines = this.#laneLines(width);
+    return lines > 0 ? lines * LANE_ROW + 4 : 0;
+  }
+
+  /** The lines of the notes' lane in a plot `width` wide: the same for every window, so it moves no
+   * row. */
+  #laneLines(width: number): number {
+    const { lanes } = this.config;
+    const notes = this.laneNotes();
+    if (!this.snug || lanes === 0) return this.keepLane || notes.length > 0 ? lanes : 0;
+    // More may lie anywhere until every one is read.
+    if (this.annotations?.partial) return 2;
+    if (notes.length === 0) return this.keepLane ? 1 : 0;
+    const of = [this.annotations, this.#aliasNotes, this.tracks, width];
+    if (of.some((v, i) => v !== this.#counted.of[i])) {
+      const per = (this.info?.length ?? 1) / width;
+      const ins = this.noteIns(notes);
+      // Points lie closest with the whole recording in sight, and spans that overlap may be too short
+      // to show it there.
+      const one = [per, 1].every((ticks) => inOneLane(ins, (t) => t / ticks, -Infinity, Infinity));
+      this.#counted = { of, lines: one ? 1 : 2 };
+    }
+    return this.#counted.lines;
   }
 
   /** The lane, the rows at their own heights and the axis: what the plot stacks, with no height given. */
   #stack(plans: readonly Planned[]): { laneHeight: number; top: number; natural: number[]; fixed: number } {
-    const laneHeight = this.#laneHeight();
+    const laneHeight = this.#laneHeight(0);
     const top = 2 + laneHeight + (laneHeight > 0 ? 2 : 4);
     const natural = plans.map((p) => this.#height(p));
     const gaps = plans.reduce((sum, _, i) => sum + this.#above(plans, i), 0);
@@ -888,7 +915,7 @@ export class Plot {
     const plans = new Map(this.#planned().map((p) => [p.track.index, p]));
     const tallest = tallestCanvas(width);
     const laneTop = this.config.axis ? AXIS_HEIGHT : 0;
-    const laneHeight = this.#laneHeight();
+    const laneHeight = this.#laneHeight(width - RIGHT_PAD - list.column);
     const rowsTop = laneTop + laneHeight + 2;
     const overlapping = new Set(list.rows.flatMap(({ row, place }) => (row.kind === "decoder" && place!.lanes > 1 ? [row.analysis] : [])));
     const sized = (row: ListLine["row"]): Sized => {
@@ -1360,8 +1387,8 @@ export class Plot {
     const lane = this.laneNotes();
     const noteIns = this.noteIns(lane);
     const noteFont = this.#font(this.config.labelPx);
-    this.#notes = this.config.lanes > 0 && l.laneHeight > 0
-      ? layoutNotes(noteIns, (t) => this.xAt(t), l.plotLeft, l.plotRight, this.config.lanes, (s) => this.measure(s, noteFont))
+    this.#notes = l.laneHeight > 0
+      ? layoutNotes(noteIns, (t) => this.xAt(t), l.plotLeft, l.plotRight, Math.floor(l.laneHeight / LANE_ROW), (s) => this.measure(s, noteFont))
       : [];
 
     // The row under the pointer, but one tall enough for the reading inside it.
@@ -1502,8 +1529,8 @@ export class Plot {
     });
   }
 
-  /** Who a decode has shown driving `channel`, each in the look its paint has: once one has, it
-   * stays, so the names after it hold their places. */
+  /** Who drives `channel`, each in the look its paint has: as the sidecar's annotations say, and as a
+   * decode has shown. Once one has, it stays, so the names after it hold their places. */
   #drivers(channel: string): { name: string; label: string; colour: string; dash: readonly number[] | null; weight: number }[] {
     const { specs, paint } = this.decoded;
     if (this.#painted.specs !== specs) this.#painted = { specs, by: new Map() };
@@ -1512,15 +1539,28 @@ export class Plot {
     for (const { roles, spans } of paint.get(channel) ?? []) {
       for (const span of spans) for (let i = 0; i < span.length; i += 3) if (roles[span[i]] !== undefined) names.add(roles[span[i]]);
     }
-    if (names.size === 0) return [];
+    const noted = this.#painters(channel);
+    if (names.size + noted.size === 0) return [];
     const parts = this.#rolesWithDecoded().flatMap(({ name, label }) => {
-      const look = names.has(name) ? this.lookOf(name) : null;
+      const look = names.has(name) || noted.has(name) ? this.lookOf(name) : null;
       return look ? [{ name, label, colour: look.colour, dash: look.dash, weight: this.palette!.lineWeight + look.weight }] : [];
     });
     // Roles that draw alike have nothing to tell apart.
     const looks = new Set(parts.map((k) => `${k.colour} ${k.weight} ${k.dash?.join(" ")}`));
     return parts.length > 1 && looks.size === 1 ? [] : parts;
   }
+
+  /** The roles the annotations paint `channel` with. */
+  #painters(channel: string): ReadonlySet<string> {
+    const list = this.annotations?.list ?? [];
+    if (this.#noted.list !== list) this.#noted = { list, by: new Map() };
+    let names = this.#noted.by.get(channel);
+    if (!names) this.#noted.by.set(channel, (names = new Set(list.flatMap((a) => (a.paint !== null && a.end !== null && covers(a, channel) ? [a.paint] : [])))));
+    return names;
+  }
+
+  /** What `#painters` last gave, and the annotations it gave it for. */
+  #noted: { list: readonly Annotation[]; by: Map<string, ReadonlySet<string>> } = { list: [], by: new Map() };
 
   /** The roles `#drivers` has seen paint each channel, and the tracks they were seen for. */
   #painted: { specs: Decoded["specs"]; by: Map<string, Set<string>> } = { specs: [], by: new Map() };

@@ -2,8 +2,28 @@
 
 ## Unreleased
 
-Share on the Open page gives a link to the stretch on screen. It gave the address the page was
-opened with.
+In an article, an open view is for reading. It has the rows of what the page cites on a time axis, and
+when you press an item or a note, a card under them says what it was. The view is as tall as those two,
+where it was up to 540 px. If a decoder found errors, their count stands at the left of the axis, and a
+press on it goes to the first. The lists, the find, Measure, notes of your own and the settings are on
+the Open page: press **Open in tickwave** beside the recording's name, and the same stretch opens there
+in a new tab, with the same item selected.
+
+For pages that embed a view, `shaping` brings all of the Open page's tools. `errors-button` and
+`open-page-button` are new parts, and a view without `shaping` has no `strip`, `foot`, `list`, `add-row`,
+`row-grip` or `row-handle`. `wheel="zoom"` only says what the wheel does now, and `download` only adds
+Download. A cited note opens its card, as an item does.
+
+A link to the Open page with both `window` and `annotation` opens on that window. It went to the item's
+own.
+
+In the web viewer, press a part on an item's card, and its bits hang from that part. On a phone, the
+last part goes with the others as you scroll them, and an edge that has more behind it fades. So does
+Measure's table. At the foot, names that don't fit beside their counts stand under them, where all of
+them went at once.
+
+Send on the Open page gives a link to the stretch on screen, or the file to download, and says what
+goes along with each. Share gave the address the page was opened with.
 
 `tickwave convert csv` converts a table of text with a column of times, as oscilloscopes, Logic 2
 and many other tools export. A column of 0s, 1s and Xs is a digital channel, and one of other
@@ -35,13 +55,11 @@ rate that has a sample at every edge, or the one you give with `--rate`, and say
 two samples. For Rust hosts, `import::export_sr` writes one.
 
 Both viewers export too: Export… in the web view's ⋯ menu and in the native viewer's File menu. Choose
-the format, and the whole recording, what's on screen or what's from A to B. On a page, it's there where
-the view has `download`.
+the format, and the whole recording, what's on screen or what's from A to B.
 
 The web viewer saves a part of a recording as a recording of its own, as `tickwave trim` does. Put
 cursors A and B on its ends and press the scissors between their flags. It has the notes and decoders
-from A to B, even those you haven't saved, and the form says how many notes came along. On a page, it's
-there where the view has `download`.
+from A to B, even those you haven't saved, and the form says how many notes came along.
 
 In both viewers, what was left out of a capture shows above its list of channels, where it came
 after them, and a capture you add to a merge says what was left out of it too.
@@ -53,10 +71,10 @@ On the Open page, a file that can't be opened leaves the recording you have open
 notes and your place in it: a recording, a capture or a `.zip`. The page says why above it. A large
 one says that it's being read, and Cancel stops that.
 
-On the Open page, a recording takes the whole window once it's open, under one bar: Open…, Add…,
-Save, its name, Edit annotations, Details and Share. A capture's channels and the notes' editor open
-beside the plot, one at a time, and rows that don't fit scroll. On a phone they stay under it. Press
-elsewhere, or Escape, and what a button of the bar dropped down goes.
+On the Open page, a recording takes the whole window once it's open. The corner at the upper left has
+its name, which drops down what the recording is and what you can do with it, Save while something
+isn't saved, and Send. A capture's channels and the notes' editor open beside the plot, one at a time,
+and rows that don't fit scroll. On a phone they stay under it.
 
 On a phone, a page with an unsaved capture no longer slides sideways: the bar that trims a channel's
 end stays on the screen.
@@ -95,6 +113,14 @@ bar, a row, or the shortest, the median or the longest goes to that pair, and th
 they are. "Time between two wires" at the foot opens the same list without cursors, on any two wires
 or on one, for a clock's periods. Copy and Download take the table.
 
+An open view has no toolbar. The corner at its upper left has the way back and the whole recording, and
+on the Open page Note. What the decode record gives of a decoder shows as you point at the decoder's
+name.
+
+For pages that style the element, the parts `toolbar`, `toolbar-menu-button`, `toolbar-menu` and
+`record-line` are gone, and `corner`, `corner-menu-button`, `corner-menu`, `note-button` and
+`keys-dialog` are new. `--tickwave-toolbar-top` says how far under the window's top the strip stops.
+
 The stepper is gone from the web viewer's toolbar, with its dropdown of kinds. N and P, and the arrows
 on the card of what's selected, go to the one before and the one after.
 
@@ -125,16 +151,16 @@ a page sets them.
 An analog row's scale in the web viewer holds still, with the greatest and the least of the whole
 recording at the row's edge. Press it to fit the row to what's on screen, and again to go back.
 
-In an article, an open view is at most 540 px tall, and its rows scroll. A view that a page opens on a
-decoded item shows that item's row, its bits and the wires its decoder reads, with one line that opens
-the rest.
+A view that a page opens on a decoded item shows that item's row, its bits and the wires its decoder
+reads, with one line that opens the rest.
 
 In the web viewer, a line at the foot says what the recording holds: how many errors, what each
 decoder found, and how many notes. Press one, and its list opens over the foot at the time you're
 looking at, with a small trace beside each row of what a channel did just then. Press it again and the
 list shuts. These lists take the place of the panel and its button. Errors stand in groups by what
-went wrong, a UART's list has its text, and any list can keep to what's on screen. Where there are more
-items than a list holds, a drawing shows where they are, and you drag over the part you want.
+went wrong, a UART's list has its text, and any list can keep to what's on screen. A list has all
+a decoder found, however much that is: of a long one only the rows around those you see are decoded.
+Copy and Download still give every row.
 
 In the web viewer, press `/` to find something. It looks through every decoder's items, the notes and
 the channels' names at once, and takes a time such as "260.3 ms". N and P go to the next row of the open
@@ -145,9 +171,9 @@ you select opens beside the list, or in its place on a phone. + Row, under the l
 decoder or brings back a hidden channel.
 
 In the web viewer, what you select opens as a card. Its parts are laid out in order, joined to their
-place on the plot, and beside them is what the wires, the analog channels and the other decoders did at
-the same moment. From the card you step to the next item, put A and B on its ends, or pin it beside the
-one you select next. A right click on an item copies its value, its citation or a phrase for a page.
+place on the plot. On the Open page, what the wires, the analog channels and the other decoders did at
+the same moment is under them, and from the card you step to the next item, put A and B on its ends, or
+pin it beside the one you select next. A right click on an item copies its value, its citation or a phrase for a page.
 
 On the Open page, you write a note on that card, under the plot. Press Note on what you've selected, and
 the note starts with its stretch and its wires. Cursors A and B are the note's ends while you write, so
@@ -155,7 +181,7 @@ you drag them to move it, and it shows over the plot as you type. The pencil on 
 and the bin takes it out. The form beside the plot is gone, and its list of the notes stays under Edit
 annotations.
 
-A short note's card in the web viewer shows what its wires, the analog channels and the decoders did at
+On the Open page, a short note's card shows what its wires, the analog channels and the decoders did at
 the same moment, as an item's does.
 
 In the web viewer, say which errors you expect, such as the NAKs of a bus scan, with the crossed-out
@@ -189,7 +215,7 @@ the lanes a height to grow into.
 have open shows, in the native viewer and on the pages of `tickwave open`. It gives the recording,
 the window, what you selected, the cursors, the channels, and the decoders with the settings they
 run with, saved or not, as tables that `tickwave decode --recipe` takes. It only reads. Once a
-program has asked, an eye on the viewer's toolbar says so.
+program has asked, an eye beside the recording's name says so, or natively on the toolbar.
 
 `tickwave look` says what each channel of a capture does and what stands out, for a first look at one
 you don't know: its edges, the lengths of its pulses, its bursts or levels, which channel follows
@@ -343,20 +369,34 @@ into view.
 
 In the native viewer too, a drag along the time axis, or with Shift on the plot, sets cursors A and B,
 where it made a selection beside them. What took the selection takes A to B. Beside the flags you can
-measure it, find every pair of edges like its two, save it as a recording, or take A and B away; M and E
-do the first two. In a capture you haven't saved yet, the scissors there trim every channel to A to B, and
-put it back when pressed again, so "Trim to the selection" is gone from the list of channels. Move and
-Select are gone from the toolbar. While you trim one channel, the end you drag says what it keeps.
+measure it, find every pair of edges like its two, save it as a recording, or take A and B away. M and E do
+the first two, and the button "Every pair like this" is gone. In a capture you haven't saved yet, the
+scissors there trim every channel to A to B, and put it back when pressed again, so "Trim to the selection"
+is gone from the list of channels. Move and Select are gone from the toolbar. While you trim one channel,
+the end you drag says what it keeps.
+
+Measure there, or M, lists what every channel does from A to B over the foot, so the rows keep their width.
+It has the figures of the Measure tab, which is gone, and those of the web viewer's list: how many rises a
+digital channel has, and a trace of each channel at the end of its row. Press the least, the greatest, the
+shortest or the longest to see where it is, and press it again to go back. Press "rises" to count from fall to
+fall. Copy and Save take the table with its units in the heads. With one cursor, the list has every channel's
+value there and the pulse it's in. The cursors' times and the time between them have gone from the row at the
+bottom, as the flags have them, and Clear and Copy show there only over a persistence view.
 
 A decoder's row there shows its errors, whose own rows are shut away at first. The transfer that nobody
 answered is marked in red and says "No answer from 0x48".
 
+For Rust hosts, a `Shelf` opens and shuts that list itself when Measure is pressed, as `List::Cursors`.
+`Asks::window` and `Asks::rows_back` are for you to do then: show a window, and scroll the rows back.
+
 For Rust hosts, `ViewState` has no `selection` or `select_mode` any more: `Cursors::stretch` is what's from
 A to B, `Cursors::place_a_at` and `place_b_at` set it, and a graph without `Graph::cursors` pans on a drag
 along its axis. `Graph::cursor_statistics` asks for the statistics that a selection had, `Graph::cursor_tools`
-puts what your reader can do beside the flags, and `Shown::tool` says what was pressed. `Shown::last_trim` is
-a `ShapeChange`, which has a `TrimmedAll`. `Shelf::marked` takes the cursors' stretch alone, and
-`controls::either` is gone.
+puts what your reader can do beside the flags, and `Shown::tool` says what was pressed. With
+`Graph::cursor_clicks(false)` a click places no cursor, so a stretch that somebody typed isn't lost to a
+stray one, and with `Graph::drag_sets_cursors(true)` any drag on the plot sets both, as `select_mode` had it
+select. `Shown::last_trim` is a `ShapeChange`, which has a `TrimmedAll`. `Shelf::marked` takes the cursors'
+stretch alone, and `controls::either` is gone.
 
 For Rust hosts, `Graph::overview` draws that strip, `Shown::goes` says when the reader asks to go back or
 forward, and `typed_tick` reads a time as a flag does. `Track::wrong` and `Track::errors` mark errors
@@ -397,12 +437,11 @@ every row.
 New… over the list of notes writes one, and Alt+↑ and Alt+↓ move one in its file. The list is in order of
 time, where it followed the file. "+ Row" under the rows brings a hidden channel back or adds a decoder.
 
-Three tabs down the right edge open a panel beside the plot: Channels, Measure and Recording. They have what
-was in the toolbar's menus and in panels under and beside the plot. Each channel has a ⋯ with the menu of its
-row, and the readings at the cursors a card a channel. The panel's edge drags. Save, what's under way and
-what went wrong are in the row at the bottom, after the cursors' times. The dialogs have room round what they
-hold, their fields in line, and at night a darker window behind them, not a brighter one. In a small window,
-the buttons of a decoder's settings stay in sight.
+Two tabs down the right edge open a panel beside the plot: Channels and Recording. They have what was in
+the toolbar's menus and in panels under and beside the plot. Each channel has a ⋯ with the menu of its row.
+The panel's edge drags. Save, what's under way and what went wrong are in the row at the bottom. The
+dialogs have room round what they hold, their fields in line, and at night a darker window behind them, not
+a brighter one. In a small window, the buttons of a decoder's settings stay in sight.
 
 For Rust hosts, the `panel` module, `Place` and `DecodedGraph::panel` are gone. `DecodedGraph::shelf` draws
 the foot and the lists, and the `shelf` module's `Shelf` does for a host with notes of its own, or with
@@ -455,10 +494,10 @@ scale it zooms the values. Over a digital channel's name it scrolls the page. Fo
 page until the reader clicks in the plot, as before.
 
 The native viewer measures from one channel's edge to another's over a whole recording. Put cursor A
-on one edge and B on the other, and press "Every pair like this". You get how many such pairs there
-are, the shortest, median and longest time between them, how many are under and over a limit you
+on one edge and B on the other, and press Every pair beside their flags. You get how many such pairs
+there are, the shortest, median and longest time between them, how many are under and over a limit you
 type, and the edges in no pair. Press a figure to go to that pair, and step through the rest from
-the toolbar. For Rust hosts, `Recording::pairs` and the view crate's `pairs` module read them, and
+there. For Rust hosts, `Recording::pairs` and the view crate's `pairs` module read them, and
 `Cursors::channels` gives the channel each cursor was put on an edge of.
 
 Volts from a sensor can show as what the sensor measures. Say that 100 mV stands for 1 mA, and the
@@ -1115,8 +1154,8 @@ beside Save. In the native viewer it's in the File menu. It goes by the instrume
 for each channel.
 
 A drag that starts at the very end of a row no longer trims the channel, and a click there places a
-cursor. The bars that trim lie just outside the data, and Escape or Clear takes back the trim you
-just made.
+cursor. The bars that trim lie just outside the data, and Escape takes back the trim you just
+made.
 
 Dragging a recording's grip left, in a merge, moves it by the distance you drag. Both viewers
 scrolled the window for as long as you held the grip there, and the recording went with it.
@@ -1131,10 +1170,9 @@ sidecar opened with a capture is listed as left out, where it was ignored. And a
 doesn't read gives the reason on one line: the native viewer's list ended before it.
 
 The native viewer's Channels menu lists a capture's channels under the names you gave them, stays
-open as you tick, and shows as many as the window has room for. Measurements over a capture takes its
-room from the list under the view, so the rows stay where they are. A menu over the plot keeps the
-pointer from reading the row under it.
-Measurements calls a capture's channels by the names you've typed, before Save writes them too.
+open as you tick, and shows as many as the window has room for. A menu over the plot keeps the
+pointer from reading the row under it. Measure calls a capture's channels by the names you've typed,
+before Save writes them too.
 
 While the Open page previews a merge, "Add decoder…" and the panel say to save the merge first. The
 menu's entry did nothing.

@@ -1,5 +1,5 @@
 // A note written on an open view's card, as a reader writes it: its form there, its ends, which are
-// the view's cursors, and the page's own way in, New annotation.
+// the view's cursors, and the way in, Note in the view's corner.
 
 import { expect, type Locator, type Page } from "@playwright/test";
 import { notesBeside } from "./lists.ts";
@@ -33,10 +33,12 @@ export async function put(view: Locator): Promise<void> {
   await expect(form(view)).toBeHidden();
 }
 
-/** On the Open page, a note labelled `says` through New annotation, from A to B or at A. */
-export async function addNote(page: Page, view: Locator, says: string): Promise<void> {
-  await notesBeside(page);
-  await page.getByRole("button", { name: "New annotation" }).click();
+/** Note, in the view's corner. */
+export const noteButton = (view: Locator) => view.locator('[part~="note-button"]');
+
+/** A note labelled `says`, from A to B or at A. */
+export async function addNote(view: Locator, says: string): Promise<void> {
+  await noteButton(view).click();
   await label(view).fill(says);
   await put(view);
 }

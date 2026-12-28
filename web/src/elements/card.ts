@@ -1,17 +1,18 @@
-// The card of the item, the note or the pair of edges selected, in the shelf over a view's foot: at
-// its left what it is, when, and what can be done with it, and beside that its cells (cells.ts),
-// joined to the stretch of the plot they were read from, its figures, and what else happened then
-// (moment.ts). An item's words come from the decode worker's answer, a pair's from its list.
+// The card of the item, the note or the pair of edges selected, under a view's rows: at its left what
+// it is, when, and with the full tools what can be done with it (card-acts.ts), and beside that its
+// cells (cells.ts), joined to the stretch of the plot they were read from, and its figures. An item's
+// words come from the decode worker's answer, a pair's from its list.
 
-import type { GroupKey, ItemAt, MomentAnswer, Selected } from "../decode/protocol.ts";
-import { Ask } from "./ask.ts";
+import type { ItemAt, MomentAnswer, Selected } from "../decode/protocol.ts";
+import type { Plot } from "../render/plot.ts";
+import { ACTS_CSS, CardActs, type ActsHost } from "./card-acts.ts";
 import { Cells, CELLS_CSS, saysItself, type CellsHost } from "./cells.ts";
+import { FADES_CSS } from "./fades.ts";
 import { CUT_WORDS } from "./ends.ts";
 import { el } from "./dom.ts";
 import { icon, iconButton, type IconName } from "./icons.ts";
 import { itemOf, type ItemOf } from "./item-menu.ts";
 import { asksForMenu, placeAt, type Point } from "./menu.ts";
-import { Moment, MOMENT_CSS, type MomentHost } from "./moment.ts";
 import { NOTE_FORM_CSS, type NoteForm } from "./note-form.ts";
 import type { NoteSpan } from "./note-moment.ts";
 import type { PairShown } from "./pair-list.ts";
@@ -40,7 +41,8 @@ export interface NoteOf {
 }
 
 /** What a card asks of the view it stands in. */
-export interface CardHost extends MomentHost, Omit<CellsHost, "go" | "lit" | "rest" | "palette" | "measure" | "driver"> {
+export interface CardHost extends Omit<CellsHost, "go" | "lit" | "rest" | "palette" | "measure" | "driver"> {
+  plot(): Plot;
   /** The mark and the name of analysis `k`. */
   analysis(k: number): { readonly icon: IconName; readonly name: string };
   /** Selects the item, bringing it into view where the window doesn't show it whole. */
@@ -51,29 +53,13 @@ export interface CardHost extends MomentHost, Omit<CellsHost, "go" | "lit" | "re
   frame(): void;
   /** Gives the focus back to the plot. */
   back(): void;
-  /** Shows the item's or the note's neighbour, and whether it can. */
-  step(which: "previous" | "next"): void;
-  canStep(which: "previous" | "next"): boolean;
-  /** Its place in the list open, where that holds it. */
-  place(): readonly [number, number] | null;
-  /** Opens its decoder's list at `at`, where the parts without a cell begin. */
-  rest(at: ItemAt | null): void;
-  /** Puts A and B on its ends, or takes them away where they are there. */
-  measure(start: number, end: number): void;
-  measured(start: number, end: number): boolean;
-  /** Has the errors of group `of` expected, or no more. */
-  expect(of: GroupKey, expects: boolean): void;
+  /** Opens its decoder's list at `at`, where the parts without a cell begin; null without lists. */
+  readonly rest: ((at: ItemAt | null) => void) | null;
   /** The notes that lie in the item, those that name it first. */
   notesOn(s: Selected): readonly NoteOf[];
   /** What note `id` measures, in words. */
   readsOf(id: string): Promise<string | null>;
   openNote(id: string): void;
-  /** Whether a reader can write notes. */
-  mayWrite(): boolean;
-  /** Begins a note about note `id`, or with null about the item or the pair selected. */
-  writeNote(id: string | null): void;
-  editNote(id: string): void;
-  removeNote(id: string): void;
   /** Opens the menu of an item at a point on screen, `back` giving the focus back. */
   menu(of: ItemOf, at: Point, back: () => void): void;
   /** The left edge of the plot's box on screen. */
@@ -82,11 +68,8 @@ export interface CardHost extends MomentHost, Omit<CellsHost, "go" | "lit" | "re
   column(): number;
   /** The pointer is on a cell that was read from [start, end), or on none. */
   light(stretch: readonly [number, number] | null): void;
-  /** Keeps the card beside the next one, or lets it go. */
-  pin(): void;
   shut(): void;
-  /** Goes back to the list it was opened from. */
-  toList(): void;
+  fail(e: unknown): void;
 }
 
 /** The card's width from which its two halves stand side by side, CSS pixels. */
@@ -110,42 +93,20 @@ export const CARD_CSS = `
 .card .named.wrong .ic { color: var(--fault-ink, CanvasText); }
 .card .named .heading { flex: 0 1 auto; min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; border-radius: 3px; }
 .card .named .heading:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: 1px; }
-/* The words go round what stands beside them, whose room they need below it. */
-.card .named.is-expected { display: flow-root; max-height: 40px; overflow: hidden; }
-.card .named.is-expected .ic { float: left; margin-right: 7px; }
-.card .named.is-expected > .ic { margin-bottom: 22px; }
-.card .named.is-expected .heading { display: block; overflow: clip; max-height: 40px; }
-.card .expects { float: right; margin-left: 8px; }
 .card .spans { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 11.5px; font-family: var(--font-figures, monospace); white-space: nowrap; }
 .card .spans .long { color: var(--ink-2, GrayText); }
 .card button { font: inherit; color: inherit; cursor: pointer; }
 .card button.link { min-height: 0; margin: 0; padding: 0; border: 0; background: none; text-align: left; text-decoration: underline; text-underline-offset: .2em; }
 .card button.link:hover { background: var(--wash, transparent); }
 .card .spans .link { font-family: inherit; }
-.card .stepper { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; align-self: stretch; max-width: 216px; }
-.card .stepper button { display: inline-flex; align-items: center; gap: 3px; height: 28px; min-height: 0; padding: 0 6px; }
-.card .stepper button:disabled { opacity: .35; cursor: default; }
-.card .stepper kbd { font: 500 11px/16px var(--font-figures, monospace); min-width: 14px; text-align: center; border: 1px solid var(--hair, GrayText); border-radius: 3px; color: var(--ink-2, GrayText); }
-.card .stepper .place { text-align: center; white-space: nowrap; font-size: 12px; font-family: var(--font-figures, monospace); font-variant-numeric: tabular-nums; }
-.card .stepper.long .place { font-size: 10.5px; line-height: 13px; white-space: normal; }
-.card .stepper.long kbd { display: none; }
-.card .stepper .place .of { white-space: nowrap; }
-.card .stepper .place b { font-weight: 600; }
-.card .acts { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.card .acts button:not(.sq) { display: inline-flex; align-items: center; gap: 5px; height: 28px; min-height: 0; padding: 0 8px 0 6px; }
-.card .acts button[aria-pressed=true], .card .expects { background: var(--ink, CanvasText); color: var(--page, Canvas); }
-.card .expects { display: inline-flex; align-items: center; gap: 4px; min-height: 0; height: 22px; padding: 0 8px 0 5px; border-radius: 11px; font-size: 12px; }
-.card .named .expects .ic { float: none; width: 13px; height: 13px; margin: 0; color: inherit; }
 .card .parent { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 26px; min-height: 0; padding: 0 8px 0 3px; margin-left: -4px; border-color: transparent; background: none; }
 .card .parent span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-figures, monospace); }
 .card > .what { display: flex; flex-direction: column; gap: 9px; min-width: 0; min-height: 0; box-sizing: border-box; padding: ${BEAM}px 42px 8px 0; overflow: hidden auto; scrollbar-width: thin; }
 .card > .told { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .card.of-note .figures { order: 1; }
-.card.of-note .moment { order: 2; }
 .card.of-note .named { font-family: inherit; }
-.card > .shut { position: absolute; right: 7px; top: 14px; z-index: 3; }
-.card > .to-list { position: absolute; left: 6px; top: 12px; z-index: 3; }
-.card:has(> .to-list:not([hidden])) > .who { padding-left: 40px; }
+.card > .shut { position: absolute; right: 7px; top: 14px; z-index: 3; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-height: 0; padding: 0; border: 0; border-radius: 6px; background: none; }
+.card > .shut:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
 .card > .beam { position: absolute; left: 0; top: 0; width: 100%; height: ${BEAM + 1}px; overflow: hidden; pointer-events: none; }
 .card > .beam path { fill: var(--raised, Canvas); stroke: var(--rule, GrayText); }
 .card > .beam path.lit { fill: var(--wash, transparent); stroke: var(--ink-2, GrayText); }
@@ -169,39 +130,21 @@ export const CARD_CSS = `
 .card.narrowed { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); overflow: hidden auto; }
 .card.narrowed > .who { flex-flow: row wrap; align-items: center; gap: 4px 10px; padding: 14px 40px 6px 14px; overflow: visible; }
 .card.narrowed .named { flex: 1 1 100%; min-height: 0; }
-.card.narrowed .stepper { flex: 0 0 200px; }
 .card.narrowed > .what { padding: 0 14px 8px; overflow: visible; }
 .card.kept { border-left: 1px solid var(--rule, GrayText); background: color-mix(in srgb, var(--page, Canvas) 70%, var(--sunken, Canvas)); }
-.in-article .card > .who { padding: 14px 8px 6px 12px; gap: 4px; }
-.in-article .card .stepper kbd, .narrow .card .stepper kbd { display: none; }
-.in-article .card > .what { gap: 6px; padding-bottom: 4px; }
-.in-article .card .cells .cell:not(.plain) { min-height: 38px; padding-block: 2px; }
-.in-article .card.narrowed > .who { padding-right: 40px; }
 .narrow .card { display: flex; flex-direction: column; overflow: hidden auto; }
 .narrow .card > .who, .narrow .card > .what { display: contents; }
 .narrow .card > .who > *, .narrow .card > .what > * { flex: none; margin-left: 14px; margin-right: 14px; }
-.narrow .card .stepper { order: -2; margin: 2px 52px 6px 8px; min-height: 40px; }
-.narrow .card > .to-list { top: 2px; left: 4px; }
-.narrow .card:has(> .to-list:not([hidden])) .stepper { margin-left: 48px; }
-.narrow .card > .shut { top: 2px; right: 4px; }
-.narrow .card .stepper button { height: 40px; min-width: 42px; justify-content: center; }
+.narrow .card > .shut { top: 2px; right: 4px; width: 40px; height: 40px; }
 .narrow .card .named { order: -1; min-height: 0; margin-bottom: 2px; }
 .narrow .card .spans { margin-bottom: 8px; font-size: 14px; }
-.narrow .card .acts { order: 3; margin-top: 10px; margin-bottom: 14px; gap: 6px; }
-.narrow .card .acts button:not(.sq) { height: 42px; padding: 0 14px 0 11px; }
-.narrow .card .parent { order: 4; height: 38px; margin-bottom: 12px; align-self: flex-start; }
+.narrow .card .parent { order: 4; max-width: calc(100% - 28px); height: 38px; margin-bottom: 12px; align-self: flex-start; }
 .narrow .card > .what > :not(.moment) { margin-bottom: 8px; }
-.narrow .card .acts .pin { display: none; }
-.narrow .card .acts .sq { width: 42px; height: 42px; border-color: var(--rule, GrayText); }
-/* On a phone what a reader writes with stands beside the arrows, the first line of a card. */
-.narrow .card .acts :is([data-key=note], [data-key=edit], [data-key=remove]) { position: absolute; top: 2px; right: 48px; height: 40px; }
-.narrow .card .acts :is([data-key=edit], [data-key=remove]) { width: 38px; border-color: transparent; }
-.narrow .card .acts [data-key=edit] { right: 88px; }
-.narrow .card.takes-note .stepper { margin-right: 132px; }
-/* The way back to a list and these marks leave the narrowest phone no room for it in one line. */
-.narrow .card .stepper .place { white-space: normal; line-height: 14px; }
-.card.writing > :is(.who, .what):not(.of-form), .card.writing > :is(.shut, .to-list) { display: none; }
-${CELLS_CSS}${MOMENT_CSS}${NOTE_FORM_CSS}`;
+.card.writing > :is(.who, .what):not(.of-form), .card.writing > .shut { display: none; }
+${CELLS_CSS}${FADES_CSS}`;
+
+/** What it needs besides with the full tools. */
+export const CARD_TOOLS_CSS = `${ACTS_CSS}${NOTE_FORM_CSS}`;
 
 /** An item's time in its two words: when it starts, and how long it lasts where its end is known. */
 export function timesOf(when: string): readonly [string, string | null] {
@@ -213,6 +156,7 @@ export function timesOf(when: string): readonly [string, string | null] {
 export class Card {
   readonly el = el("section", "card");
   readonly #host: CardHost;
+  readonly #acts: CardActs | null;
   /** Whether it is the one kept beside the next: it stands still, and has neither steps nor lines
    * from the plot. */
   readonly #kept: boolean;
@@ -220,29 +164,17 @@ export class Card {
   readonly #what = el("div", "what");
   readonly #title = el("h3", "named");
   readonly #heading = el("span", "heading");
-  readonly #expects = el("button", "expects");
   readonly #start = el("button", "link");
   readonly #long = el("span", "long");
-  readonly #steps: { readonly previous: HTMLButtonElement; readonly next: HTMLButtonElement };
-  readonly #place = el("span", "place");
   /** The heading of what is selected, for a screen reader. */
   readonly #told = el("span", "told");
   #telling: ReturnType<typeof setTimeout> | undefined;
-  readonly #stepsBox = el("div", "stepper");
-  readonly #note: HTMLButtonElement;
-  readonly #edit: HTMLButtonElement;
-  readonly #remove: HTMLButtonElement;
-  readonly #measure: HTMLButtonElement;
-  readonly #ask: Ask;
-  readonly #pin: HTMLButtonElement;
   readonly #parent = el("button", "parent");
-  readonly #back: HTMLButtonElement;
   readonly #cells: Cells;
   readonly #figures = el("div", "figures");
   readonly #notes = el("div", "notes");
   readonly #words = el("div", "prose");
   readonly #linked = el("div", "linked");
-  readonly #moment: Moment;
   readonly #beam = document.createElementNS(SVG, "svg");
   readonly #spread = document.createElementNS(SVG, "path");
   readonly #one = document.createElementNS(SVG, "path");
@@ -270,7 +202,7 @@ export class Card {
   #down = 0;
   readonly #fits = new ResizeObserver(() => this.#fit());
 
-  constructor(host: CardHost, kept = false) {
+  constructor(host: CardHost, acts: ActsHost | null, kept = false) {
     [this.#host, this.#kept] = [host, kept];
     const { el: card } = this;
     card.setAttribute("part", kept ? "details kept" : "details");
@@ -286,43 +218,29 @@ export class Card {
       return true;
     });
     this.#title.append(this.#heading);
-    this.#expects.type = "button";
-    this.#expects.dataset.key = "expects";
-    this.#expects.setAttribute("aria-pressed", "true");
-    this.#expects.append(icon("expected"), "expected");
-    this.#expects.addEventListener("click", () => this.#selected?.error && host.expect(this.#selected.error.of, false));
     this.#start.type = "button";
     this.#start.dataset.key = "start";
     this.#start.title = "Zoom to it";
     this.#start.addEventListener("click", () => (kept ? this.#selected && host.go(itemOf(this.#selected).at) : host.frame()));
     const when = el("div", "spans");
     when.append(this.#start, this.#long);
-    const step = (which: "previous" | "next", key: string) => {
-      const b = iconButton(which === "previous" ? "left" : "right", which === "previous" ? "Previous" : "Next", which, () => host.step(which));
-      b.className = "";
-      b.setAttribute("aria-keyshortcuts", key);
-      const k = el("kbd", null, key);
-      k.setAttribute("aria-hidden", "true");
-      if (which === "previous") b.prepend(k);
-      else b.append(k);
-      return b;
-    };
-    this.#steps = { previous: step("previous", "P"), next: step("next", "N") };
-    this.#stepsBox.append(this.#steps.previous, this.#place, this.#steps.next);
-    this.#note = act("addnote", "Note", "note", "", () => host.writeNote(this.#noted?.id ?? null));
-    this.#edit = iconButton("edit", "Change the note", "edit", () => this.#noted && host.editNote(this.#noted.id));
-    this.#remove = iconButton("bin", "Remove the note", "remove", () => this.#askRemove());
-    this.#measure = act("marks", "Measure", "measure", "Put A and B on its ends", () => this.#ends && host.measure(...this.#ends));
-    this.#pin = iconButton("pin", kept ? "Let it go" : "Keep it beside the next one", "pin", () => host.pin());
-    this.#pin.classList.add("pin");
-    this.#pin.setAttribute("aria-pressed", String(kept));
-    const acts = el("div", "acts");
-    acts.append(this.#note, this.#edit, this.#remove, this.#measure, this.#pin);
-    this.#ask = new Ask(acts);
+    const of = this;
+    this.#acts = acts && new CardActs(acts, card, {
+      get noted() {
+        return of.#noted;
+      },
+      get selected() {
+        return of.selected;
+      },
+      get ends() {
+        return of.#ends;
+      },
+    }, kept);
     this.#parent.type = "button";
     this.#parent.dataset.key = "parent";
     this.#parent.addEventListener("click", () => this.#selected?.parent && host.go(this.#selected.parent.at));
-    this.#who.append(this.#title, when, this.#stepsBox, acts, this.#ask.el, this.#parent);
+    const own = this.#acts;
+    this.#who.append(this.#title, when, ...(own ? [own.stepper, own.el, own.ask.el] : []), this.#parent);
     this.#cells = new Cells({
       palette: () => host.plot().palette,
       measure: (text, font) => host.plot().measure(text, font),
@@ -333,12 +251,11 @@ export class Card {
       },
       go: (at) => host.go(at),
       bring: (start, end) => host.bring(start, end),
-      rest: (at) => host.rest(at),
+      rest: host.rest,
       lit: (i) => this.#light(i),
     });
     this.#cells.onScroll(() => this.follow());
-    this.#moment = new Moment(host);
-    this.#what.append(this.#cells.el, this.#figures, this.#notes, this.#words, this.#linked, this.#moment.el);
+    this.#what.append(this.#cells.el, this.#figures, this.#notes, this.#words, this.#linked, ...(own ? [own.moment.el] : []));
     this.#what.addEventListener("scroll", () => {
       this.#down = this.#what.scrollTop;
       this.follow();
@@ -347,15 +264,11 @@ export class Card {
     this.#beam.classList.add("beam");
     this.#one.classList.add("lit");
     this.#beam.append(this.#spread, this.#one);
-    this.#back = iconButton("left", "Back to the list", "list", () => host.toList());
-    this.#back.classList.add("to-list");
-    this.#back.hidden = true;
     const shut = iconButton("close", "Shut", "shut", () => host.shut());
     shut.classList.add("shut");
     this.#told.setAttribute("role", "status");
-    if (kept) this.#stepsBox.hidden = true;
-    card.append(this.#beam, this.#back, this.#who, this.#what, ...(kept ? [] : [shut, this.#told]));
-    for (const part of [card, this.#who, this.#what, this.#cells.el, this.#moment.el]) this.#fits.observe(part);
+    card.append(this.#beam, ...(own ? [own.back] : []), this.#who, this.#what, ...(kept ? [] : [shut, this.#told]));
+    for (const part of [card, this.#who, this.#what, this.#cells.el, ...(own ? [own.moment.el] : [])]) this.#fits.observe(part);
   }
 
   /** Whether anything stands on it. */
@@ -398,7 +311,7 @@ export class Card {
       this.#form.what.remove();
     }
     this.#form = f;
-    this.#ask.shut();
+    this.#acts?.ask.shut();
     this.el.classList.toggle("writing", f !== null);
     this.el.setAttribute("aria-label", f ? "A note" : "Selected");
     this.#down = f ? 0 : this.#what.scrollTop;
@@ -415,12 +328,12 @@ export class Card {
 
   /** Where a list lies behind it, as on a phone, it says the way back to it. */
   set behind(list: boolean) {
-    this.#back.hidden = !list;
+    if (this.#acts) this.#acts.back.hidden = !list;
   }
 
   /** Whether it is the one to be kept beside the next. */
   set pinned(is: boolean) {
-    press(this.#pin, is);
+    if (this.#acts) this.#acts.pinned = is;
   }
 
   setSelected(s: Selected | null, why: string | null): void {
@@ -436,7 +349,7 @@ export class Card {
   /** The note shown on the plot, in the selected item's place, or none. */
   setNote(n: NoteShown | null): void {
     if (JSON.stringify(n) === JSON.stringify(this.#noted)) return;
-    if (this.#noted?.id !== n?.id) this.#ask.shut();
+    if (this.#noted?.id !== n?.id) this.#acts?.ask.shut();
     [this.#noted, this.#meanwhile] = [n, null];
     if (n) this.#pair = null;
     this.render();
@@ -446,7 +359,7 @@ export class Card {
   setPair(p: PairShown | null): void {
     if (JSON.stringify(p) === JSON.stringify(this.#pair)) return;
     if (p) {
-      this.#ask.shut();
+      this.#acts?.ask.shut();
       this.#noted = this.#why = null;
     }
     if (p?.start !== this.#pair?.start || p?.end !== this.#pair?.end) this.#meanwhile = null;
@@ -458,7 +371,7 @@ export class Card {
     this.#meanwhile = m;
     if (!this.#noted && !this.#pair) return;
     this.#sayMoment();
-    this.#moment.drawn();
+    this.#acts?.moment.drawn();
   }
 
   /** The analyses as bound changed: the item's is at another place, or gone. */
@@ -469,36 +382,21 @@ export class Card {
   }
 
   empty(): void {
-    this.#ask.shut();
+    this.#acts?.ask.shut();
     this.#selected = this.#noted = this.#pair = this.#why = null;
     this.#shown = "";
     this.render();
   }
 
-  /** Previous, next and its place as they are now, and whether A and B are on its ends. */
+  /** What steps from it can do changed, or its place, or the cursors. */
   steps(): void {
-    const { previous, next } = this.#steps;
-    const focused = (this.el.getRootNode() as ShadowRoot).activeElement;
-    previous.disabled = !this.#host.canStep("previous");
-    next.disabled = !this.#host.canStep("next");
-    if (focused === previous && previous.disabled) (next.disabled ? this.el : next).focus({ preventScroll: true });
-    else if (focused === next && next.disabled) (previous.disabled ? this.el : previous).focus({ preventScroll: true });
-    const s = this.selected;
-    const place = this.#host.place() ?? s?.nth ?? null;
-    const says = place ? `${place[0].toLocaleString("en-US")} of ${place[1].toLocaleString("en-US")}` : "";
-    // By how many there are, so that a step moves neither arrow.
-    this.#stepsBox.classList.toggle("long", place !== null && place[1] > 9999);
-    if (this.#place.textContent !== says) {
-      const [n, of] = says.split(" of ");
-      this.#place.replaceChildren(...(place ? [el("b", null, n), " ", el("span", "of", `of ${of}`)] : []));
-    }
-    this.marksChanged();
+    this.#acts?.steps();
+    if (this.#form) this.follow();
   }
 
   /** The cursors changed: whether A and B are on its ends. */
   marksChanged(): void {
-    const ends = this.#ends;
-    press(this.#measure, ends !== null && this.#host.measured(...ends));
+    this.#acts?.marks();
     if (this.#form) this.follow();
   }
 
@@ -508,16 +406,6 @@ export class Card {
     const { span } = this;
     if (span) return span.end > span.start ? [span.start, span.end] : null;
     return s && [s.start, s.frameEnd];
-  }
-
-  #askRemove(): void {
-    const n = this.#noted;
-    if (!n) return;
-    this.#ask.ask(
-      "Remove this note?",
-      { says: "Remove it", run: () => this.#host.removeNote(n.id) },
-      { says: "Keep it", run: () => this.#remove.focus({ preventScroll: true }) },
-    );
   }
 
   /** What stands on it, drawn again: the control the focus is on keeps it, by its name. */
@@ -540,29 +428,20 @@ export class Card {
     this.#title.classList.toggle("wrong", wrong);
     write(this.#heading, heading, s ? [heading, this.#host.analysis(s.analysis).name, s.citation].join("\n") : heading);
     const expected = s?.error?.expected ? s.error : null;
-    if (expected) {
-      this.#expects.title = `You expect these: ${expected.says}. Press to count them as errors again.`;
-      this.#heading.before(this.#expects);
-    } else this.#expects.remove();
-    this.#title.classList.toggle("is-expected", expected !== null);
     const [start, long] = (n ?? p)?.when ?? timesOf(s?.when ?? "");
     write(this.#start, start);
     write(this.#long, long ?? "");
-    const writes = this.#host.mayWrite();
-    const [notes, changes] = [writes && (s !== null || p !== null || n?.own === false), writes && n?.own === true];
-    this.el.classList.toggle("takes-note", notes || changes);
-    const about = n ? "Write one of your own about it: its program writes this one again each time it runs" : "Write a note about it";
-    if (this.#note.title !== about) this.#note.title = about;
-    for (const [part, shows] of [[this.#start, start !== ""], [this.#note, notes], [this.#edit, changes], [this.#remove, changes], [this.#measure, this.#ends !== null], [this.#pin, s !== null], [this.#parent, !!s?.parent]] as const) {
+    for (const [part, shows] of [[this.#start, start !== ""], [this.#parent, !!s?.parent]] as const) {
       if (part.hidden === shows) part.hidden = !shows;
     }
+    this.#acts?.render(p !== null, this.#heading);
     this.#put(this.#parent, s?.parent?.says, () => (s?.parent ? [icon("up"), el("span", null, s.parent.says)] : []));
     if (s?.parent) this.#parent.title = `Part of ${s.parent.says}`;
     this.#body(s, n, p);
     this.steps();
     // What it holds is drawn for the room it had: where that changes, its observer says so before
     // the frame is painted.
-    this.#moment.drawn();
+    this.#acts?.moment.drawn();
     this.follow();
     clearTimeout(this.#telling);
     const tell = n || p || s || this.#why !== null ? [heading, ...(expected ? ["expected"] : [])].join(", ") : "";
@@ -615,11 +494,13 @@ export class Card {
   }
 
   #sayMoment(): void {
+    const moment = this.#acts?.moment;
+    if (!moment) return;
     const [s, on] = [this.selected, this.span];
     const m = on ? this.#meanwhile : (s?.moment ?? null);
     const span: readonly [number, number] = on ? [on.start, on.end] : s ? [s.start, s.frameEnd] : [0, 0];
     const wrong = s?.error != null;
-    if (this.#differs(this.#moment.el, [m, span, wrong])) this.#moment.show(m, span, wrong);
+    if (this.#differs(moment.el, [m, span, wrong])) moment.show(m, span, wrong);
   }
 
   /** What each part was last drawn from. */
@@ -697,11 +578,14 @@ export class Card {
     const pad = narrow ? 28 : parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
     const room = Math.max(0, inner.clientWidth - pad);
     this.#cells.fit(room - 2);
-    this.#moment.el.style.minHeight = "";
     const box = joined.getBoundingClientRect();
     const at = card.getBoundingClientRect().left;
     this.#box = beamed ? { left: box.left + 1 - at, width: this.#form ? box.width - 2 : room - 2, off: this.#host.plotAt() - at } : null;
-    this.#moment.fit(room, this.#moment.el.clientHeight, narrow);
+    const moment = this.#acts?.moment;
+    if (moment) {
+      moment.el.style.minHeight = "";
+      moment.fit(room, moment.el.clientHeight, narrow);
+    }
     this.follow();
   }
 
@@ -714,7 +598,7 @@ export class Card {
   recoloured(): void {
     if (this.selected || this.#pair) this.#cells.recoloured();
     else if (!this.#noted) return;
-    this.#moment.redraw();
+    this.#acts?.moment.redraw();
   }
 
   #light(i: number | null): void {
@@ -762,25 +646,10 @@ export class Card {
 
 const n = (v: number): string => String(Math.round(v * 10) / 10);
 
-function press(b: HTMLButtonElement, is: boolean): void {
-  if (b.getAttribute("aria-pressed") !== String(is)) b.setAttribute("aria-pressed", String(is));
-}
-
 /** Has `e` say `text`, and `title` on hover, touching neither where it does already. */
 function write(e: HTMLElement, text: string, title = ""): void {
   if (e.textContent !== text) e.textContent = text;
   if (e.title !== title && title !== "") e.title = title;
-}
-
-/** A button that is a mark and its word. */
-function act(mark: IconName, says: string, key: string, title: string, press: () => void): HTMLButtonElement {
-  const b = el("button", null);
-  b.type = "button";
-  b.dataset.key = key;
-  b.title = title;
-  b.append(icon(mark), says);
-  b.addEventListener("click", press);
-  return b;
 }
 
 function figuresOf(fields: readonly (readonly [string, string])[]): HTMLElement {

@@ -158,12 +158,11 @@ options. The app has to be beside `tickwave`, or on your `PATH`.
 
 ## Where things are
 
-Three tabs down the right edge open a panel beside the plot:
+Two tabs down the right edge open a panel beside the plot:
 
 | Tab | What's in it |
 |---|---|
 | Channels | which rows show. For a capture, their names, units and times |
-| Measure | the readings at the cursors, and what each channel does from A to B |
 | Recording | how long it is, what it was captured with, and where it came from |
 
 Press the open tab to close the panel, and drag the panel's edge to make it wider. In a small window it
@@ -177,17 +176,16 @@ If you know the Open page, this is where its controls are:
 
 | On the Open page | In the app |
 |---|---|
-| Panel, and Add decoder… in the ⋯ menu | Decoders |
-| Fit the whole capture, and zooming, in the ⋯ menu | View |
-| Save a picture, in the ⋯ menu | File. The picture has the rows that the window shows, so make the window taller for more |
-| Export…, in the ⋯ menu | File, then Export as VCD or sigrok… |
-| Show 2 hidden channels, in the ⋯ menu | Channels |
-| the readout | A, B and Δt are always at the bottom. Measure has the rest |
-| Edit annotations | notes, at the foot: New… for a new one, or click a note and press the pencil |
-| Details | Recording |
-| Persistence view | Persistence, at the end of the toolbar. It's only there if the recording comes with one |
-| Use the setup of a recording…, beside Save | File, then Take names and decoders from a recording… |
-| Save, and Shape again beside it | the right end of the bottom row |
+| + Row | Decoders |
+| the last button beside the strip | View, which has the zoom too |
+| Save a picture of this window, under the recording's name | File. The picture has the rows that the window shows, so make the window taller for more |
+| Export as VCD or sigrok…, under the recording's name | File, then Export as VCD or sigrok… |
+| Show 2 hidden channels, under the recording's name | Channels |
+| Note | notes, at the foot: New… for a new one, or click a note and press the pencil |
+| the recording's name | Recording |
+| the persistence views' entry at the foot | Persistence, at the end of the toolbar. It's only there if the recording comes with one |
+| Take names and decoders from a recording…, under the capture's name | File, then Take names and decoders from a recording… |
+| Save, and Shape again under the recording's name | the right end of the bottom row |
 | the day and night switch | View. It follows your desktop until you choose Day or Night |
 
 [The keys](viewer.md#keys) are the same, except that Decoders has no tabs to go through, and that End
@@ -231,10 +229,8 @@ Channels.
 - **Search the notes.** Press notes at the foot for a list of them all. Type part of a label or an id, or
   choose a kind, and click a note to go to it. If any couldn't be shown, it says which and why, and
   Edit one… opens them all the same.
-- **Copy the measurements.** Copy, at the bottom, gives you the cursors' times as text, and what Measure
-  says while it's open.
-- **Measure between two recordings before you've merged them.** [Every pair like
-  this](viewer.md#from-one-channels-edge-to-anothers) works while you're still lining them up.
+- **Measure between two recordings before you've merged them.** [Every
+  pair](viewer.md#from-one-channels-edge-to-anothers) works while you're still lining them up.
 
 ## Saving your notes
 

@@ -10,6 +10,7 @@
   ?annotations=  its sidecar's hand-written JSON file, relative to web/
   ?window=  the view's window attribute
   ?style=   the view's style attribute
+  ?editor   the full tools, as on the Open page
 -->
 <script type="importmap">{ "imports": { "tickwave": "../../dist/tickwave.js" } }</script>
 <script type="module">
@@ -22,6 +23,7 @@ view.setAttribute("src", `../../${q.get("src") ?? "fixtures/identify-swd.tickwav
 if (q.get("annotations")) view.setAttribute("annotations", `../../${q.get("annotations")}`);
 if (q.get("window")) view.setAttribute("window", q.get("window"));
 if (q.get("style")) view.setAttribute("style", q.get("style"));
+view.editor = q.has("editor");
 view.setAttribute("open", "");
 document.body.append(view);
 </script>

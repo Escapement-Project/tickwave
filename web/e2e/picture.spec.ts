@@ -13,7 +13,7 @@ const settled = (view: Locator) => view.evaluate((v) => (v as View).settled());
  * from `canvas` drawn over the viewer's background, their last pixels together, in the time axis and
  * under it, and its first pixel. */
 async function saved(page: Page, view: Locator, canvas: string): Promise<{ png: Buffer; name: string; size: [number, number]; axis: number; differ: number; corner: number[] }> {
-  const [d] = await Promise.all([page.waitForEvent("download"), fromMenu(view, "toolbar", "Save a picture")]);
+  const [d] = await Promise.all([page.waitForEvent("download"), fromMenu(view, "corner", "Save a picture")]);
   const png = readFileSync((await d.path())!);
   // The pointer goes where it adds nothing, so the canvas is the plot alone.
   await page.mouse.move(1, 1);
@@ -56,7 +56,7 @@ async function saved(page: Page, view: Locator, canvas: string): Promise<{ png: 
 }
 
 test("the plot is saved as it stands on the viewer's background, without the pointer's row lit", async ({ page }) => {
-  await page.goto("/e2e/pages/view.html?open&src=fixtures/identify-swd.4k.tickwave");
+  await page.goto("/e2e/pages/view.html?open&editor&src=fixtures/identify-swd.4k.tickwave");
   await page.addStyleTag({ content: "#v { --surface: rgb(20, 40, 60); }" });
   const view = page.locator("#v");
   await settled(view);
@@ -72,9 +72,9 @@ test("the plot is saved as it stands on the viewer's background, without the poi
   await page.mouse.move(box.x + box.width * 0.5, box.y + 40);
   await expect.poll(plot).not.toBe(alone);
   const lit = await plot();
-  await menuButton(view, "toolbar").focus();
+  await menuButton(view, "corner").focus();
   await page.keyboard.press("Enter");
-  const item = menuItems(view, "toolbar").filter({ hasText: "Save a picture" });
+  const item = menuItems(view, "corner").filter({ hasText: "Save a picture" });
   const [d] = await Promise.all([page.waitForEvent("download"), item.press("Enter")]);
   const underPointer = readFileSync((await d.path())!);
   await expect.poll(plot).toBe(lit);
@@ -86,7 +86,7 @@ test("the plot is saved as it stands on the viewer's background, without the poi
 });
 
 test("a persistence view is saved as its fold stands", async ({ page }) => {
-  await page.goto("/e2e/pages/view.html?open&src=fixtures/persistence-analog.bundle.tickwave&persistence=rails");
+  await page.goto("/e2e/pages/view.html?open&editor&src=fixtures/persistence-analog.bundle.tickwave&persistence=rails");
   const view = page.locator("#v");
   await settled(view);
   expect(await saved(page, view, ".persistence > canvas")).toMatchObject({ name: "persistence-analog.bundle.png", size: [0, 0], axis: 0, differ: 0 });

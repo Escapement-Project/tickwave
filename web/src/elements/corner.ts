@@ -1,0 +1,121 @@
+// What the corner at the left of a view's strip (over.ts) has besides what moves the window, where
+// the view has the full tools: what writes a note, and behind a ⋯ what the view itself can do. A page that is the view puts the recording's name and what sends
+// it there instead of the ⋯, and has the view's entries in a sheet of its own (`CORNER`).
+
+import type { RecordLine } from "../decode/protocol.ts";
+import { el } from "./dom.ts";
+import { icon } from "./icons.ts";
+import { Menu, type MenuItem } from "./menu.ts";
+
+/** `view[CORNER](own)` puts the page's own in the view's corner, and gives the page what the view
+ * can do; with null it takes them out. The page and the view are built into different modules, so
+ * they meet through a registered symbol. Not for pages. */
+export const CORNER: unique symbol = Symbol.for("tickwave-view/corner/1");
+
+/** Children of the view that the page puts in its corner, and takes out of the view itself. */
+export interface CornerOwn {
+  /** At the strip's side. */
+  readonly name: HTMLElement;
+  /** After the note. */
+  readonly send: HTMLElement;
+}
+
+/** What the view can do, for a menu or a sheet; null for what it can't with this recording. */
+export interface CornerEntries {
+  readonly reset: MenuItem | null;
+  /** On a phone, whose corner has no room for its button. */
+  readonly note: MenuItem | null;
+  readonly picture: MenuItem;
+  readonly export: MenuItem | null;
+  readonly hidden: MenuItem | null;
+  readonly settings: MenuItem;
+  readonly page: MenuItem;
+  readonly keys: MenuItem;
+}
+
+export interface CornerView {
+  /** As they stand now, a form that one opens giving the focus to `back` once it closes. */
+  entries(back: () => HTMLElement): CornerEntries | null;
+  /** What the decode record gives of the decoders, where that isn't all. */
+  decoded(): RecordLine | null;
+  /** How many notes there are, as the foot says it. */
+  notes(): string;
+  /** What `hand`, the text of the sidecar's file `name`, includes of the files beside it. */
+  included(name: string, hand: string): Promise<File[]>;
+}
+
+export const CORNER_CSS = `.corner .file { flex: none; display: flex; align-items: center; min-width: 0; height: var(--high); box-sizing: border-box; padding: 0 8px; }
+.corner .note { padding: 0 8px 0 6px; font-size: 13px; }
+.corner.tight .note { padding: 0; }
+.corner.tight .note > span { display: none; }
+.narrow .corner .file { flex: 1 1 0; height: 100%; }
+.narrow .corner .file + .acts { flex: none; padding-left: 0; }
+.narrow .corner :is(.file + .acts .forward, .note) { display: none; }
+`;
+
+export interface CornerHost extends CornerView {
+  boundary(): Element | null;
+  /** Whether a reader can write notes here, whether one is being written, and whether one can be
+   * begun now. */
+  note(): { readonly may: boolean; readonly on: boolean; readonly can: boolean };
+  /** Begins a note, or lets the one being written go. */
+  pressNote(): void;
+}
+
+export class Corner {
+  readonly #el: HTMLElement;
+  readonly #file = el("div", "file");
+  readonly #note = el("button", "note");
+  readonly #more: Menu;
+  readonly #host: CornerHost;
+  #slots: HTMLSlotElement[] = [];
+  #own: CornerOwn | null = null;
+
+  constructor(root: ShadowRoot, corner: HTMLElement, host: CornerHost) {
+    this.#host = host;
+    this.#el = corner;
+    const said = { type: "button", part: "button note-button", "aria-pressed": "false", "aria-label": "Write a note", title: "Write a note, from A to B where they are set" };
+    for (const [name, value] of Object.entries(said)) this.#note.setAttribute(name, value);
+    this.#note.hidden = true;
+    this.#note.append(icon("addnote"), el("span", null, "Note"));
+    this.#note.addEventListener("click", () => this.#note.ariaDisabled !== "true" && host.pressNote());
+    this.#more = new Menu("corner", "More for the view", () => {
+      const e = host.entries(() => this.#more.button);
+      return e ? [e.picture, e.export, e.hidden, e.settings, e.keys].filter((i) => i !== null) : [];
+    }, () => host.boundary());
+    corner.prepend(this.#file);
+    corner.querySelector(".acts")!.append(this.#note, this.#more.button);
+    root.append(this.#more.list);
+  }
+
+  /** What a page has of it. */
+  get view(): CornerView {
+    return this.#host;
+  }
+
+  /** The page's own in its places, or with null the ⋯. */
+  take(own: CornerOwn | null): void {
+    for (const s of this.#slots) s.remove();
+    this.#own?.name.remove();
+    this.#own?.send.remove();
+    this.#own = own;
+    this.#more.close(false);
+    this.#more.button.hidden = own !== null;
+    this.#slots = own ? (["name", "send"] as const).map((key) => Object.assign(document.createElement("slot"), { name: `corner-${key}` })) : [];
+    if (!own) return;
+    const [name, send] = this.#slots;
+    [own.name.slot, own.send.slot] = [name.name, send.name];
+    this.#file.append(name);
+    this.#el.querySelector(".acts")!.append(send);
+    (this.#el.getRootNode() as ShadowRoot).host.append(own.name, own.send);
+  }
+
+  /** Says whether a note is being written, or can be. */
+  follow(): void {
+    const { may, on, can } = this.#host.note();
+    const b = this.#note;
+    if (b.hidden === may) b.hidden = !may;
+    if (b.ariaPressed !== String(on)) b.ariaPressed = String(on);
+    if (b.ariaDisabled !== String(!can)) b.ariaDisabled = String(!can);
+  }
+}

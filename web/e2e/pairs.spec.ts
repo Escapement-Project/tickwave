@@ -48,7 +48,7 @@ async function openWith(page: Page, info: TestInfo, edges: Record<string, readon
   writeFileSync(vcd, ["$timescale 1us $end", ...wires.map(([name, id]) => `$var wire 1 ${id} ${name} $end`), "$enddefinitions $end", "#0", ...wires.map(([, id]) => `0${id}`), ...body, `#${end}\n`].join("\n"));
   execFileSync("../target/release/tickwave", ["convert", "vcd", vcd, "-o", file], { stdio: "ignore" });
   await page.route("**/fixtures/requests.tickwave", (r) => r.fulfill({ body: readFileSync(file) }));
-  await page.goto(`/e2e/pages/view.html?open&src=fixtures/requests.tickwave${query}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=fixtures/requests.tickwave${query}`);
   const view = page.locator("#v");
   await settled(view);
   await view.evaluate((v, w) => (v as View).setWindow(...w), window);
@@ -593,7 +593,7 @@ for (const [size, width] of [["phone", 390], ["article", 760], ["computer", 1280
  * `burst`, whose 10,000,179 pairs come in parts: what is `held` are those after the second. */
 async function clocks(page: Page, file: "burst" | "swd-long", held: boolean): Promise<{ view: Locator; letGo: () => Promise<void> }> {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto(`/e2e/pages/view.html?open&src=fixtures/${file}.tickwave`);
+  await page.goto(`/e2e/pages/view.html?open&editor&src=fixtures/${file}.tickwave`);
   const view = page.locator("#v");
   await settled(view);
   const letGo = held ? await holdCounts(page, ["pairsOn"], 2) : async () => {};
@@ -637,7 +637,7 @@ test("Escape on the plot too stops a read first, and takes the cursors once ther
 
 test("the bars' scale stays while the limit is in hand though more is read, and is another once it's let go", async ({ page }) => {
   // A recording whose pairs are read as the test says: the longest comes with the second read.
-  await page.goto("/e2e/pages/view.html");
+  await page.goto("/e2e/pages/view.html?editor");
   await page.evaluate(async () => {
     const { registerLoader } = (await import("../../dist/tickwave.js" as string)) as typeof import("../src/index.ts");
     const more = new Promise<void>((resolve) => ((window as unknown as { more: () => void }).more = resolve));
@@ -668,7 +668,7 @@ test("the bars' scale stays while the limit is in hand though more is read, and 
         };
       },
     } as unknown as Parameters<typeof registerLoader>[0]);
-    const v = document.createElement("tickwave-view");
+    const v = Object.assign(document.createElement("tickwave-view"), { editor: true });
     v.id = "parts";
     v.setAttribute("src", "/x.parts");
     v.setAttribute("open", "");

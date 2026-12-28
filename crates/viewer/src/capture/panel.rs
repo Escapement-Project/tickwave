@@ -19,8 +19,6 @@ const FIGURES: [&str; 4] = ["Length", "One tick", "Size", "Content id"];
 pub struct Body {
     /// Left under all of it, for the window's own row.
     pub foot: Rect,
-    /// The graph, where it draws the timeline or a persistence view.
-    pub plot: Option<Response>,
     pub listed: Listed,
     /// The reader has just set the panel's width or the shelf's height.
     pub resized: bool,
@@ -80,7 +78,7 @@ impl Capture {
             .scope_builder(plot, |ui| self.show(ui, palette, parts.shelf.height()))
             .inner;
         self.follow_ends(&ctx);
-        self.measure(&ctx, plot.as_ref(), tab);
+        self.read_pairs(&ctx, plot.as_ref());
         self.tabs.strip(ui, palette, at.strip, None);
         let mut listed = Listed::default();
         let mut within = None;
@@ -98,8 +96,8 @@ impl Capture {
             panel.spacing_mut().item_spacing.y = 0.0;
             match tab {
                 Tab::Channels => listed = self.channels_tab(panel, palette, converting),
-                Tab::Measure => self.measure_tab(panel, palette),
                 Tab::Recording => self.recording_tab(panel, palette, read),
+                Tab::Pairs => self.pairs_tab(panel, palette),
             }
         }
         let dragged = self.shelved(ui, palette, parts, (&shown, focus));
@@ -109,7 +107,6 @@ impl Capture {
         self.right_click_menu(&ctx);
         Body {
             foot: below,
-            plot,
             listed,
             resized: resized || dragged,
         }

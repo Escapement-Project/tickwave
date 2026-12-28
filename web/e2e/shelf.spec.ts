@@ -6,9 +6,8 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { holdable, hold, letGo, waiting } from "./held-decode.ts";
-import { fromMenu } from "./menus.ts";
-import { rowNames } from "./rows.ts";
-import { count, details, entry, find, inHead, list, openList, pressAsItGrows, risen, rows, says, shelf, traces } from "./shelf.ts";
+import { rowNames, unfold } from "./rows.ts";
+import { count, details, entry, find, inHead, list, openList, place, pressAsItGrows, risen, rows, says, shelf, traces } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
 const RECORD = "fixtures/decoding.record.tickwave";
@@ -45,7 +44,7 @@ const setWindow = (view: Locator, start: number, end: number) => view.evaluate((
 const drawn = (view: Locator) => expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
 
 async function open(page: Page, query: string, recipe?: string): Promise<Locator> {
-  await page.goto(`${VIEW}?open&${query}`);
+  await page.goto(`${VIEW}?open&editor&${query}`);
   const view = page.locator("#v");
   await drawn(view);
   await settled(view);
@@ -71,7 +70,7 @@ const places = (view: Locator) => view.evaluate((v) => {
   const root = v.shadowRoot!;
   const top = root.querySelector(".viewer")!.getBoundingClientRect().top;
   const at = (e: Element) => { const r = e.getBoundingClientRect(); return [r.x, r.y - top, r.width, r.height].map((n) => Math.round(n * 2) / 2).join(" "); };
-  return [root.querySelector(".drawing")!, ...root.querySelectorAll(".toolbar button, .foot button .name")].filter((e) => e.getClientRects().length > 0).map(at);
+  return [root.querySelector(".drawing")!, ...root.querySelectorAll(".corner button, .foot button .name")].filter((e) => e.getClientRects().length > 0).map(at);
 });
 /** The row at place `n` of the list, from 1. */
 const row = (view: Locator, n: number) => list(view).locator(`[role=option][aria-posinset="${n}"]`);
@@ -97,7 +96,7 @@ test("the foot says what the recording holds: find, the errors, each decoder in 
   expect(await fault("errors")).toBe(await fault("find"));
 });
 
-test("the foot stands closer, then leaves its names off, and then scrolls, fading where there is more, an entry just opened whole in sight", async ({ page }) => {
+test("the foot stands closer, then has its names under its counts, and then scrolls, fading where there is more, an entry just opened whole in sight", async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 900 });
   const view = await open(page, "src=fixtures/uart.tickwave");
   const foot = view.locator('[part="foot"]');
@@ -107,15 +106,18 @@ test("the foot stands closer, then leaves its names off, and then scrolls, fadin
     await settled(view);
     return foot.evaluate((f) => ({
       hint: f.querySelector("kbd")!.getClientRects().length > 0,
-      names: f.querySelector(".name")!.getClientRects().length > 0,
+      names: [...f.querySelectorAll("button")].map((b) => {
+        const [count, name] = [b.querySelector("b, .ic")!, b.querySelector(".name")!].map((e) => e.getBoundingClientRect());
+        return name.width === 0 ? "gone" : name.top >= count.bottom ? "under" : "beside";
+      }).filter((at, i, all) => all.indexOf(at) === i).join(),
       scrolls: f.scrollWidth > f.clientWidth,
       fades: ["before", "after"].filter((c) => f.classList.contains(c)),
     }));
   };
   const seen = [];
   for (const n of [1, 6, 7, 8, 12, 20, 40]) seen.push(JSON.stringify(await stands(n)));
-  const say = (hint: boolean, names: boolean, scrolls: boolean) => JSON.stringify({ hint, names, scrolls, fades: scrolls ? ["after"] : [] });
-  expect([...new Set(seen)]).toEqual([say(true, true, false), say(false, true, false), say(false, false, false), say(false, false, true)]);
+  const say = (hint: boolean, names: "beside" | "under", scrolls: boolean) => JSON.stringify({ hint, names, scrolls, fades: scrolls ? ["after"] : [] });
+  expect([...new Set(seen)]).toEqual([say(true, "beside", false), say(false, "beside", false), say(false, "under", false), say(false, "under", true)]);
   // The last of them, reached by the keyboard.
   await entry(view, "pairs").press("Enter");
   await expect(entry(view, "pairs")).toHaveAttribute("aria-expanded", "true");
@@ -125,7 +127,7 @@ test("the foot stands closer, then leaves its names off, and then scrolls, fadin
   await expect(foot).not.toHaveClass(/\bafter\b/);
 });
 
-test("a press on an entry opens its list, another entry's takes its place, and a second press shuts it: the rows, the toolbar and the foot's buttons stay where they are", async ({ page }) => {
+test("a press on an entry opens its list, another entry's takes its place, and a second press shuts it: the rows, the corner and the foot's buttons stay where they are", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   // Low on the page, so there is room above the view for what it grows by.
   const view = await open(page, `src=${RECORD}&${READ}&style=${encodeURIComponent("margin: 400px 0")}`);
@@ -143,8 +145,6 @@ test("a press on an entry opens its list, another entry's takes its place, and a
   await entry(view, "notes").click();
   await expect(entry(view, "wire")).toHaveAttribute("aria-expanded", "false");
   await expect(rows(view).first()).toContainText(/\S/);
-  // An article's view is at most 540 px high with it.
-  expect((await view.locator('[part~="viewer"]').boundingBox())!.height).toBeLessThanOrEqual(540);
   await entry(view, "notes").click();
   await expect(shelf(view)).toBeHidden();
   await expect(entry(view, "notes")).toBeFocused();
@@ -176,16 +176,29 @@ test("a view at the window's top grows down for the shelf: its rows stay on scre
   expect(await page.evaluate(() => scrollY)).toBe(y);
 });
 
+test("a view that grows for the shelf goes up no further than the page's own header, where its strip stops", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const view = await open(page, `src=${RECORD}&${READ}&style=${encodeURIComponent("margin: 100px 0 1500px; --tickwave-toolbar-top: 60px")}`);
+  await expect.poll(() => entries(view)).toHaveLength(5);
+  const top = async () => (await view.locator('[part~="viewer"]').boundingBox())!.y;
+  expect(await top()).toBeGreaterThan(80);
+  await entry(view, "wire").click();
+  await expect(rows(view).first()).toBeVisible();
+  expect(await top()).toBeCloseTo(60, 0);
+});
+
 test("the row of an item selected scrolls into sight over the shelf; shut, the rows stand where they stood", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   // Its rows are more than the view holds without the shelf, too.
-  const view = await open(page, `src=fixtures/spi.tickwave&style=${encodeURIComponent("height: 400px")}`, SPI);
+  const view = await open(page, `src=fixtures/identify-swd.tickwave&style=${encodeURIComponent("height: 370px")}`, MEM);
+  await unfold(view, "SWD");
+  await settled(view);
   const box = view.locator(".stage > .scroll");
   const at = () => box.evaluate((b) => b.scrollTop);
   const hidden = () => box.evaluate((b) => b.scrollHeight - b.clientHeight);
   expect(await hidden()).toBeGreaterThan(40);
   expect(await at()).toBe(0);
-  await view.evaluate((v) => void ((v as unknown as { selectedItem: string }).selectedItem = "spi/transaction/10000"));
+  await view.evaluate((v) => void ((v as unknown as { selectedItem: string }).selectedItem = "adi/dp-read/377095057"));
   await expect(details(view)).toBeVisible();
   await expect.poll(at).toBeGreaterThan(10);
   await details(view).getByRole("button", { name: "Shut" }).click();
@@ -193,8 +206,8 @@ test("the row of an item selected scrolls into sight over the shelf; shut, the r
   await expect.poll(at).toBe(0);
 });
 
-test("only an open view has a foot: a closed one, an inset and a view through persistence have none, and none is printed", async ({ page }) => {
-  await page.goto(`${VIEW}?near&src=${PLAIN}&annotations=fixtures/persistence.annotations.toml&${READ}`);
+test("only an open view has a foot, a persistence view's too: a closed one and an inset have none, and none is printed", async ({ page }) => {
+  await page.goto(`${VIEW}?near&editor&src=${PLAIN}&annotations=fixtures/persistence.annotations.toml&${READ}`);
   const view = page.locator("#v");
   const foot = view.locator('[part~="foot"]');
   await expect(foot).toBeHidden();
@@ -212,8 +225,8 @@ test("only an open view has a foot: a closed one, an inset and a view through pe
   await page.emulateMedia({ media: "screen" });
   await expect(shelf(view)).toBeVisible();
   await view.evaluate((v) => v.setAttribute("persistence", "times"));
-  await expect(foot).toBeHidden();
   await expect(shelf(view)).toBeHidden();
+  await expect(foot).toBeVisible();
 });
 
 test("over a recording with nothing to decode the foot has the find and the time between two wires, and no decode loads until + Row adds a decoder", async ({ page }) => {
@@ -567,37 +580,133 @@ test("the open list's rows are marked along the strip's top, and the marks go as
   await expect.poll(strip).toBe(bare);
 });
 
-test("a list too long to hold is drawn instead: how many of each kind there are and where; the stretch taken lists, and so does the window", async ({ page }) => {
+/** What the rows in sight say: the time, whether it waits, and its place. */
+const shown = (view: Locator) => rows(view).evaluateAll((all) => all.map((e) => {
+  const { top } = e.getBoundingClientRect();
+  return { top, time: e.querySelector(".time")!.textContent!, waits: e.classList.contains("waits"), at: Number(e.ariaPosInSet) };
+}).sort((a, b) => a.top - b.top));
+/** All of a recording's transfers, in the file the page downloads. */
+async function saved(page: Page, view: Locator): Promise<string[]> {
+  const download = page.waitForEvent("download");
+  await inHead(view, "save").click();
+  return readFileSync(await (await download).path(), "utf8").trimEnd().split("\n").slice(1);
+}
+const ms = (time: string) => (parseFloat(time) * (time.endsWith("µs") ? 1e-3 : 1)).toFixed(6);
+
+test("a list of any length has all its rows, those around the ones in sight decoded: the bar, the wheel and the keys come to each at its place", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  const view = await open(page, `src=${LONGER}&window=0%20100000`);
+  const view = await open(page, `src=${LONGER}`);
   await openList(view, "wire");
-  const many = list(view).locator(".many");
-  await expect(many).toBeVisible({ timeout: 20_000 });
-  await expect(many).toContainText("a list holds 150,000");
-  // In an article's low shelf too, with no scrolling.
-  const [button, foot] = await view.evaluate((v) => [".many .take button", ".foot"].map((s) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect()).map((r, i) => (i ? r.top : r.bottom)));
-  expect(button, "the button's lower edge over the foot").toBeLessThan(foot);
-  await expect(many.locator(".bars .name").first()).toHaveText("everything it decodes");
-  await expect(rows(view)).toHaveCount(0);
-  // The stretch moves with the keys, and never holds more than a list does.
-  const pick = many.getByRole("slider");
-  const held = async () => (await many.locator(".take .quiet").textContent())!.split(" of ").map(number);
-  const [holds, all] = await held();
-  expect(all).toBeGreaterThan(150_000);
-  expect(holds).toBeLessThanOrEqual(150_000);
-  const from = Number(await pick.getAttribute("aria-valuenow"));
-  await pick.press("ArrowRight");
-  expect(Number(await pick.getAttribute("aria-valuenow"))).toBe(from + 1);
-  expect((await held())[0]).toBeLessThanOrEqual(150_000);
-  await many.locator(".take button").click();
   await expect(rows(view).first()).toBeVisible({ timeout: 20_000 });
-  const part = list(view).locator(".chip[aria-pressed=true]");
-  await expect(part).toContainText(" to ");
-  await part.click();
-  await expect(many).toBeVisible();
+  await expect.poll(() => says(view)).toBe("all 32,003");
+  const all = await saved(page, view);
+  expect(all).toHaveLength(32_003);
+  // Each row in sight is the one the file has in its place.
+  const right = (from: number, to: number) => expect.poll(async () => {
+    const now = await shown(view);
+    const there = now.length > 3 && now[0].at >= from && now[0].at <= to;
+    return there && now.every((r) => !r.waits && ms(r.time) === all[r.at - 1].split("\t")[0]) ? "right" : now;
+  }).toBe("right");
+  await right(1, 1);
+  await scroll(view).evaluate((s) => (s.scrollTop = s.scrollHeight / 2));
+  await right(16_002, 16_002);
+  await scroll(view).hover();
+  for (let i = 0; i < 10; i++) await page.mouse.wheel(0, 540);
+  await right(16_100, 16_202);
+  await scroll(view).focus();
+  await page.keyboard.press("End");
+  await expect(row(view, 32_003)).toHaveClass(/active/);
+  await right(31_990, 32_003);
+  await page.keyboard.press("Home");
+  await expect(row(view, 1)).toHaveClass(/active/);
+  await right(1, 1);
+  // A kind that is counted with others: only its last part says which row is the last.
+  await inHead(view, "kinds").selectOption({ label: "request" });
+  await expect.poll(async () => (await rows(view).first().locator(".words").textContent())).toBe("Request");
+  await scroll(view).focus();
+  await page.keyboard.press("End");
+  const last = rows(view).filter({ hasText: "384.026830 ms" });
+  await expect(last).toHaveClass(/active/);
+  await page.keyboard.press("ArrowDown");
+  await expect(last).toHaveClass(/active/);
+});
+
+test("rows of a long list that aren't decoded yet say about when they are, and give way with nothing moving", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const view = await open(page, `src=${LONGER}`);
+  await openList(view, "wire");
+  await expect(rows(view).first()).toBeVisible({ timeout: 20_000 });
+  let give = () => {};
+  const held = new Promise<void>((r) => (give = r));
+  await page.route("**/swd-longer*", async (r) => (await held, r.continue()));
+  await scroll(view).evaluate((s) => (s.scrollTop = s.scrollHeight * 0.7));
+  await expect(rows(view).first()).toHaveClass(/waits/);
+  const before = await shown(view);
+  expect(before.every((r) => r.waits)).toBe(true);
+  // One can't be picked.
+  await rows(view).nth(2).click();
+  expect(await item(view)).toBeNull();
+  give();
+  await expect(rows(view).first()).not.toHaveClass(/waits/);
+  const after = await shown(view);
+  expect(after.map((r) => [r.top, r.at])).toEqual(before.map((r) => [r.top, r.at]));
+  // About when: within the recording's 384 ms over 2048.
+  after.forEach((r, i) => expect(Math.abs(parseFloat(r.time) - parseFloat(before[i].time))).toBeLessThan(0.2));
+});
+
+test("N and P go on from what is selected over the end of the rows there are, wherever a long list is scrolled", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const view = await open(page, `src=${LONGER}`);
+  await openList(view, "wire");
+  await expect(rows(view).first()).toBeVisible({ timeout: 20_000 });
+  const stands = () => place(view).evaluate((e) => (e as HTMLElement).innerText.replace(/\s+/g, " ").trim());
+  await rows(view).nth(1).click();
+  await expect.poll(stands).toBe("2 of 32,003");
+  await scroll(view).evaluate((s) => (s.scrollTop = s.scrollHeight * 0.9));
+  await expect.poll(async () => (await shown(view))[0].at).toBeGreaterThan(28_000);
+  await expect.poll(async () => (await shown(view)).some((r) => r.waits)).toBe(false);
+  expect(await stands(), "in its place, far from the rows there are").toBe("2 of 32,003");
+  await page.keyboard.press("n");
+  await expect.poll(stands).toBe("3 of 32,003");
+  await expect(row(view, 3)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("p");
+  await expect.poll(stands).toBe("2 of 32,003");
+  // Pressed at the end of the rows there are, while the next take long to come: none is lost.
+  let give = () => {};
+  const held = new Promise<void>((r) => (give = r));
+  await page.route("**/swd-longer*", async (r) => (await held, r.continue()));
+  await scroll(view).evaluate((s) => (s.scrollTop = 2046 * 27));
+  await row(view, 2048).click();
+  await expect(row(view, 2048)).toHaveAttribute("aria-selected", "true");
+  for (let i = 0; i < 20; i++) await page.keyboard.press("n");
+  give();
+  await expect.poll(stands).toBe("2,068 of 32,003");
+});
+
+test("a window of a long list has its rows alone, and all of them come back at the same time", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const view = await open(page, `src=${LONGER}&window=100000000%20102000000`);
+  await openList(view, "wire");
+  await expect(rows(view).first()).toBeVisible({ timeout: 20_000 });
+  // It opens at the window's start, the row before it over it.
+  expect(parseFloat((await shown(view))[1].time)).toBeGreaterThanOrEqual(100);
   await inHead(view, "window").click();
-  await expect(rows(view).first()).toBeVisible({ timeout: 20_000 });
-  await expect(count(view)).toContainText("in this window");
+  await expect.poll(() => says(view)).toMatch(/^\d+ of 32,003 in this window Show all$/);
+  // From a kind with few rows, which needs no part.
+  await inHead(view, "all").click();
+  await inHead(view, "kinds").selectOption({ label: "wait" });
+  await expect(rows(view)).toHaveCount(0);
+  await inHead(view, "window").click();
+  await inHead(view, "kinds").selectOption({ label: "transfers" });
+  await expect(rows(view).first()).toBeVisible();
+  await expect.poll(() => says(view)).toMatch(/^\d+ of 32,003 in this window Show all$/);
+  const some = await saved(page, view);
+  expect(some.length).toBeLessThan(200);
+  expect(some.length).toBe(Number((await says(view)).split(" ")[0]));
+  const { time } = (await shown(view))[1];
+  await inHead(view, "all").click();
+  await expect.poll(() => says(view)).toBe("all 32,003");
+  expect((await shown(view)).slice(0, 3).map((r) => r.time)).toContain(time);
 });
 
 // Text --------------------------------------------------------------------------------------------
@@ -679,7 +788,7 @@ test.describe("on a phone", () => {
     await openList(view, "spi");
     await expect(rows(view).first()).toBeVisible();
     const [shelfTop, named] = await view.evaluate((v) => [".shelf", ".row-name"].map((s) => v.shadowRoot!.querySelector(s)!.getBoundingClientRect()).map((r, i) => (i ? r.bottom : r.top)));
-    expect(shelfTop - named, "the shelf's top under the first row's name").toBeGreaterThan(67);
+    expect(shelfTop - named, "the shelf's top under the first row's name").toBeGreaterThan(46);
   });
 
   test("a list opened as its decode starts keeps its head and its height while the count grows, and once it is done", async ({ page }) => {
@@ -752,8 +861,8 @@ test("a list answered while its view is hidden shows its rows once it shows agai
 });
 
 for (const [what, start] of [
-  ["Add decoder… opened and put away", async (page: Page, view: Locator) => {
-    await fromMenu(view, "toolbar", "Add decoder…");
+  ["the list of decoders opened and put away", async (page: Page, view: Locator) => {
+    await view.locator('[part~="add-row"]').click();
     await expect(view.locator("dialog.decoder-dialog input.find")).toBeFocused();
     await page.keyboard.press("Escape");
   }],
@@ -873,7 +982,7 @@ for (const when of ["its recording is read", "its sidecar is read", "its decode 
       await released;
       await route.continue();
     });
-    await page.goto(`${VIEW}?${query}`);
+    await page.goto(`${VIEW}?editor&${query}`);
     const view = page.locator("#v");
     await view.evaluate((v) => v.shadowRoot !== null);
     if (when === "its decode is bound") await hold(page);
@@ -1083,7 +1192,7 @@ test("its upper edge drags, and a list opened after stands as tall; a double pre
 
 test("the rows a shelf covers are counted in a pill at the plot's foot, which scrolls to them", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  const view = await open(page, "src=fixtures/octal.tickwave");
+  const view = await open(page, `src=fixtures/octal.tickwave&style=${encodeURIComponent("height: 540px")}`);
   await openList(view, "find");
   const pill = view.locator('[part~="rows-below"]');
   await expect(pill).toHaveText(/^\d+ more rows ↓$/);

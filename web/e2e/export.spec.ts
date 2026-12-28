@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { commandWrites } from "../test/cli.ts";
+import { fromName } from "./corner.ts";
 import { fromMenu, menuButton, menuItems } from "./menus.ts";
 
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -15,7 +16,7 @@ type View = HTMLElement & { settled(): Promise<void>; selection: { start: number
 const commands = (recording: string, format: string, ...args: string[]) => commandWrites(`out.${format}`, "export", `web/fixtures/${recording}`, ...args).bytes;
 
 async function shown(page: Page, query: string): Promise<Locator> {
-  await page.goto(`/e2e/pages/view.html?open&${query}`);
+  await page.goto(`/e2e/pages/view.html?open&editor&${query}`);
   const view = page.locator("#v");
   await view.evaluate((v) => (v as View).settled());
   return view;
@@ -25,7 +26,7 @@ const form = (view: Locator) => view.locator('[part="export-dialog"]');
 const button = (view: Locator, name: string) => form(view).getByRole("button", { name, exact: true });
 
 async function openForm(view: Locator): Promise<Locator> {
-  await fromMenu(view, "toolbar", "Export…");
+  await fromMenu(view, "corner", "Export as VCD or sigrok…");
   await expect(form(view)).toBeVisible();
   return form(view);
 }
@@ -99,14 +100,21 @@ test("the channels shown are written in their order, and those hidden counted", 
   await expect(await openForm(view)).not.toContainText("hidden");
 });
 
-test("the menu has it only with download, and not for a capture that no file holds yet", async ({ page }) => {
-  const entry = (view: Locator) => menuItems(view, "toolbar").filter({ hasText: "Export…" });
+test("the corner's ⋯ has it only with download, and not for a capture that no file holds yet", async ({ page }) => {
+  const entry = (view: Locator) => menuItems(view, "corner").filter({ hasText: "Export as VCD or sigrok…" });
   let view = await shown(page, "src=fixtures/identify-swd.tickwave");
-  await menuButton(view, "toolbar").click();
-  await expect(menuItems(view, "toolbar").filter({ hasText: "Save a picture" })).toBeVisible();
+  await menuButton(view, "corner").click();
+  await expect(menuItems(view, "corner").filter({ hasText: "Save a picture" })).toBeVisible();
   await expect(entry(view)).toHaveCount(0);
+  // An article's: what the page didn't put a name and a Send there for.
+  const labels = (view: Locator) => menuItems(view, "corner").locator(".label").allTextContents();
+  expect(await labels(view)).toEqual(["Save a picture of this window", "Use the recording's settings", "Keys"]);
+  await expect(view.locator("slot[name^=corner]")).toHaveCount(0);
+  view = await shown(page, "download&src=fixtures/identify-swd.tickwave");
+  await menuButton(view, "corner").click();
+  expect(await labels(view)).toEqual(["Save a picture of this window", "Export as VCD or sigrok…", "Use the recording's settings", "Keys"]);
   view = await shown(page, "download&shaping&src=fixtures/identify-swd.tickwave");
-  await menuButton(view, "toolbar").click();
+  await menuButton(view, "corner").click();
   await expect(entry(view)).toHaveAttribute("aria-disabled", "true");
   await expect(entry(view)).toContainText("save it as a recording first");
 });
@@ -199,11 +207,11 @@ test("Tab goes through the form in order, and the menu's button has the focus ag
   await expect(button(view, "Export")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(f).toHaveCount(0);
-  await expect(menuButton(view, "toolbar")).toBeFocused();
+  await expect(menuButton(view, "corner")).toBeFocused();
   await openForm(view);
   await button(view, "Cancel").click();
   await expect(f).toHaveCount(0);
-  await expect(menuButton(view, "toolbar")).toBeFocused();
+  await expect(menuButton(view, "corner")).toBeFocused();
 });
 
 test("at 320 px the whole form is in reach, before an export and after", async ({ page }) => {
@@ -227,7 +235,8 @@ test("the Open page's view exports a recording from this computer", async ({ pag
   await page.locator("#files").setInputFiles(join(REPO, "web/fixtures/energy.tickwave"));
   const view = page.locator("tickwave-view");
   await view.evaluate((v) => (v as View).settled());
-  await openForm(view);
+  await fromName(page, "Export as VCD or sigrok…");
+  await expect(form(view)).toBeVisible();
   const { name, bytes } = await saved(page, view);
   expect(name).toBe("energy.vcd");
   expect(bytes.equals(commands("energy.tickwave", "vcd"))).toBe(true);

@@ -25,7 +25,7 @@ page](https://escapement-project.github.io/tickwave/open.html). It's converted i
 nothing is uploaded. What you get is a recording, tickwave's own kind of file, which ends in
 `.tickwave`:
 
-![The Open page on a Logic 2 export, converted: Save identify-swd.tickwave, the view of SWCLK and SWDIO, and the list of the export's channels, with digital_3_0 named SWCLK, digital_3_1 named SWDIO, and digital_3_2, with 0 edges, left out](img/converter/convert-day.webp)
+![The Open page on a Logic 2 export, converted: its name in the corner with Save beside it, the view of SWCLK and SWDIO, and the list of the export's channels, with digital_3_0 named SWCLK, digital_3_1 named SWDIO, and digital_3_2, with 0 edges, left out](img/converter/convert-day.webp)
 
 The capture's channels are listed beside the view. Untick the ones you don't need, and name the rest
 after what they were wired to. Decoders look for their channels by name, so that saves you work in
@@ -56,9 +56,9 @@ channels:
 
 ![The view with three tracks under the channels: SWD with its rows (transfers, parts, after ack, errors, WAIT runs and bits), then ADIv5 and MEM-AP, each shaded where the burst is](img/getting-started/decoded-day.webp)
 
-The line above the plot says the recording has no decode record. That's a copy of what the decoders
-found, kept in the recording so that a view needn't decode it all again. You'd want one for a long
-capture, and [the command writes it](converter.md#writing-the-decode-into-the-recording).
+Point at a decoder's name, and it says the recording has no decode record. That's a copy of what the
+decoders found, kept in the recording so that a view needn't decode it all again. You'd want one for
+a long capture, and [the command writes it](converter.md#writing-the-decode-into-the-recording).
 
 ## Find the transfer
 
@@ -82,19 +82,19 @@ three transfers in the whole capture.
 ## Leave a note
 
 Click the box of the first read, and press Note on the card that opens. Say what happens there, such
-as "The first read", and press Add the note. Your words show over the plot, and the note gets an id made
-from them, `the-first-read`, for a page to call it by. If the note is about a stretch that no decoder has
-a box for, drag along the time axis over it instead, press Edit annotations above the view, and then New
-annotation.
+as "The first read", and press Add the note. Your words show over the plot, and the note gets an id
+made from them, `the-first-read`, for a page to call it by. If the note is about a stretch that no
+decoder has a box for, drag along the time axis over it instead, and then press Note, at the upper
+left.
 
-Now press Save, above the view. You get one `.tickwave` file with the capture, your notes and the
-decoders in it, and it opens at the stretch you had on screen. Send it to somebody, and they only
-have to drop it on the Open page. On a GitHub issue, [attach it as a
+Now press Save, beside the recording's name. You get one `.tickwave` file with the capture, your
+notes and the decoders in it, and it opens at the stretch you had on screen. Send it to somebody,
+and they only have to drop it on the Open page. On a GitHub issue, [attach it as a
 zip](viewer.md#sharing-a-capture-on-github).
 
-The example has no Save, because you opened it by a link and its file isn't on your computer. Edit
-annotations gives you Download the sidecar instead. A sidecar is a text file that keeps the notes
-and the decoders beside a recording, for when you'd rather not have them in it.
+With the example, Save gives you a sidecar instead, because you opened it by a link and its file
+isn't on your computer. A sidecar is a text file that keeps the notes and the decoders beside a
+recording, for when you'd rather not have them in it.
 
 ## Put it in a page
 

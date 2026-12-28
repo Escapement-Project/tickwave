@@ -794,7 +794,8 @@ fn a_problem_cut_short_shows_whole_until_dismissed() {
     let before = plot(&quiet(&mut app, &ctx));
     let long = "Could not open broken.tickwave: no trailer at the end: a tickwave recording cut \
                 off or still being written, or not one at all, and what else there is to say \
-                of it in the words of whatever read it";
+                of it in the words of whatever read it, which go on for longer than the row at \
+                the foot has room for beside what else it holds";
     app.error = Some(long.into());
     // The box is measured in its first frame.
     quiet(&mut app, &ctx);
@@ -1617,8 +1618,11 @@ fn a_long_line_leaves_the_toolbar_and_the_plot_in_place() {
     // The box under the toolbar says it too, whole.
     let said = after.iter().filter(|(l, _)| *l == error).map(|(_, r)| *r);
     let line = said.max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
-    let copy = at(&after, "Copy");
-    assert_eq!(line.center().y, copy.center().y, "in the row at the foot");
+    let foot = size.y - 42.0..size.y;
+    assert!(
+        foot.contains(&line.center().y),
+        "in the row at the foot: {line:?}"
+    );
     assert!(line.right() <= size.x, "cut to the window: {line:?}");
     assert_eq!(at(&after, "Plot."), at(&before, "Plot."), "the plot stays");
 }
