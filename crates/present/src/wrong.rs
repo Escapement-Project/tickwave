@@ -12,7 +12,7 @@ pub struct Wrong {
     /// Each item on that row that an error happened to, by the first of its errors: its parent.
     pub items: BTreeMap<Id, Id>,
     /// The errors that aren't on that row and happened to nothing on it: a view draws them there
-    /// themselves.
+    /// themselves. In the order of their ids.
     pub apart: Vec<Id>,
 }
 

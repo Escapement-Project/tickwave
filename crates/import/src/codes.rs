@@ -73,13 +73,23 @@ impl Codes {
 pub fn recover_codes(values: impl IntoIterator<Item = f32>) -> Option<Codes> {
     let limit = 1usize << MAX_BITS;
     let mut distinct = HashSet::new();
+    // The last value that came by at each place its bits hash to: a capture's few values come again
+    // and again, and most need no look in the set. At first a NaN's bits, which are refused below.
+    let mut seen = vec![u32::MAX; 2 * limit];
     for value in values {
         if !value.is_finite() {
             return None;
         }
-        if distinct.insert(value.to_bits()) && distinct.len() > limit {
+        let bits = value.to_bits();
+        // The top 17 bits of the product, by the golden ratio's fraction of 2^32.
+        let place = &mut seen[(bits.wrapping_mul(0x9e37_79b9) >> 15) as usize];
+        if *place == bits {
+            continue;
+        }
+        if distinct.insert(bits) && distinct.len() > limit {
             return None;
         }
+        *place = bits;
     }
     let mut values: Vec<f32> = distinct.into_iter().map(f32::from_bits).collect();
     values.sort_by(f32::total_cmp);

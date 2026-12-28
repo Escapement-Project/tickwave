@@ -25,7 +25,7 @@ pub const LOSE_CAPTURE_ON_OPEN: &str = "The capture isn't saved: its channels' s
 pub enum Leave {
     /// The window's close, cancelled while the ask waits.
     Close,
-    /// Another capture: by Open… or its shortcut, Open annotations…, a drop, or Shape again.
+    /// Another capture: by Open… or its shortcut, Open annotations from a file…, a drop, or Shape again.
     Open(Next),
     /// A capture that has opened, in place of one the reader changed while it did: `over` where it
     /// is the one shown, with another sidecar.

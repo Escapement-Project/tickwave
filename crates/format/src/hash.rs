@@ -11,7 +11,7 @@
 //! ticks to the axis unchanged, adds what it states between its declaration and its items.
 
 use crate::header::{AnalogCoding, ContentId, Declaration, DeclaredKind, Derived, Shaping};
-use crate::model::{Break, Gap, Ratio, Sample};
+use crate::model::{Batch, Break, Gap, Ratio, Sample};
 
 const BUFFER: usize = 1 << 16;
 
@@ -191,6 +191,31 @@ impl ChannelHasher {
 
     pub fn edge(&mut self, tick: i64) {
         self.put(&tick.to_le_bytes());
+    }
+
+    /// `edge` for each of `ticks`.
+    pub fn edges(&mut self, ticks: &[i64]) {
+        self.put_all(ticks, i64::to_le_bytes);
+    }
+
+    fn put_all<T: Copy, const N: usize>(&mut self, items: &[T], to_bytes: impl Fn(T) -> [u8; N]) {
+        let mut bytes = [[0; N]; 64];
+        for some in items.chunks(bytes.len()) {
+            for (at, &item) in bytes.iter_mut().zip(some) {
+                *at = to_bytes(item);
+            }
+            self.put(bytes[..some.len()].as_flattened());
+        }
+    }
+
+    /// `sample` for each of `samples`.
+    pub fn samples(&mut self, samples: Batch<'_>) {
+        match samples {
+            Batch::F32(v) => self.put_all(v, f32::to_le_bytes),
+            Batch::F64(v) => self.put_all(v, f64::to_le_bytes),
+            Batch::U64(v) => self.put_all(v, u64::to_le_bytes),
+            Batch::I64(v) => self.put_all(v, i64::to_le_bytes),
+        }
     }
 
     /// An f32 value's bits as u32, an f64's as u64, a code as an i64 or a u64.

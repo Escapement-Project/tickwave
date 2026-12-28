@@ -15,6 +15,7 @@ mod follows;
 mod lengths;
 mod levels;
 mod pieces;
+mod side_by_side;
 mod stretches;
 mod swings;
 mod unit;
@@ -26,6 +27,7 @@ pub use follows::{After, Follows};
 pub use lengths::{Class, Figures, Lengths};
 pub use levels::{Analog, Between, Burst, Bursts, Level};
 pub use pieces::{Piece, pieces, pulses};
+pub use side_by_side::side_by_side;
 pub use stretches::{Stretch, Stretches};
 pub use swings::{Back, Swings, swings};
 pub use unit::Unit;
@@ -82,41 +84,61 @@ struct First {
     unit: Option<f64>,
 }
 
-/// Looks at a recording over axis ticks `span`.
-pub fn look(rec: &Recording, span: &Range<i64>, cancel: &AtomicBool) -> Result<Look, Error> {
-    let kinds = || rec.channels().iter().map(|info| info.kind);
-    let digital = kinds().filter(|k| *k == ChannelKind::Digital).count();
-    let mut channels = vec![Channel::Untold; kinds().len()];
+/// What the first pass over a channel gives.
+enum Pass {
+    First((First, Traits, Vec<Picked>)),
+    Done(Channel),
+}
+
+/// Looks at a recording over axis ticks `span`, for `asked` channels, or all where there are none. Of a
+/// channel that wasn't asked for, only what tells something of others is there: nothing of an analog
+/// one, and no unit or extra edges of a digital one.
+pub fn look(
+    rec: &Recording,
+    asked: &[usize],
+    span: &Range<i64>,
+    cancel: &AtomicBool,
+) -> Result<Look, Error> {
+    let is_asked = |c: usize| asked.is_empty() || asked.contains(&c);
+    let kinds: Vec<ChannelKind> = rec.channels().iter().map(|info| info.kind).collect();
+    let digital = (kinds.iter()).filter(|k| **k == ChannelKind::Digital);
+    let gathers = digital.count();
+    let read = side_by_side(kinds.len(), |c| match kinds[c] {
+        ChannelKind::Digital => {
+            first(rec, c, span, cancel, Gather::new(c, gathers)).map(Pass::First)
+        }
+        ChannelKind::Analog if is_asked(c) => {
+            analog(rec, c, span, cancel).map(|a| Pass::Done(Channel::Analog(a)))
+        }
+        _ => Ok(Pass::Done(Channel::Untold)),
+    });
+    let mut channels = vec![Channel::Untold; kinds.len()];
     let mut traits = vec![Traits::default(); channels.len()];
     let mut picked = Vec::new();
     let mut firsts = Vec::new();
-    for (c, kind) in kinds().enumerate() {
-        match kind {
-            ChannelKind::Digital => {
-                let gather = Gather::new(c, digital);
-                firsts.push(first(
-                    rec,
-                    c,
-                    span,
-                    cancel,
-                    gather,
-                    &mut traits[c],
-                    &mut picked,
-                )?);
+    for (c, pass) in read.into_iter().enumerate() {
+        match pass? {
+            Pass::Done(channel) => channels[c] = channel,
+            Pass::First((first, of, edges)) => {
+                firsts.push(first);
+                traits[c] = of;
+                picked.extend(edges);
             }
-            ChannelKind::Analog => {
-                channels[c] = Channel::Analog(analog(rec, c, span, cancel)?);
-            }
-            _ => {}
         }
     }
     picked.sort_by_key(Picked::at);
+    let read = side_by_side(firsts.len(), |i| -> Result<_, Error> {
+        let first = &firsts[i];
+        let mut leader = Leader::new(first.channel, &traits[first.channel], &picked);
+        let asked = is_asked(first.channel);
+        let digital = second(rec, first, asked, span, cancel, &mut leader)?;
+        Ok((digital, leader.finish(&traits)))
+    });
     let mut best = vec![None; channels.len()];
-    for first in firsts {
-        let c = first.channel;
-        let mut leader = Leader::new(c, &traits[c], &picked);
-        channels[c] = Channel::Digital(second(rec, first, span, cancel, &mut leader)?);
-        leader.finish(&traits, &mut best);
+    for (first, read) in firsts.iter().zip(read) {
+        let (digital, followers) = read?;
+        channels[first.channel] = Channel::Digital(digital);
+        follows::sooner(&mut best, followers);
     }
     Ok(Look {
         channels,
@@ -131,9 +153,7 @@ fn first(
     span: &Range<i64>,
     cancel: &AtomicBool,
     mut gather: Gather,
-    traits: &mut Traits,
-    picked: &mut Vec<Picked>,
-) -> Result<First, Error> {
+) -> Result<(First, Traits, Vec<Picked>), Error> {
     let (mut low, mut high) = (Lengths::default(), Lengths::default());
     let mut tally = Tally::new(span.start);
     pieces(rec, channel, span, cancel, |p| {
@@ -148,7 +168,7 @@ fn first(
     let scale = m.num() as f64 / m.den() as f64;
     let mut both = low.clone();
     both.merge(&high);
-    *traits = gather.finish([&low, &high], &both, scale, picked);
+    let (traits, picked) = gather.finish([&low, &high], &both, scale);
     let lengths = Digital {
         edges: tally.finish(),
         unseen: Unseen::of(&rec.known(channel)?, span),
@@ -157,26 +177,28 @@ fn first(
         ..Digital::default()
     };
     let all = both.classes();
-    Ok(First {
+    let first = First {
         channel,
         pause: stretches::pause_of(&all),
         unit: unit::find(&both, &all),
         lengths: Digital { all, ..lengths },
-    })
+    };
+    Ok((first, traits, picked))
 }
 
 /// The second pass over a digital channel: what needs its lengths known.
 fn second(
     rec: &Recording,
-    first: First,
+    first: &First,
+    asked: bool,
     span: &Range<i64>,
     cancel: &AtomicBool,
     leader: &mut Leader,
 ) -> Result<Digital, Error> {
-    let mut digital = first.lengths;
-    let mut cutter = first.pause.map(Cutter::new);
-    let mut odd = first.unit.map(Odd::new);
-    let mut extra = Extra::default();
+    let mut digital = first.lengths.clone();
+    let mut cutter = first.pause.clone().map(Cutter::new);
+    let mut odd = first.unit.filter(|_| asked).map(Odd::new);
+    let mut extra = asked.then(Extra::default);
     pieces(rec, first.channel, span, cancel, |p| {
         if let Some(cutter) = &mut cutter {
             cutter.add(p);
@@ -185,10 +207,12 @@ fn second(
             odd.add(p);
         }
         leader.add(p);
-        extra.add(p, [&digital.low, &digital.high]);
+        if let Some(extra) = &mut extra {
+            extra.add(p, [&digital.low, &digital.high]);
+        }
     })?;
     digital.stretches = cutter.and_then(Cutter::finish);
     digital.unit = odd.and_then(Odd::finish);
-    digital.extra_edges = extra.finish();
+    digital.extra_edges = extra.map(Extra::finish).unwrap_or_default();
     Ok(digital)
 }

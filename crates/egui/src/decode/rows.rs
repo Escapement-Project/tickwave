@@ -15,10 +15,12 @@ use egui::{
     Id, Painter, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::recipe::{Input, Recipe};
-use escapement_tickwave_decode::{Item, Schema};
+use escapement_tickwave_decode::{AnalysisId, Item, Revision, Schema, Store};
 use escapement_tickwave_present as present;
 use escapement_tickwave_present::decoding::{Lane, Running};
 use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, tops};
+use escapement_tickwave_present::wrong::{Wrong, wrong};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 /// How tall the row that stands for a decoder is, and another of its rows; where a row has items
@@ -341,12 +343,34 @@ fn analysis(row: &Row) -> Option<usize> {
     }
 }
 
+/// What the errors of each analysis happened to, by its id, as its store last changed.
+pub(super) type Wrongs = BTreeMap<AnalysisId, (Revision, Wrong)>;
+
+/// What the errors of `lane` happened to on the row that stands for it, by its items in `store`:
+/// read again once that changes.
+pub(super) fn wrongs<'w>(all: &'w mut Wrongs, lane: &Lane, store: &Store) -> &'w Wrong {
+    let now = store.revision();
+    let read = || {
+        let schema = &lane.schema;
+        match schema.kinds.iter().any(|k| k.error) {
+            true => wrong(schema, store.items(), schema.lead),
+            false => Wrong::default(),
+        }
+    };
+    let (seen, wrong) = all.entry(lane.id).or_insert_with(|| (now, read()));
+    if *seen != now {
+        (*seen, *wrong) = (now, read());
+    }
+    wrong
+}
+
 /// The item of `lane` its row `row` has at `tick` of the axis, in as many of its words as `room`
-/// points hold.
+/// points hold: those of the error that happened to it by `wrong` before its own.
 fn said(
     painter: &Painter,
     p: &Palette,
     (r, k, row): (&Running, usize, usize),
+    wrong: &Wrong,
     window: &Range<i64>,
     tick: i64,
     room: f32,
@@ -356,11 +380,15 @@ fn said(
     if !window.contains(&tick) {
         return None;
     }
+    let lead = row == lane.schema.lead;
     let on = |i: &&Item| lane.schema.kind(i.id.kind).is_some_and(|k| k.row == row);
+    let apart = |i: &&Item| lead && wrong.apart.binary_search(&i.id).is_ok();
     let at = tick..tick.saturating_add(1);
-    let mut meeting = src.density.meeting(src.items, &lane.map, &at, src.settled);
-    let item = meeting.find(on)?;
-    let texts = present::candidates(&lane.schema, &lane.labels, src.items, item);
+    let meeting = || (src.density).meeting(src.items, &lane.map, &at, src.settled);
+    let item = meeting().find(apart).or_else(|| meeting().find(on))?;
+    let error = (wrong.items.get(&item.id).filter(|_| lead)).and_then(|e| src.items.get(e));
+    let texts = (error.into_iter().chain([item]))
+        .flat_map(|i| present::candidates(&lane.schema, &lane.labels, src.items, i));
     let wide = |s: &String| crate::draw::text_width(painter, p, s, &p.figures);
     let mut texts = texts.peekable();
     let fullest = texts.peek().cloned()?;
@@ -391,7 +419,7 @@ pub(super) fn names(
     laid: &Laid<'_>,
     window: &Range<i64>,
     naming: Naming,
-    (open, dialog): (&mut Vec<String>, &mut DialogState),
+    (open, dialog, wrong): (&mut Vec<String>, &mut DialogState, &mut Wrongs),
 ) {
     let r = of.r;
     let painter = ui.painter().with_clip_rect(laid.held.clip);
@@ -435,8 +463,10 @@ pub(super) fn names(
         };
         let wide = crate::draw::text_width(&painter, p, name, &p.labels);
         let room = drawn.right - drawn.left() - wide.min(NAME_LEAST) - 8.0;
-        let reading = (reads.zip(laid.held.at))
-            .and_then(|(row, at)| said(&painter, p, (r, k, row), window, at, room));
+        let reading = (reads.zip(laid.held.at)).and_then(|(row, at)| {
+            let wrong = wrongs(wrong, lane, r.source(k, window).store);
+            said(&painter, p, (r, k, row), wrong, window, at, room)
+        });
         drawn.reading = reading.as_slice();
         let (at, was_cut) = drawn.paint(&painter, p);
         if decoder {

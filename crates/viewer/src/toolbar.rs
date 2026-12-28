@@ -4,7 +4,7 @@
 use eframe::egui::{self, Align, Context, Layout, Rect, Response, Ui, UiBuilder, vec2};
 use escapement_tickwave_egui::Palette;
 
-use crate::capture::{Capture, FOLLOWING, GROWING, QUIET, Stage};
+use crate::capture::{Capture, FOLLOWING, GROWING, QUIET, QUIET_SHORT, Stage};
 use crate::command::{Command, Next};
 use crate::lines::text_width;
 use crate::menus::{NOTHING_OPEN, On};
@@ -13,8 +13,6 @@ use crate::row::drags;
 use crate::{App, keys, lines, look};
 
 const REPAIR: &str = "Repair a copy…";
-/// `QUIET`, in a narrow window.
-const QUIET_SHORT: &str = "Quiet for 10 s";
 const SHAPE_AGAIN: &str = "Shape again";
 
 /// The height of the row at the foot, and of the second one a narrow window has.

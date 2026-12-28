@@ -492,10 +492,10 @@ fn decoders_that_cannot_be_kept_are_asked_about() {
     assert!(asks(&mut app, &ctx), "nowhere");
 }
 
-/// What `entry` in the File menu says where it's off; none where it's on, and is then pressed.
-fn from_file(app: &mut App, ctx: &Context, entry: &str) -> Option<String> {
+/// What `entry` in the View menu says where it's off; none where it's on, and is then pressed.
+fn from_view(app: &mut App, ctx: &Context, entry: &str) -> Option<String> {
     let nodes = after(app, ctx, WIDE, vec![vec![]; 10]);
-    let nodes = after(app, ctx, WIDE, clicked(find(&nodes, "File").rect.center()));
+    let nodes = after(app, ctx, WIDE, clicked(find(&nodes, "View").rect.center()));
     let at = find(&nodes, entry);
     let (off, place) = (at.off, at.rect.center());
     if !off {
@@ -512,7 +512,7 @@ fn from_file(app: &mut App, ctx: &Context, entry: &str) -> Option<String> {
     Some(says.unwrap_or_default())
 }
 
-/// As it was saved puts the stretch, the channels and the decoders back, with the notes, the
+/// Reset the view to how it was saved puts the stretch, the channels and the decoders back, with the notes, the
 /// cursors and the panel where they are, and nothing is unsaved then; pressed again, as I had it. It
 /// says why it's off where nothing differs, and on a capture.
 #[test]
@@ -532,7 +532,10 @@ fn as_it_was_saved_goes_back_and_again() {
     std::fs::write(&sidecar, hand).unwrap();
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
     let nothing = Some("Nothing differs from how it was saved".to_owned());
-    assert_eq!(from_file(&mut app, &ctx, "As it was saved"), nothing);
+    assert_eq!(
+        from_view(&mut app, &ctx, "Reset the view to how it was saved"),
+        nothing
+    );
 
     add_decoder(&mut app, &ctx, "Clock");
     tick(&mut app, &ctx, &["SWCLK"]);
@@ -542,7 +545,10 @@ fn as_it_was_saved_goes_back_and_again() {
     let row = shown.rows()[0];
     shown.rows_mut().0.insert(row, 80.0);
     let mine = view(&mut app);
-    assert_eq!(from_file(&mut app, &ctx, "As it was saved"), None);
+    assert_eq!(
+        from_view(&mut app, &ctx, "Reset the view to how it was saved"),
+        None
+    );
     assert_eq!(view(&mut app), (names(&["SWDIO"]), Some(1_000..9_000)));
     let shown = capture(&mut app);
     assert!(shown.rows_mut().0.is_empty());
@@ -552,7 +558,10 @@ fn as_it_was_saved_goes_back_and_again() {
         !app.capture.as_ref().unwrap().editing_changed()
     });
 
-    assert_eq!(from_file(&mut app, &ctx, "As I had it"), None);
+    assert_eq!(
+        from_view(&mut app, &ctx, "Go back to how I had the view"),
+        None
+    );
     assert_eq!(view(&mut app), mine);
     let shown = capture(&mut app);
     assert_eq!(shown.rows_mut().0.get(&row), Some(&80.0));
@@ -563,7 +572,10 @@ fn as_it_was_saved_goes_back_and_again() {
         (app.capture.as_ref().unwrap().document()).is_some_and(|d| d.notes() == 1)
     });
     let placed = capture(&mut app).placed();
-    assert_eq!(from_file(&mut app, &ctx, "As it was saved"), None);
+    assert_eq!(
+        from_view(&mut app, &ctx, "Reset the view to how it was saved"),
+        None
+    );
     until(&mut app, &ctx, "the decoder gone", |app| {
         let document = app.capture.as_ref().unwrap().document().unwrap();
         !document.carrying().0.contains("[[decode]]")
@@ -575,23 +587,35 @@ fn as_it_was_saved_goes_back_and_again() {
     drop(app);
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
     assert_eq!(view(&mut app), (names(&["SWDIO"]), Some(1_000..9_000)));
-    assert_eq!(from_file(&mut app, &ctx, "As it was saved"), nothing);
+    assert_eq!(
+        from_view(&mut app, &ctx, "Reset the view to how it was saved"),
+        nothing
+    );
 
     // Saved as it is, there is nothing to go back to.
     capture(&mut app).set_window(3_000..4_000);
-    assert_eq!(from_file(&mut app, &ctx, "As it was saved"), None);
+    assert_eq!(
+        from_view(&mut app, &ctx, "Reset the view to how it was saved"),
+        None
+    );
     add_decoder(&mut app, &ctx, "SWD");
     press(&mut app, &ctx, "Save");
     until(&mut app, &ctx, "the save", |app| {
         !app.capture.as_ref().unwrap().editing_changed()
     });
-    assert_eq!(from_file(&mut app, &ctx, "As it was saved"), nothing);
+    assert_eq!(
+        from_view(&mut app, &ctx, "Reset the view to how it was saved"),
+        nothing
+    );
 
     let mut app = keeping(dir.path());
     dropping(&mut app, &ctx, &[data().join("import/demo-logic.vcd")]);
     super::converting::settled(&mut app, &ctx, "the conversion");
     let first = Some("Save it as a recording first".to_owned());
-    assert_eq!(from_file(&mut app, &ctx, "As it was saved"), first);
+    assert_eq!(
+        from_view(&mut app, &ctx, "Reset the view to how it was saved"),
+        first
+    );
 }
 
 /// Two windows on one recording: the last to write has it, and each leaves the other's recordings.

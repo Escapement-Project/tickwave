@@ -8,6 +8,7 @@ mod later;
 mod reads;
 mod rows;
 mod worker;
+mod wrong;
 
 use super::{finished, palette, until};
 use crate::decode::{Asked, Decode, DecodeOptions, DecodeState, Phase, Place, Progress, Running};
@@ -224,7 +225,9 @@ fn a_decode_is_busy_until_it_has_the_window_shown() {
         let Phase::Running(r) = &g.phase else {
             panic!("running");
         };
-        assert!(!r.deriving(0, &window));
+        // The pass may have come there since, and have it derived once more, now exactly.
+        let source = r.source(0, &window);
+        assert!(!source.to_counts && !source.items.is_empty());
     }
 }
 
