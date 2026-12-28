@@ -737,6 +737,43 @@ fn a_busy_channel_is_read_from_its_edges_up_to_its_budget_and_from_an_overview_p
     assert!(at("1") != exact, "past it: not an overview");
 }
 
+/// `--unfold` draws every row of the decoder it names, and `--cursor` marks a time or where a note
+/// starts. Each says what is wrong with one that isn't there.
+#[test]
+fn a_decoder_is_unfolded_and_times_are_marked_as_asked() {
+    use escapement_tickwave_render::Unfold;
+    let f = fixture();
+    let given = ["--window", "0..300000", "--sidecar", f.sidecar()];
+    let rec = f.with(&f.sidecar);
+    let ask = Ask::new(0..300_000, vec![0, 1, 2]);
+    let swd = ask.clone().unfold(Unfold::Only(vec!["swd".into()]));
+    let all = ask.clone().unfold(Unfold::All);
+    let marked = ask.clone().cursors(150_000, Some(100_000));
+    let with = |more: &[&str]| f.render(&[&given[..], more].concat());
+    same(with(&["--unfold", "swd"]), &drawn(&rec, &swd));
+    same(with(&["--unfold", "all"]), &drawn(&rec, &all));
+    let times = ["--cursor", "150us", "--cursor", "@span"];
+    same(with(&times), &drawn(&rec, &marked));
+    let refused = |more: &[&str]| {
+        let recording = f.rec.to_str().unwrap();
+        let (ok, _, err) = tickwave(&[&["render", recording], &given[..], more].concat());
+        assert!(!ok, "{more:?}");
+        err
+    };
+    let why = refused(&["--unfold", "i2c"]);
+    assert!(
+        why.contains("no decoder here has that ID. Those there are: swd"),
+        "{why}"
+    );
+    let why = refused(&["--cursor", "1ms"]);
+    assert!(
+        why.contains("0.001000000 s is outside the window, which goes from"),
+        "{why}"
+    );
+    let why = refused(&["--cursor", "1us", "--cursor", "2us", "--cursor", "3us"]);
+    assert!(why.contains("marks one time or two"), "{why}");
+}
+
 #[test]
 fn the_overlays_a_bundle_declares_share_rows_unless_asked_not_to() {
     let dir = tempfile::tempdir().unwrap();
