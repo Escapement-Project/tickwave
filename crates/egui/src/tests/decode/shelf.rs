@@ -96,7 +96,7 @@ fn copy(h: &mut H, name: &str) -> String {
 }
 
 /// The foot's entries from the left: what each says, whether it is pressed, and its place.
-fn foot(h: &H) -> Vec<(String, bool, egui::Rect)> {
+pub(super) fn foot(h: &H) -> Vec<(String, bool, egui::Rect)> {
     let at = h.state().shelf.room(h.ctx.content_rect().shrink(8.0)).foot;
     let mut entries: Vec<_> = h
         .get_all_by_role(Role::Button)
@@ -126,7 +126,7 @@ fn foot_words(h: &H) -> Vec<(String, egui::Rect)> {
         .collect()
 }
 
-fn said(h: &H) -> Vec<String> {
+pub(super) fn said(h: &H) -> Vec<String> {
     foot(h).into_iter().map(|(says, ..)| says).collect()
 }
 
@@ -1155,7 +1155,7 @@ fn errors_come_in_groups_that_narrow_the_list() {
     assert!(groups.is_sorted_by(|a, b| a >= b), "{groups:?}");
     assert_eq!(said(&h)[1], format!("{all} errors"));
     assert_eq!(rows(&h).len(), all);
-    let chip = || by().role(Role::Button).label_contains("No answer");
+    let chip = || by().role(Role::Button).label("No answer from 0x2C1");
     for on in [true, false] {
         h.get(chip()).click();
         h.run_steps(3);

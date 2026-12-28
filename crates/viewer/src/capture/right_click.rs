@@ -11,7 +11,7 @@ use eframe::egui::{
 use escapement_tickwave_decode::recipe::{Analysis, Input, Recipe};
 use escapement_tickwave_egui::controls::menu_item;
 use escapement_tickwave_egui::view::format::annotations::Citation;
-use escapement_tickwave_egui::{Graph, SelectedItem, Shown, Window, Y};
+use escapement_tickwave_egui::{Expected, Graph, SelectedItem, Shown, Window, Y};
 
 use super::off::UNSAVED;
 use super::{Capture, Offer, analog, bundled_hand};
@@ -21,7 +21,7 @@ use crate::folders::filename;
 use crate::keys::{self, VIEWS};
 use crate::markup::Files;
 use crate::navigation;
-use crate::row::entry;
+use crate::row::{entry, told};
 use crate::side::Tab;
 use crate::sidecar::Sidecar;
 use crate::source::Source;
@@ -45,7 +45,8 @@ const WITHOUT_CHANGES: &str = "The page won't have your changes to the notes and
 /// What a menu is of, besides the row under it.
 #[derive(Clone, Debug)]
 pub(super) enum On {
-    Item(SelectedItem),
+    /// With the error it is, or that happened to it.
+    Item(SelectedItem, Option<Expected>),
     /// By its id.
     Note(String),
     Selection(Range<i64>),
@@ -119,7 +120,8 @@ impl Capture {
     pub(super) fn right_clicked(&mut self, response: &egui::Response) {
         let item = (self.decoding.decode.as_mut()).and_then(|(_, state)| state.take_menu());
         if let Some(menu) = item {
-            self.right_click.ask(menu.at, On::Item(menu.item));
+            self.right_click
+                .ask(menu.at, On::Item(menu.item, menu.error));
             return;
         }
         let (Some(shown), Some(at)) = (
@@ -201,7 +203,12 @@ impl Capture {
             .open_memory((opening || shut).then_some(SetOpenCommand::Bool(opening)));
         let shown = popup.show(|ui| {
             match &of.on {
-                Some(On::Item(item)) => self.item_items(ui, item),
+                Some(On::Item(item, error)) => {
+                    self.item_items(ui, item);
+                    if let Some(error) = error {
+                        self.expect_entry(ui, error);
+                    }
+                }
                 Some(On::Note(id)) => self.note_items(ui, id),
                 Some(On::Selection(span)) => self.selection_items(ui, span, browser),
                 Some(On::LeftOut) => self.left_out_items(ui),
@@ -264,6 +271,32 @@ impl Capture {
         let changed = reached(&decoders, of) != reached(&saved, of);
         let unsaved = changed.then_some(DECODERS_FIRST);
         self.page_entry(ui, &item.citation, &item.label, unsaved);
+    }
+
+    /// Has the reader expect `error`, or no longer, by what it says.
+    fn expect_entry(&mut self, ui: &mut Ui, error: &Expected) {
+        let mut expected = self.decoding.expected().to_vec();
+        let on = expected.contains(error);
+        let (words, tip) = match on {
+            true => (
+                "Count these as errors again",
+                "They are errors again, in the list, on the plot and at the foot",
+            ),
+            false => (
+                "Expect these",
+                "They are no errors any more: no list has them, and nothing marks them",
+            ),
+        };
+        let (Expected::Words(says) | Expected::Kind { kind: says, .. }) = error;
+        let (_, says) = short(says);
+        if told(ui, Button::new(words).shortcut_text(says), Some(tip), None) {
+            expected.retain(|e| e != error);
+            if !on {
+                expected.push(error.clone());
+            }
+            self.decoding.expect(expected);
+            ui.ctx().request_repaint();
+        }
     }
 
     fn note_items(&mut self, ui: &mut Ui, id: &str) {
@@ -507,13 +540,19 @@ fn about(item: &SelectedItem, decoders: &Recipe) -> NewNote {
     }
 }
 
-/// What the entries under it are for, at their words, which stand in from their buttons' edges.
-fn heading(ui: &mut Ui, name: &str) {
+/// Whether `name` is longer than `HEADING`, and as much of it as that.
+fn short(name: &str) -> (bool, String) {
     let cut = name.chars().count() > HEADING;
     let short = match cut {
         true => name.chars().take(HEADING - 1).chain(['…']).collect(),
         false => name.to_owned(),
     };
+    (cut, short)
+}
+
+/// What the entries under it are for, at their words, which stand in from their buttons' edges.
+fn heading(ui: &mut Ui, name: &str) {
+    let (cut, short) = short(name);
     let inset = ui.spacing().button_padding.x;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;

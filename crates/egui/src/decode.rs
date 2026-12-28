@@ -10,6 +10,7 @@
 pub(crate) mod about;
 mod chosen;
 mod errors;
+mod expected;
 mod rows;
 mod seek;
 
@@ -55,10 +56,12 @@ pub use escapement_tickwave_present::decoding::{
     AHEAD_AT_MOST, BindFailure, DecodeOptions, Reached, WINDOW_ITEMS_AT_MOST,
 };
 pub(crate) use escapement_tickwave_present::decoding::{
-    Asked, Change, Running, SearchFor, bring, tab_added, why_none_shown,
+    Asked, Change, Common, Running, SearchFor, bring, tab_added, why_none_shown,
 };
 #[cfg(test)]
 pub(crate) use escapement_tickwave_present::decoding::{Chain, Lane, Listing, Record, cite};
+pub use expected::Expected;
+pub(crate) use expected::Fault;
 pub(crate) use rows::lead_in;
 
 /// Where decoding stands.
@@ -1040,6 +1043,8 @@ pub struct DecodeState {
     errors: Errors,
     /// The decoders opened, by their analyses' ids: each shows its every row and its wires.
     open: Vec<String>,
+    /// The errors the reader expects, those of decoders that are gone too.
+    expected: Vec<Expected>,
     /// The rows as last listed, which hold their places while the decoders are bound again.
     listed: Option<Listed>,
 }
@@ -1093,6 +1098,9 @@ pub struct SelectedItem {
 pub struct ItemMenu {
     pub at: Pos2,
     pub item: SelectedItem,
+    /// Where the item is an error, or one happened to it: what to give `DecodeState::expect` for
+    /// the reader to expect it, or to take back where `DecodeState::expected` has it.
+    pub error: Option<Expected>,
 }
 
 /// The ticks on the axis from `start` to `end` on the timeline `map` places, none where it has no
@@ -1185,6 +1193,29 @@ impl DecodeState {
     /// keeps `opened` from one session to the next.
     pub fn open(&mut self, open: Vec<String>) {
         self.open = open;
+    }
+
+    /// The errors the reader expects, in the order they said so.
+    pub fn expected(&self) -> &[Expected] {
+        &self.expected
+    }
+
+    /// Has the errors in `expected`, and no others, count as none: no list has them and nothing
+    /// marks them, from when the decode view next draws. For a host's menu on an error, and for
+    /// one that keeps `expected` from one session to the next.
+    pub fn expect(&mut self, expected: Vec<Expected>) {
+        self.expected = expected;
+    }
+
+    /// Expects the errors that `of` holds, or with `on` false, no longer.
+    pub(crate) fn turn_expected(&mut self, r: &Running, of: &Common, on: bool) {
+        let Some(of) = Expected::named(r, of) else {
+            return;
+        };
+        self.expected.retain(|e| *e != of);
+        if on {
+            self.expected.push(of);
+        }
     }
 
     /// Whether the reader has gone to an item since the last call, by a click on its box, Enter on
@@ -1486,7 +1517,13 @@ fn tracked(
         order,
     };
     let of = (&facts, names);
-    let (painting, at) = listing(&decode.lock(), of, &shows, all, painted, state);
+    let mut g = decode.lock();
+    if expected::settle(&mut g.phase, &state.expected) {
+        decode.wake();
+        ui.ctx().request_repaint();
+    }
+    let (painting, at) = listing(&g, of, &shows, all, painted, state);
+    drop(g);
     let listed = state.listed.clone();
     let graph = graph.erring(&state.errors.all, state.errors.searched);
     let response = add(ui, graph, &painting, listed.as_ref(), at);
@@ -1495,13 +1532,7 @@ fn tracked(
     };
     let seek_x = start_seek(state, &shown);
     let (tb, length) = viewer.recording(|r| (r.timebase(), r.length()));
-    let asked = Asked {
-        window: shown.window.clone(),
-        width: shown.plot.end - shown.plot.start,
-        per_second: tb.num() as f64 / tb.den() as f64,
-    };
-    decode.show(asked.window.clone(), asked.width, asked.per_second);
-    decode.show_around(state.chosen.lacks(ui.ctx(), &asked.window), &asked);
+    let asked = asks(ui.ctx(), (viewer, decode), state, &shown);
     let g = decode.lock();
     if let Phase::Running(r) = &g.phase
         && let Some(laid) = laid(listed.as_ref(), &shown, g.run)
@@ -1539,6 +1570,24 @@ fn tracked(
     }
     state.shown = Some(shown);
     response
+}
+
+/// Asks `decode` for what `shown` shows, and for what is around the item selected.
+fn asks(
+    ctx: &egui::Context,
+    (viewer, decode): (&Viewer, &Decode),
+    state: &mut DecodeState,
+    shown: &Shown,
+) -> Asked {
+    let tb = viewer.recording(|r| r.timebase());
+    let asked = Asked {
+        window: shown.window.clone(),
+        width: shown.plot.end - shown.plot.start,
+        per_second: tb.num() as f64 / tb.den() as f64,
+    };
+    decode.show(asked.window.clone(), asked.width, asked.per_second);
+    decode.show_around(state.chosen.lacks(ctx, &asked.window), &asked);
+    asked
 }
 
 /// Has the graph `id` say what a step or a seek has `said`, and drawn again in the same frame where
@@ -2058,6 +2107,7 @@ fn decoder_rows(
         .filter(|(s, _)| *s == k)
         .map(|(_, id)| id);
     let wrong = state.wrong.of(r, k, src.store);
+    let is_error = |item: &Item| r.is_error(k, src.items, item);
     let track = Track::new(
         shown,
         &lane.name,
@@ -2076,6 +2126,7 @@ fn decoder_rows(
     .summaries((r.summaries_of(k)).map(|s| (s.items(), r.summary_reach(k))))
     .to_counts(src.to_counts)
     .wrong(Some(wrong))
+    .errs(&is_error)
     .errors(state.errors.lanes.get(k).map_or(&[], Vec::as_slice))
     .selected(selected)
     .lit(state.chosen.lit)
@@ -2122,9 +2173,12 @@ fn pressed(
         state.menu = (t.interact_pointer_pos().filter(|_| t.secondary_clicked()))
             .zip(held(id))
             .and_then(|(at, (items, item))| {
+                let faults = Fault::all(r, k, items, item);
+                let error = Fault::common(r, k, &faults);
                 let label = present::label(&lane.schema, &lane.labels, items, item);
                 let item = told(r, (k, id), label, item.start, item.recorded_end())?;
-                Some(ItemMenu { at, item })
+                let error = error.and_then(|of| Expected::named(r, &of));
+                Some(ItemMenu { at, item, error })
             });
     }
     // A double click zooms to the item it selected, as Zoom to it does.
@@ -2301,14 +2355,11 @@ impl DecodeState {
     }
 
     /// Asks for the menu of an item, by its words and its ends, at `at` (`take_menu`).
-    pub(crate) fn ask_menu(
-        &mut self,
-        r: &Running,
-        at: Pos2,
-        item: (usize, ItemId),
-        (label, start, end): Told,
-    ) {
-        self.menu = told(r, item, label, start, end).map(|item| ItemMenu { at, item });
+    pub(crate) fn ask_menu(&mut self, r: &Running, at: Pos2, item: (usize, ItemId), of: Told) {
+        let error = Fault::common(r, item.0, &of.faults);
+        let error = error.and_then(|of| Expected::named(r, &of));
+        let item = told(r, item, of.says, of.start, of.end);
+        self.menu = item.map(|item| ItemMenu { at, item, error });
     }
 }
 

@@ -192,10 +192,7 @@ fn entry(
         Opens::Decoder(k) => r.and_then(|r| r.stopped_before(k, &(0..r.recording.length()))),
         _ => None,
     };
-    let said = match counted(e) {
-        Some(c) => format!("{} {}", c.says, e.named()),
-        None => e.name.clone(),
-    };
+    let (said, more) = says(e, r);
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &said));
     let painter = ui.painter_at(rect);
     let ground = ui.visuals().panel_fill;
@@ -250,11 +247,29 @@ fn entry(
             quiet,
         );
     }
-    let tip = stopped.or_else(|| (!laid.named(names)).then_some(said));
+    let tip = stopped.or_else(|| (!laid.named(names)).then_some(said).or(more));
     match tip {
         Some(tip) => response.on_hover_text(tip),
         None => response,
     }
+}
+
+/// What the entry says in words, and the part of it that its figure leaves out: how many errors
+/// more the reader expects.
+fn says(e: &Entry, r: Option<&Running>) -> (String, Option<String>) {
+    let said = match counted(e) {
+        Some(c) => format!("{} {}", c.says, e.named()),
+        None => e.name.clone(),
+    };
+    let expected = match e.opens {
+        Opens::Errors => (r.and_then(|r| r.search(SearchFor::Errors))).map_or(0, |s| s.expected()),
+        _ => 0,
+    };
+    if expected == 0 {
+        return (said, None);
+    }
+    let more = format!("{} more that you expect", grouped(expected as u64));
+    (format!("{said}, {more}"), Some(more))
 }
 
 /// The share of the recording that the count of what `opens` is of so far.

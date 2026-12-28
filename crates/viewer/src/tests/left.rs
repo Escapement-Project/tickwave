@@ -372,6 +372,60 @@ fn a_recording_opens_on_the_list_it_was_left_with() {
     });
 }
 
+/// The errors a reader expects are kept with how the recording was left, and are of it alone. They
+/// stay as the view is put back to how it was saved, which takes their decoder away, and are
+/// expected again once that is back.
+#[test]
+fn errors_expected_are_kept_for_the_recording() {
+    let ctx = desktop_context();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bus.tickwave");
+    let bus = "../../testdata/decoders/i2c.tickwave";
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join(bus), &path).unwrap();
+    let says = |app: &mut App, foot: &str| {
+        let t = std::time::Instant::now();
+        let mut nodes = quiet(app, &ctx);
+        while !nodes.iter().any(|(l, _)| l == foot) {
+            assert!(t.elapsed() < crate::testing::HANGS, "{foot} in {nodes:?}");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            nodes = quiet(app, &ctx);
+        }
+    };
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    add_decoder(&mut app, &ctx, "I2C, SCL SDA");
+    open_list(&mut app, List::Errors);
+    says(&mut app, "2 errors");
+    press(&mut app, &ctx, "Expect these: No answer from 0x2C");
+    let expected = "1 error, 1 more that you expect";
+    says(&mut app, expected);
+
+    let reset = "Reset the view to how it was saved";
+    assert_eq!(from_view(&mut app, &ctx, reset), None);
+    assert_eq!(capture(&mut app).decoders().0, names(&[]));
+    let back = "Go back to how I had the view";
+    assert_eq!(from_view(&mut app, &ctx, back), None);
+    open_list(&mut app, List::Errors);
+    says(&mut app, expected);
+    drop(app);
+
+    let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
+    open_list(&mut app, List::Errors);
+    says(&mut app, expected);
+    // Nothing differs from how it was saved but what is expected, which is kept alone too.
+    assert_eq!(from_view(&mut app, &ctx, reset), None);
+    drop(app);
+    let kept = file(dir.path());
+    assert!(
+        !kept.contains("decoders") && kept.contains("No answer from 0x2C"),
+        "{kept}"
+    );
+    let other = swd(dir.path());
+    let mut app = opened(&ctx, dir.path(), &other, OpenAt::default());
+    add_decoder(&mut app, &ctx, "SWD, SWCLK SWDIO");
+    let (_, state, ..) = capture(&mut app).decoding().unwrap();
+    assert_eq!(state.expected(), []);
+}
+
 /// A decoder the reader changed, kept without a Save: the recording opens with it, its form shows the
 /// recording's own setting beside it, and the Decoders menu puts the recording's back.
 #[test]

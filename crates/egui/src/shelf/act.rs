@@ -18,6 +18,8 @@ pub(super) enum Act {
     /// Of what the open list is.
     Over(Over),
     Group(Option<Common>),
+    /// Has the errors of a group expected, or no longer.
+    Expect(Common, bool),
     /// Where the stretch over what is too much to list starts.
     Stretch(i64),
     /// How the open decoder's list is narrowed.
@@ -92,6 +94,11 @@ impl Shelf<'_> {
             Act::Group(group) => {
                 self.state.group = group;
                 self.state.view.again();
+            }
+            Act::Expect(of, on) => {
+                if let (Some(r), Some((_, state))) = (r, &mut self.decoded) {
+                    state.turn_expected(r, &of, on);
+                }
             }
             Act::Stretch(from) => self.state.long = Some(from),
             Act::Narrow(narrow) => {

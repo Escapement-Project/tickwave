@@ -18,6 +18,8 @@ use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::readouts::format_brief;
 use escapement_tickwave_view::roles::Driven;
 
+use super::Fault;
+
 /// More items of a row than this in the stretch are too many to tell apart in what a card draws of
 /// it: they are drawn as the window has them, and not kept.
 const HELD: usize = 1 << 12;
@@ -43,8 +45,8 @@ pub(crate) struct About {
     pub parent: Option<(Id, String)>,
     /// Which of its row it is, and how many that has so far.
     pub nth: Option<(u64, u64)>,
-    /// Something went wrong with it, or it is what went wrong.
-    pub wrong: bool,
+    /// The error it is, or those that happened to it.
+    pub faults: Vec<Fault>,
     /// None where its end isn't known.
     pub moment: Option<Moment>,
     /// Another number for each that was read.
@@ -58,7 +60,7 @@ pub(crate) struct Cell {
     /// Where it lies on the axis.
     pub at: Range<i64>,
     pub driver: Option<String>,
-    pub wrong: bool,
+    pub fault: Option<Fault>,
     /// Its sequence's elements, each by its number, its value and its time; and how many more it
     /// has.
     pub elements: Vec<(usize, String, String)>,
@@ -101,6 +103,8 @@ pub(crate) struct Wire {
 #[derive(Clone, Debug)]
 pub(crate) struct Beside {
     pub found: moment::Beside,
+    /// The error that what it says is.
+    fault: Option<Fault>,
     /// The window only counts its items, and there are some: what it found isn't known.
     pub counted: bool,
     pub held: Option<Held>,
@@ -117,6 +121,10 @@ pub(crate) struct Held {
     pub density: Density,
     pub settled: Tick,
     pub wrong: Wrong,
+    /// Those of `items` that are errors, expected ones too.
+    faults: BTreeMap<Id, Fault>,
+    /// The items that `lines` are of.
+    spelt: Option<Box<Held>>,
     pub lost: Vec<Span>,
     /// Some that its first row has lie over others of them.
     pub overlap: bool,
@@ -174,7 +182,6 @@ impl About {
             rest.min_by_key(|i| (i.start, i.id)).map(|i| i.id)
         });
         let up = item.parent.and_then(|id| an.items.get(&id));
-        let is_error = |i: &Item| r.is_error(a, an.items, i);
         Self {
             at: axis(item.start)..axis(item.end.unwrap_or(settled.max(item.start))),
             cells: (held.cells.into_iter())
@@ -185,7 +192,7 @@ impl About {
             figures: held.figures,
             parent: up.map(|up| (up.id, heading(an.schema, an.labels, an.items, up))),
             nth: None,
-            wrong: is_error(item) || parts_of(an, item).any(is_error),
+            faults: Fault::all(r, a, an.items, item),
             moment: Moment::next(of, (analyses, a, item), was),
             stamp: next_stamp(),
             read,
@@ -194,6 +201,32 @@ impl About {
 
     pub fn read_as(&self) -> &ReadAs {
         &self.read
+    }
+
+    /// Whether something went wrong with it that no reader expects.
+    pub fn wrong(&self) -> bool {
+        self.faults.iter().any(|f| !f.expected)
+    }
+
+    /// Whether something went wrong with it, all of which a reader expects.
+    pub fn expects(&self) -> bool {
+        !self.faults.is_empty() && !self.wrong()
+    }
+
+    /// Takes in what a reader of `r` expects by now, where its item, of analysis `a`, can't be
+    /// read again.
+    pub fn mark(&mut self, r: &Running, a: usize) {
+        if self.read.expected == r.expected() {
+            return;
+        }
+        self.read.expected = r.expected().to_vec();
+        self.faults.iter_mut().for_each(|f| f.mark(r, a));
+        let cells = self.cells.iter_mut().filter_map(|c| c.fault.as_mut());
+        cells.for_each(|f| f.mark(r, a));
+        if let Some(m) = &mut self.moment {
+            m.mark(r);
+        }
+        self.stamp = next_stamp();
     }
 
     /// Takes its place in its row, of which the last that was known stands while the window
@@ -221,6 +254,10 @@ fn parts_of<'a>(an: &Panelled<'a>, item: &Item) -> impl Iterator<Item = &'a Item
 }
 
 impl Cell {
+    pub fn wrong(&self) -> bool {
+        self.fault.as_ref().is_some_and(|f| !f.expected)
+    }
+
     fn read(of: &Of<'_>, (an, a, item): (&Panelled<'_>, usize, &Item), cell: cells::Cell) -> Self {
         let r = of.r;
         let part = cell.part.and_then(|id| an.items.get(&id));
@@ -235,7 +272,7 @@ impl Cell {
         Self {
             at: an.map.axis_saturating(cell.span.start)..an.map.axis_saturating(cell.span.end),
             driver: (cell.driver).map(|d| an.schema.roles[usize::from(d.0)].to_string()),
-            wrong: part.is_some_and(|i| r.is_error(a, an.items, i)),
+            fault: part.and_then(|i| Fault::of(r, a, an.items, i)),
             elements,
             rest,
             cell,
@@ -265,12 +302,16 @@ impl Moment {
         };
         let covered = if covered.is_empty() { 0..0 } else { covered };
         let long = |s: &Range<i64>| s.end.saturating_sub(s.start);
-        let expected = |was: &About| was.read.expected == r.expected();
-        if let Some(was) = was.filter(expected).and_then(|was| was.moment)
-            && was.item == span
-            && (long(&covered) < long(&was.covered) || was.settled && covered == was.covered)
-        {
-            return Some(was);
+        if let Some(mut was) = was {
+            let same = was.read.expected == r.expected();
+            was.mark(r, a);
+            if let Some(was) = was.moment
+                && was.item == span
+                && (long(&covered) < long(&was.covered)
+                    || same && was.settled && covered == was.covered)
+            {
+                return Some(was);
+            }
         }
         let settled = (0..r.lanes.len()).all(|k| {
             let src = r.source(k, of.window);
@@ -289,6 +330,10 @@ impl Moment {
             wires: wires(of, a, &span, &m.stretch),
             beside: (m.beside.into_iter())
                 .map(|found| Beside {
+                    fault: found.item.and_then(|id| {
+                        let (k, items) = (found.analysis, analyses[found.analysis].items);
+                        Fault::of(r, k, items, items.get(&id)?)
+                    }),
                     held: Held::beside(of, analyses, &found, &m.stretch),
                     counted: found.item.is_none()
                         && counted(found.analysis)
@@ -311,6 +356,20 @@ impl Moment {
     /// was read.
     pub fn lacks(&self) -> Option<&Range<i64>> {
         self.lacks.as_ref()
+    }
+
+    fn mark(&mut self, r: &Running) {
+        for b in &mut self.beside {
+            let k = b.found.analysis;
+            if let Some(fault) = &mut b.fault {
+                fault.mark(r, k);
+                b.found.wrong = !fault.expected;
+            }
+            if let Some(held) = &mut b.held {
+                held.mark(r, k);
+            }
+        }
+        self.stamp = next_stamp();
     }
 }
 
@@ -347,35 +406,17 @@ impl Held {
         }
         let (an, src) = (&analyses[k], of.r.source(k, stretch));
         let axis = |t| an.map.axis_saturating(t);
-        // The items that went wrong, by where they start, each with its error.
-        let on_row =
-            |i: &&Item| (an.schema.kind(i.id.kind)).is_some_and(|k| k.row == an.schema.lead);
-        let wrong: BTreeMap<i64, Id> = (held.iter())
-            .flat_map(|h| h.items.values().filter(on_row).map(move |i| (h, i)))
-            .filter_map(|(h, i)| {
-                let own = || of.r.is_error(k, src.items, i).then_some(i.id);
-                Some((
-                    axis(i.start),
-                    h.wrong.items.get(&i.id).copied().or_else(own)?,
-                ))
-            })
-            .collect();
         let line = |l: &moment::Line| {
             let mut line = Item::new(l.first, l.at.start);
             line.end = Some(l.at.end);
             line
         };
         let items: BTreeMap<Id, Item> = found.lines.iter().map(|l| (l.first, line(l))).collect();
-        let marked = |l: &moment::Line| {
-            let (_, error) = wrong.range(l.at.clone()).next()?;
-            Some((l.first, *error))
-        };
         Some(Self {
             density: Density::of(an.schema, &items, &Mapping::IDENTITY, condition),
-            wrong: Wrong {
-                items: found.lines.iter().filter_map(marked).collect(),
-                apart: vec![],
-            },
+            wrong: (held.as_ref()).map_or_else(Wrong::default, |h| h.on_lines(&items, an.schema)),
+            faults: BTreeMap::new(),
+            spelt: held.map(Box::new),
             settled: axis(src.settled),
             lost: (src.lost.iter())
                 .map(|s| Span {
@@ -388,6 +429,44 @@ impl Held {
             map: Mapping::IDENTITY,
             items,
         })
+    }
+
+    /// Whether `item` is an error that no reader expects.
+    pub fn is_error(&self, item: &Item) -> bool {
+        self.faults.get(&item.id).is_some_and(|f| !f.expected)
+    }
+
+    /// What went wrong on `lines` that spell its items, each by its first error.
+    fn on_lines(&self, lines: &BTreeMap<Id, Item>, schema: &Schema) -> Wrong {
+        let on_row = |i: &&Item| schema.kind(i.id.kind).is_some_and(|k| k.row == schema.lead);
+        let wrong: BTreeMap<i64, Id> = (self.items.values().filter(on_row))
+            .filter_map(|i| {
+                let own = || self.is_error(i).then_some(i.id);
+                let error = self.wrong.items.get(&i.id).copied().or_else(own)?;
+                Some((self.map.axis_saturating(i.start), error))
+            })
+            .collect();
+        let marked = |line: &Item| {
+            let (_, error) = wrong.range(line.start..line.end?).next()?;
+            Some((line.id, *error))
+        };
+        Wrong {
+            items: lines.values().filter_map(marked).collect(),
+            apart: vec![],
+        }
+    }
+
+    /// Takes in what a reader of `r` expects by now, of the items of its lane `k`.
+    fn mark(&mut self, r: &Running, k: usize) {
+        let schema = &r.lanes[k].schema;
+        self.faults.values_mut().for_each(|f| f.mark(r, k));
+        self.wrong = match &mut self.spelt {
+            Some(spelt) => {
+                spelt.mark(r, k);
+                spelt.on_lines(&self.items, schema)
+            }
+            None => wrong(schema, &self.items, schema.lead, |i| self.is_error(i)),
+        };
     }
 
     fn of(of: &Of<'_>, analyses: &[Panelled<'_>], k: usize, stretch: &Range<i64>) -> Option<Self> {
@@ -429,10 +508,15 @@ impl Held {
             .filter_map(|id| src.items.get(&id).cloned())
             .collect();
         items.extend(linked.into_iter().map(|i| (i.id, i)));
-        let is_error = |i: &Item| r.is_error(k, src.items, i);
+        let faults: BTreeMap<Id, Fault> = (items.values())
+            .filter_map(|i| Some((i.id, Fault::of(r, k, src.items, i)?)))
+            .collect();
+        let is_error = |i: &Item| faults.get(&i.id).is_some_and(|f| !f.expected);
         Some(Self {
             density: Density::of(an.schema, &items, &an.map, condition),
             wrong: wrong(an.schema, &items, an.schema.lead, is_error),
+            faults,
+            spelt: None,
             settled: src.settled,
             lost: src.lost.to_vec(),
             overlap,

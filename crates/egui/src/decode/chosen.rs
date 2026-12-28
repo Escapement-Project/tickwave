@@ -172,7 +172,12 @@ impl Chosen {
         };
         self.gone = false;
         self.kept.take_if(|k| k.at != at);
-        let Some(item) = held else { return };
+        let Some(item) = held else {
+            if let Some(kept) = &mut self.kept {
+                kept.about.mark(of.r, a);
+            }
+            return;
+        };
         let read = ReadAs::of(of, a, &self.seen);
         let reading = self.behind(analyses);
         let stands = |k: &KeptItem| !reading && !k.sel.reading && *k.about.read_as() == read;

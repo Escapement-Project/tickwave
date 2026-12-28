@@ -9,7 +9,9 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::view::format::annotations::Analysis;
 use escapement_tickwave_egui::view::shape::ChannelShape;
 use escapement_tickwave_egui::view::{Cache, Recording};
-use escapement_tickwave_egui::{Decode, DecodeOptions, DecodeState, Palette, Progress, Reached};
+use escapement_tickwave_egui::{
+    Decode, DecodeOptions, DecodeState, Expected, Palette, Progress, Reached,
+};
 
 use super::annotating::Viewed;
 use crate::capture_list::Shaping;
@@ -52,6 +54,8 @@ pub(super) struct Decoding {
     pub(super) decode: Option<(Decode, DecodeState)>,
     /// The decoders to open in a decode started, by their ids (`opened`).
     open: Vec<String>,
+    /// The errors to expect in a decode started (`expected`).
+    expect: Vec<Expected>,
     /// The decode's record line has been shown: its row stays until another decode starts, so
     /// nothing moves under the reader as it comes and goes.
     record_shown: bool,
@@ -155,6 +159,18 @@ impl Decoding {
         self.open = open;
     }
 
+    /// The errors the reader expects.
+    pub(super) fn expected(&self) -> &[Expected] {
+        (self.decode.as_ref()).map_or(&self.expect, |(_, state)| state.expected())
+    }
+
+    pub(super) fn expect(&mut self, expected: Vec<Expected>) {
+        if let Some((_, state)) = &mut self.decode {
+            state.expect(expected.clone());
+        }
+        self.expect = expected;
+    }
+
     /// The sidecar's, none where they can't be read.
     pub(super) fn saved_recipe(&self) -> Recipe {
         Recipe::from_tables(&self.saved).unwrap_or_default()
@@ -222,6 +238,7 @@ impl Decoding {
         let mut state = DecodeState::default();
         state.enable_modules(true);
         state.open(self.opened().to_vec());
+        state.expect(self.expected().to_vec());
         self.decode = Some((decode, state));
         self.record_shown = false;
     }

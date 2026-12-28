@@ -420,16 +420,20 @@ fn searched<'s>(
     let rows: Vec<_> = rows.collect();
     let through = s.through() as f32 / scene.length.max(1) as f32;
     let first = || format!("The first {}", grouped(s.count() as u64));
-    let none = match which {
-        SearchFor::Errors => "No errors.",
-        SearchFor::Find => "Nothing found.",
+    let none = || match (which, s.expected()) {
+        (SearchFor::Find, _) => "Nothing found.".to_owned(),
+        (SearchFor::Errors, 0) => "No errors.".to_owned(),
+        (SearchFor::Errors, n) => format!("None but the {} you expect.", grouped(n as u64)),
     };
     Body {
         of: s.count(),
-        groups: s.groups(),
+        groups: match which {
+            SearchFor::Errors => &state.grouped.groups,
+            SearchFor::Find => s.groups(),
+        },
         done: (!s.over()).then_some(through.clamp(0.0, 1.0)),
         coming: if s.over() { 0 } else { u64::MAX },
-        says: (s.over() && s.count() == 0).then(|| none.to_owned()),
+        says: (s.over() && s.count() == 0).then(none),
         short: match s.full() {
             true => r
                 .find_line(s.count())

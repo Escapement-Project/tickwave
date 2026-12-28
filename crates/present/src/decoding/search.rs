@@ -468,14 +468,19 @@ impl Running {
         let kind = item.id.kind;
         (lane.schema.kind(kind)).filter(|kind| kind.error)?;
         let words = heading(&lane.schema, &lane.labels, items, item);
-        let takes = |of: &&Common| of.of_lane(k).is_some_and(|of| of.holds(kind, &words));
+        Some(self.expects_saying(k, kind, &words))
+    }
+
+    /// `expects_with`, of an error of lane `k` by its `kind` and what it `says`.
+    pub fn expects_saying(&self, k: usize, kind: KindId, says: &str) -> (Common, bool) {
+        let takes = |of: &&Common| of.of_lane(k).is_some_and(|of| of.holds(kind, says));
         if let Some(of) = self.expected.iter().find(takes) {
-            return Some((of.clone(), true));
+            return (of.clone(), true);
         }
         let found = self.search(SearchFor::Errors);
         let group = found.and_then(|s| s.groups.iter().map(|g| &g.of).find(takes));
         let of = group.cloned();
-        Some((of.unwrap_or(Common::Words(words)), false))
+        (of.unwrap_or_else(|| Common::Words(says.to_owned())), false)
     }
 
     fn look(

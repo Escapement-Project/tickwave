@@ -1203,12 +1203,13 @@ impl Capture {
         }
     }
 
-    /// Has the panel and the shelf as `shown` was left with them, and its decoders opened, as
-    /// it gives this capture its place.
+    /// Has the panel and the shelf as `shown` was left with them, its decoders opened, and the
+    /// errors expected that were there, as it gives this capture its place.
     pub fn carry_view(&mut self, shown: &Capture) {
         self.tabs = shown.tabs;
         self.shelf.carry(&shown.shelf);
         self.decoding.open(shown.decoding.opened().to_vec());
+        self.decoding.expect(shown.decoding.expected().to_vec());
     }
 
     /// The recording's title, or its file's name where it has none: the details' first row.

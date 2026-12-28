@@ -335,6 +335,10 @@ place on the plot. Under them is what the wires, the analog channels and the oth
 moment. From the card you step to the next item, put A and B on its ends, or pin it beside the one you
 select next. Right-click its heading to copy it, save it as text or note it.
 
+There too, you say which errors you expect, with the crossed-out cross at the end of their chip or with a
+right click on one. The viewer keeps that with how you left the recording, so they are still expected when
+you open it again.
+
 `/` finds anything: something decoded, a note or a channel, or a time you type, such as `260.3 ms`. N and P
 go to the next row of the open list and the one before. The rows of the list are marked on the strip
 over the time axis.
@@ -360,6 +364,8 @@ draws a dialog, and `Palette` has a `backdrop` and a `title`. `Decode::analyses`
 `Graph::round_rows` says how much of a graph's height isn't its rows', and `Shown::rows` where each row is.
 The menu of the selected item is yours to open from `DecodeState::take_menu`, with `DecodeState::item_text`
 and `DecodeState::frame_item` for its entries, and `Asks::measure` and `Asks::note_item` are what its card asks.
+`DecodeState::expected` has the errors the reader expects, `DecodeState::expect` sets them, and the menu's
+`ItemMenu::error` is the one to add on an error.
 
 In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
 value wraps inside the shelf.
