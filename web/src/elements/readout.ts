@@ -1,7 +1,8 @@
-// A view's readout under the plot: the cursors' times, each channel's value or pulse at them and
-// each digital channel's periods between them, and the selection's span, edge counts and the
-// periods of the channel it measures, and where a span holds gaps, how many. Each line is read
-// from the recording; one overtaken by the next says nothing more.
+// A view's readout, in the shelf's list for what stands from A to B: the cursors' times, each
+// channel's value or pulse at them and each digital channel's periods between them, and the
+// selection's span, edge counts and the periods of the channel it measures, and where a span holds
+// gaps, how many. Each line is read from the recording; one overtaken by the next says nothing
+// more.
 
 import { clockNote, countEdges, formatClockPeriod, formatClockRate, formatCount, formatDifference, formatInterval, formatRate, formatSourceInterval, formatValue, periodStats, type PeriodStats } from "../readouts.ts";
 import { isMergePreview } from "../merge-preview.ts";
@@ -14,12 +15,11 @@ import { held, lineOf } from "./dom.ts";
 import { PairReadout, type PairsHost } from "./pair-readout.ts";
 import type { Trimmed } from "./shaping.ts";
 import type { PairEnd } from "../pairs.ts";
-import { toTicks, typedTime } from "../time.ts";
 
 /** An analog channel's line where the recording gives its values no unit. */
 export const NO_UNIT = "no unit";
 
-/** Cursor A's line after a tap placed it, which places nothing else: the next tap places B. */
+/** Said once a tap has placed cursor A, which places nothing else: the next tap places B. */
 export const TAP_AGAIN = "Tap again to place B";
 
 /** The most samples a selection's readout reads for the analog channels it measures, all of them
@@ -36,9 +36,10 @@ export interface ReadoutHost {
   trimmed(): Trimmed | null;
   /** Gives the focus back to the plot. */
   back(): void;
-  /** Moves a cursor to `tick` and shows it there; or where the recording doesn't reach it, says so
-   * and gives false. */
-  moveCursor(which: "a" | "b", tick: number): boolean;
+  /** Whether the reader sees it. */
+  shown(): boolean;
+  /** The answer on every pair closed, with no cursor placed. */
+  pairsClosed(): void;
   /** Says `text` over the plot. */
   say(text: string): void;
   emit(name: string, detail: unknown): void;
@@ -217,20 +218,8 @@ export class Readout {
   #periodChannel = -1;
   /** The latest readout's number: one overtaken by a later one says nothing more. */
   #seq = 0;
-  /** Cursor A was placed by a tap: its line says the next tap places B, until B is placed. */
-  tapped = false;
   readonly #selected = new Measuring();
   readonly #between = new Measuring();
-  /** The height it keeps once laid out, in CSS pixels: a cursor's line at first, and as tall as it
-   * has been since, so a cursor moves nothing under the view, and after a selection's first
-   * readout, nothing else does. Zero until it is laid out. */
-  #room = 0;
-  /** What the pairs' answer takes of its height besides. */
-  #pairsRoom = 0;
-  /** Its room was taken before the recording's footer came, with a stand-in time. */
-  #early = false;
-  /** A cursor's time is being typed: the lines stay as they are until it is done. */
-  #typing = false;
   /** A cursor is being dragged: whether it has moved since the lines now being read were asked for,
    * or null where none are. */
   #moved: boolean | null = null;
@@ -260,7 +249,6 @@ export class Readout {
   /** Empties it, and stops any readout under way. */
   clear(): void {
     this.#seq++;
-    this.#typing = false;
     this.#selected.stop();
     this.#between.stop();
     this.pairs.close();
@@ -268,56 +256,10 @@ export class Readout {
     this.#set([]);
   }
 
-  /** Takes its room where it has none yet and is laid out: a cursor's line, measured as stand-ins
-   * in a readout of their own beside it, and again once the footer gives the line's time where it
-   * was taken before. A selection's further lines then grow it the first time they come (`#hold`). */
-  keepRoom(): void {
-    const l = this.#host.loaded();
-    if ((this.#room > 0 && !(l && this.#early)) || this.el.getClientRects().length === 0) return;
-    const probe = this.el.cloneNode(false) as HTMLElement;
-    probe.removeAttribute("aria-live");
-    probe.setAttribute("aria-hidden", "true");
-    probe.style.cssText = `position: absolute; visibility: hidden; width: ${this.el.getBoundingClientRect().width}px`;
-    probe.append(this.#standIn(l));
-    this.el.after(probe);
-    const stand = probe.getBoundingClientRect().height;
-    probe.remove();
-    this.#room = Math.max(this.#room, Math.ceil(stand));
-    this.#early = !l;
-    this.#hold();
-  }
-
-  /** Cursor A's line as `#cursorLines` lays it out, with the tap hint's words and Clear: its time
-   * as wide as the recording's length reads, or before the footer, a time of one figure. */
-  #standIn(l: Loaded | null): HTMLElement {
-    const time = l ? formatInterval(l.info.length, l.info.timebase, readingStep(l.info)) : formatInterval(0, { num: 1, den: 1 });
-    const clear = Object.assign(document.createElement("button"), { type: "button", className: "clear", textContent: "Clear" });
-    const line = lineOf([item("A", time), TAP_AGAIN]);
-    line.append(" ", clear);
-    return line;
-  }
-
-  /** Lets its room go, for another recording, whose readouts take their own. */
-  forgetRoom(): void {
-    this.#room = 0;
-    this.#early = false;
-    this.el.style.minHeight = "";
-  }
-
-  /** As tall as it has been since it took its room. */
-  #hold(): void {
-    if (this.#room === 0) return;
-    const pairs = this.pairs.takeRoom();
-    // The answer closed gives its room back, which the height would still hold.
-    if (pairs < this.#pairsRoom) this.el.style.minHeight = `${this.#room + pairs}px`;
-    this.#pairsRoom = pairs;
-    this.#room = Math.max(this.#room, Math.ceil(this.el.getBoundingClientRect().height - pairs));
-    this.el.style.minHeight = `${this.#room + pairs}px`;
-  }
-
   /** The lines while a cursor is dragged: read again for where it is each time the last ones are
    * in, and not read out until `rest`. */
   follow(): void {
+    if (!this.#host.shown()) return;
     this.el.setAttribute("aria-busy", "true");
     if (this.#moved !== null) {
       this.#moved = true;
@@ -338,12 +280,19 @@ export class Readout {
     void this.render();
   }
 
-  /** The lines for the cursors and the selection, read from the recording; with `announce`,
-   * `tickwave-select` once the selection's figures are in. */
+  /** The lines for the cursors and the selection, read from the recording where the reader sees them;
+   * with `announce`, `tickwave-select` once the selection's figures are in, seen or not. */
   async render(announce = false): Promise<void> {
     const seq = ++this.#seq;
     const l = this.#host.loaded();
     if (!l) return;
+    if (!announce && !this.#host.shown()) {
+      this.#selected.stop();
+      this.#between.stop();
+      this.pairs.refresh();
+      this.#set([]);
+      return;
+    }
     // A readout another has replaced says nothing of its failures: they may be the last recording's.
     const failed = (e: unknown) => {
       if (seq === this.#seq && !isAbort(e)) this.#host.fail(e);
@@ -407,13 +356,13 @@ export class Readout {
     const tb = l.info.timebase;
     // Cursors are tied to no channel: the finest source's tick.
     const free = readingStep(l.info);
-    const parts: (string | Node)[] = [item("A", this.#time("a", formatInterval(a, tb, free), tb))];
+    const parts: (string | Node)[] = [item("A", formatInterval(a, tb, free))];
     if (b !== null) {
-      parts.push(item("B", this.#time("b", formatInterval(b, tb, free), tb)));
+      parts.push(item("B", formatInterval(b, tb, free)));
       const dt = b - a;
       const rate = formatRate(1, Math.abs(dt), tb, 1, free);
       parts.push(item("Δt", formatInterval(dt, tb, free) + (rate ? ` (${rate})` : "")));
-    } else if (this.tapped) parts.push(TAP_AGAIN);
+    }
     line(...parts);
     const totals = b === null ? null : this.#totals(l, Math.min(a, b), Math.max(a, b), failed);
     // Each analog channel's value at the cursors, to the digit of one code step.
@@ -514,52 +463,6 @@ export class Readout {
     return { places, read };
   }
 
-  /** Cursor `which`'s time, `shown`: a button that turns into a box to type another in, which moves
-   * the cursor there. */
-  #time(which: "a" | "b", shown: string, tb: Ratio): HTMLElement {
-    const button = Object.assign(document.createElement("button"), { type: "button", className: "time", textContent: shown, title: "Type a time" });
-    button.setAttribute("part", "cursor-time");
-    button.addEventListener("click", () => {
-      const box = Object.assign(document.createElement("input"), { type: "text", className: "time", value: shown, spellcheck: false, autocomplete: "off" });
-      box.setAttribute("part", "cursor-time");
-      box.setAttribute("aria-label", `Time of cursor ${which.toUpperCase()}`);
-      box.style.width = `${button.getBoundingClientRect().width}px`;
-      const close = (back: boolean) => {
-        if (!this.#typing) return;
-        this.#typing = false;
-        void this.render();
-        if (back) this.#host.back();
-      };
-      /** Whether the cursor went where the box says. */
-      const take = (): boolean => {
-        const t = typedTime(box.value, shown);
-        if (!t) this.#host.say('Write a time as "12.4 ms"');
-        return t !== null && this.#host.moveCursor(which, toTicks(t, tb));
-      };
-      box.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") close(true);
-        else if (e.key === "Enter") {
-          if (box.value === shown || take()) close(true);
-          else box.setAttribute("aria-invalid", "true");
-        } else return;
-        e.preventDefault();
-        e.stopPropagation();
-      });
-      box.addEventListener("input", () => box.removeAttribute("aria-invalid"));
-      // A phone's keyboard put away takes the time as Enter does. The focus going to something else
-      // leaves the cursor where it is: a press on the plot has its own place in mind.
-      box.addEventListener("blur", (e) => {
-        if (this.#typing && e.relatedTarget === null && box.value !== shown) take();
-        close(false);
-      });
-      this.#typing = true;
-      button.replaceWith(box);
-      box.focus();
-      box.select();
-    });
-    return button;
-  }
-
   /** The selection's span, then its edge counts by channel and the periods of the one chosen, and
    * each analog channel's statistics, each waiting where its figures go, shown by `show`, until
    * they are read: an analog channel's come in their own time. What `tickwave-select` gives but for
@@ -649,7 +552,6 @@ export class Readout {
   /** Puts `lines` in place of those there, with the pairs' answer after `head` while it is open: that
    * stays where it is, as the focus may be in it. */
   #set(lines: HTMLElement[], head: HTMLElement | null = null): void {
-    if (this.#typing) return;
     this.#head = head;
     const pairs = this.pairs.el;
     if (this.pairs.open && head) {
@@ -659,7 +561,6 @@ export class Readout {
       pairs.before(...lines.slice(0, after));
       pairs.after(...lines.slice(after));
     } else this.el.replaceChildren(...lines);
-    this.#hold();
   }
 
   /** The button that finds every pair of edges like the two the cursors are on, and pressed again,
@@ -673,6 +574,7 @@ export class Readout {
         this.pairs.close();
         // Without cursors its line had the button alone.
         if (this.#host.plot.cursors.a === null) {
+          this.#host.pairsClosed();
           this.#host.back();
           return void this.render();
         }
@@ -683,7 +585,6 @@ export class Readout {
         this.#head!.after(this.pairs.el);
       }
       button.setAttribute("aria-pressed", String(this.pairs.open));
-      this.#hold();
     };
     button.addEventListener("click", () => void press().catch((e: unknown) => this.#host.fail(e)));
     return button;

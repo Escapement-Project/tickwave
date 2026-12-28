@@ -7,12 +7,13 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { rowMiddle } from "./rows.ts";
-import { fromMenu, fromPageMenu, openTimes } from "./menus.ts";
+import { fromPageMenu, openTimes } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tickwaveCommand } from "../test/cli.ts";
+import { details, entry, openList } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html?open&shaping";
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -36,7 +37,7 @@ const setShape = (view: Locator, s: Shape) => view.evaluate((v, s) => ((v as unk
 async function ready(page: Page, query = ""): Promise<Locator> {
   await page.goto(VIEW + query);
   const view = page.locator("#v");
-  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
+  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
   return view;
 }
 
@@ -110,6 +111,7 @@ test("names shows a channel under the page's name in the names column, the reado
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.8, box.y + 12, { steps: 6 });
   await page.mouse.up();
+  await openList(view, "marks");
   await expect(view.locator(".readout")).toContainText("the clock");
   await expect(view.locator(".readout select option").first()).toHaveText("the clock");
   await expect(view.locator(".grip").first()).toHaveAttribute("aria-label", /^Move the clock,/);
@@ -175,7 +177,7 @@ test("a moved channel reads where it is drawn, and a channel moved before the ca
   expect(await readingAt(page, view, 1, 376_858_682)).toMatch(/^high 4\.494 µs/);
   // Moved 400 ms earlier, SWCLK's data starts before tick 0, and Fit shows it.
   await setShape(view, { SWCLK: { offset: -400_000_000, keep: null } });
-  await fromMenu(view, "toolbar", /^Fit the whole capture/);
+  await view.getByRole("button", { name: "The whole capture" }).click();
   expect((await view.evaluate((v) => (v as unknown as { window: { start: number } }).window)).start).toBe(-400_000_000);
 });
 
@@ -218,6 +220,7 @@ test("the first and last pixels of a row's data are the plot's: a click there pl
   await page.mouse.move(last - 200, y, { steps: 8 });
   await page.mouse.up();
   await page.keyboard.up("Shift");
+  await openList(view, "marks");
   await expect(view.locator(".readout")).toContainText("Selection");
   expect((await shape(view)).SWCLK.keep).toBeNull();
 });
@@ -262,15 +265,16 @@ test("Escape or Clear takes back the trim just made, by a drag let go of or stil
   const readout = view.locator(".readout");
   const keep = async () => (await shape(view)).SWCLK.keep;
   const clear = readout.getByRole("button", { name: "Clear the trim of SWCLK" });
-  await expect(readout.getByRole("button")).toHaveCount(0);
+  await expect(entry(view, "marks")).toHaveCount(0);
   // A drag, and Clear beside what the channel keeps.
   await drag(page, start, 150);
   const kept = (await keep())!;
   expect(kept.from).toBeGreaterThan(before.from);
+  await openList(view, "marks");
   await expect(readout).toContainText(/SWCLK kept\s376\.71\d+\sms to 376\.724000\sms/);
   await clear.click();
   expect(await keep()).toEqual(before);
-  await expect(readout.getByRole("button")).toHaveCount(0);
+  await expect(entry(view, "marks")).toHaveCount(0);
   // A run of keys, and Escape on the handle.
   await start.focus();
   for (const key of ["ArrowRight", "ArrowRight", "ArrowRight"]) await page.keyboard.press(key);
@@ -290,9 +294,10 @@ test("Escape or Clear takes back the trim just made, by a drag let go of or stil
   // A cursor placed after a trim: Clear is the cursor's, and the trim stays.
   await drag(page, start, 150);
   await page.mouse.click(b.x + 400, b.y + b.height / 2);
+  await openList(view, "marks");
   await readout.getByRole("button", { name: "Clear the cursors and the selection" }).click();
   expect((await keep())!.from).toBeGreaterThan(before.from);
-  await expect(readout.getByRole("button")).toHaveCount(0);
+  await expect(entry(view, "marks")).toHaveCount(0);
 });
 
 test("a grip dragged slowly over seven rows takes its row to the last place, and the Tab order follows", async ({ page }) => {
@@ -456,7 +461,7 @@ test("without shaping, the view has no grips or trim handles, its names column a
   // The names column's width, which each row's height handle spans, in a view that never shaped.
   await page.goto("/e2e/pages/view.html?open");
   const plain = page.locator("#v");
-  await plain.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
+  await plain.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
   const names = (v: Locator) => v.locator(".row-handle").first().evaluate((h) => (h as HTMLElement).style.width);
   const never = await names(plain);
   const view = await ready(page);
@@ -480,7 +485,7 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
   const view = page.locator("tickwave-view");
   await expect(view).toHaveAttribute("shaping", "");
-  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
+  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
   // A time typed in the table moves the channel in the view.
   const moved = page.getByLabel("Move digital_3_1 by");
   await openTimes(page, "digital_3_1");
@@ -566,14 +571,14 @@ async function decoding(page: Page, recipe: string, ids: string[]): Promise<Loca
   return view;
 }
 
-test("decoders on a shaped view read it moved as it is drawn, as Save's recording decodes: the first transfer's citation follows a move of both its channels, and SWCLK moved alone gives Save's first item; the item selected goes as its tick moves, and the panel says so", async ({ page }) => {
+test("decoders on a shaped view read it moved as it is drawn, as Save's recording decodes: the first transfer's citation follows a move of both its channels, and SWCLK moved alone gives Save's first item; the item selected goes as its tick moves, and the shelf says so", async ({ page }) => {
   const view = await decoding(page, SWD, ["swd"]);
   const first = await selectOn(view, "swd/transfer/377095057");
   // Its span starts a little before its tick, the same way for each transfer.
   const lead = 377_095_057 - first.start;
   await setShape(view, { SWCLK: { offset: 1000, keep: null }, SWDIO: { offset: 1000, keep: null } });
   await expect.poll(() => selectedItem(view)).toBeNull();
-  await expect(view.locator(".panel .note")).toHaveText(GONE);
+  await expect(details(view).locator(".note")).toHaveText(GONE);
   expect((await selectOn(view, "swd/transfer/377096057")).start).toBe(377_096_057 - lead);
   await setShape(view, { SWDIO: { offset: 0, keep: null } });
   await expect.poll(() => selectedItem(view)).toBeNull();
@@ -654,7 +659,7 @@ test("a grip's drag starts the decode again once, at its let-go, and its arrow k
   expect((await shape(view)).SWDIO.offset).toBe(held);
 });
 
-test("a trim handle's drag starts the decode again once, at its let-go, and its keys held once, at their release: a transfer the trim leaves out goes and the panel says so, and one it keeps stays selected", async ({ page }) => {
+test("a trim handle's drag starts the decode again once, at its let-go, and its keys held once, at their release: a transfer the trim leaves out goes and the shelf says so, and one it keeps stays selected", async ({ page }) => {
   const view = await decoding(page, SWD, ["swd"]);
   await setShape(view, { SWCLK: { offset: 0, keep: { from: 377_050_000, to: 1e15 } } });
   await expect.poll(() => restarts(page)).toBe(1);
@@ -678,7 +683,7 @@ test("a trim handle's drag starts the decode again once, at its let-go, and its 
   await page.mouse.up();
   await expect.poll(() => restarts(page)).toBe(2);
   await expect.poll(() => selectedItem(view)).toBeNull();
-  const note = view.locator(".panel .note");
+  const note = details(view).locator(".note");
   await expect(note).toHaveText(GONE);
   await settled(view);
   expect(await restarts(page), "once").toBe(2);
@@ -717,7 +722,7 @@ test("on the Open page, a kept span typed, trimming to the selection, and the sp
   await page.locator("#folder").setInputFiles(join(DATA, "saleae/identify-swd"));
   await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
   const view = page.locator("tickwave-view");
-  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
+  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
   await settled(view);
   await setRecipe(view, SWD.replace('SWCLK = "SWCLK", SWDIO = "SWDIO"', 'SWCLK = "digital_3_0", SWDIO = "digital_3_1"'));
   await expect.poll(() => decoderIds(view)).toEqual(["swd"]);
@@ -756,12 +761,12 @@ test("on the Open page, a kept span typed, trimming to the selection, and the sp
   expect(await restarts(page), "once each").toBe(3);
 });
 
-test("a move starts the decode again in place: the panel keeps an item no moved channel decodes selected, and the recipe stays as it was", async ({ page }) => {
+test("a move starts the decode again in place: the shelf keeps an item no moved channel decodes selected, and the recipe stays as it was", async ({ page }) => {
   const view = await decoding(page, SWD + "\n" + CLOCK, ["swd", "clock"]);
   const recipe = await recipeOf(view);
-  const panel = view.locator(".panel");
+  const shown = details(view);
   await selectOn(view, "clock/clock/377095057");
-  const heading = await panel.locator(".heading").innerText();
+  const heading = await shown.locator(".heading").innerText();
   await page.evaluate(() => {
     const w = window as unknown as { recipes: number };
     w.recipes = 0;
@@ -771,9 +776,9 @@ test("a move starts the decode again in place: the panel keeps an item no moved 
   await setShape(view, { SWDIO: { offset: 500, keep: null } });
   await expect.poll(() => restarts(page)).toBe(1);
   await settled(view);
-  await expect(panel.locator(".heading")).toHaveText(heading);
+  await expect(shown.locator(".heading")).toHaveText(heading);
   expect((await selectedItem(view))?.citation).toBe("clock/clock/377095057");
-  await expect(panel.getByText(GONE)).toHaveCount(0);
+  await expect(shown.getByText(GONE)).toHaveCount(0);
   expect(await recipeOf(view)).toBe(recipe);
   expect(await page.evaluate(() => (window as unknown as { recipes: number }).recipes), "no recipe change").toBe(0);
 });
@@ -784,7 +789,7 @@ test("on the Open page, a Time typed starts the decode again with the move once 
   await page.locator("#folder").setInputFiles(join(DATA, "saleae/identify-swd"));
   await expect(page.locator("#save")).toBeVisible({ timeout: 30_000 });
   const view = page.locator("tickwave-view");
-  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
+  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
   await settled(view);
   const recipe = SWD.replace('SWCLK = "SWCLK", SWDIO = "SWDIO"', 'SWCLK = "digital_3_0", SWDIO = "digital_3_1"');
   await setRecipe(view, recipe);

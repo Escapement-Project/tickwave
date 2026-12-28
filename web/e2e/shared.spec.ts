@@ -24,7 +24,7 @@ const settled = (view: Locator) => view.evaluate((v) => (v as View).settled());
 async function open(page: Page, query: string): Promise<Locator> {
   await page.goto(`/e2e/pages/view.html?open&${query}`);
   const view = page.locator("#v");
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await settled(view);
   return view;
 }
@@ -77,7 +77,7 @@ function changedColumn(view: Locator, selector: string): Promise<number> {
   }, selector);
 }
 
-const TIMELINE = "canvas";
+const TIMELINE = ".drawing";
 const PERSISTENCE = ".persistence canvas";
 
 test("Home on a value scale shows its traces' whole range and leaves the window as it was, on the timeline and on a persistence view", async ({ page }) => {

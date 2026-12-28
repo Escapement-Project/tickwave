@@ -348,6 +348,7 @@ export class TickwaveInset extends TickwaveElement {
       // Its foot's line holds the key alone, on as many lines as it needs.
       fitKey: () => {},
       timelineKey: () => this.#renderKey(),
+      laid: () => {},
       label: (said) => {
         this.#tableSaid = said;
         this.#labelFrame();

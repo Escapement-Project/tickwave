@@ -16,7 +16,7 @@ test.skip(!existsSync(LONG), "needs target/release/tickwave: scripts/generate.ts
 const tagOf = (name: string, info: { project: { name: string }; repeatEachIndex: number }) => `lost-${name}-${info.project.name}-${info.repeatEachIndex}-${Date.now()}`;
 const address = (tag: string, more: string) => `/e2e/pages/view.html?open&src=${LONG}&tag=${tag}${more}`;
 const notice = (page: Page) => page.locator('#v [part="notice"]');
-const drew = (page: Page) => expect.poll(() => page.locator("#v").evaluate((v) => v.shadowRoot!.querySelector("canvas")?.style.height ?? ""), { timeout: 20_000 }).not.toBe("");
+const drew = (page: Page) => expect.poll(() => page.locator("#v").evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")?.style.height ?? ""), { timeout: 20_000 }).not.toBe("");
 const show = (page: Page, [start, end]: readonly [number, number]) =>
   page.locator("#v").evaluate((v, [a, b]) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(a, b), [start, end] as const);
 const settled = (page: Page) => page.locator("#v").evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
@@ -73,7 +73,7 @@ test("a read whose answer stops half way says so after a while, and comes when t
   await show(page, FIRST);
   await expect(notice(page)).toHaveText("Data did not load: swd-long.tickwave: 127.0.0.1:8124 sent nothing more for 30 s", { timeout: 60_000 });
   await page.waitForTimeout(3000);
-  await page.locator("#v canvas").hover();
+  await page.locator("#v .drawing").hover();
   await settled(page);
   await expect(notice(page)).toBeHidden();
 });

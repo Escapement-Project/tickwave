@@ -5,6 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { entry, openList, shelf } from "./shelf.ts";
 
 type View = HTMLElement & {
   settled(): Promise<void>;
@@ -65,11 +66,12 @@ async function click(page: Page, view: Locator, tick: number, on: "REQ" | "ACK")
   await page.mouse.click(...at);
 }
 
-/** The cursors on request 1's rise and its answer's. */
+/** The cursors on request 1's rise and its answer's, and what stands from one to the other open. */
 async function onFirst(page: Page, view: Locator): Promise<void> {
   await click(page, view, 1000, "REQ");
   await click(page, view, 1010, "ACK");
   expect(await cursors(view)).toEqual({ a: 1000, b: 1010 });
+  await openList(view, "marks");
 }
 
 /** A line of the answer as it reads, its spaces single, without the widths figures hold. */
@@ -114,6 +116,7 @@ test("the earlier cursor gives the first edge, and the channel each was put on i
   // B before A: the answer's rise, then the request's fall after it.
   await click(page, view, 1100, "REQ");
   await click(page, view, 1010, "ACK");
+  await openList(view, "marks");
   await every.click();
   await expect(pairs).not.toHaveAttribute("aria-busy");
   expect(await line(pairs, 0)).toBe("From each of ACK to the next of REQ in the whole capture");
@@ -229,12 +232,15 @@ test("another kind of edge and a selection each read the pairs again; Clear leav
   await every.click();
   await expect(pairs).toHaveCount(0);
   await expect(every).toHaveCount(0);
+  await expect(shelf(view)).toBeHidden();
+  await expect(entry(view, "marks")).toHaveCount(0);
 });
 
 test("a cursor on no edge is named, and nothing opens", async ({ page }, info) => {
   const { view, every, pairs } = await open(page, info);
   await click(page, view, 1000, "REQ");
   await click(page, view, 1150, "ACK");
+  await openList(view, "marks");
   await every.click();
   await expect(view.locator(".hint")).toHaveText("Put cursor B on an edge first");
   await expect(pairs).toHaveCount(0);
@@ -255,8 +261,9 @@ test("on a phone the answer's lines wrap inside the view, and growing moves noth
   await onFirst(page, view);
   await every.click();
   await expect(pairs).not.toHaveAttribute("aria-busy");
+  // The field, partly under the shelf's edge, comes into sight as it is typed in.
+  await pairs.getByLabel("Limit").pressSequentially("10");
   const top = (await pairs.boundingBox())!.y;
-  await pairs.getByLabel("Limit").fill("10");
   await pairs.getByLabel("Limit").press("Enter");
   await expect.poll(() => line(pairs, 1)).toContain("1 under 2 over");
   expect((await pairs.boundingBox())!.y).toBe(top);

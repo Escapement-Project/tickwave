@@ -305,6 +305,7 @@ test("being asked changes nothing in the page", async ({ page }) => {
       return JSON.stringify([e.window, e.cursors, e.selection, e.selectedItem, e.recipe, e.annotationsText, html(document.body), html(v.shadowRoot!.querySelector(".viewer")!)]);
     });
   await server.told();
+  await expect(view.getByRole("slider", { name: "Window in the whole capture" })).toHaveAttribute("aria-valuetext", / of /);
   const before = await stands();
   for (let k = 0; k < 3; k++) await server.told();
   expect(await stands()).toBe(before);

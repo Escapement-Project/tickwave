@@ -43,8 +43,9 @@ export const PERSISTENCE_CSS = `
 .plot.persisting { overflow: hidden; }
 .plot.persisting > :not(.persistence, .hint) { visibility: hidden; }
 .plot.persisting > .hint { z-index: 3; }
-.viewer.persisting .steps, .viewer.persisting .panel-open { visibility: hidden; }
-.viewer.persisting > .readout:not(.persist) { display: none; }
+.viewer.persisting .steps { visibility: hidden; }
+/* Its readout stands in the foot's place. */
+.viewer.persisting :is(.shelf, .foot, .further, .add-row) { display: none; }
 .key .counted { font-variant-numeric: tabular-nums; }
 .key .held { display: inline-grid; justify-items: start; }
 .key .held > span { grid-area: 1 / 1; }
@@ -58,7 +59,7 @@ export interface PersistenceHost {
   readonly plotBox: HTMLElement;
   readonly viewer: HTMLElement;
   readonly key: HTMLElement;
-  /** What the readout of the cursors and the selection goes after, as tall; null where the host
+  /** What the readout of the cursors and the selection stands in place of, as tall; null where the host
    * has none, and no cursors or selection either. */
   readout(): HTMLElement | null;
   /** The height the plot's box keeps while a table shows, CSS px; null keeps the height the rows
@@ -82,6 +83,8 @@ export interface PersistenceHost {
   fitKey(): void;
   /** The timeline's key, back in its place. */
   timelineKey(): void;
+  /** The table is laid out, or has gone: its edges may be others. */
+  laid(): void;
   /** What the plot is, for its accessible name; null gives it back to the timeline. */
   label(said: string | null): void;
   /** Whether the plain wheel zooms with no press first. */
@@ -206,6 +209,11 @@ export class PersistenceView {
   /** The table shown; null while the timeline is. */
   get id(): string | null {
     return this.#id;
+  }
+
+  /** The edges of the plot of the table shown, CSS px; null while the timeline is. */
+  get edges(): { readonly plotLeft: number; readonly plotRight: number } | null {
+    return this.#id === null ? null : this.#plot.layout;
   }
 
   /** What the table shown shows, its times in ticks from each occurrence; null while the timeline
@@ -478,6 +486,7 @@ export class PersistenceView {
     this.#readout.style.minHeight = "";
     this.#keyWidth = null;
     this.#host.timelineKey();
+    this.#host.laid();
     this.#host.label(null);
     this.#release();
     this.#host.emit("tickwave-persistence", { id: null, folded: [], total: [], complete: false });
@@ -580,6 +589,7 @@ export class PersistenceView {
     if (!Number.isFinite(kept) || l.height > kept) box.style[this.#follows ? "minHeight" : "height"] = `${l.height}px`;
     this.#plot.view = this.#atHome ? this.#home() : this.#clamped(this.#plot.view);
     this.#placeScale();
+    this.#host.laid();
   }
 
   /** The window the table shows first and fits to, inside `around` (`PersistenceHost.home`). */
@@ -833,7 +843,7 @@ export class PersistenceView {
     if (!counting || this.#named === null) this.#named = lines;
     const label = tableLabel(table, (c) => this.#host.shownName(c));
     const keys = this.#marks
-      ? "Left and right arrows pan, up and down zoom, Home fits the window around each occurrence, as the menu does; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them."
+      ? "Left and right arrows pan, up and down zoom, Home fits the window around each occurrence; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to select a span, Escape clears them."
       : "Left and right arrows pan, up and down zoom, Home goes back to the window shown first and each analog trace's whole range.";
     this.#host.label(`Persistence view of ${label}, ${this.#named.join("; ")}. ${keys}`);
   }

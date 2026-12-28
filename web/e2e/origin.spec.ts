@@ -33,7 +33,7 @@ test("a recording on another site that serves as GitHub Pages does shows", async
   const size = 74766;
   await page.goto(`/e2e/pages/view.html?open&site=http://127.0.0.1:8126&src=fixtures/swd50-cut.tickwave&tag=${tag}`);
   const view = page.locator("#v");
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")?.style.height ?? ""), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")?.style.height ?? ""), { timeout: 20_000 }).not.toBe("");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   await expect(view.locator('[part="notice"]')).toBeHidden();
   const log = (await (await fetch(`http://127.0.0.1:8124/__log?tag=${tag}`)).json()) as { port: number; url: string; range: string | null }[];
@@ -46,7 +46,7 @@ test("a recording on another site that serves as GitHub Pages does shows", async
 /** Waits for view `#v` to draw and settle, and says it shows no notice. */
 async function drawn(page: Page): Promise<void> {
   const view = page.locator("#v");
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")?.style.height ?? ""), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")?.style.height ?? ""), { timeout: 20_000 }).not.toBe("");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   await expect(view.locator('[part="notice"]')).toBeHidden();
 }

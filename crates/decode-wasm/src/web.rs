@@ -494,6 +494,12 @@ impl DecodeSession {
         self.s.search(which(errors)).to_string()
     }
 
+    /// Where each error of analysis `analysis` starts (`Session::error_ticks`).
+    #[wasm_bindgen(js_name = errorTicks)]
+    pub fn error_ticks(&self, analysis: usize) -> Vec<f64> {
+        self.s.error_ticks(analysis)
+    }
+
     /// Rows `from..to` of what it has found, as `narrowed` leaves them, and the row of `item`, a
     /// key, with the place of its `analysis` where several may have it, or null (`Session::found`).
     pub fn found(
@@ -508,6 +514,36 @@ impl DecodeSession {
         let item: Option<Placed> = serde_json::from_str(item).map_err(err)?;
         let page = self.s.found(which(errors), narrowed, from..to, item);
         Ok(page.to_string())
+    }
+
+    /// Where each of those rows starts, and where each ends (`Session::found_spans`).
+    #[wasm_bindgen(js_name = foundSpans)]
+    pub fn found_spans(&self, errors: bool, narrowed: &str) -> Result<Vec<f64>, JsError> {
+        let narrowed: Narrowed = serde_json::from_str(narrowed).map_err(err)?;
+        Ok(self.s.found_spans(which(errors), &narrowed))
+    }
+
+    /// Where each row of an analysis's List starts and ends (`Session::list_spans`).
+    #[wasm_bindgen(js_name = listSpans)]
+    pub fn list_spans(
+        &self,
+        analysis: usize,
+        hidden: Vec<u16>,
+        conditions: bool,
+        span: bool,
+    ) -> Vec<f64> {
+        self.s.list_spans(analysis, &hidden, conditions, span)
+    }
+
+    /// Where each row of an analysis's text starts and ends (`Session::text_spans`).
+    #[wasm_bindgen(js_name = textSpans)]
+    pub fn text_spans(&self, analysis: usize, kind: u16, columns: usize) -> Vec<f64> {
+        self.s.text_spans(analysis, kind, columns)
+    }
+
+    /// What a list too long to hold is drawn from (`Session::tally`).
+    pub fn tally(&self, analysis: usize, columns: usize) -> String {
+        self.s.tally(analysis, columns).to_string()
     }
 
     /// The entries of the view's foot (`Session::foot`).

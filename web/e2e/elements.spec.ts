@@ -6,14 +6,15 @@ import { readFileSync } from "node:fs";
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { fromMenu } from "./menus.ts";
+import { entry, openList } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
 const SIDECAR = "../../fixtures/identify-swd.annotations.toml";
 
 /** The view's canvas height once the plot has laid it out: a canvas is 150 px before then. */
 async function drawn(view: Locator): Promise<number> {
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
-  return view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect().height);
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  return view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!.getBoundingClientRect().height);
 }
 const readout = (view: Locator) => view.locator(".readout");
 const notice = (view: Locator) => view.locator('[part="notice"]');
@@ -98,11 +99,12 @@ test("from no place among the annotations, next goes to the first that starts in
   await expect(count(page.locator("#v"))).toHaveText("1 of 16");
 });
 
-test("a new recording starts without the last one's cursors or readout", async ({ page }) => {
+test("a new recording starts without the last one's cursors or their entry in the foot", async ({ page }) => {
   await page.goto(`${VIEW}?open`);
   const view = page.locator("#v");
   await drawn(view);
   await clickRow(page, view, 300);
+  await openList(view, "marks");
   await expect(readout(view)).toContainText("A ");
   const cursors = () => view.evaluate((v) => (v as unknown as { cursors: { a: number | null; b: number | null } }).cursors);
   expect((await cursors()).a).not.toBeNull();
@@ -110,7 +112,7 @@ test("a new recording starts without the last one's cursors or readout", async (
   await expect(view.locator(".summary .title")).not.toHaveText(/swd/i, { timeout: 20_000 });
   // The title is the new recording's before it has loaded.
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
-  await expect(readout(view)).toBeEmpty();
+  await expect(entry(view, "marks")).toHaveCount(0);
   expect(await cursors()).toEqual({ a: null, b: null });
 });
 
@@ -121,7 +123,7 @@ test("a click on a channel's name places no cursor", async ({ page }) => {
   // In the first row, clear of the handle at its lower edge, which takes a press itself.
   await clickRow(page, view, 8, 20);
   await page.waitForTimeout(200);
-  await expect(readout(view)).toBeEmpty();
+  await expect(entry(view, "marks")).toHaveCount(0);
 });
 
 test("setWindow before the footer arrives shows that window once it has", async ({ page }) => {
@@ -269,6 +271,7 @@ test("a read the old recording's readout had out, failing after a new recording,
   const tickAt = (x: number) => view.evaluate((v, x) => (v as unknown as { tickAt(x: number): number }).tickAt(x), x);
   const [t0, t1] = [await tickAt(box.x + 100), await tickAt(box.x + 400)];
   await page.mouse.click(box.x + 100 + ((25_000 - t0) * 300) / (t1 - t0), box.y + 60);
+  await openList(view, "marks");
   await expect.poll(async () => (await log()).length).toBeGreaterThan(before);
   await view.evaluate((v) => v.setAttribute("src", "../../fixtures/identify-swd.tickwave"));
   await expect(view.locator(".summary .title")).not.toHaveText(title, { timeout: 20_000 });
@@ -336,7 +339,7 @@ test("a page's ::part() rules that give a part its display don't show the parts 
   await expect(view.locator('[part="steps"]')).toBeHidden();
 });
 
-test("with the page giving the view its height, a readout appearing keeps the plot that tall", async ({ page }) => {
+test("with the page giving the view its height, the shelf opening keeps the plot that tall", async ({ page }) => {
   await page.goto(`${VIEW}?open&src=fixtures/swd50-cut.tickwave`);
   const view = page.locator("#v");
   await view.evaluate((v) => {
@@ -345,13 +348,14 @@ test("with the page giving the view its height, a readout appearing keeps the pl
     v.style.height = "520px";
   });
   await drawn(view);
-  await expect.poll(() => drawn(view)).toBeGreaterThan(300);
+  await expect.poll(() => drawn(view)).toBeGreaterThan(280);
   const tall = await drawn(view);
   await clickRow(page, view, 300);
+  await openList(view, "marks");
   await expect(readout(view)).toContainText("A ");
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-  // The readout takes its lines from the plot; the plot does not fall back to its own height.
-  expect(await drawn(view)).toBeGreaterThan(tall - 120);
+  // The shelf covers rows, and the plot does not fall back to its own height.
+  expect(await drawn(view)).toBe(tall);
 });
 
 test("reveal() opens the view at an annotation and puts the focus on its plot once it has drawn", async ({ page }) => {
@@ -363,9 +367,9 @@ test("reveal() opens the view at an annotation and puts the focus on its plot on
 });
 
 /** A reference before a closed view at the page's foot opened by its Open, a click on its text or
- * a tap on its inset's Open: where the plot and the panel are on screen once the view has drawn
+ * a tap on its inset's Open: where the plot and the shelf are on screen once the view has drawn
  * with the cited transfer selected, and the screen's height. */
-async function revealedAtTheFoot(page: Page, tap: boolean): Promise<{ plot: number[]; panel: number; screen: number }> {
+async function revealedAtTheFoot(page: Page, tap: boolean): Promise<{ plot: number[]; shelf: number; screen: number }> {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(`${VIEW}?src=fixtures/decoding.record.tickwave&below&near&last&cite=wire/transfer/377095057`);
   const ref = page.locator("tickwave-ref");
@@ -379,18 +383,18 @@ async function revealedAtTheFoot(page: Page, tap: boolean): Promise<{ plot: numb
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   return view.evaluate((v) => {
-    const c = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
-    const p = v.shadowRoot!.querySelector(".panel")!.getBoundingClientRect();
-    return { plot: [Math.round(c.top), Math.round(c.bottom)], panel: Math.round(p.top), screen: window.innerHeight };
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
+    const p = v.shadowRoot!.querySelector(".shelf")!.getBoundingClientRect();
+    return { plot: [Math.round(c.top), Math.round(c.bottom)], shelf: Math.round(p.top), screen: window.innerHeight };
   });
 }
 
 test.describe("at 390 on a touch screen", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
-  test("a reference's inset's Open, with the view at the page's foot, scrolls once the view has its height: the plot in sight, and the panel's top", async ({ page }) => {
+  test("a reference's inset's Open, with the view at the page's foot, scrolls once the view has its height: the plot in sight, and the shelf's top", async ({ page }) => {
     const at = await revealedAtTheFoot(page, true);
-    expect(at.plot[0] >= 0 && at.plot[1] <= at.screen && at.panel < at.screen, JSON.stringify(at)).toBe(true);
+    expect(at.plot[0] >= 0 && at.plot[1] <= at.screen && at.shelf < at.screen, JSON.stringify(at)).toBe(true);
   });
 });
 
@@ -645,7 +649,7 @@ async function openWith(page: Page, channels: string): Promise<Locator> {
 async function laneInk(view: Locator, f0 = 0, f1 = 1): Promise<{ ink: [number, number] | null; dpr: number; words: number }> {
   return view.evaluate(
     (v, [f0, f1, words]) => {
-      const canvas = v.shadowRoot!.querySelector("canvas")!;
+      const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
       const dpr = canvas.width / canvas.getBoundingClientRect().width;
       // The lane sits 2 px below the 24 px axis, its first sub-lane 2 px below that, 18 px tall.
       const y0 = Math.round(28 * dpr);
@@ -802,7 +806,7 @@ test("the view and inset follow pixel ratio changes at the same CSS size", async
   }));
   await drawn(page.locator("#ratio"));
   const initial = await sizes();
-  expect(initial).toHaveLength(2);
+  expect(initial).toHaveLength(3);
   // CDP changes the ratio silently until a viewport change makes Chromium evaluate media queries.
   const cdp = browserName === "chromium" ? await page.context().newCDPSession(page) : null;
   for (const ratio of [1.5, 1, 2]) {

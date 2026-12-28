@@ -43,7 +43,7 @@ async function turn(page: Page): Promise<Frame[]> {
     let rebuilds = 0;
     new MutationObserver(() => rebuilds++).observe(svg, { childList: true, subtree: true });
     const view = document.querySelector("#v")!.shadowRoot!;
-    const canvas = view.querySelector("canvas")!;
+    const canvas = view.querySelector<HTMLCanvasElement>(".drawing")!;
     const ctx = canvas.getContext("2d")!;
     const pixels = () => {
       const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -142,7 +142,7 @@ test("a dark page prints its plots in the page's light colours, whole, and shows
     const read = () =>
       ["tickwave-view", "tickwave-inset"].map((name) => {
         const element = document.querySelector(name)!;
-        const canvas = element.shadowRoot!.querySelector("canvas")!;
+        const canvas = element.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!;
         const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
         let [ink, inked] = [0, 0];
         for (let i = 0; i < data.length; i += 4) {

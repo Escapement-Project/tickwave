@@ -1,6 +1,7 @@
-// What a reader sees of a note without the editor: at the pointer, and in the panel's Selected.
+// What a reader sees of a note without the editor: at the pointer, and in the shelf.
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { details } from "./shelf.ts";
 
 const SITE = "/dist/site/";
 const TEXT = "A DP read of DPIDR. The probe drives the request; the target drives the acknowledge and the data, 0x6BA02477.";
@@ -23,32 +24,31 @@ async function atNote(page: Page, label = LABEL): Promise<{ view: Locator; x: nu
   throw new Error(`no note says ${label}`);
 }
 
-test("a note says its time, its label and its text at the pointer, and in the panel once clicked", async ({ page }) => {
+test("a note says its time, its label and its text at the pointer, and in the shelf once clicked", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const { view, x, y } = await atNote(page);
   const lines = view.locator(".reading > div");
   await expect(lines).toHaveCount(2);
   await expect(lines.first()).toHaveText(/^377\.094557\sms to 377\.\d{6}\sms · Reading the debug port's ID register$/);
   await expect(lines.last()).toHaveText(TEXT);
-  // Shown by the page's address, it opened no panel.
-  const panel = view.locator(".panel");
-  await expect(panel).toBeHidden();
+  // Shown by the page's address, it opened nothing.
+  const shown = details(view);
+  await expect(shown).toBeHidden();
   await page.mouse.click(x, y);
-  await expect(panel.getByRole("tab", { name: "Selected" })).toHaveAttribute("aria-selected", "true");
-  await expect(panel.locator(".heading")).toHaveText(LABEL);
-  await expect(panel.locator(".words")).toHaveText(TEXT);
-  await expect(panel.locator(".citation")).toHaveText("dpidr-read");
+  await expect(shown.locator(".heading")).toHaveText(LABEL);
+  await expect(shown.locator(".words")).toHaveText(TEXT);
+  await expect(shown.locator(".citation")).toHaveText("dpidr-read");
   // Nor is it said twice: the pointer still lies on the note.
   await expect(view.locator(".reading")).toBeHidden();
   // An item selected takes its place, and the note shown again takes the item's.
   await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("swd/read/377094557"));
-  await expect(panel.locator(".citation")).toHaveText("swd/read/377094557");
-  await expect(panel.locator(".words")).toHaveCount(0);
+  await expect(shown.locator(".citation")).toHaveText("swd/read/377094557");
+  await expect(shown.locator(".words")).toHaveCount(0);
   await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("dpidr-read"));
-  await expect(panel.locator(".words")).toHaveText(TEXT);
+  await expect(shown.locator(".words")).toHaveText(TEXT);
 });
 
-test("a note clicked while the page edits the notes is read in the form, and opens no panel", async ({ page }) => {
+test("a note clicked while the page edits the notes is read in the form, and opens nothing in the shelf", async ({ page }) => {
   // Tall enough for the form to be in sight under the plot.
   await page.setViewportSize({ width: 1280, height: 1800 });
   const { view, x, y } = await atNote(page);
@@ -56,18 +56,18 @@ test("a note clicked while the page edits the notes is read in the form, and ope
   await expect(page.locator("#notes .pick").first()).toBeVisible();
   await page.mouse.click(x, y);
   await expect(page.locator("#note-text")).toHaveValue(TEXT);
-  await expect(view.locator(".panel")).toBeHidden();
-  // Put away, the editor leaves the note to the panel again.
+  await expect(details(view)).toBeHidden();
+  // Put away, the editor leaves the note to the shelf again.
   await page.locator("#edit").click();
   await page.mouse.click(x, y);
-  await expect(view.locator(".panel .words")).toHaveText(TEXT);
+  await expect(details(view).locator(".words")).toHaveText(TEXT);
 });
 
-test("a note with no text to read opens no panel", async ({ page }) => {
+test("a note with no text to read opens nothing in the shelf", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   const { view, x, y } = await atNote(page, "request 0xA5");
   await expect(view.locator(".reading > div")).toHaveCount(1);
   await page.mouse.click(x, y);
   await expect.poll(() => view.evaluate((v) => (v as unknown as { window: { start: number } }).window.start)).toBeGreaterThan(377_000_000);
-  await expect(view.locator(".panel")).toBeHidden();
+  await expect(details(view)).toBeHidden();
 });

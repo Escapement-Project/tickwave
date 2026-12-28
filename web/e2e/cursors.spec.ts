@@ -1,9 +1,10 @@
 // Cursors that move: dragged by their rule or their flag, stepped from edge to edge by key, and sent
-// to a time typed in the readout. The recording is made here, so where its edges lie is known.
+// to a time typed at the flag. The recording is made here, so where its edges lie is known.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { openList } from "./shelf.ts";
 
 type View = HTMLElement & {
   settled(): Promise<void>;
@@ -52,6 +53,14 @@ async function at(view: Locator, tick: number, on: "CLK" | "DAT" | "axis"): Prom
   );
 }
 
+/** The middle of a cursor's flag, in the viewport. */
+async function flagAt(view: Locator, which: "a" | "b"): Promise<[number, number]> {
+  const flag = view.locator(`[data-cursor=${which}]`);
+  await expect(flag).toBeVisible();
+  const box = (await flag.boundingBox())!;
+  return [box.x + box.width / 2, box.y + box.height / 2];
+}
+
 async function drag(page: Page, from: [number, number], to: [number, number], end = true): Promise<void> {
   await page.mouse.move(...from);
   await page.mouse.down();
@@ -66,6 +75,7 @@ test("a cursor is dragged by its rule to an edge of the row under the pointer, a
   await page.mouse.click(...(await at(view, 1010, "CLK")));
   await page.mouse.click(...(await at(view, 1020, "CLK")));
   expect(await cursors(view)).toEqual({ a: 1010, b: 1020 });
+  await openList(view, "marks");
   const window = await shown(view);
   // A's rule, held 2 px beside it, taken onto DAT near its edge at 1200: past B, which stays.
   const a = await at(view, 1010, "CLK");
@@ -81,9 +91,10 @@ test("a cursor is dragged by its rule to an edge of the row under the pointer, a
   const free = (await cursors(view)).a!;
   expect(free).toBeGreaterThan(1201);
   expect(free).toBeLessThan(1207);
-  // B by its flag, whose name stands right of the rule, to that edge of DAT's.
-  const [flag, to] = [await at(view, 1020, "axis"), await at(view, 1200, "axis")];
-  await drag(page, [flag[0] + 7, flag[1]], [to[0] + 7 + 4, to[1]]);
+  // B by its flag, which stands left of its rule where A's is right of it, to that edge of DAT's.
+  const flag = await flagAt(view, "b");
+  const [from, to] = [await at(view, 1020, "axis"), await at(view, 1200, "axis")];
+  await drag(page, flag, [flag[0] + to[0] - from[0] + 4, flag[1]]);
   expect(await cursors(view)).toEqual({ a: free, b: 1200 });
   // A onto it too: the one on top, B, is the one taken from there.
   const aside = await at(view, 1300, "CLK");
@@ -113,6 +124,7 @@ test("each end of a dragged span goes to an edge near it, of the row it's on or 
     return [x + px, y];
   };
   await drag(page, await near(1010, "axis", -2), await near(1200, "axis", 4));
+  await openList(view, "marks");
   await expect(readout).toContainText(/Selection 1\.010\sms to 1\.200\sms/);
   // A period from its first edge to its last is whole.
   await page.keyboard.down("Shift");
@@ -136,6 +148,7 @@ test("each end of a dragged span goes to an edge near it, of the row it's on or 
 test("Escape puts a cursor being dragged back, and a drag beside a cursor pans as before", async ({ page }, info) => {
   const { view } = await open(page, info);
   await page.mouse.click(...(await at(view, 1010, "CLK")));
+  await openList(view, "marks");
   const [a, to] = [await at(view, 1010, "CLK"), await at(view, 1030, "CLK")];
   await drag(page, a, to, false);
   expect((await cursors(view)).a).toBe(1030);
@@ -212,19 +225,18 @@ test("Escape drops the steps still to come, and one still to come leaves a time 
   const { view, plot } = await open(page, info);
   await plot.focus();
   await page.keyboard.press(".");
-  const time = view.locator(".readout").getByRole("button", { name: "1.020 ms" });
-  await time.waitFor();
+  const box = view.getByRole("textbox", { name: "Time of cursor A" });
+  await expect(box).toHaveValue(/^1\.020\sms$/);
   const quiet = await slow(page, 50);
   await page.keyboard.press(".");
-  await time.click();
+  await box.click();
   await page.keyboard.type("1.0");
   await expect.poll(async () => (await cursors(view)).a).toBe(1030);
   await quiet();
-  const box = view.locator(".readout").getByRole("textbox", { name: "Time of cursor A" });
   await expect(box).toBeFocused();
   await expect(box).toHaveValue("1.0");
   await page.keyboard.press("Escape");
-  await expect(view.locator(".readout .line").first()).toContainText(/^A 1\.030\sms/);
+  await expect(box).toHaveValue(/^1\.030\sms$/);
   for (const _ of [1, 2, 3]) await page.keyboard.press(",");
   await page.keyboard.press("Escape");
   await quiet();
@@ -234,27 +246,23 @@ test("Escape drops the steps still to come, and one still to come leaves a time 
 test("a time typed over a cursor's moves it there and brings it into view", async ({ page }, info) => {
   const { view, plot } = await open(page, info);
   await page.mouse.click(...(await at(view, 1010, "CLK")));
-  const readout = view.locator(".readout");
-  const time = readout.getByRole("button", { name: "1.010 ms" });
-  const line = readout.locator(".line").first();
-  await expect(time).toBeVisible();
-  const place = await time.boundingBox();
-  const height = (await line.boundingBox())!.height;
-  await time.click();
-  const box = readout.getByRole("textbox", { name: "Time of cursor A" });
+  const box = view.getByRole("textbox", { name: "Time of cursor A" });
+  await expect(box).toHaveValue(/^1\.010\sms$/);
+  await box.click();
   await expect(box).toBeFocused();
-  // In the place of the text it was, moving nothing.
-  const now = await box.boundingBox();
-  for (const k of ["x", "y", "width"] as const) expect(Math.abs(now![k] - place![k]), k).toBeLessThan(1);
-  expect((await line.boundingBox())!.height).toBe(height);
-  // Not a time, and one the capture doesn't reach: it says so and stays open.
+  // Not a time, and one the capture doesn't reach: it says so at the flag, and the cursor stays.
   await page.keyboard.type("soon");
   await page.keyboard.press("Enter");
-  await expect(view.locator(".hint")).toHaveText('Write a time as "12.4 ms"');
+  const why = view.getByRole("alert");
+  await expect(why).toHaveText('Write a time as "12.4 ms"');
   await expect(box).toHaveAttribute("aria-invalid", "true");
+  const [says, flag] = [(await why.boundingBox())!, (await view.locator("[data-cursor=a]").boundingBox())!];
+  expect(Math.abs(says.x - flag.x)).toBeLessThan(1);
+  expect(says.y - (flag.y + flag.height)).toBeLessThan(10);
   await box.fill("9 s");
   await page.keyboard.press("Enter");
-  await expect(view.locator(".hint")).toHaveText(/^The capture goes from 0\s?\S* to 8\.000000\ss$/);
+  await expect(why).toHaveText(/^The capture goes from 0\s?\S* to 8\.000000\ss$/);
+  expect((await cursors(view)).a).toBe(1010);
   await box.fill("5.000007 s");
   await page.keyboard.press("Enter");
   expect((await cursors(view)).a).toBe(5_000_007);
@@ -262,12 +270,17 @@ test("a time typed over a cursor's moves it there and brings it into view", asyn
   await settled(view);
   const w = await shown(view);
   expect(w.start < 5_000_007 && 5_000_007 < w.end).toBe(true);
-  // A number alone is in the unit shown, and Escape changes nothing.
-  await readout.getByRole("button", { name: "5.000007 s" }).click();
+  // A number alone is in the unit shown, ticks say so, and Escape changes nothing.
+  await box.click();
   await page.keyboard.type("2");
   await page.keyboard.press("Escape");
   expect((await cursors(view)).a).toBe(5_000_007);
-  await readout.getByRole("button", { name: "5.000007 s" }).click();
+  await expect(box).toHaveValue(/^5\.000007\ss$/);
+  await box.click();
+  await page.keyboard.type("5000003 ticks");
+  await page.keyboard.press("Enter");
+  expect((await cursors(view)).a).toBe(5_000_003);
+  await box.click();
   await page.keyboard.type("2");
   await page.keyboard.press("Enter");
   expect((await cursors(view)).a).toBe(2_000_000);
@@ -276,11 +289,12 @@ test("a time typed over a cursor's moves it there and brings it into view", asyn
   await expect.poll(async () => (await cursors(view)).a).toBe(5_000_000);
   // A phone's keyboard put away takes what was typed. A press elsewhere in the view leaves the cursor.
   await settled(view);
-  await readout.getByRole("button", { name: "5.000000 s" }).click();
+  await expect(box).toHaveValue(/^5\.000000\ss$/);
+  await box.click();
   await page.keyboard.type("5.00001");
   await page.evaluate(() => (document.querySelector("#v")!.shadowRoot!.activeElement as HTMLElement).blur());
   expect((await cursors(view)).a).toBe(5_000_010);
-  await readout.getByRole("button", { name: "5.000010 s" }).click();
+  await box.click();
   await page.keyboard.type("2");
   await page.mouse.click(...(await at(view, 5_000_020, "CLK")));
   expect(await cursors(view)).toEqual({ a: 5_000_010, b: 5_000_020 });
@@ -300,8 +314,8 @@ test("a finger takes a cursor by its flag, and pans by its rule", async ({ brows
     for (let i = 1; i <= 6; i++) await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: points(from[0] + ((to[0] - from[0]) * i) / 6, from[1]) });
     await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   };
-  const [flag, to] = [await at(view, 1010, "axis"), await at(view, 1020, "axis")];
-  await swipe([flag[0] - 8, flag[1]], [to[0] - 8, to[1]]);
+  const [flag, from, to] = [await flagAt(view, "a"), await at(view, 1010, "axis"), await at(view, 1020, "axis")];
+  await swipe(flag, [flag[0] + to[0] - from[0], flag[1]]);
   expect((await cursors(view)).a).toBe(1020);
   const before = await shown(view);
   const rule = await at(view, 1020, "CLK");
@@ -309,4 +323,52 @@ test("a finger takes a cursor by its flag, and pans by its rule", async ({ brows
   expect((await cursors(view)).a).toBe(1020);
   expect((await shown(view)).start).toBeGreaterThan(before.start);
   await context.close();
+});
+
+test("a cursor out of sight leaves its flag at that edge, which a press brings it into sight by, and a drag takes it from", async ({ page }, info) => {
+  const { view } = await open(page, info, [900, 1900]);
+  await page.mouse.click(...(await at(view, 1000, "CLK")));
+  await page.mouse.click(...(await at(view, 1800, "CLK")));
+  await expect(view.locator(".between")).toHaveText(/^Δ \d{3}\sµs$/);
+  await view.evaluate((v) => (v as View).setWindow(1100, 2100));
+  await settled(view);
+  const [flag, strip] = [(await view.locator("[data-cursor=a]").boundingBox())!, (await view.locator(".strip").boundingBox())!];
+  expect(Math.abs(flag.x - strip.x)).toBeLessThan(1);
+  const { b } = await cursors(view);
+  // Dragged, it comes from the edge it stands at rather than from where the cursor is.
+  await drag(page, await flagAt(view, "a"), [(await flagAt(view, "a"))[0] + (await at(view, 1400, "axis"))[0] - strip.x, flag.y + 8]);
+  const { a } = await cursors(view);
+  expect(Math.abs(a! - 1400)).toBeLessThanOrEqual(3);
+  expect((await cursors(view)).b).toBe(b);
+  await view.evaluate((v) => (v as View).setWindow(3000, 4000));
+  await settled(view);
+  await page.mouse.click(...(await flagAt(view, "b")));
+  await settled(view);
+  const w = await shown(view);
+  expect(Math.abs((w.start + w.end) / 2 - b!)).toBeLessThan(2);
+  expect(await cursors(view)).toEqual({ a, b });
+});
+
+test("on the narrowest phone both flags show their times whole, side by side", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  // Margins that leave two times of nine figures no room at their full size in this page's font.
+  await page.goto("/e2e/pages/view.html?open&window=377000000%20377150000&style=margin:0%2024px");
+  const view = page.locator("#v");
+  await settled(view);
+  const box = (await view.locator(".strip").boundingBox())!;
+  const plot = (await view.locator(".plot").boundingBox())!;
+  for (const at of [0.45, 0.55]) await page.mouse.click(box.x + box.width * at, plot.y + 110);
+  await expect(view.locator("[data-cursor=b]")).toBeVisible();
+  const flags = await view.evaluate((v) =>
+    ["a", "b"].map((which) => {
+      const flag = v.shadowRoot!.querySelector(`[data-cursor=${which}]`)!;
+      const { left, right } = flag.getBoundingClientRect();
+      const time = flag.querySelector("input")!;
+      return { said: time.value, cut: time.scrollWidth - time.clientWidth, left, right };
+    }));
+  for (const f of flags) expect(f.cut, `${f.said} is cut`).toBeLessThanOrEqual(0);
+  const [first, last] = flags.sort((p, q) => p.left - q.left);
+  expect(last.left).toBeGreaterThanOrEqual(first.right);
+  expect(first.left).toBeGreaterThanOrEqual(box.x - 1);
+  expect(last.right).toBeLessThanOrEqual(box.x + box.width + 1);
 });

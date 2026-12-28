@@ -1,11 +1,12 @@
 // Row heights the reader sets through each row's handle, on e2e/pages/view.html.
 
 import { test, expect, type Locator } from "@playwright/test";
+import { entry } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
 
 async function ready(view: Locator): Promise<void> {
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
 }
 
 const height = (view: Locator) => view.evaluate((v) => (v as HTMLElement).offsetHeight);
@@ -33,7 +34,7 @@ test("a row's handle sets its height from the keys, within its limits, and the v
   // Enter puts the default back, and places no cursor.
   await page.keyboard.press("Enter");
   await expect(swclk).toHaveAttribute("aria-valuenow", "28");
-  await expect(view.locator(".readout")).toHaveText("");
+  await expect(entry(view, "marks")).toHaveCount(0);
   await expect.poll(() => height(view)).toBe(before);
   await expect(handles.nth(1)).toHaveAttribute("aria-valuenow", "28");
 });
@@ -52,7 +53,7 @@ test("dragging a handle sets its row's height without panning or placing a curso
   await page.mouse.up();
   await expect(swclk).toHaveAttribute("aria-valuenow", "58");
   expect(await view.evaluate((v) => (v as HTMLElement & { window: unknown }).window)).toEqual(window);
-  await expect(view.locator(".readout")).toHaveText("");
+  await expect(entry(view, "marks")).toHaveCount(0);
   await swclk.dblclick();
   await expect(swclk).toHaveAttribute("aria-valuenow", "28");
 });
@@ -76,7 +77,7 @@ test("a row dragged taller never leaves the canvas blank when the page paints", 
   await view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
   // An observer made after the view's runs after its layout, the last thing before the paint.
   await view.evaluate((v) => {
-    const canvas = v.shadowRoot!.querySelector("canvas")!;
+    const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
     const ctx = canvas.getContext("2d")!;
     const w = window as Window & { blank?: number; seen?: number };
     w.blank = 0;

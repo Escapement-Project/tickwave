@@ -11,7 +11,7 @@ async function columns(page: Page, from: number, to: number): Promise<number[][]
   return page.locator("#v").evaluate(
     (v, [from, to]) => {
       const root = v.shadowRoot!;
-      const canvas = root.querySelector("canvas")!;
+      const canvas = root.querySelector<HTMLCanvasElement>(".drawing")!;
       const box = canvas.getBoundingClientRect();
       const handles = [...root.querySelectorAll<HTMLElement>('[part="row-handle"]')];
       const dpr = canvas.width / box.width;

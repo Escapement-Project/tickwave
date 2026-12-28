@@ -1,5 +1,5 @@
 // A view's ⋯ menus and filtered lists as a reader uses them: each ⋯ names its place in its part
-// (toolbar, selected, list, text, decoders), and so does its list. The Open page's menus and lists
+// (toolbar, selected), and so does its list. The Open page's menus and lists
 // are the view's, in its own document: `page.locator("body")` reaches them, by their places
 // (choose, save, stage, add, note, and the note-channels list).
 

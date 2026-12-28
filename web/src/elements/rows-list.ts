@@ -153,17 +153,32 @@ export class RowsList {
     this.#bring(id, lane);
   }
 
+  /** Scrolls to `channel`'s row, opening what it is folded under. */
+  show(channel: number): void {
+    const at = () => this.#host.plot.layout?.lines.find(({ row }) => (row.kind === "channel" || row.kind === "wire") && row.channel === channel);
+    if (!at()) {
+      const name = this.#host.info()?.channels[channel].name;
+      for (const a of this.#host.analyses()?.analyses ?? []) if (a.inputs.some(([, on]) => on === name)) this.#open.add(a.id);
+      this.#host.layout();
+    }
+    const line = at();
+    if (line) this.#scrollTo(line);
+  }
+
   /** Where analysis `id`'s row at `lane` is, or undefined while it is folded away. */
   #lineOf(id: string, lane: number): ListLine | undefined {
     const analyses = this.#host.analyses()?.analyses ?? [];
     return this.#host.plot.layout?.lines.find(({ row, place }) => "analysis" in row && analyses[row.analysis]?.id === id && place?.bits === null && place.lane === lane);
   }
 
-  /** Scrolls the rows, not the page, as far as shows the middle of analysis `id`'s row at `lane`. */
   #bring(id: string, lane: number): void {
-    const box = this.#host.plotBox.parentElement!;
     const line = this.#lineOf(id, lane);
-    if (!line) return;
+    if (line) this.#scrollTo(line);
+  }
+
+  /** Scrolls the rows, not the page, as far as shows the middle of `line`. */
+  #scrollTo(line: ListLine): void {
+    const box = this.#host.plotBox.parentElement!;
     const [top, bottom] = [line.top - this.#host.plot.layout!.rowsTop, line.top + line.height - box.clientHeight];
     const middle = line.height / 2;
     if (box.scrollTop > top + middle) box.scrollTop = top;
@@ -523,8 +538,10 @@ export class RowsList {
       for (const item of items) for (const part of item.start <= tick && tick < item.end ? item.parts : []) if (part.start <= tick && tick < part.end) return part.texts[0] || null;
       return null;
     }
-    const mine = items.filter((i) => i.row === place!.lane);
-    const at = (key && mine.find((i) => sameKey(i.key, key))) ?? mine.find((i) => i.start <= tick && tick < i.end);
-    return at?.labels[0] ?? null;
+    const stands = place!.lane === plot.decoded.specs[row.analysis]?.lead;
+    const mine = items.filter((i) => i.row === place!.lane || (stands && i.wrong?.apart));
+    const now = mine.filter((i) => i.start <= tick && tick < i.end);
+    const at = (key && mine.find((i) => sameKey(i.key, key))) ?? now.find((i) => i.wrong?.apart) ?? now[0];
+    return at?.wrong?.error[0] ?? at?.labels[0] ?? null;
   }
 }

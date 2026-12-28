@@ -20,17 +20,23 @@ import {
   type Cited,
   type Columns,
   type DecodePush,
+  type Errors,
   type Finding,
+  type FootEntry,
   type FoundPage,
   type ItemKey,
   type LaneAnswer,
   type ListPage,
+  type Narrowed,
+  type PlacedKey,
+  type RowsOf,
   type Shape,
   type Progress,
   type RecordLine,
   type Selected,
   type SpanListed,
   type Stretch,
+  type Tally,
   type TextPage,
 } from "./protocol.ts";
 
@@ -95,6 +101,10 @@ export class ViewDecode {
   #line: RecordLine | null = null;
   #listing: SpanListed | null = null;
   #finding: Finding | null = null;
+  #errors: Errors | null = null;
+  #foot: readonly FootEntry[] | null = null;
+  /** The change count the foot was told at. */
+  #footEpoch = 0;
   #answers: (TrackAnswer | null)[] = [];
   /** The answers drawn before the last window answered, newest first, while the view may still
    * show what they drew outside it; none once the analyses change. */
@@ -169,6 +179,11 @@ export class ViewDecode {
     return this.#closed ? null : this.#bound;
   }
 
+  /** Whether the worker has neither bound the analyses nor refused to. */
+  get binding(): boolean {
+    return this.#binding;
+  }
+
   /** Whether `close` let it go: it says what it last held, and asks for nothing more. */
   get closed(): boolean {
     return this.#closed;
@@ -203,6 +218,11 @@ export class ViewDecode {
   /** Where the List's find stands, as last told; null where it looks for nothing. */
   get finding(): Finding | null {
     return this.#finding;
+  }
+
+  /** Where the search for the capture's errors stands, as last told; null where none runs. */
+  get errors(): Errors | null {
+    return this.#errors;
   }
 
   /** Whether every analysis's pass is over, or the record gives it whole. */
@@ -380,6 +400,9 @@ export class ViewDecode {
       this.#line = p.line;
       this.#listing = p.listing;
       this.#finding = p.finding;
+      this.#errors = p.errors;
+      // Pushed while a change is under way, its places may be those of the analyses still to come.
+      if (p.foot) [this.#foot, this.#footEpoch] = [p.foot, this.#changes > 0 ? -1 : this.#epoch];
       this.#hooks.progressed?.();
       if (!was && this.over) this.#hooks.decoders?.(false);
       this.#askAgain();
@@ -589,17 +612,41 @@ export class ViewDecode {
     return got;
   }
 
-  /** Finds what `typed` spells among analysis `analysis`'s items, over axis ticks `span` or the
-   * whole capture, in place of the last find: whether it looks for anything; false before the bind. */
-  find(analysis: number, span: readonly [number, number] | null, typed: string): Promise<boolean> {
-    const at = span && ([Math.floor(span[0]), Math.ceil(span[1])] as const);
-    const id = this.#analyses?.analyses[analysis]?.id ?? "";
-    return this.#decoding ? this.#decoding.find(id, at, typed) : Promise.resolve(false);
+  /** Finds what `typed` spells among every analysis's items, in place of the last find, its rows
+   * holding the notes that start at `notes`: whether it looks for anything; false before the bind. */
+  find(typed: string, notes: readonly number[]): Promise<boolean> {
+    return this.#decoding ? this.#decoding.find(typed, notes.map(Math.floor)) : Promise.resolve(false);
   }
 
-  /** Rows of what the find has found so far. */
-  found(hidden: readonly number[], conditions: boolean, rows: readonly [number, number], item: ItemKey | null): Promise<FoundPage | null> {
-    return this.#decoding ? this.#decoding.found(hidden, conditions, rows, item) : Promise.resolve(null);
+  /** Rows of the errors, or of what the find has found so far. */
+  found(errors: boolean, narrowed: Narrowed, rows: readonly [number, number], item: PlacedKey | null): Promise<FoundPage | null> {
+    return this.#decoding ? this.#decoding.found(errors, narrowed, rows, item) : Promise.resolve(null);
+  }
+
+  /** Where each row of the list `of` starts, in their order, and then where each ends. */
+  spans(of: RowsOf): Promise<Float64Array> {
+    return this.#decoding ? this.#decoding.spans(of) : Promise.resolve(new Float64Array());
+  }
+
+  tally(analysis: number, columns: number): Promise<Tally | null> {
+    return this.#decoding ? this.#decoding.tally(analysis, columns) : Promise.resolve(null);
+  }
+
+  /** What stands at the view's foot, as last told; null before the bind. */
+  get foot(): readonly FootEntry[] | null {
+    return this.#foot;
+  }
+
+  /** Whether the foot was told since the analyses last changed: its places are theirs only then. */
+  get footStands(): boolean {
+    return this.#footEpoch === this.#epoch;
+  }
+
+  /** Has the foot count `notes` notes, which a reader may add to where they `mayWrite`. */
+  async askFoot(notes: number, mayWrite: boolean): Promise<void> {
+    const epoch = this.#epoch;
+    const foot = await this.#decoding?.foot(notes, mayWrite);
+    if (foot && !this.#closed && epoch === this.#epoch) [this.#foot, this.#footEpoch] = [foot, epoch];
   }
 
   text(analysis: number, kind: number, lines: readonly [number, number], columns: number): Promise<TextPage | null> {
@@ -656,5 +703,5 @@ export function decodeTarget(src: URL): DecodeTarget | null {
 export function specOf(a: AnalysisInfo): TrackSpec {
   const rows = a.listed.flatMap(([lane, , name]) => (name === null ? [] : [[lane, name] as const]));
   const spans = a.listed.flatMap(([lane, lanes]) => (lanes > 1 ? [[lane, lanes] as const] : []));
-  return { id: a.id, label: a.label, lanes: a.lanes, bits: a.bits, rows, spans, roles: a.roles };
+  return { id: a.id, label: a.label, lanes: a.lanes, bits: a.bits, rows, spans, lead: a.listed[a.lead]?.[0] ?? 0, roles: a.roles };
 }

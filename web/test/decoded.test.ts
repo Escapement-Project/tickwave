@@ -61,7 +61,7 @@ function recorder(): { ctx: CanvasRenderingContext2D; fills: Fill[]; texts: Text
   return { ctx, fills, texts, strips };
 }
 
-const palette = { ink: "#111", ink2: "#555", hair: "#999", rule: "#ccc", page: "#fff", wash: "#eee", attention: "#a00", trace: "#111", night: false } as unknown as Palette;
+const palette = { ink: "#111", ink2: "#555", hair: "#999", rule: "#ccc", page: "#fff", wash: "#eee", attention: "#a00", fault: "#c01", faultFill: "#e02", trace: "#111", night: false } as unknown as Palette;
 
 /** The one analysis's track, its rows under each other as an inset has them. */
 const tracked = (spec: TrackSpec): TrackRow => ({ analysis: 0, spec, places: stacked(spec, 0), listed: false });
@@ -439,6 +439,85 @@ test("an unknown end breaks the visible right border and marks it only where the
     assert.equal(texts.some((t) => t.text === "/"), slash);
     assert.equal(lines.some(([x]) => x === 99.5), slash || (open && !provisional));
   }
+});
+
+/** An I2C decoder's rows in a view: its transfers in one 28 px high, and its errors in one under it
+ * where `open`. */
+const I2C: TrackSpec = { id: "bus", label: "I2C", lanes: 3, bits: [], rows: [[0, "transfers"], [1, "bytes"], [2, "errors"]], spans: [], roles: [] };
+function viewed(items: ItemAnswer[], { open = false, listed = true, count = 100 } = {}) {
+  const { ctx, strips } = recorder();
+  const places = [[0, 0], [2, 28]].slice(0, open ? 2 : 1).map(([lane, top]) => ({ lane, lanes: 1, bits: null, top, height: 28 }));
+  const colours: string[] = [];
+  const fillText = ctx.fillText;
+  ctx.fillText = (...a) => (colours.push(`${a[0]}: ${ctx.fillStyle}`), fillText(...a));
+  const boxes = drawTracks({
+    ctx, palette, rows: [{ analysis: 0, spec: I2C, places, listed }],
+    answers: [{ lane: answer(items), columns: { x0: 0, per: 1, count } }],
+    plotLeft: 0, plotRight: count, dpr: 1, view: { start: 0, end: count },
+    timebase: { num: 1_000_000_000, den: 1 }, xAt: (t) => t, measure,
+    font: () => "", labelPx: 12, openMark: true, roleColour: () => null, selected: null,
+  });
+  /** The rows of the plot in which column `x` is in the fault colour. */
+  const faulty = (x: number) =>
+    painted(strips, 56).flatMap((row, y) => {
+      const runs = row.split(", ").flatMap((r) => r.match(/^(\d+) (\d+): 238 0 34$/)?.slice(1).map(Number) ?? []);
+      return runs.some((from, i) => i % 2 === 0 && from <= x && x < runs[i + 1]) ? [y] : [];
+    });
+  return { boxes, texts: colours, faulty };
+}
+const NO_ANSWER = { both: "Write 0x48: No answer", error: ["No answer", "NACK"], apart: false };
+const ERROR = (apart: boolean) => ({ both: null, error: [], apart });
+
+test("an item something went wrong with has the fault colour along its foot and in its words, the fullest of both's that fit", () => {
+  const transfer = (end: number) => ({ ...item(0, 0, 0, end), labels: ["Write 0x48", "W 48"], wrong: NO_ANSWER });
+  // A character takes 7 px, and a box keeps 3 at each side.
+  for (const [end, said] of [[160, "Write 0x48: No answer"], [152, "No answer"], [50, "NACK"]] as const) {
+    const { texts, faulty } = viewed([transfer(end), item(0, 0, end, 200)], { count: 200 });
+    assert.deepEqual(texts, [`${said}: #c01`]);
+    assert.deepEqual(faulty(10), [21, 22, 23], "the box is 22 px high and lies 3 px down");
+    assert.deepEqual(faulty(180), [], "nothing went wrong with the next");
+  }
+  // Its words go where its own do, beside a box too narrow, which is all in the fault colour.
+  const thin = viewed([transfer(3), item(0, 0, 90, 100)]);
+  assert.deepEqual(thin.texts, ["No answer: #c01"]);
+  assert.equal(thin.faulty(1).length, 22);
+  // An inset draws it as it does any other.
+  const inset = viewed([transfer(140)], { listed: false, count: 140 });
+  assert.deepEqual([inset.texts, inset.faulty(10)], [["Write 0x48: #111"], []]);
+});
+
+test("an error that happened to nothing in the decoder's row is an item there, or marks its foot under what is there", () => {
+  const held = { ...item(2, 2, 10, 40), labels: ["Held"], wrong: ERROR(true) };
+  const alone = viewed([held]);
+  assert.deepEqual(alone.texts, ["Held: #c01"]);
+  assert.deepEqual(alone.boxes.map((b) => [b.key, b.x0, b.x1, b.y0]), [[held.key, 10, 40, 3]]);
+  // With the errors' row open it is in both.
+  assert.deepEqual(viewed([held], { open: true }).boxes.map((b) => b.y0), [31, 3]);
+  const transfer = { ...item(0, 0, 0, 35), labels: ["R 48"] };
+  const over = viewed([transfer, held]);
+  assert.deepEqual(over.texts, ["R 48: #111"]);
+  assert.deepEqual([over.faulty(5), over.faulty(15), over.faulty(38)], [[], [21, 22, 23], [21, 22, 23]]);
+  assert.deepEqual([boxAt(over.boxes, 20, 22)?.key, boxAt(over.boxes, 20, 10)?.key], [held.key, transfer.key]);
+  // One that an item of the row tells of is in its own row alone.
+  assert.deepEqual(viewed([{ ...held, wrong: ERROR(false) }]).boxes, []);
+});
+
+test("a decoder's row that only counts its items has a mark at its foot at each error the capture's search found", () => {
+  const counts = (lanes: number[]) => answer(null, lanes.map((lane) => ({ lane, lanes: 1, counts: [1, 0], marked: [0, 0] })));
+  const marks = (lane: LaneAnswer, listed = true): number[][] => {
+    const { ctx, fills } = recorder();
+    drawTracks({
+      ctx, palette, rows: [{ analysis: 0, spec: I2C, places: [{ lane: 0, lanes: 1, bits: null, top: 0, height: 28 }], listed }],
+      answers: [{ lane, columns: { x0: 0, per: 50, count: 2 } }], errors: [[-40, 10, 10.2, 60, 400]],
+      plotLeft: 0, plotRight: 100, dpr: 1, view: { start: 0, end: 100 }, timebase: { num: 1_000_000_000, den: 1 },
+      xAt: (t) => t, measure, font: () => "", labelPx: 12, openMark: true, roleColour: () => null, selected: null,
+    });
+    return fills.filter((f) => f.style === palette.faultFill).map((f) => [f.x, f.y, f.w, f.h]);
+  };
+  assert.deepEqual(marks(counts([0])), [[9, 24, 3, 4], [59, 24, 3, 4]]);
+  // Where it draws its items, they say so themselves, and an inset has no such row.
+  assert.deepEqual(marks(counts([2])), []);
+  assert.deepEqual(marks(counts([0]), false), []);
 });
 
 test("a track laid out from a window keeps only the rows it holds an item in, each as many lanes high as its items take", () => {

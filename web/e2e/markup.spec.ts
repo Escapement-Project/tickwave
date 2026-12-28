@@ -75,7 +75,7 @@ for (const row of rows) {
       const named = (await view.getAttribute("channels"))!;
       expect(named.startsWith("[") ? JSON.parse(named) : named.split(" ")).toEqual(channels);
       await view.getByRole("button", { name: "Open" }).click();
-      await expect(view.locator("canvas").first()).toBeVisible();
+      await expect(view.locator(".drawing")).toBeVisible();
       await expect.poll(() => view.evaluate((v) => (v as TickwaveView).window)).toEqual({ start, end });
       // The rows it has, by their names; the rest it says it lacks.
       const unknown = channels.filter((c) => /\W/.test(c));
