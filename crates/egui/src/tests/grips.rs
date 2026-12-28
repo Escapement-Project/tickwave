@@ -514,7 +514,7 @@ fn a_press_on_the_ends_of_the_data_is_the_plots() {
     let last = pos2(lane.right() - 1.0, y);
     let changes = drag_held(&mut h, last, vec2(-40.0, 0.0), 4, Modifiers::SHIFT, |_| {});
     assert_eq!(changes, []);
-    assert!(h.state().state.selection.is_some(), "it selects");
+    assert!(stretch(&h).is_some(), "it sets A and B");
     assert_eq!(shape(&mut h).keep(DIO3), None);
     // Outside the data, the bar.
     let bar = h.get_by_label("End of what is kept of DIO3").rect();
@@ -528,6 +528,50 @@ fn a_press_on_the_ends_of_the_data_is_the_plots() {
         |_| {},
     );
     assert!(shape(&mut h).keep(DIO3).is_some());
+}
+
+/// A bar that is dragged, or has the focus, as it has after a drag, says beside it from when to
+/// when its channel keeps its data, off what it keeps; and at rest nothing does.
+#[test]
+fn a_bar_says_what_its_channel_keeps() {
+    let (mut h, _gate, lane) = whole();
+    let said = |h: &Harness<'_, Host>| {
+        let mut all = texts(h)
+            .into_iter()
+            .map(|(t, r)| (t.replace('\u{a0}', " "), r));
+        all.find(|(t, _)| t.contains(" to "))
+    };
+    assert_eq!(said(&h), None);
+    let moved = -SECOND / 2;
+    let shape_of = h.state_mut().shape.as_mut().unwrap();
+    shape_of.set_offset(DIO3, moved);
+    h.run_steps(2);
+    let label = "End of what is kept of DIO3";
+    let bar = h.get_by_label(label).rect().center();
+    let mut held = None;
+    drag_held(&mut h, bar, vec2(-200.0, 0.0), 4, Modifiers::NONE, |h| {
+        held = said(h).zip(shape(h).keep(DIO3));
+    });
+    let ((words, at), kept) = held.expect("it says so");
+    let time = |t: i64| {
+        let clock = (Ratio::integer(SECOND as u64).unwrap(), Ratio::ONE);
+        let interval = escapement_tickwave_view::readouts::format_interval;
+        interval(t, clock.0, clock.1).replace('\u{a0}', " ")
+    };
+    let drawn = kept.start + moved..kept.end + moved;
+    assert_eq!(
+        words,
+        format!("{} to {}", time(drawn.start), time(drawn.end))
+    );
+    assert!(at.left() > x_at(&h, drawn.end as f64) && at.right() < lane.right());
+    h.run_steps(2);
+    assert_eq!(said(&h).map(|(t, _)| t), Some(words), "with the focus");
+    press(&mut h, Modifiers::NONE, egui::Key::Escape);
+    assert_eq!(
+        (said(&h), shape(&mut h).keep(DIO3)),
+        (None, None),
+        "taken back"
+    );
 }
 
 /// Escape takes back the trim just made: on the bar after a drag or a run of keys, with the drag
@@ -548,7 +592,7 @@ fn escape_takes_back_the_trim_just_made() {
         drag_held(h, at, vec2(60.0, 0.0), 4, Modifiers::NONE, |_| {});
         h.step();
         assert_ne!(shape(h).keep(DIO3), Some(SECOND / 2..length));
-        assert_eq!(last(h), Some(DIO3));
+        assert_eq!(last(h), Some(ShapeChange::Trimmed { channel: DIO3 }));
     };
     drag(&mut h);
     changes(&mut h);

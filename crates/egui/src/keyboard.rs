@@ -45,6 +45,13 @@ pub(crate) fn keyboard_last(ctx: &Context) -> bool {
     }
 }
 
+/// Whether letters are keys now, not typed into a field or taken by a menu or a dialog.
+pub(crate) fn letters(ctx: &Context) -> bool {
+    !(ctx.text_edit_focused()
+        || egui::Popup::is_any_open(ctx)
+        || ctx.memory(|m| m.top_modal_layer().is_some()))
+}
+
 /// Whether `font` draws every arrow: a text naming keys says them in words where it doesn't, as
 /// egui's own fonts don't.
 pub(crate) fn draws_arrows(ui: &Ui, font: &FontId) -> bool {

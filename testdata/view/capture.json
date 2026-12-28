@@ -165,8 +165,7 @@
     {
       "name": "bad_time and select_first: what shaping says it can't do",
       "rows": [
-        {"fn":"bad_time","args":{"name":"digital_3_1"},"expect":"digital_3_1: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.","note":"A Time field that reads as no time, by the channel's name in the capture."},
-        {"fn":"select_first","args":{},"expect":"Select a span first: drag along the view's time axis.","note":"Trim to the selection with nothing selected.","only":"native"}
+        {"fn":"bad_time","args":{"name":"digital_3_1"},"expect":"digital_3_1: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.","note":"A Time field that reads as no time, by the channel's name in the capture."}
       ]
     },
     {

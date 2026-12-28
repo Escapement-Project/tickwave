@@ -1,8 +1,9 @@
-//! The shelf's and the foot's drawings: strokes the painter draws, so that no font has to hold them.
+//! The drawings on the shelf, the foot and beside the cursors' flags: strokes the painter draws, so
+//! that no font has to hold them.
 
 use egui::{
     Align2, Button, Color32, Id, Painter, Pos2, Response, Role, Sense, Shape, Stroke, StrokeKind,
-    Ui, Vec2, WidgetInfo, pos2, vec2,
+    Ui, Vec2, WidgetInfo, vec2,
 };
 
 use crate::modal::button_height;
@@ -39,6 +40,13 @@ pub(super) enum Mark {
     Bin,
     /// What is under it shows.
     Down,
+    /// What the channels do from A to B.
+    Ruler,
+    /// How long from edge to edge.
+    Stopwatch,
+    Scissors,
+    /// What had no room.
+    More,
 }
 
 /// The side of the square a drawing is given in.
@@ -82,6 +90,27 @@ const BIN: &[&[[f32; 2]]] = &[
     &[[4.2, 4.3], [4.8, 13.5], [11.2, 13.5], [11.8, 4.3]],
     &[[6.8, 7.0], [6.8, 11.0]],
     &[[9.2, 7.0], [9.2, 11.0]],
+];
+
+/// Its marks, of two lengths, along one edge.
+const RULER: &[&[[f32; 2]]] = &[
+    &[
+        [1.8, 5.5],
+        [14.2, 5.5],
+        [14.2, 10.5],
+        [1.8, 10.5],
+        [1.8, 5.5],
+    ],
+    &[[4.9, 5.5], [4.9, 7.5]],
+    &[[8.0, 5.5], [8.0, 8.3]],
+    &[[11.1, 5.5], [11.1, 7.5]],
+];
+
+const STOPWATCH: &[&[[f32; 2]]] = &[
+    &[[6.2, 1.8], [9.8, 1.8]],
+    &[[8.0, 1.8], [8.0, 4.4]],
+    &[[8.0, 6.8], [8.0, 9.4], [9.7, 10.5]],
+    &[[12.3, 3.9], [13.2, 4.8]],
 ];
 
 /// A drawing's strokes, each through its points.
@@ -156,6 +185,10 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
         ],
         Mark::Pencil => PENCIL,
         Mark::Bin => BIN,
+        Mark::Ruler => RULER,
+        Mark::Stopwatch => STOPWATCH,
+        Mark::Scissors => &[&[[5.4, 5.2], [13.0, 12.6]], &[[5.4, 10.8], [13.0, 3.4]]],
+        Mark::More => &[],
     }
 }
 
@@ -173,14 +206,21 @@ pub(super) fn sized(painter: &Painter, (mark, side): (Mark, f32), at: Pos2, ink:
         let on: Vec<Pos2> = on.collect();
         painter.add(Shape::line(on, stroke));
     }
-    let round = match mark {
-        Mark::Find => Some((pos2(6.8, 6.8), 4.6)),
-        Mark::Time => Some((pos2(8.0, 8.0), 6.2)),
-        Mark::Stop => Some((pos2(8.0, 8.0), 6.2)),
-        _ => None,
+    let at = |[x, y]: [f32; 2]| corner + scale * vec2(x, y);
+    if mark == Mark::More {
+        for x in [3.5, 8.0, 12.5] {
+            painter.circle_filled(at([x, 8.0]), scale * 1.3, ink);
+        }
+    }
+    let round: &[([f32; 2], f32)] = match mark {
+        Mark::Find => &[([6.8, 6.8], 4.6)],
+        Mark::Time | Mark::Stop => &[([8.0, 8.0], 6.2)],
+        Mark::Stopwatch => &[([8.0, 9.3], 4.9)],
+        Mark::Scissors => &[([4.0, 4.1], 1.9), ([4.0, 11.9], 1.9)],
+        _ => &[],
     };
-    if let Some((c, r)) = round {
-        painter.circle_stroke(corner + scale * c.to_vec2(), scale * r, stroke);
+    for &(c, r) in round {
+        painter.circle_stroke(at(c), scale * r, stroke);
     }
 }
 

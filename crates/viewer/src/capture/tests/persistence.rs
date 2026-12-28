@@ -349,7 +349,7 @@ fn an_edit_landing_reads_the_tables_again() {
     let mut scene = Scene::open(fixture("overlaid.tickwave"), Some(sidecar), size);
     scene.annotations();
     scene.folding.tables.clear();
-    scene.state.selection = Some(10_000..12_000);
+    scene.place_cursors([10_000, 12_000]);
     scene.add_note("Mine");
     assert_eq!(
         scene.folding.tables.len(),

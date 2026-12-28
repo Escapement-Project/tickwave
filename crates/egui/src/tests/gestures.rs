@@ -312,7 +312,8 @@ fn a_drag_on_a_scale_moves_its_values_by_the_points_dragged_and_they_stay() {
     assert_eq!(drawn(&h).y, moved);
     assert_eq!(h.state().state.window, Window::At(SHOWN));
     let earlier = viewer(&h).answer().unwrap();
-    h.state_mut().state.selection = Some(6 * SECOND..7 * SECOND);
+    h.state_mut().cursor_statistics = true;
+    set_stretch(&mut h, 6 * SECOND..7 * SECOND);
     stepped(&mut h, "a new answer", |h| {
         !Arc::ptr_eq(&viewer(h).answer().unwrap(), &earlier)
     });
@@ -1260,9 +1261,9 @@ fn the_room_under_the_rows_works_as_the_plot() {
     drag(&mut h, under, vec2(-80.0, 0.0), 4);
     let moved = window(&h);
     assert!(moved.start > zoomed.start, "{moved:?} from {zoomed:?}");
-    super::select::shift_drag(&mut h, under, vec2(-80.0, 0.0));
-    assert_eq!(window(&h), moved, "Shift selects");
-    assert!(h.state().state.selection.is_some());
+    super::stretch::shift_drag(&mut h, under, vec2(-80.0, 0.0));
+    assert_eq!(window(&h), moved, "Shift sets both");
+    assert!(stretch(&h).is_some());
     button(&mut h, under, true);
     button(&mut h, under, false);
     h.step();

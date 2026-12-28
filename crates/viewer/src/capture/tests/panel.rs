@@ -127,8 +127,7 @@ fn escape_in_the_panel_goes_back_to_the_plot() {
     for size in [WIDE, SMALL] {
         for (tab, control) in first {
             let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, size);
-            scene.cursors.place_at(377_100_000);
-            scene.state.selection = Some(377_100_000..377_130_000);
+            scene.place_cursors([377_100_000, 377_130_000]);
             scene.tabs.show(tab);
             scene.quiet();
             scene.focus_on(pressed(Key::Tab), control);
@@ -464,10 +463,7 @@ fn what_is_pressed_is_28_high() {
         scene.whole(vec![]);
         scene.whole(vec![]);
         let nodes = scene.seen().0;
-        for control in ["File", "Move", "Select", "More for SWCLK"]
-            .iter()
-            .chain(controls)
-        {
+        for control in ["File", "View", "More for SWCLK"].iter().chain(controls) {
             let found = (nodes.iter())
                 .filter(|n| n.role != egui::accesskit::Role::Label)
                 .find(|n| n.label.split(':').next() == Some(*control));

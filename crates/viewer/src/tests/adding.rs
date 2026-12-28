@@ -104,7 +104,7 @@ fn a_recording_added_merges_with_the_one_shown() {
     // Nor does a right click offer a note.
     let capture = app.capture.as_mut().unwrap();
     let all = capture.extent().unwrap();
-    capture.set_selection(Some(all));
+    capture.place_cursors([all.start, all.end]);
     let nodes = quiet(&mut app, &ctx);
     let plot = nodes
         .iter()

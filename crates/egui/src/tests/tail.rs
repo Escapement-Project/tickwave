@@ -26,7 +26,7 @@ fn request(window: Window) -> Request {
         strip: Some((I, 640)),
         fallbacks: Vec::new(),
         measures_window: true,
-        selection: None,
+        stretch: None,
         markers: MarkerQuery::default(),
     }
 }
@@ -475,14 +475,14 @@ fn a_pan_cancels_a_window_of_its_owns_follow_up_and_nothing_lands_after_its_answ
 }
 
 #[test]
-fn a_selection_past_the_newest_data_is_measured_again_after_a_snapshot() {
+fn a_stretch_past_the_newest_data_is_measured_again_after_a_snapshot() {
     let mut live = Live::new(Capture::new(1000, 10_000, noisy));
     let ctx = egui::Context::default();
     let snapshot = live.write(4000);
-    // In a window wholly before the data, a selection past its end, 4 s.
+    // In a window wholly before the data, a stretch past its end, 4 s.
     let v = Viewer::live(&ctx, &live.path, snapshot).unwrap();
     v.request(Request {
-        selection: Some(3900 * MS..4300 * MS),
+        stretch: Some(3900 * MS..4300 * MS),
         ..request(Window::At(SECOND..2 * SECOND))
     });
     settled(&v, 0);

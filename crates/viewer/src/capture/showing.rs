@@ -88,7 +88,7 @@ impl Capture {
             path: self.source.file().map(Path::to_path_buf),
             // As the plot draws it: the data's extent can end before the recording's length.
             window: self.state.window.resolve(Some(&extent), None),
-            selection: self.state.selection.clone(),
+            selection: self.stretch(),
             item: decode
                 .filter(|(_, state)| state.chosen.selected.is_some())
                 .map(|(decode, state)| Selected {

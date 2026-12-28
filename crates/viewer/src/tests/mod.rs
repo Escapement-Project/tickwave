@@ -1973,10 +1973,9 @@ fn the_icon_decodes() {
     assert_eq!(icon.rgba.len(), 128 * 128 * 4);
 }
 
-/// The toolbar's groups each keep to one row as it wraps: the menus, and what a drag does. The
-/// controls on a row line up.
+/// The toolbar's menus keep to one row, in their order and inside the window, and line up.
 #[test]
-fn the_toolbars_groups_keep_together_as_it_wraps() {
+fn the_toolbars_menus_keep_to_one_row() {
     let (_dir, ctx, mut app) = shown(false);
     for width in [1280.0, 600.0, 420.0] {
         let size = egui::vec2(width, 800.0);
@@ -1990,28 +1989,14 @@ fn the_toolbars_groups_keep_together_as_it_wraps() {
                 .1
         };
         let labelled = |label: &str| at(nodes.iter().find(|(l, _)| l == label), label);
-        let groups = [
-            vec![labelled("File"), labelled("View")],
-            vec![labelled("Move"), labelled("Select")],
-        ];
-        let controls = groups.iter().flatten().copied().chain([labelled("Help")]);
-        let controls: Vec<egui::Rect> = controls.collect();
-        for a in &controls {
-            let row = (controls.iter()).filter(|b| b.y_range().intersects(a.y_range()));
-            for b in row {
-                let even = (a.center().y - b.center().y).abs() < 0.5;
-                assert!(even, "a row at {width}: {a:?} {b:?}");
-            }
+        let menus = ["File", "View", "Help"].map(labelled);
+        for pair in menus.windows(2) {
+            let even = (pair[0].center().y - pair[1].center().y).abs() < 0.5;
+            assert!(even, "a row at {width}: {menus:?}");
+            let order = pair[0].right() <= pair[1].left() + 1.0;
+            assert!(order, "left to right at {width}: {menus:?}");
         }
-        for rects in groups {
-            let rows: Vec<f32> = rects.iter().map(|r| r.center().y).collect();
-            let one = rows.iter().all(|y| (y - rows[0]).abs() < 1.0);
-            assert!(one, "at {width}: {rects:?}");
-            let order = rects.windows(2).all(|p| p[0].right() <= p[1].left() + 1.0);
-            assert!(order, "left to right at {width}: {rects:?}");
-            let inside = rects.iter().all(|r| r.right() <= width);
-            assert!(inside, "within the window at {width}: {rects:?}");
-        }
+        assert!(menus[2].right() <= width, "{menus:?}");
     }
 }
 

@@ -54,7 +54,9 @@
 //!
 //! And `dragged_frame`, a frame of a drag of cursor B by its line, a point further than the frame
 //! before, from the ends of that read: beside the read's card (`card`), and beside the form of a
-//! note on it, whose end B is and which the lane draws as it stands (`form`).
+//! note on it, whose end B is and which the lane draws as it stands (`form`). And with no card, the
+//! strip over the axis and the flags in it (`flags`), and beside them what can be done from A to B
+//! (`tools`).
 //!
 //! And `rows_frame`, the plain frame with AccessKit on, as a screen reader or kittest turns it on,
 //! so each row's widgets give their nodes (`accesskit`); and the three traces V, I and P over the
@@ -96,8 +98,8 @@ use escapement_tickwave_egui::track::ROW;
 use escapement_tickwave_egui::view::format::annotations::Annotation;
 use escapement_tickwave_egui::view::format::decode::Footer;
 use escapement_tickwave_egui::{
-    Cursors, Decode, DecodeOptions, DecodeState, Graph, Overview, Palette, Progress, ShapeState,
-    Shown, Step, TraceState, ViewState, Viewer, Window, WrittenNote,
+    CursorTools, Cursors, Decode, DecodeOptions, DecodeState, Graph, Overview, Palette, Progress,
+    ShapeState, Shown, Step, TraceState, ViewState, Viewer, Window, WrittenNote,
 };
 use escapement_tickwave_egui::{Folded, ViewerOptions};
 use escapement_tickwave_view::{Bytes, Cache, Recording};
@@ -632,13 +634,19 @@ struct Dragged {
     d: Decoded,
     cursors: Cursors,
     form: Option<NoteForm>,
+    /// Whether the strip lies over the axis, and what stands beside the flags in it.
+    over: Option<Option<CursorTools>>,
     at: Pos2,
 }
 
 /// The graph's frame as a host with notes of its own draws it, with what it shows and its top.
 fn dragged(host: &mut Dragged, events: Vec<egui::Event>) -> Option<(Shown, f32)> {
     let Dragged {
-        d, cursors, form, ..
+        d,
+        cursors,
+        form,
+        over,
+        ..
     } = host;
     d.time += 1.0 / 60.0;
     let input = RawInput {
@@ -657,9 +665,13 @@ fn dragged(host: &mut Dragged, events: Vec<egui::Event>) -> Option<(Shown, f32)>
             .notes(escapement_tickwave_egui::Notes::Always)
             .cursors(cursors)
             .writing(written.as_ref())
-            .height(room.above.height())
-            .decoded(&d.decode, &mut d.state)
-            .shelved();
+            .height(room.above.height());
+        let graph = match over {
+            Some(Some(tools)) => graph.overview(Overview::default()).cursor_tools(*tools),
+            Some(None) => graph.overview(Overview::default()),
+            None => graph,
+        };
+        let graph = graph.decoded(&d.decode, &mut d.state).shelved();
         let above = egui::UiBuilder::new().max_rect(room.above);
         let r = ui.scope_builder(above, |ui| ui.add(graph)).inner;
         let Some(shown) = Graph::shown(&r) else {
@@ -712,7 +724,22 @@ fn so_far(form: &NoteForm) -> WrittenNote {
 }
 
 fn dragging(writes: bool) -> Dragged {
-    let (d, _) = selected((true, false));
+    dragged_by(writes, None)
+}
+
+/// `dragging` with no card, and the strip; with `tools`, what stands beside the flags too.
+fn dragging_flags(tools: bool) -> Dragged {
+    let given = tools.then(|| {
+        let mut given = CursorTools::default();
+        (given.measure, given.pairs) = (Some(false), Some(false));
+        given.save = Some(Ok(()));
+        given
+    });
+    dragged_by(false, Some(given))
+}
+
+fn dragged_by(writes: bool, over: Option<Option<CursorTools>>) -> Dragged {
+    let (d, _) = selected((over.is_none(), false));
     let item = (d.decode.selected(&d.state)).expect("the middle read is selected");
     let end = item.end.expect("it ends");
     let form = writes.then(|| {
@@ -732,6 +759,7 @@ fn dragging(writes: bool) -> Dragged {
         d,
         cursors,
         form,
+        over,
         at: Pos2::ZERO,
     };
     let (shown, top) = (0..10)
@@ -770,6 +798,8 @@ fn drags(host: &mut Dragged) {
 #[library_benchmark]
 #[bench::card(args = (false,), setup = dragging)]
 #[bench::form(args = (true,), setup = dragging)]
+#[bench::flags(args = (false,), setup = dragging_flags)]
+#[bench::tools(args = (true,), setup = dragging_flags)]
 fn dragged_frame(mut host: Dragged) -> Dragged {
     drags(&mut host);
     host

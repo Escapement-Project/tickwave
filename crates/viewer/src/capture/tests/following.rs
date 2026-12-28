@@ -83,7 +83,7 @@ impl Written {
 
     /// A note from `start`, labelled `label`, written in the form.
     fn note(&mut self, label: &str, start: i64) {
-        self.state.selection = Some(start..start + 40_000);
+        self.place_cursors([start, start + 40_000]);
         self.add_note(label);
         self.catalog_holds(&label.to_lowercase());
         self.whole(vec![]);
@@ -271,7 +271,7 @@ fn a_new_note_goes_to_the_finished_recording_in_the_form() {
     for typed in [true, false] {
         let mut w = Written::new();
         w.annotations();
-        w.state.selection = Some(1_000_000..1_040_000);
+        w.place_cursors([1_000_000, 1_040_000]);
         w.press("New…");
         w.begun();
         if typed {

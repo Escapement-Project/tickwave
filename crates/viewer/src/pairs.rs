@@ -28,6 +28,8 @@ use crate::read::Read;
 
 /// About how many edges are read between two looks at how far the reading is.
 const STRETCH: u64 = 1 << 20;
+/// A channel moved earlier may reach before the capture's start.
+const EVERY_TICK: Range<i64> = i64::MIN..i64::MAX;
 /// The room `Cell::Gap` adds.
 const GAP: f32 = 10.0;
 /// The width of the limit's box.
@@ -110,7 +112,6 @@ struct EndsAsk {
 #[derive(Clone, PartialEq)]
 struct Ask {
     ends: [PairEnd; 2],
-    span: Range<i64>,
     shape: Vec<ChannelShape>,
 }
 
@@ -139,7 +140,6 @@ pub struct EveryPair {
 pub struct Reads<'a> {
     pub names: &'a dyn Fn(usize) -> String,
     pub timebase: Ratio,
-    pub selection: Option<Range<i64>>,
     pub shape: &'a [ChannelShape],
 }
 
@@ -151,6 +151,11 @@ impl EveryPair {
     /// The recording has grown: the pairs are read again.
     pub fn grew(&mut self) {
         self.read.grew();
+    }
+
+    /// Whether there are pairs to see, though more may be found yet.
+    pub fn shows(&self) -> bool {
+        self.shown.is_some()
     }
 
     /// Neither open nor asked for, with nothing still to be let go of.
@@ -195,8 +200,6 @@ impl EveryPair {
         }
         let ask = self.ends.map(|ends| Ask {
             ends,
-            // Every tick: a channel moved earlier may reach before the capture's start.
-            span: reads.selection.clone().unwrap_or(i64::MIN..i64::MAX),
             shape: reads.shape.to_vec(),
         });
         if ask != self.asked {
@@ -345,10 +348,7 @@ impl EveryPair {
             let s = if n == "1" { "" } else { "s" };
             format!("{n} {}{s}", kind.word())
         };
-        let mut within = match reads.selection {
-            Some(_) => "in the selection".to_owned(),
-            None => "in the whole capture".to_owned(),
-        };
+        let mut within = "in the whole capture".to_owned();
         if let Some((p, part)) = &self.shown
             && !p.done
         {
@@ -784,7 +784,7 @@ fn read_pairs(
 ) -> Result<Arc<Pairs>, Error> {
     // The recording a graph shapes is moved already, and a trim is read from the whole of it.
     let shaped = recording.shaped(&ask.shape)?;
-    let mut reader = PairReader::new(&shaped, ask.ends, ask.span.clone(), cancel)?;
+    let mut reader = PairReader::new(&shaped, ask.ends, EVERY_TICK, cancel)?;
     let cuts = reader.stretches(&shaped, STRETCH)?;
     let mut said = Instant::now();
     for (i, &until) in cuts.iter().enumerate().skip(1) {
