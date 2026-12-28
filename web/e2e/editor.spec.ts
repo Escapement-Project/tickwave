@@ -6,7 +6,8 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { addNote, channel, editNote, ends, form, id, kind, label, press, put, text, typeEnd, wrong } from "./note.ts";
-import { details, entry } from "./shelf.ts";
+import { flag } from "./measures.ts";
+import { details } from "./shelf.ts";
 
 const SITE = "/dist/site/";
 const IDENTIFY = `${SITE}open.html?src=fixtures/identify-swd.tickwave&annotations=fixtures/identify-swd.annotations.toml`;
@@ -125,7 +126,7 @@ test("a new annotation covers the span between the cursors, whichever is first",
   await expect(ends(view)).toHaveText(`${ms(b!)} to ${ms(a!)}`);
 });
 
-test("a new annotation over the selection goes at the end of the sidecar, which keeps every byte it had", async ({ page }) => {
+test("a new annotation from A to B goes at the end of the sidecar, which keeps every byte it had", async ({ page }) => {
   await page.goto(IDENTIFY);
   const view = await viewReady(page);
   const edit = page.locator("#edit");
@@ -260,7 +261,7 @@ test("on a recording with no sidecar, the lane the editor adds takes a click as 
   // The lane under the axis, empty: a click there places cursor A.
   const box = (await view.locator(".plot").boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + 30);
-  await expect(entry(view, "marks")).toBeVisible();
+  await expect(flag(view, "a")).toBeVisible();
   await select(page, view, 0.3, 0.6);
   await addNote(page, view, "A burst of clocks");
   await expect(state).toHaveText("New sidecar, not saved yet");

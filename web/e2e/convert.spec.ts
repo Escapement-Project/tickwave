@@ -14,7 +14,8 @@ import { tickwaveCommand } from "../test/cli.ts";
 import { v0Copy } from "../test/saleae-v0.ts";
 import { timeText } from "../../site/editor-fields.ts";
 import { SIDECAR_ALONE } from "../../site/files.ts";
-import { details, openList } from "./shelf.ts";
+import { openMeasure, saidOf } from "./measures.ts";
+import { details } from "./shelf.ts";
 
 const PAGE = "/dist/site/open.html";
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -367,21 +368,19 @@ test("the block size takes up to 2048 KiB, as --block-kib does: 2049 is refused 
   expect(saved.equals(cli(["vcd", vcd, "--block-kib", "2048"])), "the saved recording is the CLI's").toBe(true);
 });
 
-test("a capture whose analog channels have no unit says so over the table, pointing at Unit, and the readout says so; how each is stored is said in words", async ({ page }) => {
+test("a capture whose analog channels have no unit says so over the table, pointing at Unit, and the list at A says so; how each is stored is said in words", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-mixed.sr"));
   await converted(page);
   await expect(page.locator("#source-facts")).toHaveText("a sigrok session, with 14 channels tickwave can take. A0 and A1 have no unit in the capture: type one under Unit to give their values one.");
   await expect(page.locator("#found")).toHaveText("A0 (1 bit) is stored exactly, as whole-number codes. A1 is stored as 32-bit floating point, to about 7 significant digits.");
-  // Cursor A on the plot: each analog channel's line says it has no unit.
+  // Cursor A on the plot: each analog channel's row says it has no unit.
   const view = page.locator("#stage tickwave-view");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
-  await openList(view, "marks");
-  const lines = view.locator(".readout > .line");
-  await expect(lines.filter({ hasText: /^A0 / })).toHaveText(/ no unit$/);
-  await expect(lines.filter({ hasText: /^A1 / })).toHaveText(/ no unit$/);
+  await openMeasure(view);
+  for (const name of ["A0", "A1"]) await expect.poll(saidOf(view, name)).toMatch(/^−?[\d.]+( [a-zµ])? \(no unit\)$/);
 });
 
 test("a channel renamed in the table shows under its new name in the view as it is typed, with no new shape; Take none and Take all switch every row", async ({ page }) => {
@@ -642,7 +641,7 @@ test("Save without the channel that began first keeps the trim and the notes whe
   expect(saved.equals(bundle), "the ten edges, which lie from 100 µs of the digital channel's own time").toBe(true);
 });
 
-test("the Open page's split controls: Choose files offers a folder in its menu, the stage's ⋯ Trim and Shape again, each by the arrows, Escape giving the focus back", async ({ page }) => {
+test("the Open page's split controls: Choose files offers a folder in its menu, the stage's ⋯ Shape again and more, each by the arrows, Escape giving the focus back", async ({ page }) => {
   const body = page.locator("body");
   await page.goto(PAGE);
   // Choose files' ▾: a folder, which opens the folder chooser.
@@ -661,7 +660,7 @@ test("the Open page's split controls: Choose files offers a folder in its menu, 
   await converted(page);
   await menuButton(body, "stage").focus();
   await page.keyboard.press("ArrowDown");
-  await expect(menuItems(body, "stage")).toHaveText(["Shape again", "Trim every channel to the selection", "Use the setup of a recording…", "Download the sidecar"]);
+  await expect(menuItems(body, "stage")).toHaveText(["Shape again", "Use the setup of a recording…", "Download the sidecar"]);
   // Shaping: Shape again doesn't apply, and the arrows skip it.
   await expect(menuItems(body, "stage").first()).toHaveAttribute("aria-disabled", "true");
   await expect(menuItems(body, "stage").nth(1)).toBeFocused();

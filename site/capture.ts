@@ -123,9 +123,6 @@ function within(scaled: bigint, p: number, whole: bigint, tb: { num: number; den
 /** A Time field, or an alignment's, that reads as no time. */
 export const badTime = (name: string) => `${name}: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.`;
 
-/** Trim to the selection with nothing selected. */
-export const SELECT_FIRST = "Select a span first: drag along the view's time axis.";
-
 /** What is wrong with the channels a Save takes, each `[its name in the capture, its name as
  * typed]`, in order; null where nothing is. */
 export function takenProblem(taken: readonly (readonly [string, string])[]): string | null {

@@ -135,8 +135,8 @@ const AXIS_PX = 11;
 const LANE_ROW = 18;
 /** A group's head band: its name at the labels' size, with room above and below. */
 const HEAD_PX = 22;
-/** The selection's bar along the top of the axis band, clear of the labels below it. */
-const SELECTION_BAR = 4;
+/** How far into the axis band the marks' rules reach, clear of its labels. */
+const RULES_IN = 4;
 const RIGHT_PAD = 10;
 /** Between the last channel row and a decode's first track. */
 const TRACKS_GAP = 4;
@@ -323,7 +323,6 @@ export class Plot {
   /** The view stands flags of its own over the axis, so the cursors' rules start at its top, and only
    * a picture has flags drawn. */
   flagsOver = false;
-  selection: { readonly start: number; readonly end: number } | null = null;
   hoverRow: number | null = null;
   /** A row tall enough for the reading inside it, which the pointer doesn't wash. */
   tallRow: number | null = null;
@@ -1382,6 +1381,7 @@ export class Plot {
       if (x1 > x0) ctx.fillRect(x0, l.rows[0].top, x1 - x0, last.top + last.height - l.rows[0].top);
     }
 
+    this.#washMarked();
     this.#drawRules(lane, revealX);
 
     // Before the rows, whose paint leaves out what it drops.
@@ -2173,14 +2173,6 @@ export class Plot {
     ctx.moveTo(l.plotLeft, y);
     ctx.lineTo(l.plotRight, y);
     ctx.stroke();
-    const sel = this.selection;
-    const sx0 = sel ? Math.max(l.plotLeft, this.xAt(Math.min(sel.start, sel.end))) : 0;
-    const sx1 = sel ? Math.min(l.plotRight, this.xAt(Math.max(sel.start, sel.end))) : 0;
-    if (sel && sx1 > sx0) {
-      // The selection: an ink bar along the axis, above the labels, which stay as they are.
-      ctx.fillStyle = p.ink;
-      ctx.fillRect(sx0, edge(0, SELECTION_BAR), Math.max(1, sx1 - sx0), SELECTION_BAR);
-    }
     // Cursor flags sit in the axis band; a label they would cover is left out.
     const flags = this.#flags();
     const ticks = axis.ticks.filter((t) => {
@@ -2212,11 +2204,28 @@ export class Plot {
   }
 
   #drawMarks(): void {
-    const l = this.layout!;
     const flags = this.config.axis && !this.flagsOver ? { flags: this.#flags(), font: this.#font(AXIS_PX, 600) } : null;
-    // From the flags, wherever the axis is, across the rows.
-    const [top, bottom] = this.list ? [l.axisTop + AXIS_HEIGHT - SELECTION_BAR, l.height] : [l.laneTop + l.laneHeight, this.config.axis ? l.axisTop : l.height];
-    drawMarks(this.#ctx, this.palette!, this, l, top, bottom, flags, this.flagsOver ? l.axisTop : top);
+    const [top, bottom] = this.#marksReach();
+    drawMarks(this.#ctx, this.palette!, this, this.layout!, top, bottom, flags);
+  }
+
+  /** The cursors' rules go from the flags, wherever the axis is, across the rows. */
+  #marksReach(): readonly [number, number] {
+    const l = this.layout!;
+    if (this.list) return [this.flagsOver ? l.axisTop : l.axisTop + AXIS_HEIGHT - RULES_IN, l.height];
+    return [l.laneTop + l.laneHeight, this.config.axis ? l.axisTop : l.height];
+  }
+
+  /** A to B, under the rows. */
+  #washMarked(): void {
+    const { a, b } = this.cursors;
+    if (a === null || b === null) return;
+    const l = this.layout!;
+    const within = (tick: number) => Math.min(l.plotRight, Math.max(l.plotLeft, this.xAt(tick)));
+    const [from, to] = [within(Math.min(a, b)), within(Math.max(a, b))];
+    const [top, bottom] = this.#marksReach();
+    this.#ctx.fillStyle = this.palette!.wash;
+    this.#ctx.fillRect(from, top, to - from, bottom - top);
   }
 }
 

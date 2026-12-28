@@ -13,6 +13,7 @@ import { decoderIcon, type IconName } from "./icons.ts";
 import type { ItemOf } from "./item-menu.ts";
 import type { Chip, ListSource, Row } from "./list.ts";
 import { Many } from "./many.ts";
+import type { MeasureList } from "./measure-list.ts";
 import type { Point } from "./menu.ts";
 import { halted } from "./pass-line.ts";
 
@@ -73,6 +74,9 @@ abstract class Lists implements ListSource {
   abstract readonly icon: IconName;
   abstract readonly name: string;
   readonly field: HTMLInputElement | null = null;
+  get quiet(): HTMLElement | null {
+    return null;
+  }
   readonly host: ListsHost;
   constructor(host: ListsHost) {
     this.host = host;
@@ -199,8 +203,12 @@ abstract class Search extends Lists {
     return [];
   }
 
+  get groups(): FoundPage["groups"] {
+    return this.page?.groups ?? [];
+  }
+
   override get chips(): readonly Chip[] {
-    const all = this.page?.groups ?? [];
+    const all = this.groups;
     const groups = all.filter((g) => !g.expected);
     const shown = groups.slice(0, CHIPS);
     // The group narrowed to stays in sight as others grow past it.
@@ -295,6 +303,31 @@ export class ErrorsList extends Search {
   }
   override stale(): void {
     this.group = null;
+    this.#before = null;
+  }
+
+  /** The groups before the reader changed what they expect, which has all looked for again: they
+   * stand until that search, whose number isn't `n`, has come as far, `to` on the axis. */
+  #before: { readonly groups: FoundPage["groups"]; readonly n: number; readonly to: number } | null = null;
+
+  override get groups(): FoundPage["groups"] {
+    return this.#before?.groups ?? super.groups;
+  }
+
+  /** The reader is having the errors of group `of` expected, or no more. */
+  expected(of: GroupKey, expects: boolean): void {
+    const at = this.at();
+    if (!at || !this.page) return;
+    // In the places they come to.
+    const groups = this.groups.map((g) => (same(g.of, of) ? { ...g, expected: expects } : g)).sort((a, b) => Number(a.expected) - Number(b.expected) || b.count - a.count);
+    this.#before = { groups, n: at.n, to: this.#before?.to ?? at.at };
+  }
+
+  override async read(): Promise<Float64Array | null> {
+    const at = this.at();
+    const spans = await super.read();
+    if (this.#before && at && at.n !== this.#before.n && (at.over || at.at >= this.#before.to)) this.#before = null;
+    return spans;
   }
 }
 
@@ -810,26 +843,48 @@ export class NotesList extends Lists {
   }
 }
 
-/** What the readout says of the cursors, the selection and the trims, in the list's place. */
-export class MarksList extends Lists {
-  readonly icon = "marks";
-  name = "A to B";
-  readonly #readout: HTMLElement;
+/** What has no rows of its own to list, in the list's place. */
+export class Standing extends Lists {
+  readonly icon: IconName;
+  readonly name: string;
+  readonly #stand: HTMLElement;
 
-  constructor(host: ListsHost, readout: HTMLElement) {
+  constructor(host: ListsHost, icon: IconName, name: string, stand: HTMLElement) {
     super(host);
-    this.#readout = readout;
+    [this.icon, this.name, this.#stand] = [icon, name, stand];
+  }
+
+  override get stand(): HTMLElement {
+    return this.#stand;
   }
 
   override get windowed(): boolean {
     return false;
   }
 
-  override get stand(): HTMLElement {
-    return this.#readout;
-  }
-
   read(): Promise<null> {
     return Promise.resolve(null);
+  }
+}
+
+/** What each channel does from A to B, or reads at the one cursor there is, as `called`. */
+export class Measures extends Standing {
+  readonly #of: MeasureList;
+
+  constructor(host: ListsHost, called: string, of: MeasureList) {
+    super(host, "marks", called, of.el);
+    this.#of = of;
+  }
+
+  override get quiet(): HTMLElement {
+    return this.#of.quiet;
+  }
+
+  override get file(): string {
+    return `${this.name.toLowerCase().replaceAll(" ", "-")}.tsv`;
+  }
+
+  override copied(): ReturnType<ListSource["copied"]> {
+    return this.#of.copied();
   }
 }

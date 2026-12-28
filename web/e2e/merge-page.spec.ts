@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fromPageMenu, menuItems, openTimes } from "./menus.ts";
+import { tool } from "./shelf.ts";
 import { addNote } from "./note.ts";
 import { tickwaveCommand } from "../test/cli.ts";
 
@@ -272,6 +273,36 @@ async function readingAt(page: Page, view: Locator, grip: Locator, t: number): P
 
 // The energy fixture's DIO0 loses its edges from 10.0 to 10.5 ms. The analyser's copy of it, made
 // as the walk's input was, has them 1.5 ms later: at 12 GHz, 138,000,000 to 144,000,000 ticks.
+test("the scissors keep A to B of every channel of a merge, each recording's in its own time, and pressed again give it all back", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const view = await merging(page);
+  const align = page.getByLabel("Align energy.tickwave by");
+  await align.fill("1.5 ms");
+  await align.press("Enter");
+  await expect.poll(() => view.evaluate((v) => (v as unknown as Grouped).aligns["energy.tickwave"])).toBe(18_000_000);
+  type Keeps = { shape: Record<string, { keep: { from: number; to: number } | null }>; groups: { name: string; channels: string[] }[] };
+  const keeps = () => view.evaluate((v) => {
+    const { shape, groups } = v as unknown as Keeps;
+    return Object.fromEntries(groups.map((g) => [g.name, g.channels.map((c) => shape[c].keep)]));
+  });
+  const all = await keeps();
+  const [start, end] = [120_000_000, 240_000_000];
+  await view.evaluate((v, [start, end]) => {
+    const w = v as unknown as { selection: { start: number; end: number }; setWindow(a: number, b: number): void };
+    w.selection = { start, end };
+    w.setWindow(start - 12_000_000, end + 12_000_000);
+  }, [start, end]);
+  await tool(view, "trim").click();
+  await expect(tool(view, "trim")).toHaveAttribute("aria-pressed", "true");
+  const kept = await keeps();
+  expect(Object.keys(kept).sort()).toEqual(["energy.tickwave", "identify-swd.tickwave"]);
+  for (const k of kept["identify-swd.tickwave"]) expect(k).toEqual({ from: start, to: end });
+  for (const k of kept["energy.tickwave"]) expect(k).toEqual({ from: start - 18_000_000, to: end - 18_000_000 });
+  await tool(view, "trim").click();
+  await expect(tool(view, "trim")).toHaveAttribute("aria-pressed", "false");
+  expect(await keeps()).toEqual(all);
+});
+
 test("a merged recording's lost span moves with it, by its alignment field and by its grip", async ({ page }) => {
   const dir = scratch("tickwave-lost-");
   const analyser = join(dir, "analyser.tickwave");

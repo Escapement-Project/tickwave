@@ -71,7 +71,7 @@ for (const element of ["view", "inset"] as const) {
     expect((await asked(page)).at(-1)).toBe(rows - 1);
     expect(told.filter((m) => m.includes("shows the first"))).toHaveLength(1);
     if (element === "inset") return;
-    // A selection's readout counts the rows drawn, and reads no other either.
+    // tickwave-select counts the rows drawn, and reads no other either.
     await page.locator("#many").evaluate((v) => v.addEventListener("tickwave-select", (e) => ((window as unknown as { edges: unknown }).edges = (e as CustomEvent<{ edges: unknown }>).detail.edges)));
     // The channels' names, over the plot, take the page's first screens.
     const plot = page.locator('#many [part="plot"]');

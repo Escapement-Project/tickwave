@@ -1,7 +1,7 @@
 // What the Open page says of a capture as it converts it, from testdata/view/capture.json, which
 // the native viewer's tests read too.
 
-import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, besideFacts, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, notesIn, passCount, passLabel, recordingAbout, removeLabel, settingTime, skippedIn, stored, takenProblem, ticksOf, timeOf, took, trimmed, unread, unreadToAdd } from "../../site/capture.ts";
+import { MERGE_NOT_READY, addedUnopened, alignLabel, badTime, besideFacts, captureFacts, captureName, channelAbout, failed, inputName, leftOut, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, notesIn, passCount, passLabel, recordingAbout, removeLabel, settingTime, skippedIn, stored, takenProblem, ticksOf, timeOf, took, trimmed, unread, unreadToAdd } from "../../site/capture.ts";
 import { derivedAbout } from "../../site/derive.ts";
 import { runTable } from "./tables.ts";
 
@@ -31,7 +31,6 @@ runTable("capture", {
   trimmed: (a) => trimmed(a.channels, a.timebase),
   setting_time: (a) => settingTime(a.ticks, a.timebase),
   bad_time: (a) => badTime(a.name),
-  select_first: () => SELECT_FIRST,
   taken_problem: (a) => takenProblem(a.taken),
   meta_of: (a) => {
     const m = metaOf(a.text);

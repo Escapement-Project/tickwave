@@ -512,14 +512,14 @@ test("errors marked as expected on their chip are none any more, at the foot, in
   const chips = list(view).locator(".chip");
   await expect(chips).toHaveText(["Framing error17", "Parity wrong3"]);
   await chips.nth(0).getByRole("button", { name: "Expect these: Framing error" }).click();
-  await expect.poll(() => foot(view)).toBe("3 errors, 17 more are expected");
+  await expect.poll(() => foot(view)).toBe("3 errors, 17 more that you expect");
   // Quiet, behind the others, its mark lit.
   await expect(chips).toHaveText(["Parity wrong3", "Framing error17"]);
   await expect(chips.nth(1).locator(".expects")).toHaveAttribute("aria-pressed", "true");
   await expect(rows(view)).toHaveCount(3);
   await expect(count(view)).toHaveText("all 3");
   await chips.nth(0).locator(".expects").click();
-  await expect.poll(() => foot(view)).toBe("0 errors, 20 more are expected");
+  await expect.poll(() => foot(view)).toBe("0 errors, 20 more that you expect");
   await expect(list(view).locator(".none")).toHaveText("None but the 20 you expect.");
   await expect(rows(view)).toHaveCount(0);
   await settled(view);
@@ -530,6 +530,42 @@ test("errors marked as expected on their chip are none any more, at the foot, in
   await expect.poll(() => foot(view)).toBe("20 errors");
   await expect(count(view)).toHaveText("all 20");
   await expect.poll(async () => (await inked(view, RED)).every((n) => n > 0), "the errors are marked again").toBe(true);
+});
+
+/** Every state the list's chips take from here on: what each says, and which has the focus. */
+async function chipsSeen(view: Locator): Promise<() => Promise<string[]>> {
+  await view.evaluate((v) => {
+    const chips = v.shadowRoot!.querySelector(".list .chips")!;
+    const seen = ((window as unknown as { chips: string[] }).chips = [] as string[]);
+    const note = () => {
+      const says = [...chips.children].map((c) => `${c.textContent}${c.contains(v.shadowRoot!.activeElement) ? "*" : ""}`).join(", ") + ((chips as HTMLElement).hidden ? " hidden" : "");
+      if (seen.at(-1) !== says) seen.push(says);
+    };
+    new MutationObserver(note).observe(v.shadowRoot!.querySelector(".list")!, { childList: true, subtree: true, characterData: true, attributes: true });
+    note();
+  });
+  return () => view.page().evaluate(() => (window as unknown as { chips: string[] }).chips);
+}
+
+test("the chip of errors expected no more goes to its place among the others at once and keeps the focus, and none is away while they are looked for again", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  // A UART decoder on SWDIO finds some twenty thousand errors, which take a while to count again.
+  // What the chips say until then, errors-list.test.ts has.
+  const file = info.outputPath("errors.tickwave");
+  execFileSync("../target/release/tickwave", ["decode", "fixtures/swd-longer.record.tickwave", "-d", "tx=uart:line=SWDIO,data=8,parity=even,baud=1000000", "--record", "-o", file], { stdio: "ignore" });
+  await page.route("**/fixtures/errors.tickwave", (r) => r.fulfill({ body: readFileSync(file) }));
+  const view = await open(page, "src=fixtures/errors.tickwave&window=0%20100000", '[[decode]]\nid = "tx"\ndecoder = "uart"\nversion = 1\ninputs = { line = "SWDIO" }\nsettings = { data = 8, parity = "even", baud = 1000000 }\n');
+  await expect.poll(() => foot(view), { timeout: 20_000 }).toBe("10,000+ errors");
+  await openList(view, "errors");
+  const chips = list(view).locator(".chip");
+  await chips.filter({ hasText: "Parity wrong" }).locator(".expects").click();
+  await expect.poll(() => foot(view), { timeout: 20_000 }).toBe("9,414 errors, 10,285 more that you expect");
+  await expect(chips).toHaveText(["Framing error9,414", "Parity wrong10,285"]);
+  const seen = await chipsSeen(view);
+  await chips.nth(1).locator(".expects").click();
+  await expect.poll(() => foot(view), { timeout: 20_000 }).toBe("10,000+ errors");
+  await expect(chips).not.toHaveText(["Parity wrong10,285", "Framing error9,414"]);
+  expect((await seen()).map((s) => s.replace(/[\d,]+(?=\*|,|$)/g, ""))).toEqual(["Framing error, Parity wrong*", "Parity wrong*, Framing error", "Parity wrong*, Framing error"]);
 });
 
 test("a row's menu, a box's and the card's have the errors like it expected, and take that back", async ({ page, browserName }) => {
@@ -602,7 +638,7 @@ test("a wrong parity among a hundred expected NAKs is one press of N away", asyn
   await expect.poll(() => foot(view), { timeout: 20_000 }).toBe("101 errors");
   await openList(view, "errors");
   await list(view).getByRole("button", { name: "Expect these: No answer from 0x48" }).click();
-  await expect.poll(() => foot(view)).toBe("1 error, 100 more are expected");
+  await expect.poll(() => foot(view)).toBe("1 error, 100 more that you expect");
   await view.locator(".plot").press("n");
   await expect.poll(async () => (await item(view))?.citation ?? null).toMatch(/^tx\//);
   await expect(details(view).locator(".heading")).toHaveText("Parity wrong");
@@ -618,9 +654,9 @@ test("what is expected stays so as a decoder is added and as its recording is op
   await list(view).getByRole("button", { name: "Expect these: No answer from 0x48" }).click();
   await expect(list(view).locator(".none")).toHaveText("None but the 100 you expect.");
   await view.evaluate((v, r) => void ((v as unknown as Viewer).recipe = r), `${FAULTY}\n${BUS}`);
-  await expect.poll(() => foot(view), { timeout: 20_000 }).toBe("1 error, 100 more are expected");
+  await expect.poll(() => foot(view), { timeout: 20_000 }).toBe("1 error, 100 more that you expect");
   // The same bytes at another address are another recording's.
-  for (const [src, says] of [["?other", "100 errors"], ["", "0 errors, 100 more are expected"]]) {
+  for (const [src, says] of [["?other", "100 errors"], ["", "0 errors, 100 more that you expect"]]) {
     await view.evaluate((v, src) => v.setAttribute("src", `../../fixtures/naks.tickwave${src}`), src);
     await expect(shelf(view)).toBeHidden();
     await settled(view);

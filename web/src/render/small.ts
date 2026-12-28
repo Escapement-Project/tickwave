@@ -124,7 +124,7 @@ export class SmallTraces {
       const view = { start: row.start - before, end: row.start - before + length };
       const columns = Math.max(1, Math.round(width * dpr));
       t.need(view.start, view.end, length / columns, READS);
-      const state = [t, t.tile, scale?.lo, scale?.hi, width, height, dpr, palette, before, length];
+      const state = [t, t.tile, scale?.lo, scale?.hi, width, height, dpr, palette, row.start, row.end, before, length];
       const was = this.#painted.get(row.canvas);
       if (was && state.every((s, i) => s === was[i])) continue;
       this.#painted.set(row.canvas, state);

@@ -17,7 +17,8 @@ export interface Exportable {
   readonly hidden: number;
   /** The spans of time to choose from beside the whole, in ticks. */
   readonly screen: [number, number] | null;
-  readonly selection: [number, number] | null;
+  /** From A to B. */
+  readonly between: [number, number] | null;
 }
 
 // Its look is the decoder dialog's (DIALOG_CSS).
@@ -64,10 +65,10 @@ export function openExport(into: ShadowRoot, of: Exportable, closed: () => void)
   const spans = [
     { label: "The whole recording", window: null },
     ...(of.screen ? [{ label: "What's on screen", window: of.screen }] : []),
-    ...(of.selection ? [{ label: "The selection", window: of.selection }] : []),
+    ...(of.between ? [{ label: "A to B", window: of.between }] : []),
   ];
   time.append(...spans.map((s, i) => new Option(s.label, String(i))));
-  if (of.selection) time.selectedIndex = spans.length - 1;
+  if (of.between) time.selectedIndex = spans.length - 1;
   const rate = field("Sample rate", el("input", null));
   rate.type = "text";
   rate.spellcheck = false;

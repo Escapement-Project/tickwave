@@ -4,7 +4,7 @@
 // its SWDIO rises at 376,846,682 and falls at 376,851,176.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { openList } from "./shelf.ts";
+import { filled, flag, openMeasure, quiet, saidOf } from "./measures.ts";
 
 const VIEW = "/e2e/pages/view.html";
 
@@ -170,34 +170,31 @@ test("an analog channel: the exact value where a pixel holds one sample, the cur
   await settle(view, 10_000, 10_050);
   const middle = 10_025;
   const seen = await labels(page, view, await xOf(view, middle));
-  // Enter places cursor A at the middle of the view: its readout gives each analog channel's value there.
+  // Enter places cursor A at the middle of the view: its list gives each channel's value there.
   await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
-  await openList(view, "marks");
-  const lines = view.locator(".readout .line");
-  await expect(lines.first()).toContainText("A ");
-  const values = (await lines.allTextContents()).map((t) => /^(\S+) A (.+)$/.exec(t.replace(/ /g, " "))?.[2]).filter(Boolean);
+  await openMeasure(view);
+  const values = Object.values(await filled(view)).filter((s) => s.endsWith(" V"));
   expect(values.length).toBe(2);
   expect(seen.filter((s) => !s.includes(" to ") && !s.startsWith("high") && !s.startsWith("low")).sort()).toEqual([...values].sort());
   await settle(view, 0, 11_000_000);
   expect((await labels(page, view, await xOf(view, 20_000))).some((s) => / to .*V$/.test(s))).toBe(true);
 });
 
-test("Enter places cursor A at the middle, and its readout carries each digital channel's pulse", async ({ page }) => {
+test("Enter places cursor A at the middle, and its list carries each digital channel's pulse", async ({ page }) => {
   await page.goto(`${VIEW}?open`);
   const view = page.locator("#v");
   await settle(view, 376_719_200, 376_720_200);
   await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
-  await openList(view, "marks");
-  const readout = view.locator(".readout");
-  await expect(readout).toContainText("A 376.719700 ms");
-  await expect(readout.locator(".line", { hasText: "SWCLK" })).toHaveText(/^SWCLK low 627\sns 1\/width 1\.595\sMHz period 1\.274\sµs 784\.9\skHz duty 50\.78\s%$/);
+  await openMeasure(view);
+  await expect(quiet(view)).toHaveText(/^376\.719700\sms$/);
+  await expect.poll(saidOf(view, "SWCLK")).toBe("low | 627 ns | 1.595 MHz | 1.274 µs | 784.9 kHz | 50.78 %");
   // SWDIO is high from the start to its first fall, a pulse with no period.
-  await expect(readout.locator(".line", { hasText: "SWDIO" })).toHaveText(/^SWDIO high at least 376\.845415\sms$/);
+  await expect.poll(saidOf(view, "SWDIO")).toBe("high | at least 376.845415 ms");
   await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
-  await expect(readout).toContainText("B 376.719700 ms");
+  await expect(flag(view, "b").locator("input")).toHaveValue("376.719700\u00a0ms");
 });
 
 test("a channel known only from part way through reads from there: nothing before, and its first pulse from where it is known", async ({ page }) => {
@@ -251,25 +248,29 @@ test("a cursor where samples were lost or the instrument paused has no value, an
   // A sample's time is 960 ticks: the last before the loss ends at 960,000.
   await page.goto(`${VIEW}?open&src=fixtures/energy.tickwave`);
   const view = page.locator("#v");
-  const analog = async () => (await view.locator(".readout .line").allTextContents()).map((t) => /^[VIP] A (.+?)(?: B (.+?))?(?: Δ .+)?(?: (?:charge|energy) .+)?$/.exec(t.replace(/\u00a0/g, " "))).filter((m) => m !== null);
+  /** What V, I and P read at A, and at B where it is set. */
+  const analog = async () => {
+    const says = await filled(view);
+    return ["V", "I", "P"].map((name) => says[name].split(" | ").slice(0, 2));
+  };
   const place = async (tick: number) => {
     await settle(view, tick - 500, tick + 500);
     await view.locator(".plot").focus();
     await page.keyboard.press("Enter");
   };
   await place(984_000);
-  await openList(view, "marks");
-  await expect.poll(async () => (await analog()).map((m) => m[1])).toEqual(["–", "–", "–"]);
+  await openMeasure(view);
+  await expect.poll(analog).toEqual(Array(3).fill(["–"]));
   await place(1_900_000);
-  await expect.poll(async () => (await analog()).map((m) => [m[1], m[2]])).toEqual(Array(3).fill(["–", "–"]));
+  await expect.poll(analog).toEqual(Array(3).fill(["–", "–"]));
   // The digital rows' labels alone.
   expect((await labels(page, view, await xOf(view, 1_900_000))).filter((s) => !/^(high|low) /.test(s))).toEqual([]);
   // The last tick of a sample's time, and the first past it.
   await page.keyboard.press("Escape");
   await place(959_999);
   await place(960_000);
-  await openList(view, "marks");
-  await expect.poll(async () => (await analog()).map((m) => [/\d/.test(m[1]), m[2]])).toEqual(Array(3).fill([true, "–"]));
+  await openMeasure(view);
+  await expect.poll(async () => (await analog()).map(([a, b]) => [/\d/.test(a), b])).toEqual(Array(3).fill([true, "–"]));
 });
 
 test("a range whose ends read alike to the channel's digits reads as one value", async ({ page }) => {

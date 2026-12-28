@@ -36,10 +36,7 @@ export interface ChannelGroup {
   readonly channels: readonly string[];
 }
 
-/** A trim just made: its channel, and what that keeps, as the view draws it. */
-export interface Trimmed {
-  readonly channel: number;
-  readonly name: string;
+interface Keep {
   readonly from: number;
   readonly to: number;
 }
@@ -85,10 +82,10 @@ export class ShapingEditor {
   #on = false;
   #shaped: ShapedSource | null = null;
   /** Each channel's kept span, by channel index, in its own ticks; absent: all of it. */
-  #keep = new Map<number, { from: number; to: number }>();
-  /** The trim a handle made last, with what the channel kept before; null once a channel has moved,
-   * the shape was set or a mark placed since. */
-  #last: { channel: number; side: "start" | "end"; was: { from: number; to: number } | null } | null = null;
+  #keep = new Map<number, Keep>();
+  /** The trim made last, by a handle or to a stretch, with what each channel it trimmed kept
+   * before; null once a channel has moved, the shape was set or a mark placed since. */
+  #last: { readonly by: "start" | "end" | "stretch"; readonly was: ReadonlyMap<number, Keep | null> } | null = null;
   /** A shape asked for before the recording arrived, applied once it has. */
   #pendingShape: Record<string, ChannelShape> | null = null;
   #groups: readonly ChannelGroup[] = [];
@@ -105,11 +102,15 @@ export class ShapingEditor {
   #grips = new Map<number, HTMLElement>();
   /** Two a channel: where its kept span starts and ends. */
   #trims = new Map<number, [HTMLElement, HTMLElement]>();
+  /** The one of them held or with the focus, and what is said beside it: what its channel keeps. */
+  #trimming: HTMLElement | null = null;
+  readonly #keeps = Object.assign(document.createElement("div"), { className: "align-says" });
   /** While a key that changes the shape is held: what stops listening for its release. */
   #held: AbortController | null = null;
 
   constructor(host: ShapingHost) {
     this.#host = host;
+    this.#keeps.setAttribute("aria-hidden", "true");
   }
 
   /** Whether the view shapes its recording. */
@@ -131,26 +132,36 @@ export class ShapingEditor {
     });
   }
 
-  /** The trim just made, which `takeBack` takes back. */
-  get trimmed(): Trimmed | null {
-    const c = this.#last && this.#asLoaded?.info.channels[this.#last.channel];
-    if (!this.#on || !this.#last || !c) return null;
-    const { channel } = this.#last;
-    const d = this.#shaped?.offsets[channel] ?? 0;
-    const k = this.#keep.get(channel) ?? { from: channelStart(c), to: c.end };
-    return { channel, name: this.#host.plot.shownName(c), from: k.from + d, to: k.to + d };
-  }
-
-  /** Puts back what the channel trimmed last kept before. False where no trim was just made. */
+  /** Puts back what the channels trimmed last kept before. False where no trim was just made. */
   takeBack(): boolean {
     const last = this.#last;
     if (!last) return false;
     this.#last = null;
-    this.#setKeep(last.channel, last.was);
-    this.placeTrims();
-    this.#shapeChanged("trim", last.channel);
+    for (const [i, was] of last.was) this.#setKeep(i, was);
+    this.#trimmedNow(last.by === "stretch" ? null : [...last.was.keys()][0]);
     this.#host.shapeSettled();
     return true;
+  }
+
+  /** Whether the trim just made is that of every channel to a stretch. */
+  get toStretch(): boolean {
+    return this.#on && this.#last?.by === "stretch";
+  }
+
+  /** Has every channel keep what of it is drawn in [start, end) alone. */
+  trimTo(start: number, end: number): void {
+    const [l, s] = [this.#asLoaded, this.#shaped];
+    if (!this.#on || !l || !s) return;
+    const own = [...l.info.channels.keys()].filter((i) => !this.#derived(i));
+    this.#last = { by: "stretch", was: new Map(own.map((i) => [i, this.#keep.get(i) ?? null])) };
+    for (const i of own) this.#setKeep(i, { from: start - s.offsets[i], to: end - s.offsets[i] });
+    this.#trimmedNow(null);
+    this.#host.shapeSettled();
+  }
+
+  #trimmedNow(channel: number | null): void {
+    this.placeTrims();
+    this.#shapeChanged("trim", channel);
   }
 
   /** The marks changed: what comes next to clear is theirs. */
@@ -367,7 +378,7 @@ export class ShapingEditor {
   }
 
   /** Keeps `keep` of channel `i`'s own data, within it and at least a tick long; null keeps all. */
-  #setKeep(i: number, keep: { from: number; to: number } | null): void {
+  #setKeep(i: number, keep: Keep | null): void {
     const c = this.#asLoaded?.info.channels[i];
     if (!c || this.#derived(i)) return;
     const kept = keep && heldKeep({ from: Math.round(keep.from), to: Math.round(keep.to) }, { from: channelStart(c), to: c.end });
@@ -392,17 +403,18 @@ export class ShapingEditor {
     this.#shapeChanged("order", i);
   }
 
-  /** Says the reader moved, trimmed or reordered channel `i`, or aligned group `group`: the whole
-   * shape, the alignments, and what changed. */
-  #shapeChanged(change: "move" | "trim" | "order", i: number): void;
+  /** Says the reader moved, trimmed or reordered channel `i`, trimmed them all, or aligned group
+   * `group`: the whole shape, the alignments, and what changed. */
+  #shapeChanged(change: "move" | "order", i: number): void;
+  #shapeChanged(change: "trim", i: number | null): void;
   #shapeChanged(change: "align", group: string): void;
-  #shapeChanged(change: "move" | "trim" | "order" | "align", which: number | string): void {
+  #shapeChanged(change: "move" | "trim" | "order" | "align", which: number | string | null): void {
     const l = this.#asLoaded;
     if (!l) return;
     if (change === "move" || change === "align") this.#last = null;
     // A move up or down has rewritten `channels`, which the rows take up at the next update.
     const order = parseChannels(this.#host.channels()) ?? this.#host.plot.tracks.map((t) => l.info.channels[t.index].name);
-    const what = typeof which === "string" ? { group: which } : { channel: l.info.channels[which].name };
+    const what = typeof which === "string" ? { group: which } : { channel: which === null ? null : l.info.channels[which].name };
     this.#host.emit("tickwave-shape", { shape: this.shape, aligns: this.aligns, channels: order, change, ...what });
   }
 
@@ -538,6 +550,7 @@ export class ShapingEditor {
   placeTrims(): void {
     const l = this.#host.plot.layout;
     const own = this.#asLoaded?.info;
+    if (!this.#trimming?.isConnected) this.#keeps.remove();
     if (!this.#on || !l || !own) return;
     for (const r of l.rows) {
       const i = r.track.index;
@@ -547,6 +560,7 @@ export class ShapingEditor {
       const k = this.#keep.get(i);
       const c = own.channels[i];
       const ends = [(k?.from ?? channelStart(c)) + d, (k?.to ?? c.end) + d];
+      const times = ends.map((t) => formatInterval(t, own.timebase, readingStep(own, [i])));
       pair.forEach((h, j) => {
         const x = this.#host.plot.xAt(ends[j]);
         h.hidden = x < l.plotLeft - 1 || x > l.plotRight + 1;
@@ -554,7 +568,17 @@ export class ShapingEditor {
         h.style.setProperty("--room", `${l.width - x}px`);
         h.style.top = `${r.top}px`;
         h.style.height = `${r.height}px`;
-        h.setAttribute("aria-valuetext", formatInterval(ends[j], own.timebase, readingStep(own, [i])));
+        h.setAttribute("aria-valuetext", times[j]);
+        if (h !== this.#trimming) return;
+        if (h.hidden) return this.#keeps.remove();
+        const says = this.#keeps;
+        says.textContent = times.join(" to ");
+        if (!says.isConnected) this.#host.plotBox.append(says);
+        // Off what the channel keeps, where there is room, as the handle itself is.
+        const [before, after] = [x - 14 - says.offsetWidth, x + 14];
+        const left = j === 0 ? before >= l.plotLeft : after + says.offsetWidth > l.width;
+        says.style.left = `${left ? before : after}px`;
+        says.style.top = `${r.top + (r.height - says.offsetHeight) / 2}px`;
       });
     }
   }
@@ -723,29 +747,33 @@ export class ShapingEditor {
   }
 
   /** Where channel `i`'s kept span starts or ends: a drag trims it, snapping to its own edges.
-   * Escape or Clear takes back a drag, under way or let go, or a run of its keys. */
+   * Escape takes back a drag, under way or let go, or a run of its keys. */
   #trim(i: number, side: "start" | "end"): HTMLElement {
     const h = Object.assign(document.createElement("div"), { className: `trim ${side}`, tabIndex: 0 });
     h.setAttribute("part", "trim");
     h.setAttribute("role", "slider");
     h.setAttribute("aria-orientation", "horizontal");
     /** Sets this end at `tick`, in the channel's own ticks, taken back to where `was` was. */
-    const set = (tick: number, was: { from: number; to: number } | null) => {
+    const set = (tick: number, was: Keep | null) => {
       const c = this.#asLoaded?.info.channels[i];
       if (!c) return;
       const k = this.#keep.get(i) ?? { from: channelStart(c), to: c.end };
       this.#setKeep(i, side === "start" ? { from: tick, to: k.to } : { from: k.from, to: tick });
       const now = this.#keep.get(i);
-      this.#last = now?.from === was?.from && now?.to === was?.to ? null : { channel: i, side, was };
-      this.placeTrims();
-      this.#shapeChanged("trim", i);
+      this.#last = now?.from === was?.from && now?.to === was?.to ? null : { by: side, was: new Map([[i, was]]) };
+      this.#trimmedNow(i);
     };
     const ownEnd = () => {
       const c = this.#asLoaded!.info.channels[i];
       const k = this.#keep.get(i);
       return side === "start" ? (k?.from ?? channelStart(c)) : (k?.to ?? c.end);
     };
-    let drag: { id: number; was: { from: number; to: number } | null } | null = null;
+    const trims = (is: boolean) => {
+      if (is) this.#trimming = h;
+      else if (this.#trimming === h) this.#trimming = null;
+      this.placeTrims();
+    };
+    let drag: { id: number; was: Keep | null } | null = null;
     h.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       if (e.button !== 0) return;
@@ -753,6 +781,7 @@ export class ShapingEditor {
       h.setPointerCapture(e.pointerId);
       h.classList.add("dragging");
       this.#host.hideProbe();
+      trims(true);
     });
     h.addEventListener("pointermove", (e) => {
       e.stopPropagation();
@@ -765,8 +794,11 @@ export class ShapingEditor {
       if (drag?.id !== e.pointerId) return;
       drag = null;
       h.classList.remove("dragging");
+      trims(h.matches(":focus"));
       this.#host.shapeSettled();
     };
+    h.addEventListener("focus", () => trims(true));
+    h.addEventListener("blur", () => drag === null && trims(false));
     h.addEventListener("pointerup", end);
     h.addEventListener("pointercancel", end);
     h.addEventListener("keydown", (e) => {
@@ -778,7 +810,7 @@ export class ShapingEditor {
         h.classList.remove("dragging");
         drag = null;
       }
-      const run = this.#last?.channel === i && this.#last.side === side ? this.#last.was : (this.#keep.get(i) ?? null);
+      const run = this.#last?.by === side && this.#last.was.has(i) ? this.#last.was.get(i)! : (this.#keep.get(i) ?? null);
       if (e.key === "ArrowLeft") set(ownEnd() - this.#keyStep(e.shiftKey), run);
       else if (e.key === "ArrowRight") set(ownEnd() + this.#keyStep(e.shiftKey), run);
       else if (e.key === "Home" && side === "start") set(channelStart(c), run);

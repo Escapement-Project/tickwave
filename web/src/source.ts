@@ -9,7 +9,7 @@
 // back from the axis, but for a channel that states them (`sourceTicks`).
 
 import type { PairsAsk, PairsReading } from "./pairs.ts";
-import type { GapEnd, PeriodStats, SourceEdges } from "./readouts.ts";
+import { cyclesOf, type Cycles, type CyclesAsk, type GapEnd, type SourceEdges } from "./readouts.ts";
 import { lowerBound } from "./search.ts";
 
 /** A positive rational number, num / den. */
@@ -281,6 +281,14 @@ export async function sourceEdges(
   const map = mapOf(s);
   const ticks = e.sourceTicks ?? (s.map ? e.ticks.map((t) => firstAt(map, t)) : e.ticks);
   return { level: e.level, ticks, gapEnds: sourceGapEnds(s, from, end), m: map.m };
+}
+
+/** The cycles of channel `c`, number `index` of `source`, worked out where its edges are read where
+ * the source can: no edge comes to the page then. */
+export async function cyclesIn(source: Source, index: number, c: Channel, ask: CyclesAsk, signal?: AbortSignal): Promise<Cycles> {
+  if (source.cycles) return source.cycles(index, ask, signal);
+  const edges = await sourceEdges(source, index, c, ask.start, ask.closing, signal);
+  return cyclesOf(edges, ask.from, firstAt(mapOf(c as DigitalChannel), ask.end));
 }
 
 /**
@@ -921,11 +929,10 @@ export interface Source {
    * source without it is counted from `edges`. */
   edgeCount?(channel: number, start: number, end: number, signal?: AbortSignal): Promise<number>;
 
-  /** A digital channel's periods in [start, end), rising edge to rising edge, as `periodStats`
-   * gives them from its edges and gap ends, in its source's ticks, worked out where the edges are
-   * read, so none of them comes back to the caller. A source without it is measured from `edges`
-   * (`sourceEdges`). */
-  periods?(channel: number, start: number, end: number, signal?: AbortSignal): Promise<PeriodStats | null>;
+  /** A digital channel's cycles, as `cyclesOf` gives them from its edges and gap ends, worked out
+   * where the edges are read, so none of them comes back to the caller. A source without it is
+   * measured from `edges` (`cyclesIn`). */
+  cycles?(channel: number, ask: CyclesAsk, signal?: AbortSignal): Promise<Cycles>;
 
   /** Starts reading the pairs of two digital channels' edges, worked out where the edges are read.
    * `ask.shape` stands for any move of this source's own. A source without it, one put together of

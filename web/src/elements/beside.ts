@@ -8,7 +8,7 @@ import { formatMarks, formatValue } from "../readouts.ts";
 import { SmallTraces, type Recorded, type SmallRow } from "../render/small.ts";
 import type { AnalogChannel } from "../source.ts";
 import { el } from "./dom.ts";
-import { valueAt } from "./readout.ts";
+import { valueAt } from "./measured.ts";
 
 /** The recording beside whose list the traces stand, as the view shows it. */
 export interface Beside extends Recorded {

@@ -71,7 +71,7 @@ test("each choice of format, time and rate saves what the command writes for it,
   expect(got.bytes.equals(commands("energy.tickwave", "sr"))).toBe(true);
   await button(view, "Close").click();
 
-  // Opened again, it starts on the selection.
+  // Opened again, it starts on A to B.
   await view.evaluate((v) => {
     (v as View).setWindow(500_000, 1_500_000);
     return (v as View).settled();
@@ -86,7 +86,7 @@ test("each choice of format, time and rate saves what the command writes for it,
   const { start, end } = await view.evaluate((v) => (v as View).selection);
   expect(end - start).toBeGreaterThan(100_000);
   await openForm(view);
-  await expect(time.locator("option:checked")).toHaveText("The selection");
+  await expect(time.locator("option:checked")).toHaveText("A to B");
   await format.selectOption("sr");
   await rate.fill("12.5k");
   got = await saved(page, view);

@@ -7,13 +7,14 @@
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { rowMiddle } from "./rows.ts";
-import { fromPageMenu, openTimes } from "./menus.ts";
+import { fromMenu, openTimes } from "./menus.ts";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tickwaveCommand } from "../test/cli.ts";
-import { details, entry, openList } from "./shelf.ts";
+import { flag, openMeasure, row } from "./measures.ts";
+import { details, tool } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html?open&shaping";
 const REPO = new URL("../..", import.meta.url).pathname;
@@ -75,7 +76,7 @@ async function drag(page: Page, el: Locator, dx: number, dy = 0): Promise<void> 
   await page.mouse.up();
 }
 
-test("names shows a channel under the page's name in the names column, the readout and its controls' names, without a new shape; every key, the shape's and the events', stays on the recorded name, and a shape set keeps the names", async ({ page }) => {
+test("names shows a channel under the page's name in the names column, the list A to B and its controls' names, without a new shape; every key, the shape's and the events', stays on the recorded name, and a shape set keeps the names", async ({ page }) => {
   // The names the frames draw in the names column, at its left past the grip, in the order drawn.
   await page.addInitScript(() => {
     const w = window as unknown as { drawn: string[]; shapes: number; selects: { edges: Record<string, number>; periods: { channel: string } }[] };
@@ -105,20 +106,19 @@ test("names shows a channel under the page's name in the names column, the reado
   const after = await drawn();
   expect(after.slice(after.indexOf("the clock"))).not.toContain("SWCLK");
   expect((await view.evaluate((v) => (v as unknown as { summary: { facts: string } }).summary)).facts).toContain("2 channels: the clock, SWDIO");
-  // The readout's counts and its menu, and the grip's and the handle's names.
+  // The list A to B, and the grip's and the handle's names.
   const box = (await view.locator(".plot").boundingBox())!;
   await page.mouse.move(box.x + box.width * 0.45, box.y + 12);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.8, box.y + 12, { steps: 6 });
   await page.mouse.up();
-  await openList(view, "marks");
-  await expect(view.locator(".readout")).toContainText("the clock");
-  await expect(view.locator(".readout select option").first()).toHaveText("the clock");
+  await openMeasure(view);
+  await expect(row(view, "the clock")).toBeVisible();
   await expect(view.locator(".grip").first()).toHaveAttribute("aria-label", /^Move the clock,/);
   await expect(view.locator(".trim").nth(0)).toHaveAccessibleName("Start of what is kept of the clock");
   await expect(view.locator(".trim").nth(1)).toHaveAccessibleName("End of what is kept of the clock");
   await expect(view.locator('[part="row-handle"]').first()).toHaveAttribute("aria-label", "Height of the clock");
-  // The selection's event and the shape keep the recorded names; no shape fired.
+  // tickwave-select and the shape keep the recorded names; no shape fired.
   const selects = () => page.evaluate(() => (window as unknown as { selects: { edges: Record<string, number>; periods: { channel: string } }[] }).selects);
   await expect.poll(async () => (await selects()).length).toBeGreaterThan(0);
   const selected = (await selects()).at(-1)!;
@@ -202,7 +202,7 @@ test("the trim handles keep part of a channel, snapping to its edges, and Home a
   expect((await shape(view)).SWCLK.keep).toBeNull();
 });
 
-test("the first and last pixels of a row's data are the plot's: a click there places a cursor, a Shift-drag from there selects, and neither trims", async ({ page }) => {
+test("the first and last pixels of a row's data are the plot's: a click there places a cursor, a Shift-drag from there sets both, and neither trims", async ({ page }) => {
   const view = await ready(page);
   await settled(view);
   const [start, end] = [view.locator(".trim").nth(0), view.locator(".trim").nth(1)];
@@ -214,15 +214,48 @@ test("the first and last pixels of a row's data are the plot's: a click there pl
   await page.mouse.click(first, y);
   await page.mouse.click(last, y);
   expect(await marks()).toEqual([true, true]);
+  await page.keyboard.press("Escape");
+  expect(await marks()).toEqual([false, false]);
   await page.keyboard.down("Shift");
   await page.mouse.move(last, y);
   await page.mouse.down();
   await page.mouse.move(last - 200, y, { steps: 8 });
   await page.mouse.up();
   await page.keyboard.up("Shift");
-  await openList(view, "marks");
-  await expect(view.locator(".readout")).toContainText("Selection");
+  expect(await marks()).toEqual([true, true]);
   expect((await shape(view)).SWCLK.keep).toBeNull();
+});
+
+test("a trim handle held or with the focus says beside it what its channel keeps, clear of that, and nothing once it's let go", async ({ page }) => {
+  const view = await ready(page);
+  await show(view, 376_715_000, 376_725_000);
+  await setShape(view, { SWCLK: { offset: 0, keep: { from: 376_719_000, to: 376_721_000 } } });
+  const says = view.locator(".align-says");
+  await expect(view.locator(".trim").nth(0)).toBeVisible();
+  await expect(says).toHaveCount(0);
+  // Each end's stands on its own side of what is kept.
+  for (const [i, side] of [[0, "before"], [1, "after"]] as const) {
+    const handle = view.locator(".trim").nth(i);
+    const b = (await handle.boundingBox())!;
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await expect(says).toHaveText(/^376\.719000\sms to 376\.721000\sms$/);
+    await page.mouse.move(x - 40, y, { steps: 4 });
+    const { from, to } = (await shape(view)).SWCLK.keep!;
+    const ms = (t: number) => `${(t / 1e6).toFixed(6)}\u00a0ms`;
+    await expect(says).toHaveText(`${ms(from)} to ${ms(to)}`);
+    const [label, at] = [(await says.boundingBox())!, (await handle.boundingBox())!];
+    if (side === "before") expect(label.x + label.width).toBeLessThanOrEqual(at.x);
+    else expect(label.x).toBeGreaterThanOrEqual(at.x + at.width);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    // By key: the focus alone has it say so, and leaving takes it away.
+    await handle.focus();
+    await expect(says).toHaveText(/^376\.719000\sms to 376\.721000\sms$/);
+    await view.locator(".plot").focus();
+    await expect(says).toHaveCount(0);
+  }
 });
 
 test("under a finger, the bar at the plot's right end stays on the page, its line on the data's end, and trims", async ({ browser }) => {
@@ -256,25 +289,19 @@ test("under a finger, the bar at the plot's right end stays on the page, its lin
   await context.close();
 });
 
-test("Escape or Clear takes back the trim just made, by a drag let go of or still held or a run of keys, and a trim before it stays; once a cursor is placed they clear the marks instead", async ({ page }) => {
+test("Escape takes back the trim just made, by a drag let go of or still held or a run of keys, and a trim before it stays; once a cursor is placed it clears the marks instead", async ({ page }) => {
   const view = await ready(page);
   await show(view, 376_715_000, 376_725_000);
   const before = { from: 376_716_000, to: 376_724_000 };
   await setShape(view, { SWCLK: { offset: 0, keep: before } });
   const start = view.locator(".trim").nth(0);
-  const readout = view.locator(".readout");
   const keep = async () => (await shape(view)).SWCLK.keep;
-  const clear = readout.getByRole("button", { name: "Clear the trim of SWCLK" });
-  await expect(entry(view, "marks")).toHaveCount(0);
-  // A drag, and Clear beside what the channel keeps.
+  // A drag, and Escape on the plot.
   await drag(page, start, 150);
-  const kept = (await keep())!;
-  expect(kept.from).toBeGreaterThan(before.from);
-  await openList(view, "marks");
-  await expect(readout).toContainText(/SWCLK kept\s376\.71\d+\sms to 376\.724000\sms/);
-  await clear.click();
+  expect((await keep())!.from).toBeGreaterThan(before.from);
+  await view.locator(".plot").focus();
+  await page.keyboard.press("Escape");
   expect(await keep()).toEqual(before);
-  await expect(entry(view, "marks")).toHaveCount(0);
   // A run of keys, and Escape on the handle.
   await start.focus();
   for (const key of ["ArrowRight", "ArrowRight", "ArrowRight"]) await page.keyboard.press(key);
@@ -291,13 +318,14 @@ test("Escape or Clear takes back the trim just made, by a drag let go of or stil
   await page.mouse.move(b.x + 200, b.y + b.height / 2, { steps: 4 });
   await page.mouse.up();
   expect(await keep()).toEqual(before);
-  // A cursor placed after a trim: Clear is the cursor's, and the trim stays.
+  // A cursor placed after a trim: Escape is the cursor's, and the trim stays.
   await drag(page, start, 150);
   await page.mouse.click(b.x + 400, b.y + b.height / 2);
-  await openList(view, "marks");
-  await readout.getByRole("button", { name: "Clear the cursors and the selection" }).click();
+  await expect(flag(view, "a")).toBeVisible();
+  await expect(view.locator('[part~="foot"]')).not.toContainText(/Trim|A to B|At A/);
+  await page.keyboard.press("Escape");
   expect((await keep())!.from).toBeGreaterThan(before.from);
-  await expect(entry(view, "marks")).toHaveCount(0);
+  await expect(flag(view, "a")).toBeHidden();
 });
 
 test("a grip dragged slowly over seven rows takes its row to the last place, and the Tab order follows", async ({ page }) => {
@@ -496,7 +524,7 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await view.locator(".grip").nth(1).focus();
   await page.keyboard.press("ArrowUp");
   await expect(page.locator("#channels tr[data-source]").first()).toHaveAttribute("data-source", "digital_3_1");
-  // Every channel to the selection, each in its own time.
+  // Every channel to A to B, each in its own time.
   await show(view, 376_700_000, 376_760_000);
   const box = (await view.locator(".plot canvas").boundingBox())!;
   await page.mouse.move(box.x + box.width * 0.3, box.y + 12);
@@ -504,7 +532,7 @@ test("the Open page's table follows the view's moves, trims and order, the view 
   await page.mouse.move(box.x + box.width * 0.6, box.y + 12, { steps: 6 });
   await page.mouse.up();
   const sel = (await view.evaluate((v) => (v as unknown as { selection: { start: number; end: number } }).selection))!;
-  await fromPageMenu(page, "stage", "Trim every channel to the selection");
+  await fromMenu(view, "cursor-tools", "Keep only A to B of every channel");
   const s = await shape(view);
   expect(s.digital_3_0.keep).toEqual({ from: sel.start, to: sel.end });
   expect(s.digital_3_1.keep).toEqual({ from: sel.start + 40, to: sel.end + 40 });
@@ -715,7 +743,8 @@ test("a trim handle's drag starts the decode again once, at its let-go, and its 
   expect(await restarts(page), "once").toBe(4);
 });
 
-test("on the Open page, a kept span typed, trimming to the selection, and the span's fields emptied each start the decode again once", async ({ page }) => {
+test("on the Open page, a kept span typed, trimming to A to B, and the span's fields emptied each start the decode again once", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
   await countShapes(page);
   await page.goto("/dist/site/open.html");
   await page.locator("#folder").setInputFiles(join(DATA, "saleae/identify-swd"));
@@ -742,7 +771,7 @@ test("on the Open page, a kept span typed, trimming to the selection, and the sp
   await from.press("Tab");
   await expect.poll(() => restarts(page)).toBe(2);
   await selectOn(view, "swd/transfer/377095057");
-  // Every channel to a selection past the first transfers.
+  // Every channel to a stretch past the first transfers.
   await show(view, 377_000_000, 377_300_000);
   await view.locator(".plot").scrollIntoViewIfNeeded();
   const box = (await view.locator(".plot").boundingBox())!;
@@ -751,8 +780,7 @@ test("on the Open page, a kept span typed, trimming to the selection, and the sp
   await page.mouse.down();
   await page.mouse.move(await xOf(view, 377_290_000), axis, { steps: 6 });
   await page.mouse.up();
-  expect(await view.evaluate((v) => (v as unknown as { selection: unknown }).selection)).not.toBeNull();
-  await fromPageMenu(page, "stage", "Trim every channel to the selection");
+  await tool(view, "trim").click();
   await expect.poll(() => restarts(page)).toBe(3);
   await expect.poll(() => selectedItem(view)).toBeNull();
   await selectOn(view, "swd/transfer/377230978");

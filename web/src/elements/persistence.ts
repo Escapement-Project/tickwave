@@ -28,9 +28,8 @@ import { KEY_SWATCH, leastSpan } from "../render/plot.ts";
 import { clampRange, edgePlace, fitRange, type Rounded, type ScaleLimits, type ValueRange } from "../render/scale.ts";
 import { named, readingStep } from "../source.ts";
 import { browserKey } from "../keys.ts";
-import { DRAG_PX, type Loaded } from "./base.ts";
+import { DRAG_PX, TAP_AGAIN, type Loaded } from "./base.ts";
 import { held, lineOf } from "./dom.ts";
-import { item, TAP_AGAIN } from "./readout.ts";
 import { wholeMarks, wholeTicks, type Showing } from "./showing.ts";
 import { valueScale } from "./value-scale.ts";
 
@@ -881,7 +880,12 @@ export class PersistenceView {
     const sel = this.#plot.selection;
     const tick = (t: number | null) => (t === null ? null : Math.round(t));
     const said = readoutWords(tick(a), tick(b), sel && [Math.round(sel.start), Math.round(sel.end)], l.info.timebase, readingStep(l.info));
-    const lines = said.map((parts) => lineOf(parts.map(([name, value]) => item(name, value))));
+    const item = ([name, value]: readonly [string, string]) => {
+      const s = document.createElement("span");
+      s.append(`${name} `, Object.assign(document.createElement("span"), { className: "figures", textContent: value }));
+      return s;
+    };
+    const lines = said.map((parts) => lineOf(parts.map(item)));
     if (a !== null && b === null && this.#tapped) lines[0].append(" ", TAP_AGAIN);
     if (lines.length > 0) {
       const clear = Object.assign(document.createElement("button"), { type: "button", className: "clear", textContent: "Clear" });

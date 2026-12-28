@@ -176,8 +176,19 @@ export class RowsList {
     if (line) this.#scrollTo(line);
   }
 
+  /** Scrolls to the row `channel` is drawn in, an overlay's among them; to the first of a decoder
+   * that reads it, where it is folded away under one. */
+  bringChannel(channel: number): void {
+    const l = this.#host.plot.layout;
+    const own = l?.rows.find((r) => r.track.index === channel || r.overlay?.traces.some((t) => t.track.index === channel));
+    const name = this.#host.info()?.channels[channel].name;
+    const analyses = this.#host.analyses()?.analyses ?? [];
+    const row = own ?? l?.lines.find(({ row }) => "analysis" in row && analyses[row.analysis]?.inputs.some(([, on]) => on === name));
+    if (row) this.#scrollTo(row);
+  }
+
   /** Scrolls the rows, not the page, as far as shows the middle of `line`. */
-  #scrollTo(line: ListLine): void {
+  #scrollTo(line: { readonly top: number; readonly height: number }): void {
     const box = this.#host.plotBox.parentElement!;
     const [top, bottom] = [line.top - this.#host.plot.layout!.rowsTop, line.top + line.height - box.clientHeight];
     const middle = line.height / 2;
