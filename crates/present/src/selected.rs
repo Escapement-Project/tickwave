@@ -215,15 +215,16 @@ pub fn link_to(analyses: &[Panelled<'_>], a: usize, r: &Ref) -> (String, Option<
     }
 }
 
-/// A part's elements, where its field has a sequence of its name: each one's place, value, and
-/// time from the part's start, at most `ELEMENTS_AT_MOST`; and how many more it holds.
+/// A part's elements, where its field has a sequence of its name: what each is called, or its place
+/// where it has no name, its value, and its time from the part's start, at most `ELEMENTS_AT_MOST`;
+/// and how many more it holds.
 pub fn part_elements(
     schema: &Schema,
     map: &Mapping,
     timebase: Ratio,
     item: &Item,
     f: &Field,
-) -> (Vec<(usize, String, String)>, usize) {
+) -> (Vec<(String, String, String)>, usize) {
     let field = field_name(schema, item, f);
     let kind = schema.kind(item.id.kind);
     let Some((k, decl)) =
@@ -249,7 +250,9 @@ pub fn part_elements(
                 Some(span) => offset(span.start, e.at),
                 None => time(map, timebase, e.at),
             };
-            (n, value, at)
+            let name = decl.names.get(n);
+            let name = name.map_or_else(|| n.to_string(), |name| name.to_string());
+            (name, value, at)
         })
         .collect();
     (shown, all.len().saturating_sub(ELEMENTS_AT_MOST))
@@ -353,6 +356,10 @@ mod tests {
         let (elements, _) = part_elements(&wide, &map, ns, &i, &i.fields[0]);
         let values: Vec<&str> = elements.iter().map(|e| e.1.as_str()).collect();
         assert_eq!(values, ["A5", "1"], "several lines in hex");
+        wide.kinds[0].sequences[0].names = vec!["start".into()];
+        let (elements, _) = part_elements(&wide, &map, ns, &i, &i.fields[0]);
+        let names: Vec<&str> = elements.iter().map(|e| e.0.as_str()).collect();
+        assert_eq!(names, ["start", "1"], "its place where it has no name");
     }
 
     /// An item is cited by its analysis's id and read as by its name; a link to the analysis it is

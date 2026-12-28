@@ -14,6 +14,7 @@ use super::{Did, Inks};
 use crate::controls::region;
 use crate::decode::about::{About, Cell};
 use crate::draw::swatch;
+use crate::graph::overview::curves;
 use crate::keys::{self, KEYS};
 use crate::palette::mix;
 use crate::shelf::act::Act;
@@ -33,6 +34,8 @@ const ELEMENT: f32 = 30.0;
 /// The room over and under what a cell says, and between its two lines.
 const OVER: f32 = 7.0;
 const BETWEEN: f32 = 1.0;
+/// How tall the shape is that a cell opens into its elements by.
+const JOINT: f32 = 14.0;
 
 /// A cell to be laid out: its line, its stretch, and the width each of its texts takes, fullest
 /// first.
@@ -236,6 +239,8 @@ pub(super) struct Drawn {
     pub opened: f32,
     pub edges: Vec<Edge>,
     pub lit: Option<usize>,
+    /// Where across the card the open cell stands, where that is in sight.
+    open: Option<Rangef>,
 }
 
 /// The cells of the item `of`, whose stretch is `about.at`.
@@ -398,6 +403,7 @@ impl Cells<'_> {
             opened: 0.0,
             edges: Vec::new(),
             lit: None,
+            open: None,
         };
         let count = self.about.cells.len() + usize::from(laid.rest > 0.0);
         let mut to = new.then_some(0.0);
@@ -430,6 +436,7 @@ impl Cells<'_> {
                         over,
                         tops: &tops,
                         active: view.active.filter(|_| focused),
+                        opened: view.opened,
                     };
                     self.draw(place, &laid, (&mut drawn, &mut pressed));
                 });
@@ -444,8 +451,15 @@ impl Cells<'_> {
         let edge = Stroke::new(1.0, self.inks.p.rule);
         (ui.painter()).rect_stroke(rect, self.inks.corners, edge, StrokeKind::Inside);
         if let Some(cell) = view.opened.and_then(|k| self.about.cells.get(k)) {
-            let from = pos2(rect.left(), rect.bottom());
-            drawn.opened = self.elements(ui, (from, room), cell, heights);
+            let p = self.inks.p;
+            let joint = Rect::from_min_size(rect.left_bottom(), vec2(room, JOINT));
+            ui.painter().rect_filled(joint, 0.0, p.raised);
+            if let Some(open) = drawn.open {
+                let shape = curves(open, joint, joint.x_range(), (p.wash, p.ink_2));
+                ui.painter().extend(shape);
+            }
+            let tall = self.elements(ui, (joint.left_bottom(), room), cell, heights);
+            drawn.opened = JOINT + tall;
             drawn.tall += drawn.opened;
         }
         view.laid = Some(laid);
@@ -486,6 +500,9 @@ impl Cells<'_> {
                 *pressed = Some(i);
             }
             let x = rect.x_range().intersection(on.clip.x_range());
+            if on.opened == Some(i) && x.span() > 0.0 {
+                drawn.open = Some(x);
+            }
             if line == 0 && x.span() > 0.0 {
                 let at = cell.at.clone();
                 drawn.edges.push(Edge { x, at, cell: i });
@@ -524,7 +541,7 @@ impl Cells<'_> {
             false => p.raised,
         };
         painter.rect_filled(rect, 0.0, ground);
-        if r.hovered() || on.active == Some(i) {
+        if r.hovered() || on.active == Some(i) || on.opened == Some(i) {
             painter.rect_filled(rect, 0.0, p.wash);
         }
         let hair = Stroke::new(1.0, p.hair);
@@ -615,7 +632,8 @@ impl Cells<'_> {
         did.acts.push(Act::Bring(cell.at.clone()));
     }
 
-    /// The elements of `cell`'s sequence as a line, each over its number; how tall that is.
+    /// The elements of `cell`'s sequence as a line, each over its name or its number, on the ground of
+    /// the cell they are of; how tall that is.
     fn elements(
         &self,
         ui: &mut Ui,
@@ -625,12 +643,11 @@ impl Cells<'_> {
     ) -> f32 {
         let (p, inks) = (self.inks.p, self.inks);
         let more = (cell.rest > 0).then(|| format!("and {} more", grouped(cell.rest as u64)));
-        let widest = |font: &FontId, of: &dyn Fn(&(usize, String, String)) -> String| {
+        let widest = |font: &FontId, of: &dyn Fn(&(String, String, String)) -> String| {
             let all = cell.elements.iter().map(of);
             all.map(|t| self.wide(ui, &t, font)).fold(0.0, f32::max)
         };
-        let one =
-            widest(&inks.value, &|e| e.1.clone()).max(widest(&inks.name, &|e| e.0.to_string()));
+        let one = widest(&inks.value, &|e| e.1.clone()).max(widest(&inks.name, &|e| e.0.clone()));
         let last = (more.as_ref()).map_or(0.0, |m| self.wide(ui, m, &inks.name) + PAD);
         let n = cell.elements.len() as f32;
         let one = ((room - last) / n).max((one + PLAIN).max(ELEMENT));
@@ -644,7 +661,8 @@ impl Cells<'_> {
         let rect = Rect::from_min_size(at, vec2(room, tall + bar));
         let name = format!("{}, one by one", cell.cell.name);
         let inner = &mut crate::shelf::within(ui, rect, "elements");
-        inner.painter().rect_filled(rect, 0.0, p.surface);
+        inner.painter().rect_filled(rect, 0.0, p.raised);
+        inner.painter().rect_filled(rect, 0.0, p.wash);
         let hair = Stroke::new(1.0, p.hair);
         let scroll = ScrollArea::horizontal()
             .auto_shrink(false)
@@ -657,7 +675,7 @@ impl Cells<'_> {
             let from = (seen.left() / one) as usize;
             let to = (seen.right() / one).ceil() as usize;
             let shown = cell.elements.iter().enumerate().take(to).skip(from);
-            for (k, (number, value, when)) in shown {
+            for (k, (name, value, when)) in shown {
                 let left = all.left() + k as f32 * one;
                 let rect = Rect::from_x_y_ranges(left..=left + one, all.y_range());
                 let painter = ui.painter();
@@ -667,14 +685,7 @@ impl Cells<'_> {
                 let top = pos2(rect.center().x, rect.top() + OVER / 2.0);
                 let value = painter.text(top, Align2::CENTER_TOP, value, inks.value.clone(), p.ink);
                 let under = pos2(rect.center().x, value.bottom() + BETWEEN);
-                let number = number.to_string();
-                painter.text(
-                    under,
-                    Align2::CENTER_TOP,
-                    number,
-                    inks.name.clone(),
-                    p.ink_2,
-                );
+                painter.text(under, Align2::CENTER_TOP, name, inks.name.clone(), p.ink_2);
                 ui.interact(rect, r.id.with(k), Sense::hover())
                     .on_hover_text(when);
             }
@@ -729,6 +740,8 @@ struct On<'u> {
     tops: &'u [f32],
     /// The one the keys are at.
     active: Option<usize>,
+    /// The one whose sequence is open.
+    opened: Option<usize>,
 }
 
 impl On<'_> {
