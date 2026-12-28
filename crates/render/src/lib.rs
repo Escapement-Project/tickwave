@@ -1059,6 +1059,15 @@ pub fn render(
     render_with(rec, ask, decode, cancel, progress)
 }
 
+/// Whether `line` is a row of a decoder's that isn't the one that stands for it, and `answers` have
+/// nothing for it.
+fn is_empty(line: &Line, answers: &[decoded::Answer]) -> bool {
+    match line.is {
+        Is::Items { analysis, row } => !line.lead && answers[analysis].is_empty(row),
+        _ => false,
+    }
+}
+
 /// `render`, with the rows of `decode`, bound over `rec`, in place of a decode `Ask::decoders`
 /// binds: for a caller that finds a decoded item's span in the decode before it asks. Its pass
 /// runs to its end first where it hasn't. A decode bound over another recording, even one of the
@@ -1108,12 +1117,7 @@ pub fn render_with(
     };
     let answers = decode.as_mut().map(|d| d.answers(&v, &text, cancel));
     let answers = answers.transpose()?.unwrap_or_default();
-    lines.retain(|line| match line.is {
-        Is::Items { analysis, row } => {
-            line.lead || ask.as_window || !answers[analysis].is_empty(row)
-        }
-        _ => true,
-    });
+    lines.retain(|line| ask.as_window || !is_empty(line, &answers));
     let aliases = decode
         .as_ref()
         .map(decoded::Decode::aliases)
@@ -1123,18 +1127,17 @@ pub fn render_with(
         (ask.channels.iter()).filter_map(|&c| rec.channels().get(c).map(|i| i.name.clone()));
     let of = ask.of.as_ref();
     let lane = notes::lay_out(rec, of, shown.collect(), &window, &across, &aliases, &text)?;
-    let flags = if ask.cursors == [None, None] {
-        0.0
-    } else {
-        cursors::BAND
-    };
     let height = |line: &Line| match line.is {
         Is::Planned(p) => planned[p].height(infos, &drivers, &ask.heights),
         Is::Lengths(_) => lengths::ROW,
         Is::Items { analysis, row } => answers[analysis].height(row, line.lead),
         Is::Bits { .. } => decoded::Answer::BITS,
     };
-    let l = across.listed(flags, lane.height(), lines.iter().map(height));
+    let l = across.listed(
+        cursors::height(&ask.cursors),
+        lane.height(),
+        lines.iter().map(height),
+    );
     let v = View {
         layout: &l,
         window: &window,

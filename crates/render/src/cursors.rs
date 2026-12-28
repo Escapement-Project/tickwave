@@ -11,13 +11,21 @@ use crate::text::{Face, Text};
 
 /// The band over the axis that the flags stand in, and a flag's height and the room about its words,
 /// in CSS px.
-pub(crate) const BAND: f64 = 22.0;
+const BAND: f64 = 22.0;
 const FLAG: f64 = 18.0;
 const PAD: f64 = 6.0;
 /// How far two flags stay apart, and the length between them from each.
 const APART: f64 = 2.0;
 const CLEAR: f64 = 8.0;
 const DELTA: &str = "\u{394}";
+
+/// How much room `cursors` take over the axis.
+pub(crate) fn height(cursors: &[Option<i64>; 2]) -> f64 {
+    match cursors {
+        [None, None] => 0.0,
+        _ => BAND,
+    }
+}
 
 /// Cursors at two ticks, or at one. The times are said in a `clock`'s: the recording's ticks a second,
 /// and the ticks its sources tell apart.
