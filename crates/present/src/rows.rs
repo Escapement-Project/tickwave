@@ -2,6 +2,16 @@
 //! decoders with the wires they read. Decoders that share a wire stand as one group under one set
 //! of wires. The web's (`web/src/rows.ts`) is held to the same table, testdata/view/rows.json.
 
+use escapement_tickwave_decode::Schema;
+
+/// Which of `schema`'s bits rows draws the parts and bits of the items in its row `row`
+/// (`Analysis::bits`). None too for a row of summaries that hold none, such as a clock's bursts.
+pub fn bits_row(schema: &Schema, row: usize) -> Option<usize> {
+    let mut kinds = schema.kinds.iter().filter(|k| k.row == row);
+    let bare = kinds.all(|k| k.summary && k.sequences.is_empty());
+    schema.bits_row(row).filter(|_| !bare)
+}
+
 /// What the rows are laid out by, of an analysis.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Analysis {
@@ -220,6 +230,22 @@ fn cited(
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    /// A clock's bursts hold nothing to draw under them, and what a UART measured of the rate isn't
+    /// among its bytes. SPI names a row for each of its lines.
+    #[test]
+    fn only_rows_with_something_in_them_have_a_bits_row() {
+        let registry = escapement_tickwave_decoders::recipe::registry();
+        let rows = |decoder: &str| -> Vec<Option<usize>> {
+            let entry = registry.find(decoder, 1).unwrap();
+            let schema = &entry.definition().schema;
+            let rows = schema.kinds.iter().map(|k| k.row + 1).max().unwrap();
+            (0..rows).map(|row| bits_row(schema, row)).collect()
+        };
+        assert_eq!(rows("clock"), [None, None]);
+        assert_eq!(rows("uart"), [None, Some(0), Some(0)]);
+        assert_eq!(rows("spi"), [None, Some(0), Some(1), None, None]);
+    }
 
     fn places(v: &Value) -> Vec<usize> {
         let all = v.as_array().into_iter().flatten();

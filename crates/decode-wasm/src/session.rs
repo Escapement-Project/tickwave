@@ -2235,7 +2235,7 @@ fn listed(schema: &Schema, wire: bool) -> (Vec<Json>, usize) {
     rows.dedup();
     let lead = rows.iter().position(|(row, ..)| *row == schema.lead);
     let row = |&(row, start, lanes): &(usize, usize, usize)| {
-        let bits = schema.bits_row(row).filter(|_| wire);
+        let bits = escapement_tickwave_present::rows::bits_row(schema, row).filter(|_| wire);
         json!([start, lanes, schema.rows.get(row), bits])
     };
     (rows.iter().map(row).collect(), lead.unwrap_or(0))
