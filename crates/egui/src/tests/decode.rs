@@ -2,6 +2,7 @@
 //! a zoomed-in one draws, letting go of the file and taking it again, and the widget over a
 //! graph, on tickwave's own SWD capture.
 
+mod card;
 mod find;
 mod hosted;
 mod later;
@@ -1024,16 +1025,14 @@ fn the_shelf_times_each_analysis_s_items_by_its_own_map() {
     };
     assert_eq!((item.start, item.end), (6_010, Some(17_510)), "the item");
     let (own, first) = ("12.020\u{a0}µs", "6.010\u{a0}µs");
+    let long = ["23.000\u{a0}µs", "11.500\u{a0}µs"];
     h.state_mut().decoded.chosen.selected = Some((1, item.id));
     h.state_mut().shelf.show_item();
     h.run_steps(3);
     let shown = |h: &Harness<'_, Two>, label: &str| h.query_by_label(label).is_some();
     assert_eq!(
-        (
-            shown(&h, &format!("{own} for 23.000\u{a0}µs")),
-            shown(&h, &format!("{first} for 11.500\u{a0}µs"))
-        ),
-        (true, false),
+        [own, long[0], first, long[1]].map(|says| shown(&h, says)),
+        [true, true, false, false],
         "the selected item's time, by the item's own map and by the first analysis's"
     );
     h.state_mut()
@@ -1076,8 +1075,8 @@ struct Citing {
     lanes: Vec<usize>,
 }
 
-/// The shelf cites an item by its analysis's id, as the recipe names it, not by the label its
-/// track shows: where the item stands, and in what its copies put on the clipboard.
+/// An item is cited by its analysis's id, as the recipe names it, not by the label its track
+/// shows: in the menu its card asks the host for, and in its text.
 #[test]
 fn an_analysis_labelled_apart_from_its_id_is_cited_by_its_id() {
     use egui_kittest::kittest::Queryable;
@@ -1092,7 +1091,6 @@ fn an_analysis_labelled_apart_from_its_id_is_cited_by_its_id() {
     decoded.chosen.selected = Some((0, item.id));
     let mut shelf = ShelfState::default();
     shelf.show_item();
-    shelf.enable_export(true);
     let mut h = Harness::builder()
         .with_size(egui::vec2(1400.0, 700.0))
         .build_ui_state(
@@ -1136,33 +1134,31 @@ fn an_analysis_labelled_apart_from_its_id_is_cited_by_its_id() {
     }
     h.run_steps(3);
     assert!(cite.starts_with("wire/transfer/"), "{cite}");
-    h.get_by_label(&cite);
     assert!(
         h.query_by_label_contains("SWD/").is_none(),
         "cited by its label"
     );
-    let copied = |h: &Harness<'_, Citing>| {
-        (h.output().platform_output.commands.iter()).find_map(|c| match c {
-            egui::OutputCommand::CopyText(t) => Some(t.clone()),
-            _ => None,
-        })
-    };
-    super::from_menu(&mut h, "Copy the citation");
-    assert_eq!(copied(&h).as_ref(), Some(&cite), "the citation copied");
-    super::from_menu(&mut h, "Copy as text");
-    let text = copied(&h).unwrap();
-    assert!(
-        text.lines().any(|l| l == cite),
-        "the item copied as text: {text}"
-    );
-    assert!(!text.contains("SWD/"), "the item copied as text: {text}");
-    super::from_menu(&mut h, "Save item as text…");
-    let export = h.state_mut().shelf.take_export().unwrap();
+    let heading = (h.get_by_role(egui::accesskit::Role::Heading)).rect();
+    h.hover_at(heading.center());
+    h.step();
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: heading.center(),
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    h.step();
+    let menu = h.state_mut().decoded.take_menu().expect("asked for");
+    assert_eq!(menu.item.citation, cite);
+    let export = h.state().decoded.item_text().unwrap();
+    assert!(export.text.lines().any(|l| l == cite), "{}", export.text);
+    assert!(!export.text.contains("SWD/"), "{}", export.text);
     assert_eq!(
         export.filename, "wire-item.txt",
         "named by its id, not its label"
     );
-    assert_eq!(export.text, text);
 }
 
 /// Pictures of the decoded graph: SWD and ADIv5 under SWCLK and SWDIO, zoomed in to the first
@@ -2341,7 +2337,7 @@ fn a_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     );
     // Next: the fifth transfer, past the window, in the middle of one as wide, drawn in the
     // frame that took the press.
-    h.get_by_label("next transfer \u{25b8}").click();
+    h.get_by_label("Next transfer").click();
     h.step();
     let (start5, end5, fifth) = transfers[4];
     assert_eq!(h.state().decoded.chosen.selected, Some((0, fifth)));
@@ -2351,14 +2347,15 @@ fn a_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     assert_eq!(h.state().state.window, Window::At(moved.clone()));
     assert_eq!(moved.end - moved.start, window.end - window.start);
     // Previous: the fourth, wherever that leaves it.
-    h.get_by_label("\u{25c2} previous transfer").click();
+    h.get_by_label("Previous transfer").click();
     h.run_steps(3);
     assert_eq!(h.state().decoded.chosen.selected, Some((0, cut)));
     let back = crate::decode::bring(&moved, start..end).unwrap_or(moved);
     assert_eq!(h.state().state.window, Window::At(back));
-    // Zoom to it: the fourth with a quarter of its length either side.
-    super::from_menu(&mut h, "Zoom to it");
-    h.run_steps(1);
+    // A press on when it starts: the fourth with a quarter of its length either side.
+    let (ms, ns) = (start / 1_000_000, start % 1_000_000);
+    h.get_by_label(&format!("{ms}.{ns:06}\u{a0}ms")).click();
+    h.run_steps(2);
     let length = end - start;
     let quarter = length / 4;
     assert_eq!(
@@ -2367,8 +2364,8 @@ fn a_step_brings_its_item_into_view_and_a_track_click_moves_nothing() {
     );
 }
 
-/// Escape in the shelf gives the plot the focus: from a button, and from the list with a row
-/// clicked. With a menu of the shelf's open, it closes the menu alone.
+/// Escape in the shelf gives the plot the focus: from a button, from the list with a row clicked,
+/// and from the item's card.
 #[test]
 fn escape_in_the_shelf_gives_the_plot_the_focus() {
     use egui::accesskit::Role;
@@ -2402,32 +2399,12 @@ fn escape_in_the_shelf_gives_the_plot_the_focus() {
     );
     escape(&mut h);
     assert!(plot(&h), "from the list");
-    // The item's menu, opened from the keys: Escape closes it, and the plot is left alone.
-    let menu = "More for the selected item";
-    h.get_by_label(menu).focus();
+    // From an item's card too.
+    h.get_by_label("Next transfer").focus();
     h.run_steps(2);
-    h.key_press(egui::Key::Enter);
-    h.run_steps(2);
-    h.get_by_label("Copy as text");
+    assert!(!plot(&h));
     escape(&mut h);
-    assert!(
-        h.query_by_label("Copy as text").is_none(),
-        "the menu closed"
-    );
-    assert!(!plot(&h), "the menu alone");
-    // An item taken by the keys closes it too.
-    h.get_by_label(menu).focus();
-    h.run_steps(2);
-    h.key_press(egui::Key::Enter);
-    h.run_steps(2);
-    h.get_by_label("Copy as text").focus();
-    h.run_steps(2);
-    h.key_press(egui::Key::Enter);
-    h.run_steps(2);
-    assert!(
-        h.query_by_label("Copy as text").is_none(),
-        "the menu closed as the item was copied"
-    );
+    assert!(plot(&h), "from the item");
 }
 
 /// Enter in a list with no row marked takes its first.
@@ -2652,8 +2629,8 @@ fn the_shelfs_next_looks_past_the_window_and_centres_what_it_finds() {
     let window = from.1.start - 5_000..from.1.end + 5_000;
     let mut h = stepping(&rec, window.clone());
     select(&mut h, from.0);
-    assert!(enabled(&h, "next transfer \u{25b8}"));
-    h.get_by_label("next transfer \u{25b8}").click();
+    assert!(enabled(&h, "Next transfer"));
+    h.get_by_label("Next transfer").click();
     frames_until(&mut h, "the next transfer", |v| {
         v.decoded.chosen.selected != Some((0, from.0))
     });
@@ -2677,7 +2654,7 @@ fn a_step_shows_its_item_where_no_shelf_is_open_or_the_list_has_all_of_it() {
     let widest = (0..transfers.len() - 1)
         .max_by_key(|&i| transfers[i + 1].1.start - transfers[i].1.start)
         .unwrap();
-    let shown = "next transfer \u{25b8}";
+    let shown = "Next transfer";
     for past in [false, true] {
         for shut in [true, false] {
             let case = format!("past the window {past}, the shelf shut {shut}");
@@ -2729,7 +2706,7 @@ fn a_look_past_the_window_that_finds_none_puts_it_back_and_says_so() {
     let window = 377_102_500..377_110_000;
     let mut h = stepping(&rec, window.clone());
     select(&mut h, first.0);
-    let previous = "\u{25c2} previous ack";
+    let previous = "Previous ack";
     assert!(can(&h, Step::Previous) && enabled(&h, previous));
     h.get_by_label(previous).click();
     let words = "No previous ack found past this one";
@@ -2756,7 +2733,7 @@ fn a_look_past_the_window_that_finds_none_puts_it_back_and_says_so() {
     h.run_steps(2);
     assert!(!can(&h, Step::Previous));
     assert!(!enabled(&h, previous));
-    assert!(can(&h, Step::Next) && enabled(&h, "next ack \u{25b8}"));
+    assert!(can(&h, Step::Next) && enabled(&h, "Next ack"));
     // Another item, then the ack again: previous may look once more.
     h.state_mut().state.window = Window::At(request.1.start - 1_000..window.end);
     select(&mut h, request.0);
@@ -2777,14 +2754,15 @@ fn moving_the_window_or_selecting_ends_a_look_past_it_where_it_is() {
         Selects,
     }
     let rec = open();
-    let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
-    let i = (0..transfers.len() - 1)
-        .max_by_key(|&i| transfers[i + 1].1.start - transfers[i].1.start)
+    // The ack before the longest pause: what is decoded round one selected ends in it.
+    let acks = of_kind(escapement_tickwave_decoders::swd::ACK_PART);
+    let i = (0..acks.len() - 1)
+        .max_by_key(|&i| acks[i + 1].1.start - acks[i].1.start)
         .unwrap();
-    let from = transfers[i].clone();
-    let window = from.1.start - 5_000..from.1.end + 5_000;
+    let from = acks[i].clone();
+    let window = from.1.start - 25_000..from.1.end + 25_000;
     let mut h = stepping(&rec, window.clone());
-    let words = "No next transfer found past this one";
+    let words = "No next ack found past this one";
     for end in [End::Reader, End::Host, End::Selects] {
         // The look's first window, drawn, the decode not yet settled on it. The worker may settle
         // before that frame, and the look is over: it looks again.
@@ -2823,8 +2801,8 @@ fn moving_the_window_or_selecting_ends_a_look_past_it_where_it_is() {
                 from.0
             }
             End::Selects => {
-                h.state_mut().decoded.chosen.selected = Some((0, transfers[0].0));
-                transfers[0].0
+                h.state_mut().decoded.chosen.selected = Some((0, acks[0].0));
+                acks[0].0
             }
         };
         h.step();
@@ -3078,8 +3056,9 @@ fn zoomed_out_the_sessions_track_draws_the_session_from_the_pass_and_a_click_sel
     }
     assert_eq!(h.state().decoded.chosen.selected, Some((1, session.2)));
     h.run_steps(2);
-    // The shelf's line under the heading.
-    h.get_by_label("377.094557\u{a0}ms for 12.664572\u{a0}ms");
+    // When it was, as its card has it.
+    h.get_by_label("377.094557\u{a0}ms");
+    h.get_by_label("12.664572\u{a0}ms");
 }
 
 /// A decode under a graph with the shelf under it, and the host's menu under them: a setting
@@ -3101,6 +3080,8 @@ struct Configuring {
     add: bool,
     /// The graph's `names`.
     names: Vec<(usize, &'static str)>,
+    /// The analog channels it draws over its lanes.
+    traces: Vec<crate::TraceState>,
     /// Where a menu lies over the graph.
     covered: Option<egui::Rect>,
 }
@@ -3133,7 +3114,7 @@ fn configured_on(
         .build_ui_state(
             |ui, v: &mut Configuring| {
                 let palette = palette();
-                let mut g = Graph::lanes_only(&v.viewer, &mut v.state, &palette)
+                let mut g = Graph::traces(&v.viewer, &mut v.state, &palette, &mut v.traces)
                     .lanes(&v.lanes)
                     .names(&v.names)
                     .motion(v.motion)
@@ -3174,6 +3155,7 @@ fn configured_on(
                 motion: true,
                 add: false,
                 names: vec![],
+                traces: vec![],
                 covered: None,
             },
         )
@@ -3977,7 +3959,9 @@ fn an_item_its_track_marks_says_why_and_a_list_keeps_to_the_marked_ones() {
     h.state_mut().decoded.chosen.selected = Some((1, Id::new(KindId(4), 378_858_521)));
     h.state_mut().shelf.show_item();
     h.run_steps(3);
-    h.get_by_label("AP read 0x00 0x00080027");
+    let heading = h.get_by_role(egui::accesskit::Role::Heading);
+    let heading = egui_kittest::kittest::NodeT::accesskit_node(&heading).label();
+    assert_eq!(heading.as_deref(), Some("AP read 0x00 0x00080027"));
     assert!(
         h.query_all_by_label_contains("Marked on its track: ")
             .count()
@@ -5699,15 +5683,30 @@ const UART_END: i64 = 2_700_000;
 /// A UART's two lines at 115,200 baud, 8 data bits, no parity and 1 stop bit, on 1 ns ticks: TX's
 /// text, `tx`, from 100 µs on, and RX's from 1.5 ms; the recording ends at `end`.
 fn uart_lines(tx: &str, end: i64) -> Vec<u8> {
+    uart_sent([(100_000, tx), (1_500_000, RX.0)], end)
+}
+
+/// `uart_lines`, each line's text sent from the tick beside it on.
+fn uart_sent(sent: [(i64, &str); 2], end: i64) -> Vec<u8> {
+    lines_and_supply(&["TX", "RX"], &sent, &[], end)
+}
+
+/// `lines` with the text that each sends from a time on, as `uart_sent`, and a voltage of `supply`
+/// from the start to `end`, where that has samples.
+fn lines_and_supply(lines: &[&str], sent: &[(i64, &str)], supply: &[f32], end: i64) -> Vec<u8> {
     use escapement_tickwave_format::header::{
-        Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
+        AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, SourceFormat, SourceHeader,
     };
     use escapement_tickwave_format::model::Ratio;
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
     let timebase = Ratio::integer(1_000_000_000).unwrap();
-    let channels = ["TX", "RX"]
-        .map(|n| DeclaredChannel::new(n.into(), DeclaredKind::digital(true)))
-        .to_vec();
+    let line = |n: &&str| DeclaredChannel::new((*n).into(), DeclaredKind::digital(true));
+    let mut channels: Vec<_> = lines.iter().map(line).collect();
+    if !supply.is_empty() {
+        let every = Ratio::integer(end as u64 / supply.len() as u64).unwrap();
+        let kind = DeclaredKind::analog("V".into(), every, AnalogCoding::F32);
+        channels.push(DeclaredChannel::new("3V3".into(), kind));
+    }
     let source = SourceHeader::new(SourceFormat::Other("t".into()), timebase);
     let mut w = Writer::new(
         Declaration::new(timebase, channels, vec![source]),
@@ -5715,7 +5714,7 @@ fn uart_lines(tx: &str, end: i64) -> Vec<u8> {
     )
     .unwrap();
     let mut edges = vec![];
-    for (c, from, text) in [(0, 100_000, tx), (1, 1_500_000, RX.0)] {
+    for (c, &(from, text)) in sent.iter().enumerate() {
         // Each byte's start bit, its data from the least significant bit on, and its stop bit.
         let frames = text.bytes().map(|b| u16::from(b) << 1 | 1 << 9);
         let bits = frames.flat_map(|f| (0..10).map(move |k| f >> k & 1 == 1));
@@ -5731,8 +5730,15 @@ fn uart_lines(tx: &str, end: i64) -> Vec<u8> {
     for (t, c) in edges {
         w.edge(c, t).unwrap();
     }
+    if !supply.is_empty() {
+        w.run(lines.len(), 0, 0).unwrap();
+    }
+    for &v in supply {
+        w.sample(lines.len(), v).unwrap();
+    }
     let mut file = w.take_output();
-    file.extend(w.finish(end, &[end; 2], Finish::default()).unwrap().tail);
+    let ends = vec![end; lines.len()];
+    file.extend(w.finish(end, &ends, Finish::default()).unwrap().tail);
     file
 }
 
@@ -5934,7 +5940,7 @@ fn a_list_reads_all_the_text_whose_items_the_track_only_counts() {
     super::click(&mut h, at);
     h.run_steps(5);
     assert!(h.state().decoded.chosen.selected.is_some());
-    h.get_by_label("next byte \u{25b8}");
+    h.get_by_label("Next byte");
 }
 
 /// The preset of a UART's two directions: its form starts each on the channel of its name, and
@@ -6122,11 +6128,9 @@ fn an_item_off_screen_stays_in_selected_and_a_step_goes_on_from_it() {
     let rec = open();
     let transfers = of_kind(escapement_tickwave_decoders::swd::TRANSFER);
     let around = |i: usize| transfers[i].1.start - 5_000..transfers[i].1.end + 5_000;
-    let (near, far) = (2, transfers.len() / 2);
-    for (label, to) in [
-        ("next transfer \u{25b8}", near + 1),
-        ("\u{25c2} previous transfer", near - 1),
-    ] {
+    // Past what is decoded round an item selected for a while.
+    let (near, far) = (2, transfers.len() - 3);
+    for (label, to) in [("Next transfer", near + 1), ("Previous transfer", near - 1)] {
         let mut h = stepping(&rec, around(near));
         select(&mut h, transfers[near].0);
         let selected = h.state().decode.selected(&h.state().decoded);
@@ -6136,7 +6140,6 @@ fn an_item_off_screen_stays_in_selected_and_a_step_goes_on_from_it() {
             "the window's decode holds it no more"
         );
         assert_eq!(h.state().decode.selected(&h.state().decoded), selected);
-        h.get_by_label(&selected.unwrap().citation);
         assert!(enabled(&h, label));
         h.get_by_label(label).click();
         frames_until(&mut h, label, |v| {

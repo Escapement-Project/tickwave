@@ -58,7 +58,9 @@ pub(super) fn list(
     let mut traces = std::mem::take(&mut state.traces);
     let mut find = std::mem::take(&mut state.find);
     let focus = std::mem::take(&mut find.focus);
-    let step = step.or_else(|| asked(ui, &mut find, &mut view));
+    // The find's Enter goes into its list; N and P go on from what is selected.
+    let step =
+        (step.map(|next| (next, false))).or_else(|| Some((asked(ui, &mut find, &mut view)?, true)));
     let body = source::body(state, &find, scene, (open, true));
     let marks = marks(state, &find, scene, open, &body);
     let lane = analysis(open, scene);
@@ -82,9 +84,10 @@ pub(super) fn list(
         on,
         more: body.done.is_some(),
     });
-    if let (Some(next), Some(boxed)) = (step, &boxed) {
-        boxed.step(&mut view, scene, next, did);
+    if let (Some(step), Some(boxed)) = (step, &boxed) {
+        boxed.step(&mut view, scene, step, did);
     }
+    let listed = (boxed.as_ref()).and_then(|b| Some((b.rows.place(b.on?)?, b.rows.len())));
     let mut needs = 0.0;
     let mut typed = find.typed.clone();
     let mut focused = find.focused;
@@ -121,9 +124,8 @@ pub(super) fn list(
     }
     (find.typed, find.focused) = (typed, focused);
     (state.view, state.traces, state.find) = (view, traces, find);
-    if let Some(marks) = marks {
-        state.marks = marks;
-    }
+    state.listed = listed;
+    state.marks = marks.unwrap_or_else(|| std::mem::take(&mut state.marks));
     needs
 }
 

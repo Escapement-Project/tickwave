@@ -130,7 +130,7 @@ fn a_step_goes_on_while_no_shelf_shows() {
     assert_eq!(v.decoded.chosen.selected, Some((0, transfers[1].0)));
     h.step();
     assert!(h.state().shelf.shows(), "a step goes to an item");
-    assert!(h.query_by_label("next transfer \u{25b8}").is_some());
+    assert!(h.query_by_label("Next transfer").is_some());
 }
 
 /// The host is asked for the row of an item gone to once the shelf is as tall as the item makes it,

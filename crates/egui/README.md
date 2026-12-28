@@ -955,21 +955,34 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
 - **The find** looks through every decoder's items, the notes and the channels' names, and lists what it
   finds in time order. A time typed there, such as "260.3 ms", is somewhere to go, and so is an item's
   citation.
-- **The item selected**, in full: its label, time, duration where known, status, fields,
-  spanned fields as sections that open to their bits, the values it couldn't know and why, its
-  links, each named by its item ("the SWD transfer Read AP 0x0C: OK") with its citation on hover,
-  and among them the items stacked on it that read it, by title, each selecting its item; for an
-  item its row marks, why, in the ink it marks it with. Previous and next step through its kind
-  as `Decode::step` does (below), and an item off screen comes into view, keeping the window's
-  span. Its ⋯ menu copies its citation, or what is shown of it as text, to the clipboard, and Zoom to it fits
-  the window to the item with a quarter of its length either side, no closer than the closest zoom
-  and inside the recording, eased as a zoom step is.
+- **The item selected** has a card. At its left are its label, its start and length, its place among its
+  like, what it is part of, and what can be done with it. Beside them are its parts as cells, in the order
+  they came, each as wide as it lasted but never narrower than its words. Lines join them to the item's
+  place on the plot, and the cell under the pointer shows its own stretch there. A press on a cell goes to
+  the part it stands for, or brings its stretch into view and opens what it holds, such as a word's bits.
+  Under the cells are its other fields, the notes within it, why its row marks it, the values it couldn't
+  know and why, its links, each named by its item ("the SWD transfer Read AP 0x0C: OK") with its citation
+  on hover, and the items stacked on it that read it. Links and readers select their item.
+- **At the same moment**, on the card, draws what else happened around the item over one stretch of time:
+  the wires its decoder reads, the analog channels, and what each other decoder found. Around an item that
+  went wrong the stretch is longer, and the wires come last. Once an item has been selected for 0.15 s, the
+  decoders on other wires decode that stretch, unless it holds more than a window may.
+- **The card's arrows** go through the open list where the item is one of its rows, and otherwise through
+  its kind as `Decode::step` does (below). An item off screen comes into view, keeping the window's span.
+  The pin keeps a card beside the next one's.
+
+A right click on the card's heading asks for the same menu as one on the item's box
+(`DecodeState::take_menu`). For its entries, `DecodeState::item_text` gives the item as text, and
+`DecodeState::frame_item` fits the window to it with a quarter of its length either side, no closer than the
+closest zoom and inside the recording, eased as a zoom step is. With `Shelf::measures`, the card has a
+button to put your cursors on the item's ends (`Asks::measure`), and where notes can be written, one for a
+note about it (`Asks::note_item`).
 
 Where you turn saving on (`ShelfState::enable_export`), what copies can be saved too, for you to write
 where the reader picks (`ShelfState::take_export`), offering a name after the analysis's id, as the web
 viewer names its downloads: a list's rows as `swd.tsv`, the lines of text as `mem.txt`, with the kind after
-the id where the analysis has several, the selected item as `swd-item.txt`. An analysis with no id gives
-`items.tsv`, `text.txt` and `item.txt`.
+the id where the analysis has several. An analysis with no id gives `items.tsv` and `text.txt`. For a menu of
+yours that saves the selected item as text, `ShelfState::save` takes what `DecodeState::item_text` gives.
 
 `/` opens the find with the caret in it, and N and P go to the next row of the open list and the one before.
 All three work wherever the focus is but in a field. A list is one Tab stop: ↑ ↓ Page Up Page Down Home End

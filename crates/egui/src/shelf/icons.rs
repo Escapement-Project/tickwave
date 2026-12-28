@@ -1,6 +1,9 @@
 //! The shelf's and the foot's drawings: strokes the painter draws, so that no font has to hold them.
 
-use egui::{Button, Color32, Painter, Pos2, Response, Shape, Stroke, Ui, Vec2, pos2, vec2};
+use egui::{
+    Align2, Button, Color32, Id, Painter, Pos2, Response, Role, Sense, Shape, Stroke, StrokeKind,
+    Ui, Vec2, WidgetInfo, pos2, vec2,
+};
 
 use crate::modal::button_height;
 use crate::palette::Palette;
@@ -22,6 +25,13 @@ pub(super) enum Mark {
     Shut,
     /// A decoder that stopped.
     Stop,
+    /// To the one before, and the next.
+    Before,
+    After,
+    /// To what an item is part of.
+    Up,
+    /// Kept beside the next.
+    Pin,
 }
 
 /// The side of the square a drawing is given in.
@@ -89,6 +99,24 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
             &[[2.5, 13.5], [13.5, 13.5]],
         ],
         Mark::Stop => &[&[[5.0, 8.0], [11.0, 8.0]]],
+        Mark::Before => &[&[[10.0, 3.5], [5.5, 8.0], [10.0, 12.5]]],
+        Mark::After => &[&[[6.0, 3.5], [10.5, 8.0], [6.0, 12.5]]],
+        Mark::Up => &[
+            &[[8.0, 13.5], [8.0, 3.0]],
+            &[[4.0, 7.0], [8.0, 3.0], [12.0, 7.0]],
+        ],
+        Mark::Pin => &[
+            &[[5.0, 2.5], [11.0, 2.5]],
+            &[
+                [6.3, 2.5],
+                [6.3, 6.5],
+                [4.0, 9.5],
+                [12.0, 9.5],
+                [9.7, 6.5],
+                [9.7, 2.5],
+            ],
+            &[[8.0, 9.5], [8.0, 14.0]],
+        ],
     }
 }
 
@@ -116,12 +144,72 @@ pub(super) const ROOM: f32 = SIDE;
 
 /// A button that is `mark` alone, called `name`.
 pub(super) fn button(ui: &mut Ui, p: &Palette, mark: Mark, name: &str) -> Response {
+    pressed(ui, p, mark, name, false)
+}
+
+/// `button`, which looks pressed where it is `on`.
+pub(super) fn pressed(ui: &mut Ui, p: &Palette, mark: Mark, name: &str, on: bool) -> Response {
     let tall = button_height(ui);
-    let response = ui.add(Button::new("").min_size(vec2(tall, tall)));
-    let ink = if ui.is_enabled() { p.ink } else { p.ink_2 };
+    let button = Button::selectable(on, "").frame_when_inactive(true);
+    let response = ui.add(button.min_size(vec2(tall, tall)));
+    let ink = match on {
+        true => ui.visuals().selection.stroke.color,
+        false => ink(ui, p),
+    };
     draw(ui.painter(), mark, response.rect.center(), ink);
     named(&response, name);
     response.on_hover_text(name)
+}
+
+/// How wide a button of `keyed` is.
+pub(super) const KEYED: f32 = 46.0;
+
+/// A button that is `mark` with the key that does the same beside it, before it where `before`:
+/// called `name`, of this `id`, and there to press where it `can` be.
+pub(super) fn keyed(
+    ui: &mut Ui,
+    p: &Palette,
+    (mark, key, before): (Mark, &str, bool),
+    (id, name, can): (Id, &str, bool),
+) {
+    let size = vec2(KEYED, button_height(ui));
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let sense = if can { Sense::click() } else { Sense::hover() };
+    let r = ui.interact(rect, id, sense);
+    let look = match can {
+        true => *ui.style().interact(&r),
+        false => ui.visuals().widgets.inactive,
+    };
+    let ink = if can {
+        p.ink
+    } else {
+        p.ink.gamma_multiply(0.35)
+    };
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        look.corner_radius,
+        look.weak_bg_fill,
+        look.bg_stroke,
+        StrokeKind::Inside,
+    );
+    let side = if before { 1.0 } else { -1.0 };
+    let at = |dx: f32| rect.center() + vec2(dx * side, 0.0);
+    draw(painter, mark, at(9.0), ink);
+    let quiet = if can { p.ink_2 } else { ink };
+    painter.text(
+        at(-10.0),
+        Align2::CENTER_CENTER,
+        key,
+        p.figures.clone(),
+        quiet,
+    );
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, can, name));
+    r.on_hover_text(format!("{name} ({key})"));
+}
+
+fn ink(ui: &Ui, p: &Palette) -> Color32 {
+    if ui.is_enabled() { p.ink } else { p.ink_2 }
 }
 
 /// Calls the control whose response is `response` `name`, for a reader that doesn't see it.

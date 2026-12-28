@@ -13,7 +13,7 @@ use escapement_tickwave_view::readouts::format_interval;
 use super::act::Act;
 use super::icons;
 use super::rows::{Key as RowKey, Rows, Written};
-use super::trace::{Traces, WIDE, WIDEST};
+use super::trace::{STEP, Traces, WIDE, WIDEST};
 use super::{Did, SIDE, Scene};
 use crate::controls::region;
 use crate::keys::{self, KEYS, Press};
@@ -40,6 +40,8 @@ pub(super) struct View {
     active: Option<RowKey>,
     /// It is to stand at the time the plot shows, once it has rows.
     pub places: bool,
+    /// At this row instead.
+    at: Option<RowKey>,
     /// It takes the focus as its rows are next drawn.
     pub focus: bool,
     /// What had the focus as it was first drawn, its rows maybe not there yet.
@@ -66,6 +68,11 @@ impl View {
     /// Its rows are others than it had: it stands at the time the plot shows again.
     pub fn again(&mut self) {
         self.places = true;
+    }
+
+    /// It stands at the row of `key`, once it has rows.
+    pub fn opens_at(&mut self, key: RowKey) {
+        (self.places, self.at, self.active) = (true, Some(key), Some(key));
     }
 
     /// The notes it goes by, by their places: the selected row's and the active one's.
@@ -136,8 +143,9 @@ impl Columns {
             .fold(0.0, f32::max);
         let trace = (wide >= TRACED && traces.scaled(scene)).then(|| {
             let left = right - words - WORDS - room - 2.0 * GAP;
-            let from = right - left.clamp(WIDE.min(wide * 0.35), WIDEST);
-            (from.round(), right)
+            let long = left.clamp(WIDE.min(wide * 0.35), WIDEST);
+            let right = right.round();
+            (right - (long / STEP).floor() * STEP, right)
         });
         let value = trace.map_or(right, |(from, _)| from - GAP);
         Self {
@@ -231,10 +239,23 @@ pub(super) struct Boxed<'s> {
 }
 
 impl Boxed<'_> {
-    /// Goes to the row after the selected or the active one, or before it: N and P.
-    pub fn step(&self, view: &mut View, scene: &Scene<'_>, next: bool, did: &mut Did) {
+    /// Goes to the row after the selected or the active one, or before it: N and P. From an item
+    /// that has no row here, the step is through its own row on the plot, but where it goes `into`
+    /// the list.
+    pub fn step(
+        &self,
+        view: &mut View,
+        scene: &Scene<'_>,
+        (next, into): (bool, bool),
+        did: &mut Did,
+    ) {
         let place = |key: Option<RowKey>| self.rows.place(key?);
-        let to = match place(self.on).or_else(|| place(view.active)) {
+        let on = place(self.on);
+        if on.is_none() && !into && matches!(self.on, Some(RowKey::Item(..))) {
+            did.acts.push(Act::Step(next));
+            return;
+        }
+        let to = match on.or_else(|| place(view.active)) {
             Some(k) if next => k + 1,
             Some(k) => match k.checked_sub(1) {
                 Some(k) => k,
@@ -262,9 +283,14 @@ impl Boxed<'_> {
         let most = (total as f32 * ROW - tall).max(0.0);
         let picked = self.on.and_then(|key| self.rows.place(key));
         if total > 0 && view.places {
+            let at = view.at.and_then(|key| self.rows.place(key));
+            let picked = at.or(picked);
             let k = picked.unwrap_or_else(|| self.rows.from(scene.window.start, scene));
             // The row to stand at may be yet to come: its last is in sight until then.
-            view.places = self.more && k == total;
+            view.places = self.more && (k == total || view.at.is_some() && at.is_none());
+            if !view.places {
+                view.at = None;
+            }
             let above = if picked.is_some() {
                 (tall - ROW) / 2.0
             } else {

@@ -21,7 +21,9 @@ pub struct RowsMoved {
 
 /// Where a decode draws the rows it listed: each row's rect across the graph, in the listing's
 /// order, `Rect::NOTHING` for a channel that has none; where the plot starts; what shows of the
-/// rows; the tick the names read at; and the shape the graph kept for the plots, under its cursors.
+/// rows, and of the plot from its top to its foot; whether the selected item's stretch is washed
+/// over that; the tick the names read at; and the shape the graph kept for the plots, under its
+/// cursors.
 #[derive(Clone, Debug)]
 #[cfg_attr(
     not(feature = "decode"),
@@ -32,6 +34,8 @@ pub(crate) struct HeldRows {
     pub rows: Vec<Rect>,
     pub plot: f32,
     pub clip: Rect,
+    pub shows: Rangef,
+    pub washed: bool,
     pub at: Option<i64>,
     pub plots: ShapeIdx,
 }
@@ -443,6 +447,8 @@ impl<'a> Graph<'a> {
             rows: rows.collect(),
             plot: layout.plot.left(),
             clip: ui.clip_rect(),
+            shows: layout.plot.intersect(ui.clip_rect()).y_range(),
+            washed: f.item.is_some(),
             at: moment.map(|m| m.tick),
             plots: ui.painter().add(egui::Shape::Noop),
         })

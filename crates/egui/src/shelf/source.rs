@@ -5,6 +5,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{KindId, Schema, grouped};
 use escapement_tickwave_present::decoding::{
     Common, Group, Hit, Listing, Running, SearchFor, SpanFor,
@@ -17,6 +18,7 @@ use escapement_tickwave_view::format::annotations::Citation;
 use super::long;
 use super::rows::{Found, Rows};
 use super::{Asked, Finding, List, Narrow, Over, Scene, ShelfState, Sought};
+use crate::decode::about::Of;
 use crate::decode::{Analysis, Chosen};
 
 /// The most ids of an open list's items that a frame reads: more than of a window's, for the reader
@@ -96,9 +98,10 @@ pub(super) fn read(
     ctx: &egui::Context,
     asked: Option<&mut Asked>,
     chosen: &mut Chosen,
-    r: Option<&Running>,
+    held: Option<(&Running, &Recipe)>,
     (analyses, window): (&[Analysis<'_>], &Range<i64>),
 ) {
+    let r = held.map(|(r, _)| r);
     let (_, mut behind) = chosen.read(ctx.cumulative_frame_nr(), analyses);
     if let Some(asked) = asked
         && let Some(r) = r
@@ -112,11 +115,10 @@ pub(super) fn read(
     if behind {
         ctx.request_repaint();
     }
-    let Some(r) = r else { return };
+    let Some((r, recipe)) = held else { return };
     let at = chosen.selected.filter(|(k, _)| *k < analyses.len());
     let held = at.and_then(|(k, id)| r.item_in(k, window, &id));
-    let provisional = at.is_some_and(|(k, _)| r.source(k, window).provisional);
-    chosen.keep(analyses, held, r.recording.timebase(), provisional);
+    chosen.keep(analyses, held, &Of { r, recipe, window });
 }
 
 impl Asked {

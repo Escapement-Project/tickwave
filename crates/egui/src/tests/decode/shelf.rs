@@ -8,15 +8,15 @@ use crate::ViewerOptions;
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, by};
-use escapement_tickwave_decode::{Id, Item, Span, citation};
+use escapement_tickwave_decode::{Id, Item, citation};
 use escapement_tickwave_decoders::{adiv5, swd};
 use escapement_tickwave_view::Bytes;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-type H = Harness<'static, Configuring>;
+pub(super) type H = Harness<'static, Configuring>;
 
 /// SWD and ADIv5 over all of the fixture, `wide`, nothing open.
-fn whole(wide: f32) -> H {
+pub(super) fn whole(wide: f32) -> H {
     let mut h = configuring(SWD, 0..open().length());
     h.set_size(egui::vec2(wide, 1300.0));
     stepped(&mut h, "decoded", finished);
@@ -25,7 +25,7 @@ fn whole(wide: f32) -> H {
 }
 
 /// Steps until `done`, for at most 20 s.
-fn until(h: &mut H, what: &str, done: impl Fn(&H) -> bool) {
+pub(super) fn until(h: &mut H, what: &str, done: impl Fn(&H) -> bool) {
     let t = Instant::now();
     while !done(h) {
         assert!(t.elapsed() < Duration::from_secs(20), "{what}");
@@ -35,7 +35,7 @@ fn until(h: &mut H, what: &str, done: impl Fn(&H) -> bool) {
 }
 
 /// The items of decoder `id`, in order.
-fn items(id: &str) -> Vec<Item> {
+pub(super) fn items(id: &str) -> Vec<Item> {
     let all = kept();
     let store = all.store(all.index(id).unwrap());
     let mut items: Vec<Item> = store.items().values().cloned().collect();
@@ -48,20 +48,37 @@ fn cite(id: &str, item: &Id) -> String {
     citation(id, &all.definition(all.index(id).unwrap()).schema, item)
 }
 
-fn selected(h: &H) -> Option<Id> {
+pub(super) fn selected(h: &H) -> Option<Id> {
     h.state().decoded.chosen.selected.map(|(_, id)| id)
 }
 
 /// Item `item` of analysis `k` selected and shown.
-fn show(h: &mut H, k: usize, item: Id) {
-    let at = item.anchor;
-    h.state_mut().state.window = Window::At(at - 200_000..at + 300_000);
+pub(super) fn show(h: &mut H, k: usize, item: Id) {
+    let window = item.anchor - 200_000..item.anchor + 300_000;
+    h.state_mut().state.window = Window::At(window.clone());
     h.state_mut().decoded.chosen.selected = Some((k, item));
     h.state_mut().shelf.show_item();
     until(h, "the item", |h| {
         h.state().decode.selected(&h.state().decoded).is_some()
     });
+    until(h, "all there is to say of it", |h| says_all(h, &window));
     h.run_steps(3);
+}
+
+/// Whether every decoder has read `window`, and the card what they found: a line that came later
+/// would move what a test presses.
+fn says_all(h: &H, window: &std::ops::Range<i64>) -> bool {
+    let kept = h.state().decoded.chosen.shown();
+    let read = kept.is_some_and(|kept| !kept.sel.reading);
+    let decode = h.state().decode.lock();
+    let Phase::Running(r) = &decode.phase else {
+        return false;
+    };
+    read && (0..r.lanes.len()).all(|k| {
+        let src = r.source(k, window);
+        let to = r.lanes[k].map.axis_saturating(src.settled);
+        !src.provisional && !src.to_counts && to >= window.end.min(r.recording.length())
+    })
 }
 
 fn copied(h: &H) -> Option<String> {
@@ -113,7 +130,7 @@ fn said(h: &H) -> Vec<String> {
     foot(h).into_iter().map(|(says, ..)| says).collect()
 }
 
-fn drawn(h: &H) -> Vec<String> {
+pub(super) fn drawn(h: &H) -> Vec<String> {
     super::super::texts_of(&h.output().shapes)
 }
 
@@ -227,11 +244,32 @@ fn the_foots_names_go_before_its_figures() {
     assert_eq!(said(&h)[3], "144 ADIv5", "its button is named all the same");
 }
 
-/// An item in full: its fullest words, its citation, its status, its parts, one of which opens to
-/// its bits. What the pointer rests on is lit on the tracks: a part's span, and over the heading the
-/// item's. Its links and what reads it select what they name.
+/// The words of the card's heading.
+pub(super) fn heading(h: &H) -> String {
+    let heading = h.get_by_role(Role::Heading);
+    heading.accesskit_node().label().unwrap()
+}
+
+/// The cells of the item's card, from the left: what each says, its name first, and where it is.
+pub(super) fn cells(h: &H) -> Vec<(String, egui::Rect)> {
+    let group = h.get_by_label("What it holds");
+    let mut cells: Vec<_> = (group.children_recursive())
+        .filter(|n| n.accesskit_node().role() == Role::Button)
+        .map(|n| (n.accesskit_node().label().unwrap(), n.rect()))
+        .collect();
+    cells.sort_by(|a, b| {
+        (a.1.top(), a.1.left())
+            .partial_cmp(&(b.1.top(), b.1.left()))
+            .unwrap()
+    });
+    cells
+}
+
+/// An item's card: its fullest words over its cells, one for each stretch of it, in their order
+/// and each with its value. The one with the word opens it, a bit at a time, and shuts it again.
+/// Its links and what reads it select what they name.
 #[test]
-fn an_item_shows_in_full_and_its_links_go_to_what_they_name() {
+fn a_card_says_what_an_item_holds_and_its_links_go_to_what_they_name() {
     let mut h = whole(920.0);
     let accesses = items("adi");
     let reads = |t: &Item| -> Vec<Id> {
@@ -252,36 +290,30 @@ fn an_item_shows_in_full_and_its_links_go_to_what_they_name() {
     let schema = &host.definition(host.index("swd").unwrap()).schema;
     let [dir, port, a, ack, data] = [swd::DIR, swd::PORT, swd::A, swd::ACK, swd::DATA]
         .map(|f| schema.value_text(t.id.kind, f, &t.field(f).unwrap().value));
-    let fullest = format!("{dir} {port} {a}: {ack}, {data}");
-    for says in [
-        &*fullest,
-        &cite("swd", &t.id),
-        "complete",
-        "port",
-        "dir",
+    assert_eq!(heading(&h), format!("{dir} {port} {a}: {ack}, {data}"));
+    let said: Vec<String> = cells(&h).into_iter().map(|(says, _)| says).collect();
+    let data = format!("data, {data}");
+    let want = [
+        "request, 0xA5",
         "trn",
-    ] {
-        h.get_by_label(says);
-    }
-    assert!(h.query_by_label("driven by target").is_none());
-    h.get_by_label_contains("data  0x").click();
-    h.run_steps(3);
-    h.get_by_label("driven by target");
-    // Each of its 32 bits, numbered, at its time from the part's start.
-    assert_eq!(h.query_all_by_label_contains("+").count(), 32);
-    let lit = |h: &mut H, words: &str| {
-        h.get_by_label_contains(words).hover();
+        "ack, OK",
+        &*data,
+        "parity, ok",
+        "trn2",
+        "idle",
+    ];
+    assert_eq!(said, want);
+    let word = |h: &H| cells(h).into_iter().find(|(s, _)| s.starts_with("data, "));
+    let (says, at) = word(&h).unwrap();
+    assert_eq!(says, data);
+    let opened = |h: &H| h.query_by_label_contains("data, one by one: ").is_some();
+    for open in [true, false] {
+        assert_eq!(opened(&h), !open);
+        super::super::click(&mut h, at.center());
         h.run_steps(3);
-        h.state().decoded.chosen.lit
-    };
-    assert_eq!(lit(&mut h, "data  0x"), t.field(swd::DATA).unwrap().span);
-    h.get_by_label_contains("data  0x").click();
-    h.run_steps(3);
-    let of_all = Span {
-        start: t.start,
-        end: t.end.unwrap(),
-    };
-    assert_eq!(lit(&mut h, &fullest), Some(of_all));
+        assert_eq!(opened(&h), open);
+        assert_eq!(word(&h).unwrap().1, at, "it stays where it was pressed");
+    }
     h.get_by_label_contains("read as ").click();
     h.run_steps(3);
     assert_eq!(h.state().decoded.chosen.selected, Some((1, reads(t)[0])));
@@ -305,7 +337,7 @@ fn an_access_says_whether_it_reads_or_writes() {
             .find(|i| i.id.kind == kind)
             .unwrap();
         show(&mut h, 1, item.id);
-        assert_eq!(h.query_all_by_label_contains(head).count(), 1, "{head}");
+        assert!(heading(&h).starts_with(head), "{head}: {}", heading(&h));
     }
 }
 
@@ -322,7 +354,7 @@ fn previous_and_next_keep_to_a_kind_and_to_their_place() {
     let at = |id: Id| others.iter().position(|i| i.id == id).unwrap();
     assert!(at(writes[1]) > at(writes[0]) + 1, "others lie between them");
     show(&mut h, 1, writes[0]);
-    let (previous, next) = ("\u{25c2} previous dp-write", "next dp-write \u{25b8}");
+    let (previous, next) = ("Previous dp-write", "Next dp-write");
     let places = |h: &H| [previous, next].map(|n| h.get_by_label(n).rect());
     let stood = places(&h);
     for (press, want) in [(next, 1), (next, 2), (previous, 1), (previous, 0)] {
@@ -334,8 +366,8 @@ fn previous_and_next_keep_to_a_kind_and_to_their_place() {
     }
 }
 
-/// An item copied as text has what the shelf shows of it: its heading, its time, its status, its
-/// citation, and its fields and links, each on a line.
+/// An item as text has what its card shows of it and what it doesn't: its heading, its time, its
+/// status, its citation, and its fields and links, each on a line.
 #[test]
 fn an_item_copies_as_text_with_its_links() {
     let mut h = whole(920.0);
@@ -343,8 +375,7 @@ fn an_item_copies_as_text_with_its_links() {
         .find(|i| i.end.is_some() && !i.links.is_empty())
         .unwrap();
     show(&mut h, 1, access.id);
-    super::super::from_menu(&mut h, "Copy as text");
-    let text = copied(&h).unwrap();
+    let text = h.state().decoded.item_text().unwrap().text;
     let lines: Vec<&str> = text.lines().collect();
     assert!(lines[1].contains(" for "), "{text}");
     assert_eq!(
@@ -365,9 +396,10 @@ fn an_item_copies_as_text_with_its_links() {
     assert!(lines.iter().any(|l| l.starts_with("reg  ")), "{text}");
 }
 
-/// Too narrow for an item's words on one line, they go on under it: nothing is cut.
+/// A card too narrow for a link's words ends them in its room, and nothing it says lies over
+/// anything else.
 #[test]
-fn an_items_long_words_wrap_inside_the_shelf() {
+fn a_narrow_card_keeps_all_it_says_apart() {
     let mut h = whole(230.0);
     let access = (items("adi").into_iter())
         .find(|i| i.id.kind == adiv5::DP_READ && !i.links.is_empty())
@@ -378,7 +410,6 @@ fn an_items_long_words_wrap_inside_the_shelf() {
         link.right() <= h.ctx.content_rect().right() - 8.0,
         "{link:?}"
     );
-    assert!(link.height() > 30.0, "on more lines than one: {link:?}");
     assert_eq!(cut_or_crowded(&h), [""; 0]);
 }
 
@@ -732,7 +763,7 @@ fn an_item_takes_the_lists_place_in_a_narrow_shelf() {
     list(&mut h, "swd");
     let shows = |h: &H| {
         let list = h.query_by_role(Role::ListBox).is_some();
-        (list, h.query_by_label("complete").is_some())
+        (list, h.query_by_label("Selected").is_some())
     };
     let row = |h: &mut H| {
         let at = rows(h)[0].0.center();
@@ -743,7 +774,7 @@ fn an_item_takes_the_lists_place_in_a_narrow_shelf() {
     row(&mut h);
     assert_eq!(shows(&h), (false, true));
     let on = selected(&h);
-    h.get_by_label("\u{25c2} Back to the list").click();
+    h.get_by_label("Back to the list").click();
     h.run_steps(3);
     assert_eq!(shows(&h), (true, false));
     assert!(on.is_some() && selected(&h) == on, "it stays selected");
@@ -753,7 +784,7 @@ fn an_item_takes_the_lists_place_in_a_narrow_shelf() {
     h.set_size(egui::vec2(920.0, 1300.0));
     h.run_steps(3);
     assert_eq!(shows(&h), (true, true));
-    assert!(h.query_by_label("\u{25c2} Back to the list").is_none());
+    assert!(h.query_by_label("Back to the list").is_none());
 }
 
 /// Each row says what the channel of its small trace was as its item began, the first wire the
@@ -1073,11 +1104,8 @@ fn a_list_leaves_the_focus_where_the_reader_went_before_its_rows_came() {
     }
 }
 
-/// The errors of the capture in groups by their words, each with how many it has, the largest
-/// first: pressed, one narrows the list to it, which says how many of how many show, and pressed
-/// again it goes back to all. Its list open, they are looked for again once the decoders change.
-#[test]
-fn errors_come_in_groups_that_narrow_the_list() {
+/// `testdata/decoders/i2c.tickwave` over all of it, decoded.
+pub(super) fn bus() -> H {
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/decoders/i2c.tickwave");
     let recipe = r#"
@@ -1101,6 +1129,15 @@ inputs = { SCL = "SCL", SDA = "SDA" }
         DecodeOptions::default(),
     );
     stepped(&mut h, "decoded", finished);
+    h
+}
+
+/// The errors of the capture in groups by their words, each with how many it has, the largest
+/// first: pressed, one narrows the list to it, which says how many of how many show, and pressed
+/// again it goes back to all. Its list open, they are looked for again once the decoders change.
+#[test]
+fn errors_come_in_groups_that_narrow_the_list() {
+    let mut h = bus();
     let at = foot(&h)[1].2.center();
     super::super::click(&mut h, at);
     use escapement_tickwave_present::decoding::SearchFor;

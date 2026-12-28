@@ -48,6 +48,10 @@
 //! reading SWDIO wrongly, whose errors fill a list: with that list shut (`pan`, `zoom`) and open
 //! (`pan_errors`, `zoom_errors`).
 //!
+//! And `card_frame`, a frame of a pan of that graph, its decoders open, with the middle read's
+//! card open (`pan`), and with that read selected and no shelf (`pan_shut`); and the frame that a
+//! step draws the next read's card in (`step`).
+//!
 //! And `rows_frame`, the plain frame with AccessKit on, as a screen reader or kittest turns it on,
 //! so each row's widgets give their nodes (`accesskit`); and the three traces V, I and P over the
 //! four lanes, each trace on its own value scale, with the pointer resting on I's scale
@@ -87,8 +91,8 @@ use escapement_tickwave_egui::shelf::{List, ShelfState};
 use escapement_tickwave_egui::track::ROW;
 use escapement_tickwave_egui::view::format::decode::Footer;
 use escapement_tickwave_egui::{
-    Decode, DecodeOptions, DecodeState, Graph, Overview, Palette, Progress, ShapeState, TraceState,
-    ViewState, Viewer, Window,
+    Decode, DecodeOptions, DecodeState, Graph, Overview, Palette, Progress, ShapeState, Step,
+    TraceState, ViewState, Viewer, Window,
 };
 use escapement_tickwave_egui::{Folded, ViewerOptions};
 use escapement_tickwave_view::{Bytes, Cache, Recording};
@@ -567,6 +571,53 @@ fn moves(d: &mut Decoded, zooms: bool) {
 #[bench::zoom_errors(args = ((true, true),), setup = moving)]
 fn moved_frame((mut d, zooms): (Decoded, bool)) -> Decoded {
     moves(&mut d, zooms);
+    black_box(decoded(&mut d));
+    d
+}
+
+/// The reads around the middle one, that one selected, its card open where `open`, once all that
+/// says is read; and whether the frame measured steps.
+fn selected((open, steps): (bool, bool)) -> (Decoded, bool) {
+    let mut d = swd_with(SWD, (true, false), true);
+    let clocked = 10 + (SWD_BEFORE + MIDDLE_READ * 48) * SWD_PERIOD + SWD_PERIOD / 2;
+    let of = format!("swd/transfer/{clocked}");
+    let found = (0..20_000).any(|_| {
+        decoded(&mut d);
+        std::thread::sleep(Duration::from_millis(1));
+        (d.decode.select_citation(&mut d.state, &of))
+            .expect("the middle read is an item")
+            .is_some()
+    });
+    assert!(found, "the middle read was never decoded");
+    if open {
+        d.shelf.show_item();
+    }
+    rests(&mut d);
+    (d, steps)
+}
+
+/// Frames until nothing more is read for the item selected.
+fn rests(d: &mut Decoded) {
+    let mut quiet = 0;
+    let rested = (0..20_000).any(|_| {
+        decoded(d);
+        std::thread::sleep(Duration::from_millis(1));
+        let idle = !d.host.viewer.busy() && !d.decode.busy();
+        quiet = if idle { quiet + 1 } else { 0 };
+        quiet >= 60
+    });
+    assert!(rested, "it is still read");
+}
+
+#[library_benchmark]
+#[bench::pan(args = ((true, false),), setup = selected)]
+#[bench::pan_shut(args = ((false, false),), setup = selected)]
+#[bench::step(args = ((true, true),), setup = selected)]
+fn card_frame((mut d, steps): (Decoded, bool)) -> Decoded {
+    match steps {
+        true => d.decode.step(&mut d.state, Step::Next),
+        false => moves(&mut d, false),
+    }
     black_box(decoded(&mut d));
     d
 }
@@ -1129,6 +1180,7 @@ library_benchmark_group!(
         dense_frame,
         pan_frame,
         moved_frame,
+        card_frame,
         decoded_frame,
         decoded_roles,
         rows_frame,
