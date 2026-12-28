@@ -250,6 +250,13 @@ export class Cells {
     return out;
   }
 
+  /** From the first cell's start to where the last ends: an item may last longer than what was read
+   * of it. */
+  get span(): readonly [number, number] | null {
+    const cells = this.#of?.cells ?? [];
+    return cells.length > 0 ? [Math.min(...cells.map((c) => c.start)), Math.max(...cells.map((c) => c.end))] : null;
+  }
+
   /** The edges of cell `i` from the box's left, held to the box. */
   #seen(i: number): readonly [number, number] {
     const { x, width } = this.#places[i];
@@ -297,7 +304,7 @@ export class Cells {
       return { line: c.line, start: c.start, end: c.end, needs: texts.map((t) => Math.max(LEAST, Math.max(wide(t, 0), name) + pad)) };
     });
     const room = this.#room - restWide;
-    this.#places = layCells(needs, [s.start, s.frameEnd], room);
+    this.#places = layCells(needs, this.span ?? [s.start, s.frameEnd], room);
     const right = Math.max(0, ...this.#places.map((q) => q.x + q.width));
     this.#over = Math.max(0, right - room);
     const focused = this.#buttons.indexOf((this.el.getRootNode() as ShadowRoot).activeElement as HTMLButtonElement);

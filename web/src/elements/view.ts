@@ -503,7 +503,7 @@ export class TickwaveView extends TickwaveElement {
       fit: () => void (this.#persistence.fit() || this.#fit()),
       all: () => (this.#persistence.id === null ? "The whole capture" : "Fit the window around each occurrence"),
       errors: () => (this.#persistence.id === null ? (this.#decoding.decode?.errors?.found ?? 0) : 0),
-      toError: () => void this.#decoding.toFirstError(),
+      toError: () => void this.#bringIntoSight(this.#decoding.toFirstError()),
       resized: () => this.#inPlace(),
     });
     this.#plot.flagsOver = this.#plot.snug = true;
@@ -1739,14 +1739,14 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** Lays the view out again for a line that came over its axis, or went. The rows stay where they
-   * are on screen where the window moved, or the line is past the screen's top. Errors found with
-   * the line in sight move the rows, as the reader may be at the text above. */
+   * are on screen where the window moved, a card is under them, or the line is past the screen's top.
+   * Errors found else, with the line in sight, move the rows, as the reader may be at the text above. */
   #inPlace(): void {
     const top = () => this.#plotBox.getBoundingClientRect().top;
     const was = top();
-    const moved = this.#trail.leads.includes(true);
+    const read = this.#trail.leads.includes(true) || this.#under.shown;
     this.#layout(true);
-    if (was < (moved ? innerHeight : 0)) scroller(this)?.scrollBy({ top: top() - was, behavior: "instant" });
+    if (was < (read ? innerHeight : 0)) scroller(this)?.scrollBy({ top: top() - was, behavior: "instant" });
   }
 
   /** How many rows lie under those in sight, where they scroll in the view. */
@@ -2043,41 +2043,66 @@ export class TickwaveView extends TickwaveElement {
 
   /** Opens the view at an annotation, over `span` if one is given, brings it into sight and, once it
    * has drawn, puts the focus on its plot: what a reference, an inset or a chart's point does when the
-   * reader asks for the recording. The box opening is a few lines tall and grows as the view draws:
-   * once drawn, where its plot, in an article with what is over it, or the top of the card of an
-   * item selected, isn't in sight, it is brought into sight again, from its top as far as the screen
-   * holds it, unless the reader has scrolled meanwhile. Where the focus has moved meanwhile, by the
-   * reader or a page's script, it stays there. */
+   * reader asks for the recording. The box opening is a few lines tall and grows as the view draws,
+   * so it is brought into sight again then. Where the focus has moved meanwhile, by the reader or a
+   * page's script, it stays there. */
   async reveal(id: string, span?: { start: number; end: number } | null): Promise<void> {
     const focused = deepActiveElement();
     const shown = this.show(id, span);
-    const behavior = reducedMotion() ? "auto" : "smooth";
-    this.scrollIntoView({ block: "nearest", behavior });
-    // The reader's own scroll while the view draws: the wheel, a finger, the keys that scroll, or a
-    // press, as on the scrollbar.
-    let moved = false;
+    this.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+    await this.#bringIntoSight(shown);
+    if (deepActiveElement() === focused) this.#plotBox.focus({ preventScroll: true });
+  }
+
+  /** Lets go of what a citation brought up last, which stays in sight until then as the view comes to
+   * its height. */
+  #sight: AbortController | null = null;
+
+  /** Once `shown` has drawn, brings what it shows into sight, and follows it for a second as what
+   * comes later has the view grow: the card's cells, or on a phone the line over the axis. Not where
+   * the reader has scrolled meanwhile. */
+  async #bringIntoSight(shown: Promise<void>): Promise<void> {
+    this.#sight?.abort();
+    const sight = (this.#sight = new AbortController());
+    const { signal } = sight;
+    // The reader's own scroll: the wheel, a finger, the keys that scroll, or a press, as on the
+    // scrollbar; and a click without one, as a screen reader's, which may open rows.
     const scrolled = (e: Event) => {
-      if (!(e instanceof KeyboardEvent) || SCROLL_KEYS.has(e.key)) moved = true;
+      if (!(e instanceof KeyboardEvent) || SCROLL_KEYS.has(e.key)) sight.abort();
     };
-    const kinds = ["wheel", "touchmove", "keydown", "pointerdown"];
-    for (const k of kinds) addEventListener(k, scrolled, { capture: true, passive: true });
+    for (const k of ["wheel", "touchmove", "keydown", "pointerdown", "click"]) addEventListener(k, scrolled, { capture: true, passive: true, signal });
+    const grows = new ResizeObserver(() => this.#toSight());
+    signal.addEventListener("abort", () => grows.disconnect());
     try {
       await shown;
-    } finally {
-      for (const k of kinds) removeEventListener(k, scrolled, { capture: true });
+      // Where it rises, its place is known once it has.
+      await Promise.allSettled(this.#viewer.getAnimations().map((a) => a.finished));
+    } catch (e) {
+      sight.abort();
+      throw e;
     }
+    if (signal.aborted) return;
+    this.#toSight();
+    grows.observe(this);
+    setTimeout(() => sight.abort(), 1000);
+  }
+
+  /** Scrolls the plot into sight, in an article with what is over it, and the whole card of an item
+   * selected, where they aren't. Where the window doesn't hold the view, its title and buttons leave
+   * the rows and the card their room. */
+  #toSight(): void {
     const page = scroller(this);
     const inner = page && page !== document.scrollingElement ? page.getBoundingClientRect() : null;
-    const [top, bottom] = inner ? [inner.top, inner.bottom] : [0, window.visualViewport?.height ?? window.innerHeight];
-    const plot = this.#scroll.getBoundingClientRect();
+    const [above, bottom] = inner ? [inner.top, inner.bottom] : [0, window.visualViewport?.height ?? window.innerHeight];
+    const top = above + this.#over.stop;
     const from = (this.#article ? this.#viewer : this.#over.el).getBoundingClientRect().top;
-    const selected = this.#decoding.selectedItem !== null && this.#under.shown;
-    const inSight = from >= top - 0.5 && plot.bottom <= bottom + 0.5 && (!selected || this.#under.el.getBoundingClientRect().top < bottom);
-    if (!moved && !inSight) {
-      const tall = this.getBoundingClientRect().height > bottom - top;
-      this.scrollIntoView({ block: tall ? "start" : "nearest", behavior });
-    }
-    if (deepActiveElement() === focused) this.#plotBox.focus({ preventScroll: true });
+    const view = this.getBoundingClientRect();
+    // The view's own foot and not the card's, which may be rising yet.
+    const foot = this.#under.shown ? view.bottom : this.#scroll.getBoundingClientRect().bottom;
+    if (from >= top - 0.5 && foot <= bottom + 0.5) return;
+    const behavior = reducedMotion() ? "auto" : "smooth";
+    if (view.height <= bottom - top) this.scrollIntoView({ block: "nearest", behavior });
+    else this.#viewer.scrollIntoView({ block: "start", behavior });
   }
 
   /** The whole capture, and each analog row's whole range, unless `values="fit"` keeps it fitted. */
@@ -3267,7 +3292,8 @@ export class TickwaveView extends TickwaveElement {
       { passive: false },
     );
     box.addEventListener("focus", () => {
-      if (box.matches(":focus-visible")) this.#say(KEYS_SAID, 5000);
+      // A page may put the focus here itself as it opens, on a phone too, where there are no keys.
+      if (box.matches(":focus-visible") && !matchMedia("(pointer: coarse)").matches) this.#say(KEYS_SAID, 5000);
     });
     box.addEventListener("blur", () => this.#unsay(KEYS_SAID));
     box.addEventListener("keydown", (e) => {
