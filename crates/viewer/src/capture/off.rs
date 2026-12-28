@@ -149,8 +149,11 @@ impl Capture {
             _ if self.unfinished() => Err(WRITING),
             (Stage::Shaped(_), _) => Ok(Saves::Capture),
             (Stage::Followed(_), _) if self.editing_changed() => Err(UNFINISHED),
-            (_, Some(notes)) => notes.unsaved().map_or(Ok(Saves::Notes), Err),
-            (_, None) => Err(NOTHING_TO_SAVE),
+            (_, notes) => match notes.map_or(Some(NOTHING_TO_SAVE), Document::unsaved) {
+                Some(NOTHING_TO_SAVE) if self.opens_otherwise() => Ok(Saves::Notes),
+                Some(why) => Err(why),
+                None => Ok(Saves::Notes),
+            },
         }
     }
 }
