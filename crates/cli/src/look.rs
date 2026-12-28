@@ -44,7 +44,7 @@ pub fn run(asked: &LookArgs) -> Result<()> {
             }
         }
         let span = within(window.clone(), one.rec.length());
-        let mut answer = look(&one, &channels, &span)?;
+        let mut answer = look(&one, None, &channels, &span)?;
         answer.question.asked.window = past(window, &span);
         answer
     };
@@ -136,7 +136,8 @@ fn against(asked: &LookArgs, of: Pair<&Opened>, names: Pair<String>) -> Result<A
     if answer.in_both.is_empty() {
         return Ok(answer);
     }
-    let whole = Pair::new(by_itself(of.recording)?, by_itself(of.against)?);
+    let tellers = Pair::new(by_itself(of.recording)?, by_itself(of.against)?);
+    let whole = tellers.as_ref().map(each);
     let whole = whole.as_ref().map(|c| &c[..]);
     answer.lined_up = against::line_up(whole, length);
     let axis = axis.lined_up(answer.lined_up.as_ref());
@@ -147,11 +148,7 @@ fn against(asked: &LookArgs, of: Pair<&Opened>, names: Pair<String>) -> Result<A
         );
     };
     answer.compared = stretch;
-    let looked = of.zip(stretch).map(|(o, [from, to])| {
-        let channels = answer.in_both.iter().filter_map(|n| o.rec.channel(n));
-        look(o, &channels.collect::<Vec<_>>(), &(from..to))
-    });
-    let looked = Pair::new(looked.recording?, looked.against?);
+    let looked = in_both(of, tellers, &answer.in_both, stretch)?;
     let found = Sides {
         whole,
         answer: looked.as_ref(),
@@ -193,31 +190,65 @@ fn print(answer: &str) -> Result<()> {
     Ok(io::stdout().lock().write_all(answer.as_bytes())?)
 }
 
-/// Each channel over the whole recording, by itself.
-fn by_itself(of: &Opened) -> Result<Vec<Channel>> {
+/// What there is to say of the channels named `names` in each of two recordings, over its `stretch`.
+/// `whole` has what the rules say of all of each.
+fn in_both(
+    of: Pair<&Opened>,
+    whole: Pair<Teller>,
+    names: &[String],
+    stretch: Pair<[i64; 2]>,
+) -> Result<Pair<Answer>> {
+    let looked = of.zip(whole).zip(stretch).map(|((o, whole), [from, to])| {
+        let channels: Vec<_> = names.iter().filter_map(|n| o.rec.channel(n)).collect();
+        look(o, Some(whole), &channels, &(from..to))
+    });
+    Ok(Pair::new(looked.recording?, looked.against?))
+}
+
+/// What the rules say of the whole recording.
+fn by_itself<'a>(of: &'a Opened) -> Result<Teller<'a>> {
     let _reading = of.bar.enter();
     let all = 0..of.rec.length();
-    let teller = Teller::of(of, &all, &AtomicBool::new(false))
-        .with_context(|| format!("reading {}", of.path.display()))?;
-    let channels = 0..of.rec.channels().len();
-    Ok(channels.map(|c| teller.channel(c, &all)).collect())
+    Teller::of(of, &[], &all, &AtomicBool::new(false))
+        .with_context(|| format!("reading {}", of.path.display()))
+}
+
+/// Each channel, by itself.
+fn each(whole: &Teller) -> Vec<Channel> {
+    let all = 0..whole.rec.length();
+    let channels = 0..whole.rec.channels().len();
+    channels.map(|c| whole.channel(c, &all)).collect()
 }
 
 /// What there is to say of a recording over `span`: of `channels`, or of all where there are none.
-fn look(of: &Opened, channels: &[usize], span: &Range<i64>) -> Result<Answer> {
+/// `whole` has what the rules say of all of it, where they have been asked.
+fn look(
+    of: &Opened,
+    whole: Option<Teller>,
+    channels: &[usize],
+    span: &Range<i64>,
+) -> Result<Answer> {
     let _reading = of.bar.enter();
-    answer(of, channels, span).with_context(|| format!("reading {}", of.path.display()))
+    answer(of, whole, channels, span).with_context(|| format!("reading {}", of.path.display()))
 }
 
-fn answer(of: &Opened, channels: &[usize], span: &Range<i64>) -> Result<Answer> {
+fn answer(
+    of: &Opened,
+    whole: Option<Teller>,
+    channels: &[usize],
+    span: &Range<i64>,
+) -> Result<Answer> {
     let rec = &of.rec;
     // Ctrl-C ends the process: nothing is written until all of it is known.
     let cancel = AtomicBool::new(false);
-    let teller = Teller::of(of, span, &cancel)?;
+    let teller = match whole {
+        Some(whole) if *span == (0..rec.length()) => whole,
+        _ => Teller::of(of, channels, span, &cancel)?,
+    };
     let all: Vec<usize> = (0..rec.channels().len()).collect();
     let shown = if channels.is_empty() { &all } else { channels };
     let is_shown = |name: &String| shown.iter().any(|&c| rec.channels()[c].name == *name);
-    let mut unlike = teller.unlike(span, &cancel)?;
+    let mut unlike = teller.unlike(shown, span, &cancel)?;
     let (mut reads_as, tried) = reads::read(rec, &teller, channels, span, &cancel)?;
     // CAN FD changes its rate inside a bit, so a pulse there lasts no whole number of the shorter ones.
     let two_rates = |r: &answer::Reading, name: &String| {
@@ -225,7 +256,7 @@ fn answer(of: &Opened, channels: &[usize], span: &Range<i64>) -> Result<Answer> 
     };
     unlike.retain(|u| {
         let odd = matches!(u.what, answer::Odd::Pulses { .. });
-        is_shown(&u.channel) && !(odd && reads_as.iter().any(|r| two_rates(r, &u.channel)))
+        !(odd && reads_as.iter().any(|r| two_rates(r, &u.channel)))
     });
     reads_as.retain(|r| r.channels.iter().any(|p| is_shown(&p.channel)));
     let mut not_looked_at: Vec<NotLooked> =

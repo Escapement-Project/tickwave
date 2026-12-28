@@ -13,7 +13,7 @@ use anyhow::Result;
 use escapement_tickwave_decode::recipe::{Input, Registry};
 use escapement_tickwave_decode::{CutBy, FieldId, HostOptions, Item, KindId, Span, Status, Value};
 use escapement_tickwave_decoders::{can, i2c, swd, uart};
-use escapement_tickwave_look as rules;
+use escapement_tickwave_look::{self as rules, side_by_side};
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::cursor::{Budget, DigitalCursor, Seen};
 
@@ -183,19 +183,20 @@ pub fn read(
         span,
         cancel,
     };
-    let mut found = Vec::new();
-    for &clock in &busy {
-        for &data in &busy {
-            if (is_wanted(clock) || is_wanted(data)) && tries.may_pair(clock, data) {
-                found.extend(tries.pair(clock, data)?);
-            }
-        }
-    }
-    let paired = |c: usize, found: &[Read]| found.iter().any(|r| r.lines.contains(&c));
-    for &c in &busy {
-        if is_wanted(c) && !paired(c, &found) {
-            found.extend(tries.alone(c)?);
-        }
+    let pairs = busy.iter().flat_map(|&a| busy.iter().map(move |&b| (a, b)));
+    let mut pairs: Vec<_> = pairs.collect();
+    pairs.retain(|&(clock, data)| {
+        (is_wanted(clock) || is_wanted(data)) && tries.may_pair(clock, data)
+    });
+    let read = side_by_side(pairs.len(), |i| tries.pair(pairs[i].0, pairs[i].1));
+    let mut found: Vec<Read> = read
+        .into_iter()
+        .filter_map(Result::transpose)
+        .collect::<Result<_>>()?;
+    let mut alone = busy;
+    alone.retain(|c| is_wanted(*c) && !found.iter().any(|r| r.lines.contains(c)));
+    for read in side_by_side(alone.len(), |i| tries.alone(alone[i])) {
+        found.extend(read?);
     }
     found.sort_by(|a, b| b.accounts_for.total_cmp(&a.accounts_for));
     let mut taken: Vec<usize> = Vec::new();

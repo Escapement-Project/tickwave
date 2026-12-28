@@ -135,11 +135,11 @@ pub struct Capture {
     /// A key the View menu or Home pressed for the plot, which the graph takes as it next draws.
     pub press: Option<egui::Key>,
     pub picture: Picture,
-    /// Export…'s form, while it is open.
+    /// The export's form, while it is open.
     pub exporting: Option<export_form::Form>,
     /// The channel whose trim Clear takes back: the one trimmed last, as the graph drew last.
     last_trim: Option<usize>,
-    /// View → Keep values fitted: every trace fits the values in view, and no scale takes a
+    /// View → Keep analog scales fitted to the window: every trace fits the values in view, and no scale takes a
     /// gesture.
     fitted: bool,
     /// The recording's details, a label and a value a row, worked out as it opened.
@@ -468,7 +468,7 @@ impl Capture {
         self.folding.persistence.as_deref()
     }
 
-    /// Shows the persistence view `shown` shows, for Open annotations…: a sidecar opened over the
+    /// Shows the persistence view `shown` shows, for Open annotations from a file…: a sidecar opened over the
     /// capture keeps the table where it still declares it.
     pub fn carry_table(&mut self, shown: &Capture) {
         self.folding.show_table(shown.folding.persistence.clone());
@@ -1228,7 +1228,7 @@ impl Capture {
         (self.details.first()).map_or("", |(_, title)| title.as_str())
     }
 
-    /// Whether every trace keeps its values fitted (View → Keep values fitted).
+    /// Whether every trace keeps its values fitted (View → Keep analog scales fitted to the window).
     pub fn fitted(&self) -> bool {
         self.fitted
     }
@@ -1335,17 +1335,21 @@ impl Capture {
         self.decoding.decode.as_mut()?.1.panel.take_export()
     }
 
-    /// Export…'s form for what the view shows, opened by `opener`.
+    /// The stretch of the recording selected. A persistence view shows no one stretch of it.
+    pub fn stretch(&self) -> Option<Range<i64>> {
+        let selected = self.state.selection.clone()?;
+        (self.folding.persistence.is_none() && !selected.is_empty()).then_some(selected)
+    }
+
+    /// The export's form for what the view shows, opened by `opener`.
     pub fn export_form(&self, opener: egui::Id) -> export_form::Form {
         let shown: Vec<String> = (self.rows.shown())
             .map(|c| self.channels[c].name.clone())
             .collect();
         let hidden = self.channels.len() - shown.len();
-        // A persistence view shows no one span of the recording.
-        let timeline = self.folding.persistence.is_none();
         let window = (self.state.window).resolve(Some(&(0..self.length)), None);
-        let selection = (self.state.selection.clone()).filter(|s| timeline && !s.is_empty());
-        let screen = timeline.then_some(window);
+        let selection = self.stretch();
+        let screen = self.folding.persistence.is_none().then_some(window);
         export_form::Form::new(
             self.source.clone(),
             shown,

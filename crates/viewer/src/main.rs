@@ -514,7 +514,7 @@ impl App {
 
     /// A recording whose channels' names and order and decoders the capture shaped takes.
     fn pick_setup(&mut self, ctx: &Context, frame: &eframe::Frame) {
-        let dialog = (self.file_dialog(frame, "Use the setup of a recording for this capture"))
+        let dialog = (self.file_dialog(frame, "Take names and decoders from a recording"))
             .add_filter("tickwave recording", &["tickwave"]);
         let picked = picker::pick_file(ctx, dialog);
         self.ask(Wants::Setup, picked.map(Picked::One));
@@ -884,7 +884,7 @@ impl App {
         self.ask(Wants::Export(contents), picked.map(Picked::One));
     }
 
-    /// Export…'s form, while it is open: Export asks where, and then writes.
+    /// The export's form, while it is open: Export asks where, and then writes.
     fn export_form(&mut self, ctx: &Context, frame: &eframe::Frame, theme: usize) {
         let idle = self.dialog.is_none();
         let Some(capture) = &mut self.capture else {
@@ -927,7 +927,13 @@ impl App {
             return;
         };
         let saves = match to {
-            Some(_) => capture.off(Offer::CopyNotes).map_or(Ok(Saves::Notes), Err),
+            Some(to) => {
+                let offer = match to {
+                    Elsewhere::Stretch { .. } => Offer::Trim,
+                    _ => Offer::CopyNotes,
+                };
+                capture.off(offer).map_or(Ok(Saves::Notes), Err)
+            }
             None => capture.to_save(),
         };
         match asked.map_or(saves, Err) {
@@ -1036,7 +1042,7 @@ impl App {
             .or((self.unzipping.is_some()).then_some("A zip is still being unzipped"))
     }
 
-    /// Export…'s form is open.
+    /// The export's form is open.
     fn exporting(&self) -> bool {
         (self.capture.as_ref()).is_some_and(|c| c.exporting.is_some())
     }
@@ -1574,6 +1580,9 @@ impl App {
             && let Some((name, contents)) = self.capture.as_mut().and_then(exported)
         {
             self.save_export(ctx, frame, name, contents);
+        }
+        if let Some(to) = self.capture.as_mut().and_then(Capture::take_stretch) {
+            self.save(ctx, frame, Some(to));
         }
         if let Some(serve) = self.capture.as_mut().and_then(Capture::take_serve) {
             match serve.start(ctx) {

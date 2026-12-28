@@ -5,8 +5,8 @@ use std::io::{Cursor, Write};
 use common::{Oracle, drain, testdata, verge_csv};
 use escapement_tickwave_format::model::{Ratio, SourceFormat};
 use escapement_tickwave_import::sigrok::{self, Skipped};
-use zip::ZipArchive;
 use zip::write::{SimpleFileOptions, ZipWriter};
+use zip::{CompressionMethod, ZipArchive};
 
 const FIXTURES: [&str; 6] = [
     "marker",
@@ -168,9 +168,14 @@ fn opens_twice() {
 }
 
 fn archive(members: &[(&str, &[u8])]) -> Vec<u8> {
+    packed(members, CompressionMethod::Deflated)
+}
+
+fn packed(members: &[(&str, &[u8])], method: CompressionMethod) -> Vec<u8> {
+    let options = SimpleFileOptions::default().compression_method(method);
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     for (name, bytes) in members {
-        zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+        zip.start_file(*name, options).unwrap();
         zip.write_all(bytes).unwrap();
     }
     zip.finish().unwrap().into_inner()
@@ -376,21 +381,40 @@ fn refuses_corrupted_member() {
     assert!(error.to_string().contains("analog-1-7-1"), "{error}");
 }
 
+/// Members stored as they are read as deflated ones do, over several reads of the file and from one
+/// member to the next.
+#[test]
+fn stored_members_read_as_deflated_ones() {
+    let values: Vec<f32> = (0..200_001).map(|n| (n * 7 % 1_001) as f32).collect();
+    let (first, second) = values.split_at(150_000);
+    let logic: Vec<u8> = (0..200_001_u32).map(|n| (n / 3 % 8) as u8).collect();
+    let members = [
+        ("version", &b"2"[..]),
+        ("metadata", META.as_bytes()),
+        ("logic-1-1", &logic),
+        ("analog-1-4-1", &floats(first)),
+        ("analog-1-4-2", &floats(second)),
+    ];
+    let read = |method| {
+        let import = sigrok::read_bytes(packed(&members, method), "test.sr").unwrap();
+        drain(import.recording)
+    };
+    let stored = read(CompressionMethod::Stored);
+    let deflated = read(CompressionMethod::Deflated);
+    assert_eq!(stored.digital, deflated.digital);
+    assert!(stored.analog == deflated.analog, "other samples");
+}
+
 /// A stored member has no deflate stream to fail, so only its CRC catches a flipped byte.
 #[test]
 fn refuses_stored_member_with_bad_crc() {
-    let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, bytes) in [
+    let members = [
         ("version", &b"2"[..]),
         ("metadata", META.as_bytes()),
         ("logic-1-1", &[0x5a; 64]),
         ("analog-1-4-1", &floats(&[1.0])),
-    ] {
-        zip.start_file(name, stored).unwrap();
-        zip.write_all(bytes).unwrap();
-    }
-    let mut bytes = zip.finish().unwrap().into_inner();
+    ];
+    let mut bytes = packed(&members, CompressionMethod::Stored);
     assert!(sigrok::read_bytes(bytes.clone(), "x.sr").is_ok());
     let at = bytes.windows(64).position(|w| w == [0x5a; 64]).unwrap() + 10;
     bytes[at] ^= 0x01;
@@ -665,14 +689,15 @@ fn each_entry(mut zip: Vec<u8>, mut edit: impl FnMut(&mut Vec<u8>, usize)) -> Ve
 /// The same archive, untouched, reads.
 #[test]
 fn an_archive_readers_could_read_otherwise_is_refused() {
-    let zip = archive(&[
-        ("version", b"2"),
+    let members = [
+        ("version", &b"2"[..]),
         ("metadata", META.as_bytes()),
         ("logic-1-1", &[1, 0, 1, 0]),
         ("analog-1-4-1", &floats(&[1.0])),
         ("abcdefgh", b"x"),
         ("ijklmnop", b"y"),
-    ]);
+    ];
+    let zip = archive(&members);
     assert!(sigrok::read_bytes(zip.clone(), "test.sr").is_ok());
     let refused = |zip: Vec<u8>, says: &str| match sigrok::read_bytes(zip, "test.sr") {
         Ok(_) => panic!("accepted; expected {says:?}"),
@@ -710,13 +735,17 @@ fn an_archive_readers_could_read_otherwise_is_refused() {
         }
     });
     refused(twin, "two members share a name");
-    let into_directory = each_entry(zip.clone(), |zip, at| {
-        if name(zip, at) == b"ijklmnop" {
-            let size = u32::from_le_bytes(zip[at + 20..at + 24].try_into().unwrap()) + 40;
-            zip[at + 20..at + 24].copy_from_slice(&size.to_le_bytes());
-        }
-    });
-    refused(into_directory, "members overlap");
+    // The longer one's directory lies further in than its end record is looked for.
+    let padding = [&[("padding", &[0; 100_000][..])], &members[..]].concat();
+    for zip in [zip.clone(), packed(&padding, CompressionMethod::Stored)] {
+        let into_directory = each_entry(zip, |zip, at| {
+            if name(zip, at) == b"ijklmnop" {
+                let size = u32::from_le_bytes(zip[at + 20..at + 24].try_into().unwrap()) + 40;
+                zip[at + 20..at + 24].copy_from_slice(&size.to_le_bytes());
+            }
+        });
+        refused(into_directory, "members overlap");
+    }
     let mut unlisted = b"PK\x03\x04".to_vec();
     unlisted.extend([0; 26]);
     unlisted.extend(&zip);

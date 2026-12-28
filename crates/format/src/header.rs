@@ -16,7 +16,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use crate::mapping::Mapping;
+use crate::mapping::{Mapping, Spacing, finest_shift};
 use crate::model::{Break, Gap, Ratio, pair, significant};
 pub use crate::model::{
     Derived, Exact, IntCoding, JSON_SAFE, Kept, MAX_SIGNIFICANT, Offset, Op, RateOrigin, Scale,
@@ -153,13 +153,15 @@ pub struct DeclaredChannel {
 
 impl Declaration {
     /// A recording of `channels` from `sources`, its axis ticking `timebase`, that declares no
-    /// derived channel, title, metadata or requirement, its finest overview level at shift 0.
+    /// derived channel, title, metadata or requirement. Its finest overview level suits its closest
+    /// channel, where an analog one has a sample each period and a digital one an edge every 16
+    /// ticks of its source.
     pub fn new(
         timebase: Ratio,
         channels: Vec<DeclaredChannel>,
         sources: Vec<SourceHeader>,
     ) -> Self {
-        Self {
+        let mut declaration = Self {
             timebase,
             channels,
             derived: Vec::new(),
@@ -168,7 +170,24 @@ impl Declaration {
             meta: BTreeMap::new(),
             overview_shift: 0,
             requires: Vec::new(),
-        }
+        };
+        let spacings = (declaration.channels.iter()).filter_map(|c| declaration.expected(c));
+        declaration.overview_shift = finest_shift(Spacing::closest(spacings));
+        declaration
+    }
+
+    /// How far apart `channel`'s items are taken to be before there are any. None for a kind this
+    /// version doesn't know, or a source that isn't there.
+    fn expected(&self, channel: &DeclaredChannel) -> Option<Spacing> {
+        let period = match &channel.data {
+            DeclaredKind::Analog { period, .. } => *period,
+            DeclaredKind::Digital { .. } => Ratio::integer(16)?,
+            DeclaredKind::Other { .. } => return None,
+        };
+        Some(Spacing::of_samples(
+            period,
+            self.m(channel.source as usize)?,
+        ))
     }
 
     /// Its derived channels.
@@ -1594,6 +1613,28 @@ mod tests {
 
     fn parse(json: &str) -> Result<ChannelHeader, serde_json::Error> {
         serde_json::from_str(json)
+    }
+
+    #[test]
+    fn a_recorder_that_names_no_overview_shift_gets_one_for_its_closest_channel() {
+        let rate = |hz| Ratio::integer(hz).unwrap();
+        let digital = || DeclaredKind::digital(false);
+        let analog = |period| DeclaredKind::analog("V".into(), rate(period), AnalogCoding::F32);
+        let shift = |axis, source, kinds: Vec<DeclaredKind>| {
+            let channels = (kinds.into_iter().zip(["A", "B"]))
+                .map(|(kind, name)| DeclaredChannel::new(name.into(), kind))
+                .collect();
+            let source = SourceHeader::new(SourceFormat::Other("t".into()), rate(source));
+            Declaration::new(rate(axis), channels, vec![source]).overview_shift
+        };
+        // 1,024 ticks of the source: ten times as many of an axis ten times as fine.
+        assert_eq!(shift(100_000_000, 100_000_000, vec![digital()]), 10);
+        assert_eq!(shift(1_000_000_000, 100_000_000, vec![digital()]), 13);
+        // 64 samples, 1 and 160 ticks apart; the closer of two channels says.
+        assert_eq!(shift(1_000, 1_000, vec![analog(1)]), 6);
+        assert_eq!(shift(1_000, 1_000, vec![analog(160)]), 13);
+        assert_eq!(shift(1_000, 1_000, vec![analog(160), digital()]), 10);
+        assert_eq!(shift(1_000, 1_000, vec![digital(), analog(1)]), 6);
     }
 
     #[test]

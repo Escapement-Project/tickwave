@@ -95,13 +95,13 @@ takes](viewer.md#opening-a-recording), and converts a capture first. A few thing
 - **What you opened last** is under Open recent, and in the window while nothing's open. It has the last
   ten. An address with a `?` in it isn't kept, because that part can hold a password.
 - **A recording you've had open before opens as you left it:** the stretch, the channels you hid or
-  moved, the cursors, your decoders, and the tab. For the way it was saved, choose As it was saved in
-  the File menu. Choose it again, and you have yours back.
+  moved, the cursors, your decoders, and the tab. Reset the view to how it was saved, in the View menu,
+  undoes all that, and the same entry then brings it back.
 - **Notes beside a recording open with it.** You only choose `capture.tickwave`, and the app finds
   `capture.annotations.toml` next to it. That's its sidecar, a text file of notes and decoders. Open
-  annotations… takes another one.
-- **A file you drop opens in place of the one you have.** On the page, dropping it on the recording
-  adds it to that one. Here [Add a recording…](#merging-recordings) does that.
+  annotations from a file… takes another one.
+- **A file you drop opens in place of the one you have.** On the page, dropping it on the recording adds
+  it to that one. Here [Add a recording to this one…](#merging-recordings) does that.
 - **An address** goes in Open an address… (Ctrl+L). It has to be a recording's. If
   there's a sidecar, give its address too, because the app doesn't look for one. You only download
   the parts you look at, if the server can send parts of a file.
@@ -182,14 +182,14 @@ If you know the Open page, this is where its controls are:
 | Panel, and Add decoder… in the ⋯ menu | Decoders |
 | Fit the whole capture, and zooming, in the ⋯ menu | View |
 | Save a picture, in the ⋯ menu | File. The picture has the rows that the window shows, so make the window taller for more |
-| Export…, in the ⋯ menu | File |
+| Export…, in the ⋯ menu | File, then Export as VCD or sigrok… |
 | Show 2 hidden channels, in the ⋯ menu | Channels |
 | the readout | A, B and Δt are always at the bottom. Measure has the rest |
 | Edit annotations | Annotations: New… for a new one, or click a note and press Edit |
 | Details | Recording |
 | Persistence view | Persistence, at the end of the toolbar. It's only there if the recording comes with one |
 | Trim every channel to the selection, beside Save | Channels, then Trim to the selection |
-| Use the setup of a recording…, beside Save | File |
+| Use the setup of a recording…, beside Save | File, then Take names and decoders from a recording… |
 | Save, and Shape again beside it | the right end of the bottom row |
 | the day and night switch | View. It follows your desktop until you choose Day or Night |
 
@@ -202,7 +202,7 @@ follows a recording that's being written. Home and End also work if you haven't 
 |---|---|
 | something decoded, on its track or in the list in Decoders | Copy its value, Copy its citation, Note this…, Copy for a page |
 | a note, over the plot or in Annotations | Edit…, Copy its id, Move up in the file, Move down in the file, Copy for a page |
-| what you've selected | Zoom to it, Note this…, Copy for a page, Open in the browser |
+| what you've selected | Zoom to it, Note this…, Save it as a recording…, Copy for a page, Open in the browser |
 | a channel | Hide, and for an analog one Fit its values. A capture you haven't saved yet has more, such as Rename… |
 
 In the two lists, the Menu key and Shift+F10 open it too. For a channel, so does the ⋯ beside its name in
@@ -210,6 +210,9 @@ Channels.
 
 - **Note this…** starts a note on that stretch. For something decoded, it also fills in the channels it
   was read from and what it says.
+- **Save it as a recording…** writes that stretch to a file of its own, [with its notes and
+  decoders](converter.md#cutting-a-part-out-of-a-recording). The recording you have open stays as it
+  is. It's in the File menu too.
 - **Copy for a page** gives you the HTML that shows it on [a page of your own](../../web/README.md#the-elements).
   Put the recording beside the page, and the sidecar if yours is a separate file. A page shows what's in
   those files, so save your notes and decoders first.
@@ -225,9 +228,9 @@ Channels.
 - **See where you are.** If the recording has an analog channel, all of it is drawn small under the
   rows, with the part you're looking at marked. Drag along it to move, or drag an end of the mark to
   zoom.
-- **Keep the scales fitted.** With Keep values fitted, in the View menu, an analog row always fits
-  what's in view, so you can't move its scale by hand. It stays on for the next recording, until you
-  turn it off.
+- **Keep the scales fitted.** With Keep analog scales fitted to the window, in the View menu, an analog
+  row always fits what's in view, so you can't move its scale by hand. It stays on for the next
+  recording, until you turn it off.
 - **Search the notes.** Annotations opens a list of them all. Type part of a label or an id, or
   choose a kind, and click a note to go to it. If any couldn't be shown, it says which and why, and
   Edit one… opens them all the same.
@@ -267,11 +270,12 @@ save.
 If another program changed the notes on your disk in the meantime, Save says they "changed on disk",
 and doesn't write over them. Save yours as a copy, as below, and open the file again.
 
-The File menu has two more ways:
+The File menu has more ways:
 
-- **Save the sidecar on its own…** puts the notes in a file of their own, for a page that keeps the two
+- **Save the notes and decoders on their own…** puts them in a sidecar, for a page that keeps the two
   apart. Save writes that file from then on.
 - **Save a copy of the recording with the notes…** leaves the file you opened as it is.
+- **Save the selected stretch as a recording…** does too, and the new file only has the stretch.
 
 ## Naming and trimming a capture
 
@@ -287,10 +291,10 @@ first.
 
 ## Merging recordings
 
-Add a recording…, in the File menu, puts another recording or another capture on the same time axis. For
-a Logic 2 export, choose Add an export's folder…. You line them up [as on the
-page](converter.md#adding-another-capture), and Save asks where the merged recording should go.
-[What comes along](converter.md#what-comes-along) says what happens to each one's notes.
+Add a recording to this one…, in the File menu, puts another recording or another capture on the same
+time axis. For a Logic 2 export, choose Add a Logic 2 export to this one…. You line them up [as on the
+page](converter.md#adding-another-capture), and Save asks where the merged recording should go. [What
+comes along](converter.md#what-comes-along) says what happens to each one's notes.
 
 - **A decoder you add before you save** goes into the merged recording. On the page you'd save first.
 - **New… and Edit are off** until you've saved.

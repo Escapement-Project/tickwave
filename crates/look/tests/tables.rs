@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use drawn::{int, list};
 
 fn looked(rec: &Recording) -> Look {
-    look(rec, &(0..rec.length()), &AtomicBool::new(false)).unwrap()
+    look(rec, &[], &(0..rec.length()), &AtomicBool::new(false)).unwrap()
 }
 
 /// `expect` against `got`: a number to a millionth, or as `near` as `by` says, and of an object the

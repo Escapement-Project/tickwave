@@ -25,7 +25,7 @@ use escapement_tickwave_format::model::{
 };
 
 use crate::levels::{Bit, Known, Level};
-use crate::text::{Text, Token};
+use crate::text::{Text, Token, blank};
 
 pub use crate::sigrok::{Import, Skipped};
 
@@ -609,11 +609,55 @@ fn level(b: u8) -> Option<Level> {
     })
 }
 
+/// Reads the timestamps and 1-bit changes `held` starts with into `state`, and gives how many bytes
+/// they take. It stops after the last one before a token that is anything else, or wrong, or that
+/// `held` may end inside of: `changes` reads that one, and counts the lines before it.
+fn plain_changes(held: &[u8], nets: &Nets, state: &mut State) -> usize {
+    let mut at = 0;
+    loop {
+        let done = at;
+        while held.get(at).is_some_and(|&b| blank(b)) {
+            at += 1;
+        }
+        let from = at;
+        let Some(&kind) = held.get(at) else {
+            return done;
+        };
+        at += 1;
+        let taken = if kind == b'#' {
+            let mut time = 0u64;
+            while let Some(digit @ 0..=9) = held.get(at).map(|b| b.wrapping_sub(b'0')) {
+                time = time.wrapping_mul(10).wrapping_add(u64::from(digit));
+                at += 1;
+            }
+            // So few digits pass nothing that 64 bits hold.
+            (2..=20).contains(&(at - from))
+                && held.get(at).is_some_and(|&b| blank(b))
+                && state.timestamp(time).is_ok()
+        } else {
+            while held.get(at).is_some_and(|&b| !blank(b)) {
+                at += 1;
+            }
+            match (level(kind), nets.get(&held[from + 1..at])) {
+                (Some(level), Some(net)) if net.size <= 1 && at < held.len() => {
+                    state.bit(net, level);
+                    true
+                }
+                _ => false,
+            }
+        };
+        if !taken {
+            return done;
+        }
+    }
+}
+
 /// Reads the value changes, to the text's end, into `state`.
 fn changes<R: Read>(text: &mut Text<R>, nets: &Nets, state: &mut State) -> Result<(), Error> {
     let undeclared = |id: &[u8]| format!("change to undeclared id `{}`", lossy(id));
     let mut value = Vec::new();
     loop {
+        text.skip(plain_changes(text.held(), nets, state));
         let line = text.line();
         let token = match text.token()? {
             Token::Whole(token) => token,
@@ -678,10 +722,7 @@ fn changes<R: Read>(text: &mut Text<R>, nets: &Nets, state: &mut State) -> Resul
                 let changed = match nets.get(id) {
                     None => Err(undeclared(id)),
                     Some(net) if net.size <= 1 => {
-                        if let [(_, slot)] = net.taken[..] {
-                            state.change(slot, level);
-                        }
-                        state.changing();
+                        state.bit(net, level);
                         Ok(())
                     }
                     Some(net) => state.vector(net, &[kind], id),
@@ -751,6 +792,15 @@ impl State {
             self.given[slot] = true;
             self.touched.push(slot);
         }
+    }
+
+    /// Sets the one bit of `net`, where it is taken, to `level`.
+    #[inline]
+    fn bit(&mut self, net: &Net, level: Level) {
+        if let [(_, slot)] = net.taken[..] {
+            self.change(slot, level);
+        }
+        self.changing();
     }
 
     /// Sets the bits taken of `net` to `value`, the leftmost first. A shorter value is extended

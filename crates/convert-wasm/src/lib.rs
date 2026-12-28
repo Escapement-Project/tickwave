@@ -434,7 +434,7 @@ struct MergeRequest {
     stem: Option<String>,
 }
 
-/// The merged recording, and what the merge did that its settings didn't say.
+/// A merged or trimmed recording, and what the merge or the cut did that wasn't asked in words.
 #[wasm_bindgen]
 pub struct MergedFile {
     file: Vec<u8>,
@@ -449,8 +449,8 @@ impl MergedFile {
         self.file.clone()
     }
 
-    /// The merge's report, as a JSON array of strings: derived channels and annotations left out,
-    /// and generators renamed.
+    /// The report, as JSON. A merge's is an array of strings: derived channels and annotations left
+    /// out, and generators renamed.
     #[wasm_bindgen(getter)]
     pub fn report(&self) -> String {
         self.report.clone()
@@ -504,6 +504,56 @@ pub fn merge(request: &str) -> Result<MergedFile, JsError> {
     let mut out = std::io::Cursor::new(Vec::new());
     let merged = merge::merge(&open, &settings, &Report, &mut out).map_err(js)?;
     let report: Vec<String> = merged.notes.iter().map(|n| n.to_string()).collect();
+    Ok(MergedFile {
+        report: serde_json::to_string(&report).map_err(js)?,
+        file: out.into_inner(),
+    })
+}
+
+#[derive(Deserialize)]
+struct TrimRequest {
+    file: FileRef,
+    /// The recording's file name without its extension.
+    stem: String,
+    from: i64,
+    to: i64,
+    /// The new recording's file name.
+    name: String,
+    /// The sidecar shown with the recording, name to text, in the place of the one it bundles.
+    #[serde(default)]
+    annotations: Option<std::collections::BTreeMap<String, String>>,
+}
+
+#[derive(Serialize)]
+struct TrimReport {
+    /// Annotations in the stretch, and outside it.
+    kept: usize,
+    outside: usize,
+    notes: Vec<String>,
+}
+
+/// Writes a stretch of a recording as a recording of its own, as `tickwave trim` does. `request` is
+/// `{file, stem, from, to, name, annotations}`, as JSON, the ends in ticks; the report is `{kept,
+/// outside, notes}`.
+#[wasm_bindgen]
+pub fn trim(request: &str) -> Result<MergedFile, JsError> {
+    use escapement_tickwave_import::merge::{Input, trim};
+    hook();
+    let r: TrimRequest = serde_json::from_str(request).map_err(js)?;
+    let open = || {
+        let mut input = Input::read(r.file.input(), r.stem.clone())?;
+        if r.annotations.is_some() {
+            input.bundled = r.annotations.clone();
+        }
+        Ok(input)
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    let trimmed = trim::trim(&open, r.from..r.to, &r.name, &Report, &mut out).map_err(js)?;
+    let report = TrimReport {
+        kept: trimmed.kept,
+        outside: trimmed.outside,
+        notes: trimmed.notes.iter().map(|n| n.to_string()).collect(),
+    };
     Ok(MergedFile {
         report: serde_json::to_string(&report).map_err(js)?,
         file: out.into_inner(),

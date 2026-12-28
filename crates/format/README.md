@@ -22,9 +22,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut writer = Writer::new(declaration, WriteOptions::default())?;
     // Channel 0's level flips every 5 ticks. A tick is 1 µs here.
-    for tick in (5..2_000).step_by(5) {
-        writer.edge(0, tick)?;
-    }
+    // `edge` takes one at a time.
+    let ticks: Vec<i64> = (5..2_000).step_by(5).collect();
+    writer.edges(0, &ticks)?;
     // A recorder takes the output as it goes, and writes it to its file.
     let mut file = writer.take_output();
     // The recording is 2,000 ticks long, and CLK's level is known to its end.

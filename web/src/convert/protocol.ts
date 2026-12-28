@@ -124,6 +124,28 @@ export interface ExportAsk {
  * large, nothing is written: `why`, and a `rate` that would do. */
 export type Exported = { file: Blob; missing: string[] } | { why: string; rate: string };
 
+/** A stretch to write as a recording of its own. */
+export interface TrimAsk {
+  /** The recording's file name without `.tickwave`. */
+  stem: string;
+  /** In ticks. */
+  from: number;
+  to: number;
+  /** The new recording's file name. */
+  name: string;
+  /** The sidecar's files by name as the view has them, which take the place of the one the recording
+   * bundles; null for that one as it is. */
+  annotations: Record<string, string> | null;
+}
+
+/** How many annotations came along and how many lie outside the stretch, and what else of the
+ * sidecar didn't come, a sentence each. */
+export interface Trimmed {
+  kept: number;
+  outside: number;
+  notes: string[];
+}
+
 /** An annotation's fields in the hand-written file, as the editor writes them (ANNOTATIONS.md). A
  * time is text, such as "317.85882 ms", or ticks. */
 export interface Fields {
@@ -162,6 +184,7 @@ export type ToWorker =
   | { op: "describe"; kind: SourceKind; files: File[] }
   | { op: "convert"; kind: SourceKind; files: File[]; settings: Settings }
   | { op: "merge"; inputs: MergeInput[]; settings: MergeSettings }
+  | { op: "trim"; file: File; ask: TrimAsk }
   /** `edit` applied to `text`, or `text` only read when it is null. */
   | { op: "edit"; text: string; edit: Edit | null }
   /** The files in a zip whose names end in one of `ends` (lower case), out of their folders. */
@@ -194,6 +217,7 @@ export type FromWorker =
   | { op: "converted"; file: ArrayBuffer; codes: [string, number | null][]; seconds: number }
   /** `report`: what the merge left out or renamed, a sentence each. */
   | { op: "merged"; file: ArrayBuffer; report: string[]; seconds: number }
+  | { op: "trimmed"; file: ArrayBuffer; trimmed: Trimmed }
   | { op: "failed"; message: string };
 
 /** The module's request for `kind` over `files`, as JSON. */

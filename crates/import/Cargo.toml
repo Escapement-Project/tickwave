@@ -9,13 +9,17 @@ publish.workspace = true
 [dependencies]
 escapement-tickwave-files = { version = "0.3.0", path = "../files" }
 escapement-tickwave-format = { version = "0.3.0", path = "../format" }
+itoa = "1.0.19"
+memchr = "2.8.3"
 memmap2 = "0.9.12"
 rc-zip = { version = "5.4.1", default-features = false, features = ["deflate"] }
 rust-ini = "0.21.3"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
+toml_edit = "0.25.19"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zmij = "1.0.23"
 
 [dev-dependencies]
 clap = { version = "4.6.10", features = ["derive"] }

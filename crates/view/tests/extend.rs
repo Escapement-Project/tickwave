@@ -14,7 +14,7 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::{Gap, Kept, Ratio, Shaping};
 use escapement_tickwave_format::snapshot::Snapshot;
-use escapement_tickwave_format::writer::{Compression, Finish, WriteOptions, Writer};
+use escapement_tickwave_format::writer::{Finish, Threads, WriteOptions, Writer};
 use escapement_tickwave_view::{Answer, Bytes, Cache, Drawn, MarkerQuery, Query, Recording};
 
 /// A file a writer still appends to, which records where each read starts.
@@ -158,10 +158,10 @@ impl Recorder {
         let options = WriteOptions::default()
             .with_level(1)
             .with_block_bytes(32 + r.below(400) as usize)
-            .with_compression(if r.below(2) == 0 {
-                Compression::Spread
+            .with_threads(if r.below(2) == 0 {
+                Threads::Caller
             } else {
-                Compression::Offload
+                Threads::Pool
             })
             .with_promise_with_items(true);
         let mut w = Writer::new(declaration(3, to), options).unwrap();

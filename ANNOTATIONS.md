@@ -51,6 +51,9 @@ ref = "wire_swd/misread/412093311"
 label = "NXP's firmware misreads at 25 MHz"
 ```
 
+A `text` may go over several lines, as TOML's `"""` strings do. Each line end in it reads as a line
+feed, whether the file ends its lines in LF or CRLF.
+
 A file that uses what version 1.1 adds says so, with `format = "tickwave-annotations/1.1"`. Its
 `[[decode]]` tables and its refs to decoded items are described below. A file that overlays
 channels names version 1.2, `format = "tickwave-annotations/1.2"`, for its `[[overlay]]` tables, and
