@@ -134,6 +134,10 @@ pub fn check_annotations(
             annotations(all.len() as u64),
             all.len() - generated
         );
+        let (analyses, _) = annotations::analyses(&files[0].1, &included(&files), &head.header);
+        if let Some(untried) = untried(analyses.len()) {
+            info!(target: TARGET, "{}: {untried}", sidecar.display());
+        }
         if !checked.is_empty() {
             info!(target: TARGET, "{}: {}", sidecar.display(), tables_checked(checked.len()));
         }
@@ -146,6 +150,18 @@ pub fn check_annotations(
         1 => bail!("1 problem"),
         n => bail!("{n} problems"),
     }
+}
+
+/// That `n` decoders weren't looked at, which "all check" would leave unsaid.
+fn untried(n: usize) -> Option<String> {
+    let its = match n {
+        0 => return None,
+        1 => "its decoder wasn't".to_owned(),
+        n => format!("its {n} decoders weren't"),
+    };
+    Some(format!(
+        "{its} tried: --decode finds one that isn't there or a setting it doesn't take"
+    ))
 }
 
 /// `n` persistence tables found an occurrence of each anchor in.

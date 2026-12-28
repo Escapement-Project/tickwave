@@ -978,9 +978,9 @@ That doesn't count as a problem.
 
 ### Checking what a sidecar decodes
 
-The plain check doesn't run the decoders. If your sidecar has any, add `--decode`, which also finds
-a decoder that tickwave doesn't have, a setting it doesn't take, or a name you gave to a decoded
-item that isn't there.
+The plain check doesn't run the decoders, and says so if your sidecar has any. Add `--decode` then. It
+also finds a decoder that tickwave doesn't have, a setting it doesn't take, or a name you gave to a
+decoded item that isn't there.
 
 If your page cites a [decoded item](viewer.md#citing-a-decoded-item) directly, check that with
 `--cite`, once for each. The sidecar has to have the decoders in it. This one has the two from [the
