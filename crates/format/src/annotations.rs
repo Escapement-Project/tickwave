@@ -161,11 +161,22 @@ fn keep_known(fields: &mut Map, keys: &[&str], at: &str, left: &mut BTreeSet<Str
     });
 }
 
+/// `text` with each line ending in a line feed alone, so that a text over several lines reads the
+/// same however its file writes them.
+#[cfg(feature = "toml")]
+pub(crate) fn lines(text: &str) -> std::borrow::Cow<'_, str> {
+    match text.contains("\r\n") {
+        true => text.replace("\r\n", "\n").into(),
+        false => text.into(),
+    }
+}
+
 /// The hand-written file, from its TOML. A file of a later minor version has what this reader
 /// doesn't know left out first (`known_file`); any other is parsed as it stands, so an unknown key
 /// in it is an error.
 #[cfg(feature = "toml")]
 fn hand_toml(hand: &str) -> Result<HandFile, String> {
+    let hand = &lines(hand);
     let refused = |e: toml::de::Error| toml_refused(hand, &e);
     if newer(toml::from_str(hand).ok()) {
         let mut file = toml_map(toml::from_str(hand).map_err(refused)?)?;
