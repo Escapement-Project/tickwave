@@ -1,12 +1,13 @@
 use std::path::Path;
 
-use egui::{Context, Theme, vec2};
+use egui::accesskit::Toggled;
+use egui::{Context, Shape, Theme, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 use crate::style::contrast;
 use crate::{
-    DAY, FOCUS_WIDTH, FaceChoice, KeptFace, NIGHT, focus_ring, install, set_desktop_face,
+    DAY, FOCUS_WIDTH, Face, FaceChoice, KeptFace, NIGHT, focus_ring, install, set_desktop_face,
     set_motion,
 };
 
@@ -383,6 +384,116 @@ fn only_a_choice_turns_the_window() {
     h.step();
     let now = (h.ctx.theme(), covered(&h, DAY.page));
     assert_eq!(now, (Theme::Light, None));
+}
+
+/// A window with the switch alone, on a desktop that wears `desktop`, in the face `kept` keeps.
+fn switched(desktop: Option<Theme>, choice: FaceChoice) -> Harness<'static, KeptFace> {
+    let mut kept = KeptFace::load(None);
+    kept.choose(choice);
+    let mut h = Harness::builder()
+        .with_step_dt(0.02)
+        .with_context_setup(move |ctx| {
+            install(ctx);
+            set_desktop_face(ctx, desktop);
+        })
+        .build_ui_state(
+            |ui, kept: &mut KeptFace| {
+                kept.wear(ui.ctx());
+                let ground = ui.visuals().panel_fill;
+                kept.switch(ui, ground);
+                focus_ring(ui.ctx());
+            },
+            kept,
+        );
+    h.run_steps(3);
+    h
+}
+
+/// The switch goes to the other face: to following the desktop where that wears it, else to the
+/// user's own. Its tooltip says which decides, and what a press goes back to.
+#[test]
+fn the_switch_follows_the_desktop_in_the_face_it_wears() {
+    use FaceChoice::{Day, Desktop, Night};
+    let (dark, light) = (Some(Theme::Dark), Some(Theme::Light));
+    for (desktop, choice, says, next) in [
+        (dark, Desktop, "Night, as the desktop has it", Day),
+        (
+            dark,
+            Day,
+            "Day, your own choice. Press for night, as the desktop has it",
+            Desktop,
+        ),
+        (light, Desktop, "Day, as the desktop has it", Night),
+        (light, Day, "Day, your own choice", Night),
+        (None, Day, "Day, your own choice", Night),
+        (None, Night, "Night, your own choice", Day),
+    ] {
+        let mut h = switched(desktop, choice);
+        let night = says.starts_with("Night");
+        let toggled = |h: &Harness<'_, KeptFace>| {
+            h.get_by_label("Night").accesskit_node().toggled() == Some(Toggled::True)
+        };
+        assert_eq!(toggled(&h), night, "{desktop:?} {choice:?}");
+        h.get_by_label("Night").hover();
+        h.run_steps(60);
+        assert!(h.query_by_label(says).is_some(), "{says}");
+        h.get_by_label("Night").click();
+        h.step();
+        assert_eq!(h.state().choice(), next, "{desktop:?} {choice:?}");
+        h.run_steps(20);
+        assert_eq!(h.ctx.theme() == Theme::Dark, !night);
+        assert_eq!(toggled(&h), !night);
+    }
+}
+
+/// While the window turns, the switch rides over the cover: its thumb goes from one end to the
+/// other, in the old face until the cover hides half of the window.
+#[test]
+fn the_switch_rides_over_the_turn() {
+    rides(FaceChoice::Day, (&DAY, -33.0), (&NIGHT, -13.0));
+    rides(FaceChoice::Night, (&NIGHT, -13.0), (&DAY, -33.0));
+}
+
+fn rides(choice: FaceChoice, (from, starts): (&Face, f32), (to, ends): (&Face, f32)) {
+    let mut h = switched(None, choice);
+    let track = h.get_by_label("Night").rect();
+    // The last disc as wide as the thumb: how far its centre is from the track's end, its ink, and
+    // whether the cover lies under it.
+    let thumb = |h: &Harness<'_, KeptFace>| {
+        let shapes = h.output().shapes.iter().rev().map(|s| &s.shape);
+        let all = h.ctx.viewport_rect();
+        let mut over = true;
+        for shape in shapes {
+            match shape {
+                Shape::Circle(c) if c.radius == 9.5 && c.fill.is_opaque() => {
+                    return (c.center.x - track.right(), c.fill, over);
+                }
+                Shape::Rect(r) if r.rect == all && r.fill.a() > 0 => over = false,
+                _ => {}
+            }
+        }
+        panic!("no thumb")
+    };
+    assert_eq!(thumb(&h), (starts, from.ink, true));
+    h.get_by_label("Night").click();
+    let mut seen = vec![];
+    for _ in 0..20 {
+        h.step();
+        seen.push((thumb(&h), covered(&h, to.page)));
+    }
+    let way: Vec<f32> = (seen.iter())
+        .map(|((x, ..), _)| (x - starts).abs())
+        .collect();
+    assert!(way.is_sorted(), "{way:?}");
+    assert_eq!((way[0], way[19]), (0.0, (ends - starts).abs()));
+    assert!(way.iter().filter(|x| (1.0..19.0).contains(*x)).count() > 5);
+    assert!(seen.iter().all(|((.., over), _)| *over), "{seen:?}");
+    let turned = (seen.iter()).position(|((_, ink, _), _)| *ink == to.ink);
+    let (old, new) = seen.split_at(turned.unwrap());
+    assert!(old.iter().all(|((_, ink, _), _)| *ink == from.ink));
+    assert!(old.iter().all(|(_, cover)| cover.is_none_or(|c| c < 0.5)));
+    assert!(new[0].1 >= Some(0.5), "{seen:?}");
+    assert!(new.iter().all(|((_, ink, _), _)| *ink == to.ink));
 }
 
 /// A kept face is read from the file Verge's window has always written, and a file the window

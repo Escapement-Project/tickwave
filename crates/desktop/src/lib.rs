@@ -22,6 +22,7 @@ mod pending;
 pub mod picker;
 mod settings;
 mod style;
+mod switch;
 #[cfg(test)]
 mod tests;
 mod turn;
@@ -31,5 +32,12 @@ pub use motion::{follow_desktop_motion, motion, set_motion};
 pub use pending::{Pending, Stopped};
 pub use rfd;
 pub use settings::{change, change_spare, keep, kept};
-pub use style::{FONT_LICENCES, RADIUS, Role, face, focus_ring, install, space, text};
+pub use style::{FONT_LICENCES, RADIUS, Role, face, focus_ring, space, text};
 pub use tokens::{DAY, FOCUS_WIDTH, Face, NIGHT, WASH};
+
+/// Fonts, text styles and both faces' visuals for the window. The theme picks the face:
+/// `Theme::Light` wears the day, `Theme::Dark` the night.
+pub fn install(ctx: &egui::Context) {
+    style::install(ctx);
+    ctx.add_plugin(turn::Turn::default());
+}
