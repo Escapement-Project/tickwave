@@ -59,7 +59,7 @@ flowchart BT
   says nothing.
 - **`decode`** is the contract a protocol decoder keeps, and the host that runs decoders. `decoders`
   has the reference ones. [`DECODING.md`](DECODING.md) explains both.
-- **`present`** decides what a view says of decoded items: labels, the side panel's rows and text,
+- **`present`** decides what a view says of decoded items: labels, the rows and the text of its lists,
   and how crowded a zoomed-out track looks. It draws nothing either.
 - **`egui`**, **`render`** and **`viewer`** draw. `egui` is a library that other programs embed.
   `viewer` is the app around it, with files, the annotation editor and saving.
@@ -143,5 +143,5 @@ file takes its place.
 | a protocol decoder | `DECODING.md`, "Writing a decoder", then `crates/decoders` |
 | what a readout says | `testdata/view/readouts.json`, then `web/src/readouts.ts` and `crates/view/src/readouts.rs` |
 | how a row draws | `web/src/render/plot.ts`, `crates/egui/src/draw.rs` and `crates/render/src/plot.rs` |
-| what the side panel says | `crates/present`, then `web/src/elements/panel.ts` and `crates/egui/src/panel.rs` |
+| what a list or the item selected says | `crates/present`, then `web/src/elements/panel.ts` and `crates/egui/src/shelf.rs` |
 | a command of the converter | its file in `crates/cli/src`, such as `merge.rs`; its arguments are in `main.rs` |

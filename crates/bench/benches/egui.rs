@@ -34,7 +34,7 @@
 //!
 //! And `decoded_frame`, a frame of the graph with its decode on the bench's swd-long capture
 //! (`Capture::SwdLong`), drawn as egui's `frame_times` test draws a decode: SWCLK and SWDIO in
-//! lanes under SWD, ADIv5 and MEM-AP's tracks and the side panel, 1,920 points wide, the pass
+//! lanes under SWD, ADIv5 and MEM-AP's tracks and the foot, 1,920 points wide, the pass
 //! finished, over 380 reads in the middle, about as crowded as the tracks still draw boxes in.
 //! Every decoder open, its wires painted by who drives them (the default), with the pointer away or
 //! resting on a read's box; and unpainted. And with every decoder shut, as a recording opens.
@@ -43,6 +43,10 @@
 //! host's own, as a host with role tokens draws them, so a row's stretches differ: over the 380
 //! reads (`coloured`), where the lanes draw solid, and over 40 of them (`zoomed_40`), where SWDIO
 //! draws its lines.
+//!
+//! And `moved_frame`, a frame of a pan and of a zoom of that graph, its decoders shut and one more
+//! reading SWDIO wrongly, whose errors fill a list: with that list shut (`pan`, `zoom`) and open
+//! (`pan_errors`, `zoom_errors`).
 //!
 //! And `rows_frame`, the plain frame with AccessKit on, as a screen reader or kittest turns it on,
 //! so each row's widgets give their nodes (`accesskit`); and the three traces V, I and P over the
@@ -79,11 +83,12 @@ use egui::{Pos2, RawInput, Rect, vec2};
 use escapement_tickwave_bench::{CLOCK_HZ, Capture, SWD_BEFORE, SWD_PERIOD};
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
+use escapement_tickwave_egui::shelf::{List, ShelfState};
 use escapement_tickwave_egui::track::ROW;
 use escapement_tickwave_egui::view::format::decode::Footer;
 use escapement_tickwave_egui::{
-    Decode, DecodeOptions, DecodeState, Graph, Overview, Palette, Place, Progress, ShapeState,
-    TraceState, ViewState, Viewer, Window,
+    Decode, DecodeOptions, DecodeState, Graph, Overview, Palette, Progress, ShapeState, TraceState,
+    ViewState, Viewer, Window,
 };
 use escapement_tickwave_egui::{Folded, ViewerOptions};
 use escapement_tickwave_view::{Bytes, Cache, Recording};
@@ -456,6 +461,7 @@ struct Decoded {
     host: Host,
     decode: Decode,
     state: DecodeState,
+    shelf: ShelfState,
     /// Where the pointer moves at the next frame: it rests there after, as egui's tooltip waits.
     pointer: Option<Pos2>,
     painted: bool,
@@ -470,6 +476,7 @@ fn decoded(d: &mut Decoded) -> (egui::FullOutput, (f32, f32, f32), bool, Option<
         host,
         decode,
         state,
+        shelf,
         pointer,
         painted,
         time,
@@ -490,7 +497,7 @@ fn decoded(d: &mut Decoded) -> (egui::FullOutput, (f32, f32, f32), bool, Option<
         let graph = Graph::lanes_only(&host.viewer, &mut host.state, &host.palette)
             .lanes(&[0, 1])
             .decoded(decode, state)
-            .panel(Place::Beside(360.0));
+            .shelf(shelf);
         let r = match painted {
             true => ui.add(graph),
             false => ui.add(graph.painted(&[])),
@@ -505,6 +512,63 @@ fn decoded(d: &mut Decoded) -> (egui::FullOutput, (f32, f32, f32), bool, Option<
         _ => false,
     });
     (out, drawn, hover, window)
+}
+
+/// Reads SWDIO as a UART would, whose frames break all the way.
+const BROKEN: &str = r#"
+[[decode]]
+id = "broken"
+decoder = "uart"
+version = 1
+inputs = { line = "SWDIO" }
+settings = { baud = 1000000 }
+"#;
+
+/// The decoders shut and SWDIO read wrongly by one more, the list of its errors open where `errors`,
+/// as the window moves a point a frame, or takes in a hundredth less where it zooms.
+fn moving((errors, zooms): (bool, bool)) -> (Decoded, bool) {
+    let mut d = swd_with(&(SWD.to_owned() + BROKEN), (true, false), false);
+    if errors {
+        d.shelf.open(Some(List::Errors));
+    }
+    // Until no more of them come.
+    let (mut held, mut stood) = (0, 0);
+    let listed = (0..20_000).any(|_| {
+        decoded(&mut d);
+        std::thread::sleep(Duration::from_millis(1));
+        let now = d.shelf.marks().len();
+        stood = if now == held { stood + 1 } else { 0 };
+        held = now;
+        stood >= 200 && (!errors || now >= 1_000)
+    });
+    assert!(listed, "the errors never came");
+    for _ in 0..6 {
+        moves(&mut d, zooms);
+        decoded(&mut d);
+    }
+    (d, zooms)
+}
+
+fn moves(d: &mut Decoded, zooms: bool) {
+    let Window::At(w) = &d.host.state.window else {
+        panic!("it has a window");
+    };
+    let by = (w.end - w.start) / 200;
+    d.host.state.window = Window::At(match zooms {
+        true => w.start + by..w.end - by,
+        false => w.start + by / 10..w.end + by / 10,
+    });
+}
+
+#[library_benchmark]
+#[bench::pan(args = ((false, false),), setup = moving)]
+#[bench::zoom(args = ((false, true),), setup = moving)]
+#[bench::pan_errors(args = ((true, false),), setup = moving)]
+#[bench::zoom_errors(args = ((true, true),), setup = moving)]
+fn moved_frame((mut d, zooms): (Decoded, bool)) -> Decoded {
+    moves(&mut d, zooms);
+    black_box(decoded(&mut d));
+    d
 }
 
 fn finished(d: &Decode) -> bool {
@@ -522,7 +586,11 @@ fn shut(_: ()) -> Decoded {
     swd_long((true, false), false)
 }
 
-fn swd_long((painted, pointed): (bool, bool), open: bool) -> Decoded {
+fn swd_long(how: (bool, bool), open: bool) -> Decoded {
+    swd_with(SWD, how, open)
+}
+
+fn swd_with(recipe: &str, (painted, pointed): (bool, bool), open: bool) -> Decoded {
     let ctx = egui::Context::default();
     let path = Capture::SwdLong.path(DIR);
     let viewer = Viewer::open(&ctx, &path).unwrap();
@@ -536,7 +604,7 @@ fn swd_long((painted, pointed): (bool, bool), open: bool) -> Decoded {
             Cache::new(64 << 20),
         )?))
     };
-    let recipe = Recipe::parse(SWD).unwrap();
+    let recipe = Recipe::parse(recipe).unwrap();
     let mut opened = DecodeState::default();
     if open {
         opened.open(recipe.analyses.iter().map(|a| a.id.clone()).collect());
@@ -559,6 +627,7 @@ fn swd_long((painted, pointed): (bool, bool), open: bool) -> Decoded {
         },
         decode,
         state: opened,
+        shelf: ShelfState::default(),
         pointer: None,
         painted,
         time: 0.0,
@@ -1059,6 +1128,7 @@ library_benchmark_group!(
         graph_frame,
         dense_frame,
         pan_frame,
+        moved_frame,
         decoded_frame,
         decoded_roles,
         rows_frame,

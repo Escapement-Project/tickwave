@@ -130,7 +130,7 @@ fn the_panels_width_is_kept_with_the_settings() {
     let mut next = showing(&ctx, &energy);
     next.size = side::Size::new(
         app.settings.panel_width as f32,
-        app.settings.panel_split as f32,
+        app.settings.shelf_height.map(|h| h as f32),
     );
     open_tab(&mut next, Tab::Recording);
     let plot = |app: &mut App| {
@@ -142,6 +142,42 @@ fn the_panels_width_is_kept_with_the_settings() {
             .1
     };
     assert_eq!(plot(&mut next), plot(&mut app));
+}
+
+/// A height the shelf is dragged to is kept as it is let go of, and the next window's shelf is as
+/// tall.
+#[test]
+fn the_shelfs_height_is_kept_with_the_settings() {
+    let ctx = desktop_context();
+    let swd = crate::testing::fixture("identify-swd.tickwave");
+    let mut app = showing(&ctx, &swd);
+    annotations(&mut app, &ctx);
+    let edge = |app: &mut App| find(&sent(app, &ctx, SIZE, vec![]), "Height of the shelf").rect;
+    let was = edge(&mut app);
+    assert_eq!(app.settings.shelf_height, None);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let (from, to) = (was.center(), was.center() + egui::vec2(0.0, 60.0));
+    for event in [
+        Event::PointerMoved(from),
+        button(from, true),
+        Event::PointerMoved(from + egui::vec2(0.0, 30.0)),
+        Event::PointerMoved(to),
+    ] {
+        sent(&mut app, &ctx, SIZE, vec![event]);
+    }
+    assert_eq!(app.settings.shelf_height, None, "not while it is dragged");
+    sent(&mut app, &ctx, SIZE, vec![button(to, false)]);
+    let kept = app.settings.shelf_height.expect("kept");
+    assert_eq!(edge(&mut app).top(), was.top() + 60.0);
+    let mut next = showing(&ctx, &swd);
+    next.size = side::Size::new(app.settings.panel_width as f32, Some(kept as f32));
+    annotations(&mut next, &ctx);
+    assert!((edge(&mut next).top() - was.top() - 60.0).abs() <= 1.0);
 }
 
 /// The words by the strip's tabs, and the lines drawn there, in a window `size` points.
@@ -164,12 +200,16 @@ fn strip(app: &mut App, ctx: &Context, size: egui::Vec2) -> (Vec<(String, egui::
     (words, lines)
 }
 
-/// Every tab has its word whole in the least window, where its drawing has no room.
+/// Every tab has its word whole, also where its drawing has no room.
 #[test]
-fn the_tabs_have_words_only_in_the_least_window() {
+fn a_tab_keeps_its_word_where_its_drawing_has_no_room() {
     let (_dir, ctx, mut app) = shown(false);
     let all = Tab::ALL.map(|t| t.words().to_owned());
-    for (size, drawn) in [(WIDE, true), (NARROW, true), (LEAST, false)] {
+    for (size, drawn) in [
+        (WIDE, true),
+        (LEAST, true),
+        (egui::vec2(480.0, 240.0), false),
+    ] {
         let (words, lines) = strip(&mut app, &ctx, size);
         let names: Vec<&String> = words.iter().map(|(w, _)| w).collect();
         assert_eq!(names, all.iter().collect::<Vec<_>>(), "{size:?}");

@@ -6,8 +6,6 @@ use eframe::egui::{
     WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_desktop as desktop;
-use escapement_tickwave_egui::panel::Panel;
-use escapement_tickwave_egui::split::Split;
 use escapement_tickwave_egui::{Palette, grip};
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +22,8 @@ pub const EDGE: f32 = 9.0;
 /// The panel's width beside the capture: at first, and at least.
 pub const WIDTH: f32 = 468.0;
 const NARROWEST: f32 = 360.0;
+/// The least the capture keeps beside it.
+pub const PLOT_LEAST: f32 = 480.0;
 /// Its height under the capture: at first, and at least.
 const HEIGHT: f32 = 280.0;
 const LOWEST: f32 = 240.0;
@@ -36,26 +36,16 @@ pub const MARGIN: f32 = 12.0;
 pub enum Tab {
     #[default]
     Channels,
-    Decoders,
-    Annotations,
     Measure,
     Recording,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [
-        Tab::Channels,
-        Tab::Decoders,
-        Tab::Annotations,
-        Tab::Measure,
-        Tab::Recording,
-    ];
+    pub const ALL: [Tab; 3] = [Tab::Channels, Tab::Measure, Tab::Recording];
 
     pub fn words(self) -> &'static str {
         match self {
             Tab::Channels => "Channels",
-            Tab::Decoders => "Decoders",
-            Tab::Annotations => "Annotations",
             Tab::Measure => "Measure",
             Tab::Recording => "Recording",
         }
@@ -72,21 +62,6 @@ impl Tab {
                 [14.0, 5.0],
                 [21.0, 5.0],
             ]],
-            Tab::Decoders => &[
-                &[
-                    [1.0, 5.0],
-                    [13.0, 5.0],
-                    [13.0, 14.0],
-                    [1.0, 14.0],
-                    [1.0, 5.0],
-                ],
-                &[[16.0, 5.0], [21.0, 5.0], [21.0, 14.0], [16.0, 14.0]],
-                &[[4.0, 9.5], [10.0, 9.5]],
-            ],
-            Tab::Annotations => &[
-                &[[1.0, 7.0], [1.0, 3.0], [21.0, 3.0], [21.0, 7.0]],
-                &[[6.0, 12.0], [16.0, 12.0]],
-            ],
             Tab::Measure => &[
                 &[[3.0, 1.0], [3.0, 17.0]],
                 &[[19.0, 1.0], [19.0, 17.0]],
@@ -117,33 +92,20 @@ impl Tab {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tabs {
     pub open: Option<Tab>,
-    /// As the recording came, not as the reader has it.
-    pub unasked: bool,
     /// The strip's one Tab stop: the tab last opened, or gone to by the keys.
     stop: Tab,
 }
 
 impl Tabs {
-    /// With `open` as a recording has it.
-    pub fn new(open: Option<Tab>) -> Self {
-        Self {
-            open,
-            unasked: true,
-            stop: open.unwrap_or_default(),
-        }
-    }
-
     pub fn show(&mut self, tab: Tab) {
         *self = Self {
             open: Some(tab),
-            unasked: false,
             stop: tab,
         };
     }
 
     pub fn close(&mut self) {
         self.open = None;
-        self.unasked = false;
     }
 
     /// Opens `tab`, or closes the panel where it is the one open.
@@ -205,7 +167,7 @@ impl Tabs {
             let font = desktop::Role::Label.font();
             let word = painter.layout_no_wrap(words.into(), font, ink);
             let gap = ((height - DRAWING.y - word.size().y) / 3.0).min(7.0);
-            // In the least window there is room for the word alone.
+            // A low strip has room for the word alone.
             let drawn = if gap < 3.0 { 0.0 } else { DRAWING.y + gap };
             let top = (rect.center().y - (drawn + word.size().y) / 2.0).round();
             let corner = pos2((rect.center().x - DRAWING.x / 2.0).round(), top);
@@ -267,12 +229,12 @@ pub struct Room {
     pub panel: Option<(Seat, Rect, Rect)>,
 }
 
-/// The panel's size as the reader set it, one for every tab and every capture.
+/// The panel's size and the shelf's as the reader set them, one for every tab and every capture.
 #[derive(Clone, Copy, Debug)]
 pub struct Size {
     pub width: f32,
-    /// Between a tab's list and what is chosen in it, under the list.
-    pub split: Split,
+    /// None where the shelf is as tall as what is in it.
+    pub shelf: Option<f32>,
     height: f32,
     /// The most the window leaves the panel, where it was last laid out.
     most: f32,
@@ -282,15 +244,15 @@ pub struct Size {
 
 impl Default for Size {
     fn default() -> Self {
-        Self::new(WIDTH, Split::default().height)
+        Self::new(WIDTH, None)
     }
 }
 
 impl Size {
-    pub fn new(width: f32, split: f32) -> Self {
+    pub fn new(width: f32, shelf: Option<f32>) -> Self {
         Self {
             width,
-            split: Split::new(split),
+            shelf,
             height: HEIGHT,
             most: f32::INFINITY,
             held: 0.0,
@@ -325,7 +287,7 @@ impl Size {
         if !open {
             return (room, false);
         }
-        let widest = left.width() - EDGE - Panel::PLOT_AT_LEAST - 2.0 * MARGIN;
+        let widest = left.width() - EDGE - PLOT_LEAST - 2.0 * MARGIN;
         let tallest = left.height() - EDGE - keeps;
         let seat = match (widest >= NARROWEST, tallest >= LOWEST) {
             (true, _) => Seat::Beside,

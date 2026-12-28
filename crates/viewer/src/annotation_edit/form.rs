@@ -3,9 +3,9 @@
 
 use eframe::egui;
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_egui::controls::menu_item;
 use escapement_tickwave_egui::modal::Rows;
-use escapement_tickwave_egui::panel::menu_item;
-use escapement_tickwave_egui::panel::pick::{self, Choice, Pick};
+use escapement_tickwave_egui::pick::{self, Choice, Pick};
 use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
 use escapement_tickwave_format::annotations::{Annotation, MeasureKind, Time};

@@ -17,8 +17,6 @@ fn the_cursor_readout_is_a_live_region() {
         .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
         .collect();
     output.drop_without_applying_deltas();
-    // The stepper's count is one too.
-    live.retain(|said| !said.contains(" of "));
     live.sort();
     assert_eq!(live, ["A", "B", "Δt"].map(|name| format!("{name}  {NONE}")));
 }

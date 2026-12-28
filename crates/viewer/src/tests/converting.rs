@@ -329,7 +329,7 @@ fn cancel_leaves_what_was_shown_and_no_spool() {
             .1
     };
     at(&during, said);
-    for control in ["File", "View", "Channels", "Decoders", "Annotations"] {
+    for control in ["File", "View", "Channels", "find"] {
         assert_eq!(
             at(&during, control),
             at(&before, control),
@@ -967,10 +967,10 @@ fn a_sidecar_dropped_over_a_table_keeps_it_where_it_still_has_it() {
     }
 }
 
-/// The picker is the toolbar's last control but Save: as it appears with a sidecar's tables and goes
-/// with them, the stepper before it stays where it was.
+/// The picker is the toolbar's last control: as it appears with a sidecar's tables and goes with
+/// them, what is before it stays where it was.
 #[test]
-fn the_picker_comes_and_goes_after_the_stepper_moving_nothing() {
+fn the_picker_comes_and_goes_moving_nothing() {
     let ctx = desktop_context();
     let dir = tempfile::tempdir().unwrap();
     let recording = crate::testing::fixture("overlaid.tickwave");
@@ -992,9 +992,9 @@ fn the_picker_comes_and_goes_after_the_stepper_moving_nothing() {
         sidecar("tabled.annotations.toml", tables),
     );
     let last = |nodes: &[(String, egui::Rect)]| {
-        (nodes.iter().find(|(l, _)| l == "›"))
+        (nodes.iter().find(|(l, _)| l == "Select"))
             .map(|(_, r)| *r)
-            .expect("the stepper")
+            .expect("the control before it")
     };
     let picker =
         |nodes: &[(String, egui::Rect)]| nodes.iter().any(|(l, _)| l == "Persistence view");
@@ -1010,6 +1010,6 @@ fn the_picker_comes_and_goes_after_the_stepper_moving_nothing() {
         });
         let nodes = run_until(&mut app, &ctx, SIZE, "drawn", |_| true);
         assert_eq!(picker(&nodes), shows);
-        assert_eq!(last(&nodes), at, "the stepper stays");
+        assert_eq!(last(&nodes), at, "what is before it stays");
     }
 }

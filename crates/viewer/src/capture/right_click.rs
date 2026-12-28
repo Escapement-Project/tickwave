@@ -9,7 +9,7 @@ use eframe::egui::{
     self, Align, Button, Id, Layout, OpenUrl, Popup, PopupKind, Pos2, SetOpenCommand, Ui,
 };
 use escapement_tickwave_decode::recipe::{Analysis, Input, Recipe};
-use escapement_tickwave_egui::panel::menu_item;
+use escapement_tickwave_egui::controls::menu_item;
 use escapement_tickwave_egui::view::format::annotations::Citation;
 use escapement_tickwave_egui::{Graph, SelectedItem, Shown, Window, Y};
 
@@ -18,7 +18,7 @@ use super::{Capture, Offer, analog, bundled_hand};
 use crate::annotation_edit::{FormOn, NewNote};
 use crate::browser::{self, At, Serve, Way};
 use crate::folders::filename;
-use crate::keys::{self, APP};
+use crate::keys::{self, VIEWS};
 use crate::markup::Files;
 use crate::navigation;
 use crate::row::entry;
@@ -49,6 +49,8 @@ pub(super) enum On {
     /// By its id.
     Note(String),
     Selection(Range<i64>),
+    /// What reading the notes left out.
+    LeftOut,
 }
 
 /// How what is shown opens in the browser, and what the page is without there.
@@ -110,7 +112,7 @@ impl RightClick {
 
 impl Capture {
     /// Asks for the menu of what this frame's right click was on in the rows that
-    /// `response` is of, or the List's: the decoded item, else the note, else the selection, else
+    /// `response` is of: the decoded item, else the note, else the selection, else
     /// the row.
     pub(super) fn right_clicked(&mut self, response: &egui::Response) {
         let item = (self.decoding.decode.as_mut()).and_then(|(_, state)| state.take_menu());
@@ -186,7 +188,7 @@ impl Capture {
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::Down));
         }
         // The key that opened it shuts it, whatever it is on.
-        let key = |&press| APP.take(ctx, keys::ANNOTATIONS, press);
+        let key = |&press| VIEWS.take(ctx, keys::LIST, press);
         let shut = !opening && keys::ITS_MENU.iter().any(key);
         let (of, browser) = (open.of.clone(), open.browser.clone());
         let layer = egui::LayerId::background();
@@ -200,6 +202,7 @@ impl Capture {
                 Some(On::Item(item)) => self.item_items(ui, item),
                 Some(On::Note(id)) => self.note_items(ui, id),
                 Some(On::Selection(span)) => self.selection_items(ui, span, browser),
+                Some(On::LeftOut) => self.left_out_items(ui),
                 None => {}
             }
             if of.on.is_some() && !of.row.is_empty() {
@@ -248,7 +251,6 @@ impl Capture {
     fn note_items(&mut self, ui: &mut Ui, id: &str) {
         heading(ui, self.navigating.navigation.title(id).unwrap_or(id));
         if entry(ui, "Edit…", None, None, self.unedited(id)) {
-            self.tabs.show(Tab::Annotations);
             self.edit_note(ui.ctx(), id);
         }
         if entry(ui, "Copy its id", None, None, None) {
@@ -398,7 +400,7 @@ impl Capture {
     fn note_entry(&mut self, ui: &mut Ui, note: impl FnOnce() -> NewNote) {
         if entry(ui, "Note this…", None, None, self.off(Offer::NewNote)) {
             self.annotating.editor_open = true;
-            self.tabs.show(Tab::Annotations);
+            self.shelf.show_note(true);
             self.open_document(ui.ctx());
             self.annotating.editing.form_on(FormOn::Note(note()));
         }

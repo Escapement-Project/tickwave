@@ -222,30 +222,39 @@ For Rust hosts, `Graph::overview` draws that strip, `Shown::goes` says when the 
 forward, and `typed_tick` reads a time as a flag does. `Track::wrong` and `Track::errors` mark errors
 on a track, in the `Palette`'s new `fault_fill` and `fault_ink`.
 
-In the native viewer, five tabs down the right edge open one panel beside the plot: Channels, Decoders,
-Annotations, Measure and Recording. They have what was in the toolbar's menus and in panels under and
-beside the plot. Each channel has a ⋯ with the menu of its row, each decoder a row with its settings,
-and the readings at the cursors a card a channel. The panel's edge drags. Save, what's under way and
-what went wrong are in the row at the bottom, after the cursors' times.
+In the native viewer, a line at the foot says what the recording holds: how many items each decoder found,
+how many errors, and your notes. Press one and a list of them opens over it, under the rows. Press it again
+and it shuts. Each row has a small trace of what a channel did there, with its value, on the scale that the
+channel's own row has. Chips narrow the list by kind, or errors by what they say, and "this window" keeps
+it to what's on screen. What you select shows beside the list. What a UART or a memory read says is there
+as lines, or as one text.
 
-In Decoders and Annotations, what you click in the list shows under it, with a bar between them to drag.
-For something decoded, that was in a tab of its own, and for a note, behind Edit, which had a second list
-in another order. New… writes a note, and Alt+↑ and Alt+↓ move one in its file. The dialogs have room
-round what they hold, their fields in line, and at night a darker window behind them, not a brighter one.
-In a small window, the buttons of a decoder's settings stay in sight.
+`/` finds anything: something decoded, a note or a channel, or a time you type, such as `260.3 ms`. N and P
+go to the next row of the open list and the one before. The rows of the list are marked on the strip
+over the time axis.
 
-For Rust hosts, `PanelState::tab` and `Tab` are gone: `PanelState::text` says whether the panel lists the
-items or their text, and `PanelState::split` where the item selected starts under them. `Palette` has a
-`backdrop` and a `title`. The modules `modal` and `split` draw a dialog, and a list with what's chosen in
-it, as the panel and the decoder dialog are.
+Where a decoder found more than a list can hold, the list draws where in the recording they are, and you
+drag a stretch of it to list. It used to list what's on screen, and say to zoom in where that was too much.
 
-For Rust hosts, `Place::Host` leaves the decode's panel to a host, which draws it with `Decode::panel`.
-`Decode::analyses`, `Decode::settings`, `DecodeState::edit_decoder` and `DecodeState::take_picked` are
-for a list of decoders of its own, and `Graph::round_rows` says how much of a graph's height isn't its
-rows'.
+New… over the list of notes writes one, and Alt+↑ and Alt+↓ move one in its file. The list is in order of
+time, where it followed the file. "+ Row" under the rows brings a hidden channel back or adds a decoder.
+
+Three tabs down the right edge open a panel beside the plot: Channels, Measure and Recording. They have what
+was in the toolbar's menus and in panels under and beside the plot. Each channel has a ⋯ with the menu of its
+row, and the readings at the cursors a card a channel. The panel's edge drags. Save, what's under way and
+what went wrong are in the row at the bottom, after the cursors' times. The dialogs have room round what they
+hold, their fields in line, and at night a darker window behind them, not a brighter one. In a small window,
+the buttons of a decoder's settings stay in sight.
+
+For Rust hosts, the `panel` module, `Place` and `DecodedGraph::panel` are gone. `DecodedGraph::shelf` draws
+the foot and the lists, and the `shelf` module's `Shelf` does for a host with notes of its own, or with
+nothing to decode. The buttons and the filtered list that were in `panel` are in `controls` and `pick`, `modal`
+draws a dialog, and `Palette` has a `backdrop` and a `title`. `Decode::analyses`, `Decode::settings`,
+`DecodeState::edit_decoder` and `DecodeState::take_picked` are for a list of decoders of a host's own.
+`Graph::round_rows` says how much of a graph's height isn't its rows', and `Shown::rows` where each row is.
 
 In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
-value wraps inside the panel.
+value wraps inside the shelf.
 
 A decoded item's bits are outlined as strongly as the item, in both viewers and in `tickwave render`'s
 figures. At night, the row all but vanished as you zoomed in.

@@ -30,7 +30,7 @@ use escapement_tickwave_present::decoding::{
 use crate::keys::{self, KEYS};
 use crate::modal::{self, Rows};
 use crate::palette::Palette;
-use crate::panel::pick::{self, Choice, Pick};
+use crate::pick::{self, Choice, Pick};
 
 /// A channel as a port's chooser names it: with its edges in all where they are known.
 fn channel_named(running: &Running, c: &str, shown: &str) -> String {

@@ -10,8 +10,7 @@ use crate::capture::decoding::record_job;
 use crate::testing::Recorder;
 
 /// An alias of a decoded item added in the editor resolves: the decode binds again in place,
-/// as it binds a sidecar's aliases only as it starts, once, the item the panel shows still
-/// selected.
+/// as it binds a sidecar's aliases only as it starts, once, the item selected still so.
 #[test]
 fn an_alias_added_binds_the_decode_again() {
     if !generated("decoding.bundle.tickwave") {
@@ -32,7 +31,7 @@ fn an_alias_added_binds_the_decode_again() {
         assert!(t.elapsed() < Duration::from_secs(20), "the item selected");
         std::thread::sleep(Duration::from_millis(2));
     }
-    let selected = capture.decoding.decode.as_ref().unwrap().1.panel.selected;
+    let selected = capture.item();
     let starts = capture.decoding.starts;
     capture.annotations();
     capture.state.selection = Some(377_200_000..377_300_000);
@@ -46,27 +45,11 @@ fn an_alias_added_binds_the_decode_again() {
     capture.press("Add");
     capture.landed();
     // An alias, not a span: resolved by the decode, from the start of the transfer that
-    // holds the citation's tick (377.230478 ms, as the Selected panel says).
-    let t = Instant::now();
-    loop {
-        let marks = capture.navigating.navigation.marks();
-        let alias = (marks.iter().flat_map(|m| &m.aliases))
-            .find(|(_, a)| a.id == "annotation")
-            .map(|(_, a)| (a.start, a.end));
-        if let Some((start, Some(_))) = alias {
-            assert_eq!(start, 377_230_478);
-            break;
-        }
-        assert!(
-            t.elapsed() < Duration::from_secs(20),
-            "the alias resolved: {alias:?}"
-        );
-        capture.whole(vec![]);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    // holds the citation's tick (377.230478 ms).
+    capture.catalog_holds("annotation");
+    assert_eq!(capture.note_at("annotation").unwrap().start, 377_230_478);
     assert_eq!(capture.decoding.starts, starts + 1, "bound again once");
-    let now = capture.decoding.decode.as_ref().unwrap().1.panel.selected;
-    assert_eq!(now, selected, "the item still selected");
+    assert_eq!(capture.item(), selected, "the item still selected");
 }
 
 /// An alias the decode resolved stays resolved through a change that leaves the aliases as
@@ -82,12 +65,8 @@ fn a_resolved_alias_stays_resolved_through_a_reload() {
     fs::copy(fixture("decoding.bundle.tickwave"), &recording).unwrap();
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     capture.state.window = Window::At(377_000_000..377_600_000);
-    let resolved = |capture: &Capture| {
-        let marks = capture.navigating.navigation.marks();
-        (marks.iter().flat_map(|m| &m.aliases))
-            .any(|(_, a)| a.id == "first-read" && a.end.is_some())
-    };
-    capture.until("first-read resolved", |c| resolved(c));
+    let resolved = |scene: &Scene| scene.note_at("first-read").is_some();
+    capture.until("first-read resolved", resolved);
     capture.annotations();
     capture.state.selection = Some(377_200_000..377_300_000);
     capture.press("New…");
@@ -124,8 +103,7 @@ fn an_alias_whose_reference_changed_waits_and_keeps_no_old_place() {
     let (old, _) = capture.navigating.navigation.alias("first-read").unwrap();
     assert_eq!(old, "wire/transfer/377095057");
     capture.annotations();
-    capture.navigating.navigation.select_id("first-read");
-    capture.press("Edit");
+    capture.edit("first-read");
     let nodes = capture.whole(vec![]);
     let reference = at(&nodes, "Reference");
     capture.click(egui::pos2(reference.right() + 120.0, reference.center().y));
@@ -167,11 +145,7 @@ fn a_decoder_added_in_the_dialog_goes_into_the_sidecar() {
     let (_dir, recording) = identify_copy(true);
     let mut capture = Scene::open(recording.clone(), None, egui::vec2(1400.0, 900.0));
     assert!(capture.decoding.decode.is_none());
-    capture.tabs.show(Tab::Decoders);
-    capture.press("Add decoder…");
-    capture.heard_until("the dialog", |said| said.iter().any(|l| l == "SWD"));
-    capture.press("SWD");
-    capture.press("Save");
+    capture.add_swd();
     // The dialog binds the change in place: no decode starts.
     let starts = capture.decoding.starts;
     let t = Instant::now();
@@ -235,13 +209,7 @@ fn a_decoder_the_viewer_lacks_is_named_and_a_change_keeps_its_table() {
     let said = "Decoders: decode \"swo\" does not bind: swo: no decoder itm of major version 3; \
                 this tickwave has no decoder of that name";
     assert_eq!(capture.failure().as_deref(), Some(said));
-    capture.tabs.show(Tab::Decoders);
-    capture.press("Add decoder…");
-    capture.heard_until("the dialog", |said| {
-        said.iter().any(|l| l == "ADIv5 on SWD")
-    });
-    capture.press("ADIv5 on SWD");
-    capture.press("Save");
+    capture.add_decoder("ADIv5 on SWD");
     capture.until("the tables written", |c| c.unsaved());
     capture.landed();
     let text = (capture.annotating.editing.document().unwrap().text()).to_owned();
@@ -350,6 +318,8 @@ fn a_decoder_change_during_another_goes_in_after_it() {
     capture.state.selection = Some(377_000_000..377_100_000);
     capture.press("New…");
     capture.press("Add");
+    // Off the end of the rows, where a decoder is added.
+    capture.panel.shelf = Some(200.0);
     capture.add_swd();
     capture.until("the decoders queued", |c| {
         c.annotating.editing.document().unwrap().queued()
@@ -406,13 +376,7 @@ fn a_decoders_change_the_sidecar_cant_take_says_so() {
     });
     // The decoders as the sidecar gives them aren't written back: nothing has read it.
     assert!(matches!(capture.annotating.editing, Editing::Idle));
-    capture.tabs.show(Tab::Decoders);
-    capture.press("Add decoder…");
-    capture.heard_until("the dialog", |said| {
-        said.iter().any(|l| l == "ADIv5 on SWD")
-    });
-    capture.press("ADIv5 on SWD");
-    capture.press("Save");
+    capture.add_decoder("ADIv5 on SWD");
     let lead = "The decoders' change can't go into the sidecar: ";
     let t = Instant::now();
     let line = loop {
@@ -466,8 +430,8 @@ fn the_decodes_opener_reads_the_documents_text_as_it_opens() {
     assert!(text.contains("id = \"annotation\""));
 }
 
-/// With no decode, the Decoders menu offers "Add decoder…" where it offered "Enable decoding",
-/// and one press starts a decode of none and opens the decoder dialog once it binds.
+/// With no decode, `+ Row` offers a decoder, and one press starts a decode of none and opens the
+/// decoder dialog once it binds.
 #[test]
 fn add_decoder_with_no_decode_opens_the_dialog_in_one_press() {
     let mut capture = Scene::open(fixture("energy.tickwave"), None, egui::vec2(1400.0, 900.0));
@@ -478,13 +442,7 @@ fn add_decoder_with_no_decode_opens_the_dialog_in_one_press() {
             .map(|(_, r)| r.center())
             .unwrap_or_else(|| panic!("{label} in {nodes:?}"))
     };
-    capture.tabs.show(Tab::Decoders);
-    let nodes = capture.whole(vec![]);
-    assert!(
-        nodes.iter().all(|(l, _)| l != "Enable decoding"),
-        "{nodes:?}"
-    );
-    capture.click(at(&nodes, "Add decoder…"));
+    capture.choose("+ Row", "Decoder…");
     assert!(capture.decoding.decode.is_some(), "a decode of none");
     let t = Instant::now();
     loop {

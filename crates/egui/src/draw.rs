@@ -4,6 +4,8 @@ use std::ops::Range;
 
 use egui::epaint::{CircleShape, PathShape, Tessellator};
 use egui::{Align2, Color32, FontId, Mesh, Pos2, Rangef, Rect, Shape, Stroke, Ui, pos2};
+#[cfg(feature = "decode")]
+use escapement_tickwave_view::Answer;
 use escapement_tickwave_view::axis::{AxisTick, time_axis};
 use escapement_tickwave_view::columns::{
     DigitalColumns, Grid, State, line_fit, line_runs, line_values,
@@ -13,6 +15,8 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::overlay::{self, Overlay};
 use escapement_tickwave_view::readouts::format_marks;
 use escapement_tickwave_view::roles::{self, Dash, Driven, LookColour, Stretch};
+#[cfg(feature = "decode")]
+use escapement_tickwave_view::scale::Rounded;
 use escapement_tickwave_view::scale::{Marks, ValueRange, mark_places};
 use escapement_tickwave_view::shade::{self, Look};
 use escapement_tickwave_view::{AnalogColumns, ChannelKind, Cut, Drawn, Paint, Point, StripAnswer};
@@ -515,6 +519,49 @@ impl Ink {
             columns,
             fill: p.fill,
             ..Self::default()
+        }
+    }
+
+    /// Takes the line through `points`, their values at `y_at`, with a dot on each where they stand
+    /// far enough apart.
+    fn samples(&mut self, points: &[Point], view: &View, y_at: impl Fn(f64) -> f32, p: &Palette) {
+        let w = &view.window;
+        let mut line = Vec::new();
+        let mut chain = 0;
+        let shown = points
+            .iter()
+            .filter(|s| s.tick >= w.start && s.tick < w.end)
+            .count();
+        let spaced = shown > 0 && view.width / shown as f32 >= DOT_SPACING;
+        let at = |s: &Point| pos2(view.x(s.tick as f64), y_at(s.value));
+        for run in line_runs(points.iter().map(|s| (s.value, s.joined))) {
+            let run = &points[run];
+            if let [s] = run {
+                // Joined to neither neighbour: it draws alone, as a dot.
+                if !spaced {
+                    self.dots.push((at(s), Tint::trace(p, s.flagged)));
+                }
+                continue;
+            }
+            // Each segment in the tint of the sample it leaves, whose time it spans.
+            let mut tint = Tint::trace(p, run[0].flagged);
+            for s in run {
+                let q = at(s);
+                line.push(q);
+                let c = Tint::trace(p, s.flagged);
+                if c != tint {
+                    self.line(&mut line, tint, chain);
+                    line.push(q);
+                    tint = c;
+                }
+            }
+            self.line(&mut line, tint, chain);
+            chain += 1;
+        }
+        if spaced {
+            for s in points.iter().filter(|s| !s.value.is_nan()) {
+                self.dots.push((at(s), Tint::trace(p, s.flagged)));
+            }
         }
     }
 
@@ -1890,46 +1937,9 @@ fn trace(f: &Frame, view: &View, row: &TraceRow<'_>) -> Ink {
     let Some(t) = &row.data else {
         return Ink::default();
     };
-    let w = &view.window;
-    let mut ink = Ink::of(&t.pieces(w), view, |v| row.y_at(v), p);
+    let mut ink = Ink::of(&t.pieces(&view.window), view, |v| row.y_at(v), p);
     if let Some(points) = t.samples {
-        let mut line = Vec::new();
-        let mut chain = 0;
-        let shown = points
-            .iter()
-            .filter(|s| s.tick >= w.start && s.tick < w.end)
-            .count();
-        let spaced = shown > 0 && view.width / shown as f32 >= DOT_SPACING;
-        let at = |s: &Point| pos2(view.x(s.tick as f64), row.y_at(s.value));
-        for run in line_runs(points.iter().map(|s| (s.value, s.joined))) {
-            let run = &points[run];
-            if let [s] = run {
-                // Joined to neither neighbour: it draws alone, as a dot.
-                if !spaced {
-                    ink.dots.push((at(s), Tint::trace(p, s.flagged)));
-                }
-                continue;
-            }
-            // Each segment in the tint of the sample it leaves, whose time it spans.
-            let mut tint = Tint::trace(p, run[0].flagged);
-            for s in run {
-                let q = at(s);
-                line.push(q);
-                let c = Tint::trace(p, s.flagged);
-                if c != tint {
-                    ink.line(&mut line, tint, chain);
-                    line.push(q);
-                    tint = c;
-                }
-            }
-            ink.line(&mut line, tint, chain);
-            chain += 1;
-        }
-        if spaced {
-            for s in points.iter().filter(|s| !s.value.is_nan()) {
-                ink.dots.push((at(s), Tint::trace(p, s.flagged)));
-            }
-        }
+        ink.samples(points, view, |v| row.y_at(v), p);
     }
     ink
 }
@@ -2064,7 +2074,7 @@ fn lane(ui: &Ui, f: &Frame, pens: &Pens, c: usize, rect: Rect, px: f32) {
     }
     let inks: Vec<(Ink, Measured)> = (widths.iter())
         .map(|&width| {
-            let ink = lane_ink(f, &view, &runs, rect, px, width);
+            let ink = lane_ink(f.facts.timebase, &view, &runs, rect, px, width);
             let measured = Measured::of(&ink, &cut, |p| p.width == width);
             (ink, measured)
         })
@@ -2115,13 +2125,13 @@ struct Col {
 
 /// A lane's levels as lines and its crowded columns as fills, for a line `weight` points wide,
 /// from its `runs` in order, across `view`.
-fn lane_ink(f: &Frame, view: &View, runs: &[Run], rect: Rect, px: f32, weight: f32) -> Ink {
+fn lane_ink(timebase: Ratio, view: &View, runs: &[Run], rect: Rect, px: f32, weight: f32) -> Ink {
     let (high, low) = lane_levels(rect);
     let width = f64::from(weight / px);
     let mut cols: Vec<Col> = Vec::with_capacity(runs.iter().map(|r| r.ks.len()).sum());
     for (i, r) in runs.iter().enumerate() {
         let g = r.grid;
-        let looks = shade::looks(r.columns, r.ks.clone(), width, g.per, f.facts.timebase);
+        let looks = shade::looks(r.columns, r.ks.clone(), width, g.per, timebase);
         for k in r.ks.clone() {
             let start = g.x0 + k as f64 * g.per;
             let pulse = match looks[k] {
@@ -2304,7 +2314,6 @@ pub(crate) fn strip_trace(
     pen: &Pen,
     p: &Palette,
 ) -> Vec<Shape> {
-    let px = 1.0 / ui.ctx().pixels_per_point();
     let Drawn::Analog { columns, lost, .. } = &answer.channel else {
         return Vec::new();
     };
@@ -2314,26 +2323,101 @@ pub(crate) fn strip_trace(
         lost,
         cut: &[],
     };
+    let fit = |raw| fitted(raw, include_zero);
+    analog_trace(ui, rect, (&c, None), view, fit, pen, p)
+}
+
+/// The trace of analog columns `c`, or in their place of the single `samples`, across `view`, on the
+/// values `fit` gives of the least and the greatest it draws.
+fn analog_trace(
+    ui: &Ui,
+    rect: Rect,
+    (c, samples): (&Columns, Option<&[Point]>),
+    view: &View,
+    fit: impl Fn((f64, f64)) -> (f64, f64),
+    pen: &Pen,
+    p: &Palette,
+) -> Vec<Shape> {
+    let px = 1.0 / ui.ctx().pixels_per_point();
+    let mut shapes = lost_bands(view, rect, c.lost.iter().cloned(), px, p);
     let mut pieces = Vec::new();
-    let Range { start, end } = answer.extent;
-    part(&c, start, end, false, &mut pieces);
-    let mut shapes = lost_bands(view, rect, lost.iter().cloned(), px, p);
-    let raw = pieces
-        .iter()
-        .map(|piece| (piece.min, piece.max))
+    if samples.is_none() {
+        part(c, view.window.start, view.window.end, false, &mut pieces);
+    }
+    let points = samples.unwrap_or_default();
+    let raw = (pieces.iter().map(|piece| (piece.min, piece.max)))
+        .chain((points.iter().filter(|s| !s.value.is_nan())).map(|s| (s.value, s.value)))
         .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)));
     if let Some(raw) = raw {
-        let (lo, hi) = fitted(raw, include_zero);
+        let (lo, hi) = fit(raw);
         let y_at = |v: f64| rect.bottom() - ((v - lo) / (hi - lo)) as f32 * rect.height();
-        let ink = Ink::of(&pieces, view, y_at, p);
-        let _span = tracing::debug_span!("tessellate").entered();
-        let mut s = Scratch::new(ui);
-        let measured = Measured::of(&ink, &[(rect, pen)], |_| true);
-        meshed(&mut s, &ink, &measured, pen, rect, Draw::Whole);
-        let drawn = [s.fills, s.mesh].into_iter().filter(|m| !m.is_empty());
-        shapes.extend(drawn.map(Shape::mesh));
+        let mut ink = Ink::of(&pieces, view, y_at, p);
+        ink.samples(points, view, y_at, p);
+        shapes.extend(whole(ui, &ink, pen, rect));
     }
     shapes
+}
+
+/// All of `ink`, in the one `pen`.
+fn whole(ui: &Ui, ink: &Ink, pen: &Pen, rect: Rect) -> impl Iterator<Item = Shape> {
+    let _span = tracing::debug_span!("tessellate").entered();
+    let mut s = Scratch::new(ui);
+    let measured = Measured::of(ink, &[(rect, pen)], |_| true);
+    meshed(&mut s, ink, &measured, pen, rect, Draw::Whole);
+    [s.fills, s.mesh]
+        .into_iter()
+        .filter(|m| !m.is_empty())
+        .map(Shape::mesh)
+}
+
+/// The trace beside a row of a list: the one channel of `answer` over its window, stretched across
+/// `rect`, an analog one's from the least to the greatest value of `scale`, or with none of its own.
+#[cfg(feature = "decode")]
+pub(crate) fn small_trace(
+    ui: &Ui,
+    rect: Rect,
+    answer: &Answer,
+    (scale, timebase): (Option<Rounded>, Ratio),
+    p: &Palette,
+) -> Vec<Shape> {
+    let view = View::new(answer.window.clone(), rect);
+    let pen = Pen::plain(p.ink, p.line_weight);
+    match answer.channels.first() {
+        Some(Drawn::Analog {
+            columns,
+            samples,
+            lost,
+            ..
+        }) => {
+            let c = Columns {
+                grid: &answer.grid,
+                columns,
+                lost,
+                cut: &[],
+            };
+            // The row's frame is over the line at either end of its scale.
+            let clear = 1.0 + pen.width / 2.0;
+            let clear = f64::from(clear / (rect.height() - 2.0 * clear).max(1.0));
+            let fit = |raw| {
+                let (lo, hi) = scale.map_or_else(|| fitted(raw, false), |s| (s.lo, s.hi));
+                let by = (hi - lo) * clear;
+                (lo - by, hi + by)
+            };
+            analog_trace(ui, rect, (&c, samples.as_deref()), &view, fit, &pen, p)
+        }
+        Some(Drawn::Digital { columns, .. }) => {
+            let px = 1.0 / ui.ctx().pixels_per_point();
+            let run = Run {
+                ks: answer
+                    .grid
+                    .columns_over(answer.window.start, answer.window.end),
+                ..Run::whole(&answer.grid, columns)
+            };
+            let ink = lane_ink(timebase, &view, &[run], rect, px, pen.width);
+            whole(ui, &ink, &pen, rect).collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// The strip: the trace's columns over the extent, stretched across `rect`, with its lost spans

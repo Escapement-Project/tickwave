@@ -64,7 +64,7 @@ impl Scene {
         })
     }
 
-    /// The menu of note `id`, as its row in the Annotations list asks for it.
+    /// The menu of note `id`, as its row in the list of notes asks for it.
     fn asked(&mut self, id: &str) -> Vec<(String, egui::Rect, bool)> {
         let on = On::Note(id.into());
         self.menu(|s| {
@@ -118,6 +118,14 @@ impl Scene {
         copied
     }
 
+    /// Shuts the form and the shelf, which lies over the rows.
+    fn shuts(&mut self) {
+        self.press("Done");
+        self.press("Shut what's selected");
+        self.quiet();
+        assert!(!self.shelf.shows());
+    }
+
     /// The form's field `label`, as it stands.
     pub(super) fn typed(&mut self, label: &str) -> String {
         says(field(&self.seen().0, label))
@@ -136,7 +144,7 @@ fn words(menu: &[(String, egui::Rect, bool)]) -> Vec<&str> {
     menu.iter().map(|(l, ..)| l.as_str()).collect()
 }
 
-/// A decoded item's menu, on its track and on its row in the List, copies what its box says and its
+/// A decoded item's menu, on its track and on its row in the list, copies what its box says and its
 /// citation, whatever the window shows of it.
 #[test]
 fn a_decoded_items_menu_copies_its_value_and_citation() {
@@ -157,10 +165,9 @@ fn a_decoded_items_menu_copies_its_value_and_citation() {
     let citation = "wire/transfer/377095057";
     assert_eq!(scene.chosen(&menu, "Copy its citation"), [citation]);
     let shown = scene.state.window.clone();
-    let nodes = scene.seen().0;
-    let listed =
-        |n: &&Node| n.role == egui::accesskit::Role::ListBoxOption && n.label.ends_with(value);
-    let row = nodes.iter().find(listed).expect("its row");
+    scene.shelf.open(Some(List::Decoder("wire".into())));
+    scene.quiet();
+    let row = scene.row_that_says(value);
     let menu = scene.right_clicked(row.rect.center());
     assert_eq!(words(&menu), entries);
     assert_eq!(scene.chosen(&menu, "Copy its citation"), [citation]);
@@ -208,8 +215,10 @@ fn a_note_starts_from_a_decoded_item_or_the_selection() {
     ] {
         assert!(text.contains(line), "{line} in {text}");
     }
+    scene.shuts();
+    scene.state.window = Window::At(377_100_000..377_135_000);
     scene.state.selection = Some(377_120_000..377_130_000);
-    let on = scene.on_row("SWDIO") + egui::vec2(200.0, 0.0);
+    let on = scene.on_row("SWDIO") + egui::vec2(300.0, 0.0);
     let menu = scene.right_clicked(on);
     scene.chosen(&menu, "Note this…");
     let form = ["Start", "End", "Label", "ID"].map(|f| scene.typed(f));
@@ -240,7 +249,7 @@ fn no_note_starts_over_a_form_with_changes() {
     let why = scene.annotating.editing.document().unwrap().occupied();
     assert_eq!(
         why,
-        Some("The form in Annotations has changes: press its Add or Apply first")
+        Some("The note's form has changes: press its Add or Apply first")
     );
     assert_eq!(scene.typed("Label"), "typed");
 }
@@ -274,10 +283,8 @@ fn the_nearest_of_note_selection_and_row_has_the_menu() {
     assert_eq!(words(&menu), ["SWDIO", "Hide"]);
     scene.whole(vec![pressed(egui::Key::Escape)]);
     scene.state.selection = Some(377_105_000..377_130_000);
-    let out = scene.whole_output(vec![]);
-    let note = text_at(&out, "The <ack>");
-    out.drop_without_applying_deltas();
-    let menu = scene.right_clicked(note.expect("the note drawn"));
+    let note = scene.drawn("The <ack>");
+    let menu = scene.right_clicked(note);
     assert_eq!(
         words(&menu),
         [
@@ -303,23 +310,14 @@ fn the_nearest_of_note_selection_and_row_has_the_menu() {
     );
 }
 
-/// A note's menu in the Annotations list, by a right click and by either key of a menu, copies its
+/// A note's menu in the list of notes, by a right click and by either key of a menu, copies its
 /// id and opens Edit on it. Neither picks it nor moves the window.
 #[test]
 fn a_notes_menu_opens_from_the_list_by_a_click_or_a_key() {
     let (_dir, mut scene) = decoded();
-    scene.tabs.show(Tab::Annotations);
+    scene.annotations();
     let shown = scene.state.window.clone();
-    let row = |s: &mut Scene| {
-        let nodes = s.seen().0;
-        let listed = |n: &&Node| n.label == "The <ack> & what follows";
-        let row = nodes
-            .iter()
-            .filter(listed)
-            .max_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
-        row.expect("its row").rect
-    };
-    let on = row(&mut scene);
+    let on = scene.show_row("ack").rect;
     let menu = scene.right_clicked(on.center());
     let entries = [
         "The <ack> & what follows",
@@ -331,15 +329,15 @@ fn a_notes_menu_opens_from_the_list_by_a_click_or_a_key() {
     ];
     assert_eq!(words(&menu), entries);
     assert_eq!(scene.chosen(&menu, "Copy its id"), ["ack"]);
-    let mut focused = false;
+    let list = |n: &Node| n.role == egui::accesskit::Role::ListBox;
+    let on_list = |s: &mut Scene| s.seen().0.iter().any(|n| n.focused && list(n));
     for _ in 0..60 {
-        scene.whole(vec![pressed(egui::Key::Tab)]);
-        focused = (scene.seen().0.iter()).any(|n| n.focused && n.rect == on);
-        if focused {
+        if on_list(&mut scene) {
             break;
         }
+        scene.whole(vec![pressed(egui::Key::Tab)]);
     }
-    assert!(focused, "Tab goes to the row");
+    assert!(on_list(&mut scene), "Tab goes to the list");
     let shift = egui::Modifiers::SHIFT;
     for key in [
         pressed(egui::Key::Menu),
@@ -357,10 +355,10 @@ fn a_notes_menu_opens_from_the_list_by_a_click_or_a_key() {
         );
         let at = |s: &mut Scene| s.seen().0.into_iter().find(|n| n.focused).map(|n| n.label);
         assert_eq!(at(&mut scene).as_deref(), Some("Edit…"));
-        // The same key shuts it, and the row has the focus again.
+        // The same key shuts it, and the list has the focus again.
         scene.whole(vec![key]);
         scene.whole(vec![]);
-        assert_eq!(at(&mut scene).as_deref(), Some("The <ack> & what follows"));
+        assert!(on_list(&mut scene));
     }
     assert_eq!((&scene.state.window, &scene.state.note), (&shown, &None));
     let menu = scene.right_clicked(on.center());
@@ -481,7 +479,8 @@ fn the_browser_is_given_the_file_and_what_is_shown() {
     let command = dir.path().join("tickwave");
     testing::COMMAND.set(Some(command.clone()));
     let open = "Open in the browser";
-    let lane = scene.on_row("SWDIO");
+    // One the shelf leaves in sight.
+    let lane = scene.on_row("SWCLK");
     let track = scene.on_track("SWD");
     let hint = "The page won't have the changes you haven't saved to a file";
     // What it starts, and whether it says the page is without the changes.
@@ -526,8 +525,7 @@ fn the_browser_is_given_the_file_and_what_is_shown() {
     });
     scene.press("Add");
     scene.landed();
-    scene.annotating.editor_open = false;
-    scene.quiet();
+    scene.shuts();
     assert_eq!(
         started(&mut scene),
         (args(&[&sidecar, item]), true),

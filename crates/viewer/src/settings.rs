@@ -4,7 +4,6 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use escapement_tickwave_egui::split::Split;
 use serde::{Deserialize, Serialize};
 
 use crate::folders;
@@ -19,8 +18,8 @@ pub struct Settings {
     pub keep_values_fitted: bool,
     /// The width of the panel beside the capture, in points, one for every tab.
     pub panel_width: u32,
-    /// The height, in points, of what is chosen under a tab's list, one for every tab.
-    pub panel_split: u32,
+    /// The height of the shelf over the foot, in points, where the reader set one.
+    pub shelf_height: Option<u32>,
 }
 
 impl Default for Settings {
@@ -28,7 +27,7 @@ impl Default for Settings {
         Self {
             keep_values_fitted: false,
             panel_width: WIDTH as u32,
-            panel_split: Split::default().height as u32,
+            shelf_height: None,
         }
     }
 }
@@ -62,7 +61,7 @@ mod tests {
         let on = Settings {
             keep_values_fitted: true,
             panel_width: 520,
-            panel_split: 200,
+            shelf_height: Some(200),
         };
         keep(&path, &on).unwrap();
         assert_eq!(kept::<Settings>(&path).unwrap(), on);

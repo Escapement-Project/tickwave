@@ -42,9 +42,10 @@ use clap::Parser;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_desktop::{DAY, NIGHT};
+use escapement_tickwave_egui::shelf::{FOOT, ShelfState};
 use escapement_tickwave_egui::view::{Cache, ChannelKind, Recording};
 use escapement_tickwave_egui::{
-    BindFailure, Decode, DecodeOptions, DecodeState, Flag, Graph, Palette, Place, Strip, ViewState,
+    BindFailure, Decode, DecodeOptions, DecodeState, Flag, Graph, Palette, Strip, ViewState,
     Viewer, Window, Y,
 };
 use tracing::{error, info};
@@ -114,8 +115,6 @@ const LIVE_SPAN: i64 = 10;
 /// The strip's height, and the room between it and the graph, in points.
 const STRIP: f32 = 64.0;
 const SPACE: f32 = 8.0;
-/// The side panel's width beside the graph.
-const PANEL: f32 = 360.0;
 
 /// Opens the recording at `path`, as `Decode` asks of its host.
 fn opening(path: PathBuf) -> impl Fn() -> Result<Arc<Recording>, BindFailure> + Send + Sync {
@@ -139,6 +138,7 @@ struct Demo {
     flags: Vec<Flag<'static>>,
     lanes: Vec<usize>,
     decode: Option<(Decode, DecodeState)>,
+    shelf: ShelfState,
     /// The window to follow when Follow is pressed.
     follow: Window,
     /// The fixed range Fit Y replaced, for Fit Y pressed again.
@@ -278,6 +278,7 @@ impl Demo {
                 .collect(),
             lanes,
             decode,
+            shelf: ShelfState::default(),
             follow,
             unfit: None,
             quit_after: args.quit_after,
@@ -392,7 +393,8 @@ impl eframe::App for Demo {
             .height(height);
             match &mut self.decode {
                 Some((decode, state)) => {
-                    ui.add(graph.decoded(decode, state).panel(Place::Beside(PANEL)));
+                    let graph = graph.height(height - FOOT);
+                    ui.add(graph.decoded(decode, state).shelf(&mut self.shelf));
                 }
                 None => {
                     ui.add(graph);

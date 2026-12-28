@@ -160,8 +160,6 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Zoom out ↓",
         "Keep values fitted",
         "Channels",
-        "Decoders",
-        "Annotations",
         "Measure",
         "Recording",
         "Day or night as the desktop",
@@ -174,7 +172,7 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
     noted(&mut recording, &ctx);
     // How many of File's and of View's are off. Open recent is, but for the capture, which was dropped.
     let of = [
-        (app(None), [11, 9], "nothing"),
+        (app(None), [11, 7], "nothing"),
         (recording, [4, 0], "a recording"),
         (shaped, [5, 0], "a capture"),
         (merge, [7, 0], "a merge"),
@@ -227,6 +225,13 @@ fn the_file_menu_has_the_notes_read() {
     }
 }
 
+/// The find opened, whose field then has the focus.
+fn in_a_field(app: &mut App, ctx: &Context) -> Vec<Node> {
+    let nodes = after(app, ctx, WIDE, vec![vec![Event::Text("/".into())], vec![]]);
+    assert_eq!(nodes.iter().find(|n| n.focused).unwrap().label, "Find");
+    nodes
+}
+
 /// On a Mac, Option and a letter type a character: in a text field they leave the menus shut, and
 /// elsewhere they open one, which names its keys as a Mac does.
 #[test]
@@ -239,16 +244,7 @@ fn on_a_mac_option_and_a_letter_type_in_a_field() {
         labels(&nodes).contains(&"Open… Cmd+O")
     };
     after(&mut app, &ctx, WIDE, vec![]);
-    let nodes = after(&mut app, &ctx, WIDE, vec![]);
-    let annotations = find(&nodes, "Annotations").rect.center();
-    let nodes = after(&mut app, &ctx, WIDE, crate::testing::click(annotations));
-    let search = (nodes.iter().find(|n| n.role == Role::TextInput)).expect("the search box");
-    after(
-        &mut app,
-        &ctx,
-        WIDE,
-        crate::testing::click(search.rect.center()),
-    );
+    in_a_field(&mut app, &ctx);
     assert!(!opens(&mut app));
     let escape = vec![key(Key::Escape, Modifiers::NONE)];
     after(&mut app, &ctx, WIDE, vec![escape]);
@@ -262,13 +258,10 @@ fn on_a_mac_option_and_a_letter_type_in_a_field() {
 fn the_menus_are_worked_from_the_keys() {
     let ctx = desktop_context();
     let mut app = showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
-    let panel = after(&mut app, &ctx, WIDE, vec![]);
-    let button = find(&panel, "Annotations").rect.center();
-    let panel = after(&mut app, &ctx, WIDE, crate::testing::click(button));
-    let search = (panel.iter().find(|n| n.role == Role::TextInput)).expect("the search box");
+    after(&mut app, &ctx, WIDE, vec![]);
+    let nodes = in_a_field(&mut app, &ctx);
     let mut keys = |events| after(&mut app, &ctx, WIDE, events);
     let plain = |k| vec![key(k, Modifiers::NONE)];
-    let nodes = keys(crate::testing::click(search.rect.center()));
     let field = |nodes: &[Node]| {
         let field = nodes.iter().find(|n| n.focused).expect("a focus");
         (field.role, field.value.clone())
@@ -425,7 +418,7 @@ fn the_save_key_saves_what_there_is_to_save() {
         vec![vec![Event::Text("words".into())]],
     );
     after(&mut app, &ctx, WIDE, save());
-    let says = "The form in Annotations has changes: press its Add or Apply first";
+    let says = "The note's form has changes: press its Add or Apply first";
     assert_eq!(app.error.as_deref(), Some(says));
     assert!(capture_of(&app).unsaved());
     let nodes = after(&mut app, &ctx, WIDE, vec![]);

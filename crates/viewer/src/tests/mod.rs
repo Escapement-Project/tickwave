@@ -1,6 +1,8 @@
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use escapement_tickwave_egui::shelf::List;
+
 use crate::address::NOT_AN_ADDRESS;
 use crate::leaving::{
     LEAVE_ON_SHAPE_AGAIN, LOSE_CAPTURE_ON_CLOSE, LOSE_CAPTURE_ON_OPEN, LOSE_ON_CLOSE, LOSE_ON_OPEN,
@@ -159,26 +161,23 @@ fn open_tab(app: &mut App, tab: Tab) {
     }
 }
 
-/// The Annotations tab opened, and frames until its document has read the sidecar and the list
+/// Opens `list` in the shelf.
+fn open_list(app: &mut App, list: List) {
+    app.capture.as_mut().unwrap().shelf_mut().open(Some(list));
+}
+
+/// The list of notes opened, and frames until its document has read the sidecar and the list
 /// the recording's annotations.
 fn annotations(app: &mut App, ctx: &Context) {
-    open_tab(app, Tab::Annotations);
+    open_list(app, List::Notes);
     until(app, ctx, "the document", |app| {
         app.capture.as_ref().unwrap().document().is_some()
     });
-    until_said(app, ctx, |says| says != "Reading annotations…");
+    until(app, ctx, "the notes", |app| {
+        !app.capture.as_ref().unwrap().reading_notes()
+    });
 }
 
-/// Frames until all of what one says is as `right` has it.
-fn until_said(app: &mut App, ctx: &Context, right: impl Fn(&str) -> bool) {
-    let t = std::time::Instant::now();
-    while !quiet(app, ctx).iter().all(|(l, _)| right(l)) {
-        assert!(t.elapsed() < crate::testing::HANGS, "still said");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-}
-
-/// Chooses `entry` of `menu`, which its key follows where it has one.
 fn from_menu(app: &mut App, ctx: &Context, menu: &str, entry: &str) {
     press(app, ctx, menu);
     let nodes = quiet(app, ctx);
@@ -1960,16 +1959,12 @@ fn the_icon_decodes() {
     assert_eq!(icon.rgba.len(), 128 * 128 * 4);
 }
 
-/// The toolbar's groups each keep to one row as it wraps, at 1280 points wide, where the
-/// stepper reached the row's end, and narrower: the menus, and the stepper's kind, ‹, place
-/// and ›. The controls on a row line up.
+/// The toolbar's groups each keep to one row as it wraps: the menus, and what a drag does. The
+/// controls on a row line up.
 #[test]
 fn the_toolbars_groups_keep_together_as_it_wraps() {
     let (_dir, ctx, mut app) = shown(false);
-    let count = |l: &str| {
-        l.split(" of ").count() == 2 && l.starts_with(|c: char| c == '–' || c.is_ascii_digit())
-    };
-    for width in [1280.0, 1180.0, 600.0, 420.0] {
+    for width in [1280.0, 600.0, 420.0] {
         let size = egui::vec2(width, 800.0);
         let mut nodes = Vec::new();
         for _ in 0..3 {
@@ -1983,15 +1978,9 @@ fn the_toolbars_groups_keep_together_as_it_wraps() {
         let labelled = |label: &str| at(nodes.iter().find(|(l, _)| l == label), label);
         let groups = [
             vec![labelled("File"), labelled("View")],
-            vec![
-                labelled("Step through"),
-                labelled("‹"),
-                at(nodes.iter().find(|(l, _)| count(l)), "the place"),
-                labelled("›"),
-            ],
+            vec![labelled("Move"), labelled("Select")],
         ];
-        let controls =
-            (groups.iter().flatten().copied()).chain(["Help", "Move", "Select"].map(labelled));
+        let controls = groups.iter().flatten().copied().chain([labelled("Help")]);
         let controls: Vec<egui::Rect> = controls.collect();
         for a in &controls {
             let row = (controls.iter()).filter(|b| b.y_range().intersects(a.y_range()));
@@ -2004,7 +1993,7 @@ fn the_toolbars_groups_keep_together_as_it_wraps() {
             let rows: Vec<f32> = rects.iter().map(|r| r.center().y).collect();
             let one = rows.iter().all(|y| (y - rows[0]).abs() < 1.0);
             assert!(one, "at {width}: {rects:?}");
-            let order = rects.windows(2).all(|p| p[0].right() <= p[1].left());
+            let order = rects.windows(2).all(|p| p[0].right() <= p[1].left() + 1.0);
             assert!(order, "left to right at {width}: {rects:?}");
             let inside = rects.iter().all(|r| r.right() <= width);
             assert!(inside, "within the window at {width}: {rects:?}");

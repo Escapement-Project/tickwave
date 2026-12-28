@@ -9,7 +9,7 @@ const WIDE: Vec2 = vec2(1440.0, 900.0);
 /// Too low and too narrow for a panel beside the plot or under it.
 const SMALL: Vec2 = vec2(700.0, 600.0);
 
-/// The strip's five tabs: each one's words, its place, and whether it is the one open.
+/// The strip's tabs: each one's words, its place, and whether it is the one open.
 fn strip(scene: &mut Scene) -> Vec<(String, Rect, bool)> {
     let out = scene.whole_output(vec![]);
     let update = out.platform_output.accesskit_update.as_ref().unwrap();
@@ -69,7 +69,7 @@ fn a_press_on_a_tab_opens_it_and_another_press_closes_it() {
         assert_eq!(open, [tab.words()]);
         assert!(plot(&mut scene).right() < alone.right() - 400.0, "{tab:?}");
     }
-    scene.click(places[4].center());
+    scene.click(places[2].center());
     assert_eq!(scene.tab(), None);
     assert_eq!(strip(&mut scene), was);
     assert_eq!(plot(&mut scene), alone);
@@ -95,14 +95,12 @@ fn the_strip_is_one_tab_stop_which_the_arrows_go_through() {
 
     scene.focus_on(pressed(Key::Tab), "Channels");
     for (key, to) in [
-        (Key::ArrowDown, "Decoders"),
+        (Key::ArrowDown, "Measure"),
         (Key::ArrowUp, "Channels"),
         (Key::ArrowUp, "Recording"),
         (Key::ArrowDown, "Channels"),
         (Key::End, "Recording"),
         (Key::Home, "Channels"),
-        (Key::ArrowDown, "Decoders"),
-        (Key::ArrowDown, "Annotations"),
         (Key::ArrowDown, "Measure"),
     ] {
         scene.whole(vec![pressed(key)]);
@@ -124,7 +122,6 @@ fn the_strip_is_one_tab_stop_which_the_arrows_go_through() {
 fn escape_in_the_panel_goes_back_to_the_plot() {
     let first = [
         (Tab::Channels, "More for SWCLK"),
-        (Tab::Annotations, "New…"),
         (Tab::Measure, "Channel for periods"),
     ];
     for size in [WIDE, SMALL] {
@@ -147,6 +144,19 @@ fn escape_in_the_panel_goes_back_to_the_plot() {
             assert!(scene.cursors.ticks()[0].is_some(), "not the plot's Escape");
         }
     }
+    // The shelf's gives it to the plot too, its list as it was.
+    let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, WIDE);
+    scene.annotations();
+    scene.focus_on(pressed(Key::Tab), "New…");
+    scene.whole(vec![pressed(Key::Escape)]);
+    scene.whole(vec![]);
+    let on = focused(&mut scene);
+    assert!(
+        on.as_deref().is_some_and(|l| l.starts_with("Plot.")),
+        "{on:?}"
+    );
+    assert_eq!(scene.shelf.opened(), Some(&List::Notes));
+
     let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, WIDE);
     scene.tabs.show(Tab::Channels);
     scene.quiet();
@@ -260,10 +270,7 @@ fn a_drag_of_the_edge_sets_the_width_of_every_tab() {
     let widest = drag(&mut scene, -2000.0);
     assert!(widest > 700.0, "{widest}");
     let left = plot(&mut scene);
-    assert!(
-        left.width() >= escapement_tickwave_egui::panel::Panel::PLOT_AT_LEAST - 1.0,
-        "{left:?}"
-    );
+    assert!(left.width() >= crate::side::PLOT_LEAST - 1.0, "{left:?}");
     scene.tabs.show(Tab::Recording);
     assert_eq!(plot(&mut scene), left);
     // A width kept from a wider window: the drag starts from what this one shows.
@@ -338,68 +345,40 @@ fn button(pos: egui::Pos2, pressed: bool) -> Event {
     }
 }
 
-/// A recording with decoders opens on Decoders, one without on no tab, and neither under a panel
-/// that would lie over the plot. The reader's own press opens that one.
+/// A decoded item or a note clicked on the plot stands in the shelf, one in the place of the other,
+/// and the item takes the place of a note's form, but not of one with changes in it.
 #[test]
-fn a_recording_opens_on_its_decoders_and_never_under_a_panel() {
-    if !generated("decoding.bundle.tickwave") {
-        return;
-    }
-    let open = |name: &str, size| {
-        let mut scene = Scene::open(fixture(name), None, size);
-        scene.quiet();
-        (scene.tab(), scene)
-    };
-    assert_eq!(open("energy.tickwave", WIDE).0, None);
-    assert_eq!(
-        open("decoding.bundle.tickwave", WIDE).0,
-        Some(Tab::Decoders)
-    );
-    let (tab, mut small) = open("decoding.bundle.tickwave", SMALL);
-    assert_eq!(tab, None);
-    let decoders = strip(&mut small)[1].1.center();
-    small.click(decoders);
-    small.whole(vec![]);
-    assert_eq!(small.tab(), Some(Tab::Decoders));
-}
-
-/// With the panel open, a decoded item clicked brings up Decoders and a note clicked Annotations;
-/// with it closed neither opens it, and a note's form with changes in it stays.
-#[test]
-fn a_click_on_the_plot_brings_up_the_tab_of_what_is_there() {
+fn a_click_on_the_plot_stands_what_is_there_in_the_shelf() {
     let (_dir, mut scene) = super::right_click::decoded();
-    scene.tabs.close();
-    let click = |scene: &mut Scene, on: &str| {
+    assert!(!scene.shelf.shows());
+    let item = |scene: &mut Scene| {
+        let at = scene.on_track("SWD");
+        scene.click(at);
+        // Later than a second click of a double one would come.
+        scene.until("the item stands", |s| s.item().is_some() && s.shelf.shows());
         scene.whole(vec![]);
-        let at = match on {
-            "SWD" => scene.on_track(on),
-            note => {
-                let out = scene.whole_output(vec![]);
-                let at = text_at(&out, note);
-                out.drop_without_applying_deltas();
-                at.expect("the note")
-            }
-        };
+        scene.shelf.notes_stand()
+    };
+    let note = |scene: &mut Scene| {
+        let at = scene.drawn("The <ack>");
         scene.click(at);
         scene.whole(vec![]);
-        scene.tab()
+        scene.shelf.notes_stand()
     };
-    let (item, note) = ("SWD", "The <ack>");
-    assert_eq!(click(&mut scene, item), None);
-    assert_eq!(click(&mut scene, note), None);
-    scene.tabs.show(Tab::Recording);
-    scene.whole(vec![]);
-    assert_eq!(click(&mut scene, item), Some(Tab::Decoders));
-    assert_eq!(click(&mut scene, note), Some(Tab::Annotations));
-    scene.annotations();
-    assert_eq!(click(&mut scene, item), Some(Tab::Decoders), "no changes");
-    scene.tabs.show(Tab::Annotations);
-    scene.whole(vec![]);
-    scene.state.selection = Some(377_110_000..377_112_000);
-    scene.press("New…");
+    assert!(!item(&mut scene));
+    assert!(note(&mut scene));
+    assert!(!item(&mut scene));
+    assert!(note(&mut scene));
+    scene.press("Edit");
+    scene.landed();
+    assert!(scene.annotating.editor_open);
+    assert!(!item(&mut scene), "no changes");
+    assert!(!scene.annotating.editor_open);
+    assert!(note(&mut scene));
+    scene.press("Edit");
+    scene.landed();
     scene.retype("Label", "typed");
-    assert_eq!(scene.typed("Label"), "typed");
-    assert_eq!(click(&mut scene, item), Some(Tab::Annotations));
+    assert!(item(&mut scene), "the form stays");
     assert_eq!(scene.typed("Label"), "typed");
 }
 
@@ -426,72 +405,59 @@ fn a_shut_measure_tab_reads_nothing() {
     assert!(scene.measurements.at_rest(), "left, it stops");
 }
 
-/// What was typed in a tab and where it was scrolled to are there when it is shown again.
+/// Where a tab was scrolled to is there when it is shown again.
 #[test]
-fn a_tab_keeps_what_was_typed_and_its_scroll_while_another_shows() {
-    if !generated("identify-swd.swd.jsonl") {
-        return;
-    }
-    let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, WIDE);
-    scene.tabs.show(Tab::Annotations);
-    scene.catalogued();
-    let listed = |scene: &mut Scene| -> Vec<(String, Rect)> {
-        let of_list = Rect::from_min_max(pos2(900.0, 160.0), pos2(1340.0, 560.0));
+fn a_tab_keeps_its_scroll_while_another_shows() {
+    let size = vec2(1440.0, 420.0);
+    let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, size);
+    scene.tabs.show(Tab::Recording);
+    scene.quiet();
+    let details = |scene: &mut Scene| -> Vec<(String, Rect)> {
+        let of_tab = Rect::from_min_max(pos2(900.0, 100.0), pos2(1340.0, 340.0));
         let mut rows = scene.seen().1;
-        rows.retain(|(_, at)| of_list.contains_rect(*at));
+        rows.retain(|(_, at)| of_tab.contains_rect(*at));
         rows
     };
-    scene.turn(pos2(1200.0, 300.0), -200.0);
-    let turned = listed(&mut scene);
-    assert!(turned.len() > 3, "{turned:?}");
+    let was = details(&mut scene);
+    scene.turn(pos2(1200.0, 200.0), -60.0);
+    let turned = details(&mut scene);
+    assert!(turned.len() > 3 && turned != was, "{turned:?}");
     scene.tabs.show(Tab::Measure);
     scene.whole(vec![]);
-    assert!(listed(&mut scene).is_empty(), "another shows");
+    assert_ne!(details(&mut scene), turned, "another shows");
     scene.tabs.close();
     scene.whole(vec![]);
-    scene.tabs.show(Tab::Annotations);
-    scene.whole(vec![]);
-    assert_eq!(listed(&mut scene), turned);
-    let search = |scene: &mut Scene| {
-        let mut nodes = scene.seen().0;
-        nodes.retain(|n| n.role == Role::TextInput);
-        nodes.pop().expect("the search")
-    };
-    let at = search(&mut scene).rect.center();
-    scene.click(at);
-    scene.whole(vec![Event::Text("wait".into())]);
     scene.tabs.show(Tab::Recording);
     scene.whole(vec![]);
-    scene.tabs.show(Tab::Annotations);
-    scene.whole(vec![]);
-    assert_eq!(search(&mut scene).value, "wait");
+    assert_eq!(details(&mut scene), turned);
 }
 
-/// The bar's controls and the panel's are of one height.
+/// The bar's controls, the panel's and the shelf's are of one height.
 #[test]
 fn what_is_pressed_is_28_high() {
     let (_dir, mut scene) = super::right_click::decoded();
-    for (tab, controls) in [
-        (Tab::Channels, &["More for SWCLK"][..]),
+    scene.tabs.show(Tab::Channels);
+    for (list, controls) in [
+        (List::Notes, &["New…"][..]),
         (
-            Tab::Decoders,
+            List::Decoder("wire".into()),
             &[
-                "Add decoder…",
-                "Settings of SWD",
-                "Items",
-                "Items over",
-                "All 12 kinds",
-                "Find",
-                "More for the List",
+                "Set up",
+                "Copy what it shows",
+                "Shut the list",
+                "all",
+                "this window",
             ],
         ),
-        (Tab::Annotations, &["New…", "Go"]),
     ] {
-        scene.tabs.show(tab);
+        scene.shelf.open(Some(list));
+        scene.whole(vec![]);
         scene.whole(vec![]);
         let nodes = scene.seen().0;
-        let bar = ["File", "Move", "Select", "Step through", "›"];
-        for control in bar.iter().chain(controls) {
+        for control in ["File", "Move", "Select", "More for SWCLK"]
+            .iter()
+            .chain(controls)
+        {
             let found = (nodes.iter())
                 .filter(|n| n.role != egui::accesskit::Role::Label)
                 .find(|n| n.label.split(':').next() == Some(*control));

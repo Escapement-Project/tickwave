@@ -51,8 +51,6 @@ mod side;
 mod sidecar;
 mod source;
 mod spool;
-mod stepper;
-mod steps;
 #[cfg(test)]
 mod testing;
 mod toolbar;
@@ -228,7 +226,10 @@ impl App {
         let mut app = Self {
             palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
             face: KeptFace::load(path),
-            size: side::Size::new(settings.panel_width as f32, settings.panel_split as f32),
+            size: side::Size::new(
+                settings.panel_width as f32,
+                settings.shelf_height.map(|h| h as f32),
+            ),
             settings,
             capture: None,
             opening: None,
@@ -1082,13 +1083,11 @@ impl App {
     /// sidecar.
     fn place(&mut self, ctx: &Context, mut opened: Capture, over: bool) {
         opened.keep_fitted(self.settings.keep_values_fitted);
-        // Another capture starts at the rows, with the tab it opens with; the same with another
-        // sidecar keeps the table where it still has it, and the tab open.
+        // Another capture starts at the rows, as it opens; the same with another sidecar keeps the
+        // table where it still has it, and what is open.
         if let Some(shown) = self.capture.as_ref().filter(|_| over) {
             opened.carry_table(shown);
-            if shown.tab().is_some() {
-                opened.carry_view(shown);
-            }
+            opened.carry_view(shown);
         }
         self.keep_left();
         self.show(ctx, opened);
@@ -1413,7 +1412,7 @@ impl eframe::App for App {
             self.leaving = Some(Leave::Close);
         }
         let theme = usize::from(ctx.theme() == egui::Theme::Dark);
-        self.toolbar(ui, &mut pressed, theme);
+        self.toolbar(ui, &mut pressed);
         if let Some(capture) = &mut self.capture {
             capture.sidecar_problems(ui);
         }
@@ -1556,11 +1555,9 @@ impl App {
             capture.back(ui.ctx());
             pressed.extend(body.listed.removed.map(Command::Remove));
             pressed.extend(body.listed.add.map(Command::Derive));
-            let split = self.size.split.height as u32;
-            let set = split != self.settings.panel_split && !ui.input(|i| i.pointer.any_down());
-            if body.resized || set {
+            if body.resized {
                 self.settings.panel_width = self.size.width as u32;
-                self.settings.panel_split = split;
+                self.settings.shelf_height = self.size.shelf.map(|h| h as u32);
                 self.keep_settings();
             }
             self.foot(ui, &palette, (body.foot, body.plot.as_ref()), pressed, now);

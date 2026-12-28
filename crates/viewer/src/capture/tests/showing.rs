@@ -149,7 +149,7 @@ fn a_decoded_item_selected_is_cited_with_its_label() {
         }
         assert!(shown.item.is_none() || shown.selected());
         let (decode, state) = scene.decoding.decode.as_mut().unwrap();
-        if state.panel.selected.is_none() {
+        if state.chosen.selected.is_none() {
             let _ = decode.select_citation(state, "tx/byte/655383");
         }
         std::thread::sleep(Duration::from_millis(2));
@@ -178,8 +178,12 @@ fn a_decoders_unsaved_setting_is_told_from_the_saved_one() {
     assert!(decoder.saved && decoder.changed.is_empty());
     assert!(shown.recipe.unwrap().contains("baud = 115200"));
 
-    scene.heard_until("bound", |said| said.iter().any(|l| l == "UART"));
-    scene.press("UART");
+    // Its name in the column, over its entry in the foot, which has the same.
+    let named = |said: &[String]| said.iter().filter(|l| *l == "UART").count();
+    scene.heard_until("bound", |said| named(said) == 2);
+    let named = scene.whole(vec![]).into_iter().filter(|n| n.0 == "UART");
+    let name = named.min_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+    scene.click(name.unwrap().1.center());
     scene.heard_until("the dialog", |said| said.iter().any(|l| l == "Baud rate"));
     scene.retype("Baud rate", "57600");
     scene.press("Save");

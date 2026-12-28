@@ -500,7 +500,7 @@ fn a_shaped_capture_takes_no_sidecar() {
     }
 }
 
-/// What Selected says where a move leaves no item where the one selected was.
+/// What the shelf says where a move leaves no item where the one selected was.
 const GONE: &str = "The change leaves no such item here.";
 
 /// identify-swd's Saleae export dropped and converted, SWD decoding it: SWCLK is digital_3_0 and
@@ -627,14 +627,12 @@ fn decoders_read_the_capture_moved_as_the_plot_does() {
     offset(&mut app, clk, 1000);
     offset(&mut app, dio, 1000);
     started(&mut app, &ctx, n + 1);
-    // The item selected, at its tick unmoved, is gone, and the panel says so.
-    open_tab(&mut app, Tab::Decoders);
+    // The item selected, at its tick unmoved, is gone, and the shelf says so.
     until(&mut app, &ctx, "the selection read again", |app| {
         let decoding = app.capture.as_ref().unwrap().decoding();
-        decoding.is_some_and(|(_, state, _)| state.panel.selected.is_none())
+        decoding.is_some_and(|(_, state, _)| state.chosen.selected.is_none())
     });
     assert!(quiet(&mut app, &ctx).iter().any(|(l, _)| l == GONE));
-    open_tab(&mut app, Tab::Channels);
     assert_eq!(
         decoded(&mut app, &ctx, "swd/transfer/377096057"),
         at(377_096_057)
@@ -675,23 +673,23 @@ fn decoders_read_the_capture_moved_as_the_plot_does() {
     );
 }
 
-/// A move starts the decode again in place: the panel keeps the item selected and its tab, and
-/// the decoders stay as the reader has them and as they were bound. digital_3_2, which SWD
-/// doesn't read, is moved, so the item stays where it was.
+/// A move starts the decode again in place: the shelf keeps the item selected, and the decoders
+/// stay as the reader has them and as they were bound. digital_3_2, which SWD doesn't read, is
+/// moved, so the item stays where it was.
 #[test]
-fn a_move_restart_keeps_the_panel_and_the_started_recipe() {
+fn a_move_restart_keeps_the_item_and_the_started_recipe() {
     let ctx = desktop_context();
     let mut app = decoding_swd(&ctx);
     let first = decoded(&mut app, &ctx, "swd/transfer/377095057");
     assert!(first.is_ok(), "{first:?}");
     let capture = app.capture.as_ref().unwrap();
     let (decode, state, recipe) = capture.decoding().unwrap();
-    let (panel, recipes, n) = (
-        state.panel.clone(),
+    let (selected, recipes, n) = (
+        state.chosen.selected,
         (decode.recipe(), recipe.clone()),
         capture.starts(),
     );
-    assert!(panel.selected.is_some());
+    assert!(selected.is_some());
     let other = channel(&app, "digital_3_2");
     let shaping = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
     shaping.shape.set_offset(other, 500);
@@ -715,12 +713,7 @@ fn a_move_restart_keeps_the_panel_and_the_started_recipe() {
         Some("swd/transfer/377095057"),
         "the item shown still"
     );
-    let now = &state.panel;
-    assert_eq!(
-        (now.selected, now.text, now.collapsed),
-        (panel.selected, panel.text, panel.collapsed),
-        "the panel as it was"
-    );
+    assert_eq!(state.chosen.selected, selected);
     assert_eq!((decode.recipe(), recipe.clone()), recipes);
     assert_eq!(decoded(&mut app, &ctx, "swd/transfer/377095057"), first);
 }
@@ -816,15 +809,13 @@ fn a_held_key_starts_the_decode_again_once_at_its_release() {
     assert_eq!(shape(&app).offset(clk), moves[3]);
 }
 
-/// Frames until the item selected is gone, which the panel says.
+/// Frames until the item selected is gone, which the shelf says.
 fn gone(app: &mut App, ctx: &Context) {
-    open_tab(app, Tab::Decoders);
     until(app, ctx, "the selection read again", |app| {
         let decoding = app.capture.as_ref().unwrap().decoding();
-        decoding.is_some_and(|(_, state, _)| state.panel.selected.is_none())
+        decoding.is_some_and(|(_, state, _)| state.chosen.selected.is_none())
     });
     assert!(quiet(app, ctx).iter().any(|(l, _)| l == GONE));
-    open_tab(app, Tab::Channels);
 }
 
 /// Decoders on a shaped capture read each channel over what its trim keeps, as

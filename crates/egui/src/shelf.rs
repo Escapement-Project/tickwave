@@ -1,0 +1,1058 @@
+//! The foot, one line that says what a recording holds, and the shelf over it, which lists it.
+//!
+//! Each entry of the foot is a mark, how many there are and a name: find, the errors, each decoder,
+//! the notes (`present::decoding::foot`). A press opens its list in the shelf and another shuts it.
+//! The shelf has the open list at the left and what is selected at the right, a decoded item or a
+//! note of the host's, or either alone. It is as tall as what is in it, up to a share of the view,
+//! until the reader drags its upper edge.
+//!
+//! There is one list, whatever its rows are (`rows`): a head with what narrows it, the rows with a
+//! small trace beside each of what one channel did around it (`trace`), and keys. It opens at the
+//! time the plot shows and moves only as the reader moves it, or as another item is selected whose
+//! row it doesn't show.
+//!
+//! A host asks `ShelfState::room` where the graph goes, draws that, and then a `Shelf` in the same
+//! frame; `DecodedGraph::shelf` does all of it for one with no notes. An item chosen in the shelf
+//! comes into view in the same frame, drawn in a second pass, as one a step goes to does.
+//!
+//! What it draws only reads its state: what the reader does is an `Act`, done once all is drawn.
+
+mod act;
+mod foot;
+mod head;
+mod icons;
+mod item;
+mod list;
+mod long;
+mod rows;
+mod source;
+mod text;
+mod trace;
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use egui::{
+    Align, CursorIcon, EventFilter, Id, Key, Layout, Popup, Pos2, Rect, Response, Sense, Stroke,
+    Ui, UiBuilder, pos2, vec2,
+};
+use escapement_tickwave_decode::recipe::Recipe;
+use escapement_tickwave_decode::{KindId, Span};
+use escapement_tickwave_present::decoding::{Common, Entry, Group, Opens, Running, SearchFor};
+use escapement_tickwave_present::find::Query;
+use escapement_tickwave_present::{self as present, Index};
+use escapement_tickwave_view::format::model::Ratio;
+
+use crate::decode::{Analysis, Around, Chosen, Decode, DecodeState};
+use crate::graph::Shown;
+use crate::grip;
+use crate::keyboard::keyboard_last;
+use crate::keys::{self, KEYS, Press};
+use crate::palette::Palette;
+use crate::rows::ROW_STEP;
+use crate::viewer::{Facts, Viewer};
+
+use act::Act;
+use list::View;
+
+pub(crate) use rows::Told;
+
+/// The foot's height.
+pub const FOOT: f32 = 40.0;
+/// The least the shelf is tall, and the plot over it by the reader's own drag.
+const LEAST: f32 = 120.0;
+/// The most of the view it takes by itself: a bit under half.
+const MOST: f32 = 0.46;
+/// The strip along its upper edge, which the pointer drags.
+const EDGE: f32 = 9.0;
+/// The room at the sides of what it holds.
+const SIDE: f32 = 12.0;
+/// Both parts show where the shelf is at least this wide, the list with this share of it.
+const BOTH: f32 = 760.0;
+const LIST: f32 = 0.47;
+/// Seconds within which a second click is a double click's.
+const DOUBLE: f64 = 0.3;
+/// The room at the right of what is selected for what shuts it.
+const SHUTS: f32 = 34.0;
+
+/// What a shelf lists.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum List {
+    Find,
+    Errors,
+    /// What the analysis of this id gave.
+    Decoder(String),
+    Notes,
+}
+
+/// What stands at the right of the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stands {
+    Item,
+    Note,
+}
+
+/// What a list is of: all there is, or what meets a span.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Over {
+    #[default]
+    All,
+    Window,
+    Selection,
+    Cursors,
+    /// The selected summary's span, by its kind's name.
+    Item(String, Range<i64>),
+    /// A stretch chosen where all are too many to list.
+    Stretch(Range<i64>),
+}
+
+/// How the reader narrows a decoder's list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Narrow {
+    /// The lines of this kind's text, in place of the items.
+    lines: Option<KindId>,
+    /// The lines as the text they are, not a row each.
+    as_text: bool,
+    /// The kinds left out.
+    hidden: Vec<KindId>,
+    /// Only items holding a condition.
+    marked: bool,
+}
+
+/// The span a decode was asked for the list, and the shelf's reading of its items; or why the
+/// decode refused it.
+struct Asked {
+    lane: usize,
+    axis: Range<i64>,
+    refused: Option<String>,
+    index: Index,
+}
+
+/// What is typed in the find's field, and what was last looked for.
+#[derive(Default)]
+struct Finding {
+    typed: String,
+    sought: Option<Sought>,
+    /// The field takes the focus as it is next drawn.
+    focus: bool,
+    /// It had the focus as the last frame ended: egui lets go of the focus as Escape comes.
+    focused: bool,
+    cited: Option<Cited>,
+}
+
+/// The item the reader goes to by the citation typed, which the decode may have yet to reach; or why
+/// there is none.
+struct Cited {
+    citation: String,
+    missing: Option<String>,
+}
+
+/// A find: its query, and the notes of the host's that match it, by their places in the list of
+/// this generation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Sought {
+    query: Query,
+    generation: u64,
+    notes: Vec<usize>,
+}
+
+/// Text to save after the shelf has drawn, and the name it offers: a list's rows as
+/// `<analysis id>.tsv`, the lines as `<analysis id>.txt` (`<analysis id>-<kind>.txt` where it has
+/// more than one kind of text), the selected item as `<analysis id>-item.txt`.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Export {
+    pub filename: String,
+    pub text: String,
+}
+
+/// What a shelf shows and keeps between frames. Its host owns it.
+#[derive(Default)]
+pub struct ShelfState {
+    open: Option<List>,
+    stands: Option<Stands>,
+    /// What stands at the right has the list's place, where there is no room for both: from when
+    /// the reader selects it until they go back.
+    in_front: bool,
+    /// When the item just clicked shows, in input time, where the shelf would cover it before the
+    /// second click of a double one.
+    waits: Option<f64>,
+    /// As tall as the reader dragged it.
+    height: Option<f32>,
+    /// As tall as what was in it since it opened.
+    needs: f32,
+    /// How far under the edge the pointer took hold of it, as a distance up.
+    held: f32,
+    narrow: BTreeMap<String, Narrow>,
+    group: Option<Common>,
+    over: Over,
+    /// The channel whose small traces show, where the reader chose one.
+    channel: Option<usize>,
+    find: Finding,
+    view: View,
+    asked: Option<Asked>,
+    /// The errors' entry stood in the foot before anybody had looked for them: it keeps the room of
+    /// as many as there can be.
+    unsearched: bool,
+    /// The lane whose items over the whole recording are too many to list.
+    full: Option<usize>,
+    traces: trace::Traces,
+    marks: Marks,
+    /// How many notes there are of each kind, for the rows of this generation.
+    kinds: (u64, Vec<Group>),
+    /// The notes the list goes by, as this generation had them.
+    noted: (u64, [Option<Id>; 2]),
+    /// The reader has gone to an item by other ways than its row on the plot, which is to come into
+    /// sight: with whether the host has been asked for it once.
+    goes: Option<bool>,
+    /// How the text last counted reads.
+    bytes: text::Counted,
+    long: long::Dragged,
+    /// The window as the last frame had it.
+    stood: Range<i64>,
+    /// The focus was in the shelf as the last frame ended.
+    focus_in: bool,
+    exports: bool,
+    export: Option<Export>,
+}
+
+/// Where the open list's rows start on the axis, for the strip's top, and what they were read for.
+#[derive(Default)]
+struct Marks {
+    of: Option<MarksOf>,
+    at: Vec<i64>,
+}
+
+#[derive(PartialEq)]
+struct MarksOf {
+    list: List,
+    narrow: Option<(Option<KindId>, Vec<KindId>, bool)>,
+    group: Option<Common>,
+    sought: Option<Sought>,
+    notes: u64,
+    of: usize,
+    read: bool,
+}
+
+impl ShelfState {
+    /// The list open, where one is.
+    pub fn opened(&self) -> Option<&List> {
+        self.open.as_ref()
+    }
+
+    /// Opens `list`, or with none, shuts the one open.
+    pub fn open(&mut self, list: Option<List>) {
+        if list == self.open {
+            return;
+        }
+        if !self.shows() {
+            self.needs = 0.0;
+        }
+        if list == Some(List::Find) {
+            self.find.focus = true;
+        }
+        self.in_front = false;
+        (self.open, self.group, self.over) = (list, None, Over::All);
+        // The find's own field has it.
+        self.view = View::opening(self.open != Some(List::Find));
+        self.traces = trace::Traces::default();
+    }
+
+    /// As tall as the reader set it, where they did.
+    pub fn height(&self) -> Option<f32> {
+        self.height
+    }
+
+    /// Sets it as tall, or with none, as tall as what is in it.
+    pub fn set_height(&mut self, height: Option<f32>) {
+        self.height = height;
+    }
+
+    /// Goes on as `was` was left, for a recording that takes another's place: its list as narrowed
+    /// and scrolled there, and a note of the host's at the right.
+    pub fn carry(&mut self, was: &ShelfState) {
+        *self = Self {
+            open: was.open.clone(),
+            stands: was.stands.filter(|stands| *stands == Stands::Note),
+            in_front: was.in_front,
+            height: was.height,
+            needs: was.needs,
+            narrow: was.narrow.clone(),
+            group: was.group.clone(),
+            over: was.over.clone(),
+            channel: was.channel,
+            find: Finding {
+                typed: was.find.typed.clone(),
+                focused: was.find.focused,
+                ..Finding::default()
+            },
+            view: was.view.clone(),
+            noted: was.noted,
+            stood: was.stood.clone(),
+            focus_in: was.focus_in,
+            exports: self.exports,
+            ..Self::default()
+        };
+    }
+
+    /// Whether there is a shelf over the foot.
+    pub fn shows(&self) -> bool {
+        self.open.is_some() || self.stands.is_some()
+    }
+
+    /// Shows a note of the host's at the right, or with `on` false, no longer.
+    pub fn show_note(&mut self, on: bool) {
+        match (on, self.stands) {
+            (true, _) => self.stand(Stands::Note),
+            (false, Some(Stands::Note)) => self.stands = None,
+            _ => {}
+        }
+    }
+
+    /// Shows the selected item at the right, as one the reader has gone to.
+    pub fn show_item(&mut self) {
+        self.goes = Some(false);
+        self.stand(Stands::Item);
+    }
+
+    /// Whether a note of the host's stands at the right.
+    pub fn notes_stand(&self) -> bool {
+        self.stands == Some(Stands::Note)
+    }
+
+    fn stand(&mut self, what: Stands) {
+        if !self.shows() {
+            self.needs = 0.0;
+        }
+        (self.stands, self.in_front) = (Some(what), true);
+    }
+
+    /// Offers to save what is listed as a file, for a host that can: it reads `take_export`.
+    pub fn enable_export(&mut self, enabled: bool) {
+        self.exports = enabled;
+    }
+
+    pub fn take_export(&mut self) -> Option<Export> {
+        self.export.take()
+    }
+
+    /// Where the rows of the open list start on the axis, in order: a strip marks them
+    /// (`Overview::listed`).
+    pub fn marks(&self) -> &[i64] {
+        match self.open {
+            Some(_) => &self.marks.at,
+            None => &[],
+        }
+    }
+
+    /// The parts of `all`: the foot, the shelf over it where one shows, and what is left for the
+    /// graph.
+    pub fn room(&self, all: Rect) -> Room {
+        let foot = all.with_min_y((all.bottom() - FOOT).max(all.top()));
+        let left = all.with_max_y(foot.top());
+        let height = match self.shows() {
+            true => self.tall(left.height()),
+            false => 0.0,
+        };
+        let edge = (left.bottom() - height).round();
+        Room {
+            above: left.with_max_y(edge),
+            shelf: left.with_min_y(edge),
+            foot,
+        }
+    }
+
+    /// Has room in the shelf for all of what is in it, `needs` points tall, once that is more than
+    /// it had: for a host that draws a note in it (`Asks::detail`).
+    pub fn grows(&mut self, ctx: &egui::Context, needs: f32) {
+        let needs = EDGE + needs.ceil();
+        if needs > self.needs {
+            self.needs = needs;
+            if self.height.is_none() {
+                ctx.request_discard("the shelf holds more than it was tall");
+            }
+        }
+    }
+
+    /// How tall it is over a foot with `room` points above it.
+    fn tall(&self, room: f32) -> f32 {
+        match self.height {
+            Some(height) => height.clamp(LEAST.min(room), (room - LEAST).max(LEAST.min(room))),
+            None => (self.needs.max(LEAST)).min((room * MOST).max(LEAST.min(room))),
+        }
+    }
+}
+
+/// Where a view's parts go (`ShelfState::room`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Room {
+    pub above: Rect,
+    /// Of no height where no shelf shows.
+    pub shelf: Rect,
+    pub foot: Rect,
+}
+
+/// A note of the host's as a list has it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Note {
+    /// The same for as long as it is the same note, wherever the host's next reading has it.
+    pub id: Option<Id>,
+    /// What its row says.
+    pub words: String,
+    /// What a find looks through.
+    pub searched: String,
+    /// The list's rows are narrowed by it.
+    pub kind: Option<String>,
+    /// Where it lies on the axis: none while a decoder has yet to say.
+    pub at: Option<Range<i64>>,
+}
+
+/// The host's notes: in order of time, those that wait last.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Notes<'a> {
+    pub rows: &'a [Note],
+    /// Another number whenever `rows` differ.
+    pub generation: u64,
+    /// The one chosen, by its place.
+    pub chosen: Option<usize>,
+    /// A reader may write one, and why not where the host offers it but can't now.
+    pub may_write: Option<Result<(), &'a str>>,
+    /// The host has more to say of them, which the list's ⋯ asks for (`Asks::notes_menu`).
+    pub more: Option<&'a str>,
+}
+
+/// What the reader asked of the host in a frame.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct Asks {
+    /// To go to a note, by its place.
+    pub note: Option<usize>,
+    /// The menu of a note, and where.
+    pub note_menu: Option<(usize, Pos2)>,
+    /// To move a note among its file's: up, or down.
+    pub note_moves: Option<(usize, bool)>,
+    /// A new note.
+    pub new_note: bool,
+    /// The menu of what else there is to say of the notes, and where.
+    pub notes_menu: Option<Pos2>,
+    /// What stood at the right was shut: the host's note, with it.
+    pub note_shut: bool,
+    /// To bring a channel's row into sight.
+    pub channel: Option<usize>,
+    /// To bring the row of the item selected into sight, where `Chosen::row` has it.
+    pub item: bool,
+    /// To bring this span of the axis into view.
+    pub time: Option<Range<i64>>,
+    /// Where the host draws the note chosen, or its form, in this frame.
+    pub detail: Option<Rect>,
+    /// The reader has just set the shelf's height.
+    pub resized: bool,
+}
+
+/// What a frame of a shelf is drawn from.
+struct Scene<'a> {
+    p: &'a Palette,
+    analyses: Vec<Analysis<'a>>,
+    /// The mark of each analysis, as the foot has it.
+    marks: Vec<icons::Mark>,
+    /// Whether the window counts each analysis's items rather than holding them.
+    counted: Vec<bool>,
+    /// What the shelf read of each analysis's window.
+    chosen: &'a Chosen,
+    r: Option<&'a Running>,
+    recipe: Option<&'a Recipe>,
+    facts: &'a Facts,
+    names: &'a [(usize, &'a str)],
+    timebase: Ratio,
+    length: i64,
+    window: Range<i64>,
+    notes: Notes<'a>,
+    selection: Option<Range<i64>>,
+    cursors: Option<Range<i64>>,
+    /// The selected item where it is a summary with a length: its kind's name, and its span.
+    session: Option<(String, Range<i64>)>,
+    /// Whether previous, then next, may look past the window from the selected item.
+    beyond: [bool; 2],
+    exports: bool,
+}
+
+impl Scene<'_> {
+    /// The name channel `c` shows under.
+    fn channel(&self, c: usize) -> &str {
+        let own = || self.facts.channels.get(c).map_or("", |c| c.name.as_str());
+        (self.names.iter().find(|(of, _)| *of == c)).map_or_else(own, |(_, name)| name)
+    }
+
+    /// The place of the analysis of this `id`.
+    fn lane(&self, id: &str) -> Option<usize> {
+        self.analyses.iter().position(|a| a.id == id)
+    }
+}
+
+/// The shelf and the foot of a view, drawn after its graph.
+pub struct Shelf<'a> {
+    palette: &'a Palette,
+    state: &'a mut ShelfState,
+    viewer: &'a Viewer,
+    shown: &'a Shown,
+    /// The plot, which Escape in the shelf gives the focus.
+    plot: Id,
+    decoded: Option<(&'a Decode, &'a mut DecodeState)>,
+    names: &'a [(usize, &'a str)],
+    notes: Notes<'a>,
+    selection: Option<Range<i64>>,
+    cursors: Option<Range<i64>>,
+}
+
+/// What the pointer rests on in the shelf, and what was asked in it.
+#[derive(Default)]
+struct Did {
+    lit: Option<Span>,
+    acts: Vec<Act>,
+}
+
+impl<'a> Shelf<'a> {
+    /// Over what the graph `shown` drew of `viewer`, whose response is `plot`'s.
+    pub fn new(
+        palette: &'a Palette,
+        state: &'a mut ShelfState,
+        viewer: &'a Viewer,
+        shown: &'a Shown,
+        plot: Id,
+    ) -> Self {
+        Self {
+            palette,
+            state,
+            viewer,
+            shown,
+            plot,
+            decoded: None,
+            names: &[],
+            notes: Notes::default(),
+            selection: None,
+            cursors: None,
+        }
+    }
+
+    pub fn decoded(mut self, decode: &'a Decode, state: &'a mut DecodeState) -> Self {
+        self.decoded = Some((decode, state));
+        self
+    }
+
+    /// The names channels show under, where they are others than the recording's own.
+    pub fn names(mut self, names: &'a [(usize, &'a str)]) -> Self {
+        self.names = names;
+        self
+    }
+
+    pub fn notes(mut self, notes: Notes<'a>) -> Self {
+        self.notes = notes;
+        self
+    }
+
+    /// The graph's selection, and the host's cursors A and B where it has both: a list can be of
+    /// what meets either.
+    pub fn marked(mut self, selection: Option<Range<i64>>, cursors: Option<Range<i64>>) -> Self {
+        let apart = |s: &Range<i64>| s.end > s.start;
+        (self.selection, self.cursors) = (selection.filter(apart), cursors.filter(apart));
+        self
+    }
+
+    /// Draws it in `room`, which `ShelfState::room` gave before the graph was drawn.
+    pub fn show(mut self, ui: &mut Ui, room: Room) -> Asks {
+        // One open as the frame began takes this frame's Escape.
+        let popup = Popup::is_any_open(ui.ctx());
+        let decode = self.decoded.as_ref().map(|(d, _)| *d);
+        let mut g = decode.map(Decode::lock);
+        let mut bound = g.as_mut().and_then(|g| g.bound());
+        let mut asks = Asks::default();
+        let mut did = Did::default();
+        let writes = self.notes.may_write.is_some();
+        let r = bound.as_mut().map(|(r, _)| &mut **r);
+        let entries = present::decoding::foot(r, self.notes.rows.len(), writes);
+        self.follow(&entries, bound.as_ref().map(|(r, _)| &**r));
+        self.picked(ui, room);
+        self.renumber();
+        if self.state.open == Some(List::Notes) {
+            source::sort(&mut self.state.kinds, self.notes);
+        }
+        let step = self.take_keys(ui, &mut did);
+        let works = bound.as_mut().is_some_and(|(r, _)| self.ask(ui.ctx(), r));
+        let works = self.seek(bound.as_mut().map(|(r, _)| &mut **r)) || works;
+        let works = bound.as_mut().is_some_and(|(r, _)| self.cited(r)) || works;
+        let held = bound.as_ref().map(|(r, recipe)| (&**r, *recipe));
+        let r = held.map(|(r, _)| r);
+        let ids = foot::ids(&entries, r);
+        let errors = entries.iter().find(|e| e.opens == Opens::Errors);
+        self.state.unsearched |= errors.is_some_and(|e| e.count.is_none());
+        foot::show(
+            ui,
+            self.palette,
+            room.foot,
+            &entries,
+            (&ids, r),
+            self.state,
+            &mut did,
+        );
+        if self.state.shows() && room.shelf.height() > 0.0 {
+            asks.resized = self.edge(ui, room);
+        }
+        let needed = self.state.needs;
+        self.parts(
+            ui,
+            (room.shelf, &entries),
+            held,
+            step,
+            (&mut did, &mut asks),
+        );
+        self.act(ui, bound.map(|(r, _)| r), did, &mut asks);
+        asks.item = self.brings(needed);
+        if works && let Some(decode) = decode {
+            decode.wake();
+            ui.ctx().request_repaint();
+        }
+        self.leave(ui, room.shelf.union(room.foot), popup);
+        let id = |n: Option<usize>| self.notes.rows.get(n?)?.id;
+        self.state.noted = (self.notes.generation, self.state.view.notes().map(id));
+        let showed = room.shelf.height() > 0.0;
+        if self.state.shows() != showed && room.above.height() > 0.0 {
+            ui.ctx().request_discard("the shelf came or went");
+            ui.ctx().request_repaint();
+        }
+        asks
+    }
+
+    /// Asks the decode for what the open list lists. Whether its worker has more to do.
+    fn ask(&mut self, ctx: &egui::Context, r: &mut Running) -> bool {
+        let window = &self.shown.window;
+        let width = self.shown.plot.end - self.shown.plot.start;
+        let stands = self.state.stood == *window;
+        if !stands {
+            self.state.stood = window.clone();
+            if self.state.full.is_some() && self.state.over == Over::Window {
+                ctx.request_repaint();
+            }
+        }
+        let counted = |r: &Running, k| r.source(k, window).counted(window, width);
+        let (selection, cursors) = (&self.selection, &self.cursors);
+        let spans = |over: &Over| match over {
+            Over::Selection => selection.clone(),
+            Over::Cursors => cursors.clone(),
+            Over::Item(_, span) | Over::Stretch(span) => Some(span.clone()),
+            Over::All | Over::Window => None,
+        };
+        let works = source::ask(self.state, r, (window, stands), counted, &spans);
+        // Errors nobody looked for are looked for once the reader has their list open.
+        if self.state.open == Some(List::Errors) && r.search(SearchFor::Errors).is_none() {
+            r.find_errors();
+            return true;
+        }
+        works
+    }
+
+    /// Whether the item's row is to come into sight now: as the reader goes to it, and again once it
+    /// stands here in full, for the shelf then covers all it will. The shelf had room for `needed`.
+    fn brings(&mut self, needed: f32) -> bool {
+        let stands = self.decoded.as_ref().is_some_and(|(_, state)| {
+            state.chosen.selected.is_some()
+                && state.chosen.shown().map(|k| k.at) == state.chosen.selected
+        });
+        let (goes, asks) = match self.state.goes {
+            Some(false) => (Some(true), true),
+            Some(true) if stands && self.state.needs == needed => (None, true),
+            still => (still, false),
+        };
+        self.state.goes = goes;
+        asks
+    }
+
+    /// Finds the notes the list goes by in another reading of them.
+    fn renumber(&mut self) {
+        let (generation, ids) = self.state.noted;
+        if generation != self.notes.generation {
+            let place = |id| self.notes.rows.iter().position(|note| note.id == Some(id));
+            self.state.view.renumber(ids.map(|id| id.and_then(place)));
+        }
+    }
+
+    /// Looks for what is typed in the find, while its list is open.
+    fn seek(&mut self, r: Option<&mut Running>) -> bool {
+        // While the decoders are bound again there is nothing to look in.
+        if self.state.open != Some(List::Find) || (self.decoded.is_some() && r.is_none()) {
+            return false;
+        }
+        let query = |s: &ShelfState| s.find.sought.as_ref().map(|s| s.query.clone());
+        let was = query(self.state);
+        let works = source::seek(&mut self.state.find, r, self.notes);
+        if query(self.state) != was {
+            self.state.view.anew();
+        }
+        works
+    }
+
+    /// Goes to the item whose citation the reader took, once the decode has it. Whether its worker
+    /// has more to do.
+    fn cited(&mut self, r: &mut Running) -> bool {
+        let find = &mut self.state.find;
+        let Some(cited) = find.cited.as_mut().filter(|c| c.missing.is_none()) else {
+            return false;
+        };
+        let asked = r.request_citation(&cited.citation);
+        match asked.and_then(|asked| Ok((asked, r.citation_target(&cited.citation)?))) {
+            Ok((_, Some((span, lane, id)))) => {
+                find.cited = None;
+                self.go(Some(r), (lane, id), Some(span));
+                false
+            }
+            Ok((asked, None)) => asked,
+            Err(why) => {
+                cited.missing = Some(why);
+                false
+            }
+        }
+    }
+
+    /// Lets go of a list whose entry the foot no longer has, of a span that went, and of an item no
+    /// longer selected.
+    fn follow(&mut self, entries: &[Entry], r: Option<&Running>) {
+        let ids = foot::ids(entries, r);
+        // While the decoders are bound again their lists wait.
+        let binding = self.decoded.is_some() && r.is_none();
+        if binding {
+            // Set up otherwise, a decoder may give few enough.
+            self.state.full = None;
+        }
+        if let Some(open) = &self.state.open {
+            let entry = ids.iter().position(|id| id == open);
+            match (entry.map(|k| &entries[k]), r) {
+                (None, _) if !binding => self.state.open(None),
+                (
+                    Some(Entry {
+                        opens: Opens::Decoder(k),
+                        text,
+                        ..
+                    }),
+                    Some(r),
+                ) => {
+                    let narrow = || Narrow::of(&r.lanes[*k].schema, *text);
+                    let id = r.host.name(r.lanes[*k].id).to_owned();
+                    self.state.narrow.entry(id).or_insert_with(narrow);
+                }
+                _ => {}
+            }
+        }
+        let gone = match self.state.over {
+            Over::Selection => self.selection.is_none(),
+            Over::Cursors => self.cursors.is_none(),
+            _ => false,
+        };
+        if gone {
+            self.state.over = Over::All;
+        }
+        if let Some((_, state)) = &self.decoded
+            && state.chosen.selected.is_none()
+            && !state.chosen.gone
+            && self.state.stands == Some(Stands::Item)
+        {
+            self.state.stands = None;
+        }
+    }
+
+    /// Shows the item the reader has just gone to on the plot: one clicked where the shelf is to
+    /// open, once a second click can't be of the same double click.
+    fn picked(&mut self, ui: &Ui, room: Room) {
+        let now = ui.input(|i| i.time);
+        if self
+            .decoded
+            .as_mut()
+            .is_some_and(|(_, state)| state.take_picked())
+        {
+            let covers = room.foot.top() - MOST * (room.foot.top() - room.above.top());
+            let covered = !self.state.shows()
+                && ui.input(|i| {
+                    i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|p| p.y > covers)
+                });
+            self.state.waits = Some(if covered { now + DOUBLE } else { now });
+            // Its row is under the pointer.
+            self.state.goes = None;
+        }
+        match self.state.waits {
+            Some(at) if at <= now => {
+                self.state.waits = None;
+                self.state.stand(Stands::Item);
+            }
+            Some(at) => ui.ctx().request_repaint_after_secs((at - now) as f32),
+            None => {}
+        }
+    }
+
+    /// The keys that work wherever the focus is but in a field: `/` opens the find, and N and P go
+    /// to the next row or item and the one before, which is what they give.
+    fn take_keys(&mut self, ui: &Ui, did: &mut Did) -> Option<bool> {
+        let ctx = ui.ctx();
+        let busy = ctx.text_edit_focused()
+            || Popup::is_any_open(ctx)
+            || ctx.memory(|m| m.top_modal_layer().is_some());
+        if busy {
+            return None;
+        }
+        if KEYS.typed(ctx, keys::VIEW).contains(&'/') {
+            did.acts.push(Act::Open(List::Find));
+        }
+        if !self.state.shows() {
+            return None;
+        }
+        let step = [(Key::N, true), (Key::P, false)]
+            .into_iter()
+            .find_map(|(key, next)| KEYS.take(ctx, keys::SHELF_ANY, key).then_some(next));
+        match (step, &self.state.open, self.state.stands) {
+            (Some(next), None, Some(Stands::Item)) => did.acts.push(Act::Step(next)),
+            (Some(next), None, Some(Stands::Note)) => did.acts.push(Act::NoteStep(next)),
+            _ => return step,
+        }
+        None
+    }
+
+    /// The shelf's upper edge, which the pointer drags; whether the reader has just let go of it.
+    fn edge(&mut self, ui: &Ui, room: Room) -> bool {
+        let (shelf, left) = (room.shelf, room.above.height() + room.shelf.height());
+        let id = ui.unique_id().with("the edge of the shelf");
+        let strip = shelf.with_max_y(shelf.top() + EDGE);
+        let response = ui.interact(strip, id, Sense::click_and_drag());
+        let mut to = grip::asked(ui.ctx(), id, shelf.height())
+            .or_else(|| stepped(&response, shelf.height()));
+        let mut resized = to.is_some() || response.drag_stopped();
+        if response.double_clicked()
+            || response.has_focus() && KEYS.take(ui.ctx(), keys::SHELF_EDGE, Key::Enter)
+        {
+            (self.state.height, to, resized) = (None, None, true);
+            ui.ctx().request_repaint();
+        }
+        if let Some(at) = response.interact_pointer_pos() {
+            if response.drag_started() {
+                let from = ui.input(|i| i.pointer.press_origin()).unwrap_or(at);
+                self.state.held = shelf.top() - from.y;
+            }
+            if response.dragged() {
+                to = Some(shelf.bottom() - at.y - self.state.held);
+            }
+        }
+        let most = (left - LEAST).max(LEAST);
+        if let Some(to) = to {
+            let to = to.clamp(LEAST, most).round();
+            resized &= self.state.height != Some(to) || !response.dragged();
+            self.state.height = Some(to);
+            ui.ctx().request_repaint();
+        }
+        grip::splitter(
+            &response,
+            "Height of the shelf",
+            shelf.height(),
+            LEAST..=most,
+        );
+        let focused = response.has_focus() && keyboard_last(ui.ctx());
+        let lit = response.hovered() || response.dragged() || focused;
+        if response.hovered() || response.dragged() {
+            ui.set_cursor_icon(CursorIcon::ResizeVertical);
+        }
+        let p = self.palette;
+        let painter = ui.painter();
+        painter.rect_filled(shelf, 0.0, ui.visuals().panel_fill);
+        painter.hline(shelf.x_range(), shelf.top() + 0.5, Stroke::new(1.0, p.hair));
+        let middle = pos2(shelf.center().x, shelf.top() + EDGE / 2.0);
+        grip::bar(p, painter, grip::EDGE, middle, false, shelf.width(), lit);
+        resized
+    }
+
+    /// The list and what stands beside it, in `room`, over the analyses `held` runs, which the foot
+    /// has among its `entries`.
+    fn parts(
+        &mut self,
+        ui: &mut Ui,
+        (room, entries): (Rect, &[Entry]),
+        held: Option<(&Running, &Recipe)>,
+        step: Option<bool>,
+        (did, asks): (&mut Did, &mut Asks),
+    ) {
+        // A step from the selected item reads around it though no shelf shows.
+        let selected = (self.decoded.as_ref())
+            .is_some_and(|(_, state)| state.chosen.selected.is_some() || state.chosen.gone);
+        if !self.state.shows() && !selected {
+            self.state.traces.let_go();
+            return;
+        }
+        let r = held.map(|(r, _)| r);
+        let window = self.shown.window.clone();
+        let analyses = r.map_or_else(Vec::new, |r| analyses(r, &window));
+        let none = Chosen::default();
+        let (chosen, around) = match &mut self.decoded {
+            Some((_, state)) => {
+                if selected || matches!(self.state.open, Some(List::Decoder(_))) {
+                    let asked = self.state.asked.as_mut();
+                    source::read(ui.ctx(), asked, &mut state.chosen, r, (&analyses, &window));
+                }
+                let around = r.map(|r| state.around(r, &window));
+                (&state.chosen, around.unwrap_or_default())
+            }
+            None => (&none, Around::default()),
+        };
+        let width = self.shown.plot.end - self.shown.plot.start;
+        let counted = |k| r.is_some_and(|r| r.source(k, &window).counted(&window, width));
+        let facts = &self.viewer.facts();
+        let scene = Scene {
+            p: self.palette,
+            counted: (0..analyses.len()).map(counted).collect(),
+            marks: foot::marks(entries, analyses.len()),
+            analyses,
+            chosen,
+            r,
+            recipe: held.map(|(_, recipe)| recipe),
+            facts,
+            names: self.names,
+            timebase: facts.timebase,
+            length: r.map_or(facts.length, |r| r.recording.length()),
+            window: window.clone(),
+            notes: self.notes,
+            selection: self.selection.clone(),
+            cursors: self.cursors.clone(),
+            session: around.session,
+            beyond: around.beyond,
+            exports: self.state.exports,
+        };
+        let shows = self.state.shows() && room.height() > 0.0;
+        let (list, item) = match shows {
+            true => split(self.state, room),
+            false => (None, None),
+        };
+        let mut needs = 0.0_f32;
+        if let Some(open) = self.state.open.clone() {
+            // Its rows are read for the strip's marks and a step though the item has its place.
+            let at = (list.unwrap_or(Rect::NOTHING), list.is_some());
+            needs = head::list(ui, at, self.state, &scene, (&open, step), did);
+        } else {
+            self.state.traces.let_go();
+        }
+        if let Some((at, alone)) = item {
+            match self.state.stands {
+                Some(Stands::Note) => asks.detail = Some(at.with_max_x(at.right() - SHUTS)),
+                _ => needs = needs.max(item::show(ui, at, alone, &scene, did)),
+            }
+            ends(ui, self.palette, at, list.is_some(), did);
+        }
+        self.state.traces.ask(self.viewer);
+        if shows {
+            self.state.grows(ui.ctx(), needs);
+        }
+    }
+
+    /// Escape with the focus in the shelf or the foot, `at`, gives the plot the focus, but where a
+    /// `popup` took it.
+    fn leave(&mut self, ui: &Ui, at: Rect, popup: bool) {
+        if self.state.focus_in && !popup && KEYS.take(ui.ctx(), keys::SHELF, Key::Escape) {
+            ui.memory_mut(|m| m.request_focus(self.plot));
+        }
+        // In a frame with a press, from where it came: reading the focused widget's response then
+        // would let go of its focus where the press missed it, as one on a row misses the list.
+        let focus = ui.memory(|m| m.focused());
+        let press = ui.input(|i| {
+            (i.pointer.any_pressed() || i.pointer.any_click()).then(|| i.pointer.interact_pos())
+        });
+        self.state.focus_in = match press {
+            Some(on) => focus.is_some() && on.is_some_and(|p| at.contains(p)),
+            None => (focus.and_then(|id| ui.ctx().read_response(id)))
+                .is_some_and(|r| r.layer_id == ui.layer_id() && at.intersects(r.rect)),
+        };
+    }
+}
+
+/// The button that shuts what stands at the right, in `at`, and the line that parts it from a list
+/// `beside` it.
+fn ends(ui: &mut Ui, p: &Palette, at: Rect, beside: bool, did: &mut Did) {
+    if shut(ui, p, at) {
+        did.acts.push(Act::Unselect);
+    }
+    if beside {
+        let hair = Stroke::new(1.0, p.hair);
+        ui.painter().vline(at.left() - 0.5, at.y_range(), hair);
+    }
+}
+
+/// How tall the keys make the shelf whose edge answers as `edge`, `now` as tall.
+fn stepped(edge: &Response, now: f32) -> Option<f32> {
+    if !edge.has_focus() {
+        return None;
+    }
+    let filter = EventFilter {
+        vertical_arrows: true,
+        ..EventFilter::default()
+    };
+    (edge.ctx).memory_mut(|m| m.set_focus_lock_filter(edge.id, filter));
+    [(Key::ArrowUp, 1.0), (Key::ArrowDown, -1.0)]
+        .into_iter()
+        .find_map(|(key, way)| {
+            let far = KEYS.take(&edge.ctx, keys::SHELF_EDGE, Press::Shift(key));
+            let near = || KEYS.take(&edge.ctx, keys::SHELF_EDGE, key);
+            let step = ROW_STEP[usize::from(far)];
+            (far || near()).then_some(now + way * step)
+        })
+}
+
+/// Where the list goes in the shelf's `room`, and what is selected, with whether it has the list's
+/// place.
+fn split(state: &ShelfState, room: Rect) -> (Option<Rect>, Option<(Rect, bool)>) {
+    let room = room.with_min_y(room.top() + EDGE);
+    match (state.open.is_some(), state.stands.is_some()) {
+        (true, true) if room.width() >= BOTH => {
+            let x = (room.left() + room.width() * LIST).round();
+            (
+                Some(room.with_max_x(x)),
+                Some((room.with_min_x(x + 1.0), false)),
+            )
+        }
+        (true, true) if state.in_front => (None, Some((room, true))),
+        (true, _) => (Some(room), None),
+        (false, true) => (None, Some((room, false))),
+        (false, false) => (None, None),
+    }
+}
+
+/// The ✕ at the top right of what is selected, in `at`; whether it was pressed.
+fn shut(ui: &mut Ui, p: &Palette, at: Rect) -> bool {
+    let corner = pos2(at.right() - SHUTS + 2.0, at.top());
+    let ui = &mut within(ui, Rect::from_min_size(corner, vec2(26.0, 26.0)), "shut");
+    icons::button(ui, p, icons::Mark::Shut, "Shut what's selected").clicked()
+}
+
+/// `ui`'s child at `at`, which it doesn't draw past, what it lays out touching.
+fn within(ui: &mut Ui, at: Rect, salt: &str) -> Ui {
+    let layout = Layout::top_down(Align::Min);
+    let mut ui = ui.new_child(placed(ui, at, salt).layout(layout));
+    ui.shrink_clip_rect(at);
+    ui.spacing_mut().item_spacing.y = 0.0;
+    ui
+}
+
+/// A part of `ui` at `at`, whose controls keep their ids, and with them the focus, whatever else is
+/// drawn before it.
+fn placed(ui: &Ui, at: Rect, salt: &str) -> UiBuilder {
+    UiBuilder::new()
+        .scope_id(ui.scope_id().with(salt))
+        .max_rect(at)
+}
+
+/// `r`'s analyses as a frame that shows `window` reads them.
+fn analyses<'r>(r: &'r Running, window: &Range<i64>) -> Vec<Analysis<'r>> {
+    let of = |k: usize| {
+        let lane = &r.lanes[k];
+        Analysis {
+            id: r.host.name(lane.id),
+            name: &lane.name,
+            schema: &lane.schema,
+            labels: &lane.labels,
+            store: r.source(k, window).store,
+            reads: lane.reads,
+            map: lane.map,
+        }
+    };
+    (0..r.lanes.len()).map(of).collect()
+}
