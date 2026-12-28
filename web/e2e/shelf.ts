@@ -1,0 +1,52 @@
+// An open view's foot and the shelf over it, as a reader presses and reads them: an entry of the
+// foot by its key (find, errors, notes, marks, or a decoder's id), the list it opens, and what is
+// selected.
+
+import { expect, type Locator } from "@playwright/test";
+
+const OWN = ["find", "errors", "notes", "marks"];
+
+export const entry = (view: Locator, key: string) => view.locator(`[part~="foot-button"][data-key="${OWN.includes(key) ? key : `decoder ${key}`}"]`);
+export const shelf = (view: Locator) => view.locator('[part~="shelf"]');
+export const list = (view: Locator) => view.locator('[part~="list"]');
+export const details = (view: Locator) => view.locator('[part~="details"]');
+
+/** The rows listed, the control `key` of the list's head, and how many rows it says there are. */
+export const rows = (view: Locator) => list(view).locator('[part~="list-rows"] [role=option]');
+export const inHead = (view: Locator, key: string) => list(view).locator(`[data-key="${key}"]`);
+export const count = (view: Locator) => list(view).locator(".count");
+/** What the count says to the eye: a figure keeps the room of its widest, unseen. */
+export const says = (view: Locator) => count(view).evaluate((c) => (c as HTMLElement).innerText.replace(/\s+/g, " ").trim());
+
+/** Opens the list of the foot's entry `key`, once the shelf has risen into its place. */
+export async function openList(view: Locator, key: string): Promise<void> {
+  const b = entry(view, key);
+  if ((await b.getAttribute("aria-expanded")) !== "true") await b.click();
+  await expect(list(view)).toBeVisible();
+  await risen(view);
+}
+
+export const risen = (view: Locator) => shelf(view).evaluate((s) => Promise.all(s.getAnimations().map((a) => a.finished)).then(() => {}));
+
+/** Presses `what`, and lets go once the words of `grows` are others. */
+export async function pressAsItGrows(what: Locator, grows: Locator): Promise<void> {
+  const { mouse } = what.page();
+  await what.hover({ position: { x: 14, y: 8 } });
+  await mouse.down();
+  const was = await grows.textContent();
+  await expect(grows).not.toHaveText(was!);
+  await mouse.up();
+}
+
+/** Types `text` in the find. */
+export async function find(view: Locator, text: string): Promise<void> {
+  await openList(view, "find");
+  await view.locator('[part~="list-find"]').fill(text);
+}
+
+/** How many of the rows on screen have a channel's trace drawn beside them, past the wash under
+ * their item's own time. */
+export const traces = (view: Locator) => rows(view).locator("canvas").evaluateAll((all) => (all as HTMLCanvasElement[]).filter((c) => {
+  const { data } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
+  return new Set(new Uint32Array(data.buffer)).size > 2;
+}).length);

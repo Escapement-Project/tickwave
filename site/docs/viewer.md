@@ -15,16 +15,19 @@ This is a debug probe connecting to a chip:
 
 ![identify-swd.tickwave with its sidecar, zoomed in on the probe attaching: the annotations' labels and spans above SWCLK and SWDIO, from "Attaching: line reset, select, line reset, then the first read" down to "request 0xA5" and "data", and on the toolbar the key, "probe drives" and "target drives", and the stepper on wait, "of 16"](img/viewer/annotations-day.webp)
 
+- **The strip** at the top is the whole capture, always. The raised piece of it is what you see under
+  it. [Drag it](#moving-and-zooming) to look elsewhere.
 - **The rows** are the channels, one for each wire, with their names at the left. They share one
   time axis, over them, which stays in sight while they scroll.
 - **The notes** are over the rows, each with a bracket over the stretch it's about. tickwave calls
   them annotations. Click a note's label to go to its stretch.
-- **The toolbar** has Panel, for what the decoders found, and ⋯ for everything else, such as zooming
-  back out or saving a picture. The ‹ and › at its end go from one note to the next.
+- **The toolbar** has the zoom, and ⋯ for everything else, such as saving a picture. The ‹ and › at
+  its end go from one note to the next.
 - **Tracks** are the rows of a decoder, if there is one. They have [what the bus
   carried](#reading-the-tracks), in boxes, and the decoder's wires are in with them.
-- **The readout** shows at the bottom once you click in the plot. That's where you [read off a
-  measurement](#measuring).
+- **The foot** is the line at the bottom. It says what the recording holds: how many errors, what
+  each decoder found, and how many notes. [Press one](#the-lists) and its list opens over it. Press
+  it again and the list shuts.
 
 On the Open page there's a bar over all that. Details says how long the recording is, what it was
 converted from and how finely it tells time apart. Share gives you a link to it, and Open… opens
@@ -39,10 +42,17 @@ pixels wide, as on a phone, the page scrolls instead.
 |---|---|---|---|
 | Zoom | turn the wheel, or pinch | pinch | ↑ ↓ |
 | Move along | drag, swipe sideways, or hold Shift and turn the wheel | swipe sideways | ← →, with Shift for bigger steps |
-| See the whole capture | Fit the whole capture, in the ⋯ menu | the same | Home |
+| Go somewhere else | drag the raised piece of the strip, or press beside it | the same | |
+| Go back to what you saw before | the arrow back, beside the strip | the same | Backspace |
+| See the whole capture | the last button beside the strip | the same | Home |
 
 In an article the wheel scrolls the page, so that you don't get stuck in a capture on your way past.
 Click in the plot first, or hold Ctrl (Cmd on a Mac), and it zooms.
+
+The strip shows where things happen: its columns are taller the more goes on in the digital channels,
+and the line over them is the first analog channel. Drag an end of the raised piece to see more or
+less of the capture. If you went too far, the arrow beside the strip takes you back, a place at a time,
+and the one after it forward again.
 
 To scroll the rows on the Open page, turn the wheel over a digital channel's name. On a touch
 screen, a finger moving up or down scrolls the page.
@@ -51,11 +61,13 @@ To put a row somewhere else, drag it by the dots before its name.
 
 A recording can open on one stretch, or with some of its channels hidden, because [whoever made it
 set it up that way](../../ANNOTATIONS.md#the-stored-view). Home shows the rest of the time. For the
-rest of the channels, the ⋯ menu has Show 2 hidden channels, or however many there are.
+rest of the channels, the ⋯ menu has Show 2 hidden channels, or however many there are. To bring
+back only one, press + Row under the last row's name and choose it.
 
 ## Reading a channel
 
-Point at a row to read it. On a touch screen, tap it, and the readout has the same figures. Here the
+Point at a row to read it. On a touch screen, tap it, and press A to B at the foot for the same
+figures. Here the
 pointer is on a pulse of SWCLK:
 
 ![12 µs of identify-swd.tickwave with the pointer on a high pulse of SWCLK: two spans mark the pulse's width and its period, and the label under the rows reads "high 500 ns, period 1.000 µs, duty 50.0 %, 1.000 MHz, 1/width 2.000 MHz"](img/viewer/pulse-day.webp)
@@ -92,9 +104,9 @@ even with the whole hour on the screen.
 
 Click where you want to measure from, and again where you want to measure to. The first click places
 cursor A and the second cursor B, each on an edge if there's one near. A third click starts again.
-The readout then gives:
+Each has a flag over the plot with its time, and between the flags stands the time from one to the
+other. For more, press A to B at the foot. It has:
 
-- the time of each, and Δt, the time between them;
 - each digital channel's periods from A to B: how many, the shortest, the median, the longest, and
   the clock they make;
 - each analog channel's value at A and at B. For a current you also get the charge between them, and
@@ -102,15 +114,16 @@ The readout then gives:
 
 You don't have to hit the right place at once:
 
-- **Move one.** Drag its line, or its flag on the time axis. On a touch screen, drag the flag.
+- **Move one.** Drag its line or its flag. On a touch screen, drag the flag. If it's out of sight, its
+  flag waits at that edge, and a press on it takes you there.
 - **Go from edge to edge.** Full stop takes A to the next edge and comma to the one before, however
   far away that is. `>` and `<` do the same for B. They follow the channel you last put a cursor on,
   and the plot says which. For another channel, press Tab until you reach the lower edge of its row,
   then press them there.
-- **Type a time.** Click a cursor's time in the readout, type another such as `12.4 ms`, and press
-  Enter.
+- **Type a time.** Click a cursor's flag, type another time such as `12.4 ms`, and press Enter. A
+  number alone is in the unit you see there.
 
-Clear, in the readout, takes them away, and so does Escape.
+Escape takes them away, and so does Clear in that list.
 
 ### Over a stretch
 
@@ -119,23 +132,24 @@ plot. Each end goes to an edge if there's one near:
 
 [![The pointer coming onto the time axis, the plot saying "Drag along the time axis, or Shift-drag on the plot, to select a span", and a drag along the axis selecting 30 µs. The readout under the view gives the selection and its length, SWCLK's 60 edges and SWDIO's 14, then SWCLK's periods: count 30, min, median and max, and its clock, 999.93 kHz, the mean of 30 periods](img/viewer/span-day.webp)](img/viewer/span-day.mp4)
 
-You get its length and each channel's edges in it. For the channel you choose beside "Periods of",
+Press Selection at the foot. You get its length and each channel's edges in it. For the channel you
+choose beside "Periods of",
 you get its periods and its clock. The clock leaves out the pauses, so a bus that stops between
 transfers still reads as fast as it ran.
 
 An analog channel gives its least, mean and greatest value in the stretch, and what it adds up to
 over time: the charge of a current, the energy of a power.
 
-If the instrument lost edges in there, the readout says so, as in "1 gap in span", because the
+If the instrument lost edges in there, the list says so, as in "1 gap in span", because the
 counts leave them out. A capture from Logic 2 with more than 4,000,000 analog samples in the stretch
 asks you to select fewer.
 
 ### From one channel's edge to another's
 
 To see how long a chip takes to answer, or how long a data line is steady before each clock edge,
-put cursor A on one edge and B on the other. Then press "Every pair like this" in the readout. The
-viewer finds every such pair in the recording, and gives you how many there are and the shortest,
-the median and the longest time between the two.
+put cursor A on one edge and B on the other. Press A to B at the foot, and in its list "Every pair
+like this". The viewer finds every such pair in the recording, and gives you how many there are and
+the shortest, the median and the longest time between the two.
 
 - **Choose which edges count** in the dropdowns: rise, fall, or edge for either. A data line can
   change either way before a clock edge, so choose edge for that one.
@@ -178,8 +192,8 @@ there from the start.
 
 ### Adding a decoder
 
-1. Press ⋯ beside Panel, choose Add decoder…, and type part of your bus's name. The list has
-   decoders, and stacks of several that build on each other, such as "SWD, ADIv5, MEM-AP".
+1. Press + Row, under the last row's name, and type part of your bus's name. The list has decoders,
+   and stacks of several that build on each other, such as "SWD, ADIv5, MEM-AP".
 2. Choose one, and check that each input is on the right channel. The form starts on the channels
    with matching names, and says beside each channel how many edges it has.
 3. Press Save.
@@ -211,6 +225,7 @@ A box or a stretch can look different from the rest:
 
 | It looks | It means |
 |---|---|
+| red along its foot, on tickwave's own pages | something went wrong there, and its words say what, such as "No answer from 0x48" |
 | outlined in orange, on tickwave's own pages | the item was cut short, or holds something the decoder couldn't know. Select it to see which |
 | pale and dashed | the decoder hasn't come this far yet, so the item may still change |
 | hatched | nothing is decoded here yet |
@@ -221,37 +236,46 @@ A line can also be thinner or heavier along the way, by who's driving it. The ke
 says which is which. That comes from [the sidecar](../../ANNOTATIONS.md#roles), the text file of
 notes and decoders beside a recording.
 
-### The panel
+### What an item was
 
-Click a box to select its item, and the panel opens on what it was. Double-click, and the view zooms
-to it as well. Panel, on the toolbar, opens and closes it at any time. It's under the plot, or
-beside it if the view is at least 1200 pixels wide.
-
-**Selected** has all there is to know about the item: when it was, its fields, and its parts down to
+Click a box to select its item, and what it was opens under the rows. Double-click, and the view
+zooms to it as well. You get all there is to know: when it was, its fields, and its parts down to
 the bits. Under those are the items of other decoders it belongs to. For an SWD transfer that's
 ADIv5's register access, and a click takes you there.
 
-**List** has every item on the screen as a line of text:
+### The lists
+
+The foot has an entry for each decoder, one for all their errors and one for the notes. Press one,
+and its list opens at the time you're looking at:
 
 ![The panel's List tab on a view decoding SWD and ADIv5: the dropdowns SWD and "the window", the button "Kinds: all 12", the empty Find box, and the first transfer's rows, each with its start, kind and label, from "377.094557 ms transfer Read DP 0x00: OK, 0x6BA02477" on](img/viewer/list-day.webp)
 
-Click a line to go to its item. The dropdowns choose the decoder and the stretch: the window, or a
-stretch or a session you've selected, or from cursor A to B. Kinds narrows it down. Its first entry,
-marked only, leaves the items outlined in orange, which have an ! here. Zoomed far out, the tab asks
-you to zoom in first, and it lists no stretch with more than 150,000 items.
+Press a row, and the plot goes there. The arrow keys go from row to row, and N and P to the next one
+and the one before from anywhere in the view. Each row has a small trace of what one channel did
+just then. Choose the channel in the list's head.
 
-The ⋯ in the tab copies the lines, or downloads them as a file of tab-separated text for a
-spreadsheet or a script.
+**This window** keeps the list to what you see in the plot, and it follows as you move. A decoder's
+list has a dropdown with the kinds of items it finds. An ! marks an item that's outlined in orange.
+The errors stand in groups, by what went wrong. Press a group to see only its own.
 
-**Text** joins the bytes into lines, for a decoder that has any. You can read a UART's console
-there, or a string that a debugger read from the chip's memory. It has the text around the stretch
-on your screen. A byte that doesn't print shows as in `\x1b`, and one you shouldn't trust is
-underlined.
+The two sheets in the head copy the rows. The arrow into a tray downloads them as tab-separated
+text, for a spreadsheet or a script.
+
+A list holds 150,000 items at most. Where there are more, you get a drawing of where they are in the
+recording. Drag over a part of it, and the list has that part.
+
+**As text**, in the list of a decoder that reads bytes, joins them into lines. You can read a UART's
+console there, or a string that a debugger read from the chip's memory. A byte that doesn't print
+shows as in `\x1b`, and one you shouldn't trust is underlined.
+
+Drag the shelf's upper edge to make it taller or shorter. Double-click the edge for its usual
+height.
 
 ### Finding something
 
-Open the panel's List tab and type in the Find box. It looks through the whole capture, or the
-stretch the List is on, and shows each place it finds. It stops at 10,000.
+Press / and type. It looks through everything in the capture at once: what each decoder found, the
+notes' words and the channels' names. Under the box you see how many of each it found, and you can
+press one to see only those. It stops at 10,000.
 
 | Type | To find |
 |---|---|
@@ -259,6 +283,7 @@ stretch the List is on, and shows each place it finds. It stops at 10,000.
 | `0x1A 0x20` | one right after the other, on the same row of the track |
 | `"login"` | the bytes that spell it |
 | `Write 0x1A, 3 bytes` | items with that label. The start of a word is enough |
+| `260.3 ms` | that time. Press Enter to go there |
 
 ### Stepping through items
 
@@ -278,15 +303,15 @@ the capture is decoded again. Reset puts the defaults back.
 Remove, in the same form, takes the decoder away, with any that read it.
 
 Your changes last until you reload the page. To keep them, [save the recording or its
-sidecar](#keeping-your-notes). Use the recording's settings, in the ⋯ menu beside Panel, goes back
+sidecar](#keeping-your-notes). Use the recording's settings, in the toolbar's ⋯ menu, goes back
 to what the recording came with, and Use my settings brings yours back after that.
 
 ### Citing a decoded item
 
 Each item has a citation, such as `swd/transfer/377095057`: the decoder, the kind of item, and the
-tick its first bit was read at. A tick is the recording's own unit of time, here 1 ns. It's in
-Selected, and the ⋯ beside it copies it. The same capture always gives the same one, so you can use
-it in a page or a script:
+tick its first bit was read at. A tick is the recording's own unit of time, here 1 ns. You see it
+under the item's time once you select it, and the ⋯ there copies it. The same capture always gives
+the same one, so you can use it in a page or a script:
 
 - **In a page**, write it where you'd write a note's id
   ([Elements](../../web/README.md#the-elements)). The recording has to come with the decoder in it,
@@ -304,8 +329,8 @@ A second decoder of the same sort has a number in its citations, as in `swd-2/tr
 
 ### Reading them
 
-Point at a note for its time and its text, or click its label to go to it. If it has a text, the
-panel opens on that.
+Point at a note for its time and its text, or click its label to go to it. If it has a text, that
+opens under the rows. For all of them, press notes at the foot.
 
 ‹ and › at the end of the toolbar go through the notes of one kind, such as every time the chip said
 WAIT. The dropdown beside them chooses the kind.
@@ -519,11 +544,16 @@ the main ones for a few seconds. The browser keeps any key you press with Alt, C
 | The plot | ← → | move by an eighth of what's shown, or by half with Shift |
 | The plot | ↑ ↓, + − | zoom in, zoom out |
 | The plot | Home | show the whole capture, and all of every scale |
+| The plot | Backspace | go back to what you saw before, or forward again with Shift |
 | The plot | Enter | place cursors A and B in the middle. If there's a decoder, select the item at cursor A |
 | The plot | Shift+Enter | place cursor B in the middle, or A if there's none |
 | The plot | . , | take cursor A to the next edge, or the one before |
 | The plot | > < | take cursor B to the next edge, or the one before |
 | The plot | Escape | clear the cursors and the selection |
+| The strip | ← → | move by a tenth of what's shown, or by all of it with Shift |
+| The strip | Home, End | go to the start of the capture, the end |
+| The strip | + − | zoom in, zoom out |
+| A cursor's flag | Enter, Escape | go to the time typed; put the old one back |
 | A row's lower edge | ↑ ↓ | make the row shorter or taller, faster with Shift |
 | A row's lower edge | Home, End | the least height, the greatest |
 | A row's lower edge | Enter | the usual height |
@@ -532,11 +562,14 @@ the main ones for a few seconds. The browser keeps any key you press with Alt, C
 | An analog scale | Enter, Home | fit what's in view; show the whole range |
 | A decoder's name | Enter | open its settings |
 | The dots before a row's name | ↑ ↓ | move the row |
-| The panel's tabs | ← → | go to the next tab |
-| The List | ↑ ↓, Enter | go through the lines; select the item |
-| The Find box | Escape | empty it, then go back to the plot |
-| A menu or a list | ↑ ↓, Home, End, Enter | go through it; choose |
-| A menu, a list or the panel | Escape | close it, or go back to the plot |
+| Anywhere in the view | / | open the find |
+| Anywhere in the view | N, P | go to the next row of the open list, or the one before. Without a list, to the next item of the kind selected |
+| A list | ↑ ↓, Page Up, Page Down, Home, End | go through the rows |
+| A list | Enter | go to the row in the plot |
+| The find's box | Escape | empty it, then go back to the plot |
+| The shelf's upper edge | ↑ ↓, Enter | make it taller or shorter; its usual height |
+| A menu | ↑ ↓, Home, End, Enter | go through it; choose |
+| A menu, a list or an item's details | Escape | close it, or go back to the plot |
 | A decoder's form | Enter in a field | save |
 | A decoder's form | Escape | cancel |
 

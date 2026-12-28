@@ -10,7 +10,7 @@ const VIEW = "/e2e/pages/view.html?open&src=fixtures/unavailable.tickwave";
 async function inked(view: Locator, i: number): Promise<number> {
   return view.evaluate((v, i) => {
     const root = v.shadowRoot!;
-    const canvas = root.querySelector("canvas")!;
+    const canvas = root.querySelector<HTMLCanvasElement>(".drawing")!;
     const handles = [...root.querySelectorAll<HTMLElement>('[part="row-handle"]')];
     const dpr = canvas.width / canvas.getBoundingClientRect().width;
     const top = i === 0 ? handles[0].offsetTop - Number(handles[0].ariaValueNow) : handles[i - 1].offsetTop;

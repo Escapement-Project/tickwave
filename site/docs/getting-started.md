@@ -31,13 +31,14 @@ The capture's channels are listed beside the view. Untick the ones you don't nee
 after what they were wired to. Decoders look for their channels by name, so that saves you work in
 the next step.
 
-Turn the wheel over the plot to zoom, and drag to move along. Fit the whole capture, in the ⋯ menu
-beside Panel, takes you back out. [Moving and zooming](viewer.md#moving-and-zooming) has the rest,
+Turn the wheel over the plot to zoom, and drag to move along. The strip over the plot has the whole
+capture, with what you see as a raised piece of it. The arrows beside it take you back to what you saw
+before, and the button after them back out to all of it. [Moving and zooming](viewer.md#moving-and-zooming) has the rest,
 for a trackpad, a phone and the keyboard.
 
 ## Read the bus
 
-Press ⋯ beside Panel, choose Add decoder… and type the name of your bus. tickwave knows [SWD, JTAG,
+Press + Row, under the last row's name, and type the name of your bus. tickwave knows [SWD, JTAG,
 cJTAG, UART, I2C, SMBus, SPI and CAN](decoders.md). The example is SWD, so type `swd`:
 
 ![The Add decoder dialog with "swd" typed, offering SWD on its own and the stack "SWD, ADIv5, MEM-AP"](img/getting-started/add-day.webp)
@@ -66,8 +67,8 @@ says "Click to zoom in". Do that, and the view goes in until the transfers stand
 
 [![The pointer over the SWD track's shaded columns, the tip "Click to zoom in", and the view zooming in to 374 to 381 ms, where each transfer is a box](img/getting-started/zoom-day.webp)](img/getting-started/zoom-day.mp4)
 
-Then click a box, and the panel says what it was. This is the first transfer in the example, at
-377.09 ms:
+Then click a box, and what it was opens under the rows. This is the first transfer in the example,
+at 377.09 ms:
 
 ![The first transfer outlined in the transfers row, and the panel's Selected tab under the plot: the heading "Read DP 0x00: OK, 0x6BA02477", its time, status, citation, fields and parts, and the line "read as DP read DPIDR 0x6BA02477 (ADIv5, its transfer)"](img/getting-started/selected-day.webp)
 
@@ -75,8 +76,8 @@ The probe read register 0x00 of the debug port, and the chip answered OK with 0x
 line is ADIv5's reading of the same transfer. It knows that register as DPIDR, the debug port's ID,
 and a click on the line takes you there.
 
-If you know what you're looking for, open the panel's List tab and type it in the Find box. In the
-example, `0x6BA02477` turns up three transfers in the whole capture.
+If you know what you're looking for, press / and type it. In the example, `0x6BA02477` turns up
+three transfers in the whole capture.
 
 ## Leave a note
 
@@ -109,8 +110,8 @@ beside your page, and this in it:
 ```
 
 The `annotation` is what the phrase is about. It can be a note's id, or a transfer's citation, the
-line under its status in the panel, which you can copy from the ⋯ beside it. Point at "first read",
-and the transfer opens beside the text:
+line under its status when you select it, which you can copy from the ⋯ beside it. Point at "first
+read", and the transfer opens beside the text:
 
 [![A page's sentence "The probe's first read asks for the debug port's ID." with the pointer on "first read" and an inset under it: the transfer's SWCLK and SWDIO, its SWD rows, and SWCLK's rate](img/getting-started/inset-day.webp)](img/getting-started/inset-day.mp4)
 

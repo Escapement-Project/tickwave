@@ -4,11 +4,12 @@
 // its SWDIO rises at 376,846,682 and falls at 376,851,176.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { openList } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
 
 async function settle(view: Locator, start?: number | string, end?: number | string): Promise<void> {
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   if (start !== undefined) await view.evaluate((v, [s, e]) => (v as HTMLElement & { setWindow(s: unknown, e: unknown): void }).setWindow(s, e), [start, end]);
   await view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
 }
@@ -172,6 +173,7 @@ test("an analog channel: the exact value where a pixel holds one sample, the cur
   // Enter places cursor A at the middle of the view: its readout gives each analog channel's value there.
   await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
+  await openList(view, "marks");
   const lines = view.locator(".readout .line");
   await expect(lines.first()).toContainText("A ");
   const values = (await lines.allTextContents()).map((t) => /^(\S+) A (.+)$/.exec(t.replace(/ /g, " "))?.[2]).filter(Boolean);
@@ -187,11 +189,13 @@ test("Enter places cursor A at the middle, and its readout carries each digital 
   await settle(view, 376_719_200, 376_720_200);
   await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
+  await openList(view, "marks");
   const readout = view.locator(".readout");
   await expect(readout).toContainText("A 376.719700 ms");
   await expect(readout.locator(".line", { hasText: "SWCLK" })).toHaveText(/^SWCLK low 627\sns 1\/width 1\.595\sMHz period 1\.274\sµs 784\.9\skHz duty 50\.78\s%$/);
   // SWDIO is high from the start to its first fall, a pulse with no period.
   await expect(readout.locator(".line", { hasText: "SWDIO" })).toHaveText(/^SWDIO high at least 376\.845415\sms$/);
+  await view.locator(".plot").focus();
   await page.keyboard.press("Enter");
   await expect(readout).toContainText("B 376.719700 ms");
 });
@@ -254,6 +258,7 @@ test("a cursor where samples were lost or the instrument paused has no value, an
     await page.keyboard.press("Enter");
   };
   await place(984_000);
+  await openList(view, "marks");
   await expect.poll(async () => (await analog()).map((m) => m[1])).toEqual(["–", "–", "–"]);
   await place(1_900_000);
   await expect.poll(async () => (await analog()).map((m) => [m[1], m[2]])).toEqual(Array(3).fill(["–", "–"]));
@@ -263,6 +268,7 @@ test("a cursor where samples were lost or the instrument paused has no value, an
   await page.keyboard.press("Escape");
   await place(959_999);
   await place(960_000);
+  await openList(view, "marks");
   await expect.poll(async () => (await analog()).map((m) => [/\d/.test(m[1]), m[2]])).toEqual(Array(3).fill([true, "–"]));
 });
 
@@ -368,18 +374,20 @@ test("in a tall row whose top has scrolled under the stuck toolbar, the label st
   const view = page.locator("#v");
   // The capture's pause, from 1,776,000 to 2,000,000 ticks, takes most of the plot's width.
   await settle(view, 1_700_000, 2_060_000);
-  // V, the first row, its top scrolled 100 px past the toolbar's foot, the toolbar stuck at the
-  // window's top over it.
+  // V, the first row, its top scrolled 100 px past the strip's foot, the toolbar and the strip stuck
+  // at the window's top over it.
   const plot = (await view.locator(".plot").boundingBox())!;
   const bar = (await view.locator(".toolbar").boundingBox())!;
-  await scrollPage(page, plot.y - bar.height + 100);
-  const stuck = (await view.locator(".toolbar").boundingBox())!;
-  expect(stuck.y).toBe(0);
-  // The pointer in V, just under the axis kept under the toolbar and just past the pause, which
+  const { height } = (await view.locator(".over").boundingBox())!;
+  await scrollPage(page, plot.y - bar.height - height + 100);
+  expect((await view.locator(".toolbar").boundingBox())!.y).toBe(0);
+  const foot = bar.height + height;
+  expect((await view.locator(".over").boundingBox())!.y + height).toBeCloseTo(foot, 0);
+  // The pointer in V, just under the axis kept under the strip and just past the pause, which
   // leaves room for the label at its height: that would reach up over the axis.
-  await page.mouse.move(await xOf(view, 2_006_000), stuck.height + 24 + 4);
+  await page.mouse.move(await xOf(view, 2_006_000), foot + 24 + 4);
   await expect(probe(view)).toBeVisible();
-  expect((await probe(view).boundingBox())!.y).toBeGreaterThanOrEqual(stuck.height + 24);
+  expect((await probe(view).boundingBox())!.y).toBeGreaterThanOrEqual(foot + 24);
 });
 
 test("a plot of one short row reads over the time axis, on one line", async ({ page }) => {
@@ -448,7 +456,7 @@ const INKED = (style = "") =>
 async function canvasIn(view: Locator, r: { x: number; y: number; width: number; height: number }) {
   return view.evaluate(async (v, r) => {
     await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
-    const c = v.shadowRoot!.querySelector("canvas")!;
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
     const b = c.getBoundingClientRect();
     const s = c.width / b.width;
     const [x0, y0] = [Math.max(0, Math.round((r.x - b.x) * s)), Math.max(0, Math.round((r.y - b.y) * s))];

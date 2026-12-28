@@ -30,7 +30,7 @@ async function warm(page: Page, box: Locator): Promise<void> {
 async function ready(page: Page, file = "identify-swd.tickwave"): Promise<Locator> {
   await page.goto(VIEW + file);
   const view = page.locator("#v");
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
   // What a stretch of the plot box spans, settled, against the window: the box holds the names
   // column too, so the two differ by a factor the layout fixes.
@@ -552,7 +552,7 @@ const ROLES = encodeURIComponent("--tickwave-role-probe: rgb(0, 0, 230); --tickw
  */
 async function recordTrack(view: Locator, ms: number, paint = false): Promise<() => Promise<TrackFrame[]>> {
   await view.evaluate((v, [ms, paint]) => {
-    const c = v.shadowRoot!.querySelector("canvas")!;
+    const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
     const ctx = c.getContext("2d")!;
     const e = v as unknown as { tickAt(x: number): number; e2eTrack: Promise<TrackFrame[]> };
     // The first track's first lane: under the channel rows, whose last handle sits at their foot;

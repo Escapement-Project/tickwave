@@ -11,7 +11,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { fromMenu, menuButton, menuItems } from "./menus.ts";
+import { fromMenu } from "./menus.ts";
 
 const BUNDLE = "fixtures/persistence.bundle.tickwave";
 
@@ -38,7 +38,7 @@ interface Seen {
 async function open(page: Page): Promise<Locator> {
   await page.goto(`/e2e/pages/view.html?open&src=${BUNDLE}`);
   const view = page.locator("#v");
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await view.evaluate((v) => (v as View).settled());
   await expect.poll(() => view.evaluate((v) => (v as View).persistences.length), { timeout: 20_000 }).toBe(3);
   // What the view says from here on, the key's words each time they change.
@@ -63,9 +63,9 @@ async function open(page: Page): Promise<Locator> {
 
 const seen = (page: Page) => page.evaluate(() => (window as unknown as { seen: Seen }).seen);
 
-/** The view's height and its plot box's, CSS px. */
+/** The view's height and that of the box its rows scroll in, CSS px. */
 const heights = (view: Locator) =>
-  view.evaluate((v) => [v.getBoundingClientRect().height, v.shadowRoot!.querySelector(".plot")!.getBoundingClientRect().height]);
+  view.evaluate((v) => [v.getBoundingClientRect().height, v.shadowRoot!.querySelector(".scroll")!.getBoundingClientRect().height]);
 
 /** What the persistence view's canvas draws, as a hash of its pixels. */
 function drawn(view: Locator): Promise<number> {
@@ -142,23 +142,15 @@ test("a view shows a persistence table in its plot's place, its key counting in 
   expect(new Set(known.map((k) => k.width)).size, JSON.stringify(known)).toBe(1);
   expect(await heights(view)).toEqual(before);
   expect(await shaded(view)).toBeGreaterThan(500);
-  // The menu's Fit says what Home fits here.
-  const fitWords = async () => {
-    await menuButton(view, "toolbar").click();
-    const words = await menuItems(view, "toolbar").first().textContent();
-    await page.keyboard.press("Escape");
-    return words;
-  };
-  const fit = await fitWords();
-  expect(fit).toMatch(/^Fit the window around each occurrence/);
-  // The plot's name says what Home does in the menu's words.
-  const what = /^Fit (the window around each occurrence)/.exec(fit!)![1];
-  await expect(plot).toHaveAttribute("aria-label", new RegExp(`Home fits ${what}, as the menu does;`));
+  // The button for the whole says what Home fits here, and the plot's name says it in its words.
+  const whole = view.locator(".whole");
+  await expect(whole).toHaveAccessibleName("Fit the window around each occurrence");
+  await expect(plot).toHaveAttribute("aria-label", /Home fits the window around each occurrence;/);
   // The plot names the table and says its key.
   expect(await plot.getAttribute("aria-label")).toMatch(new RegExp(`^Persistence view of Both lines about each SWCLK rise, share of ${all} occurrences\\. Left and right arrows pan`));
-  // The timeline's parts are hidden, the stepper and Panel keeping their room.
+  // The timeline's parts are hidden, and the readout stands in the foot's place.
   expect(await view.evaluate((v) => getComputedStyle(v.shadowRoot!.querySelector(".plot > canvas")!).visibility)).toBe("hidden");
-  expect(await view.evaluate((v) => getComputedStyle(v.shadowRoot!.querySelector(".panel-open")!).visibility)).toBe("hidden");
+  await expect(view.locator('[part~="foot"]')).toBeHidden();
 
   await view.evaluate((v) => ((v as View).persistence = "data"));
   await view.evaluate((v) => (v as View).settled());
@@ -176,7 +168,7 @@ test("a view shows a persistence table in its plot's place, its key counting in 
   expect(await view.evaluate((v) => (v as View).window)).toEqual(window);
   expect(await view.evaluate((v) => v.shadowRoot!.querySelector(".key")!.textContent)).toBe(roles);
   expect(await plot.getAttribute("aria-label")).toBe(timeline);
-  expect(await fitWords()).toMatch(/^Fit the whole capture/);
+  await expect(whole).toHaveAccessibleName("The whole capture");
   expect(await view.evaluate((v) => getComputedStyle(v.shadowRoot!.querySelector(".plot > canvas")!).visibility)).toBe("visible");
   expect((await seen(page)).errors).toEqual([]);
 });
@@ -212,7 +204,7 @@ test("in a view the page gives a height, a persistence view fills it, and follow
     await expect.poll(() => height(box)).toBeLessThan(px);
     // A change of less than a pixel lays nothing out again.
     await expect.poll(async () => Math.abs((await height(box)) - (await height(canvas)))).toBeLessThanOrEqual(1);
-    expect(await height(box)).toBeGreaterThan(px - 180);
+    expect(await height(box)).toBeGreaterThan(px - 180 - (await height(view.locator(".over"))));
   }
 });
 
@@ -424,14 +416,14 @@ test("a persistence view's mouse: the wheel zooms and pans, a drag pans, a drag 
   expect(b2).toBeLessThan(b);
   expect(ba).toBe(b2 - a2);
 
-  // The menu's zoom and fit act on it as the keys do.
+  // The menu's zoom and the button that fits act on it as the keys do.
   await page.keyboard.press("Escape");
   await expect(readout(view)).toHaveText("");
   const before = await drawn(view);
   await fromMenu(view, "toolbar", /^Zoom in/);
   await expect.poll(() => drawn(view)).not.toBe(before);
   await settled();
-  await fromMenu(view, "toolbar", /^Fit the window around each occurrence/);
+  await view.getByRole("button", { name: "Fit the window around each occurrence" }).click();
   await settled();
   expect(await drawn(view)).toBe(whole);
 
@@ -1191,7 +1183,7 @@ for (const first of ["the text", "the file"])
     const giveInclude = await held(page, "fixtures/late.gen.jsonl", '{"format": "tickwave-annotations/1", "source": "late", "version": "1", "recording_id": "blake3:63773d56fb3420735c864932f8d2441acd6f31a51b557e073bf27755a0534697"}\n');
     await page.goto(`/e2e/pages/view.html?open&annotations=${HOSTED}&persistence=times`);
     const view = page.locator("#v");
-    await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+    await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
     const said = await view.evaluateHandle((v) => {
       const said: string[] = [];
       for (const name of ["tickwave-ready", "tickwave-error"]) v.addEventListener(name, (e) => said.push(`${name} ${(e as CustomEvent).detail.message ?? ""}`));

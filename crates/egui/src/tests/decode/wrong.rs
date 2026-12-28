@@ -335,7 +335,7 @@ fn every_error_of_the_capture_is_marked_and_stays_as_it_is_read_again() {
     let at = [of("No answer from 0x2C"), of("Byte refused")];
     until(&mut h, "both marks", |v| {
         let g = v.decode.lock();
-        matches!(&g.phase, crate::decode::Phase::Running(r) if r.errors().is_some_and(|e| e.over()))
+        matches!(&g.phase, crate::decode::Phase::Running(r) if r.search(present::decoding::SearchFor::Errors).is_some_and(|e| e.over()))
     });
     let found = marks(&h, 0);
     let strip = h.state().shown.as_ref().unwrap().layout.overview.unwrap();

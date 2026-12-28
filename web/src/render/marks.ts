@@ -29,14 +29,15 @@ export interface Flag {
 }
 
 /** Where `m`'s cursor flags go, their names in `font`: kept inside the plot's right edge, and none
- * for a cursor off the plot. */
-export function flagsOf(m: Marked, l: MarksLayout, font: string): Flag[] {
+ * for a cursor off the plot. Without a font each is as wide as its rule, for a plot whose view
+ * stands flags of its own over it. */
+export function flagsOf(m: Marked, l: MarksLayout, font: string | null): Flag[] {
   const out: Flag[] = [];
   for (const [name, tick] of [["A", m.cursors.a], ["B", m.cursors.b]] as const) {
     if (tick === null) continue;
     const x = Math.round(m.xAt(tick)) + 0.5;
     if (x < l.plotLeft || x > l.plotRight) continue;
-    const w = m.measure(name, font) + 8;
+    const w = font === null ? 0 : m.measure(name, font) + 8;
     out.push({ name, x: Math.min(x - 0.5, l.plotRight - w), w });
   }
   return out;
@@ -67,11 +68,11 @@ export function heldAt(m: Marked, l: MarksLayout, flags: readonly Flag[], x: num
   return held;
 }
 
-/** `m`'s rules in ink from `top` to `bottom`, and with `flags`, its cursors' flags in `font` at the
- * axis band's top: ink, their names in the page's colour. A plot without an axis passes no flags,
- * and its font is left as it was. */
-export function drawMarks(ctx: CanvasRenderingContext2D, p: Palette, m: Marked, l: MarksLayout, top: number, bottom: number, flags: { flags: readonly Flag[]; font: string } | null): void {
-  const vline = (tick: number) => {
+/** `m`'s rules in ink from `top` to `bottom`, its cursors' from `from`, and with `flags`, its cursors'
+ * flags in `font` at the axis band's top: ink, their names in the page's colour. A plot without an
+ * axis passes no flags, and its font is left as it was. */
+export function drawMarks(ctx: CanvasRenderingContext2D, p: Palette, m: Marked, l: MarksLayout, top: number, bottom: number, flags: { flags: readonly Flag[]; font: string } | null, from = top): void {
+  const vline = (tick: number, top: number) => {
     const x = Math.round(m.xAt(tick)) + 0.5;
     if (x < l.plotLeft || x > l.plotRight) return;
     ctx.beginPath();
@@ -82,10 +83,10 @@ export function drawMarks(ctx: CanvasRenderingContext2D, p: Palette, m: Marked, 
   ctx.strokeStyle = p.ink;
   ctx.lineWidth = 1;
   if (m.selection) {
-    vline(m.selection.start);
-    vline(m.selection.end);
+    vline(m.selection.start, top);
+    vline(m.selection.end, top);
   }
-  for (const tick of [m.cursors.a, m.cursors.b]) if (tick !== null) vline(tick);
+  for (const tick of [m.cursors.a, m.cursors.b]) if (tick !== null) vline(tick, from);
   if (!flags) return;
   ctx.font = flags.font;
   ctx.textAlign = "left";

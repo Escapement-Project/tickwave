@@ -4,6 +4,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { unfold } from "./rows.ts";
+import { openList, shelf } from "./shelf.ts";
 import { crc32 } from "node:zlib";
 
 const SITE = "/dist/site/";
@@ -22,7 +23,7 @@ async function facts(page: Page): Promise<Record<string, string>> {
 
 async function viewReady(page: Page): Promise<void> {
   await page.locator("tickwave-view").evaluate(
-    (v) => new Promise<void>((resolve) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? resolve() : v.addEventListener("tickwave-ready", () => resolve(), { once: true }))),
+    (v) => new Promise<void>((resolve) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? resolve() : v.addEventListener("tickwave-ready", () => resolve(), { once: true }))),
   );
 }
 
@@ -1359,7 +1360,7 @@ test.describe("the Open page as a viewer", () => {
   });
 
   test("a row's edge follows its handle where the rows share the height, those over it staying", async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 640 });
+    await page.setViewportSize({ width: 1440, height: 720 });
     await page.goto(`${SITE}open.html`);
     await page.locator("#files").setInputFiles("../testdata/import/demo-logic.vcd");
     const handles = page.locator('#view > tickwave-view [part="row-handle"]');
@@ -1370,9 +1371,9 @@ test.describe("the Open page as a viewer", () => {
     expect(each).toBeGreaterThan(30);
     expect(each).toBeLessThan(84);
     // They shrink and grow with the window.
-    await page.setViewportSize({ width: 1440, height: 560 });
-    await expect.poll(async () => Math.abs((await edges())[7] - before[7] + 80)).toBeLessThanOrEqual(1);
     await page.setViewportSize({ width: 1440, height: 640 });
+    await expect.poll(async () => Math.abs((await edges())[7] - before[7] + 80)).toBeLessThanOrEqual(1);
+    await page.setViewportSize({ width: 1440, height: 720 });
     await expect.poll(async () => Math.abs((await edges())[7] - before[7])).toBeLessThanOrEqual(1);
     await handles.nth(4).press("Shift+ArrowDown");
     await expect.poll(async () => Math.abs((await edges())[4] - before[4] - 16)).toBeLessThanOrEqual(1);
@@ -1383,7 +1384,7 @@ test.describe("the Open page as a viewer", () => {
     expect(Math.abs(after[7] - before[7])).toBeLessThanOrEqual(1);
   });
 
-  test("rows that don't fit scroll between the toolbar and the readout", async ({ page }) => {
+  test("rows that don't fit scroll between the toolbar and the foot", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 480 });
     await page.goto(SWD);
     const view = page.locator("#view > tickwave-view");
@@ -1395,7 +1396,7 @@ test.describe("the Open page as a viewer", () => {
     // Its annotations' lane is in, over the rows.
     const rowsBox = view.locator(".scroll");
     await expect.poll(() => rowsBox.evaluate((v) => v.scrollHeight - v.clientHeight)).toBeGreaterThan(60);
-    const [bar, foot] = [view.locator(".toolbar"), view.locator(".readout")];
+    const [bar, foot] = [view.locator(".toolbar"), view.locator('[part~="foot"]')];
     const before = [await boxOf(bar), await boxOf(foot)];
     expect(before[1].y + before[1].height).toBeLessThanOrEqual(480);
     expect(await rowsBox.evaluate((v) => (v.scrollTop = 60, v.scrollTop))).toBe(60);
@@ -1423,24 +1424,28 @@ test.describe("the Open page as a viewer", () => {
     expect((await state()).selection).toBeNull();
   });
 
-  test("the panel beside the plot ends with the window, and shrinks with it", async ({ page }) => {
+  test("the shelf and the foot end with the window, and shrink with it", async ({ page }) => {
     await page.goto(`${SITE}open.html?src=${encodeURIComponent("/fixtures/decoding.record.tickwave")}&window=378ms%20382ms`);
     await viewReady(page);
     const view = page.locator("#view > tickwave-view");
-    await view.locator(".panel-open").click();
-    await view.getByRole("tab", { name: "List" }).click();
-    const panel = view.locator('[part~="panel"]');
-    const foot = async () => { const b = await boxOf(panel); return b.y + b.height; };
-    await expect.poll(async () => (await boxOf(panel)).height).toBeGreaterThan(400);
-    expect(await foot()).toBeLessThanOrEqual(900);
+    await openList(view, "wire");
+    const end = async (part: Locator) => { const b = await boxOf(part); return b.y + b.height; };
+    const ends = async () => [await end(shelf(view)), await end(view.locator('[part~="foot"]'))];
+    const high = (await boxOf(shelf(view))).height;
+    expect(high).toBeGreaterThan(300);
+    const [over, foot] = await ends();
+    expect(foot).toBeLessThanOrEqual(900);
+    expect(foot).toBeGreaterThan(880);
+    expect(over).toBeLessThan(foot);
     await page.setViewportSize({ width: 1440, height: 560 });
-    await expect.poll(foot).toBeLessThanOrEqual(560);
-    // Rows taller than the window scroll beside it, and it keeps to what is in sight.
+    await expect.poll(async () => Math.abs((await ends())[1] - foot + 340)).toBeLessThanOrEqual(1);
+    await expect.poll(async () => (await boxOf(shelf(view))).height).toBeLessThan(high);
+    // Rows taller than the window scroll over it, and it keeps its place.
     await unfold(view, "SWD");
     await view.locator('[part="row-handle"]').first().press("End");
     await expect.poll(() => view.locator(".scroll").evaluate((v) => v.scrollHeight > v.clientHeight)).toBe(true);
     await page.waitForTimeout(300);
-    expect(await foot()).toBeLessThanOrEqual(560);
+    expect(Math.abs((await ends())[1] - foot + 340)).toBeLessThanOrEqual(1);
   });
 
   test("a capture's channels and the notes' editor stand beside the plot, one at a time", async ({ page }) => {

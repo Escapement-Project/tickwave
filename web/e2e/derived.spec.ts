@@ -41,7 +41,7 @@ test("a note on a derived channel shows where that channel does, and paints its 
     await expect(view.locator(".steps .count"), channels).toHaveText("– of 2");
     await expect(view.locator(".notice"), channels).toBeHidden();
     const painted = await view.evaluate((v) => {
-      const canvas = v.shadowRoot!.querySelector("canvas")!;
+      const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
       const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
       let n = 0;
       for (let k = 0; k < data.length; k += 4) if (data[k] > 250 && data[k + 1] < 5 && data[k + 2] < 5 && data[k + 3] > 250) n++;

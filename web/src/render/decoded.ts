@@ -46,6 +46,8 @@ export interface TrackSpec {
   readonly bits: readonly (readonly [string, readonly number[]])[];
   readonly rows: readonly (readonly [number, string])[];
   readonly spans: readonly (readonly [number, number])[];
+  /** The first lane of the row that stands for it, where that isn't its first. */
+  readonly lead?: number;
   readonly roles: readonly string[];
 }
 
@@ -65,7 +67,8 @@ export interface TrackRow {
   readonly spec: TrackSpec;
   readonly places: readonly TrackPlace[];
   /** Whether its rows are a view's, which names them itself. There items that overlap share their
-   * row's height, and a box too narrow for its words has them beside it. */
+   * row's height, a box too narrow for its words has them beside it, and what went wrong is marked
+   * on what it happened to. */
   readonly listed: boolean;
 }
 
@@ -119,6 +122,8 @@ export interface Decoded {
   /** The channels whose items a decode only counts here, so nothing says who drives them: a view
    * draws them in no driver's colour. */
   readonly counted?: ReadonlySet<string>;
+  /** Where each track's errors start, as far as a search of the whole capture has found them. */
+  readonly errors?: readonly ArrayLike<number>[];
 }
 
 export const NOTHING_DECODED: Decoded = { specs: [], order: null, answers: [], kept: null, paint: new Map() };
@@ -277,6 +282,7 @@ export interface DrawTracks {
   readonly answers: readonly (TrackAnswer | null)[];
   /** The answer drawn before, where the view still shows what it drew outside the last's window. */
   readonly kept?: KeptAnswers | null;
+  readonly errors?: readonly ArrayLike<number>[];
   readonly plotLeft: number;
   readonly plotRight: number;
   /** Device pixels in a CSS pixel. */
@@ -430,6 +436,7 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
     ctx.save();
     if (a.provisional) ctx.globalAlpha *= PALE;
     if (a.density) density(d, row, answer);
+    if (a.density && row.listed) errorMarks(d, row, a.density, d.errors?.[k] ?? []);
     // A crowded track's rows of summary kinds, beside the others' counts.
     if (a.items) items(d, k, row, a, boxes);
     ctx.restore();
@@ -541,6 +548,23 @@ function density(d: DrawTracks, row: TrackRow, answer: TrackAnswer): void {
   }
 }
 
+/** Marks the foot of the row that stands for a decoder at each error, where it only counts its
+ * items, so none says it. */
+function errorMarks(d: DrawTracks, row: TrackRow, counts: NonNullable<LaneAnswer["density"]>, errors: ArrayLike<number>): void {
+  const lead = row.spec.lead ?? 0;
+  const place = placeOf(row, lead);
+  if (!place || !counts.rows.some((r) => r.lane === lead)) return;
+  d.ctx.fillStyle = d.palette.faultFill;
+  let last = -Infinity;
+  for (let i = 0; i < errors.length; i++) {
+    const x = Math.round(d.xAt(errors[i]));
+    if (x > d.plotRight) break;
+    if (x < d.plotLeft || x === last) continue;
+    d.ctx.fillRect(x - 1, place.top + place.height - FOOT - 1, FOOT, FOOT + 1);
+    last = x;
+  }
+}
+
 /** Room that no text fits, in CSS pixels: thousands of boxes have less, and take no measuring. */
 const LEAST_TEXT = 2;
 
@@ -564,13 +588,32 @@ function share({ listed }: TrackRow, place: TrackPlace, k: number, of: number): 
 /** Of each item of an answer: how many lanes the items it overlaps take, with those they overlap
  * in turn, which share one count; and where the next item of its row starts. */
 type Shared = ReadonlyMap<ItemAnswer, { readonly over: { readonly lanes: number }; readonly next: number }>;
-const sharedIn = new WeakMap<LaneAnswer, Shared>();
 
-function shared(a: LaneAnswer): Shared {
-  let out = sharedIn.get(a);
+/** An answer as a view's rows draw it, whose row from lane `lead` on stands for the decoder. An error
+ * that happened to nothing in that row (`Wrong.apart`) is one of its items too, among `items`, where
+ * the row has nothing at its time; else it is in `over`, and marks the row's foot. */
+interface Listed {
+  readonly items: readonly ItemAnswer[];
+  readonly over: readonly ItemAnswer[];
+  readonly shared: Shared;
+}
+const listedIn = new WeakMap<LaneAnswer, Listed>();
+
+function listed(a: LaneAnswer, lead: number): Listed {
+  let out = listedIn.get(a);
   if (out) return out;
+  const all = a.items ?? [];
+  const apart = all.filter((i) => i.wrong?.apart).map((i): ItemAnswer => ({ ...i, row: lead, lane: lead, parts: [] }));
+  const there = apart.length > 0 ? all.filter((i) => i.row === lead) : [];
+  const over = apart.filter((e) => there.some((i) => i.start < e.end && e.start < i.end));
+  const items = apart.length > over.length ? [...all, ...apart.filter((e) => !over.includes(e))] : all;
+  listedIn.set(a, (out = { items, over, shared: sharedOf(items) }));
+  return out;
+}
+
+function sharedOf(of: readonly ItemAnswer[]): Shared {
   const rows = new Map<number, ItemAnswer[]>();
-  for (const item of a.items ?? []) {
+  for (const item of of) {
     const row = rows.get(item.row);
     if (row) row.push(item);
     else rows.set(item.row, [item]);
@@ -586,12 +629,17 @@ function shared(a: LaneAnswer): Shared {
       all.set(item, { over, next: items[i + 1]?.start ?? Infinity });
     });
   }
-  sharedIn.set(a, (out = all));
-  return out;
+  return all;
 }
 
+/** How tall the foot of a box is that says something went wrong, and how narrow a box is all in its
+ * colour, in CSS pixels. */
+const FOOT = 3;
+const FOOT_FROM = 4;
+
 /** The items the window meets, as the worker laid them on lanes: boxes with the fullest label
- * that fits, a condition outlined in the attention ink, the selected one in ink; and in their bits
+ * that fits, a condition outlined in the attention ink, the selected one in ink; in a view's rows
+ * the fault colour along the foot of what went wrong and in its words; and in their bits
  * rows their spanned fields, filled in their drivers' colours, with their values or bits. Those
  * for which `drawn` a newer answer draws. */
 function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Box[], drawn?: (item: ItemAnswer) => boolean): void {
@@ -605,11 +653,11 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
   const dashes = new Map<string, number[]>();
   const texts: Text[] = [];
   const places = new Map(row.places.flatMap((place) => (place.bits === null ? [[place.lane, place] as const] : [])));
-  const near = row.listed ? shared(a) : null;
+  const own = row.listed ? listed(a, row.spec.lead ?? 0) : null;
   /** The rows the answer counts items in, which begin anywhere. */
   const crowded = new Set(a.density?.rows.map((r) => r.lane));
   const [from, to] = [Math.floor(d.view.start), Math.ceil(d.view.end)];
-  for (const item of a.items ?? []) {
+  for (const item of own?.items ?? a.items ?? []) {
     // The answer can be for another window than the view's, which has moved on from it.
     if (item.end < from || item.start >= to || drawn?.(item)) continue;
     const x0 = Math.max(plotLeft, d.xAt(item.start));
@@ -624,11 +672,13 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
     const under = bits < 0 ? undefined : bitsPlace(row, bits);
     if (under) parts(d, under.top, item.parts, colours, figuresFont, bands, texts);
     if (!place) continue;
-    const beside = near?.get(item);
+    const beside = own?.shared.get(item);
+    const wrong = own ? item.wrong : undefined;
     const [y0, y1] = share(row, place, item.lane - item.row, beside?.over.lanes ?? 1);
     const picked = (s: Picked | null) => s !== null && s.analysis === k && sameKey(s.key, item.key);
     const selected = picked(d.selected);
-    const colour = selected ? p.ink : item.condition ? p.attention : p.ink2;
+    const narrow = x1 - x0 < FOOT_FROM;
+    const colour = selected ? p.ink : wrong && narrow ? p.faultFill : item.condition ? p.attention : p.ink2;
     const width = selected ? 2 : 1;
     let room = x1 - x0 - 2 * PAD;
     const cut = item.cut !== null && d.xAt(item.end) <= plotRight;
@@ -659,15 +709,26 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
     } else {
       bands.outline(colour, width, x0, y0, x1 - x0, y1 - y0);
     }
+    if (wrong) bands.fill(p.faultFill, x0, narrow ? y0 : y1 - width - FOOT, x1 - x0, narrow ? y1 - y0 : FOOT);
     const fits = y1 - y0 >= TEXT_PX;
-    const said = fits && room >= LEAST_TEXT ? item.labels.find((text) => d.measure(text, labelFont) <= room) : undefined;
-    if (said) texts.push([labelFont, p.ink, "left", said, x0 + PAD, (y0 + y1) / 2 + 4]);
+    const labels = wrong?.both ? [wrong.both, ...wrong.error, ...item.labels] : item.labels;
+    const said = fits && room >= LEAST_TEXT ? labels.find((text) => d.measure(text, labelFont) <= room) : undefined;
+    if (said) texts.push([labelFont, wrong ? p.fault : p.ink, "left", said, x0 + PAD, (y0 + y1) / 2 + 4]);
     else if (fits && beside && !crowded.has(item.row)) {
       const past = Math.min(plotRight, d.xAt(beside.next)) - x1 - 2 * PAD;
-      const text = past >= LEAST_TEXT ? item.labels.find((text) => d.measure(text, labelFont) <= past) : undefined;
-      if (text) texts.push([labelFont, colour, "left", text, x1 + PAD, (y0 + y1) / 2 + 4]);
+      const text = past >= LEAST_TEXT ? labels.find((text) => d.measure(text, labelFont) <= past) : undefined;
+      if (text) texts.push([labelFont, wrong ? p.fault : colour, "left", text, x1 + PAD, (y0 + y1) / 2 + 4]);
     }
-    boxes.push({ analysis: k, key: item.key, start: item.start, end: item.end, x0, x1, y0, y1, hover: item.hover, label: item.labels[0] ?? "" });
+    boxes.push(boxOf(k, item, x0, x1, y0, y1));
+  }
+  for (const item of own?.over ?? []) {
+    const place = places.get(item.row);
+    if (!place || item.end < from || item.start >= to || drawn?.(item)) continue;
+    const x0 = Math.max(plotLeft, d.xAt(item.start));
+    const x1 = Math.max(x0 + FOOT, Math.min(plotRight, d.xAt(item.end)));
+    const [, foot] = share(row, place, 0, 1);
+    bands.fill(p.faultFill, x0, foot - 1 - FOOT, x1 - x0, FOOT);
+    boxes.push(boxOf(k, item, x0, x1, foot - 2 * FOOT, foot));
   }
   bands.draw(ctx);
   ctx.lineWidth = 1;
@@ -687,6 +748,9 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
   }
   ctx.textAlign = "left";
 }
+
+/** `item`'s box, for the pointer. */
+const boxOf = (analysis: number, item: ItemAnswer, x0: number, x1: number, y0: number, y1: number): Box => ({ analysis, key: item.key, start: item.start, end: item.end, x0, x1, y0, y1, hover: item.hover, label: item.labels[0] ?? "" });
 
 function parts(d: DrawTracks, top: number, list: NonNullable<LaneAnswer["items"]>[number]["parts"], colours: readonly (string | null)[], font: string, bands: Bands, texts: Text[]): void {
   const { palette: p, plotLeft, plotRight } = d;

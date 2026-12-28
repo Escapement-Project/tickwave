@@ -49,7 +49,7 @@ const onLane = (inset: Locator, fx: number) => at(inset, fx, 10);
 async function inked(inset: Locator): Promise<{ lane: number; rows: number }> {
   return inset.evaluate(async (e) => {
     await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
-    const c = e.shadowRoot!.querySelector("canvas")!;
+    const c = e.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing, .frame > canvas")!;
     const count = (y: number, h: number) => {
       const d = c.getContext("2d")!.getImageData(0, y, c.width, h).data;
       let n = 0;

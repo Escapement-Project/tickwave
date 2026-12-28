@@ -1,13 +1,14 @@
 // The decoder dialog: one modal dialog for a decoder's ports and settings, adding and editing.
-// "Add decoder…" opens it on a list filtered as the reader types over the wire decoders, the
-// decoders that read an analysis here and the presets; a pick shows its form in the same
-// dialog. A track's name opens it on that analysis's form, which also says what the analysis is,
-// where its result comes from, what it has decoded or why nothing, and where each alias of its items
-// stands. The form gives each port a channel dropdown with its edges and each setting one control
-// with its default beside it, then Remove, Reset, Cancel and Save, which makes the change at once.
-// Every word of decoding comes from the decode worker's answers, which also say why a change was
-// refused, except why an analysis may decode nothing: that names channels as the view shows them, so
-// the dialog words it (why-none.ts), as it does its own controls'.
+// "+ Row" and "Add decoder…" open it on a list filtered as the reader types over the hidden
+// channels, the wire decoders, the decoders that read an analysis here and the presets; a channel
+// picked gets its row back, and any other pick shows its form in the same dialog. A track's name
+// opens it on that analysis's form, which also says what the analysis is, where its result comes
+// from, what it has decoded or why nothing, and where each alias of its items stands. The form gives
+// each port a channel dropdown with its edges and each setting one control with its default beside
+// it, then Remove, Reset, Cancel and Save, which makes the change at once. Every word of decoding
+// comes from the decode worker's answers, which also say why a change was refused, except why an
+// analysis may decode nothing: that names channels as the view shows them, so the dialog words it
+// (why-none.ts), as it does its own controls'.
 
 import type { Analysis } from "../annotations.ts";
 import type { Aliases, Analyses, AnalysisInfo, Change, Progress, Ranked, SettingInfo } from "../decode/protocol.ts";
@@ -29,6 +30,9 @@ export interface DecodersHost {
   load(module: File): Promise<readonly string[]>;
   /** The name each channel shows under, by its recorded name, where the view's `names` gives one. */
   names(): ReadonlyMap<string, string>;
+  /** The channels that have no row now, by their recorded names, and giving one its row back. */
+  hidden(): readonly string[];
+  show(channel: string): void;
 }
 
 // Its top fixed, so nothing in it moves as what it holds grows or shrinks. Narrower than 320 px
@@ -129,6 +133,8 @@ interface Addable {
   readonly title: string;
   readonly tables: readonly Analysis[];
   readonly settings: readonly (readonly SettingInfo[])[];
+  /** The hidden channel it brings back, in place of a form. */
+  readonly channel?: string;
 }
 
 /** A choice in the list: what it adds, and the characters of its words the filter matched. */
@@ -203,7 +209,7 @@ export class DecoderDialog {
     this.#options = el("div", "options");
     this.#options.id = "decoder-dialog-options";
     this.#options.setAttribute("role", "listbox");
-    this.#options.setAttribute("aria-label", "Decoders and stacks");
+    this.#options.setAttribute("aria-label", "What can be added");
     this.#options.setAttribute("part", "decoder-dialog-options");
     // Escape closes the dialog. A dropdown's open list takes its own Escape: the page never sees it.
     this.el.addEventListener("keydown", (e) => {
@@ -323,7 +329,7 @@ export class DecoderDialog {
     else if (this.#form) parts.push(...this.#formOf(a, aliases, this.#form));
     else if (this.#adding) parts.push(...this.#addList(a, aliases));
     this.el.replaceChildren(...parts);
-    this.el.setAttribute("aria-label", this.#form ? (this.#form.analysis === null ? this.#form.title : `${this.#form.title}: its ports and settings`) : "Add decoder");
+    this.el.setAttribute("aria-label", this.#form ? (this.#form.analysis === null ? this.#form.title : `${this.#form.title}: its ports and settings`) : "Add a row");
     if (focused !== null) {
       this.#focus = focused;
       this.#refocus(caret);
@@ -351,8 +357,8 @@ export class DecoderDialog {
 
   // Adding ---------------------------------------------------------------------------------------
 
-  /** What can be added: each wire decoder, each decoder that reads an analysis here, and each
-   * preset, with its tables on the recording's channels as a form starts them. */
+  /** What can be added: each hidden channel, each wire decoder, each decoder that reads an analysis
+   * here, and each preset, with its tables on the recording's channels as a form starts them. */
   #addable(a: Analyses): Addable[] {
     const wire = a.add.wire.map((w) => ({ id: `wire ${a.decoders[w.decoder]?.name ?? w.label}`, label: w.label, title: `Add ${w.label}`, tables: w.tables, settings: w.settings }));
     const fits = a.add.fits.map((f) => {
@@ -361,7 +367,9 @@ export class DecoderDialog {
       return { id: `fit ${f.table.decoder} ${on?.id ?? ""}`, label: `${decoder} on ${on?.label ?? ""}`, title: `Add ${decoder} on ${on?.label ?? ""}`, tables: [f.table], settings: [f.settings] };
     });
     const presets = a.add.presets.map((p) => ({ id: `preset ${p.name}`, label: p.name, hint: p.hint, title: `Add ${p.name}`, tables: p.tables, settings: p.settings }));
-    return [...wire, ...fits, ...presets];
+    const names = this.#host.names();
+    const hidden = this.#host.hidden().map((c) => ({ id: `channel ${c}`, label: names.get(c) ?? c, hint: "hidden now", title: "", tables: [], settings: [], channel: c }));
+    return [...hidden, ...wire, ...fits, ...presets];
   }
 
   /** The list's choices for what is typed: ranked as every filter ranks, or, with nothing typed,
@@ -396,7 +404,7 @@ export class DecoderDialog {
     field.dataset.key = "find";
     field.spellcheck = false;
     field.setAttribute("role", "combobox");
-    field.placeholder = "Find a decoder or a preset";
+    field.placeholder = "Find a decoder, a preset or a hidden channel";
     field.setAttribute("aria-label", field.placeholder);
     field.setAttribute("aria-autocomplete", "list");
     field.setAttribute("aria-controls", "decoder-dialog-options");
@@ -494,7 +502,7 @@ export class DecoderDialog {
   #addList(a: Analyses, aliases: Aliases | null): HTMLElement[] {
     if (this.#find.value !== this.#typed) this.#find.value = this.#typed;
     this.#fillOptions();
-    const out: HTMLElement[] = [el("div", "title", "Add decoder"), this.#find, this.#options];
+    const out: HTMLElement[] = [el("div", "title", "Add a row"), this.#find, this.#options];
     // Citations of analyses the tables lack.
     const ids = new Set(a.analyses.map((x) => x.id));
     const orphans = (aliases?.lines ?? []).filter(([c]) => !ids.has(citedId(c)));
@@ -522,10 +530,15 @@ export class DecoderDialog {
     lit?.scrollIntoView({ block: "nearest" });
   }
 
-  /** A pick opens its form, in the same dialog. */
+  /** A pick opens its form, in the same dialog, or brings its channel back. */
   #pick(i: number): void {
     const x = this.#shown[i]?.add;
     if (!x || !this.#adding) return;
+    if (x.channel !== undefined) {
+      this.close();
+      this.#host.show(x.channel);
+      return;
+    }
     recent.splice(0, recent.length, x.id, ...recent.filter((id) => id !== x.id).slice(0, RECENT_AT_MOST - 1));
     this.#adding = false;
     this.#form = {

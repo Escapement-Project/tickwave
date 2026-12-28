@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { squeezeFor } from "../src/render/fit.ts";
 import { rowMiddle, unfold } from "./rows.ts";
+import { details } from "./shelf.ts";
 
 const PAGE = "/e2e/pages/aliases.html";
 const RECORD = "fixtures/swd-long-aliases.record.tickwave";
@@ -77,7 +78,7 @@ async function band(view: Locator, row: "lane" | "errors" | { top: number; heigh
   const middle = typeof row === "string" ? await rowMiddle(view, row === "lane" ? null : row) : 0;
   return view.evaluate(
     (v, [row, colours, middle, axis]) => {
-      const c = v.shadowRoot!.querySelector("canvas")!;
+      const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
       const r = c.getBoundingClientRect();
       const s = c.width / r.width;
       const [top, height, left] =
@@ -112,7 +113,7 @@ async function band(view: Locator, row: "lane" | "errors" | { top: number; heigh
 /** The canvas x of tick `t`, from the view's own mapping (`tickAt`). */
 async function xOf(view: Locator, t: number): Promise<number> {
   return view.evaluate((v, t) => {
-    const r = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const r = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
     const at = (x: number) => (v as unknown as { tickAt(x: number): number | null }).tickAt(r.x + x)!;
     const [a, b] = [r.width * 0.4, r.width * 0.6];
     const [ta, tb] = [at(a), at(b)];
@@ -931,7 +932,7 @@ test.describe("a decoded item cited directly", () => {
     expect([w.start, w.end].map(Math.round)).toEqual([LATE.start - quarter, LATE.end + quarter].map(Math.round));
   });
 
-  test("in a view's window: missing, nothing selected, the panel saying why, and no annotation asked for", async ({ page }) => {
+  test("in a view's window: missing, nothing selected, the shelf saying why, and no annotation asked for", async ({ page }) => {
     await page.addInitScript(() => {
       const w = window as unknown as { errors: string[] };
       w.errors = [];
@@ -940,7 +941,7 @@ test.describe("a decoded item cited directly", () => {
     await open(page, `view&window=${NONE}`);
     const view = page.locator("#v");
     await settled(view);
-    await expect(view.locator(".panel .note")).toHaveText(new RegExp(`^${NONE}: missing, `));
+    await expect(details(view).locator(".note")).toHaveText(new RegExp(`^${NONE}: missing, `));
     expect(await selected(view)).toBeNull();
     expect(await page.evaluate(() => (window as unknown as { errors: string[] }).errors)).toEqual([]);
   });

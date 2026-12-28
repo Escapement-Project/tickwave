@@ -1,0 +1,22 @@
+{
+  "about": "The stretch of time that the small traces beside a list's rows share: how much of it lies before a row's item, and how long it is, in ticks. `lengths` are those of the list's items in the order of its rows, in runs, each how many rows and how long each one's item is: 0 for an instant, null where its end isn't known. `whole` is how long the recording is.",
+  "tests": [
+    {
+      "name": "stretch: what the small traces of a list cover",
+      "rows": [
+        {"fn": "stretch", "args": {"lengths": [[3, 100]], "whole": 1000000}, "expect": {"before": 300, "length": 1600}, "note": "16 times the item, 3 of them before it: 12.5 points of a trace of 200, from 37.5."},
+        {"fn": "stretch", "args": {"lengths": [[1, 10], [1, 1000], [1, 100]], "whole": 1000000}, "expect": {"before": 300, "length": 1600}, "note": "The middle one of them by length, not by place."},
+        {"fn": "stretch", "args": {"lengths": [[1, 10], [1, 20]], "whole": 1000000}, "expect": {"before": 60, "length": 320}, "note": "Of an even number, the longer of the two in the middle."},
+        {"fn": "stretch", "args": {"lengths": [[100, 10], [500, 1000]], "whole": 1000000}, "expect": {"before": 30, "length": 160}, "note": "The first hundred rows alone settle it."},
+        {"fn": "stretch", "args": {"lengths": [[1, null], [1, 50], [1, null]], "whole": 1000000}, "expect": {"before": 150, "length": 800}, "note": "One whose end isn't known says nothing."},
+        {"fn": "stretch", "args": {"lengths": [[5, 0]], "whole": 1000000}, "expect": {"before": 936, "length": 5000}, "note": "Instants: a 200th of the recording, and 3 whole sixteenths of that."},
+        {"fn": "stretch", "args": {"lengths": [[2, null]], "whole": 1000000}, "expect": {"before": 936, "length": 5000}, "note": "As instants, where no end is known."},
+        {"fn": "stretch", "args": {"lengths": [], "whole": 1000000}, "expect": {"before": 936, "length": 5000}, "note": "Or no row there."},
+        {"fn": "stretch", "args": {"lengths": [[1, 300000]], "whole": 1000000}, "expect": {"before": 187500, "length": 1000000}, "note": "No longer than the recording,"},
+        {"fn": "stretch", "args": {"lengths": [[1, 900000]], "whole": 1000000}, "expect": {"before": 337500, "length": 1800000}, "note": "unless its items nearly are: twice one, so it is seen whole."},
+        {"fn": "stretch", "args": {"lengths": [[1, 1]], "whole": 1000000}, "expect": {"before": 3, "length": 16}, "note": "One tick."},
+        {"fn": "stretch", "args": {"lengths": [[1, 0]], "whole": 100}, "expect": {"before": 3, "length": 16}, "note": "Never shorter than that."}
+      ]
+    }
+  ]
+}

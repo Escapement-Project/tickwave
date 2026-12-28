@@ -8,7 +8,7 @@ use escapement_tickwave_decode::recipe::{self, Recipe};
 use escapement_tickwave_decode::record::{self, Options};
 use escapement_tickwave_decode_wasm::bytes::{Fetch, Held};
 use escapement_tickwave_decode_wasm::session::{
-    BindWith, Columns, Key, Session, Shaped, Window, open_ranges,
+    BindWith, Columns, Key, Narrowed, Placed, Session, Shaped, Window, open_ranges,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_format::header::{
@@ -16,6 +16,7 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
+use escapement_tickwave_present::decoding::SearchFor::{self, Errors, Find};
 use escapement_tickwave_present::decoding::{Record, SpanFor};
 use escapement_tickwave_view::format::annotations::{self, Analysis, Pending};
 use escapement_tickwave_view::format::auxiliary;
@@ -591,6 +592,57 @@ fn a_crowded_window_answers_density_in_its_columns_and_a_narrow_one_its_items() 
     assert_eq!(a[0]["provisional"], false, "from the record");
 }
 
+/// The row that stands for a decoder shows none of its errors, so an item there carries the words of
+/// the one that happened to it, and an error that happened to nothing there says so.
+#[test]
+fn an_item_says_what_went_wrong_with_it_and_an_error_whether_its_row_has_to_show_it() {
+    const BUS: &str = r#"
+        [[decode]]
+        id = "bus"
+        decoder = "i2c"
+        version = 1
+        inputs = { SCL = "SCL", SDA = "SDA" }
+
+        [[decode]]
+        id = "s"
+        decoder = "smbus"
+        version = 1
+        inputs = { transfers = { analysis = "bus" } }
+    "#;
+    let answers = |name: &str, w: Window| {
+        let (_, held) = served(file(&format!("testdata/decoders/{name}.tickwave")));
+        let mut s = Session::bind(held, &tables(BUS), vec![]).unwrap();
+        s.window(&w).unwrap();
+        settle(&mut s, |_| false);
+        settled_answer(&mut s)
+    };
+    let kinds = |lane: &Value| -> Vec<Value> {
+        (lane["items"].as_array().unwrap().iter())
+            .map(|i| json!([i["labels"][0], i.get("wrong")]))
+            .collect()
+    };
+    // A write nobody answered, and one of two bytes of which the second was refused.
+    let bus = kinds(&answers("i2c", window(535_000, 635_000, 1000.0))[0]);
+    let wrong = |own: &str, error: &[&str]| json!([own, {"both": format!("{own}: {}", error[0]), "error": error, "apart": false}]);
+    let error = |own: &str, apart| json!([own, {"both": null, "error": [], "apart": apart}]);
+    for said in [
+        wrong(
+            "Write 0x2C, 0 bytes",
+            &["No answer from 0x2C", "No answer", "NACK"],
+        ),
+        wrong("Write 0x50, 2 bytes", &["Byte refused", "Refused"]),
+        error("No answer from 0x2C", false),
+        error("Byte refused", false),
+        json!(["0x10, ACK", null]),
+    ] {
+        assert!(bus.contains(&said), "{said} in {bus:?}");
+    }
+    let smbus = answers("smbus", window(32_700_000, 32_900_000, 1000.0));
+    let held = error("Clock low past the time-out", true);
+    let messages = kinds(&smbus[1]);
+    assert!(messages.contains(&held), "{messages:?}");
+}
+
 #[test]
 fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
@@ -784,6 +836,12 @@ fn mem_aps_text_is_its_reads_words() {
     let from: Key = serde_json::from_value(zoomed["lines"][0]["items"][0]["key"].clone()).unwrap();
     assert_eq!(s.select(2, from)["analysis"], 2);
     assert_eq!(s.list(2, &[], false, 0..1, None, true)["reading"], true);
+    // Zoomed in, the text stays that of the span while there is one.
+    let every = zoomed["total"].as_u64().unwrap() as usize;
+    assert_eq!(s.text_spans(2, 1, 0).len(), 2 * every);
+    s.window(&window(0, 400_000, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    assert_eq!(s.text(2, 1, 0..1, 0)["total"], every);
     s.list_span(SpanFor::Text, 2, None).unwrap();
     s.window(&window(0, 400_000, 1200.0)).unwrap();
     settled_answer(&mut s);
@@ -793,6 +851,12 @@ fn mem_aps_text_is_its_reads_words() {
     // its item.
     let whole = s.text(2, 1, 0..1, 0)["lines"][0].clone();
     let narrow = s.text(2, 1, 0..usize::MAX, 8);
+    let spans = s.text_spans(2, 1, 8);
+    let (starts, ends) = spans.split_at(spans.len() / 2);
+    assert_eq!(starts.len() as u64, narrow["total"].as_u64().unwrap());
+    assert_eq!(starts[1], narrow["lines"][1]["start"].as_f64().unwrap());
+    let last = &whole["items"].as_array().unwrap().last().unwrap()["end"];
+    assert_eq!(ends[0], last.as_f64().unwrap());
     assert!(
         narrow["total"].as_u64() > text["total"].as_u64(),
         "{narrow}"
@@ -1001,7 +1065,7 @@ fn what_crosses_a_removal_is_of_the_analysis_it_names() {
     let up = json!({"move": {"analysis": "clock", "to": 0}});
     assert_eq!(s.change(&up), Ok(true));
     assert_eq!(ids(&s), ["clock", "wire", "sessions"]);
-    assert!(s.find("sessions", None, "reads whose"));
+    assert!(s.find(Some("sessions"), None, "reads whose", vec![]));
     find_over(&mut s, &held, &served.bytes);
     assert_eq!(found_rows(&s, &[]).len(), 1);
 }
@@ -1090,11 +1154,11 @@ fn a_span_of_an_analysis_no_longer_held_is_refused() {
 #[test]
 fn a_find_in_an_analysis_no_longer_held_looks_for_nothing() {
     let mut s = without_its_second();
-    assert!(s.find("wire", None, "read"));
-    assert!(!s.find("adi", None, "read"));
-    assert_eq!(s.finding(), Value::Null);
-    assert_eq!(s.found(&[], false, 0..10, None), Value::Null);
-    assert_eq!(s.find_plan().unwrap()["to"], Value::Null);
+    assert!(s.find(Some("wire"), None, "read", vec![]));
+    assert!(!s.find(Some("adi"), None, "read", vec![]));
+    assert_eq!(s.search(Find), Value::Null);
+    assert_eq!(s.found(Find, Narrowed::default(), 0..10, None), Value::Null);
+    assert_eq!(s.search_plan(Find).unwrap()["to"], Value::Null);
 }
 
 #[test]
@@ -4523,56 +4587,43 @@ fn a_span_ahead_of_the_pass_waits_for_it_then_lists() {
     );
 }
 
-/// Runs `s`'s find to its end as the worker does, fetching each piece's plan into `held` before the
-/// find reads it; the bytes each piece fetched, and where it ended.
-fn find_over(s: &mut Session, held: &Held, bytes: &[u8]) -> Vec<(u64, f64)> {
-    pieces_over(
-        (s, held, bytes),
-        |s| (s.finding()["over"] != false, s.find_waits()),
-        |s| s.find_plan().unwrap(),
-        |s, _, to| s.find_on(to),
-    )
-}
-
-/// Runs `s`'s errors to their end, as `find_over` does its find.
-fn errors_over(s: &mut Session, held: &Held, bytes: &[u8]) -> Vec<(u64, f64)> {
-    pieces_over(
-        (s, held, bytes),
-        |s| (s.errors()["over"] != false, s.errors_wait()),
-        |s| s.errors_plan().unwrap(),
-        |s, plan, to| s.errors_on(plan["analysis"].as_u64().unwrap() as usize, to),
-    )
-}
-
-/// Steps `s` until what reads in pieces is over, fetching what `plan` gives and handing it `on`
-/// each time it waits; `stands` says whether it's over, and whether it waits.
-fn pieces_over(
-    (s, held, bytes): (&mut Session, &Held, &[u8]),
-    stands: impl Fn(&Session) -> (bool, bool),
-    plan: impl Fn(&Session) -> Value,
-    on: impl Fn(&mut Session, &Value, i64),
-) -> Vec<(u64, f64)> {
+/// Runs `s`'s search `which` to its end as the worker does, fetching each piece's plan into `held`
+/// before the search reads it; the bytes each piece fetched, and where it ended.
+fn search_over(s: &mut Session, which: SearchFor, held: &Held, bytes: &[u8]) -> Vec<(u64, f64)> {
     let mut pieces = vec![];
     for _ in 0..10_000 {
-        settle(s, |s| stands(s).1);
-        if stands(s).0 {
+        settle(s, |s| s.search_waits(which));
+        if s.search(which)["over"] != false {
             return pieces;
         }
-        let mut ready = Value::Null;
+        let mut plan = Value::Null;
         let (fetched, _) = fetch_rounds(held, bytes, || {
-            ready = plan(s);
-            ready.clone()
+            plan = s.search_plan(which).unwrap();
+            plan.clone()
         });
-        let to = ready["to"].as_f64().unwrap_or(0.0);
+        let to = plan["to"].as_f64().unwrap_or(0.0);
         pieces.push((fetched, to));
-        on(s, &ready, to as i64);
+        let analysis = plan["analysis"].as_u64().unwrap() as usize;
+        s.search_on(which, analysis, to as i64);
     }
     panic!("never over");
 }
 
+fn find_over(s: &mut Session, held: &Held, bytes: &[u8]) -> Vec<(u64, f64)> {
+    search_over(s, Find, held, bytes)
+}
+
+fn errors_over(s: &mut Session, held: &Held, bytes: &[u8]) -> Vec<(u64, f64)> {
+    search_over(s, Errors, held, bytes)
+}
+
 /// The rows a find has found: each one's key and what it says.
 fn found_rows(s: &Session, hidden: &[u16]) -> Vec<(Value, String)> {
-    let page = s.found(hidden, false, 0..100_000, None);
+    let narrowed = Narrowed {
+        hidden: hidden.to_vec(),
+        ..Narrowed::default()
+    };
+    let page = s.found(Find, narrowed, 0..100_000, None);
     let rows = page["rows"].as_array().unwrap();
     assert_eq!(page["total"], rows.len());
     (rows.iter())
@@ -4603,7 +4654,7 @@ fn many_blocks(with: BindWith) -> (Arc<Served>, Arc<Held>, Session) {
 fn a_find_reads_only_what_its_plans_fetched_and_finds_across_its_pieces() {
     let whole = {
         let (served, held, mut s) = many_blocks(BindWith::default());
-        assert!(s.find("wire", None, "ap ok dp ok"));
+        assert!(s.find(Some("wire"), None, "ap ok dp ok", vec![]));
         let pieces = find_over(&mut s, &held, &served.bytes);
         assert_eq!(pieces.len(), 1, "{pieces:?}");
         found_rows(&s, &[])
@@ -4616,7 +4667,7 @@ fn a_find_reads_only_what_its_plans_fetched_and_finds_across_its_pieces() {
     };
     let (served, held, mut s) = many_blocks(with);
     let reads = served.count.load(Ordering::Relaxed);
-    assert!(s.find("wire", None, "ap ok dp ok"));
+    assert!(s.find(Some("wire"), None, "ap ok dp ok", vec![]));
     let pieces = find_over(&mut s, &held, &served.bytes);
     assert!(pieces.len() > 4, "{pieces:?}");
     assert!(pieces.iter().all(|p| p.0 <= 16 << 10), "{pieces:?}");
@@ -4637,37 +4688,37 @@ fn a_find_lets_the_window_go_first() {
         ..BindWith::default()
     };
     let (served, held, mut s) = many_blocks(with);
-    assert!(s.find("wire", None, "read"));
-    settle(&mut s, |s| s.find_waits());
-    let plan = s.find_plan().unwrap();
+    assert!(s.find(Some("wire"), None, "read", vec![]));
+    settle(&mut s, |s| s.search_waits(Find));
+    let plan = s.search_plan(Find).unwrap();
     for r in plan["ranges"].as_array().unwrap() {
         let (o, l) = (r[0].as_u64().unwrap(), r[1].as_u64().unwrap());
         held.add(o, served.bytes[o as usize..(o + l) as usize].to_vec());
     }
     s.window(&window(40_000_000, 40_100_000, 1200.0)).unwrap();
-    s.find_on(plan["to"].as_f64().unwrap() as i64);
+    s.search_on(Find, 0, plan["to"].as_f64().unwrap() as i64);
     let mut steps = 0;
     while s.deriving() {
         s.step(&mut || false).unwrap();
         steps += 1;
         assert!(
-            !s.deriving() || s.finding()["at"] == 0.0,
+            !s.deriving() || s.search(Find)["at"] == 0.0,
             "the find went on after {steps} steps, the window underived"
         );
     }
     assert!(steps > 0);
     // A piece that waits for the List's span begins once that is let go.
-    settle(&mut s, |s| s.find_waits());
-    let plan = || s.find_plan().unwrap();
+    settle(&mut s, |s| s.search_waits(Find));
+    let plan = || s.search_plan(Find).unwrap();
     fetch_rounds(&held, &served.bytes, plan);
     let to = plan()["to"].as_f64().unwrap();
     s.list_span(SpanFor::List, 0, Some(10_000_000..10_100_000))
         .unwrap();
-    s.find_on(to as i64);
-    assert!(s.finding()["at"].as_f64().unwrap() < to);
+    s.search_on(Find, 0, to as i64);
+    assert!(s.search(Find)["at"].as_f64().unwrap() < to);
     s.list_span(SpanFor::List, 0, None).unwrap();
-    settle(&mut s, |s| s.find_waits());
-    assert_eq!(s.finding()["at"], to);
+    settle(&mut s, |s| s.search_waits(Find));
+    assert_eq!(s.search(Find)["at"], to);
     find_over(&mut s, &held, &served.bytes);
     assert_eq!(found_rows(&s, &[]).len(), 4000);
 }
@@ -4681,25 +4732,25 @@ fn the_last_text_typed_is_the_one_found() {
         ..BindWith::default()
     };
     let (served, held, mut s) = many_blocks(with);
-    assert!(s.find("wire", None, "read"));
-    settle(&mut s, |s| s.find_waits());
-    let n = s.finding()["n"].clone();
-    fetch_rounds(&held, &served.bytes, || s.find_plan().unwrap());
-    let to = s.find_plan().unwrap()["to"].as_f64().unwrap();
-    s.find_on(to as i64);
-    settle(&mut s, |s| s.find_waits());
+    assert!(s.find(Some("wire"), None, "read", vec![]));
+    settle(&mut s, |s| s.search_waits(Find));
+    let n = s.search(Find)["n"].clone();
+    fetch_rounds(&held, &served.bytes, || s.search_plan(Find).unwrap());
+    let to = s.search_plan(Find).unwrap()["to"].as_f64().unwrap();
+    s.search_on(Find, 0, to as i64);
+    settle(&mut s, |s| s.search_waits(Find));
     assert!(!found_rows(&s, &[]).is_empty());
-    assert!(s.find("wire", None, "0x23000012"));
-    assert_ne!(s.finding()["n"], n);
+    assert!(s.find(Some("wire"), None, "0x23000012", vec![]));
+    assert_ne!(s.search(Find)["n"], n);
     assert_eq!(found_rows(&s, &[]), []);
     find_over(&mut s, &held, &served.bytes);
     let rows = found_rows(&s, &[]);
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert!(rows[0].1.starts_with("Write"), "{rows:?}");
-    assert!(!s.find("wire", None, "  "));
-    assert_eq!(s.finding(), Value::Null);
-    assert_eq!(s.found(&[], false, 0..10, None), Value::Null);
-    assert_eq!(s.find_plan().unwrap()["to"], Value::Null);
+    assert!(!s.find(Some("wire"), None, "  ", vec![]));
+    assert_eq!(s.search(Find), Value::Null);
+    assert_eq!(s.found(Find, Narrowed::default(), 0..10, None), Value::Null);
+    assert_eq!(s.search_plan(Find).unwrap()["to"], Value::Null);
 }
 
 /// A changed setting finds the same text again over the analyses as they now decode, as does a
@@ -4707,14 +4758,14 @@ fn the_last_text_typed_is_the_one_found() {
 #[test]
 fn a_changed_decode_finds_again() {
     let (served, held, mut s) = many_blocks(BindWith::default());
-    s.find("wire", None, "read");
+    s.find(Some("wire"), None, "read", vec![]);
     find_over(&mut s, &held, &served.bytes);
     let before = found_rows(&s, &[]);
     assert_eq!(before.len(), 4000);
-    let n = s.finding()["n"].clone();
+    let n = s.search(Find)["n"].clone();
     s.set_recipe(&with_turnaround(SYNTHETIC, 2)).unwrap();
-    assert_ne!(s.finding()["n"], n);
-    assert_eq!(s.finding()["found"], 0);
+    assert_ne!(s.search(Find)["n"], n);
+    assert_eq!(s.search(Find)["found"], 0);
     find_over(&mut s, &held, &served.bytes);
     assert_ne!(found_rows(&s, &[]), before, "read on another turnaround");
     s.set_recipe(&with_turnaround(SYNTHETIC, 1)).unwrap();
@@ -4726,7 +4777,7 @@ fn a_changed_decode_finds_again() {
     let kept = found_rows(&s, &[]).len();
     assert!(kept > 1000 && kept < 3000, "{kept} in the half kept");
     s.change(&json!({"remove": "wire"})).unwrap();
-    assert_eq!(s.finding(), Value::Null);
+    assert_eq!(s.search(Find), Value::Null);
 }
 
 /// The rows of a find as the List shows them: a page of them, the line over them, the row of the
@@ -4734,34 +4785,51 @@ fn a_changed_decode_finds_again() {
 #[test]
 fn a_finds_rows_come_as_the_lists_do() {
     let (served, held, mut s) = many_blocks(BindWith::default());
-    s.find("wire", None, "write");
-    let page = s.found(&[], false, 0..10, None);
+    s.find(Some("wire"), None, "write", vec![]);
+    let page = s.found(Find, Narrowed::default(), 0..10, None);
     assert_eq!(page["total"], 0);
     assert_eq!(page["line"], "None found, 0 %");
     find_over(&mut s, &held, &served.bytes);
-    let page = s.found(&[], false, 1..3, None);
+    let page = s.found(Find, Narrowed::default(), 1..3, None);
     assert_eq!(page["line"], "3 found in the whole capture");
     assert_eq!(page["says"], Value::Null);
     assert_eq!(page["total"], 3);
     let rows = page["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows[0]["start"].as_f64() < rows[1]["start"].as_f64());
-    let key: Key = serde_json::from_value(rows[1]["key"].clone()).unwrap();
-    assert_eq!(s.found(&[], false, 0..1, Some(key))["row"], 2);
+    // As the page gives it, with its analysis or without.
+    let mut key = rows[1]["key"].clone();
+    let row = |key: &Value| {
+        let at: Placed = serde_json::from_value(key.clone()).unwrap();
+        s.found(Find, Narrowed::default(), 0..1, Some(at))["row"].clone()
+    };
+    assert_eq!(row(&key), 2);
+    key["analysis"] = json!(0);
+    assert_eq!(row(&key), 2);
+    key["analysis"] = json!(1);
+    assert_eq!(row(&key), Value::Null);
     let kind = rows[0]["key"]["kind"].as_u64().unwrap() as u16;
-    let hidden = s.found(&[kind], false, 0..10, None);
+    let narrowed = Narrowed {
+        hidden: vec![kind],
+        ..Narrowed::default()
+    };
+    let hidden = s.found(Find, narrowed, 0..10, None);
     assert_eq!(hidden["total"], 0);
     let line = "3 found, all hidden";
     assert_eq!(hidden["line"], line);
-    let marked = s.found(&[], true, 0..10, None);
+    let narrowed = Narrowed {
+        conditions: true,
+        ..Narrowed::default()
+    };
+    let marked = s.found(Find, narrowed, 0..10, None);
     assert_eq!(
         (&marked["total"], &marked["line"]),
         (&json!(0), &json!(line)),
         "none marked"
     );
-    s.find("wire", Some(MIDDLE), "read");
+    s.find(Some("wire"), Some(MIDDLE), "read", vec![]);
     find_over(&mut s, &held, &served.bytes);
-    let page = s.found(&[], false, 0..1000, None);
+    let page = s.found(Find, Narrowed::default(), 0..1000, None);
     let rows = page["rows"].as_array().unwrap();
     assert!(!rows.is_empty() && rows.len() < 40, "{}", rows.len());
     assert_eq!(page["line"], format!("{} found in the span", rows.len()));
@@ -4786,15 +4854,15 @@ fn a_find_behind_the_pass_fetches_nothing_of_its_own() {
             s.step(&mut || false).unwrap();
         }
         assert!(s.progress()[0]["items"].as_u64() > Some(100));
-        if s.find("wire", None, typed) {
-            let plan = s.find_plan().unwrap();
+        if s.find(Some("wire"), None, typed, vec![]) {
+            let plan = s.search_plan(Find).unwrap();
             let to = plan["to"].as_f64().unwrap();
             assert_eq!(plan["ranges"], json!([]));
             assert!(to > 48_000_000.0, "to the end, past {to}");
-            s.find_on(to as i64);
+            s.search_on(Find, 0, to as i64);
         }
         let pieces = find_over(&mut s, &held, &bytes);
-        let found = s.finding()["found"].clone();
+        let found = s.search(Find)["found"].clone();
         let reads = served.reads.lock().unwrap();
         let read: usize = reads.iter().map(|r| r.1).sum();
         (found, pieces.iter().map(|p| p.0).sum::<u64>(), read)
@@ -4835,7 +4903,7 @@ fn twice() -> String {
 
 /// The errors' rows: each one's analysis, key and what it says.
 fn error_rows(s: &Session) -> Vec<(u64, Value, String)> {
-    let page = s.error_rows(0..100_000);
+    let page = s.found(Errors, Narrowed::default(), 0..100_000, None);
     let rows = page["rows"].as_array().unwrap();
     assert_eq!(page["total"], rows.len());
     (rows.iter())
@@ -4870,13 +4938,13 @@ fn the_errors_fetch_only_the_blocks_around_them() {
     assert_eq!(error_rows(&s).len(), 3);
 
     let (_, _, s) = errors_of(&faulted(12_000, &[]), SYNTHETIC, BindWith::default());
-    let stands = s.errors();
+    let stands = s.search(Errors);
     assert_eq!(
         (&stands["over"], &stands["found"]),
         (&json!(true), &json!(0))
     );
-    assert!(!s.errors_wait());
-    assert_eq!(s.errors_plan().unwrap()["analysis"], Value::Null);
+    assert!(!s.search_waits(Errors));
+    assert_eq!(s.search_plan(Errors).unwrap()["analysis"], Value::Null);
 }
 
 /// Where errors lie all through a capture, they fetch it in pieces of no more bytes than asked for,
@@ -4908,7 +4976,7 @@ fn the_errors_rows_name_their_analysis() {
     let (served, held, mut s) =
         errors_of(&faulted(600, &[100, 400]), &twice(), BindWith::default());
     // None is found yet, and none lies before the first place the record's counts give.
-    let mut stands = s.errors();
+    let mut stands = s.search(Errors);
     let at = stands["at"].take().as_f64().unwrap();
     assert_eq!(
         stands,
@@ -4918,22 +4986,216 @@ fn the_errors_rows_name_their_analysis() {
     let rows = error_rows(&s);
     let places: Vec<u64> = rows.iter().map(|r| r.0).collect();
     assert_eq!(places, [0, 1, 0, 1]);
-    let page = s.error_rows(1..3);
-    assert!(at > 0.0 && at <= s.error_rows(0..1)["rows"][0]["start"].as_f64().unwrap());
+    let page = s.found(Errors, Narrowed::default(), 1..3, None);
+    assert!(
+        at > 0.0
+            && at
+                <= s.found(Errors, Narrowed::default(), 0..1, None)["rows"][0]["start"]
+                    .as_f64()
+                    .unwrap()
+    );
     assert_eq!(
         (&page["total"], page["rows"].as_array().unwrap().len()),
         (&json!(4), 2)
     );
     assert_eq!(page["header"], "time (ms)\tkind\tlabel\tmarked");
-    assert!(s.find("again", None, "fault to"));
+    assert!(s.find(Some("again"), None, "fault to", vec![]));
     find_over(&mut s, &held, &served.bytes);
-    let mut last = page["rows"][0].clone();
+    let found = s.found(Find, Narrowed::default(), 0..1, None);
+    assert_eq!(found["rows"][0], page["rows"][0]);
+}
+
+/// A find over every analysis: the rows of both in order of time, with the notes that match among
+/// them, and what narrows them to a kind of one, to the notes, or for the errors to what they say.
+/// The page gives a group back as it came.
+#[test]
+fn a_find_over_every_analysis_narrows_to_its_groups() {
+    let (served, held, mut s) =
+        errors_of(&faulted(600, &[100, 400]), &twice(), BindWith::default());
+    errors_over(&mut s, &held, &served.bytes);
+    let first = error_rows(&s)[0].1["anchor"].as_i64().unwrap();
+    assert!(s.find(None, None, "fault to", vec![0, first + 1]));
+    find_over(&mut s, &held, &served.bytes);
+    let page = |which, group: &Value| {
+        let narrowed = serde_json::from_value(json!({ "group": group })).unwrap();
+        s.found(which, narrowed, 0..100, None)
+    };
+    let all = page(Find, &Value::Null);
+    let of = |r: &Value| match r["note"].as_u64() {
+        Some(n) => format!("note {n}"),
+        None => r["analysis"].to_string(),
+    };
+    let places =
+        |page: &Value| -> Vec<String> { page["rows"].as_array().unwrap().iter().map(of).collect() };
+    assert_eq!(places(&all), ["note 0", "0", "1", "note 1", "0", "1"]);
+    let groups = all["groups"].as_array().unwrap();
+    let counts: Vec<_> = groups
+        .iter()
+        .map(|g| g["count"].as_u64().unwrap())
+        .collect();
+    assert_eq!(counts, [2, 2, 2], "{groups:?}");
+    // The one whose row comes first of those as large.
+    assert_eq!(groups[0]["of"], "notes");
+    assert_eq!(places(&page(Find, &groups[0]["of"])), ["note 0", "note 1"]);
+    assert_eq!(groups[2]["of"]["kind"]["analysis"], 1);
+    let narrowed = page(Find, &groups[2]["of"]);
     assert_eq!(
-        last.as_object_mut().unwrap().remove("analysis"),
-        Some(json!(1))
+        (places(&narrowed), &narrowed["total"]),
+        (vec!["1".into(); 2], &json!(2))
     );
-    let found = s.found(&[], false, 0..1, None);
-    assert_eq!(found["rows"][0], last);
+    assert_eq!(narrowed["line"], "6 found, 4 hidden");
+    assert_eq!(narrowed["groups"], all["groups"], "the way to the others");
+
+    let errors = page(Errors, &Value::Null);
+    let says = errors["rows"][0]["label"].clone();
+    assert_eq!(
+        errors["groups"],
+        json!([{"of": {"words": says}, "count": 4}])
+    );
+    assert_eq!(page(Errors, &json!({"words": says}))["total"], 4);
+    assert_eq!(page(Errors, &json!({"words": "none"}))["total"], 0);
+    assert_eq!(errors["line"], Value::Null);
+    // 64 times what each of them lasts, 12 of those before it.
+    let at = |end: &str| errors["rows"][0][end].as_f64().unwrap() as i64;
+    let long = at("end") - at("start");
+    assert_eq!(errors["stretch"], json!([12 * long, 64 * long]));
+}
+
+/// Where each row of `page` starts, then where each ends, or starts where its end isn't known.
+fn spans(page: &Value) -> Vec<f64> {
+    let rows = page["rows"].as_array().unwrap();
+    let start = |r: &Value| r["start"].as_f64().unwrap();
+    let end = |r: &Value| r["end"].as_f64().unwrap_or(start(r));
+    rows.iter().map(start).chain(rows.iter().map(end)).collect()
+}
+
+/// A search says where its rows start and end, those of a group alone where it's narrowed to one. A
+/// note ends where it starts.
+#[test]
+fn a_search_says_where_its_rows_start_and_end() {
+    let (served, held, mut s) =
+        errors_of(&faulted(600, &[100, 400]), &twice(), BindWith::default());
+    errors_over(&mut s, &held, &served.bytes);
+    let every = s.found_spans(Errors, &Narrowed::default());
+    assert_eq!(
+        every,
+        spans(&s.found(Errors, Narrowed::default(), 0..100, None))
+    );
+    assert!(every[0] < every[every.len() / 2], "it ends after its start");
+
+    let note = every[0] as i64 - 10;
+    assert!(s.find(None, None, "fault to", vec![note]));
+    find_over(&mut s, &held, &served.bytes);
+    let found = s.found(Find, Narrowed::default(), 0..100, None);
+    let groups = found["groups"].as_array().unwrap();
+    assert!(groups.len() > 1, "{groups:?}");
+    let mut notes = 0;
+    for group in groups {
+        let group: Narrowed = serde_json::from_value(json!({"group": group["of"]})).unwrap();
+        let lie = s.found_spans(Find, &group);
+        let page = s.found(Find, group, 0..100, None);
+        assert!(page["total"].as_u64() < found["total"].as_u64());
+        if page["rows"][0]["note"] == 0 {
+            assert_eq!(lie, [note as f64, note as f64]);
+            notes += 1;
+        } else {
+            assert_eq!(lie, spans(&page));
+        }
+    }
+    assert_eq!(notes, 1);
+}
+
+/// A list says where each of its rows starts and ends, those left out aside, and the stretch its
+/// small traces share: 16 times the middle one of its first hundred rows' lengths.
+#[test]
+fn a_list_says_where_its_rows_lie_and_the_stretch_they_share() {
+    let (_, held) = served(synthetic(2000, false));
+    let mut s = Session::bind(held, &tables(SYNTHETIC), vec![]).unwrap();
+    assert_eq!(s.list_spans(0, &[], false, false), Vec::<f64>::new());
+    s.window(&window(MIDDLE.start, MIDDLE.end, 1200.0)).unwrap();
+    settled_answer(&mut s);
+    s.list_span(SpanFor::List, 0, Some(0..6_000_000)).unwrap();
+    settle(&mut s, |s| s.listing()["state"] == "listed");
+    for (hidden, span) in [(vec![], true), (vec![1], true), (vec![], false)] {
+        let page = s.list(0, &hidden, false, 0..100_000, None, span);
+        assert!(page["total"].as_u64().unwrap() > 3, "{hidden:?} {span}");
+        let lie = s.list_spans(0, &hidden, false, span);
+        assert_eq!(lie, spans(&page), "{hidden:?} {span}");
+        let long = |r: &Value| Some((r["end"].as_f64()? - r["start"].as_f64()?) as i64);
+        let mut lengths: Vec<i64> = (page["rows"].as_array().unwrap().iter())
+            .take(100)
+            .filter_map(long)
+            .collect();
+        lengths.sort_unstable();
+        let middle = lengths[lengths.len() / 2];
+        assert_eq!(page["stretch"], json!([3 * middle, 16 * middle]));
+    }
+    assert_eq!(s.list_spans(9, &[], false, true), Vec::<f64>::new());
+}
+
+/// What a list too long to hold is drawn from adds up to what refused it, over the whole chain, and
+/// its rows to what the foot counts.
+#[test]
+fn a_list_too_long_to_hold_is_drawn_from_its_counts() {
+    let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));
+    let with = BindWith {
+        list_at_most: 100,
+        ..BindWith::default()
+    };
+    let mut s = Session::bind_with(held, &tables(SWD), vec![], with).unwrap();
+    let length = 1 << 40;
+    s.list_span(SpanFor::List, 0, Some(0..length)).unwrap();
+    let refused = s.listing()["items"].clone();
+    let tally = s.tally(0, 50);
+    assert_eq!(tally["items"], refused);
+    let columns: Vec<u64> = (tally["columns"].as_array().unwrap().iter())
+        .map(|c| c.as_u64().unwrap())
+        .collect();
+    assert_eq!(columns.len(), 50);
+    let all = refused.as_u64().unwrap();
+    let sum: u64 = columns.iter().sum();
+    // A bucket two columns meet counts in both.
+    assert!(all <= sum && sum < all + all / 20, "{sum} for {all}");
+    assert!(
+        columns.contains(&0),
+        "they don't lie everywhere: {columns:?}"
+    );
+    let foot = s.foot(0, false);
+    let lead = (foot.as_array().unwrap().iter())
+        .find(|e| e["analysis"] == 0)
+        .map(|e| e["count"]["says"].as_str().unwrap().replace(',', ""))
+        .and_then(|says| says.parse::<u64>().ok())
+        .unwrap();
+    let rows = tally["rows"].as_array().unwrap();
+    assert!(
+        rows.iter().any(|r| r["count"] == lead),
+        "{lead} in {rows:?}"
+    );
+    assert!(
+        rows.iter()
+            .all(|r| !r["kinds"].as_array().unwrap().is_empty())
+    );
+    assert_eq!(s.tally(9, 50), Value::Null);
+}
+
+/// The foot as the page draws it, before the errors are asked for and once they are found.
+#[test]
+fn the_foot_comes_with_its_counts() {
+    let (served, held, mut s) =
+        errors_of(&faulted(600, &[100, 400]), SYNTHETIC, BindWith::default());
+    errors_over(&mut s, &held, &served.bytes);
+    // 600 reads of a register with an RDBUFF read after each, 3 transfers before them and 2 that
+    // were answered FAULT.
+    let count = |says: &str, widest: &str| json!({"says": says, "widest": widest, "grows": false});
+    let entry = |opens: &str, analysis: Value, name: &str, count: Value| json!({"opens": opens, "analysis": analysis, "name": name, "count": count, "text": false});
+    let foot = s.foot(2, false);
+    let expected = json!([
+        entry("find", Value::Null, "find", Value::Null),
+        entry("errors", Value::Null, "errors", count("2", "2")),
+        entry("decoder", json!(0), "SWD", count("1,205", "1,205")),
+        entry("notes", Value::Null, "notes", count("2", "2")),
+    ]);
+    assert_eq!(foot, expected);
 }
 
 /// The errors go on over a changed decode: found again for a setting, for a view that keeps half
@@ -4944,19 +5206,19 @@ fn a_changed_decode_finds_its_errors_again() {
         errors_of(&faulted(600, &[100, 400]), &twice(), BindWith::default());
     errors_over(&mut s, &held, &served.bytes);
     let before = error_rows(&s);
-    let n = s.errors()["n"].clone();
+    let n = s.search(Errors)["n"].clone();
     s.change(&json!({"remove": "wire"})).unwrap();
-    assert_ne!(s.errors()["n"], n);
+    assert_ne!(s.search(Errors)["n"], n);
     errors_over(&mut s, &held, &served.bytes);
     let left: Vec<_> = (before.iter().filter(|r| r.0 == 1))
         .map(|(_, key, says)| (0, key.clone(), says.clone()))
         .collect();
     assert_eq!(error_rows(&s), left);
-    let n = s.errors()["n"].clone();
+    let n = s.search(Errors)["n"].clone();
     let again = SYNTHETIC.replace("wire", "again");
     s.set_recipe(&with_turnaround(&again, 2)).unwrap();
-    assert_ne!(s.errors()["n"], n);
-    assert_eq!(s.errors()["at"], 0.0);
+    assert_ne!(s.search(Errors)["n"], n);
+    assert_eq!(s.search(Errors)["at"], 0.0);
     errors_over(&mut s, &held, &served.bytes);
     assert_ne!(error_rows(&s), left, "read on another turnaround");
     s.set_recipe(&with_turnaround(&again, 1)).unwrap();
@@ -4971,13 +5233,13 @@ fn a_changed_decode_finds_its_errors_again() {
 fn the_errors_ask_for_no_bytes_while_a_find_reads() {
     let (served, held, mut s) =
         errors_of(&faulted(600, &[100, 400]), SYNTHETIC, BindWith::default());
-    assert!(s.errors_wait());
-    assert!(s.find("wire", None, "read"));
-    settle(&mut s, |s| s.find_waits());
-    assert!(s.find_waits() && !s.errors_wait());
-    assert_eq!(s.errors_plan().unwrap()["to"], Value::Null);
+    assert!(s.search_waits(Errors));
+    assert!(s.find(Some("wire"), None, "read", vec![]));
+    settle(&mut s, |s| s.search_waits(Find));
+    assert!(s.search_waits(Find) && !s.search_waits(Errors));
+    assert_eq!(s.search_plan(Errors).unwrap()["to"], Value::Null);
     find_over(&mut s, &held, &served.bytes);
-    assert!(s.errors_wait());
+    assert!(s.search_waits(Errors));
     errors_over(&mut s, &held, &served.bytes);
     assert_eq!(error_rows(&s).len(), 2);
 }
@@ -5628,4 +5890,25 @@ fn turnaround_of(s: &Session) -> Value {
     let settings = s.analyses()["analyses"][0]["settings"].clone();
     let settings = settings.as_array().unwrap();
     settings.iter().find(|x| x["name"] == "turnaround").unwrap()["value"].clone()
+}
+
+/// What a view marks along the recording: where each of an analysis's errors starts, and none of
+/// another's.
+#[test]
+fn the_errors_say_where_each_analysis_has_its_own() {
+    let recipe = twice();
+    let (served, held, mut s) =
+        errors_of(&faulted(2_000, &[500, 1_500]), &recipe, BindWith::default());
+    assert_eq!(s.error_ticks(0), Vec::<f64>::new(), "none found yet");
+    errors_over(&mut s, &held, &served.bytes);
+    let page = s.found(Errors, Narrowed::default(), 0..100, None);
+    let rows = page["rows"].as_array().unwrap();
+    for a in 0..s.analyses()["analyses"].as_array().unwrap().len() {
+        let own: Vec<f64> = (rows.iter().filter(|r| r["analysis"] == a))
+            .map(|r| r["start"].as_f64().unwrap())
+            .collect();
+        assert_eq!(s.error_ticks(a), own, "analysis {a}");
+    }
+    assert_eq!(rows.len(), 4);
+    assert_eq!(s.error_ticks(9), Vec::<f64>::new());
 }

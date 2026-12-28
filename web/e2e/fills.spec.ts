@@ -13,7 +13,7 @@ const VIEW = "/e2e/pages/view.html?open&src=fixtures/identify-jtag.tickwave";
 async function columns(page: import("@playwright/test").Page, row = 0): Promise<number[][]> {
   return page.locator("#v").evaluate((v, row) => {
     const root = v.shadowRoot!;
-    const canvas = root.querySelector("canvas")!;
+    const canvas = root.querySelector<HTMLCanvasElement>(".drawing")!;
     const handles = [...root.querySelectorAll<HTMLElement>('[part="row-handle"]')];
     const dpr = canvas.width / canvas.getBoundingClientRect().width;
     const top = Math.round((handles[row].offsetTop - Number(handles[row].ariaValueNow) + 2) * dpr);

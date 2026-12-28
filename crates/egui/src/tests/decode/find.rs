@@ -6,6 +6,7 @@ use egui::{Key, Rect};
 use egui_kittest::kittest::{NodeT, by};
 use escapement_tickwave_decode::{Id, Item};
 use escapement_tickwave_present::Row;
+use escapement_tickwave_present::decoding::{Hit, Search, SearchFor};
 
 /// The whole capture, decoded, its List shown.
 fn whole() -> Harness<'static, Configuring> {
@@ -29,18 +30,16 @@ fn typed(h: &mut Harness<'static, Configuring>, text: &str) {
     h.run_steps(2);
 }
 
-fn finding<T>(d: &Decode, of: impl FnOnce(&crate::decode::Running) -> T) -> Option<T> {
+fn finding<T>(d: &Decode, of: impl FnOnce(&Search) -> T) -> Option<T> {
     match &d.lock().phase {
-        Phase::Running(r) => r.finding().map(|_| of(r)),
+        Phase::Running(r) => r.search(SearchFor::Find).map(of),
         _ => None,
     }
 }
 
 /// Steps until the find is over, and one frame more, which shows it.
 fn found(h: &mut Harness<'static, Configuring>) {
-    stepped(h, "found", |d| {
-        finding(d, |r| r.finding().unwrap().over()) == Some(true)
-    });
+    stepped(h, "found", |d| finding(d, Search::over) == Some(true));
     h.run_steps(2);
 }
 
@@ -188,7 +187,7 @@ fn a_finds_rows_are_the_last_texts_and_the_lists_filters_narrow_them() {
     h.get(the_box()).type_text("read");
     h.step();
     let t = Instant::now();
-    while finding(&h.state().decode, |r| r.finding().unwrap().over()) != Some(true) {
+    while finding(&h.state().decode, Search::over) != Some(true) {
         assert!(t.elapsed() < Duration::from_secs(20), "found");
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -204,10 +203,9 @@ fn a_finds_rows_are_the_last_texts_and_the_lists_filters_narrow_them() {
 
     let line = |h: &Harness<'static, Configuring>, says: &str| h.query_by_label(says).is_some();
     let transfer = escapement_tickwave_decoders::swd::TRANSFER;
-    let (reads, others) = finding(&h.state().decode, |r| {
-        let found = r.finding().unwrap().found();
-        let others = found.iter().filter(|m| m.id.kind != transfer).count();
-        (found.len(), others)
+    let (reads, others) = finding(&h.state().decode, |f| {
+        let other = |hit: &Hit<'_>| matches!(hit, Hit::Item(_, m) if m.id.kind != transfer);
+        (f.count(), f.rows(None).filter(other).count())
     })
     .unwrap();
     assert!(0 < others && others < reads);

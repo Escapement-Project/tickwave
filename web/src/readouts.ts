@@ -183,6 +183,14 @@ export function formatInterval(ticks: number, timebase: Ratio, step: Ratio = ONE
   return figure(() => formatScaled(roundAt(held(big(ticks) * big(timebase.den)), big(timebase.num), p), p, TIME_UNITS), PAST);
 }
 
+/** `formatInterval` as a plain number of milliseconds in ASCII, for a file a spreadsheet reads
+ * (escapement-tickwave-view's `plain_interval`). */
+export function plainMs(ticks: number, timebase: Ratio, step: Ratio = ONE): string {
+  const p = tickPlace(timebase, step);
+  const ms = TIME_UNITS.find((u) => u.name === "ms");
+  return figure(() => formatScaled(roundAt(held(big(ticks) * big(timebase.den)), big(timebase.num), p), p, TIME_UNITS, ms).slice(0, -`${NBSP}ms`.length).replace(MINUS, "-"), PAST);
+}
+
 /** `formatInterval` of a number of ticks that need not be whole, as a crowded pixel's time is where
  * an end of the channel's data cuts it. */
 export function formatPartInterval(ticks: number, timebase: Ratio, step: Ratio): string {

@@ -153,6 +153,7 @@ export type DecodeRequest =
       ladders?: boolean;
       generators?: readonly string[];
       shape?: Shape;
+      errors?: boolean;
     }
   /** The window a view shows, numbered `gen`: a higher one replaces it. Answers `LaneAnswer[]`
    * once its chains have derived it, or an AbortError where a higher one came first. */
@@ -189,15 +190,26 @@ export type DecodeRequest =
    * that go. Answers `SpanListed` once the span is decoded, holds more items than are decoded for
    * a tab, or is let go; the progress pushes say how far it is meanwhile. */
   | { id: number; op: "listSpan"; key: string; text: boolean; analysis: number; span: readonly [number, number] | null }
-  /** Finds what `typed` spells among the items of analysis `analysis`, by its id, over axis ticks
-   * [a, b) or, with null, the whole capture, in place of what the session looked for before: whether
-   * it looks for anything, as it doesn't for text of no word or an analysis no longer held. The progress pushes say how it goes on (`Finding`),
-   * with any change of the decode too, which has it start over. */
-  | { id: number; op: "find"; key: string; analysis: string; span: readonly [number, number] | null; typed: string }
-  /** Rows [a, b) of what the find has found so far, its kinds `hidden` left out, or only those
-   * holding a condition, and the row of `item` where it found it: `FoundPage`, or null where there is
-   * no find. */
-  | { id: number; op: "found"; key: string; hidden: readonly number[]; conditions: boolean; rows: readonly [number, number]; item: ItemKey | null }
+  /** Finds what `typed` spells among the items of every analysis, in place of what the session
+   * looked for before, its rows holding the notes that match too, each by where it starts: whether
+   * it looks for anything, as it doesn't for text of no word. The progress pushes say how it goes
+   * on (`Finding`), with any change of the decode too, which has it start over. */
+  | { id: number; op: "find"; key: string; typed: string; notes: readonly number[] }
+  /** Rows [a, b) of what the find has found so far, or of the errors, as `narrowed` leaves them, and
+   * the row of `item` where it is one: `FoundPage`, or null where there is no such search. */
+  | { id: number; op: "found"; key: string; errors: boolean; narrowed: Narrowed; rows: readonly [number, number]; item: PlacedKey | null }
+  /** Where each row of the list `of` starts, in their order, and then where each ends, or starts where
+   * its end isn't known: a `Float64Array`. */
+  | { id: number; op: "spans"; key: string; of: RowsOf }
+  /** What the list of an analysis with too many items to hold is drawn from, counted in `columns`
+   * equal spans of the recording: `Tally`, or null for an analysis no longer held. */
+  | { id: number; op: "tally"; key: string; analysis: number; columns: number }
+  /** What stands at the view's foot beside `notes` notes, which a reader may add to where they
+   * `mayWrite`: `FootEntry[]`. The progress pushes bring it again as it changes. */
+  | { id: number; op: "foot"; key: string; notes: number; mayWrite: boolean }
+  /** Which of `texts` match `typed` as a find's notes do, and the time it writes, where it writes
+   * one of a recording `length` ticks of `timebase` long: `TypedOf`. */
+  | { id: number; op: "typed"; typed: string; texts: readonly string[]; timebase: { readonly num: number; readonly den: number }; length: number }
   /** `choices` ranked against `typed` as a fuzzy filter does, best first, those it doesn't match
    * left out: `Ranked`. Every choice in order where `typed` is empty. */
   | { id: number; op: "rank"; typed: string; choices: readonly string[] }
@@ -278,9 +290,19 @@ export type DecodeReply =
 
 /** What the worker sends unasked, as a bound recording's passes run. */
 export type DecodePush =
-  /** How far each analysis's pass has gone, the view's line on the decode record, and where the
-   * List's span and its find stand, at most every 100 ms while one runs. */
-  | { push: "progress"; key: string; progress: Progress[]; line: RecordLine | null; listing: SpanListed | null; finding: Finding | null }
+  /** How far each analysis's pass has gone, the view's line on the decode record, where the
+   * List's span, the find and the errors stand, and the foot where it was asked for, at most every
+   * 100 ms while one runs. */
+  | {
+      push: "progress";
+      key: string;
+      progress: Progress[];
+      line: RecordLine | null;
+      listing: SpanListed | null;
+      finding: Finding | null;
+      errors: Errors | null;
+      foot: readonly FootEntry[] | null;
+    }
   /** The aliases that changed, each in place in the arrays of the bind's `aliases` (`withChanged`). */
   | { push: "aliases"; key: string; changed: readonly AliasChange[] }
   /** The analyses, when what they take from the record changes. */
@@ -445,6 +467,22 @@ export interface Finding {
   readonly over: boolean;
 }
 
+/** Where the search of the whole capture for its errors stands (`bind`'s `errors`). */
+export interface Errors {
+  /** Changes where some of it starts over. */
+  readonly n: number;
+  readonly found: number;
+  /** It holds as many as it takes, and looks for no more. */
+  readonly full: boolean;
+  /** How far on the axis every one is found. */
+  readonly at: number;
+  readonly over: boolean;
+  /** Why some may be missing, once it is over. */
+  readonly says: string | null;
+  /** Where each analysis's start, in order of time, by its place. */
+  readonly ticks: readonly Float64Array[];
+}
+
 /** Choices ranked against what was typed: their places, best first, and the characters of each
  * that matched, by their places in it. */
 export interface Ranked {
@@ -605,6 +643,20 @@ export interface ItemAnswer {
   readonly labels: readonly string[];
   readonly hover: string;
   readonly parts: readonly PartAnswer[];
+  /** Left out where nothing went wrong with it. */
+  readonly wrong?: Wrong;
+}
+
+/** What went wrong with an item that stands for others: the first error that happened to it. Or that
+ * the item is an error itself. */
+export interface Wrong {
+  /** Its own words and the error's; null of an error, whose labels say it. */
+  readonly both: string | null;
+  /** The error's labels, fullest first. */
+  readonly error: readonly string[];
+  /** An error that happened to nothing in the row that stands for its decoder: that row draws it
+   * itself. */
+  readonly apart: boolean;
 }
 
 /** One row's columns where its analysis's items crowd: the lanes it takes, from the first, how many
@@ -698,8 +750,64 @@ export interface Selected {
   readonly text: string;
 }
 
+/** A key with the place of its analysis, where several may hold it. */
+export interface PlacedKey extends ItemKey {
+  readonly analysis?: number;
+}
+
+/** What the rows of a search have in common that a view may narrow it to: errors that say the same,
+ * what a find found of one kind of an analysis, or its notes. */
+export type GroupKey = "notes" | { readonly words: string } | { readonly kind: { readonly analysis: number; readonly kind: number } };
+
+/** What narrows a search's rows. */
+export interface Narrowed {
+  readonly group: GroupKey | null;
+}
+
+/** The rows of a list: an analysis's items or its lines of text, as `list` and `text` give them, or
+ * a search's. */
+export type RowsOf =
+  | { readonly list: { readonly analysis: number; readonly hidden: readonly number[]; readonly span: boolean } }
+  | { readonly text: { readonly analysis: number; readonly kind: number; readonly columns: number } }
+  | { readonly found: { readonly errors: boolean; readonly narrowed: Narrowed } };
+
+/** What a list's small traces cover: how much before the start of each row's item, and how much in
+ * all, in ticks. */
+export type TraceStretch = readonly [before: number, length: number];
+
+/** What a list too long to hold is drawn from: how many `items` its chain counts, parts included, in
+ * all and in each of `columns`; and what each of the analysis's own rows counts, by the kinds it
+ * draws, and whether they are errors. */
+export interface Tally {
+  readonly items: number;
+  readonly columns: readonly number[];
+  readonly rows: readonly { readonly kinds: readonly number[]; readonly errors: boolean; readonly count: number }[];
+}
+
+/** An entry of a view's foot, and how many there are of what it opens: null where nobody counts
+ * them, `widest` what the count may come to say, and whether it still `grows`. */
+export interface FootEntry {
+  readonly opens: "find" | "errors" | "decoder" | "notes";
+  readonly analysis: number | null;
+  readonly name: string;
+  readonly count: { readonly says: string; readonly widest: string; readonly grows: boolean } | null;
+  /** Whether its list is of lines of text. */
+  readonly text: boolean;
+}
+
+/** What a page's own things have in what was typed: the texts it matches, by their places, and the
+ * time it writes, in ticks. */
+export interface TypedOf {
+  readonly matched: readonly number[];
+  readonly time: number | null;
+}
+
+export type ListRow = ListPage["rows"][number];
+
 export interface ListPage {
   readonly reading: boolean;
+  /** Null until it has rows to settle it by. */
+  readonly stretch: TraceStretch | null;
   readonly total: number;
   /** Why it shows no rows, where it shows none. */
   readonly says: string | null;
@@ -724,18 +832,23 @@ export interface ListPage {
   }[];
 }
 
-/** Rows of a find: `says` is why it looked no further, where it fell short. */
-export interface FoundPage extends ListPage {
-  /** What it has found and how far it is, over the rows. */
-  readonly line: string;
+/** Rows of a search, each an item with the place of its analysis, or a note by its place among those
+ * the find was given: `says` is why it looked no further, where it fell short. */
+export interface FoundPage extends Omit<ListPage, "rows"> {
+  /** What a find has found and how far it is, over its rows. */
+  readonly line: string | null;
   /** Whether it looks no further: the line then stays as it is. */
   readonly over: boolean;
+  /** What its rows may be narrowed to, the largest first, each with how many it has of them all. */
+  readonly groups: readonly { readonly of: GroupKey; readonly count: number }[];
+  readonly rows: readonly ((ListRow & { readonly analysis: number }) | { readonly note: number })[];
 }
 
 export interface TextPage {
   readonly reading: boolean;
-  /** Whether the window counts its items: the lines are then those of the window last decoded for
-   * the Text (`listSpan`), and `reading` until that is read. */
+  readonly stretch: TraceStretch | null;
+  /** Whether the lines are those of the span last decoded for the Text (`listSpan`), or need one, as
+   * where the window counts its items: `reading` until that is read. */
   readonly counted: boolean;
   readonly total: number;
   /** Why it shows no lines, where it shows none. */

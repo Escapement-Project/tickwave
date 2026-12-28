@@ -5,13 +5,15 @@
 
 use crate::bytes::{Fetch, Held, KEEP_AT_LEAST, KEEP_AT_MOST};
 use crate::persist::Persist;
-use crate::session::{BindWith, Key, Session, Shaped, Window};
+use crate::session::{BindWith, Key, Narrowed, Placed, Session, Shaped, Window};
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_external::put;
-use escapement_tickwave_present::decoding::SpanFor;
+use escapement_tickwave_present::decoding::{SearchFor, SpanFor};
+use escapement_tickwave_present::find::{self, Query};
 use escapement_tickwave_view::Cache;
 use escapement_tickwave_view::format::annotations::Pending;
+use escapement_tickwave_view::format::model::Ratio;
 use js_sys::{Uint8Array, Uint8ClampedArray};
 use serde::Deserialize;
 use std::io;
@@ -127,6 +129,28 @@ pub fn rank(typed: &str, choices: &str) -> Result<String, JsError> {
     let ranked = escapement_tickwave_present::rank(typed, &choices);
     let (order, matched): (Vec<usize>, Vec<Vec<u32>>) = ranked.into_iter().unzip();
     Ok(serde_json::json!({"order": order, "matched": matched}).to_string())
+}
+
+/// Whether `text`, a note's words or a channel's name, holds what `typed` spells
+/// (`Query::matches`).
+#[wasm_bindgen]
+pub fn matches(typed: &str, text: &str) -> bool {
+    Query::parse(typed).is_some_and(|query| query.matches(text))
+}
+
+/// The tick a find goes to where `typed` is a time with its unit, in a recording `length` ticks
+/// long whose timebase is `num`/`den` (`find::typed_time`); undefined where it is text to look for.
+#[wasm_bindgen(js_name = typedTime)]
+pub fn typed_time(typed: &str, num: f64, den: f64, length: f64) -> Option<f64> {
+    let timebase = Ratio::new(num as u64, den as u64)?;
+    find::typed_time(typed, timebase, length as i64).map(|t| t as f64)
+}
+
+fn which(errors: bool) -> SearchFor {
+    match errors {
+        true => SearchFor::Errors,
+        false => SearchFor::Find,
+    }
 }
 
 /// `span`, a JSON `[start, end]` of ticks on the axis.
@@ -423,56 +447,19 @@ impl DecodeSession {
         self.s.listing().to_string()
     }
 
-    /// Finds what `typed` spells among the items of analysis `analysis`, by its id, over `span`,
-    /// `[start, end]` on the axis, or the whole capture (`Session::find`). Whether it looks for
-    /// anything.
+    /// Finds what `typed` spells among the items of analysis `analysis`, by its id, or of every one,
+    /// over `span`, `[start, end]` on the axis, or the whole capture; `notes` is where each note
+    /// starts that it matches (`matches`, `Session::find`). Whether it looks for anything.
     pub fn find(
         &mut self,
-        analysis: &str,
+        analysis: Option<String>,
         span: Option<String>,
         typed: &str,
+        notes: Vec<f64>,
     ) -> Result<bool, JsError> {
         let span = span.as_deref().map(read_span).transpose()?;
-        Ok(self.s.find(analysis, span, typed))
-    }
-
-    /// Whether the find waits for the bytes its next piece reads (`Session::find_waits`).
-    #[wasm_bindgen(js_name = findWaits)]
-    pub fn find_waits(&self) -> bool {
-        self.s.find_waits()
-    }
-
-    /// The bytes the find's next piece reads that the file doesn't hold yet, and where that piece
-    /// ends (`Session::find_plan`).
-    #[wasm_bindgen(js_name = findPlan)]
-    pub fn find_plan(&self) -> Result<String, JsError> {
-        Ok(self.s.find_plan().map_err(err)?.to_string())
-    }
-
-    /// The find reads its piece that ends at `to` on the axis, now fetched (`Session::find_on`).
-    #[wasm_bindgen(js_name = findOn)]
-    pub fn find_on(&mut self, to: f64) {
-        self.s.find_on(to as i64);
-    }
-
-    /// Where the find stands (`Session::finding`).
-    pub fn finding(&self) -> String {
-        self.s.finding().to_string()
-    }
-
-    /// Rows `from..to` of what the find has found, and the row of `item`, a key or null
-    /// (`Session::found`).
-    pub fn found(
-        &self,
-        hidden: Vec<u16>,
-        conditions: bool,
-        from: usize,
-        to: usize,
-        item: &str,
-    ) -> Result<String, JsError> {
-        let item: Option<Key> = serde_json::from_str(item).map_err(err)?;
-        let page = self.s.found(&hidden, conditions, from..to, item);
-        Ok(page.to_string())
+        let notes = notes.into_iter().map(|t| t as i64).collect();
+        Ok(self.s.find(analysis.as_deref(), span, typed, notes))
     }
 
     /// Finds every error of the capture (`Session::find_errors`).
@@ -481,35 +468,87 @@ impl DecodeSession {
         self.s.find_errors();
     }
 
-    /// Whether the errors wait for the bytes their next piece reads (`Session::errors_wait`).
-    #[wasm_bindgen(js_name = errorsWait)]
-    pub fn errors_wait(&self) -> bool {
-        self.s.errors_wait()
+    /// Whether the find, or with `errors` the search for those, waits for the bytes its next piece
+    /// reads (`Session::search_waits`).
+    #[wasm_bindgen(js_name = searchWaits)]
+    pub fn search_waits(&self, errors: bool) -> bool {
+        self.s.search_waits(which(errors))
     }
 
-    /// The bytes the errors' next piece reads that the file doesn't hold yet, where that piece ends
-    /// and of which analysis's chain it is (`Session::errors_plan`).
-    #[wasm_bindgen(js_name = errorsPlan)]
-    pub fn errors_plan(&self) -> Result<String, JsError> {
-        Ok(self.s.errors_plan().map_err(err)?.to_string())
+    /// The bytes its next piece reads that the file doesn't hold yet, where that piece ends and of
+    /// which analysis's chain it is (`Session::search_plan`).
+    #[wasm_bindgen(js_name = searchPlan)]
+    pub fn search_plan(&self, errors: bool) -> Result<String, JsError> {
+        Ok(self.s.search_plan(which(errors)).map_err(err)?.to_string())
     }
 
-    /// The errors read their piece of analysis `analysis`'s chain that ends at `to` on the axis,
-    /// now fetched (`Session::errors_on`).
-    #[wasm_bindgen(js_name = errorsOn)]
-    pub fn errors_on(&mut self, analysis: usize, to: f64) {
-        self.s.errors_on(analysis, to as i64);
+    /// It reads its piece of analysis `analysis`'s chain that ends at `to` on the axis, now fetched
+    /// (`Session::search_on`).
+    #[wasm_bindgen(js_name = searchOn)]
+    pub fn search_on(&mut self, errors: bool, analysis: usize, to: f64) {
+        self.s.search_on(which(errors), analysis, to as i64);
     }
 
-    /// Where the errors stand (`Session::errors`).
-    pub fn errors(&self) -> String {
-        self.s.errors().to_string()
+    /// Where it stands (`Session::search`).
+    pub fn search(&self, errors: bool) -> String {
+        self.s.search(which(errors)).to_string()
     }
 
-    /// Rows `from..to` of the errors (`Session::error_rows`).
-    #[wasm_bindgen(js_name = errorRows)]
-    pub fn error_rows(&self, from: usize, to: usize) -> String {
-        self.s.error_rows(from..to).to_string()
+    /// Where each error of analysis `analysis` starts (`Session::error_ticks`).
+    #[wasm_bindgen(js_name = errorTicks)]
+    pub fn error_ticks(&self, analysis: usize) -> Vec<f64> {
+        self.s.error_ticks(analysis)
+    }
+
+    /// Rows `from..to` of what it has found, as `narrowed` leaves them, and the row of `item`, a
+    /// key, with the place of its `analysis` where several may have it, or null (`Session::found`).
+    pub fn found(
+        &self,
+        errors: bool,
+        narrowed: &str,
+        from: usize,
+        to: usize,
+        item: &str,
+    ) -> Result<String, JsError> {
+        let narrowed: Narrowed = serde_json::from_str(narrowed).map_err(err)?;
+        let item: Option<Placed> = serde_json::from_str(item).map_err(err)?;
+        let page = self.s.found(which(errors), narrowed, from..to, item);
+        Ok(page.to_string())
+    }
+
+    /// Where each of those rows starts, and where each ends (`Session::found_spans`).
+    #[wasm_bindgen(js_name = foundSpans)]
+    pub fn found_spans(&self, errors: bool, narrowed: &str) -> Result<Vec<f64>, JsError> {
+        let narrowed: Narrowed = serde_json::from_str(narrowed).map_err(err)?;
+        Ok(self.s.found_spans(which(errors), &narrowed))
+    }
+
+    /// Where each row of an analysis's List starts and ends (`Session::list_spans`).
+    #[wasm_bindgen(js_name = listSpans)]
+    pub fn list_spans(
+        &self,
+        analysis: usize,
+        hidden: Vec<u16>,
+        conditions: bool,
+        span: bool,
+    ) -> Vec<f64> {
+        self.s.list_spans(analysis, &hidden, conditions, span)
+    }
+
+    /// Where each row of an analysis's text starts and ends (`Session::text_spans`).
+    #[wasm_bindgen(js_name = textSpans)]
+    pub fn text_spans(&self, analysis: usize, kind: u16, columns: usize) -> Vec<f64> {
+        self.s.text_spans(analysis, kind, columns)
+    }
+
+    /// What a list too long to hold is drawn from (`Session::tally`).
+    pub fn tally(&self, analysis: usize, columns: usize) -> String {
+        self.s.tally(analysis, columns).to_string()
+    }
+
+    /// The entries of the view's foot (`Session::foot`).
+    pub fn foot(&mut self, notes: usize, may_write: bool) -> String {
+        self.s.foot(notes, may_write).to_string()
     }
 
     pub fn text(

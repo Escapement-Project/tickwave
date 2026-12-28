@@ -23,6 +23,9 @@ export interface Palette {
   readonly wash: string;
   /** The page's attention ink, `--attention-ink`: a decoded item's condition. */
   readonly attention: string;
+  /** The page's fault ink, `--fault-ink`, for words, and `--fault-fill`, for marks: what went wrong. */
+  readonly fault: string;
+  readonly faultFill: string;
   /** The traces: the series colour, else the recording's stored colour, else ink. */
   readonly trace: string;
   /** Whether the page's face is its night one: its page colour darker than its ink. */
@@ -90,6 +93,8 @@ const FALLBACK: Record<string, string> = {
   "--page": "Canvas",
   "--attention-ink": "CanvasText",
 };
+
+const FAULT = "var(--fault-ink, var(--attention-ink, CanvasText))";
 
 /** Whether `page` is darker than `ink`, by their relative luminance. */
 function darker(page: string, ink: string): boolean {
@@ -165,6 +170,8 @@ export function resolvePalette(probe: HTMLElement, series: string | null, stored
     night,
     wash: read(`var(--wash, color-mix(in srgb, ${inkExpr} 12%, transparent))`, "rgba(0, 0, 0, 0.12)"),
     attention: token("--attention-ink"),
+    fault: read(FAULT, "rgb(0, 0, 0)"),
+    faultFill: read(`var(--fault-fill, ${FAULT})`, "rgb(0, 0, 0)"),
     trace: read(seriesExpr, ink),
     fontText: font("var(--font-text, system-ui, sans-serif)"),
     fontFigures: font("var(--font-figures, ui-monospace, monospace)"),

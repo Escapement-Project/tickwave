@@ -62,12 +62,54 @@ wires. Drag any row by the dots before its name, or press the arrow keys on them
 Each row says at the right of its name what it reads at the pointer, or at the item you've selected.
 The time axis and the notes are over the rows, and stay in sight while the rows scroll.
 
+In the web viewer, a strip over the time axis has the whole recording, with what's on screen as a
+raised piece of it. Drag that piece to move, drag an end of it to zoom, or press elsewhere on the strip
+to go there. It shows how much happens on the digital channels, with the first analog channel above
+them, and marks your cursors, the selection and the item selected.
+
+Beside the strip, two arrows go back to what was on screen before and forward again, as Backspace and
+Shift+Backspace do. The button after them shows the whole capture, and Fit the whole capture is gone
+from the ⋯ menu.
+
+In the web viewer, the flags of cursors A and B have their times on them, and the time between them
+stands between the two. Press a flag and type another time, such as "5.2 ms", where the readout under
+the plot took it before. A cursor that's out of sight leaves its flag at that edge, and a press on it
+brings the cursor into view.
+
+In the web viewer, a decoder's row shows its errors, whose own rows are shut away at first. The transfer
+that nobody answered is marked in red and says "No answer from 0x48". The strip marks every error of
+the capture along its foot, wherever you are in it.
+
+For pages that style the parts, `strip` and `cursor-flag` are new, and `cursor-time` is the time on a
+flag. `--fault-ink` and `--fault-fill` colour an error's words and its marks, `--attention-ink` unless
+a page sets them.
+
 An analog row's scale in the web viewer holds still, with the greatest and the least of the whole
 recording at the row's edge. Press it to fit the row to what's on screen, and again to go back.
 
 In an article, an open view is at most 540 px tall, and its rows scroll. A view that a page opens on a
 decoded item shows that item's row, its bits and the wires its decoder reads, with one line that opens
 the rest.
+
+In the web viewer, a line at the foot says what the recording holds: how many errors, what each
+decoder found, and how many notes. Press one, and its list opens over the foot at the time you're
+looking at, with a small trace beside each row of what a channel did just then. Press it again and the
+list shuts. These lists take the place of the panel and its button. Errors stand in groups by what
+went wrong, a UART's list has its text, and any list can keep to what's on screen. Where there are more
+items than a list holds, a drawing shows where they are, and you drag over the part you want.
+
+In the web viewer, press `/` to find something. It looks through every decoder's items, the notes and
+the channels' names at once, and takes a time such as "260.3 ms". N and P go to the next row of the open
+list and the one before.
+
+What the web viewer measured under the rows is in the line at the foot too, as "A to B" while a cursor
+is set, so the rows have that room. What you select opens beside the list, or in its place on a phone.
++ Row, under the last row's name, adds a decoder or brings back a hidden channel.
+
+For pages that style the parts, `foot`, `foot-button`, `shelf`, `list`, `list-kinds`, `list-rows`,
+`details`, `add-row` and `rows-below` are new. `panel`, `panel-bar`, `panel-body`,
+`list-picker-button`, `list-picker`, and the `list-` and `text-` menus with their buttons are gone,
+and so are `--tickwave-panel-lines` and `--tickwave-panel-beside`.
 
 A decoder is removed in its own dialog, where its track's ⋯ menu did it. For pages that style the
 parts, `track-menu-button` and `track-menu` are gone, and `row-name`, `row-grip`, `fold-button` and
@@ -404,7 +446,7 @@ that spell it. Where the kinds you left out, or "marked only", hide some of them
 rows says how many. A click on a row goes there, and zooms in where the view only counted its items.
 A row you click in a find or a span stays where it is, where the native viewer moved it to the
 middle of the List. For Rust hosts, `present::find` has the rule, and `Running::find_matches` looks
-through a decode with it.
+through one lane or the whole decode with it.
 
 `tickwave info`, `decode` and `render` take a capture without converting it first: a sigrok session, a
 VCD file, a CSV table or the folder of a Saleae export. They write nothing, and give the `convert` line that keeps

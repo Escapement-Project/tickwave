@@ -9,6 +9,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { traceMiddle, unfold } from "./rows.ts";
+import { details } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
 const RECORD = "fixtures/decoding.record.tickwave";
@@ -32,7 +33,7 @@ async function open(page: Page, query: string): Promise<Locator> {
     const seen: string[] = [];
     (window as unknown as { heights: string[] }).heights = seen;
     const watch = () => {
-      const h = document.querySelector("#v")?.shadowRoot?.querySelector("canvas")?.style.height ?? "";
+      const h = document.querySelector("#v")?.shadowRoot?.querySelector<HTMLCanvasElement>(".drawing")?.style.height ?? "";
       if (h !== "" && seen[seen.length - 1] !== h) seen.push(h);
       requestAnimationFrame(watch);
     };
@@ -40,7 +41,7 @@ async function open(page: Page, query: string): Promise<Locator> {
   });
   await page.goto(`${VIEW}?open&${query}`);
   const view = page.locator("#v");
-  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.style.height), { timeout: 20_000 }).not.toBe("");
+  await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
   await settled(view);
   return view;
 }
@@ -51,7 +52,7 @@ const heights = (page: Page) => page.evaluate(() => (window as unknown as { heig
 /** Where the canvas is on the page, and its height. */
 async function canvasBox(view: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
   return view.evaluate((v) => {
-    const r = v.shadowRoot!.querySelector("canvas")!.getBoundingClientRect();
+    const r = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   });
 }
@@ -77,7 +78,7 @@ const trackTop = async (view: Locator) => (await traceMiddle(view, "SWD")) - TRA
 function pixels(view: Locator, x: number, y: number, w: number, h: number): Promise<number[][]> {
   return view.evaluate(
     (v, [x, y, w, h]) => {
-      const c = v.shadowRoot!.querySelector("canvas")!;
+      const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
       const s = c.width / c.getBoundingClientRect().width;
       const d = c.getContext("2d")!.getImageData(Math.round(x * s), Math.round(y * s), Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s))).data;
       const out: number[][] = [];
@@ -230,14 +231,15 @@ for (const [where, style] of [
   test(`a box's label and a column's tip sit above what they read, and below it where its track is ${where}: on screen, off the toolbar`, async ({ page }) => {
     await page.setViewportSize({ width: 1000, height: 700 });
     const reading = (view: Locator) => view.locator(".reading");
-    /** The reading's top and bottom on the page, and the toolbar's foot where it covers the
-     * window's top. */
+    /** The reading's top and bottom on the page, and the foot of the strip, under the toolbar where
+     * that covers the window's top. */
     const at = (view: Locator) =>
       view.evaluate((v) => {
         const r = v.shadowRoot!.querySelector(".reading")!.getBoundingClientRect();
         const bar = v.shadowRoot!.querySelector(".toolbar")!.getBoundingClientRect();
+        const over = v.shadowRoot!.querySelector(".over")!.getBoundingClientRect();
         const kept = v.shadowRoot!.querySelector(".kept-axis canvas")?.getBoundingClientRect().height ?? 0;
-        return { top: r.top, bottom: r.bottom, covered: Math.max(0, bar.bottom), bar: bar.height, kept };
+        return { top: r.top, bottom: r.bottom, covered: Math.round(over.bottom), bar: bar.height, over: over.height, kept };
       });
     /** The pointer at tick `t` on the track's first row: the row's top on the page. */
     const point = async (view: Locator, t: number) => {
@@ -260,7 +262,7 @@ for (const [where, style] of [
       await expect(reading(view).locator("div").first()).toHaveText(text);
       const above = await at(view);
       expect(above.bottom, `${text}: above what it reads`).toBeLessThanOrEqual(top + from);
-      const covered = style.includes("none") ? 0 : above.bar;
+      const covered = Math.round((style.includes("none") ? 0 : above.bar) + above.over);
       const strip = await view.evaluate((v) => parseFloat(v.shadowRoot!.querySelector<HTMLElement>(".scroll")!.style.getPropertyValue("--strip")));
       await page.evaluate((y) => window.scrollBy(0, y), top - covered - strip - 20);
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -268,7 +270,7 @@ for (const [where, style] of [
       expect(moved, "the row 20 px under the lane kept in sight").toBeCloseTo(covered + strip + 20, 0);
       await expect(reading(view).locator("div").first()).toHaveText(text);
       const below = await at(view);
-      expect([below.covered, below.kept], "the toolbar stuck, or gone, the axis and the lane under it").toEqual([covered, strip]);
+      expect([below.covered, below.kept], "the toolbar stuck, or gone, the strip, the axis and the lane under it").toEqual([covered, strip]);
       expect(below.top, `${text}: below what it reads, clear of the toolbar`).toBeGreaterThanOrEqual(moved + to);
       expect(below.bottom, "on screen").toBeLessThanOrEqual(700);
       await page.evaluate(() => window.scrollTo(0, 0));
@@ -313,7 +315,7 @@ test("zoomed out, the sessions' track draws the session's box and label, from th
     expect(y, `${from}: the pointer on the session's box`).toBeLessThan(box.y + box.height);
     await page.mouse.click(x, y);
     await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation), from).toBe(SESSION.citation);
-    await expect(view.locator(".panel .when"), from).toHaveText(/^377\.094557\sms for 12\.664572\sms$/);
+    await expect(details(view).locator(".when"), from).toHaveText(/^377\.094557\sms for 12\.664572\sms$/);
   }
 });
 
@@ -322,7 +324,7 @@ async function trackPixels(view: Locator): Promise<{ inked: number; hash: number
   const top = await trackTop(view);
   return view.evaluate(
     (v, [top, height]) => {
-      const c = v.shadowRoot!.querySelector("canvas")!;
+      const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
       const s = c.width / c.getBoundingClientRect().width;
       const d = c.getContext("2d")!.getImageData(0, Math.round(top * s), c.width, Math.round(height * s)).data;
       let [inked, hash] = [0, 2166136261];
@@ -406,7 +408,8 @@ async function crossColumns(page: Page): Promise<void> {
   const at = (await wash.boundingBox())!;
   // Over the column under the pointer, down the track's row.
   expect(at.x <= x && x <= at.x + at.width, JSON.stringify(at)).toBe(true);
-  expect([Math.round(at.y - top), Math.round(at.height)]).toEqual([0, TRACK]);
+  expect(at.y).toBeCloseTo(top, 0);
+  expect(at.height).toBeCloseTo(TRACK, 0);
   // Across the columns once before, as a reading wider than those before it takes its room from the
   // row's name.
   for (let dx = 1; dx <= 26; dx++) await page.mouse.move(x + dx, top + 12);
@@ -546,7 +549,7 @@ test("set far in and then to the whole capture, a track draws the record's overv
 function rowPixels(view: Locator, row: number): Promise<number[][]> {
   return view.evaluate((v, row) => {
     const root = v.shadowRoot!;
-    const c = root.querySelector("canvas")!;
+    const c = root.querySelector<HTMLCanvasElement>(".drawing")!;
     const s = c.width / c.getBoundingClientRect().width;
     const handle = root.querySelectorAll<HTMLElement>('[part="row-handle"]')[row];
     const height = Number(handle.ariaValueNow);
@@ -629,8 +632,7 @@ test("the pointer washes the box it is on without a plot draw, and a click selec
       return clear.apply(this, a);
     };
   });
-  // The panel the click opens under the rows, so the plot keeps its width and the outline its place.
-  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}&style=${encodeURIComponent("--tickwave-panel-beside: none")}`);
+  const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const box = await canvasBox(view);
   const x = await xOf(view, 377_120_000);
   const top = await trackTop(view);
@@ -771,13 +773,13 @@ test("quick pans ask the decode worker for each pan's window at once: it drops t
 });
 
 /** The canvas as it is drawn, as a picture's address. */
-const picture = (view: Locator) => view.evaluate((v) => v.shadowRoot!.querySelector("canvas")!.toDataURL());
+const picture = (view: Locator) => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.toDataURL());
 
 /** Pans `view` `steps` wheel events of `dx` px, one a frame. */
 const pan = (view: Locator, steps: number, dx: number) =>
   view.evaluate(
     async (v, [steps, dx]) => {
-      const c = v.shadowRoot!.querySelector("canvas")!;
+      const c = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
       const { x, y, width } = c.getBoundingClientRect();
       for (let k = 0; k < steps; k++) {
         c.dispatchEvent(new WheelEvent("wheel", { deltaX: dx, clientX: x + width / 2, clientY: y + 20, bubbles: true, cancelable: true, composed: true }));
@@ -863,7 +865,7 @@ test("on paper, the boxes are drawn as shapes, which print sharp, and look as th
       await (v as HTMLElement & { settled(): Promise<void> }).settled();
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const { images } = window as unknown as { images: number };
-      const canvas = v.shadowRoot!.querySelector("canvas")!;
+      const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
       const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
       return { images, dark: Array.from({ length: data.length / 4 }, (_, i) => ((255 - data[4 * i]) * data[4 * i + 3]) / 255) };
     });

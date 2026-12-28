@@ -11,11 +11,12 @@ const state = (view: Locator) => view.evaluate((v) => ({ shape: (v as unknown as
 async function ready(page: Page, query = ""): Promise<Locator> {
   await page.goto(`/e2e/pages/merge.html${query}`);
   const view = page.locator("#v");
-  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector("canvas")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
+  await view.evaluate((v) => new Promise<void>((r) => (v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.width > 0 ? r() : v.addEventListener("tickwave-ready", () => r(), { once: true }))));
   return view;
 }
 
 async function drag(page: Page, el: Locator, dx: number, dy = 0): Promise<void> {
+  await el.scrollIntoViewIfNeeded();
   const b = (await el.boundingBox())!;
   const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
   await page.mouse.move(x, y);
