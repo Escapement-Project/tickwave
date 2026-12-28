@@ -240,6 +240,8 @@ pub(super) fn body<'s>(
             },
         },
         List::Find => found(state, find, scene, span),
+        // Its table reads what it shows.
+        List::Cursors => Body::default(),
         List::Notes => {
             let rows = (0..scene.notes.rows.len()).filter(|&n| {
                 let note = &scene.notes.rows[n];

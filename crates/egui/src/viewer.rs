@@ -28,6 +28,8 @@ use crate::state::Window;
 use crate::sync::{cancel, unpoisoned};
 
 #[cfg(feature = "decode")]
+mod alone;
+#[cfg(feature = "decode")]
 mod around;
 #[cfg(feature = "decode")]
 mod aside;
@@ -36,6 +38,8 @@ mod fold;
 #[cfg(feature = "decode")]
 mod small;
 
+#[cfg(feature = "decode")]
+pub(crate) use alone::Alone;
 #[cfg(feature = "decode")]
 pub(crate) use around::{Ask as AroundAsk, Did as ChannelDid, Read as AroundRead};
 #[cfg(feature = "decode")]

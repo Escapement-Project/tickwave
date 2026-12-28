@@ -361,12 +361,12 @@ fn it_fits_a_window_of_any_width() {
             assert!(!cut, "{width}: words cut short");
             let says = [QUIET, "Quiet for 10 s"];
             let quiet = (foot(&nodes, size).into_iter()).find(|(said, _)| says.contains(&&**said));
-            let mut row = vec![find(&nodes, "Copy").rect, quiet.expect("the words").1];
+            let mut row = vec![quiet.expect("the words").1];
             let button = |of: [&str; 2]| (nodes.iter()).find(|n| of.contains(&&*n.label));
             row.extend(button([REPAIR, "Repair…"]).map(|n| n.rect));
             row.extend(button(["Discard changes…", "Discard…"]).map(|n| n.rect));
             row.extend(button(["Save", "Save"]).map(|n| n.rect));
-            assert_eq!(row.len(), if noted { 5 } else { 3 }, "{width}");
+            assert_eq!(row.len(), if noted { 4 } else { 2 }, "{width}");
             let apart = row.windows(2).all(|two| two[0].right() <= two[1].left());
             assert!(
                 apart && row.last().unwrap().right() <= size.x,
@@ -506,13 +506,14 @@ fn what_needs_it_finished_says_so() {
     assert!(!nodes.iter().any(|n| n.label == "Save"));
 }
 
-/// What is read of it is read again as it grows: from A to a B past its end so far there are more
+/// The list A to B is read again as it grows: from A to a B past its end so far there are more
 /// edges once more is written.
 #[test]
-fn measurements_are_read_again_as_it_grows() {
+fn the_list_a_to_b_is_read_again_as_it_grows() {
     let mut w = Window::new();
-    open_tab(&mut w.app, Tab::Measure);
     w.capture().place_cursors([0, 10_000 * STEP]);
+    w.frame(vec![]);
+    open_list(&mut w.app, List::Cursors);
     let edges = |w: &mut Window, n: &str| {
         let t = std::time::Instant::now();
         loop {
@@ -528,9 +529,9 @@ fn measurements_are_read_again_as_it_grows() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     };
-    edges(&mut w, "2,000 edges");
+    edges(&mut w, "edges 2,000");
     w.write(2_000);
-    edges(&mut w, "4,000 edges");
+    edges(&mut w, "edges 4,000");
 }
 
 /// How far the decoders shown have read.

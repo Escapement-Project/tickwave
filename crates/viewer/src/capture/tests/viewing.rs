@@ -556,7 +556,7 @@ fn an_overlaid_rows_menu_is_by_channel() {
         Some(sidecar),
         egui::vec2(1400.0, 900.0),
     );
-    capture.settled();
+    capture.quiet();
     let scales = scales(capture.whole(vec![]));
     let (_, rails) = (scales.iter())
         .find(|(l, _)| l.starts_with("Scale of Rails"))

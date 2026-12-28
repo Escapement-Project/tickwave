@@ -204,6 +204,21 @@ impl Scene {
         scene
     }
 
+    /// The list A to B, lower than its rows, and narrower than its columns beside a note's card.
+    fn measuring() -> Self {
+        let mut scene = Self::recording("energy.tickwave", None);
+        scene.app.size = crate::side::Size::new(crate::side::WIDTH, Some(180.0));
+        let length = scene.capture().extent().unwrap().end;
+        scene.capture().place_cursors([0, length - 1]);
+        annotations(&mut scene.app, &scene.ctx);
+        scene.still();
+        let mut scene = scene.at(Control(Some(Role::ListBox), "notes"));
+        scene.press_key(Key::Enter);
+        open_list(&mut scene.app, List::Cursors);
+        scene.still();
+        scene
+    }
+
     /// What the reader sees and hears after a frame of `events`.
     fn frame(&mut self, events: Vec<Event>) -> String {
         self.left.lock().unwrap().clear();
@@ -508,7 +523,7 @@ fn scene(place: Place, press: Press) -> Scene {
         }
         SIDE => {
             let mut scene = swd().at(a(Role::Tab, "Channels"));
-            if press != Press::Key(Key::ArrowDown) {
+            if !matches!(press, Press::Key(Key::ArrowDown | Key::End)) {
                 scene.press_key(Key::ArrowDown);
             }
             scene
@@ -521,7 +536,16 @@ fn scene(place: Place, press: Press) -> Scene {
         TIME => {
             let mut scene = swd().at(any("Plot."));
             scene.press_key(Key::Enter);
-            scene.click(a(Role::Button, "A  "));
+            scene.click(any("Cursor A, "));
+            scene
+        }
+        places::TABLE => {
+            let mut scene = Scene::measuring().at(a(Role::Region, "What each channel does"));
+            match press {
+                Press::Key(Key::ArrowUp | Key::PageUp | Key::Home) => scene.press_key(Key::End),
+                Press::Key(Key::ArrowLeft) => scene.press_key(Key::ArrowRight),
+                _ => {}
+            }
             scene
         }
         // Its page, not at its start nor its end.
@@ -611,6 +635,8 @@ fn also(place: Place) -> &'static [Place] {
         | places::CELLS
         | places::HEADING => &[places::SHELF, places::SHELF_ANY],
         places::SHELF => &[places::SHELF_ANY],
+        // M too: it's there with a cursor placed.
+        places::TABLE => &[places::SHELF, places::SHELF_ANY, places::VIEW],
         places::FIND => &[places::SHELF],
         places::DRAG => &[places::GRIP],
         _ => &[],
@@ -684,10 +710,13 @@ fn eguis(event: &Event) -> bool {
 /// What is wrong where `scene` takes a key no table gives `place`, or acts on one.
 fn taken(place: Place, scene: impl Fn() -> Scene) -> Option<String> {
     let mut sent = lacking(place);
-    // egui's form closes at Escape, whatever is held with it.
-    sent.retain(|e| {
-        place != places::FORM || !matches!(e, Event::Key { key, .. } if *key == Key::Escape)
-    });
+    // egui's form closes at Escape, and its field at Enter, whatever is held with it.
+    let closes = match place {
+        places::FORM => Some(Key::Escape),
+        TIME => Some(Key::Enter),
+        _ => None,
+    };
+    sent.retain(|e| !matches!(e, Event::Key { key, .. } if Some(*key) == closes));
     let mut at = scene();
     at.frame(sent.clone());
     let mut left = at.left.lock().unwrap().clone();

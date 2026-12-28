@@ -69,7 +69,7 @@ fn a_press_on_a_tab_opens_it_and_another_press_closes_it() {
         assert_eq!(open, [tab.words()]);
         assert!(plot(&mut scene).right() < alone.right() - 400.0, "{tab:?}");
     }
-    scene.click(places[2].center());
+    scene.click(places[places.len() - 1].center());
     assert_eq!(scene.tab(), None);
     assert_eq!(strip(&mut scene), was);
     assert_eq!(plot(&mut scene), alone);
@@ -95,24 +95,24 @@ fn the_strip_is_one_tab_stop_which_the_arrows_go_through() {
 
     scene.focus_on(pressed(Key::Tab), "Channels");
     for (key, to) in [
-        (Key::ArrowDown, "Measure"),
+        (Key::ArrowDown, "Recording"),
         (Key::ArrowUp, "Channels"),
         (Key::ArrowUp, "Recording"),
         (Key::ArrowDown, "Channels"),
         (Key::End, "Recording"),
         (Key::Home, "Channels"),
-        (Key::ArrowDown, "Measure"),
+        (Key::End, "Recording"),
     ] {
         scene.whole(vec![pressed(key)]);
         scene.whole(vec![]);
         assert_eq!(focused(&mut scene).as_deref(), Some(to), "{key:?}");
         assert_eq!(scene.tab(), None, "{key:?} opens nothing");
     }
-    for open in [Some(Tab::Measure), None] {
+    for open in [Some(Tab::Recording), None] {
         scene.whole(vec![pressed(Key::Enter)]);
         scene.whole(vec![]);
         assert_eq!(scene.tab(), open);
-        assert_eq!(focused(&mut scene).as_deref(), Some("Measure"));
+        assert_eq!(focused(&mut scene).as_deref(), Some("Recording"));
     }
 }
 
@@ -120,28 +120,23 @@ fn the_strip_is_one_tab_stop_which_the_arrows_go_through() {
 /// and goes where it lies over it.
 #[test]
 fn escape_in_the_panel_goes_back_to_the_plot() {
-    let first = [
-        (Tab::Channels, "More for SWCLK"),
-        (Tab::Measure, "Channel for periods"),
-    ];
+    let (tab, control) = (Tab::Channels, "More for SWCLK");
     for size in [WIDE, SMALL] {
-        for (tab, control) in first {
-            let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, size);
-            scene.place_cursors([377_100_000, 377_130_000]);
-            scene.tabs.show(tab);
-            scene.quiet();
-            scene.focus_on(pressed(Key::Tab), control);
-            scene.whole(vec![pressed(Key::Escape)]);
-            scene.whole(vec![]);
-            let on = focused(&mut scene);
-            assert!(
-                on.as_deref().is_some_and(|l| l.starts_with("Plot.")),
-                "{size:?} {tab:?}: {on:?}"
-            );
-            let stays = (size == WIDE).then_some(tab);
-            assert_eq!(scene.tab(), stays, "{size:?}");
-            assert!(scene.cursors.ticks()[0].is_some(), "not the plot's Escape");
-        }
+        let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, size);
+        scene.place_cursors([377_100_000, 377_130_000]);
+        scene.tabs.show(tab);
+        scene.quiet();
+        scene.focus_on(pressed(Key::Tab), control);
+        scene.whole(vec![pressed(Key::Escape)]);
+        scene.whole(vec![]);
+        let on = focused(&mut scene);
+        assert!(
+            on.as_deref().is_some_and(|l| l.starts_with("Plot.")),
+            "{size:?} {tab:?}: {on:?}"
+        );
+        let stays = (size == WIDE).then_some(tab);
+        assert_eq!(scene.tab(), stays, "{size:?}");
+        assert!(scene.cursors.ticks()[0].is_some(), "not the plot's Escape");
     }
     // The shelf's gives it to the plot too, its list as it was.
     let mut scene = Scene::open(fixture("identify-swd.tickwave"), None, WIDE);
@@ -298,7 +293,7 @@ fn a_drag_of_the_edge_sets_the_width_of_every_tab() {
 fn assistive_technology_moves_the_edge() {
     use egui::accesskit::{Action, ActionData};
     let mut scene = Scene::open(fixture("energy.tickwave"), None, WIDE);
-    scene.tabs.show(Tab::Measure);
+    scene.tabs.show(Tab::Recording);
     let edge = |scene: &mut Scene, events: Vec<Event>| {
         scene.whole(events);
         let out = scene.whole_output(vec![]);
@@ -388,29 +383,6 @@ fn a_click_on_the_plot_stands_what_is_there_in_the_shelf() {
     assert_eq!(scene.written(HERE).value, "typed");
 }
 
-/// The readings between the cursors are read for Measure alone: with it shut, nothing asks for
-/// them.
-#[test]
-fn a_shut_measure_tab_reads_nothing() {
-    let mut scene = Scene::energy(WIDE);
-    scene.cursors.place_at(500_000);
-    scene.cursors.place_at(1_500_000);
-    for tab in [None, Some(Tab::Channels), Some(Tab::Recording)] {
-        scene.tabs.open = tab;
-        for _ in 0..5 {
-            scene.whole(vec![]);
-            assert!(scene.measurements.at_rest(), "{tab:?}");
-        }
-    }
-    scene.tabs.show(Tab::Measure);
-    scene.whole(vec![]);
-    assert!(!scene.measurements.at_rest(), "open, it reads");
-    scene.settled();
-    scene.tabs.show(Tab::Channels);
-    scene.whole(vec![]);
-    assert!(scene.measurements.at_rest(), "left, it stops");
-}
-
 /// Where a tab was scrolled to is there when it is shown again.
 #[test]
 fn a_tab_keeps_its_scroll_while_another_shows() {
@@ -431,7 +403,7 @@ fn a_tab_keeps_its_scroll_while_another_shows() {
     scene.turn(pos2(1200.0, 200.0), -60.0);
     let turned = details(&mut scene);
     assert!(turned.len() > 3 && turned != was, "{turned:?}");
-    scene.tabs.show(Tab::Measure);
+    scene.tabs.show(Tab::Channels);
     scene.whole(vec![]);
     assert_ne!(details(&mut scene), turned, "another shows");
     scene.tabs.close();

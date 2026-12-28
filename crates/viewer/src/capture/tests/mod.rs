@@ -7,6 +7,7 @@ mod expected;
 mod following;
 mod going;
 mod grounds;
+mod measuring;
 mod navigating;
 mod notes;
 mod opening;
@@ -14,7 +15,6 @@ mod pairs;
 mod panel;
 mod persistence;
 mod picture;
-mod readout;
 mod right_click;
 mod shelved;
 mod showing;
@@ -85,7 +85,7 @@ impl std::ops::DerefMut for Scene {
 const FOOT: f32 = 42.0;
 
 /// The window as the app draws it, but for what the app itself is under way with: the toolbar, the
-/// sidecar's problems, the capture with its panel, and the row at the foot. Of what is pressed,
+/// sidecar's problems, the capture with its panel, and the rows at the foot. Of what is pressed,
 /// only what saves the notes is done.
 fn window(
     menus: &mut Menus,
@@ -115,8 +115,7 @@ fn window(
     let layout = egui::Layout::left_to_right(egui::Align::Center);
     let foot = egui::UiBuilder::new().max_rect(body.foot).layout(layout);
     ui.scope_builder(foot, |ui| {
-        capture.times(ui, palette, body.plot.as_ref(), ui.available_width());
-        capture.clear_and_copy(ui);
+        capture.view_marks(ui, palette);
         if let Some(said) = capture.failure().or(capture.status_line()) {
             ui.label(said);
         }
@@ -186,14 +185,41 @@ impl Scene {
         scene
     }
 
-    /// Fixture `name` with the Measure tab open, A and B placed at `cursors`.
+    /// Fixture `name` with A and B placed at `cursors`, and the list of what is between them open.
     fn measured(name: &str, cursors: [i64; 2], size: egui::Vec2) -> Self {
         let mut scene = Self::open(fixture(name), None, size);
-        scene.tabs.show(Tab::Measure);
-        for tick in cursors {
-            scene.cursors.place_at(tick);
-        }
+        scene.place_cursors(cursors);
+        scene.list_cursors();
         scene
+    }
+
+    /// Opens the list A to B, once the graph shows its cursors.
+    fn list_cursors(&mut self) {
+        self.until("the view", |s| s.viewer_answered() && !s.viewer_busy());
+        self.shelf.open(Some(List::Cursors));
+        self.whole(vec![]);
+    }
+
+    /// The rows of the list A to B, as a reader hears them, no-break spaces as spaces.
+    fn measures(&mut self) -> Vec<String> {
+        let rows = self.seen().0.into_iter();
+        rows.filter(|n| n.role == egui::accesskit::Role::Row)
+            .map(|n| n.label.replace('\u{a0}', " "))
+            .collect()
+    }
+
+    /// Frames until the rows of the list A to B are `rows`.
+    #[track_caller]
+    fn measures_are(&mut self, rows: &[&str]) {
+        let t = Instant::now();
+        loop {
+            let now = self.measures();
+            if now == rows {
+                return;
+            }
+            assert!(t.elapsed() < HANGS, "{now:#?} for {rows:#?}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 
     /// A frame as the app draws one: what was written of a recording followed and the annotations'
@@ -631,23 +657,19 @@ impl Scene {
         *at(&self.whole(vec![]), "Height of SWCLK")
     }
 
-    /// Draws frames until every figure of the readout is read: Copy's text holds no "…", and
-    /// the viewer has answered. Gives that text's lines.
-    fn settled(&mut self) -> Vec<String> {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            self.whole(vec![]);
-            let lines = copied(self);
-            if !lines.iter().any(|l| l.contains(WAITING)) && !self.viewer.busy() {
-                return lines;
-            }
-            assert!(Instant::now() < deadline, "still reading: {lines:?}");
-            std::thread::sleep(Duration::from_millis(10));
+    /// Clicks `label`, and gives what that copied.
+    fn copies(&mut self, label: &str) -> Vec<String> {
+        let nodes = self.whole(vec![]);
+        let mut texts = vec![];
+        for events in click(at(&nodes, label).center()) {
+            let output = self.whole_output(events);
+            texts.extend(copy_texts(&output));
+            output.drop_without_applying_deltas();
         }
+        texts
     }
 
-    /// Clicks the middle of the plot, which places A and gives the plot the keys, and draws
-    /// until every figure is read.
+    /// Clicks the middle of the plot, which places A and gives the plot the keys.
     fn click_plot(&mut self) {
         let nodes = self.whole(vec![]);
         let (_, plot) = (nodes.iter())
@@ -655,7 +677,6 @@ impl Scene {
             .expect("the plot");
         self.click(plot.center());
         assert!(self.cursors.ticks()[0].is_some(), "the click placed A");
-        self.settled();
     }
 }
 
@@ -779,11 +800,6 @@ fn pressed_with(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
         repeat: false,
         modifiers,
     }
-}
-
-/// The text of what `frame` copies, one line each, as it stands after the last frame.
-fn copied(capture: &Capture) -> Vec<String> {
-    capture.copied().lines().map(str::to_owned).collect()
 }
 
 /// The lowest row's height handle: where the graph's foot is.

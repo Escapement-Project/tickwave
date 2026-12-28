@@ -898,8 +898,18 @@ pub struct Shown {
     /// bar made (`ShapeChange::Trimmed`), or that of every channel to the stretch from A to B
     /// (`ShapeChange::TrimmedAll`), until a channel moves or a cursor does.
     pub last_trim: Option<ShapeChange>,
+    /// Where each channel's row lies down the graph, as `rows` has them, in their order: a trace of
+    /// an overlaid row has that one, and a wire folded away under a decoder the decoder's first.
+    pub(crate) channels: Vec<(usize, egui::Rangef)>,
     /// Cursors A and B as drawn.
     pub(crate) marks: [Option<i64>; 2],
+    /// Where they are once their edge searches are done (`Cursors::resolved_ticks`), and whether
+    /// the reader drags one.
+    #[cfg_attr(
+        not(feature = "decode"),
+        expect(dead_code, reason = "a shelf reads them")
+    )]
+    pub(crate) cursors: ([Option<i64>; 2], bool),
     /// Where the rows a decode listed lie.
     #[cfg_attr(
         not(feature = "decode"),
@@ -930,6 +940,13 @@ pub struct Shown {
 }
 
 impl Shown {
+    /// Where the row that shows `channel` lies down the graph, as `rows` has them: its own, the one
+    /// it shares, or the first of the decoder it is folded away under.
+    pub fn row_of(&self, channel: usize) -> Option<egui::Rangef> {
+        let row = self.channels.iter().find(|(c, _)| *c == channel);
+        row.map(|(_, at)| *at)
+    }
+
     /// Forgets what a gesture did in the frame it was of.
     fn settle(&mut self) {
         self.reading = None;
@@ -973,7 +990,9 @@ impl Shown {
             goes: None,
             shape_change: None,
             last_trim: None,
+            channels: Vec::new(),
             marks: [None, None],
+            cursors: ([None, None], false),
             held: None,
             on_cursor: false,
             entered: None,
@@ -2142,6 +2161,12 @@ impl<'a> Graph<'a> {
         }
     }
 
+    /// `Shown::cursors`.
+    fn cursors_held(&self) -> ([Option<i64>; 2], bool) {
+        let cursors = self.cursors.as_ref();
+        cursors.map_or(([None, None], false), |c| (c.resolved_ticks(), c.moving()))
+    }
+
     /// What the time axis says of setting both.
     fn axis_sets(&self) -> &'static str {
         if self.drags { DRAG_SETS } else { AXIS_SETS }
@@ -3202,7 +3227,9 @@ impl Widget for Graph<'_> {
             shape_change: shape_change.or(beside.trimmed),
             held: held_rows,
             last_trim: memory.last_trim.as_ref().map(shaping::LastTrim::change),
+            channels: self.channel_rows(&layout),
             marks: ticks,
+            cursors: self.cursors_held(),
             on_cursor: on_cursor.is_some(),
             entered,
             persistence: None,
@@ -3301,6 +3328,27 @@ impl Graph<'_> {
         (layout.order.iter())
             .map(|&r| (channel(r), layout.row(r).y_range()))
             .collect()
+    }
+
+    /// Every channel shown and where its row lies, in the rows' order (`Shown::row_of`).
+    fn channel_rows(&self, layout: &Layout) -> Vec<(usize, egui::Rangef)> {
+        let mut channels = Vec::with_capacity(layout.order.len());
+        let mut block = None;
+        for &r in &layout.order {
+            let at = layout.row(r).y_range();
+            match r {
+                Row::Lane(k) => channels.push((self.lanes[k], at)),
+                Row::Trace(i) => {
+                    let of = |t: usize| self.trace_channels().nth(t);
+                    channels.extend(layout.row_traces(i).filter_map(of).map(|c| (c, at)));
+                }
+                Row::Held(k) => {
+                    let folded = self.folded_under(k, &mut block);
+                    channels.extend(folded.map(|c| (c, at)));
+                }
+            }
+        }
+        channels
     }
 
     /// What a picture of the graph shows of it: all but the grips' column and the bars', and at the

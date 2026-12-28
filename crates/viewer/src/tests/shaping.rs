@@ -403,10 +403,10 @@ fn a_right_click_on_a_row_does_what_the_list_does() {
     assert!(top(&seen, "Move digital_4_0,").is_some(), "{seen:?}");
 }
 
-/// Before Save, Measurements calls a channel by the name typed for it, as its row does: its own may
-/// be another row's new one.
+/// Before Save, the list A to B calls a channel by the name typed for it, as its row does: its own
+/// may be another row's new one.
 #[test]
-fn measurements_take_the_names_the_rows_show() {
+fn the_list_a_to_b_has_the_names_the_rows_show() {
     let (ctx, mut app) = shaped();
     let list = app.capture.as_mut().unwrap().stage.shaping_mut().unwrap();
     let names = [("analog_0", "analog_1"), ("analog_1", "VDD")];
@@ -416,15 +416,16 @@ fn measurements_take_the_names_the_rows_show() {
         .unwrap()
         .1;
     click(&mut app, &ctx, plot.center());
-    open_tab(&mut app, Tab::Measure);
-    run_until(&mut app, &ctx, SIZE, "the reading", |app| {
+    run_until(&mut app, &ctx, SIZE, "the cursor", |app| {
         app.capture.as_ref().unwrap().placed()[0].is_some()
     });
-    let mut table = nodes(&mut app, &ctx);
-    table.retain(|n| ["analog_0", "analog_1", "VDD"].contains(&n.value.as_str()));
-    table.sort_by(|m, n| m.rect.top().total_cmp(&n.rect.top()));
-    let mut said: Vec<&str> = table.iter().map(|n| n.value.as_str()).collect();
-    said.dedup();
+    open_list(&mut app, List::Cursors);
+    nodes(&mut app, &ctx);
+    let mut rows = nodes(&mut app, &ctx);
+    rows.retain(|n| n.role == egui::accesskit::Role::Row);
+    let said: Vec<&str> = (rows.iter())
+        .filter_map(|n| n.label.split(", ").next())
+        .collect();
     assert_eq!(said[..2], ["analog_1", "VDD"], "{said:?}");
 }
 
@@ -899,19 +900,12 @@ fn trimming(
     kept
 }
 
-/// Clear, off with nothing to clear, takes back the trim a bar just made, and the channel's Time in
-/// the list with it.
+/// Escape takes back the trim a bar just made, and the channel's Time in the list with it.
 #[test]
-fn clear_takes_back_the_trim_just_made() {
+fn escape_takes_back_the_trim_just_made() {
     const BAR: &str = "Start of what is kept of digital_4_0";
     let (ctx, mut app) = shaped();
     let c = channel(&app, "digital_4_0");
-    let clear = |app: &mut App| {
-        let nodes = nodes(app, &ctx);
-        let clear = node(&nodes, "Clear");
-        (clear.rect.center(), clear.off)
-    };
-    assert!(clear(&mut app).1, "nothing to clear");
     quiet(&mut app, &ctx);
     let bar = node(&nodes(&mut app, &ctx), BAR).rect.center();
     let button = |at, pressed| egui::Event::PointerButton {
@@ -930,14 +924,10 @@ fn clear_takes_back_the_trim_just_made() {
         frame(&mut app, &ctx, events, false, None).drop_without_applying_deltas();
     }
     assert!(shape(&app).keep(c).is_some());
-    let (at, off) = clear(&mut app);
-    assert!(!off);
-    crate::testing::click(at)
-        .into_iter()
-        .for_each(|e| frame(&mut app, &ctx, e, false, None).drop_without_applying_deltas());
+    let escape = super::menus::tapped(egui::Key::Escape, egui::Modifiers::NONE);
+    frame(&mut app, &ctx, escape, false, None).drop_without_applying_deltas();
     quiet(&mut app, &ctx);
     assert_eq!(shape(&app).keep(c), None);
-    assert!(clear(&mut app).1, "and nothing left to clear");
 }
 
 /// A trim bar's drag starts the decode again once, at its let-go, and its keys held once, at their

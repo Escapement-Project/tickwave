@@ -94,6 +94,8 @@ pub enum Lists {
     /// The decoder's of this id.
     Decoder(String),
     Notes,
+    /// What each channel does from A to B.
+    Cursors,
 }
 
 /// None for a tab that an older viewer had.
@@ -389,7 +391,7 @@ mod tests {
                 saved: vec![table("swd", 1.0 / 3.0)],
                 mine: vec![],
             }),
-            tab: Some(Tab::Measure),
+            tab: Some(Tab::Recording),
             lists: Some(Lists::Decoder("swd".into())),
             expected: vec![
                 Errors::Words("Parity \"odd\"".into()),

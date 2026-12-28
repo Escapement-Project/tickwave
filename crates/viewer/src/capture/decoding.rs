@@ -16,7 +16,6 @@ use escapement_tickwave_egui::{
 use super::annotating::Viewed;
 use crate::capture_list::Shaping;
 use crate::following::Copied;
-use crate::measurements;
 use crate::read;
 use crate::source::Source;
 
@@ -320,7 +319,10 @@ impl Decoding {
         if !self.record_shown {
             return;
         }
-        let height = measurements::row_height(ui, palette);
+        // The tallest there: its words, a figure or a control.
+        let height = (ui.text_style_height(&egui::TextStyle::Body))
+            .max(ui.fonts_mut(|fonts| fonts.row_height(&palette.figures)))
+            .max(ui.spacing().interact_size.y);
         let layout = egui::Layout::right_to_left(egui::Align::Center);
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), layout, |ui| {
             ui.set_min_size(egui::vec2(ui.available_width(), height));

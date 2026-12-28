@@ -14,7 +14,6 @@ use super::rows::Rows;
 use super::{Capture, Stage, bundled_hand};
 use crate::carry;
 use crate::left::{Changed, Errors, Leaving, Left, Lists};
-#[cfg(test)]
 use crate::side::Tab;
 
 pub const AS_SAVED: &str = "Reset the view to how it was saved";
@@ -234,10 +233,15 @@ impl Capture {
                 saved: self.decoding.saved.to_vec(),
                 mine: mine.to_tables(),
             }),
-            tab: self.tabs.open,
+            // The pairs aren't kept, and the panel opens as it was before them.
+            tab: match self.tabs.open {
+                Some(Tab::Pairs) => self.tab_before,
+                open => open,
+            },
             lists: match self.shelf.opened() {
                 Some(List::Decoder(id)) => Some(Lists::Decoder(id.clone())),
                 Some(List::Notes) => Some(Lists::Notes),
+                Some(List::Cursors) => Some(Lists::Cursors),
                 Some(List::Find | List::Errors) | None => None,
             },
             // Also those of a decoder that is gone, which may come back.
@@ -263,6 +267,7 @@ impl Capture {
         self.shelf.open(left.lists.clone().map(|list| match list {
             Lists::Decoder(id) => List::Decoder(id),
             Lists::Notes => List::Notes,
+            Lists::Cursors => List::Cursors,
         }));
         let expected = (left.expected.iter().cloned()).map(|e| match e {
             Errors::Words(words) => Expected::Words(words),

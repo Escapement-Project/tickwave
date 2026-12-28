@@ -1,7 +1,6 @@
-//! Every pair of edges like the one the cursors are on, in the Measure tab, in the web view's words
-//! (web/src/elements/pair-readout.ts): the rule they were found by, how many, the shortest, the
-//! median and the longest, how many a typed limit parts, and the edges in no pair. A figure takes
-//! the cursors to its pair, and ‹ and › go on from there.
+//! Every pair of edges like the one the cursors are on: the rule they were found by, how many, the
+//! shortest, the median and the longest, how many a typed limit parts, and the edges in no pair. A
+//! figure takes the cursors to its pair, and ‹ and › go on from there.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -151,11 +150,6 @@ impl EveryPair {
     /// The recording has grown: the pairs are read again.
     pub fn grew(&mut self) {
         self.read.grew();
-    }
-
-    /// Whether there are pairs to see, though more may be found yet.
-    pub fn shows(&self) -> bool {
-        self.shown.is_some()
     }
 
     /// Neither open nor asked for, with nothing still to be let go of.
@@ -330,7 +324,7 @@ impl EveryPair {
         Some(went)
     }
 
-    /// The answer's lines, as the web view's.
+    /// The answer's lines.
     fn lines(&self, reads: &Reads) -> Vec<Vec<Cell>> {
         let Some(ends) = self.ends else {
             return vec![];
@@ -448,7 +442,7 @@ impl EveryPair {
         out
     }
 
-    /// The lines as plain text, as the web's read.
+    /// The lines as plain text.
     pub fn text(&self, reads: &Reads) -> Vec<String> {
         let said = |c: Cell| match c {
             Cell::Words(t) | Cell::Name(t) | Cell::Within(t) | Cell::Figure(_, t) => Some(t),
