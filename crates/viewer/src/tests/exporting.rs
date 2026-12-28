@@ -1,4 +1,4 @@
-//! File → Export…: its form writes the channels shown and the time chosen as the import crate
+//! File → Export as VCD or sigrok…: its form writes the channels shown and the time chosen as the import crate
 //! writes them, says what the file lacks, and leaves nothing behind where it is stopped or fails.
 //! The tests write where `testing::set_save_to` says, under the name the form offers.
 
@@ -58,7 +58,7 @@ fn says(nodes: &[Node], words: &str) -> bool {
 
 fn open_form(app: &mut App, ctx: &Context) {
     press(app, ctx, "File");
-    press(app, ctx, "Export…");
+    press(app, ctx, "Export as VCD or sigrok…");
     quiet(app, ctx);
     assert!(app.exporting(), "the form");
 }
@@ -222,7 +222,7 @@ fn what_no_file_holds_yet_is_saved_first() {
     for (ctx, mut app) in [(ctx, shaped), (other, merge)] {
         press(&mut app, &ctx, "File");
         let (nodes, _) = drawn(&mut app, &ctx);
-        let entry = node(&nodes, "Export…");
+        let entry = node(&nodes, "Export as VCD or sigrok…");
         assert!(entry.off);
         let hover = vec![egui::Event::PointerMoved(entry.rect.center())];
         frame(&mut app, &ctx, hover, false, None).drop_without_applying_deltas();

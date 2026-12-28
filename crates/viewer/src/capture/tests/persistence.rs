@@ -302,7 +302,7 @@ fn the_flag_shows_a_table_or_says_the_sidecar_lacks_it() {
     );
 }
 
-/// Open annotations… over a capture showing a table keeps it where the new sidecar declares it,
+/// Open annotations from a file… over a capture showing a table keeps it where the new sidecar declares it,
 /// and shows the rows where it doesn't, saying why; a capture opened anew starts at the rows.
 /// The sidecar read again after an edit drops a table it no longer has, alike.
 #[test]

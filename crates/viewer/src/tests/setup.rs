@@ -154,7 +154,7 @@ fn the_file_menu_offers_a_setup_while_a_capture_is_shaped() {
     let offered = |app: &mut App| {
         press(app, &ctx, "File");
         let entry = (super::shaping::nodes(app, &ctx).into_iter())
-            .find(|n| n.label == "Use the setup of a recording…")
+            .find(|n| n.label == "Take names and decoders from a recording…")
             .expect("the entry");
         press(app, &ctx, "File");
         !entry.off
