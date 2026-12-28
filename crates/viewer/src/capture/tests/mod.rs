@@ -16,6 +16,7 @@ mod panel;
 mod persistence;
 mod picture;
 mod right_click;
+mod rising;
 mod shelved;
 mod showing;
 mod viewing;

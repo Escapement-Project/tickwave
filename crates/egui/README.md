@@ -971,7 +971,9 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
   cursors' flags opens it and shuts it (`Graph::cursor_tools`), and so does M. It shuts with the last cursor.
   An analog channel has its value at A and at B, the least, the greatest and the mean, with the charge or the
   energy where its unit has one. A digital one has its edges and rises, the shortest, median and longest
-  period, and the clock those make. With one cursor, it's what each channel reads there. A press on the least,
+  period, and the clock those make. A press on an analog channel's name shows under its row how long its rises
+  and its falls take from one level to another, 10 % and 90 % of its range there until the reader types
+  others, and that's read only once it's asked for. With one cursor, it's what each channel reads there. A press on the least,
   the greatest, the shortest or the longest asks you to show where that is, `Asks::window` the window and
   `Asks::channels` the rows, and a second press to go back, with `Asks::rows_back` for the rows. Every figure is
   read on a thread of its own, so a long capture doesn't hold up the plot, and Escape stops one that takes

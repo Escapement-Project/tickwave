@@ -384,6 +384,15 @@ trims you draw the channels with. `Asks::channels` has every row to show, where 
 `Writes::AboutPair` asks for a note on a pair, and `Cursors::place_on` puts the cursors on its edges. The present
 crate's `pairs` and `spread` have the words and the bars for a list of your own.
 
+In the native viewer, press an analog channel's name in the list from A to B to see how fast it rises and
+falls: how often, and the shortest, median and longest time. They're taken from 10 % to 90 % of its range there,
+or between two levels you type, such as "20 %" or "0.8 V", and counted as `tickwave measure --between` counts
+them. Press a time to see the slope it's of. Nothing is read for them until you ask, and Copy and Save take them
+too.
+
+For Rust hosts, the present crate's `levels` reads such a level and says which value it is on a channel, and
+`Lengths::first_of` in the look crate says where a time was first measured.
+
 For Rust hosts, `ViewState` has no `selection` or `select_mode` any more: `Cursors::stretch` is what's from
 A to B, `Cursors::place_a_at` and `place_b_at` set it, and a graph without `Graph::cursors` pans on a drag
 along its axis. `Graph::cursor_statistics` asks for the statistics that a selection had, `Graph::cursor_tools`

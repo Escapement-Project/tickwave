@@ -1904,6 +1904,7 @@ dependencies = [
  "escapement-tickwave-decoders",
  "escapement-tickwave-desktop",
  "escapement-tickwave-format",
+ "escapement-tickwave-look",
  "escapement-tickwave-present",
  "escapement-tickwave-view",
  "serde_json",

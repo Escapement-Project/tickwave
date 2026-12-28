@@ -4,7 +4,8 @@
 //! The figures are read off the frame, as the cursors move. The last ones stand while others are
 //! read, so that none of them flickers, and give way to an ellipsis once that takes long. While a
 //! cursor is dragged the frame belongs to the plot: what was read is taken in every other frame at
-//! most, and statistics, which may take every sample of the stretch, wait until it is let go.
+//! most, and what may take every sample of the stretch, the statistics and the times of rises and
+//! falls, waits until it is let go.
 
 mod ask;
 mod cells;
@@ -14,11 +15,13 @@ mod cycles;
 mod draw;
 mod go;
 mod read;
+mod slopes;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 
 use egui::{Rect, Ui};
+use escapement_tickwave_present::levels::Value;
 use escapement_tickwave_view::ChannelInfo;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{format_interval, format_rate};
@@ -73,6 +76,10 @@ struct Line {
     whole: Option<Whole>,
     read: Option<Got<Of, Read>>,
     totals: Option<Got<Cursors, Result<Totals, String>>>,
+    /// The levels its rises and falls are timed between, once asked for and known, or why there
+    /// are none.
+    levels: Option<Result<[Value; 2], String>>,
+    swings: Option<Got<slopes::Between, Result<slopes::Swings, String>>>,
     trace: Option<Got<(Range<i64>, u32), trace::Read>>,
     look: Option<Look>,
     cells: Vec<Cell>,
@@ -122,6 +129,10 @@ pub(super) struct Table {
     late: bool,
     /// The periods of wires are from fall to fall.
     falls: bool,
+    /// What is open under the rows, by the channel, and what is typed there.
+    asked: BTreeMap<usize, slopes::Asked>,
+    typing: Option<slopes::Typing>,
+    places: slopes::Places,
     lines: Vec<Line>,
     columns: Columns,
     /// What the columns were last widened for.
@@ -130,6 +141,7 @@ pub(super) struct Table {
     traced: u32,
     quick: Option<Job>,
     totals: Option<Job>,
+    slopes: Option<Job>,
     /// When the recording may be read again for what it has grown by.
     again: f64,
     /// The last frame took in what was read.
@@ -166,10 +178,14 @@ impl On<'_> {
 }
 
 impl Table {
-    /// One that is opened now: it takes the focus as it is first drawn, and counts periods as the
-    /// last did.
+    /// One that is opened now: it takes the focus as it is first drawn, counts periods as the last
+    /// did, and has its levels, though it times nothing yet.
     pub fn opening(was: &Self) -> Self {
+        let mut asked = was.asked.clone();
+        asked.values_mut().for_each(|asked| asked.open = false);
         Self {
+            of: was.of.clone(),
+            asked,
             falls: was.falls,
             view: draw::View::opening(),
             ..Self::default()
@@ -210,10 +226,14 @@ impl Table {
         let of = Some((id, moves));
         if self.of != of {
             let view = std::mem::take(&mut self.view);
+            let asked = std::mem::take(&mut self.asked);
+            // A channel moved in time still has its levels, and another recording has others.
+            let same = self.of.as_ref().is_some_and(|(was, _)| *was == id);
             let falls = self.falls;
             *self = Self {
                 of,
                 falls,
+                asked: if same { asked } else { BTreeMap::new() },
                 view,
                 ..Self::default()
             };
@@ -281,6 +301,8 @@ impl Table {
                 whole: None,
                 read: None,
                 totals: None,
+                levels: None,
+                swings: None,
                 trace: None,
                 look: None,
                 cells: Vec::new(),
@@ -305,7 +327,8 @@ impl Table {
             }
             return;
         }
-        let [quick, totals] = [self.quick.take(), self.totals.take()].map(|job| {
+        let jobs = [self.quick.take(), self.totals.take(), self.slopes.take()];
+        let [quick, totals, slopes] = jobs.map(|job| {
             let job = job?;
             let (parts, ended) = job.alone.take();
             self.took |= !parts.is_empty();
@@ -317,7 +340,7 @@ impl Table {
             }
             (!ended).then_some(job)
         });
-        (self.quick, self.totals) = (quick, totals);
+        (self.quick, self.totals, self.slopes) = (quick, totals, slopes);
     }
 
     fn put(&mut self, job: &Job, channel: usize, part: Part) {
@@ -335,6 +358,11 @@ impl Table {
             Part::Totals(is) => {
                 let of = job.ask.of.0;
                 line.totals = Some(Got { of, at, is });
+            }
+            Part::Swings(is) => {
+                let values = job.ask.swings.iter().find(|(c, _)| *c == channel);
+                let of = values.map(|(_, values)| (job.ask.of.0, *values));
+                line.swings = of.map(|of| Got { of, at, is });
             }
             Part::Trace(answer) => {
                 let (over, columns, _) = &job.ask.traces;
@@ -362,6 +390,9 @@ impl Table {
             let totals = Got::is_of(&line.totals, &of.0, job.at);
             let totals = missing(&job.ask.totals, totals);
             let trace = missing(traced, Got::is_of(&line.trace, &over, job.at));
+            let swings = job.ask.swings.iter().find(|(c, _)| *c == channel);
+            let swings =
+                swings.is_some_and(|(_, of_)| !Got::is_of(&line.swings, &(of.0, *of_), job.at));
             if whole {
                 self.put(job, channel, Part::Whole(Whole::default()));
             }
@@ -370,6 +401,9 @@ impl Table {
             }
             if totals {
                 self.put(job, channel, Part::Totals(Err(STOPPED.into())));
+            }
+            if swings {
+                self.put(job, channel, Part::Swings(Err(STOPPED.into())));
             }
             if trace {
                 self.put(job, channel, Part::Trace(None));
@@ -403,6 +437,7 @@ impl Table {
             line.cells = cells(c, (read, totals), (both, wanted.1), on.scene.timebase);
             line.note = note(c, read);
             line.stale = false;
+            self.lines[k].levels = self.leveled(&self.lines[k], c);
         }
         self.widen(ui, on);
     }
@@ -486,6 +521,8 @@ impl Table {
         let old = |job: &Job| job.ask.of != of && !self.moving;
         self.quick.take_if(|job| old(job));
         self.totals.take_if(|job| old(job) || self.moving);
+        let slopes = self.slopes.take();
+        self.slopes = slopes.filter(|job| !(old(job) || self.moving || self.otherwise(&job.ask)));
         let (grown, over) = (self.grown.1, self.over());
         let rests = now < self.again;
         // Read before the recording grew, it is read again at a rest.
@@ -495,6 +532,7 @@ impl Table {
             ..Ask::default()
         };
         let mut totals = quick.clone();
+        let mut slopes = quick.clone();
         for line in &self.lines {
             let wanted = line.of(of);
             if line.whole.is_none() {
@@ -517,9 +555,20 @@ impl Table {
                 if lacks(Got::is_of(&line.totals, &cursors, grown), was) {
                     totals.totals.push(line.channel);
                 }
+                if let Some(Ok(levels)) = &line.levels {
+                    let of = (cursors, levels.each_ref().map(|level| level.value));
+                    let was = line.swings.as_ref().is_some_and(|got| got.of == of);
+                    if lacks(Got::is_of(&line.swings, &of, grown), was) {
+                        slopes.swings.push((line.channel, of.1));
+                    }
+                }
             }
         }
-        for (job, ask) in [(&mut self.quick, quick), (&mut self.totals, totals)] {
+        for (job, ask) in [
+            (&mut self.quick, quick),
+            (&mut self.totals, totals),
+            (&mut self.slopes, slopes),
+        ] {
             if job.is_none() && !ask.is_empty() {
                 let alone = ask.start(on.viewer);
                 *job = Some(Job {
@@ -538,9 +587,19 @@ impl Table {
         }
     }
 
+    /// Whether `ask` is to time rises and falls that are timed no more, or between other levels.
+    fn otherwise(&self, ask: &Ask) -> bool {
+        let stands = |(channel, values): &(usize, [f64; 2])| {
+            let line = self.lines.iter().find(|line| line.channel == *channel);
+            let levels = line.and_then(|line| line.levels.as_ref()?.as_ref().ok());
+            levels.is_some_and(|levels| levels.each_ref().map(|level| level.value) == *values)
+        };
+        !ask.swings.iter().all(stands)
+    }
+
     /// Whether something is being read.
     fn reads(&self) -> bool {
-        self.quick.is_some() || self.totals.is_some()
+        self.quick.is_some() || self.totals.is_some() || self.slopes.is_some()
     }
 
     /// Whether the recording has grown since a figure was read.
@@ -557,6 +616,7 @@ impl Table {
             read.is_none()
                 || read != self.wanted(line)
                 || !line.wire && self.both() && totals != Some(self.at)
+                || self.opened(line) && line.swings(self.at).is_none()
         };
         (self.lines.iter().filter(waits).count(), self.lines.len())
     }
@@ -571,7 +631,8 @@ impl Table {
     pub fn stop(&mut self) -> bool {
         let stops = self.late && self.reads();
         if stops {
-            (self.quick, self.totals, self.stopped) = (None, None, true);
+            (self.quick, self.totals, self.slopes) = (None, None, None);
+            self.stopped = true;
             self.view.focus = true;
         }
         stops
@@ -633,7 +694,23 @@ impl Table {
             })
         });
         let rows: Vec<Row<'_>> = rows.flatten().collect();
-        Some(copy::table(&ends, &rows, self.falls))
+        let timed = self.lines.iter().flat_map(|line| {
+            let swings = line.swings(self.at).and_then(Result::ok);
+            let note = swings.map(slopes::untimed).unwrap_or_default().join("; ");
+            let each = self.swung(line, on.scene.timebase);
+            each.into_iter()
+                .map(move |cells| (line, cells, note.clone()))
+        });
+        let timed: Vec<_> = timed.collect();
+        let swings = timed.iter().map(|(line, cells, note)| Row {
+            name: on.scene.channel(line.channel),
+            channel: on.info(line),
+            cells,
+            note: note.clone(),
+            of: None,
+        });
+        let swings: Vec<Row<'_>> = swings.collect();
+        Some(copy::table(&ends, (&rows, self.falls), &swings))
     }
 }
 

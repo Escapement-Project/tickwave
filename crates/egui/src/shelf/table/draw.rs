@@ -7,14 +7,16 @@ use egui::{
     Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
     WidgetInfo, pos2, vec2,
 };
+use escapement_tickwave_present::levels::Level;
 use escapement_tickwave_view::scale::rounded;
 
 use super::cells::{COLUMNS, Cell, Goes, Read, said};
 use super::columns::{AFTER, ARROW, Fonts, PAD, width};
 use super::go::Place;
 use super::read::stretch;
-use super::{AROUND, Got, Line, Look, On, Table, Wants};
+use super::{AROUND, Got, Line, Look, On, Table, Wants, slopes};
 use crate::controls::region;
+use crate::draw::small_height;
 use crate::icons::{self, Mark};
 use crate::keyboard::keyboard_last;
 use crate::keys::{self, KEYS};
@@ -25,10 +27,12 @@ use crate::shelf::trace::step;
 use crate::shelf::{Did, List, SIDE, within};
 
 /// How tall a row is, and what a line under its name adds.
-const ROW: f32 = 26.0;
+pub(super) const ROW: f32 = 26.0;
 const NOTE: f32 = 14.0;
 /// How tall a figure to press is.
 const PRESSED: f32 = 22.0;
+/// The side of the slope that stands left of an analog channel's name.
+const SLOPE: f32 = 10.0;
 /// The room over and under the head's controls.
 const OVER: f32 = 4.0;
 /// The least width at which the head stands in one row.
@@ -64,10 +68,14 @@ pub(super) fn fonts(p: &Palette) -> Fonts {
     }
 }
 
-/// What the reader pressed in the table.
-enum Pressed {
+/// What the reader pressed in the table, by the row it is in.
+pub(super) enum Pressed {
     Figure(usize, Goes),
     Turn,
+    /// Opens the times of an analog channel's rises and falls, or shuts them.
+    Open(usize),
+    /// Set one of the two levels they are timed between.
+    Level((usize, usize), Level),
 }
 
 impl Table {
@@ -110,6 +118,14 @@ impl Table {
                 self.stale();
                 ui.ctx().request_repaint();
             }
+            Some(Pressed::Open(k)) => {
+                self.open(k);
+                ui.ctx().request_repaint();
+            }
+            Some(Pressed::Level(which, level)) => {
+                self.level(which, level);
+                ui.ctx().request_repaint();
+            }
             None => {}
         }
         from + tall + 2.0
@@ -135,6 +151,11 @@ impl Table {
                     _ => &between.longest,
                 };
                 place.clone().map(Place::At)
+            }
+            Goes::Swing { falls, which } => {
+                let swings = line.swings(self.at)?.ok()?;
+                let place = swings.ways[usize::from(falls)].place(which);
+                place.map(Place::At)
             }
         }
     }
@@ -235,7 +256,7 @@ impl Table {
             + self
                 .lines
                 .iter()
-                .map(|line| line.tall(self.both()))
+                .map(|line| self.row_tall(line))
                 .sum::<f32>()
     }
 
@@ -268,12 +289,10 @@ impl Table {
                 }
                 top += ROW;
             }
-            let row =
-                Rect::from_x_y_ranges(all.x_range(), top..=top + self.lines[k].tall(self.both()));
+            let tall = self.row_tall(&self.lines[k]);
+            let row = Rect::from_x_y_ranges(all.x_range(), top..=top + tall);
             top = row.bottom();
-            if let Some(goes) = self.row(ui, &paint, (row, k), on) {
-                pressed = Some(Pressed::Figure(k, goes));
-            }
+            pressed = self.row(ui, &paint, (row, k), on).or(pressed);
         }
         pressed
     }
@@ -313,14 +332,19 @@ impl Table {
         turned
     }
 
-    /// Draws row `k` in `row`. The figure pressed in it.
+    fn row_tall(&self, line: &Line) -> f32 {
+        let under = if self.opened(line) { slopes::TALL } else { 0.0 };
+        line.tall(self.both()) + under
+    }
+
+    /// Draws row `k` in `row`, with what is open under it. What was pressed in it.
     fn row(
         &mut self,
-        ui: &Ui,
+        ui: &mut Ui,
         paint: &Paint<'_>,
         (row, k): (Rect, usize),
         on: &On<'_>,
-    ) -> Option<Goes> {
+    ) -> Option<Pressed> {
         let line = &self.lines[k];
         let name = on.scene.channel(line.channel);
         let y = row.top() + ROW / 2.0;
@@ -343,7 +367,7 @@ impl Table {
                 Some(goes) => {
                     let on = self.going.is_at((line.channel, goes));
                     if paint.figure(ui, (at, id), (cell, goes, on)) {
-                        pressed = Some(goes);
+                        pressed = Some(Pressed::Figure(k, goes));
                     }
                 }
                 None => paint.cell(ui, (at, id), cell),
@@ -353,7 +377,15 @@ impl Table {
             return pressed;
         }
         paint.line(ui, row);
-        paint.name(ui, (row, id), (name, &line.note));
+        let own = row.with_max_y(row.top() + line.tall(self.both()));
+        let opened = self.opened(line);
+        let opens = (self.both() && !line.wire).then_some(opened);
+        if paint.name(ui, (own, id), (name, &line.note, opens)) {
+            pressed = Some(Pressed::Open(k));
+        }
+        if opened {
+            pressed = self.slopes(ui, paint, (own.bottom(), k), on).or(pressed);
+        }
         if self.both() {
             let from = paint.all.left() + self.columns.start(COLUMNS) + PAD - AFTER;
             let rect = row.with_min_x(from).with_max_y(row.bottom() - 1.0);
@@ -388,6 +420,14 @@ impl Table {
         if !late || over.as_ref() == Some(&of.0) {
             painter.extend(is.shapes(ui, rect, look, on.scene.timebase));
         }
+        if let (Some(Ok(levels)), Some(scale)) = (&line.levels, scale) {
+            for level in levels {
+                let y = small_height(rect, (scale.lo, scale.hi), level.value, paint.p);
+                let across = [pos2(rect.left(), y), pos2(rect.right(), y)];
+                let ink = Stroke::new(1.0, paint.p.ink_2);
+                painter.extend(egui::Shape::dashed_line(&across, ink, 4.0, 3.0));
+            }
+        }
     }
 }
 
@@ -408,18 +448,29 @@ fn shut(ui: &mut Ui, on: &On<'_>, did: &mut Did) {
 }
 
 /// What the rows are drawn with.
-struct Paint<'p> {
-    p: &'p Palette,
-    fonts: Fonts,
+pub(super) struct Paint<'p> {
+    pub p: &'p Palette,
+    pub fonts: Fonts,
     /// Where the whole table lies.
-    all: Rect,
+    pub all: Rect,
     /// Where the names stand, in sight however far it is scrolled.
     names: std::ops::Range<f32>,
     /// Draws right of them.
-    rest: Painter,
+    pub rest: Painter,
 }
 
-impl Paint<'_> {
+impl<'p> Paint<'p> {
+    /// One that draws where the names stand too.
+    pub fn over(&self, ui: &Ui) -> Paint<'p> {
+        Paint {
+            p: self.p,
+            fonts: fonts(self.p),
+            all: self.all,
+            names: self.names.clone(),
+            rest: ui.painter().clone(),
+        }
+    }
+
     fn line(&self, ui: &Ui, row: Rect) {
         let hair = Stroke::new(1.0, self.p.hair);
         (ui.painter()).hline(row.x_range(), row.bottom() - 0.5, hair);
@@ -436,21 +487,22 @@ impl Paint<'_> {
         cut
     }
 
-    /// The channel's name, and under it the `note` of what else there is to say of its row.
-    fn name(&self, ui: &Ui, (row, id): (Rect, Id), (name, note): (&str, &str)) {
+    /// The channel's name, and under it the `note` of what else there is to say of its row. Of one
+    /// that `opens`, whether it was pressed: what is under it shows, or doesn't.
+    fn name(
+        &self,
+        ui: &Ui,
+        (row, id): (Rect, Id),
+        (name, note, opens): (&str, &str, Option<bool>),
+    ) -> bool {
         let ground = Rect::from_x_y_ranges(self.names.start..=self.names.end, row.y_range());
         let ground = ground.with_max_y(row.bottom() - 1.0);
         ui.painter()
             .rect_filled(ground, 0.0, ui.visuals().panel_fill);
-        let names = Paint {
-            p: self.p,
-            fonts: fonts(self.p),
-            all: self.all,
-            names: self.names.clone(),
-            rest: ui.painter().clone(),
-        };
+        let names = self.over(ui);
         let y = row.top() + ROW / 2.0;
         let at = Rect::from_x_y_ranges(ground.left() + PAD..=ground.right(), y..=y);
+        let pressed = opens.is_some_and(|on| names.opens(ui, (ground, y, id), (name, on)));
         if names.cut(ui, name, (&self.fonts.names, self.p.ink), at) {
             let at = Rect::from_center_size(at.center(), vec2(at.width(), ROW));
             (ui.interact(at, id.with("name"), Sense::hover())).on_hover_text(name);
@@ -461,10 +513,40 @@ impl Paint<'_> {
             let painter = ui.painter();
             painter.text(at, Align2::LEFT_BOTTOM, note, small, self.p.ink_2);
         }
+        pressed
+    }
+
+    /// What stands left of the `name` in `ground`, and answers a press on either: a slope, for the
+    /// times of the channel's rises and falls. Whether it was pressed.
+    fn opens(&self, ui: &Ui, (ground, y, id): (Rect, f32, Id), (name, on): (&str, bool)) -> bool {
+        let wide = width(ui.painter(), name, &self.fonts.names).min(ground.width() - PAD);
+        let from = ground.left() + 1.0;
+        let rect = Rect::from_x_y_ranges(from..=ground.left() + PAD + wide + AFTER, y..=y);
+        let rect = rect.expand2(vec2(0.0, PRESSED / 2.0));
+        let r = self.press(ui, rect, id.with("opens"), on);
+        let ink = if on || r.hovered() {
+            self.p.ink
+        } else {
+            self.p.ink_2
+        };
+        icons::sized(
+            &self.rest,
+            (Mark::Slope, SLOPE),
+            pos2(ground.left() + PAD / 2.0 - 0.5, y),
+            ink,
+        );
+        let says = format!("Rise and fall times of {name}");
+        r.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &says));
+        let pressed = r.clicked();
+        r.on_hover_text(match on {
+            true => "Shut the rise and fall times".to_owned(),
+            false => says,
+        });
+        pressed
     }
 
     /// A figure at the right of `at`, or words that stand in the place of some.
-    fn cell(&self, ui: &Ui, (at, id): (Rect, (Id, usize)), cell: &Cell) {
+    pub fn cell(&self, ui: &Ui, (at, id): (Rect, (Id, usize)), cell: &Cell) {
         if !ui.is_rect_visible(at) {
             return;
         }
@@ -487,7 +569,7 @@ impl Paint<'_> {
     }
 
     /// What answers a press on what stands `wide` to the left of `at`.
-    fn button(
+    pub fn button(
         &self,
         ui: &Ui,
         (at, wide): (Pos2, f32),
@@ -496,12 +578,12 @@ impl Paint<'_> {
     ) -> Response {
         let size = vec2(wide + 2.0 * AFTER, PRESSED);
         let rect = Rect::from_center_size(at - vec2(wide / 2.0, 0.0), size);
-        let clip = self.rest.clip_rect();
-        let r = ui.interact(
-            rect.intersect(clip),
-            ui.unique_id().with(id),
-            Sense::click(),
-        );
+        self.press(ui, rect, ui.unique_id().with(id), on)
+    }
+
+    /// What answers a press in `rect`.
+    fn press(&self, ui: &Ui, rect: Rect, id: Id, on: bool) -> Response {
+        let r = ui.interact(rect.intersect(self.rest.clip_rect()), id, Sense::click());
         if r.hovered() || on {
             self.rest.rect_filled(rect, 4.0, self.p.wash);
         }
@@ -516,7 +598,7 @@ impl Paint<'_> {
     }
 
     /// A figure that a press goes to, or where it is `on`, back from. Whether it was pressed.
-    fn figure(
+    pub fn figure(
         &self,
         ui: &Ui,
         (at, id): (Rect, (Id, usize)),
@@ -530,12 +612,7 @@ impl Paint<'_> {
         let under = if on { self.p.ink } else { self.p.rule };
         let y = says.bottom() - 1.0;
         (self.rest).hline(says.x_range(), y, Stroke::new(1.0, under));
-        let what = match goes {
-            Goes::Least => "least value",
-            Goes::Greatest => "greatest value",
-            Goes::Shortest => "shortest period",
-            Goes::Longest => "longest period",
-        };
+        let what = goes.what();
         r.widget_info(|| {
             let says = format!("{}, the {what}", cell.says);
             WidgetInfo::selected(Role::Button, true, on, says)

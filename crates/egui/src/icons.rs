@@ -46,6 +46,8 @@ pub(super) enum Mark {
     Ruler,
     /// How long from edge to edge.
     Stopwatch,
+    /// How long a rise or a fall takes.
+    Slope,
     Scissors,
     /// What had no room.
     More,
@@ -199,6 +201,7 @@ fn strokes(mark: Mark) -> &'static [&'static [[f32; 2]]] {
         Mark::Bin => BIN,
         Mark::Ruler => RULER,
         Mark::Stopwatch => STOPWATCH,
+        Mark::Slope => &[&[[1.0, 13.0], [4.5, 13.0], [11.5, 3.0], [15.0, 3.0]]],
         Mark::Scissors => &[&[[5.4, 5.2], [13.0, 12.6]], &[[5.4, 10.8], [13.0, 3.4]]],
         Mark::More => &[],
         Mark::Order => &[

@@ -545,6 +545,13 @@ fn scene(place: Place, press: Press) -> Scene {
             }
             scene
         }
+        places::LEVEL => {
+            let mut scene = Scene::measuring();
+            scene.click(a(Role::Button, "Rise and fall times of V"));
+            scene.click(a(Role::TextInput, "Higher level of V"));
+            scene.send(Event::Text("80 %".into()));
+            scene
+        }
         // Its page, not at its start nor its end.
         HELP => {
             let mut scene = swd();
@@ -630,7 +637,7 @@ fn also(place: Place) -> &'static [Place] {
         places::SHELF => &[places::SHELF_ANY],
         // M too: it's there with a cursor placed.
         places::TABLE => &[places::SHELF, places::SHELF_ANY, places::VIEW],
-        places::FIND | places::LIMIT => &[places::SHELF],
+        places::FIND | places::LIMIT | places::LEVEL => &[places::SHELF],
         places::DRAG => &[places::GRIP],
         _ => &[],
     }
@@ -664,12 +671,13 @@ fn typed_in(place: Place, c: char) -> bool {
 }
 
 /// The places that are fields, which take what is typed in them.
-const FIELDS: [Place; 5] = [
+const FIELDS: [Place; 6] = [
     places::FIND,
     places::CHOICES,
     places::FORM,
     places::TIME,
     places::LIMIT,
+    places::LEVEL,
 ];
 
 /// Every key and character no table gives `place`.

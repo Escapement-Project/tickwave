@@ -263,6 +263,14 @@ impl Lengths {
         lengths
     }
 
+    /// Where the first of those that are `length` long begins, in the recording's ticks. None where
+    /// there is none, or where more than 65,536 differ and it can't be told from others.
+    pub fn first_of(&self, length: i64) -> Option<i64> {
+        let lengths = self.lengths();
+        let one = lengths.iter().find(|b| b.most >= length)?;
+        (one.least == length && one.most == length).then_some(one.first)
+    }
+
     /// What they come to, or None where there are none.
     pub fn figures(&self) -> Option<Figures> {
         let lengths = self.lengths();
@@ -305,6 +313,20 @@ impl Lengths {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_length_is_found_where_it_first_was() {
+        let mut lengths = Lengths::counting(3);
+        for (length, at) in [(5, 90), (5000, 70), (5001, 10), (5000, 40), (5, 100)] {
+            lengths.add(length, at);
+        }
+        let first = |lengths: &Lengths| [5, 5000, 5001, 4999].map(|l| lengths.first_of(l));
+        assert_eq!(first(&lengths), [Some(90), Some(40), Some(10), None]);
+        // Once too many differ, those that share a bucket aren't told apart.
+        lengths.add(9000, 0);
+        lengths.add(9001, 0);
+        assert_eq!(first(&lengths), [Some(90), None, None, None]);
+    }
 
     #[test]
     fn every_length_has_a_bucket_and_a_longer_one_no_earlier_bucket() {

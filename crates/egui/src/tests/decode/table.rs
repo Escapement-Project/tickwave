@@ -133,3 +133,42 @@ fn figures_counted_from_rises_dont_stand_under_falls() {
     gate.0.open();
     until(&mut h, "the falls", |h| wires(h, "\u{2026}") == 0);
 }
+
+/// Rises and falls take every sample, so none is read for them before the reader asks. Escape stops
+/// the reading as it does any other.
+#[test]
+fn rises_and_falls_are_read_while_they_are_asked_for() {
+    const OPENS: &str = "Rise and fall times of V";
+    let (mut h, gate) = listing(960_000);
+    until(&mut h, "the figures", |h| whole(h, "950"));
+    let timed = |h: &Harness<'_, Listing>| {
+        let rows = rows(h).into_iter();
+        rows.filter(|row| row.contains(" of V, "))
+            .collect::<Vec<_>>()
+    };
+    gate.0.close();
+    h.run_steps(20);
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(gate.0.holding(), 0, "nothing is read");
+    assert!(timed(&h).is_empty());
+
+    h.get_by_label(OPENS).click();
+    until(&mut h, "the reading", |_| gate.0.holding() > 0);
+    let waits = "\u{2026} of V, shortest \u{2026}, median \u{2026}, longest \u{2026}";
+    assert_eq!(timed(&h), [waits; 2]);
+    h.run_steps(3);
+    std::thread::sleep(Duration::from_millis(150));
+    h.get_by_role(Role::Region).focus();
+    h.run_steps(3);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(h.query_by_label("Read on").is_some());
+    gate.0.open();
+    h.run_steps(20);
+    assert_eq!(timed(&h), [waits; 2], "stopped");
+    h.get_by_label("Read on").click();
+    until(&mut h, "the times", |h| {
+        !timed(h).concat().contains('\u{2026}')
+    });
+    assert_eq!(timed(&h).len(), 2);
+}
