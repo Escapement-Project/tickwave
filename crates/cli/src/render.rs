@@ -15,7 +15,8 @@ use anyhow::{Context, Result, bail};
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_render::{Ask, Background, Colours, Decode, Scene, render_with};
+use escapement_tickwave_format::header::Header;
+use escapement_tickwave_render::{Ask, Background, Colours, Decode, Scene, Unfold, render_with};
 use escapement_tickwave_view::notes::{Pad, inset_window};
 use escapement_tickwave_view::persistence::Persistence;
 use escapement_tickwave_view::{Cache, Oversample, Recording};
@@ -26,7 +27,7 @@ use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::question::{digital, no_channel};
 use crate::sidecar::{self, Note, SidecarFiles};
-use crate::words::{complain, number_of};
+use crate::words::{complain, number_of, seconds};
 use crate::{RenderArgs, record};
 
 /// What the decoded blocks may hold, in bytes, as a view's cache.
@@ -467,6 +468,55 @@ fn drawn(
     Ok((channels, lengths))
 }
 
+/// `channels` over `window`, in the look `asked` for.
+fn plain(asked: &RenderArgs, size: Size, window: Range<i64>, channels: Vec<usize>) -> Ask {
+    size.apply(Ask::new(window, channels))
+        .background(asked.background.unwrap_or_default())
+        .oversample(asked.oversample)
+        .overlays(asked.no_overlays.then(Vec::new))
+        .values(match asked.values {
+            Values::Whole => escapement_tickwave_render::Values::Whole,
+            Values::Fit => escapement_tickwave_render::Values::Fit,
+        })
+}
+
+/// The decoders `asked` names to draw every row of, each an analysis that `decode` has.
+fn unfolded(asked: &[String], decode: Option<&Decode>) -> Result<Unfold> {
+    if asked.iter().any(|id| id == "all") {
+        return Ok(Unfold::All);
+    }
+    let has: Vec<&str> = decode.into_iter().flat_map(Decode::analyses).collect();
+    if let Some(id) = asked.iter().find(|id| !has.contains(&id.as_str())) {
+        match has.is_empty() {
+            true => bail!("--unfold {id}: nothing is decoded here; name a decoder with -d"),
+            false => bail!(
+                "--unfold {id}: no decoder here has that ID. Those there are: {}",
+                has.join(", ")
+            ),
+        }
+    }
+    Ok(Unfold::Only(asked.to_vec()))
+}
+
+/// `ask` with the cursors at the ticks `at`, which `window` has to show.
+fn marked(ask: Ask, at: &[i64], window: &Range<i64>, header: &Header) -> Result<Ask> {
+    if let Some(&out) = at.iter().find(|&&t| t < window.start || t > window.end) {
+        let said = |t| seconds(t, header);
+        bail!(
+            "--cursor: {} is outside the window, which goes from {} to {}",
+            said(out),
+            said(window.start),
+            said(window.end)
+        );
+    }
+    Ok(match *at {
+        [] => ask,
+        [a] => ask.cursors(a, None),
+        [a, b] => ask.cursors(a, Some(b)),
+        _ => bail!("--cursor marks one time or two, A and B"),
+    })
+}
+
 /// Runs `tickwave render`.
 pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
     // `-` is standard output, as no -o is.
@@ -588,7 +638,7 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
     let names: Vec<String> = channels.iter().map(name).collect();
     // Ctrl-C ends the process, before anything is written: the image goes out whole once drawn.
     let cancel = AtomicBool::new(false);
-    // One decode draws the tracks and finds the decoded item a window is asked over.
+    // One decode draws the rows and finds the decoded item a window is asked over.
     let mut decode = match &window {
         Window::Given(window, _) => Decode::bind(&rec, registry, Some(window), None)?,
         Window::Decoded { id, .. } => Decode::bind(&rec, registry, None, Some(id))?,
@@ -612,20 +662,20 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
     for stop in decode.iter().flat_map(|d| d.stops(window.end)) {
         warn!("{}: {stop}", path.display());
     }
-    let ask = size
-        .apply(Ask::new(window.clone(), channels))
-        .background(asked.background.unwrap_or_default())
-        .oversample(asked.oversample)
+    let ask = plain(&asked, size, window.clone(), channels)
         .lengths(lengths)
-        .overlays(asked.no_overlays.then(Vec::new))
-        .values(match asked.values {
-            Values::Whole => escapement_tickwave_render::Values::Whole,
-            Values::Fit => escapement_tickwave_render::Values::Fit,
-        });
+        .unfold(unfolded(&asked.unfold, decode.as_ref())?);
     let ask = match (over, &asked.annotation) {
         (Some(s), Some(id)) => ask.annotation(id, s.start, s.end),
         _ => ask,
     };
+    let cursors = asked.cursors.iter().map(|at| {
+        at.of(&footer.header, "--cursor", |id| {
+            sidecar::note(path, &mut file, &footer, given, id)
+        })
+    });
+    let cursors = cursors.collect::<Result<Vec<_>>>()?;
+    let ask = marked(ask, &cursors, &window, &footer.header)?;
     let bars = Bars::default();
     let scene = render_with(&rec, &ask, decode, &cancel, &|row, done, total| {
         bars.tell(&names, row, done, total)
