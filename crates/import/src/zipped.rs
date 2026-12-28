@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::ops::Range;
 use std::sync::Arc;
 
 use rc_zip::error::FormatError;
@@ -206,13 +207,24 @@ pub(crate) fn data_start(
     Ok(at + 30 + length(26) + length(28))
 }
 
-/// Where the directory of the zip in `data` starts: its end record's place less the directory's
+/// Whether the local header of `entry`, which `data_start` has found, names it as the directory
+/// does.
+pub(crate) fn named_alike(input: &dyn Input, entry: &rc_zip::parse::Entry) -> bool {
+    let (at, name) = (entry.header_offset, entry.name.as_bytes());
+    let mut length = [0; 2];
+    input.read_at(at + 26, &mut length);
+    let mut local = vec![0; usize::from(u16::from_le_bytes(length))];
+    local.len() == name.len() && fill(input, at + 30, &mut local) == name.len() && local == name
+}
+
+/// Where the directory of the zip in `input` starts: its end record's place less the directory's
 /// size, as rc-zip finds it, so data before the zip counts. A zip64 directory, whose size the end
 /// record doesn't hold, is taken to start at the end record.
-pub(crate) fn directory_start(data: &[u8], archive: &Archive) -> u64 {
-    let size = archive.size().min(data.len() as u64);
-    let tail = &data[size.saturating_sub(65 * 1024) as usize..size as usize];
-    let Some(end) = EndOfCentralDirectoryRecord::find_in_block(tail) else {
+pub(crate) fn directory_start(input: &dyn Input, archive: &Archive) -> u64 {
+    let size = archive.size().min(input.size());
+    let mut tail = vec![0; size.min(65 * 1024) as usize];
+    input.read_at(size - tail.len() as u64, &mut tail);
+    let Some(end) = EndOfCentralDirectoryRecord::find_in_block(&tail) else {
         return size;
     };
     let at = size - tail.len() as u64 + end.offset;
@@ -222,11 +234,21 @@ pub(crate) fn directory_start(data: &[u8], archive: &Archive) -> u64 {
     }
 }
 
-/// Whether `gap` holds a local file header's signature with room for its fixed part.
-pub(crate) fn holds_local_header(gap: &[u8]) -> bool {
-    gap.windows(4)
-        .enumerate()
-        .any(|(at, w)| w == b"PK\x03\x04" && at + 30 <= gap.len())
+/// Whether the bytes `gap` hold a local file header's signature with room for its fixed part.
+pub(crate) fn holds_local_header(input: &dyn Input, gap: Range<u64>) -> bool {
+    let mut buf = vec![0; 1 << 16];
+    let mut at = gap.start;
+    // Past the last signature that has the room.
+    let end = gap.end.saturating_sub(26);
+    while at + 4 <= end {
+        let n = fill(input, at, &mut buf[..(end - at).min(1 << 16) as usize]);
+        if buf[..n].windows(4).any(|w| w == b"PK\x03\x04") {
+            return true;
+        }
+        // The next piece takes the last three bytes again, where one may have begun.
+        at += (n as u64).max(4) - 3;
+    }
+    false
 }
 
 /// The method's name, as `Error::Method` says it.
@@ -347,6 +369,29 @@ impl Zipped {
                 }
                 Err(e) => return Err(e.into()),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A signature anywhere in a gap longer than a piece of it, between two pieces too, as long as
+    /// a header's fixed part has room after it.
+    #[test]
+    fn a_local_header_is_found_wherever_the_gap_holds_it() {
+        let gap = 7..150_007_u64;
+        let piece = 1 << 16;
+        let near = |at: u64| at - 5..at + 5;
+        let places = (near(gap.start).chain(near(gap.start + piece)))
+            .chain(near(gap.start + 2 * piece))
+            .chain(gap.end - 35..gap.end - 3);
+        for at in places {
+            let mut file = vec![0; 150_100];
+            file[at as usize..][..4].copy_from_slice(b"PK\x03\x04");
+            let room = gap.start <= at && at + 30 <= gap.end;
+            assert_eq!(holds_local_header(&file, gap.clone()), room, "at {at}");
         }
     }
 }

@@ -11,7 +11,7 @@ use escapement_tickwave_format::model::{ChannelData, Recording};
 
 use crate::convert::{self, Converted, Progress, Settings, select};
 use crate::csv;
-use crate::input::{self, Input, Open, in_order, read_all};
+use crate::input::{self, Input, Open, in_order};
 use crate::merge::Note;
 use crate::saleae::{self, SampleRate};
 use crate::sigrok::{self, Skipped};
@@ -270,7 +270,7 @@ impl Capture {
                 described
             }
             Self::Sigrok { name, input } => {
-                Described::of_session(&sigrok::Session::read(read_all(&**input), name)?)
+                Described::of_session(&sigrok::Session::read(Arc::clone(input), name)?)
             }
             Self::Vcd { name, input } => {
                 let take = vcd::Take::Counts;
@@ -289,7 +289,7 @@ impl Capture {
             _ if !all => (self.describe()?, None),
             Self::Saleae(_) => (self.describe()?, None),
             Self::Sigrok { name, input } => {
-                let session = sigrok::Session::read(read_all(&**input), name)?;
+                let session = sigrok::Session::read(Arc::clone(input), name)?;
                 let described = Described::of_session(&session);
                 (described, Some(Box::new(move || Ok(session.recording()))))
             }
@@ -393,7 +393,7 @@ impl Capture {
                 Box::new(move || Ok(export.recording()))
             }
             Self::Sigrok { name, input } => {
-                let session = sigrok::Session::read(read_all(&**input), name)?;
+                let session = sigrok::Session::read(Arc::clone(input), name)?;
                 Box::new(move || select(session.recording(), channels))
             }
             Self::Vcd { name, input } => {

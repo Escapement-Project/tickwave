@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
-use std::io::{self, Read};
+use std::io::{self, BufReader, Read};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -24,7 +24,7 @@ use escapement_tickwave_format::model::{
 use ini::{Ini, ParseOption};
 use rc_zip::parse::{Archive, Method};
 
-use crate::input::Input;
+use crate::input::{self, Input};
 use crate::zipped::{self, Unzipping};
 
 /// A recording read from a source, and what the reader left out of it.
@@ -70,27 +70,34 @@ const BLOCK: usize = 1 << 16;
 /// Logic stream bytes a digital channel's iterator reads at a time.
 const CHUNK: usize = 1 << 12;
 
+/// The least of a stored member read from the file at once. In the browser each read is a call out
+/// of WASM.
+const AT_ONCE: usize = 1 << 16;
+
 /// The most a `version` or `metadata` member decompresses to.
 const SMALL: u64 = 1 << 20;
 
 /// Reads a session file.
 pub fn read(path: &Path) -> Result<Import, Error> {
-    let bytes = std::fs::read(path)?;
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    read_bytes(bytes, &name)
+    read_with(input::map(path)?, &name, Scan::for_unit)
 }
 
 /// Reads a session file held in memory. `file_name` goes into the recording's source.
 pub fn read_bytes(bytes: impl Into<Arc<[u8]>>, file_name: &str) -> Result<Import, Error> {
-    read_with(bytes.into(), file_name, Scan::for_unit)
+    read_with(Arc::new(bytes.into()), file_name, Scan::for_unit)
 }
 
-/// `read_bytes`, the logic stream scanned as `scan` picks for its unitsize.
-fn read_with(data: Arc<[u8]>, file_name: &str, scan: fn(usize) -> Scan) -> Result<Import, Error> {
-    let session = Session::read_with(data, file_name, scan)?;
+/// A session file's import, the logic stream scanned as `scan` picks for its unitsize.
+fn read_with(
+    input: Arc<dyn Input>,
+    file_name: &str,
+    scan: fn(usize) -> Scan,
+) -> Result<Import, Error> {
+    let session = Session::read_with(input, file_name, scan)?;
     Ok(Import {
         recording: session.recording(),
         skipped: session.skipped,
@@ -103,10 +110,10 @@ pub(crate) fn is_session(zip: &rc_zip::parse::Archive) -> bool {
     holds("version") && holds("metadata")
 }
 
-/// A session file read through and checked once. It holds the archive, which every channel of
-/// every recording it gives decompresses again.
+/// A session file read through and checked once. Every channel of every recording it gives
+/// decompresses its part of the archive again.
 pub struct Session {
-    data: Arc<[u8]>,
+    input: Arc<dyn Input>,
     timebase: Ratio,
     length: i64,
     digital: Vec<Probe>,
@@ -129,21 +136,22 @@ struct Probe {
 }
 
 impl Session {
-    /// Reads a session file held in memory. `file_name` goes into the recording's source.
-    pub fn read(bytes: impl Into<Arc<[u8]>>, file_name: &str) -> Result<Self, Error> {
-        Self::read_with(bytes.into(), file_name, Scan::for_unit)
+    /// Reads a session file. `file_name` goes into the recording's source.
+    pub fn read(input: Arc<dyn Input>, file_name: &str) -> Result<Self, Error> {
+        Self::read_with(input, file_name, Scan::for_unit)
     }
 
-    fn read_with(data: Arc<[u8]>, file_name: &str, scan: fn(usize) -> Scan) -> Result<Self, Error> {
-        let archive = zipped::directory(&data)?;
+    fn read_with(
+        input: Arc<dyn Input>,
+        file_name: &str,
+        scan: fn(usize) -> Scan,
+    ) -> Result<Self, Error> {
+        let archive = zipped::directory(&*input)?;
         let entries: Vec<_> = archive.entries().cloned().collect();
-        consistent(&data, &archive, &entries)?;
+        consistent(&*input, &archive, &entries)?;
 
-        let mut members = HashMap::new();
-        for (index, entry) in entries.iter().enumerate() {
-            members.insert(entry.name.clone(), index);
-        }
-        let input: Arc<dyn Input> = Arc::new(Arc::clone(&data));
+        let names = entries.iter().map(|e| e.name.clone());
+        let members: HashMap<String, usize> = names.zip(0..).collect();
         let archive = Members {
             input: &input,
             entries: &entries,
@@ -166,9 +174,7 @@ impl Session {
             .map_err(|_| invalid("metadata is not UTF-8, which libsigrok's GKeyFile requires"))?;
         let meta = Metadata::parse(&metadata)?;
 
-        let rate = meta
-            .samplerate
-            .ok_or_else(|| invalid("metadata has no samplerate"))?;
+        let rate = (meta.samplerate).ok_or_else(|| invalid("metadata has no samplerate"))?;
         let timebase = Ratio::integer(rate).ok_or_else(|| invalid("a samplerate of 0 Hz"))?;
         let logic_stream = match &meta.logic {
             Some(logic) => {
@@ -269,7 +275,7 @@ impl Session {
                 ..Source::new(SourceFormat::SigrokSr, timebase)
             },
             skipped,
-            data,
+            input,
         })
     }
 
@@ -295,7 +301,7 @@ impl Session {
                     tick: 0,
                 }),
                 None => Box::new(BitEdges {
-                    reader: StreamReader::new(&self.data, &p.stream),
+                    reader: StreamReader::new(&self.input, &p.stream),
                     unit: p.unit as u64,
                     mask: 1 << (p.bit % 8),
                     level: p.first,
@@ -322,7 +328,7 @@ impl Session {
         let analog = self.analog.iter().map(|(name, stream)| {
             let count = stream.bytes / 4;
             let samples = Values {
-                reader: StreamReader::new(&self.data, stream),
+                reader: StreamReader::new(&self.input, stream),
                 remaining: count,
                 buf: vec![0; BLOCK * 4],
                 pos: 0,
@@ -419,7 +425,11 @@ impl Members<'_> {
 /// `validate_header_consistency` did: repeated names, a member without its local header or
 /// whose local header names it otherwise, members that overlap each other or the directory, and
 /// local headers the directory leaves out.
-fn consistent(data: &[u8], archive: &Archive, entries: &[rc_zip::Entry]) -> Result<(), Error> {
+fn consistent(
+    input: &dyn Input,
+    archive: &Archive,
+    entries: &[rc_zip::Entry],
+) -> Result<(), Error> {
     let header = |what: &str| invalid(format!("not a readable zip archive: {what}"));
     let mut names = HashSet::new();
     if !entries.iter().all(|e| names.insert(&e.name)) {
@@ -428,13 +438,10 @@ fn consistent(data: &[u8], archive: &Archive, entries: &[rc_zip::Entry]) -> Resu
     let mut ranges = Vec::with_capacity(entries.len());
     let utf8 = archive.encoding() == rc_zip::encoding::Encoding::Utf8;
     for entry in entries {
-        let start = zipped::data_start(&data, entry)?;
-        let at = entry.header_offset as usize;
-        let length = u16::from_le_bytes([data[at + 26], data[at + 27]]) as usize;
-        let local = data.get(at + 30..at + 30 + length);
+        let start = zipped::data_start(input, entry)?;
         // A name in another encoding is compared as the directory's bytes only where it is ASCII.
         let comparable = utf8 || entry.name.is_ascii();
-        if comparable && local != Some(entry.name.as_bytes()) {
+        if comparable && !zipped::named_alike(input, entry) {
             return Err(header("a member's local header names it otherwise"));
         }
         let end = (start.checked_add(entry.compressed_size))
@@ -442,16 +449,14 @@ fn consistent(data: &[u8], archive: &Archive, entries: &[rc_zip::Entry]) -> Resu
         ranges.push(entry.header_offset..end);
     }
     ranges.sort_unstable_by_key(|r| (r.start, r.end));
-    let directory = zipped::directory_start(data, archive);
+    let directory = zipped::directory_start(input, archive);
     if ranges.iter().any(|r| r.end > directory) || ranges.windows(2).any(|w| w[0].end > w[1].start)
     {
         return Err(header("members overlap"));
     }
     let mut from = 0;
     for range in ranges.iter().chain([&(directory..directory)]) {
-        if range.start > from
-            && zipped::holds_local_header(&data[from as usize..range.start as usize])
-        {
+        if range.start > from && zipped::holds_local_header(input, from..range.start) {
             return Err(header(
                 "it holds a local file header its directory leaves out",
             ));
@@ -529,7 +534,7 @@ fn stream_members(members: &HashMap<String, usize>, base: &str) -> Result<Vec<us
 #[derive(Clone)]
 enum Member {
     /// Stored, at `start..start + size` in the session file.
-    Stored { start: usize, size: usize },
+    Stored { start: u64, size: u64 },
     /// Deflated: unzipped again through rc-zip.
     Deflated(rc_zip::Entry),
 }
@@ -579,11 +584,7 @@ fn check_stream(
                     )));
                 }
                 let start = zipped::data_start(&**archive.input, entry)?;
-                Member::Stored {
-                    start: usize::try_from(start)
-                        .map_err(|_| fail("offset too large".to_owned()))?,
-                    size: usize::try_from(held).map_err(|_| fail("too large".to_owned()))?,
-                }
+                Member::Stored { start, size: held }
             }
             Method::Deflate => Member::Deflated(entry.clone()),
             other => {
@@ -1116,32 +1117,32 @@ impl LogicScan {
 
 /// A member's stored bytes.
 struct Raw {
-    data: Arc<[u8]>,
-    pos: usize,
-    end: usize,
+    input: Arc<dyn Input>,
+    at: u64,
+    end: u64,
 }
 
 impl Read for Raw {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = buf.len().min(self.end - self.pos);
-        buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
-        self.pos += n;
+        let n = (self.end - self.at).min(buf.len() as u64) as usize;
+        self.input.read_at(self.at, &mut buf[..n]);
+        self.at += n as u64;
         Ok(n)
     }
 }
 
 /// A stream's members decompressed one after another.
 struct StreamReader {
-    data: Arc<[u8]>,
+    input: Arc<dyn Input>,
     stream: Arc<Stream>,
     next: usize,
     current: Option<Box<dyn Read + Send>>,
 }
 
 impl StreamReader {
-    fn new(data: &Arc<[u8]>, stream: &Arc<Stream>) -> Self {
+    fn new(input: &Arc<dyn Input>, stream: &Arc<Stream>) -> Self {
         Self {
-            data: Arc::clone(data),
+            input: Arc::clone(input),
             stream: Arc::clone(stream),
             next: 0,
             current: None,
@@ -1164,15 +1165,15 @@ impl Read for StreamReader {
             };
             self.next += 1;
             self.current = Some(match member {
-                Member::Stored { start, size } => Box::new(Raw {
-                    data: Arc::clone(&self.data),
-                    pos: *start,
-                    end: start + size,
-                }),
-                Member::Deflated(entry) => {
-                    let input: Arc<dyn Input> = Arc::new(Arc::clone(&self.data));
-                    Box::new(Unzipping::new(input, entry))
-                }
+                Member::Stored { start, size } => Box::new(BufReader::with_capacity(
+                    AT_ONCE,
+                    Raw {
+                        input: Arc::clone(&self.input),
+                        at: *start,
+                        end: start + size,
+                    },
+                )),
+                Member::Deflated(entry) => Box::new(Unzipping::new(Arc::clone(&self.input), entry)),
             });
         }
     }
@@ -1760,7 +1761,7 @@ mod tests {
         let every: Vec<u32> = (1..=88).collect();
         files.push(("88 names".into(), wide(11, &every)));
         for (name, bytes) in files {
-            let data: Arc<[u8]> = bytes.into();
+            let data: Arc<dyn Input> = Arc::new(bytes);
             let held = described(read_with(Arc::clone(&data), "f.sr", Scan::for_unit).unwrap());
             let bytewise = described(read_with(Arc::clone(&data), "f.sr", Scan::cramped).unwrap());
             PER_SAMPLE.set(true);

@@ -940,9 +940,11 @@ long as its level is unknown. A signal that was unknown at any time was left out
 every bus, which often left nothing to convert. Files from GHDL and from `fst2vcd` convert too, and
 so do sigrok's with a space in a channel's name.
 
-A Saleae export converts where a digital channel paused, with a gap there, and where an analog channel
-was downsampled. sigrok sessions and VCD files convert faster. For Rust hosts, `sigrok::Session` and
-`vcd::Dump` read a file once for all of a conversion's passes, and `vcd::read_from` takes any `Read`.
+A Saleae export converts where a digital channel paused, with a gap there, and where an analog
+channel was downsampled. sigrok sessions and VCD files convert faster, and a sigrok session takes
+less memory by more than the size of its file. For Rust hosts, `sigrok::Session` and `vcd::Dump`
+read a file once for all of a conversion's passes, and `vcd::read_from` takes any `Read`.
+`input::read_all` is gone.
 
 The native viewer's editor opens a sidecar from a later version whose `measure` holds a key it
 doesn't know, and keeps the key when you save. It changes only the fields you change too. An
