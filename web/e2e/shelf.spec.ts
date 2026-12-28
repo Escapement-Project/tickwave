@@ -298,7 +298,7 @@ test("the errors are in groups by their words, the largest first; one pressed li
   await expect.poll(() => entries(view), { timeout: 20_000 }).toContain("20 errors");
   await openList(view, "errors");
   await expect(count(view)).toHaveText("all 20");
-  const chips = list(view).locator(".chip");
+  const chips = list(view).locator(".chip .narrows");
   await expect(chips).toHaveText(["Framing error17", "Parity wrong3"]);
   await chips.nth(1).click();
   await expect(count(view)).toHaveText("3 of 20 Show all");

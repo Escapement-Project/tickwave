@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { answered, holdable } from "./held-decode.ts";
 import { rowMiddle, traceMiddle } from "./rows.ts";
-import { fromMenu, menuButton, menuItems } from "./menus.ts";
+import { fromItemMenu, itemMenu, menuButton, menuItems } from "./menus.ts";
 import { details, entry, inHead, openList, risen, rows, shelf } from "./shelf.ts";
 import type { LaneAnswer } from "../src/decode/protocol.ts";
 
@@ -87,7 +87,7 @@ async function picked(view: Locator): Promise<{ citation: string; kind: string; 
 
 const canvasTop = (view: Locator) => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.getBoundingClientRect().top);
 
-test("a click on a box shows its item in the shelf, its row in sight over it; its copies take the citation and all of it", async ({ page }) => {
+test("a click on a box shows its item in the shelf, its row in sight over it; its menu copies its value, its citation and all of it", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   const panel = details(view);
   await expect(shelf(view)).toBeHidden();
@@ -97,7 +97,7 @@ test("a click on a box shows its item in the shelf, its row in sight over it; it
   // A press on what still rises has Playwright scroll the page.
   await risen(view);
   await expect(panel.locator(".heading")).toHaveText(READ_LABEL);
-  const citation = (await panel.locator(".citation").textContent())!;
+  const { citation } = await picked(view);
   expect(citation).toMatch(/^wire\/transfer\/\d+$/);
   // The rows scroll only as far as shows the one pressed, and go back once the shelf shuts.
   const sight = () => view.evaluate((v, middle) => {
@@ -110,12 +110,11 @@ test("a click on a box shows its item in the shelf, its row in sight over it; it
   expect(await view.evaluate((v) => v.shadowRoot!.querySelector<HTMLElement>(".viewer")!.offsetHeight)).toBeLessThanOrEqual(540);
   expect(await win(view)).toEqual(READ);
   expect(await item(view)).toMatchObject({ citation, label: READ_LABEL });
-  await fromMenu(view, "selected", "Copy the citation");
-  await fromMenu(view, "selected", "Copy as text");
+  for (const what of ["Copy its value", "Copy the citation", "Copy as text"]) await fromItemMenu(view, what);
   const copied = await seen<string>(page, "copied");
-  expect(copied[0]).toBe(citation);
-  expect(copied[1].split("\n")).toContain(citation);
-  expect(copied[1].split("\n")[0]).toBe(READ_LABEL);
+  expect(copied.slice(0, 2)).toEqual([READ_LABEL, citation]);
+  expect(copied[2].split("\n")).toContain(citation);
+  expect(copied[2].split("\n")[0]).toBe(READ_LABEL);
   await panel.getByRole("button", { name: "Shut" }).click();
   await expect(shelf(view)).toBeHidden();
   expect(await canvasTop(view)).toBe(top);
@@ -291,12 +290,12 @@ test("a reader and a link select the item they name: a transfer's ADIv5 access, 
   await clickTrack(page, view, 8_000);
   const transfer = await picked(view);
   expect(transfer.citation).toMatch(/^wire\/transfer\//);
-  const reader = view.locator(".details .links button.link.whole");
+  const reader = view.locator(".linked button.link").filter({ hasText: "ADIv5" });
   await expect(reader).toHaveCount(1);
   await expect(reader).toHaveText(/^read as .+ \(ADIv5, its /);
   await reader.click();
   await expect.poll(async () => (await item(view))?.citation).toMatch(/^adi\//);
-  const link = view.locator(".details .links button.link").filter({ has: page.locator(`[title="${transfer.citation}"]`) });
+  const link = view.locator(`.linked button.link[title="${transfer.citation}"]`);
   await expect(link).toHaveText(`the SWD transfer ${transfer.label}`);
   await expect(link).toHaveText(/^the SWD transfer (Read|Write) (AP|DP) 0x[0-9A-F]{2}: OK/);
   await link.click();
@@ -306,7 +305,7 @@ test("a reader and a link select the item they name: a transfer's ADIv5 access, 
   await settled(view);
   await view.evaluate((v) => void ((v as unknown as { selectedItem: string }).selectedItem = "adi/ap-read/48015758"));
   await expect.poll(async () => (await item(view))?.citation).toBe("adi/ap-read/48015758");
-  await view.locator(".details .links button.link").filter({ has: page.locator('[title="adi/dp-write/2152"]') }).click();
+  await view.locator('.linked button.link[title="adi/dp-write/2152"]').click();
   await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000 }).toBe("adi/dp-write/2152");
   const w = await win(view);
   expect(w.start).toBeLessThanOrEqual(2152);
@@ -343,7 +342,7 @@ test("an item picked ahead of the pass names the write that chose its bank once 
   const read = "adi/ap-read/9109900";
   await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), read);
   await expect.poll(async () => (await item(view))?.citation).toBe(read);
-  const bank = view.locator(".details .links button.link").filter({ has: page.locator('[title="adi/dp-write/2152"]') });
+  const bank = view.locator('.linked button.link[title="adi/dp-write/2152"]');
   expect(await bank.count(), "decoded on its own, the window knows no write 9 ms back").toBe(0);
   await expect(bank).toHaveCount(1, { timeout: 40_000 });
   expect(await over(), "the pass is over").toBe(false);
@@ -357,10 +356,10 @@ test("an item panned off screen stays in the details, and previous and next go o
     const view = await open(page, `src=${RECORD}&window=380561000%20380576000`);
     await view.evaluate((v) => void ((v as unknown as { selectedItem: string }).selectedItem = "wire/wait/380563955"));
     await expect.poll(async () => (await item(view))?.citation).toBe("wire/wait/380563955");
-    const heading = await view.locator(".details .heading").textContent();
+    const heading = await details(view).locator(".heading").textContent();
     await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(388_000_000, 388_015_000));
     await settled(view);
-    await expect(view.locator(".details .heading")).toHaveText(heading!);
+    await expect(details(view).locator(".heading")).toHaveText(heading!);
     await view.locator(`.steps .${button}`).click();
     await expect.poll(async () => (await item(view))?.citation, { timeout: 20_000 }).not.toBe("wire/wait/380563955");
     expect((await item(view))?.citation).toBe(to);
@@ -389,11 +388,11 @@ test("selectedItem set to a citation selects it, moving the plot there; one nami
   await expect.poll(async () => (await seen(page, "items")).length).toBe(items + 2);
   expect((await seen(page, "items")).at(-1)).toBeNull();
   expect(await item(view)).toBeNull();
-  await expect(view.locator(".details .note")).toHaveText('nowire/transfer/1: its analysis "nowire" isn\'t decoded');
+  await expect(details(view).locator(".why")).toHaveText('nowire/transfer/1: its analysis "nowire" isn\'t decoded');
   await set("wire/transfer/2");
   await expect.poll(async () => (await seen(page, "items")).length, { timeout: 20_000 }).toBe(items + 3);
   expect((await seen(page, "items")).at(-1)).toBeNull();
-  await expect(view.locator(".details .note")).toHaveText(/^wire\/transfer\/2: missing, /);
+  await expect(details(view).locator(".why")).toHaveText(/^wire\/transfer\/2: missing, /);
   await set(null);
   expect(await item(view)).toBeNull();
 });
@@ -411,7 +410,7 @@ test("selectedItem set before the view's decode binds selects the item once it h
   await closed.evaluate((v) => ((v as unknown as { open: boolean }).open = true));
   await expect.poll(async () => (await item(closed))?.citation, { timeout: 20_000 }).toBe(citation);
   await expect(details(closed)).toBeVisible();
-  await expect(closed.locator(".details .heading")).toHaveText(READ_LABEL);
+  await expect(details(closed).locator(".heading")).toHaveText(READ_LABEL);
 });
 
 test("decoders says where each analysis's result comes from, and tickwave-decode fires as the view binds and as the pass finishes", async ({ page }) => {
@@ -548,7 +547,7 @@ async function citeFirst(page: Page, citation: string, strip: boolean): Promise<
 /** The item selected once the citation settles, or the shelf's note on why none is: read at once,
  * as a selection made between two reads takes the note away and a wait for it would never end. */
 const citedOrWhy = (view: Locator) =>
-  view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation ?? v.shadowRoot!.querySelector(".details .note")?.textContent ?? null);
+  view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation ?? v.shadowRoot!.querySelector(".card:not(.kept) .why")?.textContent ?? null);
 
 test.describe("a citation on a view about 240 px wide", () => {
   test.use({ viewport: { width: 390, height: 900 } });
@@ -573,9 +572,8 @@ test.describe("a citation on a view about 240 px wide", () => {
     expect(lane.skipped).toBe(false);
     expect(lane.items).toBeUndefined();
     expect(lane.density!.rows[0].counts.some((n) => n > 0)).toBe(true);
-    await expect(view.locator(".details .heading")).toHaveText("Read DP 0x0C: OK, 0x344B7F40");
-    await expect(view.locator(".details .citation")).toHaveText(citation);
-    await expect(view.locator(".details")).toContainText("complete");
+    await expect(details(view).locator(".heading")).toHaveText("Read DP 0x0C: OK, 0x344B7F40");
+    await expect(details(view).locator(".cell").first()).toBeVisible();
   });
 
   test("answered first for 1000 points, the view follows the narrower window the decode answers then, and selects the item", async ({ page }) => {
@@ -590,7 +588,7 @@ test.describe("a citation on a view about 240 px wide", () => {
   test("a citation is asked with the view's width; an anchor with no item is missing once the window the decode answers stops changing", async ({ page }) => {
     await citeFirst(page, "wire/transfer/2", false);
     const view = await open(page, "src=fixtures/swd-long.record.tickwave");
-    await expect(view.locator(".details .note")).toHaveText(/^wire\/transfer\/2: missing, /, { timeout: 20_000 });
+    await expect(details(view).locator(".why")).toHaveText(/^wire\/transfer\/2: missing, /, { timeout: 20_000 });
     await settled(view);
     // The first answer's window, shown and decoded, then the same window again: no third.
     const cites = await page.evaluate(() => (window as unknown as { cites: (number | null)[] }).cites);
@@ -848,7 +846,7 @@ test("Enter on the plot selects the decoded item under cursor A, placing A at th
   await expect.poll(() => cursorsOf(view)).toEqual({ a: 377_120_000, b: null });
   const first = await picked(view);
   expect(first.label).toBe(READ_LABEL);
-  await expect(view.locator(".details .heading")).toHaveText(READ_LABEL);
+  await expect(details(view).locator(".heading")).toHaveText(READ_LABEL);
   // Shift+Enter places cursor B there, the selection kept.
   await plot.focus();
   await page.keyboard.press("Shift+Enter");
@@ -892,7 +890,7 @@ test("Enter on the plot selects the decoded item under cursor A, placing A at th
   expect(w.end - w.start < 523_583_100 && w.start <= 377_120_000 && 377_120_000 < w.end, JSON.stringify(w)).toBe(true);
 });
 
-test("Enter on next steps item to item, the focus staying on next; an answer equal to the one shown leaves an opened part open", async ({ page }) => {
+test("Enter on next steps item to item, the focus staying on next; an answer equal to the one shown leaves an opened sequence open", async ({ page }) => {
   const view = await open(page, `src=fixtures/swd-long.record.tickwave&window=20000000%2020060000`);
   await clickTrack(page, view, 20_030_000);
   const starts = [(await picked(view)).start];
@@ -904,17 +902,18 @@ test("Enter on next steps item to item, the focus staying on next; an answer equ
     await settled(view);
     expect(await active(view)).toMatch(/^next:/);
   }
-  // The same item again: its answer equal, the details stay as they are, the part opened open.
-  const part = view.locator(".details details.part").first();
-  await part.locator("summary").click();
-  await expect(part).toHaveAttribute("open", "");
-  await view.evaluate((v) => ((window as unknown as { shown: unknown }).shown = v.shadowRoot!.querySelector(".details .heading")));
+  // The same item again: its answer equal, the card stays as it is, the sequence opened open.
+  const card = details(view);
+  const whole = card.locator(".cell[aria-expanded=false]").first();
+  await whole.click();
+  await expect(card.locator(".elements")).toBeVisible();
+  await view.evaluate((v) => ((window as unknown as { shown: unknown }).shown = v.shadowRoot!.querySelector(".card:not(.kept) .elements")));
   await setItem(view, (await item(view))!.citation);
   await expect.poll(async () => (await seen(page, "items")).length).toBe(5);
   await settled(view);
   await page.waitForTimeout(300);
-  await expect(part).toHaveAttribute("open", "");
-  expect(await view.evaluate((v) => v.shadowRoot!.querySelector(".details .heading") === (window as unknown as { shown: unknown }).shown)).toBe(true);
+  await expect(card.locator(".elements")).toBeVisible();
+  expect(await view.evaluate((v) => v.shadowRoot!.querySelector(".card:not(.kept) .elements") === (window as unknown as { shown: unknown }).shown)).toBe(true);
 });
 
 test("an item longer than the window is fitted with a quarter of its length either side", async ({ page }) => {
@@ -934,7 +933,7 @@ test("an item longer than the window is fitted with a quarter of its length eith
   expect(w.end).toBeCloseTo(next.end + quarter, -1);
 });
 
-test("Zoom to it, in the menu of what is selected, fits the window to the selected item, a quarter of its length either side, where its box shows its fullest label", async ({ page }) => {
+test("Zoom to it, in the menu of what is selected, and a press on its start, fits the window to the selected item, a quarter of its length either side, where its box shows its fullest label", async ({ page }) => {
   await page.addInitScript(() => {
     const w = window as unknown as { drawn: Set<string> };
     w.drawn = new Set();
@@ -947,17 +946,22 @@ test("Zoom to it, in the menu of what is selected, fits the window to the select
   // 16 ms of the capture: the read's box is under a pixel wide, with no label.
   const view = await open(page, `src=${RECORD}&window=376000000%20392000000`);
   await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), "wire/transfer/377095057");
-  await expect(view.locator(".details .heading")).toHaveText(READ_LABEL);
+  await expect(details(view).locator(".heading")).toHaveText(READ_LABEL);
   await settled(view);
   const drawn = () => page.evaluate(() => [...(window as unknown as { drawn: Set<string> }).drawn]);
   expect(await drawn()).not.toContain(READ_LABEL);
   const it = await closedItem(view);
-  await fromMenu(view, "selected", "Zoom to it");
-  await settled(view);
   const quarter = (it.end - it.start) / 4;
-  const w = await win(view);
-  expect(w.start).toBeCloseTo(it.start - quarter, -1);
-  expect(w.end).toBeCloseTo(it.end + quarter, -1);
+  const wide = await win(view);
+  for (const zoom of [() => fromItemMenu(view, /^Zoom to it/), () => details(view).getByRole("button", { name: /^377\.\d+\sms$/ }).click()]) {
+    await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), wide);
+    await settled(view);
+    await zoom();
+    await settled(view);
+    const w = await win(view);
+    expect(w.start).toBeCloseTo(it.start - quarter, -1);
+    expect(w.end).toBeCloseTo(it.end + quarter, -1);
+  }
   await expect.poll(drawn).toContain(READ_LABEL);
 });
 
@@ -966,8 +970,7 @@ test("a double click on an item's box zooms to it, a quarter of its length eithe
   await clickTrack(page, view, 377_120_000);
   const it = await picked(view);
   expect(it.label).toBe(READ_LABEL);
-  await expect(menuItems(view, "selected")).toHaveCount(0);
-  await menuButton(view, "selected").click();
+  await itemMenu(view);
   await expect(view.getByRole("menuitem", { name: /^Zoom to it/ })).toContainText("double-click");
   await page.keyboard.press("Escape");
   // Playwright may have scrolled the page to a button that was still rising into its place.
@@ -1034,7 +1037,7 @@ test("Shift-drag on the plot selects a span, as a drag on the time axis does, th
   expect(await view.locator(".plot").getAttribute("aria-label")).toContain("Shift-drag on the plot");
 });
 
-test("every ⋯ menu opens from its button by the arrows, moves by them, takes an item with Enter, and Escape closes it, giving the focus back to its button; each item names its key", async ({ page }) => {
+test("the ⋯ menu opens from its button by the arrows, moves by them, takes an item with Enter, and Escape closes it, giving the focus back to its button; each item names its key", async ({ page }) => {
   const view = await open(page, `src=${RECORD}&window=${READ.start}%20${READ.end}`);
   await clickTrack(page, view, 377_120_000);
   await picked(view);
@@ -1044,7 +1047,6 @@ test("every ⋯ menu opens from its button by the arrows, moves by them, takes a
   });
   for (const [place, first, last, name] of [
     ["toolbar", "Zoom in", "Add decoder…", "More for the view"],
-    ["selected", "Copy the citation", "Zoom to it", "More for the selected item"],
   ] as const) {
     const button = menuButton(view, place);
     await expect(button).toHaveAccessibleName(name);
@@ -1102,8 +1104,8 @@ test.describe("at 390, every menu", () => {
     await menuButton(view, "toolbar").click();
     await inside('[part~="toolbar-menu"]');
     await page.keyboard.press("Escape");
-    await menuButton(view, "selected").click();
-    await inside('[part~="selected-menu"]');
+    await itemMenu(view);
+    await inside('[part~="context-menu"]');
   });
 });
 
@@ -1286,7 +1288,7 @@ async function heldAnswer(page: Page, answer: () => void) {
     w.drawsBefore = w.draws;
     w.changed = [];
     w.itemBefore = (v as unknown as { selectedItem: unknown }).selectedItem;
-    new MutationObserver((m) => w.changed.push(...m.map((r) => r.target))).observe(v.shadowRoot!.querySelector(".details")!, { subtree: true, childList: true, characterData: true, attributes: true });
+    new MutationObserver((m) => w.changed.push(...m.map((r) => r.target))).observe(v.shadowRoot!.querySelector(".card:not(.kept)")!, { subtree: true, childList: true, characterData: true, attributes: true });
   });
   await page.evaluate(answer);
   await page.evaluate(() => document.dispatchEvent(new Event("release")));
@@ -1307,8 +1309,8 @@ test("an open selection's answer that shows what the last did draws, changes and
 
 test("an open selection's answer with other words changes those alone, and draws no frame", async ({ page }) => {
   const { view, pending, after } = await heldAnswer(page, () => void (document.body.dataset.status = "end not yet known, still decoding"));
-  expect(after).toEqual({ draws: 0, changed: ["body"], sameItem: false });
-  await expect(view.locator(".details .status")).toHaveText("end not yet known, still decoding");
+  expect(after).toEqual({ draws: 0, changed: ["prose"], sameItem: false });
+  await expect(details(view).locator(".status")).toHaveText("end not yet known, still decoding");
   expect(await seen(page, "items")).toEqual([pending]);
 });
 
@@ -1318,7 +1320,7 @@ test("a gap leaves a pending selection without an end, another event or more rea
   for (const by of [100, 200]) {
     await view.evaluate((v, w) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(w.start, w.end), { ...READ, end: READ.end + by });
     await settled(view);
-    await expect(view.locator(".details .cut > span:first-child")).toHaveText("end not recorded (gap)");
+    await expect(details(view).locator(".status")).toHaveText("end not recorded (gap)");
     await expect(page.locator("body")).toHaveAttribute("data-polls", "1");
     expect(await item(view)).toEqual(pending);
     expect(await seen(page, "items")).toEqual([pending]);

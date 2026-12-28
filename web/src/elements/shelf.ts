@@ -7,7 +7,7 @@ import type { ViewDecode } from "../decode/tracks.ts";
 import { sameKey } from "../render/decoded.ts";
 import { DRAG_PX } from "./base.ts";
 import type { Beside } from "./beside.ts";
-import { Details, DETAILS_CSS, type DetailsHost, type NoteShown } from "./details.ts";
+import { Card, CARD_CSS, type CardHost, type NoteShown } from "./card.ts";
 import { el } from "./dom.ts";
 import { Foot, FOOT_CSS, type Entry } from "./foot.ts";
 import { decoderIcon, ICON_CSS } from "./icons.ts";
@@ -27,17 +27,22 @@ const SEEN = 90;
 const STEP = 27;
 
 /** What the shelf asks of its view, besides what its list and its details do. */
-export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<DetailsHost, "analysis" | "shut" | "toList"> {
+export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "analysis" | "canStep" | "pin" | "place" | "rest" | "shut" | "step" | "toList"> {
   /** The recording's length as a time reads, at its finest step. */
   widestTime(): string | null;
   /** The recording, for what stands beside each of the list's rows. */
   beside(): Beside | null;
+  /** Shows the item's or the note's neighbour in its row, whether it can, and the note's place. */
+  step(which: "previous" | "next"): void;
+  canStep(which: "previous" | "next"): boolean;
+  notePlace(): readonly [number, number] | null;
   /** The entry for the readout, by what is set: null while nothing is. */
   marksName(): string | null;
   /** Whether a reader can write notes here, so the foot counts them before there are any. */
   mayWrite(): boolean;
   /** Whether more notes than those read may be in the recording. */
   partial(): boolean;
+  copy(text: string): void;
   /** Nothing is selected any more, neither an item nor a note. */
   letGo(): void;
   /** Makes the change `make` to what stands over the foot: the rows stay where they are, and
@@ -57,10 +62,10 @@ export const SHELF_CSS = `
 .shelf[hidden], .shelf > [hidden] { display: none; }
 @keyframes shelf-rise { from { transform: translateY(24px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .shelf { animation: none; } }
-.shelf > .list, .shelf > .details { flex: 1 1 0; }
+.shelf > .list { flex: 1 1 0; }
 .shelf.both > .list { flex: none; width: clamp(600px, 47%, 900px); }
 .shelf.both.marks > .list { width: clamp(660px, 52%, 960px); }
-.shelf.both > .details { border-left: 1px solid var(--hair, GrayText); }
+.shelf.both > .card { border-left: 1px solid var(--hair, GrayText); }
 .shelf > .pull { position: absolute; left: 50%; top: -6px; width: 80px; height: 11px; margin-left: -40px; z-index: 3; cursor: ns-resize; touch-action: none; }
 .shelf > .pull::after { content: ""; position: absolute; left: 22px; right: 22px; top: 4px; height: 3px; border-radius: 2px; background: var(--rule, GrayText); }
 .shelf > .pull:hover::after, .shelf > .pull:focus-visible::after { background: var(--ink, CanvasText); }
@@ -70,14 +75,20 @@ export const SHELF_CSS = `
 .narrow > .shelf > .pull { top: 0; height: 24px; width: 140px; margin-left: -70px; }
 .narrow > .shelf > .pull::after { left: 48px; right: 48px; top: 6px; height: 4px; }
 @media print { .shelf { display: none; } }
-${FOOT_CSS}${ICON_CSS}${LIST_CSS}${DETAILS_CSS}${MANY_CSS}`;
+${FOOT_CSS}${ICON_CSS}${LIST_CSS}${CARD_CSS}${MANY_CSS}`;
 
 export class Shelf {
   readonly el = el("div", "shelf");
   readonly foot: Foot;
   readonly #host: ShelfHost;
   readonly #list: List;
-  readonly #details: Details;
+  readonly #card: Card;
+  /** The one kept beside it, and what the reader keeps: the item selected, or one before it. */
+  readonly #kept: Card;
+  #pinned: Selected | null = null;
+  /** The last item that was in the list open: N and P go on from there where it has left it, as one
+   * just marked as expected does. */
+  #listedItem: string | null = null;
   readonly #pull = el("div", "pull");
   readonly #lists: ListsHost;
   readonly #readout: HTMLElement;
@@ -89,6 +100,7 @@ export class Shelf {
   /** Where there is room for one of them alone, whether that is what is selected. */
   #front: "list" | "details" = "list";
   #wide = true;
+  #narrow = false;
   /** The view's width, and its height where its page gives it one. */
   #view: readonly [number, number | null] = [0, null];
   /** The height the reader dragged it to; the tallest it has stood since it opened, in a view this
@@ -127,14 +139,30 @@ export class Shelf {
       shut: () => this.shutList(),
       copy: (text) => host.copy(text),
       marked: () => host.marked(),
+      placed: () => {
+        if (this.#list.place) this.#listedItem = this.#card.citation;
+        this.#card.steps();
+      },
       fail: (e) => host.fail(e),
     });
-    this.#details = new Details({
+    const card: CardHost = {
       ...host,
-      go: (at) => host.go(at),
       analysis: (k) => {
         const a = host.decode()?.analyses?.analyses[k];
         return a ? { icon: decoderIcon(a.decoder, a.reads !== null), name: a.label } : { icon: "stack", name: "" };
+      },
+      step: (which) => this.step(which === "next" ? 1 : -1),
+      canStep: (which) => this.#canStep(which),
+      place: () => this.#list.place ?? (this.noted ? host.notePlace() : null),
+      rest: (at) => {
+        const s = host.selected();
+        const a = s && host.decode()?.analyses?.analyses[s.analysis];
+        if (a) this.openList(`decoder ${a.id}`);
+        if (a && at?.start != null) this.#list.aim(at.start);
+      },
+      pin: () => {
+        const s = this.#card.selected;
+        this.kept = this.#pinned?.citation === s?.citation ? null : s;
       },
       shut: () => this.shutDetails(),
       toList: () => {
@@ -142,17 +170,31 @@ export class Shelf {
         this.#stand(null);
         this.#list.focus();
       },
-    });
+    };
+    this.#card = new Card(card);
+    this.#kept = new Card({
+      ...card,
+      step() {},
+      canStep: () => false,
+      place: () => null,
+      light() {},
+      pin: () => {
+        this.kept = null;
+        this.#card.el.focus({ preventScroll: true });
+      },
+    }, true);
     this.el.id = "shelf";
     this.el.setAttribute("part", "shelf");
     this.el.hidden = true;
-    this.el.append(this.#pull, this.#list.el, this.#details.el);
+    this.el.append(this.#pull, this.#list.el, this.#card.el, this.#kept.el);
     this.#listenPull();
-    this.#details.el.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      e.preventDefault();
-      host.back();
-    });
+    for (const { el: one } of [this.#card, this.#kept]) {
+      one.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        e.preventDefault();
+        host.back();
+      });
+    }
     new ResizeObserver(() => host.sized()).observe(this.el);
   }
 
@@ -167,7 +209,7 @@ export class Shelf {
   }
 
   get noted(): boolean {
-    return this.#details.noted;
+    return this.#card.noted;
   }
 
   /** The list open, by its key. */
@@ -192,7 +234,7 @@ export class Shelf {
 
   /** Whether the reader sees note `id` in it. */
   showsNote(id: string): boolean {
-    return this.#detailed && !this.#details.el.hidden && this.#details.shows(id);
+    return this.#detailed && !this.#card.el.hidden && this.#card.shows(id);
   }
 
   /** An entry of the foot was pressed: its list opens, or shuts where it is the one in sight. */
@@ -220,6 +262,7 @@ export class Shelf {
     this.#open = null;
     this.#front = "details";
     this.#stand(pressed, () => this.#list.open(null));
+    this.#card.steps();
     this.foots();
     if (focused) (this.foot.button(key) ?? this.foot.el.querySelector("button"))?.focus({ preventScroll: true });
   }
@@ -260,30 +303,51 @@ export class Shelf {
   /** The item selected, in full, or why there is none: either opens the details. With `instead`, the
    * item comes in place of the note shown. */
   setSelected(s: Selected | null, why: string | null = null, instead = false): void {
-    const d = this.#details;
-    const another = s !== null && s.citation !== d.citation;
-    if (instead) d.setNote(null);
-    d.setSelected(s, why);
+    const c = this.#card;
+    const another = s !== null && s.citation !== c.citation;
+    if (another || instead) this.#list.leaves();
+    if (instead) c.setNote(null);
+    c.setSelected(s, why);
     if (s !== null || why !== null) {
       if (another || instead || why !== null) this.#front = "details";
       this.#detailed = true;
-    } else this.#detailed &&= d.full;
-    this.#stand(null);
+    } else this.#detailed &&= c.full;
+    this.#keep();
     this.#list.selectionMoved();
   }
 
   /** The note shown on the plot, which stands in the selected item's place, or none. */
   setNote(n: NoteShown | null): void {
-    this.#details.setNote(n);
-    this.#detailed &&= this.#details.full;
-    this.#stand(null);
-    this.#details.steps();
+    if (n !== null && !this.#card.shows(n.id)) this.#list.leaves();
+    this.#card.setNote(n);
+    this.#detailed &&= this.#card.full;
+    this.#keep();
+    this.#card.steps();
     this.#list.selectionMoved();
+  }
+
+  /** The item the reader keeps a card of, which may be read again. */
+  get kept(): Selected | null {
+    return this.#pinned;
+  }
+
+  set kept(s: Selected | null) {
+    this.#pinned = s;
+    this.#keep();
+  }
+
+  /** The card the reader keeps stands beside another item's, or alone where none is selected. */
+  #keep(): void {
+    const kept = this.#pinned;
+    const beside = kept !== null && kept.citation !== this.#card.selected?.citation;
+    if (beside) this.#kept.setSelected(kept, null);
+    this.#card.pinned = kept !== null && !beside;
+    this.#stand(null);
   }
 
   /** Opens what is selected, as a press on a note does. */
   openDetails(): void {
-    if (!this.#details.full) return;
+    if (!this.#card.full) return;
     this.#detailed = true;
     this.#front = "details";
     this.#stand(null);
@@ -293,7 +357,7 @@ export class Shelf {
   shutDetails(): void {
     this.#detailed = false;
     this.#front = "list";
-    this.#details.close();
+    this.#card.empty();
     this.#stand(null, () => this.#host.letGo());
     if (this.#open !== null) this.#list.focus();
     else this.#host.back();
@@ -301,7 +365,9 @@ export class Shelf {
 
   shut(): void {
     if (this.#open !== null) this.shutList();
+    this.#pinned = null;
     if (this.#detailed) this.shutDetails();
+    else this.#keep();
   }
 
   /** Nothing stands in it, nor will as it did: another recording. */
@@ -311,7 +377,9 @@ export class Shelf {
     this.#front = "list";
     this.#set = null;
     this.#parted = false;
-    this.#details.empty();
+    this.#pinned = null;
+    this.#card.empty();
+    this.#keep();
     this.#stand(null, () => this.#list.open(null));
     this.#sources.clear();
     this.foot.reset();
@@ -322,10 +390,12 @@ export class Shelf {
    * over from a part that gives its place to the other. */
   #stand(pressed: HTMLElement | null, make: () => void = () => {}): void {
     const listed = this.#open !== null;
-    const both = this.#wide && listed && this.#detailed;
-    const list = listed && (both || !this.#detailed || (!this.#wide && this.#front === "list"));
-    const details = this.#detailed && (both || !list);
-    const now = [list, details, listed, this.#open === "marks"].join();
+    const pinned = this.#pinned !== null && this.#pinned.citation !== this.#card.selected?.citation && !this.#narrow;
+    const cards = this.#detailed || pinned;
+    const both = this.#wide && listed && cards;
+    const list = listed && (both || !cards || (!this.#wide && this.#front === "list"));
+    const details = cards && (both || !list);
+    const now = [list, details, this.#detailed, pinned, listed, this.#open === "marks"].join();
     if (now === this.el.dataset.as) {
       make();
       return;
@@ -334,15 +404,17 @@ export class Shelf {
     const focused = (this.el.getRootNode() as ShadowRoot).activeElement;
     this.#host.changing(() => {
       this.#list.el.hidden = !list;
-      this.#details.el.hidden = !details;
-      this.#details.behind = listed && !both;
+      this.#card.el.hidden = !details || !this.#detailed;
+      this.#kept.el.hidden = !details || !pinned;
+      this.#card.el.classList.toggle("beside-kept", pinned);
+      this.#card.behind = listed && !both;
       this.el.classList.toggle("both", both);
       this.el.classList.toggle("marks", this.#open === "marks");
       this.el.hidden = !list && !details;
       if (this.el.hidden) this.#tall = 0;
       make();
     }, pressed);
-    if (details && focused && this.#list.el.contains(focused) && !list) this.#details.el.focus({ preventScroll: true });
+    if (details && focused && this.#list.el.contains(focused) && !list) this.#card.el.focus({ preventScroll: true });
     this.foot.show(this.#entries(), list ? this.#open : null);
   }
 
@@ -411,7 +483,8 @@ export class Shelf {
         if (f.opens === "notes") return noted;
         if (f.opens === "errors") {
           const done = errors && !errors.over ? Math.min(1, errors.at / h.length()) : null;
-          return [{ key: "errors", icon: "errors", name: f.name, count: f.count, fault: (errors?.found ?? 0) > 0, done }];
+          const more = errors?.expected ? `${errors.expected.toLocaleString("en-US")} more are expected` : null;
+          return [{ key: "errors", icon: "errors", name: f.name, count: f.count, fault: (errors?.found ?? 0) > 0, done, more }];
         }
         const a = analyses[f.analysis ?? -1];
         // One that reads text says what it holds in its lines, not how many bytes: but for none.
@@ -435,10 +508,12 @@ export class Shelf {
   /** The analyses were added, left out or bound afresh: what stands here keeps what it stood for at
    * `place` of its place before, which is null for one left out. */
   tracksChanged(place: (k: number) => number | null): void {
-    this.#details.moved(place);
-    if (!this.#details.full) this.#detailed = false;
+    this.#card.moved(place);
+    if (!this.#card.full) this.#detailed = false;
+    this.#kept.moved(place);
+    this.#pinned &&= this.#kept.selected ?? this.#card.selected;
     this.decodeChanged();
-    this.#stand(null);
+    this.#keep();
   }
 
   /** The recipe or the shape changed, or another decode holds the same analyses: what was asked of
@@ -468,24 +543,47 @@ export class Shelf {
       s.name = name;
       if (this.#open === "marks") this.#list.render();
     }
+    this.#card.marksChanged();
+    this.#kept.marksChanged();
     this.#showFoot();
+  }
+
+  /** The colours, the rows' scales or the channels shown changed. */
+  recoloured(): void {
+    this.#card.recoloured();
+    this.#kept.recoloured();
   }
 
   /** What steps from the item or the note selected can do changed. */
   stepsChanged(): void {
-    this.#details.steps();
+    this.#card.steps();
   }
 
-  /** The plot drew: a list of the window's rows follows it. */
+  /** The plot drew: a list of the window's rows follows it, as do the lines to a card's cells. */
   follow(): void {
     this.#list.follow();
+    if (!this.#card.el.hidden) this.#card.follow();
+  }
+
+  /** Whether N and P go through the list open: where what is selected is in it, or was, and where
+   * nothing is selected. */
+  get #byList(): boolean {
+    if (this.#open === null || this.#list.source?.stand !== null) return false;
+    return !this.#detailed || this.#list.place !== null || (this.#listedItem !== null && this.#listedItem === this.#card.citation);
+  }
+
+  #canStep(which: "previous" | "next"): boolean {
+    if (!this.#byList) return this.#host.canStep(which);
+    const place = this.#list.place;
+    return !place || (which === "next" ? place[0] < place[1] : place[0] > 1);
   }
 
   /** N, or P with -1: the next row of the list open, else the next of the kind selected. */
   step(by: 1 | -1): void {
-    void this.#list.step(by).then((stepped) => {
-      if (!stepped && this.#detailed) this.#host.step(by > 0 ? "next" : "previous");
-    }, (e: unknown) => this.#host.fail(e));
+    const row = () => this.#detailed && this.#host.step(by > 0 ? "next" : "previous");
+    if (!this.#byList) return void row();
+    const from = this.#list.place ? null : (this.#card.selected?.start ?? null);
+    void this.#list.step(by, from).then((stepped) => stepped || row(), (e: unknown) => this.#host.fail(e));
   }
 
   /** Whether N and P have anything to step through. */
@@ -498,7 +596,7 @@ export class Shelf {
   /** The view is `width` wide, `height` high where its page says so, and as narrow as a phone where
    * `narrow`. */
   fit(width: number, height: number | null, narrow: boolean): void {
-    this.#list.narrow = narrow;
+    this.#list.narrow = this.#narrow = narrow;
     if (width !== this.#view[0] || height !== this.#view[1]) this.#tall = 0;
     this.#view = [width, height];
     const wide = width >= WIDE;
@@ -520,8 +618,9 @@ export class Shelf {
     style.height = set === null ? "" : `${set}px`;
     style.maxHeight = set === null ? `${Math.round(most)}px` : "";
     // A list that gets shorter as it is narrowed leaves what is under the pointer where it is, and
-    // one that grows, as it is used or as the decode goes on, has its room at once.
-    const grows = this.#open === "find" || this.#open === "marks" || (this.#open !== null && this.#list.source?.done !== null);
+    // one that grows, as it is used or as the decode goes on, has its room at once; so has a card,
+    // whose arrows stay where they are from one item to the next.
+    const grows = !this.#card.el.hidden || !this.#kept.el.hidden || this.#open === "find" || this.#open === "marks" || (this.#open !== null && this.#list.source?.done !== null);
     const least = grows ? most : this.#tall;
     style.minHeight = set === null ? `${Math.min(least, most)}px` : "";
     const height = this.el.offsetHeight;

@@ -142,8 +142,10 @@ export function nameEnd(line: ListLine, list: RowList, width: number, scale: num
 
 const SWATCH_PX = 14;
 
-/** Draws each row's name, its key, and the tree's lines, on the ground its kind stands on. */
-export function drawNames(d: DrawNames): void {
+/** Draws each row's name, its key, and the tree's lines, on the ground its kind stands on: the ids
+ * of the rows whose key stands under the name. */
+export function drawNames(d: DrawNames): ReadonlySet<string> {
+  const keyed = new Set<string>();
   const { ctx, palette: p, list, lines } = d;
   const right = list.band > 0 ? d.width : list.column;
   const nameFont = d.font(NAME_PX, 600);
@@ -163,6 +165,7 @@ export function drawNames(d: DrawNames): void {
     if (d.named(line)) continue;
     const key = d.key(line);
     const under = key.length > 0 && list.band === 0 && line.height >= 2 * LINE_PX;
+    if (under) keyed.add(line.id);
     const base = line.top + nameMiddle(line, list.band, under) + 4.5;
     const x = nameX(line);
     const reading = d.readings.get(line.id) ?? 0;
@@ -191,6 +194,7 @@ export function drawNames(d: DrawNames): void {
     drawKey(d, key, quietFont, from, base + (under ? LINE_PX : 0), to, !under && reading > 0);
   }
   drawTree(d);
+  return keyed;
 }
 
 /** `key` from `x` to `end` on the line `y`: in full where that holds it, else by its names, as many

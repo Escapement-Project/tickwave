@@ -178,7 +178,7 @@ test("the shelf's queries: an item selected, its analysis's list, and its text",
   const key = lanes[0].items!.find((i) => i.parts.length > 0)!.key;
   const selected = await ask<Selected>(page, "a", "select", 0, key);
   expect(selected.citation).toMatch(/^wire\/transfer\/\d+$/);
-  expect(selected.parts.length).toBeGreaterThan(0);
+  expect(selected.cells.length).toBeGreaterThan(0);
   expect(selected.fields.length).toBeGreaterThan(0);
   expect(selected.reading).toBe(false);
   expect(await ask<Selected | null>(page, "a", "select", 0, { anchor: 1, kind: 0, disc: 0 } satisfies ItemKey)).toBeNull();

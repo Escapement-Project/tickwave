@@ -17,6 +17,8 @@ export interface Entry {
   readonly done: number | null;
   /** Where its decoder stopped and why, where it did. */
   readonly stopped?: string | null;
+  /** Said of it on hover, besides its count and its name. */
+  readonly more?: string | null;
 }
 
 export const FOOT_CSS = `
@@ -128,7 +130,7 @@ export class Foot {
     if (b.style.getPropertyValue("--done") !== done) b.style.setProperty("--done", done);
     if (e.count?.grows) this.#grew.add(e.key);
     const room = e.count && (e.key === "notes" || this.#grew.has(e.key)) ? e.count.widest : null;
-    const says = [e.icon, e.name, e.count?.says, e.stopped, room].join("\n");
+    const says = [e.icon, e.name, e.count?.says, e.stopped, e.more, room].join("\n");
     if (b.dataset.says === says) return;
     b.dataset.says = says;
     const parts = (count: string | undefined): Node[] => {
@@ -152,7 +154,7 @@ export class Foot {
       held.append(...parts(room));
       b.after(held);
     }
-    const named = `${e.count ? `${e.count.says} ` : ""}${e.name}${e.stopped ? `: ${e.stopped}` : ""}`;
+    const named = `${e.count ? `${e.count.says} ` : ""}${e.name}${e.stopped ? `: ${e.stopped}` : ""}${e.more ? `, ${e.more}` : ""}`;
     b.setAttribute("aria-label", named);
     b.title = e.key === "find" ? "Find in the recording (/)" : named;
   }

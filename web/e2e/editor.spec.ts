@@ -506,7 +506,7 @@ test("a label clicked on the plot while editing fills the form and leaves the pa
     await expect(title).toHaveText("attach");
     expect(await page.evaluate(() => scrollY)).toBe(before);
     if (seen) await expect(label).toBeFocused();
-    else await expect(details(view).locator(".words")).toHaveText("Where the probe takes hold of the target.");
+    else await expect(details(view).locator(".prose .text")).toHaveText("Where the probe takes hold of the target.");
   }
 });
 

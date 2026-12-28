@@ -632,11 +632,14 @@ function quoted(words: string): void {
   if (!doc.includes(`"${words}`)) fail(`the decoders' doc doesn't quote "${words}"`);
 }
 
-/** Selects the item `citation` names, and gives what the shelf says of it. */
+/** The card of what's selected, not the one kept beside it. */
+const card = (view: Locator) => view.locator('[part~="details"]:not([part~="kept"])');
+
+/** Selects the item `citation` names, and gives what its card says. */
 async function selected(view: Locator, citation: string): Promise<string> {
   await view.evaluate((v, c) => void ((v as unknown as { selectedItem: string }).selectedItem = c), citation);
   await view.page().waitForFunction(([v, c]) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation === c, [await view.elementHandle(), citation] as const, { timeout: 10_000 });
-  const details = view.locator('[part~="details"]');
+  const details = card(view);
   await details.waitFor();
   await settled(view);
   return (await details.innerText()).replace(/\s+/g, " ");
@@ -754,7 +757,7 @@ async function i2c(page: Page, f: (name: string) => string): Promise<void> {
   await decoded(view);
 
   // What the doc says of the figures: the read's two transfers and its last byte, then the notes.
-  await says(view, "i2c/transfer/577500", "Write 0x48, 1 byte", "ended by repeated START");
+  await says(view, "i2c/transfer/577500", "Write 0x48, 1 byte", "repeated START");
   await says(view, "i2c/transfer/626250", "Read 0x48, 2 bytes");
   await says(view, "i2c/byte/753750", "0x80, NACK");
   await says(view, "i2c/held/650000", "SCL held low");
@@ -1029,9 +1032,8 @@ async function workedExample(page: Page, face: Face): Promise<void> {
   if ((await selected()) !== "cjtag/frame/28412491163") fail(`the view opens with ${await selected()} selected`);
   const { start, end } = await view.evaluate((v) => (v as unknown as { window: { start: number; end: number } }).window);
   if (Math.round(end - start) !== 192) fail(`the view opens ${end - start} ticks wide, not 192 ns`);
-  const details = view.locator('[part~="details"]');
-  const said = await details.innerText();
-  for (const quote of ["3 packets", "28.412491163 s for 128 ns"]) if (!said.replace(/\s+/g, " ").includes(quote)) fail(`the shelf opens without "${quote}": ${JSON.stringify(said)}`);
+  const said = await card(view).innerText();
+  for (const quote of ["3 packets", "28.412491163 s 128 ns"]) if (!said.replace(/\s+/g, " ").includes(quote)) fail(`the shelf opens without "${quote}": ${JSON.stringify(said)}`);
   const line = view.locator('[part="record-line"]');
   if (await line.isVisible()) fail(`the view opens saying "${await line.innerText()}" over the plot`);
   await still(page, page.locator("#view"), f("opened"));
@@ -1053,8 +1055,8 @@ async function workedExample(page: Page, face: Face): Promise<void> {
   await line.waitFor();
   await settled(view);
   const checkFrame = async () => {
-    if ((await selected()) !== "cjtag/frame/28412491163" || !(await details.innerText()).includes("3 packets")) {
-      fail("the shelf lost the selected frame");
+    if ((await selected()) !== "cjtag/frame/28412491163" || !(await card(view).innerText()).includes("3 packets")) {
+      fail("the card lost the selected frame");
     }
   };
   await checkFrame();

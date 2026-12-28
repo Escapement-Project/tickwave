@@ -5,11 +5,12 @@
 //! start in each column; the panel's item in full, its rows and its lines of text. The page fits
 //! text to its widths and paints; nothing of decoding is left to it.
 
+use self::lane::Over;
 use crate::bytes::Held;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::{
     AnalysisId, Decimal, ElementType, Id, Item, KindDecl, KindId, ReadError, Schema, SeqId,
-    Setting, SettingDecl, SettingType, Tick,
+    Setting, SettingDecl, SettingType, Tick, citation,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
@@ -20,21 +21,19 @@ use escapement_tickwave_present::decoding::{
     text_empty,
 };
 use escapement_tickwave_present::find::Query;
-use escapement_tickwave_present::selected::{self, Panelled, part_elements};
+use escapement_tickwave_present::selected::{self, Panelled};
 use escapement_tickwave_present::stretch::Stretch;
-use escapement_tickwave_present::wrong::Wrong;
 use escapement_tickwave_present::{
-    Density, END_UNKNOWN, Found, Index, Kept, Lanes, Line, READ_AT_MOST, Row, Shown, candidates,
-    driver_paint, every_cell, heading, hover, label, named_texts, part_texts, summary_rows,
-    unknown_end, wrapped,
+    Density, END_UNKNOWN, Found, Index, Kept, Line, READ_AT_MOST, Row, Shown, every_cell,
+    named_texts, part_texts, unknown_end, wrapped,
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
-use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{Bytes, Cache, Error, Recording};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::ops::Range;
@@ -83,6 +82,8 @@ pub struct BindWith {
     pub shape: Vec<Shaped>,
     /// The decoders its tables may name.
     pub registry: Registry,
+    /// The errors a reader expects (`Session::expect`).
+    pub expected: Vec<Expected>,
 }
 
 impl Default for BindWith {
@@ -95,6 +96,7 @@ impl Default for BindWith {
             generators: vec![],
             shape: vec![],
             registry: registry(),
+            expected: vec![],
         }
     }
 }
@@ -118,6 +120,8 @@ pub struct Session {
     indexes: Vec<Index>,
     /// The window last asked for, and the columns to count it in.
     asked: Option<(Asked, Columns)>,
+    /// The window the analyses derive for it (`Session::reaching`).
+    derived: Option<Asked>,
     /// The window last asked for is still to be asked of the analyses, by the next step: they
     /// changed since, or a read for it failed.
     owed: bool,
@@ -136,7 +140,7 @@ pub struct Session {
     /// The lanes each analysis's items took in the last answer the view drew, by the analysis's id.
     kept: BTreeMap<AnalysisId, Kept>,
     /// What each analysis's errors happened to, by its id, as its store last changed.
-    wrongs: Wrongs,
+    wrongs: RefCell<Wrongs>,
     /// Whether the view draws the answer for the window last asked for (`Window::drawn`).
     drawn: bool,
     /// The name the page shows each channel under, by its recorded name, where it shows another.
@@ -197,6 +201,15 @@ impl From<GroupKey> for Common {
     }
 }
 
+/// Errors a reader expects, by names that stand for the same ones whatever the analyses' places
+/// are, for a page to keep and give the next session.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Expected {
+    Words(String),
+    Kind { analysis: String, kind: String },
+}
+
 /// Columns over a window, in axis ticks: `count` of them, `per` wide, from `x0`.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct Columns {
@@ -222,6 +235,10 @@ pub struct Window {
     /// without the lanes the last drawn answer took, and leaves them as they were (`Kept`).
     #[serde(default = "drawn")]
     pub drawn: bool,
+    /// More to decode with it, where that is no more than a window may hold: what lies around an
+    /// item that a card shows (`moment.lacks` of `Session::select`).
+    #[serde(default)]
+    pub around: Option<[i64; 2]>,
 }
 
 /// A window the page doesn't say of is drawn.
@@ -301,6 +318,7 @@ impl Session {
             running,
             indexes: vec![],
             asked: None,
+            derived: None,
             owed: false,
             changed: false,
             bit: BIT,
@@ -308,10 +326,11 @@ impl Session {
             looking: None,
             begun: [0; 2],
             kept: BTreeMap::new(),
-            wrongs: Wrongs::default(),
+            wrongs: RefCell::default(),
             drawn: true,
             names: BTreeMap::new(),
         };
+        s.expect_named();
         s.keep_record();
         // The bind's answer gives every alias (`aliases`).
         s.running.take_changed();
@@ -680,6 +699,7 @@ impl Session {
         for citation in &watched {
             self.running.watch(citation);
         }
+        self.expect_named();
         self.recipe = recipe;
         self.refused = None;
         self.indexes.clear();
@@ -854,11 +874,20 @@ impl Session {
                 count: asked.width.ceil() as usize,
             }
         });
-        self.owed = !self.running.take_in(&asked)?;
-        self.asked = Some((asked, columns));
+        let derived = self.reaching(&asked, w.around);
+        self.owed = !self.running.take_in(&derived)?;
+        (self.asked, self.derived) = (Some((asked, columns)), Some(derived));
         self.drawn = w.drawn;
         self.bit = w.bit.filter(|b| b.is_finite() && *b > 0.0).unwrap_or(BIT);
         Ok(())
+    }
+
+    /// `asked`, or where the analyses would derive that too, with what lies `around` an item.
+    fn reaching(&self, asked: &Asked, around: Option<[i64; 2]>) -> Asked {
+        around
+            .map(|[start, end]| asked.reaching(&(start..end)))
+            .filter(|further| self.running.derives(further))
+            .unwrap_or_else(|| asked.clone())
     }
 
     /// The bytes the window `w` derives from that are not held yet, for the worker to fetch
@@ -866,7 +895,7 @@ impl Session {
     /// pages it needs instead, `ready` false, for the worker to fetch before it plans again.
     pub fn plan(&self, w: &Window) -> Result<Json, String> {
         let asked = self.asked_of(w);
-        self.to_fetch(|| self.running.plan(&asked))
+        self.to_fetch(|| self.running.plan(&self.reaching(&asked, w.around)))
     }
 
     /// What `plan` reads that isn't held yet, or the index pages it needs first, as `Session::plan`
@@ -1089,9 +1118,54 @@ impl Session {
         self.running.find_errors();
     }
 
-    /// A reader `expects` the errors of group `of`, or does no longer (`Running::expect`).
+    /// A reader `expects` the errors of group `of`, or does no longer (`Running::expect`). The
+    /// session keeps to it over any change of the decode.
     pub fn expect(&mut self, of: GroupKey, expects: bool) {
+        let Some(named) = self.named(&of) else {
+            return;
+        };
+        self.with.expected.retain(|e| *e != named);
+        if expects {
+            self.with.expected.push(named);
+        }
         self.running.expect(of.into(), expects);
+        self.begun[SearchFor::Errors as usize] += 1;
+    }
+
+    /// The errors a reader expects, as `BindWith::expected` takes them.
+    pub fn expected(&self) -> Json {
+        json!(self.with.expected)
+    }
+
+    fn named(&self, of: &GroupKey) -> Option<Expected> {
+        match of {
+            GroupKey::Words(says) => Some(Expected::Words(says.clone())),
+            &GroupKey::Kind { analysis, .. } => {
+                let id = self.running.lanes.get(analysis)?.id;
+                Some(Expected::Kind {
+                    analysis: self.running.host.name(id).to_owned(),
+                    kind: self.group_says(of),
+                })
+            }
+            GroupKey::Notes => None,
+        }
+    }
+
+    /// Has the analyses as bound pass over what a reader expects. An analysis that isn't there has
+    /// its errors expected again once it is.
+    fn expect_named(&mut self) {
+        for named in self.with.expected.clone() {
+            let of = match named {
+                Expected::Words(says) => Some(Common::Words(says)),
+                Expected::Kind { analysis, kind } => self.place(&analysis).and_then(|k| {
+                    let kind = self.running.lanes[k].schema.kind_id(&kind)?;
+                    Some(Common::Kind(k, kind))
+                }),
+            };
+            if let Some(of) = of {
+                self.running.expect(of, true);
+            }
+        }
     }
 
     /// Whether the search `which` waits for the bytes its next piece reads. The errors don't while
@@ -1125,9 +1199,10 @@ impl Session {
     }
 
     /// Where the search `which` stands, for the worker to tell the page as it changes: `{n, found,
-    /// full, at, over, says}`. `n` tells one search from the next, `full` says that it stopped at
-    /// the most it holds, `at` is how far on the axis everything is found, and `says` is why some
-    /// may be missing once it is `over`. Null where there is none.
+    /// expected, full, at, over, says}`. `n` tells one search from the next, and changes too as a
+    /// reader expects some errors or no longer; `expected` is how many of those came by. `full`
+    /// says that it stopped at the most it holds, `at` is how far on the axis everything is found,
+    /// and `says` is why some may be missing once it is `over`. Null where there is none.
     pub fn search(&self, which: SearchFor) -> Json {
         let Some(s) = self.running.search(which) else {
             return Json::Null;
@@ -1135,6 +1210,7 @@ impl Session {
         json!({
             "n": self.begun[which as usize],
             "found": s.count(),
+            "expected": s.expected(),
             "full": s.full(),
             "at": s.through() as f64,
             "over": s.over(),
@@ -1178,18 +1254,10 @@ impl Session {
             let all = r.lanes[k].schema.kinds.len();
             all.saturating_sub(narrowed.hidden.len()) > 1
         });
-        let tb = r.recording.timebase();
-        let of = |hit: &Hit<'_>| match *hit {
-            Hit::Item(k, m) => {
-                let lane = &r.lanes[k];
-                let row = m.row(&lane.schema, &lane.map, tb, kinds);
-                let row = row_json(m.id, &row, &lane.map, m.start, m.end);
-                joined(row, [("analysis", json!(k))])
-            }
-            Hit::Note(n) => json!({"note": n}),
-        };
-        let out = (shown.iter().skip(rows.start).take(rows.len())).map(of);
-        let out: Vec<Json> = out.collect();
+        let out = shown.iter().skip(rows.start).take(rows.len());
+        let out: Vec<Json> = out
+            .map(|hit| self.found_row(which, s, hit, kinds))
+            .collect();
         let row = at.and_then(|at| {
             let id = at.key.id();
             shown.iter().position(|hit| match hit {
@@ -1214,6 +1282,36 @@ impl Session {
             "stretch": s.stretch().map(|s| [s.before, s.length]),
         });
         joined(page, [("rows", Json::Array(out))])
+    }
+
+    /// The row `hit` of `found`: what a menu on it copies and, on an error, has a reader expect come
+    /// with it, as the window may not hold its item (`select`).
+    fn found_row(&self, which: SearchFor, s: &Search, hit: &Hit<'_>, kinds: bool) -> Json {
+        let r = &self.running;
+        let (k, m) = match *hit {
+            Hit::Item(k, m) => (k, m),
+            Hit::Note(n) => return json!({"note": n}),
+        };
+        let lane = &r.lanes[k];
+        let row = m.row(&lane.schema, &lane.map, r.recording.timebase(), kinds);
+        let row = row_json(m.id, &row, &lane.map, m.start, m.end);
+        let group = (which == SearchFor::Errors)
+            .then(|| s.group_of(hit))
+            .flatten();
+        // One that is expected has no row.
+        let error = group.map(|g| {
+            let of = GroupKey::from(&g.of);
+            json!({"of": of, "says": self.group_says(&of), "expected": false, "own": true})
+        });
+        let cited = citation(r.host.name(lane.id), &lane.schema, &m.id);
+        joined(
+            row,
+            [
+                ("analysis", json!(k)),
+                ("citation", json!(cited)),
+                ("error", json!(error)),
+            ],
+        )
     }
 
     /// Where each row that `found` gives of the search `which` starts on the axis, in their order,
@@ -1281,122 +1379,27 @@ impl Session {
         // What the last answer laid, of the analyses still bound.
         let bound = |id: &AnalysisId| r.lanes.iter().any(|l| l.id == *id);
         self.kept.retain(|id, _| bound(id));
-        let (kept, wrongs, drawn) = (&mut self.kept, &mut self.wrongs, self.drawn);
-        let tb = r.recording.timebase();
-        let per = (w.end - w.start) as f64 / f64::from(asked.width);
+        let (kept, wrongs, drawn) = (&mut self.kept, self.wrongs.get_mut(), self.drawn);
+        let over = Over {
+            window: w,
+            width: asked.width,
+            columns,
+            bit: self.bit,
+            lead: false,
+        };
         let lanes: Vec<Json> = (0..r.lanes.len())
             .filter(|k| only.contains(k))
             .map(|k| {
-                let lane = &r.lanes[k];
-                let src = r.source(k, w);
-                let map = lane.map;
-                let axis = |t: Tick| map.axis_saturating(t);
-                let lost: Vec<[f64; 2]> = (src.lost.iter())
-                    .map(|l| [axis(l.start) as f64, axis(l.end) as f64])
-                    .collect();
-                let stopped = src
-                    .stopped
-                    .map(|s| json!({"at": axis(s.at) as f64, "said": r.stop_tip(k, s)}));
-                let mut out = json!({
-                    "analysis": k,
-                    "settled": tick(src.settled).map(|_| axis(src.settled) as f64),
-                    "lost": lost,
-                    "stopped": stopped,
-                    "provisional": src.provisional,
-                    "deriving": deriving[k],
-                    "skipped": r.skipped.get(lane.root).is_some_and(Option::is_some),
-                    "waits": r.waits_for(k),
-                });
-                let o = out.as_object_mut().expect("an object");
-                let (n_lanes, rows) = lane.schema.layout();
-                let mut laid = Lanes::new(n_lanes, &rows);
                 // An answer the view won't draw keeps nothing, and is laid as though nothing were
                 // kept.
                 let mut unkept = Kept::default();
                 let kept = match drawn {
-                    true => kept.entry(lane.id).or_default(),
+                    true => kept.entry(r.lanes[k].id).or_default(),
                     false => &mut unkept,
                 };
-                let ticks = |item: &Item| {
-                    let end = item.end.unwrap_or(src.settled);
-                    (item.id, axis(item.start) as f64, axis(end) as f64)
-                };
-                let drawing = Drawing {
-                    lane,
-                    items: src.items,
-                    wrong: wrongs.of(r, k, src.store),
-                    settled: src.settled,
-                    provisional: src.provisional,
-                    tb,
-                    per,
-                    bit: self.bit,
-                };
-                if src.counted(w, asked.width) {
-                    let summaries = r.summaries_of(k).map(|s| s.items());
-                    let drawn = summaries.map(|s| {
-                        let reach = r.summary_reach(k);
-                        summary_rows(&lane.schema, s, &reach, &map, w, asked.width, src.settled)
-                    });
-                    let drawn = drawn.unwrap_or_default();
-                    let d = src.density;
-                    let mut answered = vec![];
-                    for (r, &n) in d.rows().iter().enumerate() {
-                        if drawn.rows.contains(&n) {
-                            continue;
-                        }
-                        let scale = d.row_scale(r, columns.per);
-                        let Some((_, lanes)) =
-                            (lane.schema.kinds.iter().zip(&rows)).find(|(k, _)| k.row == n)
-                        else {
-                            continue;
-                        };
-                        let (mut counts, mut marked) = (vec![], vec![]);
-                        for c in 0..columns.count {
-                            let x0 = columns.x0 + c as f64 * columns.per;
-                            let a = x0.floor() as i64;
-                            let b = ((x0 + columns.per).floor() as i64).max(a + 1);
-                            let (n, m) = d.row_count(r, scale, a, b);
-                            counts.push(n);
-                            marked.push(m);
-                        }
-                        // A row with nothing in the window is left out.
-                        if counts.iter().chain(&marked).any(|&n| n > 0) {
-                            answered.push(json!({
-                                "lane": lanes.start,
-                                "lanes": lanes.len(),
-                                "counts": counts,
-                                "marked": marked,
-                            }));
-                        }
-                    }
-                    let density = joined(json!({}), [("rows", Json::Array(answered))]);
-                    o.insert("density".into(), density);
-                    if let (false, Some(store)) = (drawn.rows.is_empty(), summaries) {
-                        let ticked: Vec<_> = drawn.items.iter().map(|&i| ticks(i)).collect();
-                        let at = kept.lay(&mut laid, &ticked, src.provisional);
-                        let items: Vec<Json> = (drawn.items.iter().zip(at))
-                            .map(|(i, &at)| drawing.item(i, store, at, laid.row(i.id.kind)))
-                            .collect();
-                        o.insert("items".into(), Json::Array(items));
-                    } else {
-                        kept.lay(&mut laid, &[], src.provisional);
-                    }
-                    return out;
-                }
-                let meeting: Vec<&Item> =
-                    (src.density.meeting(src.items, &map, w, src.settled)).collect();
-                let ticked: Vec<_> = meeting.iter().map(|&i| ticks(i)).collect();
-                let at = kept.lay(&mut laid, &ticked, src.provisional);
-                let items: Vec<Json> = (meeting.iter().zip(at))
-                    .map(|(&i, &at)| drawing.item(i, src.items, at, laid.row(i.id.kind)))
-                    .collect();
-                o.insert("items".into(), Json::Array(items));
-                let paint: Vec<[f64; 3]> =
-                    driver_paint(&lane.schema, src.items, src.density, &map, w, asked.width)
-                        .into_iter()
-                        .map(|d| [f64::from(d.role), d.span.start as f64, d.span.end as f64])
-                        .collect();
-                o.insert("paint".into(), json!(paint));
+                let wrong = wrongs.of(r, k, r.source(k, w).store);
+                let mut out = over.lane(r, k, wrong, kept);
+                out["deriving"] = json!(deriving[k]);
                 out
             })
             .collect();
@@ -1442,20 +1445,7 @@ impl Session {
         let Some(item) = r.item_in(a, &window, &id) else {
             return Json::Null;
         };
-        let analyses: Vec<Panelled<'_>> = (0..r.lanes.len())
-            .map(|k| {
-                let l = &r.lanes[k];
-                Panelled {
-                    id: r.host.name(l.id),
-                    name: &l.name,
-                    schema: &l.schema,
-                    labels: &l.labels,
-                    items: r.source(k, &window).items,
-                    reads: l.reads,
-                    map: l.map,
-                }
-            })
-            .collect();
+        let analyses = self.panelled(&window);
         let found = match self.indexes.len() == r.lanes.len() {
             true => Found::of(&self.indexes, r.lanes.iter().map(|l| l.reads), (a, id)),
             false => Found::reading(),
@@ -1471,26 +1461,7 @@ impl Session {
         if !src.items.contains_key(&id) {
             (sel.previous, sel.next) = (None, None);
         }
-        let spanned = item.fields.iter().filter(|f| f.span.is_some());
-        let parts: Vec<Json> = (spanned.zip(&sel.parts))
-            .map(|(f, p)| {
-                let (elements, more) = part_elements(&lane.schema, &lane.map, tb, item, f);
-                let elements: Vec<Json> = (elements.into_iter())
-                    .map(|(n, v, at)| json!([n, v, at]))
-                    .collect();
-                json!({
-                    "title": p.title,
-                    "when": p.when,
-                    "driver": p.driver,
-                    "elements": elements,
-                    "more": more,
-                })
-            })
-            .collect();
-        let at = |b: usize, id: Id| {
-            let (start, end, frame_end) = self.position(b, id, &window);
-            json!({"analysis": b, "key": Key::from(id), "start": start, "end": end, "frameEnd": frame_end})
-        };
+        let at = |b: usize, id: Id| self.at(b, id, &window);
         let links: Vec<Json> = (sel.links.iter())
             .map(|l| json!({"role": l.role, "citation": l.citation, "name": l.name, "target": l.target.map(|(b, id)| at(b, id))}))
             .collect();
@@ -1500,7 +1471,7 @@ impl Session {
         let (start, end, frame_end) = self.position(a, id, &window);
         // Whether previous and next may find one past the window's items.
         let (earlier, later) = r.row_beyond(a, item.id.kind, item.start);
-        json!({
+        let answer = json!({
             "analysis": a,
             "key": key,
             "start": start,
@@ -1515,7 +1486,6 @@ impl Session {
             "marked": sel.marked,
             "citation": sel.citation,
             "fields": sel.fields,
-            "parts": parts,
             "unknowns": sel.unknowns,
             "links": links,
             "readers": readers,
@@ -1526,7 +1496,32 @@ impl Session {
             "reading": sel.reading,
             "provisional": src.provisional,
             "text": sel.as_text(),
-        })
+        });
+        let of = card::Of {
+            analyses: &analyses,
+            a,
+            id,
+            item,
+            window: window.clone(),
+        };
+        self.with_card(answer, &of)
+    }
+
+    /// The analyses as a panel reads them, each with its items about `window`.
+    fn panelled(&self, window: &Range<i64>) -> Vec<Panelled<'_>> {
+        let r = &self.running;
+        let lanes = r.lanes.iter().enumerate();
+        lanes
+            .map(|(k, l)| Panelled {
+                id: r.host.name(l.id),
+                name: &l.name,
+                schema: &l.schema,
+                labels: &l.labels,
+                items: r.source(k, window).items,
+                reads: l.reads,
+                map: l.map,
+            })
+            .collect()
     }
 
     fn position(
@@ -2140,7 +2135,7 @@ impl Session {
     }
 
     fn ask_owed(&mut self) -> Result<(), String> {
-        if let (true, Some((asked, _))) = (self.owed, &self.asked) {
+        if let (true, Some(asked)) = (self.owed, &self.derived) {
             self.owed = !self.running.take_in(asked)?;
         }
         Ok(())
@@ -2255,83 +2250,6 @@ fn bound(
         Some(aliases.to_vec()),
         with.generators.clone(),
     )
-}
-
-/// What an answer writes one analysis's items with.
-struct Drawing<'a> {
-    lane: &'a Lane,
-    items: &'a BTreeMap<Id, Item>,
-    wrong: &'a Wrong,
-    settled: Tick,
-    provisional: bool,
-    tb: Ratio,
-    /// Ticks a point.
-    per: f64,
-    bit: f64,
-}
-
-impl Drawing<'_> {
-    /// `item` on its lane `at` of `row`, as the track draws it: its labels, linked fields read from
-    /// `store`, its parts, and what went wrong with it.
-    fn item(
-        &self,
-        item: &Item,
-        store: &BTreeMap<Id, Item>,
-        at: Option<usize>,
-        row: Range<usize>,
-    ) -> Json {
-        let Lane {
-            schema,
-            labels,
-            map,
-            ..
-        } = self.lane;
-        let axis = |t: Tick| map.axis_saturating(t) as f64;
-        let texts: Vec<String> = candidates(schema, labels, store, item).collect();
-        let first = label(schema, labels, store, item);
-        let hover = hover(first, map, Some(self.tb), item, self.provisional);
-        let parts = match self.lane.reads {
-            None => parts_of(schema, map, item, self.per, self.bit),
-            Some(_) => vec![],
-        };
-        let scalars = json!({
-            "key": Key::from(item.id),
-            "start": axis(item.start),
-            "end": axis(item.end.unwrap_or(self.settled)),
-            "open": item.end.is_none(),
-            "cut": item.cut.map(|c| c.code()),
-            "lane": at,
-            "row": row.start,
-            "condition": escapement_tickwave_present::condition(item),
-        });
-        let moved = [
-            ("labels", Json::from(texts)),
-            ("hover", Json::String(hover)),
-            ("parts", Json::Array(parts)),
-        ];
-        let mut out = joined(scalars, moved);
-        if let Some(wrong) = self.wrong_with(item, store) {
-            out["wrong"] = wrong;
-        }
-        out
-    }
-
-    /// What went wrong with `item`: the error that happened to it, or that it is one. None where
-    /// nothing did.
-    fn wrong_with(&self, item: &Item, store: &BTreeMap<Id, Item>) -> Option<Json> {
-        let Lane { schema, labels, .. } = self.lane;
-        let error = (self.wrong.items.get(&item.id)).and_then(|id| self.items.get(id));
-        let Some(error) = error else {
-            let is_error = schema.kind(item.id.kind).is_some_and(|k| k.error);
-            // `wrong` reads a store in the order of its ids, and so gives them.
-            let apart = || self.wrong.apart.binary_search(&item.id).is_ok();
-            return is_error.then(|| json!({"both": null, "error": [], "apart": apart()}));
-        };
-        let of = |items, item| heading(schema, labels, items, item);
-        let both = format!("{}: {}", of(store, item), of(self.items, error));
-        let error: Vec<String> = candidates(schema, labels, self.items, error).collect();
-        Some(json!({"both": both, "error": error, "apart": false}))
-    }
 }
 
 /// Each row of `schema` as a view lists it: its first lane, its lanes, its name and the bits row
@@ -2602,6 +2520,8 @@ fn look_name(look: cite::Look) -> &'static str {
     }
 }
 
+mod card;
+mod lane;
 #[cfg(test)]
 mod stops;
 

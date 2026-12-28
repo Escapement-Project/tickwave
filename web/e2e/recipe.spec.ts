@@ -115,7 +115,7 @@ test("a recipe that changes the tracks keeps the selection where its analysis st
   await expect.poll(() => decoders(view)).toEqual([["wire", "record"]]);
   await settled(view);
   expect(await selected(view)).toBeNull();
-  await expect(shown.locator(".heading")).toHaveCount(0);
+  await expect(shown).toBeHidden();
   expect(await told()).toEqual([TRANSFER, ACCESS, null]);
 });
 
@@ -150,7 +150,7 @@ test("a selection kept across a decoder change is read again once the change has
   const swapped = '[[decode]]\nid = "wire"\ndecoder = "swd"\nversion = 1\ninputs = { SWCLK = "SWDIO", SWDIO = "SWCLK" }\n';
   await setRecipe(view, swapped + ADI + IDR);
   await expect.poll(() => selected(view)).toBeNull();
-  await expect(shown.locator(".note")).toHaveText("The change leaves no such item here.");
+  await expect(shown.locator(".why")).toHaveText("The change leaves no such item here.");
 });
 
 test("a view draws the window a change decodes ahead of the pass pale and dashed, its paint on SWDIO pale and dashed too, then exact", async ({ page }) => {

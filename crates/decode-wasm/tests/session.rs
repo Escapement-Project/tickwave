@@ -307,6 +307,7 @@ fn window(start: i64, end: i64, width: f32) -> Window {
         columns: None,
         bit: None,
         drawn: true,
+        around: None,
     }
 }
 
@@ -507,6 +508,7 @@ fn a_crowded_window_answers_each_row_by_its_lanes_in_the_layout() {
         }),
         bit: None,
         drawn: true,
+        around: None,
     })
     .unwrap();
     let a = settled_answer(&mut s);
@@ -545,6 +547,7 @@ fn a_crowded_window_answers_density_in_its_columns_and_a_narrow_one_its_items() 
         }),
         bit: None,
         drawn: true,
+        around: None,
     };
     s.window(&whole).unwrap();
     let a = settled_answer(&mut s);
@@ -592,23 +595,25 @@ fn a_crowded_window_answers_density_in_its_columns_and_a_narrow_one_its_items() 
     assert_eq!(a[0]["provisional"], false, "from the record");
 }
 
+/// A bus, and SMBus's messages read off it.
+const BUS: &str = r#"
+    [[decode]]
+    id = "bus"
+    decoder = "i2c"
+    version = 1
+    inputs = { SCL = "SCL", SDA = "SDA" }
+
+    [[decode]]
+    id = "s"
+    decoder = "smbus"
+    version = 1
+    inputs = { transfers = { analysis = "bus" } }
+"#;
+
 /// The row that stands for a decoder shows none of its errors, so an item there carries the words of
 /// the one that happened to it, and an error that happened to nothing there says so.
 #[test]
 fn an_item_says_what_went_wrong_with_it_and_an_error_whether_its_row_has_to_show_it() {
-    const BUS: &str = r#"
-        [[decode]]
-        id = "bus"
-        decoder = "i2c"
-        version = 1
-        inputs = { SCL = "SCL", SDA = "SDA" }
-
-        [[decode]]
-        id = "s"
-        decoder = "smbus"
-        version = 1
-        inputs = { transfers = { analysis = "bus" } }
-    "#;
     let answers = |name: &str, w: Window| {
         let (_, held) = served(file(&format!("testdata/decoders/{name}.tickwave")));
         let mut s = Session::bind(held, &tables(BUS), vec![]).unwrap();
@@ -667,8 +672,7 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
         ["complete", "open"].contains(&sel["status"].as_str().unwrap())
             || sel["status"].as_str().unwrap().starts_with("incomplete")
     );
-    assert!(!sel["parts"].as_array().unwrap().is_empty());
-    assert!(sel["parts"][0]["title"].is_string());
+    assert!(!sel["cells"].as_array().unwrap().is_empty());
     assert!(sel["readers"].as_array().unwrap().len() <= 32);
     let list = s.list(0, &[], false, 0..10, None, false);
     assert_eq!(list["reading"], false);
@@ -4980,7 +4984,7 @@ fn the_errors_rows_name_their_analysis() {
     let at = stands["at"].take().as_f64().unwrap();
     assert_eq!(
         stands,
-        json!({"n": 1, "found": 0, "full": false, "at": null, "over": false, "says": null})
+        json!({"n": 1, "found": 0, "expected": 0, "full": false, "at": null, "over": false, "says": null})
     );
     errors_over(&mut s, &held, &served.bytes);
     let rows = error_rows(&s);
@@ -5001,8 +5005,10 @@ fn the_errors_rows_name_their_analysis() {
     assert_eq!(page["header"], "time (ms)\tkind\tlabel\tmarked");
     assert!(s.find(Some("again"), None, "fault to", vec![]));
     find_over(&mut s, &held, &served.bytes);
-    let found = s.found(Find, Narrowed::default(), 0..1, None);
-    assert_eq!(found["rows"][0], page["rows"][0]);
+    let mut found = s.found(Find, Narrowed::default(), 0..1, None)["rows"][0].take();
+    assert_eq!(found["error"], Value::Null, "only the errors' rows say it");
+    found["error"] = page["rows"][0]["error"].clone();
+    assert_eq!(found, page["rows"][0]);
 }
 
 /// Errors that a reader expects have no rows, and the page still hears how many came by.
@@ -5015,6 +5021,14 @@ fn errors_a_reader_expects_have_a_group_and_no_rows() {
     let all = page(&s);
     assert_eq!(all["total"], 4);
     let of = &all["groups"][0]["of"];
+    let row = &all["rows"][2];
+    let error = json!({"of": of, "says": row["label"], "expected": false, "own": true});
+    assert_eq!(row["error"], error);
+    let cited = s.cite(row["citation"].as_str().unwrap(), None);
+    assert_eq!(
+        (&cited["key"], &cited["anchor"]),
+        (&row["key"], &row["start"])
+    );
     s.expect(serde_json::from_value(of.clone()).unwrap(), true);
     let none = page(&s);
     assert_eq!((&none["total"], &none["rows"]), (&json!(0), &json!([])));
@@ -5931,4 +5945,259 @@ fn the_errors_say_where_each_analysis_has_its_own() {
     }
     assert_eq!(rows.len(), 4);
     assert_eq!(s.error_ticks(9), Vec::<f64>::new());
+}
+
+/// The recording `name` of testdata/decoders, decoded by `recipe` and drawn over `w`, and what each
+/// analysis draws there.
+fn decoded(name: &str, recipe: &str, w: Window, with: BindWith) -> (Session, Vec<Value>) {
+    let (_, held) = served(file(&format!("testdata/decoders/{name}.tickwave")));
+    let mut s = Session::bind_with(held, &tables(recipe), vec![], with).unwrap();
+    s.window(&w).unwrap();
+    settle(&mut s, |_| false);
+    let answer = settled_answer(&mut s);
+    (s, answer)
+}
+
+/// What a card shows of the first item of analysis `a` in `answer` whose fullest label is `label`.
+fn card(s: &Session, answer: &[Value], a: usize, label: &str) -> Value {
+    let items = answer[a]["items"].as_array().unwrap();
+    let item = items.iter().find(|i| i["labels"][0] == label);
+    let item = item.unwrap_or_else(|| panic!("no {label} in {items:?}"));
+    s.select(a, serde_json::from_value(item["key"].clone()).unwrap())
+}
+
+/// The window around a write in i2c.tickwave that nobody answered, and one of two bytes of which the
+/// second was refused.
+fn refused() -> Window {
+    window(535_000, 635_000, 1000.0)
+}
+
+/// An item comes with all that its card shows: its cells with who drove them, its place in its row,
+/// the item it is part of, what went wrong with it, what its wires did, and what a decoder that
+/// reads it found, drawn as its row in the view is.
+#[test]
+fn a_card_comes_whole_with_the_item() {
+    let (s, answer) = decoded("i2c", BUS, refused(), BindWith::default());
+    let write = card(&s, &answer, 0, "Write 0x2C, 0 bytes");
+    let cells = |sel: &Value| -> Vec<Value> {
+        (sel["cells"].as_array().unwrap().iter())
+            .map(|c| json!([c["name"], c["texts"][0], c["driver"], c["line"], c["error"]]))
+            .collect()
+    };
+    assert_eq!(
+        cells(&write),
+        [
+            json!(["start", "", "controller", 0, false]),
+            json!(["address", "Write 0x2C, NACK", null, 0, false]),
+            json!(["ended by", "STOP", "controller", 0, false]),
+            json!(["no-answer", "No answer from 0x2C", null, 1, true]),
+        ]
+    );
+    let words = json!({"words": "No answer from 0x2C"});
+    let error =
+        |own| json!({"of": words, "says": "No answer from 0x2C", "expected": false, "own": own});
+    assert_eq!(write["error"], error(false));
+    assert_eq!(write["parent"], Value::Null);
+
+    // The address that is part of it, and one bit of the seven it was read from.
+    let part = &write["cells"][1]["part"];
+    let address = s.select(0, serde_json::from_value(part["key"].clone()).unwrap());
+    assert_eq!(address["parent"]["says"], "Write 0x2C, 0 bytes");
+    assert_eq!(address["parent"]["at"]["key"], write["key"]);
+    let bits = address["cells"][0]["elements"].as_array().unwrap();
+    assert_eq!(
+        (bits.len(), &bits[2][0], &bits[2][1]),
+        (7, &json!(2), &json!("0"))
+    );
+
+    // The bus's own row has it at its place; SMBus reads the bus, and draws one row.
+    let [n, of] = [0, 1].map(|i| write["nth"][i].as_u64().unwrap());
+    let next = card(&s, &answer, 0, "Write 0x50, 2 bytes");
+    assert_eq!(next["nth"], json!([n + 1, of]));
+    let moment = &write["moment"];
+    let wires: Vec<_> = (moment["wires"].as_array().unwrap().iter())
+        .map(|w| json!([w["channel"], w["did"], w["paint"].is_object()]))
+        .collect();
+    assert_eq!(
+        wires,
+        [
+            json!(["SDA", "controller, then device, then controller", true]),
+            json!(["SCL", "10 clocks", false]),
+        ]
+    );
+    let beside = &moment["beside"][0];
+    assert_eq!(beside["analysis"], 1);
+    let drawn = beside["lane"]["items"].as_array().unwrap();
+    let said = &beside["texts"][0];
+    assert!(drawn.iter().any(|i| i["labels"][0] == *said), "{beside}");
+}
+
+/// What a short item's card draws around it is three times as long as it is, not as long as around
+/// an instant of the recording.
+#[test]
+fn a_short_items_moment_is_near_it() {
+    let bus = BUS.split("\n\n").next().unwrap();
+    let (s, answer) = decoded("i2c", bus, refused(), BindWith::default());
+    let ack = card(&s, &answer, 0, "0x10, ACK");
+    let [from, to] = [0, 1].map(|i| ack["moment"]["stretch"][i].as_f64().unwrap());
+    let lasts = ack["frameEnd"].as_f64().unwrap() - ack["start"].as_f64().unwrap();
+    assert_eq!(to - from, 3.0 * lasts);
+}
+
+/// What another decoder found further from an item than a window zoomed in on it reaches is decoded
+/// where the window is asked for with that around it, and the window's own answer stays as it was.
+#[test]
+fn a_card_has_what_lies_around_its_item_past_the_window() {
+    let [bus, again] = ["bus", "again"].map(|id| {
+        let table = BUS.split("\n\n").next().unwrap();
+        table.replace("\"bus\"", &format!("\"{id}\""))
+    });
+    let zoomed = window(536_000, 560_000, 1000.0);
+    let both = format!("{bus}\n{again}");
+    let (mut s, answer) = decoded("i2c", &both, zoomed, BindWith::default());
+    let write =
+        |s: &Session, answer: &[Value]| card(s, answer, 0, "Write 0x2C, 0 bytes")["moment"].take();
+    let before = write(&s, &answer);
+    let around: [i64; 2] = serde_json::from_value(before["lacks"].clone()).unwrap();
+    let found = |moment: &Value| {
+        let items = moment["beside"][0]["lane"]["items"].as_array().unwrap();
+        items.len()
+    };
+    s.window(&Window {
+        around: Some(around),
+        ..window(536_000, 560_000, 1000.0)
+    })
+    .unwrap();
+    let further = settled_answer(&mut s);
+    let items =
+        |answer: &[Value]| -> Vec<Value> { answer.iter().map(|l| l["items"].clone()).collect() };
+    assert_eq!(items(&further), items(&answer));
+    let after = write(&s, &further);
+    assert_eq!(after["lacks"], Value::Null);
+    assert_eq!(after["stretch"], before["stretch"]);
+    assert!(found(&after) > found(&before), "{after} after {before}");
+}
+
+/// A console beside an item is drawn by the lines it printed, not by a box for each letter, and a
+/// line is marked where a byte that is drawn of it came wrong.
+#[test]
+fn a_console_beside_an_item_is_drawn_by_its_lines() {
+    let console = |id: &str| {
+        let id = format!("[[decode]]\nid = \"{id}\"");
+        format!("{id}\ndecoder = \"uart\"\nversion = 1\ninputs = {{ line = \"TX\" }}\n")
+    };
+    let both = format!("{}\n{}", console("own"), console("other"));
+    let near = window(500_000, 1_700_000, 1000.0);
+    let (s, answer) = decoded("uart", &both, near, BindWith::default());
+    let lines = |byte| {
+        let drawn = card(&s, &answer, 0, byte)["moment"]["beside"][0]["lane"]["items"].take();
+        let line = |i: &Value| json!([i["labels"], i["start"], i["wrong"].is_object()]);
+        drawn
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(line)
+            .collect::<Vec<_>>()
+    };
+    let printed = r"\xb1\xc9\x95\x85\x91\xe5\x81sending boot ok";
+    // Near the letter nothing is wrong in it, and beside the byte that came wrong more is drawn.
+    assert_eq!(lines("0x62 'b'"), [json!([[printed], 30_383.0, false])]);
+    let around = lines("0x81");
+    assert_eq!(around[0], json!([[printed], 30_383.0, true]));
+    assert_eq!(around[1..], [json!([[r"\x1b[0m\x0f"], 2_304_688.0, false])]);
+}
+
+/// A transaction of more bytes than a card shows says how many more, and which is the first of
+/// them, where the list opens at the rest.
+#[test]
+fn the_cells_left_out_begin_at_the_first_part_not_shown() {
+    const SPI: &str = r#"
+        [[decode]]
+        id = "bus"
+        decoder = "spi"
+        version = 1
+        inputs = { SCK = "SCK", MOSI = "MOSI", MISO = "MISO", CS = "CS" }
+    "#;
+    let whole = window(0, 1_000_000, 200_000.0);
+    let (s, answer) = decoded("spi", SPI, whole, BindWith::default());
+    let long = (answer[0]["items"].as_array().unwrap().iter())
+        .map(|i| s.select(0, serde_json::from_value(i["key"].clone()).unwrap()))
+        .find(|sel| sel["moreCells"] != 0)
+        .unwrap();
+    let cells = long["cells"].as_array().unwrap();
+    let after = &long["after"];
+    let ends = cells.iter().map(|c| c["part"]["end"].as_f64().unwrap());
+    let last = ends.fold(0.0, f64::max);
+    assert!(cells.iter().all(|c| c["part"]["key"] != after["key"]));
+    assert!(
+        after["start"].as_f64().unwrap() >= last - 1.0,
+        "{after} after {last}"
+    );
+    assert_eq!(long["parent"], Value::Null);
+}
+
+/// An error that a reader expects is drawn and said as any other item, and its card still has what
+/// it is to take it back; the others stay errors.
+#[test]
+fn an_error_expected_marks_nothing_and_its_card_says_so() {
+    let (mut s, answer) = decoded("i2c", BUS, refused(), BindWith::default());
+    let write = card(&s, &answer, 0, "Write 0x2C, 0 bytes");
+    s.expect(
+        serde_json::from_value(write["error"]["of"].clone()).unwrap(),
+        true,
+    );
+    let answer = settled_answer(&mut s);
+    let marked: Vec<&Value> = (answer[0]["items"].as_array().unwrap().iter())
+        .filter(|i| i.get("wrong").is_some())
+        .map(|i| &i["labels"][0])
+        .collect();
+    assert_eq!(marked, ["Write 0x50, 2 bytes", "Byte refused"]);
+    let write = card(&s, &answer, 0, "Write 0x2C, 0 bytes");
+    assert_eq!(write["error"]["expected"], true);
+    let wrong = |c: &Value| c["error"].as_bool().unwrap();
+    assert!(!write["cells"].as_array().unwrap().iter().any(wrong));
+    let next = card(&s, &answer, 0, "Write 0x50, 2 bytes");
+    assert_eq!(next["error"]["expected"], false);
+    assert!(next["cells"].as_array().unwrap().iter().any(wrong));
+}
+
+/// What a reader expects goes by names, so it holds once the analyses are bound again, whatever
+/// their places, and for a session that is given it.
+#[test]
+fn what_a_reader_expects_holds_for_the_next_bind() {
+    let expected = |s: &Session, answer: &[Value]| {
+        let write = card(s, answer, 0, "Write 0x2C, 0 bytes");
+        write["error"]["expected"].clone()
+    };
+    let (mut s, _) = decoded("i2c", BUS, refused(), BindWith::default());
+    s.expect(
+        serde_json::from_value(json!({"kind": {"analysis": 0, "kind": 3}})).unwrap(),
+        true,
+    );
+    let answer = settled_answer(&mut s);
+    assert_eq!(expected(&s, &answer), true);
+    let names = s.expected();
+    assert_eq!(
+        names,
+        json!([{"kind": {"analysis": "bus", "kind": "no-answer"}}])
+    );
+
+    // Bound again in place, as a recipe or a move does.
+    s.set_shape(vec![]).unwrap();
+    s.set_recipe(&BUS.replace("version = 1", "version = 1 "))
+        .unwrap();
+    s.window(&refused()).unwrap();
+    settle(&mut s, |_| false);
+    let answer = settled_answer(&mut s);
+    assert_eq!(expected(&s, &answer), true);
+    assert_eq!(s.expected(), names);
+
+    let with = BindWith {
+        expected: serde_json::from_value(names).unwrap(),
+        ..BindWith::default()
+    };
+    let (s, answer) = decoded("i2c", BUS, refused(), with);
+    assert_eq!(expected(&s, &answer), true);
+    let (s, answer) = decoded("i2c", BUS, refused(), BindWith::default());
+    assert_eq!(expected(&s, &answer), false);
 }

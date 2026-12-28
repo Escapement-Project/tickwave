@@ -461,7 +461,7 @@ export class RowsList {
   follow(): void {
     const { plot } = this.#host;
     for (const { box, line } of this.#cells.values()) {
-      const top = `${(plot.drawnTop(line.id) ?? line.top) + nameMiddle(line, plot.list?.band ?? 0, false)}px`;
+      const top = `${(plot.drawnTop(line.id) ?? line.top) + nameMiddle(line, plot.list?.band ?? 0, plot.keyed.has(line.id))}px`;
       if (box.style.top !== top) box.style.top = top;
     }
   }

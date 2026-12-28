@@ -3,15 +3,17 @@
 
 import { noteText, type Annotation } from "../annotations.ts";
 import { typed } from "../decode/client.ts";
-import type { AnalysisInfo, FoundPage, GroupKey, ItemAt, ListRow, RowsOf, Selected, SpanListed, TextPage, TraceStretch } from "../decode/protocol.ts";
+import type { AnalysisInfo, FoundPage, FoundRow, GroupKey, ItemAt, ListRow, RowsOf, Selected, SpanListed, TextPage, TraceStretch } from "../decode/protocol.ts";
 import type { ViewDecode } from "../decode/tracks.ts";
 import { sameKey } from "../render/decoded.ts";
 import { stretchOf } from "../render/small.ts";
 import { lowerBound } from "../search.ts";
 import { el } from "./dom.ts";
 import { decoderIcon, type IconName } from "./icons.ts";
+import type { ItemOf } from "./item-menu.ts";
 import type { Chip, ListSource, Row } from "./list.ts";
 import { Many } from "./many.ts";
+import type { Point } from "./menu.ts";
 import { halted } from "./pass-line.ts";
 
 /** What the lists ask of the view whose recording they list. */
@@ -33,6 +35,12 @@ export interface ListsHost {
   noted(): string | null;
   /** Selects the item, bringing it into view where the window doesn't show it whole. */
   go(at: ItemAt): void;
+  /** Opens the menu of an item at a point on screen, and of one known by its place alone, once it is
+   * read; `back` gives the focus back. */
+  menu(of: ItemOf, at: Point, back: () => void): void;
+  menuAt(item: ItemAt, at: Point, back: () => void): void;
+  /** Has the errors of group `of` expected, or no more. */
+  expect(of: GroupKey, expects: boolean): void;
   goToNote(id: string): void;
   goToTime(tick: number): void;
   goToChannel(channel: number): void;
@@ -104,7 +112,9 @@ abstract class Lists implements ListSource {
   get stand(): HTMLElement | null {
     return null;
   }
-  readonly empty: string = "Nothing here.";
+  get empty(): string {
+    return "Nothing here.";
+  }
   get byWindow(): boolean {
     return false;
   }
@@ -136,6 +146,7 @@ const copiedRows = (lines: readonly string[]) => ({ text: lines.join("\n") + "\n
 
 /** An item's row; its kind named where `kind`. */
 function itemRow(host: ListsHost, r: ListRow, analysis: number, mark: IconName | null, kind: boolean): Row {
+  const at: ItemAt = { analysis, key: r.key, start: r.start, end: r.end, frameEnd: r.frameEnd };
   return {
     icon: mark,
     time: r.time,
@@ -145,8 +156,17 @@ function itemRow(host: ListsHost, r: ListRow, analysis: number, mark: IconName |
     said: r.line,
     start: r.start,
     end: r.end ?? r.frameEnd,
-    pick: () => host.go({ analysis, key: r.key, start: r.start, end: r.end, frameEnd: r.frameEnd }),
+    pick: () => host.go(at),
+    menu: (where, back) => host.menuAt(at, where, back),
   };
+}
+
+/** A row that says enough of its item for the item's menu, which the window may not hold. */
+function foundRow(host: ListsHost, r: FoundRow, mark: IconName): Row {
+  const row = itemRow(host, r, r.analysis, mark, false);
+  const at: ItemAt = { analysis: r.analysis, key: r.key, start: r.start, end: r.end, frameEnd: r.frameEnd };
+  const of: ItemOf = { at, heading: r.label, citation: r.citation, text: r.line, error: r.error };
+  return { ...row, menu: (where, back) => host.menu(of, where, back) };
 }
 
 const markOf = (a: AnalysisInfo | undefined): IconName => (a ? decoderIcon(a.decoder, a.reads !== null) : "stack");
@@ -180,16 +200,18 @@ abstract class Search extends Lists {
   }
 
   override get chips(): readonly Chip[] {
-    const groups = this.page?.groups ?? [];
+    const all = this.page?.groups ?? [];
+    const groups = all.filter((g) => !g.expected);
     const shown = groups.slice(0, CHIPS);
     // The group narrowed to stays in sight as others grow past it.
     const on = groups.find((g) => same(g.of, this.group));
     if (on && !shown.includes(on)) shown.push(on);
-    return shown.map(({ of, count }) => ({
+    return [...shown, ...all.filter((g) => g.expected)].map(({ of, count, expected }) => ({
       says: this.#groupSays(of),
       count,
-      on: same(of, this.group),
+      on: !expected && same(of, this.group),
       press: () => (this.group = same(of, this.group) ? null : of),
+      ...(this.errors && { expects: { on: expected, press: () => this.host.expect(of, !expected) } }),
     }));
   }
 
@@ -201,7 +223,7 @@ abstract class Search extends Lists {
   }
 
   override get count(): number | null {
-    return this.page?.groups.reduce((n, g) => n + g.count, 0) ?? this.at()?.found ?? null;
+    return this.page?.groups.reduce((n, g) => n + (g.expected ? 0 : g.count), 0) ?? this.at()?.found ?? null;
   }
 
   override get done(): number | null {
@@ -223,7 +245,10 @@ abstract class Search extends Lists {
     this.#seen = JSON.stringify(this.at(), ["n", "found", "at", "over"]);
     const [spans, page] = await Promise.all([d.spans(this.#of()), d.found(this.errors, { group: this.group }, [0, 0], null)]);
     this.page = page;
-    return spans;
+    // Errors that the reader expects now have no rows to narrow it to.
+    if (this.group === null || !page?.groups.some((g) => g.expected && same(g.of, this.group))) return spans;
+    this.group = null;
+    return this.read();
   }
 
   override went(): boolean {
@@ -235,7 +260,7 @@ abstract class Search extends Lists {
     if (!page) return null;
     const [all, notes] = [this.host.decode()?.analyses?.analyses ?? [], this.notes()];
     const mark = (r: { analysis: number }) => (this.errors ? "errors" : markOf(all[r.analysis]));
-    const rows = page.rows.map((r) => ("note" in r ? noteRow(this.host, notes[r.note]) : itemRow(this.host, r, r.analysis, mark(r), false)));
+    const rows = page.rows.map((r) => ("note" in r ? noteRow(this.host, notes[r.note]) : foundRow(this.host, r, mark(r))));
     return { rows, stretch: page.stretch };
   }
 
@@ -258,7 +283,10 @@ export class ErrorsList extends Search {
   readonly icon = "errors";
   readonly name = "errors";
   readonly errors = true;
-  override readonly empty = "No errors.";
+  override get empty(): string {
+    const expected = this.at()?.expected ?? 0;
+    return expected === 0 ? "No errors." : `None but the ${expected.toLocaleString("en-US")} you expect.`;
+  }
   override get file(): string {
     return "errors.tsv";
   }
@@ -277,7 +305,9 @@ export class FindList extends Search {
   readonly name = "find";
   readonly errors = false;
   override readonly field = el("input", "find");
-  override readonly empty = "Nothing has that on it.";
+  override get empty(): string {
+    return "Nothing has that on it.";
+  }
   readonly #tries = el("div", "none");
   /** What the decode was last asked for, and the answers to what was typed: later ones win. */
   #asked: string | null = null;
@@ -734,7 +764,9 @@ export class DecoderList extends Lists {
 export class NotesList extends Lists {
   readonly icon = "notes";
   readonly name = "notes";
-  override readonly empty: string = "No notes yet.";
+  override get empty(): string {
+    return "No notes yet.";
+  }
   #kind: string | null = null;
   #all: readonly Annotation[] = [];
   #listed: readonly Annotation[] = [];

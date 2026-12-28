@@ -21,9 +21,11 @@ import {
   type Columns,
   type DecodePush,
   type Errors,
+  type Expected,
   type Finding,
   type FootEntry,
   type FoundPage,
+  type GroupKey,
   type ItemKey,
   type LaneAnswer,
   type ListPage,
@@ -60,6 +62,18 @@ interface Asked {
   readonly bit: number;
   /** Whether the element draws the answer (`DecodeWindow.drawn`). */
   readonly drawn: boolean;
+  readonly around: Range | null;
+}
+
+type Range = readonly [number, number];
+
+/** Whether `window` shows some of `span`. */
+const shows = (window: Asked["window"], span: Range): boolean => span[0] < window.end && window.start < span[1];
+
+/** Who waits for a window whose answer is as `at` says. */
+interface Waiter {
+  readonly at: (asked: Asked, lanes: readonly LaneAnswer[]) => boolean;
+  readonly resolve: () => void;
 }
 
 /** Whether `a` asks for `window`, whose ends can lie between ticks. */
@@ -135,8 +149,11 @@ export class ViewDecode {
   readonly #stop = new AbortController();
   /** No longer takes the decoders of the modules the page loads. */
   #leaveModules = (): void => {};
-  /** Who waits for a window answered as `decodedAt` says. */
-  readonly #decoded = new Set<{ readonly at: (asked: Asked, lanes: readonly LaneAnswer[]) => boolean; readonly resolve: () => void }>();
+  /** Who waits for a window answered as `decodedAt` or `reach` says. */
+  readonly #decoded = new Set<Waiter>();
+  /** What `reach` decodes with each window, and who waits for it. */
+  #around: Range | null = null;
+  #reached: Waiter | null = null;
   readonly ready: Promise<Bound | null>;
 
   constructor(target: DecodeTarget, tables: readonly Analysis[], aliases: readonly Waiting[], hooks: DecodeHooks, options: BindOptions = {}) {
@@ -274,14 +291,18 @@ export class ViewDecode {
    * went, not each window it passed. Not `drawn` where it is asked only to find an item: its answer
    * then neither keeps the lanes the last drawn one took nor changes them. */
   ask(window: { start: number; end: number }, width: number, columns: Columns, bit: number, drawn = true): void {
-    const asked: Asked = { window: { start: window.start, end: window.end }, width, columns, bit, drawn };
+    const near = this.#around;
+    const around = near && shows(window, near) ? near : null;
+    const asked: Asked = { window: { start: window.start, end: window.end }, width, columns, bit, drawn, around };
     const same = (a: Asked | null) =>
       a !== null &&
       a.window.start === asked.window.start &&
       a.window.end === asked.window.end &&
       a.width === asked.width &&
       a.bit === asked.bit &&
-      a.drawn === asked.drawn;
+      a.drawn === asked.drawn &&
+      // One that has more around it does as well.
+      (around === null || a.around === around);
     if (same(this.#asking) || (this.#asking === null && same(this.#answered))) return;
     this.#send(asked);
   }
@@ -292,11 +313,13 @@ export class ViewDecode {
     this.#asking = asked;
     const [epoch, sent] = [this.#epoch, ++this.#sent];
     [this.#askingEpoch, this.#askingSent] = [epoch, sent];
-    d.window({ start: Math.floor(asked.window.start), end: Math.ceil(asked.window.end), width: asked.width, columns: asked.columns, bit: asked.bit, drawn: asked.drawn }).then(
+    d.window({ start: Math.floor(asked.window.start), end: Math.ceil(asked.window.end), width: asked.width, columns: asked.columns, bit: asked.bit, drawn: asked.drawn, around: asked.around }).then(
       (lanes) => this.#answer(asked, lanes, epoch, sent),
       (e) => {
         if (this.#asking === asked) this.#asking = null;
-        if (!isAbort(e) && !this.#closed) this.#hooks.failed(e, false);
+        if (isAbort(e) || this.#closed) return;
+        if (asked.around) this.#reached?.resolve();
+        this.#hooks.failed(e, false);
       },
     );
   }
@@ -363,6 +386,21 @@ export class ViewDecode {
         resolve,
       }),
     );
+  }
+
+  /** Has the decode hold what lies `around` an item too, with the window shown and each that shows
+   * some of it, until told otherwise: resolves once one is answered with it, or shows none of it.
+   * Null has none held. */
+  reach(around: Range | null): Promise<void> {
+    if (this.#reached) this.#decoded.delete(this.#reached);
+    [this.#around, this.#reached] = [around, null];
+    const last = this.#asking ?? this.#answered;
+    if (!around || !last || !shows(last.window, around)) return Promise.resolve();
+    return new Promise((resolve) => {
+      this.#reached = { at: (asked) => asked.around === around || !shows(asked.window, around), resolve };
+      this.#decoded.add(this.#reached);
+      this.ask(last.window, last.width, last.columns, last.bit, last.drawn);
+    });
   }
 
   /** Asks again for the window answered where the decode skipped it ahead of a pass that has since
@@ -621,6 +659,12 @@ export class ViewDecode {
   /** Rows of the errors, or of what the find has found so far. */
   found(errors: boolean, narrowed: Narrowed, rows: readonly [number, number], item: PlacedKey | null): Promise<FoundPage | null> {
     return this.#decoding ? this.#decoding.found(errors, narrowed, rows, item) : Promise.resolve(null);
+  }
+
+  /** A reader `expects` the errors of group `of`, or does no longer: all they expect now, for the
+   * next bind; null before the bind. */
+  expect(of: GroupKey, expects: boolean): Promise<Expected | null> {
+    return this.#decoding ? this.#decoding.expect(of, expects) : Promise.resolve(null);
   }
 
   /** Where each row of the list `of` starts, in their order, and then where each ends. */

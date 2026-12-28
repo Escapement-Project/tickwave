@@ -9,7 +9,9 @@ const OWN = ["find", "errors", "notes", "marks"];
 export const entry = (view: Locator, key: string) => view.locator(`[part~="foot-button"][data-key="${OWN.includes(key) ? key : `decoder ${key}`}"]`);
 export const shelf = (view: Locator) => view.locator('[part~="shelf"]');
 export const list = (view: Locator) => view.locator('[part~="list"]');
-export const details = (view: Locator) => view.locator('[part~="details"]');
+/** The card of what is selected, and the one kept beside it. */
+export const details = (view: Locator) => view.locator('[part~="details"]:not([part~="kept"])');
+export const kept = (view: Locator) => view.locator('[part~="kept"]');
 
 /** The rows listed, the control `key` of the list's head, and how many rows it says there are. */
 export const rows = (view: Locator) => list(view).locator('[part~="list-rows"] [role=option]');

@@ -35,7 +35,7 @@ import {
   NONE,
   type Grid,
 } from "./columns.ts";
-import { boxAt, DASH, drawTracks, LANE_PX, PALE, sameKey, stacked, trackGutter, trackHeight, NOTHING_DECODED, type Box, type Decoded, type Picked, type TrackPlace, type TrackRow } from "./decoded.ts";
+import { boxAt, DASH, drawTracks, LANE_PX, PALE, sameKey, stacked, trackGutter, trackHeight, NOTHING_DECODED, type Box, type Decoded, type DecodedPaint, type Picked, type TrackPlace, type TrackRow } from "./decoded.ts";
 import { reducedMotion } from "../face.ts";
 import { LONGEST_SIDE, canvasRatio, clear, onColours, tallestCanvas } from "./canvas.ts";
 import { fitName } from "./fit.ts";
@@ -237,6 +237,15 @@ export type Hit =
  * at in every state, and how they look. */
 export type AliasNotes = ReadonlyMap<string, { readonly anchor: number; readonly look: "current" | "pending" | "missing" }>;
 
+/** What a channel's trace is painted with, beside the sidecar's paint (`Plot#stretches`). */
+export interface PaintOver {
+  readonly paint: readonly DecodedPaint[];
+  /** The device pixel a tick is drawn at. */
+  pxAt(tick: number): number;
+  readonly own?: TraceLook | null;
+  readonly counted?: boolean;
+}
+
 /** What a plot tells the element it draws for. */
 export interface PlotHost {
   onDraw(): void;
@@ -284,6 +293,9 @@ export class Plot {
   list: RowList | null = null;
   /** The room each row's reading takes in the names column, by the row's id (`rowId`). */
   readings: ReadonlyMap<string, number> = new Map();
+  /** The rows drawn with their key under their name, by id: what else stands by the name goes up
+   * with it. */
+  keyed: ReadonlySet<string> = new Set();
   /** Said in a kept lane where no annotation falls on a shown channel, anywhere in the recording.
    * Null while the annotations are read, or where the sidecar failed and the notice speaks. */
   emptyLane: string | null = null;
@@ -332,8 +344,10 @@ export class Plot {
   /** A decode is binding: the layout holds, as for an analog row's base, so the first frame has
    * every track's rows. */
   decodeHeld = false;
-  /** The item selected, outlined. */
+  /** The item selected. The view outlines it with an element over the plot, so that a step from one
+   * to the next draws no plot; a picture has the outline in it. */
   selectedItem: Picked | null = null;
+  #outlines = false;
   /** The boxes the tracks drew last. */
   #boxes: Box[] = [];
   /** Row heights the reader set, by channel index; the others take the config's. */
@@ -572,6 +586,13 @@ export class Plot {
     const r = t.wholeRange();
     if (!r || t.channel.kind !== "analog") return null;
     return rounded(r, t.channel.resolution);
+  }
+
+  /** What analog channel `index` is drawn on in its row, zoomed or not; undefined where the plot has
+   * no row of it, or not its values yet. */
+  scaleOf(index: number): ValueRange | undefined {
+    const t = this.tracks.find((t) => t.index === index);
+    return t && this.#rowRange(t);
   }
 
   #rowRange(t: Track): RowRange | undefined {
@@ -1039,6 +1060,16 @@ export class Plot {
     return this.#boxes.find((b) => b.analysis === item.analysis && sameKey(b.key, item.key)) ?? null;
   }
 
+  /** The line that stands for `item` where its track draws counts, not boxes: where it starts, two
+   * pixels wide. Null where the window doesn't show it, or its track draws boxes. */
+  countedAt(item: Picked): { readonly x: number; readonly y: number; readonly width: number; readonly height: number; readonly open: boolean } | null {
+    const l = this.layout;
+    const place = l?.decoded.find((t) => t.analysis === item.analysis)?.places[0];
+    const x = l ? this.xAt(item.start) : 0;
+    if (!l || !place || !this.decoded.answers[item.analysis]?.lane.density || x < l.plotLeft || x > l.plotRight) return null;
+    return { x: Math.round(x) - 1, y: place.top, width: 2, height: Math.min(place.height, LANE_PX), open: false };
+  }
+
   hit(x: number, y: number): Hit {
     const l = this.layout;
     if (!l) return { area: "none" };
@@ -1260,13 +1291,15 @@ export class Plot {
   /** The plot as it stands over `colours` (`onColours`), without what the pointer adds to it, the
    * room kept for the view's grips, and a lane that shows no note. */
   picture(colours: readonly string[]): HTMLCanvasElement {
-    const { hoverRow, hoverNote, pulseMark, readings, flagsOver } = this;
+    const { hoverRow, hoverNote, pulseMark, readings, keyed, flagsOver } = this;
     Object.assign(this, { hoverRow: null, hoverNote: null, pulseMark: null, readings: new Map(), flagsOver: false });
+    this.#outlines = true;
     this.drawNow();
     const l = this.layout;
     const bare = l && l.laneHeight > 0 && this.#notes.length === 0 ? [l.laneTop, l.laneTop + l.laneHeight] : [0, 0];
     const picture = onColours(this.canvas, colours, Math.round(this.grip * this.#dpr), bare.map((y) => Math.round(y * this.#dpr)));
-    Object.assign(this, { hoverRow, hoverNote, pulseMark, readings, flagsOver });
+    Object.assign(this, { hoverRow, hoverNote, pulseMark, readings, keyed, flagsOver });
+    this.#outlines = false;
     this.drawNow();
     return picture;
   }
@@ -1364,8 +1397,8 @@ export class Plot {
             font: (px, weight, family) => this.#font(px, weight, family),
             labelPx: this.config.labelPx,
             openMark: this.config.openMark,
-            roleColour: (name) => this.#decodedLook(name)?.colour ?? null,
-            selected: this.selectedItem,
+            roleColour: (name) => this.lookOf(name)?.colour ?? null,
+            selected: this.#outlines ? this.selectedItem : null,
           })
         : [];
     // What the reader is moving, faded under the page's colour as a trim's rest is.
@@ -1433,7 +1466,7 @@ export class Plot {
   #drawNames(list: RowList, l: Layout): void {
     const p = this.palette!;
     const rowOf = new Map(l.rows.map((r) => [r.line!.id, r]));
-    drawNames({
+    this.keyed = drawNames({
       ctx: this.#ctx,
       palette: p,
       list,
@@ -1467,7 +1500,7 @@ export class Plot {
     }
     if (names.size === 0) return [];
     const parts = this.#rolesWithDecoded().flatMap(({ name, label }) => {
-      const look = names.has(name) ? this.#decodedLook(name) : null;
+      const look = names.has(name) ? this.lookOf(name) : null;
       return look ? [{ name, label, colour: look.colour, dash: look.dash, weight: this.palette!.lineWeight + look.weight }] : [];
     });
     // Roles that draw alike have nothing to tell apart.
@@ -1696,7 +1729,7 @@ export class Plot {
       plotRight: l.plotRight,
       view: this.view,
       timebase: this.info!.timebase,
-      stretches: (channel, px0, px1, own) => this.#stretches(channel, px0, px1, own),
+      stretches: (channel, px0, px1, own) => this.stretches(channel, px0, px1, { paint: this.decoded.paint.get(channel) ?? [], pxAt: (t) => this.xAt(t) * this.#dpr, own, counted: this.decoded.counted?.has(channel) }),
       painted: (channel) => this.decoded.paint.has(channel),
     };
   }
@@ -1735,21 +1768,20 @@ export class Plot {
    * The device-pixel stretches of a channel's row between px0 and px1, each in the colour, line
    * weight and dash that draw it: the look (`roleLook`) of the role of the last annotation in the
    * list that paints the channel there with a declared role, else the trace's (`paintStretches`):
-   * `own`, an overlay's trace's, where given.
+   * `own`, an overlay's trace's, where given. `paint` is a decode's over them, `counted` whether it
+   * only counts what paints there, and `pxAt` where a tick is among the pixels.
    */
-  #stretches(channel: string, px0: number, px1: number, own: TraceLook | null): Stretch[] {
+  stretches(channel: string, px0: number, px1: number, { paint: decoded, pxAt, own = null, counted = false }: PaintOver): Stretch[] {
     const p = this.palette!;
-    const dpr = this.#dpr;
     const spans: PaintSpan[] = [];
     // A decode's paint first, so a sidecar's annotation painting the same stretch wins.
-    const decoded = this.decoded.paint.get(channel) ?? [];
     const mark = decoded.some((d) => d.provisional) ? PROVISIONAL : "";
     for (const d of decoded) {
       const names = d.provisional ? d.roles.map((name) => name + PROVISIONAL) : d.roles;
       for (const paint of d.spans) {
         for (let i = 0; i < paint.length; i += 3) {
           const role = names[paint[i]];
-          if (role !== undefined) spans.push({ from: Math.round(this.xAt(paint[i + 1]) * dpr), to: Math.round(this.xAt(paint[i + 2]) * dpr), role });
+          if (role !== undefined) spans.push({ from: Math.round(pxAt(paint[i + 1])), to: Math.round(pxAt(paint[i + 2])), role });
         }
       }
     }
@@ -1757,12 +1789,12 @@ export class Plot {
     if (declared.length > 0) {
       for (const a of this.annotations?.list ?? []) {
         if (a.paint === null || a.end === null || !covers(a, channel)) continue;
-        spans.push({ from: Math.round(this.xAt(a.start) * dpr), to: Math.round(this.xAt(a.end) * dpr), role: a.paint });
+        spans.push({ from: Math.round(pxAt(a.start)), to: Math.round(pxAt(a.end)), role: a.paint });
       }
     }
     const roles = this.#rolesWithDecoded();
     // The trace's own colour is the first driver's too: where nothing says who drives, neither has it.
-    const plain = this.decoded.counted?.has(channel) ? p.ink2 : p.trace;
+    const plain = counted ? p.ink2 : p.trace;
     // Each role a second time where the decode's paint is provisional, so the cut keeps where it
     // draws and the sidecar's over it doesn't.
     const cut = mark ? [...roles, ...roles.map((r) => ({ ...r, name: r.name + mark }))] : roles;
@@ -1797,8 +1829,8 @@ export class Plot {
   /** What `#rolesWithDecoded` last gave, and what it gave it for. */
   #roles: { annotations: Resolved | null; specs: Decoded["specs"]; roles: readonly Role[] } | null = null;
 
-  /** A decoded role's look, by its name. */
-  #decodedLook(name: string): Look | null {
+  /** A role's look, by its name, a decoder's as a sidecar's; null for one neither declares. */
+  lookOf(name: string): Look | null {
     return roleLook(this.palette!, this.#rolesWithDecoded(), name);
   }
 

@@ -315,7 +315,7 @@ test("zoomed out, the sessions' track draws the session's box and label, from th
     expect(y, `${from}: the pointer on the session's box`).toBeLessThan(box.y + box.height);
     await page.mouse.click(x, y);
     await expect.poll(() => view.evaluate((v) => (v as unknown as { selectedItem: { citation: string } | null }).selectedItem?.citation), from).toBe(SESSION.citation);
-    await expect(details(view).locator(".when"), from).toHaveText(/^377\.094557\sms for 12\.664572\sms$/);
+    await expect(details(view).locator(".spans > *"), from).toHaveText([/^377\.094557\sms$/, /^12\.664572\sms$/]);
   }
 });
 
@@ -656,8 +656,8 @@ test("the pointer washes the box it is on without a plot draw, and a click selec
   const at = (await wash.boundingBox())!;
   expect(at.x <= box.x + x && box.x + x <= at.x + at.width, JSON.stringify(at)).toBe(true);
   expect(at.y >= box.y + top && at.y + at.height <= box.y + top + TRACK, JSON.stringify(at)).toBe(true);
-  const edge = () => pixels(view, x, top + 6, 1, 1);
-  const unselected = (await edge())[0];
+  const outline = view.locator(".outline");
+  await expect(outline).toBeHidden();
   await view.evaluate((v) => {
     const items: unknown[] = [];
     (window as unknown as { items: unknown[] }).items = items;
@@ -672,8 +672,11 @@ test("the pointer washes the box it is on without a plot draw, and a click selec
   if (detail.end === null) throw new Error("expected a closed transfer");
   expect(detail.start).toBeLessThan(detail.end);
   expect(await view.evaluate((v) => (v as unknown as { selectedItem: unknown }).selectedItem)).toEqual(detail);
-  // The outline, two pixels of ink, darker than the box's own.
-  await expect.poll(async () => (await edge())[0][3]).toBeGreaterThan(unselected[3]);
+  // Two pixels of ink round the box the pointer was on.
+  await expect(outline).toBeVisible();
+  const { x: left, y: over, width, height } = (await outline.boundingBox())!;
+  expect([left, over, width, height].map((v) => Math.round(v * 10) / 10)).toEqual([at.x, at.y, at.width, at.height].map((v) => Math.round(v * 10) / 10));
+  expect(await outline.evaluate((o) => getComputedStyle(o).borderWidth)).toBe("2px");
 });
 
 test("a view without [[decode]] tables loads neither the decode worker nor its module", async ({ page }) => {

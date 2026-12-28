@@ -140,6 +140,9 @@ export interface Box {
   readonly y1: number;
   readonly hover: string;
   readonly label: string;
+  /** How the item selected is outlined: all round, or open at its right, where its end isn't known
+   * or was cut off. None for the mark of an error at its row's foot. */
+  readonly outline: "whole" | "open" | null;
 }
 
 /** An item, by its analysis and key. */
@@ -297,6 +300,7 @@ export interface DrawTracks {
   readonly openMark: boolean;
   /** A role's colour, by its name; null for none. */
   readonly roleColour: (name: string) => string | null;
+  /** The item to outline; none where an element over the plot does. */
   readonly selected: Picked | null;
 }
 
@@ -719,7 +723,7 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
       const text = past >= LEAST_TEXT ? labels.find((text) => d.measure(text, labelFont) <= past) : undefined;
       if (text) texts.push([labelFont, wrong ? p.fault : colour, "left", text, x1 + PAD, (y0 + y1) / 2 + 4]);
     }
-    boxes.push(boxOf(k, item, x0, x1, y0, y1));
+    boxes.push(boxOf(k, item, x0, x1, y0, y1, cut || (item.open && !dashed) ? "open" : "whole"));
   }
   for (const item of own?.over ?? []) {
     const place = places.get(item.row);
@@ -728,7 +732,7 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
     const x1 = Math.max(x0 + FOOT, Math.min(plotRight, d.xAt(item.end)));
     const [, foot] = share(row, place, 0, 1);
     bands.fill(p.faultFill, x0, foot - 1 - FOOT, x1 - x0, FOOT);
-    boxes.push(boxOf(k, item, x0, x1, foot - 2 * FOOT, foot));
+    boxes.push(boxOf(k, item, x0, x1, foot - 2 * FOOT, foot, null));
   }
   bands.draw(ctx);
   ctx.lineWidth = 1;
@@ -750,7 +754,7 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
 }
 
 /** `item`'s box, for the pointer. */
-const boxOf = (analysis: number, item: ItemAnswer, x0: number, x1: number, y0: number, y1: number): Box => ({ analysis, key: item.key, start: item.start, end: item.end, x0, x1, y0, y1, hover: item.hover, label: item.labels[0] ?? "" });
+const boxOf = (analysis: number, item: ItemAnswer, x0: number, x1: number, y0: number, y1: number, outline: Box["outline"]): Box => ({ analysis, key: item.key, start: item.start, end: item.end, x0, x1, y0, y1, hover: item.hover, label: item.labels[0] ?? "", outline });
 
 function parts(d: DrawTracks, top: number, list: NonNullable<LaneAnswer["items"]>[number]["parts"], colours: readonly (string | null)[], font: string, bands: Bands, texts: Text[]): void {
   const { palette: p, plotLeft, plotRight } = d;

@@ -1,7 +1,7 @@
 // A view's ⋯ menus and filtered lists as a reader uses them: each ⋯ names its place in its part
-// (toolbar, selected), and so does its list. The Open page's menus and lists
-// are the view's, in its own document: `page.locator("body")` reaches them, by their places
-// (choose, save, stage, add, note, and the note-channels list).
+// (toolbar), and so does its list; what a right click opens is the place "context". The Open page's
+// menus and lists are the view's, in its own document: `page.locator("body")` reaches them, by
+// their places (choose, save, stage, add, note, and the note-channels list).
 
 import type { Locator, Page } from "@playwright/test";
 
@@ -13,6 +13,15 @@ export const menuItems = (view: Locator, place: string) => view.locator(`[part~=
 export async function fromMenu(view: Locator, place: string, label: string | RegExp): Promise<void> {
   await menuButton(view, place).click();
   await view.locator(`[part~="${place}-menu"]`).getByRole("menuitem", { name: label }).click();
+}
+
+/** Opens the menu of the item selected, by a right click on its card's heading. */
+export const itemMenu = (view: Locator) => view.locator('[part~="details"]:not([part~="kept"]) .heading').click({ button: "right" });
+
+/** Opens it and takes the item `label` names. */
+export async function fromItemMenu(view: Locator, label: string | RegExp): Promise<void> {
+  await itemMenu(view);
+  await view.locator('[part~="context-menu"]').getByRole("menuitem", { name: label }).click();
 }
 
 /** The filtered list's button of `place` in `view`, its field, and its options. */

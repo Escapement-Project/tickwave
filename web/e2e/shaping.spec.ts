@@ -578,7 +578,7 @@ test("decoders on a shaped view read it moved as it is drawn, as Save's recordin
   const lead = 377_095_057 - first.start;
   await setShape(view, { SWCLK: { offset: 1000, keep: null }, SWDIO: { offset: 1000, keep: null } });
   await expect.poll(() => selectedItem(view)).toBeNull();
-  await expect(details(view).locator(".note")).toHaveText(GONE);
+  await expect(details(view).locator(".why")).toHaveText(GONE);
   expect((await selectOn(view, "swd/transfer/377096057")).start).toBe(377_096_057 - lead);
   await setShape(view, { SWDIO: { offset: 0, keep: null } });
   await expect.poll(() => selectedItem(view)).toBeNull();
@@ -683,8 +683,7 @@ test("a trim handle's drag starts the decode again once, at its let-go, and its 
   await page.mouse.up();
   await expect.poll(() => restarts(page)).toBe(2);
   await expect.poll(() => selectedItem(view)).toBeNull();
-  const note = details(view).locator(".note");
-  await expect(note).toHaveText(GONE);
+  await expect(details(view).locator(".why")).toHaveText(GONE);
   await settled(view);
   expect(await restarts(page), "once").toBe(2);
   // The arrow key held repeats, each repeat trimming on: the transfers after stay.
@@ -704,7 +703,7 @@ test("a trim handle's drag starts the decode again once, at its let-go, and its 
   expect(await restarts(page), "once").toBe(3);
   expect((await shape(view)).SWCLK.keep!.from).toBe(held);
   expect((await selectedItem(view))?.citation).toBe("swd/transfer/377230978");
-  await expect(note).toHaveCount(0);
+  await expect(details(view).locator(".why")).toHaveCount(0);
   // Home keeps the start again, which takes the bar out of view, and the focus with it.
   await page.keyboard.down("Home");
   await expect(bar).toBeHidden();

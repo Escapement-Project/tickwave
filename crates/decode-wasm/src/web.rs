@@ -213,7 +213,8 @@ impl DecodeSession {
     /// where `ladders`, else their finest levels alone. `generators`, a JSON array, are the
     /// sidecar's generators' names, which an analysis a reader adds doesn't take. `shape` reads the
     /// recording with channels moved and trimmed, as `setShape` takes it. The tables may name any
-    /// of `decoders`.
+    /// of `decoders`. `expected` are the errors a reader expects, as another session's `expected`
+    /// gave them.
     pub fn bind(
         file: &DecodeFile,
         tables: &str,
@@ -222,6 +223,7 @@ impl DecodeSession {
         generators: &str,
         shape: &str,
         decoders: &Decoders,
+        expected: &str,
     ) -> Result<DecodeSession, JsError> {
         let tables: Vec<escapement_tickwave_view::format::annotations::Analysis> =
             serde_json::from_str(tables).map_err(|e| err(format!("the tables: {e}")))?;
@@ -236,6 +238,7 @@ impl DecodeSession {
             generators,
             shape: read_shape(shape)?,
             registry: decoders.registry.clone(),
+            expected: serde_json::from_str(expected).map_err(err)?,
             ..BindWith::default()
         };
         let s = Session::bind_with(Arc::clone(&file.held), &tables, aliases, with).map_err(err)?;
@@ -474,6 +477,11 @@ impl DecodeSession {
         self.s
             .expect(serde_json::from_str(of).map_err(err)?, expects);
         Ok(())
+    }
+
+    /// The errors a reader expects, for `bind` (`Session::expected`).
+    pub fn expected(&self) -> String {
+        self.s.expected().to_string()
     }
 
     /// Whether the find, or with `errors` the search for those, waits for the bytes its next piece

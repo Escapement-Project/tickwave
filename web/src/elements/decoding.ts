@@ -11,7 +11,7 @@ import { isAbort, named } from "../source.ts";
 import type { Loaded } from "./base.ts";
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type DecodeTarget, type Shown } from "../decode/tracks.ts";
 import { sameKey, countedAt, stoppedAt, NOTHING_DECODED, type Box, type Picked } from "../render/decoded.ts";
-import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, ItemAt, ListPage, RecordLine, Selected, Shape } from "../decode/protocol.ts";
+import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, Expected, GroupKey, ItemAt, ListPage, RecordLine, Selected, Shape } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
 import { isMergePreview } from "../merge-preview.ts";
 import type { DecoderDialog } from "./decoders.ts";
@@ -27,8 +27,14 @@ const DETAILS_BELOW = "The item's details are below";
 const GONE = "The change leaves no such item here.";
 
 /** The view's CSS for what the decoding draws over and beside the plot. */
-export const DECODING_CSS = `.column-wash { position: absolute; left: 0; top: 0; width: 1px; pointer-events: none; transform-origin: 0 0; will-change: transform; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
+export const DECODING_CSS = `.column-wash, .item-wash, .cell-wash { position: absolute; left: 0; top: 0; width: 1px; pointer-events: none; transform-origin: 0 0; will-change: transform; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
 .box-wash { position: absolute; left: 0; top: 0; pointer-events: none; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
+.outline { position: absolute; left: 0; top: 0; box-sizing: border-box; pointer-events: none; will-change: transform; border: 2px solid var(--ink, CanvasText); }
+.outline.open { border-right: 0; }
+/* What there is of its right side, over and under a gap. */
+.outline.open::before, .outline.open::after { content: ""; position: absolute; right: 0; top: 0; width: 2px; height: calc(50% - 3px); background: var(--ink, CanvasText); }
+.outline.open::after { top: auto; bottom: 0; }
+.outline.solid { border: 0; background: var(--ink, CanvasText); }
 /* Why the decode record doesn't give every analysis, and the passes' progress: one line, its
    figures tabular so a count going up moves nothing. */
 .record-line { flex: none; padding: 0 14px 4px; font-size: 12px; color: var(--ink-2, GrayText); font-variant-numeric: tabular-nums;
@@ -69,6 +75,8 @@ export interface DecodingHost {
   /** The stepper's kinds and steps drawn again. */
   renderKinds(): void;
   renderSteps(): void;
+  /** Another item is selected, or none, and the plot stays as it is drawn. */
+  reselected(): void;
   /** An item was selected: the stepper goes on from it. */
   picked(): void;
   say(text: string): void;
@@ -85,10 +93,17 @@ function ordered(v: unknown): string {
   );
 }
 
-/** What selecting `s` shows the reader, as JSON: all of it but `frameEnd` and `provisional`. */
+/** What selecting `s` shows the reader, as JSON: all of it but `frameEnd`, `provisional` and what
+ * its moment `lacks`. */
 function shownOf(s: Selected): string {
-  return ordered({ ...s, frameEnd: 0, provisional: false });
+  return ordered({ ...s, frameEnd: 0, provisional: false, moment: s.moment && { ...s.moment, lacks: null } });
 }
+
+const same = (a: GroupKey, b: GroupKey) => JSON.stringify(a) === JSON.stringify(b);
+
+/** How long an item is selected before what lies further around it is decoded, ms: not as a reader
+ * steps through many. */
+const REST_MS = 150;
 
 /** A look past the window for an item (`#seek`). */
 interface Look {
@@ -99,6 +114,38 @@ interface Look {
   on(): boolean;
 }
 
+/** A wash over a stretch of the plot: an element over it, so that moving it draws no plot. It is a
+ * pixel wide, placed and stretched by its transform alone, so it lays nothing out and paints
+ * nothing. */
+class Wash {
+  readonly #el: HTMLElement;
+  readonly #plot: Plot;
+  /** Its transform and height as last written. */
+  #at = "";
+  #height = -1;
+
+  constructor(el: HTMLElement, plot: Plot) {
+    [this.#el, this.#plot] = [el, plot];
+  }
+
+  /** Over ticks `stretch` as the plot draws them now, or none, from `top` on, `height` high. */
+  place(stretch: readonly [number, number] | null, top: number, height: number): void {
+    const el = this.#el;
+    const l = this.#plot.layout;
+    const x0 = stretch && l ? this.#plot.xAt(stretch[0]) : 0;
+    const x1 = stretch && l ? Math.max(this.#plot.xAt(stretch[1]), x0 + 1) : 0;
+    const [from, to] = l ? [Math.max(l.plotLeft, x0), Math.min(l.plotRight, x1)] : [0, 0];
+    if (to <= from) {
+      if (!el.hidden) el.hidden = true;
+      return;
+    }
+    if (el.hidden) el.hidden = false;
+    const at = `translate(${from}px, ${top}px) scaleX(${to - from})`;
+    if (at !== this.#at) el.style.transform = this.#at = at;
+    if (height !== this.#height) el.style.height = `${(this.#height = height)}px`;
+  }
+}
+
 export class Decoding {
   readonly #host: DecodingHost;
   readonly #root: ShadowRoot;
@@ -106,16 +153,19 @@ export class Decoding {
   readonly #shelf: Shelf;
   /** The decoder dialog: adding a decoder, and an analysis's ports and settings. */
   readonly #dialog: DecoderDialog;
-  /** The wash over the host's `hoverColumn`, across its track: an element over the plot, so a
-   * column change draws no plot. A pixel wide, placed and stretched by its transform alone, so
-   * moving it lays nothing out and paints nothing. */
-  readonly #columnWash: HTMLElement;
-  /** Its transform and height as last written. */
-  #washAt = "";
-  #washHeight = -1;
+  /** The wash over the host's `hoverColumn`, across its track. */
+  readonly #columnWash: Wash;
+  /** The washes down all rows over the item selected, and over the stretch one of its cells was read
+   * from. */
+  readonly #itemWash: Wash;
+  readonly #cellWash: Wash;
+  #cellAt: readonly [number, number] | null = null;
   /** The wash over the box under the pointer, an element over the plot as the column's is, so
    * moving onto a box draws no plot. */
   readonly #boxWash: HTMLElement;
+  /** The outline of the item selected, and where it was last put. */
+  readonly #outline: HTMLElement;
+  #outlineAt = "";
   /** Its place and size as last written. */
   #boxWashAt = "";
   /** The item under the pointer, which it lies over. */
@@ -126,6 +176,8 @@ export class Decoding {
   #decodeKey = "";
   /** The recording and the aliases the decode was bound for, apart from its tables. */
   #decodeAt = "";
+  /** The address of the recording `#decode` reads. */
+  #decoded = "";
   /** The tables of each `tickwave-recipe` the decode has fired, `ordered`, from the first that no
    * sidecar's text has named since. */
   #recipes: string[] = [];
@@ -160,6 +212,9 @@ export class Decoding {
   #leftOut: readonly string[] = [];
   /** The shape the decode reads the recording with, as bound or last given, as JSON. */
   #shapeKey = "[]";
+  /** The errors the reader expects in each recording, by its address, for as long as the page is
+   * open. */
+  readonly #expected = new Map<string, Expected>();
 
   constructor(host: DecodingHost) {
     this.#host = host;
@@ -167,8 +222,10 @@ export class Decoding {
     this.#plot = host.plot;
     this.#shelf = host.shelf;
     this.#dialog = host.dialog;
-    this.#columnWash = this.#root.querySelector(".column-wash")!;
+    const wash = (of: string) => new Wash(this.#root.querySelector(of)!, this.#plot);
+    [this.#columnWash, this.#itemWash, this.#cellWash] = [wash(".column-wash"), wash(".item-wash"), wash(".cell-wash")];
     this.#boxWash = this.#root.querySelector(".box-wash")!;
+    this.#outline = this.#root.querySelector(".outline")!;
     this.#recordLine = this.#root.querySelector(".record-line")!;
     this.#plot.trackSource = {
       need: (w, width, columns, bit) => this.#decode?.ask(w, width, columns, bit),
@@ -299,8 +356,9 @@ export class Decoding {
         this.#host.layout(true);
       },
       recovered: (message) => this.#host.recovered(message),
-    }, { generators: d.generators, shape, errors: true });
+    }, { generators: d.generators, shape, errors: true, expected: this.#expected.get(l.src.href) });
     this.#decode = decode;
+    this.#decoded = l.src.href;
     void decode.ready.then(async (bound) => {
       if (this.#decode !== decode) return;
       if (again && bound) {
@@ -718,19 +776,24 @@ export class Decoding {
     this.#none(null, false);
   }
 
+  /** Outlines `item` where the plot drew it, or none. */
+  #outlines(item: Picked | null): void {
+    this.#plot.selectedItem = item;
+    this.placeSelected();
+    this.#host.reselected();
+  }
+
   /** Nothing selected, with `why` in the shelf; `tickwave-item` null where an item was selected,
    * or `always`. */
   #none(why: string | null, always: boolean): void {
     const plot = this.#plot;
-    if (plot.selectedItem) {
-      plot.selectedItem = null;
-      plot.invalidate();
-    }
+    if (plot.selectedItem) this.#outlines(null);
     this.#shelf.setSelected(null, why);
     const was = this.#selectedItem;
     this.#selectedItem = null;
     if (this.#selectedFull) {
       this.#selectedFull = null;
+      this.#reachAround(null);
       this.#seekedNone.clear();
       this.#host.renderKinds();
     }
@@ -741,15 +804,15 @@ export class Decoding {
    * decoded ahead of the pass: a read in flight, and the decode of one more asked for meanwhile,
    * which the next frame sends. */
   #readingMore = false;
-  #pendingMore: ViewDecode | null = null;
+  #pendingMore: { readonly decode: ViewDecode; readonly always: boolean } | null = null;
   #moreFrame = 0;
 
-  async #refreshSelected(decode: ViewDecode): Promise<void> {
+  async #refreshSelected(decode: ViewDecode, always = false): Promise<void> {
     const s = this.#selectedFull;
     const picked = this.#plot.selectedItem;
-    if (!s || (!s.provisional && (s.end !== null || s.cut !== null)) || !picked || s.analysis !== picked.analysis || !sameKey(s.key, picked.key)) return;
+    if (this.#decode !== decode || !s || (!always && !s.provisional && (s.end !== null || s.cut !== null)) || !picked || s.analysis !== picked.analysis || !sameKey(s.key, picked.key)) return;
     if (this.#readingMore || this.#moreFrame) {
-      this.#pendingMore = decode;
+      this.#pendingMore = { decode, always: always || this.#pendingMore?.always === true };
       return;
     }
     const info = decode.analyses?.analyses[s.analysis];
@@ -773,10 +836,73 @@ export class Decoding {
           this.#moreFrame = 0;
           const pending = this.#pendingMore;
           this.#pendingMore = null;
-          if (pending && pending === this.#decode) void this.#refreshSelected(pending);
+          if (pending) void this.#refreshSelected(pending.decode, pending.always);
         });
       }
     }
+  }
+
+  /** The reader expects the errors of group `of`, or no more: the list, the strip and the foot hear
+   * it from the search, and the cards here. */
+  async expect(of: GroupKey, expects: boolean): Promise<void> {
+    const decode = this.#decode;
+    if (!decode) return;
+    // An item that the window doesn't hold can't be read again until it is shown.
+    const again = async (s: Selected): Promise<Selected> => {
+      const now = await decode.select(s.analysis, s.key);
+      if (now || !s.error || !same(s.error.of, of)) return now ?? s;
+      return { ...s, error: { ...s.error, expected: expects }, cells: s.cells.map((c) => ({ ...c, error: c.error && !expects })), provisional: true };
+    };
+    try {
+      const all = await decode.expect(of, expects);
+      if (this.#decode !== decode || !all) return;
+      this.#expected.set(this.#decoded, all);
+      const s = this.#selectedFull;
+      const now = s && (await again(s));
+      const info = now && decode.analyses?.analyses[now.analysis];
+      if (now && info && this.#decode === decode && this.#selectedFull === s) this.#picked(now, info, false);
+      const { kept } = this.#shelf;
+      const keep = kept && (await again(kept));
+      if (keep && this.#decode === decode && this.#shelf.kept === kept) this.#shelf.kept = keep;
+    } catch (e) {
+      if (this.#decode === decode && !isAbort(e)) this.#host.fail(e);
+    }
+  }
+
+  /** Waits for the reader to rest on the item whose card lacks what lies around it. */
+  #resting: ReturnType<typeof setTimeout> | null = null;
+  /** The item last waited for. */
+  #rested: string | null = null;
+  /** Resolves once the card has what lies around its item, or waits for it no more. */
+  whole: Promise<void> = Promise.resolve();
+  #stopWaiting = (): void => {};
+
+  /** Has what lies further around the item `s` than the window's decode goes decoded for its card,
+   * once the reader has rested on it, and then reads its card again. */
+  #reachAround(s: Selected | null): void {
+    const decode = this.#decode;
+    if (s?.citation !== this.#rested) {
+      this.#stopResting();
+      void decode?.reach(null);
+    }
+    const around = s?.moment?.lacks;
+    if (!decode || !s || !around || s.provisional || this.#rested !== null) return;
+    this.#rested = s.citation;
+    this.whole = new Promise((resolve) => (this.#stopWaiting = resolve));
+    const waited = this.#stopWaiting;
+    this.#resting = setTimeout(() => {
+      this.#resting = null;
+      void decode.reach(around).then(() => this.#refreshSelected(decode, true)).finally(waited);
+    }, REST_MS);
+  }
+
+  /** Waits for the reader to rest no more. Whether it did. */
+  #stopResting(): boolean {
+    const resting = this.#resting !== null;
+    if (this.#resting !== null) clearTimeout(this.#resting);
+    [this.#resting, this.#rested] = [null, null];
+    this.#stopWaiting();
+    return resting;
   }
 
   /** Item `s` is selected: with `emit`, afresh, in place of a note shown. */
@@ -786,17 +912,21 @@ export class Decoding {
     // The plot outlines the item by these alone: an answer that keeps them draws nothing new.
     const outlined = this.#plot.selectedItem;
     if (!outlined || outlined.analysis !== s.analysis || !sameKey(outlined.key, s.key) || outlined.start !== s.start) {
-      this.#plot.selectedItem = { analysis: s.analysis, key: s.key, start: s.start };
-      this.#plot.invalidate();
+      this.#outlines({ analysis: s.analysis, key: s.key, start: s.start });
     }
     this.#selectedItem = { citation: s.citation, analysis: info.id, kind: s.kind, start: s.start, end: s.end, label: s.heading };
     if (this.#selectedFull?.citation !== s.citation) this.#seekedNone.clear();
     this.#selectedFull = s;
     if (emit || learned || previous?.citation !== s.citation) this.#host.picked();
+    const lane = previous?.citation === s.citation ? undefined : this.#laneOf(info.id, s.kind);
+    const reach = () => lane !== undefined && this.#host.reach(info.id, lane);
+    // The row is to stand over the shelf: once that has its room, or before anything is written
+    // where it has it already, as the rows are measured for it.
+    const stands = previous !== null && this.#shelf.shown;
+    if (stands) reach();
     this.#shelf.setSelected(s, null, emit);
-    // Once the shelf has its room: the row is to stand over it.
-    const lane = this.#laneOf(info.id, s.kind);
-    if (lane !== undefined && previous?.citation !== s.citation) this.#host.reach(info.id, lane);
+    if (!stands) reach();
+    this.#reachAround(s);
     if (emit || learned) this.#host.emit("tickwave-item", this.#selectedItem);
   }
 
@@ -842,6 +972,8 @@ export class Decoding {
     };
     const seek = new Seek(which, from, length, sel.start);
     let rows: ListPage["rows"] = [];
+    // Each window it shows is settled without the card of an item it leaves.
+    const resting = this.#stopResting();
     try {
       for (let step = seek.begin(); ; ) {
         if ("none" in step) {
@@ -874,6 +1006,7 @@ export class Decoding {
       }
     } finally {
       if (this.#look === look) this.#look = null;
+      if (resting) this.#reachAround(this.#selectedFull);
     }
   }
 
@@ -893,14 +1026,13 @@ export class Decoding {
       return;
     }
     const start = at.start ?? known?.start ?? null;
-    this.#plot.selectedItem = { analysis: at.analysis, key: at.key, start: start ?? 0 };
-    this.#plot.invalidate();
+    this.#outlines({ analysis: at.analysis, key: at.key, start: start ?? 0 });
     try {
       // An item the window doesn't hold, as a row of a span the list decoded for itself, is
       // brought into view first: the decode finds it in the window it then shows.
       if (move && !known && at.start !== null && at.frameEnd !== null) {
         if (this.#counts(at)) await this.#zoomIn(at.analysis, at.start, at.frameEnd);
-        else if (this.#bringIntoView(at.start, at.frameEnd)) await this.#plot.whenSettled();
+        else if (this.bringIntoView(at.start, at.frameEnd)) await this.#plot.whenSettled();
         if (seq !== this.#selectSeq) return;
       }
       const s = known ?? (await decode.select(at.analysis, at.key));
@@ -910,7 +1042,7 @@ export class Decoding {
         return;
       }
       this.#picked(s, info, true);
-      if (!move || !this.#bringIntoView(s.start, s.frameEnd)) return;
+      if (!move || !this.bringIntoView(s.start, s.frameEnd)) return;
       await this.#plot.whenSettled();
       if (seq !== this.#selectSeq) return;
       const again = await decode.select(at.analysis, at.key);
@@ -977,14 +1109,14 @@ export class Decoding {
       await this.#plot.whenSettled();
       if (!this.#plot.decoded.answers[k]?.lane.density) return;
     }
-    if (this.#bringIntoView(start, start)) await this.#plot.whenSettled();
+    if (this.bringIntoView(start, start)) await this.#plot.whenSettled();
     await this.zoomTo(k, { start, end: start });
   }
 
   /** Brings ticks [start, end] into view where the window doesn't show them whole: the window
    * keeps its span with them in its middle, or fits a span longer than it with a quarter of its
    * length either side. Whether the window moved. */
-  #bringIntoView(start: number, end: number): boolean {
+  bringIntoView(start: number, end: number): boolean {
     const v = this.#plot.target;
     if (start >= v.start && end <= v.end) return false;
     const span = v.end - v.start;
@@ -1024,6 +1156,9 @@ export class Decoding {
     return info?.kindLanes[info.kinds.indexOf(kind)];
   }
 
+  /** The step on its way to a neighbour, and the one asked for meanwhile. */
+  #step: { readonly seq: number; then: "previous" | "next" | null } | null = null;
+
   /** The selected item's previous or next of its kind: among the window's items, else looked for
    * past the window (`#seek`). Where that finds none, the step is disabled for this item. */
   async stepItem(which: "previous" | "next"): Promise<void> {
@@ -1031,7 +1166,16 @@ export class Decoding {
     if (!s) return;
     const at = s[which];
     if (at) {
+      // A held key asks faster than a slow machine shows: asked again, the step on its way would
+      // begin anew. One more waits for it.
+      if (this.#step !== null && this.#step.seq === this.#selectSeq) {
+        this.#step.then = which;
+        return;
+      }
+      const step: { seq: number; then: "previous" | "next" | null } = (this.#step = { seq: this.#selectSeq + 1, then: null });
       await this.select(at, true);
+      if (this.#step === step) this.#step = null;
+      if (step.then !== null && step.seq === this.#selectSeq) await this.stepItem(step.then);
       return;
     }
     if (!s.beyond[which] || this.#seekedNone.has(which)) return;
@@ -1081,20 +1225,46 @@ export class Decoding {
 
   /** The wash over the host's `hoverColumn`, across its track, where the plot draws them now. */
   placeWash(): void {
-    const el = this.#columnWash;
     const c = this.#host.hoverColumn();
-    const l = this.#plot.layout;
     const track = c && this.#plot.trackAt(c.analysis);
-    const x0 = c && l ? Math.max(l.plotLeft, this.#plot.xAt(c.start)) : 0;
-    const x1 = c && l ? Math.min(l.plotRight, this.#plot.xAt(c.end)) : 0;
-    if (!track || x1 <= x0) {
-      if (!el.hidden) el.hidden = true;
-      return;
-    }
-    if (el.hidden) el.hidden = false;
-    const at = `translate(${x0}px, ${track.top}px) scaleX(${Math.max(1, x1 - x0)})`;
-    if (at !== this.#washAt) el.style.transform = this.#washAt = at;
-    if (track.height !== this.#washHeight) el.style.height = `${(this.#washHeight = track.height)}px`;
+    this.#columnWash.place(track ? [c.start, c.end] : null, track?.top ?? 0, track?.height ?? 0);
+  }
+
+  /** A cell on the card is pointed at, which was read from `stretch`, or none is. */
+  light(stretch: readonly [number, number] | null): void {
+    this.#cellAt = stretch;
+    this.placeSelected();
+  }
+
+  /** The washes over the item selected and the stretch of its cell, where the plot draws them now.
+   * An item longer than the window has none: it would tell nothing apart. */
+  placeSelected(): void {
+    const s = this.#shelf.noted ? null : this.#selectedFull;
+    const l = this.#plot.layout;
+    const { start, end } = this.#plot.view;
+    const whole = s && s.start <= start && s.frameEnd >= end;
+    const height = l ? l.height - l.rowsTop : 0;
+    this.#itemWash.place(s && !whole ? [s.start, s.frameEnd] : null, l?.rowsTop ?? 0, height);
+    this.#cellWash.place(s ? this.#cellAt : null, l?.rowsTop ?? 0, height);
+    this.#placeOutline();
+  }
+
+  /** The outline of the item selected, over its box as the plot drew it last, or where its track
+   * draws counts, a line where it starts. */
+  #placeOutline(): void {
+    const el = this.#outline;
+    const item = this.#plot.selectedItem;
+    const b = item && this.#plot.boxOf(item);
+    const box = b?.outline ? { x: b.x0, y: b.y0, width: b.x1 - b.x0, height: b.y1 - b.y0, open: b.outline === "open" } : item && !b ? this.#plot.countedAt(item) : null;
+    const at = box ? Object.values(box).join(" ") : "";
+    if (at === this.#outlineAt) return;
+    this.#outlineAt = at;
+    el.hidden = box === null;
+    if (!box) return;
+    const solid = box.width < 4;
+    el.classList.toggle("solid", solid);
+    el.classList.toggle("open", box.open && !solid);
+    Object.assign(el.style, { transform: `translate(${box.x}px, ${box.y}px)`, width: `${box.width}px`, height: `${box.height}px` });
   }
 
   /**

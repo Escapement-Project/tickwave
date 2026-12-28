@@ -36,16 +36,16 @@ test("a note says its time, its label and its text at the pointer, and in the sh
   await expect(shown).toBeHidden();
   await page.mouse.click(x, y);
   await expect(shown.locator(".heading")).toHaveText(LABEL);
-  await expect(shown.locator(".words")).toHaveText(TEXT);
-  await expect(shown.locator(".citation")).toHaveText("dpidr-read");
+  await expect(shown.locator(".prose .text")).toHaveText(TEXT);
+  await expect(shown.locator(".figures dd").first()).toHaveText("dpidr-read");
   // Nor is it said twice: the pointer still lies on the note.
   await expect(view.locator(".reading")).toBeHidden();
-  // An item selected takes its place, and the note shown again takes the item's.
+  // Another shown takes its place, and gives it back.
   await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("swd/read/377094557"));
-  await expect(shown.locator(".citation")).toHaveText("swd/read/377094557");
-  await expect(shown.locator(".words")).toHaveCount(0);
+  await expect(shown.locator(".figures dd").first()).toHaveText("swd/read/377094557");
+  await expect(shown.locator(".prose .text")).toHaveCount(0);
   await view.evaluate((v) => (v as unknown as { show(id: string): Promise<void> }).show("dpidr-read"));
-  await expect(shown.locator(".words")).toHaveText(TEXT);
+  await expect(shown.locator(".prose .text")).toHaveText(TEXT);
 });
 
 test("a note clicked while the page edits the notes is read in the form, and opens nothing in the shelf", async ({ page }) => {
@@ -60,7 +60,7 @@ test("a note clicked while the page edits the notes is read in the form, and ope
   // Put away, the editor leaves the note to the shelf again.
   await page.locator("#edit").click();
   await page.mouse.click(x, y);
-  await expect(details(view).locator(".words")).toHaveText(TEXT);
+  await expect(details(view).locator(".prose .text")).toHaveText(TEXT);
 });
 
 test("a note with no text to read opens nothing in the shelf", async ({ page }) => {

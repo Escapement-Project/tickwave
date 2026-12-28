@@ -939,9 +939,9 @@ give it.
 
 - **A closed view**: `summary`, `title`, `facts` (each fact in it is a `fact`, and also `fact-length`, `fact-channels` or `fact-size`, with a `fact-separator` between two), `open-button`, `download-button`, `download-menu-button`, `download-menu`, `download-link` and `download-note`.
 - **An open view**: `viewer`, `toolbar`, `key`, `steps`, `record-line`, `strip` (the whole recording, over the time axis), `cursor-flag` and in it `cursor-time` (the field with its time), `plot`, `hint`, `reading` (the label at the pointer), `row-name` (what stands before a row's trace, with its `row-grip`, `fold-button` and `row-reading`), `row-handle`, `add-row` (the button under the rows), `rows-below` (what says that rows are left under the shelf) and `notice`.
-- **A view's foot and shelf**: `foot`, each `foot-button` in it, `shelf`, in it `list`, with `list-kinds`, `list-find` and `list-rows`, and `details`, what's selected; and what's set and measured: `readout`, `pairs-button`, `pairs` and `clear-button`.
+- **A view's foot and shelf**: `foot`, each `foot-button` in it, `shelf`, in it `list`, with `list-kinds`, `list-find` and `list-rows`, and `details`, the card of what's selected (the one kept beside it is a `details` too, and also `kept`); and what's set and measured: `readout`, `pairs-button`, `pairs` and `clear-button`.
 - **A view's decoders**: `track-name`, a decoder's `row-name`, with its `track-grip` and `track-name-button`; `decoder-dialog`, `decoder-dialog-find` and `decoder-dialog-options`.
-- **Buttons and menus**: every button is a `button`, every ⋯ a `menu-button` and its list a `menu`, and every button with a filtered list a `picker-button` and its list a `picker`. A ⋯ and its list also have a name for their place: `toolbar-menu-button` and `toolbar-menu`, then the same with `selected-`.
+- **Buttons and menus**: every button is a `button`, every ⋯ a `menu-button` and its list a `menu`, and every button with a filtered list a `picker-button` and its list a `picker`. A ⋯ and its list also have a name for their place: `toolbar-menu-button` and `toolbar-menu`. The menu that a right click opens is the `context-menu`.
 - **An inset**: `inset`, `label`, `text`, `frame`, `canvas`, `plot`, `opens-at` (its "Opens here"), `foot`, `measure`, `reading`, `open`, `key`, `notice` and `decoded-note`.
 - **A reference**: `popover`, and `differs`, the line on the view's settings.
 
@@ -990,7 +990,7 @@ in these tables:
 | `reveal(id, span?)` | `show(id, span)`, then, once the view has drawn with its tracks and any cited item in its shelf, brings it into sight as far as the screen holds it, from its top, and puts the focus on its plot, as a reference, an inset or a chart's point does. Where the focus has moved since `reveal` was called, it stays there |
 | `focus()` | puts the focus on the plot, or on the Open button while the view is closed |
 | `setWindow(start, end)` | shows a span: ticks, or times such as `"317.8 ms"`. Called before the footer arrives, it shows the span once it has |
-| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window included, no alias's item is still being derived from the decode record, and each `<tickwave-ref>` on the view has been told where the item it cites stands. It waits for a `src`, `annotations` or `annotationsText` just set, and while a read that failed waits to go out again. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed. While the view is closed, or its recording can't be read, it doesn't resolve |
+| `settled()` | resolves once the view has drawn everything it shows, a decode's tracks over the window and the card of what's selected included, no alias's item is still being derived from the decode record, and each `<tickwave-ref>` on the view has been told where the item it cites stands. It waits for a `src`, `annotations` or `annotationsText` just set, and while a read that failed waits to go out again. While a persistence view shows, it also waits for the fold, and any fold a move starts, to stop: complete, refused or failed. While the view is closed, or its recording can't be read, it doesn't resolve |
 | `tickAt(clientX)` | the tick under a point in the window, or null before the view has drawn |
 | `open` | whether the view is open; setting it opens or closes it |
 | `window` | where the view is going, `{start, end}` in ticks: the span shown, or while a zoom step eases, the span it eases to. Setting it, to such a span or to what the attribute takes, sets the attribute |
@@ -1549,7 +1549,7 @@ row's items start washes the column under a zoom-in cursor, with a tip that says
 click or a tap there zooms in on it until the track draws those items as boxes. The wash follows the
 window as it moves under a still pointer, and goes where the track draws boxes. Where the shelf then
 lies under the screen's foot, as it can on a phone, the page stays where it is, and the plot says
-the item's details are below. A double click on a box zooms the plot to its item, as Zoom to it does
+the item's card is below. A double click on a box zooms the plot to its item, as Zoom to it does
 (below).
 
 ### The foot and the shelf
@@ -1594,6 +1594,15 @@ id.
 **Errors** come from every decoder at once, grouped by their words, the largest group first. A press
 on a group lists that one alone.
 
+Some errors are only how a protocol works, such as the NAK that ends a read. Press the crossed-out
+cross at a group's end to say that you expect those, and press it again to take that back. The group
+then moves behind the others, and its items aren't errors anywhere: the list leaves them out, the
+plot and the strip don't mark them, N and P pass them by, and the foot counts only the rest, with
+how many are expected on hover. "Expect these" in the menu of an error does the same. A group is one
+kind of a decoder's items, or all errors with the same words, so it takes in those still to be
+decoded. The view keeps the groups for as long as the page is open, and writes them neither to the
+recording nor to its sidecar.
+
 **A decoder's list** starts with the items of the row that stands for it. A dropdown takes one of
 its other kinds, or all of them, and Set up opens its dialog. A decoder that reads text lists its
 lines. A line ends at a newline, shown as `\n` with a carriage return before it left out. Any other
@@ -1625,19 +1634,38 @@ something is typed, nothing is fetched or decoded for it.
 
 #### What's selected
 
-An item's fields are at the shelf's right: its heading, time and status, why the track marks it
-where it does, and its citation, with a ⋯ menu beside it. Then come its fields, its parts as
-sections that open to their elements, the values it couldn't know and why, and its links, each named
-by its item's analysis, kind and label, with its citation on hover. Last come the items that read
-it, each a link that says how it reads the item. ‹ and › in the head go to the ones of its kind
-before and after it. The menu holds Copy the citation, Copy as text, which copies all of it, and
-Zoom to it. Zoom to it zooms the plot to the item, with a quarter of its length either side so its
-label shows, and a double click on the item's box does the same. Shutting it clears the selection.
+What's selected has a card. An item's parts are cells on it, in their order, joined to the item on
+the plot by two lines. A cell has the part's value and, under it, its name, with a line along its top
+that shows who drives the wire then. It's as wide as its time, but no narrower than its words, and
+cells that don't fit scroll sideways. A part with an error has the cross, and says what went wrong.
+The pointer on a cell lights its stretch of the plot. A press selects the part, or brings the stretch
+into view, and opens a sequence, such as a transaction's bytes, element by element.
+
+Under the cells are the item's figures, the notes on it with what they measure, the values it
+couldn't know and why, the items it names and those that read it. **At the same moment** draws what
+else went on: the wires its decoder reads and what they did, each analog channel with its value, and
+what every other decoder found there, which a press selects.
+
+At the card's left is the item's heading, with the item it's part of. A press on its time zooms the
+plot to it, with a quarter of its length either side so its label shows, and a double click on its
+box does the same. The arrows go to the one before and the one after, in the open list if that has
+the item and else among those of its kind. Between them is its place in that list, or else in its
+row, as "51 of 239". Measure puts A and B on the item's ends, and pressed again takes them away. The
+pin keeps the card beside the next one, except on a phone, which has no room for two. Shutting the
+card clears the selection.
+
+A right click, a long press or the menu key opens an item's menu, on its box, on its row in a list or
+on its card's heading. It copies the item's value, its citation, all of the card as text, or a
+`<tickwave-ref>` that shows the item in a page. A page can't find an item of a decoder you've added
+until you save it, so that entry waits for that. Zoom to it is there too.
 
 A change in the decoder dialog keeps the selection, and reads it again once the change has decoded
 its analysis over a window that holds it, so the shelf shows the item as the change leaves it, its
 new readers among them. Until then, as where the decode only counts the window, it shows the item as
-it was. A note stands there with its time and its text.
+it was.
+
+A note's card has its label, its time, its text, what it measures, its id, kind and channels, and
+which program wrote it, where one did.
 
 ### The decoder dialog
 
@@ -1719,12 +1747,14 @@ Tab reaches the shelf after the plot, then the foot. In a list, the up and down 
 Page Down, Home and End move along the rows, and Enter goes to one. They do the same from the field
 one finds in, but for Home and End, and Escape there empties it and keeps the focus. Escape anywhere
 else in the shelf gives the focus back to the plot. Anywhere in the view but in a field, N goes to
-the open list's next row and P to the one before, and with no list open, to the next item or note of
-the kind selected. `/` opens the find with the caret in its field, and does so from anywhere on a
+the open list's next row and P to the one before. With no list open, or with an item selected that
+the list doesn't have, they go to the next item or note of the kind selected. In a card's cells, the
+left and right arrows, Home and End go from one to the next. `/` opens the find with the caret in its field, and does so from anywhere on a
 page that's the view's own (`wheel="zoom"`). A ⋯ menu opens from its button with Enter, a click, or
 the down or up arrow, at its first or last item. The arrows, Home and End move along it, Enter takes
 an item, and Escape closes it, giving the focus back to the button. Each ⋯ is named for its place to
-a screen reader: "More for the view", "More for the selected item" and so on. A filtered list takes
+a screen reader, as in "More for the view". What's selected is read out by its heading once it's
+stood for a moment, so a held arrow doesn't read out each one it passes. A filtered list takes
 the focus in its field, where typing filters it, the arrows move along it, Enter takes the lit
 choice, and Escape closes it. Tab goes from the plot to the scales and the row handles, then down
 the rows: each one's grip, its chevron and a decoder's name, which Enter opens the dialog of. A key

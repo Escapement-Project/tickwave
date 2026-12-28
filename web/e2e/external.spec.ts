@@ -48,7 +48,12 @@ test("decoders from a module draw and list what those built in do", async ({ pag
   await open(page);
   expect(await bind(page, "ours", [swd("wire", "swd"), adi("adi", "adiv5", "wire")], [])).toBe("bound");
   expect(await bind(page, "theirs", [swd("wire", "ref/swd"), adi("adi", "ref/adiv5", "wire")], ["/external/reference.wasm"])).toBe("bound");
-  const [ours, theirs] = [await ask<LaneAnswer[]>(page, "ours", "window", MIDDLE), await ask<LaneAnswer[]>(page, "theirs", "window", MIDDLE)];
+  // Once each pass is by the window: before that an answer says how far its own had come.
+  const settled = async (name: string) => {
+    await expect.poll(async () => (await ask<LaneAnswer[]>(page, name, "window", MIDDLE)).every((l) => !l.provisional)).toBe(true);
+    return ask<LaneAnswer[]>(page, name, "window", MIDDLE);
+  };
+  const [ours, theirs] = [await settled("ours"), await settled("theirs")];
   expect(ours.map((l) => l.items?.length ?? 0).every((n) => n > 0)).toBe(true);
   expect(theirs).toEqual(ours);
   for (const analysis of [0, 1]) {
