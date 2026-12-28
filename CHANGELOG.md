@@ -616,8 +616,9 @@ at a time with its bytes for a bus such as I2C or SPI, and for the others an ite
 start, its kind and its label. Several decoders share one list, in the order of time. Lines that
 repeat, one or several together, are written once, with how often they came and when the last began:
 a debug probe that asks a chip that isn't there takes five lines, not thousands. `--kinds 'swd/*'`
-lists every kind of one decoder. For Rust hosts, `present::Lines` joins items' text into lines without
-a store.
+lists every kind of one decoder. `--gaps` says how long the bus was idle before each line, and an I2C
+transfer says where a repeated START ends it. For Rust hosts, `present::Lines` joins items' text into
+lines without a store.
 
 `tickwave decode` says which items it missed when a decoder finds none, such as "found no byte in the
 1,256 edges it read". It said that it found nothing, though it may have found transfers. On an I2C bus

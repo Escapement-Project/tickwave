@@ -850,6 +850,7 @@ What you get depends on what you ask for:
 |---|---|
 | none | how many of each kind of item it found |
 | `--list` | a line for each item, with its time, its kind and its label. A UART gives its text, and a bus its transfers with their bytes |
+| `--list --gaps` | the same, with how long the bus was idle before each line, such as `+23.960 µs`. A line that starts before those above it have ended has `-` |
 | `--json` | [a line of JSON](../../DECODING.md#from-the-command-line) for each item, with its fields and its citation |
 | `--kinds dp-read,dp-write` | only those kinds, by the names the counts have. `'mem-ap/*'` is every kind of one decoder |
 | `--from 377ms --to 378ms` | only what's in that stretch |
