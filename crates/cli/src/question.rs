@@ -30,8 +30,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const WRITING: &str = "writing the answer";
 /// The most names a line lists, and the most places.
 pub const NAMED: usize = 8;
-/// What the decoded blocks may hold, in bytes. Each command reads a block once, a pass, and leaves it out.
-const CACHE: usize = 16 << 20;
+/// What the decoded blocks may hold, in bytes. A command's passes leave theirs out, and `look` tries
+/// protocol after protocol on the same few blocks of many channels.
+const CACHE: usize = 64 << 20;
 
 /// A recording to ask something of.
 pub struct Opened<'a> {

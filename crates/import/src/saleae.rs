@@ -664,11 +664,6 @@ impl DigitalFile {
         Some(known)
     }
 
-    fn chunk_times(&self, chunk: &Chunk) -> impl Iterator<Item = f64> + Send + use<> {
-        let input = Arc::clone(&self.file.input);
-        Items::<8>::new(input, chunk.at, chunk.count).map(f64::from_le_bytes)
-    }
-
     /// Every edge's time, in the file's order.
     fn times(&self) -> impl Iterator<Item = f64> + Send + use<> {
         let input = Arc::clone(&self.file.input);
@@ -685,9 +680,9 @@ impl DigitalFile {
         rate: SampleRate,
         step: &mut dyn FnMut(u64) -> ControlFlow<()>,
     ) -> Result<ControlFlow<()>, Error> {
-        let path = || self.file.path.clone();
         let mut index = 0;
         let mut covered = 0;
+        let mut raw = Vec::new();
         for (n, chunk) in self.chunks.iter().enumerate() {
             let (start, end) = self.span(chunk, rate);
             // The first begins the grid. NaN is on no grid.
@@ -709,61 +704,159 @@ impl DigitalFile {
             }
             covered = end;
             let mut previous = start;
-            for time in self.chunk_times(chunk) {
-                if index % STEP == STEP - 1 && step(STEP).is_break() {
+            let (mut at, mut left) = (chunk.at, chunk.count);
+            while left > 0 {
+                // To where `step` next hears of a run.
+                let n = left.min(STEP - index % STEP);
+                raw.resize(n as usize * 8, 0);
+                self.file.input.read_at(at, &mut raw);
+                at += raw.len() as u64;
+                left -= n;
+                let mut on = previous as f64;
+                let sound = times(&raw).fold(true, |sound, time| {
+                    let exact = tick_of(time, self.begin, rate);
+                    let tick = exact.round_ties_even();
+                    let follows = tick > std::mem::replace(&mut on, tick);
+                    sound & ((exact - tick).abs() <= GRID_TOLERANCE) & follows
+                });
+                if !(sound && on < end as f64)
+                    && let Some(fault) = self.fault(rate, &raw, index, (start, end), previous)
+                {
+                    return Err(fault);
+                }
+                index += n;
+                previous = on as i64;
+                if index % STEP == 0 && step(STEP).is_break() {
                     return Ok(ControlFlow::Break(()));
                 }
-                let exact = tick_of(time, self.begin, rate);
-                let tick = exact.round();
-                let residual = (exact - tick).abs();
-                if residual.is_nan() || residual > GRID_TOLERANCE {
-                    return Err(Error::OffGrid {
-                        path: path(),
-                        index,
-                        residual,
-                    });
-                }
-                let tick = tick as i64;
-                if tick <= start || tick >= end {
-                    return Err(Error::OutOfCapture {
-                        path: path(),
-                        index,
-                        tick,
-                        start: start.saturating_add(1),
-                        end,
-                    });
-                }
-                if tick <= previous {
-                    return Err(Error::NotIncreasing {
-                        path: path(),
-                        index,
-                        tick,
-                        previous,
-                    });
-                }
-                previous = tick;
-                index += 1;
             }
         }
         Ok(ControlFlow::Continue(()))
     }
 
-    /// The edges `shift` ticks after the file's begin, those of `joins` among them.
-    fn edges(
+    /// The first thing wrong among the edges in `raw`, all of a chunk over the ticks from `start` to
+    /// `end`. The first of them is edge `index`, and the one before it lies at `previous`.
+    fn fault(
         &self,
         rate: SampleRate,
-        shift: i64,
-        joins: Vec<(usize, i64)>,
-    ) -> impl Iterator<Item = i64> + Send + use<> {
-        let begin = self.begin;
-        let input = Arc::clone(&self.file.input);
-        let mut joins = joins.into_iter().peekable();
-        (self.chunks.clone().into_iter().enumerate()).flat_map(move |(i, c)| {
-            let join = joins.next_if(|j| j.0 == i).map(|j| j.1);
-            let times = Items::<8>::new(Arc::clone(&input), c.at, c.count).map(f64::from_le_bytes);
-            join.into_iter()
-                .chain(times.map(move |t| tick_of(t, begin, rate).round() as i64 + shift))
-        })
+        raw: &[u8],
+        index: u64,
+        (start, end): (i64, i64),
+        mut previous: i64,
+    ) -> Option<Error> {
+        for (index, time) in (index..).zip(times(raw)) {
+            let path = self.file.path.clone();
+            let exact = tick_of(time, self.begin, rate);
+            let residual = (exact - exact.round()).abs();
+            if residual.is_nan() || residual > GRID_TOLERANCE {
+                return Some(Error::OffGrid {
+                    path,
+                    index,
+                    residual,
+                });
+            }
+            let tick = exact.round() as i64;
+            if tick <= start || tick >= end {
+                return Some(Error::OutOfCapture {
+                    path,
+                    index,
+                    tick,
+                    start: start.saturating_add(1),
+                    end,
+                });
+            }
+            if tick <= previous {
+                return Some(Error::NotIncreasing {
+                    path,
+                    index,
+                    tick,
+                    previous,
+                });
+            }
+            previous = tick;
+        }
+        None
+    }
+
+    /// The edges `shift` ticks after the file's begin, those of `joins` among them. `check` has
+    /// passed them.
+    fn edges(&self, rate: SampleRate, shift: i64, joins: Vec<(usize, i64)>) -> Edges {
+        Edges {
+            input: Arc::clone(&self.file.input),
+            begin: self.begin,
+            rate,
+            shift,
+            chunks: self.chunks.clone().into_iter().enumerate(),
+            joins: joins.into_iter().peekable(),
+            at: 0,
+            left: 0,
+            raw: Vec::new(),
+            ticks: Vec::new(),
+            taken: 0,
+        }
+    }
+}
+
+/// The times in `raw`, a file's bytes.
+fn times(raw: &[u8]) -> impl Iterator<Item = f64> + '_ {
+    let (eights, _) = raw.as_chunks::<8>();
+    eights.iter().map(|&t| f64::from_le_bytes(t))
+}
+
+/// A digital file's edges, their ticks worked out a run at a time.
+struct Edges {
+    input: Arc<dyn Input>,
+    begin: f64,
+    rate: SampleRate,
+    shift: i64,
+    chunks: std::iter::Enumerate<std::vec::IntoIter<Chunk>>,
+    joins: std::iter::Peekable<std::vec::IntoIter<(usize, i64)>>,
+    /// Where the chunk's next times are in the file, and how many it still has.
+    at: u64,
+    left: u64,
+    raw: Vec<u8>,
+    ticks: Vec<i64>,
+    taken: usize,
+}
+
+impl Edges {
+    const RUN: u64 = 1 << 15;
+
+    #[inline(never)]
+    fn next_run(&mut self) -> Option<i64> {
+        while self.left == 0 {
+            let (i, chunk) = self.chunks.next()?;
+            (self.at, self.left) = (chunk.at, chunk.count);
+            if let Some((_, join)) = self.joins.next_if(|j| j.0 == i) {
+                return Some(join);
+            }
+        }
+        let n = self.left.min(Self::RUN);
+        self.raw.resize(n as usize * 8, 0);
+        self.input.read_at(self.at, &mut self.raw);
+        self.at += self.raw.len() as u64;
+        self.left -= n;
+        let (begin, rate, shift) = (self.begin, self.rate, self.shift);
+        let tick = |t| tick_of(t, begin, rate).round_ties_even() as i64 + shift;
+        self.ticks.clear();
+        self.ticks.extend(times(&self.raw).map(tick));
+        self.taken = 1;
+        self.ticks.first().copied()
+    }
+}
+
+impl Iterator for Edges {
+    type Item = i64;
+
+    #[inline]
+    fn next(&mut self) -> Option<i64> {
+        match self.ticks.get(self.taken) {
+            Some(&tick) => {
+                self.taken += 1;
+                Some(tick)
+            }
+            None => self.next_run(),
+        }
     }
 }
 

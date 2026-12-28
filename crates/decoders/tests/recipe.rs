@@ -371,7 +371,8 @@ fn every_decoder_gives_its_versions_and_marks_its_summary_kinds() {
             "swd" => (6, 6),
             "clock" => (3, 3),
             "can" | "uart" | "i2c" | "smbus" | "spi" => (1, 1),
-            "jtag-dp" | "mem-ap" => (2, 2),
+            "mem-ap" => (2, 2),
+            "jtag-dp" => (3, 2),
             _ => (3, 2),
         };
         assert_eq!((d.output, d.state), versions, "{}", d.name);
@@ -388,6 +389,73 @@ fn every_decoder_gives_its_versions_and_marks_its_summary_kinds() {
             "spi/mode",
             "clock/session",
             "clock/clock"
+        ]
+    );
+}
+
+/// What a view counts as errors: each thing that goes wrong on a decoder's lines, once. Not what a
+/// healthy bus does, as a WAIT, a clock held low or a break, nor what follows another error, as
+/// CAN's error flag and the sessions' own word for an error of SWD's.
+#[test]
+fn every_decoder_marks_its_error_kinds() {
+    let r = registry();
+    let mut errors = vec![];
+    for d in r.decoders.iter().map(|e| e.definition()) {
+        for k in d.schema.kinds.iter().filter(|k| k.error) {
+            errors.push(format!("{}/{}", d.name, k.name));
+        }
+    }
+    assert_eq!(
+        errors,
+        [
+            "swd/fault",
+            "swd/no-ack",
+            "swd/bad-ack",
+            "swd/parity",
+            "jtag-dp/bad-ack",
+            "uart/framing",
+            "uart/parity",
+            "i2c/no-answer",
+            "i2c/refused",
+            "smbus/wrong-pec",
+            "smbus/timeout",
+            "can/fault",
+        ]
+    );
+}
+
+/// The row that stands for each decoder where there is room for one, by its name, or by its kinds'
+/// where its schema names none.
+#[test]
+fn every_decoder_says_which_row_stands_for_it() {
+    let r = registry();
+    let mut leads = vec![];
+    for d in r.decoders.iter().map(|e| e.definition()) {
+        let s = &d.schema;
+        let kinds = s.kinds.iter().filter(|k| k.row == s.lead);
+        let kinds: Vec<_> = kinds.map(|k| k.name.as_ref()).collect();
+        let row = s
+            .rows
+            .get(s.lead)
+            .map_or(kinds.join(", "), |r| r.to_string());
+        leads.push(format!("{}: {row}", d.name));
+    }
+    assert_eq!(
+        leads,
+        [
+            "swd: transfers",
+            "jtag: scans",
+            "cjtag: frames",
+            "jtag-dp: transfers",
+            "adiv5: context, dp-read, dp-write, ap-write, ap-read",
+            "mem-ap: context, mem-read, mem-write",
+            "swd-sessions: sessions",
+            "uart: bytes",
+            "i2c: transfers",
+            "smbus: messages",
+            "can: frames",
+            "spi: transactions",
+            "clock: sessions",
         ]
     );
 }

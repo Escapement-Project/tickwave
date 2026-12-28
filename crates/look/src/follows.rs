@@ -145,25 +145,24 @@ impl Gather {
     }
 
     /// The channel's traits, given its lengths low and high, `both` as one, and `scale`, how many of the
-    /// recording's ticks one of its source's lasts. Its picked edges go to `picked`.
+    /// recording's ticks one of its source's lasts. And its picked edges.
     pub fn finish(
         self,
         lengths: [&Lengths; 2],
         both: &Lengths,
         scale: f64,
-        picked: &mut Vec<Picked>,
-    ) -> Traits {
+    ) -> (Traits, Vec<Picked>) {
         let mut counts = [0; 2];
         for (_, edge) in &self.picker.picked {
             counts[usize::from(edge.level)] += 1;
         }
-        picked.extend(self.picker.picked.iter().map(|(_, edge)| *edge));
+        let picked = self.picker.picked.iter().map(|(_, edge)| *edge).collect();
         let time = lengths.map(|l| l.sorted().iter().map(|b| b.total as f64).sum::<f64>());
         let level = time[1] < time[0];
         let short = lengths[usize::from(level)].sorted();
         let at = |share| quantile(&short, share);
         let varied = at(0.9) >= 1.5 * at(0.1);
-        Traits {
+        let traits = Traits {
             pulse: quantile(&both.sorted(), 0.5) * scale,
             picked: counts,
             short: varied.then(|| Short {
@@ -171,7 +170,8 @@ impl Gather {
                 lengths: (at(0.01), at(0.99)),
                 most: at(0.99) * scale,
             }),
-        }
+        };
+        (traits, picked)
     }
 }
 
@@ -233,21 +233,12 @@ impl<'a> Leader<'a> {
         self.begins = [a, b, c, p.from.source];
     }
 
-    /// Puts this leader in `best`, each channel's so far, where the channel follows it, and sooner than
-    /// the one there.
-    pub fn finish(mut self, traits: &[Traits], best: &mut [Option<Follows>]) {
+    /// The channels that follow this one.
+    pub fn finish(mut self, traits: &[Traits]) -> Vec<Follows> {
         self.laid.sort_by_key(|l| l.edge.channel);
-        for laid in self.laid.chunk_by(|a, b| a.edge.channel == b.edge.channel) {
-            let channel = laid[0].edge.channel;
-            let found = self.follower(laid, &traits[channel]);
-            if let Some(found) = found
-                && best[channel]
-                    .as_ref()
-                    .is_none_or(|b| found.longest() < b.longest())
-            {
-                best[channel] = Some(found);
-            }
-        }
+        let each = (self.laid).chunk_by(|a, b| a.edge.channel == b.edge.channel);
+        each.filter_map(|laid| self.follower(laid, &traits[laid[0].edge.channel]))
+            .collect()
     }
 
     fn follower(&self, laid: &[Laid], traits: &Traits) -> Option<Follows> {
@@ -322,6 +313,17 @@ impl Follows {
     /// The most that its edges come after its leader's.
     fn longest(&self) -> i64 {
         self.after.iter().map(|a| a.lag.1).max().unwrap_or(0)
+    }
+}
+
+/// Puts each of a leader's `followers` in `best`, each channel's so far, where it comes sooner after
+/// this leader than after the one there.
+pub(crate) fn sooner(best: &mut [Option<Follows>], followers: Vec<Follows>) {
+    for found in followers {
+        let best = &mut best[found.channel];
+        if (best.as_ref()).is_none_or(|b| found.longest() < b.longest()) {
+            *best = Some(found);
+        }
     }
 }
 

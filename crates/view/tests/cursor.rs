@@ -24,8 +24,8 @@ use escapement_tickwave_format::model::{
 };
 use escapement_tickwave_format::writer::{Finish, Threads, WriteOptions, Writer};
 use escapement_tickwave_view::cursor::{
-    AnalogCursor, Budget, DigitalCursor, Edge, Exact, Groups, Merge, PortCursor, Sampled, Seen,
-    Until, whole_line,
+    AnalogCursor, Batch, Budget, DigitalCursor, Edge, Exact, Groups, Merge, PortCursor, Sampled,
+    Seen, Until, whole_line,
 };
 use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::spans::known_spans;
@@ -47,6 +47,20 @@ fn budget(items: usize) -> Budget {
     }
 }
 
+/// Where a `next` that gives `out` more has reached: it gives as much as it says, and no more than
+/// `budget` lets it.
+fn kept_to(
+    budget: &Budget,
+    out: &mut Vec<Seen>,
+    next: impl FnOnce(&mut Vec<Seen>) -> Batch,
+) -> i64 {
+    let had = out.len();
+    let Batch { taken, reached } = next(out);
+    assert_eq!(out.len() - had, taken);
+    assert!(taken <= budget.items, "{taken} of {}", budget.items);
+    reached
+}
+
 /// Digital channel `c` from axis tick `from` to `to`, in windows of `step` ticks, each read a
 /// batch of `budget` at a time into one list.
 fn all(rec: &Recording, c: usize, from: i64, to: i64, budget: &Budget, step: i64) -> Vec<Seen> {
@@ -55,11 +69,9 @@ fn all(rec: &Recording, c: usize, from: i64, to: i64, budget: &Budget, step: i64
     let mut until = from;
     loop {
         until = until.saturating_add(step).min(to);
-        while cur
-            .next(rec, until, budget, &NEVER, &mut out)
-            .unwrap()
-            .reached
-            < until
+        while kept_to(budget, &mut out, |out| {
+            cur.next(rec, until, budget, &NEVER, out).unwrap()
+        }) < until
         {}
         if until >= to {
             return out;
@@ -731,11 +743,9 @@ fn analog_samples_keep_their_places_and_breaks() {
             .collect();
         let mut cur = AnalogCursor::seek(&r, c, 0, &NEVER).unwrap();
         let mut items = vec![];
-        while cur
-            .next(&r, length, &budget(3), &NEVER, &mut items)
-            .unwrap()
-            .reached
-            < length
+        while kept_to(&budget(3), &mut items, |items| {
+            cur.next(&r, length, &budget(3), &NEVER, items).unwrap()
+        }) < length
         {}
         let got: Vec<(u64, i64)> = samples(&items).iter().map(|s| (s.index, s.axis)).collect();
         assert_eq!(got, expected, "channel {c}");
@@ -1048,7 +1058,10 @@ fn many_breaks() -> (Vec<u8>, u64) {
 fn analog_all(rec: &Recording, c: usize, from: i64, to: i64, budget: &Budget) -> Vec<Seen> {
     let mut cur = AnalogCursor::seek(rec, c, from, &NEVER).unwrap();
     let mut out = vec![];
-    while cur.next(rec, to, budget, &NEVER, &mut out).unwrap().reached < to {}
+    while kept_to(budget, &mut out, |out| {
+        cur.next(rec, to, budget, &NEVER, out).unwrap()
+    }) < to
+    {}
     out
 }
 

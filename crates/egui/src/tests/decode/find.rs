@@ -217,7 +217,9 @@ fn a_finds_rows_are_the_last_texts_and_the_lists_filters_narrow_them() {
     h.run_steps(2);
     h.get(by().label("transfer").role(Role::CheckBox)).click();
     h.run_steps(2);
-    assert!(line(&h, &format!("{others} found in the whole capture")));
+    let hidden = reads - others;
+    let says = format!("{reads} found, {hidden} hidden");
+    assert!(line(&h, &says));
     assert!(rows(&h).iter().all(|(r, _)| !r.contains("  transfer  ")));
 }
 

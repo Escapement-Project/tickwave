@@ -1,6 +1,6 @@
 # The expected output of decoder jtag-dp on the committed fixtures, written by
 # TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
-decoder jtag-dp major 1 output 2 state 2
+decoder jtag-dp major 1 output 3 state 2
 
 case jtag-dap analysis dp
 fixture testdata/decoders/jtag-dap.tickwave blake3:d04329d8f8ebdc8db1b57c72402dfa4c91596c612c0ab2269b09b309fd9605b4

@@ -89,6 +89,13 @@ answers, how fast a clock runs, and what one channel does in only one of them.
 had been still before it. Lost samples are in the list too, and no time is given across them. It lists
 the first 40 rows and says how many there are, and `--json` has them all.
 
+Captures convert faster: a CSV of 16 digital channels in a sixth of the time. `tickwave look` takes about
+a third of the time it did, `--against` a fifth, and a question about a raw capture converts it at zstd's
+fastest level, as the result is thrown away. An analog channel you didn't ask `look` about isn't read.
+
+In a table with tabs between its cells, an empty cell before one in quotes keeps its column. The columns
+after it were read one to the left.
+
 `tickwave measure` times a clock's periods, how long after one channel's edges another's come, and how
 long an analog channel takes from one value to another. It gives the shortest, the median, the longest
 and the mean, says so where no one of them stands for the rest, and lists each length with where it first
@@ -337,10 +344,11 @@ takes the place of `Graph::flag` and `Graph::flag_word`, which marked every trac
 In both viewers, the List finds decoded items. Type what they say in its Find box, and it shows each
 place that says so in the whole capture, or in the span it lists, while the decoder reads on.
 `0x1A 0x20` finds a 0x1A with a 0x20 right after it on the same row, and `"login"` the five bytes
-that spell it. A click on a row goes there, and zooms in where the view only counted its items. A row
-you click in a find or a span stays where it is, where the native viewer moved it to the middle of
-the List. For Rust hosts, `present::find` has the rule, and `Running::find_matches` looks through a
-decode with it.
+that spell it. Where the kinds you left out, or "marked only", hide some of them, the line over the
+rows says how many. A click on a row goes there, and zooms in where the view only counted its items.
+A row you click in a find or a span stays where it is, where the native viewer moved it to the
+middle of the List. For Rust hosts, `present::find` has the rule, and `Running::find_matches` looks
+through a decode with it.
 
 `tickwave info`, `decode` and `render` take a capture without converting it first: a sigrok session, a
 VCD file, a CSV table or the folder of a Saleae export. They write nothing, and give the `convert` line that keeps
@@ -932,14 +940,21 @@ long as its level is unknown. A signal that was unknown at any time was left out
 every bus, which often left nothing to convert. Files from GHDL and from `fst2vcd` convert too, and
 so do sigrok's with a space in a channel's name.
 
-A Saleae export converts where a digital channel paused, with a gap there, and where an analog channel
-was downsampled. sigrok sessions and VCD files convert faster. For Rust hosts, `sigrok::Session` and
-`vcd::Dump` read a file once for all of a conversion's passes, and `vcd::read_from` takes any `Read`.
+A Saleae export converts where a digital channel paused, with a gap there, and where an analog
+channel was downsampled. sigrok sessions and VCD files convert faster, and a sigrok session takes
+less memory by more than the size of its file. For Rust hosts, `sigrok::Session` and `vcd::Dump`
+read a file once for all of a conversion's passes, and `vcd::read_from` takes any `Read`.
 
 The native viewer's editor opens a sidecar from a later version whose `measure` holds a key it
 doesn't know, and keeps the key when you save. It changes only the fields you change too. An
 annotation that names a generated one used to lose an empty `kind` when you changed another field.
 Where such an annotation has channels of its own, the form shows those.
+
+A note's text over several lines, written into a sidecar with Windows line ends, reads as you typed
+it, with no carriage returns in it. The rest of such a file keeps its line ends.
+
+Saving the view in a sidecar that has a table under `[view]`, as a later version may write, wrote
+that table twice. The file couldn't be read after that. The table stays as it is.
 
 A page reads a sidecar's included files whatever their names hold. One with `#`, `?`, `%` or `:` in
 its name was looked for elsewhere, and the page showed no annotations. A name with a folder in it is
@@ -1104,12 +1119,26 @@ compress. A sigrok session of 16 digital channels converts in 0.7 s where it too
 three analog channels in 1.6 s where it took 2.8. Merging two recordings takes about a third of the
 time it did, and repairing one a third to a half.
 
-Converting or reading a sigrok session takes less memory, by more than the size of the file. The
-page no longer reads the whole file into memory first.
+A recorder in Rust that sets no overview shift gets one that suits its channels. Its files were many
+times as large without one, and took far longer to write.
 
 Long digital channels read faster, in both viewers and on the command line. In the native viewer and
 on the command line, so do the samples a scope stored as whole numbers, and a persistence view of an
 analog channel drawn as a line.
+
+The native viewer turns between day and night as the web page does: it dips to the new face's page
+colour and comes back up in it. For Rust hosts, `KeptFace::wear` of the desktop crate does so in any
+window that calls the crate's `install`.
+
+A decoder says which of its kinds are errors, with `KindDecl::error`: SWD's FAULT, missing or
+invalid acknowledge and wrong parity, JTAG-DP's invalid acknowledge, I2C's address without an answer
+and refused byte, SMBus's wrong PEC and time-out, a UART's framing and parity errors, and CAN's
+faults. Nothing a healthy bus does is one, such as an SWD WAIT. JTAG-DP gave such an acknowledge no
+item of its own before; decode records that hold its items have to be written again.
+
+A decoder also says which row stands for it where a view has room for one, with `Schema::with_lead`,
+and what each element of a sequence is, with `SeqDecl::with_names`: the eight bits of an SWD request
+are `start`, `APnDP` and so on.
 
 ## v0.3.0
 

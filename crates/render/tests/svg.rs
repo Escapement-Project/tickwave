@@ -1702,21 +1702,27 @@ fn a_decoded_row_is_as_tall_as_what_it_holds() {
     // middle, and the axis under the last; and the brackets.
     let steps = |out: &str| {
         let doc = roxmltree::Document::parse(out).unwrap();
-        let names = ["states", "TAPs", "bits", "JTAG-DP", "ADIv5", "MEM-AP"];
+        let names = [
+            "states", "TAPs", "bits", "JTAG-DP", "errors", "ADIv5", "MEM-AP",
+        ];
         let at = names.map(|n| text_y(&doc, n).unwrap() / 2.0 - 4.0);
         let mut steps: Vec<f64> = at.windows(2).map(|w| w[1] - w[0]).collect();
-        steps.push(axis_y(&doc) / 2.0 - 2.5 - at[5]);
+        steps.push(axis_y(&doc) / 2.0 - 2.5 - at[6]);
         (steps, row_brackets(&doc).len())
     };
     // The whole of it: each lane 24 px, JTAG-DP's and ADIv5's rows two of them, each bracketed,
-    // and the parts row, whose cells are too narrow to show, the 14 px of its name.
+    // and the parts row, whose cells are too narrow to show, and JTAG-DP's errors, of which there
+    // are none, the 14 px of its name.
     let whole = drawn(0..641_200);
-    assert_eq!(steps(&whole), (vec![24.0, 19.0, 19.0, 48.0, 48.0, 12.0], 2));
+    assert_eq!(
+        steps(&whole),
+        (vec![24.0, 19.0, 19.0, 43.0, 19.0, 48.0, 12.0], 2)
+    );
     // 60 to 160 us: neither has items over one another, so a lane each and no bracket, and MEM-AP
     // none at all: its name's 14 px.
     let short = drawn(60_000..160_000);
     let (steps, brackets) = steps(&short);
-    assert_eq!((&steps[3..], brackets), (&[24.0, 19.0, 7.0][..], 0));
+    assert_eq!((&steps[3..], brackets), (&[19.0, 19.0, 19.0, 7.0][..], 0));
 }
 
 #[test]

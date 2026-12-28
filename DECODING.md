@@ -149,7 +149,9 @@ spanned field may name the role that drives the line through it. A sequence hold
 item is made of, such as the bits of a scan, each with the tick it was sampled at. An element is a
 bit, a name from a list, or what up to 8 lines held at one clock, which a view writes in hex
 (`ElementType::Lines`). On a wider bus each clock is a word, so give each an item. A part that a
-citation names, such as an SWD transfer's request, is an item of its own kind, inside its parent.
+citation names, such as an SWD transfer's request, is an item of its own kind, inside its parent. A
+sequence may name its elements by their place (`SeqDecl::with_names`), as an SWD request's eight
+bits are `start`, `APnDP` and so on, so a view can say what each one is.
 
 A kind names the row of its analysis's track that its items draw in, and how many of them may
 overlap there, each in a lane of its own. An item takes the first lane of its row that holds no item
@@ -157,6 +159,9 @@ it overlaps, and keeps that lane while it stays in the window. So as the view mo
 new to the window take a lane, fitting around those that stay. Where the window's answer turns from
 provisional to exact, or back, its items are laid out afresh, as the track redraws them pale or
 solid. A track stacks its rows in order, and a part's kind goes in a row under its parent's.
+
+Where a view has room for one row of an analysis, it shows the one its schema says stands for it
+(`Schema::with_lead`), else the first: a UART's bytes rather than its rate, and cJTAG's frames.
 
 Under a wire analysis's rows, its track draws the spanned fields and sequences of its items in a bits
 row. A schema whose items lie on several lines at once names a bits row for each line and the rows
@@ -417,6 +422,21 @@ from one of its own. So a view derives any window exactly at once, with no forwa
 record's checkpoints is taken between steps, where everything stacked on the wire analysis has taken
 all that it gave. It holds the items open there without their elements, as a forward pass
 that keeps no items holds them.
+
+## Errors
+
+A kind may be an error kind. Each of its items is one thing that went wrong on the lines: a wrong
+parity, an address nobody answered, a frame without its stop bit. A view counts these items and
+lists them, so somebody who opens a capture sees where to look first.
+
+Nothing that a healthy bus does is an error. An SWD target answers WAIT while it is busy, and an I2C
+device may hold the clock low, so neither `wait` nor `held` is an error kind. An item cut short by
+the end of the recording isn't an error either, nor is a value the decoder couldn't know: those say
+something of the recording ("Items").
+
+Each error is one item. CAN's `error-flag` isn't an error kind, since it follows a `fault`. Nor are
+the kinds of SWD sessions that say which of a session's errors one is, since SWD has given the error
+itself.
 
 ## Summaries
 
@@ -917,6 +937,7 @@ A decoder that views read well also does this:
 - It closes what it has open at a cut (`Draft::cut`), with what cut it.
 - It marks as summary kinds those whose items are few, come of the whole pass, and are wanted at
   once.
+- It gives each thing that goes wrong on the lines an item of its own, of an error kind ("Errors").
 - It has a state version, so that a decode record can hold its checkpoints. It raises its output and
   state versions when either changes.
 

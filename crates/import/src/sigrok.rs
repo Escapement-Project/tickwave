@@ -700,20 +700,25 @@ struct Tracks {
 }
 
 impl Tracks {
-    /// Holds an edge of bit `bit` at sample `tick`; false where there is no room for it.
+    /// Holds an edge of bit `bit` at each sample `at` has a bit set for, counted from `from`;
+    /// false where there is no room for them.
     #[inline]
-    fn push(&mut self, bit: usize, tick: u64) -> bool {
+    fn push(&mut self, bit: usize, mut at: u64, from: u64) -> bool {
         let Some(track) = &mut self.bits[bit] else {
             return true;
         };
-        let mut delta = tick - track.last;
-        track.last = tick;
         let before = track.bytes.len();
-        while delta >= 0x80 {
-            track.bytes.push(delta as u8 | 0x80);
-            delta >>= 7;
+        while at != 0 {
+            let tick = from + u64::from(at.trailing_zeros());
+            at &= at - 1;
+            let mut delta = tick - track.last;
+            track.last = tick;
+            while delta >= 0x80 {
+                track.bytes.push(delta as u8 | 0x80);
+                delta >>= 7;
+            }
+            track.bytes.push(delta as u8);
         }
-        track.bytes.push(delta as u8);
         let took = track.bytes.len() - before;
         let fits = took <= self.room;
         self.room = self.room.saturating_sub(took);
@@ -750,16 +755,13 @@ impl Iterator for Held {
 
 /// How the logic stream is scanned.
 enum Scan {
-    /// A byte of a sample at a time, against the same byte of the sample before: a byte that
-    /// didn't change costs a few instructions. State is kept for every byte of a sample.
+    /// `GROUP` samples at a time, against the sample before each: a group that holds no change
+    /// costs a pass or two over its bytes. State is kept for every byte of a sample.
     Bytes {
         /// The first sample's bytes, as far as the stream holds it.
         first: Vec<u8>,
-        /// The last sample's bytes.
+        /// The last whole sample's bytes, then those of the sample being read.
         last: Vec<u8>,
-        /// Each byte of every sample ORed, and ANDed.
-        ors: Vec<u8>,
-        ands: Vec<u8>,
         /// Each bit's changes, by byte of a sample.
         changes: Vec<[u64; 8]>,
         /// The named bits' edges, until they pass the most the scan holds.
@@ -770,6 +772,101 @@ enum Scan {
         /// The part the bit at `pos * 8` lies in.
         cursor: usize,
     },
+}
+
+/// Samples whose changes are gathered together: a bit each in a `u64`.
+const GROUP: usize = 64;
+
+/// The bits of `samples` that differ from the sample before, `last` before the first, given to
+/// `changed` by byte of a sample and bit: which samples of a group they change in, and the group's
+/// first sample. `samples` holds whole samples of `unit` bytes.
+#[inline(always)]
+fn changes(
+    unit: usize,
+    last: &[u8],
+    samples: &[u8],
+    mut changed: impl FnMut(usize, usize, u64, u64),
+) {
+    let mut differ = [0u8; GROUP * Scan::BYTEWISE];
+    for (g, group) in samples.chunks(GROUP * unit).enumerate() {
+        let from = g * GROUP * unit;
+        let before = if g == 0 {
+            last
+        } else {
+            &samples[from - unit..from]
+        };
+        for ((d, now), was) in differ.iter_mut().zip(&group[..unit]).zip(before) {
+            *d = now ^ was;
+        }
+        for ((d, now), was) in differ[unit..].iter_mut().zip(&group[unit..]).zip(group) {
+            *d = now ^ was;
+        }
+        let differ = &mut differ[..GROUP * unit];
+        differ[group.len()..].fill(0);
+        if differ.iter().fold(0, |any, d| any | d) == 0 {
+            continue;
+        }
+        for p in 0..unit {
+            let mut bits = [0u64; 8];
+            for (row, eight) in differ.chunks_exact(8 * unit).enumerate() {
+                let column = u64::from_le_bytes(std::array::from_fn(|k| eight[k * unit + p]));
+                if column == 0 {
+                    continue;
+                }
+                // Bit `b` of each of the eight samples, side by side in byte `b`.
+                let turned = transposed(column).to_le_bytes();
+                for (bits, turned) in bits.iter_mut().zip(turned) {
+                    *bits |= u64::from(turned) << (8 * row);
+                }
+            }
+            for (bit, &at) in bits.iter().enumerate() {
+                if at != 0 {
+                    changed(p, bit, at, (g * GROUP) as u64);
+                }
+            }
+        }
+    }
+}
+
+/// Counts the changes in `samples` and holds the named bits' edges. `last` is the sample before
+/// them, and `from` the first one's number.
+fn count_changes(
+    unit: usize,
+    last: &[u8],
+    samples: &[u8],
+    from: u64,
+    counts: &mut [[u64; 8]],
+    tracks: &mut Option<Tracks>,
+) {
+    let changed = |p: usize, bit: usize, at: u64, group: u64| {
+        counts[p][bit] += u64::from(at.count_ones());
+        if let Some(t) = tracks
+            && !t.push(p * 8 + bit, at, from + group)
+        {
+            *tracks = None;
+        }
+    };
+    // The usual widths, each compiled on its own: gathering a column is then a shuffle.
+    match unit {
+        1 => changes(1, last, samples, changed),
+        2 => changes(2, last, samples, changed),
+        4 => changes(4, last, samples, changed),
+        _ => changes(unit, last, samples, changed),
+    }
+}
+
+/// Eight bytes as rows of an 8 by 8 square of bits, turned so that rows are columns.
+#[inline(always)]
+fn transposed(mut x: u64) -> u64 {
+    for (by, mask) in [
+        (7, 0x00aa_00aa_00aa_00aa),
+        (14, 0x0000_cccc_0000_cccc),
+        (28, 0x0000_0000_f0f0_f0f0),
+    ] {
+        let swap = (x ^ x >> by) & mask;
+        x ^= swap ^ swap << by;
+    }
+    x
 }
 
 impl Scan {
@@ -785,9 +882,7 @@ impl Scan {
         if unit <= Self::BYTEWISE {
             Self::Bytes {
                 first: Vec::with_capacity(unit),
-                last: Vec::with_capacity(unit),
-                ors: Vec::with_capacity(unit),
-                ands: Vec::with_capacity(unit),
+                last: Vec::with_capacity(2 * unit),
                 changes: vec![[0; 8]; unit],
                 tracks: Some(Tracks {
                     bits: vec![None; unit * 8],
@@ -881,73 +976,41 @@ impl LogicScan {
             Scan::Bytes {
                 first,
                 last,
-                ors,
-                ands,
                 changes,
                 tracks,
             } => {
-                let mut change = |p: usize, bit: usize, sample: u64| {
-                    changes[p][bit] += 1;
-                    if let Some(t) = tracks
-                        && !t.push(p * 8 + bit, sample)
-                    {
-                        *tracks = None;
+                let unit = self.unit;
+                let mut bytes = bytes;
+                if first.len() < unit {
+                    let (sample, rest) = bytes.split_at(bytes.len().min(unit - first.len()));
+                    first.extend(sample);
+                    bytes = rest;
+                    if first.len() < unit {
+                        return;
                     }
-                };
-                let mut at = 0;
-                while at < bytes.len() {
-                    // Eight bytes at once against those a sample before them, where the buffer holds
-                    // both: a byte that hasn't changed changes nothing here either.
-                    if self.past_first && at >= self.unit && bytes.len() - at >= 8 {
-                        let word = |i: usize| {
-                            u64::from_le_bytes(bytes[i..i + 8].try_into().expect("8 bytes"))
-                        };
-                        let mut changed = word(at) ^ word(at - self.unit);
-                        while changed != 0 {
-                            let k = changed.trailing_zeros() as usize;
-                            let on = self.pos + k / 8;
-                            let p = on % self.unit;
-                            let b = bytes[at + k / 8];
-                            change(p, k % 8, self.sample + (on / self.unit) as u64);
-                            ors[p] |= b;
-                            ands[p] &= b;
-                            changed &= changed - 1;
-                        }
-                        self.sample += ((self.pos + 8) / self.unit) as u64;
-                        self.pos = (self.pos + 8) % self.unit;
-                        at += 8;
-                        // The rest of the buffer is compared with the bytes before it by `last`.
-                        if bytes.len() - at < 8 {
-                            for i in at - self.unit..at {
-                                last[(self.pos + i + self.unit - at) % self.unit] = bytes[i];
-                            }
-                        }
-                        continue;
-                    }
-                    let (b, p) = (bytes[at], self.pos);
-                    if self.past_first {
-                        let mut changed = b ^ last[p];
-                        while changed != 0 {
-                            change(p, changed.trailing_zeros() as usize, self.sample);
-                            changed &= changed - 1;
-                        }
-                        last[p] = b;
-                        ors[p] |= b;
-                        ands[p] &= b;
-                    } else {
-                        first.push(b);
-                        last.push(b);
-                        ors.push(b);
-                        ands.push(b);
-                    }
-                    at += 1;
-                    self.pos += 1;
-                    if self.pos == self.unit {
-                        self.pos = 0;
-                        self.sample += 1;
-                        self.past_first = true;
-                    }
+                    last.clone_from(first);
+                    self.sample = 1;
                 }
+                // The rest of a sample the bytes before these cut short, then the whole ones.
+                if last.len() > unit {
+                    let (sample, rest) = bytes.split_at(bytes.len().min(2 * unit - last.len()));
+                    last.extend(sample);
+                    bytes = rest;
+                    if last.len() < 2 * unit {
+                        return;
+                    }
+                    let (was, now) = last.split_at(unit);
+                    count_changes(unit, was, now, self.sample, changes, tracks);
+                    self.sample += 1;
+                    last.drain(..unit);
+                }
+                let (whole, rest) = bytes.split_at(bytes.len() - bytes.len() % unit);
+                if !whole.is_empty() {
+                    count_changes(unit, last, whole, self.sample, changes, tracks);
+                    self.sample += (whole.len() / unit) as u64;
+                    last.copy_from_slice(&whole[whole.len() - unit..]);
+                }
+                last.extend(rest);
             }
             Scan::Parts { cursor } => {
                 for &b in bytes {
@@ -1008,8 +1071,6 @@ impl LogicScan {
         let Scan::Bytes {
             first,
             last,
-            ors,
-            ands,
             changes,
             mut tracks,
         } = self.scan
@@ -1043,8 +1104,9 @@ impl LogicScan {
                     clear,
                 } => {
                     for i in *from..(*to).min(read) {
-                        *set |= bit(&ors, i);
-                        *clear |= !bit(&ands, i);
+                        let (first, changed) = (bit(&first, i), changes[i / 8][i % 8] > 0);
+                        *set |= first || changed;
+                        *clear |= !first || changed;
                     }
                 }
             }
@@ -1695,6 +1757,9 @@ mod tests {
         files.push(("8 bytes a sample".into(), wide(8, &[1, 30, 64])));
         files.push(("11 bytes a sample".into(), wide(11, &[2, 17, 88])));
         files.push(("65 bytes a sample".into(), wide(65, &[1, 8, 300, 513, 520])));
+        // Every bit named, one of which changes in the sample that a read cuts in two.
+        let every: Vec<u32> = (1..=88).collect();
+        files.push(("88 names".into(), wide(11, &every)));
         for (name, bytes) in files {
             let data: Arc<dyn Input> = Arc::new(bytes);
             let held = described(read_with(Arc::clone(&data), "f.sr", Scan::for_unit).unwrap());
