@@ -1126,6 +1126,9 @@ A decoder also says which row stands for it where a view has room for one, with 
 and what each element of a sequence is, with `SeqDecl::with_names`: the eight bits of an SWD request
 are `start`, `APnDP` and so on.
 
+A kind whose items another item says more of names that one's kind with `KindDecl::with_read_as`: an
+SWD FAULT is read as its transfer, and a cJTAG frame as its packet.
+
 ## v0.3.0
 
 This release adds persistence views, which lay every occurrence of an event over the others, as a
