@@ -319,7 +319,7 @@ test("analog through the WASM path: the footer's strip, the overview blocks, the
   await openList(view, "marks");
   const readout = view.locator(".readout");
   await expect(readout.locator(".line").first().locator(":scope > span").first()).toHaveText("A 1.020\u00a0\u00b5s");
-  const values = (name: string) => readout.locator(".line", { hasText: name }).locator(":scope > span");
+  const values = (name: string) => readout.locator(".line", { hasText: new RegExp(`^${name} A `) }).locator(":scope > span");
   await expect(values("SWCLK")).toHaveText(["A 3.269\u00a0V", "B 3.267\u00a0V", "\u0394 \u22122\u00a0mV"]);
   await expect(values("SWDIO")).toHaveText(["A 3.289\u00a0V", "B 3.284\u00a0V", "\u0394 \u22125\u00a0mV"]);
   mkdirSync("screenshots", { recursive: true });
@@ -567,7 +567,7 @@ test.describe("the identify view", () => {
     await view.scrollIntoViewIfNeeded();
   });
 
-  test("two clicks place cursors A and B, whose readout gives the interval and each digital channel's periods in it, as a selection's readout gives one's; Escape clears them", async ({ page }) => {
+  test("two clicks place cursors A and B, whose readout gives the interval and each digital channel's edges and periods in it; Escape clears them", async ({ page }) => {
     const view = page.locator("#identify");
     const box = (await plotOf(view).boundingBox())!;
     const readout = view.locator(".readout");
@@ -576,40 +576,25 @@ test.describe("the identify view", () => {
     const [left, right] = [box.x + PLOT, box.x + box.width - 12];
     await page.mouse.click(left, row);
     await page.mouse.click(right, row);
-    // A selection over the same span too: with Shift, as a drag from a cursor moves it.
-    await page.keyboard.down("Shift");
-    await page.mouse.move(left, row);
-    await page.mouse.down();
-    await page.mouse.move(right, row, { steps: 8 });
-    await page.mouse.up();
-    await page.keyboard.up("Shift");
     await openList(view, "marks");
     for (const word of ["A ", "B ", "Δt "]) await expect(readout).toContainText(word);
     const between = (name: string) => readout.locator(".line", { hasText: `${name} from A to B` });
     // 7643 rising SWCLK edges, so 7642 periods; SWDIO's too.
     await expect(between("SWCLK")).toContainText("count 7,642");
-    for (const name of ["SWCLK", "SWDIO"]) for (const word of ["count", "min", "median", "max", "clock"]) await expect(between(name)).toContainText(word);
-    // The selection's figures of SWCLK are the same.
-    const periods = readout.locator(".line", { hasText: "Periods of" });
-    await expect(periods).toContainText("count 7,642");
-    const figures = async (l: typeof periods) => {
-      const t = (await l.textContent()) ?? "";
-      return t.slice(t.indexOf("count"));
-    };
-    expect(await figures(between("SWCLK"))).toBe(await figures(periods));
+    for (const name of ["SWCLK", "SWDIO"]) for (const word of ["edges", "count", "min", "median", "max", "clock"]) await expect(between(name)).toContainText(word);
     await plotOf(view).focus();
     await page.keyboard.press("Escape");
     await expect(entry(view, "marks")).toHaveCount(0);
   });
 
-  test("coming onto the time axis, the plot says a drag there selects, until the reader has selected there", async ({ page }) => {
+  test("coming onto the time axis, the plot says a drag there sets A and B, until the reader has made one", async ({ page }) => {
     const view = page.locator("#identify");
     const box = (await plotOf(view).boundingBox())!;
     const hint = view.locator(".hint");
     const [axis, row] = [box.y + 12, box.y + (await rowMiddle(view, "SWDIO"))];
     await page.mouse.move(box.x + 300, row);
     await page.mouse.move(box.x + 300, axis);
-    await expect(hint).toHaveText("Drag along the time axis, or Shift-drag on the plot, to select a span");
+    await expect(hint).toHaveText("Drag along the time axis, or Shift-drag on the plot, to set A and B");
     await expect(hint).toHaveClass(/shown/);
     await page.mouse.down();
     await page.mouse.move(box.x + 500, axis, { steps: 4 });
@@ -622,7 +607,7 @@ test.describe("the identify view", () => {
     expect(await hint.getAttribute("class")).not.toMatch(/shown/);
   });
 
-  test("a drag on the axis selects a span and counts every edge", async ({ page }) => {
+  test("a drag on the axis sets A and B, and tickwave-select counts every edge between them", async ({ page }) => {
     const view = page.locator("#identify");
     const box = (await plotOf(view).boundingBox())!;
     const selected = await nextEvent(view, "tickwave-select");
@@ -641,22 +626,17 @@ test.describe("the identify view", () => {
     await openList(view, "marks");
     await expect(view.locator(".readout")).toContainText("15,286 edges");
     await expect(view.locator(".readout")).toContainText("1,874 edges");
-    // For reading by eye: zoomed to the DPIDR read, a selection, two cursors, and the pointer on
-    // SWDIO's row.
+    // For reading by eye: zoomed to the DPIDR read, A and B, and the pointer on SWDIO's row.
     await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(377090000, 377145000));
     await settle(view);
     await page.mouse.move(box.x + 200, y);
     await page.mouse.down();
     await page.mouse.move(box.x + 600, y, { steps: 4 });
     await page.mouse.up();
-    const row = box.y + (await rowMiddle(view, "SWDIO"));
-    await page.mouse.click(box.x + 250, row);
-    await page.mouse.click(box.x + 420, row);
-    await page.mouse.move(box.x + 700, row);
+    await page.mouse.move(box.x + 700, box.y + (await rowMiddle(view, "SWDIO")));
     await settle(view);
-    // The axis labels stay readable over a selection: in the labels' band, within the selection
-    // (200 to 600) and clear of cursor B's flag (420 to about 436), almost no pixel is ink. A fill
-    // behind them would make nearly every pixel ink.
+    // The axis labels stay readable from A to B (200 to 600): almost no pixel of their band is ink.
+    // A fill behind them would make nearly every pixel ink.
     const inked = await view.evaluate((v) => {
       const canvas = v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!;
       const dpr = canvas.width / canvas.clientWidth;
@@ -673,7 +653,7 @@ test.describe("the identify view", () => {
     await view.screenshot({ path: `screenshots/${test.info().project.name}-identify-readouts.png` });
   });
 
-  test("a selection's periods are worked out in the worker, and the measured channel's edges over it stay there", async ({ page }) => {
+  test("the periods tickwave-select gives are worked out in the worker, and the channel's edges stay there", async ({ page }) => {
     type Posted = { op: string; channel?: number; start?: number; end?: number };
     const view = page.locator("#identify");
     const box = (await plotOf(view).boundingBox())!;
@@ -698,9 +678,9 @@ test.describe("the identify view", () => {
     expect(detail.periods.count).toBe(7642);
     const posted = await page.evaluate(() => (window as unknown as { posted: Posted[] }).posted);
     const over = posted.filter((r) => r.start === detail.start && r.end! >= detail.end && r.end! <= detail.end + 1);
-    // SWCLK, channel 0, is the one measured: its periods asked for over the selection, one that ends
-    // as it does among them, and no channel's edges over it.
-    expect(over).toContainEqual({ op: "periods", channel: 0, start: detail.start, end: detail.end + 1 });
+    // With the shelf shut, SWCLK's alone, the first row's: a period that ends on the later cursor
+    // among them, and no channel's edges.
+    expect(over.filter((r) => r.op === "periods")).toEqual([{ op: "periods", channel: 0, start: detail.start, end: detail.end + 1 }]);
     expect(over.filter((r) => r.op === "edges")).toEqual([]);
   });
 
@@ -855,14 +835,14 @@ test("the target's drive draws heavier than the probe's, so the roles differ wit
 test.describe("at 390 on a touch screen", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
-  test("a tap on the time axis says a drag there selects", async ({ page }) => {
+  test("a tap on the time axis says what a drag there does", async ({ page }) => {
     await page.goto("/e2e/pages/view.html?open");
     const view = page.locator("#v");
     await expect.poll(() => view.evaluate((v) => v.shadowRoot!.querySelector<HTMLCanvasElement>(".drawing")!.style.height), { timeout: 20_000 }).not.toBe("");
     await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
     const box = (await view.locator(".plot").boundingBox())!;
     await page.touchscreen.tap(box.x + box.width / 2, box.y + 12);
-    await expect(view.locator(".hint")).toHaveText("Drag along the time axis, or Shift-drag on the plot, to select a span");
+    await expect(view.locator(".hint")).toHaveText("Drag along the time axis, or Shift-drag on the plot, to set A and B");
     await expect(view.locator(".hint")).toHaveClass(/shown/);
   });
 });

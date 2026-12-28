@@ -33,7 +33,7 @@ export async function put(view: Locator): Promise<void> {
   await expect(form(view)).toBeHidden();
 }
 
-/** On the Open page, a note labelled `says` through New annotation, over the selection or A to B. */
+/** On the Open page, a note labelled `says` through New annotation, from A to B or at A. */
 export async function addNote(page: Page, view: Locator, says: string): Promise<void> {
   await notesBeside(page);
   await page.getByRole("button", { name: "New annotation" }).click();

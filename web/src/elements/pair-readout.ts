@@ -1,19 +1,17 @@
-// Every pair of edges like the one the cursors are on, in a view's readout: the rule they were found
+// Every pair of edges like the one the cursors are on, in a view's shelf: the rule they were found
 // by, how many, the shortest, the median and the longest, how many a typed limit parts, and the edges
 // in no pair. A figure takes the cursors to its pair, and the toolbar's stepper walks the rest.
 
 import { EDGE_KINDS, formatPair, pairLimit, type ChannelShape, type EdgeKind, type PairEnd, type PairsAsk, type PairsPast, type PairsRead, type PairsReading } from "../pairs.ts";
 import { formatCount } from "../readouts.ts";
+import { isMergePreview } from "../merge-preview.ts";
 import { isAbort } from "../source.ts";
 import { typedTime, type TimeSpec } from "../time.ts";
 import type { Loaded } from "./base.ts";
 import { held, lineOf, scroller } from "./dom.ts";
 
 export const PAIRS_CSS = `
-.readout .every { margin: -4px 0 -4px auto; padding: 2px 9px; min-height: 0; font-size: 12px; }
-.readout .every[aria-pressed=true] { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); border-color: var(--ink, CanvasText); }
-.readout .every + .clear { margin-left: 0; }
-.readout .pairs { box-sizing: border-box; display: grid; align-content: start; gap: 5px; margin: 5px 0 6px; padding: 7px 0; border-block: 1px solid var(--hair, GrayText); }
+.readout .pairs { display: grid; align-content: start; gap: 5px; }
 .readout .pairs .rule { gap: 2px 5px; }
 .readout .pairs b { font-weight: 600; color: var(--ink, CanvasText); }
 .readout .pairs .where { margin-left: 9px; }
@@ -30,12 +28,16 @@ export const PAIRS_CSS = `
 .readout .limit[aria-invalid] { text-decoration: underline wavy; }
 `;
 
-/** What the answer needs of the readout it is in, and its view. */
+/** What the answer needs of its view. */
 export interface PairsHost {
   loaded(): Loaded | null;
   /** The name channel `index` is shown by. */
   name(index: number): string;
-  selection(): { start: number; end: number } | null;
+  cursors(): { readonly a: number | null; readonly b: number | null };
+  /** The channel each cursor was last placed on, by its index; -1 for none. */
+  cursorsOn(): { readonly a: number; readonly b: number };
+  /** The digital channels drawn, by their indices. */
+  digital(): readonly number[];
   /** What the view does to the channels it shapes. */
   shape(): readonly ChannelShape[];
   /** Puts the cursors on a pair of `ends`, or A alone on an edge in none, and shows it. */
@@ -86,7 +88,6 @@ const span = (className: string, ...parts: (string | Node)[]) => {
 const counted = (n: number, kind: EdgeKind) => `${formatCount(n)} ${kind}${n === 1 ? "" : "s"}`;
 
 export class PairReadout {
-  /** The answer's box, in the readout while it is open. */
   readonly el = Object.assign(document.createElement("div"), { className: "pairs" });
   readonly #host: PairsHost;
   #ends: readonly [PairEnd, PairEnd] | null = null;
@@ -172,10 +173,45 @@ export class PairReadout {
     if (s) this.#take(this.#walk!.of, s.at < 0 ? 0 : s.at + by);
   }
 
-  /** Reads every pair of `ends`. */
-  ask(ends: readonly [PairEnd, PairEnd]): void {
+  /** Reads every pair of edges like the two that the cursors are on. False, having said why, where
+   * they aren't both on one, or the recording's can't be paired. */
+  async ask(): Promise<boolean> {
+    const ends = await this.#cursorEnds();
+    if (ends === null) return false;
     this.#ends = ends;
     this.refresh();
+    return true;
+  }
+
+  /** The edges the cursors are on, the earlier first. */
+  async #cursorEnds(): Promise<[PairEnd, PairEnd] | null> {
+    const l = this.#host.loaded();
+    const { a, b } = this.#host.cursors();
+    if (!l || a === null || b === null) return null;
+    if (!l.source.pairs) {
+      this.#host.say(isMergePreview(l.src) ? "Save the merge first, then pair its edges" : "This recording's edges can't be paired here");
+      return null;
+    }
+    const on = this.#host.cursorsOn();
+    const digital = this.#host.digital();
+    const ends: PairEnd[] = [];
+    for (const which of a <= b ? (["a", "b"] as const) : (["b", "a"] as const)) {
+      const at = which === "a" ? a : b;
+      let end: PairEnd | null = null;
+      for (const channel of new Set([...digital.filter((i) => i === on[which]), ...digital])) {
+        const { level, ticks } = await l.source.edges(channel, at, at + 1);
+        if (ticks.length > 0) {
+          end = { channel, kind: level === 0 ? "rise" : "fall" };
+          break;
+        }
+      }
+      if (!end) {
+        this.#host.say(`Put cursor ${which.toUpperCase()} on an edge first`);
+        return null;
+      }
+      ends.push(end);
+    }
+    return this.#host.loaded() === l ? [ends[0], ends[1]] : null;
   }
 
   close(): void {
@@ -183,17 +219,14 @@ export class PairReadout {
     this.#ends = null;
     this.#asked = "";
     this.#leave();
-    this.el.remove();
   }
 
-  /** Reads again where what it asks has changed since: the ends, the selection, or the shape. */
+  /** Reads again where what it asks has changed since: the ends, or the shape. */
   refresh(): void {
     const l = this.#host.loaded();
     if (!this.#ends || !l?.source.pairs) return;
-    const sel = this.#host.selection();
     // Every tick: a channel moved earlier may reach before the capture's start.
-    const [start, end] = sel ? [sel.start, sel.end] : [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER];
-    const ask: PairsAsk = { ends: this.#ends, start, end, shape: this.#host.shape() };
+    const ask: PairsAsk = { ends: this.#ends, start: Number.MIN_SAFE_INTEGER, end: Number.MAX_SAFE_INTEGER, shape: this.#host.shape() };
     const asked = JSON.stringify(ask);
     this.#ends.forEach((e, i) => {
       const name = this.#host.name(e.channel);
@@ -346,7 +379,7 @@ export class PairReadout {
   #draw(): void {
     const [read, l, ends] = [this.#read, this.#host.loaded(), this.#ends];
     if (!l || !ends) return;
-    const where = this.#host.selection() ? "in the selection" : "in the whole capture";
+    const where = "in the whole capture";
     this.#where.textContent = !read || read.done ? where : `${where}, ${Math.floor(read.part * 100)} % read`;
     const time = (ticks: number | null | undefined) => (ticks === null || ticks === undefined ? "\u2013" : formatPair(ticks, read!.unit, l.info.timebase));
     this.#figures.count.set(read ? formatCount(read.count) : "…");

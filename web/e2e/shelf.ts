@@ -1,10 +1,10 @@
 // An open view's foot and the shelf over it, as a reader presses and reads them: an entry of the
-// foot by its key (find, errors, notes, marks, or a decoder's id), the list it opens, and what is
-// selected.
+// foot by its key (find, errors, notes, marks, pairs, or a decoder's id), the list it opens, and
+// what is selected.
 
 import { expect, type Locator } from "@playwright/test";
 
-const OWN = ["find", "errors", "notes", "marks"];
+const OWN = ["find", "errors", "notes", "marks", "pairs"];
 
 export const entry = (view: Locator, key: string) => view.locator(`[part~="foot-button"][data-key="${OWN.includes(key) ? key : `decoder ${key}`}"]`);
 export const shelf = (view: Locator) => view.locator('[part~="shelf"]');
@@ -12,6 +12,10 @@ export const list = (view: Locator) => view.locator('[part~="list"]');
 /** The card of what is selected, and the one kept beside it. */
 export const details = (view: Locator) => view.locator('[part~="details"]:not([part~="kept"])');
 export const kept = (view: Locator) => view.locator('[part~="kept"]');
+
+/** What stands beside the cursors' flags, and a tool there: measure, pairs, trim or clear. */
+export const beside = (view: Locator) => view.locator('[part="cursor-tools"]');
+export const tool = (view: Locator, key: string) => beside(view).locator(`[data-key="${key}"]`);
 
 /** The rows listed, the control `key` of the list's head, and how many rows it says there are. */
 export const rows = (view: Locator) => list(view).locator('[part~="list-rows"] [role=option]');

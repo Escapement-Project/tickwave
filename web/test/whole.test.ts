@@ -66,7 +66,7 @@ test("two errors in one column are one mark, and one at the very end is in the l
 });
 
 const palette = { ink: "ink", rule: "rule", faultFill: "fault" } as unknown as Palette;
-const NONE: Marks = { errors: [], searched: null, listed: null, picked: null, selection: null, cursors: { a: null, b: null } };
+const NONE: Marks = { errors: [], searched: null, listed: null, picked: null, cursors: { a: null, b: null } };
 
 /** What the marks `m` draw on a strip 100 by 40 over 1,000 ticks. */
 function marked(m: Partial<Marks>): Required<Pick<Drawn, "rects" | "clips">> & { hatched: boolean } {
@@ -91,8 +91,7 @@ test("what isn't searched for errors yet is hatched from where the search has co
   assert.ok(!marked({ searched: 1000 }).hatched, "the search is at the end");
 });
 
-test("a selection's span lies along the top, and each cursor is a dashed line", () => {
-  const { rects } = marked({ selection: { start: 100, end: 300 }, cursors: { a: 500, b: null } });
-  assert.deepEqual(rects[0], { style: "ink", x: 10, y: 0, w: 20, h: 3 });
-  assert.deepEqual(rects.slice(1).map((r) => [r.x, r.y, r.w, r.h]), [0, 5, 10, 15, 20, 25, 30, 35].map((y) => [49.5, y, 1, 3]));
+test("each cursor is a dashed line down the strip", () => {
+  const { rects } = marked({ cursors: { a: 500, b: null } });
+  assert.deepEqual(rects.map((r) => [r.x, r.y, r.w, r.h]), [0, 5, 10, 15, 20, 25, 30, 35].map((y) => [49.5, y, 1, 3]));
 });

@@ -125,7 +125,7 @@ test("a new annotation covers the span between the cursors, whichever is first",
   await expect(ends(view)).toHaveText(`${ms(b!)} to ${ms(a!)}`);
 });
 
-test("a new annotation over the selection goes at the end of the sidecar, which keeps every byte it had", async ({ page }) => {
+test("a new annotation from A to B goes at the end of the sidecar, which keeps every byte it had", async ({ page }) => {
   await page.goto(IDENTIFY);
   const view = await viewReady(page);
   const edit = page.locator("#edit");

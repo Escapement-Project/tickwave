@@ -289,8 +289,8 @@ as they were.
 - **Put it on another row** by dragging the grip up or down.
 - **Trim it** by dragging the bar at either end of its data. The rest fades, and nothing is gone
   until you save. Escape takes back the last trim.
-- **Trim all of them at once** by selecting a stretch, then choosing Trim every channel to the
-  selection from the menu beside Save.
+- **Trim all of them at once** by dragging along the time axis over what you want to keep, then
+  pressing the scissors between the flags. Press them again to put back what was there.
 - **Type an exact time** under Time, in the list.
 
 ### Setting it up like the last one

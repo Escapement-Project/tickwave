@@ -144,12 +144,13 @@ abstract class Popover {
  * `part` naming its place. */
 export class Menu extends Popover {
   readonly #items: () => readonly MenuItem[];
+  readonly #of: () => string | null;
   #entries: HTMLElement[] = [];
   readonly #runs = new Map<HTMLElement, () => void>();
 
   /** `place` names the surface it is on ("toolbar", "selected", ...): the button's and the list's
-   * parts carry it. */
-  constructor(place: string, name: string, items: () => readonly MenuItem[], boundary: () => Element | null) {
+   * parts carry it. `of` is what its entries are about, over them. */
+  constructor(place: string, name: string, items: () => readonly MenuItem[], boundary: () => Element | null, of: () => string | null = () => null) {
     const button = el("button", "menu-button", "⋯");
     button.type = "button";
     button.setAttribute("part", `button menu-button ${place}-menu-button`);
@@ -161,6 +162,7 @@ export class Menu extends Popover {
     list.setAttribute("aria-label", name);
     super(button, list, boundary);
     this.#items = items;
+    this.#of = of;
     button.addEventListener("keydown", (e) => this.buttonKeys(e));
     list.addEventListener("keydown", (e) => this.#keys(e));
   }
@@ -192,7 +194,12 @@ export class Menu extends Popover {
       this.#runs.set(e, run);
       return e;
     });
-    this.list.replaceChildren(...this.#entries);
+    const of = this.#of();
+    const head = el("div", "of", of ?? "");
+    head.title = head.textContent!;
+    head.setAttribute("aria-hidden", "true");
+    this.list.replaceChildren(...(of === null ? [] : [head]), ...this.#entries);
+    if (of !== null) this.list.setAttribute("aria-label", of);
   }
 
   protected focusIn(at: "first" | "last"): void {
@@ -227,11 +234,11 @@ export class Menu extends Popover {
 export class ContextMenu extends Menu {
   #at: Point = { x: 0, y: 0 };
   #back: () => void = () => {};
-  readonly #given: { items: readonly MenuItem[] };
+  readonly #given: { of: string; items: readonly MenuItem[] };
 
   constructor(name: string, boundary: () => Element | null) {
-    const given = { items: [] as readonly MenuItem[] };
-    super("context", name, () => given.items, boundary);
+    const given = { of: name, items: [] as readonly MenuItem[] };
+    super("context", name, () => given.items, boundary, () => given.of);
     this.#given = given;
     // Another right click is on what lies under it, or on the page, not on its entries.
     this.list.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -250,13 +257,9 @@ export class ContextMenu extends Menu {
   /** Opens at a point on screen, over `items` of what `of` names, `back` giving the focus back. */
   openAt(at: Point, of: string, items: readonly MenuItem[], back: () => void): void {
     this.close(false);
-    [this.#at, this.#back, this.#given.items] = [at, back, items];
+    [this.#at, this.#back] = [at, back];
+    Object.assign(this.#given, { of, items });
     this.open("first");
-    const head = el("div", "of", of);
-    head.title = of;
-    head.setAttribute("aria-hidden", "true");
-    this.list.prepend(head);
-    this.list.setAttribute("aria-label", of);
   }
 }
 

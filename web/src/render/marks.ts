@@ -1,15 +1,15 @@
-// A plot's cursors and selection: the rules across its rows and the cursors' flags in its axis
-// band, as a view's timeline and a persistence view draw them alike.
+// A plot's cursors: the rules across its rows and the flags in its axis band, as a view's timeline
+// and a persistence view draw them alike, and the selection only the second has.
 
 import type { Palette } from "../palette.ts";
 
 /** The height of a plot's axis band, in CSS pixels. */
 export const AXIS_HEIGHT = 24;
 
-/** A plot that holds cursors A and B, in ticks, and a selection; none placed where null. */
+/** A plot that holds cursors A and B, in ticks; none placed where null. */
 export interface Marked {
   readonly cursors: { readonly a: number | null; readonly b: number | null };
-  readonly selection: { readonly start: number; readonly end: number } | null;
+  readonly selection?: { readonly start: number; readonly end: number } | null;
   xAt(tick: number): number;
   measure(text: string, font: string): number;
 }

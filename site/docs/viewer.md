@@ -104,13 +104,28 @@ even with the whole hour on the screen.
 
 Click where you want to measure from, and again where you want to measure to. The first click places
 cursor A and the second cursor B, each on an edge if there's one near. A third click starts again.
-Each has a flag over the plot with its time, and between the flags stands the time from one to the
-other. For more, press A to B at the foot. It has:
+Each has a flag over the plot with its time. Between the flags stands the time from one to the other,
+and what you can do with it:
 
-- each digital channel's periods from A to B: how many, the shortest, the median, the longest, and
-  the clock they make;
-- each analog channel's value at A and at B. For a current you also get the charge between them, and
-  for a power the energy.
+- **Measure** opens a list of what every channel does from A to B.
+- **Every pair** finds every other pair of edges like the two you're on.
+- **The scissors** are there while you name and trim a capture, and keep only what's from A to B.
+- **The ×** takes both cursors away.
+
+Where the flags are close together, you get the marks without their names, or a ⋯ that has them all.
+Press Measure, Every pair or the scissors again, and what they did goes.
+
+In Measure's list you find:
+
+- each digital channel's edges from A to B, and its periods: how many, the shortest, the median, the
+  longest, and the clock they make. The clock leaves out the pauses, so a bus that stops between
+  transfers still reads as fast as it ran;
+- each analog channel's value at A and at B, its least, mean and greatest value between them, and what
+  it adds up to over time: the charge of a current, the energy of a power.
+
+If the instrument lost edges in there, the list says so, as in "1 gap in span", because the counts
+leave them out. A capture from Logic 2 with more than 4,000,000 analog samples from A to B asks you to
+select fewer.
 
 You don't have to hit the right place at once:
 
@@ -123,33 +138,26 @@ You don't have to hit the right place at once:
 - **Type a time.** Click a cursor's flag, type another time such as `12.4 ms`, and press Enter. A
   number alone is in the unit you see there.
 
-Escape takes them away, and so does Clear in that list.
+Escape takes them away, as the × does.
 
 ### Over a stretch
 
-To measure everything in a stretch, drag along the time axis, or hold Shift and drag anywhere in the
-plot. Each end goes to an edge if there's one near:
+To set both at once, drag along the time axis, or hold Shift and drag anywhere in the plot. A stands
+where you began and B goes with the pointer, each on an edge if there's one near:
 
-[![The pointer coming onto the time axis, the plot saying "Drag along the time axis, or Shift-drag on the plot, to select a span", and a drag along the axis selecting 30 µs. The readout under the view gives the selection and its length, SWCLK's 60 edges and SWDIO's 14, then SWCLK's periods: count 30, min, median and max, and its clock, 999.93 kHz, the mean of 30 periods](img/viewer/span-day.webp)](img/viewer/span-day.mp4)
+[![The pointer coming onto the time axis, the plot saying "Drag along the time axis, or Shift-drag on the plot, to set A and B", and a drag along the axis with A where it began and B at the pointer, 30 µs apart. Between their flags stand the time from one to the other, Measure, Every pair and the ×](img/viewer/span-day.webp)](img/viewer/span-day.mp4)
 
-Press Selection at the foot. You get its length and each channel's edges in it. For the channel you
-choose beside "Periods of",
-you get its periods and its clock. The clock leaves out the pauses, so a bus that stops between
-transfers still reads as fast as it ran.
+If you didn't mean to, press Escape before you let go, and the cursors are back where they were.
 
-An analog channel gives its least, mean and greatest value in the stretch, and what it adds up to
-over time: the charge of a current, the energy of a power.
-
-If the instrument lost edges in there, the list says so, as in "1 gap in span", because the
-counts leave them out. A capture from Logic 2 with more than 4,000,000 analog samples in the stretch
-asks you to select fewer.
+Right-click between the flags for more: zoom to the stretch, write a note on it if the page takes
+notes, or copy a line for a page that shows just that part of your recording.
 
 ### From one channel's edge to another's
 
 To see how long a chip takes to answer, or how long a data line is steady before each clock edge,
-put cursor A on one edge and B on the other. Press A to B at the foot, and in its list "Every pair
-like this". The viewer finds every such pair in the recording, and gives you how many there are and
-the shortest, the median and the longest time between the two.
+put cursor A on one edge and B on the other. Press Every pair between their flags. The viewer finds
+every such pair in the recording, and gives you how many there are and the shortest, the median and
+the longest time between the two.
 
 - **Choose which edges count** in the dropdowns: rise, fall, or edge for either. A data line can
   change either way before a clock edge, so choose edge for that one.
@@ -157,7 +165,6 @@ the shortest, the median and the longest time between the two.
   it and over it.
 - **Go to one.** Press an underlined figure, and the cursors go to that pair. "5 over" starts with
   the longest, and ‹ and › in the toolbar go through the rest, up to 1,000 of them.
-- **Look at a part.** While a stretch is selected, only the pairs in it count.
 
 A pair is an edge of the first kind and the next one of the second, with no other of either in
 between. A request that nobody answers before the next request is in no pair, and neither is a
@@ -176,7 +183,7 @@ of another width, use [`tickwave render`](render.md).
 
 If you want the capture in another waveform viewer, a simulator or PulseView, choose Export… from the
 same menu. It writes a VCD file or a sigrok session, of the whole recording, of what's on screen, or
-of your selection. Channels you've hidden stay out, so hide what you don't need first.
+of what's from A to B. Channels you've hidden stay out, so hide what you don't need first.
 
 Neither format holds all that a recording does. When it's done, the form lists what was left out, and
 [Exporting a recording](converter.md#exporting-a-recording) says why.
@@ -572,7 +579,7 @@ the main ones for a few seconds. The browser keeps any key you press with Alt, C
 | The plot | Shift+Enter | place cursor B in the middle, or A if there's none |
 | The plot | . , | take cursor A to the next edge, or the one before |
 | The plot | > < | take cursor B to the next edge, or the one before |
-| The plot | Escape | clear the cursors and the selection |
+| The plot | Escape | take the cursors away |
 | The strip | ← → | move by a tenth of what's shown, or by all of it with Shift |
 | The strip | Home, End | go to the start of the capture, the end |
 | The strip | + − | zoom in, zoom out |
@@ -585,6 +592,8 @@ the main ones for a few seconds. The browser keeps any key you press with Alt, C
 | An analog scale | Enter, Home | fit what's in view; show the whole range |
 | A decoder's name | Enter | open its settings |
 | The dots before a row's name | ↑ ↓ | move the row |
+| Anywhere in the view | M | show what each channel does from A to B, or put it away |
+| Anywhere in the view | E | show every pair of edges like A and B's, or put them away |
 | Anywhere in the view | / | open the find |
 | Anywhere in the view | N, P | go to the next row of the open list, or the one before. Without a list, to the next item of the kind selected |
 | A list | ↑ ↓, Page Up, Page Down, Home, End | go through the rows |

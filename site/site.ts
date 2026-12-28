@@ -8,7 +8,7 @@ import { fileNameOf } from "../web/src/names.ts";
 import { channelStart, readingStep } from "../web/src/source.ts";
 import { toTicks } from "../web/src/time.ts";
 import { githubAttachment } from "./attachment.ts";
-import { MERGE_NOT_READY, SELECT_FIRST, addedUnopened, alignLabel, badTime, besideFacts, captureFacts, captureName, channelAbout, failed, inputName, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, notesIn, passCount, passLabel, recordingAbout, removeLabel, settingTime, skippedIn, stored, takenProblem, ticksOf, timeOf, took, trimmed, unread, unreadToAdd } from "./capture.ts";
+import { MERGE_NOT_READY, addedUnopened, alignLabel, badTime, besideFacts, captureFacts, captureName, channelAbout, failed, inputName, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, notesIn, passCount, passLabel, recordingAbout, removeLabel, settingTime, skippedIn, stored, takenProblem, ticksOf, timeOf, took, trimmed, unread, unreadToAdd } from "./capture.ts";
 import { explanation } from "./explain.ts";
 import { recordingFacts } from "./facts.ts";
 import { RECORDING, SIDECAR, ZIP, added, besideCapture, capture as captureFiles, pickTitle, taken, type CaptureFiles, type Member } from "./files.ts";
@@ -1803,7 +1803,6 @@ function openPage(): void {
     "More for the recording",
     () => [
       { label: "Shape again", disabled: result === null || (capture === null && inputs.length < 2), run: shapeAgain },
-      { label: "Trim every channel to the selection", disabled: !making(), run: trimAll },
       { label: "Use the setup of a recording…", disabled: !making() || inputs.length >= 2, run: () => setupFiles.click() },
       { label: "Download the sidecar", disabled: result === null || !editor, run: () => editor?.download() },
     ],
@@ -1912,21 +1911,6 @@ function openPage(): void {
     e.preventDefault();
     save.click();
   });
-  /** Every channel trimmed to the view's selection. */
-  function trimAll(): void {
-    const v = shapedView;
-    const sel = v?.selection;
-    if (!v || !sel) {
-      say(SELECT_FIRST);
-      return;
-    }
-    clear();
-    const next: Record<string, ChannelShape> = {};
-    for (const [name, s] of Object.entries(v.shape)) next[name] = { offset: s.offset, keep: { from: sel.start - s.offset, to: sel.end - s.offset } };
-    v.shape = next;
-    fillShape(v.shape);
-    editor?.shaped();
-  }
   byId("cancel").addEventListener("click", () => {
     letGo();
     end();

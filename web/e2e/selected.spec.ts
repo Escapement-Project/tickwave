@@ -990,7 +990,7 @@ test("a double click on an item's box zooms to it, a quarter of its length eithe
   expect((await item(view))?.citation).toBe(it.citation);
 });
 
-test("Shift-drag on the plot selects a span, as a drag on the time axis does, the window staying; a Shift-press that moves less than a drag places a cursor; a plain drag that can't pan says how to select", async ({ page }) => {
+test("Shift-drag on the plot sets A and B, as a drag on the time axis does, the window staying; a Shift-press that moves less than a drag places a cursor; a plain drag that can't pan says what Shift does", async ({ page }) => {
   const view = await open(page, "src=fixtures/identify-swd.tickwave&window=377000000%20377150000");
   const selection = () => view.evaluate((v) => (v as unknown as { selection: { start: number; end: number } | null }).selection);
   const cursors = () => cursorsOf(view);
@@ -1011,7 +1011,7 @@ test("Shift-drag on the plot selects a span, as a drag on the time axis does, th
   expect(Math.abs(s.start - (await tickAt(x0)))).toBeLessThan(2_000);
   expect(Math.abs(s.end - (await tickAt(x1)))).toBeLessThan(2_000);
   expect(await win(view)).toEqual(w);
-  await expect(entry(view, "marks")).toHaveText("Selection");
+  await expect(entry(view, "marks")).toHaveText("A to B");
   // Under a drag's few pixels, a click: cursor A.
   await page.keyboard.press("Escape");
   await view.locator(".plot").focus();
@@ -1024,7 +1024,7 @@ test("Shift-drag on the plot selects a span, as a drag on the time axis does, th
   await page.keyboard.up("Shift");
   expect(await selection()).toBeNull();
   expect((await cursors()).a).not.toBeNull();
-  // The whole capture, which a plain drag can't pan: it says how to select.
+  // The whole capture, which a plain drag can't pan: it says what Shift does.
   await view.evaluate((v) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(0, 1e12));
   await settled(view);
   const whole = await win(view);
@@ -1033,7 +1033,7 @@ test("Shift-drag on the plot selects a span, as a drag on the time axis does, th
   await page.mouse.move(x1, y, { steps: 6 });
   await page.mouse.up();
   expect(await win(view)).toEqual(whole);
-  await expect(view.locator(".hint")).toHaveText("Shift-drag to select a span");
+  await expect(view.locator(".hint")).toHaveText("Shift-drag to set A and B");
   expect(await view.locator(".plot").getAttribute("aria-label")).toContain("Shift-drag on the plot");
 });
 
@@ -1104,6 +1104,7 @@ test.describe("at 390, every menu", () => {
     await menuButton(view, "toolbar").click();
     await inside('[part~="toolbar-menu"]');
     await page.keyboard.press("Escape");
+    await risen(view);
     await itemMenu(view);
     await inside('[part~="context-menu"]');
   });

@@ -1,17 +1,19 @@
-// "Every pair like this": the two edges the cursors are on, found again over a whole recording. The
-// recording is made here, one request a millisecond and the answer to it, so each figure is worked
-// out from the times below.
+// Every pair: the two edges the cursors are on, found again over a whole recording. The recording
+// is made here, one request a millisecond and the answer to it, so each figure is worked out from
+// the times below.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
-import { entry, openList, shelf } from "./shelf.ts";
+import { fromMenu } from "./menus.ts";
+import { entry, risen, shelf, tool } from "./shelf.ts";
 
 type View = HTMLElement & {
   settled(): Promise<void>;
   setWindow(a: number | string, b: number | string): void;
   tickAt(x: number): number;
   cursors: { a: number | null; b: number | null };
+  selection: { start: number; end: number } | null;
   shape: Record<string, { offset: number; keep: { from: number; to: number } | null }>;
 };
 
@@ -33,7 +35,7 @@ const END = 40_500;
 
 /** A view of the recording on `window` in µs, REQ first, with the cursors clicked onto a request's
  * rise and its answer's. */
-async function open(page: Page, info: TestInfo, { query = "", window = [900, 1200] as [number, number] } = {}): Promise<{ view: Locator; readout: Locator; every: Locator; pairs: Locator }> {
+async function open(page: Page, info: TestInfo, { query = "", window = [900, 1200] as [number, number] } = {}): Promise<{ view: Locator; every: Locator; pairs: Locator }> {
   const [vcd, file] = ["vcd", "tickwave"].map((ext) => info.outputPath(`requests.${ext}`));
   const changes = Object.entries(EDGES).flatMap(([name, at]) => at.map((t, i) => ({ t, line: `${1 - (i % 2)}${name === "REQ" ? "!" : '"'}` })));
   const body = changes.sort((x, y) => x.t - y.t).map(({ t, line }) => `#${t}\n${line}`);
@@ -45,8 +47,7 @@ async function open(page: Page, info: TestInfo, { query = "", window = [900, 120
   await settled(view);
   await view.evaluate((v, w) => (v as View).setWindow(...w), window);
   await settled(view);
-  const readout = view.locator(".readout");
-  return { view, readout, every: readout.getByRole("button", { name: "Every pair like this" }), pairs: readout.locator(".pairs") };
+  return { view, every: tool(view, "pairs"), pairs: view.locator('[part="pairs-readout"] .pairs') };
 }
 
 const settled = (view: Locator) => view.evaluate((v) => (v as View).settled());
@@ -66,12 +67,11 @@ async function click(page: Page, view: Locator, tick: number, on: "REQ" | "ACK")
   await page.mouse.click(...at);
 }
 
-/** The cursors on request 1's rise and its answer's, and what stands from one to the other open. */
+/** The cursors on request 1's rise and its answer's. */
 async function onFirst(page: Page, view: Locator): Promise<void> {
   await click(page, view, 1000, "REQ");
   await click(page, view, 1010, "ACK");
   expect(await cursors(view)).toEqual({ a: 1000, b: 1010 });
-  await openList(view, "marks");
 }
 
 /** A line of the answer as it reads, its spaces single, without the widths figures hold. */
@@ -83,12 +83,13 @@ const line = (pairs: Locator, i: number) =>
   });
 const steps = (view: Locator) => view.locator(".steps").evaluate((s) => [s.querySelector("select")!.selectedOptions[0].text, s.querySelector(".count")!.textContent]);
 
-test("the button finds every pair like the cursors', the edges in none apart, and pressed again closes the answer", async ({ page }, info) => {
-  const { view, readout, every, pairs } = await open(page, info);
-  await expect(every).toHaveCount(0);
+test("Every pair beside the flags finds every pair like the cursors', the edges in none apart, and pressed again puts them away", async ({ page }, info) => {
+  const { view, every, pairs } = await open(page, info);
+  await expect(every).toBeHidden();
   await onFirst(page, view);
   await expect(every).toHaveAttribute("aria-pressed", "false");
-  const [box, height] = [await every.boundingBox(), (await readout.boundingBox())!.height];
+  await expect(entry(view, "pairs")).toHaveCount(0);
+  const box = await every.boundingBox();
   await every.click();
   await expect(pairs).not.toHaveAttribute("aria-busy");
   await expect(every).toHaveAttribute("aria-pressed", "true");
@@ -103,12 +104,21 @@ test("the button finds every pair like the cursors', the edges in none apart, an
   expect(await line(pairs, 2)).toBe("Left out 1 rise of REQ with no ACK before the next 1 rise of ACK with no REQ since the last 1 edge cut off by a gap or an end");
   // Two answers came after the request's fall.
   expect(await line(pairs, 3)).toBe("With each edge of REQ: count 39, min 3 µs");
-  // The button hasn't moved, and the press that closes the answer gives its room back.
+  // The button hasn't moved, and the foot has the pairs too, for as long as they're out.
   expect(await every.boundingBox()).toEqual(box);
+  await expect(entry(view, "pairs")).toHaveAttribute("aria-expanded", "true");
   await every.click();
-  await expect(pairs).toHaveCount(0);
+  await expect(shelf(view)).toBeHidden();
   await expect(every).toHaveAttribute("aria-pressed", "false");
-  expect((await readout.boundingBox())!.height).toBe(height);
+  await expect(entry(view, "pairs")).toHaveCount(0);
+  // E does the same, and the foot's entry puts them away.
+  await view.locator(".plot").focus();
+  await page.keyboard.press("e");
+  await expect(pairs).toBeVisible();
+  await expect(every).toHaveAttribute("aria-pressed", "true");
+  await entry(view, "pairs").click();
+  await expect(shelf(view)).toBeHidden();
+  await expect(every).toHaveAttribute("aria-pressed", "false");
 });
 
 test("the earlier cursor gives the first edge, and the channel each was put on is the one taken", async ({ page }, info) => {
@@ -116,7 +126,6 @@ test("the earlier cursor gives the first edge, and the channel each was put on i
   // B before A: the answer's rise, then the request's fall after it.
   await click(page, view, 1100, "REQ");
   await click(page, view, 1010, "ACK");
-  await openList(view, "marks");
   await every.click();
   await expect(pairs).not.toHaveAttribute("aria-busy");
   expect(await line(pairs, 0)).toBe("From each of ACK to the next of REQ in the whole capture");
@@ -135,8 +144,6 @@ test("a figure takes the cursors to its pair, the stepper walks the rest, and th
   await max.click();
   expect(await cursors(view)).toEqual({ a: 12_000, b: 12_300 });
   await expect(max).toHaveAttribute("aria-pressed", "true");
-  await expect(view.locator(".readout .line").first()).toContainText(/^A 12\.000\sms B 12\.300\sms Δt 300\sµs/);
-  // The lines around the answer are drawn again, and it stays where it is.
   await expect(max).toBeFocused();
   expect(await steps(view)).toEqual(["longest pairs", "1 of 38"]);
   await expect(view.getByRole("button", { name: "Previous" })).toBeDisabled();
@@ -146,13 +153,15 @@ test("a figure takes the cursors to its pair, the stepper walks the rest, and th
   await min.click();
   expect(await cursors(view)).toEqual({ a: 7000, b: 7003 });
   await expect(max).toHaveAttribute("aria-pressed", "false");
-  // An edge in no pair has the first cursor alone.
+  // An edge in no pair has the first cursor alone, with nothing beside its flag: the foot has the
+  // pairs still.
   await pairs.getByRole("button", { name: "1 rise of REQ" }).click();
   expect(await cursors(view)).toEqual({ a: 25_000, b: null });
   expect(await steps(view)).toEqual(["rises of REQ left out", "1 of 1"]);
-  await expect(every).toHaveAttribute("aria-pressed", "true");
-  // The answer closed, there is nothing to step through.
-  await every.click();
+  await expect(every).toBeHidden();
+  await expect(pairs).toBeVisible();
+  // The pairs put away, there is nothing to step through.
+  await entry(view, "pairs").click();
   await expect(view.locator(".steps")).toBeHidden();
 });
 
@@ -196,8 +205,8 @@ test("a limit parts the pairs, a number alone in the unit shown, and one that is
   await expect.poll(() => line(pairs, 1)).toBe("count 38 min 3 µs median 10 µs max 300 µs Limit");
 });
 
-test("another kind of edge and a selection each read the pairs again; Clear leaves the answer open", async ({ page }, info) => {
-  const { view, readout, every, pairs } = await open(page, info);
+test("another kind of edge reads the pairs again, and they stay as the cursors move or go", async ({ page }, info) => {
+  const { view, every, pairs } = await open(page, info);
   await onFirst(page, view);
   await every.click();
   await pairs.locator("select").first().focus();
@@ -205,45 +214,25 @@ test("another kind of edge and a selection each read the pairs again; Clear leav
   await expect.poll(() => line(pairs, 1)).toContain("count 39 min 3 µs");
   await expect(pairs.locator(".line").nth(3)).toBeHidden();
   await expect(pairs.locator("select").first()).toBeFocused();
-  // Requests 6 to 8, and from the row of ACK, whose edge it snaps to, an answer whose request isn't in
-  // the selection.
-  await view.evaluate((v) => (v as View).setWindow(4000, 10_000));
-  await pairs.locator("select").first().selectOption("rise");
-  await page.keyboard.down("Shift");
-  const [x5, x9, y] = await view.evaluate((v) => {
-    const box = v.shadowRoot!.querySelector(".plot")!.getBoundingClientRect();
-    const [a, b] = [(v as View).tickAt(box.left + box.width * 0.4), (v as View).tickAt(box.left + box.width * 0.8)];
-    const x = (t: number) => box.left + box.width * (0.4 + (0.4 * (t - a)) / (b - a));
-    return [x(5010), x(8500), box.top + 14];
-  });
-  const [, ack] = await view.evaluate((v) => [...v.shadowRoot!.querySelectorAll(".row-handle")].map((h) => h.getBoundingClientRect().top - 12));
-  await page.mouse.move(x5, ack);
-  await page.mouse.down();
-  await page.mouse.move(x9, y, { steps: 6 });
-  await page.mouse.up();
-  await page.keyboard.up("Shift");
-  await expect.poll(() => line(pairs, 0)).toBe("From each of REQ to the next of ACK in the selection");
-  await expect.poll(() => line(pairs, 1)).toContain("count 3 min 3 µs median 10 µs max 10 µs");
-  await readout.getByRole("button", { name: "Clear" }).click();
+  // Off the edges, and to where the pairs between the cursors are fewer.
+  await view.evaluate((v) => ((v as View).selection = { start: 5011, end: 8500 }));
+  await expect.poll(() => line(pairs, 0)).toBe("From each of REQ to the next of ACK in the whole capture");
+  await tool(view, "clear").click();
   expect(await cursors(view)).toEqual({ a: null, b: null });
-  await expect.poll(() => line(pairs, 1)).toContain("count 38");
-  // Its button stays, to close it, and goes with it.
-  await expect(readout.locator(":scope > .line").first()).toHaveText(/^\s*Every pair like this$/);
-  await every.click();
-  await expect(pairs).toHaveCount(0);
-  await expect(every).toHaveCount(0);
+  expect(await line(pairs, 1)).toContain("count 39 min 3 µs");
+  await entry(view, "pairs").click();
   await expect(shelf(view)).toBeHidden();
-  await expect(entry(view, "marks")).toHaveCount(0);
+  await expect(entry(view, "pairs")).toHaveCount(0);
 });
 
 test("a cursor on no edge is named, and nothing opens", async ({ page }, info) => {
-  const { view, every, pairs } = await open(page, info);
+  const { view, every } = await open(page, info);
   await click(page, view, 1000, "REQ");
   await click(page, view, 1150, "ACK");
-  await openList(view, "marks");
   await every.click();
   await expect(view.locator(".hint")).toHaveText("Put cursor B on an edge first");
-  await expect(pairs).toHaveCount(0);
+  await expect(every).toHaveAttribute("aria-pressed", "false");
+  await expect(shelf(view)).toBeHidden();
 });
 
 test("a channel moved while it is shaped has its pairs moved with it", async ({ page }, info) => {
@@ -257,9 +246,11 @@ test("a channel moved while it is shaped has its pairs moved with it", async ({ 
 
 test("on a phone the answer's lines wrap inside the view, and growing moves nothing above it", async ({ page }, info) => {
   await page.setViewportSize({ width: 390, height: 800 });
-  const { view, every, pairs } = await open(page, info);
+  const { view, pairs } = await open(page, info);
   await onFirst(page, view);
-  await every.click();
+  await fromMenu(view, "cursor-tools", "Every pair of edges like these two");
+  await expect(pairs).toBeVisible();
+  await risen(view);
   await expect(pairs).not.toHaveAttribute("aria-busy");
   // The field, partly under the shelf's edge, comes into sight as it is typed in.
   await pairs.getByLabel("Limit").pressSequentially("10");
@@ -274,9 +265,12 @@ test("on a phone the answer's lines wrap inside the view, and growing moves noth
 for (const width of [390, 1280])
   test(`a figure pressed stays under the pointer as the stepper comes into the toolbar, ${width} px wide`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 800 });
-    const { view, every, pairs } = await open(page, info);
+    const { view, pairs } = await open(page, info);
     await onFirst(page, view);
-    await every.click();
+    await view.locator(".plot").focus();
+    await page.keyboard.press("e");
+    await expect(pairs).toBeVisible();
+    await risen(view);
     await expect(pairs).not.toHaveAttribute("aria-busy");
     const [max, toolbar] = [pairs.getByRole("button", { name: /300/ }), view.locator(".toolbar")];
     const [was, height] = [await max.boundingBox(), (await toolbar.boundingBox())!.height];

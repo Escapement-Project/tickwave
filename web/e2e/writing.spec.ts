@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { notesBeside } from "./lists.ts";
 import { asks, channel, ends, form, id, kind, label, press, put, text, typeEnd, wrong } from "./note.ts";
 import { rowMiddle } from "./rows.ts";
-import { details, inHead, list, openList, rows } from "./shelf.ts";
+import { details, inHead, list, openList, rows, tool } from "./shelf.ts";
 
 const PAGE = "/dist/site/open.html";
 const UART = "fixtures/uart.tickwave";
@@ -188,15 +188,11 @@ test("A and B are the ends of a note being written, however they move, and the l
   await expect.poll(() => lane(view)).toBe(plain);
 });
 
-test("Escape and Cancel put the cursors, the selection and the file back; Escape asks first where something was written", async ({ page }) => {
+test("Escape and Cancel put the cursors and the file back; Escape asks first where something was written", async ({ page }) => {
   const { view, byte } = await onItem(page);
-  await view.evaluate((v) => {
-    (v as unknown as Viewer).cursors = { a: 20_000, b: 30_000 };
-    (v as unknown as Viewer).selection = { start: 40_000, end: 50_000 };
-  });
+  await view.evaluate((v) => ((v as unknown as Viewer).selection = { start: 20_000, end: 30_000 }));
   const before = [await marks(view), await file(view)];
   await mark(view, "Note").click();
-  // The selection is what it begins over.
   expect((await marks(view))[0]).toEqual({ a: byte.start, b: byte.end });
   await label(view).fill("Half a tho");
   await text(view).press("Escape");
@@ -216,6 +212,26 @@ test("Escape and Cancel put the cursors, the selection and the file back; Escape
   await press(view, "cancel").click();
   await expect(form(view)).toBeHidden();
   expect([await marks(view), await file(view)]).toEqual(before);
+});
+
+test("the cross beside the flags takes A and B from a note being written once its question is answered", async ({ page }) => {
+  const { view, byte } = await onItem(page);
+  const before = await marks(view);
+  await mark(view, "Note").click();
+  await label(view).fill("Unfinished");
+  const clear = async () => {
+    await view.evaluate((v, { start, end }) => (v as unknown as { setWindow(a: number, b: number): void }).setWindow(start - (end - start) / 4, end + (end - start) / 4), byte);
+    await tool(view, "clear").click();
+  };
+  await clear();
+  await expect(asks(view)).toContainText("Drop the note you're writing?");
+  expect((await marks(view))[0]).toEqual({ a: byte.start, b: byte.end });
+  await asks(view).getByRole("button", { name: "Keep writing" }).click();
+  await expect(label(view)).toHaveValue("Unfinished");
+  await clear();
+  await asks(view).getByRole("button", { name: "Drop it" }).click();
+  await expect(form(view)).toBeHidden();
+  expect(await marks(view)).toEqual(before);
 });
 
 test("whatever would take the card from a note being written asks first, and does it once the note is dropped", async ({ page }) => {
