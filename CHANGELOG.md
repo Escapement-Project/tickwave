@@ -201,6 +201,9 @@ such as the first ones of a capture that starts inside a byte. The panel's Text 
 as text, with a tab character as `\t`. The preset "UART, both directions" adds one for TX and one
 for RX. In the list of decoders to add, each preset says what it is: "a stack", or "2 decoders".
 
+The list of decoders to add starts with those that your channels are named for, with the channels beside
+them: I2C where two of them are called SCL and SDA. Decoders that read one you have already come next.
+
 `tickwave decode --module FILE` runs decoders that somebody else built, from a WASM module. `-d` or a
 recipe names each as `<whose>/<decoder>`. A module's code reaches nothing but the edges and items
 it's given, and one that never comes back is stopped (DECODING.md, "Decoders from WASM modules").

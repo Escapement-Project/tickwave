@@ -22,6 +22,7 @@
 pub mod cite;
 mod foot;
 pub mod given;
+mod offers;
 pub mod persist;
 mod reads;
 mod search;
@@ -31,6 +32,7 @@ mod stops;
 mod walk;
 
 pub use foot::{Count, Entry, Opens, foot};
+pub use offers::{Adds, Offer};
 pub use reads::{Own, Read, ReadOf, Unread};
 pub use search::{Common, Group, Hit, Search, SearchFor, SearchPlan};
 pub use walk::Walked;
@@ -3228,7 +3230,7 @@ mod tests {
         swd_with(&DecodeOptions::default())
     }
 
-    const WIRE: &str = r#"[[decode]]
+    pub(super) const WIRE: &str = r#"[[decode]]
 id = "wire"
 decoder = "swd"
 version = 1
@@ -3243,7 +3245,7 @@ inputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }
         (r, recipe)
     }
 
-    fn swd_open() -> Result<Arc<Recording>, BindFailure> {
+    pub(super) fn swd_open() -> Result<Arc<Recording>, BindFailure> {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../web/fixtures/identify-swd.tickwave"

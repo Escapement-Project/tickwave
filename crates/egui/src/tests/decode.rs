@@ -4576,7 +4576,8 @@ fn a_module_loaded_leads_the_add_list() {
     let first = (h.get_all_by_role(Role::Button))
         .filter_map(|n| n.accesskit_node().label())
         .find(|l| l.contains("SWD") || l.contains("swd"));
-    assert_eq!(first.as_deref(), Some("test/swd"), "it leads the list");
+    let says = "test/swd, SWCLK SWDIO";
+    assert_eq!(first.as_deref(), Some(says), "it leads the list");
     assert!(h.get(by().role(Role::TextInput)).is_focused());
     h.key_press(egui::Key::Enter);
     h.run_steps(2);

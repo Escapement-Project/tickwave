@@ -311,7 +311,7 @@ fn a_decoder_added_is_kept_without_asking() {
     let dir = tempfile::tempdir().unwrap();
     let path = swd(dir.path());
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
-    add_decoder(&mut app, &ctx, "SWD");
+    add_decoder(&mut app, &ctx, "SWD, SWCLK SWDIO");
     press(&mut app, &ctx, "SWD's rows");
     press(&mut app, &ctx, "Recording");
     assert!(!asks(&mut app, &ctx));
@@ -425,7 +425,7 @@ fn a_note_is_asked_about_and_the_decoder_beside_it_kept() {
     let dir = tempfile::tempdir().unwrap();
     let path = swd(dir.path());
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
-    add_decoder(&mut app, &ctx, "SWD");
+    add_decoder(&mut app, &ctx, "SWD, SWCLK SWDIO");
     assert!(!asks(&mut app, &ctx));
     add_a_note(&mut app, &ctx);
     until(&mut app, &ctx, "the note", |app| {
@@ -487,7 +487,7 @@ fn decoders_that_cannot_be_kept_are_asked_about() {
     let path = swd(dir.path());
     let mut app = opened(&ctx, dir.path(), &path, OpenAt::default());
     let mut other = opened(&ctx, dir.path(), &path, OpenAt::default());
-    add_decoder(&mut app, &ctx, "SWD");
+    add_decoder(&mut app, &ctx, "SWD, SWCLK SWDIO");
     add_decoder(&mut other, &ctx, "Clock");
     assert!(!asks(&mut app, &ctx));
     assert!(asks(&mut other, &ctx), "this window's are kept");
@@ -614,7 +614,7 @@ fn as_it_was_saved_goes_back_and_again() {
         from_view(&mut app, &ctx, "Reset the view to how it was saved"),
         None
     );
-    add_decoder(&mut app, &ctx, "SWD");
+    add_decoder(&mut app, &ctx, "SWD, SWCLK SWDIO");
     press(&mut app, &ctx, "Save");
     until(&mut app, &ctx, "the save", |app| {
         !app.capture.as_ref().unwrap().editing_changed()
