@@ -18,7 +18,7 @@ use escapement_tickwave_decode::recipe::{Input, Recipe};
 use escapement_tickwave_decode::{Item, KindId, Schema};
 use escapement_tickwave_present as present;
 use escapement_tickwave_present::decoding::{Lane, Running, Wrongs};
-use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, tops};
+use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, bits_row, tops};
 use escapement_tickwave_present::wrong::Wrong;
 use std::ops::Range;
 
@@ -133,7 +133,7 @@ impl Of<'_> {
                         None => self.wires(k),
                     },
                     bits: (0..rows)
-                        .map(|row| schema.bits_row(row).filter(|_| lane.reads.is_none()))
+                        .map(|row| bits_row(schema, row).filter(|_| lane.reads.is_none()))
                         .collect(),
                     lead: schema.lead.min(rows - 1),
                 }
