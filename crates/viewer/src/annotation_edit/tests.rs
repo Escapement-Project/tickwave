@@ -119,9 +119,8 @@ values = {{ evidence = "17" }}
     assert!(fs::read_to_string(&path).unwrap().contains("Ready again"));
 }
 
-/// A copy of the capture opens as the view stands, whatever its sidecar said of that; the
-/// sidecar saved, or copied by itself, says what it did. A view as the sidecar has it leaves
-/// the copy's as it's written.
+/// A copy of the capture opens as the view stands, whatever its sidecar said of that, and so does the
+/// sidecar saved. A view as the sidecar has it leaves that as it's written.
 #[test]
 fn a_copy_of_the_capture_opens_as_the_view_stands() {
     let dir = tempfile::tempdir().unwrap();
@@ -179,9 +178,15 @@ fn a_copy_of_the_capture_opens_as_the_view_stands() {
         copied(&["SWDIO", "SWCLK"], Some(-5..length), "turned.tickwave"),
         table("[view]\nchannels = [\"SWDIO\", \"SWCLK\"]  # alone\ncolour = \"#d9480f\"\n")
     );
+    let turned = document.hand.clone();
     document.write(&ctx, path.clone(), Output::Sidecar, false);
     finish(&mut document);
-    assert_eq!(fs::read_to_string(&path).unwrap(), hand);
+    let saved = fs::read_to_string(&path).unwrap();
+    assert_ne!(saved, turned);
+    assert_eq!(
+        saved,
+        table("[view]\nchannels = [\"SWDIO\", \"SWCLK\"]  # alone\ncolour = \"#d9480f\"\n")
+    );
 }
 
 /// A sidecar the recording bundles, saved beside it, then changed and saved again: the
@@ -630,6 +635,8 @@ fn save_puts_the_notes_in_the_recording() {
             document.problem
         );
         assert_eq!(document.state(), "Saved capture.tickwave");
+        let said = "Saved capture.tickwave. It opens with 1 channel hidden.";
+        assert_eq!(document.opens_so().as_deref(), Some(said));
         assert_eq!(held()["capture.annotations.toml"], document.hand);
         assert!(document.hand.contains(&format!("id = \"{note}\"")));
         assert!(

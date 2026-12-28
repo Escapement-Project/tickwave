@@ -63,6 +63,8 @@ pub enum Change {
     Decoders(Result<String, String>),
     /// The errors they expect.
     Expected(Vec<Expected>),
+    /// Save, how the view stands with it.
+    Save(Opens),
 }
 
 impl Change {
@@ -134,8 +136,10 @@ pub struct Document {
     problem: Option<String>,
     /// How the last change to a note went, until `take_wrote`.
     wrote: Option<Result<(), String>>,
-    /// What the last save said, until the next change.
+    /// What the last save said, until the next change, and of how the recording opens, where that is
+    /// new.
     done: Option<String>,
+    opens_so: Option<String>,
     /// Why the last `Change` didn't go into the sidecar, until the next change.
     unwritten: Option<String>,
     /// Where a copy went.
@@ -156,10 +160,12 @@ enum Outcome {
         aliases: bool,
         tables: Vec<Analysis>,
     },
-    /// The sidecar saved, where it is kept from now on, and what it says of how the recording opens.
+    /// The sidecar saved, where it is kept from now on, and what it says of how the recording opens,
+    /// `said` in words where that is new.
     Saved {
         sidecar: Sidecar,
         home: Home,
+        said: Option<String>,
         view: Option<View>,
         tables: Vec<Analysis>,
     },
@@ -185,12 +191,13 @@ enum After {
 }
 
 impl Outcome {
-    fn saved(sidecar: Sidecar, home: Home, header: &Header) -> Self {
+    fn saved(sidecar: Sidecar, home: Home, said: Option<String>, header: &Header) -> Self {
         let view = annotations::view(&sidecar.hand, header).ok().flatten();
         let (tables, _) = annotations::analyses(&sidecar.hand, &sidecar.included(), header);
         Self::Saved {
             sidecar,
             home,
+            said,
             view,
             tables,
         }
@@ -344,6 +351,7 @@ impl Document {
             problem: None,
             wrote: None,
             done: None,
+            opens_so: None,
             unwritten: None,
             notice: None,
             pending: None,
@@ -430,6 +438,13 @@ impl Document {
         } else {
             self.done.clone().unwrap_or_default()
         }
+    }
+
+    /// What the last save said where it stored how the recording opens, which holds while that shows
+    /// as it did.
+    pub fn opens_so(&self) -> Option<String> {
+        let (saved, how) = (self.done.as_ref()?, self.opens_so.as_ref()?);
+        (!self.changed()).then(|| format!("{saved}. {how}"))
     }
 
     /// Why the last change made elsewhere didn't go into the sidecar.
@@ -606,6 +621,10 @@ impl Document {
                     carry::expecting(hand, &expected, header)
                 });
             }
+            Change::Save(opens) => {
+                self.opens = opens;
+                self.save(ctx, None);
+            }
         }
     }
 
@@ -741,6 +760,7 @@ impl Document {
             Ok(Ok(Outcome::Saved {
                 sidecar,
                 home,
+                said,
                 view,
                 tables,
             })) => {
@@ -750,6 +770,7 @@ impl Document {
                     _ => (sidecar.path.as_path(), true),
                 };
                 self.done = Some(format!("Saved {}", filename(file)));
+                self.opens_so = said;
                 self.unwritten = None;
                 // With how the recording opens, where it went into that.
                 self.hand.clone_from(&sidecar.hand);
@@ -773,6 +794,7 @@ impl Document {
                     self.entries = applied.entries;
                     self.list = applied.list;
                     self.done = None;
+                    self.opens_so = None;
                     Landed::Shown {
                         aliases: applied.aliases,
                     }

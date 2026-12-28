@@ -425,6 +425,9 @@ There too, you say which errors you expect, with the crossed-out cross at the en
 right click on one. They stay expected when you open the recording again. Save them, and they are for
 whoever you send it to.
 
+Save is there once you've moved to another stretch, moved a row or hidden a channel, too, and has the
+recording open that way. It used to need a change to the notes, and left a sidecar as it was.
+
 `/` finds anything: something decoded, a note or a channel, or a time you type, such as `260.3 ms`. N and P
 go to the next row of the open list and the one before. The rows of the list are marked on the strip
 over the time axis.

@@ -78,31 +78,37 @@ pub struct Opens {
 }
 
 impl Opens {
-    /// As the sidecar of the recording `header` describes stores it, and what Save says of it; None
-    /// where that opens so with nothing stored.
+    /// As the sidecar of the recording `header` describes stores it, one just written, and what Save
+    /// says of it; None where that opens so with nothing stored. Its channels are in an order of
+    /// their own, which isn't stored where all of them show.
     pub fn stored(&self, header: &Header) -> Option<(Op, String)> {
-        let names = names(header);
-        let mut channels = self.channels.clone();
-        channels.retain(|c| names.contains(c));
-        let hidden = match channels.is_empty() {
-            true => 0,
-            false => names.len() - channels.len(),
-        };
-        if hidden == 0 {
+        let (mut channels, window) = self.in_order(header);
+        if channels.len() == names(header).len() {
             channels.clear();
         }
-        let window = self.window_in(header);
-        let keeps = (!self.expected.is_empty()).then(|| EXPECTED.to_owned());
-        let said: Vec<String> = (opens_text(window.is_some(), hidden).into_iter())
-            .chain(keeps)
+        let said: Vec<String> = (opens_text(&channels, window.is_some(), header).into_iter())
+            .chain((!self.expected.is_empty()).then(|| EXPECTED.to_owned()))
             .collect();
         let op = with_expected(view(channels, window, header), &self.expected);
         (!said.is_empty()).then(|| (op, said.join(" ")))
     }
 
+    /// The channels of the recording `header` describes that are shown, none where they are all of
+    /// them in its order, and the window on its axis, where that isn't all of it.
+    fn in_order(&self, header: &Header) -> (Vec<String>, Option<Range<i64>>) {
+        let names = names(header);
+        let mut channels = self.channels.clone();
+        channels.retain(|c| names.contains(c));
+        if channels == names {
+            channels.clear();
+        }
+        (channels, self.window_in(header))
+    }
+
     /// `hand`, the sidecar of the recording `header` describes, storing this in place of how it says
-    /// that opens; as it is where it says so already, however it's written.
-    pub fn kept_in(&self, hand: &str, header: &Header) -> Result<String, String> {
+    /// that opens, and what Save says of that; as it is, with nothing to say, where it says so
+    /// already, however it's written.
+    pub fn kept_in(&self, hand: &str, header: &Header) -> Result<(String, Option<String>), String> {
         let part = |channels: Vec<String>| match channels == names(header) {
             true => Vec::new(),
             false => channels,
@@ -113,11 +119,24 @@ impl Opens {
             part(was.channels.unwrap_or_default()),
             Some(span).filter(|s| *s != (0..header.length)),
         );
-        let now = (part(self.channels.clone()), self.window_in(header));
+        let now = self.in_order(header);
         if now == stored {
-            return Ok(hand.to_owned());
+            return Ok((hand.to_owned(), None));
         }
-        edit::edit(hand, &view(now.0, now.1, header)).map_err(|e| e.to_string())
+        let ordered = now.0.len() == names(header).len();
+        let said = match opens_text(&now.0, now.1.is_some(), header) {
+            Some(said) if ordered => {
+                format!(
+                    "{}, with the rows in this order.",
+                    said.trim_end_matches('.')
+                )
+            }
+            Some(said) => said,
+            None if ordered => "It opens with the rows in this order.".to_owned(),
+            None => "It opens on all of it.".to_owned(),
+        };
+        let hand = edit::edit(hand, &view(now.0, now.1, header)).map_err(|e| e.to_string())?;
+        Ok((hand, Some(said)))
     }
 
     fn window_in(&self, header: &Header) -> Option<Range<i64>> {
@@ -206,7 +225,11 @@ fn window_in(window: &Range<i64>, from: Axis, to: Axis, length: i64) -> Option<R
 
 /// What Save says of how the recording opens: on the window, where `window`, and with `hidden` of
 /// its channels hidden; None where it opens as any other.
-fn opens_text(window: bool, hidden: usize) -> Option<String> {
+fn opens_text(channels: &[String], window: bool, header: &Header) -> Option<String> {
+    let hidden = match channels.is_empty() {
+        true => 0,
+        false => names(header).len() - channels.len(),
+    };
     let hidden = (hidden > 0).then(|| {
         format!(
             "with {hidden} channel{} hidden",

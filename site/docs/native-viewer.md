@@ -218,8 +218,8 @@ Channels.
 ## What the page doesn't have
 
 - **Hide a channel.** Untick it in Channels, or [right-click it](#right-clicking). A line over the
-  plot says how many are hidden. If you then save the recording, it opens that way for others too,
-  and they can still bring the channel back.
+  plot says how many are hidden. If you then save, the recording opens that way for others too, and
+  they can still bring the channel back.
 - **See where you are.** If the recording has an analog channel, all of it is drawn small under the
   rows, with the part you're looking at marked. Drag along it to move, or drag an end of the mark to
   zoom.
@@ -245,9 +245,10 @@ of the bottom row, and Ctrl+S does the same. It writes to your disk. Where depen
 | in a sidecar | that sidecar |
 | on a recording from an address or a zip | a file you choose, the first time |
 
-The channels in your file stay as they were captured. When the notes go into the recording, so does
-the stretch you have on the screen, and the recording opens on that the next time. For the whole of
-it, press Home before you save.
+The channels in your file stay as they were captured. Save also keeps the stretch you have on the
+screen, the order of the rows and which channels are hidden, and the recording opens that way for
+whoever you send it to. For the whole of it, press Home before you save. You can save those without
+writing a note, and the app doesn't ask about them when you close it.
 
 If you close the window or open something else before you've saved, the app asks. Discard changes…,
 beside Save, takes you back to the last save.

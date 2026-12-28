@@ -10,6 +10,7 @@ use escapement_tickwave_egui::view::format::annotations::{Analysis, View};
 use escapement_tickwave_egui::view::{ChannelInfo, Recording};
 use escapement_tickwave_egui::{Expected, Window, Y};
 
+use super::off::Offer;
 use super::rows::Rows;
 use super::{Capture, Stage, bundled_hand};
 use crate::carry;
@@ -197,15 +198,27 @@ impl Capture {
         self.had = None;
     }
 
-    /// How it stands, in what differs from how it was saved.
-    fn stands(&self) -> Left {
-        let name = |c: usize| self.channels.get(c).map(|c| c.name.clone());
-        let shown: Vec<usize> = self.rows.shown().collect();
+    /// The rows and the stretch as they are.
+    fn now(&self) -> Stored {
         let stretch = match &self.state.window {
             Window::At(window) => part(window.clone(), self.length),
             Window::Follow { .. } => None,
         };
-        let now = Stored { shown, stretch };
+        Stored {
+            shown: self.rows.shown().collect(),
+            stretch,
+        }
+    }
+
+    /// The rows or the stretch aren't what the recording opens with, as Save then has it.
+    pub(super) fn opens_otherwise(&self) -> bool {
+        self.recorded() && self.off(Offer::Annotate).is_none() && self.now() != self.stored
+    }
+
+    /// How it stands, in what differs from how it was saved.
+    fn stands(&self) -> Left {
+        let name = |c: usize| self.channels.get(c).map(|c| c.name.clone());
+        let now = self.now();
         let (mine, saved) = (self.decoding.running(), self.decoding.saved_recipe());
         let is = |id: &String| mine.analyses.iter().any(|a| a.id == *id);
         let opened = self.decoding.opened().iter().filter(|id| is(id));

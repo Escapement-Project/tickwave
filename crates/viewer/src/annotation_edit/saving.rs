@@ -174,9 +174,8 @@ impl Document {
         let opens = self.opens.clone();
         let home = self.home.clone();
         self.run(ctx, "write annotations", After::Other, move || {
-            if output != Output::Sidecar && output != Output::SidecarCopy {
-                hand = opens.kept_in(&hand, &header)?;
-            }
+            let said;
+            (hand, said) = opens.kept_in(&hand, &header)?;
             // A program may have written to a file it includes since: that's no change to what the
             // person wrote, which is checked with the includes as they are now.
             let baseline = match home {
@@ -212,7 +211,12 @@ impl Document {
                     // order, which a bundle's need not be. The file itself isn't read back, as what
                     // an editor has saved there since isn't what this wrote.
                     let saved = Sidecar::including(path, hand);
-                    Ok(Outcome::saved(saved, Home::File { placed: true }, &header))
+                    Ok(Outcome::saved(
+                        saved,
+                        Home::File { placed: true },
+                        said,
+                        &header,
+                    ))
                 }
                 Output::SidecarCopy => {
                     baseline.copy_to(&path, &hand, over)?;
@@ -247,7 +251,12 @@ impl Document {
                         ..written
                     };
                     let (at, has) = (Some(path), Has::Saved);
-                    Ok(Outcome::saved(saved, Home::Recording { at, has }, &header))
+                    Ok(Outcome::saved(
+                        saved,
+                        Home::Recording { at, has },
+                        said,
+                        &header,
+                    ))
                 }
             }
         });

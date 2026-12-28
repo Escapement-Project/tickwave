@@ -829,12 +829,14 @@ impl Capture {
     /// The status at the foot where no problem shows: what the navigation is under way with, else
     /// where a copy of the notes went, or their save state while there are changes not saved, why
     /// the decoders' change didn't go into the sidecar, or, by the list of notes, where they were
-    /// saved; else what reading the annotations left out, or what a conversion found.
+    /// saved; what Save stored of how the recording opens, while it stands so; else what reading the
+    /// annotations left out, or what a conversion found.
     pub fn status_line(&self) -> Option<String> {
         let notes = self.annotating.editing.document().and_then(|d| {
             let says = d.changed() || d.unwritten().is_some() || self.lists_notes();
             let state = Some(d.state()).filter(|state| says && !state.is_empty());
-            d.notice().map(str::to_owned).or(state)
+            let opens = d.opens_so().filter(|_| !self.opens_otherwise());
+            d.notice().map(str::to_owned).or(opens).or(state)
         });
         (self.navigating.status())
             .or_else(|| self.unread())
@@ -934,6 +936,11 @@ impl Capture {
         to: Option<Elsewhere>,
     ) {
         let opens = self.opens();
+        if to.is_none() && self.annotating.editing.document().is_none() {
+            // Only the view has changed, and nothing has read the notes yet.
+            self.open_document(ctx);
+            return (self.annotating.editing).take(ctx, annotation_edit::Change::Save(opens));
+        }
         self.annotating.editing.save(ctx, frame, to, opens);
     }
 
