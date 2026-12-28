@@ -555,7 +555,7 @@ export class Shelf {
         if (f.opens === "notes") return noted;
         if (f.opens === "errors") {
           const done = errors && !errors.over ? Math.min(1, errors.at / h.length()) : null;
-          const more = errors?.expected ? `${errors.expected.toLocaleString("en-US")} more are expected` : null;
+          const more = errors?.expected ? `${errors.expected.toLocaleString("en-US")} more that you expect` : null;
           return [{ key: "errors", icon: "errors", name: f.name, one: f.one, count: f.count, fault: (errors?.found ?? 0) > 0, done, more }];
         }
         const a = analyses[f.analysis ?? -1];
