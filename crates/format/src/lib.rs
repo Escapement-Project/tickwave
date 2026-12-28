@@ -10,7 +10,8 @@
 //! 3. `index`: where each block is. `samples` and `overview`: what's in one.
 //! 4. `decode`: reading any part of a finished file. `reader`: reading one in order, as it's
 //!    written. `parts`: its annotations.
-//! 5. `writer`, then what's built on it: `encode`, `repair`, `recut` and `bundle`.
+//! 5. `writer`, then what's built on it: `encode`, `repair`, `recut` and `bundle`. `cut` makes a
+//!    recorder's samples the edges a writer takes.
 
 #[cfg(feature = "annotations")]
 pub mod annotations;
@@ -19,6 +20,8 @@ pub mod auxiliary;
 pub mod bundle;
 pub mod codec;
 pub mod compress;
+#[cfg(feature = "encode")]
+pub mod cut;
 pub mod decode;
 pub mod decode_record;
 #[cfg(feature = "edit")]

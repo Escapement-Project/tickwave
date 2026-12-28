@@ -22,7 +22,7 @@ use escapement_tickwave_format::index::Entry;
 use escapement_tickwave_format::model::{
     self, Analog, Channel, ChannelData, Digital, Gap, Ratio, Samples, Shaping, Source,
 };
-use escapement_tickwave_format::writer::{Compression, Finish, WriteOptions, Writer};
+use escapement_tickwave_format::writer::{Finish, Threads, WriteOptions, Writer};
 use escapement_tickwave_view::cursor::{
     AnalogCursor, Batch, Budget, DigitalCursor, Edge, Exact, Groups, Merge, PortCursor, Sampled,
     Seen, Until, whole_line,
@@ -1345,15 +1345,15 @@ fn merged(rec: &Recording, m: &mut Merge, until: i64) -> (Flat, i64) {
 fn a_live_recording_reads_as_the_same_writes_finished_up_to_where_it_is_settled() {
     let (d, ops) = session();
     let mut compared = 0;
-    for (block_bytes, compression) in [
-        (64, Compression::Spread),
-        (64, Compression::Offload),
-        (1 << 20, Compression::Spread),
+    for (block_bytes, threads) in [
+        (64, Threads::Caller),
+        (64, Threads::Pool),
+        (1 << 20, Threads::Caller),
     ] {
         let options = WriteOptions::default()
             .with_level(3)
             .with_block_bytes(block_bytes)
-            .with_compression(compression)
+            .with_threads(threads)
             .with_promise_with_items(true);
         let mut w = Writer::new(d.clone(), options.clone()).unwrap();
         let file = Arc::new(Growing(Mutex::new(w.take_output())));
@@ -1363,7 +1363,7 @@ fn a_live_recording_reads_as_the_same_writes_finished_up_to_where_it_is_settled(
         let mut merge: Option<(Merge, Flat)> = None;
         let mut reach = [i64::MIN; 3];
         for n in 0..ops.len() {
-            let at = format!("{block_bytes} {compression:?}, after op {n} ({:?})", ops[n]);
+            let at = format!("{block_bytes} {threads:?}, after op {n} ({:?})", ops[n]);
             apply(&mut w, &ops[n]);
             let snapshot = w.snapshot();
             file.0.lock().unwrap().extend(w.take_output());

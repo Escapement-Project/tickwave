@@ -5,7 +5,7 @@
 use std::hint::black_box;
 
 use escapement_tickwave_bench::{CLOCK_HZ, DIO0, RATE, Synth};
-use escapement_tickwave_format::compress::{SLICE, Slicer};
+use escapement_tickwave_format::compress::{Holds, Making, Slicer};
 use escapement_tickwave_format::model::Ratio;
 use gungraun::prelude::*;
 use gungraun::{Callgrind, FlamegraphConfig};
@@ -159,7 +159,7 @@ fn snapshot(s: Synth) {
 /// A slice of each kind of data a writer's call compresses, and a context at verge's level for
 /// it: marker lines, I's codes in byte planes, DIO0's edges. The recording they come from is
 /// written at level 1, which leaves their decoded bytes as they are.
-fn slice_of(kind: &str) -> (Slicer, Vec<u8>) {
+fn slice_of(kind: &str) -> (Slicer, Making, Vec<u8>) {
     let mut s = verge(1);
     s.second(0, true, 1000);
     let file = s.finish(1);
@@ -186,21 +186,30 @@ fn slice_of(kind: &str) -> (Slicer, Vec<u8>) {
             .unwrap()
         }
     };
+    let holds = match kind {
+        "markers" => Holds::Other,
+        "codes" => Holds::Samples,
+        _ => Holds::Edges,
+    };
     let mut slicer = Slicer::new(16).unwrap();
-    slicer.begin(raw.len()).unwrap();
-    (slicer, raw[..SLICE.min(raw.len())].to_vec())
+    let mut making = slicer.begin(&raw, holds).unwrap();
+    if holds == Holds::Edges {
+        // Past the frame with long matches alone, which costs less.
+        for _ in 0..raw.len().div_ceil(32 << 10) {
+            slicer.step(&raw, &mut making).unwrap();
+        }
+    }
+    (slicer, making, raw)
 }
 
-// One 8 KiB slice compressed at zstd 16, the most a writer's call compresses with spread
-// compression.
+// One slice compressed at zstd 16, the most a writer's call compresses with spread compression:
+// 8 KiB, or 32 KiB in a long block of edges.
 #[library_benchmark]
 #[bench::marker_lines(args = ("markers",), setup = slice_of)]
 #[bench::codes_in_planes(args = ("codes",), setup = slice_of)]
 #[bench::edges(args = ("edges",), setup = slice_of)]
-fn slice_at_16((mut slicer, slice): (Slicer, Vec<u8>)) {
-    let mut out = Vec::new();
-    slicer.slice(&slice, false, &mut out).unwrap();
-    black_box(out);
+fn slice_at_16((mut slicer, mut making, raw): (Slicer, Making, Vec<u8>)) {
+    black_box(slicer.step(&raw, &mut making).unwrap());
 }
 
 library_benchmark_group!(

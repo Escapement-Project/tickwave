@@ -13,12 +13,13 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::io::Read;
 use std::sync::Arc;
 
 use crate::header::{AnalogCoding, DeclaredChannel, DeclaredKind, Derived, Stored};
 pub use crate::mapping::MAX_SHIFT;
-use crate::model::{Gap, Sample};
-use crate::samples::Product;
+use crate::model::{Batch, Gap, Sample};
+use crate::samples::{self, Product, Values, product_values};
 
 /// The step between levels, as a shift.
 pub const STEP: u8 = 4;
@@ -877,6 +878,22 @@ impl AnalogValue {
         }
     }
 
+    fn take_all(&mut self, samples: Batch<'_>) {
+        fn all<T: Num>(b: &mut Bucket<T>, samples: &[T]) {
+            // Its own, which the loop can keep in registers.
+            let mut own = *b;
+            samples.iter().for_each(|&v| own.take(v));
+            *b = own;
+        }
+        match (self, samples) {
+            (Self::F32(b), Batch::F32(v)) => all(b, v),
+            (Self::F64(b), Batch::F64(v)) => all(b, v),
+            (Self::U64(b), Batch::U64(v)) => all(b, v),
+            (Self::I64(b), Batch::I64(v)) => all(b, v),
+            (b, _) => unreachable!("samples of another type than a {b:?} bucket's"),
+        }
+    }
+
     fn fold(&mut self, next: &Self) {
         match (self, next) {
             (Self::F32(a), Self::F32(b)) => a.fold(b),
@@ -947,6 +964,29 @@ struct DigitalEvent {
 fn inside(from: i128, to: i128, span: (i64, i64)) -> u64 {
     let (a, b) = (from.max(i128::from(span.0)), to.min(i128::from(span.1)));
     if b > a { (b - a) as u64 } else { 0 }
+}
+
+/// How many of `n` items are `inside`, the first of them and those after it up to some place:
+/// looked for around `guess`.
+fn count_inside(n: usize, guess: usize, inside: impl Fn(usize) -> bool) -> usize {
+    // Item `low - 1` is inside, and item `high` isn't.
+    let (mut low, mut high) = (1, n);
+    let mut step = 1;
+    let mut next = guess.clamp(1, n) - 1;
+    while low < high {
+        if next < low || next >= high {
+            next = low + (high - low) / 2;
+        }
+        if inside(next) {
+            low = next + 1;
+            next += step;
+        } else {
+            high = next;
+            next = next.saturating_sub(step);
+        }
+        step *= 2;
+    }
+    low
 }
 
 enum Intake {
@@ -1495,6 +1535,28 @@ impl Ladder {
         }
     }
 
+    /// `sample` for each of `samples`, the `i`th at axis tick `at(i)`, in order.
+    pub fn samples(&mut self, samples: Batch<'_>, at: impl Fn(usize) -> i64) {
+        let shift = self.finest;
+        let Intake::Analog { stored, events } = &mut self.intake else {
+            unreachable!("samples on an analog channel")
+        };
+        let (mut rest, mut from, mut last) = (samples, 0, 1);
+        while !rest.is_empty() {
+            let bucket = at(from) as u64 >> shift;
+            debug_assert!(bucket >= self.base, "a sample in a settled bucket");
+            // Samples lie evenly, so a bucket holds about as many as the one before it.
+            let n = count_inside(rest.len(), last, |i| at(from + i) as u64 >> shift == bucket);
+            let (inside, after) = rest.split_at(n);
+            if events.back().is_none_or(|&(b, _)| b != bucket) {
+                events.push_back((bucket, AnalogValue::empty(*stored)));
+            }
+            let (_, value) = events.back_mut().expect("the bucket just made sure of");
+            value.take_all(inside);
+            (rest, from, last) = (after, from + n, n);
+        }
+    }
+
     /// Every item and gap end before axis tick `tick` is in, and the channel's length is at
     /// least `tick`. Settles the finest buckets wholly before it and the coarser buckets they
     /// complete; a level that now has more buckets than a strip goes in overview blocks.
@@ -1830,6 +1892,26 @@ impl Tracks {
         t.ladder.as_mut().filter(|_| t.length.is_none())
     }
 
+    /// A block's samples of stored channel `c` onto its ladder, as `Ladder::samples` takes them, and
+    /// what `pairs`, the derived channels, make of them onto theirs, which follow the `stored`
+    /// channels': `over_c` are those `c` is an operand of. None of them has ended.
+    pub fn samples(
+        &mut self,
+        c: usize,
+        samples: Batch<'_>,
+        at: impl Fn(usize) -> i64,
+        (pairs, over_c, stored): (&mut [Pair], &[usize], usize),
+    ) {
+        const OPEN: &str = "a ladder until the channel's end";
+        self.ladder(c).expect(OPEN).samples(samples, &at);
+        for &d in over_c {
+            if let Some(product) = pairs[d].take_batch(c, samples) {
+                let ladder = self.ladder(stored + d).expect(OPEN);
+                ladder.samples(product.as_batch(), &at);
+            }
+        }
+    }
+
     /// Channel `o` is known through axis tick `to`.
     pub fn settle(&mut self, o: usize, to: i64) {
         let t = &mut self.tracks[o];
@@ -2001,25 +2083,19 @@ impl Pair {
     }
 
     fn put(&mut self, side: usize, sample: Sample) {
-        let size = self.held[side].1;
-        let bytes = match sample {
-            Sample::F32(v) => v.to_le_bytes().to_vec(),
-            Sample::F64(v) => v.to_le_bytes().to_vec(),
-            Sample::U64(c) => c.to_le_bytes()[..size].to_vec(),
-            Sample::I64(c) => c.to_le_bytes()[..size].to_vec(),
+        let bits = match sample {
+            Sample::F32(v) => u64::from(v.to_bits()),
+            Sample::F64(v) => v.to_bits(),
+            Sample::U64(c) => c,
+            Sample::I64(c) => c as u64,
         };
-        self.waiting[side].extend(bytes);
+        self.waiting[side].extend(&bits.to_le_bytes()[..self.held[side].1]);
     }
 
     fn pop(&mut self, side: usize) -> Option<Sample> {
         let (stored, size) = self.held[side];
-        if self.waiting[side].len() < size {
-            return None;
-        }
         let mut b = [0u8; 8];
-        for (slot, byte) in b.iter_mut().zip(self.waiting[side].drain(..size)) {
-            *slot = byte;
-        }
+        self.waiting[side].read_exact(&mut b[..size]).ok()?;
         Some(match stored {
             Stored::F32 => Sample::F32(f32::from_le_bytes(b[..4].try_into().unwrap())),
             Stored::F64 => Sample::F64(f64::from_le_bytes(b)),
@@ -2048,6 +2124,43 @@ impl Pair {
         } else {
             self.product.sample(partner, sample)
         })
+    }
+
+    /// Whether `n` more samples of channel `c` can wait: `too_far_ahead` for the last of them.
+    pub fn holds(&self, c: usize, n: usize) -> bool {
+        self.side(c).is_none_or(|mine| {
+            let paired = self.waiting[1 - mine].len() / self.held[1 - mine].1;
+            let left = self.waiting[mine].len() / self.held[mine].1 + n.saturating_sub(paired);
+            left * self.coded[mine] <= MAX_AHEAD
+        })
+    }
+
+    /// `take` for each of `samples`: the derived samples the first of them complete, one each.
+    pub fn take_batch(&mut self, c: usize, samples: Batch<'_>) -> Option<Values> {
+        let product = self.product;
+        let of = |a, b| Some(product_values(product, a, b).expect("operands of its codings"));
+        let Some(mine) = self.side(c) else {
+            return (self.operands[0].0 == c).then(|| of(samples, samples))?;
+        };
+        let other = 1 - mine;
+        let (stored, size) = self.held[other];
+        let n = samples.len().min(self.waiting[other].len() / size);
+        let (paired, ahead) = samples.split_at(n);
+        let mut bytes = Vec::new();
+        samples::put_bytes(&mut bytes, ahead, self.held[mine].1);
+        self.waiting[mine].extend(&bytes);
+        if n == 0 {
+            return None;
+        }
+        let mut bytes = vec![0; n * size];
+        (self.waiting[other].read_exact(&mut bytes)).expect("it holds as many");
+        self.index += n as u64;
+        let partner = samples::from_bytes(&bytes, stored, size);
+        if mine == 0 {
+            of(paired, partner.as_batch())
+        } else {
+            of(partner.as_batch(), paired)
+        }
     }
 
     /// An operand sample still waiting for the other operand's.
