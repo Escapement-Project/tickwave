@@ -108,11 +108,13 @@ and what you can do with it:
 
 - **Measure** opens a list of what every channel does from A to B.
 - **Every pair** lists all the pairs of edges like the two you're on, and how long each one lasts.
-- **The scissors** are there while you name and trim a capture, and keep only what's from A to B.
+- **The scissors** save what's from A to B [as a recording of its own](#sending-only-a-part-of-it). On
+  a capture you haven't saved yet, they trim every channel to it instead.
 - **The ×** takes both cursors away.
 
 Where the flags are close together, you get the marks without their names, or a ⋯ that has them all.
-Press Measure, Every pair or the scissors again, and what they did goes.
+Press Measure or Every pair again, and its list goes. Press the scissors on a capture again, and
+every channel has back what it kept.
 
 Measure's list has a row for each channel, with its trace from A to B at the end:
 
@@ -156,7 +158,7 @@ Escape takes them away, as the × does.
 To set both at once, drag along the time axis, or hold Shift and drag anywhere in the plot. A stands
 where you began and B goes with the pointer, each on an edge if there's one near:
 
-[![The pointer coming onto the time axis, the plot saying "Drag along the time axis, or Shift-drag on the plot, to set A and B", and a drag along the axis with A where it began and B at the pointer, 30 µs apart. Between their flags stand the time from one to the other, Measure, Every pair and the ×](img/viewer/span-day.webp)](img/viewer/span-day.mp4)
+[![The pointer coming onto the time axis, the plot saying "Drag along the time axis, or Shift-drag on the plot, to set A and B", and a drag along the axis with A where it began and B at the pointer, 30 µs apart. Between their flags stand the time from one to the other, Measure, Every pair, the scissors and the ×](img/viewer/span-day.webp)](img/viewer/span-day.mp4)
 
 If you didn't mean to, press Escape before you let go, and the cursors are back where they were.
 
@@ -205,6 +207,23 @@ Press Every pair again to close the list. If you're merging captures, save the m
 To show somebody what you see, for example in a forum post, choose Save a picture from the ⋯ menu.
 You get a PNG of the plot with your cursors, the notes and every track. For an SVG, or for a picture
 of another width, use [`tickwave render`](render.md).
+
+### Sending only a part of it
+
+If one bit of a long recording matters, put cursors A and B on its ends and press the scissors between
+their flags. Or right-click between the cursors and choose Save A to B as a recording…. Type a name if
+you want another, and Save.
+
+You get a recording of its own, from A to B, with the notes and decoders you have on the screen, even
+the ones you haven't saved. A note you're still writing stays out until you add it. When it's done, the
+form says how many notes came along and how many lie outside. The recording you have open stays as it
+is, and so do the cursors.
+
+[Cutting a part out of a recording](converter.md#cutting-a-part-out-of-a-recording) says what the new
+one keeps of the old, and how to do it from the command line.
+
+If the recording is on a web page, the page has to let you download it. Without that, the scissors
+aren't there.
 
 ### Taking it into another program
 

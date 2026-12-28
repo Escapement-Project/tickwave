@@ -97,6 +97,12 @@ export class Writer implements NoteWriting {
     return this.#form?.unfinished === true;
   }
 
+  /** What of the note being written isn't in the page's file; null where there is nothing. */
+  get unwritten(): string | null {
+    if (!this.unfinished) return null;
+    return this.#begun!.fresh ? "The note you're writing isn't in it: add it first" : "Your change to the note isn't in it: make it first";
+  }
+
   /** Begins a note from A to B, or at A alone, else about the item selected, else in the window's
    * middle. */
   write(): void {

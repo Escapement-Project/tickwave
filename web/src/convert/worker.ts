@@ -105,7 +105,7 @@ async function answer(m: ToWorker): Promise<void> {
         align: i.align,
         channels: i.channels,
         derived: i.derived,
-        ...(i.sidecar.length > 0 && { annotations: Object.fromEntries(i.sidecar.map((f) => [f.name, reader.readAsText(f)])) }),
+        annotations: texts(i.sidecar),
       }));
       const started = performance.now();
       const out = merge(JSON.stringify({ inputs, ...m.settings }));
@@ -118,12 +118,8 @@ async function answer(m: ToWorker): Promise<void> {
     }
     if (m.op === "trim") {
       files = [m.file];
-      const out = trim(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, ...m.ask }));
-      const file = out.file;
-      const trimmed = JSON.parse(out.report) as Trimmed;
-      out.free();
-      const buffer = file.buffer as ArrayBuffer;
-      post({ op: "trimmed", file: buffer, trimmed }, [buffer]);
+      const out = trim(JSON.stringify({ file: { id: 0, name: m.file.name, size: m.file.size }, ...m.ask, annotations: texts(m.sidecar) }));
+      post({ op: "trimmed", file: new Blob([out.file as Uint8Array<ArrayBuffer>]), trimmed: JSON.parse(out.report) as Trimmed });
       return;
     }
     files = m.files;
@@ -142,6 +138,11 @@ async function answer(m: ToWorker): Promise<void> {
   } catch (err) {
     post({ op: "failed", message: panic ?? (err instanceof Error ? err.message : String(err)) });
   }
+}
+
+/** A sidecar's files by name; null for none. */
+function texts(sidecar: File[]): Record<string, string> | null {
+  return sidecar.length > 0 ? Object.fromEntries(sidecar.map((f) => [f.name, reader.readAsText(f)])) : null;
 }
 
 /** The files in `zip` the page opens: a stored one sliced from the zip, a deflated one from its

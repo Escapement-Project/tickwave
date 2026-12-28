@@ -4,7 +4,7 @@
 // and the washes over what the pointer is on. It asks the view for what label.ts, readout.ts and
 // shaping.ts ask; the view's stepper asks it for the item selected.
 
-import { citesItem, fromCore, indexAnnotations, type Resolved } from "../annotations.ts";
+import { citesItem, fromCore, indexAnnotations, type Analysis, type Resolved } from "../annotations.ts";
 import { reducedMotion } from "../face.ts";
 import { EASE_MS, type Plot } from "../render/plot.ts";
 import { isAbort, named } from "../source.ts";
@@ -562,6 +562,14 @@ export class Decoding {
     void this.#applyRecipe();
   }
 
+  /** The view's `recipe`, or the one it is to take, where a change of it isn't in `tables`, a
+   * sidecar's; else null. */
+  changedRecipe(tables: readonly Analysis[]): string | null {
+    if (this.#pendingRecipe !== null) return this.#pendingRecipe;
+    const own = this.#decode?.analyses;
+    return own?.differs && ordered(own.tables) !== ordered(tables) ? own.recipe : null;
+  }
+
   /** Another recording is asked for: the recipe and the item that waited were for the last one. */
   otherRecording(): void {
     this.#pendingRecipe = null;
@@ -583,7 +591,9 @@ export class Decoding {
     if (text === null || !decode?.bound || !this.#host.current()) return false;
     this.#pendingRecipe = null;
     try {
-      await decode.setRecipe(text);
+      const taken = decode.setRecipe(text);
+      void this.#underWay(taken.catch(() => {}));
+      await taken;
       return true;
     } catch (e) {
       if (this.#decode === decode && !isAbort(e)) this.#host.fail(named("TickwaveRecipeError", e instanceof Error ? e.message : String(e)));

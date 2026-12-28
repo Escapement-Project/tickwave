@@ -527,7 +527,7 @@ Keep the folder whole, because `tickwave.js` finds the others beside itself:
 | `tickwave.js`, `tickwave.css` | always |
 | `tickwave-worker.js`, `tickwave.wasm` | with its first recording |
 | `tickwave-decode-worker.js`, `tickwave-decode.wasm` | when it first decodes one, or shows a persistence view |
-| `tickwave-convert-worker.js`, `tickwave-convert.wasm` | when a reader first exports one, which takes the view's `download` |
+| `tickwave-convert-worker.js`, `tickwave-convert.wasm` | when a reader first exports one or saves a part of it, which takes the view's `download` |
 | `tickwave-chart.js` | for a chart, with a script tag of its own |
 | `tickwave-load.js` | in place of `tickwave.js` and `tickwave-chart.js` ([below](#only-when-a-reader-gets-there)) |
 
@@ -609,7 +609,7 @@ viewer](../site/docs/viewer.md) says what a reader can do with it.
 | `window` | what an open view shows first: two times (`"317.8 ms 318.0 ms"`), a note's id, or a decoded item's citation. Without it, the span the sidecar gives, or else everything |
 | `channels` | the channels to show, in order: `"SWCLK SWDIO"`. If a name has a space in it, or starts with `[`, write a JSON list: `'["CLK", "I (verge)"]'`. Without it, those the sidecar gives, or else all of them |
 | `series` | a colour for the traces, by name: with `series="bus"` they take your page's `--series-bus`. A name has lower-case letters, digits, `_` and `-`, and starts with a letter |
-| `download` | adds a Download control beside Open, and Export… to the ⋯ menu |
+| `download` | adds a Download control beside Open, Export… to the ⋯ menu, and the scissors between cursors A and B |
 | `values` | `fit` keeps each analog row scaled to what's in view. The reader then can't scale it by hand |
 | `wheel` | `zoom` lets the wheel zoom at once. Without it, the wheel scrolls the page until the reader has clicked in the plot, so nobody gets stuck on a view while scrolling past. Set it on a page that people open for the view itself |
 | `persistence` | the id of one of the sidecar's persistence views, to show in place of the timeline |
@@ -646,8 +646,9 @@ of the recording and the sidecar's files. If the recording is on another site, t
 under the name that server gives, or opens it in the tab.
 
 It also puts Export… in an open view's ⋯ menu, which writes the recording as a VCD file or a sigrok
-session. That needs `tickwave-convert-worker.js` and `tickwave-convert.wasm` beside `tickwave.js`.
-Your readers only load them if they press Export.
+session. And between cursors A and B it puts the scissors, which save that stretch as a recording of its
+own, with its notes and decoders. Both need `tickwave-convert-worker.js` and `tickwave-convert.wasm`
+beside `tickwave.js`. Your readers only load them if they press Export or Save.
 
 #### Its size
 
@@ -1404,14 +1405,14 @@ marks stand alone, and in less room than those take, a ⋯ has them.
 - **Measure**, or M in the view, lists what each channel does from A to B (below).
 - **Every pair**, or E, lists every pair of edges like A and B's (below). A view that shows no digital
   channel hasn't got it.
-- **The scissors** keep only A to B of every channel, while a capture is shaped (Shaping a recording,
-  below).
+- **The scissors** save A to B as a recording of its own, with `download` (below). While a capture is
+  shaped they keep only A to B of every channel instead (Shaping a recording, below).
 - **The ×** takes A and B away.
 
-Each of the first three stays pressed while what it opened or did stands, and undoes it when pressed
-again. A right click between the cursors, on the axis or on a row's empty part, has a menu headed by
-the stretch: zoom to it, write a note over it where the page takes notes, and copy a
-`<tickwave-view>` for a page that opens on it, with the channels shown.
+Measure, Every pair and a capture's scissors stay pressed while what they opened or did stands, and
+undo it when pressed again. A right click between the cursors, on the axis or on a row's empty part,
+has a menu headed by the stretch: zoom to it, write a note over it where the page takes notes, copy a
+`<tickwave-view>` for a page that opens on it, with the channels shown, and what the scissors do.
 
 A drag that starts within 4 pixels of a cursor's rule, or on its flag, moves the cursor. It snaps as
 a click does, to the edges of the row the pointer is on, and on the axis band and over it to those
@@ -1432,6 +1433,22 @@ moves nothing: the field keeps it, with `aria-invalid`, and the flag says why. E
 cursor's time back.
 
 While there's a cursor and no B, Measure and the × stand beside its flag, by themselves.
+
+#### A to B as a recording
+
+The scissors on a recording open a form over the view (`::part(trim-dialog)`): the name, first the
+recording's with `-part`, how long A to B is and, for one at an address, how much is read first. Save
+writes the file [`tickwave trim`](../site/docs/converter.md#cutting-a-part-out-of-a-recording) writes,
+in the converter's worker, and hands it over as a download. In it are the notes and decoders as the
+view has them, with what the page put in `annotationsText` or `recipe` and never saved. A note being
+written isn't, and the form says so before.
+
+Then the form says how many notes came along and how many lie outside. A file the sidecar includes
+that can't be read is left out, and the form names it. Cancel stops the read or the write and leaves
+the form as it was, and Escape closes the form too. The recording open stays, and so do the cursors.
+
+A view being shaped, and one whose recording a page's own loader reads, have no file to cut. In the
+stretch's menu the entry of the second is grey, with why.
 
 #### What each channel does
 

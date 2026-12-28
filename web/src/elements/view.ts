@@ -23,6 +23,7 @@ import { parseTime, toTicks, type TimeSpec } from "../time.ts";
 import { DRAG_PX, printCss, readingCss, SCALE_CSS, TAP_AGAIN, TickwaveElement, loadAnnotations, loadHead, readAnnotations, sidecarAhead, zoomKey, type Loaded } from "./base.ts";
 import { browserKey } from "../keys.ts";
 import { GRIP_PX, SNAP_PX, ShapingEditor, type ChannelGroup, type ChannelShape } from "./shaping.ts";
+import type { SidecarShown } from "../convert/trim.ts";
 import { isMergePreview } from "../merge-preview.ts";
 import { isRegistered, registeredName, registeredSidecar, WasmSource } from "../wasm/client.ts";
 import { sameKey, type Box, type Picked } from "../render/decoded.ts";
@@ -34,10 +35,11 @@ import type { NoteOf, NoteShown } from "./card.ts";
 import { DecoderDialog, DIALOG_CSS } from "./decoders.ts";
 import { Decoding, DECODING_CSS } from "./decoding.ts";
 import { deepActiveElement, download, scroller } from "./dom.ts";
-import { EXPORT_CSS, openExport } from "./export.ts";
+import { openExport } from "./export.ts";
+import { FILE_FORM_CSS } from "./file-form.ts";
 import { icon, type IconName } from "./icons.ts";
 import { PointerLabel } from "./label.ts";
-import { Flags, type FlagTool } from "./flags.ts";
+import { entryOf, Flags, type FlagTool } from "./flags.ts";
 import { MeasureList } from "./measure-list.ts";
 import { ROWS_CSS, RowsList } from "./rows-list.ts";
 import type { PairShown } from "./pair-list.ts";
@@ -54,6 +56,7 @@ import { shownExtent, shownStart, summaryFacts } from "../summary.ts";
 import { tableLabel } from "../persistence.ts";
 import { PERSISTENCE_CSS, PersistenceView } from "./persistence.ts";
 import { OVER_HTML, Strip, STRIP_CSS } from "./strip.ts";
+import { openTrim } from "./trim.ts";
 import { valueScale } from "./value-scale.ts";
 import { Writer, type Marks } from "./writer.ts";
 import { WRITING, type NoteWriter, type NoteWriting } from "./writing.ts";
@@ -184,7 +187,7 @@ ${DECODING_CSS}/* A recording's alignment beside the pointer while its grip is d
 .files .note { margin: 4px 8px; font-size: 12px; color: var(--ink-2, GrayText); }
 ${MENU_CSS}
 ${SHELF_CSS}
-${DIALOG_CSS}${EXPORT_CSS}
+${DIALOG_CSS}${FILE_FORM_CSS}
 ${PERSISTENCE_CSS}`;
 
 const HTML = `
@@ -221,6 +224,9 @@ const WHILE_WRITING = 200_000;
 
 /** How wide a pair of edges is to be drawn for its length to be seen, CSS pixels. */
 const PAIR_PX = 24;
+
+/** The scissors on a recording that is saved, in the native viewer's words. */
+const SAVE_STRETCH = { key: "trim", icon: "cut", words: null, title: "Save A to B as a recording…", on: null } as const;
 
 /** What the plot says where the time axis is, until a reader has dragged there on this page. */
 const AXIS_SETS = "Drag along the time axis, or Shift-drag on the plot, to set A and B";
@@ -310,6 +316,10 @@ export interface DecoderState {
   readonly from: "record" | "pass" | "window";
   readonly why: string | null;
 }
+
+/** Whether the sidecar read as `r` holds nothing. */
+const isBlank = ({ list, unread, errors, notes, decode, declared }: Resolved) =>
+  [list, unread ?? [], errors, notes, decode.analyses, decode.pending, declared.roles, declared.overlays, declared.persistences].every((of) => of.length === 0) && declared.view === null;
 
 /** The middle of an item or a note, which has none where it isn't there. */
 const middleOf = (s: { readonly start: number; readonly end: number | null } | null) => s && s.start + ((s.end ?? s.start) - s.start) / 2;
@@ -448,8 +458,8 @@ export class TickwaveView extends TickwaveElement {
   readonly #persistence: PersistenceView;
   /** The decoder dialog: adding a decoder, and an analysis's ports and settings. */
   readonly #dialog: DecoderDialog;
-  /** Closes the export form where it is open. */
-  #closeExport: () => void = () => {};
+  /** Closes the form that writes a file, where one is open. */
+  #closeForm: () => void = () => {};
   #key!: HTMLElement;
   /** What the key shows: the roles it was built from, and the palette. */
   #keyShown: { roles: string; palette: Palette } | null = null;
@@ -830,7 +840,7 @@ export class TickwaveView extends TickwaveElement {
     removeEventListener("scroll", this.#onScrolled, { capture: true });
     removeEventListener("keydown", this.#onPageKey);
     this.#files.close(false);
-    this.#closeExport();
+    this.#closeForm();
   }
 
   protected override left(): void {
@@ -1378,15 +1388,20 @@ export class TickwaveView extends TickwaveElement {
       a.download = url.protocol === "blob:" ? (registeredName(url) ?? "") : fileNameOf(url);
       a.setAttribute("aria-label", label);
     };
-    const annotations = this.getAttribute("annotations");
-    const local = src.protocol === "blob:" ? registeredSidecar(src) : [];
-    let files: SidecarFiles | null = null;
-    if (on && annotations !== null) files = { kind: "served", toml: absolute(annotations), recording: src };
-    else if (on && local.filter((f) => f.name.endsWith(".toml")).length === 1) files = { kind: "local", files: local };
+    const files = on ? this.#sidecarFiles(src) : null;
     // One control for the job: the recording's link alone, or a menu of it and its sidecar's files.
     show(file, on && !files ? src : null, `Download ${title}`);
     const recording = on ? { name: src.protocol === "blob:" ? (registeredName(src) ?? title) : fileNameOf(src), href: src.href } : null;
     this.#files.set(files, title, recording);
+  }
+
+  /** The files of the sidecar shown with the recording at `src`, but for one the recording
+   * bundles. */
+  #sidecarFiles(src: URL): SidecarFiles | null {
+    const annotations = this.getAttribute("annotations");
+    if (annotations !== null) return { kind: "served", toml: absolute(annotations), recording: src };
+    const local = src.protocol === "blob:" ? registeredSidecar(src) : [];
+    return local.filter((f) => f.name.endsWith(".toml")).length === 1 ? { kind: "local", files: local } : null;
   }
 
   #setSummary(s: Summary | null): void {
@@ -2517,10 +2532,10 @@ export class TickwaveView extends TickwaveElement {
     const l = this.#loaded;
     const none = (why?: string) => ({ disabled: true, why, run() {} });
     if (!l || this.#plot.tracks.length === 0) return none();
-    if (this.shaping || isMergePreview(l.src)) return none("save it as a recording first");
-    const { source, info } = l;
-    // A page's own loader gives no file.
-    if (!(source instanceof WasmSource)) return none("this page gives no file of it");
+    const fileless = this.#fileless(l);
+    if (fileless) return none(fileless);
+    const source = l.source as WasmSource;
+    const { info } = l;
     const run = () => {
       // A page can name one twice.
       const channels = [...new Set(this.#plot.tracks.map((t) => t.channel.name))];
@@ -2528,7 +2543,7 @@ export class TickwaveView extends TickwaveElement {
       // A persistence view shows no one span of the recording.
       const timeline = this.#persistence.id === null;
       const between = timeline ? this.selection : null;
-      this.#closeExport = openExport(this.root, {
+      this.#closeForm = openExport(this.root, {
         source,
         name: this.#fileStem(l.src),
         channels,
@@ -2542,6 +2557,42 @@ export class TickwaveView extends TickwaveElement {
       });
     };
     return { disabled: false, run };
+  }
+
+  /** Why there is no file of `l` to write another from; null where there is one. */
+  #fileless(l: Loaded): string | null {
+    if (this.shaping || isMergePreview(l.src)) return "save it as a recording first";
+    // A page's own loader gives none.
+    return l.source instanceof WasmSource ? null : "this page gives no file of it";
+  }
+
+  /** Asks what to call A to B as a recording of its own, and saves it. */
+  #saveStretch(): void {
+    const [l, s] = [this.#loaded, this.selection];
+    if (!l || !s || this.#fileless(l)) return;
+    const { info, src } = l;
+    const from = this.root.activeElement as HTMLElement | null;
+    this.#closeForm = openTrim(this.root, {
+      source: l.source as WasmSource,
+      name: this.#fileStem(src),
+      from: s.start,
+      to: s.end,
+      lasts: formatInterval(s.end - s.start, info.timebase, readingStep(info)),
+      fetches: isRegistered(src) ? null : (info.bytes ?? null),
+      unwritten: this.#writer.unwritten,
+      sidecar: () => this.#sidecarShown(l),
+    }, () => (from ?? this.#plotBox).focus({ preventScroll: true }));
+  }
+
+  /** The sidecar of `l` with every change made to it here, those still on their way too. */
+  async #sidecarShown({ src, info }: Loaded): Promise<SidecarShown> {
+    await this.#decoding.changing();
+    await this.#annotating;
+    const { annotations } = this.#loaded!;
+    const files = this.#sidecarFiles(src);
+    // One the page began and nothing is in yet is none.
+    const hand = files || info.bundled || !isBlank(annotations) ? this.#annotationsText : null;
+    return { files, hand, recipe: this.#decoding.changedRecipe(annotations.decode.analyses) };
   }
 
   /** The name of the recording's file at `src`, without its extension. */
@@ -2954,6 +3005,7 @@ export class TickwaveView extends TickwaveElement {
   #menuOfStretch({ start, end }: { readonly start: number; readonly end: number }, at: Point, back: () => void): void {
     const { info, src } = this.#loaded!;
     const trim = this.#flagTools().find((t) => t.key === "trim");
+    const fileless = this.hasAttribute("download") && !trim ? this.#fileless(this.#loaded!) : null;
     this.#stretchMenu.openAt(at, `A to B, ${formatInterval(end - start, info.timebase, readingStep(info))}`, [
       { label: "Zoom to it", run: () => this.#go(this.#around(start, end, info.length), true) },
       ...(this.#writer.can ? [{ label: "Note this…", run: () => this.#writer.write() }] : []),
@@ -2964,7 +3016,7 @@ export class TickwaveView extends TickwaveElement {
         why: "save it as a recording first",
         run: () => this.#copy(viewForPage(this.#filesNamed(), [start, end], this.#plot.tracks.map((t) => t.channel.name))),
       },
-      ...(trim ? [{ label: trim.on!.is ? trim.on!.undoes : trim.title, run: () => trim.press() }] : []),
+      ...(trim ? [entryOf(trim)] : fileless ? [{ label: SAVE_STRETCH.title, disabled: true, why: fileless, run() {} }] : []),
     ], back);
   }
 
@@ -2989,6 +3041,7 @@ export class TickwaveView extends TickwaveElement {
         on: { is: this.#editor.toStretch, undoes: "Put back what each channel kept" },
         press: () => this.#pressTrim(),
       } as const] : []),
+      ...(both && this.hasAttribute("download") && this.#loaded && !this.#fileless(this.#loaded) ? [{ ...SAVE_STRETCH, press: () => this.#saveStretch() }] : []),
       { key: "clear", icon: "close", words: null, title: this.#plot.cursors.b === null ? "Take A away" : "Take A and B away", on: null, press: () => this.#takeMarksAway() },
     ];
   }
