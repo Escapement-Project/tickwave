@@ -3,8 +3,8 @@
 
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { basename } from "node:path";
-import { initSync, convert, describe, exportAs, merge } from "../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
-import { DEFAULTS, request, type Described, type ExportAsk, type Pass, type Settings, type SourceKind } from "../src/convert/protocol.ts";
+import { initSync, convert, describe, exportAs, merge, trim } from "../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import { DEFAULTS, request, type Described, type ExportAsk, type Pass, type Settings, type SourceKind, type TrimAsk, type Trimmed } from "../src/convert/protocol.ts";
 
 let memory: WebAssembly.Memory | null = null;
 
@@ -69,6 +69,19 @@ export function mergeFiles(paths: string[], request: (files: { id: number; name:
     const out = merge(JSON.stringify(request(files)));
     try {
       return { file: out.file, report: JSON.parse(out.report) };
+    } finally {
+      out.free();
+    }
+  });
+}
+
+/** Writes the ticks `from` to `to` of the recording at `path` as the recording `name`, with the
+ * request the browser's worker sends. */
+export function trimFile(path: string, ask: TrimAsk): { file: Uint8Array } & Trimmed {
+  return withFiles([path], {}, ([file]) => {
+    const out = trim(JSON.stringify({ file, ...ask }));
+    try {
+      return { file: out.file, ...(JSON.parse(out.report) as Trimmed) };
     } finally {
       out.free();
     }

@@ -181,7 +181,7 @@ fn asked_for(
 
 /// `button` is what opens the menu. Open recent's id, where it can be opened.
 fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Vec<Command>) -> Option<Id> {
-    let (asked, busy) = (on.asked, on.busy);
+    let busy = on.busy;
     if entry(ui, "Open…", Some(keys::OPEN), None, busy) {
         pressed.push(Command::Open(Next::Pick));
     }
@@ -211,6 +211,20 @@ fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Vec<Command>) ->
         pressed.push(Command::Setup);
     }
     ui.separator();
+    saves(ui, on, button, pressed);
+    ui.separator();
+    if entry(ui, "New window", Some(keys::NEW), None, None) {
+        pressed.push(Command::NewWindow);
+    }
+    if entry(ui, "Close the window", Some(keys::CLOSE), None, None) {
+        pressed.push(Command::Close);
+    }
+    recent
+}
+
+/// The entries that write a file. `button` is what opens the menu.
+fn saves(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Vec<Command>) {
+    let asked = on.asked;
     if let Some(capture) = &mut on.capture {
         capture.read_notes(ui.ctx());
     }
@@ -232,6 +246,14 @@ fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Vec<Command>) ->
     if entry(ui, words, None, None, copy) {
         pressed.push(Command::Save(Some(Elsewhere::Copy)));
     }
+    let stretch = on.off(Offer::Trim).or(asked);
+    let words = "Save the selected stretch as a recording…";
+    if entry(ui, words, None, None, stretch)
+        && let Some(to) = on.capture.as_ref().and_then(|c| c.stretch())
+    {
+        let (from, to) = (to.start, to.end);
+        pressed.push(Command::Save(Some(Elsewhere::Stretch { from, to })));
+    }
     if entry(ui, "Save a picture…", None, None, on.off(Offer::Picture))
         && let Some(capture) = &mut on.capture
     {
@@ -247,14 +269,6 @@ fn file(ui: &mut Ui, on: &mut On<'_>, button: Id, pressed: &mut Vec<Command>) ->
     {
         capture.exporting = Some(capture.export_form(button));
     }
-    ui.separator();
-    if entry(ui, "New window", Some(keys::NEW), None, None) {
-        pressed.push(Command::NewWindow);
-    }
-    if entry(ui, "Close the window", Some(keys::CLOSE), None, None) {
-        pressed.push(Command::Close);
-    }
-    recent
 }
 
 /// Open recent, and the list beside it.

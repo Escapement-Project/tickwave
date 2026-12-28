@@ -15,12 +15,11 @@ use egui::{
     Id, Painter, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::recipe::{Input, Recipe};
-use escapement_tickwave_decode::{AnalysisId, Item, Revision, Schema, Store};
+use escapement_tickwave_decode::{Item, Schema};
 use escapement_tickwave_present as present;
-use escapement_tickwave_present::decoding::{Lane, Running};
+use escapement_tickwave_present::decoding::{Lane, Running, Wrongs};
 use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, tops};
-use escapement_tickwave_present::wrong::{Wrong, wrong};
-use std::collections::BTreeMap;
+use escapement_tickwave_present::wrong::Wrong;
 use std::ops::Range;
 
 /// How tall the row that stands for a decoder is, and another of its rows; where a row has items
@@ -343,27 +342,6 @@ fn analysis(row: &Row) -> Option<usize> {
     }
 }
 
-/// What the errors of each analysis happened to, by its id, as its store last changed.
-pub(super) type Wrongs = BTreeMap<AnalysisId, (Revision, Wrong)>;
-
-/// What the errors of `lane` happened to on the row that stands for it, by its items in `store`:
-/// read again once that changes.
-pub(super) fn wrongs<'w>(all: &'w mut Wrongs, lane: &Lane, store: &Store) -> &'w Wrong {
-    let now = store.revision();
-    let read = || {
-        let schema = &lane.schema;
-        match schema.kinds.iter().any(|k| k.error) {
-            true => wrong(schema, store.items(), schema.lead),
-            false => Wrong::default(),
-        }
-    };
-    let (seen, wrong) = all.entry(lane.id).or_insert_with(|| (now, read()));
-    if *seen != now {
-        (*seen, *wrong) = (now, read());
-    }
-    wrong
-}
-
 /// The item of `lane` its row `row` has at `tick` of the axis, in as many of its words as `room`
 /// points hold: those of the error that happened to it by `wrong` before its own.
 fn said(
@@ -464,7 +442,7 @@ pub(super) fn names(
         let wide = crate::draw::text_width(&painter, p, name, &p.labels);
         let room = drawn.right - drawn.left() - wide.min(NAME_LEAST) - 8.0;
         let reading = (reads.zip(laid.held.at)).and_then(|(row, at)| {
-            let wrong = wrongs(wrong, lane, r.source(k, window).store);
+            let wrong = wrong.of(r, k, r.source(k, window).store);
             said(&painter, p, (r, k, row), wrong, window, at, room)
         });
         drawn.reading = reading.as_slice();

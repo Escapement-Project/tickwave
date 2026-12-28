@@ -1343,17 +1343,21 @@ impl Capture {
         self.decoding.decode.as_mut()?.1.panel.take_export()
     }
 
+    /// The stretch of the recording selected. A persistence view shows no one stretch of it.
+    pub fn stretch(&self) -> Option<Range<i64>> {
+        let selected = self.state.selection.clone()?;
+        (self.folding.persistence.is_none() && !selected.is_empty()).then_some(selected)
+    }
+
     /// The export's form for what the view shows, opened by `opener`.
     pub fn export_form(&self, opener: egui::Id) -> export_form::Form {
         let shown: Vec<String> = (self.rows.shown())
             .map(|c| self.channels[c].name.clone())
             .collect();
         let hidden = self.channels.len() - shown.len();
-        // A persistence view shows no one span of the recording.
-        let timeline = self.folding.persistence.is_none();
         let window = (self.state.window).resolve(Some(&(0..self.length)), None);
-        let selection = (self.state.selection.clone()).filter(|s| timeline && !s.is_empty());
-        let screen = timeline.then_some(window);
+        let selection = self.stretch();
+        let screen = self.folding.persistence.is_none().then_some(window);
         export_form::Form::new(
             self.source.clone(),
             shown,

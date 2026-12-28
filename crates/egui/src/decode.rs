@@ -29,7 +29,7 @@ use escapement_tickwave_decode::recipe::{Input, Recipe, Registry};
 use escapement_tickwave_decode::{AnalysisId, Id as ItemId, Item, Tick, citation};
 use escapement_tickwave_present::decoding::cite::Marker;
 use escapement_tickwave_present::decoding::persist::Feed;
-use escapement_tickwave_present::decoding::{Open, Read, ReadOf};
+use escapement_tickwave_present::decoding::{Open, Read, ReadOf, Wrongs};
 use escapement_tickwave_present::{self as present, Kept};
 use escapement_tickwave_view::format::annotations;
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -44,7 +44,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use errors::Errors;
-use rows::{Laid, Listed, Naming, Of, Shows, Wrongs};
+use rows::{Laid, Listed, Naming, Of, Shows};
 use seek::{Ask, Counted, Planner};
 
 pub use escapement_tickwave_present::decoding::cite::{Aliased, Look};
@@ -2021,7 +2021,7 @@ fn decoder_rows(
     let selected = (state.panel.selected)
         .filter(|(s, _)| *s == k)
         .map(|(_, id)| id);
-    let wrong = rows::wrongs(&mut state.wrong, lane, src.store);
+    let wrong = state.wrong.of(r, k, src.store);
     let track = Track::new(
         shown,
         &lane.name,

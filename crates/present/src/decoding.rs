@@ -29,13 +29,15 @@ pub mod settings;
 #[cfg(test)]
 mod stops;
 mod walk;
+mod wrongs;
 
 pub use foot::{Count, Entry, Opens, foot};
 pub use reads::{Own, Read, ReadOf, Unread};
 pub use search::{Common, Group, Hit, Search, SearchFor, SearchPlan};
 pub use walk::Walked;
+pub use wrongs::Wrongs;
 
-use crate::{Density, Labels, Reach, condition, time};
+use crate::{Density, Labels, Reach, condition, driver_paint, time};
 use escapement_tickwave_decode::recipe::{self, Analysis as Planned, Recipe, Registry};
 use escapement_tickwave_decode::record::{HOST_VERSION, Reading};
 use escapement_tickwave_decode::{
@@ -353,6 +355,8 @@ pub struct Running {
     /// What a reader typed finds (`find_matches`) and the capture's errors (`find_errors`), by `SearchFor`,
     /// where its host asked for them.
     searches: [Option<Search>; 2],
+    /// The errors a reader expects (`expect`): each group in the order it was named.
+    expected: Vec<Common>,
     /// Whether its host fetches the recording's bytes ahead (`DecodeOptions::fetches`).
     fetches: bool,
     /// The analyses as bound, and the registry they bind through: what an alias's channels and
@@ -599,6 +603,7 @@ impl Running {
             listing: None,
             walk: None,
             searches: [None, None],
+            expected: vec![],
             fetches: options.fetches,
             recipe: recipe.clone(),
             registry: registry.clone(),
@@ -1255,6 +1260,24 @@ impl Running {
                 .map_or(&[][..], |t| &t.inputs[..])
         };
         crate::painted((self.lanes.iter()).map(|l| (self.host.definition(l.id), tables(l.id))))
+    }
+
+    /// The channel that lane `k` paints (`painted`), and who drove it over `span` of the axis,
+    /// stretch after stretch, by their roles' names. None where it paints none, or the items that
+    /// `window` holds don't say.
+    pub fn drivers(
+        &self,
+        k: usize,
+        window: &Range<i64>,
+        span: &Range<i64>,
+    ) -> Option<(String, Vec<&str>)> {
+        let (channel, _) = self.painted().into_iter().find(|&(_, lane)| lane == k)?;
+        let (lane, drawn) = (&self.lanes[k], self.source(k, window));
+        let (items, counts, schema) = (drawn.items, drawn.density, &lane.schema);
+        let mut by = driver_paint(schema, items, counts, &lane.map, span, f32::INFINITY);
+        by.sort_by_key(|d| d.span.start);
+        let names = by.iter().map(|d| &*schema.roles[usize::from(d.role)]);
+        (!by.is_empty()).then(|| (channel, names.collect()))
     }
 
     /// Whether lane `k`'s chain is held, the record giving it whole.

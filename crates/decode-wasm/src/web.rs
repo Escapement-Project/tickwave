@@ -468,6 +468,14 @@ impl DecodeSession {
         self.s.find_errors();
     }
 
+    /// A reader `expects` the errors of group `of`, as `found` gives one, or does no longer
+    /// (`Session::expect`).
+    pub fn expect(&mut self, of: &str, expects: bool) -> Result<(), JsError> {
+        self.s
+            .expect(serde_json::from_str(of).map_err(err)?, expects);
+        Ok(())
+    }
+
     /// Whether the find, or with `errors` the search for those, waits for the bytes its next piece
     /// reads (`Session::search_waits`).
     #[wasm_bindgen(js_name = searchWaits)]

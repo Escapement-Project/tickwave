@@ -1678,6 +1678,19 @@ impl Density {
         }
     }
 
+    /// How many items of row `r` start before the finest bucket that holds axis tick `at`, parts
+    /// included, and where that bucket starts.
+    pub(crate) fn row_before(&self, r: usize, at: i64) -> (u64, i64) {
+        let scale = self.row_scale(r, 0.0);
+        let shift = scale.shift.unwrap_or(0);
+        let start = at >> shift << shift;
+        let before = match scale.shift {
+            Some(_) => self.row_count(r, scale, i64::MIN, start).0,
+            None => 0,
+        };
+        (before, start)
+    }
+
     /// Where row `r`'s nearest items start, at or past axis tick `at` where `next`, else before
     /// it: the tick where the row keeps its starts apart, else the finest bucket that counts them.
     /// None where it counts none that way.

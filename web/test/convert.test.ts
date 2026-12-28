@@ -12,7 +12,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { failed } from "../../site/capture.ts";
-import { convertFiles, describeFiles, exportFile, mergeFiles } from "../scripts/node-convert.ts";
+import { convertFiles, describeFiles, exportFile, mergeFiles, trimFile } from "../scripts/node-convert.ts";
 import { openTickwave } from "../scripts/node-wasm.ts";
 import { DEFAULTS, type ExportAsk, type MergeSettings, type Settings, type SourceKind } from "../src/convert/protocol.ts";
 import { tickwaveCommand } from "./cli.ts";
@@ -157,6 +157,28 @@ for (const c of table<Merged>("merged.json")) {
       bundled: Object.keys((await (await openTickwave(native)).bundle()) ?? {}).sort(),
     };
     assert.deepEqual(facts, c.expect, `${c.name}: the header's facts`);
+  });
+}
+
+for (const [name, from, to, beside] of [
+  // Its sidecar lies beside it, as one opened with it does.
+  ["identify-swd", 376_700_000, 377_200_000, ["identify-swd.annotations.toml", "identify-swd.swd.jsonl"]],
+  ["swd-long.bundle", 10_000_000, 12_000_000, []],
+  ["energy", 100_001, 200_002, []],
+] as const) {
+  test(`the browser's trim writes the CLI's bytes and counts its annotations: ${name}`, () => {
+    const dir = mkdtempSync(join(OUT, "trim-"));
+    for (const f of [`${name}.tickwave`, ...beside]) copyFileSync(join(REPO, "web/fixtures", f), join(dir, f));
+    const recording = join(dir, `${name}.tickwave`);
+    const part = join(dir, "part.tickwave");
+    const [program, args] = tickwaveCommand("trim", recording, "--window", `${from}..${to}`, "-o", part);
+    const { status, stderr } = spawnSync(program, args, { cwd: REPO, encoding: "utf8" });
+    assert.equal(status, 0, stderr);
+    const annotations = beside.length > 0 ? Object.fromEntries(beside.map((f) => [f, readFileSync(join(dir, f), "utf8")])) : null;
+    const { file, kept, outside } = trimFile(recording, { stem: name, from, to, name: "part.tickwave", annotations });
+    assert.ok(Buffer.from(file).equals(readFileSync(part)), `${name}: the bytes differ (both in ${dir})`);
+    const counted = /with ([\d,]+) annotations?, ([\d,]+) outside/.exec(stderr)?.slice(1).map((n) => Number(n.replaceAll(",", "")));
+    assert.deepEqual([kept, outside], counted ?? [0, 0], stderr);
   });
 }
 

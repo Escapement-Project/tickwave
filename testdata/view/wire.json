@@ -1,0 +1,27 @@
+{
+  "about": "What a card says a wire did while an item lasted. `level` is the wire's as the item begins, `edges` how often it changed until the end, `clock` whether the item's decoder reads it as its clock. `drivers` names who drove it, stretch after stretch, where the item says that of this wire; null where it says nothing.",
+  "tests": [
+    {
+      "name": "wire: what it did while an item lasted",
+      "rows": [
+        {"fn": "wire_did", "args": {"level": true, "edges": 0}, "expect": "high"},
+        {"fn": "wire_did", "args": {"level": false, "edges": 0}, "expect": "low"},
+        {"fn": "wire_did", "args": {"level": false, "edges": 1}, "expect": "rises"},
+        {"fn": "wire_did", "args": {"level": true, "edges": 1}, "expect": "falls"},
+        {"fn": "wire_did", "args": {"level": true, "edges": 2}, "expect": "2 edges"},
+        {"fn": "wire_did", "args": {"level": true, "edges": 12500}, "expect": "12,500 edges"},
+        {"fn": "wire_did", "args": {"level": false, "edges": 5, "clock": true}, "expect": "3 clocks", "note": "A clock is counted by its rising edges,"},
+        {"fn": "wire_did", "args": {"level": true, "edges": 5, "clock": true}, "expect": "2 clocks"},
+        {"fn": "wire_did", "args": {"level": true, "edges": 2, "clock": true}, "expect": "1 clock"},
+        {"fn": "wire_did", "args": {"level": false, "edges": 1, "clock": true}, "expect": "rises", "note": "but one edge isn't a clock,"},
+        {"fn": "wire_did", "args": {"level": true, "edges": 0, "clock": true}, "expect": "high", "note": "and none is where it stood."},
+        {"fn": "wire_did", "args": {"level": true, "edges": 3, "drivers": ["probe"]}, "expect": "probe drives"},
+        {"fn": "wire_did", "args": {"level": true, "edges": 3, "drivers": ["probe", "probe", "target"]}, "expect": "probe, then target", "note": "Cell after cell by the same one is one stretch."},
+        {"fn": "wire_did", "args": {"level": true, "edges": 3, "drivers": ["probe", "target", "probe"]}, "expect": "probe, then target, then probe"},
+        {"fn": "wire_did", "args": {"level": true, "edges": 3, "drivers": ["probe", "target", "probe", "target"]}, "expect": "probe and target", "note": "More turns than three aren't told one by one."},
+        {"fn": "wire_did", "args": {"level": true, "edges": 3, "drivers": ["probe", "neither", "target", "neither", "target"]}, "expect": "probe, then target", "note": "Nobody's stretch between two is no turn,"},
+        {"fn": "wire_did", "args": {"level": true, "edges": 0, "drivers": ["neither"]}, "expect": "nobody drives", "note": "but on its own it says so."}
+      ]
+    }
+  ]
+}

@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use escapement_tickwave_decode::{Id, Item, KindDecl, Schema, Tick, Value};
+use escapement_tickwave_decode::{Id, Item, KindDecl, KindId, Schema, Tick, Value};
 
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -285,6 +285,24 @@ pub(crate) struct Finder {
     question: Question,
     rows: HashMap<usize, Row>,
     found: Vec<Match>,
+    /// The errors a reader expects, which aren't among those found, each with how many came by.
+    expected: Vec<(Expected, usize)>,
+}
+
+/// Errors that a reader expects of one analysis: all of a kind, or those that say this.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Expected {
+    Kind(KindId),
+    Words(String),
+}
+
+impl Expected {
+    pub fn holds(&self, kind: KindId, says: &str) -> bool {
+        match self {
+            Self::Kind(k) => *k == kind,
+            Self::Words(words) => words == says,
+        }
+    }
 }
 
 impl Finder {
@@ -293,7 +311,21 @@ impl Finder {
             question,
             rows: HashMap::new(),
             found: vec![],
+            expected: vec![],
         }
+    }
+
+    /// Lets go of the errors found that `of` holds, and passes over those to come.
+    pub fn expect(&mut self, of: Expected) {
+        let before = self.found.len();
+        self.found.retain(|m| !of.holds(m.id.kind, &m.says));
+        self.expected.push((of, before - self.found.len()));
+    }
+
+    /// How many of those `of` holds came by, where a reader expects them.
+    pub fn expected(&self, of: &Expected) -> usize {
+        let of = self.expected.iter().find(|(e, _)| e == of);
+        of.map_or(0, |&(_, n)| n)
     }
 
     /// The matches so far, in the order they were completed: the first `FOUND_AT_MOST` to start,
@@ -325,7 +357,10 @@ impl Finder {
         let label = text::heading(schema, labels, items, item);
         let full = self.found.len() >= FOUND_AT_MOST;
         let Question::Words(query) = &self.question else {
-            if !full {
+            let mut expected = self.expected.iter_mut();
+            if let Some((_, n)) = expected.find(|(e, _)| e.holds(item.id.kind, &label)) {
+                *n += 1;
+            } else if !full {
                 self.found.push(Match::of(item, label));
             }
             return;

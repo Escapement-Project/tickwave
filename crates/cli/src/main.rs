@@ -33,6 +33,7 @@ mod recut;
 mod render;
 mod repair;
 mod sidecar;
+mod trim;
 mod verify;
 mod viewing;
 mod window;
@@ -83,6 +84,7 @@ Examples:
   tickwave measure capture.sr DATA --after CLK:rise
   tickwave verify capture.tickwave --against capture.sr
   tickwave merge capture.tickwave dump.tickwave -o both.tickwave
+  tickwave trim capture.tickwave --window 10ms..12ms -o part.tickwave
   tickwave bundle capture.tickwave --sidecar notes.toml -o shared.tickwave
   tickwave annotations check capture.tickwave --sidecar notes.toml
   tickwave decode capture.sr -d uart:line=TX --list
@@ -208,6 +210,14 @@ enum Command {
     /// or holds a gap or a break, or its recording's ticks aren't a whole number of the merge's:
     /// such a channel is encoded again.
     Merge(MergeArgs),
+    /// Write a stretch of a recording as a recording of its own.
+    ///
+    /// Its notes in the stretch come along, and so do its decoders, inside the new file. So does what
+    /// a page cites: a decoded item keeps its citation. Times count from the new start, and the
+    /// recording says which part of its source it holds, so `tickwave verify` checks it against the
+    /// recording it's cut from. It holds no decode record. For a capture that isn't converted yet, use
+    /// `tickwave convert --keep`.
+    Trim(trim::TrimArgs),
     /// Write a copy of a recording with its sidecar inside.
     ///
     /// The copy holds the sidecar's files, for a single-file share. The sidecar is checked first.
@@ -1448,6 +1458,7 @@ fn execute(command: Command, max: usize) -> Result<()> {
         Command::Measure(args) => measure::run(&args),
         Command::Verify { file, against } => verify::verify_file(&file, &against, max),
         Command::Merge(args) => merge::run(args),
+        Command::Trim(args) => trim::run(args),
         Command::Bundle {
             recording,
             sidecar,
@@ -1556,7 +1567,7 @@ mod tests {
             .to_string();
         let long: Vec<&str> = page.lines().filter(|l| l.chars().count() > 80).collect();
         assert!(long.is_empty(), "{long:#?}");
-        assert!(page.lines().count() <= 56, "{page}");
+        assert!(page.lines().count() <= 58, "{page}");
         let mut shown: Vec<String> = Vec::new();
         for line in page.lines().filter_map(|l| l.strip_prefix("  tickwave ")) {
             let args = std::iter::once("tickwave").chain(line.split_whitespace());

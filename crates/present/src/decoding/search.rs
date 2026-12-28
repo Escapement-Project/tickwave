@@ -9,12 +9,13 @@
 //! place. The chain goes from one place to the next, and a capture whose error rows are empty
 //! derives nothing. Start reading at `Running::search_step`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use super::walk::Pieces;
 use super::{Lane, Listing, Running};
-use crate::find::{FOUND_AT_MOST, Finder, Match, Query, Question};
+use crate::find::{Expected, FOUND_AT_MOST, Finder, Match, Query, Question};
+use crate::heading;
 use crate::stretch::Stretch;
 use escapement_tickwave_decode::{Id, Item, KindId, StoppedAt, grouped};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -22,6 +23,10 @@ use escapement_tickwave_view::readouts::format_interval;
 
 /// What to type, where a find has found nothing.
 const FIND_HOW: &str = "Type what a row says. 0x1A 0x20 finds one after the other, and \"login\", in quotes, finds text.";
+
+/// How many different things the errors of one kind may say and still be a group each. A bus scanned
+/// for its devices has over a hundred addresses that nobody answers at.
+const APART_AT_MOST: usize = 6;
 
 /// The two searches a decode may have beside each other, one of each at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,12 +83,22 @@ pub enum Hit<'a> {
 pub enum Common {
     /// Errors that say the same.
     Words(String),
-    /// What a find found of one kind of a lane's analysis.
+    /// What was found of one kind of a lane's analysis: a find's, or errors that say too many
+    /// things to tell apart.
     Kind(usize, KindId),
     Notes,
 }
 
 impl Common {
+    /// What a reader who expects these errors expects of lane `k`'s analysis.
+    fn of_lane(&self, k: usize) -> Option<Expected> {
+        match self {
+            Self::Words(words) => Some(Expected::Words(words.clone())),
+            &Self::Kind(lane, kind) if lane == k => Some(Expected::Kind(kind)),
+            _ => None,
+        }
+    }
+
     fn holds(&self, hit: &Hit<'_>) -> bool {
         match (self, hit) {
             (Self::Words(words), Hit::Item(_, m)) => m.says == *words,
@@ -99,6 +114,8 @@ pub struct Group {
     pub of: Common,
     /// How many rows it has.
     pub count: usize,
+    /// Whether a reader expects these errors (`Running::expect`): the list has no rows of them.
+    pub expected: bool,
 }
 
 /// What the next piece of a search reads (`Running::plan_search`).
@@ -175,8 +192,16 @@ impl Search {
         self.shown
     }
 
+    /// How many errors came by that a reader expects.
+    pub fn expected(&self) -> usize {
+        let expected = self.groups.iter().filter(|g| g.expected);
+        expected.map(|g| g.count).sum()
+    }
+
     /// Its rows by what they have in common, the largest group first and of two as large the one
-    /// whose row comes first: errors by their words, and what a find found by its kind.
+    /// whose row comes first: errors by their words, or by their kind where one says more than
+    /// `APART_AT_MOST` different things, and what a find found by its kind. Then the errors a
+    /// reader expects.
     pub fn groups(&self) -> &[Group] {
         &self.groups
     }
@@ -212,7 +237,7 @@ impl Search {
 
     /// Puts what the lanes and the notes hold in order where that has changed, and counts its rows
     /// and their groups again where those have.
-    fn settle(&mut self, lanes: &[Lane]) {
+    fn settle(&mut self, lanes: &[Lane], expected: &[Common]) {
         let held: usize = self.finders.values().map(|f| f.found().len()).sum();
         let grown = held + self.notes.len() != self.gathered;
         if grown {
@@ -233,6 +258,21 @@ impl Search {
                 self.stretch = Some(self.settled_stretch(lanes));
             }
         }
+        if matches!(self.question, Question::Errors) {
+            // Those come by without a row more.
+            self.groups.retain(|g| !g.expected);
+            let came_by = |of: &Common| {
+                let of_lane = |(&k, f): (&usize, &Finder)| Some(f.expected(&of.of_lane(k)?));
+                self.finders.iter().filter_map(of_lane).sum()
+            };
+            let expected = expected.iter().map(|of| Group {
+                of: of.clone(),
+                count: came_by(of),
+                expected: true,
+            });
+            let expected: Vec<Group> = expected.collect();
+            self.groups.extend(expected);
+        }
     }
 
     fn gather(&mut self, lanes: &[Lane]) {
@@ -249,21 +289,32 @@ impl Search {
     }
 
     fn grouped(&self) -> Vec<Group> {
+        // How many different things the errors of a kind say.
+        let mut says: HashMap<(usize, KindId), HashSet<&str>> = HashMap::new();
+        if matches!(self.question, Question::Errors) {
+            for hit in self.rows(None) {
+                if let Hit::Item(k, m) = hit {
+                    says.entry((k, m.id.kind)).or_default().insert(&m.says);
+                }
+            }
+        }
         let mut at: HashMap<(usize, u16, &str), usize> = HashMap::new();
         let mut groups: Vec<Group> = vec![];
         for hit in self.rows(None) {
-            let key = match (hit, &self.question) {
-                (Hit::Item(_, m), Question::Errors) => (0, 0, &m.says[..]),
-                (Hit::Item(k, m), Question::Words(_)) => (k, m.id.kind.0, ""),
-                (Hit::Note(_), _) => (usize::MAX, 0, ""),
+            let apart = |k, m: &Match| {
+                (says.get(&(k, m.id.kind))).is_some_and(|says| says.len() <= APART_AT_MOST)
+            };
+            let (key, of) = match hit {
+                Hit::Item(k, m) if apart(k, m) => ((0, 0, &m.says[..]), None),
+                Hit::Item(k, m) => ((k, m.id.kind.0, ""), Some(Common::Kind(k, m.id.kind))),
+                Hit::Note(_) => ((usize::MAX, 0, ""), Some(Common::Notes)),
             };
             let g = *at.entry(key).or_insert_with(|| {
-                let of = match (hit, &self.question) {
-                    (Hit::Item(_, m), Question::Errors) => Common::Words(m.says.clone()),
-                    (Hit::Item(k, m), Question::Words(_)) => Common::Kind(k, m.id.kind),
-                    (Hit::Note(_), _) => Common::Notes,
-                };
-                groups.push(Group { of, count: 0 });
+                groups.push(Group {
+                    of: of.unwrap_or_else(|| Common::Words(key.2.to_owned())),
+                    count: 0,
+                    expected: false,
+                });
                 groups.len() - 1
             });
             groups[g].count += 1;
@@ -342,6 +393,63 @@ impl Running {
         self.look(SearchFor::Errors, Question::Errors, None, all, vec![]);
     }
 
+    /// A reader `expects` the errors that `of` holds, or does no longer: an I2C memory gives no
+    /// answer while it writes, and software asks until it does. They aren't among the errors then,
+    /// of a search or of an item (`is_error`), and `Search::groups` goes on counting them.
+    pub fn expect(&mut self, of: Common, expects: bool) {
+        let had = self.expected.iter().position(|e| *e == of);
+        match (had, expects) {
+            (Some(at), false) => _ = self.expected.remove(at),
+            (None, true) => self.expected.push(of.clone()),
+            _ => return,
+        }
+        let which = SearchFor::Errors;
+        // Those let go before, and those past the most it holds, are nowhere: it looks again.
+        let again = |s: &Search| !expects || s.finders.values().any(Finder::full);
+        match self.searches[which as usize].take() {
+            Some(s) if again(&s) => {
+                self.searches[which as usize] = Some(s);
+                self.find_errors();
+            }
+            Some(mut s) => {
+                for (&k, finder) in &mut s.finders {
+                    of.of_lane(k).into_iter().for_each(|of| finder.expect(of));
+                }
+                s.gathered = usize::MAX;
+                s.settle(&self.lanes, &self.expected);
+                self.searches[which as usize] = Some(s);
+            }
+            None => {}
+        }
+    }
+
+    /// The errors a reader expects, in the order they were named.
+    pub fn expected(&self) -> &[Common] {
+        &self.expected
+    }
+
+    /// Whether `item`, among `items` of lane `k`, is an error that a reader doesn't expect: what a
+    /// view marks as one.
+    pub fn is_error(&self, k: usize, items: &BTreeMap<Id, Item>, item: &Item) -> bool {
+        let lane = &self.lanes[k];
+        if !lane
+            .schema
+            .kind(item.id.kind)
+            .is_some_and(|kind| kind.error)
+        {
+            return false;
+        }
+        let mut expected = self
+            .expected
+            .iter()
+            .filter_map(|of| of.of_lane(k))
+            .peekable();
+        expected.peek().is_none() || {
+            let says = heading(&lane.schema, &lane.labels, items, item);
+            !expected.any(|of| of.holds(item.id.kind, &says))
+        }
+    }
+
     fn look(
         &mut self,
         which: SearchFor,
@@ -380,7 +488,12 @@ impl Running {
         for (k, lane) in self.lanes.iter().enumerate() {
             let asks = || lane.schema.kinds.iter().any(|kind| s.question.asks(kind));
             if lane.root == root && s.lane.is_none_or(|l| l == k) && asks() {
-                s.finders.insert(k, Finder::new(s.question.clone()));
+                let mut finder = Finder::new(s.question.clone());
+                if matches!(s.question, Question::Errors) {
+                    let expected = self.expected.iter().filter_map(|of| of.of_lane(k));
+                    expected.for_each(|of| finder.expect(of));
+                }
+                s.finders.insert(k, finder);
             }
         }
         if s.finders.len() == before {
@@ -490,7 +603,7 @@ impl Running {
             self.look_through(&mut s, root);
             // As many may be found again as were let go.
             s.gathered = usize::MAX;
-            s.settle(&self.lanes);
+            s.settle(&self.lanes, &self.expected);
             self.searches[which as usize] = Some(s);
         }
     }
@@ -528,7 +641,7 @@ impl Running {
             }
             self.next_place(c, s.axis.end);
         }
-        s.settle(&self.lanes);
+        s.settle(&self.lanes, &self.expected);
         let deriving = |c: &Chain| c.pieces.deriving.is_some();
         if !s.chains.iter().any(deriving) && !self.goes_before(which) {
             let (until, end) = (s.until(), s.axis.end);
@@ -1198,6 +1311,17 @@ settings = { baud = 10000000, parity = "even" }
             assert_eq!(e.through(), first[FOUND_AT_MOST - 1].2);
             assert_eq!(r.search_short(Errors), None);
 
+            // The first's expected, there is room for all of the other's.
+            let ours = Common::Kind(0, every[0].1.kind);
+            r.expect(ours.clone(), true);
+            assert!(!errors(&r).full() && !errors(&r).over());
+            found_all(&mut r, |_| ());
+            assert_eq!(said(&r), theirs().collect::<Vec<_>>());
+            assert_eq!(errors(&r).expected(), 10_500);
+            r.expect(ours, false);
+            found_all(&mut r, |_| ());
+            assert_eq!(said(&r), first);
+
             let right = [
                 ("baud".to_owned(), Setting::Int(10_000_000)),
                 ("parity".to_owned(), Setting::Name("even".into())),
@@ -1208,6 +1332,139 @@ settings = { baud = 10000000, parity = "even" }
             assert_eq!(said(&r), theirs().collect::<Vec<_>>());
             assert_eq!(errors(&r).through(), rec.length());
         }
+    }
+
+    /// SWD's bits, transfer `k` of `n` refused where `to` gives what it asked of the debug port or
+    /// an access port, whether it read, and its register.
+    fn refused(n: u32, to: impl Fn(u32) -> Option<(bool, bool, u32)>) -> Vec<bool> {
+        let mut bits = connected();
+        for k in 4..n {
+            let Some((ap, read, register)) = to(k) else {
+                transfer(&mut bits, true, k % 3 == 0, 0xC, k);
+                continue;
+            };
+            request(&mut bits, ap, read, register);
+            bits.extend([true, false, false, true, true, false, false]);
+        }
+        bits
+    }
+
+    /// What each group says of itself, how many it has, and whether a reader expects them.
+    fn grouped(r: &Running) -> Vec<(Common, usize, bool)> {
+        let groups = errors(r).groups().iter();
+        groups
+            .map(|g| (g.of.clone(), g.count, g.expected))
+            .collect()
+    }
+
+    /// Those a reader expects leave the list, asked for before the search, in the middle of it or
+    /// after, and have a group with their count. They come back once they aren't expected. An item
+    /// is an error as long as it's in the list.
+    #[test]
+    fn errors_a_reader_expects_are_counted_apart() {
+        let polled = |k| (k % 5 == 0).then_some((true, true, if k % 45 == 0 { 0x4 } else { 0xC }));
+        let rec = opened(written(&[refused(600, polled)]), None);
+        let every = decoded(&rec, WIRE);
+        let often = Common::Words(every[0].4.clone());
+        let holds = |e: &&Said| Common::Words(e.4.clone()) == often;
+        let (expected, rest): (Vec<_>, Vec<_>) = every.iter().cloned().partition(|e| holds(&e));
+        assert_eq!((expected.len(), rest.len()), (106, 13));
+        let rare = Common::Words(rest[0].4.clone());
+        let mut r = bound_to(&rec, WIRE, &pieces_of(u64::MAX));
+        r.expect(often.clone(), true);
+        r.list_span(SpanFor::List, 0, 0..rec.length()).unwrap();
+        while r.listed() != Some(Listing::Listed) {
+            assert!(step(&mut r) || r.listed() == Some(Listing::Listed));
+        }
+        let items = r.listed_store(0).unwrap().items();
+        let marked = items.values().filter(|i| r.is_error(0, items, i));
+        assert_eq!(marked.count(), 13);
+        for after in [None, Some(0), Some(4), Some(usize::MAX)] {
+            let mut r = bound_to(&rec, WIRE, &pieces_of(60));
+            if after.is_none() {
+                r.expect(often.clone(), true);
+            }
+            look_for_errors(&mut r, false);
+            for _ in 0..after.unwrap_or(0) {
+                if errors(&r).over() {
+                    break;
+                }
+                step(&mut r);
+            }
+            r.expect(often.clone(), true);
+            assert!(said(&r).iter().all(|e| !holds(&e)), "{after:?}");
+            found_all(&mut r, |_| ());
+            assert_eq!(said(&r), rest, "{after:?}");
+            assert_eq!((errors(&r).count(), errors(&r).expected()), (13, 106));
+            let apart = [(rare.clone(), 13, false), (often.clone(), 106, true)];
+            assert_eq!(grouped(&r), apart, "{after:?}");
+            r.expect(often.clone(), false);
+            found_all(&mut r, |_| ());
+            assert_eq!(said(&r), every, "{after:?}");
+            assert_eq!(
+                grouped(&r),
+                [(often.clone(), 106, false), (rare.clone(), 13, false)]
+            );
+        }
+    }
+
+    /// A list that one analysis fills by itself lets go of what comes after in the same piece: with
+    /// the most of them expected, those are found and counted too.
+    #[test]
+    fn a_full_lists_errors_expected_make_room_for_all_the_others() {
+        let to = |k| Some((true, true, if k % 100 == 7 { 0x4 } else { 0xC }));
+        let rec = opened(written(&[refused(10_604, to)]), None);
+        let mut r = bound_to(&rec, WIRE, &pieces_of(900));
+        look_for_errors(&mut r, false);
+        found_all(&mut r, |_| ());
+        assert!(errors(&r).full());
+        let often = errors(&r).groups()[0].of.clone();
+        r.expect(often, true);
+        found_all(&mut r, |_| ());
+        assert_eq!((errors(&r).count(), errors(&r).expected()), (106, 10_494));
+    }
+
+    /// What a view keeps of the errors' marks is read again when a reader expects some of them, and
+    /// when no longer, though the items are those they were.
+    #[test]
+    fn an_errors_mark_goes_as_a_reader_expects_it_and_comes_back() {
+        let polled = |k| (k % 5 == 0).then_some((true, true, if k % 45 == 0 { 0x4 } else { 0xC }));
+        let rec = opened(written(&[refused(600, polled)]), None);
+        let often = Common::Words(decoded(&rec, WIRE)[0].4.clone());
+        let mut r = bound_to(&rec, WIRE, &pieces_of(u64::MAX));
+        r.list_span(SpanFor::List, 0, 0..rec.length()).unwrap();
+        while r.listed() != Some(Listing::Listed) {
+            assert!(step(&mut r) || r.listed() == Some(Listing::Listed));
+        }
+        let mut wrongs = super::super::Wrongs::default();
+        let mut marked = |r: &Running| {
+            let wrong = wrongs.of(r, 0, r.listed_store(0).unwrap());
+            wrong.items.len() + wrong.apart.len()
+        };
+        assert_eq!(marked(&r), 119);
+        r.expect(often.clone(), true);
+        assert_eq!(marked(&r), 13);
+        r.expect(often, false);
+        assert_eq!(marked(&r), 119);
+    }
+
+    /// Errors of a kind that say a few things have a group for each, and more than that one for all.
+    #[test]
+    fn errors_that_say_too_much_to_tell_apart_are_one_group() {
+        let registers = |k: u32| (k % 4 != 0, k % 3 == 0, k % 4 * 4);
+        let rec = opened(written(&[refused(40, |k| Some(registers(k)))]), None);
+        let mut r = bound_to(&rec, WIRE, &pieces_of(60));
+        look_for_errors(&mut r, false);
+        found_all(&mut r, |_| ());
+        let kind = errors(&r).rows(None).next().unwrap();
+        let Hit::Item(0, Match { id, .. }) = kind else {
+            panic!("{kind:?}");
+        };
+        let all = Common::Kind(0, id.kind);
+        assert_eq!(grouped(&r), [(all.clone(), 36, false)]);
+        r.expect(all.clone(), true);
+        assert_eq!(grouped(&r), [(all, 36, true)]);
+        assert_eq!(errors(&r).count(), 0);
     }
 
     /// Settings of one analysis changed halfway, its errors go and are found again, and the other

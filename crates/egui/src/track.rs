@@ -1866,7 +1866,7 @@ pub(crate) mod tests {
         let shown = Shown::new(0..window, 0.0..100.0);
         let palette = Palette::from_visuals(&egui::Visuals::light());
         let (labels, items) = (Labels::default(), store.items());
-        let wrong = present::wrong::wrong(&schema, items, 0);
+        let wrong = present::wrong::wrong(&schema, items, 0, |i| i.id.kind == KindId(1));
         assert_eq!(wrong.apart.len(), at.len());
         let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
             let of = (&schema, items, &density, &labels, &palette);

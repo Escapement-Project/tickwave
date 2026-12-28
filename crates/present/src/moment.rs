@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use escapement_tickwave_decode::{Id, Item, KindDecl};
+use escapement_tickwave_decode::{Id, Item, KindDecl, grouped};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{format_brief, format_count};
 
@@ -87,6 +87,35 @@ pub fn moment(
     Moment {
         stretch: start..stretch.end.clamp(start, extent.end),
         beside,
+    }
+}
+
+/// The role a decoder gives a stretch that nobody drives, as ANNOTATIONS.md names it.
+const NOBODY: &str = "neither";
+
+/// What a wire did while an item lasted, in a few words, from its `level` as the item begins and how
+/// many `edges` it has until the end; as many clocks as it rises where the decoder reads it as its
+/// `clock`. `drivers` are who drove it, stretch after stretch (`Running::drivers`). The cases are in testdata/view/wire.json.
+pub fn wire_did(level: bool, edges: u64, clock: bool, drivers: Option<&[&str]>) -> String {
+    if let Some(drivers) = drivers {
+        let mut turns = drivers.to_vec();
+        turns.retain(|&d| d != NOBODY);
+        turns.dedup();
+        return match &turns[..] {
+            [] => "nobody drives".to_owned(),
+            [one] => format!("{one} drives"),
+            [_, _] | [_, _, _] => turns.join(", then "),
+            [one, other, ..] => format!("{one} and {other}"),
+        };
+    }
+    let count = |n: u64, of| format!("{} {of}{}", grouped(n), if n == 1 { "" } else { "s" });
+    match (edges, level) {
+        (0, true) => "high".to_owned(),
+        (0, false) => "low".to_owned(),
+        (1, true) => "falls".to_owned(),
+        (1, false) => "rises".to_owned(),
+        (n, level) if clock => count((n + u64::from(!level)) / 2, "clock"),
+        (n, _) => count(n, "edge"),
     }
 }
 
@@ -224,6 +253,27 @@ mod tests {
 
     use super::*;
     use crate::Labels;
+
+    /// As testdata/view/wire.json gives it.
+    #[test]
+    fn a_wire_did_what_the_shared_table_says() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/view/wire.json");
+        let table = std::fs::read_to_string(path).unwrap();
+        let table: serde_json::Value = serde_json::from_str(&table).unwrap();
+        for row in table["tests"][0]["rows"].as_array().unwrap() {
+            let args = &row["args"];
+            let drivers = args["drivers"].as_array();
+            let drivers: Option<Vec<&str>> =
+                drivers.map(|d| d.iter().map(|d| d.as_str().unwrap()).collect());
+            let did = wire_did(
+                args["level"].as_bool().unwrap(),
+                args["edges"].as_u64().unwrap(),
+                args["clock"].as_bool().unwrap_or(false),
+                drivers.as_deref(),
+            );
+            assert_eq!(did, row["expect"], "{args}");
+        }
+    }
 
     /// A bus that names what it moved, on its second row, its rate on the first, and what failed.
     fn bus() -> Schema {

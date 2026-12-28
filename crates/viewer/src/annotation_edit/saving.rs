@@ -1,18 +1,26 @@
 //! Where a document's notes are kept, and Save or another way to save them writes them there on a
 //! worker.
 
+use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui;
 use escapement_tickwave_desktop::Stopped;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
+use escapement_tickwave_egui::view::format::annotations;
+use escapement_tickwave_files::{Staged, same_file};
+use escapement_tickwave_import::convert::{Pass, Progress, Step};
+use escapement_tickwave_import::merge::{self, trim::trim};
 use escapement_tickwave_import::sidecar;
 
 use super::{After, Document, Outcome, check, message};
 use crate::annotation_bundle;
 use crate::folders::filename;
+use crate::merge::stem_of;
 use crate::sidecar::Sidecar;
+use crate::source::Source;
 
 /// Where a document's notes are kept, and Save writes them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +52,8 @@ pub enum Elsewhere {
     Sidecar,
     /// A copy of the recording with the notes in it.
     Copy,
+    /// The ticks `from` to `to` as a recording of their own, with the notes there in it.
+    Stretch { from: i64, to: i64 },
 }
 
 /// What a write leaves, and where Save then writes.
@@ -57,6 +67,10 @@ pub enum Output {
     SidecarCopy,
     /// A copy of the recording with the notes in it.
     RecordingCopy,
+    Stretch {
+        from: i64,
+        to: i64,
+    },
 }
 
 impl Document {
@@ -82,6 +96,7 @@ impl Document {
             (Elsewhere::Sidecar, Home::File { placed: true }) => Output::SidecarCopy,
             (Elsewhere::Sidecar, _) => Output::Sidecar,
             (Elsewhere::Copy, _) => Output::RecordingCopy,
+            (Elsewhere::Stretch { from, to }, _) => Output::Stretch { from, to },
         };
         self.save_where(ctx, frame, output);
     }
@@ -98,16 +113,19 @@ impl Document {
             Output::Recording | Output::RecordingCopy => {
                 ("Save recording", "Recording", "tickwave")
             }
+            Output::Stretch { .. } => ("Save the stretch", "Recording", "tickwave"),
         };
         let recording = self.capture.path();
+        let named = |end: &str| {
+            let stem = recording.file_stem().unwrap_or_default().to_string_lossy();
+            recording.with_file_name(format!("{stem}-{end}.tickwave"))
+        };
         let offered = match output {
             Output::Sidecar => sidecar::beside(&recording),
             Output::SidecarCopy => self.baseline.path.clone(),
+            Output::RecordingCopy => named("annotated"),
+            Output::Stretch { .. } => named("part"),
             Output::Recording => recording,
-            Output::RecordingCopy => {
-                let stem = recording.file_stem().unwrap_or_default().to_string_lossy();
-                recording.with_file_name(format!("{stem}-annotated.tickwave"))
-            }
         };
         let mut dialog = AsyncFileDialog::new()
             .set_title(title)
@@ -156,7 +174,7 @@ impl Document {
         let opens = self.opens.clone();
         let home = self.home.clone();
         self.run(ctx, "write annotations", After::Other, move || {
-            if let Output::Recording | Output::RecordingCopy = output {
+            if output != Output::Sidecar && output != Output::SidecarCopy {
                 hand = opens.kept_in(&hand, &header)?;
             }
             // A program may have written to a file it includes since: that's no change to what the
@@ -200,6 +218,13 @@ impl Document {
                     baseline.copy_to(&path, &hand, over)?;
                     Ok(Outcome::Copied(path))
                 }
+                Output::Stretch { from, to } => {
+                    // A recording with no notes gets none in its stretch.
+                    let held = !annotations::hand_written_holds(&hand).is_empty();
+                    let files = (held || !baseline.files.is_empty())
+                        .then(|| baseline.bundle_files(hand.clone()));
+                    trimmed(&capture, from..to, &path, files, over)
+                }
                 Output::Recording | Output::RecordingCopy => {
                     let expected = viewer
                         .recording(|r| r.content_id())
@@ -227,4 +252,50 @@ impl Document {
             }
         });
     }
+}
+
+/// The editor's worker shows no passes.
+struct Unseen;
+
+impl Progress for Unseen {
+    fn start(&self, _: Pass<'_>, _: u64) -> Step {
+        Arc::new(|_| {})
+    }
+}
+
+/// Writes the ticks `stretch` of the recording `capture` holds, with what of its sidecar `files` lies
+/// there, at `path`; over a file there where `over`.
+fn trimmed(
+    capture: &Source,
+    stretch: Range<i64>,
+    path: &Path,
+    files: Option<BTreeMap<String, String>>,
+    over: bool,
+) -> Result<Outcome, String> {
+    if over && same_file(&capture.path(), path) {
+        return Err("The stretch can't take the place of the recording it's cut from.".into());
+    }
+    let open = || {
+        let bytes = capture.input();
+        let bytes = bytes.map_err(|e| merge::Error::Io(capture.name(), e))?;
+        let mut input = merge::Input::read(bytes, stem_of(&capture.name()))?;
+        input.bundled = files.clone();
+        Ok(input)
+    };
+    let out = match over {
+        true => Staged::replacing(path),
+        false => Staged::creating(path),
+    };
+    let mut out = out.map_err(message)?;
+    let done = trim(&open, stretch, &filename(path), &Unseen, out.file()).map_err(message)?;
+    out.place().map_err(message)?;
+    let mut said = format!("Saved {}", path.display());
+    let notes = |n: usize| format!("{n} annotation{}", if n == 1 { "" } else { "s" });
+    if done.kept > 0 {
+        said += &format!(", with {}", notes(done.kept));
+    }
+    for note in &done.notes {
+        said += &format!(". {note}");
+    }
+    Ok(Outcome::Trimmed(said))
 }

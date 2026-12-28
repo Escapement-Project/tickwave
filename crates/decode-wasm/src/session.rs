@@ -8,20 +8,21 @@
 use crate::bytes::Held;
 use escapement_tickwave_decode::recipe::{self, Recipe, Registry};
 use escapement_tickwave_decode::{
-    AnalysisId, Decimal, ElementType, Id, Item, KindDecl, KindId, ReadError, Revision, Schema,
-    SeqId, Setting, SettingDecl, SettingType, Store, Tick,
+    AnalysisId, Decimal, ElementType, Id, Item, KindDecl, KindId, ReadError, Schema, SeqId,
+    Setting, SettingDecl, SettingType, Tick,
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
     Asked, BindFailure, Change, Common, DecodeOptions, Hit, LIST_ITEMS_AT_MOST, Lane, Listing,
-    NO_SUCH_ANALYSIS, Opens, Origin, Record, Running, Search, SearchFor, SpanFor, cite, foot, held,
-    list_empty, not_bound, on_channels, preset_says, settings, tab_added, table_of, text_empty,
+    NO_SUCH_ANALYSIS, Opens, Origin, Record, Running, Search, SearchFor, SpanFor, Wrongs, cite,
+    foot, held, list_empty, not_bound, on_channels, preset_says, settings, tab_added, table_of,
+    text_empty,
 };
 use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled, part_elements};
 use escapement_tickwave_present::stretch::Stretch;
-use escapement_tickwave_present::wrong::{Wrong, wrong};
+use escapement_tickwave_present::wrong::Wrong;
 use escapement_tickwave_present::{
     Density, END_UNKNOWN, Found, Index, Kept, Lanes, Line, READ_AT_MOST, Row, Shown, candidates,
     driver_paint, every_cell, heading, hover, label, named_texts, part_texts, summary_rows,
@@ -135,7 +136,7 @@ pub struct Session {
     /// The lanes each analysis's items took in the last answer the view drew, by the analysis's id.
     kept: BTreeMap<AnalysisId, Kept>,
     /// What each analysis's errors happened to, by its id, as its store last changed.
-    wrongs: BTreeMap<AnalysisId, (Revision, Wrong)>,
+    wrongs: Wrongs,
     /// Whether the view draws the answer for the window last asked for (`Window::drawn`).
     drawn: bool,
     /// The name the page shows each channel under, by its recorded name, where it shows another.
@@ -307,7 +308,7 @@ impl Session {
             looking: None,
             begun: [0; 2],
             kept: BTreeMap::new(),
-            wrongs: BTreeMap::new(),
+            wrongs: Wrongs::default(),
             drawn: true,
             names: BTreeMap::new(),
         };
@@ -1088,6 +1089,11 @@ impl Session {
         self.running.find_errors();
     }
 
+    /// A reader `expects` the errors of group `of`, or does no longer (`Running::expect`).
+    pub fn expect(&mut self, of: GroupKey, expects: bool) {
+        self.running.expect(of.into(), expects);
+    }
+
     /// Whether the search `which` waits for the bytes its next piece reads. The errors don't while
     /// the window, the List or the find reads, which the worker fetches for first.
     pub fn search_waits(&self, which: SearchFor) -> bool {
@@ -1151,7 +1157,8 @@ impl Session {
     /// Rows `rows` of the search `which`, in order of time: each an item as `list` gives one, with
     /// the place of its `analysis`, or a `note` by its place among those the find was given. Those
     /// that `narrowed` leaves, `total` in all, and which `row` the item `at` is. `groups` are what a
-    /// view may narrow them to, each with its count of all there are (`Search::groups`), and
+    /// view may narrow them to, each with its count of all there are, and whether a reader
+    /// expects those errors, so that no row has them (`Search::groups`), and
     /// `stretch` what the rows' small traces cover, `[before, length]` (`Search::stretch`). `line`
     /// is what stands over a find's rows. Null where there is no such search.
     pub fn found(
@@ -1192,7 +1199,7 @@ impl Session {
         });
         let groups = s.groups().iter();
         let groups: Vec<Json> = groups
-            .map(|g| json!({"of": GroupKey::from(&g.of), "count": g.count}))
+            .map(|g| json!({"of": GroupKey::from(&g.of), "count": g.count, "expected": g.expected}))
             .collect();
         let line = (which == SearchFor::Find).then(|| r.find_line(shown.len()));
         let page = json!({
@@ -1274,7 +1281,6 @@ impl Session {
         // What the last answer laid, of the analyses still bound.
         let bound = |id: &AnalysisId| r.lanes.iter().any(|l| l.id == *id);
         self.kept.retain(|id, _| bound(id));
-        self.wrongs.retain(|id, _| bound(id));
         let (kept, wrongs, drawn) = (&mut self.kept, &mut self.wrongs, self.drawn);
         let tb = r.recording.timebase();
         let per = (w.end - w.start) as f64 / f64::from(asked.width);
@@ -1318,7 +1324,7 @@ impl Session {
                 let drawing = Drawing {
                     lane,
                     items: src.items,
-                    wrong: wrongs_of(wrongs, lane, src.store),
+                    wrong: wrongs.of(r, k, src.store),
                     settled: src.settled,
                     provisional: src.provisional,
                     tb,
@@ -2249,25 +2255,6 @@ fn bound(
         Some(aliases.to_vec()),
         with.generators.clone(),
     )
-}
-
-/// What `lane`'s errors in `store` happened to on the row that stands for it, read again only once
-/// the store changed.
-fn wrongs_of<'w>(
-    all: &'w mut BTreeMap<AnalysisId, (Revision, Wrong)>,
-    lane: &Lane,
-    store: &Store,
-) -> &'w Wrong {
-    let now = store.revision();
-    let read = || match lane.schema.kinds.iter().any(|k| k.error) {
-        true => wrong(&lane.schema, store.items(), lane.schema.lead),
-        false => Wrong::default(),
-    };
-    let (seen, wrong) = all.entry(lane.id).or_insert_with(|| (now, read()));
-    if *seen != now {
-        (*seen, *wrong) = (now, read());
-    }
-    wrong
 }
 
 /// What an answer writes one analysis's items with.
