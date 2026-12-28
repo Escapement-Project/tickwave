@@ -224,6 +224,26 @@ test.describe("what a citation or an error brings up", () => {
     expect(await names()).toBe("SCL; SDA; SMBus, messages; 1 more, I2C; TX");
   });
 
+  test("the card is whole in sight though errors come, and rows with them, while the page is on its way to it", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
+    const view = await open(page, `src=${NAKS}&${FAR}`);
+    const clock = '[[decode]]\nid = "beat"\ndecoder = "clock"\nversion = 1\ninputs = { clock = "TX" }\n';
+    await view.evaluate((v, r) => Object.assign(v, { recipe: r, selectedItem: "beat/session/2034722" }), clock);
+    await expect(details(view)).toBeVisible();
+    await risen(view);
+    await settled(view);
+    await view.evaluate((v) => scrollTo({ top: scrollY + v.getBoundingClientRect().top - 560, behavior: "instant" }));
+    await view.evaluate(async (v, r) => {
+      // An annotation the view doesn't have leaves the card as it is.
+      void (v as unknown as { reveal(id: string): Promise<void> }).reveal("none");
+      await new Promise((f) => setTimeout(f, 60));
+      (v as unknown as Viewer).recipe = r;
+    }, `${clock}\n${BUS}`);
+    await expect(view.locator('[part~="errors-button"]')).toBeVisible({ timeout: 20_000 });
+    await expect(details(view)).toBeVisible();
+    await inSight(view);
+  });
+
   test("its heading is whole, however long", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 900 });
     const view = await open(page, `src=${IDENTIFY}`);
@@ -375,6 +395,22 @@ test.describe("the line of its axis", () => {
     // Over the axis, and none of it on it.
     const [low, axis] = await view.evaluate((v) => [v.shadowRoot!.querySelector(".corner")!.getBoundingClientRect().bottom, v.shadowRoot!.querySelector(".plot")!.getBoundingClientRect().top]);
     expect(low).toBeLessThanOrEqual(axis + 0.5);
+  });
+
+  test("on a phone, errors found while a card is open leave its rows and the card where they are", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 700 });
+    const view = await open(page, `src=${NAKS}&style=${encodeURIComponent("margin-block: 200px 1500px")}`);
+    const clock = '[[decode]]\nid = "beat"\ndecoder = "clock"\nversion = 1\ninputs = { clock = "TX" }\n';
+    await view.evaluate((v, r) => Object.assign(v, { recipe: r, selectedItem: "beat/session/2034722" }), clock);
+    await expect(details(view)).toBeVisible();
+    await risen(view);
+    await settled(view);
+    await expect(moves(view)).toBeHidden();
+    const was = await laid(view);
+    await view.evaluate((v, r) => void ((v as unknown as Viewer).recipe = r), `${clock}\n${BUS}`);
+    await expect(errors(view)).toBeVisible({ timeout: 20_000 });
+    await settled(view);
+    expect((await laid(view)).rows).toBeCloseTo(was.rows, 0);
   });
 
   test("on a phone, errors found bring it without scrolling the page, unless it comes in past the screen's top", async ({ page }) => {
