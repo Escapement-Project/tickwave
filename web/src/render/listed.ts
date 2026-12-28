@@ -169,7 +169,8 @@ export function drawNames(d: DrawNames): ReadonlySet<string> {
     const base = line.top + nameMiddle(line, list.band, under) + 4.5;
     const x = nameX(line);
     const reading = d.readings.get(line.id) ?? 0;
-    const end = nameEnd(line, list, d.width, d.scale(line)) - (reading > 0 ? reading + GAP : 0);
+    // The reading stands over the scale's room, between the values at the row's top and bottom.
+    const end = Math.min(nameEnd(line, list, d.width, d.scale(line)), nameEnd(line, list, d.width, 0) - (reading > 0 ? reading + GAP : 0));
     ctx.font = nameFont;
     const measure = (s: string) => d.measure(s, nameFont);
     const name = elide(line.name, end - x, measure, 1);

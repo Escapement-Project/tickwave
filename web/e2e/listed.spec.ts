@@ -227,26 +227,27 @@ test("each row reads at the pointer, a channel its level and a decoder its item,
   expect(["low", "high"]).toContain(await readingOf(view, "SWCLK"));
 });
 
-test("a name its column can't hold is cut, and cut before a figure, with the whole of it on hover", async ({ page }) => {
+test("a name its column can't hold is cut, clear of a figure beside it, with the whole of it on hover", async ({ page }) => {
   await page.addInitScript(() => {
-    const w = window as unknown as { names: string[] };
+    const w = window as unknown as { names: { text: string; end: number }[] };
     w.names = [];
     const fill = CanvasRenderingContext2D.prototype.fillText;
     CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, ...rest: number[]) {
-      if (text.startsWith("T")) w.names.push(text);
+      if (text.startsWith("T")) w.names.push({ text, end: rest[0] + this.measureText(text).width });
       return (fill as (...a: unknown[]) => void).call(this, text, ...rest);
     };
   });
-  const view = await open(page, "src=fixtures/energy.tickwave&wheel=zoom&window=1000000%201020000");
-  const whole = "The supply of the board, over its shunt";
-  await view.evaluate((v, name) => void ((v as unknown as { names: object }).names = { V: name }), whole);
-  const drawn = () => page.evaluate(() => (window as unknown as { names: string[] }).names.at(-1) ?? "");
-  await expect.poll(drawn).toMatch(/^T.*…$/);
-  const [cut, middle] = [await drawn(), await rowMiddle(view, whole)];
+  const view = await open(page, "src=fixtures/identify-swd.tickwave&wheel=zoom");
+  const whole = "The clock of the debug port, from the probe";
+  await view.evaluate((v, name) => void ((v as unknown as { names: object }).names = { SWCLK: name }), whole);
+  const drawn = () => page.evaluate(() => (window as unknown as { names: { text: string; end: number }[] }).names.at(-1) ?? { text: "", end: 0 });
+  await expect.poll(async () => (await drawn()).text).toMatch(/^T.*…$/);
+  const middle = await rowMiddle(view, whole);
   const box = (await view.locator(".plot").boundingBox())!;
   await page.mouse.move(box.x + box.width * 0.6, box.y + middle);
-  await expect.poll(() => readingOf(view, whole)).toMatch(/\d\sV/);
-  await expect.poll(async () => (await drawn()).length).toBeLessThan(cut.length);
+  await expect.poll(() => readingOf(view, whole)).toMatch(/^(low|high)$/);
+  const reading = (await view.locator(".row-reading").filter({ hasText: /low|high/ }).first().boundingBox())!;
+  await expect.poll(async () => (await drawn()).end).toBeLessThanOrEqual(reading.x - box.x - 8);
   // The figure is whole.
   const fits = await view.evaluate((v) => [...v.shadowRoot!.querySelectorAll<HTMLElement>(".row-reading")].every((r) => r.scrollWidth <= r.clientWidth + 1));
   expect(fits).toBe(true);
