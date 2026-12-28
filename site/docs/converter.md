@@ -1038,10 +1038,11 @@ The recording stays as it is, and the new one has the notes and the decoders in 
 takes the stretch that a note covers, and `--at 377.1ms --around -20us..60us` takes what's around a
 moment.
 
-Time starts at 0 again, and the notes move along with the edges they mark. Whatever a page cites, such as
-`swd/read/377094557`, keeps its name in the new recording. A transfer that the cut goes through isn't
-decoded any more, and neither is what came of one before it, such as the start of a session. If the
-recording had [its decode written into it](#writing-the-decode-into-the-recording), write it again.
+Time starts at 0 again, and the notes move along with the edges they mark. Whatever a page cites, such
+as `swd/read/377094557`, keeps its name in the new recording. A transfer that the cut goes through isn't
+decoded any more. A session that it goes through starts at the cut instead, with only the transfers that
+are left, so that one has another name. If the recording had [its decode written into
+it](#writing-the-decode-into-the-recording), write it again.
 
 The new recording says which part it holds, so you can check it against the whole one:
 
