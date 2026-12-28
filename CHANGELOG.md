@@ -317,6 +317,11 @@ channel's own row has. Chips narrow the list by kind, or errors by what they say
 it to what's on screen. What you select shows beside the list. What a UART or a memory read says is there
 as lines, or as one text.
 
+What you select in the native viewer opens as a card too. Its parts are laid out in order, joined to their
+place on the plot. Under them is what the wires, the analog channels and the other decoders did at the same
+moment. From the card you step to the next item, put A and B on its ends, or pin it beside the one you
+select next. Right-click its heading to copy it, save it as text or note it.
+
 `/` finds anything: something decoded, a note or a channel, or a time you type, such as `260.3 ms`. N and P
 go to the next row of the open list and the one before. The rows of the list are marked on the strip
 over the time axis.
@@ -340,6 +345,8 @@ nothing to decode. The buttons and the filtered list that were in `panel` are in
 draws a dialog, and `Palette` has a `backdrop` and a `title`. `Decode::analyses`, `Decode::settings`,
 `DecodeState::edit_decoder` and `DecodeState::take_picked` are for a list of decoders of a host's own.
 `Graph::round_rows` says how much of a graph's height isn't its rows', and `Shown::rows` where each row is.
+The menu of the selected item is yours to open from `DecodeState::take_menu`, with `DecodeState::item_text`
+and `DecodeState::frame_item` for its entries, and `Asks::measure` and `Asks::note_item` are what its card asks.
 
 In the native viewer, a scale's label no longer covers its channel's name, and a selected item's long
 value wraps inside the shelf.

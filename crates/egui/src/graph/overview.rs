@@ -586,7 +586,7 @@ impl<'a> Graph<'a> {
         self.paint_moving(&inside, lies, strip, ticks);
         let grown = mix(p.surface, page, 0.82);
         if self.grips {
-            curves(painter, lens, lane, layout.plot.x_range(), (grown, p.rule));
+            painter.extend(curves(lens, lane, layout.plot.x_range(), (grown, p.rule)));
         }
         let edge = Stroke::new(EDGE, if whole { p.rule } else { p.ink });
         let raised = Rect::from_x_y_ranges(lens, strip.y_range());
@@ -900,14 +900,12 @@ fn ground(strip: Rect, p: &Palette) -> Vec<Shape> {
 
 /// From the ends of the lens, `lens`, down `lane` to the ends of `plot`: the ground between two
 /// curves, and the curves in `rule`.
-fn curves(
-    painter: &egui::Painter,
+pub(crate) fn curves(
     lens: Rangef,
     lane: Rect,
     plot: Rangef,
-    inks: (Color32, Color32),
-) {
-    let (fill, rule) = inks;
+    (fill, rule): (Color32, Color32),
+) -> Vec<Shape> {
     let (top, h) = (lane.top(), lane.height());
     let curve = |from: f32, to: f32| CubicBezierShape {
         points: [
@@ -934,13 +932,11 @@ fn curves(
             mesh.add_triangle(i - 1, i, i + 1);
         }
     }
-    painter.add(Shape::mesh(mesh));
     // At the whole recording there is nothing to join.
-    painter.extend(
-        (ends.into_iter())
-            .filter(|c| (c.points[0].x - c.points[3].x).abs() > 0.5)
-            .map(Shape::CubicBezier),
-    );
+    let apart = |c: &CubicBezierShape| (c.points[0].x - c.points[3].x).abs() > 0.5;
+    (std::iter::once(Shape::mesh(mesh)))
+        .chain((ends.into_iter()).filter(apart).map(Shape::CubicBezier))
+        .collect()
 }
 
 /// An icon's lines, in a box of 16 by 16.

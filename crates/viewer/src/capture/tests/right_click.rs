@@ -156,6 +156,8 @@ fn a_decoded_items_menu_copies_its_value_and_citation() {
         value,
         "Copy its value",
         "Copy its citation",
+        "Copy as text",
+        "Zoom to it",
         "Note this…",
         "Copy for a page",
     ];
@@ -172,6 +174,79 @@ fn a_decoded_items_menu_copies_its_value_and_citation() {
     assert_eq!(words(&menu), entries);
     assert_eq!(scene.chosen(&menu, "Copy its citation"), [citation]);
     assert_eq!(scene.state.window, shown);
+}
+
+/// The heading of an item's card has the item's menu, with what the card says as text and the zoom
+/// to its ends. Measure on the card puts A and B there, and pressed again takes them away; Note
+/// starts one about it.
+#[test]
+fn a_card_has_its_items_menu_and_puts_the_cursors_on_its_ends() {
+    let (_dir, mut scene) = decoded();
+    let on = scene.on_track("SWD");
+    let menu = scene.right_clicked(on);
+    let of_its_box = words(&menu).join("\n");
+    scene.whole(vec![pressed(egui::Key::Escape)]);
+    scene.click(on);
+    scene.quiet();
+    let on_card = |scene: &mut Scene, role, starts: &str| {
+        let nodes = scene.seen().0;
+        let mut of = nodes.iter().filter(|n| n.role == role);
+        let node = of.find(|n| n.label.starts_with(starts));
+        node.unwrap_or_else(|| panic!("{starts}")).rect.center()
+    };
+    use egui::accesskit::Role;
+    let at = on_card(&mut scene, Role::Heading, "Read DP");
+    let menu = scene.right_clicked(at);
+    assert_eq!(words(&menu).join("\n"), of_its_box);
+    let text = scene.chosen(&menu, "Copy as text").join("");
+    for said in ["Read DP 0x00: OK, 0x6BA02477", "377.094557", "0xA5"] {
+        assert!(text.contains(said), "{said} in {text}");
+    }
+    let menu = scene.right_clicked(at);
+    scene.chosen(&menu, "Zoom to it");
+    let ends = 377_094_557..377_140_560;
+    let zoomed = |s: &Scene| matches!(&s.state.window, Window::At(w) if w.start <= ends.start && ends.end <= w.end);
+    scene.until("zoomed to", zoomed);
+    for cursors in [[Some(ends.start), Some(ends.end)], [None; 2]] {
+        let measure = on_card(&mut scene, Role::Button, "Measure");
+        scene.click(measure);
+        assert_eq!(scene.cursors.resolved_ticks(), cursors);
+    }
+    scene.press("Note");
+    scene.until("the sidecar read", |s| {
+        s.annotating.editing.document().is_some()
+    });
+    assert_eq!(scene.title(), "New annotation");
+    assert_eq!(scene.typed("Start"), "377.094557 ms");
+    assert_eq!(scene.typed("End"), "377.140560 ms");
+}
+
+/// The notes that start and end within an item are on its card, and a press opens one; the card of
+/// the item after it has none of them.
+#[test]
+fn a_card_names_the_notes_on_its_item() {
+    let (_dir, mut scene) = decoded();
+    let on = scene.on_track("SWD");
+    scene.click(on);
+    scene.quiet();
+    let named = |scene: &mut Scene| {
+        let nodes = scene.seen().0;
+        let shelf = (nodes.iter().find(|n| n.label == "Height of the shelf")).expect("a shelf");
+        let mut below = nodes.iter().filter(|n| n.rect.top() > shelf.rect.bottom());
+        below
+            .find(|n| n.label == "The <ack> & what follows")
+            .map(|n| n.rect.center())
+    };
+    let note = named(&mut scene).expect("its note");
+    scene.press("Next transfer");
+    scene.quiet();
+    assert_eq!(named(&mut scene), None);
+    scene.press("Previous transfer");
+    scene.quiet();
+    scene.click(note);
+    scene.quiet();
+    let selected = scene.navigating.navigation.selected_id();
+    assert_eq!(selected.as_deref(), Some("ack"));
 }
 
 /// Note this… on a decoded item opens Edit, which reads the sidecar first, on a new annotation over

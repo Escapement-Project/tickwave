@@ -52,7 +52,7 @@ impl Capture {
         if let Some((decode, state)) = &mut decode {
             shelf = shelf.decoded(decode, state);
         }
-        let asks = (shelf.names(&names).notes(notes))
+        let asks = (shelf.names(&names).notes(notes).measures(true))
             .marked(self.state.selection.clone(), cursors)
             .show(ui, room);
         (self.shelf, self.decoding.decode) = (state, decode);
@@ -111,6 +111,19 @@ impl Capture {
         }
         if asks.new_note {
             self.new_note(ctx);
+        }
+        if asks.note_item {
+            self.note_selected(ctx);
+        }
+        if let Some(span) = asks.measure {
+            let ends = [span.start, span.end];
+            if self.cursors.resolved_ticks() == ends.map(Some) {
+                self.cursors.clear();
+            } else {
+                self.cursors.place_a_at(span.start);
+                self.cursors.place_b_at(span.end);
+            }
+            ctx.request_repaint();
         }
         if let Some(at) = asks.notes_menu {
             self.right_click.ask(at, On::LeftOut);

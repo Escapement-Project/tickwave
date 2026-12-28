@@ -7,11 +7,16 @@
 
 use std::ops::Range;
 
-use escapement_tickwave_decode::{Id, Item, Schema, Span, Store};
+use escapement_tickwave_decode::{Id, Item, Revision, Schema, Span, Store};
 use escapement_tickwave_present::selected::{self, Panelled, Selected};
 use escapement_tickwave_present::{self as present, Found, Index, Labels, READ_AT_MOST};
 use escapement_tickwave_view::format::mapping::Mapping;
-use escapement_tickwave_view::format::model::Ratio;
+
+use super::about::{About, Of, ReadAs};
+
+/// How long an item is selected before what lies further around it is decoded, in seconds: not as
+/// a reader steps through many.
+const REST: f64 = 0.15;
 
 /// One analysis as a frame reads it: its id, which its items' citations name it by, its name, its
 /// schema, the labels its row draws it with, the store of the window's items, the analysis it is
@@ -50,8 +55,12 @@ pub struct Chosen {
     /// A change of the decoders or the moves left no item where the one selected was: the shelf
     /// says so until another is selected.
     pub(crate) gone: bool,
-    /// Each analysis's store as read, by its place.
+    /// Since when, by the frames' clock, the selected item has been, and whether what lies around
+    /// it was asked for.
+    since: Option<((usize, Id), f64, bool)>,
+    /// Each analysis's store as read, by its place, and as of what change.
     indexes: Vec<Index>,
+    seen: Vec<Revision>,
     /// The frame it last read them in: a frame of several passes reads once.
     read_at: Option<u64>,
 }
@@ -62,6 +71,7 @@ pub(crate) struct KeptItem {
     pub at: (usize, Id),
     pub item: Item,
     pub sel: Selected,
+    pub about: About,
 }
 
 impl Chosen {
@@ -72,6 +82,30 @@ impl Chosen {
 
     pub(crate) fn shown(&self) -> Option<&KeptItem> {
         self.kept.as_ref()
+    }
+
+    /// The stretch to decode around the item selected, for what a card says of it that the
+    /// window's decode doesn't hold: once, when it has been selected for `REST`, for which a frame
+    /// is asked, and only while `window` shows some of that stretch.
+    pub(crate) fn lacks(&mut self, ctx: &egui::Context, window: &Range<i64>) -> Option<Range<i64>> {
+        let at = self.selected?;
+        let now = ctx.input(|i| i.time);
+        if self.since.is_none_or(|(of, ..)| of != at) {
+            self.since = Some((at, now, false));
+        }
+        let (_, since, asked) = self.since.as_mut().filter(|(.., asked)| !asked)?;
+        let kept = self.kept.as_ref().filter(|k| k.at == at)?;
+        let reach = kept.about.moment.as_ref()?.lacks()?;
+        if reach.end <= window.start || window.end <= reach.start {
+            return None;
+        }
+        let left = *since + REST - now;
+        if left > 0.0 {
+            ctx.request_repaint_after_secs(left as f32);
+            return None;
+        }
+        *asked = true;
+        Some(reach.clone())
     }
 
     /// The items of `id`'s kind just before and after it, as read of analysis `a`'s store
@@ -97,9 +131,9 @@ impl Chosen {
     /// that leaves this frame, none where it has read them already, and whether a store is left to
     /// read.
     pub(crate) fn read(&mut self, frame: u64, analyses: &[Analysis<'_>]) -> (usize, bool) {
-        let behind = |indexes: &[Index]| indexes.iter().any(|i| !i.current());
-        if self.read_at == Some(frame) {
-            return (0, behind(&self.indexes));
+        // Decoders bound between two passes of a frame have no index yet.
+        if self.read_at == Some(frame) && self.indexes.len() == analyses.len() {
+            return (0, self.behind(analyses));
         }
         self.read_at = Some(frame);
         let n = analyses.len();
@@ -118,44 +152,70 @@ impl Chosen {
                 left -= index.step(an.store, an.schema, an.reads.is_some(), left);
             }
         }
-        (left, behind(&self.indexes))
+        self.seen = analyses.iter().map(|an| an.store.revision()).collect();
+        (left, self.behind(analyses))
     }
 
-    /// Keeps the selected item as the window's decode holds it, `held`, whose end is not yet known
-    /// where `provisional`.
-    pub(crate) fn keep(
-        &mut self,
-        analyses: &[Analysis<'_>],
-        held: Option<&Item>,
-        timebase: Ratio,
-        provisional: bool,
-    ) {
-        let Some(at @ (a, _)) = self.selected else {
+    /// Whether a store holds what its index doesn't: not read through yet, or changed between two
+    /// passes of a frame.
+    fn behind(&self, analyses: &[Analysis<'_>]) -> bool {
+        let now = analyses.iter().map(|an| an.store.revision());
+        self.indexes.iter().any(|i| !i.current()) || !now.eq(self.seen.iter().copied())
+    }
+
+    /// Keeps the selected item as the window's decode holds it, `held`, read again once that has
+    /// more to say of it.
+    pub(crate) fn keep(&mut self, analyses: &[Analysis<'_>], held: Option<&Item>, of: &Of<'_>) {
+        let Some(at @ (a, id)) = self.selected else {
             self.kept = None;
             return;
         };
         self.gone = false;
-        if let Some(item) = held {
-            let reads = analyses.iter().map(|a| a.reads);
-            let found = Found::of(&self.indexes, reads, at);
-            let panelled: Vec<Panelled<'_>> = (analyses.iter())
-                .map(|an| Panelled {
-                    id: an.id,
-                    name: an.name,
-                    schema: an.schema,
-                    labels: an.labels,
-                    items: an.store.items(),
-                    reads: an.reads,
-                    map: an.map,
-                })
-                .collect();
-            let mut sel = selected::selected(&panelled, &found, a, item, timebase);
-            if present::unknown_end(item, provisional) {
-                sel.status = present::END_UNKNOWN.to_owned();
-            }
-            let item = item.clone();
-            self.kept = Some(KeptItem { at, item, sel });
-        }
         self.kept.take_if(|k| k.at != at);
+        let Some(item) = held else { return };
+        let read = ReadAs::of(of, a, &self.seen);
+        let reading = self.behind(analyses);
+        let stands = |k: &KeptItem| !reading && !k.sel.reading && *k.about.read_as() == read;
+        if !self.kept.as_ref().is_some_and(stands) {
+            let was = self.kept.take().map(|k| k.about);
+            self.kept = Some(self.read_item(analyses, (at, item), of, (read, was)));
+        }
+        if let Some(kept) = &mut self.kept {
+            kept.about.counted(of, a, id);
+        }
+    }
+
+    fn read_item(
+        &self,
+        analyses: &[Analysis<'_>],
+        (at, item): ((usize, Id), &Item),
+        of: &Of<'_>,
+        (read, was): (ReadAs, Option<About>),
+    ) -> KeptItem {
+        let (a, _) = at;
+        let reads = analyses.iter().map(|a| a.reads);
+        let found = Found::of(&self.indexes, reads, at);
+        let panelled: Vec<Panelled<'_>> = (analyses.iter())
+            .map(|an| Panelled {
+                id: an.id,
+                name: an.name,
+                schema: an.schema,
+                labels: an.labels,
+                items: an.store.items(),
+                reads: an.reads,
+                map: an.map,
+            })
+            .collect();
+        let timebase = of.r.recording.timebase();
+        let mut sel = selected::selected(&panelled, &found, a, item, timebase);
+        if present::unknown_end(item, of.r.source(a, of.window).provisional) {
+            sel.status = present::END_UNKNOWN.to_owned();
+        }
+        KeptItem {
+            at,
+            item: item.clone(),
+            sel,
+            about: About::read(of, (&panelled, a, item), read, was),
+        }
     }
 }

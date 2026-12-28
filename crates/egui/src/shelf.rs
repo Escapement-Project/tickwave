@@ -18,10 +18,10 @@
 //! What it draws only reads its state: what the reader does is an `Act`, done once all is drawn.
 
 mod act;
+mod card;
 mod foot;
 mod head;
 mod icons;
-mod item;
 mod list;
 mod long;
 mod rows;
@@ -32,27 +32,31 @@ mod trace;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use egui::layers::ShapeIdx;
 use egui::{
-    Align, CursorIcon, EventFilter, Id, Key, Layout, Popup, Pos2, Rect, Response, Sense, Stroke,
-    Ui, UiBuilder, pos2, vec2,
+    Align, CursorIcon, EventFilter, Id, Key, Layout, Popup, Pos2, Rect, Response, Sense, Shape,
+    Stroke, Ui, UiBuilder, pos2, vec2,
 };
 use escapement_tickwave_decode::recipe::Recipe;
-use escapement_tickwave_decode::{KindId, Span};
+use escapement_tickwave_decode::{Id as ItemId, KindId, Span};
 use escapement_tickwave_present::decoding::{Common, Entry, Group, Opens, Running, SearchFor};
 use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::{self as present, Index};
+use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
 
-use crate::decode::{Analysis, Around, Chosen, Decode, DecodeState};
+use crate::decode::{Analysis, Around, Chosen, Decode, DecodeState, KeptItem};
 use crate::graph::Shown;
 use crate::grip;
 use crate::keyboard::keyboard_last;
 use crate::keys::{self, KEYS, Press};
 use crate::palette::Palette;
 use crate::rows::ROW_STEP;
+use crate::track::decoder_roles;
 use crate::viewer::{Facts, Viewer};
 
 use act::Act;
+use card::{Beam, Card, How};
 use list::View;
 
 pub(crate) use rows::Told;
@@ -74,6 +78,9 @@ const LIST: f32 = 0.47;
 const DOUBLE: f64 = 0.3;
 /// The room at the right of what is selected for what shuts it.
 const SHUTS: f32 = 34.0;
+/// The least width of each of two cards, and of a list beside them.
+const CARD: f32 = 300.0;
+const LISTED: f32 = 280.0;
 
 /// What a shelf lists.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -156,9 +163,45 @@ struct Sought {
     notes: Vec<usize>,
 }
 
+/// An item whose card stays beside the next one's.
+struct Pinned {
+    kept: KeptItem,
+    /// The ids of the analyses it was read among, by their places.
+    analyses: Vec<String>,
+}
+
+impl Pinned {
+    fn ids(r: &Running) -> Vec<String> {
+        (r.lanes.iter())
+            .map(|lane| r.host.name(lane.id).to_owned())
+            .collect()
+    }
+
+    /// It among `r`'s analyses, where they are bound otherwise than it was read: none where its
+    /// own is gone. What it says of the others is of those there were, and goes.
+    fn among(mut self, r: &Running) -> Option<Self> {
+        let is = |(lane, id): (_, &String)| r.host.name(lane) == id;
+        let lanes = r.lanes.iter().map(|lane| lane.id);
+        if lanes.len() == self.analyses.len() && lanes.zip(&self.analyses).all(is) {
+            return Some(self);
+        }
+        let analyses = Self::ids(r);
+        let id = &self.analyses[self.kept.at.0];
+        self.kept.at.0 = analyses.iter().position(|now| now == id)?;
+        self.kept.about.moment = None;
+        self.kept.sel.readers.clear();
+        for link in &mut self.kept.sel.links {
+            link.target = None;
+        }
+        self.analyses = analyses;
+        Some(self)
+    }
+}
+
 /// Text to save after the shelf has drawn, and the name it offers: a list's rows as
 /// `<analysis id>.tsv`, the lines as `<analysis id>.txt` (`<analysis id>-<kind>.txt` where it has
-/// more than one kind of text), the selected item as `<analysis id>-item.txt`.
+/// more than one kind of text), the selected item, which `DecodeState::item_text` gives, as
+/// `<analysis id>-item.txt`.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Export {
@@ -205,6 +248,13 @@ pub struct ShelfState {
     /// The reader has gone to an item by other ways than its row on the plot, which is to come into
     /// sight: with whether the host has been asked for it once.
     goes: Option<bool>,
+    /// The item whose card stays beside the next one's.
+    pinned: Option<Pinned>,
+    /// How the card of the selected item was last drawn, and the one that stays beside it.
+    cards: [card::View; 2],
+    stays: Stays,
+    /// The place of what is selected in the open list, and how many rows that has.
+    listed: Option<(usize, usize)>,
     /// How the text last counted reads.
     bytes: text::Counted,
     long: long::Dragged,
@@ -214,6 +264,30 @@ pub struct ShelfState {
     focus_in: bool,
     exports: bool,
     export: Option<Export>,
+}
+
+/// What keeps the shelf as tall as it is while the reader steps from item to item, so that they
+/// can press again without looking where the arrow went.
+#[derive(Default)]
+struct Stays {
+    /// The item whose card stood last.
+    item: Option<(usize, ItemId)>,
+    /// A step was the last the reader did.
+    stepped: bool,
+    /// That item came by a step.
+    by_step: bool,
+}
+
+impl Stays {
+    /// Takes in what the frame has: whether the reader `did` something, or stepped, and the item
+    /// whose card stands.
+    fn take(&mut self, (did, stepped): (bool, bool), item: Option<(usize, ItemId)>) {
+        self.stepped = stepped || self.stepped && !did;
+        if item.is_some() && item != self.item {
+            self.by_step = self.stepped && self.item.is_some();
+            self.item = item;
+        }
+    }
 }
 
 /// Where the open list's rows start on the axis, for the strip's top, and what they were read for.
@@ -247,6 +321,7 @@ impl ShelfState {
         }
         if !self.shows() {
             self.needs = 0.0;
+            self.stays = Stays::default();
         }
         if list == Some(List::Find) {
             self.find.focus = true;
@@ -323,6 +398,7 @@ impl ShelfState {
     fn stand(&mut self, what: Stands) {
         if !self.shows() {
             self.needs = 0.0;
+            self.stays = Stays::default();
         }
         (self.stands, self.in_front) = (Some(what), true);
     }
@@ -330,6 +406,16 @@ impl ShelfState {
     /// Offers to save what is listed as a file, for a host that can: it reads `take_export`.
     pub fn enable_export(&mut self, enabled: bool) {
         self.exports = enabled;
+    }
+
+    /// Offers `export` as what it lists, for a menu of the host's: whether files are saved at all
+    /// is `exports`.
+    pub fn save(&mut self, export: Export) {
+        self.export = Some(export);
+    }
+
+    pub fn exports(&self) -> bool {
+        self.exports
     }
 
     pub fn take_export(&mut self) -> Option<Export> {
@@ -433,6 +519,10 @@ pub struct Asks {
     pub note_moves: Option<(usize, bool)>,
     /// A new note.
     pub new_note: bool,
+    /// A note about the item selected.
+    pub note_item: bool,
+    /// The cursors on the ends of this span, or away where they are there (`Shelf::measures`).
+    pub measure: Option<Range<i64>>,
     /// The menu of what else there is to say of the notes, and where.
     pub notes_menu: Option<Pos2>,
     /// What stood at the right was shut: the host's note, with it.
@@ -474,6 +564,8 @@ struct Scene<'a> {
     /// Whether previous, then next, may look past the window from the selected item.
     beyond: [bool; 2],
     exports: bool,
+    /// The roles the graph draws its wires in: the recording's, then the decoders'.
+    roles: Vec<Role>,
 }
 
 impl Scene<'_> {
@@ -502,6 +594,7 @@ pub struct Shelf<'a> {
     notes: Notes<'a>,
     selection: Option<Range<i64>>,
     cursors: Option<Range<i64>>,
+    measures: bool,
 }
 
 /// What the pointer rests on in the shelf, and what was asked in it.
@@ -531,6 +624,7 @@ impl<'a> Shelf<'a> {
             notes: Notes::default(),
             selection: None,
             cursors: None,
+            measures: false,
         }
     }
 
@@ -555,6 +649,12 @@ impl<'a> Shelf<'a> {
     pub fn marked(mut self, selection: Option<Range<i64>>, cursors: Option<Range<i64>>) -> Self {
         let apart = |s: &Range<i64>| s.end > s.start;
         (self.selection, self.cursors) = (selection.filter(apart), cursors.filter(apart));
+        self
+    }
+
+    /// The host can put its cursors on the ends of what is selected (`Asks::measure`).
+    pub fn measures(mut self, on: bool) -> Self {
+        self.measures = on;
         self
     }
 
@@ -594,17 +694,25 @@ impl<'a> Shelf<'a> {
             self.state,
             &mut did,
         );
-        if self.state.shows() && room.shelf.height() > 0.0 {
-            asks.resized = self.edge(ui, room);
-        }
+        let shows = self.state.shows() && room.shelf.height() > 0.0;
+        let edge = shows.then(|| self.edge(ui, room));
+        // Under all the shelf holds, but known only once that is drawn.
+        let under = ui.painter().add(Shape::Noop);
         let needed = self.state.needs;
-        self.parts(
+        let beam = self.parts(
             ui,
             (room.shelf, &entries),
             held,
             step,
             (&mut did, &mut asks),
         );
+        if let Some(beam) = beam {
+            self.join(ui, room, (under, &beam));
+        }
+        if let Some((resized, lit)) = edge {
+            asks.resized = resized;
+            self.bar(ui, room.shelf, lit);
+        }
         self.act(ui, bound.map(|(r, _)| r), did, &mut asks);
         asks.item = self.brings(needed);
         if works && let Some(decode) = decode {
@@ -749,10 +857,14 @@ impl<'a> Shelf<'a> {
         if gone {
             self.state.over = Over::All;
         }
+        if let Some(r) = r {
+            self.state.pinned = self.state.pinned.take().and_then(|p| p.among(r));
+        }
         if let Some((_, state)) = &self.decoded
             && state.chosen.selected.is_none()
             && !state.chosen.gone
             && self.state.stands == Some(Stands::Item)
+            && self.state.pinned.is_none()
         {
             self.state.stands = None;
         }
@@ -786,25 +898,37 @@ impl<'a> Shelf<'a> {
         }
     }
 
+    /// The card's arrows to the one before and the next.
+    fn arrows(&self) -> [Id; 2] {
+        [false, true].map(|next| self.plot.with(("the card's step", next)))
+    }
+
+    /// Whether letters are keys now, not typed into a field or taken by a menu or a dialog.
+    fn letters(ctx: &egui::Context) -> bool {
+        !(ctx.text_edit_focused()
+            || Popup::is_any_open(ctx)
+            || ctx.memory(|m| m.top_modal_layer().is_some()))
+    }
+
     /// The keys that work wherever the focus is but in a field: `/` opens the find, and N and P go
-    /// to the next row or item and the one before, which is what they give.
+    /// to the next row or item and the one before, which is what they give, as a card's arrows do.
     fn take_keys(&mut self, ui: &Ui, did: &mut Did) -> Option<bool> {
         let ctx = ui.ctx();
-        let busy = ctx.text_edit_focused()
-            || Popup::is_any_open(ctx)
-            || ctx.memory(|m| m.top_modal_layer().is_some());
-        if busy {
-            return None;
-        }
-        if KEYS.typed(ctx, keys::VIEW).contains(&'/') {
+        // Read before the card is drawn, so that the list goes on in the same pass.
+        let pressed = |id: &Id| ctx.read_response(*id).is_some_and(|r| r.clicked());
+        let arrow = self.arrows().iter().position(pressed).map(|k| k == 1);
+        let may = Self::letters(ctx);
+        if may && KEYS.typed(ctx, keys::VIEW).contains(&'/') {
             did.acts.push(Act::Open(List::Find));
         }
         if !self.state.shows() {
             return None;
         }
-        let step = [(Key::N, true), (Key::P, false)]
-            .into_iter()
-            .find_map(|(key, next)| KEYS.take(ctx, keys::SHELF_ANY, key).then_some(next));
+        let keys = [(Key::N, true), (Key::P, false)];
+        let mut keys = keys.into_iter().filter(|_| may);
+        let step = arrow.or_else(|| {
+            keys.find_map(|(key, next)| KEYS.take(ctx, keys::SHELF_ANY, key).then_some(next))
+        });
         match (step, &self.state.open, self.state.stands) {
             (Some(next), None, Some(Stands::Item)) => did.acts.push(Act::Step(next)),
             (Some(next), None, Some(Stands::Note)) => did.acts.push(Act::NoteStep(next)),
@@ -813,8 +937,9 @@ impl<'a> Shelf<'a> {
         None
     }
 
-    /// The shelf's upper edge, which the pointer drags; whether the reader has just let go of it.
-    fn edge(&mut self, ui: &Ui, room: Room) -> bool {
+    /// The shelf's upper edge, which the pointer drags; whether the reader has just let go of it,
+    /// and whether its bar is lit.
+    fn edge(&mut self, ui: &Ui, room: Room) -> (bool, bool) {
         let (shelf, left) = (room.shelf, room.above.height() + room.shelf.height());
         let id = ui.unique_id().with("the edge of the shelf");
         let strip = shelf.with_max_y(shelf.top() + EDGE);
@@ -859,13 +984,29 @@ impl<'a> Shelf<'a> {
         let painter = ui.painter();
         painter.rect_filled(shelf, 0.0, ui.visuals().panel_fill);
         painter.hline(shelf.x_range(), shelf.top() + 0.5, Stroke::new(1.0, p.hair));
+        (resized, lit)
+    }
+
+    /// The bar the pointer drags it by, over what the shelf holds.
+    fn bar(&self, ui: &Ui, shelf: Rect, lit: bool) {
         let middle = pos2(shelf.center().x, shelf.top() + EDGE / 2.0);
+        let (p, painter) = (self.palette, ui.painter());
         grip::bar(p, painter, grip::EDGE, middle, false, shelf.width(), lit);
-        resized
+    }
+
+    /// Joins a card's item on the plot to its cells, `under` what else the shelf holds.
+    fn join(&self, ui: &Ui, room: Room, (under, beam): (ShapeIdx, &Beam)) {
+        let (p, top) = (self.palette, room.shelf.top());
+        let shapes = beam.shapes(self.shown, top + 1.0, p);
+        ui.painter().set(under, Shape::Vec(shapes));
+        let plot = ui
+            .painter()
+            .with_clip_rect(ui.clip_rect().intersect(room.above));
+        beam.wash(&plot, self.shown, top, p.wash);
     }
 
     /// The list and what stands beside it, in `room`, over the analyses `held` runs, which the foot
-    /// has among its `entries`.
+    /// has among its `entries`. What joins the card in it to the plot.
     fn parts(
         &mut self,
         ui: &mut Ui,
@@ -873,23 +1014,30 @@ impl<'a> Shelf<'a> {
         held: Option<(&Running, &Recipe)>,
         step: Option<bool>,
         (did, asks): (&mut Did, &mut Asks),
-    ) {
+    ) -> Option<Beam> {
         // A step from the selected item reads around it though no shelf shows.
         let selected = (self.decoded.as_ref())
             .is_some_and(|(_, state)| state.chosen.selected.is_some() || state.chosen.gone);
         if !self.state.shows() && !selected {
             self.state.traces.let_go();
-            return;
+            return None;
         }
         let r = held.map(|(r, _)| r);
         let window = self.shown.window.clone();
         let analyses = r.map_or_else(Vec::new, |r| analyses(r, &window));
         let none = Chosen::default();
+        let arrows = self.arrows();
         let (chosen, around) = match &mut self.decoded {
             Some((_, state)) => {
                 if selected || matches!(self.state.open, Some(List::Decoder(_))) {
                     let asked = self.state.asked.as_mut();
-                    source::read(ui.ctx(), asked, &mut state.chosen, r, (&analyses, &window));
+                    source::read(
+                        ui.ctx(),
+                        asked,
+                        &mut state.chosen,
+                        held,
+                        (&analyses, &window),
+                    );
                 }
                 let around = r.map(|r| state.around(r, &window));
                 (&state.chosen, around.unwrap_or_default())
@@ -918,31 +1066,15 @@ impl<'a> Shelf<'a> {
             session: around.session,
             beyond: around.beyond,
             exports: self.state.exports,
+            roles: roles(facts, r),
         };
-        let shows = self.state.shows() && room.height() > 0.0;
-        let (list, item) = match shows {
-            true => split(self.state, room),
-            false => (None, None),
+        let stands = Standing {
+            shown: self.shown,
+            viewer: self.viewer,
+            arrows,
+            measures: self.measures,
         };
-        let mut needs = 0.0_f32;
-        if let Some(open) = self.state.open.clone() {
-            // Its rows are read for the strip's marks and a step though the item has its place.
-            let at = (list.unwrap_or(Rect::NOTHING), list.is_some());
-            needs = head::list(ui, at, self.state, &scene, (&open, step), did);
-        } else {
-            self.state.traces.let_go();
-        }
-        if let Some((at, alone)) = item {
-            match self.state.stands {
-                Some(Stands::Note) => asks.detail = Some(at.with_max_x(at.right() - SHUTS)),
-                _ => needs = needs.max(item::show(ui, at, alone, &scene, did)),
-            }
-            ends(ui, self.palette, at, list.is_some(), did);
-        }
-        self.state.traces.ask(self.viewer);
-        if shows {
-            self.state.grows(ui.ctx(), needs);
-        }
+        stands.beside(ui, (room, step), self.state, &scene, (did, asks))
     }
 
     /// Escape with the focus in the shelf or the foot, `at`, gives the plot the focus, but where a
@@ -997,23 +1129,189 @@ fn stepped(edge: &Response, now: f32) -> Option<f32> {
         })
 }
 
-/// Where the list goes in the shelf's `room`, and what is selected, with whether it has the list's
-/// place.
-fn split(state: &ShelfState, room: Rect) -> (Option<Rect>, Option<(Rect, bool)>) {
-    let room = room.with_min_y(room.top() + EDGE);
-    match (state.open.is_some(), state.stands.is_some()) {
-        (true, true) if room.width() >= BOTH => {
-            let x = (room.left() + room.width() * LIST).round();
-            (
-                Some(room.with_max_x(x)),
-                Some((room.with_min_x(x + 1.0), false)),
-            )
+/// What stands at the right: the host's note or the card of the item selected, and beside it the
+/// card that was kept.
+struct Standing<'s> {
+    shown: &'s Shown,
+    viewer: &'s Viewer,
+    arrows: [Id; 2],
+    measures: bool,
+}
+
+impl Standing<'_> {
+    /// Draws the open list in `room`, which goes the way `step` says, and what stands beside it.
+    /// What joins that to the plot.
+    fn beside(
+        &self,
+        ui: &mut Ui,
+        (room, step): (Rect, Option<bool>),
+        state: &mut ShelfState,
+        scene: &Scene<'_>,
+        (did, asks): (&mut Did, &mut Asks),
+    ) -> Option<Beam> {
+        let shows = state.shows() && room.height() > 0.0;
+        let did_other = ui.input(|i| i.pointer.any_pressed());
+        let stood = scene.chosen.shown().map(|kept| kept.at);
+        let stepped = step.is_some() || did.acts.iter().any(|act| matches!(act, Act::Step(_)));
+        (state.stays).take((did_other, stepped), stood);
+        let (list, item) = match shows {
+            true => split(state, room),
+            false => (None, None),
+        };
+        let mut needs = 0.0_f32;
+        state.listed = None;
+        if let Some(open) = state.open.clone() {
+            // Its rows are read for the strip's marks and a step though the item has its place.
+            let at = (list.unwrap_or(Rect::NOTHING), list.is_some());
+            needs = head::list(ui, at, state, scene, (&open, step), did);
+        } else {
+            state.traces.let_go();
         }
-        (true, true) if state.in_front => (None, Some((room, true))),
+        let mut beam = None;
+        if let Some(at) = item {
+            let sides = (list.is_some(), room.width() >= BOTH);
+            let (tall, joins) = self.show(ui, (at, sides), state, scene, (did, asks));
+            if !state.stays.by_step || state.cards[0].moment.whole() {
+                needs = needs.max(tall);
+            }
+            beam = joins;
+            ends(ui, scene.p, at, list.is_some(), did);
+        }
+        state.traces.ask(self.viewer);
+        let [card, kept] = &mut state.cards;
+        // One waits at a time: another ask would take its place.
+        if !card.moment.ask(ui.ctx(), self.viewer) {
+            kept.moment.ask(ui.ctx(), self.viewer);
+        }
+        if shows {
+            state.grows(ui.ctx(), needs);
+        }
+        beam
+    }
+
+    /// Draws what stands in `at`, which `sides` says whether a list is beside, and whether two
+    /// cards have room there. How tall what it holds is, and what joins it to the plot.
+    fn show(
+        &self,
+        ui: &mut Ui,
+        (at, sides): (Rect, (bool, bool)),
+        state: &mut ShelfState,
+        scene: &Scene<'_>,
+        (did, asks): (&mut Did, &mut Asks),
+    ) -> (f32, Option<Beam>) {
+        let pinned = state.pinned.take();
+        let item = state.stands == Some(Stands::Item);
+        // While the decoders are bound again, or can't be, there are none to say anything of an
+        // item.
+        let here = |kept: &&KeptItem| kept.at.0 < scene.analyses.len();
+        let now = (scene.chosen.shown()).filter(|kept| item && here(kept));
+        let kept = (pinned.as_ref().map(|p| &p.kept))
+            .filter(|kept| here(kept) && now.is_none_or(|now| now.at != kept.at));
+        let selected = !item || scene.chosen.selected.is_some() || scene.chosen.gone;
+        let how = How {
+            kept: false,
+            shuts: false,
+            back: state.open.is_some() && !sides.0,
+            pinned: (pinned.as_ref()).is_some_and(|p| Some(p.kept.at) == now.map(|now| now.at)),
+            pins: sides.1,
+            measures: self.measures,
+            listed: state.listed,
+            counted: matches!(state.open, Some(List::Find | List::Errors)),
+            steps: self.arrows,
+        };
+        let card = |kept, how| Card {
+            scene,
+            shown: self.shown,
+            kept,
+            how,
+        };
+        let (left, right) = match kept {
+            Some(_) if selected => {
+                let x = at.center().x.round();
+                (Some(at.with_max_x(x)), Some(at.with_min_x(x + 1.0)))
+            }
+            Some(_) => (None, Some(at)),
+            None => (Some(at), None),
+        };
+        let [first, second] = &mut state.cards;
+        // The one kept goes on as it was drawn, wherever it stands.
+        if kept.is_some_and(|kept| first.of == Some(kept.at))
+            || now.is_some_and(|now| second.of == Some(now.at))
+        {
+            std::mem::swap(first, second);
+        }
+        let (mut needs, mut beam) = (0.0_f32, None);
+        if let Some((at, kept)) = right.zip(kept) {
+            let how = How {
+                kept: true,
+                shuts: true,
+                pinned: true,
+                ..how
+            };
+            (needs, _) = card(kept, how).show(ui, at, second, did);
+            if left.is_some() {
+                let line = Stroke::new(1.0, scene.p.rule);
+                ui.painter().vline(at.left() - 0.5, at.y_range(), line);
+            }
+        }
+        if let Some(at) = left {
+            let tall = match now {
+                Some(kept) => {
+                    let shuts = right.is_none();
+                    let tall;
+                    (tall, beam) = card(kept, How { shuts, ..how }).show(ui, at, first, did);
+                    tall
+                }
+                None if item => card::empty(ui, at, scene),
+                None => {
+                    let shuts = if right.is_none() { SHUTS } else { 0.0 };
+                    asks.detail = Some(at.with_max_x(at.right() - shuts));
+                    0.0
+                }
+            };
+            needs = needs.max(tall);
+        }
+        state.pinned = pinned;
+        (needs, beam)
+    }
+}
+
+/// Where the list goes in the shelf's `room`, and what is selected.
+fn split(state: &ShelfState, room: Rect) -> (Option<Rect>, Option<Rect>) {
+    let room = room.with_min_y(room.top() + EDGE);
+    // Two cards may take of the list's room, and where that is too little, its place.
+    let cards = if state.pinned.is_some() {
+        2.0 * CARD
+    } else {
+        0.0
+    };
+    let list = (room.width() * LIST).min(room.width() - cards);
+    match (state.open.is_some(), state.stands.is_some()) {
+        (true, true) if room.width() >= BOTH && list >= LISTED => {
+            let x = (room.left() + list).round();
+            (Some(room.with_max_x(x)), Some(room.with_min_x(x + 1.0)))
+        }
+        (true, true) if state.in_front => (None, Some(room)),
         (true, _) => (Some(room), None),
-        (false, true) => (None, Some((room, false))),
+        (false, true) => (None, Some(room)),
         (false, false) => (None, None),
     }
+}
+
+/// The roles a graph draws the decoded `facts` in: the recording's, then those of the decoders
+/// that paint its wires (`Graph::roles`).
+fn roles(facts: &Facts, r: Option<&Running>) -> Vec<Role> {
+    let mut roles = facts.roles.to_vec();
+    let painted = r.into_iter().flat_map(|r| {
+        let lanes = r.painted().into_iter().map(|(_, k)| k);
+        lanes.flat_map(|k| decoder_roles(&r.lanes[k].schema))
+    });
+    for role in painted {
+        if !roles.iter().any(|had| had.name == role.name) {
+            roles.push(role);
+        }
+    }
+    roles
 }
 
 /// The ✕ at the top right of what is selected, in `at`; whether it was pressed.
@@ -1041,7 +1339,7 @@ fn placed(ui: &Ui, at: Rect, salt: &str) -> UiBuilder {
 }
 
 /// `r`'s analyses as a frame that shows `window` reads them.
-fn analyses<'r>(r: &'r Running, window: &Range<i64>) -> Vec<Analysis<'r>> {
+pub(crate) fn analyses<'r>(r: &'r Running, window: &Range<i64>) -> Vec<Analysis<'r>> {
     let of = |k: usize| {
         let lane = &r.lanes[k];
         Analysis {

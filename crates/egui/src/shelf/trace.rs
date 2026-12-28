@@ -19,14 +19,14 @@ use super::Scene;
 use super::rows::Rows;
 use crate::draw::small_trace;
 use crate::palette::Palette;
-use crate::viewer::{PendingSmalls, Small, SmallAsk, Value, Viewer};
+use crate::viewer::{Pending, Small, SmallAsk, Smalls, Value, Viewer};
 
 /// How wide a trace is, where its list has the room, and at most.
 pub(super) const WIDE: f32 = 240.0;
 pub(super) const WIDEST: f32 = 720.0;
-/// They are read in a multiple of this many columns, so that few of the widths a list is dragged
-/// through read them anew.
-const COLUMNS: u32 = 120;
+/// It is a multiple of this wide, so that few of the widths a list is dragged through read them
+/// anew.
+pub(super) const STEP: f32 = 24.0;
 /// The room over and under it in its row.
 const PAD: f32 = 4.0;
 /// With more traces read than this, those of the rows out of sight go before others are asked for.
@@ -54,7 +54,7 @@ pub(super) struct Traces {
     columns: u32,
     /// The rows the frame draws, by where they start.
     sight: Vec<i64>,
-    pending: Option<PendingSmalls>,
+    pending: Option<Pending<Smalls>>,
 }
 
 /// A trace that was read, and its shapes from `at`, the corner of its rect, once it was drawn.
@@ -89,8 +89,8 @@ impl Read {
                 shapes.clone()
             }
             drawn => {
-                let of = (look.scale, timebase);
-                let shapes = small_trace(ui, rect, answer, of, &look.palette);
+                let of = (look.scale.map(|s| (s.lo, s.hi)), timebase);
+                let shapes = small_trace(ui, rect, (answer, 0), of, &look.palette);
                 drawn.insert((rect.min, shapes)).1.clone()
             }
         }
@@ -164,7 +164,9 @@ impl Traces {
         let rect = rect.shrink2(egui::vec2(0.0, PAD));
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(rect));
         painter.rect_filled(rect, 0.0, ui.visuals().panel_fill);
-        let columns = (rect.width() as u32).max(1).next_multiple_of(COLUMNS);
+        // One to a pixel: more of them would lie over one another, and darken an even clock there.
+        let columns = rect.width() * ui.ctx().pixels_per_point();
+        let columns = columns.round().max(1.0) as u32;
         if self.columns != columns {
             (self.columns, self.pending) = (columns, None);
             self.read.clear();
@@ -232,7 +234,7 @@ impl Traces {
             (self.of, self.whole, self.pending) = (Some(of), None, None);
             self.read.clear();
         }
-        if let Some(read) = self.pending.as_ref().and_then(PendingSmalls::poll) {
+        if let Some(read) = self.pending.as_ref().and_then(Pending::poll) {
             self.pending = None;
             if let Some(read) = read {
                 self.whole.get_or_insert(read.whole);
@@ -254,7 +256,7 @@ impl Traces {
         if self.read.len() > KEPT {
             self.read.retain(|at, _| self.sight.contains(at));
         }
-        self.pending = Some(viewer.smalls(SmallAsk {
+        self.pending = Some(viewer.aside(SmallAsk {
             channel,
             whole: self.whole.is_none(),
             rows,
@@ -264,12 +266,12 @@ impl Traces {
 }
 
 /// The instrument's step of `channel`, where it has one.
-fn step(channel: &ChannelInfo) -> Option<f64> {
+pub(super) fn step(channel: &ChannelInfo) -> Option<f64> {
     channel.resolution.map(Resolution::step)
 }
 
 /// Value `v` of the analog `channel`, to the digits it carries.
-fn valued(channel: &ChannelInfo, v: f64) -> Option<String> {
+pub(super) fn valued(channel: &ChannelInfo, v: f64) -> Option<String> {
     let digits = channel.significant.map(u32::from);
     format_value(v, step(channel), &channel.unit, digits)
 }

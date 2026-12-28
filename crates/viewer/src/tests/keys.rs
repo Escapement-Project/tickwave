@@ -172,6 +172,13 @@ impl Scene {
         scene
     }
 
+    /// `listing` with the first row's item on its card.
+    fn item() -> Self {
+        let mut scene = Self::listing("swd").at(Control(Some(Role::ListBox), "first"));
+        scene.press_key(Key::Enter);
+        scene
+    }
+
     /// The list of a sidecar's two notes, the pointer's row or the keys' at one of them.
     fn notes(press: Press) -> Self {
         let sidecar = crate::testing::fixture("persistence.annotations.toml");
@@ -431,6 +438,14 @@ fn scene(place: Place, press: Press) -> Scene {
             scene.press_key(Key::ArrowDown);
             scene
         }
+        places::CELLS => {
+            let mut scene = Scene::item().at(a(Role::Group, "What it holds"));
+            if matches!(press, Press::Key(Key::ArrowLeft | Key::Home)) {
+                scene.press_key(Key::ArrowRight);
+            }
+            scene
+        }
+        places::HEADING => Scene::item().at(a(Role::Heading, "")),
         places::STRETCH => Scene::long().at(a(Role::Slider, "Stretch ")),
         places::FIND => {
             let mut scene = Scene::decoding();
@@ -569,9 +584,12 @@ fn a_persistence_view_takes_the_plots_keys() {
 fn also(place: Place) -> &'static [Place] {
     match place {
         places::NOTES => &[places::LIST, places::SHELF, places::SHELF_ANY],
-        places::LIST | places::TEXT | places::STRETCH | places::SHELF_EDGE => {
-            &[places::SHELF, places::SHELF_ANY]
-        }
+        places::LIST
+        | places::TEXT
+        | places::STRETCH
+        | places::SHELF_EDGE
+        | places::CELLS
+        | places::HEADING => &[places::SHELF, places::SHELF_ANY],
         places::SHELF => &[places::SHELF_ANY],
         places::FIND => &[places::SHELF],
         places::DRAG => &[places::GRIP],
