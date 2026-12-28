@@ -717,6 +717,7 @@ one of its own before them, not one of the relay's, so they're left out and coun
 | `CLK` | the clock's periods, from each rise to the next. `CLK:fall` goes from fall to fall |
 | `CLK:fall --after CLK:rise` | how long each high pulse is |
 | `DATA --after CLK:rise` | how long after a rise of the clock the data changes |
+| `DONE --after START:rise --level-of BUSY` | the same with `BUSY` low and with it high, each in a row of its own. The level is the one just before each is timed from |
 | `VDD --between 0.5V..2.8V` | how long an analog channel takes from one value to the other, both ways. One that turns back on the way is counted apart, with how far it got |
 
 - **`nine tenths`** is from where to where nine tenths of them lie, without the shortest and the
