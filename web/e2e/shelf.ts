@@ -13,6 +13,12 @@ export const list = (view: Locator) => view.locator('[part~="list"]');
 export const details = (view: Locator) => view.locator('[part~="details"]:not([part~="kept"])');
 export const kept = (view: Locator) => view.locator('[part~="kept"]');
 
+/** The arrow of what is selected to the one before or after it, its place among them, and how many
+ * notes the foot counts. */
+export const arrow = (view: Locator, which: "Previous" | "Next") => details(view).getByRole("button", { name: which, exact: true });
+export const place = (view: Locator) => details(view).locator(".place");
+export const noted = (view: Locator) => entry(view, "notes").locator("b");
+
 /** What stands beside the cursors' flags, and a tool there: measure, pairs, trim or clear. */
 export const beside = (view: Locator) => view.locator('[part="cursor-tools"]');
 export const tool = (view: Locator, key: string) => beside(view).locator(`[data-key="${key}"]`);

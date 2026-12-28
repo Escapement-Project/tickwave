@@ -1,6 +1,7 @@
 //! The pairs of two channels' edges (`escapement_tickwave_view::pairs`), read a stretch of the span
 //! at a time: the page fetches the next stretch's bytes while one is read.
 
+use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_view::pairs::{
@@ -16,6 +17,9 @@ use crate::reads::{both, f64s, object, ticks_of};
 
 static NEVER: AtomicBool = AtomicBool::new(false);
 
+/// The most pairs listed in order of time.
+const IN_TIME: usize = 10_000;
+
 /// Pairs as they are read.
 #[wasm_bindgen]
 pub struct Pairs {
@@ -28,8 +32,11 @@ pub struct Pairs {
     cuts: Vec<i64>,
     /// How many are read.
     read: usize,
-    /// The answer, once every stretch is.
-    done: Option<pairs::Pairs>,
+    /// The first `IN_TIME` pairs that last so long.
+    lasting: Range<i64>,
+    first: Vec<Pair>,
+    /// The answer as it was last given.
+    so_far: Option<pairs::Pairs>,
 }
 
 fn kind_of(word: &str) -> Result<EdgeKind, JsError> {
@@ -44,7 +51,8 @@ impl Recording {
     /// Starts reading the pairs from each `first_kind` edge of channel `first` to the next
     /// `second_kind` edge of channel `second` in `[start, end)`, stretches of about `edges` edges at
     /// a time. `shape` is the page's own, four numbers a channel: its index, its move, and the ticks
-    /// it keeps from and to, not numbers where it keeps all.
+    /// it keeps from and to, not numbers where it keeps all. Those listed in order of time last
+    /// from `least` ticks of their unit to less than `most`.
     #[expect(
         clippy::too_many_arguments,
         reason = "JavaScript passes each as a number or a word"
@@ -59,6 +67,8 @@ impl Recording {
         end: f64,
         shape: &[f64],
         edges: f64,
+        least: f64,
+        most: f64,
     ) -> Result<Option<Pairs>, JsError> {
         let ends = [(first, first_kind), (second, second_kind)];
         let [a, b] = ends.map(|(channel, kind)| {
@@ -102,7 +112,9 @@ impl Recording {
             channels,
             cuts,
             read: 0,
-            done: None,
+            lasting: least as i64..most as i64,
+            first: vec![],
+            so_far: None,
         }))
     }
 
@@ -135,13 +147,18 @@ impl Recording {
         let Some(&until) = pairs.cuts.get(pairs.read + 1) else {
             return Ok(Some(true));
         };
-        let (reader, shaped) = (&mut pairs.reader, &pairs.shaped);
-        let got = self.ask(|v| reader.read(shaped.as_ref().unwrap_or(v), until, &NEVER))?;
-        if let Some(done) = got {
+        let (reader, shaped, first) = (&mut pairs.reader, &pairs.shaped, &mut pairs.first);
+        let lasting = &pairs.lasting;
+        let got = self.ask(|v| {
+            let v = shaped.as_ref().unwrap_or(v);
+            reader.read_each(v, until, &NEVER, &mut |p| {
+                if first.len() < IN_TIME && lasting.contains(&p.ticks) {
+                    first.push(p);
+                }
+            })
+        })?;
+        if got.is_some() {
             pairs.read += 1;
-            if done {
-                pairs.done = Some(pairs.reader.pairs());
-            }
         }
         Ok(got)
     }
@@ -153,13 +170,9 @@ impl Recording {
     )]
     pub fn pairs_so_far(&self, pairs: &mut Pairs) -> JsValue {
         let part = pairs.read as f64 / (pairs.cuts.len() - 1) as f64;
-        let so_far;
-        let p = match &pairs.done {
-            Some(done) => done,
-            None => {
-                so_far = pairs.reader.pairs();
-                &so_far
-            }
+        let p = match &mut pairs.so_far {
+            Some(p) if p.done => p,
+            so_far => so_far.insert(pairs.reader.pairs()),
         };
         let listed = |l: &[Pair]| f64s(&l.iter().flat_map(|p| numbers(*p)).collect::<Vec<f64>>());
         let left = |l: &LeftOut| {
@@ -195,14 +208,15 @@ impl Recording {
             ("unit", object(unit)),
             ("shortest", listed(&p.shortest)),
             ("longest", listed(&p.longest)),
+            ("first", listed(&pairs.first)),
             ("alone", p.alone.iter().map(left).collect::<Array>().into()),
             ("unsure", left(&p.unsure)),
             ("wider", wider),
         ])
     }
 
-    /// How many of the pairs are under and over a limit between whole ticks `floor` and `ceil` of
-    /// their unit, or on one, once they are all read; null before.
+    /// How many of the pairs last given are under and over a limit between whole ticks `floor` and
+    /// `ceil` of their unit, or on one; null where too many different times are kept to tell.
     #[wasm_bindgen(
         js_name = pairsPast,
         unchecked_return_type = "import('../../../web/src/pairs.ts').PairsPast | null"
@@ -212,8 +226,8 @@ impl Recording {
             floor: floor as i64,
             ceil: ceil as i64,
         };
-        let done = pairs.done.as_ref();
-        let Some((p, past)) = done.and_then(|p| Some((p, p.past(limit)?))) else {
+        let so_far = pairs.so_far.as_ref();
+        let Some((p, past)) = so_far.and_then(|p| Some((p, p.past(limit)?))) else {
             return JsValue::NULL;
         };
         let wider = p.wider_past(limit);
@@ -225,6 +239,22 @@ impl Recording {
                 wider.map_or(JsValue::NULL, |w| (w.under as f64).into()),
             ),
         ])
+    }
+
+    /// How many of the pairs last given are shorter than each of `times`, ticks of their unit; null
+    /// as `pairsPast` is.
+    #[wasm_bindgen(
+        js_name = pairsUnder,
+        unchecked_return_type = "Float64Array | null"
+    )]
+    pub fn pairs_under(&self, pairs: &Pairs, times: &[f64]) -> JsValue {
+        let under = |t: f64| {
+            let (floor, ceil) = (t as i64, t as i64);
+            let past = pairs.so_far.as_ref()?.past(Limit { floor, ceil })?;
+            Some(past.under as f64)
+        };
+        let all: Option<Vec<f64>> = times.iter().map(|&t| under(t)).collect();
+        all.map_or(JsValue::NULL, |all| f64s(&all))
     }
 }
 

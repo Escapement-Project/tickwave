@@ -2,6 +2,7 @@
 // out"), on e2e/pages/view.html: what breaks a rule is left out and named, and the rest shows.
 
 import { test, expect } from "@playwright/test";
+import { noted } from "./shelf.ts";
 
 const ID = "blake3:d9a38a24d16a4cdb984ed2a901f89973b02a8c44d80cf3a5deed33b489148326";
 const head = (format = "1.3", id = ID) => `format = "tickwave-annotations/${format}"\nrecording_id = "${id}"\n`;
@@ -26,8 +27,7 @@ for (const [what, text, says, of] of [
     const view = page.locator("#v");
     await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
     await expect(view.locator(".notice")).toContainText(says);
-    const count = view.locator(".steps .count");
-    if (of > 0) await expect(count).toHaveText(`\u2013 of ${of}`);
-    else await expect(count).toBeHidden();
+    if (of > 0) await expect(noted(view)).toHaveText(String(of));
+    else await expect(noted(view)).toHaveCount(0);
   });
 }

@@ -83,6 +83,16 @@ capture, or take A and B away. M and E do the first two. A right click there zoo
 note, or copies it for a page. "Trim every channel to the selection" is gone from the menu beside Save,
 as the scissors between the flags do it, and put it back when pressed again.
 
+In the web viewer, Every pair lists the pairs of edges like A and B's, each with how long it lasts and
+a small trace of both wires, and bars over them show how those times spread. Drag a line over the bars
+to set a limit, and the pairs over it are red, a press away from a list of their own. A press on a
+bar, a row, or the shortest, the median or the longest goes to that pair, and the cursors stay where
+they are. "Time between two wires" at the foot opens the same list without cursors, on any two wires
+or on one, for a clock's periods. Copy and Download take the table.
+
+The stepper is gone from the web viewer's toolbar, with its dropdown of kinds. N and P, and the arrows
+on the card of what's selected, go to the one before and the one after.
+
 In the web viewer, Measure lists what every channel does from A to B, with its trace there at the end
 of its row. The figures are those the readout under the plot had, and a digital channel's rises too.
 Press the least, the greatest, the shortest or the longest to see where it is, and "rises" to count
@@ -95,8 +105,8 @@ to 3.400 ms".
 For pages that embed a view, `selection` is what's from A to B, and can be set. `tickwave-select` fires
 where a drag or `selection` sets both. A drag along the time axis moves cursors that were there, and
 fires `tickwave-cursor` as it goes. The `channel` of a `tickwave-shape` is null where every channel was
-trimmed at once. `cursor-tools`, `cursor-tool`, `measure` and `pairs-readout` are new parts, and
-`pairs-button` is gone, as are `readout` and `clear-button` but in a persistence view.
+trimmed at once. `cursor-tools`, `cursor-tool`, `measure`, `spread` and `limit` are new parts, and
+`steps` and `pairs-button` are gone, as are `readout` and `clear-button` but in a persistence view.
 
 In the web viewer, a decoder's row shows its errors, whose own rows are shut away at first. The transfer
 that nobody answered is marked in red and says "No answer from 0x48". The strip marks every error of
@@ -413,11 +423,11 @@ scale it zooms the values. Over a digital channel's name it scrolls the page. Fo
 `wheel="zoom"` on a view does the same. Without it, a view in an article leaves the wheel to the
 page until the reader clicks in the plot, as before.
 
-Both viewers measure from one channel's edge to another's over a whole recording. Put cursor A on
-one edge and B on the other, and press "Every pair like this". You get how many such pairs there are,
-the shortest, median and longest time between them, how many are under and over a limit you type, and
-the edges in no pair. Press a figure to go to that pair, and step through the rest from the toolbar.
-For Rust hosts, `Recording::pairs` and the view crate's `pairs` module read them, and
+The native viewer measures from one channel's edge to another's over a whole recording. Put cursor A
+on one edge and B on the other, and press "Every pair like this". You get how many such pairs there
+are, the shortest, median and longest time between them, how many are under and over a limit you
+type, and the edges in no pair. Press a figure to go to that pair, and step through the rest from
+the toolbar. For Rust hosts, `Recording::pairs` and the view crate's `pairs` module read them, and
 `Cursors::channels` gives the channel each cursor was put on an edge of.
 
 Volts from a sensor can show as what the sensor measures. Say that 100 mV stands for 1 mA, and the

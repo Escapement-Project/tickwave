@@ -42,7 +42,6 @@ export const PERSISTENCE_CSS = `
 .plot.persisting { overflow: hidden; }
 .plot.persisting > :not(.persistence, .hint) { visibility: hidden; }
 .plot.persisting > .hint { z-index: 3; }
-.viewer.persisting .steps { visibility: hidden; }
 /* Its readout stands in the foot's place. */
 .viewer.persisting :is(.shelf, .foot, .further, .add-row) { display: none; }
 .key .counted { font-variant-numeric: tabular-nums; }
