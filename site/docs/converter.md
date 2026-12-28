@@ -576,8 +576,9 @@ Next
 This capture was made for the example. A relay's edges put short spikes on a serial line. If you'd like
 to try the commands on it, it's `testdata/look/relay.tickwave` in tickwave's repository.
 
-- **Each channel** comes first. `8.681 us × 3,888` is 3,888 pulses of that length. An analog channel
-  has the levels it keeps to and its bursts.
+- **Each channel** comes first. `8.681 us × 3,888` is 3,888 pulses of that length, each
+  within 5% of it. If they aren't, it also says from where to where they lie, as in `1.485 ms (698.8 us
+  to 2.298 ms) × 2,598`. An analog channel has the levels it keeps to and its bursts.
 - **Which follows which** names a channel whose edges come right after another's, as data does after
   its clock. Nothing does here.
 - **Unlike the rest** has the pulses and bursts that don't fit in with the others, and the channels
