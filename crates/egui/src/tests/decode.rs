@@ -6196,17 +6196,16 @@ inputs = { line = "TX" }
 /// is asked again.
 #[test]
 fn a_list_reads_all_the_text_whose_items_the_track_only_counts() {
-    use escapement_tickwave_present::decoding::SpanFor;
     let end = 2_000_000_000;
     let (mut h, _dir) = uart_decoding(TX.0, end, UART_TX);
     stepped(&mut h, "decoded", finished);
     let counted = |h: &Harness<'_, Configuring>| match &h.state().decode.lock().phase {
-        Phase::Running(r) => (r.source(0, &(0..end)).to_counts, r.list_tab()),
+        Phase::Running(r) => (r.source(0, &(0..end)).to_counts, r.list_lane()),
         _ => unreachable!(),
     };
     assert_eq!(counted(&h), (true, None));
     reads_as(&mut h, "tx", TX.1);
-    assert_eq!(counted(&h), (true, Some(SpanFor::List)));
+    assert_eq!(counted(&h), (true, Some(0)));
 
     let hello = |h: &Harness<'_, Configuring>| h.query_by_label_contains("hello from TX").is_some();
     let says = |h: &Harness<'_, Configuring>, words: &str| {

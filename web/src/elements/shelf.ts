@@ -15,7 +15,6 @@ import { List, LIST_CSS } from "./list.ts";
 import type { NoteSpan } from "./note-moment.ts";
 import type { NoteForm } from "./note-form.ts";
 import { DecoderList, ErrorsList, FindList, Measures, NotesList, type AnyList, type ListsHost } from "./lists.ts";
-import { MANY_CSS } from "./many.ts";
 import { MEASURE_CSS, type MeasureList } from "./measure-list.ts";
 import { PairsList, PAIRS_CSS, type PairsHost, type PairShown } from "./pair-list.ts";
 import { SPREAD_CSS } from "./pair-spread.ts";
@@ -53,7 +52,9 @@ export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "a
   leaving(then: () => void): void;
   /** Whether more notes than those read may be in the recording. */
   partial(): boolean;
-  copy(text: string): void;
+  copy(text: string | Promise<string>): void;
+  /** A time known to `within` ticks. */
+  about(tick: number, within: number): string;
   /** Nothing is selected any more: no item, no note and no pair. */
   letGo(): void;
   /** Makes the change `make` to what stands over the foot: the rows stay where they are, and
@@ -94,7 +95,7 @@ export const SHELF_CSS = `
 .narrow > .shelf > .pull { top: 0; height: 24px; width: 140px; margin-left: -70px; }
 .narrow > .shelf > .pull::after { left: 48px; right: 48px; top: 6px; height: 4px; }
 @media print { .shelf { display: none; } }
-${FOOT_CSS}${ICON_CSS}${LIST_CSS}${CARD_CSS}${MANY_CSS}${MEASURE_CSS}${SPREAD_CSS}${PAIRS_CSS}`;
+${FOOT_CSS}${ICON_CSS}${LIST_CSS}${CARD_CSS}${MEASURE_CSS}${SPREAD_CSS}${PAIRS_CSS}`;
 
 export class Shelf {
   readonly el = el("div", "shelf");
@@ -156,13 +157,14 @@ export class Shelf {
       widestTime: () => host.widestTime(),
       beside: () => host.beside(),
       time: (ticks) => host.time(ticks),
+      about: (tick, within) => host.about(tick, within),
       back: () => host.back(),
       shut: () => this.shutList(),
       leaving: (then) => host.leaving(then),
       copy: (text) => host.copy(text),
       marked: () => host.marked(),
       placed: () => {
-        if (this.#list.place) this.#listedItem = this.#card.citation;
+        if (this.#list.holds) this.#listedItem = this.#card.citation;
         this.#card.steps();
       },
       fail: (e) => host.fail(e),
@@ -722,7 +724,7 @@ export class Shelf {
   get #byList(): boolean {
     if (this.#open === null || this.#list.source?.stand !== null) return false;
     if (this.pair) return this.#open === "pairs";
-    return !this.#detailed || this.#list.place !== null || (this.#listedItem !== null && this.#listedItem === this.#card.citation);
+    return !this.#detailed || this.#list.holds || (this.#listedItem !== null && this.#listedItem === this.#card.citation);
   }
 
   #canStep(which: "previous" | "next"): boolean {
@@ -736,7 +738,7 @@ export class Shelf {
   step(by: 1 | -1): void {
     const row = () => this.#detailed && (this.pair ? void this.pairs.step(by).catch((e: unknown) => this.#host.fail(e)) : this.#host.step(by > 0 ? "next" : "previous"));
     if (!this.#byList) return void row();
-    const from = this.#list.place ? null : ((this.#card.selected ?? this.pair)?.start ?? null);
+    const from = this.#list.holds ? null : ((this.#card.selected ?? this.pair)?.start ?? null);
     void this.#list.step(by, from).then((stepped) => stepped || row(), (e: unknown) => this.#host.fail(e));
   }
 

@@ -1016,7 +1016,7 @@ mod tests {
         CAN, SMBUS, UARTS, WIRE, bound, bound_to, connected, half_broken, opened, recorded,
         request, sample, swd, transfer, written,
     };
-    use super::super::{Asked, Change, DecodeOptions, SpanFor};
+    use super::super::{Asked, Change, DecodeOptions};
     use super::SearchFor::{Errors, Find};
     use super::*;
     use crate::text;
@@ -1179,7 +1179,7 @@ inputs = { SWCLK = "SWCLK1", SWDIO = "SWDIO1" }
             if r.lanes[root].reads.is_some() {
                 continue;
             }
-            r.list_span(SpanFor::List, root, 0..rec.length()).unwrap();
+            r.list_span(root, 0..rec.length()).unwrap();
             while r.listed() != Some(Listing::Listed) {
                 assert!(step(&mut r) || r.listed() == Some(Listing::Listed));
             }
@@ -1368,7 +1368,7 @@ inputs = { SWCLK = "SWCLK1", SWDIO = "SWDIO1" }
             (
                 "the List",
                 |r, all| {
-                    r.list_span(SpanFor::List, 0, all).unwrap();
+                    r.list_span(0, all).unwrap();
                 },
                 |r| r.listed() != Some(Listing::Listed),
             ),
@@ -1526,7 +1526,7 @@ settings = { baud = 10000000, parity = "even" }
         let rare = Common::Words(rest[0].4.clone());
         let mut r = bound_to(&rec, WIRE, &pieces_of(u64::MAX));
         r.expect(often.clone(), true);
-        r.list_span(SpanFor::List, 0, 0..rec.length()).unwrap();
+        r.list_span(0, 0..rec.length()).unwrap();
         while r.listed() != Some(Listing::Listed) {
             assert!(step(&mut r) || r.listed() == Some(Listing::Listed));
         }
@@ -1595,7 +1595,7 @@ settings = { baud = 10000000, parity = "even" }
         let rec = opened(written(&[refused(600, polled)]), None);
         let often = Common::Words(decoded(&rec, WIRE)[0].4.clone());
         let mut r = bound_to(&rec, WIRE, &pieces_of(u64::MAX));
-        r.list_span(SpanFor::List, 0, 0..rec.length()).unwrap();
+        r.list_span(0, 0..rec.length()).unwrap();
         while r.listed() != Some(Listing::Listed) {
             assert!(step(&mut r) || r.listed() == Some(Listing::Listed));
         }
@@ -1626,7 +1626,7 @@ settings = { baud = 10000000, parity = "even" }
         let all = Common::Kind(0, id.kind);
         assert_eq!(grouped(&r), [(all.clone(), 36, false)]);
         let mut whole = bound_to(&rec, WIRE, &pieces_of(u64::MAX));
-        whole.list_span(SpanFor::List, 0, 0..rec.length()).unwrap();
+        whole.list_span(0, 0..rec.length()).unwrap();
         while whole.listed() != Some(Listing::Listed) {
             assert!(step(&mut whole) || whole.listed() == Some(Listing::Listed));
         }
@@ -2040,7 +2040,7 @@ settings = { baud = 10000000, parity = "even" }
             if r.lanes[root].reads.is_some() {
                 continue;
             }
-            r.list_span(SpanFor::List, root, 0..rec.length()).unwrap();
+            r.list_span(root, 0..rec.length()).unwrap();
             // On to the end of the pass, which gives a session its figures.
             while step(&mut r) || r.listed() != Some(Listing::Listed) {}
             for (k, lane) in r.lanes.iter().enumerate().filter(|(_, l)| l.root == root) {

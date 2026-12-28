@@ -5,11 +5,12 @@
 
 use crate::bytes::{Fetch, Held, KEEP_AT_LEAST, KEEP_AT_MOST};
 use crate::persist::Persist;
+use crate::session::list::Ask;
 use crate::session::{BindWith, Key, Narrowed, Placed, Session, Shaped, Window};
 use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_external::put;
-use escapement_tickwave_present::decoding::{SearchFor, SpanFor};
+use escapement_tickwave_present::decoding::SearchFor;
 use escapement_tickwave_present::find::{self, Query};
 use escapement_tickwave_view::Cache;
 use escapement_tickwave_view::format::annotations::Pending;
@@ -376,6 +377,12 @@ impl DecodeSession {
         self.s.stretch(analysis, kind, at as i64, next).to_string()
     }
 
+    /// The items of analysis `analysis` that meet the window, those of kinds `hidden` left out
+    /// (`Session::items`).
+    pub fn items(&self, analysis: usize, hidden: &[u16]) -> String {
+        serde_json::Value::from(self.s.items(analysis, hidden)).to_string()
+    }
+
     /// Where alias `id` stands in this view, and whether its chain's settings differ from the
     /// recording's (`Session::alias_state`).
     #[wasm_bindgen(js_name = aliasState)]
@@ -409,52 +416,69 @@ impl DecodeSession {
         self.s.use_recording_all(on).map_err(err)
     }
 
-    /// Rows `from..to` of an analysis's List, and the row of `item`, a key or null, where it
-    /// lists it: over the span decoded for the List where `span`, else the window
-    /// (`Session::list`).
-    #[expect(clippy::too_many_arguments, reason = "each is the List's own")]
-    pub fn list(
-        &self,
-        analysis: usize,
-        hidden: Vec<u16>,
-        conditions: bool,
-        from: usize,
-        to: usize,
-        item: &str,
-        span: bool,
-    ) -> Result<String, JsError> {
-        let item: Option<Key> = serde_json::from_str(item).map_err(err)?;
-        Ok(self
-            .s
-            .list(analysis, &hidden, conditions, from..to, item, span)
-            .to_string())
-    }
-
-    /// The bytes decoding `span`, `[start, end]` on the axis, of analysis `analysis`'s chain for
-    /// the List reads that the file doesn't hold yet (`Session::list_plan`).
+    /// The bytes decoding what a list `asks` for reads that the file doesn't hold yet
+    /// (`Session::list_plan`).
     #[wasm_bindgen(js_name = listPlan)]
-    pub fn list_plan(&self, analysis: usize, span: &str) -> Result<String, JsError> {
-        let span = read_span(span)?;
-        Ok(self.s.list_plan(analysis, span).map_err(err)?.to_string())
+    pub fn list_plan(&self, asks: &str) -> Result<String, JsError> {
+        let ask: Ask = serde_json::from_str(asks).map_err(err)?;
+        Ok(self.s.list_plan(&ask).map_err(err)?.to_string())
     }
 
-    /// Has analysis `analysis`'s chain decode `span`, `[start, end]` on the axis, for the Text
-    /// where `text`, else for the List, or with none lets it go (`Session::list_span`).
-    #[wasm_bindgen(js_name = listSpan)]
-    pub fn list_span(
-        &mut self,
-        text: bool,
-        analysis: usize,
-        span: Option<String>,
-    ) -> Result<(), JsError> {
-        let tab = if text { SpanFor::Text } else { SpanFor::List };
-        let span = span.as_deref().map(read_span).transpose()?;
-        self.s.list_span(tab, analysis, span).map_err(err)
+    /// Has the list as it `asks`, or with none lets it go (`Session::list_on`). Whether that
+    /// changed anything.
+    #[wasm_bindgen(js_name = listOn)]
+    pub fn list_on(&mut self, asks: Option<String>) -> Result<bool, JsError> {
+        let ask = asks.map(|asks| serde_json::from_str::<Ask>(&asks));
+        let ask = ask.transpose().map_err(err)?;
+        self.s.list_on(ask.as_ref()).map_err(err)
     }
 
-    /// Where the List's span stands (`Session::listing`).
+    /// Where the list stands (`Session::listing`).
     pub fn listing(&self) -> String {
         self.s.listing().to_string()
+    }
+
+    /// How many rows it has before each edge of `columns` of the recording (`Session::list_counts`).
+    #[wasm_bindgen(js_name = listCounts)]
+    pub fn list_counts(&self, columns: usize) -> Vec<f64> {
+        self.s.list_counts(columns)
+    }
+
+    /// Rows `from..to` of the part numbered `n` of the list, and the row of `item`, a key or null
+    /// (`Session::list`).
+    pub fn list(&self, n: f64, from: usize, to: usize, item: &str) -> Result<String, JsError> {
+        let item: Option<Key> = serde_json::from_str(item).map_err(err)?;
+        Ok(self.s.list(n as u64, from..to, item).to_string())
+    }
+
+    /// Where each row of that part starts and ends (`Session::list_spans`).
+    #[wasm_bindgen(js_name = listSpans)]
+    pub fn list_spans(&self, n: f64, columns: usize) -> Vec<f64> {
+        self.s.list_spans(n as u64, columns)
+    }
+
+    /// Rows `from..to` of its text, each line as rows of `columns` characters at most, or 0 for a row
+    /// a line (`Session::text`).
+    pub fn text(&self, n: f64, from: usize, to: usize, columns: usize) -> String {
+        self.s.text(n as u64, from..to, columns).to_string()
+    }
+
+    /// Reads all rows of the list through (`Session::read_all`).
+    #[wasm_bindgen(js_name = readAll)]
+    pub fn read_all(&mut self) {
+        self.s.read_all();
+    }
+
+    /// Reads no further (`Session::drop_all`).
+    #[wasm_bindgen(js_name = dropAll)]
+    pub fn drop_all(&mut self) {
+        self.s.drop_all();
+    }
+
+    /// The rows read since the last call (`Session::take_all`).
+    #[wasm_bindgen(js_name = takeAll)]
+    pub fn take_all(&mut self) -> String {
+        self.s.take_all().to_string()
     }
 
     /// Finds what `typed` spells among the items of analysis `analysis`, by its id, or of every one,
@@ -545,45 +569,10 @@ impl DecodeSession {
         Ok(self.s.found_spans(which(errors), &narrowed))
     }
 
-    /// Where each row of an analysis's List starts and ends (`Session::list_spans`).
-    #[wasm_bindgen(js_name = listSpans)]
-    pub fn list_spans(
-        &self,
-        analysis: usize,
-        hidden: Vec<u16>,
-        conditions: bool,
-        span: bool,
-    ) -> Vec<f64> {
-        self.s.list_spans(analysis, &hidden, conditions, span)
-    }
-
-    /// Where each row of an analysis's text starts and ends (`Session::text_spans`).
-    #[wasm_bindgen(js_name = textSpans)]
-    pub fn text_spans(&self, analysis: usize, kind: u16, columns: usize) -> Vec<f64> {
-        self.s.text_spans(analysis, kind, columns)
-    }
-
-    /// What a list too long to hold is drawn from (`Session::tally`).
-    pub fn tally(&self, analysis: usize, columns: usize) -> String {
-        self.s.tally(analysis, columns).to_string()
-    }
-
     /// The entries of the view's foot (`Session::foot`).
     pub fn foot(&mut self, notes: usize, may_write: bool) -> String {
         self.s.foot(notes, may_write).to_string()
     }
-
-    pub fn text(
-        &self,
-        analysis: usize,
-        kind: u16,
-        from: usize,
-        to: usize,
-        columns: usize,
-    ) -> String {
-        (self.s.text(analysis, kind, from..to, columns)).to_string()
-    }
-
     /// Makes a reader's change; false where its analysis is no longer held (`Session::change`).
     pub fn change(&mut self, change: &str) -> Result<bool, JsError> {
         let change = serde_json::from_str(change).map_err(err)?;

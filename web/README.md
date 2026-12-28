@@ -1675,9 +1675,11 @@ and the words that came on several lines, has an entry for each in the dropdown.
 give the lines, each its start's time and its text, tab-separated, as `mem.txt`, named after the
 analysis's id, and after its kind too where it has several.
 
-A list holds 150,000 of what a decoder and those it reads give. One with more is drawn instead: how
-many it has of each kind, and where in the recording they are, with a stretch over them that holds
-as many as a list can. Drag it to where you want to look, or press "This window".
+A list has every row, however many there are. Where a decoder and those it reads give more than
+150,000 items, only the rows around those in sight are decoded, and more as the list is scrolled. A
+row that isn't there yet says about when it is, in quiet ink. The scrollbar stands for the whole list,
+and Home and End go to its first row and its last. Copy and Download read all of it first, which the
+line over the rows counts, and pressed again they stop. Copy takes 64 MB of text at most.
 
 **Notes** are the sidecar's annotations, by time, with a group for each kind.
 

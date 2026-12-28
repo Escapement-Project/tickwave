@@ -231,7 +231,7 @@ mod tests {
     use super::super::walk::tests::{
         CAN, SMBUS, SPI, UARTS, WIRE, bits_of, bound_to, opened, recorded, sample, slowly, swd,
     };
-    use super::super::{Asked, DecodeOptions, Listing, SpanFor};
+    use super::super::{Asked, DecodeOptions, Listing};
     use super::*;
     use crate::moment::wire_did;
     use escapement_tickwave_decode::Setting;
@@ -276,7 +276,7 @@ inputs = { accesses = { analysis = "adi" } }
             .filter(|&k| r.lanes[k].reads.is_none())
             .collect::<Vec<_>>()
         {
-            r.list_span(SpanFor::List, root, 0..rec.length()).unwrap();
+            r.list_span(root, 0..rec.length()).unwrap();
             while r.host.step().unwrap() | r.after_step() || r.listed() != Some(Listing::Listed) {}
             for (k, lane) in r.lanes.iter().enumerate().filter(|(_, l)| l.root == root) {
                 let lead = |id: &escapement_tickwave_decode::Id| {
@@ -403,7 +403,7 @@ inputs = { accesses = { analysis = "adi" } }
             if r.lanes[root].reads.is_some() {
                 continue;
             }
-            r.list_span(SpanFor::List, root, 0..rec.length()).unwrap();
+            r.list_span(root, 0..rec.length()).unwrap();
             while r.host.step().unwrap() | r.after_step() || r.listed() != Some(Listing::Listed) {}
             for (k, lane) in r.lanes.iter().enumerate().filter(|(_, l)| l.root == root) {
                 let mut rows = BTreeMap::<usize, Vec<Id>>::new();

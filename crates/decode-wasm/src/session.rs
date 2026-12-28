@@ -15,16 +15,16 @@ use escapement_tickwave_decode::{
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_present::decoding::settings::Typed;
 use escapement_tickwave_present::decoding::{
-    Asked, BindFailure, Change, Common, DecodeOptions, Hit, LIST_ITEMS_AT_MOST, Lane, Listing,
-    NO_SUCH_ANALYSIS, Opens, Origin, Record, Running, Search, SearchFor, SpanFor, Wrongs, cite,
-    foot, held, list_empty, on_channels, settings, tab_added, text_empty,
+    Asked, BindFailure, Change, Common, DecodeOptions, Hit, LIST_ITEMS_AT_MOST, Lane,
+    NO_SUCH_ANALYSIS, Opens, Origin, Record, Running, Search, SearchFor, Wrongs, cite, foot, held,
+    on_channels, settings, tab_added,
 };
 use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled};
 use escapement_tickwave_present::stretch::Stretch;
 use escapement_tickwave_present::{
-    Density, END_UNKNOWN, Found, Index, Kept, Line, READ_AT_MOST, Row, Shown, every_cell,
-    named_texts, part_texts, unknown_end, wrapped,
+    END_UNKNOWN, Found, Index, Kept, READ_AT_MOST, Row, every_cell, named_texts, part_texts,
+    unknown_end,
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -128,9 +128,13 @@ pub struct Session {
     changed: bool,
     /// The least width a sequence's cell takes for its value to show, in points (`Window::bit`).
     bit: f64,
-    /// The List's reading of the span it decodes for itself: its analysis's place, and its store
-    /// as the panel reads it.
-    listed: Option<(usize, Index)>,
+    /// The rows a page's list has, or is to have, and those it had until they are there; and how
+    /// many such parts there have been.
+    listed: Option<list::Part>,
+    behind: Option<list::Part>,
+    parts: u64,
+    /// All rows of that list, while they are read for a file.
+    whole: Option<list::Whole>,
     /// What the find looks for, where a reader typed there.
     looking: Option<Looking>,
     /// How many times the find has begun, and the errors, by `SearchFor`, whether asked for or for
@@ -322,6 +326,9 @@ impl Session {
             changed: false,
             bit: BIT,
             listed: None,
+            behind: None,
+            parts: 0,
+            whole: None,
             looking: None,
             begun: [0; 2],
             kept: BTreeMap::new(),
@@ -681,8 +688,8 @@ impl Session {
         self.recipe = recipe;
         self.refused = None;
         self.indexes.clear();
-        // The List's span went with the analyses it was decoded for.
-        self.listed = None;
+        // The list's rows went with the analyses they were decoded for.
+        (self.listed, self.behind, self.whole) = (None, None, None);
         self.kept.clear();
         self.look();
         if errors {
@@ -954,10 +961,7 @@ impl Session {
             }
         }
         self.read_indexes();
-        // The List's span once it is decoded: one refused has nothing to read.
-        let listing = self.running.listed() == Some(Listing::Listed)
-            && self.listed.as_ref().is_some_and(|(_, i)| !i.current());
-        let reading = self.indexes.iter().any(|i| !i.current()) || listing;
+        let reading = self.indexes.iter().any(|i| !i.current()) || self.list_reads();
         let changed = std::mem::take(&mut self.changed);
         Ok(json!({"ran": ran, "changed": changed, "reading": reading}))
     }
@@ -989,62 +993,8 @@ impl Session {
                 left -= index.step(src.store, &lane.schema, lane.reads.is_some(), left);
             }
         }
-        // The List's span, once decoded, with what the window's left over.
-        if let Some((k, index)) = &mut self.listed
-            && let (Some(lane), Some(store)) = (r.lanes.get(*k), r.listed_store(*k))
-        {
-            index.step(store, &lane.schema, lane.reads.is_some(), left.max(1));
-        }
-    }
-
-    /// The bytes decoding `span` of analysis `a`'s chain for the List reads that the file doesn't
-    /// hold yet, as `plan` gives a window's.
-    pub fn list_plan(&self, a: usize, span: Range<i64>) -> Result<Json, String> {
-        self.to_fetch(|| self.running.plan_list(a, &span))
-    }
-
-    /// Has analysis `a`'s chain decode exactly `span` for the panel's tab `tab`
-    /// (`Running::list_span`), or with none lets the span decoded go.
-    pub fn list_span(
-        &mut self,
-        tab: SpanFor,
-        a: usize,
-        span: Option<Range<i64>>,
-    ) -> Result<(), String> {
-        self.listed = None;
-        match span {
-            None => self.running.drop_list(),
-            Some(span) => {
-                self.running.list_span(tab, a, span)?;
-                self.listed = Some((a, Index::default()));
-            }
-        }
-        Ok(())
-    }
-
-    /// Where the span decoded for the List or the Text stands: `{tab, state, done, items, says}`,
-    /// the share done while it decodes, about how many items where it holds too many, and what the
-    /// tab says in place of its rows until it shows them; null where there is none. Listed once its
-    /// items are read too.
-    pub fn listing(&self) -> Json {
-        let Some(state) = self.running.listed() else {
-            return Json::Null;
-        };
-        let read = self.listed.as_ref().is_some_and(|(_, i)| i.read());
-        let says = self.running.span_line(read);
-        let (state, done, items) = match state {
-            Listing::Waiting => ("waiting", None, None),
-            Listing::TooMany(n) => ("too many", None, Some(n)),
-            Listing::Decoding(d) => ("decoding", Some(d), None),
-            Listing::Listed if !read => ("decoding", Some(1.0), None),
-            Listing::Listed => ("listed", None, None),
-        };
-        let at_most = self.running.list_at_most();
-        let tab = match self.running.list_tab() {
-            Some(SpanFor::Text) => "text",
-            _ => "list",
-        };
-        json!({"tab": tab, "state": state, "done": done, "items": items, "atMost": at_most, "says": says})
+        // With what the window's left over.
+        self.read_list(left.max(1));
     }
 
     /// Finds what `typed` spells among the items of the analysis `id`, or of every one, over `span`
@@ -1590,122 +1540,26 @@ impl Session {
         })
     }
 
-    fn window_asked(&self) -> Range<i64> {
-        self.asked.as_ref().map_or(0..1, |(a, _)| a.window.clone())
-    }
-
-    /// The reading of the span decoded for `tab` over analysis `a`, where there is one.
-    fn spanned(&self, tab: SpanFor, a: usize) -> Option<&Index> {
-        (self.listed.as_ref())
-            .filter(|(k, _)| *k == a && self.running.list_tab() == Some(tab))
-            .map(|(_, i)| i)
-    }
-
-    /// Whether the window last asked for, zoomed out, counts analysis `a`'s items rather than
-    /// holding them.
-    fn counted(&self, a: usize) -> bool {
-        self.asked.as_ref().is_some_and(|(asked, _)| {
-            let w = &asked.window;
-            self.running.source(a, w).counted(w, asked.width)
-        })
-    }
-
-    /// Rows `from..to` of analysis `a`'s List, its kinds `hidden` left out, or only the items
-    /// holding a condition, the row of `item` where it lists it, and why it shows none where it
-    /// shows none (`says`): none while its store is still being read. An analysis no longer held
-    /// has none, and isn't being read: the page asks again while one is.
-    /// With `span`, the rows of the span decoded for the List (`list_span`), while it is listed.
-    pub fn list(
-        &self,
-        a: usize,
-        hidden: &[u16],
-        conditions: bool,
-        rows: Range<usize>,
-        item: Option<Key>,
-        span: bool,
-    ) -> Json {
-        let r = &self.running;
-        let none = |reading: bool| {
-            json!({
-                "reading": reading, "total": 0, "rows": [], "row": null, "header": null,
-                "stretch": null, "says": list_empty(!reading, 0, span, false),
-            })
-        };
-        let Some(lane) = r.lanes.get(a) else {
-            return none(false);
-        };
-        let hidden: Vec<KindId> = hidden.iter().map(|&k| KindId(k)).collect();
-        let Some((shown, items)) = self.shown(a, &hidden, conditions, span) else {
-            return none(true);
-        };
-        let kinds = lane.schema.kinds.len().saturating_sub(hidden.len()) > 1;
-        let tb = r.recording.timebase();
-        let out: Vec<Json> = (shown.rows(rows).into_iter())
-            .filter_map(|id| {
-                let item = items.get(&id)?;
-                let row = Row::of(
-                    &lane.schema,
-                    &lane.labels,
-                    items,
-                    item,
-                    &lane.map,
-                    tb,
-                    kinds,
-                );
-                Some(row_json(id, &row, &lane.map, item.start, item.end))
-            })
-            .collect();
-        let row = item.and_then(|k| shown.row(k.id()));
-        let counted = !span && self.counted(a);
-        let listed = (r.list_axis().filter(|_| span).cloned()).unwrap_or(self.window_asked());
-        let says = list_empty(true, shown.len(), span, counted)
-            .map(|none| r.stopped_before(a, &listed).unwrap_or(none.into()));
-        let page = json!({
-            "reading": false,
-            "total": shown.len(),
-            "row": row,
-            "header": Row::header(kinds),
-            "says": says,
-            "stretch": self.stretch_of(lane, shown.rows(0..STRETCH_ROWS).iter().map(|id| {
-                let item = items.get(id)?;
-                Some((item.start, item.end?))
-            })),
-        });
-        joined(page, [("rows", Json::Array(out))])
-    }
-
-    /// The rows `list` gives and the items they are of; none while their store is being read.
-    fn shown<'a>(
-        &'a self,
-        a: usize,
-        hidden: &'a [KindId],
-        conditions: bool,
-        span: bool,
-    ) -> Option<(Shown<'a>, &'a BTreeMap<Id, Item>)> {
-        let r = &self.running;
-        let window = self.window_asked();
-        if span {
-            let index = self.spanned(SpanFor::List, a).filter(|i| i.read())?;
-            return Some((index.shown(hidden, conditions), r.listed_store(a)?.items()));
-        }
-        let index = self.indexes.get(a).filter(|i| i.read())?;
-        let source = r.source(a, &window);
-        let met = index.meeting(source.store, &r.lanes.get(a)?.map, &window);
-        Some((index.shown(hidden, conditions).within(met), source.items))
-    }
-
-    /// Where each row that `list` gives starts on the axis and where each ends, as `found_spans`
-    /// gives them; none while their store is being read.
-    pub fn list_spans(&self, a: usize, hidden: &[u16], conditions: bool, span: bool) -> Vec<f64> {
-        let hidden: Vec<KindId> = hidden.iter().map(|&k| KindId(k)).collect();
-        let Some((shown, items)) = self.shown(a, &hidden, conditions, span) else {
+    /// The items of analysis `a` that meet the window asked for last, in the order they start, those
+    /// of the kinds `hidden` left out, each as a page finds it. None while they are being read.
+    pub fn items(&self, a: usize, hidden: &[u16]) -> Vec<Json> {
+        let (r, window) = (&self.running, self.window_asked());
+        let (Some(index), Some(lane)) = (self.indexes.get(a), r.lanes.get(a)) else {
             return vec![];
         };
-        let axis = |t| self.running.lanes[a].map.axis_saturating(t);
-        spans((shown.rows(0..shown.len()).iter()).filter_map(|id| {
-            let item = items.get(id)?;
-            Some((axis(item.start), axis(item.end.unwrap_or(item.start))))
-        }))
+        if !index.read() {
+            return vec![];
+        }
+        let hidden: Vec<KindId> = hidden.iter().map(|&k| KindId(k)).collect();
+        let met = index.meeting(r.source(a, &window).store, &lane.map, &window);
+        let shown = index.shown(&hidden, false).within(met);
+        (shown.rows(0..shown.len()).into_iter())
+            .map(|id| self.at(a, id, &window))
+            .collect()
+    }
+
+    fn window_asked(&self) -> Range<i64> {
+        self.asked.as_ref().map_or(0..1, |(a, _)| a.window.clone())
     }
 
     /// The stretch the small traces of a list share (`Stretch::of`) whose first rows are `rows`,
@@ -1719,167 +1573,6 @@ impl Session {
         let lengths = rows.map(|r| r.map(|(start, end)| axis(end).saturating_sub(axis(start))));
         let s = Stretch::of(lengths, self.running.recording.length());
         [s.before, s.length]
-    }
-
-    /// What a list of analysis `a` too long to hold is drawn from (`Listing::TooMany`): how many
-    /// `items` it counts, parts included, as `list_span` counts them, and in each of `columns` equal
-    /// spans of the recording; and what each of its `rows` counts, by the kinds it draws and whether
-    /// they are `errors`.
-    pub fn tally(&self, a: usize, columns: usize) -> Json {
-        let r = &self.running;
-        let Some(lane) = r.lanes.get(a) else {
-            return Json::Null;
-        };
-        let own: &Density = lane.overview.as_ref().unwrap_or(&lane.tally);
-        let every = |from: i64, to: i64| -> u64 {
-            (0..own.rows().len())
-                .map(|k| own.row_count(k, own.row_scale(k, 0.0), from, to).0)
-                .sum()
-        };
-        let (whole, n) = (i128::from(r.recording.length()), columns.max(1) as i128);
-        let edge = |k: i128| (whole * k / n) as i64;
-        let held: Vec<u64> = (0..n).map(|k| every(edge(k), edge(k + 1))).collect();
-        let rows: Vec<Json> = (own.rows().iter().enumerate())
-            .map(|(k, &row)| {
-                let scale = own.row_scale(k, f64::INFINITY);
-                let kinds = lane
-                    .schema
-                    .kinds
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, d)| d.row == row);
-                let (kinds, errors): (Vec<usize>, Vec<bool>) =
-                    kinds.map(|(k, d)| (k, d.error)).unzip();
-                json!({
-                    "kinds": kinds,
-                    "errors": errors.iter().all(|&e| e),
-                    "count": own.row_count(k, scale, i64::MIN, i64::MAX).0,
-                })
-            })
-            .collect();
-        json!({"items": every(0, r.recording.length()), "columns": held, "rows": rows})
-    }
-
-    /// Lines `from..to` of the text of analysis `a`'s items of kind `kind`, each with its start on
-    /// the axis and as a time, and the item each character came from, and why it shows none where
-    /// it shows none (`says`): none while its store is still being read, and an analysis no longer
-    /// held is answered as `list` answers it. The lines are those of the span decoded for the Text
-    /// (`list_span`) where one is, else the window's. `counted` where a span is, or where the
-    /// window counts its items and needs one: until that is read, `says` how far it has come, none
-    /// where it wasn't asked for. `stretch` is as `list` gives it, a line's own items its item.
-    pub fn text(&self, a: usize, kind: u16, lines: Range<usize>, columns: usize) -> Json {
-        let r = &self.running;
-        let Some(lane) = r.lanes.get(a) else {
-            return json!({
-                "reading": false, "counted": false, "total": 0, "lines": [], "stretch": null,
-                "says": text_empty(true, 0),
-            });
-        };
-        let (index, counted) = self.texted(a);
-        let Some(read) = index.filter(|i| i.read()) else {
-            let (refused, says) = match (counted, index) {
-                (false, _) => (false, text_empty(false, 0).map(str::to_owned)),
-                (true, None) => (false, None),
-                // A window with too many items is never read.
-                (true, Some(_)) => (
-                    matches!(r.listed(), Some(Listing::TooMany(_))),
-                    r.span_line(false),
-                ),
-            };
-            return json!({
-                "reading": !refused, "counted": counted, "total": 0, "lines": [], "says": says,
-                "stretch": null,
-            });
-        };
-        let all = read.lines(KindId(kind));
-        let columns = if columns == 0 { usize::MAX } else { columns };
-        let rows = wrapped(all, columns);
-        let tb = r.recording.timebase();
-        // Asked past the end, or backwards, it answers no lines, as `list` answers no rows.
-        let from = lines.start.min(rows.len());
-        let range = from..lines.end.clamp(from, rows.len());
-        let window = self.window_asked();
-        let out: Vec<Json> = (rows[range].iter())
-            .map(|&(k, at)| {
-                let l = &all[k];
-                let (items, from) = l.items();
-                let text: String = l.text.chars().skip(at).take(columns).collect();
-                let from = &from[at.min(from.len())..(at.saturating_add(columns)).min(from.len())];
-                let items: Vec<Json> = (items.into_iter())
-                    .map(|id| {
-                        let (start, end, frame_end) = self.position(a, id, &window);
-                        json!({
-                            "key": Key::from(id),
-                            "start": start,
-                            "end": end,
-                            "frameEnd": frame_end,
-                            "doubted": l.doubted.contains(&id),
-                        })
-                    })
-                    .collect();
-                // A line's later rows carry no time: they go on from the row above.
-                let time = match at {
-                    0 => escapement_tickwave_present::time(&lane.map, tb, l.start),
-                    _ => String::new(),
-                };
-                let row = json!({
-                    "start": lane.map.axis_saturating(l.start) as f64,
-                    "from": from,
-                });
-                let moved = [
-                    ("time", Json::String(time)),
-                    ("text", Json::String(text)),
-                    ("items", Json::Array(items)),
-                ];
-                joined(row, moved)
-            })
-            .collect();
-        let says = text_empty(true, rows.len())
-            .map(|none| r.stopped_before(a, &window).unwrap_or(none.into()));
-        let stretch = self.stretch_of(
-            lane,
-            (all.iter()).map(|l| Some((l.start, self.line_end(a, l, &window)?))),
-        );
-        let page = json!({
-            "reading": false, "counted": counted, "total": rows.len(), "says": says, "stretch": stretch,
-        });
-        joined(page, [("lines", Json::Array(out))])
-    }
-
-    /// What analysis `a`'s text is read from, none where it needs a span decoded, and whether that
-    /// is one (`text`).
-    fn texted(&self, a: usize) -> (Option<&Index>, bool) {
-        match self.spanned(SpanFor::Text, a) {
-            Some(span) => (Some(span), true),
-            None if self.counted(a) => (None, true),
-            None => (self.indexes.get(a), false),
-        }
-    }
-
-    /// Where the last item of line `l` of analysis `a`'s text ends, on its timeline.
-    fn line_end(&self, a: usize, l: &Line, window: &Range<i64>) -> Option<Tick> {
-        let item = (self.running).item_in(a, window, l.from.last()?)?;
-        item.end
-    }
-
-    /// Where the line of each row that `text` gives starts on the axis and where it ends, as
-    /// `found_spans` gives them; none while the text is being read.
-    pub fn text_spans(&self, a: usize, kind: u16, columns: usize) -> Vec<f64> {
-        let Some(lane) = self.running.lanes.get(a) else {
-            return vec![];
-        };
-        let Some(read) = self.texted(a).0.filter(|i| i.read()) else {
-            return vec![];
-        };
-        let lines = read.lines(KindId(kind));
-        let columns = if columns == 0 { usize::MAX } else { columns };
-        let window = self.window_asked();
-        let axis = |t| lane.map.axis_saturating(t);
-        spans(wrapped(lines, columns).into_iter().map(|(k, _)| {
-            let l = &lines[k];
-            let end = self.line_end(a, l, &window).unwrap_or(l.start);
-            (axis(l.start), axis(end))
-        }))
     }
 
     /// Analysis `k`'s settings as bound, each of `values` in place of its own: a value the reader
@@ -2492,6 +2185,7 @@ fn look_name(look: cite::Look) -> &'static str {
 
 mod card;
 mod lane;
+pub mod list;
 #[cfg(test)]
 mod stops;
 

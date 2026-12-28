@@ -11,7 +11,7 @@ import { isAbort, named } from "../source.ts";
 import type { Loaded } from "./base.ts";
 import { CITE_ROUNDS, decodeTarget, ViewDecode, type DecodeTarget, type Shown } from "../decode/tracks.ts";
 import { sameKey, countedAt, stoppedAt, NOTHING_DECODED, type Box, type Picked } from "../render/decoded.ts";
-import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, Expected, GroupKey, ItemAt, ListPage, RecordLine, Selected, Shape } from "../decode/protocol.ts";
+import type { AliasAnnotation, AliasState, Analyses, AnalysisInfo, Expected, GroupKey, ItemAt, RecordLine, Selected, Shape } from "../decode/protocol.ts";
 import { Seek } from "../decode/seek.ts";
 import { isMergePreview } from "../merge-preview.ts";
 import type { DecoderDialog } from "./decoders.ts";
@@ -1014,7 +1014,7 @@ export class Decoding {
       shown = this.#plot.target;
     };
     const seek = new Seek(which, from, length, sel.start);
-    let rows: ListPage["rows"] = [];
+    let items: readonly ItemAt[] = [];
     // Each window it shows is settled without the card of an item it leaves.
     const resting = this.#stopResting();
     try {
@@ -1025,9 +1025,8 @@ export class Decoding {
           return false;
         }
         if ("found" in step) {
-          const row = rows[step.found];
           show(step);
-          await this.select({ analysis: k, key: row.key, start: row.start, end: row.end, frameEnd: row.frameEnd }, true);
+          await this.select(items[step.found], true);
           return true;
         }
         if (step.ask === "stretch") {
@@ -1040,11 +1039,9 @@ export class Decoding {
           if (!look.on()) return true;
           step = seek.shown(!!this.#plot.decoded.answers[k]?.lane.density);
         } else {
-          const first = await decode.list(k, hidden, false, [0, 1], null);
-          const page = first && first.total > 0 ? await decode.list(k, hidden, false, [0, first.total], null) : null;
+          items = await decode.items(k, hidden);
           if (!look.on()) return true;
-          rows = page?.rows ?? [];
-          step = seek.listed(rows.map((r) => ({ start: r.start, end: r.frameEnd })));
+          step = seek.listed(items.map((i) => ({ start: i.start!, end: i.frameEnd! })));
         }
       }
     } finally {
