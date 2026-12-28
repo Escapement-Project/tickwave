@@ -1104,6 +1104,9 @@ compress. A sigrok session of 16 digital channels converts in 0.7 s where it too
 three analog channels in 1.6 s where it took 2.8. Merging two recordings takes about a third of the
 time it did, and repairing one a third to a half.
 
+Converting or reading a sigrok session takes less memory, by more than the size of the file. The
+page no longer reads the whole file into memory first.
+
 Long digital channels read faster, in both viewers and on the command line. In the native viewer and
 on the command line, so do the samples a scope stored as whole numbers, and a persistence view of an
 analog channel drawn as a line.

@@ -38,13 +38,6 @@ pub fn map(path: &Path) -> io::Result<Arc<dyn Input>> {
     Ok(Arc::new(map))
 }
 
-/// Reads an input whole into memory.
-pub fn read_all(input: &dyn Input) -> Vec<u8> {
-    let mut bytes = vec![0; input.size() as usize];
-    input.read_at(0, &mut bytes);
-    bytes
-}
-
 /// Bytes read to take a file's items a run at a time.
 const CHUNK: usize = 1 << 20;
 
