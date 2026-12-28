@@ -265,8 +265,9 @@ has taken the place of the one it opened, waits for the window or the channels t
 
 
 `Viewer::answer` gives the latest answer, with the window's statistics for your panel, and with
-`Graph::cursor_statistics(true)` those from cursor A to B. A float channel's take every sample of the
-span, so where no panel shows the window's, turn them off with `Graph::window_statistics(false)`: else a
+`Graph::cursor_statistics(true)` those from cursor A to B, whose `interval` is what was asked about
+even where the recording hasn't got that far yet. A float channel's take every sample of the span, so
+where no panel shows the window's, turn them off with `Graph::window_statistics(false)`: else a
 capture is read whole as it opens.
 `Viewer::busy` says a request or a snapshot is waiting, a snapshot is being taken, or a query
 runs, a follow-up included, so the answer drawn may be older than the view. Once it's false, the
@@ -442,9 +443,10 @@ to the larger of ten of the closest span the view shows and a two-thousandth of 
 inside the recording and eased there. The note becomes the focused one, `ViewState::note`, and
 `Shown::clicked_note` gives its id, its cursor and its span in the frame of the click. With
 `Graph::cursors`, a click between notes places a cursor where it is, snapped to no edge; without,
-it does nothing. The focused note draws in `ink`, the others in `ink_2`, and the focused and the
-hovered note have their bounds ruled across the rows in `hair`. `Graph::note_rules(true)` rules
-every note's, as the web's inset does, and washes the hovered span across the rows.
+or with `Graph::cursor_clicks` off, it does nothing. The focused note draws in `ink`, the others in
+`ink_2`, and the focused and the hovered note have their bounds ruled across the rows in `hair`.
+`Graph::note_rules(true)` rules every note's, as the web's inset does, and washes the hovered span
+across the rows.
 
 `Graph::writing` draws a note that a reader is still writing, in the lane's first row, which it has to
 itself. Meanwhile a click on another note only says which, and Escape on the plot leaves the cursors
@@ -560,6 +562,14 @@ time: "5.2 ms", or a number alone in the unit shown. Enter puts the cursor there
 why it can't, and Escape leaves it as it was. The flag of a cursor out of sight waits at that end of
 the plot, and a press on it brings the cursor into view. `typed_tick` reads a time as the field does,
 for one of your own.
+
+A click on the plot is easily made by accident. If your reader types A and B, or takes them from
+somewhere else, `Graph::cursor_clicks(false)` has a click place no cursor and leave both alone. A drag
+along the time axis or with Shift, the flags and the keys still place them.
+
+`Graph::drag_sets_cursors(true)` has any drag on the plot set A and B, as one with Shift does, in place of
+moving along time. A drag on a cursor or its flag still moves that one. It's off by default, and there for
+a button of your own that switches between the two.
 
 With that strip too, `Graph::cursor_tools` puts what your reader can do from A to B beside the length:
 Measure, Every pair, the scissors, and a cross that takes the cursors away. They show with their words

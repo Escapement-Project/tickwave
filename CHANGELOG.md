@@ -354,9 +354,11 @@ answered is marked in red and says "No answer from 0x48".
 For Rust hosts, `ViewState` has no `selection` or `select_mode` any more: `Cursors::stretch` is what's from
 A to B, `Cursors::place_a_at` and `place_b_at` set it, and a graph without `Graph::cursors` pans on a drag
 along its axis. `Graph::cursor_statistics` asks for the statistics that a selection had, `Graph::cursor_tools`
-puts what your reader can do beside the flags, and `Shown::tool` says what was pressed. `Shown::last_trim` is
-a `ShapeChange`, which has a `TrimmedAll`. `Shelf::marked` takes the cursors' stretch alone, and
-`controls::either` is gone.
+puts what your reader can do beside the flags, and `Shown::tool` says what was pressed. With
+`Graph::cursor_clicks(false)` a click places no cursor, so a stretch that somebody typed isn't lost to a
+stray one, and with `Graph::drag_sets_cursors(true)` any drag on the plot sets both, as `select_mode` had it
+select. `Shown::last_trim` is a `ShapeChange`, which has a `TrimmedAll`. `Shelf::marked` takes the cursors'
+stretch alone, and `controls::either` is gone.
 
 For Rust hosts, `Graph::overview` draws that strip, `Shown::goes` says when the reader asks to go back or
 forward, and `typed_tick` reads a time as a flag does. `Track::wrong` and `Track::errors` mark errors

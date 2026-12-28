@@ -15,6 +15,8 @@ const SPAN: i64 = SHOWN.end - SHOWN.start;
 const AXIS_SETS: &str = "Drag along the time axis, or Shift-drag on the plot, to set A and B";
 /// What a drag that moved nothing says: the web view's `SHIFT_SETS`.
 const SHIFT_SETS: &str = "Shift-drag to set A and B";
+/// What the axis says with `Graph::drag_sets_cursors`.
+const DRAG_SETS: &str = "Drag along the time axis or on the plot to set A and B";
 /// Frames past the two seconds a hint shows, at the harness's 60 a second.
 const HINT_OVER: usize = 125;
 
@@ -119,6 +121,57 @@ fn a_shift_drag_on_the_plot_sets_both_and_a_plain_drag_pans() {
         "a plain drag pans"
     );
     assert!(the_middle_half(stretch(&h)), "and sets nothing");
+}
+
+/// With `Graph::drag_sets_cursors`, a drag without Shift on a trace or a lane sets both and pans
+/// nothing, under the pointer a Shift-drag has; one that starts on a cursor still moves that one;
+/// and nothing says to Shift-drag.
+#[test]
+fn with_its_drags_setting_both_a_plain_drag_does_and_one_on_a_cursor_moves_it() {
+    let (mut h, _gate) = shown();
+    h.state_mut().drag_sets_cursors = true;
+    let icon = |h: &Harness<'_, Host>| h.output().platform_output.cursor_icon;
+    let layout = drawn(&h).layout;
+    to(&mut h, across(layout.axis, 0.1));
+    let said = texts(&h);
+    assert!(said.iter().any(|(t, _)| t == DRAG_SETS), "{said:?}");
+    assert_eq!(icon(&h), egui::CursorIcon::Default, "the axis");
+    let (trace, lane) = (layout.traces[0], layout.lanes[1]);
+    for (row, name) in [(trace, "the trace"), (lane, "a lane")] {
+        h.state_mut().cursors = Some(Cursors::default());
+        to(&mut h, across(row, 0.25));
+        assert_eq!(icon(&h), egui::CursorIcon::ResizeHorizontal, "{name}");
+        drag(&mut h, across(row, 0.25), vec2(row.width() * 0.5, 0.0), 4);
+        assert_eq!(h.state().state.window, Window::At(SHOWN), "{name}: panned");
+        assert!(the_middle_half(stretch(&h)), "{name}: {:?}", stretch(&h));
+    }
+    // Off the snapping edges of a lane, B's line on the trace.
+    drag(
+        &mut h,
+        across(trace, 0.75),
+        vec2(trace.width() * 0.1, 0.0),
+        4,
+    );
+    let s = stretch(&h).expect("both still set");
+    assert!((s.start - (SHOWN.start + SPAN / 4)).abs() <= 1, "{s:?}");
+    assert!(
+        (s.end - (SHOWN.start + SPAN * 17 / 20)).abs() <= SPAN / 500,
+        "{s:?}"
+    );
+    assert_eq!(h.state().state.window, Window::At(SHOWN), "panned");
+
+    drag(&mut h, across(trace, 0.5), vec2(0.0, 40.0), 4);
+    assert!(!says_to_shift_drag(&h), "a drag straight down");
+    drag(
+        &mut h,
+        pos2(trace.left() - 20.0, layout.axis.top() - 5.0),
+        vec2(0.0, 40.0),
+        4,
+    );
+    assert!(
+        !says_to_shift_drag(&h),
+        "a drag off the rows that moved nothing"
+    );
 }
 
 /// A Shift-drag on a trace whose values are zoomed in sets both, and moves neither the window nor
