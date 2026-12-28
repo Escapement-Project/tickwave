@@ -39,7 +39,7 @@ fn scene(rec: &Arc<Recording>, ask: Ask) -> Scene {
 }
 
 /// The faces the SVG names, as render carries them.
-const FACES: [Face; 3] = [Face::Text400, Face::Text500, Face::Figures];
+const FACES: [Face; 4] = [Face::Text400, Face::Text500, Face::Text600, Face::Figures];
 
 /// Hands usvg the face a text's first family names, and nothing to fall back on.
 struct Faces;
@@ -173,7 +173,7 @@ fn cases() -> Vec<(&'static str, Scene)> {
     vec![
         (
             "swd-transfer",
-            scene(&swd, Ask::new(23_000..70_000, all(&swd)).width(640.0)),
+            scene(&swd, Ask::new(23_000..70_000, all(&swd)).width(660.0)),
         ),
         (
             "swd-crowded",

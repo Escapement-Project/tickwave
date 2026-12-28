@@ -89,7 +89,8 @@ mod tests {
     fn the_roles_a_render_draws_with_have_both_faces() {
         for name in crate::scene::ROLES.into_iter().chain(["series-verge"]) {
             let pair = role(name).unwrap_or_else(|| panic!("{name}"));
-            assert_ne!(pair.day, pair.night, "{name}");
+            // What went wrong is marked in one red by day and by night.
+            assert_eq!(pair.day == pair.night, name == "fault-fill", "{name}");
         }
         assert_eq!(role("ink").unwrap().day, "#11171d");
         assert_eq!(role("ink").unwrap().night, "#e6ebee");
