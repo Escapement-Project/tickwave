@@ -15,7 +15,7 @@ use escapement_tickwave_format::recut::{RecutError, Recutter, shifts_for};
 use escapement_tickwave_format::repair::{RepairError, repair};
 use escapement_tickwave_format::samples::Values;
 use escapement_tickwave_format::snapshot::Snapshot;
-use escapement_tickwave_format::writer::{Compression, Finish, Finished, WriteOptions, Writer};
+use escapement_tickwave_format::writer::{Finish, Finished, Threads, WriteOptions, Writer};
 
 mod common;
 
@@ -445,18 +445,18 @@ fn snapshot_blocks(snapshot: &Snapshot, file: &[u8], c: usize) -> Vec<Block> {
 fn a_snapshot_with_the_bytes_written_so_far_gives_every_item_pushed() {
     let (d, ops) = session();
     // Blocks close at flushes and, at 64 bytes and a promise each op, on their size.
-    for (block_bytes, compression, promise) in [
-        (64, Compression::Spread, true),
-        (64, Compression::Offload, true),
-        (64, Compression::Spread, false),
-        (1 << 20, Compression::Spread, false),
+    for (block_bytes, threads, promise) in [
+        (64, Threads::Caller, true),
+        (64, Threads::Pool, true),
+        (64, Threads::Caller, false),
+        (1 << 20, Threads::Caller, false),
     ] {
         let mut w = Writer::new(
             d.clone(),
             WriteOptions::default()
                 .with_level(3)
                 .with_block_bytes(block_bytes)
-                .with_compression(compression),
+                .with_threads(threads),
         )
         .unwrap();
         let mut file = w.take_output();
@@ -596,10 +596,10 @@ fn a_snapshot_goes_to_another_thread() {
 #[test]
 fn a_snapshot_reads_every_settled_bucket_the_finished_file_has() {
     const PAIRS: u64 = 60_000;
-    for (p, alike, compression) in [
-        (100, 0..0, Compression::Spread),
-        (100, 0..0, Compression::Offload),
-        (64, 10_000..40_000, Compression::Spread),
+    for (p, alike, threads) in [
+        (100, 0..0, Threads::Caller),
+        (100, 0..0, Threads::Pool),
+        (64, 10_000..40_000, Threads::Caller),
     ] {
         let (mut d, _) = session();
         for c in &mut d.channels {
@@ -612,7 +612,7 @@ fn a_snapshot_reads_every_settled_bucket_the_finished_file_has() {
             WriteOptions::default()
                 .with_level(3)
                 .with_block_bytes(4096)
-                .with_compression(compression),
+                .with_threads(threads),
         )
         .unwrap();
         let mut file = w.take_output();
@@ -684,14 +684,14 @@ fn a_snapshot_reads_every_settled_bucket_the_finished_file_has() {
             }
             let n = got.buckets / 8 * 8;
             assert!(n <= finished.buckets);
-            assert_eq!(got.slice(0, n), finished.slice(0, n), "{compression:?}");
+            assert_eq!(got.slice(0, n), finished.slice(0, n), "{threads:?}");
             // Settled to what the known-through records and V's blocks say.
             let known = s.known_through().max(0) as u64;
             assert!(got.buckets >= known >> 4, "{} {}", got.buckets, known >> 4);
         }
         assert!(
             in_blocks >= 20,
-            "{compression:?}: {in_blocks} snapshots in blocks"
+            "{threads:?}: {in_blocks} snapshots in blocks"
         );
         assert!(
             alike.is_empty() || runs >= 5,

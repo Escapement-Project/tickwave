@@ -141,16 +141,15 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Open recent",
         "Open a folder…",
         "Open an address… Ctrl+L",
-        "Open annotations…",
-        "Add a recording…",
-        "Add an export's folder…",
-        "Use the setup of a recording…",
+        "Open annotations from a file…",
+        "Add a recording to this one…",
+        "Add a Logic 2 export to this one…",
+        "Take names and decoders from a recording…",
         "Save Ctrl+S",
-        "Save the sidecar on its own…",
+        "Save the notes and decoders on their own…",
         "Save a copy of the recording with the notes…",
         "Save a picture…",
-        "Export…",
-        "As it was saved",
+        "Export as VCD or sigrok…",
         "New window Ctrl+N",
         "Close the window Ctrl+W",
     ];
@@ -158,7 +157,8 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
         "Fit the whole capture Home",
         "Zoom in ↑",
         "Zoom out ↓",
-        "Keep values fitted",
+        "Reset the view to how it was saved",
+        "Keep analog scales fitted to the window",
         "Channels",
         "Decoders",
         "Annotations",
@@ -174,10 +174,10 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
     noted(&mut recording, &ctx);
     // How many of File's and of View's are off. Open recent is, but for the capture, which was dropped.
     let of = [
-        (app(None), [11, 9], "nothing"),
-        (recording, [4, 0], "a recording"),
-        (shaped, [5, 0], "a capture"),
-        (merge, [7, 0], "a merge"),
+        (app(None), [10, 10], "nothing"),
+        (recording, [3, 1], "a recording"),
+        (shaped, [4, 1], "a capture"),
+        (merge, [6, 1], "a merge"),
     ];
     for (mut app, off, what) in of {
         let menus = [
@@ -214,7 +214,7 @@ fn the_file_menu_has_the_notes_read() {
     let ctx = desktop_context();
     let mut app = showing(&ctx, &crate::testing::fixture("identify-swd.tickwave"));
     let saves = [
-        "Save the sidecar on its own…",
+        "Save the notes and decoders on their own…",
         "Save a copy of the recording with the notes…",
     ];
     let capture = app.capture.as_ref().unwrap();

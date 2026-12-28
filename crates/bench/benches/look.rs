@@ -49,7 +49,7 @@ fn has_lengths(channel: &Channel) -> bool {
 #[bench::jittered(args = (Capture::Jittered,), setup = capture)]
 #[bench::with_analog(args = (Capture::Persist,), setup = capture)]
 fn look_at(rec: Recording) {
-    let told = look(&rec, &(0..rec.length()), &AtomicBool::new(false)).unwrap();
+    let told = look(&rec, &[], &(0..rec.length()), &AtomicBool::new(false)).unwrap();
     assert!(told.channels.iter().any(has_lengths));
     black_box(told);
 }

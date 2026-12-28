@@ -148,6 +148,13 @@ answers, how fast a clock runs, and what one channel does in only one of them.
 had been still before it. Lost samples are in the list too, and no time is given across them. It lists
 the first 40 rows and says how many there are, and `--json` has them all.
 
+Captures convert faster: a CSV of 16 digital channels in a sixth of the time. `tickwave look` takes about
+a third of the time it did, `--against` a fifth, and a question about a raw capture converts it at zstd's
+fastest level, as the result is thrown away. An analog channel you didn't ask `look` about isn't read.
+
+In a table with tabs between its cells, an empty cell before one in quotes keeps its column. The columns
+after it were read one to the left.
+
 `tickwave measure` times a clock's periods, how long after one channel's edges another's come, and how
 long an analog channel takes from one value to another. It gives the shortest, the median, the longest
 and the mean, says so where no one of them stands for the rest, and lists each length with where it first
@@ -261,6 +268,26 @@ For Rust hosts, `Graph::names_column` arranges a graph like that, and `Graph::de
 `Shown::rows_moved` says which rows moved, `DecodeState::opened` which decoders are open, and
 `Y::Whole` keeps a trace on its whole range. `Decode::tracks_height` and `keys::TRACK` are gone.
 
+In the native viewer, the whole recording has a strip over the time axis, with what's on screen as a
+raised piece of it. Drag that piece to move, drag an end of it to zoom, or press elsewhere on the
+strip to go there. It shows how much happens on the digital channels, which it left out before, with
+the first analog channel above them, and marks your cursors and the item selected. While a recording is
+being written, its right end says so and follows it.
+
+Beside the strip, two arrows go back to what was on screen before and forward again, as Backspace and
+Shift+Backspace do.
+
+The flags of cursors A and B have their times on them there. Press one and type another time, such as
+"5.2 ms". A cursor that's out of sight leaves its flag at that end, and a press on it brings the cursor
+into view.
+
+A decoder's row there shows its errors, whose own rows are shut away at first. The transfer that nobody
+answered is marked in red and says "No answer from 0x48".
+
+For Rust hosts, `Graph::overview` draws that strip, `Shown::goes` says when the reader asks to go back or
+forward, and `typed_tick` reads a time as a flag does. `Track::wrong` and `Track::errors` mark errors
+on a track, in the `Palette`'s new `fault_fill` and `fault_ink`.
+
 In the native viewer, five tabs down the right edge open one panel beside the plot: Channels, Decoders,
 Annotations, Measure and Recording. They have what was in the toolbar's menus and in panels under and
 beside the plot. Each channel has a ⋯ with the menu of its row, each decoder a row with its settings,
@@ -363,8 +390,12 @@ notes have changes, and Ctrl+S saves at any time. F1 lists every key, and About 
 licences.
 
 The native viewer opens a recording as you left it: the stretch, the channels, the cursors, and the
-decoders you added, saved or not. As it was saved, in the File menu, goes back to how its author left
-it. It no longer asks about a decoder when you close the window, only about notes.
+decoders you added, saved or not. Reset the view to how it was saved, in the View menu, goes back to
+how its author left it. It no longer asks about a decoder when you close the window, only about
+notes.
+
+In the native viewer, Add an export's folder… is now Add a Logic 2 export to this one…, and other
+entries of its menus say more of what they do too.
 
 Open a recording from your file manager or a terminal, and the native viewer's window that has it open
 comes to the front, or an empty window takes it, where each used to get a window of its own. With
@@ -1007,14 +1038,22 @@ long as its level is unknown. A signal that was unknown at any time was left out
 every bus, which often left nothing to convert. Files from GHDL and from `fst2vcd` convert too, and
 so do sigrok's with a space in a channel's name.
 
-A Saleae export converts where a digital channel paused, with a gap there, and where an analog channel
-was downsampled. sigrok sessions and VCD files convert faster. For Rust hosts, `sigrok::Session` and
-`vcd::Dump` read a file once for all of a conversion's passes, and `vcd::read_from` takes any `Read`.
+A Saleae export converts where a digital channel paused, with a gap there, and where an analog
+channel was downsampled. sigrok sessions and VCD files convert faster, and a sigrok session takes
+less memory by more than the size of its file. For Rust hosts, `sigrok::Session` and `vcd::Dump`
+read a file once for all of a conversion's passes, and `vcd::read_from` takes any `Read`.
+`input::read_all` is gone.
 
 The native viewer's editor opens a sidecar from a later version whose `measure` holds a key it
 doesn't know, and keeps the key when you save. It changes only the fields you change too. An
 annotation that names a generated one used to lose an empty `kind` when you changed another field.
 Where such an annotation has channels of its own, the form shows those.
+
+A note's text over several lines, written into a sidecar with Windows line ends, reads as you typed
+it, with no carriage returns in it. The rest of such a file keeps its line ends.
+
+Saving the view in a sidecar that has a table under `[view]`, as a later version may write, wrote
+that table twice. The file couldn't be read after that. The table stays as it is.
 
 A page reads a sidecar's included files whatever their names hold. One with `#`, `?`, `%` or `:` in
 its name was looked for elsewhere, and the page showed no annotations. A name with a folder in it is
@@ -1161,6 +1200,26 @@ A conversion, a merge, a `repair` or a `recut` says in one line what it made: ho
 long, and the file's size. No command's lines have the time, `INFO` and the program's name in front,
 and a line that warns starts with "Warning:". `-v` or `--verbose` puts them back, and adds the
 blocks, the content id and how long it took. Standard output is as it was.
+
+For Rust hosts, `Writer::edges` takes many of a channel's edges in one call and writes the file that
+`edge` writes for each of them. A recorder of fast wires keeps up on one thread where single calls
+fell behind: it takes about a quarter of their time. `Writer::channels` lends out the digital
+channels, to fill from several threads at once, and the file stays the same. With `Threads::Pool`, a
+block's edges are coded on the other threads too, so closing one no longer holds up its caller.
+`Writer::samples` takes many of an analog channel's samples in one call, in the type it stores them
+in. `Writer::edges_all` takes the edges of all digital channels at once and shares them out over
+threads by itself, and `cut::Cutter` makes them of a logic analyzer's samples. The option
+`Compression` is called `Threads` now, as it decides about more: `Spread` is `Caller`, and `Offload`
+is `Pool`.
+
+Recordings of digital channels are smaller: at level 3 by about a third for two debug probes' traffic,
+and at level 19, the default, by 5 to 6 %. At that level they also take under half the work to
+compress. A sigrok session of 16 digital channels converts in 0.7 s where it took 1.8, and one of
+three analog channels in 1.6 s where it took 2.8. Merging two recordings takes about a third of the
+time it did, and repairing one a third to a half.
+
+A recorder in Rust that sets no overview shift gets one that suits its channels. Its files were many
+times as large without one, and took far longer to write.
 
 Long digital channels read faster, in both viewers and on the command line. In the native viewer and
 on the command line, so do the samples a scope stored as whole numbers, and a persistence view of an

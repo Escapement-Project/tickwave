@@ -983,7 +983,7 @@ impl Recording {
                 self.stored_values(r, a, &pa, i0, i1),
                 self.stored_values(r, b, &pb, i0, i1),
             )?;
-            samples::product_values(product, &va, &vb).map_err(|what| {
+            samples::product_values(product, va.as_batch(), vb.as_batch()).map_err(|what| {
                 DecodeError::Corrupt(format!(
                     "derived channel {}: {what}",
                     self.channels[channel].name

@@ -256,6 +256,32 @@ fn a_window_keeps_the_recordings_times_and_starts_with_each_level() {
     ));
 }
 
+/// Among them 3.22265625, halfway between two decimals of eight digits, which both read back.
+#[test]
+fn a_real_reads_back_to_its_value_and_is_no_longer_than_rust_writes_it() {
+    let values = [
+        3.222_656_3f32,
+        0.1,
+        -3.0,
+        1e-5,
+        9e-6,
+        0.0,
+        8_388_607.5,
+        16_777_216.0,
+        1.234_568e15,
+        -1e16,
+    ];
+    let channels = || vec![trace("V", 0, &values, &[])];
+    let file = made(MHZ_100, 100, &Settings::default(), channels);
+    let (text, _) = export(&file, &[], None).unwrap();
+    let written = Dump::of(&text).vars[0].1.clone();
+    assert_eq!(written.len(), values.len());
+    for (v, (_, said)) in values.into_iter().zip(written) {
+        assert_eq!(said.parse(), Ok(v), "{said}");
+        assert!(said.len() <= v.to_string().len(), "{said} for {v}");
+    }
+}
+
 /// The coarsest timescale each tick is a whole number of.
 #[test]
 fn times_are_exact_on_the_coarsest_timescale_that_holds_them() {

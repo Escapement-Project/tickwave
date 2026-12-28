@@ -12,7 +12,7 @@ use escapement_tickwave_format::header::{
 use escapement_tickwave_format::model::{Gap, Ratio};
 use escapement_tickwave_format::repair::repair;
 use escapement_tickwave_format::snapshot::Snapshot;
-use escapement_tickwave_format::writer::{Bundle, Compression, Finish, WriteOptions, Writer};
+use escapement_tickwave_format::writer::{Bundle, Finish, Threads, WriteOptions, Writer};
 use escapement_tickwave_view::spans::ChannelPlace;
 use escapement_tickwave_view::{Answer, Cache, Drawn, Query, Recording};
 
@@ -163,18 +163,18 @@ fn a_live_recording_reads_as_the_same_file_finished_where_it_ends() {
     let (d, ops) = session();
     let cancel = AtomicBool::new(false);
     let mut compared = 0;
-    for (block_bytes, compression) in [
-        (64, Compression::Spread),
-        (64, Compression::Offload),
-        (1 << 20, Compression::Spread),
+    for (block_bytes, threads) in [
+        (64, Threads::Caller),
+        (64, Threads::Pool),
+        (1 << 20, Threads::Caller),
     ] {
         let options = WriteOptions::default()
             .with_level(3)
             .with_block_bytes(block_bytes)
-            .with_compression(compression)
+            .with_threads(threads)
             .with_promise_with_items(true);
         for n in 0..ops.len() {
-            let at = format!("{block_bytes} {compression:?}, after op {n} ({:?})", ops[n]);
+            let at = format!("{block_bytes} {threads:?}, after op {n} ({:?})", ops[n]);
             let mut w = Writer::new(d.clone(), options.clone()).unwrap();
             let mut file = w.take_output();
             for op in &ops[..=n] {
@@ -397,21 +397,21 @@ fn one_recording_updated_with_each_snapshot_reads_as_one_made_from_it() {
     // A mark that comes after a later one, and one past the data, which widens the extent.
     ops.extend([Op::Mark(30), Op::Mark(5_000)]);
     let cancel = AtomicBool::new(false);
-    for (block_bytes, compression) in [
-        (64, Compression::Spread),
-        (64, Compression::Offload),
-        (1 << 20, Compression::Spread),
+    for (block_bytes, threads) in [
+        (64, Threads::Caller),
+        (64, Threads::Pool),
+        (1 << 20, Threads::Caller),
     ] {
         let options = WriteOptions::default()
             .with_level(3)
             .with_block_bytes(block_bytes)
-            .with_compression(compression)
+            .with_threads(threads)
             .with_promise_with_items(true);
         let mut w = Writer::new(d.clone(), options).unwrap();
         let file = Arc::new(Growing(std::sync::Mutex::new(w.take_output())));
         let mut updated: Option<Recording> = None;
         for (n, op) in ops.iter().enumerate() {
-            let at = format!("{block_bytes} {compression:?}, after op {n} ({op:?})");
+            let at = format!("{block_bytes} {threads:?}, after op {n} ({op:?})");
             apply(&mut w, op);
             let snapshot = w.snapshot();
             file.0.lock().unwrap().extend(w.take_output());

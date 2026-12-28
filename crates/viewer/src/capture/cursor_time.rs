@@ -3,17 +3,12 @@
 use eframe::egui::{
     self, Align2, CursorIcon, Key, Rect, Role, Sense, Stroke, TextEdit, WidgetInfo, pos2, vec2,
 };
-use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::view::format::model::Ratio;
-use escapement_tickwave_egui::view::readouts::format_interval;
-use escapement_tickwave_egui::view::time::{to_ticks, typed_time};
+use escapement_tickwave_egui::{Palette, typed_tick};
 
 use crate::capture_list::take_whole;
 use crate::keys;
 use crate::lines::NONE;
-
-/// What the plot says of text that isn't a time, as the web view does.
-const HOW: &str = "Write a time as \"12.4 ms\"";
 
 /// The time being typed for cursor A, or B.
 pub struct Typing {
@@ -48,14 +43,6 @@ impl Typing {
             wrong: false,
             fresh: true,
         }
-    }
-
-    /// The tick typed, in a capture `length` ticks long, or why it isn't one.
-    fn tick(&self, timebase: Ratio, step: Ratio, length: i64) -> Result<i64, String> {
-        let spec = typed_time(&self.text, &self.shown).ok_or(HOW)?;
-        let at = |t| format_interval(t, timebase, step);
-        (to_ticks(&spec, timebase).filter(|t| (0..=length).contains(t)))
-            .ok_or_else(|| format!("The capture goes from {} to {}", at(0), at(length)))
     }
 
     /// Draws the box in `rect`, cursor `name`'s slot, its text where the time was.
@@ -107,20 +94,23 @@ impl Typing {
         if std::mem::take(&mut self.fresh) || field.has_focus() {
             return None;
         }
-        if keys::APP.pressed(ui.ctx(), keys::TIME, Key::Enter) {
+        if keys::VIEWS.pressed(ui.ctx(), keys::TIME, Key::Enter) {
             if self.text == self.shown {
                 return Some(Typed::Taken(None));
             }
-            return Some(match self.tick(timebase, step, length) {
-                Ok(tick) => Typed::Taken(Some(tick)),
-                Err(why) => {
-                    self.wrong = true;
-                    field.request_focus();
-                    Typed::Wrong(why)
-                }
-            });
+            let clock = (timebase, step);
+            return Some(
+                match typed_tick(&self.text, &self.shown, clock, &(0..length)) {
+                    Ok(tick) => Typed::Taken(Some(tick)),
+                    Err(why) => {
+                        self.wrong = true;
+                        field.request_focus();
+                        Typed::Wrong(why)
+                    }
+                },
+            );
         }
-        Some(match keys::APP.take(ui.ctx(), keys::TIME, Key::Escape) {
+        Some(match keys::VIEWS.take(ui.ctx(), keys::TIME, Key::Escape) {
             true => Typed::Escaped,
             false => Typed::Left,
         })

@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
-use std::io::{self, Read};
+use std::io::{self, BufReader, Read};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -24,7 +24,7 @@ use escapement_tickwave_format::model::{
 use ini::{Ini, ParseOption};
 use rc_zip::parse::{Archive, Method};
 
-use crate::input::Input;
+use crate::input::{self, Input};
 use crate::zipped::{self, Unzipping};
 
 /// A recording read from a source, and what the reader left out of it.
@@ -70,27 +70,34 @@ const BLOCK: usize = 1 << 16;
 /// Logic stream bytes a digital channel's iterator reads at a time.
 const CHUNK: usize = 1 << 12;
 
+/// The least of a stored member read from the file at once. In the browser each read is a call out
+/// of WASM.
+const AT_ONCE: usize = 1 << 16;
+
 /// The most a `version` or `metadata` member decompresses to.
 const SMALL: u64 = 1 << 20;
 
 /// Reads a session file.
 pub fn read(path: &Path) -> Result<Import, Error> {
-    let bytes = std::fs::read(path)?;
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    read_bytes(bytes, &name)
+    read_with(input::map(path)?, &name, Scan::for_unit)
 }
 
 /// Reads a session file held in memory. `file_name` goes into the recording's source.
 pub fn read_bytes(bytes: impl Into<Arc<[u8]>>, file_name: &str) -> Result<Import, Error> {
-    read_with(bytes.into(), file_name, Scan::for_unit)
+    read_with(Arc::new(bytes.into()), file_name, Scan::for_unit)
 }
 
-/// `read_bytes`, the logic stream scanned as `scan` picks for its unitsize.
-fn read_with(data: Arc<[u8]>, file_name: &str, scan: fn(usize) -> Scan) -> Result<Import, Error> {
-    let session = Session::read_with(data, file_name, scan)?;
+/// A session file's import, the logic stream scanned as `scan` picks for its unitsize.
+fn read_with(
+    input: Arc<dyn Input>,
+    file_name: &str,
+    scan: fn(usize) -> Scan,
+) -> Result<Import, Error> {
+    let session = Session::read_with(input, file_name, scan)?;
     Ok(Import {
         recording: session.recording(),
         skipped: session.skipped,
@@ -103,10 +110,10 @@ pub(crate) fn is_session(zip: &rc_zip::parse::Archive) -> bool {
     holds("version") && holds("metadata")
 }
 
-/// A session file read through and checked once. It holds the archive, which every channel of
-/// every recording it gives decompresses again.
+/// A session file read through and checked once. Every channel of every recording it gives
+/// decompresses its part of the archive again.
 pub struct Session {
-    data: Arc<[u8]>,
+    input: Arc<dyn Input>,
     timebase: Ratio,
     length: i64,
     digital: Vec<Probe>,
@@ -129,21 +136,22 @@ struct Probe {
 }
 
 impl Session {
-    /// Reads a session file held in memory. `file_name` goes into the recording's source.
-    pub fn read(bytes: impl Into<Arc<[u8]>>, file_name: &str) -> Result<Self, Error> {
-        Self::read_with(bytes.into(), file_name, Scan::for_unit)
+    /// Reads a session file. `file_name` goes into the recording's source.
+    pub fn read(input: Arc<dyn Input>, file_name: &str) -> Result<Self, Error> {
+        Self::read_with(input, file_name, Scan::for_unit)
     }
 
-    fn read_with(data: Arc<[u8]>, file_name: &str, scan: fn(usize) -> Scan) -> Result<Self, Error> {
-        let archive = zipped::directory(&data)?;
+    fn read_with(
+        input: Arc<dyn Input>,
+        file_name: &str,
+        scan: fn(usize) -> Scan,
+    ) -> Result<Self, Error> {
+        let archive = zipped::directory(&*input)?;
         let entries: Vec<_> = archive.entries().cloned().collect();
-        consistent(&data, &archive, &entries)?;
+        consistent(&*input, &archive, &entries)?;
 
-        let mut members = HashMap::new();
-        for (index, entry) in entries.iter().enumerate() {
-            members.insert(entry.name.clone(), index);
-        }
-        let input: Arc<dyn Input> = Arc::new(Arc::clone(&data));
+        let names = entries.iter().map(|e| e.name.clone());
+        let members: HashMap<String, usize> = names.zip(0..).collect();
         let archive = Members {
             input: &input,
             entries: &entries,
@@ -166,9 +174,7 @@ impl Session {
             .map_err(|_| invalid("metadata is not UTF-8, which libsigrok's GKeyFile requires"))?;
         let meta = Metadata::parse(&metadata)?;
 
-        let rate = meta
-            .samplerate
-            .ok_or_else(|| invalid("metadata has no samplerate"))?;
+        let rate = (meta.samplerate).ok_or_else(|| invalid("metadata has no samplerate"))?;
         let timebase = Ratio::integer(rate).ok_or_else(|| invalid("a samplerate of 0 Hz"))?;
         let logic_stream = match &meta.logic {
             Some(logic) => {
@@ -269,7 +275,7 @@ impl Session {
                 ..Source::new(SourceFormat::SigrokSr, timebase)
             },
             skipped,
-            data,
+            input,
         })
     }
 
@@ -295,7 +301,7 @@ impl Session {
                     tick: 0,
                 }),
                 None => Box::new(BitEdges {
-                    reader: StreamReader::new(&self.data, &p.stream),
+                    reader: StreamReader::new(&self.input, &p.stream),
                     unit: p.unit as u64,
                     mask: 1 << (p.bit % 8),
                     level: p.first,
@@ -322,7 +328,7 @@ impl Session {
         let analog = self.analog.iter().map(|(name, stream)| {
             let count = stream.bytes / 4;
             let samples = Values {
-                reader: StreamReader::new(&self.data, stream),
+                reader: StreamReader::new(&self.input, stream),
                 remaining: count,
                 buf: vec![0; BLOCK * 4],
                 pos: 0,
@@ -419,7 +425,11 @@ impl Members<'_> {
 /// `validate_header_consistency` did: repeated names, a member without its local header or
 /// whose local header names it otherwise, members that overlap each other or the directory, and
 /// local headers the directory leaves out.
-fn consistent(data: &[u8], archive: &Archive, entries: &[rc_zip::Entry]) -> Result<(), Error> {
+fn consistent(
+    input: &dyn Input,
+    archive: &Archive,
+    entries: &[rc_zip::Entry],
+) -> Result<(), Error> {
     let header = |what: &str| invalid(format!("not a readable zip archive: {what}"));
     let mut names = HashSet::new();
     if !entries.iter().all(|e| names.insert(&e.name)) {
@@ -428,13 +438,10 @@ fn consistent(data: &[u8], archive: &Archive, entries: &[rc_zip::Entry]) -> Resu
     let mut ranges = Vec::with_capacity(entries.len());
     let utf8 = archive.encoding() == rc_zip::encoding::Encoding::Utf8;
     for entry in entries {
-        let start = zipped::data_start(&data, entry)?;
-        let at = entry.header_offset as usize;
-        let length = u16::from_le_bytes([data[at + 26], data[at + 27]]) as usize;
-        let local = data.get(at + 30..at + 30 + length);
+        let start = zipped::data_start(input, entry)?;
         // A name in another encoding is compared as the directory's bytes only where it is ASCII.
         let comparable = utf8 || entry.name.is_ascii();
-        if comparable && local != Some(entry.name.as_bytes()) {
+        if comparable && !zipped::named_alike(input, entry) {
             return Err(header("a member's local header names it otherwise"));
         }
         let end = (start.checked_add(entry.compressed_size))
@@ -442,16 +449,14 @@ fn consistent(data: &[u8], archive: &Archive, entries: &[rc_zip::Entry]) -> Resu
         ranges.push(entry.header_offset..end);
     }
     ranges.sort_unstable_by_key(|r| (r.start, r.end));
-    let directory = zipped::directory_start(data, archive);
+    let directory = zipped::directory_start(input, archive);
     if ranges.iter().any(|r| r.end > directory) || ranges.windows(2).any(|w| w[0].end > w[1].start)
     {
         return Err(header("members overlap"));
     }
     let mut from = 0;
     for range in ranges.iter().chain([&(directory..directory)]) {
-        if range.start > from
-            && zipped::holds_local_header(&data[from as usize..range.start as usize])
-        {
+        if range.start > from && zipped::holds_local_header(input, from..range.start) {
             return Err(header(
                 "it holds a local file header its directory leaves out",
             ));
@@ -529,7 +534,7 @@ fn stream_members(members: &HashMap<String, usize>, base: &str) -> Result<Vec<us
 #[derive(Clone)]
 enum Member {
     /// Stored, at `start..start + size` in the session file.
-    Stored { start: usize, size: usize },
+    Stored { start: u64, size: u64 },
     /// Deflated: unzipped again through rc-zip.
     Deflated(rc_zip::Entry),
 }
@@ -579,11 +584,7 @@ fn check_stream(
                     )));
                 }
                 let start = zipped::data_start(&**archive.input, entry)?;
-                Member::Stored {
-                    start: usize::try_from(start)
-                        .map_err(|_| fail("offset too large".to_owned()))?,
-                    size: usize::try_from(held).map_err(|_| fail("too large".to_owned()))?,
-                }
+                Member::Stored { start, size: held }
             }
             Method::Deflate => Member::Deflated(entry.clone()),
             other => {
@@ -699,20 +700,25 @@ struct Tracks {
 }
 
 impl Tracks {
-    /// Holds an edge of bit `bit` at sample `tick`; false where there is no room for it.
+    /// Holds an edge of bit `bit` at each sample `at` has a bit set for, counted from `from`;
+    /// false where there is no room for them.
     #[inline]
-    fn push(&mut self, bit: usize, tick: u64) -> bool {
+    fn push(&mut self, bit: usize, mut at: u64, from: u64) -> bool {
         let Some(track) = &mut self.bits[bit] else {
             return true;
         };
-        let mut delta = tick - track.last;
-        track.last = tick;
         let before = track.bytes.len();
-        while delta >= 0x80 {
-            track.bytes.push(delta as u8 | 0x80);
-            delta >>= 7;
+        while at != 0 {
+            let tick = from + u64::from(at.trailing_zeros());
+            at &= at - 1;
+            let mut delta = tick - track.last;
+            track.last = tick;
+            while delta >= 0x80 {
+                track.bytes.push(delta as u8 | 0x80);
+                delta >>= 7;
+            }
+            track.bytes.push(delta as u8);
         }
-        track.bytes.push(delta as u8);
         let took = track.bytes.len() - before;
         let fits = took <= self.room;
         self.room = self.room.saturating_sub(took);
@@ -749,16 +755,13 @@ impl Iterator for Held {
 
 /// How the logic stream is scanned.
 enum Scan {
-    /// A byte of a sample at a time, against the same byte of the sample before: a byte that
-    /// didn't change costs a few instructions. State is kept for every byte of a sample.
+    /// `GROUP` samples at a time, against the sample before each: a group that holds no change
+    /// costs a pass or two over its bytes. State is kept for every byte of a sample.
     Bytes {
         /// The first sample's bytes, as far as the stream holds it.
         first: Vec<u8>,
-        /// The last sample's bytes.
+        /// The last whole sample's bytes, then those of the sample being read.
         last: Vec<u8>,
-        /// Each byte of every sample ORed, and ANDed.
-        ors: Vec<u8>,
-        ands: Vec<u8>,
         /// Each bit's changes, by byte of a sample.
         changes: Vec<[u64; 8]>,
         /// The named bits' edges, until they pass the most the scan holds.
@@ -769,6 +772,101 @@ enum Scan {
         /// The part the bit at `pos * 8` lies in.
         cursor: usize,
     },
+}
+
+/// Samples whose changes are gathered together: a bit each in a `u64`.
+const GROUP: usize = 64;
+
+/// The bits of `samples` that differ from the sample before, `last` before the first, given to
+/// `changed` by byte of a sample and bit: which samples of a group they change in, and the group's
+/// first sample. `samples` holds whole samples of `unit` bytes.
+#[inline(always)]
+fn changes(
+    unit: usize,
+    last: &[u8],
+    samples: &[u8],
+    mut changed: impl FnMut(usize, usize, u64, u64),
+) {
+    let mut differ = [0u8; GROUP * Scan::BYTEWISE];
+    for (g, group) in samples.chunks(GROUP * unit).enumerate() {
+        let from = g * GROUP * unit;
+        let before = if g == 0 {
+            last
+        } else {
+            &samples[from - unit..from]
+        };
+        for ((d, now), was) in differ.iter_mut().zip(&group[..unit]).zip(before) {
+            *d = now ^ was;
+        }
+        for ((d, now), was) in differ[unit..].iter_mut().zip(&group[unit..]).zip(group) {
+            *d = now ^ was;
+        }
+        let differ = &mut differ[..GROUP * unit];
+        differ[group.len()..].fill(0);
+        if differ.iter().fold(0, |any, d| any | d) == 0 {
+            continue;
+        }
+        for p in 0..unit {
+            let mut bits = [0u64; 8];
+            for (row, eight) in differ.chunks_exact(8 * unit).enumerate() {
+                let column = u64::from_le_bytes(std::array::from_fn(|k| eight[k * unit + p]));
+                if column == 0 {
+                    continue;
+                }
+                // Bit `b` of each of the eight samples, side by side in byte `b`.
+                let turned = transposed(column).to_le_bytes();
+                for (bits, turned) in bits.iter_mut().zip(turned) {
+                    *bits |= u64::from(turned) << (8 * row);
+                }
+            }
+            for (bit, &at) in bits.iter().enumerate() {
+                if at != 0 {
+                    changed(p, bit, at, (g * GROUP) as u64);
+                }
+            }
+        }
+    }
+}
+
+/// Counts the changes in `samples` and holds the named bits' edges. `last` is the sample before
+/// them, and `from` the first one's number.
+fn count_changes(
+    unit: usize,
+    last: &[u8],
+    samples: &[u8],
+    from: u64,
+    counts: &mut [[u64; 8]],
+    tracks: &mut Option<Tracks>,
+) {
+    let changed = |p: usize, bit: usize, at: u64, group: u64| {
+        counts[p][bit] += u64::from(at.count_ones());
+        if let Some(t) = tracks
+            && !t.push(p * 8 + bit, at, from + group)
+        {
+            *tracks = None;
+        }
+    };
+    // The usual widths, each compiled on its own: gathering a column is then a shuffle.
+    match unit {
+        1 => changes(1, last, samples, changed),
+        2 => changes(2, last, samples, changed),
+        4 => changes(4, last, samples, changed),
+        _ => changes(unit, last, samples, changed),
+    }
+}
+
+/// Eight bytes as rows of an 8 by 8 square of bits, turned so that rows are columns.
+#[inline(always)]
+fn transposed(mut x: u64) -> u64 {
+    for (by, mask) in [
+        (7, 0x00aa_00aa_00aa_00aa),
+        (14, 0x0000_cccc_0000_cccc),
+        (28, 0x0000_0000_f0f0_f0f0),
+    ] {
+        let swap = (x ^ x >> by) & mask;
+        x ^= swap ^ swap << by;
+    }
+    x
 }
 
 impl Scan {
@@ -784,9 +882,7 @@ impl Scan {
         if unit <= Self::BYTEWISE {
             Self::Bytes {
                 first: Vec::with_capacity(unit),
-                last: Vec::with_capacity(unit),
-                ors: Vec::with_capacity(unit),
-                ands: Vec::with_capacity(unit),
+                last: Vec::with_capacity(2 * unit),
                 changes: vec![[0; 8]; unit],
                 tracks: Some(Tracks {
                     bits: vec![None; unit * 8],
@@ -880,73 +976,41 @@ impl LogicScan {
             Scan::Bytes {
                 first,
                 last,
-                ors,
-                ands,
                 changes,
                 tracks,
             } => {
-                let mut change = |p: usize, bit: usize, sample: u64| {
-                    changes[p][bit] += 1;
-                    if let Some(t) = tracks
-                        && !t.push(p * 8 + bit, sample)
-                    {
-                        *tracks = None;
+                let unit = self.unit;
+                let mut bytes = bytes;
+                if first.len() < unit {
+                    let (sample, rest) = bytes.split_at(bytes.len().min(unit - first.len()));
+                    first.extend(sample);
+                    bytes = rest;
+                    if first.len() < unit {
+                        return;
                     }
-                };
-                let mut at = 0;
-                while at < bytes.len() {
-                    // Eight bytes at once against those a sample before them, where the buffer holds
-                    // both: a byte that hasn't changed changes nothing here either.
-                    if self.past_first && at >= self.unit && bytes.len() - at >= 8 {
-                        let word = |i: usize| {
-                            u64::from_le_bytes(bytes[i..i + 8].try_into().expect("8 bytes"))
-                        };
-                        let mut changed = word(at) ^ word(at - self.unit);
-                        while changed != 0 {
-                            let k = changed.trailing_zeros() as usize;
-                            let on = self.pos + k / 8;
-                            let p = on % self.unit;
-                            let b = bytes[at + k / 8];
-                            change(p, k % 8, self.sample + (on / self.unit) as u64);
-                            ors[p] |= b;
-                            ands[p] &= b;
-                            changed &= changed - 1;
-                        }
-                        self.sample += ((self.pos + 8) / self.unit) as u64;
-                        self.pos = (self.pos + 8) % self.unit;
-                        at += 8;
-                        // The rest of the buffer is compared with the bytes before it by `last`.
-                        if bytes.len() - at < 8 {
-                            for i in at - self.unit..at {
-                                last[(self.pos + i + self.unit - at) % self.unit] = bytes[i];
-                            }
-                        }
-                        continue;
-                    }
-                    let (b, p) = (bytes[at], self.pos);
-                    if self.past_first {
-                        let mut changed = b ^ last[p];
-                        while changed != 0 {
-                            change(p, changed.trailing_zeros() as usize, self.sample);
-                            changed &= changed - 1;
-                        }
-                        last[p] = b;
-                        ors[p] |= b;
-                        ands[p] &= b;
-                    } else {
-                        first.push(b);
-                        last.push(b);
-                        ors.push(b);
-                        ands.push(b);
-                    }
-                    at += 1;
-                    self.pos += 1;
-                    if self.pos == self.unit {
-                        self.pos = 0;
-                        self.sample += 1;
-                        self.past_first = true;
-                    }
+                    last.clone_from(first);
+                    self.sample = 1;
                 }
+                // The rest of a sample the bytes before these cut short, then the whole ones.
+                if last.len() > unit {
+                    let (sample, rest) = bytes.split_at(bytes.len().min(2 * unit - last.len()));
+                    last.extend(sample);
+                    bytes = rest;
+                    if last.len() < 2 * unit {
+                        return;
+                    }
+                    let (was, now) = last.split_at(unit);
+                    count_changes(unit, was, now, self.sample, changes, tracks);
+                    self.sample += 1;
+                    last.drain(..unit);
+                }
+                let (whole, rest) = bytes.split_at(bytes.len() - bytes.len() % unit);
+                if !whole.is_empty() {
+                    count_changes(unit, last, whole, self.sample, changes, tracks);
+                    self.sample += (whole.len() / unit) as u64;
+                    last.copy_from_slice(&whole[whole.len() - unit..]);
+                }
+                last.extend(rest);
             }
             Scan::Parts { cursor } => {
                 for &b in bytes {
@@ -1007,8 +1071,6 @@ impl LogicScan {
         let Scan::Bytes {
             first,
             last,
-            ors,
-            ands,
             changes,
             mut tracks,
         } = self.scan
@@ -1042,8 +1104,9 @@ impl LogicScan {
                     clear,
                 } => {
                     for i in *from..(*to).min(read) {
-                        *set |= bit(&ors, i);
-                        *clear |= !bit(&ands, i);
+                        let (first, changed) = (bit(&first, i), changes[i / 8][i % 8] > 0);
+                        *set |= first || changed;
+                        *clear |= !first || changed;
                     }
                 }
             }
@@ -1054,32 +1117,32 @@ impl LogicScan {
 
 /// A member's stored bytes.
 struct Raw {
-    data: Arc<[u8]>,
-    pos: usize,
-    end: usize,
+    input: Arc<dyn Input>,
+    at: u64,
+    end: u64,
 }
 
 impl Read for Raw {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = buf.len().min(self.end - self.pos);
-        buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
-        self.pos += n;
+        let n = (self.end - self.at).min(buf.len() as u64) as usize;
+        self.input.read_at(self.at, &mut buf[..n]);
+        self.at += n as u64;
         Ok(n)
     }
 }
 
 /// A stream's members decompressed one after another.
 struct StreamReader {
-    data: Arc<[u8]>,
+    input: Arc<dyn Input>,
     stream: Arc<Stream>,
     next: usize,
     current: Option<Box<dyn Read + Send>>,
 }
 
 impl StreamReader {
-    fn new(data: &Arc<[u8]>, stream: &Arc<Stream>) -> Self {
+    fn new(input: &Arc<dyn Input>, stream: &Arc<Stream>) -> Self {
         Self {
-            data: Arc::clone(data),
+            input: Arc::clone(input),
             stream: Arc::clone(stream),
             next: 0,
             current: None,
@@ -1102,15 +1165,15 @@ impl Read for StreamReader {
             };
             self.next += 1;
             self.current = Some(match member {
-                Member::Stored { start, size } => Box::new(Raw {
-                    data: Arc::clone(&self.data),
-                    pos: *start,
-                    end: start + size,
-                }),
-                Member::Deflated(entry) => {
-                    let input: Arc<dyn Input> = Arc::new(Arc::clone(&self.data));
-                    Box::new(Unzipping::new(input, entry))
-                }
+                Member::Stored { start, size } => Box::new(BufReader::with_capacity(
+                    AT_ONCE,
+                    Raw {
+                        input: Arc::clone(&self.input),
+                        at: *start,
+                        end: start + size,
+                    },
+                )),
+                Member::Deflated(entry) => Box::new(Unzipping::new(Arc::clone(&self.input), entry)),
             });
         }
     }
@@ -1694,8 +1757,11 @@ mod tests {
         files.push(("8 bytes a sample".into(), wide(8, &[1, 30, 64])));
         files.push(("11 bytes a sample".into(), wide(11, &[2, 17, 88])));
         files.push(("65 bytes a sample".into(), wide(65, &[1, 8, 300, 513, 520])));
+        // Every bit named, one of which changes in the sample that a read cuts in two.
+        let every: Vec<u32> = (1..=88).collect();
+        files.push(("88 names".into(), wide(11, &every)));
         for (name, bytes) in files {
-            let data: Arc<[u8]> = bytes.into();
+            let data: Arc<dyn Input> = Arc::new(bytes);
             let held = described(read_with(Arc::clone(&data), "f.sr", Scan::for_unit).unwrap());
             let bytewise = described(read_with(Arc::clone(&data), "f.sr", Scan::cramped).unwrap());
             PER_SAMPLE.set(true);

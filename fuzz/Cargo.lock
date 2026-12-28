@@ -435,6 +435,8 @@ version = "0.3.0"
 dependencies = [
  "escapement-tickwave-files",
  "escapement-tickwave-format",
+ "itoa",
+ "memchr",
  "memmap2",
  "rc-zip",
  "rust-ini",
@@ -442,6 +444,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "zip",
+ "zmij",
 ]
 
 [[package]]

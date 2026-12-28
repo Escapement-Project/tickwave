@@ -468,7 +468,7 @@ fn trim_to_the_selection_trims_every_channel() {
     assert_eq!(shape(&app).keep(d), Some(2_000_000..3_000_000));
 }
 
-/// While a capture is shaped, Open annotations… is off, and a sidecar dropped alone is refused at
+/// While a capture is shaped, Open annotations from a file… is off, and a sidecar dropped alone is refused at
 /// once in its words, the capture changed or not, which stays as it was: no ask comes first. Nor
 /// for files that can't open at all.
 #[test]
@@ -482,7 +482,10 @@ fn a_shaped_capture_takes_no_sidecar() {
     assert!(app.capture.as_ref().unwrap().unsaved(), "a change to lose");
     press(&mut app, &ctx, "File");
     let entries = nodes(&mut app, &ctx);
-    assert!(node(&entries, "Open annotations…").off, "off while shaped");
+    assert!(
+        node(&entries, "Open annotations from a file…").off,
+        "off while shaped"
+    );
     press(&mut app, &ctx, "File");
     let dir = tempfile::tempdir().unwrap();
     let notes = dir.path().join("notes.annotations.toml");

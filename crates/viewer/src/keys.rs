@@ -2,13 +2,13 @@
 //! every key there is, which the Keys window and the menus read.
 
 use eframe::egui::Key;
-pub use escapement_tickwave_egui::keys::{CHOICES, FORM, ITS_MENU, KEYS as VIEWS, MENU, Place};
+pub use escapement_tickwave_egui::keys::{
+    CHOICES, FORM, ITS_MENU, KEYS as VIEWS, MENU, Place, TIME,
+};
 use escapement_tickwave_egui::keys::{Keys, Press, Table};
 
 /// Whatever has the focus.
 pub const ANYWHERE: Place = Place("Anywhere");
-/// Where a cursor's time, or the limit of the pairs, is typed.
-pub const TIME: Place = Place("A time you're typing");
 pub const HELP: Place = Place("The Keys and About windows");
 /// Where an annotation is looked for, or its ID given.
 pub const SEARCH: Place = Place("The annotations' search box");
@@ -31,6 +31,10 @@ pub const EVERY: Press = Press::Key(Key::F1);
 pub const WHOLE: Press = Press::Key(Key::Home);
 /// As `WHOLE`.
 pub const FOLLOW: Press = Press::Key(Key::End);
+
+/// As `WHOLE`.
+pub const BACK: Press = Press::Key(Key::Backspace);
+pub const FORWARD: Press = Press::Shift(Key::Backspace);
 
 /// Moves an annotation among those of its file.
 pub const UP: Press = Press::Alt(Key::ArrowUp);
@@ -84,6 +88,11 @@ pub static APP: Table = Table(&[
     },
     Keys {
         place: ANYWHERE,
+        presses: &[BACK, FORWARD],
+        does: "go back to what was shown before, forward again",
+    },
+    Keys {
+        place: ANYWHERE,
         presses: &[Press::Key(Key::Tab), Press::Shift(Key::Tab)],
         does: "go to the next control, the one before",
     },
@@ -106,16 +115,6 @@ pub static APP: Table = Table(&[
         place: MENU,
         presses: &[Press::Key(Key::ArrowLeft), Press::Key(Key::ArrowRight)],
         does: "from File, View or Help, go to the menu beside it; into and out of Open recent",
-    },
-    Keys {
-        place: TIME,
-        presses: &[Press::Key(Key::Enter)],
-        does: "take it",
-    },
-    Keys {
-        place: TIME,
-        presses: &[Press::Key(Key::Escape)],
-        does: "leave it as it was",
     },
     Keys {
         place: HELP,

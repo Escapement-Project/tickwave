@@ -12,11 +12,11 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::annotations::View;
 use crate::codec::{get_uleb, put_uleb};
-use crate::compress::{SLICE, Slicer, Slot, compress};
+use crate::compress::{Holds, Making, SLICE, Slicer, Slot, compress};
 use crate::decode::{
     check_declaration, inflate_limited, level_after, lost_after_end, lost_before_start,
 };
@@ -24,18 +24,18 @@ use crate::hash::{self, ChannelHasher, ListHasher};
 use crate::header::{
     AnalogCoding, BlockRow, ChannelHeader, ChannelKind, ContentId, Declaration, DeclaredChannel,
     DeclaredKind, DerivedHeader, Header, INLINE_LIST, JSON_SAFE, LEVEL_BIT, OverviewLevel,
-    OverviewRow, Preamble, code_value,
+    OverviewRow, Preamble,
 };
 use crate::index::{Due, Entry, Row, Table, TableIndex, TableWriter};
 use crate::mapping::Mapping;
-use crate::model::{Break, Gap, Grid, Sample};
+use crate::model::{Batch, Break, Gap, Grid, Sample};
 use crate::overview::{self, Column, Ladder, Pair, Settled, Unpaired};
 use crate::parts::{Part, PartRow, placed_span};
 use crate::record::{
     self, BlockHead, Kind, MAX_BLOCK, MAX_DECLARATION, MAX_GENERATORS, MAX_PART,
     MAX_WAITING_GAP_COUNT, OverviewHead,
 };
-use crate::samples;
+use crate::samples::{self, code_of};
 use crate::snapshot::{
     Annotations, ChannelSnapshot, LevelSnapshot, ListSnapshot, OverviewSnapshot, Snapshot,
     Unwritten,
@@ -251,17 +251,39 @@ pub const MAX_TARGET: usize = MAX_BLOCK / 2;
 
 pub use crate::record::MAX_WAITING_GAPS;
 
-/// Where frames are compressed.
+/// The most edges `Writer::edges` takes in one step: few enough that a step is short, and that a
+/// block near its target has room for them all, at 10 bytes each.
+const EDGES_AT_ONCE: usize = 1 << 14;
+
+/// The most samples `Writer::samples` takes in one step.
+const SAMPLES_AT_ONCE: usize = 1 << 12;
+
+/// The edges that are worth another thread, to `Writer::edges_all` and to a cutter: waking one
+/// takes some microseconds, as long as some thousands of edges do.
+pub(crate) const EDGES_A_THREAD: usize = 1 << 14;
+
+/// Which threads do a writer's work.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Compression {
-    /// On the caller's thread, a slice of at most 8 KiB of decoded bytes a call, so no call does
-    /// much work however large a block is.
+pub enum Threads {
+    /// The caller's. It compresses a slice of 8 or 32 KiB of decoded bytes a call, so no call does
+    /// much work however large a block is. `Writer::edges` compresses a slice for each edge.
     #[default]
-    Spread,
-    /// On rayon's threads, channels in parallel, giving the bytes `Spread` gives. A call waits
-    /// only when more frames are being compressed than twice the threads and two more.
-    Offload,
+    Caller,
+    /// Rayon's too: they compress, channels in parallel, and help where a call has enough to fill
+    /// or a cutter to cut. The bytes are those `Caller` gives. A call waits only when more frames
+    /// are being compressed than twice the threads and two more.
+    Pool,
+}
+
+impl Threads {
+    /// The most frames compressing on other threads at once.
+    fn most_elsewhere(self) -> usize {
+        match self {
+            Threads::Pool => 2 * rayon::current_num_threads().max(1) + 2,
+            Threads::Caller => 0,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -275,7 +297,7 @@ pub struct WriteOptions {
     /// Each item promises its own axis tick: for a caller that hands items in axis order across
     /// the channels, as the encoder does.
     pub promise_with_items: bool,
-    pub compression: Compression,
+    pub threads: Threads,
 }
 
 impl Default for WriteOptions {
@@ -284,7 +306,7 @@ impl Default for WriteOptions {
             level: 19,
             block_bytes: 1 << 20,
             promise_with_items: false,
-            compression: Compression::Spread,
+            threads: Threads::Caller,
         }
     }
 }
@@ -311,30 +333,12 @@ impl WriteOptions {
         self
     }
 
-    /// Where frames are compressed.
+    /// Which threads do its work.
     #[must_use]
-    pub fn with_compression(mut self, compression: Compression) -> Self {
-        self.compression = compression;
+    pub fn with_threads(mut self, threads: Threads) -> Self {
+        self.threads = threads;
         self
     }
-}
-
-/// The code for `value` under `coding`, if one reproduces it exactly.
-pub fn code_of(value: f32, coding: AnalogCoding) -> Option<u16> {
-    let AnalogCoding::Codes {
-        bits,
-        scale,
-        offset,
-    } = coding
-    else {
-        return None;
-    };
-    let code = ((f64::from(value) - offset) / scale).round();
-    if !(0.0..f64::from(1u32 << bits)).contains(&code) {
-        return None;
-    }
-    let code = code as u16;
-    (code_value(code, scale, offset).to_bits() == value.to_bits()).then_some(code)
 }
 
 fn uleb_len(v: u64) -> usize {
@@ -350,26 +354,15 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
 
 /// A digital channel's edges in its open block, in its source's ticks, and the size its section
 /// comes to (FORMAT.md, "Blocks"): `step`, the first edge, then each later interval over `step`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct EdgeRun {
     ticks: Vec<i64>,
     /// The greatest common divisor of the intervals that are not zero; 0 while there is none.
     step: u64,
-    /// The intervals' bytes over `step`.
-    intervals: usize,
-    /// How many intervals have each bit length, 0 to 64: a smaller step's bytes come from these.
-    lengths: Box<[u32; 65]>,
-}
-
-impl Default for EdgeRun {
-    fn default() -> Self {
-        Self {
-            ticks: Vec::new(),
-            step: 0,
-            intervals: 0,
-            lengths: Box::new([0; 65]),
-        }
-    }
+    /// How many edges there were once the step was what it is: any more of them have it too.
+    stepped: usize,
+    /// The section's size.
+    size: usize,
 }
 
 /// The inverse of `a`, odd, modulo 2^64: `a × it` is 1. Each step of Newton's method doubles the
@@ -383,74 +376,90 @@ fn odd_inverse(a: u64) -> u64 {
     x
 }
 
-/// Bits in `v`: 0 for 0.
-fn bit_length(v: u64) -> usize {
-    64 - v.leading_zeros() as usize
+/// The bytes the intervals between `ticks`, none of them negative, take over `step`, a divisor of
+/// each: one, and one more for each `step × 2^7j` an interval reaches. Counted in passes the
+/// compiler vectorises.
+fn interval_bytes(ticks: &[i64], step: u64) -> usize {
+    const RUN: usize = 512;
+    let mut bytes = ticks.len().saturating_sub(1);
+    for from in (0..bytes).step_by(RUN) {
+        let run = &ticks[from..ticks.len().min(from + RUN + 1)];
+        let intervals = || run[1..].iter().zip(run).map(|(b, a)| (b - a) as u64);
+        let any = intervals().fold(0, |any, i| any | i);
+        for j in 1..10 {
+            let Some(reach) = step.checked_mul(1 << (7 * j)).filter(|&r| r <= any) else {
+                break;
+            };
+            // Both are below 2^63, so the difference's top bit says that the interval is less.
+            let less: u64 = intervals().map(|i| i.wrapping_sub(reach) >> 63).sum();
+            bytes += run.len() - 1 - less as usize;
+        }
+    }
+    bytes
 }
 
 impl EdgeRun {
     fn of(ticks: &[i64]) -> Self {
         let mut run = Self::default();
-        for &t in ticks {
-            run.push(t);
-        }
+        run.extend(ticks);
         run
+    }
+
+    /// The section's size for the edges before the one at `at`. Those that follow are counted off
+    /// it, most often the fewer, where the step was set before them.
+    fn size_to(&self, at: usize) -> usize {
+        if at < self.stepped.max(1) {
+            return Self::of(&self.ticks[..at]).size;
+        }
+        self.size - interval_bytes(&self.ticks[at - 1..], self.step())
+    }
+
+    /// Keeps the edges before the one at `at`, and returns the others.
+    fn split_off(&mut self, at: usize) -> Self {
+        let rest = Self::of(&self.ticks[at..]);
+        if at < self.stepped.max(1) {
+            *self = Self::of(&self.ticks[..at]);
+        } else {
+            self.size = self.size_to(at);
+            self.ticks.truncate(at);
+        }
+        rest
+    }
+
+    /// Becomes `next`. An empty one fills the list there is, which took as long to grow as to fill.
+    fn go_on_as(&mut self, next: Self) {
+        let mut ticks = std::mem::replace(self, next).ticks;
+        if self.ticks.is_empty() {
+            ticks.clear();
+            self.ticks = ticks;
+        }
     }
 
     fn step(&self) -> u64 {
         self.step.max(1)
     }
 
-    /// The section's size.
-    fn size(&self) -> usize {
-        match self.ticks.first() {
-            None => 0,
-            Some(&first) => uleb_len(self.step()) + uleb_len(first as u64) + self.intervals,
-        }
+    /// The size of a section of `ticks`, one at least, over `step`.
+    fn size_over(ticks: &[i64], step: u64) -> usize {
+        uleb_len(step) + uleb_len(ticks[0] as u64) + interval_bytes(ticks, step)
     }
 
-    /// Whether an edge taken in could make the section larger than `limit`: each number it codes
-    /// takes at most 10 bytes, and a smaller step codes every interval again.
-    fn may_pass(&self, limit: usize) -> bool {
-        self.size().saturating_add(10) > limit
-            || self.ticks.len().saturating_add(2).saturating_mul(10) > limit
+    /// Whether `more` edges taken in could make the section larger than `limit`: each number it
+    /// codes takes at most 10 bytes, and a smaller step adds at most the step's own to each
+    /// interval's.
+    fn may_pass(&self, more: usize, limit: usize) -> bool {
+        let numbers = more.saturating_add(2).saturating_mul(10);
+        let longer = self.ticks.len() * uleb_len(self.step());
+        self.size.saturating_add(longer).saturating_add(numbers) > limit
     }
 
-    /// The intervals' bytes over `step`, a divisor of each. An interval over `step` takes a byte,
-    /// and one more for each `step × 2^7j` it reaches. The intervals' bit lengths say which reach
-    /// each such bound, except where the bound falls inside a bit length some interval has: that
-    /// length's intervals are read.
-    fn coded(&self, step: u64) -> usize {
-        let mut bytes = self.ticks.len().saturating_sub(1);
-        let (mut read, mut reads) = ([0u64; 9], 0);
-        for j in 1..10 {
-            let Some(reach) = step.checked_mul(1 << (7 * j)) else {
-                break;
-            };
-            let b = bit_length(reach);
-            let longer: usize = self.lengths[b + 1..].iter().map(|&c| c as usize).sum();
-            if reach.is_power_of_two() {
-                bytes += longer + self.lengths[b] as usize;
-            } else if self.lengths[b] == 0 {
-                bytes += longer;
-            } else {
-                bytes += longer;
-                read[reads] = reach;
-                reads += 1;
-            }
+    /// The step once an interval of `interval` is in.
+    fn step_with(&self, interval: u64) -> u64 {
+        if self.step == 1 || self.step > 0 && interval.is_multiple_of(self.step) {
+            self.step
+        } else {
+            gcd(self.step, interval)
         }
-        if reads > 0 {
-            for w in self.ticks.windows(2) {
-                let interval = (w[1] - w[0]) as u64;
-                for &reach in &read[..reads] {
-                    // `reach` lies inside the length's span, so only that length's intervals
-                    // reach it without being counted above.
-                    bytes +=
-                        usize::from(interval >= reach && bit_length(interval) == bit_length(reach));
-                }
-            }
-        }
-        bytes
     }
 
     /// The section's size with an edge at `tick`, no earlier than the last, taken in.
@@ -458,36 +467,80 @@ impl EdgeRun {
         let Some(&last) = self.ticks.last() else {
             return uleb_len(1) + uleb_len(tick as u64);
         };
-        let first = self.ticks[0];
         let interval = (tick - last) as u64;
-        let step = gcd(self.step, interval);
-        let intervals = if step == self.step {
-            self.intervals + uleb_len(interval / self.step())
+        let step = self.step_with(interval);
+        if step == self.step {
+            self.size + uleb_len(interval / self.step())
         } else {
-            self.coded(step.max(1)) + uleb_len(interval / step.max(1))
-        };
-        uleb_len(step.max(1)) + uleb_len(first as u64) + intervals
+            Self::size_over(&self.ticks, step) + uleb_len(interval / step)
+        }
     }
 
     /// Takes an edge at `tick`, no earlier than the last, and returns the section's new size.
     fn push(&mut self, tick: i64) -> usize {
         if let Some(&last) = self.ticks.last() {
             let interval = (tick - last) as u64;
-            let step = gcd(self.step, interval);
+            let step = self.step_with(interval);
             self.ticks.push(tick);
-            self.lengths[bit_length(interval)] += 1;
             if step != self.step {
                 // A smaller step codes every interval again, at most 64 times a block: the step
                 // only shrinks, by a factor of 2 at least each time.
                 self.step = step;
-                self.intervals = self.coded(self.step());
+                self.stepped = self.ticks.len();
+                self.size = Self::size_over(&self.ticks, step);
             } else {
-                self.intervals += uleb_len(interval / self.step());
+                self.size += uleb_len(interval / self.step());
             }
         } else {
             self.ticks.push(tick);
+            self.size = Self::size_over(&self.ticks, 1);
         }
-        self.size()
+        self.size
+    }
+
+    /// `push` for each of `ticks`, in order.
+    fn extend(&mut self, ticks: &[i64]) {
+        let mut rest = ticks;
+        while let Some(&next) = rest.first() {
+            let n = self.on_step(rest);
+            if n == 0 {
+                // It sets the step, or makes it smaller: at most 64 times a block.
+                self.push(next);
+                rest = &rest[1..];
+                continue;
+            }
+            let last = self.ticks.len() - 1;
+            self.ticks.extend_from_slice(&rest[..n]);
+            self.size += interval_bytes(&self.ticks[last..], self.step);
+            rest = &rest[n..];
+        }
+    }
+
+    /// How many of `ticks`, from the first on, leave the step as it is.
+    fn on_step(&self, ticks: &[i64]) -> usize {
+        let mut before = match self.ticks.last() {
+            Some(&last) if self.step > 0 => last,
+            _ => return 0,
+        };
+        if self.step == 1 {
+            return ticks.len();
+        }
+        // The interval times the inverse of the step's odd part, turned right by its factors of 2,
+        // is the quotient where the step divides it, and past every quotient where it doesn't.
+        let shift = self.step.trailing_zeros();
+        let inverse = odd_inverse(self.step >> shift);
+        let most = u64::MAX / self.step;
+        let off = |&tick: &i64| {
+            let interval = (tick - std::mem::replace(&mut before, tick)) as u64;
+            interval.wrapping_mul(inverse).rotate_right(shift) > most
+        };
+        ticks.iter().position(off).unwrap_or(ticks.len())
+    }
+
+    fn section(&self) -> Vec<u8> {
+        let mut raw = Vec::with_capacity(self.size);
+        self.encode(&mut raw);
+        raw
     }
 
     fn encode(&self, out: &mut Vec<u8>) {
@@ -501,8 +554,57 @@ impl EdgeRun {
         // factors of 2 and a product with the inverse of its odd part, modulo 2^64.
         let shift = step.trailing_zeros();
         let inverse = odd_inverse(step >> shift);
-        for w in self.ticks.windows(2) {
-            put_uleb(out, (((w[1] - w[0]) as u64) >> shift).wrapping_mul(inverse));
+        let over = |a: i64, b: i64| (((b - a) as u64) >> shift).wrapping_mul(inverse);
+        const RUN: usize = 64;
+        for from in (0..self.ticks.len() - 1).step_by(RUN) {
+            let run = &self.ticks[from..self.ticks.len().min(from + RUN + 1)];
+            let intervals = || run.iter().zip(&run[1..]).map(|(&a, &b)| over(a, b));
+            // A fast wire's intervals take a byte each, whole runs of them written at once.
+            if intervals().fold(0, |any, i| any | i) < 0x80 {
+                out.extend(intervals().map(|i| i as u8));
+            } else {
+                intervals().for_each(|i| put_uleb(out, i));
+            }
+        }
+    }
+}
+
+/// The list a channel fills next, once the thread that codes its last block gives it back.
+#[derive(Clone)]
+struct Spare(Arc<Mutex<Option<Vec<i64>>>>);
+
+impl Spare {
+    fn put(&self, list: Option<Vec<i64>>) -> Option<Vec<i64>> {
+        let mut held = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::replace(&mut *held, list)
+    }
+}
+
+/// What a closed block's frame decodes to.
+enum Section {
+    Coded(Arc<Vec<u8>>),
+    /// Edges still to code, for whichever thread compresses them, their list then the channel's.
+    Edges(EdgeRun, Spare),
+}
+
+impl Section {
+    fn len(&self) -> usize {
+        match self {
+            Section::Coded(raw) => raw.len(),
+            Section::Edges(run, _) => run.size,
+        }
+    }
+
+    fn code(self) -> Arc<Vec<u8>> {
+        match self {
+            Section::Coded(raw) => raw,
+            Section::Edges(run, spare) => {
+                let raw = run.section();
+                let mut list = run.ticks;
+                list.clear();
+                spare.put(Some(list));
+                Arc::new(raw)
+            }
         }
     }
 }
@@ -529,6 +631,7 @@ struct DigitalState {
     last_edge: i64,
     edges: u64,
     open: EdgeRun,
+    spare: Spare,
     /// The last gap taken, and how many.
     last_gap: Option<Gap>,
     gap_count: u64,
@@ -539,6 +642,46 @@ struct DigitalState {
     listed: ListHasher,
     last_listed: Option<Gap>,
     list: TableWriter<Gap>,
+}
+
+impl DigitalState {
+    fn new(c: usize, initial: bool, start: i64) -> Self {
+        Self {
+            initial,
+            level: initial,
+            start,
+            last_edge: start,
+            edges: 0,
+            open: EdgeRun::default(),
+            spare: Spare(Arc::new(Mutex::new(Some(Vec::new())))),
+            last_gap: None,
+            gap_count: 0,
+            pending: VecDeque::new(),
+            listed: ListHasher::new(),
+            last_listed: None,
+            list: TableWriter::new(c as u32, Table::Gaps, true),
+        }
+    }
+
+    /// The open block's section, the channel going on with `next`. `elsewhere` leaves its coding
+    /// to the thread that compresses it, except while that thread still has the channel's last:
+    /// then there is no list to go on with, and it is coded here.
+    fn close(&mut self, next: EdgeRun, elsewhere: bool) -> Section {
+        match elsewhere.then(|| self.spare.put(None)).flatten() {
+            Some(list) => {
+                let closing = std::mem::replace(&mut self.open, next);
+                if self.open.ticks.is_empty() {
+                    self.open.ticks = list;
+                }
+                Section::Edges(closing, self.spare.clone())
+            }
+            None => {
+                let raw = self.open.section();
+                self.open.go_on_as(next);
+                Section::Coded(Arc::new(raw))
+            }
+        }
+    }
 }
 
 struct AnalogState {
@@ -601,10 +744,28 @@ enum Placed {
 }
 
 enum State {
-    Waiting,
-    Running { consumed: usize, out: Vec<u8> },
-    Done(Vec<u8>),
+    /// Compressed here, a slice a call, from the first on `making`.
+    Here {
+        raw: Arc<Vec<u8>>,
+        level: i32,
+        holds: Holds,
+        making: Option<Making>,
+    },
+    Done {
+        raw: Arc<Vec<u8>>,
+        frame: Vec<u8>,
+    },
     Off(Arc<Slot>),
+}
+
+impl State {
+    /// What the frame decodes to, once another thread has made it.
+    fn raw(&self) -> &Arc<Vec<u8>> {
+        match self {
+            State::Here { raw, .. } | State::Done { raw, .. } => raw,
+            State::Off(slot) => slot.raw(),
+        }
+    }
 }
 
 enum FrameOf {
@@ -625,23 +786,24 @@ enum FrameOf {
 
 enum Item {
     Record(Vec<u8>, Placed),
-    Frame {
-        of: FrameOf,
-        raw: Arc<Vec<u8>>,
-        level: i32,
-        state: State,
-    },
+    Frame(FrameOf, State),
 }
 
 impl Item {
     fn pending(&self) -> bool {
-        matches!(
-            self,
-            Item::Frame {
-                state: State::Waiting | State::Running { .. },
-                ..
-            }
-        )
+        matches!(self, Item::Frame(_, State::Here { .. }))
+    }
+
+    /// The frame another thread makes, where this is one.
+    fn slot(&self) -> Option<&Slot> {
+        match self {
+            Item::Frame(_, State::Off(slot)) => Some(slot),
+            _ => None,
+        }
+    }
+
+    fn is_ready(&self) -> bool {
+        !self.pending() && self.slot().is_none_or(Slot::is_done)
     }
 }
 
@@ -1143,13 +1305,22 @@ pub fn generator_file(
     out
 }
 
-/// Hands `each` the edges a digital block's section holds, in its source's ticks (FORMAT.md,
-/// "Blocks"): its step, its first edge, then each later interval over the step. None for an
-/// empty section.
-fn section_edges(section: &[u8], mut each: impl FnMut(i64)) -> Result<(), &'static str> {
+/// A copied block's items, once its checks have let them in.
+enum Taken {
+    /// With the first and last one's axis ticks, where there are any.
+    Edges(Vec<i64>, Option<(i64, i64)>),
+    /// With their run, and whether they start it.
+    Samples(samples::Values, Break, bool),
+}
+
+/// The edges a digital block's section holds, in its source's ticks (FORMAT.md, "Blocks"): its
+/// step, its first edge, then each later interval over the step. None for an empty section.
+fn section_edges(section: &[u8]) -> Result<Vec<i64>, &'static str> {
     const PAST: &str = "an edge lies past source tick 2^53";
+    // Each number ends in its one byte below 128.
+    let mut edges = Vec::with_capacity(section.iter().filter(|&&b| b < 0x80).count());
     if section.is_empty() {
-        return Ok(());
+        return Ok(edges);
     }
     let mut at = 0;
     let step = get_uleb(section, &mut at).ok_or("its step is cut short")?;
@@ -1161,9 +1332,9 @@ fn section_edges(section: &[u8], mut each: impl FnMut(i64)) -> Result<(), &'stat
         if k >= JSON_SAFE {
             return Err(PAST);
         }
-        each(k as i64);
+        edges.push(k as i64);
         if at == section.len() {
-            return Ok(());
+            return Ok(edges);
         }
         let interval = get_uleb(section, &mut at).ok_or("an interval is cut short")?;
         k = (interval.checked_mul(step))
@@ -1238,6 +1409,244 @@ pub(crate) fn groups(
         .collect()
 }
 
+/// Where source tick `k` of the channel `name` names, whose mapping is `map`, lies on the axis,
+/// refusing either tick outside `0..2^53` (FORMAT.md, "Times"), as a reader would.
+#[inline]
+fn place(map: &Mapping, name: impl Fn() -> String, k: i64) -> Result<i64, WriteError> {
+    let safe = 0..JSON_SAFE as i64;
+    if !safe.contains(&k) {
+        return Err(WriteError::SourceTick {
+            channel: name(),
+            tick: k,
+        });
+    }
+    match map.axis(k) {
+        Some(t) if safe.contains(&t) => Ok(t),
+        _ => Err(WriteError::AxisTick {
+            channel: name(),
+            tick: k,
+        }),
+    }
+}
+
+impl Chan {
+    /// Where an edge at source tick `tick` of the channel `name` lies on the axis, refusing one
+    /// out of the channel's order, and any on an analog channel.
+    #[inline]
+    fn place_edge(&self, tick: i64, name: impl Fn() -> String) -> Result<i64, WriteError> {
+        let Data::Digital(d) = &self.data else {
+            return Err(WriteError::Kind {
+                channel: name(),
+                kind: "analog",
+            });
+        };
+        let t = place(&self.map, &name, tick)?;
+        if tick < d.start {
+            return Err(WriteError::BeforeStart {
+                channel: name(),
+                tick,
+                start: d.start,
+            });
+        }
+        if tick < d.last_edge {
+            return Err(WriteError::Order {
+                channel: name(),
+                tick,
+                previous: d.last_edge,
+            });
+        }
+        match d.last_gap {
+            Some(g) if tick <= g.to => Err(WriteError::EdgeInGap {
+                channel: name(),
+                tick,
+                to: g.to,
+            }),
+            _ => Ok(t),
+        }
+    }
+
+    /// The open block's decoded size with the next item taken: an edge at source tick `edge`, or
+    /// else a sample. An edge's is worked out only near the limit.
+    #[inline]
+    fn size_with(&self, edge: Option<i64>) -> usize {
+        match (&self.data, edge) {
+            (Data::Digital(d), Some(tick)) if d.open.may_pass(1, MAX_BLOCK) => {
+                d.open.size_with(tick)
+            }
+            (Data::Digital(_), Some(_)) => 0,
+            (Data::Analog(a), _) => self.size + a.coding.sample_len(),
+            (Data::Digital(_), None) => unreachable!("a digital channel's item is an edge"),
+        }
+    }
+
+    /// Refuses an item at axis tick `t` before the latest promise to the channel `name`, `promise`
+    /// the one to every channel, or before its open block.
+    #[inline]
+    fn is_open_at(
+        &self,
+        t: i64,
+        promise: i64,
+        name: impl Fn() -> String,
+    ) -> Result<(), WriteError> {
+        let promise = self.promise.max(promise);
+        if t < promise {
+            return Err(WriteError::BeforePromise {
+                channel: name(),
+                tick: t,
+                promise,
+            });
+        }
+        if t < self.start {
+            return Err(WriteError::Order {
+                channel: name(),
+                tick: t,
+                previous: self.start,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// One of a writer's digital channels, lent by `Writer::channels`.
+pub struct DigitalChannel<'w> {
+    index: usize,
+    name: &'w str,
+    ch: &'w mut Chan,
+    ladder: &'w mut Ladder,
+    /// The latest promise to every channel.
+    promise: i64,
+}
+
+impl DigitalChannel<'_> {
+    /// Its place among the declaration's channels.
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    /// `Writer::edges` for this channel. It can't close a block, so it refuses an edge past what
+    /// one holds, 4 MiB, until the writer has a promise that lets the block close.
+    pub fn edges(&mut self, ticks: &[i64]) -> Result<(), WriteError> {
+        let mut ticks = ticks;
+        while !ticks.is_empty() {
+            self.fill(&mut ticks);
+            // One at a time, which says what is wrong with the one refused.
+            let some = ticks.split_off(..ticks.len().min(EDGES_AT_ONCE));
+            for &tick in some.unwrap_or_default() {
+                let t = self.ch.place_edge(tick, || self.name.to_owned())?;
+                self.ch
+                    .is_open_at(t, self.promise, || self.name.to_owned())?;
+                if self.ch.size_with(Some(tick)) > MAX_BLOCK {
+                    let channel = self.name.to_owned();
+                    return Err(WriteError::BlockFull { channel, tick: t });
+                }
+                self.take(&[tick], (t, t));
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes `ticks` from the first on, up to a step of them that doesn't go in whole, and leaves
+    /// the rest.
+    fn fill(&mut self, ticks: &mut &[i64]) {
+        while let Some((some, rest)) = ticks.split_at_checked(ticks.len().min(EDGES_AT_ONCE))
+            && let Some(span) = self.lets_in(some)
+        {
+            self.take(some, span);
+            *ticks = rest;
+        }
+    }
+
+    /// The first and last axis tick of `ticks`, where each of them can go in and none needs a
+    /// block closed before it.
+    fn lets_in(&self, ticks: &[i64]) -> Option<(i64, i64)> {
+        let (&first, &last) = (ticks.first()?, ticks.last()?);
+        // The mapping keeps their order, so the rest lie between these two.
+        let name = || self.name.to_owned();
+        let at = |tick| self.ch.place_edge(tick, name).ok();
+        let (from, to) = (at(first)?, at(last)?);
+        self.ch.is_open_at(from, self.promise, name).ok()?;
+        let fits = match &self.ch.data {
+            Data::Digital(d) => !d.open.may_pass(ticks.len(), MAX_BLOCK),
+            Data::Analog(_) => false,
+        };
+        (fits && ticks.is_sorted()).then_some((from, to))
+    }
+
+    /// Takes edges the channel's rules have let in, from its first axis tick to its last.
+    fn take(&mut self, ticks: &[i64], (first, last): (i64, i64)) {
+        let ch = &mut *self.ch;
+        let Data::Digital(d) = &mut ch.data else {
+            unreachable!("only a digital channel is lent")
+        };
+        d.open.extend(ticks);
+        d.last_edge = ticks[ticks.len() - 1];
+        d.edges += ticks.len() as u64;
+        ch.hasher.edges(ticks);
+        if ch.map.is_identity() {
+            self.ladder.edges(ticks, ticks);
+        } else {
+            let axis: Vec<i64> = ticks.iter().map(|&k| ch.map.axis_saturating(k)).collect();
+            self.ladder.edges(ticks, &axis);
+        }
+        if ch.items == 0 {
+            ch.first_tick = first;
+        }
+        ch.items += ticks.len() as u32;
+        ch.size = d.open.size;
+        ch.last_tick = last;
+    }
+}
+
+/// One channel to fill, and the slices of its ticks, each with the channel's index.
+type Work<'c, 't> = (DigitalChannel<'c>, &'c mut [(usize, &'t [i64])]);
+
+/// Fills each channel with its ticks, slice after slice, and leaves those it doesn't let in. With
+/// `threads`, on rayon's: the busiest channel on this one, and the others shared out so that no
+/// thread has much more to do.
+fn fill_all<'c, 't: 'c>(work: impl Iterator<Item = Work<'c, 't>>, threads: bool) {
+    let count = |(channel, slices): Work<'c, 't>| {
+        let edges: usize = slices.iter().map(|(_, ticks)| ticks.len()).sum();
+        (edges, (channel, slices))
+    };
+    let mut work: Vec<_> = work.map(count).collect();
+    work.sort_by_key(|&(edges, _)| std::cmp::Reverse(edges));
+    let most = match work.first() {
+        Some(&(busiest, _)) if threads => busiest + EDGES_A_THREAD,
+        _ => usize::MAX,
+    };
+    let mut shares: Vec<(usize, Vec<_>)> = Vec::new();
+    for (edges, work) in work {
+        match shares.iter_mut().find(|(held, _)| held + edges <= most) {
+            Some((held, share)) => {
+                *held += edges;
+                share.push(work);
+            }
+            None => shares.push((edges, vec![work])),
+        }
+    }
+    let fill = |share: Vec<Work>| {
+        for (mut channel, slices) in share {
+            for (_, ticks) in slices {
+                channel.fill(ticks);
+                if !ticks.is_empty() {
+                    break;
+                }
+            }
+        }
+    };
+    let mut shares = shares.into_iter().map(|(_, share)| share);
+    let Some(here) = shares.next() else { return };
+    if shares.len() == 0 {
+        return fill(here);
+    }
+    rayon::in_place_scope(|scope| {
+        for share in shares {
+            scope.spawn(move |_| fill(share));
+        }
+        fill(here);
+    });
+}
+
 /// Writes one recording (see the module's documentation).
 ///
 /// Its memory follows the channels, the block size and the frames waiting for compression, not
@@ -1259,6 +1668,8 @@ pub struct Writer {
     full: Vec<usize>,
     /// The latest promise to every channel.
     promise: i64,
+    /// The edges taken before the channels were lent out, until the next promise.
+    lent: Option<u64>,
     /// The latest known-through record's tick; 0 before the first.
     known: i64,
     out: Vec<u8>,
@@ -1269,8 +1680,7 @@ pub struct Writer {
     head: u64,
     cursor: u64,
     slicers: Vec<Slicer>,
-    /// The queue's frames in `State::Off`: every change of a frame's state to or from it moves
-    /// this count.
+    /// The queue's frames in `State::Off`.
     offloaded: usize,
     /// The most frames compressing on other threads before a call waits for the oldest.
     offload_limit: usize,
@@ -1324,20 +1734,7 @@ impl Writer {
             let data = match &channel.data {
                 DeclaredKind::Digital { initial } => {
                     let start = declaration.start(c).ok_or_else(unmapped)?;
-                    Data::Digital(DigitalState {
-                        initial: *initial,
-                        level: *initial,
-                        start,
-                        last_edge: start,
-                        edges: 0,
-                        open: EdgeRun::default(),
-                        last_gap: None,
-                        gap_count: 0,
-                        pending: VecDeque::new(),
-                        listed: ListHasher::new(),
-                        last_listed: None,
-                        list: TableWriter::new(c as u32, Table::Gaps, true),
-                    })
+                    Data::Digital(DigitalState::new(c, *initial, start))
                 }
                 DeclaredKind::Analog { coding, .. } => Data::Analog(AnalogState {
                     grid: channel.grid().ok_or_else(unmapped)?,
@@ -1403,12 +1800,9 @@ impl Writer {
         out.extend_from_slice(&Preamble::stating(&declaration.derived).to_bytes());
         record::write(&mut out, Kind::Declaration, &[&json]);
         let lines = crate::annotations::Lines::declared(&declaration);
-        let offload_limit = match options.compression {
-            Compression::Offload => 2 * rayon::current_num_threads().max(1) + 2,
-            Compression::Spread => 0,
-        };
         Ok(Self {
             declaration: Arc::new(declaration),
+            offload_limit: options.threads.most_elsewhere(),
             options,
             chans,
             ochans,
@@ -1417,6 +1811,7 @@ impl Writer {
             partners,
             full: Vec::new(),
             promise: 0,
+            lent: None,
             known: 0,
             out,
             taken: 0,
@@ -1425,7 +1820,6 @@ impl Writer {
             cursor: 0,
             slicers: Vec::new(),
             offloaded: 0,
-            offload_limit,
             lines,
             generators: Vec::new(),
             roles: BTreeMap::new(),
@@ -1527,24 +1921,9 @@ impl Writer {
         self.chans[c].promise.max(self.promise)
     }
 
-    /// Where source tick `k` of channel `c` lies on the axis, refusing either tick outside
-    /// `0..2^53` (FORMAT.md, "Times"), as a reader would.
     #[inline]
     fn place(&self, c: usize, k: i64) -> Result<i64, WriteError> {
-        let safe = 0..JSON_SAFE as i64;
-        if !safe.contains(&k) {
-            return Err(WriteError::SourceTick {
-                channel: self.name(c),
-                tick: k,
-            });
-        }
-        match self.chans[c].map.axis(k) {
-            Some(t) if safe.contains(&t) => Ok(t),
-            _ => Err(WriteError::AxisTick {
-                channel: self.name(c),
-                tick: k,
-            }),
-        }
+        place(&self.chans[c].map, || self.name(c), k)
     }
 
     /// Where a sample's place of `units / d` source ticks lies on the axis, refusing a place whose
@@ -1611,22 +1990,8 @@ impl Writer {
         if self.options.promise_with_items && t > self.promise {
             self.promise(t)?;
         }
-        let promise = self.promise_of(c);
-        if t < promise {
-            return Err(WriteError::BeforePromise {
-                channel: self.name(c),
-                tick: t,
-                promise,
-            });
-        }
-        if t < self.chans[c].start {
-            return Err(WriteError::Order {
-                channel: self.name(c),
-                tick: t,
-                previous: self.chans[c].start,
-            });
-        }
-        if self.size_with(c, edge) > MAX_BLOCK {
+        self.chans[c].is_open_at(t, self.promise, || self.name(c))?;
+        if self.chans[c].size_with(edge) > MAX_BLOCK {
             // Closing at the latest promise to the channel and its partners may make room.
             let p = self.partners[c]
                 .iter()
@@ -1636,7 +2001,7 @@ impl Writer {
             if p > ch.start && ch.items > 0 && ch.first_tick < p {
                 self.close(c, p)?;
             }
-            if self.size_with(c, edge) > MAX_BLOCK {
+            if self.chans[c].size_with(edge) > MAX_BLOCK {
                 return Err(WriteError::BlockFull {
                     channel: self.name(c),
                     tick: t,
@@ -1646,24 +2011,11 @@ impl Writer {
         Ok(())
     }
 
-    /// Channel `c`'s open block's decoded size with its next item taken: an edge at source tick
-    /// `edge`, or else a sample. An edge's is worked out only near the limit.
-    #[inline]
-    fn size_with(&self, c: usize, edge: Option<i64>) -> usize {
-        let ch = &self.chans[c];
-        match (&ch.data, edge) {
-            (Data::Digital(d), Some(tick)) if d.open.may_pass(MAX_BLOCK) => d.open.size_with(tick),
-            (Data::Digital(_), Some(_)) => 0,
-            (Data::Analog(a), _) => ch.size + a.coding.sample_len(),
-            (Data::Digital(_), None) => unreachable!("a digital channel's item is an edge"),
-        }
-    }
-
     /// An item of channel `c` at axis tick `t` went in, its open block now `size` bytes.
     #[inline]
     fn after_item(&mut self, c: usize, t: i64, size: usize) -> Result<(), WriteError> {
         self.took(c, t, size);
-        self.mark_full(c)?;
+        self.mark_full(c);
         self.advance()
     }
 
@@ -1680,21 +2032,16 @@ impl Writer {
     }
 
     /// Channel `c`'s open block, once what it holds reaches the target: full, closing at the next
-    /// promise past what it holds, or now if one has come.
-    fn mark_full(&mut self, c: usize) -> Result<(), WriteError> {
-        if self.chans[c].full {
-            return Ok(());
-        }
-        let held = self.chans[c].size + self.waiting_bytes(c, i64::MAX);
-        if held >= self.options.block_bytes {
+    /// promise past what it holds. No promise there is can close it: an item comes after every
+    /// one, and what the block held before was too little. Whether it is full just now.
+    fn mark_full(&mut self, c: usize) -> bool {
+        let fills = !self.chans[c].full
+            && self.chans[c].size + self.waiting_bytes(c, i64::MAX) >= self.options.block_bytes;
+        if fills {
             self.chans[c].full = true;
             self.full.push(c);
-            self.try_close(c)?;
-            if !self.chans[c].full {
-                self.full.retain(|&x| x != c);
-            }
         }
-        Ok(())
+        fills
     }
 
     /// The gaps digital channel `c` has taken that end before axis tick `p` and wait for their
@@ -1718,6 +2065,7 @@ impl Writer {
     /// has reached its size closes there. Promises go forward.
     pub fn promise(&mut self, before: i64) -> Result<(), WriteError> {
         self.check_failed()?;
+        self.take_back()?;
         if before < self.promise {
             return Err(WriteError::Promise {
                 before,
@@ -1746,6 +2094,7 @@ impl Writer {
     pub fn promise_channel(&mut self, c: usize, before: i64) -> Result<(), WriteError> {
         self.check_failed()?;
         self.check_channel(c)?;
+        self.take_back()?;
         if before < self.chans[c].promise {
             return Err(WriteError::Promise {
                 before,
@@ -1792,11 +2141,8 @@ impl Writer {
         }
         match &ch.data {
             Data::Digital(d) => {
-                let n = d
-                    .open
-                    .ticks
-                    .partition_point(|&k| ch.map.axis_saturating(k) < p);
-                EdgeRun::of(&d.open.ticks[..n]).size()
+                let before = |&k: &i64| ch.map.axis_saturating(k) < p;
+                d.open.size_to(d.open.ticks.partition_point(before))
             }
             Data::Analog(a) => {
                 let len = a.coding.sample_len();
@@ -1823,57 +2169,141 @@ impl Writer {
     pub fn edge(&mut self, c: usize, tick: i64) -> Result<(), WriteError> {
         self.check_failed()?;
         self.check_channel(c)?;
-        let Data::Digital(d) = &self.chans[c].data else {
-            return Err(WriteError::Kind {
-                channel: self.name(c),
-                kind: "analog",
-            });
-        };
-        let t = self.place(c, tick)?;
-        if tick < d.start {
-            return Err(WriteError::BeforeStart {
-                channel: self.name(c),
-                tick,
-                start: d.start,
-            });
-        }
-        if tick < d.last_edge {
-            return Err(WriteError::Order {
-                channel: self.name(c),
-                tick,
-                previous: d.last_edge,
-            });
-        }
-        if let Some(g) = d.last_gap
-            && tick <= g.to
-        {
-            return Err(WriteError::EdgeInGap {
-                channel: self.name(c),
-                tick,
-                to: g.to,
-            });
-        }
+        let t = self.chans[c].place_edge(tick, || self.name(c))?;
         self.before_item(c, t, Some(tick))?;
-        let size = self.take_edge::<true>(c, tick, t);
+        let size = self.take_edge(c, tick, t);
         self.after_item(c, t, size)
     }
 
+    /// `edge` for each of `ticks`, in order: the file is the one those calls would write. A
+    /// recorder with many edges at hand gives them here, at a fraction of those calls' cost. Where
+    /// an edge is refused, those before it are in.
+    pub fn edges(&mut self, c: usize, ticks: &[i64]) -> Result<(), WriteError> {
+        for some in ticks.chunks(EDGES_AT_ONCE) {
+            self.check_failed()?;
+            let alone = self.options.promise_with_items;
+            let mut channel = self.channel(c)?;
+            let Some(span) = channel.lets_in(some).filter(|_| !alone) else {
+                // One at a time, which says what is wrong with the one refused.
+                some.iter().try_for_each(|&tick| self.edge(c, tick))?;
+                continue;
+            };
+            channel.take(some, span);
+            self.mark_full(c);
+            if !self.queue.is_empty() {
+                // What the single calls would compress, so no more waits than after them.
+                self.compress(some.len() * SLICE)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `edges` for many channels at once, each with its ticks, on rayon's threads where the writer
+    /// uses them and there are enough edges to pay for waking one. The file is the one `edges`
+    /// writes, called for each channel in turn, in the declaration's order. A channel can come more
+    /// than once, its ticks going on from those before. Where an edge is refused, its channel's
+    /// before it are in, and other channels' may be.
+    pub fn edges_all<'a>(
+        &mut self,
+        edges: impl IntoIterator<Item = (usize, &'a [i64])>,
+    ) -> Result<(), WriteError> {
+        let mut edges: Vec<_> = edges.into_iter().filter(|(_, t)| !t.is_empty()).collect();
+        // Its slices stay in their order.
+        edges.sort_by_key(|&(c, _)| c);
+        if let Some(&(last, _)) = edges.last() {
+            self.check_channel(last)?;
+        }
+        // Where each edge promises its own tick, they all wait for `edges`.
+        if !self.options.promise_with_items {
+            // With a frame for each thread already, a fill would wait behind their compression.
+            let threads = self.options.threads == Threads::Pool
+                && self.offloaded < rayon::current_num_threads();
+            let mut lent = self.lend()?;
+            let work = edges.chunk_by_mut(|a, b| a.0 == b.0).map(move |slices| {
+                let channel = lent.find(|channel| channel.index == slices[0].0);
+                (channel.expect("a channel checked above"), slices)
+            });
+            fill_all(work, threads);
+            self.take_back()?;
+        }
+        // What a channel couldn't take while the others filled, `edges` takes or refuses.
+        (edges.into_iter()).try_for_each(|(c, ticks)| self.edges(c, ticks))
+    }
+
+    /// Lends out the digital channels, in the declaration's order, for a recorder to fill side by
+    /// side on threads of its own. Then `promise` closes the blocks they filled: the file is the
+    /// one `edges` would write, called for each channel in turn. `promise_with_items` doesn't
+    /// reach these edges.
+    ///
+    /// Waking a thread takes some microseconds, so this pays with thousands of edges a channel.
+    pub fn channels(&mut self) -> Result<Vec<DigitalChannel<'_>>, WriteError> {
+        let digital = |lent: &DigitalChannel| matches!(lent.ch.data, Data::Digital(_));
+        Ok(self.lend()?.filter(digital).collect())
+    }
+
+    /// Every channel, as `channels` lends the digital ones: an analog one refuses edges.
+    fn lend(&mut self) -> Result<impl Iterator<Item = DigitalChannel<'_>>, WriteError> {
+        self.check_failed()?;
+        self.take_back()?;
+        self.lent = Some(self.edges_taken());
+        let promise = self.promise;
+        let states = self.chans.iter_mut().zip(&mut self.ochans);
+        Ok(
+            (self.declaration.channels.iter().zip(states).enumerate()).map(
+                move |(index, (channel, (ch, o)))| DigitalChannel {
+                    index,
+                    name: &channel.name,
+                    ch,
+                    ladder: o.ladder.as_mut().expect("a ladder until the finish"),
+                    promise,
+                },
+            ),
+        )
+    }
+
+    /// Channel `c`, as `channels` lends a digital one: it refuses an analog one's edges.
+    #[inline]
+    fn channel(&mut self, c: usize) -> Result<DigitalChannel<'_>, WriteError> {
+        self.check_channel(c)?;
+        let ladder = self.ochans[c].ladder.as_mut();
+        Ok(DigitalChannel {
+            index: c,
+            name: &self.declaration.channels[c].name,
+            ch: &mut self.chans[c],
+            ladder: ladder.expect("a ladder until the finish"),
+            promise: self.promise,
+        })
+    }
+
+    fn edges_taken(&self) -> u64 {
+        let edges = |ch: &Chan| match &ch.data {
+            Data::Digital(d) => d.edges,
+            Data::Analog(_) => 0,
+        };
+        self.chans.iter().map(edges).sum()
+    }
+
+    /// Does for the edges the channels took while they were lent what `edges` does for its own.
+    fn take_back(&mut self) -> Result<(), WriteError> {
+        let Some(before) = self.lent.take() else {
+            return Ok(());
+        };
+        for c in 0..self.chans.len() {
+            self.mark_full(c);
+        }
+        let taken = (self.edges_taken() - before) as usize;
+        self.compress(taken.saturating_mul(SLICE))
+    }
+
     /// Takes an edge of digital channel `c` at source tick `tick`, axis tick `t`, that the
-    /// channel's rules have let in, and returns its open block's new size. Without `CODED` the
-    /// edge goes in uncounted and the size is 0: a copied block's frame stands in for the section
-    /// its run would code, and `close_with` reads only the run's ticks.
+    /// channel's rules have let in, and returns its open block's new size.
     #[inline(always)]
-    fn take_edge<const CODED: bool>(&mut self, c: usize, tick: i64, t: i64) -> usize {
+    fn take_edge(&mut self, c: usize, tick: i64, t: i64) -> usize {
         let ch = &mut self.chans[c];
         let Data::Digital(d) = &mut ch.data else {
             unreachable!()
         };
-        let size = if CODED {
-            d.open.push(tick)
-        } else {
-            d.open.ticks.push(tick);
-            0
-        };
+        let size = d.open.push(tick);
         d.last_edge = tick;
         d.edges += 1;
         ch.hasher.edge(tick);
@@ -1959,7 +2389,13 @@ impl Writer {
         let mut bytes = Vec::new();
         record::write(&mut bytes, Kind::Gap, &[&record::gap_bytes(c as u32, gap)]);
         self.put(bytes, Placed::Nothing);
-        self.mark_full(c)?;
+        // Unlike an item, it may end before a promise.
+        if self.mark_full(c) {
+            self.try_close(c)?;
+            if !self.chans[c].full {
+                self.full.retain(|&x| x != c);
+            }
+        }
         self.advance()
     }
 
@@ -2057,6 +2493,114 @@ impl Writer {
     /// its run and the period.
     pub fn sample(&mut self, c: usize, value: impl Into<Sample>) -> Result<(), WriteError> {
         self.sample_one(c, value.into())
+    }
+
+    /// `sample` for each of `samples`, in order: the file is the one those calls would write. A
+    /// recorder with many samples at hand gives them here, at a fraction of those calls' cost.
+    /// Where a sample is refused, those before it are in.
+    pub fn samples<'a>(
+        &mut self,
+        c: usize,
+        samples: impl Into<Batch<'a>>,
+    ) -> Result<(), WriteError> {
+        let mut rest: Batch<'a> = samples.into();
+        while !rest.is_empty() {
+            self.check_failed()?;
+            self.check_channel(c)?;
+            // The sample that starts a run goes in alone.
+            let starts = match &self.chans[c].data {
+                Data::Analog(a) => a.next_run.is_some(),
+                Data::Digital(_) => true,
+            };
+            let most = if starts { 1 } else { SAMPLES_AT_ONCE };
+            let (some, after) = rest.split_at(most.min(rest.len()));
+            rest = after;
+            if starts || !self.take_samples(c, some) {
+                // One at a time, which says what is wrong with the one refused.
+                some.iter().try_for_each(|s| self.sample_one(c, s))?;
+                continue;
+            }
+            self.mark_full(c);
+            if !self.queue.is_empty() {
+                // What the single calls would compress, so no more waits than after them.
+                self.compress(some.len() * SLICE)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes `samples` into channel `c`'s open block and run together. False, and nothing taken,
+    /// where one of them can't go in, or needs a block closed before it.
+    fn take_samples(&mut self, c: usize, samples: Batch<'_>) -> bool {
+        let n = samples.len();
+        let Some((from, to, run)) = self.lets_in(c, n) else {
+            return false;
+        };
+        let ch = &mut self.chans[c];
+        let Data::Analog(a) = &mut ch.data else {
+            unreachable!("`lets_in` lets samples in an analog channel alone")
+        };
+        if !samples::put_batch(&mut a.open, samples, a.coding) {
+            return false;
+        }
+        let (index, size) = (a.count, a.open.len());
+        a.count += n as u64;
+        ch.hasher.samples(samples);
+        let (map, grid) = (ch.map, a.grid);
+        // Whole ticks apart, as nearly every channel's are, they need no more than this.
+        let whole = grid.d() == 1 && map.m().den() == 1;
+        let apart = whole.then(|| grid.step() * u128::from(map.m().num()));
+        let apart = apart.and_then(|apart| i64::try_from(apart).ok());
+        let at = |i: usize| match apart {
+            Some(apart) => from + i as i64 * apart,
+            None => axis_in(&map, grid, run, index + i as u64),
+        };
+        let ladder = |o: &mut OChan, samples: Batch<'_>| {
+            let ladder = o.ladder.as_mut().expect("a ladder until the finish");
+            ladder.samples(samples, at);
+        };
+        ladder(&mut self.ochans[c], samples);
+        for &d in &self.operand_of[c] {
+            if let Some(product) = self.pairs[d].take_batch(c, samples) {
+                ladder(&mut self.ochans[self.chans.len() + d], product.as_batch());
+            }
+        }
+        let ch = &mut self.chans[c];
+        if ch.items == 0 {
+            ch.first_tick = from;
+        }
+        ch.items += n as u32;
+        ch.size = size;
+        ch.last_tick = to;
+        true
+    }
+
+    /// The first and last axis tick of analog channel `c`'s next `n` samples and the run they lie
+    /// on, where `sample` would let each of them in whatever its value, and none needs a block
+    /// closed before it.
+    fn lets_in(&self, c: usize, n: usize) -> Option<(i64, i64, Break)> {
+        let ch = &self.chans[c];
+        let Data::Analog(a) = &ch.data else {
+            return None;
+        };
+        let run = *a.runs.back()?;
+        let last = a.count + n as u64 - 1;
+        // The mapping keeps their order, so the rest lie between these two.
+        let at = |index| self.place_units(c, a.grid.place(run, index), a.grid).ok();
+        let (from, to) = (at(a.count)?, at(last)?);
+        ch.is_open_at(from, self.promise, || self.name(c)).ok()?;
+        let paired = self.operand_of[c].iter().all(|&d| {
+            let [(x, _), (y, _)] = self.pairs[d].operands;
+            let Data::Analog(partner) = &self.chans[if x == c { y } else { x }].data else {
+                return false;
+            };
+            // Those the partner has sit on one run where the first and the last of them do.
+            let same = |index| run_of(&partner.runs, index) == Some(run);
+            let there = partner.count.min(last + 1);
+            self.pairs[d].holds(c, n) && (there <= a.count || (same(a.count) && same(there - 1)))
+        });
+        let fits = ch.size + n * a.coding.sample_len() <= MAX_BLOCK;
+        (paired && fits && !self.options.promise_with_items).then_some((from, to, run))
     }
 
     /// `sample`, compiled in this crate whatever the caller's type, so the item path inlines.
@@ -2246,16 +2790,10 @@ impl Writer {
         };
         let taken = match &self.chans[c].data {
             Data::Digital(d) => {
-                let (mut first, mut last, mut n) = (0, 0, 0usize);
-                section_edges(&raw, |k| {
-                    if n == 0 {
-                        first = k;
-                    }
-                    last = k;
-                    n += 1;
-                })
-                .map_err(|why| copied(format!("isn't a digital channel's section: {why}")))?;
-                if n > 0 {
+                let edges = section_edges(&raw)
+                    .map_err(|why| copied(format!("isn't a digital channel's section: {why}")))?;
+                let mut span = None;
+                if let (Some(&first), Some(&last)) = (edges.first(), edges.last()) {
                     let (t0, t1) = (self.place(c, first)?, self.place(c, last)?);
                     if first < d.start {
                         return Err(WriteError::BeforeStart {
@@ -2281,8 +2819,9 @@ impl Writer {
                         });
                     }
                     within(t0, t1)?;
+                    span = Some((t0, t1));
                 }
-                None
+                Taken::Edges(edges, span)
             }
             Data::Analog(a) => {
                 let len = a.coding.sample_len();
@@ -2315,52 +2854,63 @@ impl Writer {
                     let at = |i: u64| self.place_units(c, grid.place(run, a.count + i), grid);
                     within(at(0)?, at(n as u64 - 1)?)?;
                 }
-                Some((values, run, a.next_run.is_some()))
+                Taken::Samples(values, run, a.next_run.is_some())
             }
         };
         if self.chans[c].start < span.start {
             self.close(c, span.start)?;
         }
         match taken {
-            None => {
-                let map = self.chans[c].map;
-                section_edges(&raw, |k| {
-                    let t = map.axis_saturating(k);
-                    let size = self.take_edge::<false>(c, k, t);
-                    self.took(c, t, size);
-                })
-                .expect("the section read once already");
-            }
-            Some((values, run, starts)) => {
-                let Data::Analog(a) = &self.chans[c].data else {
-                    unreachable!()
-                };
-                let (grid, coding, first) = (a.grid, a.coding, a.count);
-                for (i, sample) in values.iter().enumerate() {
-                    let index = first + i as u64;
-                    let tick = self.place_units(c, grid.place(run, index), grid)?;
-                    let code = match (coding, sample) {
-                        (coding @ AnalogCoding::Codes { .. }, Sample::F32(value)) => {
-                            Some(code_of(value, coding).ok_or_else(|| WriteError::Coding {
-                                channel: self.name(c),
-                                index,
-                                value,
-                                coding,
-                            })?)
-                        }
-                        _ => None,
-                    };
-                    for &d in &self.operand_of[c] {
-                        self.check_partner(c, d, index, run)?;
-                    }
-                    let size =
-                        self.take_sample(c, sample, tick, (run, starts && i == 0), coding, code);
-                    self.took(c, tick, size);
+            Taken::Edges(edges, Some(at)) => self.channel(c)?.take(&edges, at),
+            Taken::Edges(_, None) => {}
+            Taken::Samples(values, run, starts) => {
+                // The one that starts a run goes in alone.
+                let alone = usize::from(starts).min(values.len());
+                let (first, rest) = values.as_batch().split_at(alone);
+                self.take_each(c, first, (run, starts))?;
+                if !rest.is_empty() && !self.take_samples(c, rest) {
+                    // One at a time, which says what is wrong with the one refused.
+                    self.take_each(c, rest, (run, false))?;
                 }
             }
         }
         self.close_with::<true>(c, span.end, Some((frame.to_vec(), raw)))?;
         self.advance()
+    }
+
+    /// Takes a copied block's samples of analog channel `c` one at a time, on `run`, which the
+    /// first of them starts where `starts`.
+    fn take_each(
+        &mut self,
+        c: usize,
+        samples: Batch<'_>,
+        (run, starts): (Break, bool),
+    ) -> Result<(), WriteError> {
+        let Data::Analog(a) = &self.chans[c].data else {
+            unreachable!("samples on an analog channel")
+        };
+        let (grid, coding, first) = (a.grid, a.coding, a.count);
+        for (i, sample) in samples.iter().enumerate() {
+            let index = first + i as u64;
+            let tick = self.place_units(c, grid.place(run, index), grid)?;
+            let code = match (coding, sample) {
+                (coding @ AnalogCoding::Codes { .. }, Sample::F32(value)) => {
+                    Some(code_of(value, coding).ok_or_else(|| WriteError::Coding {
+                        channel: self.name(c),
+                        index,
+                        value,
+                        coding,
+                    })?)
+                }
+                _ => None,
+            };
+            for &d in &self.operand_of[c] {
+                self.check_partner(c, d, index, run)?;
+            }
+            let size = self.take_sample(c, sample, tick, (run, starts && i == 0), coding, code);
+            self.took(c, tick, size);
+        }
+        Ok(())
     }
 
     /// The paint roles generator `source` declares (ANNOTATIONS.md, "Roles"), each a role's table,
@@ -2481,7 +3031,11 @@ impl Writer {
     /// Generator `g`'s lines since its last part, as a part queued for compression.
     fn write_part(&mut self, g: usize) {
         if let Some((raw, span)) = self.generators[g].take() {
-            self.queue_frame(FrameOf::Part { span }, Arc::new(raw), self.options.level);
+            self.queue_frame(
+                FrameOf::Part { span },
+                Section::Coded(Arc::new(raw)),
+                self.options.level,
+            );
         }
     }
 
@@ -2576,7 +3130,7 @@ impl Writer {
         };
         self.queue_frame(
             FrameOf::Overview { o, li: s.li, head },
-            s.raw,
+            Section::Coded(s.raw),
             OVERVIEW_BLOCK_LEVEL,
         );
     }
@@ -2601,27 +3155,16 @@ impl Writer {
         debug_assert!(end > start, "a block ends after it starts");
         let (frame, copied) = copied.filter(|_| COPIED).unzip();
         let listed;
-        let (raw, word, kept, kept_size) = match &mut ch.data {
+        let (section, word, kept, kept_size) = match &mut ch.data {
             Data::Digital(d) => {
                 let map = ch.map;
                 let split = d
                     .open
                     .ticks
                     .partition_point(|&k| map.axis_saturating(k) < end);
-                let (closing, kept) = if split == d.open.ticks.len() {
-                    (std::mem::take(&mut d.open), EdgeRun::default())
-                } else {
-                    (
-                        EdgeRun::of(&d.open.ticks[..split]),
-                        EdgeRun::of(&d.open.ticks[split..]),
-                    )
-                };
+                let kept = d.open.split_off(split);
+                let closing = &d.open;
                 debug_assert!(copied.is_none() || kept.ticks.is_empty());
-                let raw = copied.unwrap_or_else(|| {
-                    let mut raw = Vec::with_capacity(closing.size());
-                    closing.encode(&mut raw);
-                    raw
-                });
                 let word = closing.ticks.len() as u32 | if d.level { LEVEL_BIT } else { 0 };
                 let ending = d.pending.iter().take_while(|&&(_, t)| t < end).count();
                 let gaps: Vec<Gap> = d.pending.drain(..ending).map(|(g, _)| g).collect();
@@ -2635,9 +3178,15 @@ impl Writer {
                 }
                 listed = Placed::Gaps(c, gaps);
                 let n = closing.ticks.len();
-                let size = kept.size();
-                d.open = kept;
-                (raw, word, n as u32, size)
+                let size = kept.size;
+                let section = match copied {
+                    Some(raw) => {
+                        d.open.go_on_as(kept);
+                        Section::Coded(Arc::new(raw))
+                    }
+                    None => d.close(kept, self.options.threads == Threads::Pool),
+                };
+                (section, word, n as u32, size)
             }
             Data::Analog(a) => {
                 let first = ch.closed_items;
@@ -2677,11 +3226,11 @@ impl Writer {
                     a.listed.brk(b);
                 }
                 listed = Placed::Breaks(c, breaks);
-                (raw, lo as u32, lo as u32, size)
+                (Section::Coded(Arc::new(raw)), lo as u32, lo as u32, size)
             }
         };
         let decoded_length =
-            u32::try_from(raw.len()).map_err(|_| WriteError::BlockTooLarge(raw.len()))?;
+            u32::try_from(section.len()).map_err(|_| WriteError::BlockTooLarge(section.len()))?;
         let ch = &mut self.chans[c];
         let items_left = ch.items - kept;
         let head = BlockHead {
@@ -2705,13 +3254,12 @@ impl Writer {
         let level = self.options.level;
         let of = FrameOf::Block { head, first_index };
         match frame {
-            Some(frame) => self.queue.push_back(Item::Frame {
-                of,
-                raw: Arc::new(raw),
-                level,
-                state: State::Done(frame),
-            }),
-            None => self.queue_frame(of, Arc::new(raw), level),
+            Some(frame) => {
+                let raw = section.code();
+                let done = State::Done { raw, frame };
+                self.queue.push_back(Item::Frame(of, done));
+            }
+            None => self.queue_frame(of, section, level),
         }
         // Its list's entries follow the block, so a list page comes after it.
         self.put(Vec::new(), listed);
@@ -2765,20 +3313,27 @@ impl Writer {
         }
     }
 
-    fn queue_frame(&mut self, of: FrameOf, raw: Arc<Vec<u8>>, level: i32) {
-        let state = match self.options.compression {
-            Compression::Spread => State::Waiting,
-            Compression::Offload => {
+    fn queue_frame(&mut self, of: FrameOf, section: Section, level: i32) {
+        let holds = match &of {
+            FrameOf::Block { head, .. } => match self.chans[head.channel as usize].data {
+                Data::Digital(_) => Holds::Edges,
+                Data::Analog(_) => Holds::Samples,
+            },
+            _ => Holds::Other,
+        };
+        let state = match self.options.threads {
+            Threads::Caller => State::Here {
+                raw: section.code(),
+                level,
+                holds,
+                making: None,
+            },
+            Threads::Pool => {
                 self.offloaded += 1;
-                State::Off(Slot::spawn(Arc::clone(&raw), level))
+                State::Off(Slot::spawn(level, holds, || section.code()))
             }
         };
-        self.queue.push_back(Item::Frame {
-            of,
-            raw,
-            level,
-            state,
-        });
+        self.queue.push_back(Item::Frame(of, state));
     }
 
     /// A record without a frame now in the file at `at`: its list takes what it lists.
@@ -2819,7 +3374,7 @@ impl Writer {
     /// The next slices of what waits to be compressed, at most `budget` decoded bytes of them
     /// (the first slice always runs), then every record now ready.
     fn compress(&mut self, budget: usize) -> Result<(), WriteError> {
-        if self.options.compression == Compression::Spread {
+        if self.options.threads == Threads::Caller {
             let mut spent = 0usize;
             loop {
                 // The first frame still to compress, from the cursor on.
@@ -2831,77 +3386,45 @@ impl Writer {
                 if at == self.queue.len() {
                     break;
                 }
-                let Item::Frame {
-                    raw, level, state, ..
-                } = &self.queue[at]
-                else {
-                    unreachable!("a pending item is a frame")
+                let Item::Frame(_, State::Here { raw, level, .. }) = &self.queue[at] else {
+                    unreachable!("a pending item is a frame to compress here")
                 };
-                let consumed = match state {
-                    State::Running { consumed, .. } => *consumed,
-                    _ => 0,
-                };
-                let next = SLICE.min(raw.len() - consumed);
+                let next = SLICE.min(raw.len());
                 if spent > 0 && spent + next > budget {
                     break;
                 }
-                let (raw, level) = (Arc::clone(raw), *level);
+                spent += next;
+                let level = *level;
                 let si = self.slicer(level)?;
                 let slicer = &mut self.slicers[si];
-                let Item::Frame { state, .. } = &mut self.queue[at] else {
+                let Item::Frame(_, state) = &mut self.queue[at] else {
                     unreachable!()
                 };
-                if matches!(state, State::Waiting) {
-                    slicer.begin(raw.len())?;
-                    *state = State::Running {
-                        consumed: 0,
-                        out: Vec::new(),
-                    };
+                let State::Here {
+                    raw, holds, making, ..
+                } = state
+                else {
+                    unreachable!()
+                };
+                if making.is_none() {
+                    *making = Some(slicer.begin(raw, *holds)?);
                 }
-                let State::Running { consumed, out } = state else {
-                    unreachable!()
-                };
-                let end = *consumed + next;
-                slicer.slice(&raw[*consumed..end], end == raw.len(), out)?;
-                *consumed = end;
-                spent += next;
-                if end == raw.len() {
-                    *state = State::Done(std::mem::take(out));
+                let making = making.as_mut().expect("begun above");
+                if let Some(frame) = slicer.step(raw, making)? {
+                    let raw = Arc::clone(raw);
+                    *state = State::Done { raw, frame };
                 }
             }
         } else {
             debug_assert_eq!(
                 self.offloaded,
-                self.queue
-                    .iter()
-                    .filter(|i| matches!(
-                        i,
-                        Item::Frame {
-                            state: State::Off(_),
-                            ..
-                        }
-                    ))
-                    .count(),
+                self.queue.iter().filter_map(Item::slot).count(),
                 "the frames compressing on other threads"
             );
             // Wait for the oldest frames while more are being compressed than the threads hold.
             while self.offloaded > self.offload_limit {
-                let Some(Item::Frame { state, .. }) = self.queue.iter_mut().find(|i| {
-                    matches!(
-                        i,
-                        Item::Frame {
-                            state: State::Off(_),
-                            ..
-                        }
-                    )
-                }) else {
-                    break;
-                };
-                let State::Off(slot) = state else {
-                    unreachable!()
-                };
-                *state = State::Done(slot.wait()?);
-                self.offloaded -= 1;
+                let oldest = self.queue.iter().find_map(Item::slot);
+                oldest.expect("a frame of those counted").frame()?;
                 self.emit()?;
             }
         }
@@ -2918,26 +3441,7 @@ impl Writer {
 
     /// Writes the queue's ready records, in order, up to the first frame not yet compressed.
     fn emit(&mut self) -> Result<(), WriteError> {
-        loop {
-            let ready = match self.queue.front_mut() {
-                None => break,
-                Some(Item::Record(..)) => true,
-                Some(Item::Frame { state, .. }) => match state {
-                    State::Done(_) => true,
-                    State::Off(slot) => match slot.try_take() {
-                        Some(frame) => {
-                            *state = State::Done(frame?);
-                            self.offloaded -= 1;
-                            true
-                        }
-                        None => false,
-                    },
-                    _ => false,
-                },
-            };
-            if !ready {
-                break;
-            }
+        while self.queue.front().is_some_and(Item::is_ready) {
             let item = self.queue.pop_front().expect("a front item");
             self.head += 1;
             self.cursor = self.cursor.max(self.head);
@@ -2947,13 +3451,14 @@ impl Writer {
                     self.out.extend_from_slice(&bytes);
                     self.placed(placed, at);
                 }
-                Item::Frame {
-                    of,
-                    raw,
-                    state: State::Done(frame),
-                    ..
-                } => self.write_frame(of, &raw, &frame, at)?,
-                Item::Frame { .. } => unreachable!("only a compressed frame is ready"),
+                Item::Frame(of, State::Done { raw, frame }) => {
+                    self.write_frame(of, &raw, &frame, at)?;
+                }
+                Item::Frame(of, State::Off(slot)) => {
+                    self.offloaded -= 1;
+                    self.write_frame(of, slot.raw(), slot.frame()?, at)?;
+                }
+                Item::Frame(..) => unreachable!("only a compressed frame is ready"),
             }
         }
         Ok(())
@@ -3025,15 +3530,8 @@ impl Writer {
 
     /// Compresses and writes everything that waits.
     fn drain_all(&mut self) -> Result<(), WriteError> {
-        if self.options.compression == Compression::Offload {
-            for item in &mut self.queue {
-                if let Item::Frame { state, .. } = item
-                    && let State::Off(slot) = state
-                {
-                    *state = State::Done(slot.wait()?);
-                    self.offloaded -= 1;
-                }
-            }
+        for slot in self.queue.iter().filter_map(Item::slot) {
+            slot.frame()?;
         }
         while !self.queue.is_empty() {
             self.compress(usize::MAX)?;
@@ -3067,7 +3565,8 @@ impl Writer {
                 }
                 _ => {}
             }
-            if let Item::Frame { of, raw, .. } = item {
+            if let Item::Frame(of, state) = item {
+                let raw = state.raw();
                 match of {
                     FrameOf::Block { head, first_index } => {
                         unwritten[head.channel as usize].push(Unwritten {
@@ -3101,8 +3600,7 @@ impl Writer {
             .map(|(c, (ch, mut unwritten))| {
                 let (raw, word, gaps, breaks, first_run) = match &ch.data {
                     Data::Digital(d) => {
-                        let mut raw = Vec::new();
-                        d.open.encode(&mut raw);
+                        let raw = d.open.section();
                         let word = ch.items | if d.level { LEVEL_BIT } else { 0 };
                         let mut waiting = std::mem::take(&mut queued_gaps[c]);
                         waiting.extend(d.pending.iter().map(|&(g, _)| g));
@@ -3477,7 +3975,11 @@ impl Writer {
         }
         if let Bundling::Files { parts, .. } = bundling {
             for (raw, span) in parts.drain(..) {
-                self.queue_frame(FrameOf::Part { span }, Arc::new(raw), self.options.level);
+                self.queue_frame(
+                    FrameOf::Part { span },
+                    Section::Coded(Arc::new(raw)),
+                    self.options.level,
+                );
             }
         }
         self.drain_all()?;
@@ -4014,7 +4516,7 @@ mod tests {
             unreachable!()
         };
         // A step byte, the first edge's byte and these: one more interval's byte passes 4 MiB.
-        d.open.intervals = MAX_BLOCK - 2;
+        d.open.size = MAX_BLOCK;
         assert!(matches!(
             w.sample(0, 2u64),
             Err(WriteError::BlockFull { tick: 1, .. })
@@ -4031,12 +4533,62 @@ mod tests {
         let Data::Digital(d) = &mut w.chans[1].data else {
             unreachable!()
         };
-        d.open.intervals = MAX_BLOCK - 2;
+        d.open.size = MAX_BLOCK;
         w.promise_channel(0, 2).unwrap();
         w.promise_channel(1, 8).unwrap();
         w.sample(0, 3u64).unwrap();
         w.edge(1, 9).unwrap();
         assert_eq!((w.chans[0].start, w.chans[1].start), (2, 8));
+    }
+
+    /// A gap can be told of once a promise is past its end. One that fills its block then closes it
+    /// there, not at the next promise.
+    #[test]
+    fn a_gap_that_fills_a_block_closes_it_at_the_promise_there_is() {
+        let mut w = writer();
+        w.edge(1, 5).unwrap();
+        w.promise(50).unwrap();
+        w.chans[1].size = w.options.block_bytes - 17;
+        let gap = |from| Gap {
+            from,
+            to: from + 5,
+            level: false,
+        };
+        w.gap(1, gap(20)).unwrap();
+        assert_eq!((w.chans[1].start, w.chans[1].items), (50, 0));
+        assert!(!w.chans[1].full && w.full.is_empty());
+    }
+
+    /// A block closed while another thread still codes the channel's last is coded by the caller,
+    /// so a channel never holds more than two lists; once that one is back, it is used again.
+    #[test]
+    fn a_channel_closes_elsewhere_with_one_list_to_spare() {
+        let mut d = DigitalState::new(0, false, 0);
+        let fill = |d: &mut DigitalState, from: i64| {
+            let ticks: Vec<i64> = (from..from + 100).collect();
+            d.open.extend(&ticks);
+            EdgeRun::of(&ticks).section()
+        };
+        let want = [fill(&mut d, 0)];
+        let first = d.close(EdgeRun::default(), true);
+        assert!(matches!(first, Section::Edges(..)));
+        let second = fill(&mut d, 100);
+        let closed = d.close(EdgeRun::default(), true);
+        assert!(matches!(&closed, Section::Coded(raw) if **raw == second));
+        assert_eq!(first.len(), want[0].len());
+        assert_eq!(*first.code(), want[0]);
+        let third = fill(&mut d, 200);
+        let closed = d.close(EdgeRun::of(&[300, 301]), true);
+        assert!(matches!(closed, Section::Edges(..)));
+        assert_eq!(
+            (d.open.ticks.as_slice(), closed.len()),
+            (&[300, 301][..], third.len())
+        );
+        assert_eq!(*closed.code(), third);
+        assert!(matches!(
+            d.close(EdgeRun::default(), false),
+            Section::Coded(_)
+        ));
     }
 
     /// The section's size worked out from the edges alone, as FORMAT.md defines it.
@@ -4096,6 +4648,21 @@ mod tests {
                 assert_eq!(size, want, "{:?} at {i}", &ticks[..=i]);
                 assert_eq!(ahead, want, "size_with at {i}");
             }
+            // Cut anywhere, before the step came to what it is or after, each part has its own.
+            for at in (1..ticks.len()).step_by(7) {
+                let mut kept = EdgeRun::of(&ticks);
+                let (before, after) = (section_size(&ticks[..at]), section_size(&ticks[at..]));
+                assert_eq!(kept.size_to(at), before, "{ticks:?} to {at}");
+                let rest = kept.split_off(at);
+                for (run, ticks, size) in
+                    [(kept, &ticks[..at], before), (rest, &ticks[at..], after)]
+                {
+                    let mut coded = Vec::new();
+                    run.encode(&mut coded);
+                    assert_eq!((run.size, coded.len()), (size, size), "{ticks:?}");
+                    assert_eq!(run.ticks, ticks);
+                }
+            }
         }
     }
 
@@ -4122,9 +4689,13 @@ mod tests {
     /// integers, whatever the step: odd, even, a power of two, or 1.
     #[test]
     fn a_section_codes_each_interval_over_the_step() {
+        // Runs of a byte each, one with a 200 among them, and longer ones.
+        let bytes = (0..150).map(|k| 1 + k % 127);
+        let quotients: Vec<i64> = (bytes.clone().chain([200]).chain(bytes))
+            .chain([5, 5, 6, 12, 300, 301, 16_400, 1 << 20])
+            .collect();
         for step in [1u64, 2, 3, 96, 960, 1 << 20, 7 * 128, 3 << 40] {
-            let ticks: Vec<i64> = [5i64, 5, 6, 12, 300, 301, 16_400, 1 << 20]
-                .iter()
+            let ticks: Vec<i64> = (quotients.iter())
                 .scan(1_000i64, |t, &q| {
                     *t += q * step as i64;
                     Some(*t)
@@ -4141,7 +4712,7 @@ mod tests {
             assert_eq!(run.step(), step, "{ticks:?}");
             run.encode(&mut got);
             assert_eq!(got, want, "step {step}");
-            assert_eq!(got.len(), run.size(), "step {step}");
+            assert_eq!(got.len(), run.size, "step {step}");
         }
     }
 

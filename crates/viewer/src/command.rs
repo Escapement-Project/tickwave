@@ -10,7 +10,7 @@ pub enum Command {
     Open(Next),
     /// Open an address…, whose form then asks for one.
     Address,
-    /// Use the setup of a recording….
+    /// Take names and decoders from a recording….
     Setup,
     /// The notes, or the capture shaped, whichever Save writes now; or the notes, `Elsewhere`.
     Save(Option<Elsewhere>),

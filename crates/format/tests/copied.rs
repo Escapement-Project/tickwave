@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use escapement_tickwave_format::compress::compress;
 use escapement_tickwave_format::decode::{BlockChannel, BlockRef, Index, LevelRef, inflate};
-use escapement_tickwave_format::encode::{CopiedBlock, CopiedBlocks, EncodeError, Options, encode};
+use escapement_tickwave_format::encode::{
+    CopiedBlock, CopiedBlocks, EncodeError, Options, encode, encode_to,
+};
 use escapement_tickwave_format::header::{
     AnalogCoding, ChannelKind, Declaration, DeclaredChannel, DeclaredKind, Derived, Header,
     IntCoding, PREAMBLE_LEN, SourceFormat, SourceHeader,
@@ -883,6 +885,15 @@ fn the_encoder_refuses_a_copy_it_cant_make() {
         refused(vec![(0, gone)], kinds()),
         "writing: the input is gone"
     );
+    // A block over no time at all, which ends where it starts.
+    let (_, blocks) = copied_from(&source, 0);
+    let empty: CopiedBlocks = Arc::new(move |k| {
+        blocks(k).map(|b| b.map(|b| CopiedBlock::new(5..5, b.frame, b.decoded_length)))
+    });
+    assert_eq!(
+        refused(vec![(0, empty)], kinds()),
+        "D0: a copied block spans axis ticks 5 to 5, which is empty or runs backwards"
+    );
     // The recording says D0 holds one more edge than its blocks do.
     let mut more = kinds();
     let ChannelData::Digital(d) = &mut more.channels[0].data else {
@@ -953,4 +964,50 @@ fn the_encoder_gives_a_copied_blocks_gaps_and_runs_before_it() {
         assert_eq!(frames(&file, c), frames(&source, c), "channel {c}'s frames");
     }
     verify(&file[..], cut_model()).unwrap();
+}
+
+/// What is copied leaves as it goes in, a block or so at a time, so no more waits in memory.
+#[test]
+fn copied_blocks_dont_pile_up() {
+    #[derive(Default)]
+    struct Writes(usize);
+    impl io::Write for Writes {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 += 1;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let recording = || one_digital(edges(0, 9_000), Vec::new());
+    let source = encode(recording(), &options()).unwrap();
+    let blocks = frames(&source, 0).len();
+    let mut o = options();
+    o.copied = vec![copied_from(&source, 0)];
+    let mut out = Writes::default();
+    encode_to(recording(), &o, &mut out).unwrap();
+    assert!(
+        blocks > 10 && out.0 >= blocks,
+        "{blocks} blocks, {} writes",
+        out.0
+    );
+}
+
+/// A gap to the recording's end is no block's: it is told of after the last one copied.
+#[test]
+fn a_copied_channels_gap_to_the_end_is_written_too() {
+    let edges = edges(0, 3_000);
+    let gap = Gap {
+        from: edges[edges.len() - 1] + 1,
+        to: LENGTH,
+        level: true,
+    };
+    let recording = || one_digital(edges.clone(), vec![gap]);
+    let source = encode(recording(), &options()).unwrap();
+    let mut o = options();
+    o.copied = vec![copied_from(&source, 0)];
+    let file = encode(recording(), &o).unwrap();
+    let gaps = |file: &[u8]| (records(file).iter().filter(|r| r.0 == Kind::Gap as u8)).count();
+    assert_eq!((gaps(&source), gaps(&file)), (1, 1));
 }

@@ -10,7 +10,8 @@ export function handJson(text: string, where: string): { json: string; include: 
   // A float's place in the JSON: a string no file holds, swapped for the float's text after.
   const tag = `float${Math.random().toString(36).slice(2)}:`;
   try {
-    parsed = parse(text, { integersAsBigInt: true });
+    // A text over several lines reads the same whichever way its file ends a line, as the CLI's.
+    parsed = parse(text.replaceAll("\r\n", "\n"), { integersAsBigInt: true });
     json = JSON.stringify(parsed, (key, value) => tomlNumber(key, value, tag)).replace(new RegExp(`"${tag}([^"]*)"`, "g"), "$1");
   } catch (e) {
     throw new Error(`${where}: ${e instanceof Error ? e.message : e}`);

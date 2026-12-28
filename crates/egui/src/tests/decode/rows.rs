@@ -22,6 +22,8 @@ struct Arranged {
     names: Vec<(usize, &'static str)>,
     motion: bool,
     shape: Option<crate::ShapeState>,
+    /// Whether it has the whole recording over the rows (`Graph::overview`).
+    over: bool,
     shown: Option<crate::Shown>,
     /// The recording's directory, there as long as it is read.
     _dir: tempfile::TempDir,
@@ -58,6 +60,9 @@ fn annotated(recipe: &str, annotations: &str) -> Harness<'static, Arranged> {
                 if let Some(shape) = &mut v.shape {
                     graph = graph.shaping(shape);
                 }
+                if v.over {
+                    graph = graph.overview(crate::Overview::default());
+                }
                 let graph = (graph.decoded(&v.decode, &mut v.decoded))
                     .panel(crate::Place::Host { drawn: false });
                 v.shown = Graph::shown(&ui.add(graph));
@@ -87,18 +92,30 @@ fn annotated(recipe: &str, annotations: &str) -> Harness<'static, Arranged> {
                 names: vec![],
                 motion: false,
                 shape: None,
+                over: false,
                 shown: None,
                 _dir: dir,
             },
         );
-    let t = Instant::now();
-    while !finished(&h.state().decode) || h.state().viewer.answer().is_none() {
-        assert!(t.elapsed() < Duration::from_secs(20), "decoded");
-        h.step();
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    h.run_steps(5);
+    still(&mut h);
     h
+}
+
+/// Steps until five frames in a row wait for nothing: what they draw is the whole answer.
+fn still(h: &mut Harness<'_, Arranged>) {
+    let t = Instant::now();
+    let mut frames = 0;
+    while frames < 5 {
+        assert!(t.elapsed() < Duration::from_secs(20), "decoded and drawn");
+        h.step();
+        let Arranged { decode, viewer, .. } = h.state();
+        let waits = !finished(decode) || decode.busy() || viewer.busy();
+        frames = match waits || viewer.answer().is_none() {
+            true => 0,
+            false => frames + 1,
+        };
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 /// The words the last frame drew in the names' column over the rows, a row at a time from the top.
@@ -299,7 +316,7 @@ fn decoders_that_share_wires_are_a_tree_under_them() {
     assert_eq!(ends[1..], [middle(&h, "SWD"), clock, sessions]);
     for k in [2, 1] {
         h.state_mut().decoded.dialog.change = Some(crate::decode::Change::Remove(k));
-        h.run_steps(4);
+        still(&mut h);
     }
     assert_eq!(names(&h), ["SWD", "CLK2", "DIO2"]);
     assert_eq!(lines(&h), [[Pos2::ZERO; 2]; 0]);
@@ -559,6 +576,47 @@ fn the_names_read_the_selected_item_while_the_pointer_is_elsewhere() {
     );
 }
 
+/// The whole recording over the rows has a mark of what is selected along its top, wherever the
+/// window is, and none of nothing.
+#[test]
+fn what_is_selected_is_marked_in_the_whole_recording() {
+    let mut h = arranged(SWD_TABLE);
+    h.state_mut().over = true;
+    h.run_steps(3);
+    let item = first_write(&h);
+    let marks = |h: &Harness<'_, Arranged>| -> Vec<Rect> {
+        let layout = &h.state().shown.as_ref().unwrap().layout;
+        let strip = layout.overview.expect("the strip");
+        (flat(&h.output().shapes).iter())
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == palette().ink && strip.contains_rect(r.rect) => {
+                    Some(r.rect.translate(-strip.min.to_vec2()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(marks(&h), []);
+    h.state_mut().decoded.panel.selected = Some((0, item.id));
+    h.run_steps(3);
+    let layout = &h.state().shown.as_ref().unwrap().layout;
+    let width = f64::from(layout.overview.unwrap().width());
+    let extent = h.state().viewer.answer().unwrap().extent.clone().unwrap();
+    let middle = (item.start + item.end.unwrap()) / 2 - extent.start;
+    let x = (middle as f64 / (extent.end - extent.start) as f64 * width) as f32;
+    let [mark] = marks(&h)[..] else {
+        panic!("one mark: {:?}", marks(&h));
+    };
+    assert!(
+        (mark.center().x - x.max(1.5)).abs() < 0.5,
+        "{mark:?} at {x}"
+    );
+    assert_eq!(mark.top(), 0.0);
+    h.state_mut().state.window = Window::At(30_000..40_000);
+    h.run_steps(3);
+    assert_eq!(marks(&h), [mark]);
+}
+
 /// A name too long for its cell is cut before what the row reads is, and shown whole where the
 /// pointer rests on it.
 #[test]
@@ -611,6 +669,13 @@ fn a_shut_decoders_wires_have_no_row_and_keep_their_notes() {
     assert_eq!(shown(&h), (4, true));
     h.state_mut().decoded.open(vec![]);
     h.state_mut().lanes = vec![0, 2, 3];
-    h.run_steps(3);
-    assert_eq!(shown(&h), (2, false), "SWDIO hidden by the host");
+    let t = Instant::now();
+    while shown(&h) != (2, false) {
+        assert!(
+            t.elapsed() < Duration::from_secs(20),
+            "SWDIO hidden by the host: {:?}",
+            shown(&h)
+        );
+        h.step();
+    }
 }

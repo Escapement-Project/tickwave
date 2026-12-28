@@ -197,7 +197,11 @@ fn the_line_over_the_plot_counts_the_channels_hidden() {
             .filter(|l| l.ends_with(" hidden"));
         said.next().cloned()
     };
-    let plot = |nodes: &[(String, egui::Rect)]| at(nodes, "Height of I").top();
+    // The plot's own top: the rows in it slide for a while after others come or go.
+    let plot = |nodes: &[(String, egui::Rect)]| {
+        let mut plots = nodes.iter().filter(|(l, _)| l.starts_with("Plot."));
+        plots.next().expect("the plot").1.top()
+    };
     let nodes = capture.whole(vec![]);
     assert_eq!(said(&nodes), None);
     let (traces, lanes) = (capture.rows.traces.clone(), capture.rows.lanes.clone());
@@ -214,7 +218,8 @@ fn the_line_over_the_plot_counts_the_channels_hidden() {
     (capture.rows.traces, capture.rows.lanes) = (traces, lanes);
     let shown = capture.whole(vec![]);
     assert_eq!(said(&shown), None);
-    assert!(plot(&shown) > plot(&nodes), "the line keeps its row");
+    assert!(plot(&more) > plot(&nodes), "the line has a row");
+    assert_eq!(plot(&shown), plot(&more), "the line keeps its row");
 }
 
 /// Home, with nothing in the graph focused, shows the whole capture and each trace's whole
@@ -471,13 +476,13 @@ fn the_details_figures_are_in_figures() {
     }
 }
 
-/// View → Keep values fitted fits every trace to the values in view and keeps it so: Fit the
+/// View → Keep analog scales fitted to the window fits every trace to the values in view and keeps it so: Fit the
 /// whole capture and Home show the whole capture and leave the traces fitted, and the wheel
 /// over a scale scrolls the rows, as over a lane's name. Turned off, each trace stays fitted
 /// until the reader moves it, and the wheel over a scale zooms its values again.
 #[test]
 fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
-    let mut capture = Scene::energy(egui::vec2(1000.0, 420.0));
+    let mut capture = Scene::energy(egui::vec2(1000.0, 400.0));
     // One trace, so the rows run past the window and the wheel has them to scroll.
     capture.rows.traces.truncate(1);
     capture.rows.traces[0].y = Y::Fixed {
@@ -485,7 +490,7 @@ fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
         high: 3.30,
     };
     let fitted = |capture: &Capture| capture.rows.traces.iter().all(|t| t.y == Y::Fit);
-    capture.view_item("Keep values fitted");
+    capture.view_item("Keep analog scales fitted to the window");
     assert!(capture.fitted());
     assert!(fitted(&capture), "{:?}", capture.rows.traces);
     capture.view_item("Fit the whole capture");
@@ -505,7 +510,7 @@ fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
         "{scale:?} to {scrolled:?}"
     );
     assert!(fitted(&capture), "the wheel over a scale");
-    capture.view_item("Keep values fitted");
+    capture.view_item("Keep analog scales fitted to the window");
     assert!(!capture.fitted());
     assert!(fitted(&capture), "turned off");
     let on_scale = egui::pos2(scrolled.center().x, scrolled.top() + 20.0);
@@ -597,7 +602,7 @@ fn home_on_a_focused_value_scale_is_the_scales() {
 /// leaves; over the plot it zooms time and moves no row.
 #[test]
 fn the_wheel_over_a_lanes_name_scrolls_the_rows_and_over_a_scale_or_the_plot_zooms() {
-    let size = egui::vec2(1000.0, 420.0);
+    let size = egui::vec2(1000.0, 400.0);
     let mut capture = Scene::energy(size);
     // One trace, so the first lane's name is in sight under its scale, the rows still running
     // past the window.

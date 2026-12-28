@@ -7,6 +7,7 @@
 //! recipe again without it. A span the panel's List asks for is decoded on the same worker, in a
 //! chain of its own (`Running::list_span`).
 
+mod errors;
 mod rows;
 mod seek;
 
@@ -42,7 +43,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use rows::{Laid, Listed, Naming, Of, Shows};
+use errors::Errors;
+use rows::{Laid, Listed, Naming, Of, Shows, Wrongs};
 use seek::{Ask, Counted, Planner};
 
 pub use escapement_tickwave_present::decoding::cite::{Aliased, Look};
@@ -160,6 +162,8 @@ pub(crate) struct Inner {
     refused: Option<String>,
     /// Counts the hosts the worker has run: a new one walks nothing a fold was fed from.
     pub(crate) run: u64,
+    /// Whether a graph marks the recording's errors, so the worker looks for them.
+    finds: bool,
     /// Counts the times the recording was asked for again: a `reopen` that another call has
     /// overtaken gives way to it.
     opens: u64,
@@ -192,6 +196,7 @@ impl Decode {
             mine: None,
             refused: None,
             run: 0,
+            finds: false,
             opens: 0,
         };
         Self::with(ctx, options, Arc::new(registry), inner, Arc::new(open))
@@ -336,6 +341,7 @@ impl Decode {
             mine: g.mine.clone(),
             refused: None,
             run: 0,
+            finds: g.finds,
             opens: 0,
         };
         drop(g);
@@ -437,6 +443,13 @@ impl Decode {
         (g.recipe, g.refused) = (recipe, None);
         g.opens += 1;
         self.spawn(&mut g, None);
+    }
+
+    /// Has the worker look for every error of the recording, behind what a view shows of it.
+    fn find_errors(&self) {
+        if !std::mem::replace(&mut self.lock().finds, true) {
+            self.wake();
+        }
     }
 
     /// Wakes the worker, parked where it had nothing to run.
@@ -805,6 +818,7 @@ fn work(
             shown,
             unread,
             run,
+            finds,
             ..
         } = &mut *g
         else {
@@ -855,6 +869,9 @@ fn work(
                 *shown = Some(a);
             }
             refused = taken.err();
+        }
+        if *finds && r.search(SearchFor::Errors).is_none() {
+            r.find_errors();
         }
         let drawn = r.after_step();
         let fed = feed(shared, r, *run);
@@ -970,6 +987,11 @@ pub struct DecodeState {
     reselect: Option<Reselect>,
     /// The lanes each analysis's items took on its track last frame, by the analysis's id.
     kept: BTreeMap<AnalysisId, Kept>,
+    /// What each analysis's errors happened to on the row that stands for it, by its id, as its
+    /// store last changed.
+    wrong: Wrongs,
+    /// The errors found so far.
+    errors: Errors,
     /// The decoders opened, by their analyses' ids: each shows its every row and its wires.
     open: Vec<String>,
     /// The rows as last listed, which hold their places while the decoders are bound again.
@@ -1420,6 +1442,9 @@ fn tracked(
     let persisting = graph.persisting().is_some();
     let (viewer, palette) = graph.borrows();
     let (cursors, all) = (graph.has_cursors(), graph.is_shaping());
+    if graph.has_overview() {
+        decode.find_errors();
+    }
     let naming = Naming {
         named,
         folds: !all,
@@ -1435,6 +1460,7 @@ fn tracked(
     let of = (&facts, names);
     let (painting, at) = listing(&decode.lock(), of, &shows, all, painted, state);
     let listed = state.listed.clone();
+    let graph = graph.erring(&state.errors.all, state.errors.searched);
     let response = add(ui, graph, &painting, listed.as_ref(), at);
     let Some(shown) = Graph::shown(&response).filter(|_| !persisting) else {
         return response;
@@ -1467,7 +1493,7 @@ fn tracked(
             facts: &facts,
             names,
         };
-        let doing = (&mut state.open, &mut state.dialog);
+        let doing = (&mut state.open, &mut state.dialog, &mut state.wrong);
         rows::names(ui, palette, &of, &laid, &shown.window, naming, doing);
         // A row sets the pointer's shape for what lies under a cursor's line.
         if shown.on_cursor {
@@ -1513,6 +1539,7 @@ fn listing(
             };
             let mut now = rows::listed(&of, shows, (&state.open, all));
             now.run = g.run;
+            state.errors.take_in(r, g.run);
             state.listed = Some(now);
             let painting = painting(r, facts, state.shown.as_ref(), painted);
             (painting, moment(r, state))
@@ -1994,6 +2021,7 @@ fn decoder_rows(
     let selected = (state.panel.selected)
         .filter(|(s, _)| *s == k)
         .map(|(_, id)| id);
+    let wrong = rows::wrongs(&mut state.wrong, lane, src.store);
     let track = Track::new(
         shown,
         &lane.name,
@@ -2011,6 +2039,8 @@ fn decoder_rows(
     .provisional(src.provisional)
     .summaries((r.summaries_of(k)).map(|s| (s.items(), r.summary_reach(k))))
     .to_counts(src.to_counts)
+    .wrong(Some(wrong))
+    .errors(state.errors.lanes.get(k).map_or(&[], Vec::as_slice))
     .selected(selected)
     .lit(state.panel.lit)
     .timebase(tb)
@@ -2490,6 +2520,7 @@ impl Decode {
         carried: Option<Reselect>,
         made: bool,
     ) {
+        state.errors = Errors::default();
         if let Some(recipe) = afresh {
             state.panel.forget();
             state.reselect = carried;
