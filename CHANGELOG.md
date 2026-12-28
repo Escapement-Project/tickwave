@@ -1240,7 +1240,8 @@ analog channel drawn as a line.
 
 The native viewer turns between day and night as the web page does: it dips to the new face's page
 colour and comes back up in it. For Rust hosts, `KeptFace::wear` of the desktop crate does so in any
-window that calls the crate's `install`.
+window that calls the crate's `install`, and `KeptFace::switch` draws the pages' day and night switch in a
+bar of the app's.
 
 A decoder says which of its kinds are errors, with `KindDecl::error`: SWD's FAULT, missing or
 invalid acknowledge and wrong parity, JTAG-DP's invalid acknowledge, I2C's address without an answer
