@@ -9,6 +9,10 @@ use egui::{Context, Event, Key, KeyboardShortcut, Modifiers};
 pub struct Place(pub &'static str);
 
 pub const PLOT: Place = Place("The plot");
+/// The whole recording over the plot, with `Graph::overview`.
+pub const STRIP: Place = Place("The strip over the plot");
+/// Where a time is typed.
+pub const TIME: Place = Place("A time you're typing");
 /// Where a row's height is dragged.
 pub const EDGE: Place = Place("A row's lower edge");
 pub const SCALE: Place = Place("An analog scale");
@@ -299,6 +303,23 @@ pub static KEYS: Table = Table(&[
         "take cursor B to the next edge, or the one before",
     ),
     keys(PLOT, ESCAPE, "clear the cursors and the selection"),
+    keys(
+        STRIP,
+        LEFT_RIGHT,
+        "move by a tenth of what's shown, or by all of it with Shift",
+    ),
+    keys(STRIP, ENDS, "go to the start, the end"),
+    keys(
+        STRIP,
+        &[
+            Press::Key(Key::Plus),
+            Press::Key(Key::Equals),
+            Press::Key(Key::Minus),
+        ],
+        "zoom in, out",
+    ),
+    keys(TIME, ENTER, "take it"),
+    keys(TIME, ESCAPE, "leave it as it was"),
     keys(
         EDGE,
         UP_DOWN,

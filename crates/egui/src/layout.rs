@@ -45,7 +45,10 @@ pub(crate) struct Layout {
     pub overlaid: Vec<Overlaid>,
     /// The head bands of a graph that shapes grouped channels, from the top.
     pub heads: Vec<Head>,
+    /// The whole recording small over the rest (`Graph::overview`), as wide as the plot.
+    pub overview: Option<Rect>,
     /// The strip across the graph's top that the cursors' flags lie in, in a graph with cursors.
+    /// With `overview`, the lane under that its curves run down.
     pub strip: Option<Rect>,
     pub axis: Rect,
     /// The height the rows share, in a graph of a fixed height.
@@ -74,6 +77,11 @@ impl Layout {
         let top = self.strip.map_or(self.rect.top(), |s| s.bottom());
         let bottom = self.axis.bottom().max(self.plot.bottom());
         Rect::from_x_y_ranges(self.plot.x_range(), top..=bottom)
+    }
+
+    /// Whether `p` is on the whole recording small over the rest.
+    pub(crate) fn on_overview(&self, p: Pos2) -> bool {
+        self.overview.is_some_and(|o| o.contains(p))
     }
 
     /// Whether `p` is beside what shows of the rows.

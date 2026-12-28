@@ -123,7 +123,7 @@ impl<'a> Graph<'a> {
         let table = folding.table.as_ref().filter(|t| t.id() == id);
         table.map_or(0.0, |table| {
             let t = self.laid_table(ctx, table, &folding, facts);
-            self.strip() + t.least() + t.key_height()
+            self.over() + self.strip() + t.least() + t.key_height()
         })
     }
 
@@ -144,11 +144,12 @@ impl<'a> Graph<'a> {
         let (label_row, _) = self.palette.line_heights(ui.ctx());
         let key = t.map_or(label_row + 2.0 * KEY_PAD, Table::key_height);
         let gutter = t.map_or(40.0, |t| self.table_gutter(ui, t));
-        let least = t.map_or(0.0, Table::least) + self.strip() + key;
+        let top = self.over() + self.strip();
+        let least = t.map_or(0.0, Table::least) + top + key;
         let width = ui.available_width().max(gutter + 40.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, height.max(least)), Sense::hover());
         let plot = Rect::from_min_max(
-            pos2(rect.left() + gutter, rect.top() + self.strip()),
+            pos2(rect.left() + gutter, rect.top() + top),
             pos2(rect.right(), rect.bottom() - key - AXIS_HEIGHT),
         );
         let axis = Rect::from_min_max(
@@ -244,6 +245,7 @@ impl<'a> Graph<'a> {
             draw_names(&painter, p, t, &areas, &t.marks(view.set.as_deref()));
             draw_axis(&painter, p, &areas, &window, facts.timebase);
             let strip = Rect::from_min_max(rect.min, pos2(rect.right(), plot.top()));
+            let strip = strip.with_min_y(plot.top() - self.strip());
             let foot = areas.axis.top();
             paint_ticks(ui, view.cursors, &shown_view, strip, foot, None, p);
             if exact && refused.is_none() {
@@ -312,16 +314,7 @@ impl<'a> Graph<'a> {
             .filter(|_| self.values)
             .map(|(_, r, _)| *r)
             .collect();
-        shown.reading = None;
-        shown.clicked_note = None;
-        shown.menu_note = None;
-        shown.menu_row = None;
-        shown.shape_change = None;
-        shown.last_trim = None;
-        #[cfg(feature = "decode")]
-        {
-            shown.entered = None;
-        }
+        shown.settle();
         shown.persistence = Some(folded);
         memory.shown = Some(shown);
         memory.folding = true;

@@ -4,6 +4,7 @@ mod cursor_time;
 mod decoding;
 mod folding;
 mod followed;
+mod going;
 mod handed;
 mod left;
 pub mod made;
@@ -33,15 +34,16 @@ use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Cursors, Graph, Notes, Palette, Place, ShapeChange, Shown, Strip, ViewState, Viewer,
+    Cursors, Graph, Notes, Overview, Palette, Place, ShapeChange, Shown, ViewState, Viewer,
     ViewerOptions, Window, Y,
 };
+use escapement_tickwave_present::trail::Trail;
 
 use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
 use self::cursor_time::Typing;
 use self::decoding::Decoding;
 use self::folding::Folding;
-pub use self::followed::{FOLLOWING, GROWING, QUIET};
+pub use self::followed::{FOLLOWING, GROWING, QUIET, QUIET_SHORT};
 pub use self::left::AS_SAVED;
 use self::left::Stored;
 use self::made::Again;
@@ -77,7 +79,6 @@ use crate::stepper::Go;
 /// Seconds of input time an open, or the plot's data, may take before the toolbar says it is
 /// still loading: the web's `STALL_MS`.
 pub const STALL: f64 = 5.0;
-const STRIP_HEIGHT: f32 = 64.0;
 /// The least of the rows that a panel under the plot leaves in sight.
 const ROWS_LEAST: f32 = 160.0;
 /// The View menu's entries that each do what a key of the plot does.
@@ -100,6 +101,8 @@ pub struct Capture {
     saving: Option<Saving>,
     viewer: Arc<Viewer>,
     state: ViewState,
+    /// The windows the plot has shown.
+    trail: Trail,
     cursors: Cursors,
     /// The time being typed for a cursor, in the readout.
     typing: Option<Typing>,
@@ -393,6 +396,7 @@ impl Capture {
             busy_since: None,
             viewer: Arc::new(viewer),
             state,
+            trail: Trail::default(),
             cursors: Cursors::default(),
             typing: None,
             measurements: Measurements::default(),
@@ -1398,14 +1402,12 @@ impl Capture {
         let whole = ui.available_height();
         self.decoding.record_line(ui, palette, hidden);
         let has_trace = !self.rows.traces.is_empty();
-        let strip_space = if has_trace {
-            STRIP_HEIGHT + ui.spacing().item_spacing.y
-        } else {
-            0.0
-        };
-        let height = (ui.available_height() - strip_space).max(0.0);
-        let around = whole - ui.available_height() + strip_space + 2.0 * MARGIN;
+        let height = ui.available_height().max(0.0);
+        let around = whole - ui.available_height() + 2.0 * MARGIN;
         let ground = ui.painter().add(egui::Shape::Noop);
+        let mut overview = Overview::default();
+        overview.leads = self.trail.leads();
+        overview.says = self.end_says();
         // The graph takes the wheel over its plot for time; over the names column the wheel
         // scrolls the rows (`scroll_names`), and so does the scrollbar.
         let plot = egui::ScrollArea::both()
@@ -1432,6 +1434,7 @@ impl Capture {
                 .lanes(&self.rows.lanes)
                 .order(&self.rows.order)
                 .names_column(true)
+                .overview(overview)
                 .cursors(&mut self.cursors)
                 .press(press)
                 .motion(escapement_tickwave_desktop::motion(ui.ctx()))
@@ -1472,6 +1475,7 @@ impl Capture {
                 self.last_trim = shown.as_ref().and_then(|s| s.last_trim);
                 if let Some(shown) = shown {
                     scroll_names(ui, &shown);
+                    self.going(ui.ctx(), &shown);
                     if let Some(change) = shown.shape_change {
                         self.follow_shape(change);
                     }
@@ -1508,20 +1512,6 @@ impl Capture {
         let picked = (self.decoding.decode.as_mut()).is_some_and(|(_, state)| state.take_picked());
         if picked {
             self.bring(ui.ctx(), Tab::Decoders);
-        }
-        // Under a persistence view the strip keeps its room: it moves the timeline's window.
-        match (has_trace, self.folding.persistence.is_some()) {
-            (true, false) => {
-                let overview =
-                    ui.add(Strip::new(&self.viewer, &mut self.state, palette).height(STRIP_HEIGHT));
-                let edge = egui::Stroke::new(1.0, palette.hair);
-                ui.painter()
-                    .rect_stroke(overview.rect, 0.0, edge, egui::StrokeKind::Inside);
-            }
-            (true, true) => {
-                ui.allocate_space(egui::vec2(ui.available_width(), STRIP_HEIGHT));
-            }
-            (false, _) => {}
         }
         let shown = Graph::shown(&plot.inner);
         if let Some(shown) = &shown {

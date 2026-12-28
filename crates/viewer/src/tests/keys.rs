@@ -330,6 +330,10 @@ fn scene(place: Place, press: Press) -> Scene {
             }
             match press {
                 Press::Key(Key::Enter | Key::Space) => scene.at(a(Role::Tab, "Channels")),
+                crate::keys::FORWARD => {
+                    scene.press_key(Key::Backspace);
+                    scene
+                }
                 _ => scene,
             }
         }
@@ -340,6 +344,7 @@ fn scene(place: Place, press: Press) -> Scene {
             }
             scene
         }
+        places::STRIP => swd().at(a(Role::Group, "The whole capture")),
         places::EDGE => {
             let mut scene = swd().at(any("Height of SWDIO"));
             if press == Press::Key(Key::Enter) {

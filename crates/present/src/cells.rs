@@ -172,7 +172,7 @@ fn read_as<'a>(schema: &Schema, items: &'a BTreeMap<Id, Item>, item: &Item) -> O
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use escapement_tickwave_decode::HostOptions;
@@ -182,7 +182,7 @@ mod tests {
     use super::*;
 
     /// Every item of fixture `name` as `decoder` reads it from `inputs`, and what reads it.
-    fn decoded(name: &str, recipe: &str) -> Binding {
+    pub(crate) fn decoded(name: &str, recipe: &str) -> Binding {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/decoders");
         let file = std::fs::read(format!("{dir}/{name}.tickwave")).unwrap();
         let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(64 << 20)).unwrap());
@@ -198,7 +198,7 @@ mod tests {
     }
 
     /// An analysis `id` of `decoder` that reads `inputs`.
-    fn analysis(id: &str, decoder: &str, inputs: &str) -> String {
+    pub(crate) fn analysis(id: &str, decoder: &str, inputs: &str) -> String {
         format!(
             "[[decode]]\nid = \"{id}\"\ndecoder = \"{decoder}\"\nversion = 1\ninputs = {{ {inputs} }}\n"
         )

@@ -28,6 +28,10 @@
 //! triangles a GPU takes. As recorded (`plain`), and with I painted in two roles, the second dashed
 //! (`painted`).
 //!
+//! And `pan_frame`, a frame of a pan of the plain graph with its names in a column, a point further
+//! than the frame before, the viewer let go of its file so nothing is asked, with what egui does
+//! after: alone (`rows`), and with the whole recording over the rows (`overview`).
+//!
 //! And `decoded_frame`, a frame of the graph with its decode on the bench's swd-long capture
 //! (`Capture::SwdLong`), drawn as egui's `frame_times` test draws a decode: SWCLK and SWDIO in
 //! lanes under SWD, ADIv5 and MEM-AP's tracks and the side panel, 1,920 points wide, the pass
@@ -78,8 +82,8 @@ use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_egui::track::ROW;
 use escapement_tickwave_egui::view::format::decode::Footer;
 use escapement_tickwave_egui::{
-    Decode, DecodeOptions, DecodeState, Graph, Palette, Place, Progress, ShapeState, TraceState,
-    ViewState, Viewer, Window,
+    Decode, DecodeOptions, DecodeState, Graph, Overview, Palette, Place, Progress, ShapeState,
+    TraceState, ViewState, Viewer, Window,
 };
 use escapement_tickwave_egui::{Folded, ViewerOptions};
 use escapement_tickwave_view::{Bytes, Cache, Recording};
@@ -109,6 +113,8 @@ struct Host {
     shape: Option<ShapeState>,
     /// The primary button pressed or let go of at the pointer in the next frame.
     button: Option<bool>,
+    /// The names in a column, and whether the whole recording lies over the rows.
+    column: Option<bool>,
 }
 
 fn frame(host: &mut Host) -> egui::FullOutput {
@@ -124,6 +130,7 @@ fn frame(host: &mut Host) -> egui::FullOutput {
         off,
         shape,
         button,
+        column,
     } = host;
     let pressed = (pointer.zip(button.take())).map(|(pos, pressed)| egui::Event::PointerButton {
         pos,
@@ -151,6 +158,11 @@ fn frame(host: &mut Host) -> egui::FullOutput {
         };
         let graph = match shape {
             Some(shape) => graph.shaping(shape),
+            None => graph,
+        };
+        let graph = match column {
+            Some(true) => graph.overview(Overview::default()),
+            Some(false) => graph.names_column(true),
             None => graph,
         };
         *rect = ui.add(graph.lanes(&[4, 5, 6, 7]).motion(false)).rect;
@@ -193,6 +205,7 @@ fn landed(capture: Capture) -> Host {
         off: false,
         shape: None,
         button: None,
+        column: None,
     };
     settle(&mut host);
     host
@@ -387,6 +400,29 @@ fn dense_frame(mut host: Host) -> Host {
     host
 }
 
+/// `landed`'s with its names in a column, `overview` or not, as its window moves a point a frame.
+fn panned((capture, overview): (Capture, bool)) -> Host {
+    let mut host = landed(capture);
+    host.column = Some(overview);
+    settle(&mut host);
+    host.viewer.release();
+    for k in 1..=6 {
+        frame(&mut host);
+        let by = k * SECOND / 1000;
+        host.state.window = Window::At(4 * SECOND + by..6 * SECOND + by);
+    }
+    host
+}
+
+#[library_benchmark]
+#[bench::rows(args = ((Capture::Verge, false),), setup = panned)]
+#[bench::overview(args = ((Capture::Verge, true),), setup = panned)]
+fn pan_frame(mut host: Host) -> Host {
+    let out = frame(&mut host);
+    black_box(host.ctx.tessellate(out.shapes, out.pixels_per_point));
+    host
+}
+
 const SWD: &str = r#"
 [[decode]]
 id = "swd"
@@ -519,6 +555,7 @@ fn swd_long((painted, pointed): (bool, bool), open: bool) -> Decoded {
             off: false,
             shape: None,
             button: None,
+            column: None,
         },
         decode,
         state: opened,
@@ -1021,6 +1058,7 @@ library_benchmark_group!(
     benchmarks = [
         graph_frame,
         dense_frame,
+        pan_frame,
         decoded_frame,
         decoded_roles,
         rows_frame,
