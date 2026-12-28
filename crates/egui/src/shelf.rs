@@ -239,8 +239,8 @@ pub struct ShelfState {
     /// the reader selects it until they go back.
     in_front: bool,
     /// When the item just clicked shows, in input time, where the shelf would cover it before the
-    /// second click of a double one.
-    waits: Option<f64>,
+    /// second click of a double one, and whether its row may then lie under it.
+    waits: Option<(f64, bool)>,
     /// As tall as the reader dragged it.
     height: Option<f32>,
     /// As tall as what was in it since it opened.
@@ -1127,20 +1127,23 @@ impl<'a> Shelf<'a> {
                 return;
             }
             let covers = room.foot.top() - MOST * (room.foot.top() - room.above.top());
-            let covered = !self.state.shows()
-                && ui.input(|i| {
-                    i.pointer.any_click() && i.pointer.interact_pos().is_some_and(|p| p.y > covers)
-                });
-            self.state.waits = Some(if covered { now + DOUBLE } else { now });
-            // Its row is under the pointer.
+            let clicked = ui.input(|i| {
+                let at = i.pointer.interact_pos();
+                at.filter(|_| i.pointer.any_click())
+            });
+            let low = clicked.is_none_or(|p| p.y > covers);
+            let twice = clicked.is_some() && low && !self.state.shows();
+            self.state.waits = Some((if twice { now + DOUBLE } else { now }, low));
             self.state.goes = None;
         }
         match self.state.waits {
-            Some(at) if at <= now => {
+            Some((at, low)) if at <= now => {
                 self.state.waits = None;
                 self.state.stand(Stands::Item);
+                // One the shelf can't cover stays under the pointer.
+                self.state.goes = low.then_some(false);
             }
-            Some(at) => ui.ctx().request_repaint_after_secs((at - now) as f32),
+            Some((at, _)) => ui.ctx().request_repaint_after_secs((at - now) as f32),
             None => {}
         }
     }

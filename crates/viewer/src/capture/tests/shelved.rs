@@ -118,6 +118,35 @@ fn an_item_cited_has_its_row_over_the_shelf() {
     assert!(at.max <= shelf + 1.0, "{at:?} over {shelf}");
 }
 
+/// An item clicked on the plot where the shelf then opens over it has its row over the shelf, and one
+/// clicked higher up stays under the pointer.
+#[test]
+fn an_item_clicked_where_the_shelf_opens_has_its_row_over_it() {
+    let (dir, _) = super::right_click::decoded();
+    let sidecar = dir.path().join("swd.annotations.toml");
+    for (height, moves) in [(420.0, true), (900.0, false)] {
+        let (recording, size) = (fixture("identify-swd.tickwave"), vec2(1440.0, height));
+        let mut scene = Scene::open(recording, Some(sidecar.clone()), size);
+        scene.state.window = Window::At(377_100_000..377_135_000);
+        scene.catalogued();
+        scene.quiet();
+        let at = scene.on_track("SWD");
+        scene.click(at);
+        scene.until("the item stands", |s| s.item().is_some() && s.shelf.shows());
+        scene.quiet();
+        let shelf = node(&mut scene, "Height of the shelf").top();
+        assert_eq!(at.y > shelf, moves, "{at:?} {shelf}");
+        let state = &scene.decoding.decode.as_ref().unwrap().1;
+        let row = state.chosen.row.expect("its row");
+        assert!(
+            row.max <= shelf + 1.0 && row.min > 0.0,
+            "{row:?} over {shelf}"
+        );
+        let now = scene.on_track("SWD");
+        assert_eq!(now != at, moves, "{now:?} was {at:?}");
+    }
+}
+
 /// `+ Row` has the channels that have none, by name, and brings back the one pressed.
 #[test]
 fn a_hidden_channel_comes_back_from_the_rows_end() {
