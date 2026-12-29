@@ -30,6 +30,7 @@
 //! - `stretch`: the stretch of time the small traces of a list share.
 //! - `trail`: where a view goes back and forward to.
 //! - `taking`: what a capture that isn't saved says at its rows.
+//! - `worked`: what a channel worked out from others takes.
 //! - `rank`: a filtered list's choices ranked against what a reader typed.
 //!
 //! A view fits the text to its widths and draws it. Where a choice turns on a width, as whether a
@@ -60,6 +61,7 @@ pub mod stretch;
 pub mod taking;
 mod text;
 pub mod trail;
+pub mod worked;
 pub mod wrong;
 
 pub use density::{Density, Reach, RowScale, SummaryRows, summary_rows};
