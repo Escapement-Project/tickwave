@@ -86,7 +86,7 @@ fn compare(asked: &LookArgs, other: &Path) -> Result<()> {
 
 fn against(asked: &LookArgs, of: Pair<&Opened>, names: Pair<String>) -> Result<Against> {
     let window = of.recording.window(&asked.window)?;
-    let (both, only) = compared(&asked.channels, of)?;
+    let (channels, only) = in_common(&asked.channels, of)?;
     let recorded = |o: &Opened, name| Recorded {
         name,
         ..o.recorded()
@@ -106,7 +106,7 @@ fn against(asked: &LookArgs, of: Pair<&Opened>, names: Pair<String>) -> Result<A
             span: question::span(&asked_for),
             window: past(window.clone(), &asked_for),
         },
-        in_both: both,
+        in_both: channels,
         lined_up: None,
         compared: length.map(|length| [0, length]),
         differ: Vec::new(),
@@ -147,8 +147,9 @@ fn against(asked: &LookArgs, of: Pair<&Opened>, names: Pair<String>) -> Result<A
     Ok(answer)
 }
 
-/// The channels both have, of those `asked` for or of all, and those that only one has.
-fn compared(asked: &[String], of: Pair<&Opened>) -> Result<(Vec<String>, Pair<Vec<String>>)> {
+/// The channels both recordings have, by name, and those that only one has: of `asked`, or of all where that
+/// names none. An asked one that neither has is refused.
+fn in_common(asked: &[String], of: Pair<&Opened>) -> Result<(Vec<String>, Pair<Vec<String>>)> {
     let mut asked_for = Vec::new();
     for name in asked {
         let is = |o: &Opened| Some(o.rec.channels()[called(&o.rec, name)?].name.clone());
@@ -169,9 +170,9 @@ fn compared(asked: &[String], of: Pair<&Opened>) -> Result<(Vec<String>, Pair<Ve
         alone(&has.recording, &has.against),
         alone(&has.against, &has.recording),
     );
-    let mut both = has.recording;
-    both.retain(|name| has.against.contains(name));
-    Ok((both, only))
+    let mut channels = has.recording;
+    channels.retain(|name| has.against.contains(name));
+    Ok((channels, only))
 }
 
 /// The recordings' names: their files', with as many folders as tell them apart.

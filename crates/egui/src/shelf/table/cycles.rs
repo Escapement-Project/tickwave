@@ -67,18 +67,20 @@ fn in_parts(
     let known = span.start >= start && span.end <= end;
     let edges = Edges::read(recording, (channel, span), (most, cancel))?;
     let mut counter = PeriodCounter::new(false, DISTINCT_AT_MOST);
-    let mut starts = Starts::default();
-    let (mut count, mut first) = (0, None);
+    let (mut count, mut starts, mut first) = (0, 0, None);
+    // Whether a period starts at the next edge.
+    let mut next = false;
     edges.walk(|of| match of {
         Of::Level(level) => {
             first.get_or_insert(level);
             counter.gap(level != falls);
-            starts.from(level != falls);
+            next = level == falls;
         }
         Of::Edge(tick, counts) => {
             count += u64::from(counts);
             counter.edge(tick);
-            starts.edge(tick, counts);
+            starts += u64::from(next && counts);
+            next = !next;
         }
     })?;
     if counter.fences() {
@@ -87,16 +89,20 @@ fn in_parts(
             Of::Edge(tick, _) => counter.again(tick),
         })?;
     }
-    let place = |(lasts, at): (i64, i64)| map.axis_saturating(at)..map.axis_saturating(at + lasts);
+    let periods = counter.stats();
+    let place = |of: fn(&PeriodStats) -> (i64, i64)| {
+        let (at, lasts) = of(periods.as_ref()?);
+        Some(map.axis_saturating(at)..map.axis_saturating(at + lasts))
+    };
     let still = count == 0 && gaps == 0 && known;
     Ok(Between {
         edges: count,
         gaps,
         stays: first.filter(|_| still),
-        starts: starts.count,
-        periods: counter.stats(),
-        shortest: starts.shortest.map(place),
-        longest: starts.longest.map(place),
+        starts,
+        shortest: place(|p| (p.source_min_at, p.source_min)),
+        longest: place(|p| (p.source_max_at, p.source_max)),
+        periods,
         m: map.m(),
     })
 }
@@ -195,43 +201,6 @@ fn cut(
     let middle = start + (end - start) / 2;
     cut(recording, (channel, most), &(start..middle), cancel, parts)?;
     cut(recording, (channel, most), &(middle..end), cancel, parts)
-}
-
-/// The edges a period starts at, how many of them count, and the first of the shortest and of the
-/// longest periods between two of them, each how long it is and where it starts. `PeriodCounter`
-/// says how long those are, but not where.
-#[derive(Default)]
-struct Starts {
-    /// The next edge is one a period starts at.
-    next: bool,
-    last: Option<i64>,
-    count: u64,
-    shortest: Option<(i64, i64)>,
-    longest: Option<(i64, i64)>,
-}
-
-impl Starts {
-    /// The level is `level` from here, and nothing is known of what was before.
-    fn from(&mut self, level: bool) {
-        (self.next, self.last) = (!level, None);
-    }
-
-    fn edge(&mut self, tick: i64, counts: bool) {
-        if self.next {
-            if let Some(last) = self.last {
-                let lasts = tick - last;
-                if self.shortest.is_none_or(|(least, _)| lasts < least) {
-                    self.shortest = Some((lasts, last));
-                }
-                if self.longest.is_none_or(|(most, _)| lasts > most) {
-                    self.longest = Some((lasts, last));
-                }
-            }
-            self.last = Some(tick);
-            self.count += u64::from(counts);
-        }
-        self.next = !self.next;
-    }
 }
 
 #[cfg(test)]
