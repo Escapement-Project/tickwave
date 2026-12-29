@@ -1526,7 +1526,7 @@ impl Capture {
                 let heights = heights.filter_map(|(c, y)| Some(((*c)?, f64::from(y.span()))));
                 let ask = Ask::new(shown.window.clone(), self.rows.shown().collect())
                     .unfold(Unfold::Only(self.decoding.opened().to_vec()))
-                    .wires(false)
+                    .as_window()
                     .cursors(self.cursors.ticks())
                     .names(names)
                     .heights(heights)

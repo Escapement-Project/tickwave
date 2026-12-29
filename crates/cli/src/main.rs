@@ -706,10 +706,10 @@ struct RenderArgs {
     /// name is set at 9.75 pt and an axis label at 8.25 pt, whatever the width.
     #[arg(long, value_name = "PX|MMmm", default_value = "960", value_parser = render::parse_width)]
     width: render::Width,
-    /// Draw every row of a decoder and its bits, by its ID, such as i2c, or of all of them with
-    /// `all`. Give it once for each. Without it a decoder has one row, the one that stands for it
-    /// in a viewer until it's opened there. Where --annotation gives a decoded item, that item's
-    /// own row and bits are drawn whatever this says.
+    /// Draw every row of a decoder that has something in the window, and its bits, by its ID, such
+    /// as i2c, or of all of them with `all`. Give it once for each. Without it a decoder has one
+    /// row, the one that stands for it in a viewer until it's opened there. Where --annotation gives
+    /// a decoded item, that item's own row and bits are drawn whatever this says.
     #[arg(long, value_name = "ID|all")]
     unfold: Vec<String>,
     /// Mark a time in the window, such as 377.2ms, or where the note @ID starts: a line down the
