@@ -191,22 +191,28 @@ short lines beside the marks. The first channel's marks are then the outer ones.
 ## How long the pulses last
 
 In a long capture of a busy line, one bad pulse is far too narrow to see. `--lengths` draws a second
-row under a channel, with a dot for each of its pulses: where it starts, and how long it lasts. In
-this one, a relay puts a short spike on a serial line each time it switches:
+row under a channel, with a dot for each of its pulses: where it starts, and how long it lasts. High
+pulses are dark and low ones grey. A pulse unlike the rest is orange, with how long it is beside it. In
+this capture, a relay puts a short spike on a serial line each time it switches:
 
-![tickwave render's drawing of relay.tickwave, the whole 143 ms: LOG's 16 bursts, shaded; under it the lengths row, with marks at 1 µs, 10 µs, 100 µs and 1 ms, the usual pulses in lines from 9 µs to 52 µs under each burst, the pauses between bursts as a dot each at 3 ms, and eight lone dots at 300 ns; RELAY, whose eight edges are right under those dots; and FAN, shaded all the way. The time axis over them runs from 20 ms to 120 ms](img/render/lengths-day.webp)
+![tickwave render's drawing of relay.tickwave, the whole 143 ms: LOG's 16 bursts, shaded; under it the lengths row, with marks at 1 µs, 10 µs, 100 µs and 1 ms, the usual pulses in lines from 9 µs to 52 µs under each burst, the pauses between bursts as a dot each at 3 ms, and eight orange dots at 300 ns, all but the last with "300 ns" beside it, each with two more over it among the usual pulses; RELAY, whose eight edges are right under those dots; and FAN, shaded all the way. The time axis over them runs from 20 ms to 120 ms](img/render/lengths-day.webp)
 
 ```sh
 tickwave render relay.tickwave --lengths LOG --width 720 -o lengths.svg
 ```
 
 LOG's own row looks the same from end to end. In the row below, the eight spikes are the dots at the
-bottom, each over an edge of RELAY. The dots at the top are the pauses between the bursts, and a clock
-that changes speed would show as a step.
+bottom, each over an edge of RELAY. The two orange dots over each spike are what it left of the bit it
+fell in. The dots at the top are the pauses between the bursts, and a clock that changes speed would
+show as a step.
 
 Each step up the scale is ten times as long. A dot is as dark for one pulse as for a million, so a
-single bad one still shows. High and low pulses look alike here. [`tickwave
-measure`](converter.md#measuring-times) tells them apart, and says how long they are.
+single bad one still shows. [`tickwave measure`](converter.md#measuring-times) lists every length there
+is.
+
+Which pulses are orange goes by the whole recording, whatever window you draw. On a line of bits, it's
+those that last no whole number of bits. On any other, it's a few among many, such as the one pause where a
+bus hung. At most 100 high pulses and 100 low ones are marked.
 
 Give `--lengths` once for each channel you want it for. The recording is in tickwave's repository, in
 `testdata/look`.

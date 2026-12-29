@@ -295,6 +295,7 @@ impl Ask {
     }
 
     /// The channels, of those shown, whose pulse lengths take a row under their own: digital ones.
+    /// Those unlike the rest are marked there by `look::Lasts`.
     #[must_use]
     pub fn lengths(mut self, channels: Vec<usize>) -> Self {
         self.lengths = channels;

@@ -9,6 +9,7 @@ empty list.
 | --- | --- | --- |
 | `edges.json` | the edges by themselves, and where a channel wasn't seen | `starts`, `count`, the `first` twelve as `[tick, whether it rises]` and the `last`, the time `low` and `high`; or the `samples` and the `range`, `[least, most, mean]`; and `unseen`: how often, for how many `ticks`, how many `samples` the capture says were lost, and the `first` twelve |
 | `lengths.json` | pulse lengths by class, low, high and together | `[count, least, most, median, total, first]` for each class |
+| `lasts.json` | the pulses unlike the rest by how long they last, and the row of dots that shows them | `odd`, and for a row with a `grid`, `dots` and `marks` |
 | `mixed.json` | whether one figure stands for a set of lengths, `mixed`, and what they come to | `mixed`, and `figures` as `[count, least, p5, median, p95, most, mean]` |
 | `stretches.json` | bursts, the pauses between them, and which are alike | `count`, the shortest and the longest of the `pauses`, `kinds` and `others`; a kind's `classes` are `[count, median]` |
 | `unit.json` | the unit a line's lengths are whole multiples of | `ticks`, `pulses`, `odd`, `places`, `at` and `sure`: whether what doesn't belong surely begins there |

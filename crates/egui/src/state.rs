@@ -56,6 +56,8 @@ pub struct ViewState {
     /// overlay's list of traces, whichever of them a graph shows. An overlaid row is at least as
     /// tall as its names column needs.
     pub overlay_heights: BTreeMap<usize, f32>,
+    /// Heights the reader set for the rows of pulse lengths, held to 24 to 400, by channel.
+    pub length_heights: BTreeMap<usize, f32>,
     /// The focused note in the lane of notes, by annotation id: drawn in ink and its bounds ruled
     /// across the rows. A click on a note sets it; a host may too.
     pub note: Option<String>,
@@ -69,17 +71,20 @@ impl Default for ViewState {
             y: Y::Fit,
             heights: BTreeMap::new(),
             overlay_heights: BTreeMap::new(),
+            length_heights: BTreeMap::new(),
             note: None,
         }
     }
 }
 
 /// Where a row's height is kept: a channel's row's by its channel in `ViewState::heights`, an
-/// overlaid row's by its overlay's first channel in `overlay_heights`.
+/// overlaid row's by its overlay's first channel in `overlay_heights`, a row of pulse lengths' by
+/// its channel in `length_heights`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kept {
     Channel(usize),
     Overlay(usize),
+    Lengths(usize),
 }
 
 impl ViewState {
@@ -87,7 +92,13 @@ impl ViewState {
         match k {
             Kept::Channel(c) => (&mut self.heights, c),
             Kept::Overlay(c) => (&mut self.overlay_heights, c),
+            Kept::Lengths(c) => (&mut self.length_heights, c),
         }
+    }
+
+    /// Every height the reader set, to compare.
+    pub(crate) fn heights_kept(&self) -> [BTreeMap<usize, f32>; 3] {
+        [&self.heights, &self.overlay_heights, &self.length_heights].map(Clone::clone)
     }
 
     /// The height the reader set for the row `k` keeps, if any.
@@ -95,6 +106,7 @@ impl ViewState {
         match k {
             Kept::Channel(c) => self.heights.get(&c).copied(),
             Kept::Overlay(c) => self.overlay_heights.get(&c).copied(),
+            Kept::Lengths(c) => self.length_heights.get(&c).copied(),
         }
     }
 

@@ -37,8 +37,8 @@ use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording};
 use escapement_tickwave_egui::{
-    Cursors, Graph, Notes, Overview, Palette, ShapeChange, Shown, ViewState, Viewer, ViewerOptions,
-    Wheel, Window, Y,
+    Cursors, Graph, Lengths, Notes, Overview, Palette, ShapeChange, Shown, ViewState, Viewer,
+    ViewerOptions, Wheel, Window, Y,
 };
 use escapement_tickwave_present::trail::Trail;
 use escapement_tickwave_render::{Ask, Unfold};
@@ -130,6 +130,8 @@ pub struct Capture {
     steps: Vec<Ratio>,
     channels: Vec<ChannelInfo>,
     rows: Rows,
+    /// The channels with a row of how long each pulse lasts.
+    lengths: Lengths,
     /// When the viewer last went busy, in input time, while it stays so.
     busy_since: Option<f64>,
     annotating: Annotating,
@@ -450,6 +452,7 @@ impl Capture {
             decoding: Decoding::new(tables, decode_problem, expected),
             navigating: Navigating::default(),
             folding: Folding::default(),
+            lengths: Lengths::default(),
             stored,
             had: Some(Left::default()),
             before: None,
@@ -1520,6 +1523,7 @@ impl Capture {
         .wheel(self.wheel)
         .value_gestures(!self.fitted)
         .lays(&mut self.folding.lays)
+        .lengths(&mut self.lengths)
         .grips(!self.picture.next())
         .follow_zoomed(false);
         if let Some(shaping) = self.stage.shaping_mut() {
@@ -1608,6 +1612,7 @@ impl Capture {
                     .cursors(self.cursors.ticks())
                     .names(names)
                     .heights(heights)
+                    .lengths(self.lengths.channels().collect())
                     .ranges(shown.traces.iter().copied());
                 Shows::Rows(shown.window.clone(), Box::new(ask))
             }

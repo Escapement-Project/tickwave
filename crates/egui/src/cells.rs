@@ -140,7 +140,7 @@ pub(crate) fn rows(
         let ink = if read { p.ink } else { p.ink_2 };
         let inset = placed.insets[place];
         let (channel, right) = match r {
-            Row::Held(_) => continue,
+            Row::Held(_) | Row::Under(_) => continue,
             Row::Trace(i) if l.overlaid_of(i).is_some() => {
                 overlaid(f, painter, (rect, i, ink), moment);
                 continue;

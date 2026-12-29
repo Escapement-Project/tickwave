@@ -2451,6 +2451,7 @@ fn placing() -> crate::layout::Layout {
             r(100.0, 330.0, 1000.0, 360.0),
         ],
         held: vec![],
+        under: vec![],
         order: vec![
             crate::rows::Row::Trace(0),
             crate::rows::Row::Lane(0),
@@ -2635,6 +2636,7 @@ fn every_reading_stays_inside_what_shows_of_the_graph() {
             Pos2::new(1000.0, 30.0),
         )],
         held: vec![],
+        under: vec![],
         order: vec![Row::Lane(0)],
         overview: None,
         strip: None,

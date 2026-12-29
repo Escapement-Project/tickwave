@@ -206,7 +206,7 @@ fn a_damaged_entry_opens() {
         let entry = format!(
             r#"{{"version": 1, "recordings": [{{"id": "{ENERGY}",
                 "view": {{"saved": {saved}, "mine": {{{mine}}}}},
-                "heights": {{"I": 1e30, "V": -5}}, "scales": {{"I": [-1e308, 1e308]}},
+                "heights": {{"I": 1e30, "V": -5}}, "lengths": {{"range": 1e30, "V": 3, "gone": null}}, "scales": {{"I": [-1e308, 1e308]}},
                 "cursors": [{low}, {high}]}}]}}"#
         );
         std::fs::write(dir.path().join(LEFT_OFF), entry).unwrap();

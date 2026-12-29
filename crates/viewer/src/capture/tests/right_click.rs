@@ -322,7 +322,12 @@ fn a_note_starts_over_a_form_with_changes_once_they_are_dropped() {
 }
 
 /// What the row of SWDIO has in its menu, where `on` lies nearest a fall of it.
-const ON_SWDIO: [&str; 3] = ["SWDIO", "Lay every fall of SWDIO over the others", "Hide"];
+const ON_SWDIO: [&str; 4] = [
+    "SWDIO",
+    "Lay every fall of SWDIO over the others",
+    "A row of how long each pulse lasts",
+    "Hide",
+];
 
 /// Between the cursors a right click has its menu, then the row's under it by the channel's name;
 /// off it, the row's alone. On a note in it, the note's, whose place in the file is known by then:

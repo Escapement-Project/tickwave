@@ -4,7 +4,8 @@
 use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers};
 use escapement_tickwave_format::header::{
-    AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, IntCoding, SourceFormat, SourceHeader,
+    AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, IntCoding, SourceFormat,
+    SourceHeader,
 };
 use escapement_tickwave_format::model::{Exact, Ratio};
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
@@ -37,7 +38,7 @@ fn wave() -> (Vec<u64>, Vec<i64>) {
     (out, starts)
 }
 
-/// OUT, and CLK, which rises every 100 µs.
+/// OUT, POWER, which is OUT times itself, and CLK, which rises every 100 µs.
 fn made(dir: &tempfile::TempDir) -> (PathBuf, Vec<i64>) {
     let timebase = Ratio::integer(1_000_000_000).unwrap();
     let volts = AnalogCoding::Int(IntCoding::new(16, false).with_scale(Exact::new(1, 1000)));
@@ -47,7 +48,8 @@ fn made(dir: &tempfile::TempDir) -> (PathBuf, Vec<i64>) {
         DeclaredChannel::new("CLK".into(), DeclaredKind::digital(false)),
     ];
     let source = SourceHeader::new(SourceFormat::Other("made".into()), timebase);
-    let declared = Declaration::new(timebase, channels, vec![source]);
+    let declared = Declaration::new(timebase, channels, vec![source])
+        .with_derived(vec![Derived::multiply("POWER", "W", "OUT", "OUT")]);
     let mut writer = Writer::new(declared, WriteOptions::default()).unwrap();
     writer.run(0, 0, 0).unwrap();
     let (wave, starts) = wave();
@@ -163,7 +165,7 @@ fn an_analog_channels_rises_and_falls_are_timed_once_asked_for() {
     assert_eq!(scene.timed(), [""; 0]);
     let nodes = scene.seen().0;
     let times = nodes.iter().filter(|n| n.label.starts_with("Rise and"));
-    assert_eq!(times.count(), 1, "a wire's edges take no time");
+    assert_eq!(times.count(), 1, "only OUT has samples to time");
     scene.press(OPENS);
     assert_eq!(scene.timed(), TIMED);
     scene.drawn("100\u{a0}mV");
@@ -303,12 +305,14 @@ fn no_figure_moves_aside_for_the_times() {
             let (nodes, texts) = scene.seen();
             let is = |n: &&Node| n.role == Role::Row && !n.label.contains(" of OUT");
             let rows: Vec<_> = nodes.iter().filter(is).map(|n| n.rect).collect();
-            assert_eq!(rows.len(), 2);
-            let within = |at: &egui::Rect| rows.iter().any(|row| row.contains(at.center()));
+            assert_eq!(rows.len(), 3);
+            // The first without what is under it.
             let first = rows[0].with_max_y(rows[0].top() + 26.0);
-            let kept =
-                |at: &egui::Rect| first.contains(at.center()) || rows[1].contains(at.center());
-            let texts = texts.into_iter().filter(|(_, at)| within(at) && kept(at));
+            let kept = |at: &egui::Rect| {
+                let in_row = |row: &egui::Rect| row.contains(at.center());
+                in_row(&first) || rows[1..].iter().any(in_row)
+            };
+            let texts = texts.into_iter().filter(|(_, at)| kept(at));
             texts
                 .chain(rows.iter().map(|r| (String::new(), *r)))
                 .collect()

@@ -260,6 +260,7 @@ impl Graph<'_> {
             traces: Vec::new(),
             lanes: Vec::new(),
             held: Vec::new(),
+            under: Vec::new(),
             order: Vec::new(),
             overlaid: Vec::new(),
             heads: Vec::new(),

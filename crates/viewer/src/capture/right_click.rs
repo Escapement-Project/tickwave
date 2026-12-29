@@ -548,6 +548,7 @@ impl Capture {
             let name = &self.channels[channel].name;
             let at = self.folding.lays.near(&self.viewer, name, tick);
             self.lay_entry(ui, &at);
+            menu_item(ui, true, |ui: &mut Ui| self.lengths.entry(ui, channel));
         }
         let shows = self.rows.shows(channel);
         if menu_item(ui, true, Button::new(if shows { "Hide" } else { "Show" })) {

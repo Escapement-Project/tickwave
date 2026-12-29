@@ -45,7 +45,7 @@ const SWATCH: f32 = 18.0;
 pub(crate) const SWATCH_GAP: f32 = 5.0;
 const ROLE_GAP: f32 = 12.0;
 /// How much smaller than the readings a scale's figures are beside a name with its reading.
-const SMALLER: f32 = 1.5;
+pub(crate) const SMALLER: f32 = 1.5;
 /// How far a handle's focus ring reaches into a row.
 const HANDLE_CLEAR: f32 = 4.0;
 /// The opacity of the surface over the part of a channel a trim leaves out, as the web view's.
@@ -1436,7 +1436,8 @@ pub(crate) fn graph(ui: &Ui, f: &Frame) {
         (time_labels(f, field, &under), axes(ui, f, painter))
     };
     if let Some(notes) = &f.notes {
-        let foot = (l.traces.iter().chain(&l.lanes).chain(&l.held)).map(|r| r.bottom());
+        let own = l.traces.iter().chain(&l.lanes).chain(&l.held);
+        let foot = own.chain(&l.under).map(|r| r.bottom());
         notes.under_rows(ui, p, foot.fold(f32::MIN, f32::max));
     }
     let pens = Pens::of(f);

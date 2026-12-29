@@ -39,6 +39,8 @@ pub(crate) struct Layout {
     pub lanes: Vec<Rect>,
     /// The rows a decode draws, across the plot as the others are.
     pub held: Vec<Rect>,
+    /// What each lane has under it, `Rect::NOTHING` where that is nothing.
+    pub under: Vec<Rect>,
     /// The rows from the top: an overlaid row's is its first trace's.
     pub order: Vec<Row>,
     /// The overlaid rows, whose traces share the first's rect in `traces`.
@@ -127,6 +129,7 @@ impl Layout {
         match r {
             Row::Lane(k) => self.lanes[k] = self.lanes[k].translate(by),
             Row::Held(k) => self.held[k] = self.held[k].translate(by),
+            Row::Under(k) => self.under[k] = self.under[k].translate(by),
             Row::Trace(i) => {
                 let row = self.traces[i].translate(by);
                 for t in self.row_traces(i).collect::<Vec<_>>() {
@@ -141,6 +144,7 @@ impl Layout {
             Row::Trace(i) => self.traces[i],
             Row::Lane(k) => self.lanes[k],
             Row::Held(k) => self.held[k],
+            Row::Under(k) => self.under[k],
         }
     }
 

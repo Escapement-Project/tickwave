@@ -36,6 +36,8 @@ use crate::viewer::{Facts, Held, Landed, Measure, Measured, Request, Viewer, raw
 
 mod column;
 mod flags;
+#[cfg(feature = "decode")]
+mod lengths;
 pub(crate) mod overview;
 mod persistence;
 mod shaping;
@@ -233,6 +235,9 @@ pub struct Graph<'a> {
     /// The persistence views the reader sets up, one of which may show (`lays`).
     #[cfg(feature = "decode")]
     lays: Option<&'a mut crate::Lays>,
+    /// The channels with a row of how long each pulse lasts (`lengths`).
+    #[cfg(feature = "decode")]
+    lengths: Option<&'a mut crate::Lengths>,
     /// A decode feeds the view's fold (`DecodedGraph`).
     fed: bool,
     /// The names' column (`names_column`).
@@ -318,6 +323,8 @@ impl<'a> Graph<'a> {
             persistence: None,
             #[cfg(feature = "decode")]
             lays: None,
+            #[cfg(feature = "decode")]
+            lengths: None,
             fed: false,
             column: None,
             overview: None,
@@ -850,6 +857,15 @@ struct Heights {
     grows: Option<f32>,
 }
 
+/// Where a frame's rows lie, as `Layout` has them.
+struct RowRects {
+    traces: Vec<Rect>,
+    lanes: Vec<Rect>,
+    held: Vec<Rect>,
+    under: Vec<Rect>,
+    heads: Vec<Head>,
+}
+
 /// The rows a graph lays out: in order, the overlaid ones, how each is sized, the head bands as
 /// each headed row's place and its group, the heights of the recording small over them, of the strip
 /// the cursors' flags lie in and of the lane of notes, the key's height, what isn't the rows', the
@@ -1074,6 +1090,7 @@ impl Shown {
                 traces: Vec::new(),
                 lanes: Vec::new(),
                 held: Vec::new(),
+                under: Vec::new(),
                 order: Vec::new(),
                 overview: None,
                 strip: None,
@@ -1463,6 +1480,10 @@ impl<'a> Graph<'a> {
         for &c in self.lanes.iter().filter(|&&c| c < facts.channels.len()) {
             gutter = gutter.max(measure(name(c), &p.labels));
         }
+        #[cfg(feature = "decode")]
+        if self.lanes.iter().any(|&c| self.has_lengths(c)) {
+            gutter = gutter.max(measure(lengths::WIDEST, &p.figures));
+        }
         // An overlaid row's label and key, beside its marks: each own scale's with its trace's
         // swatch before them.
         let overlays = self.overlays_in(facts);
@@ -1519,28 +1540,7 @@ impl<'a> Graph<'a> {
         let over = room
             .filter(|_| self.column.is_none())
             .map_or(0.0, |r| (r - heights.iter().sum::<f32>()).max(0.0));
-        let mut traces = vec![Rect::NOTHING; self.trace_channels().count()];
-        let mut lanes = vec![Rect::NOTHING; self.lanes.len()];
-        let mut held = Vec::new();
-        let mut top = down.from + over;
-        let mut heads = Vec::new();
-        for (place, (&r, &h)) in plan.order.iter().zip(&heights).enumerate() {
-            if let Some(&(_, group)) = plan.heads.iter().find(|&&(p, _)| p == place) {
-                let rect = across(top, HEAD).with_min_x(rect.left());
-                heads.push(Head { group, place, rect });
-                top += HEAD;
-            }
-            let row = across(top, h);
-            match r {
-                Row::Trace(i) => match plan.overlaid.iter().find(|o| o.traces[0].0 == i) {
-                    Some(o) => o.traces.iter().for_each(|&(t, _)| traces[t] = row),
-                    None => traces[i] = row,
-                },
-                Row::Lane(k) => lanes[k] = row,
-                Row::Held(_) => held.push(row),
-            }
-            top += h;
-        }
+        let rows = self.rows_from(down.from + over, (&plan, &heights), rect.left(), across);
         let mut layout = Layout {
             gutter: Rect::from_min_max(pos2(rect.left(), plot.top()), plot.left_bottom()),
             overview: (plan.over > 0.0)
@@ -1558,12 +1558,13 @@ impl<'a> Graph<'a> {
             }),
             rect,
             plot,
-            traces,
-            lanes,
-            held,
+            traces: rows.traces,
+            lanes: rows.lanes,
+            held: rows.held,
+            under: rows.under,
             order: plan.order,
             overlaid: plan.overlaid,
-            heads,
+            heads: rows.heads,
             label_row,
             figure_row,
             notes: (plan.band > 0.0).then(|| across(down.notes + over, plan.band)),
@@ -1571,6 +1572,43 @@ impl<'a> Graph<'a> {
         };
         layout.column = self.columned(&layout, facts);
         (layout, plan.heights)
+    }
+
+    /// The rows `plan` has, as tall as `heights`, one under the other from `top`, each over the plot as
+    /// `across` lays it. A group's head begins at `left`.
+    fn rows_from(
+        &self,
+        mut top: f32,
+        (plan, heights): (&Plan, &[f32]),
+        left: f32,
+        across: impl Fn(f32, f32) -> Rect,
+    ) -> RowRects {
+        let mut rows = RowRects {
+            traces: vec![Rect::NOTHING; self.trace_channels().count()],
+            lanes: vec![Rect::NOTHING; self.lanes.len()],
+            held: Vec::new(),
+            under: vec![Rect::NOTHING; self.lanes.len()],
+            heads: Vec::new(),
+        };
+        for (place, (&r, &h)) in plan.order.iter().zip(heights).enumerate() {
+            if let Some(&(_, group)) = plan.heads.iter().find(|&&(p, _)| p == place) {
+                let rect = across(top, HEAD).with_min_x(left);
+                rows.heads.push(Head { group, place, rect });
+                top += HEAD;
+            }
+            let row = across(top, h);
+            match r {
+                Row::Trace(i) => match plan.overlaid.iter().find(|o| o.traces[0].0 == i) {
+                    Some(o) => o.traces.iter().for_each(|&(t, _)| rows.traces[t] = row),
+                    None => rows.traces[i] = row,
+                },
+                Row::Lane(k) => rows.lanes[k] = row,
+                Row::Held(_) => rows.held.push(row),
+                Row::Under(k) => rows.under[k] = row,
+            }
+            top += h;
+        }
+        rows
     }
 
     /// The height a graph of the rows `plan` takes in `ui`.
@@ -1603,6 +1641,8 @@ impl<'a> Graph<'a> {
             Some(listing) => listing.order(traces, self.lanes),
             None => rows::ordered(traces, self.lanes, self.order),
         };
+        #[cfg(feature = "decode")]
+        let order = self.with_lengths(order);
         let overlays = self.overlays_in(facts);
         if overlays.is_empty() {
             return (order, Vec::new());
@@ -1610,7 +1650,7 @@ impl<'a> Graph<'a> {
         let shown: Vec<usize> = (order.iter())
             .filter_map(|&r| match r {
                 Row::Trace(i) => Some(traces[i]),
-                Row::Lane(_) | Row::Held(_) => None,
+                Row::Lane(_) | Row::Held(_) | Row::Under(_) => None,
             })
             .collect();
         let unavailable: Vec<usize> = (shown.iter().copied())
@@ -1663,7 +1703,7 @@ impl<'a> Graph<'a> {
                     }
                     None => Some(r),
                 },
-                Row::Lane(_) | Row::Held(_) => Some(r),
+                Row::Lane(_) | Row::Held(_) | Row::Under(_) => Some(r),
             })
             .collect();
         (order, overlaid)
@@ -1712,6 +1752,21 @@ impl<'a> Graph<'a> {
             .map_or(0.0, |_| overview::OVER + overview::STRIP)
     }
 
+    /// What the names of an overlaid row take, `label_row` and `figure_row` being a line's height: the
+    /// label and the key, a line a trace, beside the marks, two under a shared scale, two a trace
+    /// each its own. In a column, each trace's reading is where the marks would be: they stand over
+    /// and under it.
+    fn needs(&self, o: &Overlaid, (label_row, figure_row): (f32, f32)) -> f32 {
+        let n = o.traces.len() as f32;
+        let marks = if o.shared { 2.0 } else { 2.0 * n };
+        let (key, marks) = ((n + 1.0) * label_row, marks * figure_row);
+        let need = match &self.column {
+            Some(_) => key + marks,
+            None => key.max(marks),
+        };
+        (need + 12.0).ceil()
+    }
+
     /// The rows in order, each sized by the height the reader set for it, if any, and the least
     /// height the graph takes: each row's least, the cursors' strip, the lane of notes where
     /// `notes` has it show, the time axis and the key. `rows` is a label's row and a figure's, which
@@ -1742,18 +1797,7 @@ impl<'a> Graph<'a> {
                     && let Some(o) = overlaid.iter().find(|o| o.traces[0].0 == i)
                 {
                     let set = self.state.height(Kept::of(overlays, o));
-                    // The label and the key, a line a trace, beside the marks: two under a
-                    // shared scale, two a trace each its own.
-                    let n = o.traces.len() as f32;
-                    let marks = if o.shared { 2.0 } else { 2.0 * n };
-                    let (key, marks) = ((n + 1.0) * label_row, marks * figure_row);
-                    // In a column, each trace's reading is where the marks would be: they stand
-                    // over and under it.
-                    let need = match &self.column {
-                        Some(_) => key + marks,
-                        None => key.max(marks),
-                    } + 12.0;
-                    return Sized::overlaid(set, least, need.ceil());
+                    return Sized::overlaid(set, least, self.needs(o, (label_row, figure_row)));
                 }
                 let set = |c: usize| self.state.heights.get(&c).copied();
                 match r {
@@ -1769,6 +1813,9 @@ impl<'a> Graph<'a> {
                     Row::Held(k) => {
                         let held = self.listing().and_then(|l| l.held(k));
                         Sized::held(held.map_or(0.0, |h| h.1))
+                    }
+                    Row::Under(k) => {
+                        Sized::lengths(self.state.height(Kept::Lengths(self.lanes[k])))
                     }
                 }
             })
@@ -1819,6 +1866,7 @@ impl<'a> Graph<'a> {
                     Some(c) => c,
                     None => continue,
                 },
+                Row::Under(_) => continue,
             };
             let g = shape.group_of(channel);
             if let Some(g) = g
@@ -2045,7 +2093,7 @@ impl<'a> Graph<'a> {
             .find(|&&r| layout.on_rows(p) && layout.row(r).y_range().contains(p.y))?;
         Some(match *row {
             Row::Held(_) => return None,
-            Row::Lane(k) => vec![self.lanes[k]],
+            Row::Lane(k) | Row::Under(k) => vec![self.lanes[k]],
             Row::Trace(i) => {
                 let channels: Vec<usize> = self.trace_channels().collect();
                 layout.row_traces(i).map(|t| channels[t]).collect()
@@ -2060,7 +2108,7 @@ impl<'a> Graph<'a> {
         (layout.order.iter())
             .filter_map(|&r| match r {
                 Row::Lane(k) => Some(self.lanes[k]).filter(digital),
-                Row::Trace(_) | Row::Held(_) => None,
+                Row::Trace(_) | Row::Held(_) | Row::Under(_) => None,
             })
             .collect()
     }
@@ -2632,6 +2680,7 @@ impl<'a> Graph<'a> {
                     Row::Trace(_) if self.fixed() && last == Some(i) => return None,
                     Row::Trace(t) => (0, t),
                     Row::Lane(k) => (1, k),
+                    Row::Under(k) => (2, k),
                     Row::Held(_) => return None,
                 };
                 let reach = match layout.plot.y_range().expand(0.5).contains(edge) {
@@ -2643,6 +2692,24 @@ impl<'a> Graph<'a> {
                     pos2(layout.plot.left(), edge + reach),
                 );
                 Some((i, id.with(("row height", place)), rect))
+            })
+            .collect()
+    }
+
+    /// Where each row's height is kept, in the rows' order.
+    fn heights_at(&self, layout: &Layout, facts: &Facts) -> Vec<Kept> {
+        let traces: Vec<usize> = self.trace_channels().collect();
+        let overlays = self.overlays_in(facts);
+        (layout.order.iter())
+            .map(|&r| match r {
+                Row::Trace(i) => match layout.overlaid_of(i) {
+                    Some(o) => Kept::of(overlays, o),
+                    None => Kept::Channel(traces[i]),
+                },
+                Row::Lane(k) => Kept::Channel(self.lanes[k]),
+                Row::Under(k) => Kept::Lengths(self.lanes[k]),
+                // It takes no height: `handles` leaves it out.
+                Row::Held(_) => Kept::Channel(usize::MAX),
             })
             .collect()
     }
@@ -2665,17 +2732,7 @@ impl<'a> Graph<'a> {
     ) -> Vec<(Rect, bool)> {
         let Heights { sized, grows } = heights;
         let room = layout.room;
-        let traces: Vec<usize> = self.trace_channels().collect();
-        let overlays = self.overlays_in(facts);
-        let kept = |r: Row| match r {
-            Row::Trace(i) => match layout.overlaid_of(i) {
-                Some(o) => Kept::of(overlays, o),
-                None => Kept::Channel(traces[i]),
-            },
-            Row::Lane(k) => Kept::Channel(self.lanes[k]),
-            // A decode's row takes no height: the loops under leave it out.
-            Row::Held(_) => Kept::Channel(usize::MAX),
-        };
+        let kept = self.heights_at(layout, facts);
         let now: Vec<f32> = (layout.order.iter())
             .map(|&r| layout.row(r).height())
             .collect();
@@ -2738,7 +2795,7 @@ impl<'a> Graph<'a> {
                 }
                 let row = match r {
                     Row::Lane(k) => Some(self.lanes[k]),
-                    Row::Trace(_) | Row::Held(_) => None,
+                    Row::Trace(_) | Row::Held(_) | Row::Under(_) => None,
                 };
                 self.take_steps(ui, keys::EDGE, row);
             }
@@ -2755,13 +2812,13 @@ impl<'a> Graph<'a> {
             .filter(|m| m.row == i && m.from.len() == now.len())
             .map_or(&now, |m| &m.from);
         let state = &mut *self.state;
-        let before = (state.heights.clone(), state.overlay_heights.clone());
-        let mine = kept(layout.order[i]);
+        let before = state.heights_kept();
+        let mine = kept[i];
         // A lane drawn shorter than its height, giving way to the traces' floors, is held where
         // it is drawn, so that the edge a handle moves follows the pointer.
         for (j, r) in sized.iter().enumerate() {
             if !r.trace && !r.held && r.set.is_some_and(|set| set > from[j] + 0.01) {
-                state.set_height(kept(layout.order[j]), from[j]);
+                state.set_height(kept[j], from[j]);
             }
         }
         // Lanes over it that would share the room anew are held as they are drawn, too.
@@ -2771,7 +2828,7 @@ impl<'a> Graph<'a> {
             rows::grow(&mut after, room);
             for (j, r) in after.iter().enumerate().take(i) {
                 if !r.trace && r.set.is_none() && (r.own - from[j]).abs() > 0.01 {
-                    state.set_height(kept(layout.order[j]), from[j]);
+                    state.set_height(kept[j], from[j]);
                 }
             }
         }
@@ -2790,12 +2847,12 @@ impl<'a> Graph<'a> {
                 let new = rows::resized(from, sized, i, to.unwrap_or(share), room);
                 for (j, &r) in layout.order.iter().enumerate() {
                     if matches!(r, Row::Trace(_)) || Some(j) == rows::below(sized, i) {
-                        state.set_height(kept(r), new[j]);
+                        state.set_height(kept[j], new[j]);
                     }
                 }
             }
         }
-        if (&state.heights, &state.overlay_heights) != (&before.0, &before.1) {
+        if state.heights_kept() != before {
             ui.ctx().request_discard("a row's height changed");
         }
         shown
@@ -2841,6 +2898,7 @@ impl<'a> Graph<'a> {
                 None => trace(i).to_owned(),
             },
             Row::Lane(k) => name(self.lanes[k]).to_owned(),
+            Row::Under(k) => format!("{}'s pulse lengths", name(self.lanes[k])),
             Row::Held(_) => String::new(),
         }
     }
@@ -3155,23 +3213,8 @@ impl Widget for Graph<'_> {
                     shifts.of_named(&a.channels, &facts)
                 })
             });
-        let notes = layout.notes.map(|rect| {
-            let _span = tracing::debug_span!("notes").entered();
-            let markers = held.as_ref().map(|h| &h.answer.markers);
-            let lane = notes::Lane {
-                rect,
-                width: lane_width,
-                label_row: layout.label_row,
-                page: markers.map(|m| &m.window),
-                anywhere: markers.and_then(|m| m.notes_anywhere),
-                cited: self.decoded.cited,
-                channels: &names,
-                empty: self.empty_notes,
-                moved: &moved_notes,
-                written: self.written,
-            };
-            lane.lay_out(ui, self.palette, &view)
-        });
+        let lane = (&names[..], lane_width, &moved_notes[..]);
+        let notes = self.lay_notes(ui, (&layout, &view), held.as_ref(), lane);
         let ([clicked_note, menu_note], on_note) = pressed(notes.as_ref(), &layout, &response);
         if let Some(c) = clicked_note.as_ref().filter(|_| self.written.is_none()) {
             self.show_note(c, &view, extent.as_ref(), &mut memory, time);
@@ -3207,6 +3250,8 @@ impl Widget for Graph<'_> {
             .map_or_else(Vec::new, ShapeState::kept);
         let painted = memory.column.painted.clone();
         let stretch = apart(ticks);
+        #[cfg(feature = "decode")]
+        let lengths = self.lengths.take();
         let mut drawn = draw::Frame {
             visible: whole.intersect(layout.rect),
             layout: &layout,
@@ -3259,6 +3304,12 @@ impl Widget for Graph<'_> {
         });
         drawn.read = (probed.as_ref().zip(laid.as_ref())).map(|(r, laid)| r.on_row(!laid.tall));
         let held_rows = self.paint_rows(ui, rows, &drawn, hover, &grips);
+        #[cfg(feature = "decode")]
+        let pulse = lengths.and_then(|l| {
+            clipped(ui, rows, |ui| {
+                self::lengths::show(ui, id, l, self.viewer, &drawn)
+            })
+        });
         let kept = &mut memory.overview;
         self.paint_overview(ui, id, &frame, lies.as_ref(), (&view, ticks), kept);
         self.paint_cursors(ui, &frame, &view, on_cursor, &beside);
@@ -3284,6 +3335,10 @@ impl Widget for Graph<'_> {
             {
                 placed = Some(_rect);
             }
+        }
+        #[cfg(feature = "decode")]
+        if let Some(pulse) = pulse {
+            cursors_changed |= self.take_pulse(ui, &pulse);
         }
         self.paint_hint(ui, &layout, &mut memory, time);
         // Over all else, as a field is.
@@ -3349,6 +3404,38 @@ impl Widget for Graph<'_> {
     }
 }
 
+impl<'a> Graph<'a> {
+    /// The lane of notes laid out, where the graph has one: of the channels `names`, over `width` points,
+    /// with those that `moved` since the answer `held` was read.
+    fn lay_notes<'f>(
+        &self,
+        ui: &Ui,
+        (layout, view): (&Layout, &View),
+        held: Option<&'f Held>,
+        (names, width, moved): (&'f [String], u32, &'f [notes::Moved]),
+    ) -> Option<notes::Laid<'f>>
+    where
+        'a: 'f,
+    {
+        let rect = layout.notes?;
+        let _span = tracing::debug_span!("notes").entered();
+        let markers = held.map(|h| &h.answer.markers);
+        let lane = notes::Lane {
+            rect,
+            width,
+            label_row: layout.label_row,
+            page: markers.map(|m| &m.window),
+            anywhere: markers.and_then(|m| m.notes_anywhere),
+            cited: self.decoded.cited,
+            channels: names,
+            empty: self.empty_notes,
+            moved,
+            written: self.written,
+        };
+        Some(lane.lay_out(ui, self.palette, view))
+    }
+}
+
 impl Graph<'_> {
     /// Takes in the pulse a rest asked to be measured, once the viewer has it, or that it can't
     /// be; and forgets what was read of another viewer.
@@ -3399,7 +3486,7 @@ impl Graph<'_> {
         let channel = |r| match r {
             Row::Trace(i) => self.trace_channels().nth(i),
             Row::Lane(k) => Some(self.lanes[k]),
-            Row::Held(_) => None,
+            Row::Held(_) | Row::Under(_) => None,
         };
         (layout.order.iter())
             .map(|&r| (channel(r), layout.row(r).y_range()))
@@ -3422,6 +3509,7 @@ impl Graph<'_> {
                     let folded = self.folded_under(k, &mut block);
                     channels.extend(folded.map(|c| (c, at)));
                 }
+                Row::Under(_) => {}
             }
         }
         channels

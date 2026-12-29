@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_look::{
-    Analog, Back, Beside, Channel, Class, Digital, Lengths, Look, Place, Unseen, beside, look,
-    swings,
+    Analog, Back, Beside, Channel, Class, Digital, Dots, Lasts, Lengths, Look, Place, Spot, Unseen,
+    beside, look, pulses, swings,
 };
 use escapement_tickwave_view::{Cache, Recording};
 use serde_json::{Map, Value, json};
@@ -121,6 +121,66 @@ fn lengths_by_class() {
             rec,
             |d| json!({"low": classes(&d.low), "high": classes(&d.high), "all": classes(&d.all)}),
         )
+    });
+}
+
+/// The pulses of `window` in a grid, a character a cell.
+fn drawn_dots(dots: &Dots) -> Value {
+    let cell = |cell: &u8| match *cell {
+        0 => '.',
+        c if c & Dots::ODD != 0 => '!',
+        Dots::LOW => '_',
+        Dots::HIGH => '^',
+        _ => 'x',
+    };
+    let lines = dots.cells.chunks(dots.across);
+    lines
+        .map(|line| line.iter().map(cell).collect::<String>())
+        .collect()
+}
+
+#[test]
+fn pulses_unlike_the_rest_by_how_long_they_last() {
+    let cancel = AtomicBool::new(false);
+    check("lasts", |test, rec| {
+        let channels = (0..).zip(rec.channels()).map(|(c, info)| {
+            let lasts = Lasts::of(rec, c, &cancel).unwrap();
+            let mut odd = Vec::new();
+            pulses(rec, c, &(0..rec.length()), &cancel, |p| {
+                if lasts.is_odd(p) {
+                    odd.push(json!([p.length(), p.from.axis]));
+                }
+            })
+            .unwrap();
+            let mut said = json!({"odd": odd});
+            if let Some(grid) = test["grid"].as_object() {
+                let scale = lasts.scale().unwrap();
+                let window = int(&grid["window"][0])..int(&grid["window"][1]);
+                let size = (int(&grid["across"]) as f64, int(&grid["down"]) as usize);
+                let dots = lasts.dots(rec, &window, size, &scale, &cancel).unwrap();
+                said["dots"] = drawn_dots(&dots);
+                let near = grid.get("near").map(|places| {
+                    let of = |p: &Value| {
+                        let at = [0, 1, 2].map(|k| p[k].as_f64().unwrap());
+                        let spot = Spot {
+                            across: size.0,
+                            tall: (size.1 - 1) as f64,
+                            at: (at[0], at[1]),
+                        };
+                        let near = lasts.near(rec, &window, (&spot, at[2]), &scale, &cancel);
+                        near.unwrap().map(|p| json!([p.length(), p.from.axis]))
+                    };
+                    list(places).iter().map(of).collect::<Value>()
+                });
+                if let Some(near) = near {
+                    said["near"] = near;
+                }
+                let marks = scale.labels(0.0);
+                said["marks"] = marks.map(|(_, says)| says.replace('\u{a0}', " ")).collect();
+            }
+            (info.name.clone(), said)
+        });
+        Value::Object(channels.collect::<Map<_, _>>())
     });
 }
 
