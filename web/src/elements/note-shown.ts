@@ -18,6 +18,8 @@ export function noteShown(a: Annotation, info: RecordingInfo, removes: boolean, 
       ["written by", a.source],
     ] as const
   ).flatMap(([name, value]) => (value ? [[name, value] as const] : []));
+  // Its `number` is in the heading (`noteText`).
+  const figures = Object.entries(a.values ?? {}).filter(([name]) => name !== "number");
   return {
     id: a.id,
     own: a.source === null,
@@ -27,7 +29,7 @@ export function noteShown(a: Annotation, info: RecordingInfo, removes: boolean, 
     when: [time(a.start), a.end !== null && a.end > a.start ? time(a.end - a.start) : null],
     span: { start: a.start, end: a.end ?? a.start, channels: a.channels ?? [] },
     text: a.text?.trim() || null,
-    about,
+    about: [...figures, ...about],
     measures,
   };
 }

@@ -31,7 +31,8 @@ export interface NoteShown {
   readonly when: readonly [string, string | null];
   readonly span: NoteSpan;
   readonly text: string | null;
-  /** Its id where that isn't its heading, its kind, its channels, and the program that wrote it. */
+  /** The figures it states, by name; then its id where that isn't its heading, its kind, its channels,
+   * and the program that wrote it. */
   readonly about: readonly (readonly [string, string])[];
   /** What it measures, and where: another is read again. Null where it measures nothing. */
   readonly measures: string | null;

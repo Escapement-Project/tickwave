@@ -255,6 +255,8 @@ annotations.
 On the Open page, a short note's card shows what its wires, the analog channels and the decoders did at
 the same moment, as an item's does.
 
+In the web viewer, a note's card lists the figures the note states in its `values`, by name.
+
 In the web viewer, say which errors you expect, such as the NAKs of a bus scan, with the crossed-out
 cross at their group's end or with a right click on one. They don't count as errors then, so the ones
 that matter stand out. Save keeps them in the recording, and every page that shows it counts them apart

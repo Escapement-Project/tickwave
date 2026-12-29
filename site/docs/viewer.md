@@ -435,6 +435,10 @@ Point at a note for its time and its text, or click its label to go to it and op
 one also has what its wires and the decoders did at the same moment. For all the notes, press notes
 at the foot.
 
+A note can state figures of its own, such as the clock you asked for and the one you got. Its card has
+them by name. You write them [in the sidecar](../../ANNOTATIONS.md#values), and they stay as they are
+when you change the rest of the note here.
+
 ‹ and › on a note's card go through the notes of its kind, such as every time the chip said WAIT.
 
 ### Editing annotations
