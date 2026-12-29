@@ -27,7 +27,11 @@ macro_rules! skills {
     };
 }
 
-const SKILLS: &[Skill] = skills!["tickwave-embed", "tickwave-logic-mso"];
+const SKILLS: &[Skill] = skills![
+    "tickwave-embed",
+    "tickwave-logic-mso",
+    "tickwave-read-capture"
+];
 
 pub fn names() -> PossibleValuesParser {
     SKILLS.iter().map(|s| s.name).into()
