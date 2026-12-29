@@ -60,8 +60,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`Index::of_file` takes the whole file in memory. A reader with random access parses the end of the
-file with `Footer::parse`, and reads only the index pages and blocks it wants. `Reader` takes a file
+`Index::of_file` takes the whole file in memory. A reader with random access reads the end of the
+file with `Footer::read`, and then only the index pages and blocks it wants. `Reader` takes a file
 in order, from its first byte, whether or not it's finished.
 
 ## When to use the view crate instead
