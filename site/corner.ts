@@ -19,8 +19,16 @@ const LISTED = 100;
 /** How long a button says what it did, ms. */
 const DONE_MS = 2000;
 
-/** Says what went wrong in `box`: a lead sentence, and a list under it, with how many more there are
- * past `LISTED`. */
+/** `items` as a list, with how many more there are past `LISTED`; nothing for none. */
+export function linesOf(items: readonly string[]): HTMLElement[] {
+  if (items.length === 0) return [];
+  const ul = document.createElement("ul");
+  for (const item of items.slice(0, LISTED)) ul.append(Object.assign(document.createElement("li"), { textContent: item }));
+  const more = items.length - LISTED;
+  return more > 0 ? [ul, Object.assign(document.createElement("p"), { textContent: `And ${more} more.` })] : [ul];
+}
+
+/** Says what went wrong in `box`: a lead sentence, and a list under it. */
 export function problems(box: HTMLElement): { say: (lead: string, items?: readonly string[]) => void; clear: () => void } {
   const clear = () => {
     box.hidden = true;
@@ -30,14 +38,7 @@ export function problems(box: HTMLElement): { say: (lead: string, items?: readon
     clear,
     say(lead, items = []) {
       box.replaceChildren(closeButton(clear));
-      box.append(Object.assign(document.createElement("p"), { textContent: lead }));
-      if (items.length > 0) {
-        const ul = document.createElement("ul");
-        for (const item of items.slice(0, LISTED)) ul.append(Object.assign(document.createElement("li"), { textContent: item }));
-        box.append(ul);
-        const more = items.length - LISTED;
-        if (more > 0) box.append(Object.assign(document.createElement("p"), { textContent: `And ${more} more.` }));
-      }
+      box.append(Object.assign(document.createElement("p"), { textContent: lead }), ...linesOf(items));
       box.hidden = false;
     },
   };
@@ -83,11 +84,8 @@ export class RecordingCorner {
   readonly #state = byId("edit-state");
   readonly #more: Menu;
   readonly #sheets: Sheet[];
-  /** Those an entry of the name's sheet opens in its place. */
-  readonly #under: Sheet[] = [];
   readonly #sending: Sheet;
   readonly about: Sheet;
-  readonly another: Sheet;
   #info: RecordingInfo | null = null;
   #file = "";
   /** What the recording to make is called while no other name is typed. */
@@ -111,8 +109,7 @@ export class RecordingCorner {
     const sending = (this.#sending = new Sheet(byId("sending"), sender, send, "bottom-start", () => this.#fillSend()));
     const read = new Sheet(byId("read-by"), eye, name, "right-start", () => {});
     this.#sheets = [this.about, sending, read];
-    this.another = this.under("another", () => {});
-    this.#name.addEventListener("click", () => (this.#under.find((s) => s.open) ?? this.about).toggle());
+    this.#name.addEventListener("click", () => this.about.toggle());
     this.#as.addEventListener("input", () => host.named());
     this.#as.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.isComposing) this.#save.click();
@@ -126,14 +123,6 @@ export class RecordingCorner {
       sending.shut(true);
       await host.send();
     });
-  }
-
-  /** The sheet `id` at the name, for one of its entries to show. */
-  under(id: string, fill: () => void): Sheet {
-    const s = new Sheet(byId(id), this.#name, this.#own.name, "right-start", fill);
-    this.#under.push(s);
-    this.#sheets.push(s);
-    return s;
   }
 
   /** Takes its place in `view`, over the recording `info` in the file `file`. */
@@ -166,6 +155,15 @@ export class RecordingCorner {
     byId("shown-name").textContent = name.replace(/\.tickwave$/i, "");
     byId("about-name").textContent = name;
     this.#name.title = `${name}: what it is, and what to do with it`;
+  }
+
+  /** What is open, as it is named here. */
+  get called(): string {
+    return this.#as.hidden ? byId("shown-name").textContent! : this.named;
+  }
+
+  focus(): void {
+    this.#name.focus({ preventScroll: true });
   }
 
   /** What the recording to make is called, without .tickwave: as typed, else `stem`. */

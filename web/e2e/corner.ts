@@ -28,11 +28,14 @@ export async function storing(page: Page): Promise<Locator> {
   return form;
 }
 
-/** The forms that open another recording, dropped down from the name. */
+/** The start, over what is open, to open another. */
 export async function another(page: Page): Promise<void> {
   await fromName(page, "Open another…");
-  await expect(page.locator("#another #opener")).toBeVisible();
+  await expect(page.locator("#start")).toBeVisible();
 }
+
+/** Why something didn't open, as the start says it. */
+export const refused = (page: Page): Locator => page.locator("#why");
 
 /** Every fact the name's sheet has, each by what it is called, and the sheet put away again. */
 export async function facts(page: Page): Promise<Record<string, string>> {

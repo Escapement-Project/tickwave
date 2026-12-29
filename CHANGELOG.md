@@ -89,9 +89,19 @@ annotations and the operands is in their `rewritten`, and its `lines` says it in
 Drop a DSView `.dsl` file on either viewer, or give it to a command, and it says how to export one
 that tickwave reads, or what to ask whoever sent it for.
 
-On the Open page, a file that can't be opened leaves the recording you have open as it is, with your
-notes and your place in it: a recording, a capture or a `.zip`. The page says why above it. A large
-one says that it's being read, and Cancel stops that.
+The Open page has one place to drop a capture or choose it, with an address and two examples under it,
+each drawn small with its length and channels. Open another… under a recording's name shows the same
+place over the recording, which stays as it is, with your notes and your place in it, until the next one
+opens. Escape goes back to it.
+
+What can't be opened says why in that place, and for Logic 2's own `.sal` file the clicks that export it
+are drawn, with a button for the folder they write. A large file says that it's being read, and Cancel
+stops that.
+
+A folder or a `.zip` with several recordings lists them, each with a small trace, its length and how many
+channels it has. Open another… shows the list again.
+
+A file dropped on a recording that you opened from an address opens. Nothing happened before.
 
 On the Open page, a recording takes the whole window once it's open. The corner at the upper left has
 its name, which drops down what the recording is and what you can do with it, Save while something

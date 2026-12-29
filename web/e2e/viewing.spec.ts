@@ -294,7 +294,7 @@ test("with no recording shown, says that it didn't open", async ({ page }) => {
   const server = new Server(page);
   await server.listen();
   await page.goto(`${SITE}open.html?src=../../fixtures/identify-swd.annotations.toml&local`);
-  await expect(page.locator("#problem")).toBeVisible();
+  await expect(page.locator("#refused")).toBeVisible();
   expect(await server.told()).toEqual({ nothing: "Its recording didn't open" });
 });
 

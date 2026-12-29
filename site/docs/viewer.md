@@ -502,13 +502,16 @@ from your computer. Those stay in your browser, and nothing is uploaded.
   You can name its channels, move them and trim them in their rows before you save ([Converting in a
   browser](converter.md#converting-in-a-browser)).
 - **A zip** of any of these opens as the files would. The folders in it don't matter, but no two
-  files can have the same name. If it holds several recordings, you get a list to choose from.
+  files can have the same name. If it holds several recordings, you get a list of them to choose
+  from, each with its length and how many channels it has.
 - **An address** has to be on a site that lets other sites read its files. GitHub Pages does.
 
-You can drop another file on the page at any time, or press the recording's name and Open another….
-To put a second capture on the same time axis as the one you have, choose Add a recording to this
-one… there, and line them up by hand. If you opened a recording without its sidecar, choose Open
-annotations from a file… there.
+To open another, press the recording's name and choose Open another…. The one you have stays until
+the next one opens. If it came from a list, you get the list again.
+
+To put a second capture on the same time axis as one from your computer, drop it on the view, or
+choose Add a recording to this one… at the name. Then line them up by hand. If you opened a recording
+without its sidecar, choose Open annotations from a file… there.
 
 ## Sending a recording to somebody
 
@@ -741,7 +744,7 @@ From an address:
 From your computer:
 
 - **"tickwave doesn't read Logic 2's own .sal files."** Export the raw data from Logic 2, in the
-  binary format, and open the folder it writes.
+  binary format, and open the folder it writes. The page shows where to click.
 - **"tickwave doesn't read DSView's own .dsl files."** Open it in DSView, choose File, then Export,
   and open the CSV or VCD file it writes.
 - **"There's nothing here to open or convert."** It isn't a kind of file tickwave reads. [Opening a

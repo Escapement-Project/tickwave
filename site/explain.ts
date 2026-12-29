@@ -8,6 +8,26 @@ export type Failure =
   | { readonly case: "http"; readonly url: string; readonly status: string | null }
   | { readonly case: "other"; readonly message: string };
 
+/** What `e`, met in reading the recording at `src`, says of it. */
+export function failureOf(e: unknown, src: string, name: string): Failure {
+  const error = e instanceof Error ? e : new Error(String(e));
+  const url = new URL(src, location.href);
+  switch (error.name) {
+    case "TickwaveNotRecording":
+      return { case: "not-recording", name };
+    case "TickwaveUnfinished":
+      return { case: "unfinished", name };
+    case "TickwaveNoLoader":
+      return { case: "no-loader", name };
+    case "TickwaveNetworkError":
+      return { case: "network", name, host: url.host, crossOrigin: url.origin !== location.origin };
+    case "TickwaveHttpError":
+      return { case: "http", url: url.href, status: /HTTP (\d+)/.exec(error.message)?.[1] ?? null };
+    default:
+      return { case: "other", message: error.message };
+  }
+}
+
 /** `f` in plain words. */
 export function explanation(f: Failure): string {
   switch (f.case) {
