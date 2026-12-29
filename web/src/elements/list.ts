@@ -627,6 +627,7 @@ export class List {
       if (source !== this.#source) return;
       this.render();
       this.#reaches(true);
+      if (long?.more) this.reload();
       return;
     }
     const grew = this.#answered && !again && !long && !this.#long && grewFrom(this.#spans, now);
@@ -652,6 +653,7 @@ export class List {
     this.render();
     if (this.#answered && (!grew || aimed)) this.#toAim();
     if (spans !== null) this.#reaches(true);
+    if (long?.more) this.reload();
   }
 
   /** Takes `spans` as the rows there are: a part of them where they are `long`. */

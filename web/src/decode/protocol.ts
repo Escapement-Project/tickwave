@@ -475,6 +475,8 @@ export interface Listed {
   /** The share decoded, while it is. */
   readonly done: number | null;
   readonly whole: boolean;
+  /** Asked for again as it is, it would have more rows around those in sight. */
+  readonly more: boolean;
   /** The part has the rows that start in this stretch, axis ticks [a, b). */
   readonly at: readonly [number, number];
   readonly total: number;

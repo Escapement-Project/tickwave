@@ -123,7 +123,11 @@ impl Running {
         let last = sight.end.min(self.rows_held(rows, of)).saturating_sub(1);
         let has =
             |at: &Range<i64>, n: u64| at.contains(&self.row_place(rows, of, n).start.max(of.start));
-        let there = had.filter(|had| has(had.at, sight.start) && has(had.at, last));
+        // One of a longer list, or of another stretch, has rows that aren't this one's.
+        let its = |at: &Range<i64>| of.start <= at.start && at.end <= of.end;
+        let there = had.filter(|had| {
+            its(had.at) && has(had.at, sight.start) && has(had.at, last.max(sight.start))
+        });
         let Some(had) = there else {
             return Some(near());
         };
@@ -219,24 +223,6 @@ impl Running {
         let span = self.rows_span(rows, of, first.saturating_sub(held * 4)..to);
         let span = span.start.min(at.start)..span.end.max(at.end);
         Some(if span == *at { of.clone() } else { span })
-    }
-
-    /// Whether `span` (`rows_around`) has rows that `had` hasn't, enough to decode it for: while
-    /// their analysis is still counted there are a few more after every step.
-    pub fn rows_gained(
-        &self,
-        rows: &RowsOf,
-        had: &Range<i64>,
-        span: &Range<i64>,
-        lines: bool,
-    ) -> bool {
-        let more = [span.start..had.start, had.end..span.end];
-        let more = (more.iter().filter(|at| !at.is_empty())).map(|at| self.rows_held(rows, at));
-        let least = match self.done(rows.lane) {
-            Some(_) => self.around(lines) / 2,
-            None => 0,
-        };
-        more.sum::<u64>() > least
     }
 
     /// How many items lane `k`'s chain holds in `axis`, of every analysis and parts included, by

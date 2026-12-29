@@ -1,13 +1,13 @@
 //! The list that a page's shelf has of one analysis's items, or of its text. It has all of its rows
 //! where they are few enough to decode at once, else a part of them, those around the ones in sight
-//! (`Running::rows_around`), and from the counts how many there are and about when each is.
+//! (`Running::rows_next`), and from the counts how many there are and about when each is.
 //!
 //! Each part has a number. The page names it with what it asks of the rows, so that an answer is
 //! never of others than it has.
 
 use super::{Key, STRETCH_ROWS, Session, joined, row_json, spans};
 use escapement_tickwave_decode::{Item, KindId, Store};
-use escapement_tickwave_present::decoding::{Listing, NO_SUCH_ANALYSIS, rows_in};
+use escapement_tickwave_present::decoding::{Had, Listing, NO_SUCH_ANALYSIS, rows_in};
 use escapement_tickwave_present::find::RowsOf;
 use escapement_tickwave_present::{Index, Line, Lines, Row, Shown, wrapped};
 use serde::Deserialize;
@@ -57,6 +57,8 @@ pub(super) struct Part {
     at: Range<i64>,
     /// It has all rows of the list.
     whole: bool,
+    /// The numbers of the rows in sight as it was last asked for.
+    sight: Range<u64>,
     pub index: Index,
     /// What the small traces reach over: a list's every part has its first one's.
     stretch: OnceCell<[i64; 2]>,
@@ -81,7 +83,8 @@ impl Part {
 }
 
 impl Session {
-    fn part_asked(&self, ask: &Ask) -> Result<Part, String> {
+    /// The rows that `ask` asks for, and whether the part there is, or is being decoded, will do.
+    fn part_asked(&self, ask: &Ask) -> Result<(Part, bool), String> {
         let (r, lane) = (&self.running, ask.analysis);
         let schema = &r.lanes.get(lane).ok_or(NO_SUCH_ANALYSIS)?.schema;
         let mut rows = RowsOf::every(lane, schema.kinds.len());
@@ -95,21 +98,50 @@ impl Session {
         rows.kinds.retain(|k| !hidden.contains(k));
         let of = ask.of.0..ask.of.1;
         let whole = r.rows_whole(&rows, &of);
-        let at = match whole {
-            true => of.clone(),
-            false => r.rows_around(&rows, &of, &self.in_sight(&rows, &of, ask), lines),
-        };
-        Ok(Part {
+        let mut part = Part {
             n: 0,
+            sight: self.in_sight(&rows, &of, ask),
             rows,
             hidden,
             lines,
+            at: of.clone(),
             of,
-            at,
             whole,
             index: Index::default(),
             stretch: OnceCell::new(),
-        })
+        };
+        let had = self.listed.as_ref().filter(|had| {
+            let is = |p: &Part| (p.whole, p.lines, p.lane());
+            r.listed().is_some() && is(had) == is(&part)
+        });
+        let serves = if whole {
+            // A chain decoded whole has the rows of every kind.
+            had.is_some_and(|had| had.at == part.at && (had.rows == part.rows || !r.list_sifts()))
+        } else {
+            let had = had.filter(|had| had.rows == part.rows);
+            let next = self.part_next(&part, had);
+            part.at = (next.clone().or_else(|| Some(had?.at.clone()))).unwrap_or(part.at);
+            next.is_none()
+        };
+        Ok((part, serves))
+    }
+
+    /// What a long list is to have the rows of next, where the part it `had` won't do for those in
+    /// sight of `part`.
+    fn part_next(&self, part: &Part, had: Option<&Part>) -> Option<Range<i64>> {
+        let r = &self.running;
+        let shown = |at: i64| self.behind.as_ref().is_some_and(|p| p.at.contains(&at));
+        let place = |n: u64| r.row_place(&part.rows, &part.of, n).start;
+        let had = had.map(|had| {
+            let ready = r.listed() == Some(Listing::Listed) && had.index.current();
+            let last = part.sight.end.saturating_sub(1).max(part.sight.start);
+            Had {
+                at: &had.at,
+                ready,
+                away: !ready && !(shown(place(part.sight.start)) && shown(place(last))),
+            }
+        });
+        r.rows_next(&part.rows, &part.of, (&part.sight, part.lines), had)
     }
 
     /// The numbers of the rows in sight.
@@ -123,36 +155,12 @@ impl Session {
         first..first + ask.seen
     }
 
-    /// Whether the part there is, or is being decoded, will do for `part`, which `ask` asks for.
-    fn serves(&self, part: &Part, ask: &Ask) -> bool {
-        let r = &self.running;
-        let Some(had) = self.listed.as_ref().filter(|_| r.listed().is_some()) else {
-            return false;
-        };
-        if (had.whole, had.lines, had.lane()) != (part.whole, part.lines, part.lane()) {
-            return false;
-        }
-        if part.whole {
-            // A chain decoded whole has the rows of every kind.
-            return had.at == part.at && (had.rows == part.rows || !r.list_sifts());
-        }
-        let sight = self.in_sight(&part.rows, &part.of, ask);
-        let has = |n: u64| {
-            let at = r.row_place(&part.rows, &part.of, n);
-            had.at.contains(&at.start.max(part.of.start))
-        };
-        had.rows == part.rows
-            && has(sight.start)
-            && has(sight.end.saturating_sub(1).max(sight.start))
-            && !r.rows_gained(&part.rows, &had.at, &part.at, part.lines)
-    }
-
     /// The bytes decoding what `ask` asks for reads that the file doesn't hold yet, as `plan` gives
     /// a window's. What keeps its rows alone reads them as a search does (`search_plan`).
     pub fn list_plan(&self, ask: &Ask) -> Result<Json, String> {
         self.to_fetch(|| {
-            let part = self.part_asked(ask)?;
-            match part.whole && !self.serves(&part, ask) {
+            let (part, serves) = self.part_asked(ask)?;
+            match part.whole && !serves {
                 true => self.running.plan_list(part.lane(), &part.at),
                 false => Ok(vec![]),
             }
@@ -167,12 +175,11 @@ impl Session {
             (self.listed, self.behind) = (None, None);
             return Ok(true);
         };
-        let mut part = self.part_asked(ask)?;
+        let (mut part, serves) = self.part_asked(ask)?;
         self.parts += 1;
         part.n = self.parts;
-        if self.serves(&part, ask) {
-            let had = self.listed.as_mut().expect("the part there is");
-            had.of = part.of;
+        if serves && let Some(had) = self.listed.as_mut() {
+            (had.of, had.sight) = (part.of, part.sight);
             if had.rows == part.rows {
                 return Ok(false);
             }
@@ -224,9 +231,10 @@ impl Session {
             && self.listed.as_ref().is_some_and(|p| !p.index.current())
     }
 
-    /// Where the list stands: `{n, state, done, whole, at, total, first, end, exact, apart}`. `n` is the
+    /// Where the list stands: `{n, state, done, whole, more, at, total, first, end, exact, apart}`. `n` is the
     /// number of the part it has, or is to have once its `state` is "listed", and `done` the share
-    /// decoded of it before. The part has the rows that start in the stretch `at` of the axis. By the
+    /// decoded of it before. `more` says that it would have more rows around those in sight once it is
+    /// asked for them again. The part has the rows that start in the stretch `at` of the axis. By the
     /// counts the list has `total` rows in all, and `first` and `end` say how
     /// many of those come before the part's first and before what follows its last; `exact` where
     /// that is so to the row. `apart` says whether it is its rows alone that are counted, not other
@@ -257,6 +265,7 @@ impl Session {
             "state": state,
             "done": done,
             "whole": part.whole,
+            "more": state == "listed" && !part.whole && self.part_next(part, Some(part)).is_some(),
             "at": [at.start, at.end],
             "total": total,
             "first": before(at.start),

@@ -4557,7 +4557,8 @@ fn all_of_it() -> std::ops::Range<i64> {
 
 /// A list too long to decode at once has the rows around the ones in sight, wherever that is: those
 /// a decode of it all has there, and it says by the counts how many come before them. The part it
-/// had answers until the next one is there.
+/// had answers until the next one is there. Asked again it has as many more around those as it may
+/// hold.
 #[test]
 fn a_long_list_has_the_rows_around_those_in_sight() {
     // Those of the row that stands for it, as the page lists them.
@@ -4576,7 +4577,7 @@ fn a_long_list_has_the_rows_around_those_in_sight() {
     for (near, n) in [
         (Near::Row(0), 0),
         (Near::Row(1500), 1500),
-        (Near::Row(1540), 1540),
+        (Near::Row(1700), 1700),
         (Near::Time(start(2600) as i64), 2600),
         (Near::Row(u64::MAX), last),
         (Near::Time(0), 0),
@@ -4586,17 +4587,25 @@ fn a_long_list_has_the_rows_around_those_in_sight() {
             let still = s.list(was["n"].as_u64().unwrap(), 0..1, None);
             assert!(still.is_object(), "{near:?}: the rows it had");
         }
+        let has = |s: &Session, at: &Value| {
+            let edge = |name: &str| at[name].as_u64().unwrap() as usize;
+            let (first, end) = (edge("first"), edge("end"));
+            assert_eq!(at["total"], every.len(), "{at}");
+            assert_eq!((&at["whole"], &at["exact"]), (&json!(false), &json!(true)));
+            assert!(first <= n && n < end, "{n} in {at}");
+            assert!(end - first < 400, "{at}");
+            assert_eq!(rows_there(s), every[first..end], "{near:?}");
+            end - first
+        };
         let at = lists(&mut s, &ask(near));
-        let (first, end) = (
-            at["first"].as_u64().unwrap() as usize,
-            at["end"].as_u64().unwrap(),
-        );
-        assert_eq!(at["total"], every.len(), "{at}");
-        assert_eq!((&at["whole"], &at["exact"]), (&json!(false), &json!(true)));
-        assert!(first <= n && n < end as usize, "{n} in {at}");
-        assert!(end as usize - first < 400, "{at}");
-        assert_eq!(rows_there(&s), every[first..end as usize], "{near:?}");
-        if let Some(was) = before.replace(at) {
+        let close = has(&s, &at);
+        assert_eq!(at["more"], true, "{at}");
+        assert_eq!(s.list_on(Some(&ask(near))), Ok(true), "{near:?}");
+        assert!(s.list(at["n"].as_u64().unwrap(), 0..1, None).is_object());
+        let on = lists(&mut s, &ask(near));
+        assert!(has(&s, &on) > 2 * close, "{on} for {at}");
+        assert_eq!(on["more"], false, "{on}");
+        if let Some(was) = before.replace(on) {
             let gone = s.list(was["n"].as_u64().unwrap(), 0..1, None);
             assert_eq!(gone, Value::Null, "let go once the next is there");
         }
@@ -4622,6 +4631,26 @@ fn a_long_list_has_the_rows_around_those_in_sight() {
             "{k}: {has} of {pair:?}"
         );
     }
+}
+
+/// While more of a long list comes, the rows there are will do for a sight among them; one that has left
+/// them has its own first.
+#[test]
+fn a_sight_that_leaves_the_rows_there_are_does_not_wait_for_many() {
+    let hidden: Vec<u16> = (1..32).collect();
+    let ask = |n| listing(0, &hidden, all_of_it(), Near::Row(n));
+    let mut s = with_room(400);
+    let near = lists(&mut s, &ask(1500));
+    assert_eq!(s.list_on(Some(&ask(1500))), Ok(true));
+    let far = s.listing();
+    let past = near["end"].as_u64().unwrap() + 5;
+    assert!(past + 10 < far["end"].as_u64().unwrap(), "{far}");
+    assert_eq!(s.list_on(Some(&ask(1510))), Ok(false));
+    assert_eq!(s.listing()["at"], far["at"]);
+    assert_eq!(s.list_on(Some(&ask(past))), Ok(true));
+    let (its, at) = (&s.listing()["at"], &far["at"]);
+    assert!(its[0].as_i64() > at[0].as_i64(), "{its} in {at}");
+    assert!(its[1].as_i64() < at[1].as_i64(), "{its} in {at}");
 }
 
 /// Read through for a file, a long list has every row that one decoded whole has, as the page

@@ -33,11 +33,14 @@ export async function holdable(page: Page): Promise<void> {
   });
 }
 
-/** Holds what the page asks its decode worker from here on; with `only`, the requests of those names
- * alone: a request's `op`, "of an item" after it where it names one, and "around" where a card has
+/** Holds what the page asks its decode worker from here on, beside what is held already; with `only`, the
+ * requests of those names alone: a request's `op`, "of an item" after it where it names one, and "around" where a card has
  * more decoded than the window. */
 export const hold = (page: Page, ...only: string[]): Promise<void> =>
-  page.evaluate((only) => void Object.assign((window as unknown as { held: Held }).held, { waiting: [], only: only.length > 0 ? only : null }), only);
+  page.evaluate((only) => {
+    const { held } = window as unknown as { held: Held };
+    Object.assign(held, { waiting: held.waiting ?? [], only: only.length > 0 ? only : null });
+  }, only);
 
 /** How many requests are held, or of those named `what`. */
 export const waiting = (page: Page, what: string | null = null): Promise<number> =>

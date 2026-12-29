@@ -950,9 +950,10 @@ function until(o: Open, test: () => boolean, signal: AbortSignal): Promise<void>
 async function untilFed(o: Open, test: () => boolean, signal: AbortSignal): Promise<void> {
   for (;;) {
     await until(o, test, signal);
-    if (test() || !o.session.searchWaits()) return;
+    // What it waited for may have come since it rested, and be read by now.
+    if (test() || !(o.stepping || o.session.searchWaits())) return;
     // None is fetched while a window is.
-    await (o.feeding?.done ?? new Promise((r) => setTimeout(r, WAITING)));
+    if (!o.stepping) await (o.feeding?.done ?? new Promise((r) => setTimeout(r, WAITING)));
     if (signal.aborted) throw aborted();
   }
 }

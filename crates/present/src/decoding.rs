@@ -3905,6 +3905,17 @@ inputs = { transfers = { analysis = "wire" } }
         let held = r.rows_held(&rows, &far);
         assert!(held <= most && held > r.rows_held(&rows, &near), "{held}");
         assert_eq!(next(&rows, &sight, Some((&far, true, false))), None);
+        // Of a list of less, rows of its own alone.
+        let window = near.start..near.end + 1;
+        let had = Had {
+            at: &far,
+            ready: true,
+            away: false,
+        };
+        let first = r.rows_before(&rows, &window, r.row_place(&rows, &all, sight.start).start);
+        let there = first..first + 3;
+        let within = r.rows_next(&rows, &window, (&there, false), Some(had));
+        assert_eq!(within, Some(r.rows_around(&rows, &window, &there, false)));
         let moved = sight.start + 4..sight.end + 4;
         assert_eq!(next(&rows, &moved, Some((&far, true, false))), None);
         let first = r.rows_before(&rows, &all, far.start);

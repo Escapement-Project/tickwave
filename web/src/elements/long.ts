@@ -33,6 +33,11 @@ export class Long {
     return (tick >= start || this.part.before <= 0) && (tick < end || this.part.after <= 0);
   }
 
+  /** Asked for again it has more rows: those in sight came first. */
+  get more(): boolean {
+    return this.#at.more;
+  }
+
   /** The start of the stretch it has the rows of. */
   get from(): number {
     return this.#at.at[0];
