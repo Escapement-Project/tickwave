@@ -1612,6 +1612,26 @@ test.describe("the Open page as a viewer", () => {
     await expect(open).toBeFocused();
   });
 
+  test("what Send dropped down before all the notes were read counts them once they are", async ({ page }) => {
+    await page.addInitScript(() => {
+      const said: (string | null)[] = ((window as unknown as { said: (string | null)[] }).said = []);
+      // Pressed as soon as it shows, while the rest of the notes are being read.
+      new MutationObserver(() => {
+        const send = document.querySelector<HTMLElement>("#send");
+        if (!send?.checkVisibility() || said.length > 0) return;
+        send.click();
+        said.push(document.querySelector("#file-says")!.textContent);
+      }).observe(document, { subtree: true, childList: true, attributes: true });
+    });
+    // Until a press came in time.
+    await expect(async () => {
+      await page.goto(`${SITE}open.html`);
+      await page.locator("#files").setInputFiles("fixtures/energy.tickwave");
+      await expect.poll(() => page.evaluate(() => (window as unknown as { said: string[] }).said)).toEqual(["Its 0+ notes go along"]);
+    }).toPass();
+    await expect(page.locator("#file-says")).toHaveText("Its 5 notes go along");
+  });
+
   test("on a phone the lists come under the plot, and the page scrolls to them", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(SWD);
