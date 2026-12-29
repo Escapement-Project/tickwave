@@ -48,7 +48,7 @@ pub use self::column::RowsMoved;
 pub use self::flags::typed_tick;
 #[cfg(feature = "decode")]
 pub(crate) use self::flags::{says_wrong, select_all};
-pub use self::overview::{Goes, Overview};
+pub use self::overview::{Corner, Goes, Overview};
 pub use self::tools::{CursorTool, CursorTools};
 
 #[cfg(test)]
@@ -938,6 +938,8 @@ pub struct Shown {
     /// What the capture is drawn on: the lane of notes, the rows and the time axis, right of the
     /// names and under the cursors' strip, as far as the host shows them.
     pub ground: Rect,
+    /// Where a host can draw beside the strip, with `Graph::overview`.
+    pub corner: Option<Corner>,
     /// The columns the lanes were drawn in, from the answer held; none before one has come. A
     /// track bins its density in them, so a bin lies under the column it counts.
     pub grid: Option<Grid>,
@@ -1061,6 +1063,7 @@ impl Shown {
             traces: Vec::new(),
             picture: Rect::NOTHING,
             ground: Rect::NOTHING,
+            corner: None,
             grid: None,
             reading: None,
             cursor_span: None,
@@ -3313,9 +3316,7 @@ impl Widget for Graph<'_> {
         let kept = &mut memory.overview;
         self.paint_overview(ui, id, &frame, lies.as_ref(), (&view, ticks), kept);
         self.paint_cursors(ui, &frame, &view, on_cursor, &beside);
-        if self.grips {
-            self.paint_handles(ui, &layout, &handles);
-        }
+        self.paint_handles(ui, &layout, &handles);
         clipped(ui, rows, |ui| self.paint_controls(ui, &layout, &controls));
         if let Some(rect) = live {
             self.paint_live(ui, id.with("live"), rect);
@@ -3370,6 +3371,7 @@ impl Widget for Graph<'_> {
             ),
             traces: traces.iter().map(|r| (r.channel, r.y)).collect(),
             ground: layout.ground(),
+            corner: Corner::of(&layout),
             picture: self.picture(&layout, notes.as_ref()),
             grid: held.as_ref().map(|h| h.answer.grid),
             window: view.window.clone(),
@@ -3461,6 +3463,9 @@ impl Graph<'_> {
 
     /// The bar on each row's handle, and a rule across the graph where it is lit.
     fn paint_handles(&self, ui: &Ui, layout: &Layout, handles: &[(Rect, bool)]) {
+        if !self.grips {
+            return;
+        }
         let painter = ui
             .painter()
             .with_clip_rect(layout.rect.intersect(ui.clip_rect()));

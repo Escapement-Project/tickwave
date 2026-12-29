@@ -63,8 +63,8 @@ pub use draw::DecodedPaint;
 pub use escapement_tickwave_view as view;
 pub use escapement_tickwave_view::roles::Driven;
 pub use graph::{
-    CursorTool, CursorTools, Extras, Folded, FoldedAnchor, Goes, Graph, Notes, Overview, RowsMoved,
-    ShapeChange, Shown, TraceState, Wheel, typed_tick,
+    Corner, CursorTool, CursorTools, Extras, Folded, FoldedAnchor, Goes, Graph, Notes, Overview,
+    RowsMoved, ShapeChange, Shown, TraceState, Wheel, typed_tick,
 };
 #[cfg(feature = "decode")]
 pub use lays::{LaySaid, Lays};

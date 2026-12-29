@@ -118,6 +118,10 @@ the strip go there, and a third shows the whole recording. The graph keeps no wi
 `Shown::goes` says which way the reader asked to go, and `Shown::target` is the window the graph is
 going to, for your `present::trail::Trail`. The native viewer does both.
 
+`Shown::corner` is what the names' column has beside the strip: `name`, left of the strip and as tall,
+and `lane`, under it past the three buttons. A viewer can put the recording's name there, with what is
+done with it. The graph stays out of as much of the lane's right end as `Overview::keeps` says.
+
 `Graph::lanes_fill` gives the lanes a height to grow into. Those the reader hasn't sized share what
 the rows leave of it, as much each as an unset trace, up to 84 points. A handle moved then keeps the
 lanes over it at the height they are drawn.

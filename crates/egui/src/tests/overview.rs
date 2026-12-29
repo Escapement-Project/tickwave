@@ -132,6 +132,28 @@ fn the_strip_is_as_wide_as_the_plot_and_the_lens_lies_over_the_window() {
     h.state_mut().over = None;
     h.step();
     assert_eq!(drawn(&h).layout.overview, None);
+    assert_eq!(drawn(&h).corner, None);
+}
+
+/// What a host is given to draw in lies beside the strip and beside its lane, and clear of the
+/// buttons there, whatever the graph's width.
+#[test]
+fn the_corner_lies_beside_the_strip_and_past_the_buttons() {
+    let mut h = clocks(0..END);
+    for wide in [1080.0, 400.0] {
+        h.set_size(vec2(wide, 700.0));
+        h.run_steps(2);
+        let (layout, corner) = (drawn(&h).layout, drawn(&h).corner.unwrap());
+        let (strip, lane) = (strip(&h), layout.strip.unwrap());
+        assert_eq!(corner.name.y_range(), strip.y_range());
+        assert_eq!(corner.lane.y_range(), lane.y_range());
+        for part in [corner.name, corner.lane] {
+            assert_eq!(part.right(), strip.left());
+        }
+        assert_eq!(corner.name.left(), layout.rect.left());
+        let last = h.get_by_label("Show the whole capture").rect();
+        assert!((0.0..4.0).contains(&(corner.lane.left() - last.right())));
+    }
 }
 
 /// Each column over the foot is as high as the number of edges in it has it, of the busiest's, all
