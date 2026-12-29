@@ -1,9 +1,9 @@
-// Which channels a view gives no row: those the recording's stored view leaves out, unless the
-// reader brought them back, and those the reader hid. In the view alone, until it is saved.
+// Which channels, or which decoders, a view gives no row: those the recording's stored view leaves out,
+// unless the reader brought them back, and those the reader hid. In the view alone, until it is saved.
 
 export interface HiddenHost {
-  /** The channels that can have a row, and those the stored view leaves out, by name in the
-   * recording's order. */
+  /** Those that can have a row, by a channel's name or a decoder's id, and those the stored view leaves
+   * out, in the recording's order. */
   all(): readonly string[];
   stored(): readonly string[];
   /** Others are hidden from now on; `shown` came back last. */

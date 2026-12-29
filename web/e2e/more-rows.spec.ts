@@ -197,7 +197,7 @@ test("a right click on a row has what its sheet does with it, and none of it whe
   const view = await open(page, "src=fixtures/energy.tickwave");
   await askRow(page, view, "V");
   await expect(menu(view).locator(".of")).toHaveText("V");
-  await expect(menu(view).getByRole("menuitem")).toHaveText(["Fit its values to the window", "Hide it"]);
+  await expect(menu(view).getByRole("menuitem")).toHaveText(["Fit its values to the window", "Move up", "Move down", "Keep it at the top", "Hide it"]);
   await menu(view).getByRole("menuitem", { name: "Fit its values" }).click();
   await askRow(page, view, "V");
   await menu(view).getByRole("menuitem", { name: "Back to the whole scale" }).click();

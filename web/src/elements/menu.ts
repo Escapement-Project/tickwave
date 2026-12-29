@@ -304,6 +304,21 @@ export function placeAt(el: Element): Point {
   return { x: r.left + 12, y: r.bottom };
 }
 
+/** Has the finger on `on` do nothing as it lifts, where that would press what is under it and take the
+ * focus from the menu. */
+function letLift(on: HTMLElement): void {
+  const lifted = new AbortController();
+  const { signal } = lifted;
+  on.addEventListener("touchend", (e) => {
+    e.preventDefault();
+    lifted.abort();
+  }, { signal });
+  on.addEventListener("touchcancel", () => lifted.abort(), { signal });
+}
+
+/** What a menu has opened of, where one part that asks for its own lies in another. */
+const answered = new WeakSet<Event>();
+
 /** Has a right click, the menu's key and a long press on `on` ask for its menu, `ask` told where on
  * screen that was, null for the key. `ask` says whether there is one: where not, the browser's own
  * opens. */
@@ -317,9 +332,12 @@ export function asksForMenu(on: HTMLElement, ask: (at: Point | null, e: Event) =
   };
   on.addEventListener("contextmenu", (e) => {
     drop();
+    if (answered.has(e)) return;
     if (performance.now() - asked < LONG_PRESS_MS) return e.preventDefault();
     // A key's comes with the place of what has the focus, and with no button pressed.
-    if (ask(e.button === 2 ? { x: e.clientX, y: e.clientY } : null, e)) e.preventDefault();
+    if (!ask(e.button === 2 ? { x: e.clientX, y: e.clientY } : null, e)) return;
+    answered.add(e);
+    e.preventDefault();
   });
   on.addEventListener("pointerdown", (e) => {
     drop();
@@ -327,7 +345,10 @@ export function asksForMenu(on: HTMLElement, ask: (at: Point | null, e: Event) =
     const { clientX: x, clientY: y } = e;
     const timer = setTimeout(() => {
       pressed = null;
-      if (ask({ x, y }, e)) asked = performance.now();
+      if (answered.has(e) || !ask({ x, y }, e)) return;
+      answered.add(e);
+      asked = performance.now();
+      letLift(on);
     }, LONG_PRESS_MS);
     pressed = { id: e.pointerId, x, y, timer };
   });

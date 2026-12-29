@@ -5,7 +5,7 @@ import type { Channel } from "../source.ts";
 import { formatCount, formatValue } from "../readouts.ts";
 import { el } from "./dom.ts";
 import { Pictures, type Pictured } from "./pictures.ts";
-import { placeEntries, type RowPlace } from "./row-place.ts";
+import { hides, placeEntries, type RowPlace } from "./row-place.ts";
 import type { Shares } from "./sharing.ts";
 import { Sheet, putEntries } from "./sheet.ts";
 
@@ -41,9 +41,6 @@ export interface ChannelFormHost {
   whole(): readonly [number, number];
   fail(e: unknown): void;
 }
-
-/** Why the last row can't be hidden. */
-export const ONLY_ROW = "the only row";
 
 /** What takes out a channel worked out from others. */
 export const TAKE_OUT = { label: "Take it out", title: "It's worked out from other channels, which stay as they are" } as const;
@@ -150,10 +147,10 @@ export class ChannelForm {
       } }],
       [
         ...placeEntries(row.place, again),
-        { id: "row-hide", icon: "hide", label: "Hide it", title: "+ Row brings it back", disabled: row.hide === null, why: ONLY_ROW, run: () => {
+        { id: "row-hide", icon: "hide", ...hides(row.hide && (() => {
           this.#sheet.shut(true);
           row.hide!();
-        } },
+        })) },
         ...(row.remove ? [{ id: "row-out", icon: "bin", ...TAKE_OUT, run: () => {
           this.#sheet.shut(true);
           row.remove!();

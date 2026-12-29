@@ -11,10 +11,13 @@ import { el } from "./dom.ts";
 import { covering, lacking } from "./lines.ts";
 import { passLine } from "./pass-line.ts";
 import { Pictures, type Pictured } from "./pictures.ts";
-import { placeEntries, type RowPlace } from "./row-place.ts";
+import { hides, placeEntries, type RowPlace } from "./row-place.ts";
 import { settingField, settingFrom, settingText, settingWords } from "./setting-field.ts";
 import { putEntries } from "./sheet.ts";
 import { whyNone } from "./why-none.ts";
+
+/** What takes a decoder's analysis off. */
+export const takesOff = (label: string) => ({ label: "Take it off", title: `Take off ${label}, and every decoder that reads it` });
 
 export interface DecoderFormHost {
   /** The analyses as bound, the aliases, and each pass's progress, as last told. */
@@ -29,6 +32,8 @@ export interface DecoderFormHost {
   window(): readonly [number, number];
   /** Where analysis `k`'s row stands among the others. */
   place(k: number): RowPlace | null;
+  /** Takes analysis `k`'s row away. There is always another: the last channel can't be hidden. */
+  hide(k: number): void;
   fail(e: unknown): void;
 }
 
@@ -291,7 +296,8 @@ export class DecoderForm {
       const own = el("div", "entries");
       putEntries(own, [[
         ...placeEntries(this.#host.place(k), () => this.draw()),
-        { id: "form-remove", icon: "bin", label: "Take it off", title: `Take off ${info.label}, and every decoder that reads it`, run: () => void this.#remove() },
+        { id: "form-hide", icon: "hide", ...hides(() => this.#host.hide(k)) },
+        { id: "form-remove", icon: "bin", ...takesOff(info.label), run: () => void this.#remove() },
       ]], () => {});
       out.push(own);
     } else out.push(this.#puts(ready));

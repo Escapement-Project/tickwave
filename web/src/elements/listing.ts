@@ -4,7 +4,7 @@
 import type { Analyses, AnalysisInfo } from "../decode/protocol.ts";
 import { LENGTHS_NAME } from "../render/lengths.ts";
 import type { ListRow, RowList } from "../render/listed.ts";
-import { rowsOf, topsOf, wiresOf, type OpenRows, type RowAnalysis, type Top, type ViewRow } from "../rows.ts";
+import { depthOf, rowsOf, topsOf, wiresOf, without, type OpenRows, type RowAnalysis, type Top, type ViewRow } from "../rows.ts";
 import type { RecordingInfo } from "../source.ts";
 
 /** The names column's width beside the rows, in a wide view and in a narrower one; under
@@ -36,8 +36,9 @@ export interface Listing {
   readonly lengths: ReadonlySet<number>;
   /** The groups whose rows are put away, by name: their heads stay. */
   readonly shut: ReadonlySet<string>;
-  /** The analyses open, by id. */
+  /** The analyses open, and those without a row, by id. */
   readonly open: ReadonlySet<string>;
+  readonly hidden: ReadonlySet<string>;
   /** The item a page cites, by its analysis's id and its row's first lane; `all` once the reader
    * has asked for the rest of its rows. */
   readonly cited: { readonly analysis: string; readonly lane: number; readonly all: boolean } | null;
@@ -79,23 +80,26 @@ export function listOf(from: Listing): Listed {
   const turn = analyses?.order ?? [];
   const names = info.channels.map((c) => c.name);
   const wires = decoders.map((a) => (a.reads === null ? wiresIn(a, analyses!, (name) => names.indexOf(name)) : []));
+  const citedAt = cited ? turn.findIndex((k) => decoders[k].id === cited.analysis) : -1;
+  // One whose item the page cites shows it.
+  const away = new Set(turn.flatMap((k, i) => (from.hidden.has(decoders[k].id) && i !== citedAt ? [i] : [])));
+  const read = without(turn.map((k): RowAnalysis => {
+    const a = decoders[k];
+    return { over: a.reads === null ? null : turn.indexOf(a.reads), wires: wires[k], bits: a.listed.map(([, , , bits]) => bits), lead: a.lead };
+  }), away);
   // A wire without a row of its own still holds its decoder's place.
-  const channels = [...new Set([...from.channels.keys(), ...wires.flat()])];
+  const channels = [...new Set([...from.channels.keys(), ...read.flatMap((a) => a.wires)])];
   const { order } = from;
   if (order) {
     const at = (c: number) => (order.includes(names[c]) ? order.indexOf(names[c]) : order.length);
     channels.sort((a, b) => at(a) - at(b));
   }
   const placeOf = new Map(channels.map((c, i) => [c, i]));
-  const table = turn.map((k): RowAnalysis => {
-    const a = decoders[k];
-    return { over: a.reads === null ? null : turn.indexOf(a.reads), wires: wires[k].map((w) => placeOf.get(w)!), bits: a.listed.map(([, , , bits]) => bits), lead: a.lead };
-  });
+  const table = read.map((a): RowAnalysis => ({ ...a, wires: a.wires.map((w) => placeOf.get(w)!) }));
   const all = topsOf(channels.length, table);
   const isKept = (top: Top) => wiresOf(top, table).some((w) => from.kept.has(names[channels[w]]));
   const kept = from.kept.size > 0 ? all.filter(isKept) : [];
   const tops = kept.length > 0 ? [...kept, ...all.filter((top) => !kept.includes(top))] : all;
-  const citedAt = cited ? turn.findIndex((k) => decoders[k].id === cited.analysis) : -1;
   const row = citedAt < 0 ? -1 : decoders[turn[citedAt]].listed.findIndex(([lane]) => lane === cited!.lane);
   const hidden = new Set(channels.flatMap((c, i) => (from.channels.has(c) ? [] : [i])));
   const open: OpenRows = {
@@ -105,6 +109,7 @@ export function listOf(from: Listing): Listed {
     cited: row >= 0 && !cited!.all ? { analysis: citedAt, row } : null,
   };
   const rowsIn = (top: Top, open: OpenRows) => rowsOf(top, table, open).map((r) => named(r, channels, turn));
+  const depths = new Map(turn.map((k, i) => [k, depthOf(table, i)]));
   const groupOf = (top: Top) => from.groups.get(channels[wiresOf(top, table)[0]]);
   const rows = tops.flatMap((top, of): ListRow[] => {
     if (from.shut.has(groupOf(top) ?? "")) return [];
@@ -112,7 +117,7 @@ export function listOf(from: Listing): Listed {
     const citing = "group" in top && top.group.includes(citedAt) && row >= 0;
     if (citing && cited!.all) own.push({ kind: "more", analyses: [], wires: [] });
     return own.flatMap((r) => {
-      const line = listed(from, r, { of, top, own, reads: wires, citing: citing ? turn[citedAt] : -1, flat: open.cited !== null && citing });
+      const line = listed(from, r, { of, top, own, reads: wires, depths, alone: "group" in top && top.group.length === 1 && !table[top.group[0]].shares, citing: citing ? turn[citedAt] : -1, flat: open.cited !== null && citing });
       return "channel" in r && from.lengths.has(r.channel) ? [line, { ...line, row: { kind: "lengths", of: r.channel }, name: "", beside: LENGTHS_NAME }] : [line];
     });
   });
@@ -150,13 +155,17 @@ interface Among {
   readonly own: readonly ViewRow[];
   /** The wires each analysis reads itself, by the analysis. */
   readonly reads: readonly (readonly number[])[];
+  /** How many each stands on, by the analysis. */
+  readonly depths: ReadonlyMap<number, number>;
+  /** Whether the one analysis there folds its wires away under it. */
+  readonly alone: boolean;
   /** The analysis whose item a page cites among them, or -1; `flat` while only that one shows. */
   readonly citing: number;
   readonly flat: boolean;
 }
 
 /** What `row`'s name says, and what stands beside it. */
-function listed(from: Listing, row: ViewRow, { of, top, own, reads, citing, flat }: Among): ListRow {
+function listed(from: Listing, row: ViewRow, { of, top, own, reads, depths, alone, citing, flat }: Among): ListRow {
   const decoders = from.analyses?.analyses ?? [];
   const inTree = own.length > 1 && "group" in top;
   const base = { row, of, beside: "", depth: inTree ? 0 : null, folds: false, place: null };
@@ -167,22 +176,16 @@ function listed(from: Listing, row: ViewRow, { of, top, own, reads, citing, flat
     return { ...base, name: `${count} more`, beside: [...row.wires.map(from.shown), ...row.analyses.map((k) => decoders[k].label)].join(", "), folds: true };
   }
   const a = decoders[row.analysis];
-  const depth = inTree ? depthOf(decoders, row.analysis, flat) : null;
+  // None where those it stands on are left out of its rows.
+  const depth = inTree ? (flat ? 0 : depths.get(row.analysis)!) : null;
   if (row.kind === "bits") return { ...base, depth, name: a.bits[row.bits][0], place: { lane: a.lanes + row.bits, lanes: 1, bits: row.bits } };
   const [lane, lanes, name] = a.listed[row.row];
   const place = { lane, lanes, bits: null };
   if (row.kind === "track") return { ...base, depth, name: name ?? a.label, place };
-  const lone = "group" in top && top.group.length === 1;
   const inside = a.listed.length > 1 || a.listed.some(([, , , bits]) => bits !== null);
   const wiresShow = own.some((r) => r.kind === "wire");
   const shut = !from.open.has(a.id) && row.analysis !== citing;
   const under = a.reads === null ? (wiresShow ? "" : reads[row.analysis].map(from.shown).join(" ")) : `on ${decoders[a.reads].label}`;
-  return { ...base, depth, name: a.label, beside: shut ? under : (name ?? ""), folds: row.analysis !== citing && (inside || (lone && !from.wires)), place };
+  return { ...base, depth, name: a.label, beside: shut ? under : (name ?? ""), folds: row.analysis !== citing && (inside || (alone && !from.wires)), place };
 }
 
-/** How many analyses `a` stands on, or none where they are left out of its rows. */
-function depthOf(analyses: readonly AnalysisInfo[], a: number, flat: boolean): number {
-  let depth = 0;
-  for (let under = analyses[a].reads; !flat && under !== null; under = analyses[under].reads) depth++;
-  return depth;
-}

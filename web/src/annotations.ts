@@ -17,6 +17,8 @@ export interface StoredView {
    * none, each an analysis's id and the kind's name. None where a reader doesn't give them. */
   readonly expected?: readonly string[];
   readonly expected_kinds?: readonly (readonly [string, string])[];
+  /** The decoders without a row, by their ids. None where a reader doesn't give them. */
+  readonly hidden_decoders?: readonly string[];
 }
 
 /** An overlay a sidecar declares (ANNOTATIONS.md, "Overlays"): its traces' channels by name, as

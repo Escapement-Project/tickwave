@@ -299,7 +299,7 @@ test("a right click between A and B has a menu of the stretch and of the row, wh
   const items = menu.getByRole("menuitem");
   await ask(1100);
   await expect(menu.locator(".of")).toHaveText("CLK");
-  await expect(items).toHaveText(["A row of how long each pulse lasts", "Hide it"]);
+  await expect(items).toHaveText(["A row of how long each pulse lasts", "Move up", "Move down", "Keep it at the top", "Hide it"]);
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await ask(1400);

@@ -37,6 +37,8 @@ export class DecoderSheet {
   readonly #sheet: Sheet;
   readonly #title = el("h2", null);
   readonly #body = el("div", "body");
+  /** Makes a change: answered once it is made or refused. */
+  readonly change: DecodersHost["change"];
   readonly #list: AddList;
   readonly #cited = el("div", null);
   #form: DecoderForm | null = null;
@@ -45,7 +47,7 @@ export class DecoderSheet {
   readonly #yours = new WeakMap<object, Map<string, Record<string, unknown>>>();
 
   constructor(host: DecodersHost) {
-    this.#host = host;
+    [this.#host, this.change] = [host, host.change];
     const said = { role: "dialog", part: "decoder-dialog", tabindex: "-1" };
     for (const [name, value] of Object.entries(said)) this.el.setAttribute(name, value);
     this.el.hidden = true;

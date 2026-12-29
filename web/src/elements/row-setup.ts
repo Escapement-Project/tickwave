@@ -6,7 +6,8 @@ import { loadDecoders, rank } from "../decode/client.ts";
 import type { Plot } from "../render/plot.ts";
 import type { Channel } from "../source.ts";
 import type { Loaded } from "./base.ts";
-import { ChannelForm, ONLY_ROW, TAKE_OUT, fitWords, lengthsWords, type ChannelRow } from "./channel-form.ts";
+import { ChannelForm, TAKE_OUT, fitWords, lengthsWords, type ChannelRow } from "./channel-form.ts";
+import { takesOff } from "./decoder-form.ts";
 import { DecoderSheet } from "./decoders.ts";
 import type { Decoding } from "./decoding.ts";
 import { el } from "./dom.ts";
@@ -14,7 +15,8 @@ import type { Hidden } from "./hidden.ts";
 import { icon } from "./icons.ts";
 import type { LengthRows } from "./length-rows.ts";
 import type { MenuItem } from "./menu.ts";
-import type { RowsList } from "./rows-list.ts";
+import { hides, placeEntries } from "./row-place.ts";
+import { foldWords, type RowsList } from "./rows-list.ts";
 import type { Sharing } from "./sharing.ts";
 import type { Entry } from "./sheet.ts";
 
@@ -22,7 +24,9 @@ export interface RowSetupHost {
   readonly root: ShadowRoot;
   readonly plot: Plot;
   readonly rows: RowsList;
+  /** The channels without a row, by name, and the decoders, by id. */
   readonly hidden: Hidden;
+  readonly hiddenDecoders: Hidden;
   readonly lengths: LengthRows;
   readonly sharing: Sharing;
   readonly decoding: Decoding;
@@ -37,6 +41,9 @@ export interface RowSetupHost {
   /** What lays every rise of channel `c` over the others, or every fall where the edge nearest the
    * plot's `x` is one; null for nothing. */
   lay(c: number, x: number | null): MenuItem | null;
+  /** Whether the list of what analysis `id` found is in sight, and a press on its entry. */
+  listed(id: string): boolean;
+  pressList(id: string): void;
   fail(e: unknown): void;
 }
 
@@ -60,25 +67,42 @@ export class RowSetup {
 
   constructor(host: RowSetupHost) {
     this.#host = host;
-    const { plot, decoding, rows, hidden } = host;
+    const { plot, decoding, rows, hidden, hiddenDecoders } = host;
     const pictured = () => {
       const l = host.loaded();
       return l && plot.palette && { source: l.source, info: l.info, palette: plot.palette };
     };
     this.decoders = new DecoderSheet({
       decoding: () => ({ analyses: decoding.decode?.analyses ?? null, aliases: decoding.decode?.aliases ?? null, progress: decoding.decode?.progress ?? [] }),
-      change: (c) => decoding.readerChange((d) => d.change(c)),
+      change: async (c) => {
+        const ids = () => new Set(decoding.decode?.analyses?.analyses.map((a) => a.id));
+        const was = ids();
+        await decoding.readerChange((d) => d.change(c));
+        // One put on has its row, and one taken off leaves nothing hidden for the next of its id.
+        const now = ids();
+        const other = [...was, ...now].filter((id) => was.has(id) !== now.has(id));
+        if (other.length > 0) hiddenDecoders.show(...other);
+      },
       cannot: () => decoding.cannot,
       rank,
       load: loadDecoders,
       names: () => plot.shownNames,
       hidden: () => hidden.names,
       show: (...names) => hidden.show(...names),
+      hiddenDecoders: () => {
+        const ids = hiddenDecoders.names;
+        return decoding.decode?.analyses?.analyses.filter((a) => ids.includes(a.id)) ?? [];
+      },
+      showDecoder: (id) => hiddenDecoders.show(id),
       more: () => this.page?.entries(this.addRow) ?? [],
       tabled: (id) => decoding.decode?.tabled.has(id) === true,
       pictured,
       window: () => [Math.floor(plot.target.start), Math.ceil(plot.target.end)],
       place: (k) => rows.placeOf({ analysis: k }),
+      hide: (k) => {
+        this.decoders.close();
+        hiddenDecoders.hide(decoding.decode!.analyses!.analyses[k].id);
+      },
       recording: () => host.loaded()?.source ?? null,
       fail: (e) => host.fail(e),
     });
@@ -145,8 +169,29 @@ export class RowSetup {
     };
   }
 
-  /** What a right click on row `row` of the plot at its `x` has, under the row's name. */
-  menuOf(row: number, x: number): readonly MenuItem[] {
+  /** What the row of analysis `k` has, under its name. */
+  menuOfDecoder(k: number): readonly MenuItem[] {
+    const { decoding, rows, hiddenDecoders, listed, pressList } = this.#host;
+    const { id, label } = decoding.decode!.analyses!.analyses[k];
+    const fold = rows.foldOf(k);
+    return [
+      { label: "Settings…", of: label, run: () => this.decoders.openEdit(k, () => rows.nameOf(k)) },
+      ...(fold ? [{ label: foldWords(fold.open), run: () => fold.turn() }] : []),
+      { label: listed(id) ? "Shut its list" : "List what it found", run: () => pressList(id) },
+      ...placeEntries(rows.placeOf({ analysis: k }), () => {}),
+      hides(() => hiddenDecoders.hide(id)),
+      { ...takesOff(label), run: () => void this.decoders.change({ remove: id }) },
+    ];
+  }
+
+  /** What the row of channel `c` has, asked for at its name. */
+  menuOfChannel(c: number): readonly MenuItem[] {
+    const at = this.#rowAt(c);
+    return at < 0 ? [] : this.menuOf(at, null);
+  }
+
+  /** What a right click on row `row` of the plot at its `x`, null for its name, has under that. */
+  menuOf(row: number, x: number | null): readonly MenuItem[] {
     const { index } = this.#host.plot.layout!.rows[row].track;
     const r = this.#rowOf(index);
     if (!r) return [];
@@ -160,7 +205,8 @@ export class RowSetup {
     items.push(...r.shares.map(({ label, run }) => ({ label, run })));
     const lay = this.#host.lay(index, x);
     if (lay) items.push(lay);
-    if (rename === null) items.push({ label: "Hide it", title: "+ Row brings it back", disabled: hide === null, why: ONLY_ROW, run: () => hide!() });
+    items.push(...placeEntries(r.place, () => {}));
+    if (rename === null) items.push(hides(hide));
     if (r.remove) items.push({ ...TAKE_OUT, run: r.remove });
     return items.map((item, i) => (i === 0 ? { ...item, of: r.name } : item));
   }

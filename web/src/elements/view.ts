@@ -357,6 +357,12 @@ export class TickwaveView extends TickwaveElement {
     stored: () => this.#leftOut(),
     changed: (shown) => this.#hiddenChanged(shown),
   });
+  /** The decoders with no row, by id. */
+  readonly #hiddenDecoders = new Hidden({
+    all: () => this.#decoding.decode?.analyses?.analyses.map((a) => a.id) ?? [],
+    stored: () => this.#loaded?.annotations.declared.view?.hidden_decoders ?? [],
+    changed: () => this.#layout(true),
+  });
   /** The box the pointer is on. */
   #hoverBox: Box | null = null;
   /** The column a crowded track counts under the pointer, which a click zooms in on: its analysis,
@@ -471,6 +477,7 @@ export class TickwaveView extends TickwaveElement {
       added: (id) => this.#tools?.writer.added(id) === true,
       stretch: () => this.#stretch(),
       row: (row, x) => this.#tools?.setup.menuOf(row, x) ?? [],
+      decoder: (k) => this.#tools?.setup.menuOfDecoder(k) ?? [],
       lay: ({ analysis, key }) => {
         const of = this.#decoding.decode?.analyses?.analyses[analysis];
         return (of && this.#tools?.offer.item({ by: "decoded", analysis: of.id, kind: of.kinds[key.kind] })) ?? null;
@@ -530,7 +537,11 @@ export class TickwaveView extends TickwaveElement {
       open: () => this.open,
       hoverColumn: () => this.#hoverColumn,
       layout: (force) => this.#layout(force),
-      cite: (id, lane) => this.#rows.cite(id, lane),
+      cite: (id, lane) => {
+        if (!this.#article) this.#asked(id);
+        this.#rows.cite(id, lane);
+      },
+      asked: (id) => this.#asked(id),
       reach: (id, lane) => this.#scrolling(() => this.#rows.reach(id, lane)),
       viewChanged: () => this.#viewChanged(),
       clamped: (w) => this.#clamped(w),
@@ -590,6 +601,11 @@ export class TickwaveView extends TickwaveElement {
         if ("analysis" in row) setup?.decoders.openEdit(row.analysis, opener);
         else setup?.openChannel(row.channel, opener);
       },
+      menu: (row, at, back) => {
+        const setup = this.#tools?.setup;
+        return setup !== undefined && this.#menus.ofRow("analysis" in row ? setup.menuOfDecoder(row.analysis) : setup.menuOfChannel(row.channel), at, back);
+      },
+      hidden: () => new Set(this.#hiddenDecoders.names),
       lengths: () => this.#lengths,
       sharing: this.#sharing,
       head: this.#head,
@@ -1307,6 +1323,11 @@ export class TickwaveView extends TickwaveElement {
     return l.info.channels.map((c) => c.name).filter((name) => !stored.includes(name));
   }
 
+  /** A link or the page asks for an item of decoder `id`, which has its row then. */
+  #asked(id: string): void {
+    if (this.#hiddenDecoders.has(id)) this.#hiddenDecoders.show(id);
+  }
+
   /** Other channels have rows, `shown` the last of them that came back: in sight. */
   #hiddenChanged(shown: string | null): void {
     this.update();
@@ -1471,7 +1492,7 @@ export class TickwaveView extends TickwaveElement {
     if (!l) return;
     this.#renderSummary();
     this.#labelPlot();
-    if (l.src.href !== this.#shownSrc) this.#hidden.forget();
+    if (l.src.href !== this.#shownSrc) for (const of of [this.#hidden, this.#hiddenDecoders]) of.forget();
     const opened = channelIndices(l.info, this.#channelsOpened(l.annotations.declared.view));
     for (const m of opened.missing) this.fail(new Error(`no channel ${m}`));
     const added = channelIndices(l.info, this.#hidden.back).indices;
@@ -2523,6 +2544,7 @@ export class TickwaveView extends TickwaveElement {
       channels: this.getAttribute("channels"),
       persistence: this.persistence,
       ...this.#hidden.stand,
+      decoders: this.#hiddenDecoders.stand,
       ...this.#rows.stand,
       lengths: this.#lengths.stand,
       heights: [...heights],
@@ -2536,7 +2558,7 @@ export class TickwaveView extends TickwaveElement {
     const stored = this.#loaded?.annotations.declared.view;
     const [first, last] = [stored?.start ?? this.#start(), stored?.end ?? this.#extent()];
     const window = first <= this.#start() && last >= this.#extent() ? null : this.#clamped({ start: first, end: last });
-    return { window, channels: null, persistence: null, shown: [], hid: [], open: [], order: null, kept: [], lengths: [], heights: [], overlays: [], ranges: [], mine: false };
+    return { window, channels: null, persistence: null, shown: [], hid: [], decoders: { shown: [], hid: [] }, open: [], order: null, kept: [], lengths: [], heights: [], overlays: [], ranges: [], mine: false };
   }
 
   /** How the view is to stand once its recording is in. */
@@ -2554,7 +2576,7 @@ export class TickwaveView extends TickwaveElement {
     const { mine } = this.#standNow();
     this.reflect("channels", to.channels);
     this.persistence = to.persistence;
-    this.#hidden.stand = to;
+    [this.#hidden.stand, this.#hiddenDecoders.stand] = [to, to.decoders];
     this.update();
     const put = <V>(map: Map<number, V>, of: readonly (readonly [number, V])[]) => {
       map.clear();
@@ -2718,6 +2740,7 @@ export class TickwaveView extends TickwaveElement {
       plot: this.#plot,
       rows: this.#rows,
       hidden: this.#hidden,
+      hiddenDecoders: this.#hiddenDecoders,
       lengths: this.#lengths,
       sharing: this.#sharing,
       decoding: this.#decoding,
@@ -2727,6 +2750,8 @@ export class TickwaveView extends TickwaveElement {
       zoomed: (row) => (this.#valuesFit || !this.#plot.rowTraces(row) ? null : this.#zoomedIn(row) !== null),
       fit: (row, on) => (on ? this.#fitScale(row) : this.#setRanges(row, null)),
       lay: (c, x) => this.#layChannel(c, x),
+      listed: (id) => shelf.inSight(`decoder ${id}`),
+      pressList: (id) => shelf.press(`decoder ${id}`),
       fail: (e) => this.fail(e),
     });
     const pictured: LayPicturesHost = {
@@ -2873,7 +2898,7 @@ export class TickwaveView extends TickwaveElement {
     return {
       decode: () => this.#decoding.decode,
       go: (at) => void this.#decoding.select(at, true),
-      follow: (citation) => (this.#decoding.selectedItem = citation),
+      follow: (citation) => this.#decoding.follow(citation),
       frame: () => (this.#under.noted ? void this.show(this.#plot.focus!) : this.#decoding.frameSelected()),
       bring: (start, end) => void this.#decoding.bringIntoView(start, end),
       light: (stretch) => this.#decoding.light(stretch),

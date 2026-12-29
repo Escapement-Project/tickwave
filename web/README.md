@@ -1301,9 +1301,17 @@ other `channels`, and an open or shut decoder keeps its place.
 
 A channel's name opens what the row has: the whole of the channel drawn small, with its least and
 greatest value or its edges, and entries to fit its values to the window, move it, keep it at the top
-and hide it. A right click on the row has the first and the last of those too. `+ Row` brings back
+and hide it. A right click on the name or the row has those entries too. `+ Row` brings back
 what's hidden. Hiding changes neither `channels` nor the recording. While the view shapes, the name is
 the page's (`shaping`).
+
+A right click on a decoder's name, or on its row where no item is, has a menu of its own: its dialog,
+its wires and rows, its list, where its row stands, hiding it, and taking it off with what reads it. So
+have a long press and the menu key, for a channel too. A hidden decoder goes on decoding, and no row but
+its own goes: its wires keep theirs, or get them back where they were folded away under it. Its items
+stay in the lists and in Find, and one the reader selects there leaves it hidden. One that the page asks
+for, by `show()`, `reveal()` or `selectedItem`, gives it its row again. A sidecar's `[view]` can open a
+recording with decoders hidden, by `hidden_decoders`.
 
 The time axis and the annotations stay in sight while the rows scroll, in the view or with the page.
 So do the rows kept at the top, which stand first. Where they'd take more than 60 % of the height the
@@ -1864,8 +1872,8 @@ goes to its first control, and as it closes, back to what opened it. Escape, its
 else, or what opened it pressed again closes it.
 
 To add a row, the dialog opens on a list of what can be added, filtered as the reader types: first
-the channels that are hidden, each and all of them, a pick bringing its row back at once, then a
-decoder reading the recording's channels, a decoder that reads an analysis already there, and a
+what is hidden, each channel and decoder and all of the channels, a pick bringing its row back at once,
+then a decoder reading the recording's channels, a decoder that reads an analysis already there, and a
 preset, which adds several decoders at once. Those that the recording's channels are named for come
 before the others. Beside a preset's name, the list says what it is: "a stack" where one of its
 decoders reads another, and otherwise how many it adds side by side, as "2 decoders" for a UART's

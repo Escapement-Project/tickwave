@@ -8,6 +8,7 @@ import { readAt } from "../prober.ts";
 import { sameKey } from "../render/decoded.ts";
 import { FOLD_X, GRIP_X, nameEnd, nameMiddle, nameX, type ListLine, type RowList } from "../render/listed.ts";
 import type { Plot, Row } from "../render/plot.ts";
+import { asksForMenu, placeAt, type Point } from "./menu.ts";
 import type { RecordingInfo } from "../source.ts";
 import type { Analyses, ItemKey } from "../decode/protocol.ts";
 import { DRAG_PX } from "./base.ts";
@@ -55,6 +56,8 @@ export const ROWS_CSS = `.row-name { position: absolute; left: 0; width: 100%; h
 .joining { position: absolute; left: 0; right: 0; box-sizing: border-box; border: 2px dashed var(--ink, CanvasText); border-radius: 4px; pointer-events: none; }
 ${TRACE_NAMES_CSS}`;
 
+export const foldWords = (open: boolean) => (open ? "Fold into one row" : "Show its wires and rows");
+
 /** What the rows ask of their view. */
 export interface RowsHost {
   readonly plot: Plot;
@@ -78,6 +81,11 @@ export interface RowsHost {
   ordered(channel: number): void;
   /** Drops down what sets up analysis `k`, or the channel, at `opener`, the name in its row. */
   edit(row: { readonly analysis: number } | { readonly channel: number }, opener: () => HTMLElement): void;
+  /** Opens the menu of such a row at a place on screen, `back` giving the focus back; false where it has
+   * none. */
+  menu(row: { readonly analysis: number } | { readonly channel: number }, at: Point, back: () => void): boolean;
+  /** The decoders without a row, by their ids. */
+  hidden(): ReadonlySet<string>;
   /** The rows of how long each pulse lasts. */
   lengths(): LengthRows;
   /** Which analog channels share a row. */
@@ -194,6 +202,7 @@ export class RowsList {
       lengths: this.#host.lengths().channels,
       shut: this.#host.capture()?.shut ?? new Set(),
       open: this.#open,
+      hidden: this.#host.hidden(),
       cited: this.#cited,
       wires: this.#host.article() || own != null,
       given: own?.wider ?? null,
@@ -221,9 +230,9 @@ export class RowsList {
   }
 
   /** Has analysis `id`'s row at `lane` shown, where it isn't: an item there was selected. In place of
-   * a cited item's, where the rest is left out for that. */
+   * a cited item's, where the rest is left out for that. One that is hidden stays so. */
   reach(id: string, lane: number): void {
-    if (!this.#host.plot.layout || !this.#host.analyses()?.analyses.some((a) => a.id === id)) return;
+    if (!this.#host.plot.layout || this.#host.hidden().has(id) || !this.#host.analyses()?.analyses.some((a) => a.id === id)) return;
     if (!this.#lineOf(id, lane)) {
       if (this.#cited && !this.#cited.all) this.#cited = { analysis: id, lane, all: false };
       else this.#open.add(id);
@@ -459,7 +468,7 @@ export class RowsList {
     fold.setAttribute("aria-expanded", String(open));
     const what = row.kind === "more" ? "Every row" : `The rows of ${line.name}`;
     fold.setAttribute("aria-label", what);
-    fold.title = open ? "Fold into one row" : row.kind === "more" ? "Show them all" : "Show its wires and rows";
+    fold.title = row.kind === "more" && !open ? "Show them all" : foldWords(open);
     const end = nameEnd(line, list, width, 0);
     const article = this.#host.article();
     const sets = !article && (row.kind === "decoder" || (own && this.#host.capture()?.own == null));
@@ -535,13 +544,31 @@ export class RowsList {
       });
     }
     fold.addEventListener("click", () => this.#fold(cell.line));
+    const opener = () => this.#cells.get(cell.line.id)?.button ?? plotBox;
+    asksForMenu(button, (at) => {
+      const { row } = cell.line;
+      return row.kind !== "more" && ("analysis" in row || "channel" in row) && this.#host.menu(row, at ?? placeAt(button), () => opener().focus({ preventScroll: true }));
+    });
     button.addEventListener("click", () => {
       const { row } = cell.line;
       if (row.kind === "more") this.#fold(cell.line);
-      else if ("analysis" in row || "channel" in row) this.#host.edit(row, () => this.#cells.get(cell.line.id)?.button ?? plotBox);
+      else if ("analysis" in row || "channel" in row) this.#host.edit(row, opener);
     });
     if (grip) this.#drags(cell, grip);
     return cell;
+  }
+
+  /** The name of analysis `k`'s row, which its sheet drops down at. */
+  nameOf(k: number): HTMLElement {
+    const at = (cell: Cell) => cell.line.row.kind === "decoder" && cell.line.row.analysis === k;
+    return [...this.#cells.values()].find(at)?.button ?? this.#host.plotBox;
+  }
+
+  /** Whether analysis `k` shows its wires and rows, and what turns that; null where it has one row alone. */
+  foldOf(k: number): { readonly open: boolean; turn(): void } | null {
+    const line = this.#host.plot.layout?.lines.find((l) => l.row.kind === "decoder" && l.row.analysis === k);
+    if (!line?.folds) return null;
+    return { open: this.#open.has(this.#host.analyses()!.analyses[k].id), turn: () => this.#fold(line) };
   }
 
   /** Opens or shuts what `line` stands for. Its row stays where it is on screen, and where that is

@@ -1,9 +1,9 @@
-// What `+ Row` drops down: a list, filtered as the reader types, of the hidden channels and of the
-// decoders and presets, those first that the recording's channels are named for; and under it the
+// What `+ Row` drops down: a list, filtered as the reader types, of what is hidden and of the decoders
+// and presets, those first that the recording's channels are named for; and under it the
 // rows that come from elsewhere: those the page makes, and a decoder from a module.
 
 import type { Analysis } from "../annotations.ts";
-import type { Analyses, Ranked, SettingInfo } from "../decode/protocol.ts";
+import type { Analyses, AnalysisInfo, Ranked, SettingInfo } from "../decode/protocol.ts";
 import { el, keep } from "./dom.ts";
 import { decoderIcon, icon, type IconName } from "./icons.ts";
 import { putEntries, type Entry } from "./sheet.ts";
@@ -22,6 +22,9 @@ export interface AddListHost {
   /** The channels that have no row now, by their recorded names, and giving one its row back. */
   hidden(): readonly string[];
   show(...channels: readonly string[]): void;
+  /** The decoders that have none, and giving one its row back. */
+  hiddenDecoders(): readonly AnalysisInfo[];
+  showDecoder(id: string): void;
   /** The rows the page can add. */
   more(): readonly Entry[];
 }
@@ -35,8 +38,8 @@ export interface Addable {
   readonly hint?: string;
   readonly tables: readonly Analysis[];
   readonly settings: readonly (readonly SettingInfo[])[];
-  /** The hidden channels it brings back, in place of a form. */
-  readonly channels?: readonly string[];
+  /** Brings back what is hidden, in place of a form. */
+  readonly back?: () => void;
 }
 
 /** A choice in the list: what it adds, and the characters of its words the filter matched. */
@@ -119,8 +122,9 @@ export class AddList {
     const names = this.#host.names();
     const none = { tables: [], settings: [] };
     const channels = this.#host.hidden();
-    const hidden = channels.map((c): Addable => ({ id: `channel ${c}`, icon: "wave", label: names.get(c) ?? c, hint: "hidden now", channels: [c], ...none }));
-    if (channels.length > 1) hidden.unshift({ id: "channels", icon: "wave", label: `All ${channels.length} hidden channels`, channels, ...none });
+    const hidden = channels.map((c): Addable => ({ id: `channel ${c}`, icon: "wave", label: names.get(c) ?? c, hint: "hidden now", back: () => this.#host.show(c), ...none }));
+    if (channels.length > 1) hidden.unshift({ id: "channels", icon: "wave", label: `All ${channels.length} hidden channels`, back: () => this.#host.show(...channels), ...none });
+    hidden.push(...this.#host.hiddenDecoders().map((a): Addable => ({ id: `decoder ${a.id}`, icon: decoderIcon(a.decoder, a.reads !== null), label: a.label, hint: "hidden now", back: () => this.#host.showDecoder(a.id), ...none })));
     const offers = (this.#offered?.add ?? []).map((o): Addable => {
       const reads = Object.values(o.tables[0].inputs).some((i) => typeof i !== "string");
       return { id: o.says, icon: o.tables.length > 1 ? "stack" : decoderIcon(o.tables[0].decoder, reads), label: o.says, hint: o.hint ?? undefined, tables: o.tables, settings: o.settings };
@@ -215,9 +219,9 @@ export class AddList {
   #take(i: number): void {
     const add = this.#shown[i]?.add;
     if (!add || !this.el.isConnected) return;
-    if (add.channels) {
+    if (add.back) {
       this.#shut();
-      return this.#host.show(...add.channels);
+      return add.back();
     }
     recent.splice(0, recent.length, add.id, ...recent.filter((id) => id !== add.id).slice(0, RECENT_AT_MOST - 1));
     this.#pick(add);
