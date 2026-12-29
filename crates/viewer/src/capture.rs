@@ -1,7 +1,7 @@
 mod add_row;
 mod annotating;
 mod beside;
-mod channels;
+pub mod body;
 mod decoding;
 mod folding;
 mod followed;
@@ -13,7 +13,6 @@ mod measures;
 mod navigating;
 mod noted;
 mod off;
-pub mod panel;
 mod readout;
 pub mod right_click;
 mod rows;
@@ -83,7 +82,6 @@ use crate::picture::Picture;
 use crate::preferences::Held;
 use crate::said::{Listed, Said};
 use crate::settings::Settings;
-use crate::side::MARGIN;
 use crate::sidecar::Sidecar;
 use crate::source::{Hand, Loaded, Source};
 
@@ -91,8 +89,6 @@ use crate::source::{Hand, Loaded, Source};
 /// still loading: the web's `STALL_MS`.
 pub const STALL: f64 = 5.0;
 pub const STILL_LOADING: &str = "Still loading after 5 s.";
-/// The least of the rows that a panel under the plot leaves in sight.
-const ROWS_LEAST: f32 = 160.0;
 
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
@@ -112,8 +108,6 @@ pub struct Capture {
     /// The windows the plot has shown.
     trail: Trail,
     cursors: Cursors,
-    /// The channels' panel is open.
-    pub channels_open: bool,
     /// How tall what stands under the rows is, as last drawn, and the button there.
     under_rows: f32,
     adds_from: Option<egui::Response>,
@@ -125,10 +119,6 @@ pub struct Capture {
     scroll: Option<f32>,
     reveal: Option<Reveal>,
     revealed: Option<Revealed>,
-    /// The focus was in the panel as the last frame ended.
-    in_panel: bool,
-    /// The least height a panel under the plot leaves it, as last drawn.
-    keeps: f32,
     right_click: RightClick,
     timebase: Ratio,
     cursor_step: Ratio,
@@ -199,8 +189,6 @@ impl Opened {
 
 /// What `Capture::show` drew.
 struct Drawn {
-    /// The graph, where there is one.
-    plot: Option<egui::Response>,
     shown: Shown,
     /// What takes the focus from the shelf.
     focus: egui::Id,
@@ -441,7 +429,6 @@ impl Capture {
             state,
             trail: Trail::default(),
             cursors: Cursors::default(),
-            channels_open: false,
             under_rows: add_row::TALL,
             adds_from: None,
             corner: None,
@@ -450,8 +437,6 @@ impl Capture {
             scroll: None,
             reveal: None,
             revealed: None,
-            in_panel: false,
-            keeps: ROWS_LEAST,
             right_click: RightClick::default(),
             timebase,
             cursor_step,
@@ -1244,10 +1229,9 @@ impl Capture {
         }
     }
 
-    /// Has the panel and the shelf as `shown` was left with them, its decoders opened, and the
+    /// Has the shelf as `shown` was left with it, its decoders opened, and the
     /// errors expected that were there, as it gives this capture its place.
     pub fn carry_view(&mut self, shown: &Capture) {
-        self.channels_open = shown.channels_open;
         self.shelf.carry(&shown.shelf);
         self.decoding.open(shown.decoding.opened().to_vec());
         self.decoding.expect(shown.decoding.expected().to_vec());
@@ -1447,14 +1431,12 @@ impl Capture {
             let across = at.x_range();
             self.corner.get_or_insert_with(|| Beside::alone(at));
             return Drawn {
-                plot: None,
                 shown: Shown::new(window, across.min..across.max),
                 focus: self.no_rows(ui, palette),
             };
         }
         let folded = self.folding.shown().is_some();
         let view = ui.available_height().max(0.0);
-        let around = MARGIN;
         let ground = ui.painter().add(egui::Shape::Noop);
         // The graph takes the wheel over its plot for time, unless the reader has it scroll the rows;
         // over the names column it does that (`scroll_rows`), and so does the scrollbar.
@@ -1470,7 +1452,7 @@ impl Capture {
         let height = (view + covered - adds).max(0.0);
         let plot = area.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            let (response, shown) = self.graph(ui, palette, (height, around + adds), press);
+            let (response, shown) = self.graph(ui, palette, height, press);
             if let Some(shown) = &shown {
                 self.fields_at_rows(ui, palette, (&response, shown), idle);
             }
@@ -1512,16 +1494,15 @@ impl Capture {
         Drawn {
             focus: response.id,
             shown: shown.unwrap_or_else(|| Shown::new(window(), across.min..across.max)),
-            plot: Some(response),
         }
     }
 
-    /// The graph, `height` tall, with `around` points round it that aren't its own, and what it drew.
+    /// The graph, `height` tall, and what it drew.
     fn graph(
         &mut self,
         ui: &mut egui::Ui,
         palette: &Palette,
-        (height, around): (f32, f32),
+        height: f32,
         press: Option<egui::Key>,
     ) -> (egui::Response, Option<Shown>) {
         let away = self.rows.take_out(&self.left_out());
@@ -1583,7 +1564,6 @@ impl Capture {
             }
         }
         graph = graph.writing(written);
-        self.keeps = around + graph.round_rows(ui.ctx()) + ROWS_LEAST;
         let response = if let Some((decode, state)) = &mut self.decoding.decode {
             ui.add(graph.decoded(decode, state).shelved())
         } else {

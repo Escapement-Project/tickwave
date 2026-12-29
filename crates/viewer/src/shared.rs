@@ -18,7 +18,6 @@ use crate::jobs::{landed, start};
 use crate::left::{self, Memory, Wrote};
 use crate::recent::Recent;
 use crate::settings::{Settings, settings_problem};
-use crate::side;
 use crate::source::Item;
 use crate::tabs::TabId;
 
@@ -33,8 +32,8 @@ pub struct Shared {
     kept: Settings,
     /// The file they are kept in; without one they last until the window closes.
     file: Option<PathBuf>,
-    /// The size of the panel beside the capture.
-    pub size: side::Size,
+    /// How tall the shelf is, where the reader set it: one for every tab.
+    pub shelf: Option<f32>,
     /// The decoders any recording's tables may name: those built in, and those of the modules
     /// loaded since the window opened.
     pub registry: Arc<Registry>,
@@ -80,10 +79,9 @@ impl Shared {
         left: Memory,
         spools: PathBuf,
     ) -> Self {
-        let shelf = settings.shelf_height.map(|h| h as f32);
         Self {
             palettes: [Palette::from(&desktop::DAY), Palette::from(&desktop::NIGHT)],
-            size: side::Size::new(settings.panel_width as f32, shelf),
+            shelf: settings.shelf_height.map(|h| h as f32),
             kept: settings.clone(),
             file,
             settings,

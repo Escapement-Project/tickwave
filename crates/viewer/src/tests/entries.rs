@@ -135,7 +135,6 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
     let after_files = [
         "Add a recording to this one…",
         "Add a Logic 2 export to this one…",
-        "Channels",
         "Reset the view to how it was saved",
         "Save a picture of this window…",
         "Export as VCD or sigrok…",
@@ -266,7 +265,7 @@ fn a_sheet_taller_than_the_window_scrolls() {
         );
         went.push(on.label.clone());
     }
-    for entry in ["Open another…", "Channels", "Settings…"] {
+    for entry in ["Open another…", "Settings…"] {
         assert!(went.iter().any(|l| l == entry), "{entry} in {went:?}");
     }
 }

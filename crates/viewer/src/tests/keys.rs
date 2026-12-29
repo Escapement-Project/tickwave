@@ -17,7 +17,7 @@ use super::adding::showing;
 use super::converting::settled;
 use super::merging::merging;
 use super::*;
-use crate::keys::{ANYWHERE, APP, CHANNELS, FIELDS, HELP, TABS};
+use crate::keys::{ANYWHERE, APP, FIELDS, HELP, TABS};
 
 /// The app with one place's keys to try, the focus there.
 struct Scene {
@@ -207,7 +207,7 @@ impl Scene {
     /// The list A to B, lower than its rows, and narrower than its columns beside a note's card.
     fn measuring() -> Self {
         let mut scene = Self::recording("energy.tickwave", None);
-        scene.app.shared.size = crate::side::Size::new(crate::side::WIDTH, Some(180.0));
+        scene.app.shared.shelf = Some(180.0);
         let length = scene.capture().extent().unwrap().end;
         scene.capture().place_cursors([0, length - 1]);
         annotations(&mut scene.app, &scene.ctx);
@@ -503,7 +503,7 @@ fn scene(place: Place, press: Press) -> Scene {
         places::TEXT => {
             let mut scene = Scene::listing("uart");
             // Too low for all its lines.
-            scene.app.shared.size.shelf = Some(160.0);
+            scene.app.shared.shelf = Some(160.0);
             scene.click(a(Role::Button, "As text"));
             let mut scene = scene.at(any("Lines"));
             scene.press_key(Key::ArrowDown);
@@ -534,8 +534,7 @@ fn scene(place: Place, press: Press) -> Scene {
         }
         places::MENU => {
             let mut scene = swd();
-            scene.capture().channels_open = true;
-            scene.click(a(Role::CheckBox, "SWCLK"));
+            super::shaping::tick(&mut scene.app, &scene.ctx, &["SWCLK"]);
             let mut scene = scene.at(a(Role::Button, "+ Row"));
             scene.press_key(Key::Enter);
             scene.press_key(Key::ArrowDown);
@@ -560,11 +559,6 @@ fn scene(place: Place, press: Press) -> Scene {
             scene.send(event(crate::keys::ADDRESS));
             scene.send(Event::Text("nowhere".into()));
             scene
-        }
-        CHANNELS => {
-            let mut scene = swd();
-            scene.capture().channels_open = true;
-            scene.at(a(Role::CheckBox, "SWCLK"))
         }
         places::TIME => {
             let mut scene = swd().at(any("Plot."));

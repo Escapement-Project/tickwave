@@ -162,10 +162,6 @@ fn press(app: &mut App, ctx: &Context, label: &str) {
     click(app, ctx, at.center());
 }
 
-fn open_channels(app: &mut App) {
-    app.tab.capture.as_mut().unwrap().channels_open = true;
-}
-
 /// Opens `list` in the shelf.
 fn open_list(app: &mut App, list: List) {
     app.tab

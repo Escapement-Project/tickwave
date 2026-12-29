@@ -219,7 +219,7 @@ fn decoded_values_and_the_memory_are_as_the_reader_has_them() {
     until(&mut app, &ctx, "the decode", |app| {
         all(app) == Some(("SWD".into(), 32_003))
     });
-    let [swd, sessions] = capture(&mut app).decoders().0.try_into().unwrap();
+    let [swd, sessions] = capture(&mut app).decoders().try_into().unwrap();
     open_list(&mut app, List::Decoder(sessions));
     after(&mut app, &ctx, WIDE, vec![vec![]]);
     assert_eq!(all(&app).unwrap().0, "SWD sessions");

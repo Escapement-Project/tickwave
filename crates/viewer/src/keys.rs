@@ -10,7 +10,6 @@ pub const ANYWHERE: Place = Place("Anywhere");
 pub const HELP: Place = Place("The Keys and About windows");
 /// The row of the recordings open.
 pub const TABS: Place = Place("The tabs over the recording");
-pub const CHANNELS: Place = Place("The channels' panel");
 /// Of a capture that isn't saved.
 pub const FIELDS: Place = Place("A field at a channel's row");
 
@@ -165,11 +164,6 @@ pub static APP: Table = Table(&[
         place: HELP,
         presses: &[Press::Key(Key::Escape)],
         does: "close it",
-    },
-    Keys {
-        place: CHANNELS,
-        presses: &[Press::Key(Key::Escape)],
-        does: "go back to the plot",
     },
     Keys {
         place: FIELDS,

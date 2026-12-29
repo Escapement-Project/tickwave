@@ -28,7 +28,7 @@ fn the_rows_a_shelf_covers_come_over_it_when_asked_for() {
     assert!(covered(&mut scene).is_none());
     let (clock, data) = ("Height of SWCLK", "Height of SWDIO");
     let was = (node(&mut scene, clock), node(&mut scene, data));
-    scene.panel.shelf = Some(260.0);
+    scene.tall = Some(260.0);
     scene.shelf.open(Some(List::Notes));
     scene.quiet();
     assert_eq!((node(&mut scene, clock), node(&mut scene, data)), was);
@@ -78,7 +78,7 @@ fn an_item_picked_in_the_list_has_its_row_come_over_the_shelf() {
     scene.size.y = 858.0;
     let decoded = &mut scene.decoding.decode.as_mut().unwrap().1;
     decoded.open(vec!["wire".to_owned()]);
-    scene.panel.shelf = Some(616.0);
+    scene.tall = Some(616.0);
     scene.shelf.open(Some(List::Decoder("wire".to_owned())));
     scene.whole(vec![]);
     while scene.rows_in_sight().len() < 5 {
