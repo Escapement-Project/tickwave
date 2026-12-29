@@ -161,14 +161,15 @@ export class Writer implements NoteWriting {
     });
   }
 
-  /** Begins a note about what the card shows: the item, or a note that a program wrote. */
-  about(id: string | null): void {
+  /** Begins a note about a decoded item, a note that a program wrote, or with null what the card shows. */
+  about(what: Selected | string | null): void {
     this.#begin(() => {
-      if (id === null) {
+      if (what === null) {
         const [s, p] = [this.#host.selected(), this.#host.pair()];
         return s ? this.#onItem(s) : p && this.#onPair(p);
       }
-      const names = this.#named(id);
+      if (typeof what !== "string") return this.#onItem(what);
+      const names = this.#named(what);
       return names && { note: { ...BLANK, ...names, label: "", kind: "", text: "", ref: names.ref }, fresh: true, names, onItem: false };
     });
   }

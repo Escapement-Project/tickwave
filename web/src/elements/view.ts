@@ -29,7 +29,7 @@ import { includedBy, type SidecarShown } from "../convert/trim.ts";
 import { isMergePreview } from "../merge-preview.ts";
 import { isRegistered, registeredName, registeredSidecar, WasmSource } from "../wasm/client.ts";
 import { sameKey, type Box, type Picked } from "../render/decoded.ts";
-import type { AliasState, Selected } from "../decode/protocol.ts";
+import type { AliasState, ItemAt, Selected } from "../decode/protocol.ts";
 import { CHANGING } from "./changing.ts";
 import type { NoteOf, NoteShown } from "./card.ts";
 import { Capture, CAPTURE, type CaptureOwn, type CaptureView } from "./capture.ts";
@@ -505,7 +505,12 @@ export class TickwaveView extends TickwaveElement {
       select: (item) => this.#decoding.decode?.select(item.analysis, item.key) ?? Promise.resolve(null),
       picked: () => (this.#under.noted ? this.#plot.focus : this.#plot.selectedItem),
       note: (id) => this.#noteAt(id),
-      edit: () => (this.#tools?.writer.can ? (id) => this.#tools!.writer.edit(id) : null),
+      edit: (a) => {
+        const writer = this.#tools?.writer;
+        if (!writer?.can) return null;
+        return a.source === null ? { label: "Edit…", run: () => writer.edit(a.id) } : { label: "Note this…", run: () => writer.about(a.id) };
+      },
+      write: () => (this.#tools?.writer.can ? (at) => void this.#noteOn(at) : null),
       added: (id) => this.#tools?.writer.added(id) === true,
       stretch: () => this.#stretch(),
       row: (row, x) => this.#tools?.setup.menuOf(row, x) ?? [],
@@ -3376,6 +3381,16 @@ export class TickwaveView extends TickwaveElement {
     if (on instanceof Element && on.closest("input, textarea, select, [contenteditable], dialog, [role=dialog]")) return;
     if (this.#anyKey(e.key)) e.preventDefault();
   };
+
+  /** Begins a note about a decoded item, selected or not. */
+  async #noteOn({ analysis, key }: ItemAt): Promise<void> {
+    try {
+      const s = await this.#decoding.decode?.select(analysis, key);
+      if (s) this.#tools?.writer.about(s);
+    } catch (e) {
+      if (!isAbort(e)) this.fail(e);
+    }
+  }
 
   /** From A to B, and what its menu has; null where either is unset, and over a persistence view. */
   #stretch(): ReturnType<PlotMenusHost["stretch"]> {

@@ -122,6 +122,35 @@ test("a note on an item covers it, on the wires its decoder reads, and the item 
   await expect(heading(view)).toHaveText("The fourth byte");
 });
 
+test("a right click on a row of a list begins a note about it, whichever is selected, and one about a program's note, which it can't change", async ({ page }) => {
+  const { view, byte } = await onItem(page);
+  const menu = (name: string) => view.locator('[part~="context-menu"]').getByRole("menuitem", { name });
+  await rows(view).nth(6).click({ button: "right" });
+  await menu("Note this…").click();
+  await expect(form(view)).toBeVisible();
+  await press(view, "more").click();
+  const names = await press(view, "names").textContent();
+  expect(names).toMatch(/^tx\/byte\//);
+  expect(names).not.toBe(byte.citation);
+  expect((await marks(view))[0].a).toBe(Number(names!.split("/")[2]));
+  await expect(channel(view, "TX")).toBeChecked();
+  await press(view, "cancel").click();
+  // It gives back the item that was there.
+  await expect.poll(async () => (await item(view))?.citation).toBe(byte.citation);
+
+  const swd = await open(page, SWD);
+  await openList(swd, "notes");
+  const entries = swd.locator('[part~="context-menu"] [role=menuitem] .label');
+  await rows(swd).filter({ hasText: "Attaching" }).click({ button: "right" });
+  expect((await entries.allTextContents())[0]).toBe("Edit…");
+  await page.keyboard.press("Escape");
+  const program = rows(swd).filter({ hasText: "Read DP" }).first();
+  await program.click({ button: "right" });
+  expect((await entries.allTextContents())[0]).toBe("Note this…");
+  await menu("Note this…").click();
+  await expect(press(swd, "names")).toHaveAttribute("aria-pressed", "true");
+});
+
 test("a note on a pair of edges covers it, on the wires of both, and left off, the pair's card is there again", async ({ page }) => {
   const { view } = await onItem(page);
   await openList(view, "pairs");

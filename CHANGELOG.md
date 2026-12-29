@@ -246,7 +246,8 @@ out.
 In the web viewer, what you select opens as a card. Its parts are laid out in order, joined to their
 place on the plot. On the Open page, what the wires, the analog channels and the other decoders did at
 the same moment is under them, and from the card you step to the next item, put A and B on its ends, or
-pin it beside the one you select next. A right click on an item copies its value, its citation or a phrase for a page.
+pin it beside the one you select next. A right click on an item copies its value, its citation or a phrase
+for a page, and on the Open page starts a note on it.
 
 On the Open page, you write a note on that card, under the plot. Press Note on what you've selected, and
 the note starts with its stretch and its wires. Cursors A and B are the note's ends while you write, so

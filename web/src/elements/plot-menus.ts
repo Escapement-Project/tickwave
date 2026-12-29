@@ -19,8 +19,9 @@ export interface PlotMenusHost extends ItemMenuHost {
   /** The item or the note's id selected, which a key's menu is of. */
   picked(): Picked | string | null;
   note(id: string): Annotation | null;
-  /** Opens note `id` to be changed; null where the reader can't. */
-  edit(): ((id: string) => void) | null;
+  /** Opens note `a` to be changed, or where a program wrote it begins one about it; null where the
+   * reader can't write any. */
+  edit(a: Annotation): MenuItem | null;
   /** Whether note `id` is only in the page yet. */
   added(id: string): boolean;
   /** From A to B, how long that is, and what can be done with it; null where nothing takes it. */
@@ -103,11 +104,11 @@ export class PlotMenus {
     const h = this.#host;
     const note = h.note(id);
     if (!note) return;
-    const edit = h.edit();
+    const edit = h.edit(note);
     const lay = note.kind === null ? null : h.layNotes(note.kind);
     const heading = noteText(note) || id;
     this.#menu.openAt(at, heading, [
-      ...(edit ? [{ label: "Edit…", run: () => edit(id) }] : []),
+      ...(edit ? [edit] : []),
       ...(lay ? [lay] : []),
       { label: "Copy its id", run: () => h.copy(id) },
       {
