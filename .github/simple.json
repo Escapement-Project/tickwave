@@ -145,7 +145,7 @@
   "crates/egui/src/graph.rs Graph::scale_gestures": 86,
   "crates/egui/src/graph.rs Widget for Graph::ui": 265,
   "crates/egui/src/graph/persistence.rs Graph::laid_table": 83,
-  "crates/egui/src/graph/persistence.rs Graph::persistence_ui": 150,
+  "crates/egui/src/graph/persistence.rs Graph::persistence_ui": 149,
   "crates/egui/src/graph/persistence/controls.rs Graph::persist_input": 118,
   "crates/egui/src/graph/persistence/controls.rs Graph::persist_scale": 94,
   "crates/egui/src/graph/shaping.rs Graph::head_grip": 97,

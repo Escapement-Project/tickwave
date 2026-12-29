@@ -307,15 +307,14 @@ fn a_persistence_view_is_given_with_its_own_marks() {
     assert_eq!((view.selection, view.cursors.a), (None, None));
 
     let folded = scene.folding.folded.as_mut().unwrap();
-    folded.selection = Some(-20..40);
-    folded.cursors = [Some(-7), Some(8)];
+    folded.cursors = [Some(8), Some(-7)];
     let shown = viewing(&scene);
     assert!(shown.selected());
     let view = shown.persistence.unwrap();
     let selection = view.selection.unwrap();
-    assert_eq!((selection.start.tick, selection.end.tick), (-20, 40));
-    assert_eq!(view.cursors.a.unwrap().tick, -7);
-    assert_eq!(view.cursors.b.unwrap().tick, 8);
+    assert_eq!((selection.start.tick, selection.end.tick), (-7, 8));
+    assert_eq!(view.cursors.a.unwrap().tick, 8);
+    assert_eq!(view.cursors.b.unwrap().tick, -7);
 }
 
 /// A view nobody has moved is told as the plot draws it: over the analog samples, where the

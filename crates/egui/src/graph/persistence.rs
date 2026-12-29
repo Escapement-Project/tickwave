@@ -22,7 +22,7 @@ use escapement_tickwave_view::roles::Dash;
 use escapement_tickwave_view::scale::{Rounded, ScaleLimits, ValueRange, edge_place};
 
 use super::{Folded, FoldedAnchor, Graph, Memory, Shown, resolution};
-use crate::cursors::paint_ticks;
+use crate::cursors::{apart, paint_ticks};
 use crate::draw::{self, Pen, Swatch};
 use crate::layout::{AXIS_HEIGHT, KEY_GAP, KEY_PAD, MARKS_GAP, View, shown_name};
 use crate::palette::{KEY_SWATCH, Palette};
@@ -235,7 +235,7 @@ impl<'a> Graph<'a> {
             let shows = refused.is_none().then_some(&*folding);
             let ranges = t.ranges(view.set.as_deref());
             draw_rows(&painter, p, t, &areas, shows, &shown_view, &ranges, exact);
-            if let Some(s) = &view.selection {
+            if let Some(s) = apart(view.cursors) {
                 let (a, b) = (shown_view.x(s.start as f64), shown_view.x(s.end as f64));
                 let (a, b) = (a.max(plot.left()), b.min(plot.right()));
                 if a < b {
@@ -302,7 +302,6 @@ impl<'a> Graph<'a> {
             complete: folding.state.complete && !refusing && exact,
             window: window.clone(),
             cursors: view.cursors,
-            selection: view.selection.clone(),
             reading: reading.unwrap_or_default(),
         };
         let across = plot.left()..plot.right();

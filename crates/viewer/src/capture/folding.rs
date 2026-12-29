@@ -118,15 +118,13 @@ impl Folding {
         }
     }
 
-    /// The marks of the persistence view shown, a line of its cursors and one of its selection,
-    /// where it has them; None while the rows show.
+    /// The cursors of the persistence view shown, a line of them where it has any; None while the
+    /// rows show.
     pub(super) fn view_marks(&self, timebase: Ratio, cursor_step: Ratio) -> Option<Vec<Line>> {
         self.persistence.as_ref()?;
         let marks = self.folded.as_ref();
         let [a, b] = marks.map_or([None, None], |f| f.cursors);
-        let selection = marks.and_then(|f| f.selection.as_ref());
-        let selection = selection.map(|s| (s.start, s.end));
-        let lines = readout_words(a, b, selection, timebase, cursor_step).into_iter();
+        let lines = readout_words(a, b, None, timebase, cursor_step).into_iter();
         let parts = |(name, value)| [words(name), figures(value)];
         Some(
             lines

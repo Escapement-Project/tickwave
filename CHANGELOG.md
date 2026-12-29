@@ -460,6 +460,9 @@ scissors there trim every channel to A to B, and put it back when pressed again,
 is gone from the list of channels. Move and Select are gone from the toolbar. While you trim one channel,
 the end you drag says what it keeps.
 
+In a persistence view too, a drag sets cursors A and B at its two ends. It selected a span of its own beside
+them.
+
 Measure there, or M, lists what every channel does from A to B over the foot, so the rows keep their width.
 It has the figures of the Measure tab, which is gone, and those of the web viewer's list: how many rises a
 digital channel has, and a trace of each channel at the end of its row. Press the least, the greatest, the
@@ -502,7 +505,8 @@ puts what your reader can do beside the flags, and `Shown::tool` says what was p
 `Graph::cursor_clicks(false)` a click places no cursor, so a stretch that somebody typed isn't lost to a
 stray one, and with `Graph::drag_sets_cursors(true)` any drag on the plot sets both, as `select_mode` had it
 select. `Shown::last_trim` is a `ShapeChange`, which has a `TrimmedAll`. `Shelf::marked` takes the cursors'
-stretch alone, and `controls::either` is gone.
+stretch alone, and `controls::either` is gone. So is `Folded::selection`, as `Folded::cursors` has both ends
+of a drag in a persistence view.
 
 For Rust hosts, `Graph::overview` draws that strip, `Shown::goes` says when the reader asks to go back or
 forward, and `typed_tick` reads a time as a flag does. `Track::wrong` and `Track::errors` mark errors

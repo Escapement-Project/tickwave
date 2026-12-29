@@ -774,8 +774,8 @@ impl<'a> Graph<'a> {
     /// A key the host presses for the reader this frame, taken as the focused plot takes it,
     /// with no modifier: Home, the arrows, + −, Enter. For a menu item that does what its key
     /// does; any other key does nothing. While a persistence view shows (`persistence`), Escape
-    /// too, which clears the view's own cursors and selection; and after a trim
-    /// (`Shown::last_trim`), which it takes back.
+    /// too, which clears the view's own cursors; and after a trim (`Shown::last_trim`), which it
+    /// takes back.
     pub fn press(mut self, key: Option<Key>) -> Self {
         self.press = key;
         self
@@ -1050,9 +1050,9 @@ impl Shown {
 }
 
 /// A persistence view's frame (`Graph::persistence`): the table shown, where its fold stands an
-/// anchor at a time, the view's own window, cursors and selection, and what it read under the
-/// pointer. The window, the cursors and the selection count the recording's ticks from the anchor:
-/// zero is each occurrence, not a time on the recording's timeline. A host builds none.
+/// anchor at a time, the view's own window and cursors, and what it read under the pointer. The
+/// window and the cursors count the recording's ticks from the anchor: zero is each occurrence, not
+/// a time on the recording's timeline. A host builds none.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Folded {
@@ -1067,8 +1067,6 @@ pub struct Folded {
     pub window: Range<i64>,
     /// Cursors A and B, in ticks from the anchor.
     pub cursors: [Option<i64>; 2],
-    /// The selection, in ticks from the anchor.
-    pub selection: Option<Range<i64>>,
     /// The pointer's reading, a line a trace under it.
     pub reading: Vec<String>,
 }

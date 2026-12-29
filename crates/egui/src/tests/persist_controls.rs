@@ -16,8 +16,8 @@ use super::stretch::shift_drag;
 use super::{Host, button, drag, drag_with, drawn, texts, viewer, wheel};
 use crate::{Cursors, Folded};
 
-/// What the view's time axis says: the web view's `AXIS_SELECTS`.
-const AXIS_SELECTS: &str = "Drag along the time axis, or Shift-drag on the plot, to select a span";
+/// What the view's time axis says, as the rows' does.
+const AXIS_SETS: &str = "Drag along the time axis, or Shift-drag on the plot, to set A and B";
 /// The window "en" and "rails" show at home: `around`.
 const AROUND: Range<i64> = -2000..4000;
 
@@ -322,8 +322,8 @@ fn clicks_and_enter_place_the_views_own_cursors() {
     );
 }
 
-/// Without the host's cursors, the view places none and selects nothing: a click, Enter and an
-/// axis drag do nothing of the kind, and the axis says nothing of selecting.
+/// Without the host's cursors, the view places none: a click, Enter and an axis drag do nothing of
+/// the kind, and the axis says nothing of them.
 #[test]
 fn without_cursors_the_view_has_no_marks() {
     let mut h = shown("en", false);
@@ -333,32 +333,31 @@ fn without_cursors_the_view_has_no_marks() {
     key(&mut h, Modifiers::NONE, Key::Enter);
     let y = axis_y(&h);
     drag(&mut h, pos2(p.x, y), vec2(100.0, 0.0), 4);
-    let f = view(&h);
-    assert_eq!((f.cursors, f.selection), ([None, None], None));
+    assert_eq!(view(&h).cursors, [None, None]);
     h.event(egui::Event::PointerMoved(pos2(p.x, y)));
     steps(&mut h, 2);
-    assert!(!texts(&h).iter().any(|(t, _)| t == AXIS_SELECTS));
+    assert!(!texts(&h).iter().any(|(t, _)| t == AXIS_SETS));
 }
 
-/// With cursors given, a drag along the axis selects, from the anchor; so does a Shift-drag on
-/// the rows, and the host's own cursors stay; coming onto the axis says how.
+/// With cursors given, a drag along the axis sets both of the view's, from the anchor; so does a
+/// Shift-drag on the rows, and the host's own cursors stay; coming onto the axis says how.
 #[test]
-fn the_axis_and_shift_select_a_span() {
+fn a_drag_along_the_axis_or_with_shift_sets_both_cursors() {
     let mut h = shown("en", true);
     let y = axis_y(&h);
     h.event(egui::Event::PointerMoved(pos2(at(&h, 0.5, 0.0).x, y)));
     steps(&mut h, 2);
-    assert!(texts(&h).iter().any(|(t, _)| t == AXIS_SELECTS));
+    assert!(texts(&h).iter().any(|(t, _)| t == AXIS_SETS));
     let (a, b) = (at(&h, 0.25, 0.0).x, at(&h, 0.5, 0.0).x);
     drag(&mut h, pos2(a, y), vec2(b - a, 0.0), 4);
-    let span = (tick_at(&h, a).round() as i64)..(tick_at(&h, b).round() as i64);
-    assert_eq!(view(&h).selection, Some(span));
-    assert_eq!(view(&h).window, AROUND, "a selection doesn't pan");
+    let ticks =
+        |h: &Harness<'_, Host>, xs: [f32; 2]| xs.map(|x| Some(tick_at(h, x).round() as i64));
+    assert_eq!(view(&h).cursors, ticks(&h, [a, b]));
+    assert_eq!(view(&h).window, AROUND, "it doesn't pan");
     let from = at(&h, 0.75, 40.0);
     shift_drag(&mut h, from, vec2(-(b - a), 0.0));
-    let span = (tick_at(&h, at(&h, 0.5, 0.0).x).round() as i64)
-        ..(tick_at(&h, at(&h, 0.75, 0.0).x).round() as i64);
-    assert_eq!(view(&h).selection, Some(span));
+    let (a, b) = (at(&h, 0.75, 0.0).x, at(&h, 0.5, 0.0).x);
+    assert_eq!(view(&h).cursors, ticks(&h, [a, b]));
     let host = h.state().cursors.as_ref().unwrap().ticks();
     assert_eq!(host, [None, None], "the host's cursors untouched");
 }

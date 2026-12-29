@@ -192,13 +192,13 @@ The graph keeps the height its rows would take, and takes more only where the ta
 `least_height` gives the larger of the two, once the viewer has read the table. While a table shows,
 the graph changes none of the host's state. The window, the cursors, the traces' values and the
 shape are the rows', and come back as they were with None. The view keeps its own window, value
-ranges, cursors and selection, in ticks from the anchor, until another table shows or none does. It
+ranges and cursors, in ticks from the anchor, until another table shows or none does. It
 takes the timeline's gestures and keys inside the table's `around`, and folds again 150 ms after the
 last wheel turn or key, or as a drag lets go. Home shows the whole `around`, a cursor doesn't snap
-to an edge, and `press(Some(Key::Escape))` clears the view's cursors and selection.
+to an edge, and `press(Some(Key::Escape))` clears the view's cursors.
 
 `Graph::shown` gives a `Shown` whose `persistence` is a `Folded`: each anchor's count, total and key
-line, whether the fold is complete, and the view's window, cursors and selection in ticks from the
+line, whether the fold is complete, and the view's window and cursors in ticks from the
 anchor, where zero is each occurrence. While a table shows, `Shown::plot` and `Shown::scales` are
 the view's own. `window`, `y`, `traces`, `grid` and `cursor_span` stay the rows' as they last drew,
 and `reading` is None. `Folded` and `FoldedAnchor` are `#[non_exhaustive]`, and a host builds

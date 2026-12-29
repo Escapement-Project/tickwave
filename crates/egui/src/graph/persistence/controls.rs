@@ -1,5 +1,5 @@
 //! A persistence view's own controls (proposal section 4): its window, its analog row's value
-//! scale, its cursors and selection, kept in the graph's egui memory while its table shows and
+//! scale and its cursors, kept in the graph's egui memory while its table shows and
 //! never the host's; what the fold is asked once they settle; the reading under the pointer; and
 //! the view's hints and accessible names.
 
@@ -25,8 +25,6 @@ use crate::layout::View;
 use crate::probe;
 use crate::viewer::Folding;
 
-/// What its time axis says, as `super::super::AXIS_SETS` for the rows'.
-const AXIS_SELECTS: &str = "Drag along the time axis, or Shift-drag on the plot, to select a span";
 /// The view's state under its graph's id.
 pub(super) const PERSIST: &str = "persistence view";
 /// How long the view stays still after a wheel or key step before it folds again (Q4), seconds.
@@ -56,7 +54,6 @@ pub(super) struct Persist {
     pub cursors: [Option<i64>; 2],
     /// The next click or Enter places B.
     next_b: bool,
-    pub selection: Option<Range<i64>>,
     pub reading: Option<Reading>,
     /// The key's lines the view's accessible name says: set as a fold starts and as it ends, not
     /// at each count.
@@ -81,8 +78,8 @@ pub(super) struct Reading {
 #[derive(Clone, Debug)]
 enum Dragging {
     Pan,
-    /// Selects from this tick.
-    Select(i64),
+    /// Sets both cursors, from this tick.
+    Both(i64),
     /// Moves the analog row's values from these, its traces' in the row's order.
     Scale(Vec<ValueRange>),
 }
@@ -151,7 +148,7 @@ impl Persist {
     }
 
     fn clear(&mut self) {
-        (self.cursors, self.selection, self.next_b) = ([None, None], None, false);
+        (self.cursors, self.next_b) = ([None, None], false);
     }
 }
 
@@ -186,11 +183,11 @@ impl Graph<'_> {
 
     /// The view's gestures and keys, on its own window, ranges and marks, never the host's: the
     /// wheel, Ctrl or Cmd with it, a pinch and the arrows, + and − zoom and pan inside `around`,
-    /// folding again once they settle; a drag pans, folding again once let go, or selects; Home
+    /// folding again once they settle; a drag pans, folding again once let go, or sets both cursors; Home
     /// goes back to `around` and the whole ranges at once. The analog row's scale takes the
     /// timeline's scale gestures. With cursors given (`Graph::cursors`), a click on the rows
     /// places one, Enter one at the middle, Shift+Enter B, and Escape, or `press(Escape)`, clears
-    /// them and the selection.
+    /// them.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn persist_input(
         &mut self,
@@ -221,26 +218,26 @@ impl Graph<'_> {
             pan(s, &view(s), sideways, &home, time);
         }
 
-        // A drag on the plot or the axis: pans, or with cursors given selects.
+        // A drag on the plot or the axis: pans, or with cursors given sets both.
         let tick = |s: &Persist, x: f32| view(s).tick(x.clamp(a.plot.left(), a.plot.right()));
         if response.drag_started_by(PointerButton::Primary) {
             let (origin, shift) = ui.input(|i| (i.pointer.press_origin(), i.modifiers.shift));
             s.drag = origin.map(|o| {
                 let on_rows = (shift || self.drags) && a.plot.contains(o);
-                let selects = self.cursors.is_some() && (a.axis.contains(o) || on_rows);
-                match selects {
-                    true => Dragging::Select(tick(s, o.x).round() as i64),
+                let sets = self.cursors.is_some() && (a.axis.contains(o) || on_rows);
+                match sets {
+                    true => Dragging::Both(tick(s, o.x).round() as i64),
                     false => Dragging::Pan,
                 }
             });
         }
         if response.dragged_by(PointerButton::Primary) {
             match s.drag {
-                Some(Dragging::Select(from)) => {
+                Some(Dragging::Both(from)) => {
                     if let Some(p) = response.interact_pointer_pos() {
                         let to = tick(s, p.x).round() as i64;
                         if from != to {
-                            s.selection = Some(from.min(to)..from.max(to));
+                            (s.cursors, s.next_b) = ([Some(from), Some(to)], false);
                             ui.data_mut(|d| d.insert_temp(axis_dragged_id(), true));
                         }
                     }
@@ -254,7 +251,7 @@ impl Graph<'_> {
                 _ => {}
             }
         }
-        if response.drag_stopped() && matches!(s.drag, Some(Dragging::Pan | Dragging::Select(_))) {
+        if response.drag_stopped() && matches!(s.drag, Some(Dragging::Pan | Dragging::Both(_))) {
             s.drag = None;
             s.settles = Some(time);
         }
@@ -539,7 +536,7 @@ impl Graph<'_> {
                 .is_some_and(|p| a.axis.contains(p));
         let on = !response.dragged() && ui.rect_contains_pointer(a.axis);
         if selects && (clicked || (on && !s.on_axis)) {
-            s.hint = Some(Hint::said(AXIS_SELECTS, time, HINT_SHOWN));
+            s.hint = Some(Hint::said(self.axis_sets(), time, HINT_SHOWN));
         }
         if !response.dragged() {
             s.on_axis = on;

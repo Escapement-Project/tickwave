@@ -155,9 +155,9 @@ fn at_node(nodes: &[Node], label: &str) -> egui::Rect {
 }
 
 /// While a table shows, a row of its own at the foot has the view's cursor line in `readout_words`'
-/// words, A, B and B − A from the anchor, and its selection's, each once there is one; Copy copies
-/// both; Clear clears the view's marks, and stays with nothing to clear. The rows' cursors stay
-/// unplaced, and with the rows back the row is gone.
+/// words, A, B and B − A from the anchor, once there is one; Copy copies it; Clear clears the view's
+/// marks, and stays with nothing to clear. The rows' cursors stay unplaced, and with the rows back the
+/// row is gone.
 #[test]
 fn a_views_marks_are_said_from_the_anchor() {
     let dir = tempfile::tempdir().unwrap();
@@ -188,7 +188,8 @@ fn a_views_marks_are_said_from_the_anchor() {
         scene.cursors.ticks().iter().all(Option::is_none),
         "the rows' cursors unplaced"
     );
-    // A selection by a Shift-drag across the plot: its line beside the cursors'.
+    assert_eq!(scene.copies("Copy"), [cursor]);
+    // A Shift-drag across the plot sets both.
     scene.whole(vec![egui::Event::ModifiersChanged(egui::Modifiers::SHIFT)]);
     let (from, to) = (egui::pos2(wide * 0.4, y), egui::pos2(wide * 0.5, y));
     scene.whole(vec![egui::Event::PointerMoved(from)]);
@@ -209,30 +210,13 @@ fn a_views_marks_are_said_from_the_anchor() {
         modifiers: egui::Modifiers::SHIFT,
     }]);
     scene.whole(vec![egui::Event::ModifiersChanged(egui::Modifiers::NONE)]);
-    let sel = scene
-        .folding
-        .folded
-        .as_ref()
-        .unwrap()
-        .selection
-        .clone()
-        .expect("selected");
-    let span = readout_words(
-        None,
-        None,
-        Some((sel.start, sel.end)),
-        scene.timebase,
-        scene.cursor_step,
-    );
-    let span = line(&span[0]);
-    assert!(span.contains("duration"), "{span}");
-    assert!(scene.says(&span.replace('\u{a0}', " ")), "{span}");
-    assert_eq!(scene.copies("Copy"), [format!("{cursor}\n{span}")]);
+    let [c, d] = scene.folding.folded.as_ref().unwrap().cursors;
+    assert!(Some(a) < c && c < d && d < Some(b), "{c:?} and {d:?}");
     // Clear: the view's marks go, through the key the graph takes.
     scene.press("Clear");
     scene.whole(vec![]);
     let f = scene.folding.folded.clone().unwrap();
-    assert_eq!((f.cursors, f.selection), ([None, None], None));
+    assert_eq!(f.cursors, [None, None]);
     let clear = |scene: &mut Scene| scene.seen().0.into_iter().find(|n| n.label == "Clear");
     assert!(clear(&mut scene).is_some_and(|n| n.off && n.rect == plot));
     scene.folding.show_table(None);
